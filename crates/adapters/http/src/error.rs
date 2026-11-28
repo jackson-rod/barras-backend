@@ -53,6 +53,12 @@ impl ApiError {
     pub const SERVICE_UNAVAILABLE: &'static str = "SERVICE_UNAVAILABLE";
     /// The code of [`ApiError::internal`].
     pub const INTERNAL_ERROR: &'static str = "INTERNAL_ERROR";
+    /// The code of the answer to a request that has had none within the time limit, unless its
+    /// handler was then waiting for more of its body.
+    pub const REQUEST_TIMEOUT: &'static str = "REQUEST_TIMEOUT";
+    /// The code of the answer to a request whose handler, at the time limit, was waiting for
+    /// more of a body that the client had not finished sending.
+    pub const REQUEST_BODY_TIMEOUT: &'static str = "REQUEST_BODY_TIMEOUT";
 
     /// 422 `VALIDATION_FAILED`, with every field that failed in `error.fields`.
     pub fn validation(fields: FieldErrors) -> Self {
@@ -133,6 +139,27 @@ impl ApiError {
             StatusCode::INTERNAL_SERVER_ERROR,
             Self::INTERNAL_ERROR,
             detail,
+        )
+    }
+
+    /// 503 `REQUEST_TIMEOUT`, with a generic message: no answer had started within the time
+    /// limit of a request. `detail` goes only to the log.
+    pub(crate) fn request_timeout(detail: String) -> Self {
+        Self::server(
+            StatusCode::SERVICE_UNAVAILABLE,
+            Self::REQUEST_TIMEOUT,
+            detail,
+        )
+    }
+
+    /// 408 `REQUEST_BODY_TIMEOUT`: at the time limit of a request, its handler was waiting for
+    /// more of a body that the client had not finished sending. The client's slowness, not the
+    /// server's, so it is not logged as a failure.
+    pub(crate) fn request_body_timeout() -> Self {
+        Self::client(
+            StatusCode::REQUEST_TIMEOUT,
+            Self::REQUEST_BODY_TIMEOUT,
+            "Request body took too long to arrive",
         )
     }
 
@@ -601,13 +628,14 @@ mod tests {
 
     #[test]
     fn a_client_error_writes_no_log() {
-        let cases: [MakeError; 3] = [
+        let cases: [MakeError; 4] = [
             || ApiError::from(SaveFailed::with_secret_cause(ErrorKind::Conflict)),
             || {
                 let message = vec!["is required".to_owned()];
                 ApiError::validation(FieldErrors::from([("email".to_owned(), message)]))
             },
             ApiError::route_not_found,
+            ApiError::request_body_timeout,
         ];
         for make in cases {
             let (response, lines) = respond_logged(make);
@@ -679,6 +707,16 @@ mod tests {
                 ApiError::internal("handler panicked".to_owned()),
                 500,
                 "INTERNAL_ERROR",
+            ),
+            (
+                ApiError::request_timeout("no answer within 5 seconds".to_owned()),
+                503,
+                "REQUEST_TIMEOUT",
+            ),
+            (
+                ApiError::request_body_timeout(),
+                408,
+                "REQUEST_BODY_TIMEOUT",
             ),
         ] {
             assert_eq!(error.status().as_u16(), status, "{code}");
@@ -775,6 +813,8 @@ mod tests {
                 ApiError::NOT_ACCEPTABLE,
                 ApiError::SERVICE_UNAVAILABLE,
                 ApiError::INTERNAL_ERROR,
+                ApiError::REQUEST_TIMEOUT,
+                ApiError::REQUEST_BODY_TIMEOUT,
             ],
             [
                 "VALIDATION_FAILED",
@@ -786,8 +826,24 @@ mod tests {
                 "NOT_ACCEPTABLE",
                 "SERVICE_UNAVAILABLE",
                 "INTERNAL_ERROR",
+                "REQUEST_TIMEOUT",
+                "REQUEST_BODY_TIMEOUT",
             ]
         );
+    }
+
+    #[tokio::test]
+    async fn a_request_timeout_answers_the_generic_503_and_logs_its_detail() {
+        let (response, lines) =
+            respond_logged(|| ApiError::request_timeout("no answer within 5 seconds".to_owned()));
+        let (status, _, body) = read(response).await;
+
+        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(body["message"], "Service unavailable");
+        assert_eq!(body["error"], json!({ "code": "REQUEST_TIMEOUT" }));
+        let logged = "ERROR request failed code=\"REQUEST_TIMEOUT\" status=503 \
+                      detail=no answer within 5 seconds";
+        assert_eq!(lines, [logged]);
     }
 
     #[tokio::test]
