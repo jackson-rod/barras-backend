@@ -15,4 +15,5 @@ mod server;
 mod stack;
 mod support;
 mod timeout;
+mod upgrade;
 mod validation;

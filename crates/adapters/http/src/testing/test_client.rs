@@ -38,8 +38,9 @@ const COMMON_ANSWERS: [(&str, u16); 9] = [
 ];
 
 /// Sends requests to an app in-process, through the whole stack of middleware, and fails the
-/// test when a route the OpenAPI document does not have served one: so any test that reaches
-/// a route registered around `ApiRouter::route` fails, naming it.
+/// test when a route the OpenAPI document does not have served one, the app's upgrade route
+/// aside: so any test that reaches a route registered around `ApiRouter::route` fails, naming
+/// it.
 ///
 /// It also fails the test when a route the document has answers an error envelope whose
 /// `error.code` neither the operation's `x-error-codes` nor the document's
@@ -64,7 +65,7 @@ impl TestClient {
     pub fn new(app: &HttpApp) -> Self {
         Self {
             router: app.router(),
-            document: Some(Documented::of(app.openapi())),
+            document: Some(Documented::of(app.openapi(), app.upgrade_path())),
         }
     }
 
@@ -88,7 +89,9 @@ impl TestClient {
         let (parts, body) = response.into_parts();
         let body = to_bytes(body, usize::MAX).await.unwrap();
         let response = TestResponse::new(parts, body);
-        if let (Some(served), Some(document)) = (response.matched_route(), &self.document) {
+        if let (Some(served), Some(document)) = (response.matched_route(), &self.document)
+            && !document.is_upgrade(served)
+        {
             let operation = document.operation(served);
             document.hold_the_error(served, operation, &response);
         }
@@ -103,6 +106,8 @@ struct Documented {
     operations: BTreeMap<(String, String), DocumentedErrors>,
     /// `x-common-error-codes`: the codes any route can answer.
     common_codes: BTreeSet<String>,
+    /// The path of the app's upgrade route, which no operation describes.
+    upgrade_path: Option<String>,
 }
 
 /// What an operation documents of its error answers.
@@ -114,7 +119,7 @@ struct DocumentedErrors {
 }
 
 impl Documented {
-    fn of(document: &OpenApi) -> Self {
+    fn of(document: &OpenApi, upgrade_path: Option<&str>) -> Self {
         let operations = operations(document)
             .into_iter()
             .map(|(path, method, operation)| {
@@ -128,7 +133,13 @@ impl Documented {
         Self {
             operations,
             common_codes: codes_at(document.extensions.as_ref(), X_COMMON_ERROR_CODES),
+            upgrade_path: upgrade_path.map(str::to_owned),
         }
+    }
+
+    /// Whether the upgrade route `served` the request, by any of its methods.
+    fn is_upgrade(&self, served: &MatchedRoute) -> bool {
+        self.upgrade_path.as_deref() == Some(served.template.as_str())
     }
 
     /// The operation that documents the route that `served` the request; the test fails when

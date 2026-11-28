@@ -197,6 +197,7 @@ dependencies = [
  "garde",
  "http-body",
  "http-body-util",
+ "hyper",
  "hyper-util",
  "prometheus",
  "serde",

@@ -1,12 +1,11 @@
-//! The public application: the documented routes under `/api/v1`, wrapped in the middleware
-//! every answer goes through, and the OpenAPI document built from the same routes; with it,
-//! the internal app of the same binary.
+//! The public application: the documented routes under `/api/v1`, and the one upgrade route
+//! beside them, wrapped in the middleware every answer goes through, and the OpenAPI document
+//! built from the same routes; with it, the internal app of the same binary.
 
 use std::error::Error;
 use std::fmt;
 
 use axum::Router;
-#[cfg(any(test, feature = "testing"))]
 use axum::routing::MethodRouter;
 use utoipa::openapi::OpenApi;
 use utoipa_axum::router::OpenApiRouter;
@@ -33,6 +32,9 @@ pub struct HttpApp {
     router: Router,
     document: OpenApi,
     internal: InternalApp,
+    /// The path of the upgrade route, which the test client's route guard lets through.
+    #[cfg(any(test, feature = "testing"))]
+    upgrade_path: Option<String>,
 }
 
 impl HttpApp {
@@ -43,6 +45,7 @@ impl HttpApp {
             metrics,
             routes: ApiRouter::new(),
             probes: Vec::new(),
+            upgrades: Vec::new(),
             #[cfg(any(test, feature = "testing"))]
             undocumented: Router::new(),
         }
@@ -66,14 +69,23 @@ impl HttpApp {
     pub(crate) fn router(&self) -> Router {
         self.router.clone()
     }
+
+    /// The path of the upgrade route, when the app has one.
+    #[cfg(any(test, feature = "testing"))]
+    pub(crate) fn upgrade_path(&self) -> Option<&str> {
+        self.upgrade_path.as_deref()
+    }
 }
 
-/// Gathers the routes of the app. Only [`ApiRouter`] adds one, so every route is documented.
-/// The two health routes are always there.
+/// Gathers the routes of the app. Only [`ApiRouter`] adds one to the document, so every route
+/// is documented but the upgrade route, which no operation can describe. The two health routes
+/// are always there.
 pub struct HttpAppBuilder {
     metrics: Metrics,
     routes: ApiRouter,
     probes: Vec<HealthProbe>,
+    /// Each upgrade route given, with its path: `build` refuses more than one.
+    upgrades: Vec<(String, MethodRouter)>,
     #[cfg(any(test, feature = "testing"))]
     undocumented: Router,
 }
@@ -91,6 +103,16 @@ impl HttpAppBuilder {
         self
     }
 
+    /// Serves `route` at `path`, written whole (`/api/v1/realtime`), with the middleware of
+    /// every route, and leaves it out of the document's operations: the route a websocket
+    /// upgrade asks for, whose answer is a 101 that no operation can describe. The app serves
+    /// one: `build` refuses a second, a path outside `/api/v1`, and the path of a documented
+    /// route.
+    pub fn upgrade_route(mut self, path: &str, route: MethodRouter) -> Self {
+        self.upgrades.push((path.to_owned(), route));
+        self
+    }
+
     /// Serves `route` at `path` under `/api/v1`, with the middleware of every route, and
     /// leaves it out of the document: the bad case the test client's route guard exists for.
     #[cfg(any(test, feature = "testing"))]
@@ -102,7 +124,8 @@ impl HttpAppBuilder {
     }
 
     /// The app, or every problem `ApiRouter` recorded about a route the document cannot
-    /// describe: an app that would serve such a route is not built.
+    /// describe: an app that would serve such a route is not built. Once the routes have none,
+    /// the problems of the upgrade route.
     pub fn build(self) -> Result<HttpApp, BuildError> {
         // One value for both ports, so that the public readiness route and the internal health
         // route share each run of the probes.
@@ -116,6 +139,19 @@ impl HttpAppBuilder {
         let (router, document) = OpenApiRouter::with_openapi(document_base())
             .nest(API_PREFIX, routes)
             .split_for_parts();
+        let mut problems = Vec::new();
+        let upgrade = one_upgrade_route(self.upgrades, &document, &mut problems);
+        if !problems.is_empty() {
+            return Err(BuildError { problems });
+        }
+        #[cfg(any(test, feature = "testing"))]
+        let upgrade_path = upgrade.as_ref().map(|(path, _)| path.clone());
+        // Before the middleware wraps the router, so that every layer applies to it as it does
+        // to the documented routes.
+        let router = match upgrade {
+            Some((path, route)) => router.route(&path, route),
+            None => router,
+        };
         #[cfg(any(test, feature = "testing"))]
         let router = router.merge(self.undocumented);
         let internal = InternalApp::with_checks(self.metrics.clone(), checks);
@@ -123,8 +159,44 @@ impl HttpAppBuilder {
             router: middleware::wrap(router, self.metrics),
             document,
             internal,
+            #[cfg(any(test, feature = "testing"))]
+            upgrade_path,
         })
     }
+}
+
+/// The first of `upgrades`, given the `document` of the routes, with a problem in `problems`
+/// for each upgrade route after it, and for its path when it is not under `/api/v1` or is the
+/// path of a documented route: axum would answer that path's methods with either route, and
+/// panic when both have one.
+fn one_upgrade_route(
+    upgrades: Vec<(String, MethodRouter)>,
+    document: &OpenApi,
+    problems: &mut Vec<String>,
+) -> Option<(String, MethodRouter)> {
+    let mut upgrades = upgrades.into_iter();
+    let first = upgrades.next()?;
+    for (path, _) in upgrades {
+        problems.push(format!(
+            "a second upgrade route, at {path}: the app serves one"
+        ));
+    }
+    let path = &first.0;
+    let under_the_prefix = path
+        .strip_prefix(API_PREFIX)
+        .and_then(|rest| rest.strip_prefix('/'))
+        .is_some_and(|rest| !rest.is_empty());
+    if !under_the_prefix {
+        problems.push(format!(
+            "the upgrade route at {path} is not under {API_PREFIX}"
+        ));
+    }
+    if document.paths.paths.contains_key(path) {
+        problems.push(format!(
+            "the upgrade route at {path} has the path of a documented route"
+        ));
+    }
+    Some(first)
 }
 
 /// The routes of an app that the OpenAPI document cannot describe, one problem each.

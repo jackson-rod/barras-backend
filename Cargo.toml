@@ -41,6 +41,8 @@ form_urlencoded = { version = "1.2.2", default-features = false }
 garde = { version = "0.23.0", default-features = false }
 http-body = "1.1.0"
 http-body-util = "0.1.5"
+# Only for `upgrade::on`, which the HTTP adapter's test door answers an upgrade with by hand.
+hyper = { version = "1.12.0", default-features = false }
 hyper-util = { version = "0.1.21", default-features = false }
 # Only for the `LevelFilter` of sqlx's statement logs, which sqlx does not re-export.
 log = { version = "0.4.35", default-features = false }
