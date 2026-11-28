@@ -50,11 +50,14 @@ where
     Response::from_parts(parts, body)
 }
 
+/// The envelope in place of a bare `status`. A 429 keeps the `Retry-After` of the layer that
+/// limited the rate: it is not one of the headers that describe the body replaced.
 fn replacement(status: StatusCode) -> ApiError {
     match status {
         StatusCode::PAYLOAD_TOO_LARGE => ApiError::payload_too_large(),
         StatusCode::UNSUPPORTED_MEDIA_TYPE => ApiError::unsupported_media_type(),
         StatusCode::NOT_ACCEPTABLE => ApiError::not_acceptable(),
+        StatusCode::TOO_MANY_REQUESTS => ApiError::rate_limited(),
         status => ApiError::unexplained(status),
     }
 }

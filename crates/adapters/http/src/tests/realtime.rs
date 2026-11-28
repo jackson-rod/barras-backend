@@ -8,6 +8,8 @@
 use std::error::Error;
 use std::fmt;
 
+use axum::http::header::RETRY_AFTER;
+use axum::http::{HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use barras_kernel::{AppError, ErrorKind};
@@ -93,6 +95,13 @@ impl AppError for Limited {
 /// The door of these tests: it refuses every request, as the gateway's limiter does.
 async fn refuse() -> Response {
     ApiError::from(Limited).into_response()
+}
+
+/// A door whose limiter refuses every request as a library layer does: a bare 429, with the
+/// seconds to wait.
+async fn limit() -> Response {
+    let wait = [(RETRY_AFTER, HeaderValue::from_static("30"))];
+    (StatusCode::TOO_MANY_REQUESTS, wait, "slow down").into_response()
 }
 
 /// The schemas of `T`: those it refers to, then its own.
@@ -295,6 +304,22 @@ async fn a_code_x_realtime_does_not_list_for_the_upgrade_route_fails_the_test() 
         .unwrap();
 
     TestClient::new(&app).get(DOOR).await;
+}
+
+#[tokio::test]
+async fn a_bare_429_of_the_upgrade_route_is_rate_limited_and_keeps_its_retry_after() {
+    let mut description = description();
+    description.error_codes = vec![ApiError::RATE_LIMITED.to_owned()];
+    let app = HttpApp::builder(fixture_metrics())
+        .upgrade_route(DOOR, get(limit))
+        .realtime_events(frames(), description)
+        .build()
+        .unwrap();
+
+    let response = TestClient::new(&app).get(DOOR).await;
+
+    assert_error(&response, 429, ApiError::RATE_LIMITED);
+    assert_eq!(response.header("retry-after"), Some("30"));
 }
 
 #[tokio::test]

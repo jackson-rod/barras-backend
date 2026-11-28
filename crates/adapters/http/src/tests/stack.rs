@@ -5,8 +5,8 @@ use serde_json::json;
 use uuid::Uuid;
 
 use super::support::{
-    BARE_TEXT, CONTENT_SIZE, KEPT_HEADER, PANIC_TEXT, assert_error, client, fixture_app,
-    send_logged,
+    BARE_TEXT, CONTENT_SIZE, KEPT_HEADER, PANIC_TEXT, RETRY_SECONDS, assert_error, client,
+    fixture_app, send_logged,
 };
 use crate::testing::{TestRequest, TestResponse};
 use crate::{ApiError, COMMON_ERROR_CODES, MatchedRoute, canonical_json};
@@ -96,13 +96,26 @@ async fn a_bare_client_error_becomes_the_envelope_its_status_maps_to() {
         (415, ApiError::UNSUPPORTED_MEDIA_TYPE),
         (406, ApiError::NOT_ACCEPTABLE),
         (418, ApiError::MALFORMED_REQUEST),
-        (429, ApiError::MALFORMED_REQUEST),
+        (429, ApiError::RATE_LIMITED),
     ] {
         let response = client().get(&format!("/api/v1/bare/{status}")).await;
 
         assert_error(&response, status, code);
         assert!(!String::from_utf8_lossy(response.bytes()).contains(BARE_TEXT));
     }
+}
+
+#[tokio::test]
+async fn a_bare_429_becomes_rate_limited_and_keeps_its_retry_after() {
+    let (response, lines) = send_logged(&client(), get("/api/v1/bare/429")).await;
+
+    assert_error(&response, 429, ApiError::RATE_LIMITED);
+    assert_eq!(response.json()["message"], "Too many requests");
+    assert_eq!(response.header("retry-after"), Some(RETRY_SECONDS));
+    assert!(
+        !lines.iter().any(|line| line.contains("request failed")),
+        "{lines:?}"
+    );
 }
 
 #[tokio::test]
