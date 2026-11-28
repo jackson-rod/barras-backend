@@ -3,6 +3,7 @@
 // Taken for its features, not code; named so that cargo never reports it as an unused dependency.
 use workspace_hack as _;
 
+mod auth;
 mod clock;
 mod currency;
 mod entitlements;
@@ -11,6 +12,9 @@ mod id;
 mod money;
 mod page;
 
+#[cfg(any(test, feature = "testing"))]
+pub use auth::FixedTokens;
+pub use auth::{AccessTokenVerifier, AuthError, Principal, RefuseEveryToken, Role};
 #[cfg(any(test, feature = "testing"))]
 pub use clock::FixedClock;
 pub use clock::{Clock, SystemClock};

@@ -13,7 +13,8 @@ uuid = { workspace = true, features = ["v7"] }
 workspace-hack.workspace = true
 
 [features]
-# `FixedClock`, for the tests of the crates that may not depend on `barras-testkit`.
+# `FixedClock` and `FixedTokens`, for the tests of the crates that may not depend on
+# `barras-testkit`.
 testing = []
 
 [lints]
