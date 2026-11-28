@@ -7,6 +7,7 @@ publish.workspace = true
 
 [dependencies]
 barras-adapter-http.workspace = true
+barras-adapter-postgres.workspace = true
 barras-bootstrap.workspace = true
 # The error of the canonical OpenAPI JSON, which `RunError` keeps as its source.
 serde_json.workspace = true
@@ -16,6 +17,8 @@ workspace-hack.workspace = true
 [dev-dependencies]
 # The test client; the feature is on only here, so it never reaches the binary.
 barras-adapter-http = { workspace = true, features = ["testing"] }
+# A migration a run applied, made by hand; the feature is on only here, as above.
+barras-adapter-postgres = { workspace = true, features = ["testing"] }
 barras-testkit.workspace = true
 tokio = { workspace = true, features = ["macros", "rt"] }
 
