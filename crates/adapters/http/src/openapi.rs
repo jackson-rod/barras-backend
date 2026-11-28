@@ -9,6 +9,7 @@ use utoipa::openapi::path::{Operation, PathItem};
 use utoipa::openapi::{Info, OpenApi, Paths, RefOr, Response};
 
 use crate::error::ApiError;
+use crate::realtime;
 
 /// The title of the public document, written by hand, and its version: the workspace version,
 /// which this crate inherits as its own (`version.workspace = true`).
@@ -55,11 +56,13 @@ pub fn canonical_json(document: &OpenApi) -> Result<String, serde_json::Error> {
 }
 
 /// What `document` lacks of the metadata of spec §7.2, one line per missing item: first what
-/// its root lacks of what `document_base` writes; then each item an operation lacks, naming
-/// the method and the path; last, each operationId that more than one operation uses. Empty
-/// when nothing is missing.
+/// its root lacks of what `document_base` writes; then each schema `x-realtime` names that
+/// `components.schemas` lacks; then each item an operation lacks, naming the method and the
+/// path; last, each operationId that more than one operation uses. Empty when nothing is
+/// missing.
 pub fn metadata_problems(document: &OpenApi) -> Vec<String> {
     let mut problems = root_problems(document);
+    problems.extend(realtime::schema_problems(document));
     let mut operation_ids: BTreeMap<&str, Vec<String>> = BTreeMap::new();
     for (path, method, operation) in operations(document) {
         let mut missing = |item: &str| problems.push(format!("{method} {path}: {item}"));
@@ -821,6 +824,56 @@ mod tests {
             ),
         ] {
             assert_eq!(metadata_problems(&document), [problem]);
+        }
+    }
+
+    /// `complete()` with `x_realtime` at its root.
+    fn with_x_realtime(x_realtime: Value) -> OpenApi {
+        let mut document = complete();
+        let extensions = document.extensions.as_mut().unwrap();
+        extensions.insert("x-realtime".to_owned(), x_realtime);
+        document
+    }
+
+    #[test]
+    fn each_schema_x_realtime_names_that_the_components_lack_is_one_line_naming_it() {
+        let document = with_x_realtime(json!({
+            "path": "/api/v1/realtime",
+            "channels": [
+                { "name": "market:{symbol}", "events": ["Fixture", "MissingEvent"] },
+                { "name": "trends", "events": ["MissingEvent"] },
+            ],
+            "clientFrames": ["MissingFrame", "Fixture"],
+            "closeCodes": [{ "code": 1001, "meaning": "the server is shutting down" }],
+            "errorCodes": [],
+        }));
+
+        assert_eq!(
+            metadata_problems(&document),
+            [
+                "x-realtime names the schema MissingEvent, which components.schemas lacks",
+                "x-realtime names the schema MissingFrame, which components.schemas lacks",
+            ]
+        );
+    }
+
+    #[test]
+    fn an_x_realtime_that_is_not_a_realtime_description_is_one_line() {
+        let channels_not_a_list = json!({
+            "path": "/api/v1/realtime",
+            "channels": "market:{symbol}",
+            "clientFrames": [],
+            "closeCodes": [],
+            "errorCodes": [],
+        });
+        for x_realtime in [json!("RealtimeEvent"), json!({}), channels_not_a_list] {
+            let document = with_x_realtime(x_realtime.clone());
+
+            assert_eq!(
+                metadata_problems(&document),
+                ["x-realtime is not a realtime description"],
+                "{x_realtime}"
+            );
         }
     }
 

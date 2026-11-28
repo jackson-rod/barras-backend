@@ -9,6 +9,7 @@ mod code_guard;
 mod field_guard;
 mod health;
 mod http_metrics;
+mod realtime;
 mod request_log;
 mod route_guard;
 mod server;

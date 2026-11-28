@@ -19,6 +19,7 @@ use crate::extract::{camel_case, is_json};
 use crate::internal::InternalApp;
 use crate::middleware::MatchedRoute;
 use crate::openapi::{X_COMMON_ERROR_CODES, X_ERROR_CODES, operations};
+use crate::realtime::{RealtimeDescription, X_REALTIME};
 
 /// Each code of `x-common-error-codes` with the status the adapter answers it at: any route can
 /// give these answers, so no operation documents them. Pairs rather than a list of statuses, so
@@ -47,7 +48,9 @@ const COMMON_ANSWERS: [(&str, u16); 9] = [
 /// `x-common-error-codes` lists, or whose status the operation documents neither as itself,
 /// nor as its range such as `4XX`, nor with `default`, unless the answer is a common code at
 /// its own status, such as `REQUEST_TIMEOUT` at 503: the document would otherwise hide from the
-/// app an answer it must handle.
+/// app an answer it must handle. The upgrade route, which no operation describes, may answer
+/// an error envelope only with a code that the `errorCodes` of `x-realtime` or
+/// `x-common-error-codes` lists.
 ///
 /// And it fails the test when a validation failure has a key in `error.fields` with a name
 /// that holds `_`, a Rust name where every JSON name is camelCase (spec §4.2), or, answered to
@@ -89,11 +92,8 @@ impl TestClient {
         let (parts, body) = response.into_parts();
         let body = to_bytes(body, usize::MAX).await.unwrap();
         let response = TestResponse::new(parts, body);
-        if let (Some(served), Some(document)) = (response.matched_route(), &self.document)
-            && !document.is_upgrade(served)
-        {
-            let operation = document.operation(served);
-            document.hold_the_error(served, operation, &response);
+        if let (Some(served), Some(document)) = (response.matched_route(), &self.document) {
+            document.hold(served, &response);
         }
         hold_the_keys(&response, sent.as_ref(), &parameters);
         response
@@ -106,8 +106,15 @@ struct Documented {
     operations: BTreeMap<(String, String), DocumentedErrors>,
     /// `x-common-error-codes`: the codes any route can answer.
     common_codes: BTreeSet<String>,
-    /// The path of the app's upgrade route, which no operation describes.
-    upgrade_path: Option<String>,
+    /// The app's upgrade route, which no operation describes.
+    upgrade: Option<UpgradeRoute>,
+}
+
+/// What the document says of the app's upgrade route.
+struct UpgradeRoute {
+    path: String,
+    /// The `errorCodes` of `x-realtime`: the codes of the upgrade request's own answers.
+    codes: BTreeSet<String>,
 }
 
 /// What an operation documents of its error answers.
@@ -130,16 +137,50 @@ impl Documented {
                 ((method.to_owned(), path.to_owned()), errors)
             })
             .collect();
+        let upgrade = upgrade_path.map(|path| UpgradeRoute {
+            path: path.to_owned(),
+            codes: upgrade_codes(document),
+        });
         Self {
             operations,
             common_codes: codes_at(document.extensions.as_ref(), X_COMMON_ERROR_CODES),
-            upgrade_path: upgrade_path.map(str::to_owned),
+            upgrade,
         }
     }
 
-    /// Whether the upgrade route `served` the request, by any of its methods.
-    fn is_upgrade(&self, served: &MatchedRoute) -> bool {
-        self.upgrade_path.as_deref() == Some(served.template.as_str())
+    /// Holds `response` to what the document says of the route that `served` the request: the
+    /// upgrade route, by any of its methods, or the operation of that method and path.
+    fn hold(&self, served: &MatchedRoute, response: &TestResponse) {
+        match &self.upgrade {
+            Some(upgrade) if upgrade.path == served.template => {
+                self.hold_the_upgrade_error(served, upgrade, response);
+            }
+            _ => {
+                let operation = self.operation(served);
+                self.hold_the_error(served, operation, response);
+            }
+        }
+    }
+
+    /// When `response` is an error envelope, its code is one that `x-realtime` lists for the
+    /// upgrade route, or that the document lists for every route.
+    fn hold_the_upgrade_error(
+        &self,
+        served: &MatchedRoute,
+        upgrade: &UpgradeRoute,
+        response: &TestResponse,
+    ) {
+        let Some(code) = response.error_code() else {
+            return;
+        };
+        if !upgrade.codes.contains(&code) && !self.common_codes.contains(&code) {
+            panic!(
+                "{} {} answered {} {code}, a code that neither the errorCodes of {X_REALTIME} \
+                 nor {X_COMMON_ERROR_CODES} lists: give it to the realtime description among \
+                 the codes of the upgrade",
+                served.method, served.template, response.status
+            );
+        }
     }
 
     /// The operation that documents the route that `served` the request; the test fails when
@@ -191,6 +232,15 @@ impl Documented {
             );
         }
     }
+}
+
+/// The `errorCodes` of the `x-realtime` of `document`; none when it has no `x-realtime` it can
+/// read.
+fn upgrade_codes(document: &OpenApi) -> BTreeSet<String> {
+    RealtimeDescription::of(document)
+        .and_then(Result::ok)
+        .map(|described| described.error_codes.into_iter().collect())
+        .unwrap_or_default()
 }
 
 /// The codes listed at `key` of `extensions`; none when there is no such list.

@@ -7,7 +7,8 @@ use std::fmt;
 
 use axum::Router;
 use axum::routing::MethodRouter;
-use utoipa::openapi::OpenApi;
+use utoipa::openapi::schema::Schema;
+use utoipa::openapi::{OpenApi, RefOr};
 use utoipa_axum::router::OpenApiRouter;
 
 use crate::health::{HealthChecks, HealthProbe, health_routes};
@@ -15,6 +16,7 @@ use crate::internal::InternalApp;
 use crate::metrics::Metrics;
 use crate::middleware;
 use crate::openapi::{canonical_json, document_base};
+use crate::realtime::{RealtimeDescription, RealtimeEvents, document_events};
 use crate::router::ApiRouter;
 
 /// Every public route lives under it (ADR-0005).
@@ -46,6 +48,7 @@ impl HttpApp {
             routes: ApiRouter::new(),
             probes: Vec::new(),
             upgrades: Vec::new(),
+            realtime: Vec::new(),
             #[cfg(any(test, feature = "testing"))]
             undocumented: Router::new(),
         }
@@ -86,6 +89,8 @@ pub struct HttpAppBuilder {
     probes: Vec<HealthProbe>,
     /// Each upgrade route given, with its path: `build` refuses more than one.
     upgrades: Vec<(String, MethodRouter)>,
+    /// Each time the realtime events were given: `build` refuses more than one.
+    realtime: Vec<RealtimeEvents>,
     #[cfg(any(test, feature = "testing"))]
     undocumented: Router,
 }
@@ -113,6 +118,23 @@ impl HttpAppBuilder {
         self
     }
 
+    /// Documents the realtime gateway: `schemas`, those of the frames it sends and reads (each
+    /// type's `ToSchema::schemas`, then its own), join `components.schemas`, and `description`
+    /// the root of the document, as `x-realtime`. `build` refuses a schema name the document
+    /// holds with another shape, events given a second time, and a description whose path is
+    /// not the upgrade route's.
+    pub fn realtime_events(
+        mut self,
+        schemas: Vec<(String, RefOr<Schema>)>,
+        description: RealtimeDescription,
+    ) -> Self {
+        self.realtime.push(RealtimeEvents {
+            schemas,
+            description,
+        });
+        self
+    }
+
     /// Serves `route` at `path` under `/api/v1`, with the middleware of every route, and
     /// leaves it out of the document: the bad case the test client's route guard exists for.
     #[cfg(any(test, feature = "testing"))]
@@ -125,7 +147,7 @@ impl HttpAppBuilder {
 
     /// The app, or every problem `ApiRouter` recorded about a route the document cannot
     /// describe: an app that would serve such a route is not built. Once the routes have none,
-    /// the problems of the upgrade route.
+    /// the problems of the upgrade route and of the realtime events.
     pub fn build(self) -> Result<HttpApp, BuildError> {
         // One value for both ports, so that the public readiness route and the internal health
         // route share each run of the probes.
@@ -135,12 +157,23 @@ impl HttpAppBuilder {
             .into_router()
             .map_err(|problems| BuildError { problems })?;
         // Merging documents drops the top-level `info` and extensions, so the routes are nested
-        // into the base rather than the base merged into them.
-        let (router, document) = OpenApiRouter::with_openapi(document_base())
+        // into the base rather than the base merged into them, and the realtime events are
+        // added to the document once the routes are in it.
+        let (router, mut document) = OpenApiRouter::with_openapi(document_base())
             .nest(API_PREFIX, routes)
             .split_for_parts();
         let mut problems = Vec::new();
         let upgrade = one_upgrade_route(self.upgrades, &document, &mut problems);
+        let mut realtime = self.realtime.into_iter();
+        if let Some(events) = realtime.next() {
+            let upgrade_path = upgrade.as_ref().map(|(path, _)| path.as_str());
+            document_events(&mut document, events, upgrade_path, &mut problems);
+        }
+        for _ in realtime {
+            let problem =
+                "the realtime events are given a second time: the app documents them once";
+            problems.push(problem.to_owned());
+        }
         if !problems.is_empty() {
             return Err(BuildError { problems });
         }

@@ -80,6 +80,7 @@ mod internal;
 mod metrics;
 mod middleware;
 mod openapi;
+mod realtime;
 mod router;
 mod server;
 #[cfg(any(test, feature = "testing"))]
@@ -98,5 +99,6 @@ pub use metrics::{Metrics, MetricsError};
 #[cfg(any(test, feature = "testing"))]
 pub use middleware::MatchedRoute;
 pub use openapi::{COMMON_ERROR_CODES, canonical_json, metadata_problems};
+pub use realtime::{CloseCode, RealtimeChannel, RealtimeDescription};
 pub use router::{Access, ApiRouter};
 pub use server::{Listener, ServeError, bind, serve_api, serve_internal};
