@@ -14,8 +14,10 @@ serde_json.workspace = true
 thiserror.workspace = true
 # An event's time.
 time.workspace = true
-# The time limit of every command.
-tokio = { workspace = true, features = ["time"] }
+# The time limit of every command, and the pushes of the subscription's connection.
+tokio = { workspace = true, features = ["sync", "time"] }
+# What the fanout skips, and its subscription dropping and coming back.
+tracing.workspace = true
 # The crate redis-rs reads its URLs with, so that the rule of a Valkey URL reads the URL itself.
 url.workspace = true
 workspace-hack.workspace = true

@@ -7,7 +7,8 @@ use std::time::Duration;
 use redis::aio::{ConnectionManager, ConnectionManagerConfig};
 use redis::{Client, Cmd, FromRedisValue, ScriptInvocation};
 
-use crate::{EventLog, ValkeyError, ValkeyUnavailable, ValkeyUrl};
+use crate::fanout::{publish_tick, publish_trend};
+use crate::{EventLog, Fanout, Tick, Trend, ValkeyError, ValkeyUnavailable, ValkeyUrl};
 
 /// How long every command may take, waiting for a connection included. redis-rs makes a command
 /// wait while it reconnects, up to 9.5 seconds with its defaults, so the adapter gives up first
@@ -17,11 +18,14 @@ pub(crate) const COMMAND_LIMIT: Duration = Duration::from_secs(1);
 /// The client of one Valkey, from one URL. It connects to nothing when it is built, so that
 /// `barras-api` serves while Valkey is down; its connection for commands opens on the first
 /// command, and reconnects on its own after Valkey drops it. Every command gives up after one
-/// second, waiting for a connection included.
+/// second, waiting for a connection included. The node's subscription has a connection of its
+/// own ([`fanout`](Self::fanout)).
 ///
 /// Cloning shares the connection. It has no `Debug` of the driver's, which shows the user name.
 #[derive(Clone)]
 pub struct Valkey {
+    /// The driver's settings, from which the subscription's connection is made.
+    client: Client,
     commands: Commands,
 }
 
@@ -35,9 +39,10 @@ impl Valkey {
             // answer has the whole of the command's limit.
             .set_connection_timeout(Some(COMMAND_LIMIT))
             .set_response_timeout(Some(COMMAND_LIMIT));
-        let manager =
-            ConnectionManager::new_lazy_with_config(Client::open(url.connection_info())?, config)?;
+        let client = Client::open(url.connection_info())?;
+        let manager = ConnectionManager::new_lazy_with_config(client.clone(), config)?;
         Ok(Self {
+            client,
             commands: Commands { manager },
         })
     }
@@ -45,6 +50,24 @@ impl Valkey {
     /// The users' event streams, on this client's connection.
     pub fn event_log(&self) -> EventLog {
         EventLog::new(self.commands.clone())
+    }
+
+    /// A subscription to the realtime channels, on a connection of its own, which connects when
+    /// it is first awaited. A node takes one, and fans its messages out in memory (ADR-0011).
+    /// Like [`new`](Self::new), it must be called inside a tokio runtime, and fails only when
+    /// the driver refuses its own settings.
+    pub fn fanout(&self) -> Result<Fanout, ValkeyError> {
+        Fanout::new(self.client.clone())
+    }
+
+    /// Publishes `tick` to every node's fanout. The time is kept to the millisecond.
+    pub async fn publish_tick(&self, tick: &Tick) -> Result<(), ValkeyError> {
+        publish_tick(&self.commands, tick).await
+    }
+
+    /// Publishes `trend` to every node's fanout. The time is kept to the millisecond.
+    pub async fn publish_trend(&self, trend: &Trend) -> Result<(), ValkeyError> {
+        publish_trend(&self.commands, trend).await
     }
 
     /// Whether Valkey answers: one `PING`, which gives up after one second. Its error is a

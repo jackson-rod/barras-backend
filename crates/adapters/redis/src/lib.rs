@@ -11,6 +11,10 @@
 //!   about the last 1,000 for a day after the last one; an append announces itself on the
 //!   channel `barras:rt:user`, and a replay answers the events from an id, or why the client must
 //!   refetch instead ([`Replay`]).
+//! - [`Fanout`]: the node's one subscription to the channels `barras:rt:ticks`,
+//!   `barras:rt:trends` and `barras:rt:user`, which yields each message once and says when the
+//!   subscription is up again after Valkey dropped it; the client publishes ticks and trends to
+//!   it.
 //!
 //! Every command gives up after one second, waiting for a connection included (plan,
 //! refinement 1). Its error ([`ValkeyError`]) is a fixed sentence that quotes no value, with the
@@ -25,6 +29,7 @@
 mod client;
 mod error;
 mod event_log;
+mod fanout;
 mod valkey_url;
 mod wire;
 
@@ -33,6 +38,7 @@ pub use error::{ValkeyError, ValkeyUnavailable};
 pub use event_log::{
     EventId, EventLog, NotAnEventId, Replay, ReplayStart, ResyncReason, StoredEvent, UserEvent,
 };
+pub use fanout::{Fanout, FanoutEvent, Tick, Trend};
 pub use valkey_url::{UrlProblem, ValkeyUrl};
 
 // Taken for its features, not code; named so that cargo never reports it as an unused dependency.

@@ -7,6 +7,12 @@ use time::OffsetDateTime;
 /// (spec §7).
 pub(crate) const USER_CHANNEL: &str = "barras:rt:user";
 
+/// The channel of the instruments' ticks.
+pub(crate) const TICKS_CHANNEL: &str = "barras:rt:ticks";
+
+/// The channel of the changes of the trends' ranking.
+pub(crate) const TRENDS_CHANNEL: &str = "barras:rt:trends";
+
 /// `at` in whole milliseconds since the Unix epoch, rounded down, so that a time before the epoch
 /// keeps its millisecond too.
 pub(crate) fn ms_of(at: OffsetDateTime) -> i64 {
