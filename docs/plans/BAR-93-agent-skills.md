@@ -21,7 +21,18 @@ From the spike (appendix A, 2026-11-28):
 2. **Spec §7.3, the files are listed for the tools.** The recipe hands the three tools the production sources by name, 85 files today (A.3). Left to walk the tree, crapper and dryer skip every `tests` folder, but mutator skips one only at the top of the repository, so it would mutate the integration tests of every crate.
 3. **Spec §7.3, the shared target folder.** mutator's workers link every file of the repository except `target/` (A.5). Without `CARGO_TARGET_DIR`, each worker would build every dependency from scratch. The recipe sets it to the repository's own `target/` unless the developer already set one, so the mutants reuse the dependencies a normal build compiled.
 4. **Spec §7.2, no stored credential.** uv fetches the three tools with git over HTTPS. The repositories are public, so the recipes run uv with an empty `credential.helper` and `GIT_TERMINAL_PROMPT=0`: the fetch never reads a credential the machine stores, nor asks for one.
-5. **Spec §7.3, the time it takes.** Measured on the owner's Mac (A.4): crapper 4.6 seconds over the 85 files, the grammar download included; dryer under a second; mutator 7 seconds for `crates/kernel/src/page.rs` (9 mutants) and, for the 378 mutants of the workspace, the time of A.4. The README says what to expect.
+5. **Spec §7.3, the time it takes.** Measured on the owner's Mac (A.4): crapper 4.6 seconds over the 85 files, the grammar download included; dryer under a second; mutator 7 seconds for `crates/kernel/src/page.rs` (9 mutants) and about nine minutes for the 215 mutants outside `crates/xtask` (refinement 6). The README says what to expect.
+6. **Spec §7.3, mutation leaves `crates/xtask` out.** mutator's workers never link an entry named `coverage`, nor `build`, `out` or `dist`, at any depth (A.5), and `crates/xtask/src/coverage/` is a folder of xtask's source. So in a worker xtask does not compile, and every xtask file fails before its first mutant, which stops the run with exit 2. The recipe hands mutator the production sources minus `crates/xtask/`; crapper and dryer still read all of them. xtask is the repository's own check tool, not product code, and its tests stay held by the coverage bars. No other production folder has one of those names today; a test in Task 2 is not worth it, but the recipe's comment names the rule so that a new folder called `build` or `out` is understood.
+
+From the reviews of Task 1 (2026-11-29):
+
+7. **Spec §6, the template.** Evidence opens with a comment saying the text is public, and that editing it later does not erase it, so it never holds a token, a password, a database URL, a `.env` value or anyone's personal data: a pull request's description is mailed to watchers, kept in its edit history, and printed in the log of every CI run that checks it. The Door comment names deleting data as a one-way door too, as the `pr` skill does. The test takes the four boxes from the Definition of done section, holds the whole template to four boxes, and also runs `check-pr` on the template with CRLF line endings, the way GitHub stores a description.
+
+From the review of Task 3 (2026-11-29):
+
+8. **Spec §5.2, who opens the pull request.** Spec §4.2 lets an agent push or open a pull request when the owner asks in that conversation, as ADR-0018 does; §5.2 said an agent never opens one. Both skills now say what ADR-0018 says: no push and no pull request unless the owner asks in that conversation; the owner usually opens it in the browser, so the agent hands over the link, the title and the checked description.
+9. **Spec §5.2, the description handed over.** The `pr` skill removes the template's HTML comments from the description it hands over, since a squash merge may take the description as the commit's body, and repeats the template's warning against pasting secrets into Evidence (refinement 7).
+10. **If this ADR is renumbered** (spec §3.2), the skills and their credits cite ADR-0032 in plain text: the rename searches the whole tree for `ADR-0032` and `0032-`, not only the links.
 
 ## Task 1: The pull request template and its test
 
@@ -42,7 +53,7 @@ Files: `tools/quality/pyproject.toml`, `tools/quality/.python-version`, `tools/q
 4. `just quality [paths…]`, after `test-cov`:
    - the production sources as spec §7.3 defines them, from `git ls-files`; given paths, only those files and the ones under the folders named, failing on a path under which there is none;
    - the manifest's version checked against the installed package's;
-   - `crapper --use-existing-coverage`, `dryer --threshold 0.8` and `mutator --use-existing-coverage` on those files, through `uv run --locked --project tools/quality`, with the manifest, the cache folder (refinement 1), the shared target folder (refinement 3) and the credential settings (refinement 4);
+   - `crapper --use-existing-coverage` and `dryer --threshold 0.8` on those files, and `mutator --use-existing-coverage` on those outside `crates/xtask/` (refinement 6), skipped with a line that says why when none is left, through `uv run --locked --project tools/quality`, with the manifest, the cache folder (refinement 1), the shared target folder (refinement 3) and the credential settings (refinement 4);
    - mutator's exit 3, survivors, counts as a written report; any other failure of a tool fails the recipe.
 5. Run `just setup`'s new lines, then `just quality crates/kernel`, `just quality crates/kernel/src/page.rs` and `just quality nowhere` (which must fail naming the path), and keep the output for the Evidence.
 
@@ -115,6 +126,8 @@ mutator = { git = "https://github.com/unclebob/mutator", rev = "264dc965fa79b609
 - The manifest of v1.28.0 is 29,981 bytes, SHA-256 `4a3dd08e2c47b92036de4d4aee2a5bf990faa9ccbcbfadded6f869b074c524b1`. Bundles: macOS arm64 26.7 MB, macOS x86_64 22.8 MB, Linux x86_64 23.7 MB, Linux aarch64 23.0 MB.
 - The cache sits under `TREE_SITTER_LANGUAGE_PACK_CACHE_DIR`, or the platform's cache folder, as `tree-sitter-language-pack/v<version>/` with `manifest.json`, `bundles/` and `libs/`. A library already in `libs/` is loaded with no check and no network, and a cached `manifest.json` of the same version is read before the URL: hence a cache folder of the repository's own.
 - With the manifest as a `file://` URL and a fresh cache, the first crapper run downloaded the macOS arm64 bundle, checked it, and extracted `libtree_sitter_rust_orchard.dylib`; the cache held 28 MB.
+- A copy of the manifest with a wrong SHA-256 for the macOS arm64 bundle made the download fail with `ChecksumMismatchError: … expected 0000…, got 4609cff6…`, and nothing was extracted.
+- A cache folder with mode 0755 works: the package creates its own `tree-sitter-language-pack/` inside it with mode 0700.
 - Version 0.13.0 bundles every grammar in a 33 MB wheel, but has no `download` function, which crapper and dryer import.
 
 ### A.3 The files
@@ -127,13 +140,14 @@ mutator = { git = "https://github.com/unclebob/mutator", rev = "264dc965fa79b609
 - crapper over the 85 files with the coverage of `just test-cov`: exit 0 in 4.6 seconds, the grammar download included; a table, worst first, and `.metrics/crap.edn`.
 - dryer at 0.8 over the 85 files: exit 0 in 0.85 seconds; 41 pairs, and `.metrics/dry.edn`.
 - mutator on `crates/kernel/src/page.rs`: 9 mutants, 9 killed, exit 0, in 7.3 seconds, each mutant judged by `cargo test` in `crates/kernel`; `.metrics/mutate/barras_kernel/page/*.edn`.
-- mutator on the 85 files: the full run's time and outcome are added here when it ends.
+- mutator on the 85 files: 9 minutes 10 seconds, exit 2. Outside `crates/xtask`: 215 mutants, 208 killed, 7 survived, 96.7%. The survivors: 4 in `crates/adapters/http/src/testing/test_client.rs`, 2 in `crates/adapters/http/src/server.rs`, 1 in `crates/bootstrap/src/runtime.rs`. Every xtask file failed in its worker before any mutant, with `error[E0583]: file not found for module source` and `sources` in `crates/xtask/src/coverage.rs` (A.5, refinement 6), and that failure gave the exit 2. Other work shared the machine during the run, so the time is an upper bound.
 
 ### A.5 mutator's workers
 
-- Each worker is `target/mutation-workers/run-<uuid>/worker-<n>`: the mutated file a private copy, every other entry a link to the repository, `target` excepted. The baseline runs once in the repository, then once in a worker on the unmutated copy.
+- Each worker is `target/mutation-workers/run-<uuid>/worker-<n>`: the mutated file a private copy, every other entry a link to the repository. The baseline runs once in the repository, then once in a worker on the unmutated copy.
+- The entries never linked, at any depth (`SKIP_LINK` in `src/mutator/workers.py`): `.git`, `.hg`, `.svn`, `.idea`, `.venv`, `venv`, `target`, `dist`, `build`, `out`, `coverage`, `.metrics`, `__pycache__`, `.pytest_cache`, `.mypy_cache`, `.clj-kondo`, `.gradle`, `.build`, `.swiftpm`, `DerivedData`. A worker therefore has no `.git` either.
 - A test command given with `--test-command` runs from the repository's root; the default for Rust runs `cargo test` in the folder of the nearest `Cargo.toml`, the crate's own. The recipe keeps the default: from the root, `cargo test` would test only the default members, which leave out `xtask`.
 
 ### A.6 Two checkouts, one target folder
 
-- `just test-cov` in the copy, with the `CARGO_TARGET_DIR` this worktree also used, ran all 867 tests and wrote `lcov.info`, but `check-coverage` failed: the report named no line of `apps/api/src/cli.rs`, which only the process tests reach. The likely cause is that two workspaces with the same package names had built into one target folder; the check of this cause is added here when it ends. The plan's runs give this worktree a target folder of its own.
+- `just test-cov` in the copy, with the `CARGO_TARGET_DIR` this worktree also used, ran all 867 tests and wrote `lcov.info`, but `check-coverage` failed: the report named no line of `apps/api/src/cli.rs`, which only the process tests reach. Two workspaces with the same package names had built into one target folder: run again with a target folder of its own, `just test-cov` in the same copy passed in 50 seconds, every crate over its bar, 96.8% in total. The plan's runs give this worktree a target folder of its own.
