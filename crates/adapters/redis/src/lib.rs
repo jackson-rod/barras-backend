@@ -5,7 +5,12 @@
 //!
 //! It holds the rule a Valkey URL follows ([`ValkeyUrl`]), and the client built from one
 //! ([`Valkey`]), which connects to nothing until a command needs it, so that `barras-api` serves
-//! while Valkey is down, and whose readiness check is one `PING`.
+//! while Valkey is down, and whose readiness check is one `PING`. From the client come:
+//!
+//! - [`EventLog`]: each user's events in a capped stream, `barras:rt:user:{id}`, which keeps
+//!   about the last 1,000 for a day after the last one; an append announces itself on the
+//!   channel `barras:rt:user`, and a replay answers the events from an id, or why the client must
+//!   refetch instead ([`Replay`]).
 //!
 //! Every command gives up after one second, waiting for a connection included (plan,
 //! refinement 1). Its error ([`ValkeyError`]) is a fixed sentence that quotes no value, with the
@@ -19,10 +24,15 @@
 
 mod client;
 mod error;
+mod event_log;
 mod valkey_url;
+mod wire;
 
 pub use client::Valkey;
 pub use error::{ValkeyError, ValkeyUnavailable};
+pub use event_log::{
+    EventId, EventLog, NotAnEventId, Replay, ReplayStart, ResyncReason, StoredEvent, UserEvent,
+};
 pub use valkey_url::{UrlProblem, ValkeyUrl};
 
 // Taken for its features, not code; named so that cargo never reports it as an unused dependency.

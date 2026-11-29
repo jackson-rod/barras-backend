@@ -4,7 +4,7 @@
 use std::error::Error as StdError;
 use std::fmt;
 
-use redis::{ErrorKind, RedisError};
+use redis::{ErrorKind, ParsingError, RedisError};
 use thiserror::Error;
 
 /// Why a command to Valkey failed. The sentence is fixed and quotes no value; the driver's error,
@@ -29,6 +29,32 @@ pub enum ValkeyError {
     /// The driver failed before anything reached Valkey.
     #[error("the Valkey client failed")]
     ClientFailed(#[source] RedisError),
+}
+
+impl ValkeyError {
+    /// An answer this adapter cannot read, for the reason given: a fixed phrase of its own, which
+    /// quotes nothing of the answer.
+    pub(crate) fn unreadable(reason: &'static str) -> Self {
+        Self::Unreadable(Box::new(UnexpectedAnswer(reason)))
+    }
+}
+
+/// What in an answer the adapter could not read, in a phrase of its own.
+#[derive(Debug)]
+struct UnexpectedAnswer(&'static str);
+
+impl fmt::Display for UnexpectedAnswer {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.0)
+    }
+}
+
+impl StdError for UnexpectedAnswer {}
+
+impl From<ParsingError> for ValkeyError {
+    fn from(error: ParsingError) -> Self {
+        Self::Unreadable(Box::new(error))
+    }
 }
 
 impl From<RedisError> for ValkeyError {
@@ -135,6 +161,7 @@ mod tests {
             ))
             .into(),
             RedisError::from((ErrorKind::UnexpectedReturnType, "type", SECRET.to_owned())).into(),
+            ValkeyError::unreadable("the reply was not a list"),
             RedisError::from((ErrorKind::InvalidClientConfig, "config", SECRET.to_owned())).into(),
         ]
     }
@@ -161,6 +188,7 @@ mod tests {
                     code: Some("NOPERM".to_owned())
                 },
                 ValkeyUnavailable::Refused { code: None },
+                ValkeyUnavailable::ProtocolViolated,
                 ValkeyUnavailable::ProtocolViolated,
                 ValkeyUnavailable::ClientFailed,
             ]
@@ -217,12 +245,18 @@ mod tests {
                 "Valkey refused the command",
                 "Valkey refused the command",
                 "Valkey answered what the adapter cannot read",
+                "Valkey answered what the adapter cannot read",
                 "the Valkey client failed",
             ]
         );
         for error in &every_kind_of_error()[1..] {
             assert!(error.source().is_some(), "{error:?}");
         }
+        let unreadable = ValkeyError::unreadable("the reply was not a list");
+        assert_eq!(
+            unreadable.source().unwrap().to_string(),
+            "the reply was not a list"
+        );
     }
 
     #[test]

@@ -5,9 +5,9 @@ use std::fmt;
 use std::time::Duration;
 
 use redis::aio::{ConnectionManager, ConnectionManagerConfig};
-use redis::{Client, Cmd, FromRedisValue};
+use redis::{Client, Cmd, FromRedisValue, ScriptInvocation};
 
-use crate::{ValkeyError, ValkeyUnavailable, ValkeyUrl};
+use crate::{EventLog, ValkeyError, ValkeyUnavailable, ValkeyUrl};
 
 /// How long every command may take, waiting for a connection included. redis-rs makes a command
 /// wait while it reconnects, up to 9.5 seconds with its defaults, so the adapter gives up first
@@ -40,6 +40,11 @@ impl Valkey {
         Ok(Self {
             commands: Commands { manager },
         })
+    }
+
+    /// The users' event streams, on this client's connection.
+    pub fn event_log(&self) -> EventLog {
+        EventLog::new(self.commands.clone())
     }
 
     /// Whether Valkey answers: one `PING`, which gives up after one second. Its error is a
@@ -75,6 +80,19 @@ impl Commands {
     pub(crate) async fn query<T: FromRedisValue>(&self, command: &Cmd) -> Result<T, ValkeyError> {
         let mut manager = self.manager.clone();
         match tokio::time::timeout(COMMAND_LIMIT, command.query_async(&mut manager)).await {
+            Ok(answer) => Ok(answer?),
+            Err(_) => Err(ValkeyError::NoAnswerInTime),
+        }
+    }
+
+    /// The answer to the script `invocation`, read as `T`. The script is sent by its hash, and
+    /// loaded again when Valkey has lost it, as after a restart: both within the limit.
+    pub(crate) async fn invoke<T: FromRedisValue>(
+        &self,
+        invocation: &ScriptInvocation<'_>,
+    ) -> Result<T, ValkeyError> {
+        let mut manager = self.manager.clone();
+        match tokio::time::timeout(COMMAND_LIMIT, invocation.invoke_async(&mut manager)).await {
             Ok(answer) => Ok(answer?),
             Err(_) => Err(ValkeyError::NoAnswerInTime),
         }

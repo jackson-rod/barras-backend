@@ -49,8 +49,8 @@ log = { version = "0.4.35", default-features = false }
 proc-macro2 = { version = "1.0.107", default-features = false }
 prometheus = { version = "0.14.0", default-features = false }
 # Valkey, through redis-rs (BAR-5 spec §3.2): its connection manager, which reconnects on its own,
-# on tokio; only what the redis adapter uses.
-redis = { version = "1.8.3", default-features = false, features = ["connection-manager", "tokio-comp"] }
+# on tokio, Lua scripts and the replies of streams; only what the redis adapter uses.
+redis = { version = "1.8.3", default-features = false, features = ["connection-manager", "script", "streams", "tokio-comp"] }
 regex = "1.13.1"
 rust_decimal = { version = "1.43.0", default-features = false }
 serde = "1.0.229"
