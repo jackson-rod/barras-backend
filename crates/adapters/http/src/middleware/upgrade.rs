@@ -1,41 +1,29 @@
-//! A request that asks for a websocket upgrade loses `Accept-Encoding` before the compression
-//! layer reads it (plan, refinement 2). Its answer is a 101, which has no body to encode, and
-//! when that header refuses every encoding, tower-http 0.7.1 turns the 101 into a 406 after the
-//! handler has run, and hyper still upgrades the connection: the gateway would start a session
-//! on a socket the client has given up.
+//! A request that carries an `Upgrade` header loses `Accept-Encoding` before the compression
+//! layer reads it (plan, refinement 2). The answer to an upgrade is a 101, which has no body to
+//! encode, and when that header refuses every encoding, tower-http 0.7.1 turns the 101 into a
+//! 406 after the handler has run, and hyper still upgrades the connection: a session would run
+//! behind an answer the stack logged and counted as a refusal.
+//!
+//! The test is hyper's own, not the websocket handshake's: hyper 1.12 sets up an upgrade for
+//! every request with an `Upgrade` header, whatever its value, and axum 0.8.9's extractor takes
+//! any first `Connection` value that holds `upgrade`, as `Upgraded` and `x-upgrade` do. A
+//! narrower test would leave requests that still upgrade behind a 406.
 
-use axum::http::header::{ACCEPT_ENCODING, CONNECTION, UPGRADE};
-use axum::http::{HeaderMap, HeaderName, Request};
+use axum::http::Request;
+use axum::http::header::{ACCEPT_ENCODING, UPGRADE};
 
-/// `request` without `Accept-Encoding` when it asks for a websocket upgrade; as it came
+/// `request` without `Accept-Encoding` when it carries an `Upgrade` header; as it came
 /// otherwise.
 pub(super) fn drop_accept_encoding_of_upgrades<B>(mut request: Request<B>) -> Request<B> {
-    if asks_for_websocket(request.headers()) {
+    if request.headers().contains_key(UPGRADE) {
         request.headers_mut().remove(ACCEPT_ENCODING);
     }
     request
 }
 
-/// Whether `headers` ask for a websocket upgrade: `Connection` lists `upgrade` and `Upgrade`
-/// lists `websocket`, in any case (RFC 6455 §4.2.1).
-fn asks_for_websocket(headers: &HeaderMap) -> bool {
-    lists(headers, &CONNECTION, "upgrade") && lists(headers, &UPGRADE, "websocket")
-}
-
-/// Whether a header `name` of `headers` lists `token` among its comma-separated values, in any
-/// case.
-fn lists(headers: &HeaderMap, name: &HeaderName, token: &str) -> bool {
-    headers.get_all(name).iter().any(|value| {
-        value
-            .as_bytes()
-            .split(|&byte| byte == b',')
-            .any(|listed| listed.trim_ascii().eq_ignore_ascii_case(token.as_bytes()))
-    })
-}
-
 #[cfg(test)]
 mod tests {
-    use axum::http::HeaderValue;
+    use axum::http::{HeaderMap, HeaderName, HeaderValue};
 
     use super::*;
 
@@ -49,48 +37,67 @@ mod tests {
         headers
     }
 
+    /// Whether a request with the headers `lines` and an `Accept-Encoding` that refuses every
+    /// encoding reaches compression without that header.
+    fn loses_its_accept_encoding(lines: &[(&str, &[u8])]) -> bool {
+        let mut request = Request::new(());
+        *request.headers_mut() = headers(lines);
+        let refusal = HeaderValue::from_static("identity;q=0");
+        request.headers_mut().append(ACCEPT_ENCODING, refusal);
+
+        let request = drop_accept_encoding_of_upgrades(request);
+
+        !request.headers().contains_key(ACCEPT_ENCODING)
+    }
+
+    // hyper 1.12 sets up an upgrade for every request with an `Upgrade` header, and axum 0.8.9's
+    // extractor takes any first `Connection` value that holds `upgrade`, as `upgraded` does.
     #[test]
-    fn an_upgrade_to_websocket_is_asked_for_in_any_case_among_other_tokens() {
-        let asking: [&[(&str, &[u8])]; 5] = [
+    fn a_request_with_an_upgrade_header_loses_its_accept_encoding_whatever_its_values() {
+        let asking: [&[(&str, &[u8])]; 11] = [
             &[("connection", b"upgrade"), ("upgrade", b"websocket")],
             &[("connection", b"Upgrade"), ("upgrade", b"WebSocket")],
+            &[("connection", b"upgraded"), ("upgrade", b"websocket")],
             &[
-                ("connection", b"keep-alive, Upgrade"),
+                ("connection", b"Upgraded, close"),
                 ("upgrade", b"websocket"),
             ],
             &[
-                ("connection", b" UPGRADE ,close"),
-                ("upgrade", b"h2c, websocket"),
-            ],
-            &[
-                ("connection", b"keep-alive"),
-                ("connection", b"upgrade"),
+                ("connection", b"keep-alive upgrade, close"),
                 ("upgrade", b"websocket"),
             ],
+            &[
+                ("connection", b"close, x-upgrade"),
+                ("upgrade", b"websocket"),
+            ],
+            &[("connection", b"keep-alive"), ("upgrade", b"websocket")],
+            &[("upgrade", b"websocket")],
+            &[("connection", b"upgrade"), ("upgrade", b"h2c")],
+            &[("upgrade", b"")],
+            &[("connection", b"upgrade\xff"), ("upgrade", b"\xff")],
         ];
         for lines in asking {
-            assert!(asks_for_websocket(&headers(lines)), "{lines:?}");
+            assert!(loses_its_accept_encoding(lines), "{:?}", headers(lines));
         }
     }
 
     #[test]
-    fn anything_else_asks_for_no_websocket_upgrade() {
-        let other: [&[(&str, &[u8])]; 7] = [
+    fn a_request_without_an_upgrade_header_keeps_its_accept_encoding() {
+        let other: [&[(&str, &[u8])]; 3] = [
             &[],
             &[("connection", b"upgrade")],
-            &[("upgrade", b"websocket")],
-            &[("connection", b"keep-alive"), ("upgrade", b"websocket")],
-            &[("connection", b"upgrade"), ("upgrade", b"h2c")],
-            &[("connection", b"upgraded"), ("upgrade", b"websocket")],
-            &[("connection", b"upgrade\xff"), ("upgrade", b"websocket")],
+            &[
+                ("connection", b"keep-alive, Upgrade"),
+                ("sec-websocket-version", b"13"),
+            ],
         ];
         for lines in other {
-            assert!(!asks_for_websocket(&headers(lines)), "{lines:?}");
+            assert!(!loses_its_accept_encoding(lines), "{:?}", headers(lines));
         }
     }
 
     #[test]
-    fn only_a_websocket_upgrade_loses_its_accept_encoding() {
+    fn an_upgrade_loses_every_accept_encoding_and_nothing_else() {
         let encodings: [(&str, &[u8]); 2] = [
             ("accept-encoding", b"identity;q=0"),
             ("accept-encoding", b"*;q=0"),

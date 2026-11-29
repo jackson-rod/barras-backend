@@ -11,10 +11,11 @@ use std::time::Duration;
 
 use axum::body::Body;
 use axum::extract::Request;
-use axum::http::StatusCode;
-use axum::http::header::{CONNECTION, UPGRADE};
+use axum::http::header::{CONNECTION, SEC_WEBSOCKET_KEY, SEC_WEBSOCKET_VERSION, UPGRADE};
+use axum::http::{HeaderValue, Method, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
+use hyper::upgrade::OnUpgrade;
 use hyper_util::rt::TokioIo;
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -33,13 +34,40 @@ const DOOR: &str = "/api/v1/realtime";
 /// The headers with which a client asks for a websocket upgrade.
 const ASKS_FOR_WEBSOCKET: &str = "Connection: Upgrade\r\nUpgrade: websocket\r\n";
 
-/// The door of these tests, as the gateway's handler behaves on the wire: a request that asks
-/// for an upgrade gets a 101, then has every byte it sends echoed back; any other gets the bare
-/// 400 that axum's websocket extractor answers, which the safety net makes an envelope.
+/// The status with which axum 0.8.9's websocket extractor (`WebSocketUpgrade`) refuses
+/// `request`; `None` for a request it takes. It takes a GET whose first `Connection` value holds
+/// `upgrade` anywhere, in any case, as `Upgraded` and `x-upgrade` do; whose first `Upgrade` value
+/// is `websocket`, in any case; with a `Sec-WebSocket-Key`, a first `Sec-WebSocket-Version` of
+/// `13`, and the connection's `OnUpgrade`, which only hyper gives.
+fn refusal_of(request: &Request) -> Option<StatusCode> {
+    let first = |name| request.headers().get(name).map(HeaderValue::as_bytes);
+    let is = |name, expected: &str| {
+        first(name).is_some_and(|value| value.eq_ignore_ascii_case(expected.as_bytes()))
+    };
+    let lists_upgrade = first(CONNECTION)
+        .and_then(|value| std::str::from_utf8(value).ok())
+        .is_some_and(|value| value.to_ascii_lowercase().contains("upgrade"));
+    let handshake = lists_upgrade
+        && is(UPGRADE, "websocket")
+        && first(SEC_WEBSOCKET_KEY).is_some()
+        && is(SEC_WEBSOCKET_VERSION, "13");
+    if request.method() != Method::GET {
+        Some(StatusCode::METHOD_NOT_ALLOWED)
+    } else if !handshake {
+        Some(StatusCode::BAD_REQUEST)
+    } else if request.extensions().get::<OnUpgrade>().is_none() {
+        Some(StatusCode::UPGRADE_REQUIRED)
+    } else {
+        None
+    }
+}
+
+/// The door of these tests, as the gateway's handler behaves on the wire: a request that axum's
+/// websocket extractor takes gets a 101, then has every byte it sends echoed back; any other
+/// gets the extractor's bare refusal, which the safety net makes an envelope.
 async fn echo(mut request: Request) -> Response {
-    if !request.headers().contains_key(UPGRADE) {
-        let refusal = "Connection header did not include 'upgrade'";
-        return (StatusCode::BAD_REQUEST, refusal).into_response();
+    if let Some(refusal) = refusal_of(&request) {
+        return refusal.into_response();
     }
     let upgrade = hyper::upgrade::on(&mut request);
     tokio::spawn(async move {
@@ -192,6 +220,31 @@ async fn an_upgrade_whose_accept_encoding_refuses_every_encoding_still_gets_its_
             );
             assert_eq!(echoed(&mut stream, "hello").await, "hello", "{refusal}");
         }
+    }
+}
+
+// axum's extractor takes any first `Connection` value that holds `upgrade`, and hyper upgrades
+// every request with an `Upgrade` header, so each of these is an upgrade. Behind a 406, the ones
+// with `close` would still get a working session (plan, appendix A.3).
+#[tokio::test]
+async fn an_upgrade_the_extractor_takes_gets_its_101_whatever_its_connection_header_says() {
+    let addr = served(app_with_door(fixture_metrics())).await;
+    let connections = [
+        "upgraded",
+        "Upgraded, close",
+        "keep-alive upgrade, close",
+        "close, x-upgrade",
+    ];
+
+    for connection in connections {
+        let request = handshake(&format!(
+            "Connection: {connection}\r\nUpgrade: websocket\r\nAccept-Encoding: identity;q=0\r\n"
+        ));
+
+        let (mut stream, head) = exchange(addr, &request).await;
+
+        assert!(head.starts_with("HTTP/1.1 101 "), "{connection}: {head}");
+        assert_eq!(echoed(&mut stream, "hello").await, "hello", "{connection}");
     }
 }
 
