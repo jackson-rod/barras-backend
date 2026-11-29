@@ -74,10 +74,14 @@
 //! to the app with [`HttpAppBuilder::realtime`], with the schemas of the gateway's frames and
 //! the [`RealtimeDescription`] that the document holds as `x-realtime`. The one call serves the
 //! route at the description's path, through the middleware of every route, and documents it,
-//! so neither comes without the other. Only GET and HEAD reach the route.
+//! so neither comes without the other. Only GET and HEAD reach the route. The server hands
+//! every request its peer's address, which a handler takes as `ConnectInfo<SocketAddr>`, and
+//! `TestClient` hands it the loopback address.
 //!
 //! ```
-//! use axum::extract::State;
+//! use std::net::SocketAddr;
+//!
+//! use axum::extract::{ConnectInfo, State};
 //! use axum::routing::get;
 //! use barras_adapter_http::{ApiError, HttpApp, RealtimeChannel, RealtimeDescription};
 //! use serde::Serialize;
@@ -93,8 +97,12 @@
 //! #[derive(Clone)]
 //! struct Gateway;
 //!
-//! // A real handler takes axum's `WebSocketUpgrade` and answers with its `on_upgrade`.
-//! async fn connect(State(_gateway): State<Gateway>) {}
+//! // A real handler also takes axum's `WebSocketUpgrade`, and answers with its `on_upgrade`.
+//! async fn connect(
+//!     State(_gateway): State<Gateway>,
+//!     ConnectInfo(_peer): ConnectInfo<SocketAddr>,
+//! ) {
+//! }
 //!
 //! let route = get(connect).with_state(Gateway);
 //! // Each type's own schema, after those it refers to.

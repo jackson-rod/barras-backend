@@ -2,9 +2,11 @@
 //! answers of a route, and a guard on the keys of a validation failure.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 
 use axum::Router;
 use axum::body::{Body, Bytes, to_bytes};
+use axum::extract::ConnectInfo;
 use axum::http::header::CONTENT_TYPE;
 use axum::http::response::Parts;
 use axum::http::{HeaderMap, HeaderName, HeaderValue, Method, Request};
@@ -38,10 +40,15 @@ const COMMON_ANSWERS: [(&str, u16); 9] = [
     (ApiError::UNSUPPORTED_MEDIA_TYPE, 415),
 ];
 
+/// The peer's address a request sent in process is handed, as the server hands each request
+/// its own: no connection carries it, so it comes from the loopback address, port 0.
+const IN_PROCESS_PEER: SocketAddr = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 0);
+
 /// Sends requests to an app in-process, through the whole stack of middleware, and fails the
 /// test when a route the OpenAPI document does not have served one, the realtime gateway's route
 /// aside: so any test that reaches a route registered around `ApiRouter::route` fails, naming
-/// it.
+/// it. Each request is handed the loopback address as its peer's, as the server hands each its
+/// peer's, so that a handler that reads it answers as it would on a socket.
 ///
 /// It also fails the test when a route the document has answers an error envelope whose
 /// `error.code` neither the operation's `x-error-codes` nor the document's
@@ -396,6 +403,7 @@ impl TestRequest {
         let mut request = Request::builder()
             .method(self.method)
             .uri(self.path)
+            .extension(ConnectInfo(IN_PROCESS_PEER))
             .body(body)
             .unwrap();
         *request.headers_mut() = self.headers;

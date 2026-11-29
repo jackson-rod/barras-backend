@@ -4,14 +4,15 @@
 //! id, is logged and counted under the route's path, and survives the request's time limit, even
 //! when `Accept-Encoding` refuses every encoding (plan, refinement 2). In process: what is not an
 //! upgrade gets an envelope, only GET and HEAD reach the route, and the route guard lets it
-//! through. And `build` refuses an app that cannot serve it as one route under `/api/v1`, with no
-//! parameter, beside the documented ones.
+//! through. On a socket and in process, its handler is handed the peer's address. And `build`
+//! refuses an app that cannot serve it as one route under `/api/v1`, with no parameter, beside the
+//! documented ones.
 
 use std::net::SocketAddr;
 use std::time::Duration;
 
 use axum::body::Body;
-use axum::extract::Request;
+use axum::extract::{ConnectInfo, Request};
 use axum::http::header::{CONNECTION, SEC_WEBSOCKET_KEY, SEC_WEBSOCKET_VERSION, UPGRADE};
 use axum::http::{HeaderValue, Method, StatusCode};
 use axum::response::{IntoResponse, Response};
@@ -34,6 +35,9 @@ const DOOR: &str = "/api/v1/realtime";
 
 /// The header with which the door of [`reached`] answers.
 const REACHED: &str = "x-fixture-reached";
+
+/// The header with which the door of [`peer`] answers.
+const PEER: &str = "x-fixture-peer";
 
 /// The headers with which a client asks for a websocket upgrade.
 const ASKS_FOR_WEBSOCKET: &str = "Connection: Upgrade\r\nUpgrade: websocket\r\n";
@@ -94,6 +98,12 @@ async fn reached() -> Response {
     ([(REACHED, "yes")], StatusCode::OK).into_response()
 }
 
+/// A door that answers with the peer's address it is handed, by which the gateway's rate limit
+/// counts connections (spec §6.1).
+async fn peer(ConnectInfo(peer): ConnectInfo<SocketAddr>) -> Response {
+    ([(PEER, peer.to_string())], StatusCode::OK).into_response()
+}
+
 /// What the gateway says of itself, its route at `path`: the path alone.
 fn described_at(path: &str) -> RealtimeDescription {
     RealtimeDescription {
@@ -110,6 +120,15 @@ fn app_with_door(metrics: Metrics) -> HttpApp {
     HttpApp::builder(metrics)
         .routes(fixture_routes())
         .realtime(get(echo), Vec::new(), described_at(DOOR))
+        .build()
+        .unwrap()
+}
+
+/// The fixture app, with the door of [`peer`].
+fn app_with_peer_door() -> HttpApp {
+    HttpApp::builder(fixture_metrics())
+        .routes(fixture_routes())
+        .realtime(get(peer), Vec::new(), described_at(DOOR))
         .build()
         .unwrap()
 }
@@ -299,6 +318,32 @@ async fn beside_the_realtime_route_a_route_the_document_lacks_still_fails_the_te
         .unwrap();
 
     TestClient::new(&app).get("/api/v1/hidden").await;
+}
+
+#[tokio::test]
+async fn on_a_socket_the_door_is_handed_the_address_of_the_peer() {
+    let addr = served(app_with_peer_door()).await;
+
+    let (stream, head) = exchange(
+        addr,
+        &format!("GET {DOOR} HTTP/1.1\r\nHost: barras\r\n\r\n"),
+    )
+    .await;
+
+    let peer = stream.local_addr().unwrap();
+    assert!(head.starts_with("HTTP/1.1 200 OK\r\n"), "{head}");
+    assert!(head.contains(&format!("\r\n{PEER}: {peer}\r\n")), "{head}");
+}
+
+// No connection carries a request sent in process, so the test client hands it one address.
+#[tokio::test]
+async fn in_process_the_door_is_handed_the_loopback_address() {
+    let client = TestClient::new(&app_with_peer_door());
+
+    let response = client.get(DOOR).await;
+
+    assert_eq!(response.status, 200);
+    assert_eq!(response.header(PEER), Some("127.0.0.1:0"));
 }
 
 #[tokio::test]
