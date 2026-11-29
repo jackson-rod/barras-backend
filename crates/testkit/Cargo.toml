@@ -8,8 +8,11 @@ publish.workspace = true
 [dependencies]
 # The JSON lines a binary logs outside `local`, parsed.
 serde_json.workspace = true
-# A Postgres container per test.
+# A Postgres container and a Valkey container per test.
 testcontainers.workspace = true
+# The wait for a Valkey container that starts again, without blocking the runtime the test's
+# own tasks run on.
+tokio = { workspace = true, features = ["time"] }
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["macros", "rt"] }
