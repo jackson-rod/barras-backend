@@ -6,7 +6,17 @@ rust-version.workspace = true
 publish.workspace = true
 
 [dependencies]
+redis.workspace = true
+thiserror.workspace = true
+# The time limit of every command.
+tokio = { workspace = true, features = ["time"] }
+# The crate redis-rs reads its URLs with, so that the rule of a Valkey URL reads the URL itself.
+url.workspace = true
 workspace-hack.workspace = true
+
+[dev-dependencies]
+barras-testkit.workspace = true
+tokio = { workspace = true, features = ["macros", "rt", "time"] }
 
 [lints]
 workspace = true

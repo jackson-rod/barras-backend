@@ -1,0 +1,96 @@
+//! The client: one URL, a connection for commands built without connecting, and the readiness
+//! check.
+
+use std::fmt;
+use std::time::Duration;
+
+use redis::aio::{ConnectionManager, ConnectionManagerConfig};
+use redis::{Client, Cmd, FromRedisValue};
+
+use crate::{ValkeyError, ValkeyUnavailable, ValkeyUrl};
+
+/// How long every command may take, waiting for a connection included. redis-rs makes a command
+/// wait while it reconnects, up to 9.5 seconds with its defaults, so the adapter gives up first
+/// (plan, refinement 1).
+pub(crate) const COMMAND_LIMIT: Duration = Duration::from_secs(1);
+
+/// The client of one Valkey, from one URL. It connects to nothing when it is built, so that
+/// `barras-api` serves while Valkey is down; its connection for commands opens on the first
+/// command, and reconnects on its own after Valkey drops it. Every command gives up after one
+/// second, waiting for a connection included.
+///
+/// Cloning shares the connection. It has no `Debug` of the driver's, which shows the user name.
+#[derive(Clone)]
+pub struct Valkey {
+    commands: Commands,
+}
+
+impl Valkey {
+    /// The client of `url`. It must be called inside a tokio runtime, where the connection keeps
+    /// a task that watches for the server dropping it. It fails only when the driver refuses its
+    /// own settings, which these are not.
+    pub fn new(url: &ValkeyUrl) -> Result<Self, ValkeyError> {
+        let config = ConnectionManagerConfig::new()
+            // redis-rs's defaults, written out so that an upgrade cannot change them unseen; an
+            // answer has the whole of the command's limit.
+            .set_connection_timeout(Some(COMMAND_LIMIT))
+            .set_response_timeout(Some(COMMAND_LIMIT));
+        let manager =
+            ConnectionManager::new_lazy_with_config(Client::open(url.connection_info())?, config)?;
+        Ok(Self {
+            commands: Commands { manager },
+        })
+    }
+
+    /// Whether Valkey answers: one `PING`, which gives up after one second. Its error is a
+    /// sentence of a fixed set.
+    pub async fn check(&self) -> Result<(), ValkeyUnavailable> {
+        let answer: String = self
+            .commands
+            .query(&redis::cmd("PING"))
+            .await
+            .map_err(|error| ValkeyUnavailable::from(&error))?;
+        if answer == "PONG" {
+            Ok(())
+        } else {
+            Err(ValkeyUnavailable::ProtocolViolated)
+        }
+    }
+}
+
+impl fmt::Debug for Valkey {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Valkey").finish_non_exhaustive()
+    }
+}
+
+/// The connection for commands, each limited to [`COMMAND_LIMIT`].
+#[derive(Clone)]
+pub(crate) struct Commands {
+    manager: ConnectionManager,
+}
+
+impl Commands {
+    /// The answer to `command`, read as `T`.
+    pub(crate) async fn query<T: FromRedisValue>(&self, command: &Cmd) -> Result<T, ValkeyError> {
+        let mut manager = self.manager.clone();
+        match tokio::time::timeout(COMMAND_LIMIT, command.query_async(&mut manager)).await {
+            Ok(answer) => Ok(answer?),
+            Err(_) => Err(ValkeyError::NoAnswerInTime),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn a_client_is_built_without_a_server() {
+        let url = ValkeyUrl::parse("redis://127.0.0.1:9").unwrap();
+
+        let valkey = Valkey::new(&url).unwrap();
+
+        assert_eq!(format!("{valkey:?}"), "Valkey { .. }");
+    }
+}

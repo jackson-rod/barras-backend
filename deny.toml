@@ -45,6 +45,9 @@ allow = [
     "ISC",
     "Unicode-3.0",
     "Zlib",
+    # The Boost Software License 1.0, permissive and OSI-approved: xxhash-rust's, a required
+    # dependency of redis-rs, the Valkey client (BAR-5 spec §3.2).
+    "BSL-1.0",
 ]
 
 # Our own crates are unpublished and carry no licence field.
