@@ -8,7 +8,10 @@ use redis::aio::{ConnectionManager, ConnectionManagerConfig};
 use redis::{Client, Cmd, FromRedisValue, ScriptInvocation};
 
 use crate::fanout::{publish_tick, publish_trend};
-use crate::{EventLog, Fanout, Tick, Trend, ValkeyError, ValkeyUnavailable, ValkeyUrl};
+use crate::{
+    EventLog, Fanout, LatestValues, Limit, RateLimiter, Tick, Trend, ValkeyError,
+    ValkeyUnavailable, ValkeyUrl,
+};
 
 /// How long every command may take, waiting for a connection included. redis-rs makes a command
 /// wait while it reconnects, up to 9.5 seconds with its defaults, so the adapter gives up first
@@ -50,6 +53,17 @@ impl Valkey {
     /// The users' event streams, on this client's connection.
     pub fn event_log(&self) -> EventLog {
         EventLog::new(self.commands.clone())
+    }
+
+    /// The latest values, such as the instruments' last quotes, on this client's connection.
+    pub fn latest_values(&self) -> LatestValues {
+        LatestValues::new(self.commands.clone())
+    }
+
+    /// The rate limiter of `scope`, a fixed name of the caller's own without `:`, such as
+    /// `connect`, which allows each key `limit`, on this client's connection.
+    pub fn rate_limiter(&self, scope: &'static str, limit: Limit) -> RateLimiter {
+        RateLimiter::new(self.commands.clone(), scope, limit)
     }
 
     /// A subscription to the realtime channels, on a connection of its own, which connects when

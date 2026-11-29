@@ -15,6 +15,11 @@
 //!   `barras:rt:trends` and `barras:rt:user`, which yields each message once and says when the
 //!   subscription is up again after Valkey dropped it; the client publishes ticks and trends to
 //!   it.
+//! - [`LatestValues`], the cache: the latest value of a key, such as an instrument's last quote at
+//!   `barras:rt:quote:{symbol}` ([`ValueKey`]), kept for a time to live.
+//! - [`RateLimiter`]: a limit over fixed windows, each counted in one key,
+//!   `barras:rl:{scope}:{key}:{window}`, that expires with its window; it answers whether a request
+//!   is allowed, or when its key may try again ([`RateDecision`]).
 //!
 //! Every command gives up after one second, waiting for a connection included (plan,
 //! refinement 1). Its error ([`ValkeyError`]) is a fixed sentence that quotes no value, with the
@@ -30,6 +35,8 @@ mod client;
 mod error;
 mod event_log;
 mod fanout;
+mod latest_values;
+mod rate_limiter;
 mod valkey_url;
 mod wire;
 
@@ -39,6 +46,8 @@ pub use event_log::{
     EventId, EventLog, NotAnEventId, Replay, ReplayStart, ResyncReason, StoredEvent, UserEvent,
 };
 pub use fanout::{Fanout, FanoutEvent, Tick, Trend};
+pub use latest_values::{LatestValues, ValueKey};
+pub use rate_limiter::{Limit, RateDecision, RateLimiter};
 pub use valkey_url::{UrlProblem, ValkeyUrl};
 
 // Taken for its features, not code; named so that cargo never reports it as an unused dependency.
