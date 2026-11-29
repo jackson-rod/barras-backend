@@ -9,8 +9,9 @@
 //!
 //! - [`EventLog`]: each user's events in a capped stream, `barras:rt:user:{id}`, which keeps
 //!   about the last 1,000 for a day after the last one; an append announces itself on the
-//!   channel `barras:rt:user`, and a replay answers the events from an id, or why the client must
-//!   refetch instead ([`Replay`]).
+//!   channel `barras:rt:user`, and a replay answers the events from an id, or from the first
+//!   one, or why the client must refetch instead ([`Replay`]), with the stream's last id, which
+//!   a connection keeps as its baseline from its join on ([`EventLog::last_id`]).
 //! - [`Fanout`]: the node's one subscription to the channels `barras:rt:ticks`,
 //!   `barras:rt:trends` and `barras:rt:user`, which yields each message once and says when the
 //!   subscription is up again after Valkey dropped it; the client publishes ticks and trends to
@@ -43,7 +44,8 @@ mod wire;
 pub use client::Valkey;
 pub use error::{ValkeyError, ValkeyUnavailable};
 pub use event_log::{
-    EventId, EventLog, NotAnEventId, Replay, ReplayStart, ResyncReason, StoredEvent, UserEvent,
+    AppendError, EventId, EventLog, MOST_DATA_BYTES, MOST_DATA_DEPTH, NotAnEventId, Replay,
+    ReplayStart, ResyncReason, StoredEvent, UserEvent,
 };
 pub use fanout::{Fanout, FanoutEvent, Tick, Trend};
 pub use latest_values::{LatestValues, ValueKey};

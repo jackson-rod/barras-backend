@@ -9,6 +9,7 @@ use barras_kernel::UserId;
 use redis::streams::{StreamId, StreamRangeReply};
 use redis::{FromRedisValue, Script, Value};
 use serde_json::Value as Json;
+use thiserror::Error;
 use time::OffsetDateTime;
 
 use crate::ValkeyError;
@@ -25,6 +26,14 @@ const KEPT: usize = 1000;
 /// How long a stream lives after its last event, in milliseconds: a day (spec §6.6).
 const KEPT_FOR_MS: u64 = 24 * 60 * 60 * 1000;
 
+/// The most an event's data may take, written as JSON: a user event says what changed, and the
+/// app refetches it (ADR-0011), so its data is a few ids, never a document.
+pub const MOST_DATA_BYTES: usize = 8 * 1024;
+
+/// How deep an event's data may nest arrays and objects. serde_json refuses to read past 128
+/// levels, so an entry nested deeper would be kept and never read back; 32 leaves room to spare.
+pub const MOST_DATA_DEPTH: usize = 32;
+
 /// Appends an event to a user's stream, refreshes the stream's expiry and publishes `<user id>
 /// <event id>`, in one step, since `MULTI` cannot hand the id `XADD` makes to `PUBLISH`.
 ///
@@ -39,24 +48,51 @@ redis.call('PUBLISH', ARGV[3], ARGV[4] .. ' ' .. id)
 return id
 ";
 
-/// Answers the events of a user's stream from an id, or why the client must refetch instead,
-/// in one step, so that nothing changes between the two (plan, appendix A.2).
+/// Answers the last id a user's stream gave, or nothing when the user has no stream.
 ///
-/// KEYS[1] the stream. ARGV: [1] the id the replay starts from; [2] `(` to start after it, or
-/// nothing to start at it; [3] how many events at most.
+/// KEYS[1] the stream. `XINFO STREAM` fails on a missing key, so the script asks first.
+const LAST_ID: &str = r"
+if redis.call('EXISTS', KEYS[1]) == 0 then return false end
+local info = redis.call('XINFO', 'STREAM', KEYS[1])
+for i = 1, #info, 2 do
+  if info[i] == 'last-generated-id' then return info[i + 1] end
+end
+return false
+";
+
+/// Answers the events of a user's stream from a start, or why the client must refetch instead,
+/// with the last id the stream gave, in one step, so that nothing changes between them (plan,
+/// appendix A.2). The last id is `false` when the user has no stream.
 ///
-/// A stream exists after an id when the id lies between its first entry and the last id it gave:
-/// trimming removes the oldest entries only, so every entry after the id is still there. An id
-/// before the first entry of a stream that lost entries to trimming (`entries-added` above
-/// `length`) is older than what the stream keeps. Before the first entry of a stream that never
-/// lost one, it belongs to a stream that came before this one, which expired or which Valkey
-/// lost. No field names the last entry trimmed, so a client whose last id is exactly that one is
-/// told to refetch, needlessly. `XINFO STREAM` fails on a missing key, so the script asks first.
+/// KEYS[1] the stream. ARGV: [1] `after`, `at` or `first`; [2] the id of `after` and `at`; [3]
+/// how many events at most.
+///
+/// From an id, every entry after it is still there when the id is one of the stream's entries:
+/// trimming removes the oldest entries only. An id before the first entry of a stream that lost
+/// entries to trimming (`entries-added` above `length`) is older than what the stream keeps.
+/// Before the first entry of a stream that never lost one, it belongs to a stream that came
+/// before this one, which expired or which Valkey lost. An id newer than the last one the stream
+/// gave was never one of its ids. And an id within the stream's range that is not one of its
+/// entries was lost with the entries after it, as when a failover loses the tail of a stream and
+/// Valkey gives those ids again. No field names the last entry trimmed, so a client whose last
+/// id is exactly that one is told to refetch, needlessly.
+///
+/// From the first entry, for a connection whose user had no stream when it joined, every entry
+/// came after the join, so the replay is whole unless the stream lost entries to trimming.
 const REPLAY: &str = r"
-if redis.call('EXISTS', KEYS[1]) == 0 then return {'resync', 'no stream'} end
+if redis.call('EXISTS', KEYS[1]) == 0 then
+  if ARGV[1] == 'first' then return {'events', false, {}} end
+  return {'resync', 'no stream', false}
+end
 local info = redis.call('XINFO', 'STREAM', KEYS[1])
 local field = {}
 for i = 1, #info, 2 do field[info[i]] = info[i + 1] end
+local last = field['last-generated-id']
+local trimmed = field['entries-added'] > field['length']
+if ARGV[1] == 'first' then
+  if trimmed then return {'resync', 'older than the stream', last} end
+  return {'events', last, redis.call('XRANGE', KEYS[1], '-', '+', 'COUNT', ARGV[3])}
+end
 -- Each half of an id is a decimal number that may not fit a Lua number exactly, so two halves
 -- compare as text: the longer is the larger, and two of one length compare as strings.
 local function less_half(a, b)
@@ -69,14 +105,19 @@ local function less(a, b)
   if a_ms ~= b_ms then return less_half(a_ms, b_ms) end
   return less_half(a_seq, b_seq)
 end
-local start = ARGV[1]
-if less(field['last-generated-id'], start) then return {'resync', 'newer than its last'} end
+local start = ARGV[2]
+if less(last, start) then return {'resync', 'newer than its last', last} end
 local first = field['first-entry']
 if type(first) ~= 'table' or less(start, first[1]) then
-  if field['entries-added'] > field['length'] then return {'resync', 'older than the stream'} end
-  return {'resync', 'recreated'}
+  if trimmed then return {'resync', 'older than the stream', last} end
+  return {'resync', 'recreated', last}
 end
-return {'events', redis.call('XRANGE', KEYS[1], ARGV[2] .. start, '+', 'COUNT', ARGV[3])}
+if #redis.call('XRANGE', KEYS[1], start, start) == 0 then
+  return {'resync', 'not in the stream', last}
+end
+local from = start
+if ARGV[1] == 'after' then from = '(' .. start end
+return {'events', last, redis.call('XRANGE', KEYS[1], from, '+', 'COUNT', ARGV[3])}
 ";
 
 /// The id Valkey gave an event in its user's stream, `<milliseconds>-<sequence>`: the envelope's
@@ -131,7 +172,7 @@ impl fmt::Display for EventId {
 
 /// A text that is not an event id, such as a `lastEventId` a client made up. The sentence quotes
 /// nothing of it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
 #[error("not an event id")]
 pub struct NotAnEventId;
 
@@ -143,7 +184,8 @@ pub struct UserEvent {
     pub kind: String,
     /// The envelope's `ts`.
     pub at: OffsetDateTime,
-    /// The envelope's `data`.
+    /// The envelope's `data`: at most [`MOST_DATA_BYTES`] as JSON, nested at most
+    /// [`MOST_DATA_DEPTH`] deep.
     pub data: Json,
 }
 
@@ -157,24 +199,44 @@ pub struct StoredEvent {
 /// Where a replay starts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ReplayStart {
-    /// After this id: what a connection whose last event was this one missed, whether it comes
-    /// back with it as its `lastEventId` or is still connected when a notification says its user
-    /// has a new event.
+    /// After this id: what a connection whose last event, or baseline, was this one missed,
+    /// whether it comes back with it as its `lastEventId`, is told by a notification that its
+    /// user has a new event, or is replayed once the node's subscription is back.
     After(EventId),
-    /// At this id, included: the event a notification announced, and any after it, for a
-    /// connection that has been sent no event yet.
+    /// At this id, included: the event a notification announced, and any after it.
     At(EventId),
+    /// At the first event of the stream: for a connection whose user had no stream when it
+    /// joined, so that every event the stream holds came after.
+    First,
 }
 
-/// What a replay answers.
+/// What a replay answers. Each answer carries `last`, the last id the stream gave, which is the
+/// connection's baseline from then on, or `None` when the user has no stream: a connection keeps
+/// one from its join ([`EventLog::last_id`]) and from each answer, so that it can always be
+/// replayed.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Replay {
     /// Every event from the start, oldest first, at most as many as asked for: fewer means that
     /// none is left after the last.
-    Events(Vec<StoredEvent>),
+    Events {
+        events: Vec<StoredEvent>,
+        last: Option<EventId>,
+    },
     /// The client must refetch what it shows: the events after the start are not all in the
-    /// stream (spec §6.6).
-    Resync(ResyncReason),
+    /// stream, or one of them cannot be read (spec §6.6).
+    Resync {
+        reason: ResyncReason,
+        last: Option<EventId>,
+    },
+}
+
+impl Replay {
+    /// The last id the stream gave when the replay ran: the connection's new baseline.
+    pub fn last(&self) -> Option<EventId> {
+        match self {
+            Self::Events { last, .. } | Self::Resync { last, .. } => *last,
+        }
+    }
 }
 
 /// Why a replay cannot answer every event after its start (plan, appendix A.2).
@@ -189,6 +251,26 @@ pub enum ResyncReason {
     Recreated,
     /// The user has no stream: it expired a day after its last event, or Valkey lost it.
     NoStream,
+    /// The start lies within the stream's ids but is not one of its entries: Valkey lost it with
+    /// the entries after it, as a failover that loses the tail of a stream does.
+    NotInTheStream,
+    /// An event after the start cannot be read, since something other than this adapter wrote
+    /// it: the client refetches rather than miss it, and the baseline moves past it.
+    UnreadableEvent,
+}
+
+/// Why an event was not appended.
+#[derive(Debug, Error)]
+pub enum AppendError {
+    /// Its data takes more than [`MOST_DATA_BYTES`] as JSON.
+    #[error("the event's data is larger than 8 KiB")]
+    TooLarge,
+    /// Its data nests arrays and objects deeper than [`MOST_DATA_DEPTH`].
+    #[error("the event's data nests deeper than 32 levels")]
+    TooDeep,
+    /// Valkey did not take it, or its answer did not come in time.
+    #[error(transparent)]
+    Valkey(#[from] ValkeyError),
 }
 
 /// The users' event streams. Cloning shares the connection.
@@ -196,6 +278,7 @@ pub enum ResyncReason {
 pub struct EventLog {
     commands: Commands,
     append: Script,
+    last_id: Script,
     replay: Script,
 }
 
@@ -204,6 +287,7 @@ impl EventLog {
         Self {
             commands,
             append: Script::new(APPEND),
+            last_id: Script::new(LAST_ID),
             replay: Script::new(REPLAY),
         }
     }
@@ -211,7 +295,18 @@ impl EventLog {
     /// Appends `event` to `user`'s stream, which keeps about the last 1,000 and expires a day
     /// after its last event, and tells every node through the channel `barras:rt:user`, in one
     /// step; answers the id the event was given. The time is kept to the millisecond.
-    pub async fn append(&self, user: UserId, event: &UserEvent) -> Result<EventId, ValkeyError> {
+    ///
+    /// An append can land and still answer [`ValkeyError::NoAnswerInTime`], when Valkey ran it
+    /// but its answer came after the second: a retry then appends the event twice, which only
+    /// makes the app refetch twice, since a user event says what changed.
+    pub async fn append(&self, user: UserId, event: &UserEvent) -> Result<EventId, AppendError> {
+        if nests_deeper_than(&event.data, MOST_DATA_DEPTH) {
+            return Err(AppendError::TooDeep);
+        }
+        let data = event.data.to_string();
+        if data.len() > MOST_DATA_BYTES {
+            return Err(AppendError::TooLarge);
+        }
         let id: String = self
             .commands
             .invoke(
@@ -223,33 +318,51 @@ impl EventLog {
                     .arg(user.to_string())
                     .arg(&event.kind)
                     .arg(ms_of(event.at))
-                    .arg(event.data.to_string()),
+                    .arg(data),
             )
             .await?;
-        id.parse()
-            .map_err(|_| ValkeyError::unreadable("XADD answered something other than an id"))
+        id.parse().map_err(|_| {
+            AppendError::Valkey(ValkeyError::unreadable(
+                "XADD answered something other than an id",
+            ))
+        })
     }
 
-    /// The events of `user`'s stream from `start`, oldest first, at most `limit`; or why the
-    /// client must refetch instead. One call serves a client that comes back with its
-    /// `lastEventId` and a connection told by a notification that its user has a new event.
+    /// The last id `user`'s stream gave, or `None` when the user has no stream: a connection's
+    /// baseline when it joins without a `lastEventId`, from which it can be replayed with
+    /// [`ReplayStart::After`], or with [`ReplayStart::First`] when there was no stream.
+    pub async fn last_id(&self, user: UserId) -> Result<Option<EventId>, ValkeyError> {
+        let id: Option<String> = self
+            .commands
+            .invoke(&self.last_id.key(stream_of(user)))
+            .await?;
+        id.map(|id| id.parse())
+            .transpose()
+            .map_err(|_| ValkeyError::unreadable("a stream's last id is not an id"))
+    }
+
+    /// The events of `user`'s stream from `start`, oldest first, at most `limit`, or why the
+    /// client must refetch instead, with the stream's last id. One call serves a client that
+    /// comes back with its `lastEventId`, a connection told by a notification that its user has
+    /// a new event, and every connection once the node's subscription is back.
     pub async fn replay(
         &self,
         user: UserId,
         start: ReplayStart,
         limit: NonZeroUsize,
     ) -> Result<Replay, ValkeyError> {
-        let (id, after) = match start {
-            ReplayStart::After(id) => (id, "("),
-            ReplayStart::At(id) => (id, ""),
+        let (mode, id) = match start {
+            ReplayStart::After(id) => ("after", id.to_string()),
+            ReplayStart::At(id) => ("at", id.to_string()),
+            ReplayStart::First => ("first", String::new()),
         };
         let answer: Value = self
             .commands
             .invoke(
                 self.replay
                     .key(stream_of(user))
-                    .arg(id.to_string())
-                    .arg(after)
+                    .arg(mode)
+                    .arg(id)
                     .arg(limit.get()),
             )
             .await?;
@@ -262,6 +375,24 @@ fn stream_of(user: UserId) -> String {
     format!("{STREAM_PREFIX}{user}")
 }
 
+/// Whether `value` nests arrays and objects deeper than `most` levels. It walks with a list of
+/// its own rather than recursion, so that no depth can exhaust the stack.
+fn nests_deeper_than(value: &Json, most: usize) -> bool {
+    let mut pending = vec![(value, 0)];
+    while let Some((value, depth)) = pending.pop() {
+        let children: Vec<&Json> = match value {
+            Json::Array(items) => items.iter().collect(),
+            Json::Object(fields) => fields.values().collect(),
+            _ => continue,
+        };
+        if depth + 1 > most {
+            return true;
+        }
+        pending.extend(children.into_iter().map(|child| (child, depth + 1)));
+    }
+    false
+}
+
 /// What the replay script answered, read.
 fn replay_of(answer: Value) -> Result<Replay, ValkeyError> {
     let Value::Array(parts) = answer else {
@@ -269,27 +400,38 @@ fn replay_of(answer: Value) -> Result<Replay, ValkeyError> {
             "the replay answered something other than a list",
         ));
     };
-    let [kind, detail] = <[Value; 2]>::try_from(parts)
+    let [kind, second, third] = <[Value; 3]>::try_from(parts)
         .map_err(|_| ValkeyError::unreadable("the replay answered a list of another length"))?;
-    match (String::from_redis_value(kind)?.as_str(), detail) {
-        ("events", entries) => {
-            let entries = StreamRangeReply::from_redis_value(entries)?;
-            entries
+    match String::from_redis_value(kind)?.as_str() {
+        "events" => {
+            let last = last_of(second)?;
+            let entries = StreamRangeReply::from_redis_value(third)?;
+            match entries
                 .ids
                 .iter()
                 .map(stored_event_of)
-                .collect::<Result<_, _>>()
-                .map(Replay::Events)
+                .collect::<Option<Vec<_>>>()
+            {
+                Some(events) => Ok(Replay::Events { events, last }),
+                None => Ok(Replay::Resync {
+                    reason: ResyncReason::UnreadableEvent,
+                    last,
+                }),
+            }
         }
-        ("resync", reason) => {
-            let reason = match String::from_redis_value(reason)?.as_str() {
+        "resync" => {
+            let reason = match String::from_redis_value(second)?.as_str() {
                 "older than the stream" => ResyncReason::OlderThanTheStream,
                 "newer than its last" => ResyncReason::NewerThanItsLast,
                 "recreated" => ResyncReason::Recreated,
                 "no stream" => ResyncReason::NoStream,
+                "not in the stream" => ResyncReason::NotInTheStream,
                 _ => return Err(ValkeyError::unreadable("the replay gave an unknown reason")),
             };
-            Ok(Replay::Resync(reason))
+            Ok(Replay::Resync {
+                reason,
+                last: last_of(third)?,
+            })
         }
         _ => Err(ValkeyError::unreadable(
             "the replay answered an unknown kind",
@@ -297,27 +439,31 @@ fn replay_of(answer: Value) -> Result<Replay, ValkeyError> {
     }
 }
 
-/// An entry of a user's stream, read as the event the append script wrote.
-fn stored_event_of(entry: &StreamId) -> Result<StoredEvent, ValkeyError> {
-    let unreadable = || ValkeyError::unreadable("an entry of a user's stream is not an event");
-    let id = entry.id.parse().map_err(|_| unreadable())?;
-    let kind = entry.get::<String>("type").ok_or_else(unreadable)?;
-    let at = entry
-        .get::<i64>("ts")
-        .and_then(time_of)
-        .ok_or_else(unreadable)?;
-    let data = entry
-        .get::<String>("data")
-        .and_then(|data| serde_json::from_str(&data).ok())
-        .ok_or_else(unreadable)?;
-    Ok(StoredEvent {
-        id,
-        event: UserEvent { kind, at, data },
+/// The last id a stream gave, as the replay script answers it: nothing without a stream.
+fn last_of(value: Value) -> Result<Option<EventId>, ValkeyError> {
+    Option::<String>::from_redis_value(value)?
+        .map(|id| id.parse())
+        .transpose()
+        .map_err(|_| ValkeyError::unreadable("a stream's last id is not an id"))
+}
+
+/// An entry of a user's stream, read as the event the append script wrote; `None` for an entry
+/// something else wrote.
+fn stored_event_of(entry: &StreamId) -> Option<StoredEvent> {
+    Some(StoredEvent {
+        id: entry.id.parse().ok()?,
+        event: UserEvent {
+            kind: entry.get::<String>("type")?,
+            at: entry.get::<i64>("ts").and_then(time_of)?,
+            data: serde_json::from_str(&entry.get::<String>("data")?).ok()?,
+        },
     })
 }
 
 #[cfg(test)]
 mod tests {
+    use serde_json::json;
+
     use super::*;
 
     fn bulk(text: &str) -> Value {
@@ -330,6 +476,15 @@ mod tests {
             .flat_map(|&(name, value)| [bulk(name), bulk(value)])
             .collect();
         Value::Array(vec![bulk(id), Value::Array(fields)])
+    }
+
+    fn events(last: Value, entries: Vec<Value>) -> Value {
+        Value::Array(vec![bulk("events"), last, Value::Array(entries)])
+    }
+
+    /// `depth` arrays, one inside the other.
+    fn nested(depth: usize) -> Json {
+        (0..depth).fold(Json::Null, |inner, _| Json::Array(vec![inner]))
     }
 
     #[test]
@@ -396,24 +551,64 @@ mod tests {
     }
 
     #[test]
-    fn each_reason_to_resync_is_read() {
+    fn data_up_to_the_most_depth_is_accepted_and_deeper_is_not() {
+        assert!(!nests_deeper_than(&json!(7), MOST_DATA_DEPTH));
+        assert!(!nests_deeper_than(
+            &nested(MOST_DATA_DEPTH),
+            MOST_DATA_DEPTH
+        ));
+        assert!(nests_deeper_than(
+            &nested(MOST_DATA_DEPTH + 1),
+            MOST_DATA_DEPTH
+        ));
+        assert!(nests_deeper_than(
+            &json!({ "a": [1, { "b": nested(MOST_DATA_DEPTH - 2) }] }),
+            MOST_DATA_DEPTH
+        ));
+        assert!(!nests_deeper_than(
+            &json!({ "a": [1, { "b": nested(MOST_DATA_DEPTH - 3) }] }),
+            MOST_DATA_DEPTH
+        ));
+        // Far past serde_json's own limit, built without recursion.
+        assert!(nests_deeper_than(&nested(10_000), MOST_DATA_DEPTH));
+    }
+
+    #[test]
+    fn each_reason_to_resync_is_read_with_the_last_id() {
         for (text, reason) in [
             ("older than the stream", ResyncReason::OlderThanTheStream),
             ("newer than its last", ResyncReason::NewerThanItsLast),
             ("recreated", ResyncReason::Recreated),
-            ("no stream", ResyncReason::NoStream),
+            ("not in the stream", ResyncReason::NotInTheStream),
         ] {
-            let answer = Value::Array(vec![bulk("resync"), bulk(text)]);
+            let answer = Value::Array(vec![bulk("resync"), bulk(text), bulk("5-1")]);
 
-            assert_eq!(replay_of(answer).unwrap(), Replay::Resync(reason));
+            let replay = replay_of(answer).unwrap();
+
+            assert_eq!(
+                replay,
+                Replay::Resync {
+                    reason,
+                    last: Some(EventId::new(5, 1))
+                }
+            );
+            assert_eq!(replay.last(), Some(EventId::new(5, 1)));
         }
+        let none = Value::Array(vec![bulk("resync"), bulk("no stream"), Value::Nil]);
+        assert_eq!(
+            replay_of(none).unwrap(),
+            Replay::Resync {
+                reason: ResyncReason::NoStream,
+                last: None
+            }
+        );
     }
 
     #[test]
-    fn events_are_read_in_the_order_of_the_stream() {
-        let answer = Value::Array(vec![
-            bulk("events"),
-            Value::Array(vec![
+    fn events_are_read_in_the_order_of_the_stream_with_the_last_id() {
+        let answer = events(
+            bulk("1795887455087-1"),
+            vec![
                 entry(
                     "1795887455087-0",
                     &[
@@ -426,84 +621,102 @@ mod tests {
                     "1795887455087-1",
                     &[("type", "goal.reached"), ("ts", "-1"), ("data", "null")],
                 ),
-            ]),
-        ]);
+            ],
+        );
 
-        let Replay::Events(events) = replay_of(answer).unwrap() else {
-            panic!("events");
-        };
+        let replay = replay_of(answer).unwrap();
 
         assert_eq!(
-            events,
-            [
-                StoredEvent {
-                    id: EventId::new(1_795_887_455_087, 0),
-                    event: UserEvent {
-                        kind: "plan.changed".to_owned(),
-                        at: OffsetDateTime::from_unix_timestamp_nanos(1_795_887_455_087_000_000)
+            replay,
+            Replay::Events {
+                events: vec![
+                    StoredEvent {
+                        id: EventId::new(1_795_887_455_087, 0),
+                        event: UserEvent {
+                            kind: "plan.changed".to_owned(),
+                            at: OffsetDateTime::from_unix_timestamp_nanos(
+                                1_795_887_455_087_000_000
+                            )
                             .unwrap(),
-                        data: serde_json::json!({ "plan": "pro" }),
+                            data: json!({ "plan": "pro" }),
+                        },
                     },
-                },
-                StoredEvent {
-                    id: EventId::new(1_795_887_455_087, 1),
-                    event: UserEvent {
-                        kind: "goal.reached".to_owned(),
-                        at: OffsetDateTime::from_unix_timestamp_nanos(-1_000_000).unwrap(),
-                        data: Json::Null,
+                    StoredEvent {
+                        id: EventId::new(1_795_887_455_087, 1),
+                        event: UserEvent {
+                            kind: "goal.reached".to_owned(),
+                            at: OffsetDateTime::from_unix_timestamp_nanos(-1_000_000).unwrap(),
+                            data: Json::Null,
+                        },
                     },
-                },
-            ]
+                ],
+                last: Some(EventId::new(1_795_887_455_087, 1)),
+            }
         );
     }
 
     #[test]
-    fn no_event_is_an_empty_replay() {
-        let answer = Value::Array(vec![bulk("events"), Value::Array(vec![])]);
-
-        assert_eq!(replay_of(answer).unwrap(), Replay::Events(vec![]));
+    fn no_event_is_an_empty_replay_with_or_without_a_stream() {
+        assert_eq!(
+            replay_of(events(bulk("9-0"), vec![])).unwrap(),
+            Replay::Events {
+                events: vec![],
+                last: Some(EventId::new(9, 0))
+            }
+        );
+        assert_eq!(
+            replay_of(events(Value::Nil, vec![])).unwrap(),
+            Replay::Events {
+                events: vec![],
+                last: None
+            }
+        );
     }
 
     #[test]
-    fn an_answer_the_adapter_did_not_write_is_unreadable() {
-        let good = [("type", "a"), ("ts", "1"), ("data", "{}")];
+    fn an_entry_the_adapter_did_not_write_is_a_resync_past_it() {
+        let good = entry("1-0", &[("type", "a"), ("ts", "1"), ("data", "{}")]);
+        for bad in [
+            entry("not-an-id", &[("type", "a"), ("ts", "1"), ("data", "{}")]),
+            entry("1-1", &[("ts", "1"), ("data", "{}")]),
+            entry("1-1", &[("type", "a"), ("ts", "soon"), ("data", "{}")]),
+            entry(
+                "1-1",
+                &[("type", "a"), ("ts", "9223372036854775807"), ("data", "{}")],
+            ),
+            entry("1-1", &[("type", "a"), ("ts", "1"), ("data", "{")]),
+            entry("1-1", &[("type", "a"), ("ts", "1")]),
+        ] {
+            let answer = events(bulk("1-1"), vec![good.clone(), bad.clone()]);
+
+            assert_eq!(
+                replay_of(answer).unwrap(),
+                Replay::Resync {
+                    reason: ResyncReason::UnreadableEvent,
+                    last: Some(EventId::new(1, 1))
+                },
+                "{bad:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_answer_the_script_did_not_give_is_unreadable() {
         for answer in [
             bulk("events"),
-            Value::Array(vec![bulk("events")]),
-            Value::Array(vec![bulk("events"), Value::Array(vec![]), bulk("more")]),
-            Value::Array(vec![bulk("later"), Value::Array(vec![])]),
-            Value::Array(vec![bulk("resync"), bulk("because")]),
-            Value::Array(vec![Value::Int(1), Value::Array(vec![])]),
-            Value::Array(vec![bulk("events"), bulk("not entries")]),
+            Value::Array(vec![bulk("events"), Value::Nil]),
             Value::Array(vec![
                 bulk("events"),
-                Value::Array(vec![entry("not-an-id", &good)]),
+                Value::Nil,
+                Value::Array(vec![]),
+                bulk("more"),
             ]),
-            Value::Array(vec![
-                bulk("events"),
-                Value::Array(vec![entry("1-0", &[("ts", "1"), ("data", "{}")])]),
-            ]),
-            Value::Array(vec![
-                bulk("events"),
-                Value::Array(vec![entry(
-                    "1-0",
-                    &[("type", "a"), ("ts", "soon"), ("data", "{}")],
-                )]),
-            ]),
-            Value::Array(vec![
-                bulk("events"),
-                Value::Array(vec![entry(
-                    "1-0",
-                    &[("type", "a"), ("ts", "9223372036854775807"), ("data", "{}")],
-                )]),
-            ]),
-            Value::Array(vec![
-                bulk("events"),
-                Value::Array(vec![entry(
-                    "1-0",
-                    &[("type", "a"), ("ts", "1"), ("data", "{")],
-                )]),
-            ]),
+            Value::Array(vec![bulk("later"), Value::Nil, Value::Array(vec![])]),
+            Value::Array(vec![bulk("resync"), bulk("because"), Value::Nil]),
+            Value::Array(vec![bulk("resync"), bulk("recreated"), bulk("not-an-id")]),
+            Value::Array(vec![Value::Int(1), Value::Nil, Value::Array(vec![])]),
+            events(bulk("not-an-id"), vec![]),
+            events(Value::Nil, vec![bulk("not an entry")]),
         ] {
             let error = replay_of(answer.clone()).unwrap_err();
 
@@ -512,5 +725,21 @@ mod tests {
                 "{answer:?}: {error:?}"
             );
         }
+    }
+
+    #[test]
+    fn each_refusal_of_an_append_is_a_fixed_sentence() {
+        assert_eq!(
+            AppendError::TooLarge.to_string(),
+            "the event's data is larger than 8 KiB"
+        );
+        assert_eq!(
+            AppendError::TooDeep.to_string(),
+            "the event's data nests deeper than 32 levels"
+        );
+        assert_eq!(
+            AppendError::from(ValkeyError::NoAnswerInTime).to_string(),
+            "Valkey did not answer within 1 second"
+        );
     }
 }

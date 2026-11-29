@@ -1,13 +1,15 @@
 //! The users' event streams against a real Valkey, in a container of each test's own: an append
-//! kept, capped, expiring and announced; a replay from an id; and every case where the client must
-//! refetch instead.
+//! kept, capped, expiring and announced, and refused when its data is too large or too deep; a
+//! stream's last id, the baseline of a connection; a replay from an id or from the first event,
+//! with that id; and every case where the client must refetch instead.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)] // an integration test: a step that fails must fail the test
 
 use std::num::NonZeroUsize;
 use std::time::Duration;
 
 use barras_adapter_redis::{
-    EventId, EventLog, Replay, ReplayStart, ResyncReason, StoredEvent, UserEvent, Valkey, ValkeyUrl,
+    AppendError, EventId, EventLog, MOST_DATA_BYTES, MOST_DATA_DEPTH, Replay, ReplayStart,
+    ResyncReason, StoredEvent, UserEvent, Valkey, ValkeyUrl,
 };
 use barras_kernel::UserId;
 use barras_testkit::ValkeyContainer;
@@ -56,6 +58,22 @@ async fn append_many(log: &EventLog, user: UserId, count: i64) -> Vec<EventId> {
         ids.push(log.append(user, &event("goal.changed", n)).await.unwrap());
     }
     ids
+}
+
+/// The ids of the events a replay answered; the test fails on a resync.
+fn ids_of(replay: &Replay) -> Vec<EventId> {
+    match replay {
+        Replay::Events { events, .. } => events.iter().map(|stored| stored.id).collect(),
+        Replay::Resync { reason, .. } => panic!("{reason:?}"),
+    }
+}
+
+/// The reason of a resync; the test fails on events.
+fn reason_of(replay: &Replay) -> ResyncReason {
+    match replay {
+        Replay::Resync { reason, .. } => *reason,
+        Replay::Events { events, .. } => panic!("{events:?}"),
+    }
 }
 
 /// A subscriber to `channel` of the test's own, with redis-rs itself: the adapter's fanout is
@@ -142,7 +160,7 @@ async fn a_stream_keeps_about_the_last_thousand_events() {
 }
 
 #[tokio::test]
-async fn a_replay_answers_the_events_after_an_id_oldest_first() {
+async fn a_replay_answers_the_events_after_an_id_oldest_first_with_the_last_id() {
     let container = ValkeyContainer::start().await;
     let log = event_log(&container);
     let user = user();
@@ -159,7 +177,13 @@ async fn a_replay_answers_the_events_after_an_id_oldest_first() {
             event: event("goal.changed", i64::try_from(n).unwrap()),
         })
         .collect();
-    assert_eq!(replay, Replay::Events(expected));
+    assert_eq!(
+        replay,
+        Replay::Events {
+            events: expected,
+            last: Some(ids[4])
+        }
+    );
 }
 
 #[tokio::test]
@@ -178,12 +202,9 @@ async fn a_replay_at_an_id_includes_it_and_stops_at_its_limit() {
         .await
         .unwrap();
 
-    let ids_of = |replay: Replay| match replay {
-        Replay::Events(events) => events.iter().map(|stored| stored.id).collect::<Vec<_>>(),
-        Replay::Resync(reason) => panic!("{reason:?}"),
-    };
-    assert_eq!(ids_of(at), [ids[3], ids[4]]);
-    assert_eq!(ids_of(limited), [ids[1], ids[2]]);
+    assert_eq!(ids_of(&at), [ids[3], ids[4]]);
+    assert_eq!(ids_of(&limited), [ids[1], ids[2]]);
+    assert_eq!(limited.last(), Some(ids[4]));
 }
 
 #[tokio::test]
@@ -198,7 +219,89 @@ async fn a_replay_after_the_last_id_answers_nothing() {
         .await
         .unwrap();
 
-    assert_eq!(replay, Replay::Events(vec![]));
+    assert_eq!(
+        replay,
+        Replay::Events {
+            events: vec![],
+            last: Some(ids[2])
+        }
+    );
+}
+
+#[tokio::test]
+async fn the_last_id_is_the_baseline_a_connection_replays_from() {
+    let container = ValkeyContainer::start().await;
+    let log = event_log(&container);
+    let user = user();
+    assert_eq!(log.last_id(user).await.unwrap(), None);
+    let before = append_many(&log, user, 2).await;
+
+    // A connection joins: its baseline is the stream's last id, and nothing has happened since.
+    let baseline = log.last_id(user).await.unwrap().unwrap();
+    let quiet = log
+        .replay(user, ReplayStart::After(baseline), limit(100))
+        .await
+        .unwrap();
+    // While the node's subscription is down, two events are appended.
+    let missed = append_many(&log, user, 2).await;
+    let replay = log
+        .replay(user, ReplayStart::After(baseline), limit(100))
+        .await
+        .unwrap();
+
+    assert_eq!(baseline, before[1]);
+    assert_eq!(ids_of(&quiet), []);
+    assert_eq!(ids_of(&replay), missed);
+    assert_eq!(replay.last(), Some(missed[1]));
+}
+
+#[tokio::test]
+async fn a_replay_from_the_first_event_answers_every_event_or_nothing_without_a_stream() {
+    let container = ValkeyContainer::start().await;
+    let log = event_log(&container);
+    let user = user();
+
+    // A connection whose user had no stream when it joined.
+    let nothing = log
+        .replay(user, ReplayStart::First, limit(100))
+        .await
+        .unwrap();
+    let ids = append_many(&log, user, 3).await;
+    let every = log
+        .replay(user, ReplayStart::First, limit(100))
+        .await
+        .unwrap();
+
+    assert_eq!(
+        nothing,
+        Replay::Events {
+            events: vec![],
+            last: None
+        }
+    );
+    assert_eq!(ids_of(&every), ids);
+    assert_eq!(every.last(), Some(ids[2]));
+}
+
+#[tokio::test]
+async fn a_replay_from_the_first_event_of_a_trimmed_stream_is_resynced() {
+    let container = ValkeyContainer::start().await;
+    let log = event_log(&container);
+    let user = user();
+    let ids = append_many(&log, user, 1500).await;
+
+    let replay = log
+        .replay(user, ReplayStart::First, limit(100))
+        .await
+        .unwrap();
+
+    assert_eq!(
+        replay,
+        Replay::Resync {
+            reason: ResyncReason::OlderThanTheStream,
+            last: Some(ids[1499])
+        }
+    );
 }
 
 #[tokio::test]
@@ -217,11 +320,14 @@ async fn an_id_older_than_what_the_stream_keeps_is_resynced() {
         .await
         .unwrap();
 
-    assert_eq!(replay, Replay::Resync(ResyncReason::OlderThanTheStream));
-    let Replay::Events(events) = recent else {
-        panic!("{recent:?}");
-    };
-    assert_eq!(events.len(), 99);
+    assert_eq!(
+        replay,
+        Replay::Resync {
+            reason: ResyncReason::OlderThanTheStream,
+            last: Some(ids[1499])
+        }
+    );
+    assert_eq!(ids_of(&recent).len(), 99);
 }
 
 #[tokio::test]
@@ -237,7 +343,10 @@ async fn an_id_newer_than_the_last_one_is_resynced() {
 
         assert_eq!(
             replay,
-            Replay::Resync(ResyncReason::NewerThanItsLast),
+            Replay::Resync {
+                reason: ResyncReason::NewerThanItsLast,
+                last: Some(ids[2])
+            },
             "{start:?}"
         );
     }
@@ -262,8 +371,79 @@ async fn an_id_of_a_stream_that_was_lost_and_made_again_is_resynced() {
         .await
         .unwrap();
 
-    assert_eq!(replay, Replay::Resync(ResyncReason::Recreated));
-    assert!(matches!(current, Replay::Events(events) if events.len() == 1));
+    assert_eq!(reason_of(&replay), ResyncReason::Recreated);
+    assert_eq!(replay.last(), Some(new[1]));
+    assert_eq!(ids_of(&current), [new[1]]);
+}
+
+#[tokio::test]
+async fn an_id_within_the_stream_that_it_lost_is_resynced() {
+    let container = ValkeyContainer::start().await;
+    let log = event_log(&container);
+    let user = user();
+    let ids = append_many(&log, user, 3).await;
+    // As when a failover loses the tail of the stream: the last id the stream gave stays, its
+    // entry does not.
+    container.cli(&["XDEL", &stream(user), &ids[2].to_string()]);
+
+    for start in [ReplayStart::After(ids[2]), ReplayStart::At(ids[2])] {
+        let replay = log.replay(user, start, limit(100)).await.unwrap();
+
+        assert_eq!(
+            replay,
+            Replay::Resync {
+                reason: ResyncReason::NotInTheStream,
+                last: Some(ids[2])
+            },
+            "{start:?}"
+        );
+    }
+    let kept = log
+        .replay(user, ReplayStart::After(ids[0]), limit(100))
+        .await
+        .unwrap();
+    assert_eq!(ids_of(&kept), [ids[1]]);
+}
+
+#[tokio::test]
+async fn an_event_the_adapter_did_not_write_is_resynced_past_it() {
+    let container = ValkeyContainer::start().await;
+    let log = event_log(&container);
+    let user = user();
+    let ids = append_many(&log, user, 2).await;
+    let bad: EventId = container
+        .cli(&[
+            "XADD",
+            &stream(user),
+            "*",
+            "type",
+            "a",
+            "ts",
+            "1",
+            "data",
+            "{",
+        ])
+        .parse()
+        .unwrap();
+    let after = append_many(&log, user, 1).await;
+
+    let replay = log
+        .replay(user, ReplayStart::After(ids[0]), limit(100))
+        .await
+        .unwrap();
+    let past_it = log
+        .replay(user, ReplayStart::After(bad), limit(100))
+        .await
+        .unwrap();
+
+    assert_eq!(
+        replay,
+        Replay::Resync {
+            reason: ResyncReason::UnreadableEvent,
+            last: Some(after[0])
+        }
+    );
+    assert_eq!(ids_of(&past_it), after);
 }
 
 #[tokio::test]
@@ -279,12 +459,62 @@ async fn a_user_without_a_stream_is_resynced() {
         .await
         .unwrap();
     let never = log
-        .replay(UserId::generate(), ReplayStart::After(ids[1]), limit(100))
+        .replay(UserId::generate(), ReplayStart::At(ids[1]), limit(100))
         .await
         .unwrap();
 
-    assert_eq!(gone, Replay::Resync(ResyncReason::NoStream));
-    assert_eq!(never, Replay::Resync(ResyncReason::NoStream));
+    for replay in [gone, never] {
+        assert_eq!(
+            replay,
+            Replay::Resync {
+                reason: ResyncReason::NoStream,
+                last: None
+            }
+        );
+    }
+}
+
+#[tokio::test]
+async fn data_too_large_or_too_deep_is_refused_and_not_appended() {
+    let container = ValkeyContainer::start().await;
+    let log = event_log(&container);
+    let user = user();
+    let largest = UserEvent {
+        data: json!("x".repeat(MOST_DATA_BYTES - 2)),
+        ..event("a", 0)
+    };
+    let too_large = UserEvent {
+        data: json!("x".repeat(MOST_DATA_BYTES - 1)),
+        ..event("a", 0)
+    };
+    let nested = |depth| (0..depth).fold(json!(1), |inner, _| json!([inner]));
+    let deepest = UserEvent {
+        data: nested(MOST_DATA_DEPTH),
+        ..event("a", 0)
+    };
+    let too_deep = UserEvent {
+        data: nested(MOST_DATA_DEPTH + 1),
+        ..event("a", 0)
+    };
+
+    assert!(matches!(
+        log.append(user, &too_large).await,
+        Err(AppendError::TooLarge)
+    ));
+    assert!(matches!(
+        log.append(user, &too_deep).await,
+        Err(AppendError::TooDeep)
+    ));
+    assert_eq!(container.cli(&["EXISTS", &stream(user)]), "0");
+    let kept = [
+        log.append(user, &largest).await.unwrap(),
+        log.append(user, &deepest).await.unwrap(),
+    ];
+    let replay = log
+        .replay(user, ReplayStart::First, limit(10))
+        .await
+        .unwrap();
+    assert_eq!(ids_of(&replay), kept);
 }
 
 #[tokio::test]
@@ -302,5 +532,5 @@ async fn the_scripts_are_loaded_again_after_valkey_forgets_them() {
         .await
         .unwrap();
 
-    assert!(matches!(replay, Replay::Events(events) if events[0].id == second));
+    assert_eq!(ids_of(&replay), [second]);
 }
