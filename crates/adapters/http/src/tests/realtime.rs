@@ -15,7 +15,7 @@ use axum::routing::get;
 use barras_kernel::{AppError, ErrorKind};
 use serde::Serialize;
 use serde_json::json;
-use utoipa::openapi::schema::{AllOf, AnyOf, Array, Object, OneOf, Schema};
+use utoipa::openapi::schema::{AllOf, AnyOf, Array, ArrayItems, Object, OneOf, Schema};
 use utoipa::openapi::{Ref, RefOr};
 use utoipa::{PartialSchema, ToSchema};
 
@@ -280,11 +280,15 @@ fn a_reference_to_a_schema_the_document_lacks_is_refused_wherever_the_schema_hol
         .content_schema(Some(reference("InObjectContent")));
     let array = Array::builder()
         .items(reference("InItems"))
-        .prefix_items([AllOf::builder().item(reference("InPrefix")).build()])
         .content_schema(Some(reference("InArrayContent")));
+    // Items fixed by their place, and no others: `items` is `false`.
+    let tuple = Array::builder()
+        .items(ArrayItems::False)
+        .prefix_items([AllOf::builder().item(reference("InPrefix")).build()]);
     let everywhere = AnyOf::builder()
         .item(object)
         .item(array)
+        .item(tuple)
         .item(Ref::new("#/components/responses/Elsewhere"));
     let mut schemas = frames();
     schemas.push(("Everywhere".to_owned(), everywhere.into()));

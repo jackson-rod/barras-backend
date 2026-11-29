@@ -133,10 +133,20 @@ fn references_in<'a>(schema: &'a RefOr<Schema>, found: &mut Vec<&'a str>) {
     }
 }
 
-/// Every reference in the schemas that `schema` holds, at any depth: an object's properties, the
-/// values and the names of its map, an array's items, a composite's parts, and the schema of a
-/// content. utoipa's `Schema` may gain variants, so a chain of `if let` rather than a `match`.
+/// Every reference in the schemas that `schema` holds, at any depth: a composite's parts, an
+/// object's properties, the values and the names of its map, an array's items, and the schema
+/// of a content.
 fn references_held_by<'a>(schema: &'a Schema, found: &mut Vec<&'a str>) {
+    // utoipa's `Schema` may gain variants: one it does not have yet is read as holding none.
+    let parts: &[RefOr<Schema>] = match schema {
+        Schema::OneOf(OneOf { items, .. })
+        | Schema::AllOf(AllOf { items, .. })
+        | Schema::AnyOf(AnyOf { items, .. }) => items,
+        _ => &[],
+    };
+    for part in parts {
+        references_in(part, found);
+    }
     if let Schema::Object(object) = schema {
         for property in object.properties.values() {
             references_in(property, found);
@@ -150,7 +160,8 @@ fn references_held_by<'a>(schema: &'a Schema, found: &mut Vec<&'a str>) {
         if let Some(content) = &object.content_schema {
             references_in(content, found);
         }
-    } else if let Schema::Array(array) = schema {
+    }
+    if let Schema::Array(array) = schema {
         if let ArrayItems::RefOrSchema(items) = &array.items {
             references_in(items, found);
         }
@@ -159,13 +170,6 @@ fn references_held_by<'a>(schema: &'a Schema, found: &mut Vec<&'a str>) {
         }
         if let Some(content) = &array.content_schema {
             references_in(content, found);
-        }
-    } else if let Schema::OneOf(OneOf { items, .. })
-    | Schema::AllOf(AllOf { items, .. })
-    | Schema::AnyOf(AnyOf { items, .. }) = schema
-    {
-        for item in items {
-            references_in(item, found);
         }
     }
 }
