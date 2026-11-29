@@ -56,13 +56,13 @@ pub fn canonical_json(document: &OpenApi) -> Result<String, serde_json::Error> {
 }
 
 /// What `document` lacks of the metadata of spec §7.2, one line per missing item: first what
-/// its root lacks of what `document_base` writes; then each schema `x-realtime` names that
-/// `components.schemas` lacks; then each item an operation lacks, naming the method and the
-/// path; last, each operationId that more than one operation uses. Empty when nothing is
-/// missing.
+/// its root lacks of what `document_base` writes; then what `x-realtime` gets wrong, a schema it
+/// names that `components.schemas` lacks or a common code among its own; then each item an
+/// operation lacks, naming the method and the path; last, each operationId that more than one
+/// operation uses. Empty when nothing is missing.
 pub fn metadata_problems(document: &OpenApi) -> Vec<String> {
     let mut problems = root_problems(document);
-    problems.extend(realtime::schema_problems(document));
+    problems.extend(realtime::description_problems(document));
     let mut operation_ids: BTreeMap<&str, Vec<String>> = BTreeMap::new();
     for (path, method, operation) in operations(document) {
         let mut missing = |item: &str| problems.push(format!("{method} {path}: {item}"));
@@ -853,6 +853,25 @@ mod tests {
             [
                 "x-realtime names the schema MissingEvent, which components.schemas lacks",
                 "x-realtime names the schema MissingFrame, which components.schemas lacks",
+            ]
+        );
+    }
+
+    #[test]
+    fn each_common_code_x_realtime_lists_among_its_own_is_one_line_naming_it() {
+        let document = with_x_realtime(json!({
+            "path": "/api/v1/realtime",
+            "channels": [{ "name": "market:{symbol}", "events": ["Fixture"] }],
+            "clientFrames": [],
+            "closeCodes": [],
+            "errorCodes": ["INTERNAL_ERROR", "RATE_LIMITED", "ROUTE_NOT_FOUND"],
+        }));
+
+        assert_eq!(
+            metadata_problems(&document),
+            [
+                "x-realtime: errorCodes repeats INTERNAL_ERROR of x-common-error-codes",
+                "x-realtime: errorCodes repeats ROUTE_NOT_FOUND of x-common-error-codes",
             ]
         );
     }

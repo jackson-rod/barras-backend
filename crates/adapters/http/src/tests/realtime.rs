@@ -104,6 +104,12 @@ async fn limit() -> Response {
     (StatusCode::TOO_MANY_REQUESTS, wait, "slow down").into_response()
 }
 
+/// A door that answers a bare 426, as axum's websocket extractor answers a request that came
+/// over no connection, such as one sent in process.
+async fn not_upgradable() -> Response {
+    StatusCode::UPGRADE_REQUIRED.into_response()
+}
+
 /// The schemas of `T`: those it refers to, then its own.
 fn schemas_of<T: ToSchema>() -> Vec<(String, RefOr<Schema>)> {
     let mut schemas = Vec::new();
@@ -358,4 +364,20 @@ async fn a_bare_429_of_the_realtime_route_is_rate_limited_and_keeps_its_retry_af
 
     assert_error(&response, 429, ApiError::RATE_LIMITED);
     assert_eq!(response.header("retry-after"), Some("30"));
+}
+
+// The safety net makes the bare 426 `MALFORMED_REQUEST` at 426. `x-realtime` documents no
+// status, so a common code passes only at the status the adapter gives it.
+#[tokio::test]
+#[should_panic(
+    expected = "GET /api/v1/realtime answered 426 MALFORMED_REQUEST, a common code at another \
+                status than its own"
+)]
+async fn a_common_code_of_the_realtime_route_at_another_status_than_its_own_fails_the_test() {
+    let app = HttpApp::builder(fixture_metrics())
+        .realtime(get(not_upgradable), frames(), description())
+        .build()
+        .unwrap();
+
+    TestClient::new(&app).get(DOOR).await;
 }

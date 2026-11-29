@@ -40,8 +40,9 @@ testing = ["dep:hyper-util"]
 garde = { workspace = true, features = ["derive", "email"] }
 http-body-util.workspace = true
 # `upgrade::on`, with which the test door answers an upgrade by hand: this adapter takes no
-# websocket crate.
-hyper.workspace = true
+# websocket crate. Only hyper's HTTP/1 server hands an upgraded connection over, hence `http1`
+# and `server`, declared here rather than left to axum.
+hyper = { workspace = true, features = ["http1", "server"] }
 hyper-util = { workspace = true, features = ["client-legacy", "http1", "tokio"] }
 # `test-util` pauses the clock, so that a probe's time limit is tested without waiting;
 # `io-util` reads and writes the sockets of the upgrade route's tests.

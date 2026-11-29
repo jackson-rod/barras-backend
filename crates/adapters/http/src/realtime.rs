@@ -9,7 +9,7 @@ use utoipa::openapi::extensions::Extensions;
 use utoipa::openapi::schema::{AdditionalProperties, AllOf, AnyOf, ArrayItems, OneOf, Schema};
 use utoipa::openapi::{Components, OpenApi, RefOr};
 
-use crate::openapi::SCHEMA_REFERENCE;
+use crate::openapi::{COMMON_ERROR_CODES, SCHEMA_REFERENCE, X_COMMON_ERROR_CODES};
 
 /// The root extension that holds the [`RealtimeDescription`].
 pub(crate) const X_REALTIME: &str = "x-realtime";
@@ -29,6 +29,7 @@ pub struct RealtimeDescription {
     pub close_codes: Vec<CloseCode>,
     /// The codes of the upgrade request's own error answers, such as a rate limit's, without
     /// the codes common to every route: written sorted, each once, as `x-error-codes` is.
+    /// `metadata_problems` fails a common code here.
     pub error_codes: Vec<String>,
 }
 
@@ -169,9 +170,11 @@ fn references_held_by<'a>(schema: &'a Schema, found: &mut Vec<&'a str>) {
     }
 }
 
-/// Each schema that `x-realtime` of `document` names and `components.schemas` lacks, one line
-/// each, or the one line of an `x-realtime` that cannot be read; none without `x-realtime`.
-pub(crate) fn schema_problems(document: &OpenApi) -> Vec<String> {
+/// What `x-realtime` of `document` gets wrong, one line each: each schema it names that
+/// `components.schemas` lacks, then each code of its `errorCodes` that `x-common-error-codes`
+/// lists, as an operation's `x-error-codes` may not. Or the one line of an `x-realtime` that
+/// cannot be read; none without `x-realtime`.
+pub(crate) fn description_problems(document: &OpenApi) -> Vec<String> {
     let Some(described) = RealtimeDescription::of(document) else {
         return Vec::new();
     };
@@ -182,12 +185,19 @@ pub(crate) fn schema_problems(document: &OpenApi) -> Vec<String> {
         .components
         .as_ref()
         .map(|components| &components.schemas);
-    described
+    let lacked = described
         .schema_names()
         .into_iter()
         .filter(|name| !held.is_some_and(|held| held.contains_key(*name)))
-        .map(|name| format!("{X_REALTIME} names the schema {name}, which components.schemas lacks"))
-        .collect()
+        .map(|name| {
+            format!("{X_REALTIME} names the schema {name}, which components.schemas lacks")
+        });
+    let common = described
+        .error_codes
+        .iter()
+        .filter(|code| COMMON_ERROR_CODES.contains(&code.as_str()))
+        .map(|code| format!("{X_REALTIME}: errorCodes repeats {code} of {X_COMMON_ERROR_CODES}"));
+    lacked.chain(common).collect()
 }
 
 #[cfg(test)]
@@ -233,6 +243,6 @@ mod tests {
         let document = OpenApi::default();
 
         assert!(RealtimeDescription::of(&document).is_none());
-        assert_eq!(schema_problems(&document), Vec::<String>::new());
+        assert_eq!(description_problems(&document), Vec::<String>::new());
     }
 }
