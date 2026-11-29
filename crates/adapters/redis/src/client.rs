@@ -18,11 +18,30 @@ use crate::{
 /// (plan, refinement 1).
 pub(crate) const COMMAND_LIMIT: Duration = Duration::from_secs(1);
 
+/// The longest delay between two attempts to reconnect. redis-rs adds up to as much again as
+/// jitter, so two attempts are at most a second apart (plan, refinement 1).
+const MOST_BETWEEN_ATTEMPTS: Duration = Duration::from_millis(500);
+
+/// The settings both connections start from. Each retries its connection without end, at most a
+/// second apart: with redis-rs's six retries, 6 to 13 seconds, a subscription lost in a longer
+/// outage stays lost, and a failure that is not one of input and output, such as a refused
+/// password, stays for good, even once the server accepts the password (plan, appendix A.1). A
+/// command gives up after its second anyway. The connection timeout is redis-rs's default, and
+/// the response timeout is raised from its 500 milliseconds, so that an answer has the whole of
+/// the command's limit; both are written out, so that an upgrade cannot change them unseen.
+pub(crate) fn connection_config() -> ConnectionManagerConfig {
+    ConnectionManagerConfig::new()
+        .set_number_of_retries(usize::MAX)
+        .set_max_delay(MOST_BETWEEN_ATTEMPTS)
+        .set_connection_timeout(Some(COMMAND_LIMIT))
+        .set_response_timeout(Some(COMMAND_LIMIT))
+}
+
 /// The client of one Valkey, from one URL. It connects to nothing when it is built, so that
 /// `barras-api` serves while Valkey is down; its connection for commands opens on the first
-/// command, and reconnects on its own after Valkey drops it. Every command gives up after one
-/// second, waiting for a connection included. The node's subscription has a connection of its
-/// own ([`fanout`](Self::fanout)).
+/// command, and reconnects on its own, without end, whatever made it fail. Every command gives up
+/// after one second, waiting for a connection included. The node's subscription has a connection
+/// of its own ([`fanout`](Self::fanout)).
 ///
 /// Cloning shares the connection. It has no `Debug` of the driver's, which shows the user name.
 #[derive(Clone)]
@@ -37,13 +56,8 @@ impl Valkey {
     /// a task that watches for the server dropping it. It fails only when the driver refuses its
     /// own settings, which these are not.
     pub fn new(url: &ValkeyUrl) -> Result<Self, ValkeyError> {
-        let config = ConnectionManagerConfig::new()
-            // redis-rs's defaults, written out so that an upgrade cannot change them unseen; an
-            // answer has the whole of the command's limit.
-            .set_connection_timeout(Some(COMMAND_LIMIT))
-            .set_response_timeout(Some(COMMAND_LIMIT));
         let client = Client::open(url.connection_info())?;
-        let manager = ConnectionManager::new_lazy_with_config(client.clone(), config)?;
+        let manager = ConnectionManager::new_lazy_with_config(client.clone(), connection_config())?;
         Ok(Self {
             client,
             commands: Commands { manager },
@@ -139,6 +153,16 @@ impl Commands {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn each_connection_retries_without_end_at_most_a_second_apart_and_waits_a_second() {
+        let config = connection_config();
+
+        assert_eq!(config.number_of_retries(), usize::MAX);
+        assert_eq!(config.max_delay(), Some(Duration::from_millis(500)));
+        assert_eq!(config.connection_timeout(), Some(Duration::from_secs(1)));
+        assert_eq!(config.response_timeout(), Some(Duration::from_secs(1)));
+    }
 
     #[tokio::test]
     async fn a_client_is_built_without_a_server() {

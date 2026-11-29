@@ -74,8 +74,9 @@ impl From<RedisError> for ValkeyError {
 /// it gave one, never the driver's or the server's text (ADR-0031).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ValkeyUnavailable {
-    /// No answer within the command's limit of 1 second, which a server that cannot be reached
-    /// gives while the client still retries its connection.
+    /// No answer within the command's limit of 1 second, which is what a server that cannot be
+    /// reached, or that refuses the client's password, gives: the client retries its connection
+    /// without end.
     NoAnswerInTime,
     /// The connection was refused: nothing listens at the URL's address.
     ConnectionRefused,

@@ -4,14 +4,14 @@
 use std::time::Duration;
 
 use barras_kernel::UserId;
-use redis::aio::{ConnectionManager, ConnectionManagerConfig};
+use redis::aio::ConnectionManager;
 use redis::{Client, PushInfo, PushKind, Value};
 use serde_json::{Value as Json, json};
 use time::OffsetDateTime;
 use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
 use tokio::time::Instant;
 
-use crate::client::{COMMAND_LIMIT, Commands};
+use crate::client::{COMMAND_LIMIT, Commands, connection_config};
 use crate::wire::{TICKS_CHANNEL, TRENDS_CHANNEL, USER_CHANNEL, ms_of, time_of};
 use crate::{EventId, ValkeyError};
 
@@ -19,10 +19,6 @@ use crate::{EventId, ValkeyError};
 /// reconnected, before the fanout sends the subscription itself: redis-rs ignores a failure of
 /// its own (plan, appendix A.1). Also how long the fanout waits after an attempt that failed.
 const RESUBSCRIBE_AFTER: Duration = Duration::from_secs(5);
-
-/// The longest delay between two attempts to reconnect. redis-rs adds up to as much again as
-/// jitter, so two attempts are at most a second apart (plan, refinement 1).
-const MOST_BETWEEN_ATTEMPTS: Duration = Duration::from_millis(500);
 
 /// A tick of an instrument: its symbol, such as `BTC-COP`, the time of its quote, and its data.
 /// The time is kept to the millisecond.
@@ -75,15 +71,9 @@ pub struct Fanout {
 impl Fanout {
     pub(crate) fn new(client: Client) -> Result<Self, ValkeyError> {
         let (sender, pushes) = unbounded_channel();
-        let config = ConnectionManagerConfig::new()
+        let config = connection_config()
             .set_push_sender(sender)
-            .set_automatic_resubscription()
-            // With redis-rs's six retries, a subscription lost in a longer outage stays lost
-            // (plan, appendix A.1).
-            .set_number_of_retries(usize::MAX)
-            .set_max_delay(MOST_BETWEEN_ATTEMPTS)
-            .set_connection_timeout(Some(COMMAND_LIMIT))
-            .set_response_timeout(Some(COMMAND_LIMIT));
+            .set_automatic_resubscription();
         Ok(Self {
             subscription: ConnectionManager::new_lazy_with_config(client, config)?,
             pushes,

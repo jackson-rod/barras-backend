@@ -108,10 +108,44 @@ async fn a_password_in_the_url_reaches_the_server_and_no_error_shows_it() {
     let none = client(container.url());
 
     assert_eq!(right.check().await, Ok(()));
+    // The client retries a refused connection without end, so the check gives up at its second.
     for refused in [wrong.check().await, none.check().await] {
         let error = refused.unwrap_err();
+        assert_eq!(error, ValkeyUnavailable::NoAnswerInTime);
         for shown in [error.to_string(), format!("{error:?}")] {
             assert!(!shown.contains(PASSWORD), "{shown}");
         }
+    }
+}
+
+#[tokio::test]
+async fn a_client_refused_for_longer_than_redis_rs_s_retries_recovers_once_its_password_is_accepted()
+ {
+    let container = ValkeyContainer::start().await;
+    container.cli(&["CONFIG", "SET", "requirepass", PASSWORD]);
+    let port = container.url().rsplit(':').next().unwrap().to_owned();
+    let late = format!("late-{PASSWORD}");
+    let valkey = client(&format!("redis://:{late}@127.0.0.1:{port}"));
+
+    // redis-rs gives up after six retries, 6 to 13 seconds, and keeps a failure that is not one
+    // of input and output for good (plan, appendix A.1): as when the user is created after the
+    // node starts.
+    let refused_until = Instant::now() + Duration::from_secs(14);
+    while Instant::now() < refused_until {
+        assert_eq!(valkey.check().await, Err(ValkeyUnavailable::NoAnswerInTime));
+    }
+    container.cli(&[
+        "-a",
+        PASSWORD,
+        "--no-auth-warning",
+        "CONFIG",
+        "SET",
+        "requirepass",
+        &late,
+    ]);
+
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while valkey.check().await.is_err() {
+        assert!(Instant::now() < deadline, "the client never recovered");
     }
 }
