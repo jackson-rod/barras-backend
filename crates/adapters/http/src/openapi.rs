@@ -38,7 +38,7 @@ pub(crate) const X_COMMON_ERROR_CODES: &str = "x-common-error-codes";
 
 // The components utoipa makes of the two envelopes: `SuccessEnvelope<Goal>` becomes
 // `SuccessEnvelope_Goal`, `SuccessEnvelope<Vec<Goal>>` becomes `SuccessEnvelope_Vec_Goal`.
-const SCHEMA_REFERENCE: &str = "#/components/schemas/";
+pub(crate) const SCHEMA_REFERENCE: &str = "#/components/schemas/";
 const SUCCESS_ENVELOPE_PREFIX: &str = "SuccessEnvelope_";
 const ERROR_ENVELOPE: &str = "ErrorEnvelope";
 

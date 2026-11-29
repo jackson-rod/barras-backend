@@ -1,10 +1,11 @@
-//! The upgrade route (spec §4.4, §6.1): one route beside the documented ones, which no operation
-//! describes, served through every layer of the stack. On a real socket, written by hand as a
-//! websocket client writes it: the 101 carries the request id, is logged and counted under the
-//! route's path, and survives the request's time limit, even when `Accept-Encoding` refuses every
-//! encoding (plan, refinement 2). In process: what is not an upgrade gets an envelope, and the
-//! route guard lets the route through. And `build` refuses an app that cannot serve it as one
-//! route under `/api/v1`.
+//! The realtime route (spec §4.4, §6.1): one route beside the documented ones, which no
+//! operation describes, served through every layer of the stack at the path of its description.
+//! On a real socket, written by hand as a websocket client writes it: the 101 carries the request
+//! id, is logged and counted under the route's path, and survives the request's time limit, even
+//! when `Accept-Encoding` refuses every encoding (plan, refinement 2). In process: what is not an
+//! upgrade gets an envelope, only GET and HEAD reach the route, and the route guard lets it
+//! through. And `build` refuses an app that cannot serve it as one route under `/api/v1`, with no
+//! parameter, beside the documented ones.
 
 use std::net::SocketAddr;
 use std::time::Duration;
@@ -14,7 +15,7 @@ use axum::extract::Request;
 use axum::http::header::{CONNECTION, SEC_WEBSOCKET_KEY, SEC_WEBSOCKET_VERSION, UPGRADE};
 use axum::http::{HeaderValue, Method, StatusCode};
 use axum::response::{IntoResponse, Response};
-use axum::routing::get;
+use axum::routing::{any, get};
 use hyper::upgrade::OnUpgrade;
 use hyper_util::rt::TokioIo;
 use serde_json::{Value, json};
@@ -26,10 +27,13 @@ use tracing::Level;
 use super::support::{assert_error, fixture_metrics, fixture_routes, logged_json};
 use crate::middleware::REQUEST_TIME_LIMIT;
 use crate::testing::{TestClient, TestRequest};
-use crate::{ApiError, HttpApp, Metrics, bind, serve_api};
+use crate::{ApiError, HttpApp, Metrics, RealtimeDescription, bind, serve_api};
 
-/// Where the realtime gateway's upgrade route is served.
+/// Where the realtime gateway's route is served.
 const DOOR: &str = "/api/v1/realtime";
+
+/// The header with which the door of [`reached`] answers.
+const REACHED: &str = "x-fixture-reached";
 
 /// The headers with which a client asks for a websocket upgrade.
 const ASKS_FOR_WEBSOCKET: &str = "Connection: Upgrade\r\nUpgrade: websocket\r\n";
@@ -85,11 +89,27 @@ async fn echo(mut request: Request) -> Response {
         .unwrap()
 }
 
+/// A door that every method reaches, as a route built with `any` is, and that says so.
+async fn reached() -> Response {
+    ([(REACHED, "yes")], StatusCode::OK).into_response()
+}
+
+/// What the gateway says of itself, its route at `path`: the path alone.
+fn described_at(path: &str) -> RealtimeDescription {
+    RealtimeDescription {
+        path: path.to_owned(),
+        channels: Vec::new(),
+        client_frames: Vec::new(),
+        close_codes: Vec::new(),
+        error_codes: Vec::new(),
+    }
+}
+
 /// The fixture app, with the echo door, recording what it answers in `metrics`.
 fn app_with_door(metrics: Metrics) -> HttpApp {
     HttpApp::builder(metrics)
         .routes(fixture_routes())
-        .upgrade_route(DOOR, get(echo))
+        .realtime(get(echo), Vec::new(), described_at(DOOR))
         .build()
         .unwrap()
 }
@@ -137,15 +157,15 @@ async fn echoed(stream: &mut TcpStream, text: &str) -> String {
     String::from_utf8(echo).unwrap()
 }
 
-/// The problems `build` gives for an app with the fixture routes and the upgrade routes at
-/// `paths`.
+/// The problems `build` gives for an app with the fixture routes and the realtime gateway given
+/// once for each of `paths`, its route there.
 fn problems_with_doors(paths: &[&str]) -> Vec<String> {
     let builder = HttpApp::builder(fixture_metrics()).routes(fixture_routes());
     let builder = paths.iter().fold(builder, |builder, path| {
-        builder.upgrade_route(path, get(echo))
+        builder.realtime(get(echo), Vec::new(), described_at(path))
     });
     let Err(error) = builder.build() else {
-        panic!("an app with upgrade routes at {paths:?} was built");
+        panic!("an app with realtime routes at {paths:?} was built");
     };
     error.problems().to_vec()
 }
@@ -270,10 +290,10 @@ async fn what_is_not_an_upgrade_gets_an_envelope_and_passes_the_route_guard() {
 
 #[tokio::test]
 #[should_panic(expected = "GET /api/v1/hidden served the request")]
-async fn beside_the_upgrade_route_a_route_the_document_lacks_still_fails_the_test() {
+async fn beside_the_realtime_route_a_route_the_document_lacks_still_fails_the_test() {
     let app = HttpApp::builder(fixture_metrics())
         .routes(fixture_routes())
-        .upgrade_route(DOOR, get(echo))
+        .realtime(get(echo), Vec::new(), described_at(DOOR))
         .undocumented_route("/hidden", get(echo))
         .build()
         .unwrap();
@@ -281,26 +301,48 @@ async fn beside_the_upgrade_route_a_route_the_document_lacks_still_fails_the_tes
     TestClient::new(&app).get("/api/v1/hidden").await;
 }
 
+#[tokio::test]
+async fn only_get_and_head_reach_the_realtime_route() {
+    let app = HttpApp::builder(fixture_metrics())
+        .realtime(any(reached), Vec::new(), described_at(DOOR))
+        .build()
+        .unwrap();
+    let client = TestClient::new(&app);
+
+    for method in ["GET", "HEAD"] {
+        let response = client.send(TestRequest::new(method, DOOR)).await;
+
+        assert_eq!(response.header(REACHED), Some("yes"), "{method}");
+    }
+    for method in ["POST", "PUT", "PATCH", "DELETE", "OPTIONS"] {
+        let response = client.send(TestRequest::new(method, DOOR)).await;
+
+        assert_error(&response, 405, ApiError::METHOD_NOT_ALLOWED);
+        assert_eq!(response.header("allow"), Some("GET,HEAD"), "{method}");
+        assert_eq!(response.header(REACHED), None, "{method}");
+    }
+}
+
 #[test]
-fn the_upgrade_route_is_no_operation_of_the_document() {
+fn the_realtime_route_is_no_operation_of_the_document() {
     let app = app_with_door(fixture_metrics());
 
     assert!(!app.openapi().paths.paths.contains_key(DOOR));
 }
 
 #[test]
-fn an_app_given_a_second_upgrade_route_is_not_built() {
+fn an_app_given_the_realtime_gateway_twice_is_not_built() {
     assert_eq!(
         problems_with_doors(&[DOOR, "/api/v1/other", "/api/v1/third"]),
         [
-            "a second upgrade route, at /api/v1/other: the app serves one",
-            "a second upgrade route, at /api/v1/third: the app serves one",
+            "a second realtime gateway, at /api/v1/other: the app serves one",
+            "a second realtime gateway, at /api/v1/third: the app serves one",
         ]
     );
 }
 
 #[test]
-fn an_upgrade_route_outside_the_prefix_is_not_built() {
+fn a_realtime_route_outside_the_prefix_is_not_built() {
     for path in [
         "/realtime",
         "/api/v2/realtime",
@@ -311,19 +353,47 @@ fn an_upgrade_route_outside_the_prefix_is_not_built() {
     ] {
         assert_eq!(
             problems_with_doors(&[path]),
-            [format!("the upgrade route at {path} is not under /api/v1")]
+            [format!("the realtime route at {path} is not under /api/v1")]
+        );
+    }
+}
+
+// axum reads each as a capture, or panics over it as a 0.7 capture or a brace it cannot read:
+// `build` must refuse them before axum sees them.
+#[test]
+fn a_realtime_route_with_a_parameter_or_a_wildcard_is_not_built() {
+    for path in [
+        "/api/v1/realtime/{id}",
+        "/api/v1/{*rest}",
+        "/api/v1/realtime/:id",
+        "/api/v1/*rest",
+        "/api/v1/real{{time}}",
+        "/api/v1/real}time",
+    ] {
+        assert_eq!(
+            problems_with_doors(&[path]),
+            [format!(
+                "the realtime route at {path} has a parameter or a wildcard"
+            )]
         );
     }
 }
 
 #[test]
-fn an_upgrade_route_at_the_path_of_a_documented_route_is_not_built() {
-    for path in ["/api/v1/health", "/api/v1/small", "/api/v1/bare/{status}"] {
+fn a_realtime_route_at_the_path_of_a_documented_route_is_not_built() {
+    for path in ["/api/v1/health", "/api/v1/small"] {
         assert_eq!(
             problems_with_doors(&[path]),
             [format!(
-                "the upgrade route at {path} has the path of a documented route"
+                "the realtime route at {path} has the path of a documented route"
             )]
         );
     }
+    assert_eq!(
+        problems_with_doors(&["/api/v1/bare/{status}"]),
+        [
+            "the realtime route at /api/v1/bare/{status} has a parameter or a wildcard",
+            "the realtime route at /api/v1/bare/{status} has the path of a documented route",
+        ]
+    );
 }

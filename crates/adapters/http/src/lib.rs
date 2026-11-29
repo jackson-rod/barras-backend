@@ -67,6 +67,58 @@
 //!
 //! The app takes the router with [`HttpAppBuilder::routes`], in `build_app` of `barras-api`.
 //! Then run `just openapi` and commit `openapi.json`: `just openapi-check` fails until then.
+//!
+//! # Serving the realtime gateway
+//!
+//! The realtime adapter builds the gateway's route, its state given, and `barras-api` hands it
+//! to the app with [`HttpAppBuilder::realtime`], with the schemas of the gateway's frames and
+//! the [`RealtimeDescription`] that the document holds as `x-realtime`. The one call serves the
+//! route at the description's path, through the middleware of every route, and documents it,
+//! so neither comes without the other. Only GET and HEAD reach the route.
+//!
+//! ```
+//! use axum::extract::State;
+//! use axum::routing::get;
+//! use barras_adapter_http::{ApiError, HttpApp, RealtimeChannel, RealtimeDescription};
+//! use serde::Serialize;
+//! use utoipa::{PartialSchema, ToSchema};
+//!
+//! /// A price, at most one a second.
+//! #[derive(Serialize, ToSchema)]
+//! #[serde(rename_all = "camelCase")]
+//! struct TickEvent {
+//!     symbol: String,
+//! }
+//!
+//! #[derive(Clone)]
+//! struct Gateway;
+//!
+//! // A real handler takes axum's `WebSocketUpgrade` and answers with its `on_upgrade`.
+//! async fn connect(State(_gateway): State<Gateway>) {}
+//!
+//! let route = get(connect).with_state(Gateway);
+//! // Each type's own schema, after those it refers to.
+//! let mut schemas = Vec::new();
+//! TickEvent::schemas(&mut schemas);
+//! schemas.push((TickEvent::name().into_owned(), TickEvent::schema()));
+//! let description = RealtimeDescription {
+//!     path: "/api/v1/realtime".to_owned(),
+//!     channels: vec![RealtimeChannel {
+//!         name: "market:{symbol}".to_owned(),
+//!         events: vec!["TickEvent".to_owned()],
+//!     }],
+//!     client_frames: Vec::new(),
+//!     close_codes: Vec::new(),
+//!     error_codes: vec![ApiError::RATE_LIMITED.to_owned()],
+//! };
+//! # use barras_adapter_http::{Metrics, ServiceInfo, metadata_problems};
+//! # let metrics = Metrics::new(ServiceInfo { name: "barras-api", version: "0.1.0" }).unwrap();
+//! let app = HttpApp::builder(metrics)
+//!     .realtime(route, schemas, description)
+//!     .build()
+//!     .unwrap();
+//! # assert_eq!(metadata_problems(app.openapi()), Vec::<String>::new());
+//! ```
 
 // Taken for its features, not code; named so that cargo never reports it as an unused dependency.
 use workspace_hack as _;

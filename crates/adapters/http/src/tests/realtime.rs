@@ -1,9 +1,9 @@
-//! The realtime events in the OpenAPI document (spec §8; plan, appendix A.6): the schemas of the
-//! gateway's frames join `components.schemas`, and `x-realtime`, which describes the upgrade
-//! route, the root of the document. `build` refuses a schema name the document holds with
-//! another shape, events given twice, and an `x-realtime` whose path the upgrade route does not
-//! serve. `TestClient` holds the upgrade route's error answers to the codes `x-realtime` lists
-//! for it and the common ones.
+//! The realtime gateway in the OpenAPI document (spec §8; plan, appendix A.6): the schemas of its
+//! frames join `components.schemas`, and `x-realtime`, which describes its route, the root of the
+//! document, in the call that serves the route. `build` refuses a schema name the document holds
+//! with another shape, and a reference in a given schema to a schema the document lacks.
+//! `TestClient` holds the route's error answers to the codes `x-realtime` lists for it and the
+//! common ones.
 
 use std::error::Error;
 use std::fmt;
@@ -15,9 +15,9 @@ use axum::routing::get;
 use barras_kernel::{AppError, ErrorKind};
 use serde::Serialize;
 use serde_json::json;
-use utoipa::ToSchema;
-use utoipa::openapi::RefOr;
-use utoipa::openapi::schema::Schema;
+use utoipa::openapi::schema::{AllOf, AnyOf, Array, Object, OneOf, Schema};
+use utoipa::openapi::{Ref, RefOr};
+use utoipa::{PartialSchema, ToSchema};
 
 use super::support::{assert_error, fixture_metrics, fixture_routes};
 use crate::testing::TestClient;
@@ -26,7 +26,7 @@ use crate::{
     RealtimeChannel, RealtimeDescription, metadata_problems,
 };
 
-/// Where the realtime gateway's upgrade route is served.
+/// Where the realtime gateway's route is served.
 const DOOR: &str = "/api/v1/realtime";
 
 /// The code of [`Limited`].
@@ -119,7 +119,7 @@ fn frames() -> Vec<(String, RefOr<Schema>)> {
     schemas
 }
 
-/// What the gateway says of itself, its upgrade route at `DOOR`.
+/// What the gateway says of itself, its route at `DOOR`.
 fn description() -> RealtimeDescription {
     RealtimeDescription {
         path: DOOR.to_owned(),
@@ -142,11 +142,14 @@ fn description() -> RealtimeDescription {
     }
 }
 
-/// The fixture routes and the refusing door.
-fn builder() -> HttpAppBuilder {
+/// The fixture routes and the refusing door, documented with `schemas` and `description`.
+fn with_gateway(
+    schemas: Vec<(String, RefOr<Schema>)>,
+    description: RealtimeDescription,
+) -> HttpAppBuilder {
     HttpApp::builder(fixture_metrics())
         .routes(fixture_routes())
-        .upgrade_route(DOOR, get(refuse))
+        .realtime(get(refuse), schemas, description)
 }
 
 /// The problems `build` gives for `builder`.
@@ -157,12 +160,14 @@ fn problems_of(builder: HttpAppBuilder) -> Vec<String> {
     error.problems().to_vec()
 }
 
+/// A reference to the schema `name` of `components.schemas`.
+fn reference(name: &str) -> Ref {
+    Ref::from_schema_name(name)
+}
+
 #[test]
 fn the_frames_join_the_components_and_x_realtime_the_root() {
-    let app = builder()
-        .realtime_events(frames(), description())
-        .build()
-        .unwrap();
+    let app = with_gateway(frames(), description()).build().unwrap();
 
     let document = serde_json::to_value(app.openapi()).unwrap();
 
@@ -197,10 +202,7 @@ fn the_codes_of_the_upgrade_are_written_sorted_and_each_once() {
         .map(str::to_owned)
         .to_vec();
 
-    let app = builder()
-        .realtime_events(frames(), description)
-        .build()
-        .unwrap();
+    let app = with_gateway(frames(), description).build().unwrap();
 
     let document = serde_json::to_value(app.openapi()).unwrap();
     assert_eq!(
@@ -214,7 +216,7 @@ fn a_schema_the_document_holds_with_the_same_shape_is_no_problem() {
     let mut schemas = frames();
     schemas.extend(schemas_of::<ErrorEnvelope>());
 
-    let built = builder().realtime_events(schemas, description()).build();
+    let built = with_gateway(schemas, description()).build();
 
     let app = built.unwrap();
     assert_eq!(metadata_problems(app.openapi()), Vec::<String>::new());
@@ -225,11 +227,11 @@ fn a_schema_name_the_document_holds_with_another_shape_is_refused() {
     let mut schemas = frames();
     schemas.extend(schemas_of::<clashing::HealthStatus>());
 
-    let problems = problems_of(builder().realtime_events(schemas, description()));
+    let problems = problems_of(with_gateway(schemas, description()));
 
     assert_eq!(
         problems,
-        ["the realtime events bring a schema HealthStatus unlike the one of that name"]
+        ["the realtime gateway brings a schema HealthStatus unlike the one of that name"]
     );
 }
 
@@ -238,52 +240,92 @@ fn two_schemas_of_one_name_with_two_shapes_are_refused() {
     let mut schemas = frames();
     schemas.extend(schemas_of::<clashing::Tick>());
 
-    let problems = problems_of(builder().realtime_events(schemas, description()));
+    let problems = problems_of(with_gateway(schemas, description()));
 
     assert_eq!(
         problems,
-        ["the realtime events bring a schema TickEvent unlike the one of that name"]
+        ["the realtime gateway brings a schema TickEvent unlike the one of that name"]
     );
 }
 
+// `T::schema()` without `T::schemas()` leaves a reference to nothing in the document.
 #[test]
-fn realtime_events_given_twice_are_refused() {
-    let builder = builder()
-        .realtime_events(frames(), description())
-        .realtime_events(frames(), description());
+fn a_schema_given_without_the_schemas_it_refers_to_is_refused() {
+    let mut schemas = vec![(TickEvent::name().into_owned(), TickEvent::schema())];
+    schemas.extend(schemas_of::<AuthFrame>());
+
+    let problems = problems_of(with_gateway(schemas, description()));
 
     assert_eq!(
-        problems_of(builder),
-        ["the realtime events are given a second time: the app documents them once"]
+        problems,
+        [
+            "the realtime schema TickEvent refers to #/components/schemas/TickData, which \
+             components.schemas lacks"
+        ]
     );
 }
 
 #[test]
-fn an_x_realtime_whose_path_no_upgrade_route_serves_is_refused() {
-    let without_a_door = HttpApp::builder(fixture_metrics())
-        .routes(fixture_routes())
-        .realtime_events(frames(), description());
-    let door_elsewhere = HttpApp::builder(fixture_metrics())
-        .upgrade_route("/api/v1/elsewhere", get(refuse))
-        .realtime_events(frames(), description());
+fn a_reference_to_a_schema_the_document_lacks_is_refused_wherever_the_schema_holds_it() {
+    let object = Object::builder()
+        .property("inProperty", reference("InProperty"))
+        .additional_properties(Some(reference("InValues")))
+        .property_names(Some(OneOf::builder().item(reference("InNames")).build()))
+        .content_schema(Some(reference("InObjectContent")));
+    let array = Array::builder()
+        .items(reference("InItems"))
+        .prefix_items([AllOf::builder().item(reference("InPrefix")).build()])
+        .content_schema(Some(reference("InArrayContent")));
+    let everywhere = AnyOf::builder()
+        .item(object)
+        .item(array)
+        .item(Ref::new("#/components/responses/Elsewhere"));
+    let mut schemas = frames();
+    schemas.push(("Everywhere".to_owned(), everywhere.into()));
 
-    for builder in [without_a_door, door_elsewhere] {
-        assert_eq!(
-            problems_of(builder),
-            [
-                "x-realtime describes an upgrade route at /api/v1/realtime, which the app does \
-                 not serve"
-            ]
-        );
-    }
+    let problems = problems_of(with_gateway(schemas, description()));
+
+    let lacked = [
+        "#/components/responses/Elsewhere",
+        "#/components/schemas/InArrayContent",
+        "#/components/schemas/InItems",
+        "#/components/schemas/InNames",
+        "#/components/schemas/InObjectContent",
+        "#/components/schemas/InPrefix",
+        "#/components/schemas/InProperty",
+        "#/components/schemas/InValues",
+    ];
+    let expected: Vec<String> = lacked
+        .iter()
+        .map(|reference| {
+            format!(
+                "the realtime schema Everywhere refers to {reference}, which components.schemas \
+                 lacks"
+            )
+        })
+        .collect();
+    assert_eq!(problems, expected);
 }
 
 #[tokio::test]
-async fn a_code_x_realtime_lists_for_the_upgrade_route_passes() {
-    let app = builder()
-        .realtime_events(frames(), description())
-        .build()
-        .unwrap();
+async fn the_route_is_served_at_the_path_its_description_gives() {
+    let mut description = description();
+    description.path = "/api/v1/elsewhere".to_owned();
+    let app = with_gateway(frames(), description).build().unwrap();
+    let client = TestClient::new(&app);
+
+    let elsewhere = client.get("/api/v1/elsewhere").await;
+    let door = client.get(DOOR).await;
+
+    assert_error(&elsewhere, 429, FIXTURE_LIMITED);
+    assert_error(&door, 404, ApiError::ROUTE_NOT_FOUND);
+    let document = serde_json::to_value(app.openapi()).unwrap();
+    assert_eq!(document["x-realtime"]["path"], "/api/v1/elsewhere");
+}
+
+#[tokio::test]
+async fn a_code_x_realtime_lists_for_the_realtime_route_passes() {
+    let app = with_gateway(frames(), description()).build().unwrap();
 
     let response = TestClient::new(&app).get(DOOR).await;
 
@@ -295,24 +337,20 @@ async fn a_code_x_realtime_lists_for_the_upgrade_route_passes() {
     expected = "GET /api/v1/realtime answered 429 FIXTURE_LIMITED, a code that neither the \
                 errorCodes of x-realtime nor x-common-error-codes lists"
 )]
-async fn a_code_x_realtime_does_not_list_for_the_upgrade_route_fails_the_test() {
+async fn a_code_x_realtime_does_not_list_for_the_realtime_route_fails_the_test() {
     let mut description = description();
     description.error_codes.clear();
-    let app = builder()
-        .realtime_events(frames(), description)
-        .build()
-        .unwrap();
+    let app = with_gateway(frames(), description).build().unwrap();
 
     TestClient::new(&app).get(DOOR).await;
 }
 
 #[tokio::test]
-async fn a_bare_429_of_the_upgrade_route_is_rate_limited_and_keeps_its_retry_after() {
+async fn a_bare_429_of_the_realtime_route_is_rate_limited_and_keeps_its_retry_after() {
     let mut description = description();
     description.error_codes = vec![ApiError::RATE_LIMITED.to_owned()];
     let app = HttpApp::builder(fixture_metrics())
-        .upgrade_route(DOOR, get(limit))
-        .realtime_events(frames(), description)
+        .realtime(get(limit), frames(), description)
         .build()
         .unwrap();
 
@@ -320,12 +358,4 @@ async fn a_bare_429_of_the_upgrade_route_is_rate_limited_and_keeps_its_retry_aft
 
     assert_error(&response, 429, ApiError::RATE_LIMITED);
     assert_eq!(response.header("retry-after"), Some("30"));
-}
-
-#[tokio::test]
-#[should_panic(expected = "GET /api/v1/realtime answered 429 FIXTURE_LIMITED")]
-async fn without_x_realtime_the_upgrade_route_may_answer_only_the_common_codes() {
-    let app = builder().build().unwrap();
-
-    TestClient::new(&app).get(DOOR).await;
 }

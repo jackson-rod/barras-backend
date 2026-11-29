@@ -1,13 +1,15 @@
 //! What the OpenAPI document says of the realtime gateway (spec §8): the schemas of its frames
 //! join `components.schemas`, so that the app's generated types cover them, and `x-realtime`, at
-//! the root, describes the upgrade route, whose 101 no operation can.
+//! the root, describes its route, whose 101 no operation can.
 
 use std::collections::BTreeSet;
 
 use serde::{Deserialize, Serialize};
 use utoipa::openapi::extensions::Extensions;
-use utoipa::openapi::schema::Schema;
+use utoipa::openapi::schema::{AdditionalProperties, AllOf, AnyOf, ArrayItems, OneOf, Schema};
 use utoipa::openapi::{Components, OpenApi, RefOr};
+
+use crate::openapi::SCHEMA_REFERENCE;
 
 /// The root extension that holds the [`RealtimeDescription`].
 pub(crate) const X_REALTIME: &str = "x-realtime";
@@ -17,7 +19,7 @@ pub(crate) const X_REALTIME: &str = "x-realtime";
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RealtimeDescription {
-    /// The path of the upgrade route, written whole: `/api/v1/realtime`.
+    /// The path the gateway's route is served at, written whole: `/api/v1/realtime`.
     pub path: String,
     /// The channels a connection can be on, each with the schemas of the events it carries.
     pub channels: Vec<RealtimeChannel>,
@@ -64,27 +66,28 @@ impl RealtimeDescription {
     }
 }
 
-/// The schemas of the realtime gateway's frames, and its description, for the document.
-pub(crate) struct RealtimeEvents {
-    pub(crate) schemas: Vec<(String, RefOr<Schema>)>,
-    pub(crate) description: RealtimeDescription,
-}
-
-/// Adds the schemas of `events` to `components.schemas` of `document` and their description to
-/// its root as `x-realtime`. `components.schemas` is a map, so a schema whose name it already
-/// holds with another shape would replace the other silently: one problem in `problems` for
-/// each such name, as `ApiRouter` records for a route's schemas. Another for a description of
-/// another path than `upgrade_path`, the path of the app's upgrade route.
-pub(crate) fn document_events(
+/// Adds `schemas`, those of the realtime gateway's frames, to `components.schemas` of
+/// `document`, and `description` to its root as `x-realtime`. `components.schemas` is a map, so
+/// a schema whose name it already holds with another shape would replace the other silently:
+/// one problem in `problems` for each such name, as `ApiRouter` records for a route's schemas.
+/// Then one for each reference in a given schema to a schema the document lacks, such as the
+/// one `T::schema()` leaves without `T::schemas()`.
+pub(crate) fn document_realtime(
     document: &mut OpenApi,
-    events: RealtimeEvents,
-    upgrade_path: Option<&str>,
+    schemas: Vec<(String, RefOr<Schema>)>,
+    mut description: RealtimeDescription,
     problems: &mut Vec<String>,
 ) {
-    let RealtimeEvents {
-        schemas,
-        mut description,
-    } = events;
+    let references: BTreeSet<(String, String)> = schemas
+        .iter()
+        .flat_map(|(name, schema)| {
+            let mut found = Vec::new();
+            references_in(schema, &mut found);
+            found
+                .into_iter()
+                .map(move |reference| (name.clone(), reference.to_owned()))
+        })
+        .collect();
     let components = document.components.get_or_insert_with(Components::new);
     let mut clashes = BTreeSet::new();
     for (name, schema) in schemas {
@@ -99,14 +102,17 @@ pub(crate) fn document_events(
         }
     }
     problems.extend(clashes.into_iter().map(|name| {
-        format!("the realtime events bring a schema {name} unlike the one of that name")
+        format!("the realtime gateway brings a schema {name} unlike the one of that name")
     }));
-    if upgrade_path != Some(description.path.as_str()) {
-        problems.push(format!(
-            "{X_REALTIME} describes an upgrade route at {}, which the app does not serve",
-            description.path
-        ));
-    }
+    let held = &components.schemas;
+    let lacked = references.into_iter().filter(|(_, reference)| {
+        !reference
+            .strip_prefix(SCHEMA_REFERENCE)
+            .is_some_and(|name| held.contains_key(name))
+    });
+    problems.extend(lacked.map(|(name, reference)| {
+        format!("the realtime schema {name} refers to {reference}, which components.schemas lacks")
+    }));
     description.error_codes.sort_unstable();
     description.error_codes.dedup();
     match serde_json::to_value(&description) {
@@ -115,6 +121,51 @@ pub(crate) fn document_events(
             extensions.insert(X_REALTIME.to_owned(), value);
         }
         Err(error) => problems.push(format!("{X_REALTIME} could not be written: {error}")),
+    }
+}
+
+/// Every reference in `schema`: itself, or one a schema it holds has, at any depth.
+fn references_in<'a>(schema: &'a RefOr<Schema>, found: &mut Vec<&'a str>) {
+    match schema {
+        RefOr::Ref(reference) => found.push(&reference.ref_location),
+        RefOr::T(schema) => references_held_by(schema, found),
+    }
+}
+
+/// Every reference in the schemas that `schema` holds, at any depth: an object's properties, the
+/// values and the names of its map, an array's items, a composite's parts, and the schema of a
+/// content. utoipa's `Schema` may gain variants, so a chain of `if let` rather than a `match`.
+fn references_held_by<'a>(schema: &'a Schema, found: &mut Vec<&'a str>) {
+    if let Schema::Object(object) = schema {
+        for property in object.properties.values() {
+            references_in(property, found);
+        }
+        if let Some(AdditionalProperties::RefOr(values)) = object.additional_properties.as_deref() {
+            references_in(values, found);
+        }
+        if let Some(names) = &object.property_names {
+            references_held_by(names, found);
+        }
+        if let Some(content) = &object.content_schema {
+            references_in(content, found);
+        }
+    } else if let Schema::Array(array) = schema {
+        if let ArrayItems::RefOrSchema(items) = &array.items {
+            references_in(items, found);
+        }
+        for item in &array.prefix_items {
+            references_held_by(item, found);
+        }
+        if let Some(content) = &array.content_schema {
+            references_in(content, found);
+        }
+    } else if let Schema::OneOf(OneOf { items, .. })
+    | Schema::AllOf(AllOf { items, .. })
+    | Schema::AnyOf(AnyOf { items, .. }) = schema
+    {
+        for item in items {
+            references_in(item, found);
+        }
     }
 }
 
