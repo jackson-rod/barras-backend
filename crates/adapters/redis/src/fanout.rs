@@ -8,7 +8,7 @@ use redis::aio::ConnectionManager;
 use redis::{Client, PushInfo, PushKind, Value};
 use serde_json::{Value as Json, json};
 use time::OffsetDateTime;
-use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
+use tokio::sync::broadcast::{self, Receiver, error::RecvError};
 use tokio::time::Instant;
 
 use crate::client::{COMMAND_LIMIT, Commands, connection_config};
@@ -19,6 +19,11 @@ use crate::{EventId, ValkeyError};
 /// reconnected, before the fanout sends the subscription itself: redis-rs ignores a failure of
 /// its own (plan, appendix A.1). Also how long the fanout waits after an attempt that failed.
 const RESUBSCRIBE_AFTER: Duration = Duration::from_secs(5);
+
+/// How often the fanout pings its connection while subscribed. A connection that dies without a
+/// FIN or a RST tells the subscriber nothing, which only listens, so an unanswered `PING` is what
+/// shows it: the fanout then makes its connection again.
+const PING_EVERY: Duration = Duration::from_secs(5);
 
 /// A tick of an instrument: its symbol, such as `BTC-COP`, the time of its quote, and its data.
 /// The time is kept to the millisecond.
@@ -45,60 +50,110 @@ pub enum FanoutEvent {
     Trend(Trend),
     /// `user` has a new event, `id`, in their stream, from `barras:rt:user`; the stream holds it.
     UserEvent { user: UserId, id: EventId },
-    /// The subscription is up: the first time, and again after each drop. Whatever was published
-    /// while it was down did not reach this node, so each connection replays its user's stream
-    /// from the last event it was sent (spec §6.6, plan, refinement 1).
+    /// The subscription is up: the first time, again after each drop, and again after the fanout
+    /// lost messages because it was not read fast enough. Whatever was published meanwhile did
+    /// not reach this node, so each connection replays its user's stream from its baseline (spec
+    /// §6.6, plan, refinement 1).
     Subscribed,
 }
 
 /// The node's one subscription to `barras:rt:ticks`, `barras:rt:trends` and `barras:rt:user`, on
 /// a connection of its own that retries without end, at most a second apart, and subscribes again
-/// after Valkey drops it. It yields each message once, and says when the subscription is up. A
-/// message it cannot read is skipped with a warning.
+/// after Valkey drops it. A `PING` every five seconds shows a connection that died without a word,
+/// which the fanout then makes again. It yields each message once, and says when the
+/// subscription is up. A message it cannot read is skipped with a warning.
 ///
-/// It connects and subscribes when [`next`](Self::next) is first awaited, and it must keep
-/// being awaited: the messages wait for it in memory. Producers publish through
-/// [`Valkey::publish_tick`](crate::Valkey::publish_tick) and
+/// It connects and subscribes when [`next`](Self::next) is first awaited, and it must keep being
+/// awaited: at most [`CAPACITY`](Self::CAPACITY) messages wait for it in memory, and when more
+/// come it loses the oldest and says [`FanoutEvent::Subscribed`], so that every connection is
+/// replayed. Producers publish through [`Valkey::publish_tick`](crate::Valkey::publish_tick) and
 /// [`Valkey::publish_trend`](crate::Valkey::publish_trend), and through
 /// [`EventLog::append`](crate::EventLog::append) for a user's event.
 pub struct Fanout {
+    /// The driver's settings, from which the fanout makes its connection again.
+    client: Client,
     subscription: ConnectionManager,
-    pushes: UnboundedReceiver<PushInfo>,
+    pushes: Receiver<PushInfo>,
     /// When to send the subscription again, while it is not up: `None` while it is.
     next_attempt: Option<Instant>,
+    /// When to ping the connection, while the subscription is up.
+    next_ping: Instant,
 }
 
 impl Fanout {
+    /// How many messages wait for the fanout in memory, at most: a few seconds of ticks.
+    pub const CAPACITY: usize = 4096;
+
     pub(crate) fn new(client: Client) -> Result<Self, ValkeyError> {
-        let (sender, pushes) = unbounded_channel();
-        let config = connection_config()
-            .set_push_sender(sender)
-            .set_automatic_resubscription();
+        let (subscription, pushes) = connect(&client)?;
         Ok(Self {
-            subscription: ConnectionManager::new_lazy_with_config(client, config)?,
+            client,
+            subscription,
             pushes,
             next_attempt: Some(Instant::now()),
+            next_ping: Instant::now() + PING_EVERY,
         })
     }
 
-    /// The next message, or [`FanoutEvent::Subscribed`] when the subscription comes up. It waits
-    /// as long as it takes, Valkey down included. It is cancel-safe: dropping it loses no
-    /// message. `None` only once the connection is gone, which it is not while the fanout lives.
+    /// The next message, or [`FanoutEvent::Subscribed`] when the subscription comes up or when
+    /// messages were lost. It waits as long as it takes, Valkey down included. It is
+    /// cancel-safe: dropping it loses no message. `None` only once the connection is gone, which
+    /// it is not while the fanout lives.
     pub async fn next(&mut self) -> Option<FanoutEvent> {
         loop {
-            let push = match self.next_attempt {
-                None => self.pushes.recv().await,
-                Some(at) if Instant::now() >= at => {
+            let now = Instant::now();
+            match self.next_attempt {
+                Some(at) if now >= at => {
                     self.subscribe().await;
                     continue;
                 }
-                Some(at) => match tokio::time::timeout_at(at, self.pushes.recv()).await {
-                    Ok(push) => push,
-                    Err(_) => continue,
-                },
+                None if now >= self.next_ping => {
+                    self.ping().await;
+                    continue;
+                }
+                _ => {}
+            }
+            let wake = self.next_attempt.unwrap_or(self.next_ping);
+            let push = match tokio::time::timeout_at(wake, self.pushes.recv()).await {
+                Err(_) => continue,
+                Ok(Ok(push)) => push,
+                Ok(Err(RecvError::Lagged(lost))) => {
+                    tracing::warn!(
+                        lost,
+                        "the fanout was not read fast enough and lost messages"
+                    );
+                    return Some(FanoutEvent::Subscribed);
+                }
+                Ok(Err(RecvError::Closed)) => return None,
             };
-            if let Some(event) = self.event_of(push?) {
+            if let Some(event) = self.event_of(push) {
                 return Some(event);
+            }
+        }
+    }
+
+    /// Pings the connection, within the command's limit, and makes it again when no answer
+    /// comes.
+    async fn ping(&mut self) {
+        let ping = redis::cmd("PING");
+        let answer = tokio::time::timeout(
+            COMMAND_LIMIT,
+            ping.query_async::<Value>(&mut self.subscription),
+        );
+        if matches!(answer.await, Ok(Ok(_))) {
+            self.next_ping = Instant::now() + PING_EVERY;
+            return;
+        }
+        tracing::warn!("the subscription to the realtime channels did not answer a PING");
+        match connect(&self.client) {
+            Ok((subscription, pushes)) => {
+                self.subscription = subscription;
+                self.pushes = pushes;
+                self.next_attempt = Some(Instant::now());
+            }
+            Err(error) => {
+                tracing::warn!(error = %error, "the subscription's connection could not be made again");
+                self.next_ping = Instant::now() + PING_EVERY;
             }
         }
     }
@@ -126,6 +181,7 @@ impl Fanout {
             PushKind::Message => message_of(&push.data),
             PushKind::Subscribe if self.next_attempt.is_some() => {
                 self.next_attempt = None;
+                self.next_ping = Instant::now() + PING_EVERY;
                 tracing::info!("subscribed to the realtime channels");
                 Some(FanoutEvent::Subscribed)
             }
@@ -139,6 +195,17 @@ impl Fanout {
             _ => None,
         }
     }
+}
+
+/// A connection for the subscription, which connects when it is first used, and the pushes it
+/// receives, at most [`Fanout::CAPACITY`] of them waiting.
+fn connect(client: &Client) -> Result<(ConnectionManager, Receiver<PushInfo>), ValkeyError> {
+    let (sender, pushes) = broadcast::channel(Fanout::CAPACITY);
+    let config = connection_config()
+        .set_push_sender(sender)
+        .set_automatic_resubscription();
+    let subscription = ConnectionManager::new_lazy_with_config(client.clone(), config)?;
+    Ok((subscription, pushes))
 }
 
 /// The text of the error behind `error`, for a log line.

@@ -158,6 +158,23 @@ impl ValkeyContainer {
         );
     }
 
+    /// Freezes Valkey without closing its connections: they stay open and take what is sent, and
+    /// nothing answers, as on a network that drops what comes back.
+    pub async fn pause(&self) {
+        self.container
+            .pause()
+            .await
+            .unwrap_or_else(|error| panic!("cannot pause the Valkey container: {error}"));
+    }
+
+    /// Lets a paused Valkey run again, its connections as they were.
+    pub async fn unpause(&self) {
+        self.container
+            .unpause()
+            .await
+            .unwrap_or_else(|error| panic!("cannot unpause the Valkey container: {error}"));
+    }
+
     /// How many times Valkey has said it accepts connections: once for each start, since Docker
     /// keeps a container's output across its starts.
     async fn starts(&self) -> usize {

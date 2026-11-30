@@ -2,9 +2,25 @@
 //! settings the client gives itself.
 
 use std::fmt;
+use std::time::Duration;
 
+use redis::io::tcp::TcpSettings;
+use redis::io::tcp::socket2::TcpKeepalive;
 use redis::{ConnectionInfo, IntoConnectionInfo, ProtocolVersion};
 use url::Url;
+
+/// How long a connection stays silent before the operating system probes it, how far apart its
+/// probes go, and how many go unanswered before it gives the connection up: a connection that
+/// died without a FIN or a RST then ends within about 25 seconds, and reconnects, rather than
+/// waiting for an answer that never comes.
+const KEEPALIVE_IDLE: Duration = Duration::from_secs(10);
+const KEEPALIVE_INTERVAL: Duration = Duration::from_secs(5);
+const KEEPALIVE_PROBES: u32 = 3;
+
+/// On Linux, how long data the server has not acknowledged may wait before the connection ends,
+/// which keepalive alone does not bound.
+#[cfg(target_os = "linux")]
+const USER_TIMEOUT: Duration = Duration::from_secs(25);
 
 /// A Valkey URL that names its host and port, such as `redis://127.0.0.1:6380`, or one with a
 /// user and a password, as a deployed server may ask for (spec §5).
@@ -46,7 +62,9 @@ impl ValkeyUrl {
             .clone()
             .set_protocol(ProtocolVersion::RESP3);
         Ok(Self {
-            info: info.set_redis_settings(settings),
+            info: info
+                .set_redis_settings(settings)
+                .set_tcp_settings(tcp_settings()),
         })
     }
 
@@ -54,6 +72,19 @@ impl ValkeyUrl {
     pub(crate) fn connection_info(&self) -> ConnectionInfo {
         self.info.clone()
     }
+}
+
+/// The settings of each connection's socket: keepalive, and on Linux a time limit on data the
+/// server has not acknowledged.
+fn tcp_settings() -> TcpSettings {
+    let keepalive = TcpKeepalive::new()
+        .with_time(KEEPALIVE_IDLE)
+        .with_interval(KEEPALIVE_INTERVAL)
+        .with_retries(KEEPALIVE_PROBES);
+    let settings = TcpSettings::default().set_keepalive(keepalive);
+    #[cfg(target_os = "linux")]
+    let settings = settings.set_user_timeout(USER_TIMEOUT);
+    settings
 }
 
 /// Why a text is not a Valkey URL: one sentence of a fixed set, which never quotes the text,
@@ -116,6 +147,17 @@ mod tests {
         assert_eq!(info.redis_settings().protocol(), ProtocolVersion::RESP3);
         assert_eq!(info.redis_settings().password(), None);
         assert_eq!(info.redis_settings().db(), 0);
+    }
+
+    #[test]
+    fn each_connection_keeps_itself_alive() {
+        let url = ValkeyUrl::parse("redis://127.0.0.1:6380").unwrap();
+
+        let tcp = url.connection_info().tcp_settings().clone();
+
+        assert!(tcp.keepalive().is_some());
+        #[cfg(target_os = "linux")]
+        assert_eq!(tcp.user_timeout(), Some(Duration::from_secs(25)));
     }
 
     #[test]

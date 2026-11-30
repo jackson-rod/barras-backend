@@ -126,6 +126,28 @@ async fn a_fanout_taken_while_valkey_is_down_subscribes_once_it_is_up() {
     );
 }
 
+/// That messages flow again: a tick, and a user's new event.
+async fn carries_messages(valkey: &Valkey, fanout: &mut Fanout, n: i64) {
+    let user = UserId::generate();
+    let event = UserEvent {
+        kind: "goal.changed".to_owned(),
+        at: at(1_795_887_455_087),
+        data: json!({}),
+    };
+    valkey.publish_tick(&tick(n)).await.unwrap();
+    let id = valkey.event_log().append(user, &event).await.unwrap();
+
+    let second = Duration::from_secs(1);
+    assert_eq!(
+        next_within(fanout, second).await,
+        Some(FanoutEvent::Tick(tick(n)))
+    );
+    assert_eq!(
+        next_within(fanout, second).await,
+        Some(FanoutEvent::UserEvent { user, id })
+    );
+}
+
 /// Stops Valkey for `outage`, starts it again, and checks that the subscription says it is back
 /// within a few seconds, without the fanout being awaited meanwhile, and carries messages again.
 async fn back_after(outage: Duration) {
@@ -138,17 +160,15 @@ async fn back_after(outage: Duration) {
     container.start_again().await;
     let started = Instant::now();
 
-    // Before the fanout's own attempt, five seconds after the drop: redis-rs subscribed again.
+    // The fanout sends the subscription itself five seconds after it reads the drop, which it
+    // reads only now, since nothing awaited it meanwhile: a `Subscribed` within four seconds is
+    // redis-rs's own.
     assert_eq!(
         next_within(&mut fanout, Duration::from_secs(4)).await,
         Some(FanoutEvent::Subscribed)
     );
     assert!(started.elapsed() < Duration::from_secs(4));
-    valkey.publish_tick(&tick(4)).await.unwrap();
-    assert_eq!(
-        next_within(&mut fanout, Duration::from_secs(1)).await,
-        Some(FanoutEvent::Tick(tick(4)))
-    );
+    carries_messages(&valkey, &mut fanout, 4).await;
 }
 
 #[tokio::test]
@@ -160,4 +180,47 @@ async fn the_subscription_is_back_after_a_restart() {
 async fn the_subscription_is_back_after_an_outage_longer_than_redis_rs_s_default_retries() {
     // redis-rs gives up after six retries, 6 to 13 seconds (plan, appendix A.1).
     back_after(Duration::from_secs(15)).await;
+}
+
+#[tokio::test]
+async fn a_connection_that_stops_answering_is_made_again() {
+    let container = ValkeyContainer::start().await;
+    let valkey = client(&container);
+    let mut fanout = subscribed(&valkey).await;
+
+    // Frozen, Valkey keeps the connection open and answers nothing, as a connection that died
+    // without a FIN or a RST does; once it runs again, the old connection would work again too,
+    // so only a new subscription says `Subscribed`.
+    container.pause().await;
+    assert_eq!(next_within(&mut fanout, Duration::from_secs(7)).await, None);
+    container.unpause().await;
+
+    assert_eq!(
+        next_within(&mut fanout, Duration::from_secs(5)).await,
+        Some(FanoutEvent::Subscribed)
+    );
+    carries_messages(&valkey, &mut fanout, 5).await;
+}
+
+#[tokio::test]
+async fn a_fanout_not_read_fast_enough_says_so_and_goes_on_with_the_newest() {
+    let container = ValkeyContainer::start().await;
+    let valkey = client(&container);
+    let mut fanout = subscribed(&valkey).await;
+    let published = i64::try_from(Fanout::CAPACITY).unwrap() + 100;
+
+    for n in 0..published {
+        valkey.publish_tick(&tick(n)).await.unwrap();
+    }
+
+    let second = Duration::from_secs(1);
+    assert_eq!(
+        next_within(&mut fanout, second).await,
+        Some(FanoutEvent::Subscribed)
+    );
+    let mut last = None;
+    while let Some(event) = next_within(&mut fanout, Duration::from_millis(300)).await {
+        last = Some(event);
+    }
+    assert_eq!(last, Some(FanoutEvent::Tick(tick(published - 1))));
 }

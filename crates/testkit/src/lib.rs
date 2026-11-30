@@ -5,8 +5,9 @@
 //!   [`PostgresContainer`], a throwaway Postgres 18 that one test starts and reads with `psql`
 //!   inside it; [`LoopbackRelay`], a port of this machine that leads to one, or to two in turn, as
 //!   a relay to another machine would; and [`ValkeyContainer`], a throwaway Valkey 9 without
-//!   persistence that one test starts, reads with `valkey-cli` inside it, and can stop and start
-//!   again on the same port. Each comes from the image of its service in `compose.yaml`;
+//!   persistence that one test starts, reads with `valkey-cli` inside it, can stop and start
+//!   again on the same port, and can freeze. Each comes from the image of its service in
+//!   `compose.yaml`;
 //! - fixtures: the files of the repository ([`repository_file`]), the variables of an env file
 //!   such as `.env.example` ([`env_file`]), a folder of seed files that a test writes
 //!   ([`SeedFolder`]) and a port of this machine where nothing listens ([`closed_port`]);
