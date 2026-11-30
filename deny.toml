@@ -45,10 +45,14 @@ allow = [
     "ISC",
     "Unicode-3.0",
     "Zlib",
-    # The Boost Software License 1.0, permissive and OSI-approved: xxhash-rust's, a required
-    # dependency of redis-rs, the Valkey client (BAR-5 spec §3.2).
-    "BSL-1.0",
 ]
+
+# The Boost Software License 1.0, permissive and OSI-approved, for xxhash-rust alone: a required
+# dependency of redis-rs, the Valkey client (BAR-5 spec §3.2). Any other crate under it is still
+# refused, and reviewed for itself.
+[[licenses.exceptions]]
+crate = "xxhash-rust"
+allow = ["BSL-1.0"]
 
 # Our own crates are unpublished and carry no licence field.
 [licenses.private]
@@ -111,7 +115,7 @@ deny = [
     # else.
     { crate = "astral-tokio-tar", wrappers = ["testcontainers"], reason = "unmaintained (RUSTSEC-2026-0440): its advisory is ignored only under testcontainers, in test builds" },
     { crate = "reqwest", wrappers = ["barras-adapter-providers"], reason = "outbound HTTP lives in the providers adapter" },
-    { crate = "redis", wrappers = ["barras-adapter-redis", "barras-testkit"], reason = "Redis access lives in the redis adapter" },
+    { crate = "redis", wrappers = ["barras-adapter-redis"], reason = "Valkey access lives in the redis adapter" },
     # Alternatives to the crates the ADRs chose. No crate may use them, not even
     # an adapter: each would be a second way to do what one adapter already owns.
     { crate = "actix-web", reason = "a second web framework: HTTP is axum, in the HTTP adapter (ADR-0004)" },
