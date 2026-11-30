@@ -1,0 +1,115 @@
+//! A websocket made of two channels, so that a session runs on tokio's paused clock: what the
+//! test sends as the client, and what the session sends back.
+
+use async_trait::async_trait;
+use axum::extract::ws::{CloseFrame, Message};
+use serde_json::Value;
+use tokio::sync::mpsc;
+use tokio::task::JoinHandle;
+
+use crate::session::{Admission, Ending, Session, Socket};
+use crate::tests::fakes::Fixture;
+
+/// The session's end of the socket.
+pub(crate) struct FakeSocket {
+    from_client: mpsc::UnboundedReceiver<Result<Message, axum::Error>>,
+    to_client: mpsc::UnboundedSender<Message>,
+}
+
+#[async_trait]
+impl Socket for FakeSocket {
+    async fn recv(&mut self) -> Option<Result<Message, axum::Error>> {
+        self.from_client.recv().await
+    }
+
+    async fn send(&mut self, message: Message) -> Result<(), axum::Error> {
+        self.to_client
+            .send(message)
+            .map_err(|_| axum::Error::new("the client is gone"))
+    }
+}
+
+/// The test's end of the socket.
+pub(crate) struct FakeClient {
+    to_session: Option<mpsc::UnboundedSender<Result<Message, axum::Error>>>,
+    from_session: mpsc::UnboundedReceiver<Message>,
+}
+
+/// A socket's two ends.
+pub(crate) fn socket_pair() -> (FakeSocket, FakeClient) {
+    let (to_session, from_client) = mpsc::unbounded_channel();
+    let (to_client, from_session) = mpsc::unbounded_channel();
+    let socket = FakeSocket {
+        from_client,
+        to_client,
+    };
+    let client = FakeClient {
+        to_session: Some(to_session),
+        from_session,
+    };
+    (socket, client)
+}
+
+/// A session of `fixture`'s gateway on a fake socket, started now with `admission`: the client's
+/// end, and the session's task, which says how it ended.
+pub(crate) fn start_session(
+    fixture: &Fixture,
+    admission: Admission,
+) -> (FakeClient, JoinHandle<Ending>) {
+    let (socket, client) = socket_pair();
+    let session = Session::new(socket, fixture.gateway.shared());
+    (client, tokio::spawn(session.run(admission)))
+}
+
+impl FakeClient {
+    /// Sends `message` as the client; a session that has ended takes nothing.
+    pub(crate) fn send(&self, message: Message) {
+        if let Some(to_session) = &self.to_session {
+            let _ = to_session.send(Ok(message));
+        }
+    }
+
+    pub(crate) fn send_json(&self, frame: Value) {
+        self.send(Message::text(frame.to_string()));
+    }
+
+    /// Makes the session's next read fail with `error`.
+    pub(crate) fn fail(&self, error: axum::Error) {
+        if let Some(to_session) = &self.to_session {
+            let _ = to_session.send(Err(error));
+        }
+    }
+
+    /// Ends the connection, as a client that vanishes does.
+    pub(crate) fn hang_up(&mut self) {
+        self.to_session = None;
+    }
+
+    /// The next message the session sent; `None` once it has ended.
+    pub(crate) async fn next(&mut self) -> Option<Message> {
+        self.from_session.recv().await
+    }
+
+    /// The next message the session sent, which must be a JSON text frame.
+    pub(crate) async fn next_json(&mut self) -> Value {
+        match self.next().await {
+            Some(Message::Text(text)) => serde_json::from_str(text.as_str()).unwrap(),
+            other => panic!("expected a JSON frame, got {other:?}"),
+        }
+    }
+
+    /// The next message the session sent, which must be a close frame: its code and reason.
+    pub(crate) async fn next_close(&mut self) -> (u16, String) {
+        match self.next().await {
+            Some(Message::Close(Some(CloseFrame { code, reason }))) => {
+                (code, reason.as_str().to_owned())
+            }
+            other => panic!("expected a close frame, got {other:?}"),
+        }
+    }
+
+    /// Answers the session's close, as a client does.
+    pub(crate) fn answer_close(&self) {
+        self.send(Message::Close(None));
+    }
+}

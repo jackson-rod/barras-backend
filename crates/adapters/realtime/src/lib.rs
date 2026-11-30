@@ -19,7 +19,11 @@ mod close;
 mod description;
 mod events;
 mod frames;
+mod gateway;
 pub mod ports;
+mod session;
+#[cfg(test)]
+mod tests;
 
 pub use description::{
     ChannelDescription, CloseCodeDescription, GatewayDescription, PATH, description, schemas,
@@ -30,6 +34,7 @@ pub use events::{
     TickEventData, TickEventType, Timestamp, TrendEvent, TrendEventType, UserEventFrame,
 };
 pub use frames::{AccessToken, ClientFrame, MalformedFrame};
+pub use gateway::{Gateway, Ports};
 pub use ports::{
     ConnectDecision, ConnectLimiter, EventFeed, EventHistory, EventId, FeedEvent, NotAnEventId,
     PortError, Quotes, Replay, ReplayStart, StoredEvent, Tick, Trend, UserEvent,

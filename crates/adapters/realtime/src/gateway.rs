@@ -1,0 +1,193 @@
+//! The gateway: its route, which `barras-api` hands to the HTTP adapter, the handler that checks
+//! an upgrade before it accepts it, and what every session shares.
+
+use std::error::Error;
+use std::net::{IpAddr, SocketAddr};
+use std::sync::Arc;
+use std::time::Duration;
+
+use axum::extract::ws::WebSocketUpgrade;
+use axum::extract::{ConnectInfo, State};
+use axum::http::StatusCode;
+use axum::http::header::RETRY_AFTER;
+use axum::response::{IntoResponse, Response};
+use axum::routing::{MethodRouter, get};
+use barras_kernel::{AccessTokenVerifier, Clock};
+use tokio::sync::watch;
+use tokio_util::task::TaskTracker;
+
+use crate::ports::{ConnectDecision, ConnectLimiter, EventFeed, EventHistory, FeedEvent, Quotes};
+use crate::session::{Admission, Session, Timings};
+
+/// The read buffer of each socket. tungstenite allocates it whole and keeps it, so 10,000
+/// sockets cost tens of megabytes with 4 KiB, against more than a gigabyte with its default of
+/// 128 KiB (spec §6.7; plan, appendix A.5).
+const READ_BUFFER: usize = 4 * 1024;
+
+/// The most a client's frame, and its message, may hold: its frames are small JSON (spec §6.7).
+/// tungstenite refuses more as a capacity error, which closes the socket with 1009.
+const MOST_FRAME_BYTES: usize = 16 * 1024;
+
+/// The ports the gateway runs on, besides the node's subscription, which
+/// [`Gateway::run_feed`] takes.
+pub struct Ports {
+    /// Who a token belongs to, until when (ADR-0009).
+    pub verifier: Arc<dyn AccessTokenVerifier>,
+    /// The wall clock that tokens are verified against, and that events are dated by.
+    pub clock: Arc<dyn Clock>,
+    /// Each user's history of events, for the replay.
+    pub history: Arc<dyn EventHistory>,
+    /// The instruments' latest quotes, sent first on subscribing.
+    pub quotes: Arc<dyn Quotes>,
+    /// The limit on the connections an address opens (spec §6.1).
+    pub limiter: Arc<dyn ConnectLimiter>,
+}
+
+/// The realtime gateway of one node: its route, and the sessions it serves. Its clones share
+/// them.
+#[derive(Clone)]
+pub struct Gateway {
+    shared: Arc<Shared>,
+}
+
+/// What every session of the node shares.
+pub(crate) struct Shared {
+    pub(crate) ports: Ports,
+    pub(crate) timings: Timings,
+    /// Every session, from before its 101 to its end.
+    pub(crate) sessions: TaskTracker,
+    /// Whether the node's subscription is up: from the feed's first `Subscribed` on, until the
+    /// feed ends.
+    pub(crate) subscribed: watch::Sender<bool>,
+}
+
+impl Gateway {
+    /// The gateway on `ports`, with the times of the spec.
+    pub fn new(ports: Ports) -> Self {
+        Self::with_timings(ports, Timings::SPEC)
+    }
+
+    pub(crate) fn with_timings(ports: Ports, timings: Timings) -> Self {
+        Self {
+            shared: Arc::new(Shared {
+                ports,
+                timings,
+                sessions: TaskTracker::new(),
+                subscribed: watch::Sender::new(false),
+            }),
+        }
+    }
+
+    /// The route a websocket upgrade asks for, which the HTTP adapter serves at
+    /// [`PATH`](crate::PATH). Its handler takes the peer's address as `ConnectInfo<SocketAddr>`,
+    /// which the server hands every request.
+    pub fn route(&self) -> MethodRouter {
+        get(connect).with_state(self.clone())
+    }
+
+    /// Reads the node's subscription for as long as it lasts: it returns once the feed ends.
+    /// Until the feed's first [`FeedEvent::Subscribed`], and once it has ended, every new
+    /// connection is closed with 1013, since the node could neither replay nor fan out to it.
+    pub async fn run_feed(&self, mut feed: Box<dyn EventFeed>) {
+        while let Some(event) = feed.next().await {
+            if event == FeedEvent::Subscribed {
+                self.shared.subscribed.send_replace(true);
+            }
+        }
+        tracing::warn!("the node's subscription to the realtime events ended");
+        self.shared.subscribed.send_replace(false);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn shared(&self) -> Arc<Shared> {
+        self.shared.clone()
+    }
+
+    /// What to do with an upgrade from `peer`: refuse it when its address is over the limit;
+    /// otherwise accept it, and say whether the session may start.
+    async fn admit(&self, peer: IpAddr) -> Verdict {
+        match self.shared.ports.limiter.check(peer).await {
+            Ok(ConnectDecision::Allowed) if *self.shared.subscribed.borrow() => {
+                Verdict::Upgrade(Admission::Open)
+            }
+            Ok(ConnectDecision::Allowed) => Verdict::Upgrade(Admission::TryAgainLater),
+            Ok(ConnectDecision::Limited { retry_after }) => Verdict::TooMany { retry_after },
+            Err(error) => {
+                let cause = error.source().map(ToString::to_string);
+                if error.is_unavailable() {
+                    tracing::warn!(error = %error, cause, "the connection limit could not be checked");
+                } else {
+                    tracing::error!(error = %error, cause, "the connection limit could not be checked");
+                }
+                Verdict::Upgrade(Admission::TryAgainLater)
+            }
+        }
+    }
+}
+
+/// What the handler does with an upgrade.
+enum Verdict {
+    /// Accepts it, and runs the session as admitted.
+    Upgrade(Admission),
+    /// Refuses it with a bare 429: the peer may try again after `retry_after`.
+    TooMany { retry_after: Duration },
+}
+
+/// The upgrade's handler. Every check that can refuse the connection runs before `on_upgrade`,
+/// which comes last: an answer given after it would leave an upgrade pending, which hyper
+/// still completes.
+async fn connect(
+    State(gateway): State<Gateway>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    upgrade: WebSocketUpgrade,
+) -> Response {
+    let admission = match gateway.admit(peer.ip()).await {
+        Verdict::Upgrade(admission) => admission,
+        Verdict::TooMany { retry_after } => return too_many_requests(retry_after),
+    };
+    // Before the 101, so that the session is tracked from its start; dropped with the callback
+    // when the upgrade fails.
+    let tracked = gateway.shared.sessions.token();
+    upgrade
+        .read_buffer_size(READ_BUFFER)
+        .max_frame_size(MOST_FRAME_BYTES)
+        .max_message_size(MOST_FRAME_BYTES)
+        .on_failed_upgrade(|_| tracing::debug!("a websocket upgrade failed"))
+        .on_upgrade(move |socket| async move {
+            let _tracked = tracked;
+            Session::new(socket, gateway.shared).run(admission).await;
+        })
+}
+
+/// A bare 429, whose `Retry-After` is `retry_after` in whole seconds, rounded up: the HTTP
+/// adapter's safety net makes it the `RATE_LIMITED` envelope, keeping the header.
+fn too_many_requests(retry_after: Duration) -> Response {
+    let seconds = retry_after.as_secs() + u64::from(retry_after.subsec_nanos() > 0);
+    (
+        StatusCode::TOO_MANY_REQUESTS,
+        [(RETRY_AFTER, seconds.to_string())],
+    )
+        .into_response()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn retry_after_is_in_whole_seconds_rounded_up() {
+        for (retry_after, header) in [
+            (Duration::from_millis(1), "1"),
+            (Duration::from_millis(999), "1"),
+            (Duration::from_secs(1), "1"),
+            (Duration::from_millis(1001), "2"),
+            (Duration::from_nanos(59_000_000_001), "60"),
+            (Duration::ZERO, "0"),
+        ] {
+            let answer = too_many_requests(retry_after);
+
+            assert_eq!(answer.status(), StatusCode::TOO_MANY_REQUESTS);
+            assert_eq!(answer.headers()[RETRY_AFTER], header, "{retry_after:?}");
+        }
+    }
+}

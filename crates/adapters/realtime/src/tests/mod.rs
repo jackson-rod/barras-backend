@@ -1,0 +1,10 @@
+//! The gateway's tests that need more than one module: fakes of its ports, a fake socket on
+//! tokio's paused clock for the session's deadlines, and the route served on a real socket, as
+//! a client meets it.
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)] // tests: a step that fails must fail the test
+
+mod fake_socket;
+mod fakes;
+mod served;
+mod session_handshake;
+mod socket_handshake;
