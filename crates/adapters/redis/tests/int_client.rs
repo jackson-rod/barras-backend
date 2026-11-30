@@ -5,7 +5,7 @@
 
 use std::time::{Duration, Instant};
 
-use barras_adapter_redis::{Valkey, ValkeyUnavailable, ValkeyUrl};
+use barras_adapter_redis::{Valkey, ValkeyError, ValkeyUnavailable, ValkeyUrl};
 use barras_testkit::{ValkeyContainer, closed_port};
 
 /// What a test keeps secret; no error may show it.
@@ -147,5 +147,56 @@ async fn a_client_refused_for_longer_than_redis_rs_s_retries_recovers_once_its_p
     let deadline = Instant::now() + Duration::from_secs(5);
     while valkey.check().await.is_err() {
         assert!(Instant::now() < deadline, "the client never recovered");
+    }
+}
+
+/// Every text `error` shows: its `Debug`, its sentence and each source's.
+fn shown(error: &dyn std::error::Error) -> Vec<String> {
+    let mut shown = vec![format!("{error:?}")];
+    let mut next = Some(error);
+    while let Some(error) = next {
+        shown.push(error.to_string());
+        next = error.source();
+    }
+    shown
+}
+
+/// The server's answer to a client with `PASSWORD` that connects to `container`, through the
+/// driver's own connection, which does not retry.
+async fn refusal_of(container: &ValkeyContainer) -> redis::RedisError {
+    let port = container.url().rsplit(':').next().unwrap().to_owned();
+    let url = format!("redis://:{PASSWORD}@127.0.0.1:{port}/?protocol=resp3");
+    redis::Client::open(url)
+        .unwrap()
+        .get_multiplexed_async_connection()
+        .await
+        .err()
+        .unwrap()
+}
+
+#[tokio::test]
+async fn valkey_s_text_quoting_the_password_stays_out_of_the_error_s_chain() {
+    // A server that does not know HELLO, as behind a proxy that renames it, answers the driver's
+    // `HELLO 3 AUTH default <password>` with a text that quotes the password. With a password of
+    // its own, it answers NOAUTH before it looks at the command.
+    let open = ValkeyContainer::start_with_arguments(&["--rename-command", "HELLO", ""]).await;
+    let closed = ValkeyContainer::start_with_arguments(&["--rename-command", "HELLO", ""]).await;
+    closed.cli(&["CONFIG", "SET", "requirepass", PASSWORD]);
+    let quoting = refusal_of(&open).await;
+    let noauth = refusal_of(&closed).await;
+    assert!(quoting.to_string().contains(PASSWORD), "{quoting}");
+
+    for (refused, code) in [(quoting, "ERR"), (noauth, "NOAUTH")] {
+        let error = ValkeyError::from(refused);
+
+        assert!(matches!(error, ValkeyError::Refused(_)), "{error:?}");
+        for shown in shown(&error) {
+            assert!(!shown.contains(PASSWORD), "{shown}");
+            assert!(!shown.contains("HELLO"), "{shown}");
+        }
+        assert_eq!(
+            ValkeyUnavailable::from(&error).to_string(),
+            format!("the server refused it with {code}")
+        );
     }
 }

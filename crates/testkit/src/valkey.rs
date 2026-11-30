@@ -62,18 +62,26 @@ impl ValkeyContainer {
         Self::start_on(Some(closed_port())).await
     }
 
+    /// [`start`](Self::start), with `arguments` after the service's command, such as
+    /// `["--rename-command", "HELLO", ""]`, for a server set up otherwise.
+    pub async fn start_with_arguments(arguments: &[&str]) -> Self {
+        Self::start_on_with(None, arguments).await
+    }
+
     async fn start_on(fixed_port: Option<u16>) -> Self {
+        Self::start_on_with(fixed_port, &[]).await
+    }
+
+    async fn start_on_with(fixed_port: Option<u16>, arguments: &[&str]) -> Self {
         let (name, tag) = compose_image("valkey");
-        let container = ThrowawayValkey {
-            name,
-            tag,
-            command: compose_command("valkey"),
-        }
-        .with_label(LABEL.0, LABEL.1)
-        .with_host_config_modifier(publish_on_loopback(PORT, fixed_port))
-        .start()
-        .await
-        .unwrap_or_else(|error| panic!("{}", start_failure("a Valkey container", &error)));
+        let mut command = compose_command("valkey");
+        command.extend(arguments.iter().map(|&argument| argument.to_owned()));
+        let container = ThrowawayValkey { name, tag, command }
+            .with_label(LABEL.0, LABEL.1)
+            .with_host_config_modifier(publish_on_loopback(PORT, fixed_port))
+            .start()
+            .await
+            .unwrap_or_else(|error| panic!("{}", start_failure("a Valkey container", &error)));
         let port = container
             .get_host_port_ipv4(PORT)
             .await

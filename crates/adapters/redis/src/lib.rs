@@ -23,9 +23,10 @@
 //!   is allowed, or when its key may try again ([`RateDecision`]).
 //!
 //! Every command gives up after one second, waiting for a connection included (plan,
-//! refinement 1). Its error ([`ValkeyError`]) is a fixed sentence that quotes no value, with the
-//! driver's error as its source; the readiness check's ([`ValkeyUnavailable`]) is one sentence of
-//! a fixed set, never the driver's or the server's text. A URL may carry a password, which the
+//! refinement 1). Its error ([`ValkeyError`]) is a fixed sentence that quotes no value, with what
+//! lay behind it in the adapter's own words as its source ([`Cause`]): never the driver's or the
+//! server's text, which can quote a command's arguments. The readiness check's error
+//! ([`ValkeyUnavailable`]) is one sentence of a fixed set. A URL may carry a password, which the
 //! adapter never logs, displays or returns: its types that hold one have no `Debug` that shows
 //! it.
 //!
@@ -42,7 +43,7 @@ mod valkey_url;
 mod wire;
 
 pub use client::Valkey;
-pub use error::{ValkeyError, ValkeyUnavailable};
+pub use error::{Cause, ValkeyError, ValkeyUnavailable};
 pub use event_log::{
     AppendError, EventId, EventLog, MOST_DATA_BYTES, MOST_DATA_DEPTH, NotAnEventId, Replay,
     ReplayStart, ResyncReason, StoredEvent, UserEvent,
