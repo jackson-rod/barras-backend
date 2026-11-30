@@ -14,8 +14,9 @@
 //!   a connection keeps as its baseline from its join on ([`EventLog::last_id`]).
 //! - [`Fanout`]: the node's one subscription to the channels `barras:rt:ticks`,
 //!   `barras:rt:trends` and `barras:rt:user`, which yields each message once and says when the
-//!   subscription is up again after Valkey dropped it; the client publishes ticks and trends to
-//!   it.
+//!   subscription is up again, after Valkey dropped it or after the fanout lost messages it was
+//!   not read fast enough for; it pings its connection, and makes it again when no answer comes.
+//!   The client publishes ticks and trends to it.
 //! - [`LatestValues`], the cache: each instrument's latest quote, kept as the tick that brought
 //!   it, its time included, at `barras:rt:quote:{symbol}` for a time to live, and read many at a
 //!   time in one call.
@@ -24,8 +25,9 @@
 //!   is a peer's address, an IPv6 one cut to its /64 ([`RateKey`]); it answers whether a request
 //!   is allowed, or when its key may try again ([`RateDecision`]).
 //!
-//! Every command gives up after one second, waiting for a connection included (plan,
-//! refinement 1). Its error ([`ValkeyError`]) is a fixed sentence that quotes no value, with what
+//! Each connection retries without end, at most a second apart, whatever made it fail, and its
+//! socket keeps itself alive; every command gives up after one second, waiting for a connection
+//! included (plan, refinement 1). Its error ([`ValkeyError`]) is a fixed sentence that quotes no value, with what
 //! lay behind it in the adapter's own words as its source ([`Cause`]): never the driver's or the
 //! server's text, which can quote a command's arguments. The readiness check's error
 //! ([`ValkeyUnavailable`]) is one sentence of a fixed set. A URL may carry a password, which the
