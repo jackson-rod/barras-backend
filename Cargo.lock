@@ -276,6 +276,15 @@ dependencies = [
 name = "barras-adapter-realtime"
 version = "0.1.0"
 dependencies = [
+ "async-trait",
+ "barras-kernel",
+ "serde",
+ "serde_json",
+ "thiserror",
+ "time",
+ "tokio",
+ "utoipa",
+ "uuid",
  "workspace-hack",
 ]
 
@@ -3746,6 +3755,7 @@ dependencies = [
  "smallvec",
  "syn 3.0.10",
  "thiserror",
+ "time",
  "tokio-util",
  "tracing",
  "tracing-core",

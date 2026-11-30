@@ -6,7 +6,24 @@ rust-version.workspace = true
 publish.workspace = true
 
 [dependencies]
+# The ports, used behind `dyn` (ADR-0003).
+async-trait.workspace = true
+# The user's id, and the kernel's token verifier and clock.
+barras-kernel.workspace = true
+# The frames, read and written as JSON.
+serde = { workspace = true, features = ["derive"] }
+serde_json.workspace = true
+thiserror.workspace = true
+# The times of the envelope, written as RFC 3339 in UTC.
+time = { workspace = true, features = ["formatting"] }
+# The schemas of the frames, for the OpenAPI document.
+utoipa = { workspace = true, features = ["macros"] }
+# The id of each event the gateway makes itself.
+uuid = { workspace = true, features = ["v7"] }
 workspace-hack.workspace = true
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["macros", "rt"] }
 
 [lints]
 workspace = true

@@ -30,6 +30,8 @@ rust-version = "1.100"
 publish = false
 
 [workspace.dependencies]
+# The async ports of the adapters, used behind `dyn` (ADR-0003).
+async-trait = "0.1.92"
 axum = { version = "0.8.9", default-features = false }
 barras-adapter-http = { path = "crates/adapters/http" }
 barras-adapter-postgres = { path = "crates/adapters/postgres" }

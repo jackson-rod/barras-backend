@@ -30,6 +30,7 @@ serde_core = { version = "1", features = ["alloc", "rc"] }
 serde_json = { version = "1", features = ["raw_value"] }
 smallvec = { version = "1", default-features = false, features = ["const_generics", "serde"] }
 thiserror = { version = "2" }
+time = { version = "0.3", features = ["formatting"] }
 tokio-util = { version = "0.7", features = ["codec", "io"] }
 tracing = { version = "0.1", features = ["log"] }
 tracing-core = { version = "0.1" }
@@ -38,7 +39,7 @@ uuid = { version = "1", features = ["v4", "v7"] }
 [build-dependencies]
 proc-macro2 = { version = "1" }
 quote = { version = "1" }
-syn = { version = "3", features = ["extra-traits", "fold", "full", "visit"] }
+syn = { version = "3", features = ["extra-traits", "fold", "full", "visit", "visit-mut"] }
 
 [target.aarch64-apple-darwin.dependencies]
 getrandom = { version = "0.4", default-features = false, features = ["std", "sys_rng"] }
