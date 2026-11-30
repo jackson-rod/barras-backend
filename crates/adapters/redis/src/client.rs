@@ -9,7 +9,7 @@ use redis::{Client, Cmd, FromRedisValue, ScriptInvocation};
 
 use crate::fanout::{publish_tick, publish_trend};
 use crate::{
-    EventLog, Fanout, LatestValues, Limit, RateLimiter, Tick, Trend, ValkeyError,
+    EventLog, Fanout, InvalidScope, LatestValues, Limit, RateLimiter, Tick, Trend, ValkeyError,
     ValkeyUnavailable, ValkeyUrl,
 };
 
@@ -74,9 +74,14 @@ impl Valkey {
         LatestValues::new(self.commands.clone())
     }
 
-    /// The rate limiter of `scope`, a fixed name of the caller's own without `:`, such as
-    /// `connect`, which allows each key `limit`, on this client's connection.
-    pub fn rate_limiter(&self, scope: &'static str, limit: Limit) -> RateLimiter {
+    /// The rate limiter of `scope`, a fixed name of the caller's own of 1 to 32 lower-case
+    /// letters and underscores, such as `connect`, which allows each key `limit`, on this
+    /// client's connection.
+    pub fn rate_limiter(
+        &self,
+        scope: &'static str,
+        limit: Limit,
+    ) -> Result<RateLimiter, InvalidScope> {
         RateLimiter::new(self.commands.clone(), scope, limit)
     }
 

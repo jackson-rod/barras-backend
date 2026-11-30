@@ -18,8 +18,9 @@
 //!   it.
 //! - [`LatestValues`], the cache: the latest value of a key, such as an instrument's last quote at
 //!   `barras:rt:quote:{symbol}` ([`ValueKey`]), kept for a time to live.
-//! - [`RateLimiter`]: a limit over fixed windows, each counted in one key,
-//!   `barras:rl:{scope}:{key}:{window}`, that expires with its window; it answers whether a request
+//! - [`RateLimiter`]: a limit over fixed windows on Valkey's clock, each counted in one key,
+//!   `barras:rl:{scope}:{key}:{window}`, that expires one window after its first request; the key
+//!   is a peer's address, an IPv6 one cut to its /64 ([`RateKey`]); it answers whether a request
 //!   is allowed, or when its key may try again ([`RateDecision`]).
 //!
 //! Every command gives up after one second, waiting for a connection included (plan,
@@ -50,7 +51,7 @@ pub use event_log::{
 };
 pub use fanout::{Fanout, FanoutEvent, Tick, Trend};
 pub use latest_values::{LatestValues, ValueKey};
-pub use rate_limiter::{Limit, RateDecision, RateLimiter};
+pub use rate_limiter::{InvalidScope, Limit, RateDecision, RateKey, RateLimiter};
 pub use valkey_url::{UrlProblem, ValkeyUrl};
 
 // Taken for its features, not code; named so that cargo never reports it as an unused dependency.
