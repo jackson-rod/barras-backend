@@ -1,31 +1,17 @@
-//! The latest value of a key, such as an instrument's last quote, kept for a time (spec §4.2).
+//! The latest quote of each instrument, kept for a time, which the gateway sends a client first
+//! when it subscribes (spec §4.2, §6.5).
 
 use std::time::Duration;
 
-use serde_json::Value as Json;
-
-use crate::ValkeyError;
 use crate::client::Commands;
+use crate::fanout::{tick_of, tick_payload};
+use crate::{Tick, ValkeyError};
 
-/// The key of a latest value. The adapter names every key it keeps, each under `barras:`, so that
-/// an instance can be shared (spec §7).
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct ValueKey(String);
+/// The prefix of an instrument's latest quote, followed by its symbol (spec §7).
+const QUOTE_PREFIX: &str = "barras:rt:quote:";
 
-impl ValueKey {
-    /// The latest quote of the instrument `symbol`: `barras:rt:quote:{symbol}`, which the markets
-    /// ticket writes and the gateway reads, to send a client the current quote first.
-    pub fn quote(symbol: &str) -> Self {
-        Self(format!("barras:rt:quote:{symbol}"))
-    }
-
-    /// The key, as Valkey names it.
-    pub fn as_str(&self) -> &str {
-        &self.0
-    }
-}
-
-/// The latest values, as JSON. Cloning shares the connection.
+/// The latest quotes, each kept as the tick [`Valkey::publish_tick`](crate::Valkey::publish_tick)
+/// publishes, its time included, at `barras:rt:quote:{symbol}`. Cloning shares the connection.
 #[derive(Clone)]
 pub struct LatestValues {
     commands: Commands,
@@ -36,35 +22,48 @@ impl LatestValues {
         Self { commands }
     }
 
-    /// Sets the value of `key` to `value` for `ttl`, kept to the millisecond and at least one,
-    /// in place of any value it had and its time to live.
-    pub async fn set(
-        &self,
-        key: &ValueKey,
-        value: &Json,
-        ttl: Duration,
-    ) -> Result<(), ValkeyError> {
+    /// Keeps `tick` as its instrument's latest quote for `ttl`, kept to the millisecond and at
+    /// least one, in place of the quote it had and its time to live.
+    pub async fn set_quote(&self, tick: &Tick, ttl: Duration) -> Result<(), ValkeyError> {
         let ttl_ms = u64::try_from(ttl.as_millis()).unwrap_or(u64::MAX).max(1);
         let mut command = redis::cmd("SET");
         command
-            .arg(key.as_str())
-            .arg(value.to_string())
+            .arg(quote_key(&tick.symbol))
+            .arg(tick_payload(tick).to_string())
             .arg("PX")
             .arg(ttl_ms);
         self.commands.query::<()>(&command).await
     }
 
-    /// The value of `key`, or `None` when it has none: never set, or its time to live is over.
-    pub async fn get(&self, key: &ValueKey) -> Result<Option<Json>, ValkeyError> {
-        let mut command = redis::cmd("GET");
-        command.arg(key.as_str());
-        let Some(text) = self.commands.query::<Option<String>>(&command).await? else {
-            return Ok(None);
-        };
-        serde_json::from_str(&text)
-            .map(Some)
-            .map_err(|_| ValkeyError::unreadable("a latest value is not JSON"))
+    /// The latest quote of each of `symbols`, in their order, in one call, as a subscription to
+    /// up to 50 instruments needs: `None` for a symbol whose quote expired or was never kept, or
+    /// whose value this adapter did not write, which is skipped with a warning.
+    pub async fn quotes(&self, symbols: &[&str]) -> Result<Vec<Option<Tick>>, ValkeyError> {
+        if symbols.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut command = redis::cmd("MGET");
+        for symbol in symbols {
+            command.arg(quote_key(symbol));
+        }
+        let values: Vec<Option<Vec<u8>>> = self.commands.query(&command).await?;
+        Ok(symbols
+            .iter()
+            .zip(values)
+            .map(|(symbol, value)| {
+                let quote = tick_of(&value?);
+                if quote.is_none() {
+                    tracing::warn!(%symbol, "an instrument's latest quote could not be read");
+                }
+                quote
+            })
+            .collect())
     }
+}
+
+/// The key of the latest quote of `symbol`.
+fn quote_key(symbol: &str) -> String {
+    format!("{QUOTE_PREFIX}{symbol}")
 }
 
 #[cfg(test)]
@@ -73,9 +72,6 @@ mod tests {
 
     #[test]
     fn a_quote_is_kept_under_its_symbol() {
-        assert_eq!(
-            ValueKey::quote("BTC-COP").as_str(),
-            "barras:rt:quote:BTC-COP"
-        );
+        assert_eq!(quote_key("BTC-COP"), "barras:rt:quote:BTC-COP");
     }
 }

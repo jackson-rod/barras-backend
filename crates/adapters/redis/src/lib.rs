@@ -16,8 +16,9 @@
 //!   `barras:rt:trends` and `barras:rt:user`, which yields each message once and says when the
 //!   subscription is up again after Valkey dropped it; the client publishes ticks and trends to
 //!   it.
-//! - [`LatestValues`], the cache: the latest value of a key, such as an instrument's last quote at
-//!   `barras:rt:quote:{symbol}` ([`ValueKey`]), kept for a time to live.
+//! - [`LatestValues`], the cache: each instrument's latest quote, kept as the tick that brought
+//!   it, its time included, at `barras:rt:quote:{symbol}` for a time to live, and read many at a
+//!   time in one call.
 //! - [`RateLimiter`]: a limit over fixed windows on Valkey's clock, each counted in one key,
 //!   `barras:rl:{scope}:{key}:{window}`, that expires one window after its first request; the key
 //!   is a peer's address, an IPv6 one cut to its /64 ([`RateKey`]); it answers whether a request
@@ -50,7 +51,7 @@ pub use event_log::{
     ReplayStart, ResyncReason, StoredEvent, UserEvent,
 };
 pub use fanout::{Fanout, FanoutEvent, Tick, Trend};
-pub use latest_values::{LatestValues, ValueKey};
+pub use latest_values::LatestValues;
 pub use rate_limiter::{InvalidScope, Limit, RateDecision, RateKey, RateLimiter};
 pub use valkey_url::{UrlProblem, ValkeyUrl};
 

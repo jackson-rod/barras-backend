@@ -69,7 +69,7 @@ impl Valkey {
         EventLog::new(self.commands.clone())
     }
 
-    /// The latest values, such as the instruments' last quotes, on this client's connection.
+    /// The instruments' latest quotes, on this client's connection.
     pub fn latest_values(&self) -> LatestValues {
         LatestValues::new(self.commands.clone())
     }

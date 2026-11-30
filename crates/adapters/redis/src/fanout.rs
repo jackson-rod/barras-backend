@@ -236,9 +236,15 @@ fn message_of(data: &[Value]) -> Option<FanoutEvent> {
     event
 }
 
-/// A tick, as [`Valkey::publish_tick`](crate::Valkey::publish_tick) writes it:
-/// `{"symbol": …, "ts": <milliseconds>, "data": …}`.
-fn tick_of(payload: &[u8]) -> Option<Tick> {
+/// `tick` as JSON, `{"symbol": …, "ts": <milliseconds>, "data": …}`: what
+/// [`Valkey::publish_tick`](crate::Valkey::publish_tick) publishes and
+/// [`LatestValues::set_quote`](crate::LatestValues::set_quote) keeps.
+pub(crate) fn tick_payload(tick: &Tick) -> Json {
+    json!({ "symbol": tick.symbol, "ts": ms_of(tick.at), "data": tick.data })
+}
+
+/// A tick, as [`tick_payload`] writes it; `None` for anything else.
+pub(crate) fn tick_of(payload: &[u8]) -> Option<Tick> {
     let Json::Object(mut fields) = serde_json::from_slice(payload).ok()? else {
         return None;
     };
@@ -275,8 +281,7 @@ fn user_event_of(payload: &[u8]) -> Option<FanoutEvent> {
 
 /// Publishes `tick` on `barras:rt:ticks`, through `commands`.
 pub(crate) async fn publish_tick(commands: &Commands, tick: &Tick) -> Result<(), ValkeyError> {
-    let payload = json!({ "symbol": tick.symbol, "ts": ms_of(tick.at), "data": tick.data });
-    publish(commands, TICKS_CHANNEL, &payload).await
+    publish(commands, TICKS_CHANNEL, &tick_payload(tick)).await
 }
 
 /// Publishes `trend` on `barras:rt:trends`, through `commands`.
