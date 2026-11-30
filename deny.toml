@@ -95,6 +95,12 @@ deny = [
     # containers, always: without this row a crate could serve or call HTTP/2 past the hyper ban.
     # No release build takes it: the binaries answer HTTP/1.1 alone.
     { crate = "h2", wrappers = ["hyper", "tonic"], reason = "HTTP/2 under hyper lives in the HTTP and realtime adapters, and the binaries answer HTTP/1.1 alone" },
+    # The websocket protocol under axum's `ws` feature. axum takes it for its websocket extractor,
+    # the realtime adapter for tungstenite's error type through its re-export, which tells a frame
+    # over the limit from the other failures (BAR-5 plan, appendix A.5), and the testkit for the
+    # tests' client. Without these rows a crate could serve or open a websocket past the axum ban.
+    { crate = "tokio-tungstenite", wrappers = ["axum", "barras-adapter-realtime", "barras-testkit"], reason = "websockets live in the realtime adapter, and the tests' client in the testkit" },
+    { crate = "tungstenite", wrappers = ["tokio-tungstenite"], reason = "the websocket protocol under tokio-tungstenite: websockets live in the realtime adapter, and the tests' client in the testkit" },
     # The Docker client of the test containers. testcontainers talks to Docker through `bollard`,
     # which reaches `hyper` and `hyper-util` directly, through the connectors below, and through
     # `tonic`, its gRPC client for buildkit, which also reaches `axum`. Each crate on that path is

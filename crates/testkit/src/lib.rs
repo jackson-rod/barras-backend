@@ -12,7 +12,10 @@
 //!   such as `.env.example` ([`env_file`]), a folder of seed files that a test writes
 //!   ([`SeedFolder`]) and a port of this machine where nothing listens ([`closed_port`]);
 //! - the process helper ([`process`]): a workspace binary started with a clean environment,
-//!   stopped with SIGTERM, and what it printed.
+//!   stopped with SIGTERM, and what it printed;
+//! - a websocket client ([`WebSocketClient`]) for the realtime gateway's tests and the load
+//!   smoke: one `ws://` connection with a read buffer of 4 KiB, which sends JSON, raw and
+//!   oversize frames, and reads the server's frames and its close, each within a deadline.
 //!
 //! It reads no environment variable, apart from the coverage profile the process helper hands
 //! on, so a test reaches only the containers it started, never the local database or the local
@@ -30,6 +33,7 @@ pub mod process;
 mod repository_file;
 mod seed_folder;
 mod valkey;
+mod websocket;
 
 pub use closed_port::closed_port;
 pub use env_file::env_file;
@@ -37,3 +41,4 @@ pub use postgres::{LoopbackRelay, PostgresContainer};
 pub use repository_file::repository_file;
 pub use seed_folder::SeedFolder;
 pub use valkey::ValkeyContainer;
+pub use websocket::{Close, ConnectError, Refusal, WebSocketClient};

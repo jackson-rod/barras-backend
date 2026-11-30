@@ -38,6 +38,7 @@ barras-kernel = { path = "crates/kernel" }
 barras-testkit = { path = "crates/testkit" }
 cargo_metadata = "0.23.1"
 form_urlencoded = { version = "1.2.2", default-features = false }
+futures-util = { version = "0.3.34", default-features = false }
 garde = { version = "0.23.0", default-features = false }
 http-body = "1.1.0"
 http-body-util = "0.1.5"
@@ -69,6 +70,9 @@ tempfile = "3.27.0"
 testcontainers = { version = "=0.28.0", default-features = false, features = ["watchdog"] }
 time = "0.3.55"
 tokio = "1.54.1"
+# The websocket protocol under axum's `ws` feature, at the version axum 0.8.9 takes: tungstenite's
+# error type for the realtime adapter, and the client of the tests in the testkit.
+tokio-tungstenite = { version = "0.29.0", default-features = false }
 tower = { version = "0.5.3", default-features = false }
 tower-http = { version = "0.7.1", default-features = false }
 tracing = { version = "0.1.44", default-features = false }
