@@ -1,0 +1,110 @@
+//! The gateway's metrics (spec §4.3), in the `prometheus` registry the composition root hands
+//! over, beside the HTTP adapter's: nothing is global, and every label takes bounded values
+//! (ADR-0029).
+
+use prometheus::{IntCounterVec, IntGauge, Opts, Registry};
+use thiserror::Error;
+
+use crate::close::CloseReason;
+use crate::session::Ending;
+
+/// The label of a session that the client closed first.
+const CLOSED_BY_THE_CLIENT: &str = "client";
+
+/// The label of a session that ended without a close: the connection broke, or took no frame.
+const LOST: &str = "lost";
+
+/// The gateway's metrics could not be registered, as when the registry holds them already: a
+/// fault of the composition root. The cause is the [`source`](std::error::Error::source).
+#[derive(Debug, Error)]
+#[error("the realtime gateway's metrics could not be registered")]
+pub struct MetricsError(#[source] prometheus::Error);
+
+/// The sessions open, and how they ended.
+#[derive(Debug, Clone)]
+pub(crate) struct GatewayMetrics {
+    open: IntGauge,
+    closes: IntCounterVec,
+}
+
+impl GatewayMetrics {
+    /// Registers `realtime_connections_open` and `realtime_closes_total` in `registry`.
+    pub(crate) fn register(registry: &Registry) -> Result<Self, MetricsError> {
+        let open = IntGauge::new(
+            "realtime_connections_open",
+            "Websocket sessions open on this node.",
+        )
+        .map_err(MetricsError)?;
+        let closes = IntCounterVec::new(
+            Opts::new(
+                "realtime_closes_total",
+                "Websocket sessions ended, by the code the gateway closed them with, `client` \
+                 when the client closed first, or `lost` when the connection ended without a \
+                 close.",
+            ),
+            &["code"],
+        )
+        .map_err(MetricsError)?;
+        registry
+            .register(Box::new(open.clone()))
+            .map_err(MetricsError)?;
+        registry
+            .register(Box::new(closes.clone()))
+            .map_err(MetricsError)?;
+        let metrics = Self { open, closes };
+        // Every series from the start, at 0, so that a rate over one is never missing.
+        for label in labels() {
+            metrics
+                .closes
+                .get_metric_with_label_values(&[&label])
+                .map_err(MetricsError)?;
+        }
+        Ok(metrics)
+    }
+
+    /// Counts a session as open until the value it returns is dropped, a panic included.
+    pub(crate) fn opened(&self) -> OpenSession {
+        self.open.inc();
+        OpenSession(self.open.clone())
+    }
+
+    /// Counts a session that ended as `ending` says. A failure is logged and dropped: the
+    /// metrics never cost a session anything.
+    pub(crate) fn ended(&self, ending: Ending) {
+        let counted = self
+            .closes
+            .get_metric_with_label_values(&[&label_of(ending)])
+            .map(|counter| counter.inc());
+        if let Err(error) = counted {
+            // The error says how many labels were given, never their values.
+            tracing::warn!(error = %error, "a websocket's end could not be counted");
+        }
+    }
+}
+
+/// A session counted as open.
+pub(crate) struct OpenSession(IntGauge);
+
+impl Drop for OpenSession {
+    fn drop(&mut self) {
+        self.0.dec();
+    }
+}
+
+/// The label of `ending`: the code the gateway closed with, `client` or `lost`.
+fn label_of(ending: Ending) -> String {
+    match ending {
+        Ending::Closed(reason) => reason.code().to_string(),
+        Ending::ClientClosed => CLOSED_BY_THE_CLIENT.to_owned(),
+        Ending::Lost => LOST.to_owned(),
+    }
+}
+
+/// Every label a close can take.
+fn labels() -> impl Iterator<Item = String> {
+    CloseReason::ALL
+        .into_iter()
+        .map(Ending::Closed)
+        .chain([Ending::ClientClosed, Ending::Lost])
+        .map(label_of)
+}

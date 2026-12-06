@@ -8,5 +8,7 @@ mod fakes;
 mod served;
 mod session_handshake;
 mod session_honesty;
+mod session_shutdown;
 mod socket_handshake;
 mod socket_honesty;
+mod socket_shutdown;

@@ -1,7 +1,8 @@
 //! One client's session, from the upgrade to the close (spec §6.2 to §6.8): the handshake by the
 //! first frame, the re-authentication that moves the token's expiry, and the close at that
 //! expiry; the pings, and the close of a silent socket; the close of one that sends a frame over
-//! the limit, or three frames in a row it cannot read; the channels the client asks for.
+//! the limit, or three frames in a row it cannot read; the channels the client asks for; the
+//! close when the node shuts down (§6.9).
 
 use std::error::Error as _;
 use std::sync::Arc;
@@ -141,8 +142,18 @@ impl<S: Socket> Session<S> {
         }
     }
 
-    /// Runs the session until it ends, and says how it did.
+    /// Runs the session until it ends, counted as open meanwhile, and says how it ended, which
+    /// is counted too.
     pub(crate) async fn run(mut self, admission: Admission) -> Ending {
+        let metrics = self.shared.metrics.clone();
+        let open = metrics.opened();
+        let ending = self.serve(admission).await;
+        drop(open);
+        metrics.ended(ending);
+        ending
+    }
+
+    async fn serve(&mut self, admission: Admission) -> Ending {
         if admission == Admission::TryAgainLater {
             return self.close(CloseReason::TryAgainLater).await;
         }
@@ -151,6 +162,8 @@ impl<S: Socket> Session<S> {
         loop {
             timer.as_mut().reset(self.deadline());
             let flow = tokio::select! {
+                biased;
+                () = self.shared.shutdown.cancelled() => Flow::Close(CloseReason::GoingAway),
                 () = &mut timer => self.on_deadline().await,
                 message = self.socket.recv() => self.on_message(message).await,
             };
@@ -322,11 +335,17 @@ impl<S: Socket> Session<S> {
         }
     }
 
-    /// Sends `message`, for as long as the client may stay silent at most.
+    /// Sends `message`, for as long as the client may stay silent at most, and until the node
+    /// shuts down: a frame stuck behind a client that reads nothing never holds the shutdown.
     async fn send(&mut self, message: Message) -> Sent {
-        match timeout(self.shared.timings.idle, self.socket.send(message)).await {
-            Ok(Ok(())) => Sent::Yes,
-            Ok(Err(_)) | Err(_) => Sent::Lost,
+        let sending = timeout(self.shared.timings.idle, self.socket.send(message));
+        tokio::select! {
+            biased;
+            sent = sending => match sent {
+                Ok(Ok(())) => Sent::Yes,
+                Ok(Err(_)) | Err(_) => Sent::Lost,
+            },
+            () = self.shared.shutdown.cancelled() => Sent::Interrupted,
         }
     }
 
@@ -367,14 +386,17 @@ enum Sent {
     Yes,
     /// The connection broke, or took no frame for too long: the session ends.
     Lost,
+    /// The node shut down before the frame left: the session closes with 1001.
+    Interrupted,
 }
 
 impl Sent {
-    /// `flow` once the frame went out; the end of the session otherwise.
+    /// `flow` once the frame went out; what ends the session otherwise.
     fn then(self, flow: Flow) -> Flow {
         match self {
             Self::Yes => flow,
             Self::Lost => Flow::End(Ending::Lost),
+            Self::Interrupted => Flow::Close(CloseReason::GoingAway),
         }
     }
 }

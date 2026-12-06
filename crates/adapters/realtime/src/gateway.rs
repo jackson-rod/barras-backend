@@ -1,5 +1,6 @@
 //! The gateway: its route, which `barras-api` hands to the HTTP adapter, the handler that checks
-//! an upgrade before it accepts it, and what every session shares.
+//! an upgrade before it accepts it, what every session shares, and the close of every session
+//! on shutdown.
 
 use std::error::Error;
 use std::net::{IpAddr, SocketAddr};
@@ -13,9 +14,12 @@ use axum::http::header::RETRY_AFTER;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{MethodRouter, get};
 use barras_kernel::{AccessTokenVerifier, Clock};
+use prometheus::Registry;
 use tokio::sync::watch;
+use tokio_util::sync::CancellationToken;
 use tokio_util::task::TaskTracker;
 
+use crate::metrics::{GatewayMetrics, MetricsError};
 use crate::ports::{ConnectDecision, ConnectLimiter, EventFeed, EventHistory, FeedEvent, Quotes};
 use crate::session::{Admission, Session, Timings};
 
@@ -59,23 +63,35 @@ pub(crate) struct Shared {
     /// Whether the node's subscription is up: from the feed's first `Subscribed` on, until the
     /// feed ends.
     pub(crate) subscribed: watch::Sender<bool>,
+    /// Cancelled when the node shuts down: every session then closes with 1001.
+    pub(crate) shutdown: CancellationToken,
+    pub(crate) metrics: GatewayMetrics,
 }
 
 impl Gateway {
-    /// The gateway on `ports`, with the times of the spec.
-    pub fn new(ports: Ports) -> Self {
-        Self::with_timings(ports, Timings::SPEC)
+    /// The gateway on `ports`, with the times of the spec, recording its metrics in `registry`:
+    /// the one the composition root hands the HTTP adapter's too, so that its internal port
+    /// serves both. Fails only when the registry holds them already.
+    pub fn new(ports: Ports, registry: &Registry) -> Result<Self, MetricsError> {
+        Self::with_timings(ports, Timings::SPEC, registry)
     }
 
-    pub(crate) fn with_timings(ports: Ports, timings: Timings) -> Self {
-        Self {
+    pub(crate) fn with_timings(
+        ports: Ports,
+        timings: Timings,
+        registry: &Registry,
+    ) -> Result<Self, MetricsError> {
+        let metrics = GatewayMetrics::register(registry)?;
+        Ok(Self {
             shared: Arc::new(Shared {
                 ports,
                 timings,
                 sessions: TaskTracker::new(),
                 subscribed: watch::Sender::new(false),
+                shutdown: CancellationToken::new(),
+                metrics,
             }),
-        }
+        })
     }
 
     /// The route a websocket upgrade asks for, which the HTTP adapter serves at
@@ -85,17 +101,38 @@ impl Gateway {
         get(connect).with_state(self.clone())
     }
 
-    /// Reads the node's subscription for as long as it lasts: it returns once the feed ends.
-    /// Until the feed's first [`FeedEvent::Subscribed`], and once it has ended, every new
-    /// connection is closed with 1013, since the node could neither replay nor fan out to it.
+    /// Reads the node's subscription for as long as it lasts: it returns once the feed ends, or
+    /// once [`shutdown`](Self::shutdown) is called. Until the feed's first
+    /// [`FeedEvent::Subscribed`], and once it has ended, every new connection is closed with
+    /// 1013, since the node could neither replay nor fan out to it.
     pub async fn run_feed(&self, mut feed: Box<dyn EventFeed>) {
-        while let Some(event) = feed.next().await {
-            if event == FeedEvent::Subscribed {
-                self.shared.subscribed.send_replace(true);
+        loop {
+            let event = tokio::select! {
+                biased;
+                () = self.shared.shutdown.cancelled() => return,
+                event = feed.next() => event,
+            };
+            match event {
+                Some(FeedEvent::Subscribed) => {
+                    self.shared.subscribed.send_replace(true);
+                }
+                Some(_) => {}
+                None => break,
             }
         }
         tracing::warn!("the node's subscription to the realtime events ended");
         self.shared.subscribed.send_replace(false);
+    }
+
+    /// Closes every session with 1001, each waiting up to 2 seconds for its client's answer, and
+    /// returns once all have ended; a session that starts afterwards is closed with 1001 at
+    /// once. hyper hands a connection over at the upgrade, so the HTTP server's drain never
+    /// waits for a websocket: `barras-api` awaits this within its drain of 10 seconds (spec
+    /// §6.9; plan, appendix A.4).
+    pub async fn shutdown(&self) {
+        self.shared.shutdown.cancel();
+        self.shared.sessions.close();
+        self.shared.sessions.wait().await;
     }
 
     #[cfg(test)]

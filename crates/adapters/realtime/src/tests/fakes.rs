@@ -7,6 +7,7 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use barras_kernel::{Entitlements, FixedClock, FixedTokens, Principal, Role, UserId};
+use prometheus::{Registry, TextEncoder};
 use thiserror::Error;
 use time::OffsetDateTime;
 use tokio::sync::mpsc;
@@ -185,6 +186,8 @@ impl EventFeed for FakeFeed {
 
 /// A gateway on fakes: what each test can change about it.
 pub(crate) struct Fixture {
+    /// Where the gateway's metrics are recorded.
+    pub(crate) registry: Registry,
     pub(crate) clock: Arc<FixedClock>,
     pub(crate) limiter: Arc<FakeLimiter>,
     pub(crate) gateway: Gateway,
@@ -220,16 +223,41 @@ impl Fixture {
             quotes: Arc::new(NoQuotes),
             limiter: limiter.clone(),
         };
-        let gateway = Gateway::with_timings(ports, timings);
+        let registry = Registry::new();
+        let gateway = Gateway::with_timings(ports, timings, &registry).unwrap();
         let (feed, sender) = FakeFeed::open();
         let running = gateway.clone();
         tokio::spawn(async move { running.run_feed(feed).await });
         Self {
+            registry,
             clock,
             limiter,
             gateway,
             feed: sender,
         }
+    }
+
+    /// How many sessions the metrics count as open.
+    pub(crate) fn open_sessions(&self) -> i64 {
+        self.sample("realtime_connections_open").parse().unwrap()
+    }
+
+    /// How many sessions the metrics count as ended with `code`: a close code, `client` or
+    /// `lost`.
+    pub(crate) fn closes(&self, code: &str) -> u64 {
+        let series = format!(r#"realtime_closes_total{{code="{code}"}}"#);
+        self.sample(&series).parse().unwrap()
+    }
+
+    /// The value of the sample `series`, as the text format writes it.
+    fn sample(&self, series: &str) -> String {
+        let text = TextEncoder::new()
+            .encode_to_string(&self.registry.gather())
+            .unwrap();
+        text.lines()
+            .find_map(|line| line.strip_prefix(series)?.strip_prefix(' '))
+            .unwrap_or_else(|| panic!("no sample {series} in:\n{text}"))
+            .to_owned()
     }
 
     /// Waits until the gateway's subscription is up.

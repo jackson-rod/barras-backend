@@ -7,10 +7,36 @@
 //! ([`Quotes`]) and the limit on connections ([`ConnectLimiter`]), besides the kernel's
 //! `AccessTokenVerifier` and `Clock`.
 //!
-//! A client sends [`ClientFrame`]s, and receives envelopes, `{ id, type, ts, data }`: the
-//! events the gateway makes itself ([`RealtimeEvent`]), and the user's own ([`UserEventFrame`]).
-//! The OpenAPI document holds their [`schemas`] and the gateway's [`description`], which
-//! `barras-api` hands to the HTTP adapter.
+//! # Wiring it
+//!
+//! `barras-api` builds one [`Gateway`] with [`Gateway::new`], on its [`Ports`] and the
+//! `prometheus` registry of the HTTP adapter's metrics, and hands [`Gateway::route`] to the HTTP
+//! adapter's `HttpAppBuilder::realtime`, with [`schemas`] as they are and [`description`] mapped
+//! field by field into the adapter's `RealtimeDescription`: the route is served at [`PATH`],
+//! through the middleware of every route, and documented as `x-realtime`. It runs
+//! [`Gateway::run_feed`] for as long as it serves, and awaits [`Gateway::shutdown`] within its
+//! drain of 10 seconds, since the HTTP server's drain never waits for an upgraded socket.
+//!
+//! # The protocol
+//!
+//! - Before the upgrade, the handler asks the limiter by the peer's address: over the limit, a
+//!   bare 429 with `Retry-After` in whole seconds, which the HTTP adapter's safety net makes the
+//!   `RATE_LIMITED` envelope. A limit that cannot be checked, or a node whose subscription is not
+//!   up, gets the upgrade and a close with 1013 at once.
+//! - The first frame, within 5 seconds, is `auth`, verified against the clock and answered
+//!   `ready`; anything else, or nothing, gets `error` `UNAUTHENTICATED` and a close with 4401.
+//!   A later `auth` of the same user moves the expiry and is answered `ready`; any other is
+//!   answered `UNAUTHENTICATED` and changes nothing. At the expiry: `TOKEN_EXPIRED`, then 4401.
+//! - A ping every 25 seconds; 60 seconds without a frame from the client, a pong included,
+//!   close the socket with 4408. A frame or a message over 16 KiB closes it with 1009. A frame
+//!   that cannot be read is answered `MALFORMED_FRAME`, and the third in a row closes with 1008.
+//! - A client sends [`ClientFrame`]s, and receives envelopes, `{ id, type, ts, data }`: the
+//!   events the gateway makes itself ([`RealtimeEvent`]), and the user's own
+//!   ([`UserEventFrame`]).
+//! - On shutdown each socket gets `Close(1001)`, and up to 2 seconds for its answer.
+//!
+//! Its metrics are `realtime_connections_open` and `realtime_closes_total`, by `code`: the code
+//! the gateway closed with, `client` or `lost`.
 
 // Taken for its features, not code; named so that cargo never reports it as an unused dependency.
 use workspace_hack as _;
@@ -21,6 +47,7 @@ mod description;
 mod events;
 mod frames;
 mod gateway;
+mod metrics;
 pub mod ports;
 mod session;
 #[cfg(test)]
@@ -36,6 +63,7 @@ pub use events::{
 };
 pub use frames::{AccessToken, ClientFrame, MalformedFrame};
 pub use gateway::{Gateway, Ports};
+pub use metrics::MetricsError;
 pub use ports::{
     ConnectDecision, ConnectLimiter, EventFeed, EventHistory, EventId, FeedEvent, NotAnEventId,
     PortError, Quotes, Replay, ReplayStart, StoredEvent, Tick, Trend, UserEvent,

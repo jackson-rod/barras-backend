@@ -13,6 +13,8 @@ async-trait.workspace = true
 axum = { workspace = true, features = ["ws"] }
 # The user's id, and the kernel's token verifier and clock.
 barras-kernel.workspace = true
+# The metrics, in the registry the composition root hands over.
+prometheus.workspace = true
 # The frames, read and written as JSON.
 serde = { workspace = true, features = ["derive"] }
 serde_json.workspace = true
@@ -24,7 +26,8 @@ tokio = { workspace = true, features = ["macros", "sync", "time"] }
 # tungstenite's error type, through its re-export, which tells a frame over the limit from the
 # other failures (BAR-5 plan, appendix A.5); axum takes the crate for its `ws` feature.
 tokio-tungstenite.workspace = true
-# The task tracker that holds every session until it ends.
+# The task tracker that holds every session until it ends, and the cancellation that closes
+# them on shutdown.
 tokio-util = { workspace = true, features = ["rt"] }
 # A limit that cannot be checked, and a session's end.
 tracing.workspace = true

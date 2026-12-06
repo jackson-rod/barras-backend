@@ -72,7 +72,8 @@ pub struct ReadyEventData {
     pub expires_at: Timestamp,
 }
 
-/// The first frame's token was accepted: the connection is on its user's channel, `user:{id}`.
+/// An `auth` frame's token was accepted: after the first frame, the connection is on its user's
+/// channel, `user:{id}`; after a later one, of the same user, its expiry moved.
 #[derive(Debug, Clone, PartialEq, Serialize, ToSchema)]
 pub struct ReadyEvent {
     /// A UUID, unique to this event.
