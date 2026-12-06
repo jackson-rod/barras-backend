@@ -1,26 +1,40 @@
-//! One client's session, from the upgrade to the close: the handshake by the first frame, the
-//! re-authentication that moves the token's expiry, and the close at that expiry (spec §6.2,
-//! §6.3).
+//! One client's session, from the upgrade to the close (spec §6.2 to §6.8): the handshake by the
+//! first frame, the re-authentication that moves the token's expiry, and the close at that
+//! expiry; the pings, and the close of a silent socket; the close of one that sends a frame over
+//! the limit, or three frames in a row it cannot read; the channels the client asks for.
 
+use std::error::Error as _;
 use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
+use axum::body::Bytes;
 use axum::extract::ws::{CloseFrame, Message, Utf8Bytes, WebSocket};
 use barras_kernel::UserId;
 use time::OffsetDateTime;
 use tokio::time::{Instant, sleep_until, timeout};
+use tokio_tungstenite::tungstenite;
 
+use crate::channels::Channels;
 use crate::close::CloseReason;
 use crate::events::{ErrorEvent, ReadyEvent, RealtimeErrorCode, RealtimeEvent};
 use crate::frames::{AccessToken, ClientFrame, MalformedFrame};
 use crate::gateway::Shared;
+
+/// How many unreadable frames in a row close the socket (spec §6.8).
+const MOST_MALFORMED_IN_A_ROW: u8 = 3;
 
 /// How long the session's steps may take.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Timings {
     /// From the upgrade to the client's auth frame (spec §6.2).
     pub(crate) handshake: Duration,
+    /// Between two pings (spec §6.7).
+    pub(crate) ping_every: Duration,
+    /// How long the client may send no frame, a pong included, before its socket closes with
+    /// 4408 (spec §6.7; plan, refinement 4). Also how long a frame may take to leave: a socket
+    /// that takes none for as long is as dead as one that sends none.
+    pub(crate) idle: Duration,
     /// From the gateway's close to the client's answer, after which the socket is dropped
     /// (plan, appendix A.4).
     pub(crate) close_grace: Duration,
@@ -30,6 +44,8 @@ impl Timings {
     /// The spec's.
     pub(crate) const SPEC: Self = Self {
         handshake: Duration::from_secs(5),
+        ping_every: Duration::from_secs(25),
+        idle: Duration::from_secs(60),
         close_grace: Duration::from_secs(2),
     };
 }
@@ -49,7 +65,7 @@ pub(crate) enum Ending {
     Closed(CloseReason),
     /// The client closed it.
     ClientClosed,
-    /// It ended without a close: the connection broke.
+    /// It ended without a close: the connection broke, or took no frame for too long.
     Lost,
 }
 
@@ -100,15 +116,28 @@ pub(crate) struct Session<S> {
     socket: S,
     shared: Arc<Shared>,
     phase: Phase,
+    /// When the client last sent a frame, a ping or a pong included.
+    heard_at: Instant,
+    next_ping: Instant,
+    /// Unreadable frames since the last one the session could read.
+    malformed_in_a_row: u8,
+    channels: Channels,
 }
 
 impl<S: Socket> Session<S> {
     pub(crate) fn new(socket: S, shared: Arc<Shared>) -> Self {
-        let deadline = Instant::now() + shared.timings.handshake;
+        let now = Instant::now();
+        let timings = shared.timings;
         Self {
             socket,
             shared,
-            phase: Phase::Handshake { deadline },
+            phase: Phase::Handshake {
+                deadline: now + timings.handshake,
+            },
+            heard_at: now,
+            next_ping: now + timings.ping_every,
+            malformed_in_a_row: 0,
+            channels: Channels::default(),
         }
     }
 
@@ -117,15 +146,12 @@ impl<S: Socket> Session<S> {
         if admission == Admission::TryAgainLater {
             return self.close(CloseReason::TryAgainLater).await;
         }
-        let timer = sleep_until(Instant::now());
+        let timer = sleep_until(self.deadline());
         tokio::pin!(timer);
         loop {
-            let deadline = self.deadline();
-            if let Some(deadline) = deadline {
-                timer.as_mut().reset(deadline);
-            }
+            timer.as_mut().reset(self.deadline());
             let flow = tokio::select! {
-                () = &mut timer, if deadline.is_some() => self.on_deadline().await,
+                () = &mut timer => self.on_deadline().await,
                 message = self.socket.recv() => self.on_message(message).await,
             };
             match flow {
@@ -136,50 +162,102 @@ impl<S: Socket> Session<S> {
         }
     }
 
-    /// When the session next has something to do on its own.
-    fn deadline(&self) -> Option<Instant> {
-        match self.phase {
+    /// When the session next has something to do on its own: refuse a late handshake, close at
+    /// the token's expiry or after the client's silence, or ping.
+    fn deadline(&self) -> Instant {
+        let silent_at = self.heard_at + self.shared.timings.idle;
+        let own = match self.phase {
             Phase::Handshake { deadline } => Some(deadline),
             Phase::Ready { expiry, .. } => expiry,
-        }
+        };
+        own.into_iter()
+            .fold(self.next_ping.min(silent_at), Instant::min)
     }
 
     async fn on_deadline(&mut self) -> Flow {
+        let now = Instant::now();
         match self.phase {
-            Phase::Handshake { .. } => self.refuse_handshake().await,
-            Phase::Ready { .. } => self
-                .send_error(RealtimeErrorCode::TokenExpired)
-                .await
-                .then(Flow::Close(CloseReason::Unauthenticated)),
+            Phase::Handshake { deadline } if now >= deadline => {
+                return self.refuse_handshake().await;
+            }
+            Phase::Ready {
+                expiry: Some(expiry),
+                ..
+            } if now >= expiry => {
+                return self
+                    .send_error(RealtimeErrorCode::TokenExpired)
+                    .await
+                    .then(Flow::Close(CloseReason::Unauthenticated));
+            }
+            _ => {}
         }
+        if now >= self.heard_at + self.shared.timings.idle {
+            return Flow::Close(CloseReason::Silent);
+        }
+        if now >= self.next_ping {
+            self.next_ping = now + self.shared.timings.ping_every;
+            return self
+                .send(Message::Ping(Bytes::new()))
+                .await
+                .then(Flow::Continue);
+        }
+        Flow::Continue
     }
 
     async fn on_message(&mut self, message: Option<Result<Message, axum::Error>>) -> Flow {
+        let message = match message {
+            Some(Ok(message)) => message,
+            Some(Err(error)) if is_too_big(&error) => return Flow::Close(CloseReason::TooBig),
+            Some(Err(_)) | None => return Flow::End(Ending::Lost),
+        };
+        self.heard_at = Instant::now();
         match message {
-            None | Some(Err(_)) => Flow::End(Ending::Lost),
-            Some(Ok(Message::Close(_))) => Flow::End(self.answer_close().await),
-            Some(Ok(Message::Ping(_) | Message::Pong(_))) => Flow::Continue,
-            Some(Ok(Message::Text(text))) => {
+            Message::Close(_) => Flow::End(self.answer_close().await),
+            Message::Ping(_) | Message::Pong(_) => Flow::Continue,
+            Message::Text(text) => {
                 let frame = ClientFrame::read(text.as_str());
                 // The frame may hold a token: nothing of it outlives its reading.
                 drop(text);
                 self.on_frame(frame).await
             }
-            Some(Ok(Message::Binary(_))) => self.on_frame(Err(MalformedFrame::NotText)).await,
+            Message::Binary(_) => self.on_frame(Err(MalformedFrame::NotText)).await,
         }
     }
 
     async fn on_frame(&mut self, frame: Result<ClientFrame, MalformedFrame>) -> Flow {
-        match (self.phase, frame) {
+        let (user, frame) = match (self.phase, frame) {
             (Phase::Handshake { .. }, Ok(ClientFrame::Auth { token, .. })) => {
-                self.authenticate(token).await
+                return self.authenticate(token).await;
             }
-            (Phase::Handshake { .. }, _) => self.refuse_handshake().await,
-            (Phase::Ready { user, .. }, Ok(ClientFrame::Auth { token, .. })) => {
-                self.reauthenticate(user, token).await
-            }
-            (Phase::Ready { .. }, _) => Flow::Continue,
+            (Phase::Handshake { .. }, _) => return self.refuse_handshake().await,
+            (Phase::Ready { .. }, Err(malformed)) => return self.on_malformed(malformed).await,
+            (Phase::Ready { user, .. }, Ok(frame)) => (user, frame),
+        };
+        self.malformed_in_a_row = 0;
+        let changed = match frame {
+            ClientFrame::Auth { token, .. } => return self.reauthenticate(user, token).await,
+            ClientFrame::Subscribe { channels } => self.channels.subscribe(&channels),
+            ClientFrame::Unsubscribe { channels } => self.channels.unsubscribe(&channels),
+        };
+        match changed {
+            Ok(()) => Flow::Continue,
+            Err(code) => self.send_error(code).await.then(Flow::Continue),
         }
+    }
+
+    /// Answers a frame the session cannot read with `MALFORMED_FRAME`, which never quotes it;
+    /// the third in a row also closes the socket.
+    async fn on_malformed(&mut self, malformed: MalformedFrame) -> Flow {
+        self.malformed_in_a_row = self.malformed_in_a_row.saturating_add(1);
+        tracing::debug!(%malformed, in_a_row = self.malformed_in_a_row, "a client's frame could not be read");
+        let then = if self.malformed_in_a_row >= MOST_MALFORMED_IN_A_ROW {
+            Flow::Close(CloseReason::Unreadable)
+        } else {
+            Flow::Continue
+        };
+        self.send_error(RealtimeErrorCode::MalformedFrame)
+            .await
+            .then(then)
     }
 
     /// Verifies the first frame's token, then answers `ready`, or refuses the session.
@@ -235,17 +313,20 @@ impl<S: Socket> Session<S> {
 
     /// Sends `event`. One that cannot be written is logged and left out.
     async fn send_event(&mut self, event: impl Into<RealtimeEvent>) -> Sent {
-        let event = event.into();
-        let text = match event.encode() {
-            Ok(text) => text,
+        match event.into().encode() {
+            Ok(text) => self.send(Message::text(text)).await,
             Err(error) => {
                 tracing::error!(error = %error, "a realtime event could not be written");
-                return Sent::Yes;
+                Sent::Yes
             }
-        };
-        match self.socket.send(Message::text(text)).await {
-            Ok(()) => Sent::Yes,
-            Err(_) => Sent::Lost,
+        }
+    }
+
+    /// Sends `message`, for as long as the client may stay silent at most.
+    async fn send(&mut self, message: Message) -> Sent {
+        match timeout(self.shared.timings.idle, self.socket.send(message)).await {
+            Ok(Ok(())) => Sent::Yes,
+            Ok(Err(_)) | Err(_) => Sent::Lost,
         }
     }
 
@@ -284,7 +365,7 @@ impl<S: Socket> Session<S> {
 #[must_use]
 enum Sent {
     Yes,
-    /// The connection broke: the session ends.
+    /// The connection broke, or took no frame for too long: the session ends.
     Lost,
 }
 
@@ -296,6 +377,16 @@ impl Sent {
             Self::Lost => Flow::End(Ending::Lost),
         }
     }
+}
+
+/// Whether `error` is tungstenite's refusal of a frame or a message over the limit, which axum
+/// hands over inside its own error, as its source. tungstenite sends nothing then, so the close
+/// is the gateway's to send (plan, appendix A.5).
+fn is_too_big(error: &axum::Error) -> bool {
+    let inner = error
+        .source()
+        .and_then(|inner| inner.downcast_ref::<tungstenite::Error>());
+    matches!(inner, Some(tungstenite::Error::Capacity(_)))
 }
 
 /// The instant of the runtime's clock at which a token that expires at `expires_at` expires,

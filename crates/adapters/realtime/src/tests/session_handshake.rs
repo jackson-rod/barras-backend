@@ -23,6 +23,16 @@ fn auth(token: &str) -> Value {
     json!({ "type": "auth", "token": token })
 }
 
+/// The spec's times, but with no ping and no silence limit within the hour, so that a test can
+/// wait for a token's expiry with a client that answers nothing.
+fn patient() -> Timings {
+    Timings {
+        ping_every: Duration::from_secs(3600),
+        idle: Duration::from_secs(3600),
+        ..Timings::SPEC
+    }
+}
+
 /// The `data.code` of an error event, after checking it is one.
 fn error_code(event: &Value) -> &str {
     assert_eq!(event["type"], "error", "{event}");
@@ -141,7 +151,7 @@ async fn the_close_waits_2_seconds_for_the_clients_answer_at_most() {
 
 #[tokio::test(start_paused = true)]
 async fn the_token_expires_with_token_expired_then_a_close_with_4401() {
-    let fixture = Fixture::new().await;
+    let fixture = Fixture::with(patient(), ALICE_EXPIRES_IN).await;
     let (mut client, session) = start_session(&fixture, Admission::Open);
     client.send_json(auth(ALICE));
     let _ready = client.next_json().await;
@@ -161,7 +171,7 @@ async fn the_token_expires_with_token_expired_then_a_close_with_4401() {
 
 #[tokio::test(start_paused = true)]
 async fn a_later_token_of_the_same_user_moves_the_expiry_and_is_answered_ready() {
-    let fixture = Fixture::new().await;
+    let fixture = Fixture::with(patient(), ALICE_EXPIRES_IN).await;
     let (mut client, _session) = start_session(&fixture, Admission::Open);
     client.send_json(auth(ALICE));
     let _ready = client.next_json().await;
@@ -183,7 +193,7 @@ async fn a_later_token_of_the_same_user_moves_the_expiry_and_is_answered_ready()
 #[tokio::test(start_paused = true)]
 async fn a_refused_later_token_is_answered_unauthenticated_and_the_old_expiry_stands() {
     for token in ["token-of-nobody", BOB, ALICE_EXPIRED] {
-        let fixture = Fixture::new().await;
+        let fixture = Fixture::with(patient(), ALICE_EXPIRES_IN).await;
         let (mut client, _session) = start_session(&fixture, Admission::Open);
         client.send_json(auth(ALICE));
         let _ready = client.next_json().await;

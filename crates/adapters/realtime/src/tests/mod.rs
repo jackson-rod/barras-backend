@@ -7,4 +7,6 @@ mod fake_socket;
 mod fakes;
 mod served;
 mod session_handshake;
+mod session_honesty;
 mod socket_handshake;
+mod socket_honesty;

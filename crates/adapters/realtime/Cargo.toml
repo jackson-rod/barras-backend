@@ -21,6 +21,9 @@ thiserror.workspace = true
 time = { workspace = true, features = ["formatting"] }
 # Each session's deadlines, and the state of the node's subscription.
 tokio = { workspace = true, features = ["macros", "sync", "time"] }
+# tungstenite's error type, through its re-export, which tells a frame over the limit from the
+# other failures (BAR-5 plan, appendix A.5); axum takes the crate for its `ws` feature.
+tokio-tungstenite.workspace = true
 # The task tracker that holds every session until it ends.
 tokio-util = { workspace = true, features = ["rt"] }
 # A limit that cannot be checked, and a session's end.

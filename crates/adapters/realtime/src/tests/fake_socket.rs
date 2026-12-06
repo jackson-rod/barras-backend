@@ -1,6 +1,9 @@
 //! A websocket made of two channels, so that a session runs on tokio's paused clock: what the
 //! test sends as the client, and what the session sends back.
 
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+
 use async_trait::async_trait;
 use axum::extract::ws::{CloseFrame, Message};
 use serde_json::Value;
@@ -14,6 +17,8 @@ use crate::tests::fakes::Fixture;
 pub(crate) struct FakeSocket {
     from_client: mpsc::UnboundedReceiver<Result<Message, axum::Error>>,
     to_client: mpsc::UnboundedSender<Message>,
+    /// Once true, no send completes, as on a socket whose client reads nothing.
+    stalled: Arc<AtomicBool>,
 }
 
 #[async_trait]
@@ -23,6 +28,9 @@ impl Socket for FakeSocket {
     }
 
     async fn send(&mut self, message: Message) -> Result<(), axum::Error> {
+        if self.stalled.load(Ordering::SeqCst) {
+            std::future::pending::<()>().await;
+        }
         self.to_client
             .send(message)
             .map_err(|_| axum::Error::new("the client is gone"))
@@ -33,19 +41,23 @@ impl Socket for FakeSocket {
 pub(crate) struct FakeClient {
     to_session: Option<mpsc::UnboundedSender<Result<Message, axum::Error>>>,
     from_session: mpsc::UnboundedReceiver<Message>,
+    stalled: Arc<AtomicBool>,
 }
 
 /// A socket's two ends.
 pub(crate) fn socket_pair() -> (FakeSocket, FakeClient) {
     let (to_session, from_client) = mpsc::unbounded_channel();
     let (to_client, from_session) = mpsc::unbounded_channel();
+    let stalled = Arc::new(AtomicBool::new(false));
     let socket = FakeSocket {
         from_client,
         to_client,
+        stalled: stalled.clone(),
     };
     let client = FakeClient {
         to_session: Some(to_session),
         from_session,
+        stalled,
     };
     (socket, client)
 }
@@ -78,6 +90,12 @@ impl FakeClient {
         if let Some(to_session) = &self.to_session {
             let _ = to_session.send(Err(error));
         }
+    }
+
+    /// Makes every send of the session from now on wait for ever, as a client that reads nothing
+    /// makes it once the buffers between them are full.
+    pub(crate) fn stall(&self) {
+        self.stalled.store(true, Ordering::SeqCst);
     }
 
     /// Ends the connection, as a client that vanishes does.
