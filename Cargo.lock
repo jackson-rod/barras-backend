@@ -317,12 +317,16 @@ dependencies = [
 name = "barras-api"
 version = "0.1.0"
 dependencies = [
+ "async-trait",
  "barras-adapter-http",
  "barras-adapter-postgres",
+ "barras-adapter-realtime",
  "barras-adapter-redis",
  "barras-bootstrap",
+ "barras-kernel",
  "barras-testkit",
  "serde_json",
+ "time",
  "tokio",
  "tracing",
  "workspace-hack",

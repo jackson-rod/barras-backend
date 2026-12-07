@@ -1,6 +1,82 @@
 {
   "components": {
     "schemas": {
+      "ClientFrame": {
+        "description": "A frame a client sends, keyed on `type`. A member a frame does not know is ignored, so that\nan app newer than the server still talks to it.",
+        "oneOf": [
+          {
+            "description": "The first frame, within 5 seconds of the upgrade, and each re-authentication before the\ntoken expires, with a token of the same user.",
+            "properties": {
+              "lastEventId": {
+                "description": "On the first frame, the id of the last user event the client received, to resume\nafter it; ignored on a re-authentication.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "token": {
+                "description": "The access token. It is never logged, echoed or kept once it is verified.",
+                "type": "string"
+              },
+              "type": {
+                "enum": [
+                  "auth"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "token",
+              "type"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "Joins channels: `market:{symbol}`, at most 50 of them, and `trends`.",
+            "properties": {
+              "channels": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "type": {
+                "enum": [
+                  "subscribe"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "channels",
+              "type"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "Leaves channels.",
+            "properties": {
+              "channels": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "type": {
+                "enum": [
+                  "unsubscribe"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "channels",
+              "type"
+            ],
+            "type": "object"
+          }
+        ]
+      },
       "ErrorDetail": {
         "description": "What failed: the stable code to choose a text by and, on a validation failure only, the\nmessages for each field path.",
         "properties": {
@@ -55,6 +131,52 @@
         ],
         "type": "object"
       },
+      "ErrorEvent": {
+        "description": "The gateway refused a frame or a token. It never quotes the frame.",
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/ErrorEventData"
+          },
+          "id": {
+            "description": "A UUID, unique to this event.",
+            "type": "string"
+          },
+          "ts": {
+            "description": "When the gateway sent it. RFC 3339, UTC.",
+            "format": "date-time",
+            "type": "string"
+          },
+          "type": {
+            "$ref": "#/components/schemas/ErrorEventType"
+          }
+        },
+        "required": [
+          "id",
+          "type",
+          "ts",
+          "data"
+        ],
+        "type": "object"
+      },
+      "ErrorEventData": {
+        "description": "What an [`ErrorEvent`] says.",
+        "properties": {
+          "code": {
+            "$ref": "#/components/schemas/RealtimeErrorCode"
+          }
+        },
+        "required": [
+          "code"
+        ],
+        "type": "object"
+      },
+      "ErrorEventType": {
+        "description": "The `type` of an [`ErrorEvent`].",
+        "enum": [
+          "error"
+        ],
+        "type": "string"
+      },
       "HealthStatus": {
         "description": "How the service stands.",
         "properties": {
@@ -71,6 +193,133 @@
           "status"
         ],
         "type": "object"
+      },
+      "ReadyEvent": {
+        "description": "An `auth` frame's token was accepted: after the first frame, the connection is on its user's\nchannel, `user:{id}`; after a later one, of the same user, its expiry moved.",
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/ReadyEventData"
+          },
+          "id": {
+            "description": "A UUID, unique to this event.",
+            "type": "string"
+          },
+          "ts": {
+            "description": "When the gateway sent it. RFC 3339, UTC.",
+            "format": "date-time",
+            "type": "string"
+          },
+          "type": {
+            "$ref": "#/components/schemas/ReadyEventType"
+          }
+        },
+        "required": [
+          "id",
+          "type",
+          "ts",
+          "data"
+        ],
+        "type": "object"
+      },
+      "ReadyEventData": {
+        "description": "What a [`ReadyEvent`] says.",
+        "properties": {
+          "expiresAt": {
+            "description": "When the access token expires: the client sends a fresh one in an `auth` frame before\nthen, or the connection closes with 4401. RFC 3339, UTC.",
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "expiresAt"
+        ],
+        "type": "object"
+      },
+      "ReadyEventType": {
+        "description": "The `type` of a [`ReadyEvent`].",
+        "enum": [
+          "ready"
+        ],
+        "type": "string"
+      },
+      "RealtimeErrorCode": {
+        "description": "The code of an [`ErrorEvent`], stable and `SCREAMING_SNAKE_CASE`. `UNAUTHENTICATED`: the\nfirst frame was not an `auth` frame with an accepted token within 5 seconds, then the socket\ncloses with 4401; or a later `auth` frame was refused, and the connection stays as it was.\n`TOKEN_EXPIRED`: the token expired without a fresh one, then the socket closes with 4401.\n`MALFORMED_FRAME`: a frame could not be read; the third in a row closes the socket with\n1008. `UNKNOWN_CHANNEL`: a channel of a `subscribe` or `unsubscribe` frame does not exist, or\nnames a symbol the server does not know, or could not look up then, which a later frame may\ntry again; the frame changes nothing. `TOO_MANY_CHANNELS`: a\n`subscribe` frame would put the connection on more than 50 market channels; it changes\nnothing.",
+        "enum": [
+          "UNAUTHENTICATED",
+          "TOKEN_EXPIRED",
+          "MALFORMED_FRAME",
+          "UNKNOWN_CHANNEL",
+          "TOO_MANY_CHANNELS"
+        ],
+        "type": "string"
+      },
+      "RealtimeEvent": {
+        "description": "Every event the gateway makes itself, keyed on `type`. A user's events, whose `type` their\nproducer names, are documented by each module that sends them.",
+        "discriminator": {
+          "mapping": {
+            "error": "#/components/schemas/ErrorEvent",
+            "ready": "#/components/schemas/ReadyEvent",
+            "resync": "#/components/schemas/ResyncEvent",
+            "tick": "#/components/schemas/TickEvent",
+            "trend": "#/components/schemas/TrendEvent"
+          },
+          "propertyName": "type"
+        },
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/ReadyEvent"
+          },
+          {
+            "$ref": "#/components/schemas/ErrorEvent"
+          },
+          {
+            "$ref": "#/components/schemas/ResyncEvent"
+          },
+          {
+            "$ref": "#/components/schemas/TickEvent"
+          },
+          {
+            "$ref": "#/components/schemas/TrendEvent"
+          }
+        ]
+      },
+      "ResyncEvent": {
+        "description": "Some of the user's events can no longer be replayed: the app refetches what it shows, which\na lost event only delays (ADR-0011).",
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/ResyncEventData"
+          },
+          "id": {
+            "description": "A UUID, unique to this event.",
+            "type": "string"
+          },
+          "ts": {
+            "description": "When the gateway sent it. RFC 3339, UTC.",
+            "format": "date-time",
+            "type": "string"
+          },
+          "type": {
+            "$ref": "#/components/schemas/ResyncEventType"
+          }
+        },
+        "required": [
+          "id",
+          "type",
+          "ts",
+          "data"
+        ],
+        "type": "object"
+      },
+      "ResyncEventData": {
+        "description": "What a [`ResyncEvent`] says: nothing more than its type.",
+        "type": "object"
+      },
+      "ResyncEventType": {
+        "description": "The `type` of a [`ResyncEvent`].",
+        "enum": [
+          "resync"
+        ],
+        "type": "string"
       },
       "SuccessEnvelope_HealthStatus": {
         "description": "The body of every successful response. `success` is always true and `code` is always the\nHTTP status of the response.",
@@ -111,6 +360,91 @@
           "code"
         ],
         "type": "object"
+      },
+      "TickEvent": {
+        "description": "An instrument's latest quote, on `market:{symbol}`: the current one first on subscribing,\nthen at most one a second (ADR-0011). Ticks are not replayed.",
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/TickEventData"
+          },
+          "id": {
+            "description": "A UUID, unique to this event: a tick carries no history.",
+            "type": "string"
+          },
+          "ts": {
+            "description": "When the quote was made. RFC 3339, UTC.",
+            "format": "date-time",
+            "type": "string"
+          },
+          "type": {
+            "$ref": "#/components/schemas/TickEventType"
+          }
+        },
+        "required": [
+          "id",
+          "type",
+          "ts",
+          "data"
+        ],
+        "type": "object"
+      },
+      "TickEventData": {
+        "description": "What a [`TickEvent`] says.",
+        "properties": {
+          "quote": {
+            "description": "The quote, as its producer wrote it."
+          },
+          "symbol": {
+            "description": "The instrument, as its channel names it: `BTC-COP` for `market:BTC-COP`.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "symbol",
+          "quote"
+        ],
+        "type": "object"
+      },
+      "TickEventType": {
+        "description": "The `type` of a [`TickEvent`].",
+        "enum": [
+          "tick"
+        ],
+        "type": "string"
+      },
+      "TrendEvent": {
+        "description": "A change of the trends' ranking, on `trends`. Trends are not replayed.",
+        "properties": {
+          "data": {
+            "description": "The ranking, as its producer wrote it."
+          },
+          "id": {
+            "description": "A UUID, unique to this event: a trend carries no history.",
+            "type": "string"
+          },
+          "ts": {
+            "description": "When the ranking changed. RFC 3339, UTC.",
+            "format": "date-time",
+            "type": "string"
+          },
+          "type": {
+            "$ref": "#/components/schemas/TrendEventType"
+          }
+        },
+        "required": [
+          "id",
+          "type",
+          "ts",
+          "data"
+        ],
+        "type": "object"
+      },
+      "TrendEventType": {
+        "description": "The `type` of a [`TrendEvent`].",
+        "enum": [
+          "trend"
+        ],
+        "type": "string"
       }
     }
   },
@@ -193,5 +527,66 @@
     "REQUEST_TIMEOUT",
     "ROUTE_NOT_FOUND",
     "UNSUPPORTED_MEDIA_TYPE"
-  ]
+  ],
+  "x-realtime": {
+    "channels": [
+      {
+        "events": [
+          "ReadyEvent",
+          "ErrorEvent",
+          "ResyncEvent"
+        ],
+        "name": "user:{id}"
+      },
+      {
+        "events": [
+          "TickEvent"
+        ],
+        "name": "market:{symbol}"
+      },
+      {
+        "events": [
+          "TrendEvent"
+        ],
+        "name": "trends"
+      }
+    ],
+    "clientFrames": [
+      "ClientFrame"
+    ],
+    "closeCodes": [
+      {
+        "code": 1001,
+        "meaning": "The server is shutting down: reconnect with backoff and jitter."
+      },
+      {
+        "code": 1008,
+        "meaning": "Three frames in a row could not be read."
+      },
+      {
+        "code": 1009,
+        "meaning": "A frame or a message was larger than 16 KiB."
+      },
+      {
+        "code": 1013,
+        "meaning": "The server cannot take the connection now: reconnect later, with backoff."
+      },
+      {
+        "code": 4008,
+        "meaning": "The connection fell too far behind its user's events: reconnect with lastEventId."
+      },
+      {
+        "code": 4401,
+        "meaning": "No accepted access token in the first frame within 5 seconds, or the token expired without a fresh one."
+      },
+      {
+        "code": 4408,
+        "meaning": "No frame from the client for 60 seconds."
+      }
+    ],
+    "errorCodes": [
+      "RATE_LIMITED"
+    ],
+    "path": "/api/v1/realtime"
+  }
 }

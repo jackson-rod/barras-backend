@@ -41,4 +41,4 @@ pub use postgres::{LoopbackRelay, PostgresContainer};
 pub use repository_file::repository_file;
 pub use seed_folder::SeedFolder;
 pub use valkey::ValkeyContainer;
-pub use websocket::{Close, ConnectError, Refusal, WebSocketClient};
+pub use websocket::{Close, ConnectError, Received, Refusal, WebSocketClient};

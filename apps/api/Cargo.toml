@@ -6,13 +6,22 @@ rust-version.workspace = true
 publish.workspace = true
 
 [dependencies]
+# The bridges from the realtime gateway's ports to the Valkey adapter, used behind `dyn`
+# (ADR-0003).
+async-trait.workspace = true
 barras-adapter-http.workspace = true
 barras-adapter-postgres.workspace = true
-# The rule of a Valkey URL, which `API_VALKEY_URL` follows.
+barras-adapter-realtime.workspace = true
+# The rule of a Valkey URL, which `API_VALKEY_URL` follows, and the client the realtime gateway's
+# ports are bridged to.
 barras-adapter-redis.workspace = true
 barras-bootstrap.workspace = true
+# The verifier that refuses every token, the system clock, and a user's id in the bridges.
+barras-kernel.workspace = true
 # The error of the canonical OpenAPI JSON, which `RunError` keeps as its source.
 serde_json.workspace = true
+# The realtime feed's task, and the gateway's close beside the HTTP drain, within its limit.
+tokio = { workspace = true, features = ["macros", "rt", "sync", "time"] }
 tracing.workspace = true
 workspace-hack.workspace = true
 
@@ -21,8 +30,13 @@ workspace-hack.workspace = true
 barras-adapter-http = { workspace = true, features = ["testing"] }
 # A migration a run applied, made by hand; the feature is on only here, as above.
 barras-adapter-postgres = { workspace = true, features = ["testing"] }
+# `FixedTokens`, the verifier a test injects so that a session authenticates; the feature is on
+# only here, so no development verifier reaches the binary (BAR-5 spec §3.3).
+barras-kernel = { workspace = true, features = ["testing"] }
 barras-testkit.workspace = true
-tokio = { workspace = true, features = ["macros", "rt"] }
+# The expiry of a test's token, and the time of the events it publishes.
+time.workspace = true
+tokio = { workspace = true, features = ["macros", "rt", "sync", "time"] }
 
 [lints]
 workspace = true

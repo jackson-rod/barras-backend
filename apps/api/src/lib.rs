@@ -1,6 +1,7 @@
-//! `barras-api`: the public API under `/api/v1` and its internal port, in one process, and the
-//! commands that migrate, seed and rebuild its database. This is the composition root; `main.rs`
-//! only hands it the command line, so the tests reach the same code as the binary.
+//! `barras-api`: the public API under `/api/v1`, the realtime gateway beside it and its internal
+//! port, in one process, and the commands that migrate, seed and rebuild its database. This is
+//! the composition root; `main.rs` only hands it the command line, so the tests reach the same
+//! code as the binary.
 
 // Taken for its features, not code; named so that cargo never reports it as an unused dependency.
 use workspace_hack as _;
@@ -8,18 +9,28 @@ use workspace_hack as _;
 pub mod cli;
 mod config;
 mod database_commands;
+mod realtime;
 
 use std::error::Error;
 use std::fmt;
+use std::future::Future;
 use std::io;
 use std::net::SocketAddr;
+use std::sync::Arc;
+use std::time::Duration;
 
 use barras_adapter_http::{
-    BuildError, Criticality, HealthProbe, HttpApp, HttpAppBuilder, Metrics, MetricsError,
+    BuildError, Criticality, HealthProbe, HttpApp, HttpAppBuilder, Listener, Metrics, MetricsError,
     ServeError, ServiceInfo, bind, serve_api,
 };
 use barras_adapter_postgres::Pools;
+use barras_adapter_realtime::{EventFeed, Gateway};
+use barras_adapter_redis::{Valkey, ValkeyError};
 use barras_bootstrap::{LoggingError, ShutdownSignal, init_logging, install_panic_hook};
+use barras_kernel::{AccessTokenVerifier, RefuseEveryToken};
+use tokio::sync::oneshot;
+
+use crate::realtime::Realtime;
 
 pub use config::{ApiConfig, DatabaseUrlValue, LocalDatabaseConfig, MigrateConfig, ValkeyUrlValue};
 
@@ -29,48 +40,108 @@ const SERVICE: ServiceInfo = ServiceInfo {
     version: env!("CARGO_PKG_VERSION"),
 };
 
-/// What the wiring takes from outside the app: the registry its metrics go to, and a probe for
-/// each dependency it reports on, one per database pool when it serves.
+/// How long the websockets have to close once the shutdown came: the 10 seconds the HTTP servers
+/// give their requests in flight, alongside (ADR-0029). A session waits 2 seconds at most for its
+/// client's answer, so this bounds only one that would never end.
+const CLOSE_LIMIT: Duration = Duration::from_secs(10);
+
+/// What the wiring takes from outside the app: the registry its metrics go to, a probe for each
+/// dependency it reports on, who access tokens belong to, and the Valkey the realtime gateway
+/// runs on.
 pub struct Dependencies {
     pub metrics: Metrics,
     pub probes: Vec<HealthProbe>,
+    /// Who an access token belongs to: [`RefuseEveryToken`] in the binary until identity lands
+    /// (BAR-5 spec §3.3). A test hands in a verifier of its own.
+    pub verifier: Arc<dyn AccessTokenVerifier>,
+    /// The Valkey the realtime gateway runs on, or `None` when nothing is served, as for the
+    /// OpenAPI document: the gateway then closes every socket with 1013.
+    pub valkey: Option<Valkey>,
 }
 
 impl Dependencies {
-    /// What the wiring needs when nothing is served, as for the OpenAPI document: metrics of
-    /// its own, and no probe.
+    /// What the wiring needs when nothing is served, as for the OpenAPI document: metrics of its
+    /// own, no probe, a verifier that refuses every token, and no Valkey, so no runtime either.
     pub fn offline() -> Result<Self, MetricsError> {
         Ok(Self {
             metrics: Metrics::new(SERVICE)?,
             probes: Vec::new(),
+            verifier: Arc::new(RefuseEveryToken),
+            valkey: None,
         })
     }
 }
 
-/// The one function that wires the application: the routes of the public API, the probes of
-/// its dependencies, and the internal app, which shares the metrics and the probes.
-pub fn build_app(dependencies: Dependencies) -> Result<HttpApp, BuildError> {
-    let Dependencies { metrics, probes } = dependencies;
-    probes
+/// The application, as [`build_app`] wires it: the HTTP app, which serves the realtime gateway's
+/// route among its own, and the gateway, whose work [`serve`] runs beside the HTTP servers.
+pub struct App {
+    http: HttpApp,
+    gateway: Gateway,
+    /// The node's subscription, which the gateway reads while the app serves; none without
+    /// Valkey.
+    feed: Option<Box<dyn EventFeed>>,
+}
+
+impl App {
+    /// The public API, its OpenAPI document and its internal port.
+    pub fn http(&self) -> &HttpApp {
+        &self.http
+    }
+}
+
+/// The one function that wires the application: the routes of the public API, the realtime
+/// gateway beside them on its ports, the probes of its dependencies, and the internal app, which
+/// shares the probes and the metrics, the gateway's among them.
+pub fn build_app(dependencies: Dependencies) -> Result<App, RunError> {
+    let Dependencies {
+        metrics,
+        probes,
+        verifier,
+        valkey,
+    } = dependencies;
+    let Realtime { ports, feed } = match &valkey {
+        Some(valkey) => Realtime::on(valkey, verifier).map_err(RunError::Gateway)?,
+        None => Realtime::without_valkey(verifier),
+    };
+    // In the HTTP adapter's registry, so that the internal port serves the gateway's metrics too.
+    let gateway = Gateway::new(ports, metrics.registry())
+        .map_err(|error| RunError::Gateway(Box::new(error)))?;
+    let http = probes
         .into_iter()
         .fold(HttpApp::builder(metrics), HttpAppBuilder::probe)
+        .realtime(
+            gateway.route(),
+            barras_adapter_realtime::schemas(),
+            realtime::description(),
+        )
         .build()
+        .map_err(RunError::App)?;
+    Ok(App {
+        http,
+        gateway,
+        feed,
+    })
 }
 
 /// The OpenAPI document of the app, as `openapi.json` holds it. It reads no configuration and
 /// opens no socket.
 pub fn openapi_json() -> Result<String, RunError> {
     let dependencies = Dependencies::offline().map_err(RunError::Metrics)?;
-    let app = build_app(dependencies).map_err(RunError::App)?;
-    app.openapi_json().map_err(RunError::Document)
+    let app = build_app(dependencies)?;
+    app.http.openapi_json().map_err(RunError::Document)
 }
 
-/// Starts the logs, then serves the public API and the internal port until SIGTERM or Ctrl-C,
-/// and returns once the requests in flight are answered and the database pools are closed.
+/// Starts the logs, then serves the public API, the realtime gateway and the internal port until
+/// SIGTERM or Ctrl-C, and returns once the requests in flight are answered, the websockets closed
+/// and the database pools closed.
 pub async fn run(config: ApiConfig) -> Result<(), RunError> {
     init_logging(config.env, config.log_level).map_err(RunError::Logs)?;
     install_panic_hook();
     let metrics = Metrics::new(SERVICE).map_err(RunError::Metrics)?;
+    // Inside the runtime, which its connections keep a task on, and without connecting: a Valkey
+    // that is down at start leaves the service degraded and the gateway closing every new socket
+    // with 1013 until it is up, not the binary stopped (BAR-5 spec §4.5).
+    let valkey = Valkey::new(config.valkey_url.expose().get()).map_err(RunError::Valkey)?;
     // Inside the runtime, since each pool starts a task on it, and without connecting: a database
     // that is down at start leaves the service unready, not stopped (spec §6.1).
     let pools = Pools::new(
@@ -79,11 +150,15 @@ pub async fn run(config: ApiConfig) -> Result<(), RunError> {
         config.database_read_url.expose().get(),
         config.database_pool_size,
     );
+    let mut probes = database_probes(&pools);
+    probes.push(valkey_probe(&valkey));
     let dependencies = Dependencies {
         metrics,
-        probes: database_probes(&pools),
+        probes,
+        verifier: Arc::new(RefuseEveryToken),
+        valkey: Some(valkey),
     };
-    let served = serve(dependencies, config.bind_addr, config.internal_bind_addr).await;
+    let served = listen(dependencies, config.bind_addr, config.internal_bind_addr).await;
     // Whatever ended the serving, so that Postgres sees each connection end rather than the
     // process vanish from under it.
     pools.close().await;
@@ -92,14 +167,14 @@ pub async fn run(config: ApiConfig) -> Result<(), RunError> {
     Ok(())
 }
 
-/// Serves the app that `dependencies` wire, on the two addresses, until SIGTERM or Ctrl-C, and
-/// returns once the requests in flight are answered.
-async fn serve(
+/// Wires the app that `dependencies` give, binds the two addresses and serves it there until
+/// SIGTERM or Ctrl-C, as [`serve`] does.
+async fn listen(
     dependencies: Dependencies,
     bind_addr: SocketAddr,
     internal_bind_addr: SocketAddr,
 ) -> Result<(), RunError> {
-    let app = build_app(dependencies).map_err(RunError::App)?;
+    let app = build_app(dependencies)?;
     // Before anything is bound, so that failing to listen for the signals stops the binary at
     // start rather than once it serves.
     let mut signal = ShutdownSignal::install().map_err(RunError::Signal)?;
@@ -114,9 +189,63 @@ async fn serve(
         signal.recv().await;
         tracing::info!("shutting down");
     };
-    serve_api(app, public, internal, shutdown)
+    serve(app, public, internal, shutdown).await
+}
+
+/// Serves `app` on `public` and `internal` until `shutdown` resolves, the realtime gateway's feed
+/// running beside the HTTP servers from the start. Then the servers stop taking connections and
+/// answer the requests in flight, and meanwhile the gateway closes every websocket with 1001:
+/// hyper hands a connection over at the upgrade, so the HTTP drain never waits for one (BAR-5
+/// spec §6.9). It returns once both are done, within the drain's 10 seconds, and the feed has
+/// stopped. It binds nothing.
+pub async fn serve(
+    app: App,
+    public: Listener,
+    internal: Listener,
+    shutdown: impl Future<Output = ()> + Send + 'static,
+) -> Result<(), RunError> {
+    let App {
+        http,
+        gateway,
+        feed,
+    } = app;
+    let feeding = feed.map(|feed| {
+        let gateway = gateway.clone();
+        tokio::spawn(async move { gateway.run_feed(feed).await })
+    });
+    // One shutdown, two drains: the servers start theirs when it resolves, and tell the gateway.
+    let (draining, drain) = oneshot::channel();
+    let shutdown = async move {
+        shutdown.await;
+        // The receiver is gone only once the sockets have closed, which waits for this send.
+        let _ = draining.send(());
+    };
+    let closing = async {
+        // An error says the servers stopped on a failure before the shutdown: the sockets close
+        // and the feed stops all the same.
+        let _ = drain.await;
+        close_sockets(&gateway).await;
+    };
+    let (served, ()) = tokio::join!(serve_api(http, public, internal, shutdown), closing);
+    if let Some(feeding) = feeding
+        && let Err(error) = feeding.await
+    {
+        tracing::error!(error = %error, "the realtime feed's task failed");
+    }
+    served.map_err(RunError::Serve)
+}
+
+/// Closes every websocket with 1001, within [`CLOSE_LIMIT`].
+async fn close_sockets(gateway: &Gateway) {
+    if tokio::time::timeout(CLOSE_LIMIT, gateway.shutdown())
         .await
-        .map_err(RunError::Serve)
+        .is_err()
+    {
+        tracing::warn!(
+            waited_seconds = CLOSE_LIMIT.as_secs(),
+            "stopped waiting for the websockets to close"
+        );
+    }
 }
 
 /// One probe per pool (spec §6.3): `postgres` for the primary and `postgres-read` for the read
@@ -146,12 +275,27 @@ fn database_probes(pools: &Pools) -> Vec<HealthProbe> {
     }
 }
 
+/// The probe of Valkey, `valkey`: optional, since the HTTP API answers without it, so readiness
+/// is then `degraded` while the gateway closes each new socket with 1013 (BAR-5 spec §4.5). It
+/// answers with the adapter's sentence, which holds no credential.
+fn valkey_probe(valkey: &Valkey) -> HealthProbe {
+    let valkey = valkey.clone();
+    HealthProbe::new("valkey", Criticality::Optional, move || {
+        let valkey = valkey.clone();
+        async move { valkey.check().await.map_err(|cause| cause.to_string()) }
+    })
+}
+
 /// Why the binary stopped on a failure. Its text says what failed, and its sources say why.
 #[derive(Debug)]
 pub enum RunError {
     /// The logs could not start, so the failure is in no log.
     Logs(LoggingError),
     Metrics(MetricsError),
+    /// The client of Valkey could not be built.
+    Valkey(ValkeyError),
+    /// The realtime gateway could not be wired: its limiter, its subscription or its metrics.
+    Gateway(Box<dyn Error + Send + Sync>),
     /// A route the OpenAPI document cannot describe.
     App(BuildError),
     /// The OpenAPI document could not be written as JSON.
@@ -167,6 +311,8 @@ impl fmt::Display for RunError {
         match self {
             Self::Logs(error) => error.fmt(f),
             Self::Metrics(error) => error.fmt(f),
+            Self::Valkey(_) => f.write_str("the Valkey client could not be built"),
+            Self::Gateway(_) => f.write_str("the realtime gateway could not be wired"),
             Self::App(error) => error.fmt(f),
             Self::Document(_) => f.write_str("the OpenAPI document could not be written as JSON"),
             Self::Signal(_) => f.write_str("SIGTERM and SIGINT could not be listened for"),
@@ -182,6 +328,8 @@ impl Error for RunError {
         match self {
             Self::Logs(error) => error.source(),
             Self::Metrics(error) => error.source(),
+            Self::Valkey(error) => Some(error),
+            Self::Gateway(error) => Some(error.as_ref()),
             Self::App(error) => error.source(),
             Self::Document(error) => Some(error),
             Self::Signal(error) => Some(error),
@@ -192,10 +340,13 @@ impl Error for RunError {
 
 #[cfg(test)]
 mod tests {
+    use std::net::{IpAddr, Ipv4Addr};
     use std::num::NonZeroU32;
 
     use barras_adapter_http::testing::TestClient;
     use barras_adapter_postgres::DatabaseUrl;
+    use barras_adapter_redis::ValkeyUrl;
+    use barras_testkit::{WebSocketClient, closed_port};
     use serde_json::Value;
 
     use super::*;
@@ -203,6 +354,9 @@ mod tests {
     /// Databases nothing connects to: the pools are closed before any probe runs.
     const PRIMARY: &str = "postgres://barras:hunter2-secret@127.0.0.1:5999/barras";
     const REPLICA: &str = "postgres://barras:hunter2-secret@replica.example:5432/barras";
+
+    /// A free port of the loopback interface, which the system picks.
+    const ANY_PORT: SocketAddr = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 0);
 
     /// What the internal port says of each dependency of the app whose probes are those of the
     /// pools to `primary` and `read`. The pools are closed first, so that every check fails at
@@ -218,7 +372,9 @@ mod tests {
         };
         let app = build_app(dependencies).unwrap();
 
-        let health = TestClient::internal(app.internal()).get("/health").await;
+        let health = TestClient::internal(app.http().internal())
+            .get("/health")
+            .await;
 
         assert_eq!(health.status, 503);
         let body = String::from_utf8_lossy(health.bytes());
@@ -254,10 +410,95 @@ mod tests {
         }
     }
 
+    #[tokio::test]
+    async fn valkey_down_is_an_optional_dependency_that_leaves_readiness_degraded() {
+        let url = ValkeyUrl::parse(&format!("redis://127.0.0.1:{}", closed_port())).unwrap();
+        let valkey = Valkey::new(&url).unwrap();
+        let dependencies = Dependencies {
+            probes: vec![valkey_probe(&valkey)],
+            ..Dependencies::offline().unwrap()
+        };
+        let app = build_app(dependencies).unwrap();
+
+        let ready = TestClient::new(app.http()).get("/api/v1/health").await;
+        // Within the second that the public request's run is given again.
+        let health = TestClient::internal(app.http().internal())
+            .get("/health")
+            .await;
+
+        assert_eq!(ready.status, 200);
+        assert_eq!(ready.json()["data"]["status"], "degraded");
+        let reported = health.json()["dependencies"].as_array().unwrap().clone();
+        assert_eq!(names(&reported), ["valkey"]);
+        assert_eq!(reported[0]["critical"], false);
+        assert_eq!(reported[0]["status"], "down");
+        // The adapter's sentence: its connection retries the refusal until the command's limit.
+        let error = reported[0]["error"].as_str().unwrap();
+        assert!(
+            ["no answer within 1 second", "the connection was refused"].contains(&error),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn the_document_holds_the_realtime_gateway_and_the_schemas_of_its_frames() {
+        let app = build_app(Dependencies::offline().unwrap()).unwrap();
+
+        let document: Value = serde_json::from_str(&app.http().openapi_json().unwrap()).unwrap();
+
+        assert_eq!(document["x-realtime"]["path"], "/api/v1/realtime");
+        assert_eq!(
+            document["x-realtime"]["errorCodes"],
+            serde_json::json!(["RATE_LIMITED"])
+        );
+        for schema in ["RealtimeEvent", "ClientFrame", "TickEvent", "ResyncEvent"] {
+            assert!(
+                document["components"]["schemas"][schema].is_object(),
+                "{schema} is not in the document"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn the_internal_port_renders_the_gateways_metrics_beside_the_http_ones() {
+        let app = build_app(Dependencies::offline().unwrap()).unwrap();
+
+        let metrics = TestClient::internal(app.http().internal())
+            .get("/metrics")
+            .await;
+
+        assert_eq!(metrics.status, 200);
+        let text = String::from_utf8_lossy(metrics.bytes());
+        assert!(text.contains("\nrealtime_connections_open 0\n"), "{text}");
+        assert!(text.contains("\nbarras_build_info{"), "{text}");
+    }
+
+    #[tokio::test]
+    async fn without_valkey_the_gateway_closes_a_socket_with_1013_and_stops_when_told() {
+        let app = build_app(Dependencies::offline().unwrap()).unwrap();
+        let public = bind("public", ANY_PORT).await.unwrap();
+        let internal = bind("internal", ANY_PORT).await.unwrap();
+        let url = format!("ws://{}/api/v1/realtime", public.local_addr().unwrap());
+        let (stop, stopped) = oneshot::channel::<()>();
+        let serving = tokio::spawn(serve(app, public, internal, async move {
+            let _ = stopped.await;
+        }));
+
+        let mut client = WebSocketClient::connect(&url).await;
+        let close = client.next_close(Duration::from_secs(10)).await;
+        stop.send(()).unwrap();
+        let served = serving.await.unwrap();
+
+        assert_eq!(close.code, 1013);
+        assert!(served.is_ok(), "{served:?}");
+    }
+
     #[test]
     fn a_failure_whose_cause_names_no_step_names_it_and_keeps_the_cause() {
         let signal = RunError::Signal(io::Error::from(io::ErrorKind::PermissionDenied));
         let document = RunError::Document(serde_json::from_str::<u8>("x").unwrap_err());
+        let valkey = RunError::Valkey(ValkeyError::NoAnswerInTime);
+        let gateway = RunError::Gateway("the registry holds the metrics already".into());
 
         assert_eq!(
             signal.to_string(),
@@ -269,6 +510,16 @@ mod tests {
             "the OpenAPI document could not be written as JSON"
         );
         assert!(document.source().unwrap().is::<serde_json::Error>());
+        assert_eq!(valkey.to_string(), "the Valkey client could not be built");
+        assert!(valkey.source().unwrap().is::<ValkeyError>());
+        assert_eq!(
+            gateway.to_string(),
+            "the realtime gateway could not be wired"
+        );
+        assert_eq!(
+            gateway.source().unwrap().to_string(),
+            "the registry holds the metrics already"
+        );
     }
 
     #[test]

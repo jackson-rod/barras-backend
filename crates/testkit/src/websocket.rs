@@ -35,6 +35,14 @@ pub struct Close {
     pub reason: String,
 }
 
+/// What came from the server, for a test that cannot tell which will: a JSON text frame, or a
+/// close frame.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Received {
+    Json(Value),
+    Close(Close),
+}
+
 /// Why a connection did not upgrade.
 #[derive(Debug)]
 pub enum ConnectError {
@@ -134,9 +142,7 @@ impl WebSocketClient {
     /// The next frame from the server, which must be a JSON text frame, within `within`.
     pub async fn next_json(&mut self, within: Duration) -> Value {
         match self.next_message(Instant::now() + within).await {
-            Message::Text(text) => serde_json::from_str(text.as_str()).unwrap_or_else(|error| {
-                panic!("expected a JSON frame, got a text frame that is not JSON ({error}): {text}")
-            }),
+            Message::Text(text) => json_of(text.as_str()),
             other => panic!("expected a JSON frame, got {}", Described(&other)),
         }
     }
@@ -146,10 +152,30 @@ impl WebSocketClient {
     /// deadline. A close frame without a code reads as 1005, as RFC 6455 §7.1.5 has it.
     pub async fn next_close(&mut self, within: Duration) -> Close {
         let deadline = Instant::now() + within;
-        let frame = match self.next_message(deadline).await {
-            Message::Close(frame) => frame,
+        match self.next_message(deadline).await {
+            Message::Close(frame) => self.closed(frame, deadline).await,
             other => panic!("expected a close frame, got {}", Described(&other)),
-        };
+        }
+    }
+
+    /// The next frame from the server, a JSON text frame or a close frame, within `within`: for
+    /// a test that cannot tell which comes, as when a server may close a socket it cannot take
+    /// yet. A close is answered, and the connection read to its end, as
+    /// [`next_close`](Self::next_close) does.
+    pub async fn next_json_or_close(&mut self, within: Duration) -> Received {
+        let deadline = Instant::now() + within;
+        match self.next_message(deadline).await {
+            Message::Text(text) => Received::Json(json_of(text.as_str())),
+            Message::Close(frame) => Received::Close(self.closed(frame, deadline).await),
+            other => panic!(
+                "expected a JSON or a close frame, got {}",
+                Described(&other)
+            ),
+        }
+    }
+
+    /// Answers the server's close, `frame`, and reads the connection to its end, by `deadline`.
+    async fn closed(&mut self, frame: Option<CloseFrame>, deadline: Instant) -> Close {
         // tungstenite answers a close on the next read, and the server then ends the connection;
         // an error past the close only says how it ended.
         let _ = timeout_at(deadline, async {
@@ -204,6 +230,13 @@ impl WebSocketClient {
             Err(_) => panic!("nothing came within the deadline"),
         }
     }
+}
+
+/// `text`, a text frame from the server, read as JSON; the test fails when it is not.
+fn json_of(text: &str) -> Value {
+    serde_json::from_str(text).unwrap_or_else(|error| {
+        panic!("expected a JSON frame, got a text frame that is not JSON ({error}): {text}")
+    })
 }
 
 /// A message, named by its kind and its size: a large payload stays out of a test's failure.
