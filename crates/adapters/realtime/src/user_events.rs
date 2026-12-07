@@ -26,7 +26,7 @@ use tokio::sync::{Notify, mpsc};
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 
-use crate::events::{UserEventFrame, sendable};
+use crate::events::{RESERVED_EVENT_TYPES, UserEventFrame, sendable};
 use crate::pace::{Sampler, WARN_EVERY, backoff, up_to};
 use crate::ports::{EventHistory, EventId, Replay, ReplayStart, StoredEvent};
 
@@ -601,9 +601,18 @@ fn start_of(position: Position) -> ReplayStart {
     position.map_or(ReplayStart::First, ReplayStart::After)
 }
 
-/// The frame of `event`, or `None`, logged, when it cannot be written or is too large to send:
-/// its id still counts as handed, since writing it again would fail the same way.
+/// The frame of `event`, or `None`, logged, when it takes a type the gateway sends itself, cannot
+/// be written, or is too large to send: its id still counts as handed, since writing it again
+/// would fail the same way.
 fn written(event: &StoredEvent) -> Option<Utf8Bytes> {
+    let kind = event.event.kind.as_str();
+    if RESERVED_EVENT_TYPES.contains(&kind) {
+        tracing::warn!(
+            kind,
+            "a user's event of a type the gateway sends itself was dropped"
+        );
+        return None;
+    }
     match UserEventFrame::of(event).encode() {
         Ok(text) => sendable(text),
         Err(error) => {

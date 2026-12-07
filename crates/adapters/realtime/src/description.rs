@@ -232,6 +232,20 @@ mod tests {
     }
 
     #[test]
+    fn the_reserved_types_are_those_of_the_events_the_gateway_makes() {
+        let schema = written_schema("RealtimeEvent");
+
+        let mapped: BTreeSet<&str> = schema["discriminator"]["mapping"]
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(String::as_str)
+            .collect();
+
+        assert_eq!(mapped, BTreeSet::from(crate::RESERVED_EVENT_TYPES));
+    }
+
+    #[test]
     fn each_event_is_the_envelope_with_a_type_of_one_value() {
         for (event, value) in [
             ("ReadyEvent", "ready"),

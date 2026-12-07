@@ -701,3 +701,17 @@ async fn the_hubs_read_apart_within_a_second_once_the_node_subscribes_again() {
     }
     assert_ne!(first_reads[0], first_reads[1]);
 }
+
+#[tokio::test(start_paused = true)]
+async fn an_event_of_a_type_the_gateway_sends_itself_is_dropped_and_the_next_one_comes() {
+    for kind in crate::RESERVED_EVENT_TYPES {
+        let fixture = Fixture::new().await;
+        let (mut client, _session) = connect(&fixture, ALICE, None).await;
+        appended(&fixture, fixture.alice, kind).await;
+
+        let next = appended(&fixture, fixture.alice, "plan.changed").await;
+
+        assert_eq!(next_event(&mut client).await, next.to_string(), "{kind}");
+        silent(&mut client).await;
+    }
+}

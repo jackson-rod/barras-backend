@@ -49,8 +49,8 @@ mod wire;
 pub use client::Valkey;
 pub use error::{Cause, ValkeyError, ValkeyUnavailable};
 pub use event_log::{
-    AppendError, EventId, EventLog, MOST_DATA_BYTES, MOST_DATA_DEPTH, NotAnEventId, Replay,
-    ReplayStart, ResyncReason, StoredEvent, UserEvent,
+    AppendError, EventId, EventLog, MOST_DATA_BYTES, MOST_DATA_DEPTH, NotAnEventId, RESERVED_TYPES,
+    Replay, ReplayStart, ResyncReason, StoredEvent, UserEvent,
 };
 pub use fanout::{Fanout, FanoutEvent, Tick, Trend};
 pub use latest_values::LatestValues;

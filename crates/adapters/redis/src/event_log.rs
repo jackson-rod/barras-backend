@@ -259,9 +259,16 @@ pub enum ResyncReason {
     UnreadableEvent,
 }
 
+/// The types of the events the realtime gateway sends itself, which a user's event never takes:
+/// the app tells the events on a socket apart by their type alone.
+pub const RESERVED_TYPES: [&str; 5] = ["ready", "error", "resync", "tick", "trend"];
+
 /// Why an event was not appended.
 #[derive(Debug, Error)]
 pub enum AppendError {
+    /// Its type is one the realtime gateway sends itself, [`RESERVED_TYPES`].
+    #[error("the event's type is one the realtime gateway sends itself")]
+    ReservedType,
     /// Its data takes more than [`MOST_DATA_BYTES`] as JSON.
     #[error("the event's data is larger than 8 KiB")]
     TooLarge,
@@ -300,6 +307,9 @@ impl EventLog {
     /// but its answer came after the second: a retry then appends the event twice, which only
     /// makes the app refetch twice, since a user event says what changed.
     pub async fn append(&self, user: UserId, event: &UserEvent) -> Result<EventId, AppendError> {
+        if RESERVED_TYPES.contains(&event.kind.as_str()) {
+            return Err(AppendError::ReservedType);
+        }
         if nests_deeper_than(&event.data, MOST_DATA_DEPTH) {
             return Err(AppendError::TooDeep);
         }
@@ -727,8 +737,39 @@ mod tests {
         }
     }
 
+    #[tokio::test]
+    async fn an_event_of_a_type_the_gateway_sends_itself_is_refused_before_valkey_is_asked() {
+        // A client that never connects: the refusal comes before any command.
+        let url = crate::ValkeyUrl::parse("redis://127.0.0.1:1").unwrap();
+        let log = crate::Valkey::new(&url).unwrap().event_log();
+        let user = UserId::generate();
+
+        for kind in ["ready", "error", "resync", "tick", "trend"] {
+            let event = UserEvent {
+                kind: kind.to_owned(),
+                at: OffsetDateTime::UNIX_EPOCH,
+                data: serde_json::json!({}),
+            };
+
+            let refused = log.append(user, &event).await;
+
+            assert!(
+                matches!(refused, Err(AppendError::ReservedType)),
+                "{kind}: {refused:?}"
+            );
+        }
+        assert_eq!(
+            RESERVED_TYPES,
+            ["ready", "error", "resync", "tick", "trend"]
+        );
+    }
+
     #[test]
     fn each_refusal_of_an_append_is_a_fixed_sentence() {
+        assert_eq!(
+            AppendError::ReservedType.to_string(),
+            "the event's type is one the realtime gateway sends itself"
+        );
         assert_eq!(
             AppendError::TooLarge.to_string(),
             "the event's data is larger than 8 KiB"

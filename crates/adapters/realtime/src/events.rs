@@ -270,6 +270,10 @@ impl TrendEvent {
     }
 }
 
+/// The types of the events the gateway makes itself, [`RealtimeEvent`]'s: the app tells the
+/// events on a socket apart by their type alone, so a user's event of one of them is dropped.
+pub const RESERVED_EVENT_TYPES: [&str; 5] = ["ready", "error", "resync", "tick", "trend"];
+
 /// Every event the gateway makes itself, keyed on `type`. A user's events, whose `type` their
 /// producer names, are documented by each module that sends them.
 #[derive(Debug, Clone, PartialEq, Serialize, ToSchema)]

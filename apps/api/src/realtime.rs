@@ -362,6 +362,16 @@ mod tests {
     }
 
     #[test]
+    fn the_history_refuses_the_types_the_gateway_sends_itself_and_no_other() {
+        let mut refused = valkey::RESERVED_TYPES.to_vec();
+        let mut sent = gateway::RESERVED_EVENT_TYPES.to_vec();
+        refused.sort_unstable();
+        sent.sort_unstable();
+
+        assert_eq!(refused, sent);
+    }
+
+    #[test]
     fn a_replay_keeps_its_events_in_order_and_the_last_id() {
         let replay = valkey::Replay::Events {
             events: vec![stored(5, "goal.updated"), stored(9, "plan.changed")],

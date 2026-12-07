@@ -65,7 +65,9 @@
 //!   Each user with a connection on the node has a hub, which reads the user's history one call
 //!   at a time: one read per notification, for all of the user's connections. A read that fails
 //!   is made again after a backoff, from 1 second doubling up to 30, each wait drawn from the
-//!   upper half of its step, so that hubs that failed together try again apart. A session never
+//!   upper half of its step, so that hubs that failed together try again apart. A user's event
+//!   of a type the gateway sends itself, [`RESERVED_EVENT_TYPES`], which the Valkey adapter
+//!   refuses to append, is dropped with a warning. A session never
 //!   sends an id at or below the last it sent, which drops what replay and live delivery both
 //!   hand over. User events wait in a queue of 256 per connection; a connection whose queue a
 //!   live event finds full is closed with 4008, and resumes with its `lastEventId`. Each time the
@@ -106,9 +108,10 @@ pub use description::{
     ChannelDescription, CloseCodeDescription, GatewayDescription, PATH, description, schemas,
 };
 pub use events::{
-    ErrorEvent, ErrorEventData, ErrorEventType, ReadyEvent, ReadyEventData, ReadyEventType,
-    RealtimeErrorCode, RealtimeEvent, ResyncEvent, ResyncEventData, ResyncEventType, TickEvent,
-    TickEventData, TickEventType, Timestamp, TrendEvent, TrendEventType, UserEventFrame,
+    ErrorEvent, ErrorEventData, ErrorEventType, RESERVED_EVENT_TYPES, ReadyEvent, ReadyEventData,
+    ReadyEventType, RealtimeErrorCode, RealtimeEvent, ResyncEvent, ResyncEventData,
+    ResyncEventType, TickEvent, TickEventData, TickEventType, Timestamp, TrendEvent,
+    TrendEventType, UserEventFrame,
 };
 pub use frames::{AccessToken, ClientFrame, MalformedFrame};
 pub use gateway::{Gateway, Ports};
