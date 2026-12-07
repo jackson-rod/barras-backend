@@ -22,8 +22,8 @@ A test target's file name decides its tier, so a new test has nothing to registe
 | Tier | Where | Runs in | Needs |
 | --- | --- | --- | --- |
 | Unit and in-process | `#[cfg(test)]` modules, and every test target under `tests/` not named below | `just test` | Nothing outside the process |
-| e2e | `tests/e2e_*.rs`: a whole binary, its app in-process through the HTTP adapter's `TestClient`, or its real process through the testkit's `BinaryCommand` | `just test-int` | Docker, for the process tests that give the binary a database |
-| int | `tests/int_*.rs`: one adapter against a real outside system | `just test-int` | Docker: a throwaway Postgres 18 container per test; Redis 8 from BAR-5 |
+| e2e | `tests/e2e_*.rs`: a whole binary, its app in-process through the HTTP adapter's `TestClient`, or its real process through the testkit's `BinaryCommand` | `just test-int` | Docker, for the tests that give the binary a database or Valkey |
+| int | `tests/int_*.rs`: one adapter against a real outside system | `just test-int` | Docker: a throwaway Postgres 18 or Valkey 9 container per test |
 
 - `just test` runs the doctests after the tests; nextest does not run them. It needs no Docker.
 - `just test-cov` runs every test of both tiers once, under coverage, then the thresholds. `just verify` and CI run it, and the doctests apart.
@@ -37,7 +37,8 @@ A test target's file name decides its tier, so a new test has nothing to registe
 - One container per test, never one shared: nextest runs every test in a process of its own, and a container held in a `static` would never be removed.
 - Dropping the container removes it, also while a failed test unwinds; it must be dropped inside the tokio runtime that started it. testcontainers' `watchdog` removes it when the test is stopped with SIGTERM, as nextest does at its time limit, or with SIGINT. Only SIGKILL leaves one behind: the label `barras-test=1` finds it, and `barras-throwaway=1` the throwaway database of `just db-prepare` and `just db-check`.
 - Docker not running fails the test with a sentence that says so. No test skips itself: that would hide a failure.
-- No test reaches the local database. Every URL a test connects to comes from a container it started; the testkit reads no environment variable, apart from the coverage profile its process helper hands on; and the process tests hand each binary its whole environment.
+- A test that needs Valkey starts its own container with `ValkeyContainer::start()` of `barras-testkit`: Valkey 9 from the image and the command of the `valkey` service of `compose.yaml`, without persistence, its port published on `127.0.0.1` alone. `start_restartable()` keeps its port across `stop` and `start_again`, `pause` and `unpause` freeze it, and `cli` runs `valkey-cli` inside it ([ADR-0032](../adr/0032-valkey-in-place-of-redis.md)). It is removed as a Postgres container is.
+- No test reaches the local database or the local Valkey. Every URL a test connects to comes from a container it started; the testkit reads no environment variable, apart from the coverage profile its process helper hands on; and the process tests hand each binary its whole environment.
 - `LoopbackRelay` of the testkit reaches a container through a port of `127.0.0.1`, as `ssh -L` would, and `PostgresContainer::start_as_another_server()` starts one without the local `cluster_name`. Together they stand for a server on another machine behind a port of this one, which `seed` and `reset` must refuse. `LoopbackRelay::start_alternating` sends each new connection to two containers in turn, as a proxy in front of several servers would, so that a run that asked only its first connection would act on the second server.
 
 ## Coverage
