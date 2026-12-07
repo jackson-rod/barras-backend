@@ -18,7 +18,7 @@ use barras_adapter_http::bind;
 use barras_adapter_redis::{EventId, EventLog, Tick, UserEvent, Valkey, ValkeyUrl};
 use barras_api::{Dependencies, RunError, build_app, serve};
 use barras_kernel::{Entitlements, FixedTokens, Principal, Role, UserId};
-use barras_testkit::{Received, ValkeyContainer, WebSocketClient};
+use barras_testkit::{ConnectError, Received, ValkeyContainer, WebSocketClient};
 use serde_json::{Value, json};
 use time::OffsetDateTime;
 use tokio::sync::oneshot;
@@ -237,5 +237,44 @@ async fn ticks_reach_a_subscriber_at_most_one_a_second_and_always_the_newest() {
         newest_at.elapsed()
     );
     client.close().await;
+    node.stop().await;
+}
+
+#[tokio::test]
+async fn an_upgrade_storm_from_one_address_is_answered_429_rate_limited_with_retry_after() {
+    let container = ValkeyContainer::start().await;
+    let valkey = valkey_of(&container);
+    let node = Node::start(&valkey, UserId::generate()).await;
+
+    // 30 upgrades a minute are let in, counted in windows of Valkey's clock: the storm is refused
+    // by the 31st, or by the 61st when a window ends during it.
+    let mut opened = Vec::new();
+    let refusal = loop {
+        match WebSocketClient::try_connect(&node.url).await {
+            Ok(client) => opened.push(client),
+            Err(ConnectError::Refused(refusal)) => break refusal,
+            Err(ConnectError::Failed(error)) => panic!("an upgrade failed: {error}"),
+        }
+        assert!(opened.len() <= 60, "{} upgrades were let in", opened.len());
+    };
+
+    assert!(opened.len() >= 30, "{} upgrades were let in", opened.len());
+    assert_eq!(refusal.status, 429);
+    let retry_after: u64 = refusal.header("retry-after").unwrap().parse().unwrap();
+    assert!((1..=60).contains(&retry_after), "{retry_after}");
+    assert!(refusal.header("x-request-id").is_some(), "{refusal:?}");
+    let envelope: Value = serde_json::from_slice(&refusal.body).unwrap();
+    assert_eq!(
+        envelope,
+        json!({
+            "success": false,
+            "message": "Too many requests",
+            "data": null,
+            "code": 429,
+            "error": { "code": "RATE_LIMITED" },
+        })
+    );
+    // Gone at once, so that their sessions do not wait for a close the test would not answer.
+    drop(opened);
     node.stop().await;
 }
