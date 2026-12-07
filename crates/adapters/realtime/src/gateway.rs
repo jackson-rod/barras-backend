@@ -2,8 +2,11 @@
 //! an upgrade before it accepts it, what every session shares, and the close of every session
 //! on shutdown.
 
+use std::collections::HashMap;
+use std::future::Future;
 use std::net::{IpAddr, SocketAddr};
-use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use axum::extract::ws::WebSocketUpgrade;
@@ -15,7 +18,8 @@ use axum::routing::{MethodRouter, get};
 use barras_kernel::{AccessTokenVerifier, Clock};
 use prometheus::Registry;
 use tokio::sync::watch;
-use tokio::time::Instant;
+use tokio::task::{AbortHandle, JoinHandle};
+use tokio::time::{Instant, timeout};
 use tokio_util::sync::CancellationToken;
 use tokio_util::task::TaskTracker;
 
@@ -41,6 +45,10 @@ const MOST_FRAME_BYTES: usize = 16 * 1024;
 /// without end (the security audit of the gateway): past it, only the latest pong waits. It is
 /// twice the largest frame the gateway sends, [`MOST_FRAME_SENT`](crate::events::MOST_FRAME_SENT).
 const MOST_WRITE_BUFFER: usize = 64 * 1024;
+
+/// How long the shutdown waits for the sessions past the close's grace, before it aborts those
+/// left (the security audit of the gateway).
+pub(crate) const SHUTDOWN_MARGIN: Duration = Duration::from_secs(1);
 
 /// The ports the gateway runs on, besides the node's subscription, which
 /// [`Gateway::run_feed`] takes.
@@ -69,8 +77,11 @@ pub(crate) struct Shared {
     pub(crate) ports: Ports,
     pub(crate) timings: Timings,
     pub(crate) limits: Limits,
-    /// Every session, from before its 101 to its end.
+    /// Every session, from before its limit is checked to its end.
     pub(crate) sessions: TaskTracker,
+    /// The abort handle of each session's task, until it ends.
+    running: Mutex<HashMap<u64, AbortHandle>>,
+    next_session: AtomicU64,
     /// Whether the node's subscription is up: from the feed's first `Subscribed` on, until the
     /// feed ends.
     pub(crate) subscribed: watch::Sender<bool>,
@@ -115,6 +126,8 @@ impl Gateway {
                 timings,
                 limits,
                 sessions: TaskTracker::new(),
+                running: Mutex::new(HashMap::new()),
+                next_session: AtomicU64::new(0),
                 subscribed: watch::Sender::new(false),
                 shutdown,
                 feed_ended: CancellationToken::new(),
@@ -175,14 +188,31 @@ impl Gateway {
     }
 
     /// Closes every session with 1001, each waiting up to 2 seconds for its client's answer, and
-    /// returns once all have ended; a session that starts afterwards is closed with 1001 at
-    /// once. hyper hands a connection over at the upgrade, so the HTTP server's drain never
-    /// waits for a websocket: `barras-api` awaits this within its drain of 10 seconds (spec
-    /// §6.9; plan, appendix A.4).
+    /// returns once all have ended, or 3 seconds after it was called, aborting the sessions left
+    /// then; a session that starts afterwards is closed with 1001 at once. An upgrade whose 101
+    /// cannot leave is not waited for past those 3 seconds either. hyper hands a connection over
+    /// at the upgrade, so the HTTP server's drain never waits for a websocket: `barras-api`
+    /// awaits this within its drain of 10 seconds (spec §6.9; plan, appendix A.4).
     pub async fn shutdown(&self) {
         self.shared.shutdown.cancel();
         self.shared.sessions.close();
-        self.shared.sessions.wait().await;
+        let limit = self.shared.timings.close_grace + SHUTDOWN_MARGIN;
+        if timeout(limit, self.shared.sessions.wait()).await.is_ok() {
+            return;
+        }
+        let left: Vec<AbortHandle> = self
+            .shared
+            .running()
+            .drain()
+            .map(|(_, handle)| handle)
+            .collect();
+        tracing::warn!(
+            left = left.len(),
+            "aborted the websockets still open past the close's grace"
+        );
+        for handle in left {
+            handle.abort();
+        }
     }
 
     #[cfg(test)]
@@ -215,6 +245,31 @@ impl Gateway {
     }
 }
 
+impl Shared {
+    /// Runs `session` as a task of its own, tracked until it ends, which the shutdown aborts when
+    /// it outlasts the close's grace.
+    pub(crate) fn spawn_session<F>(self: &Arc<Self>, session: F) -> JoinHandle<()>
+    where
+        F: Future<Output = ()> + Send + 'static,
+    {
+        let id = self.next_session.fetch_add(1, Ordering::Relaxed);
+        // Held until the handle is in, so that the task cannot take it out before.
+        let mut running = self.running();
+        let shared = self.clone();
+        let handle = self.sessions.spawn(async move {
+            session.await;
+            shared.running().remove(&id);
+        });
+        running.insert(id, handle.abort_handle());
+        handle
+    }
+
+    /// The sessions' abort handles. A map of handles is whole enough after any panic.
+    fn running(&self) -> MutexGuard<'_, HashMap<u64, AbortHandle>> {
+        self.running.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
 /// What the handler does with an upgrade.
 enum Verdict {
     /// Accepts it, and runs the session as admitted.
@@ -231,13 +286,13 @@ async fn connect(
     ConnectInfo(peer): ConnectInfo<SocketAddr>,
     upgrade: WebSocketUpgrade,
 ) -> Response {
+    // Before the limit is checked, which can take a second, so that the shutdown waits for the
+    // session from its start; dropped with the callback when the upgrade fails.
+    let tracked = gateway.shared.sessions.token();
     let admission = match gateway.admit(peer_of(peer)).await {
         Verdict::Upgrade(admission) => admission,
         Verdict::TooMany { retry_after } => return too_many_requests(retry_after),
     };
-    // Before the 101, so that the session is tracked from its start; dropped with the callback
-    // when the upgrade fails.
-    let tracked = gateway.shared.sessions.token();
     upgrade
         .read_buffer_size(READ_BUFFER)
         // Each frame goes to the socket at once, rather than gathered first.
@@ -247,8 +302,12 @@ async fn connect(
         .max_message_size(MOST_FRAME_BYTES)
         .on_failed_upgrade(|_| tracing::debug!("a websocket upgrade failed"))
         .on_upgrade(move |socket| async move {
-            let _tracked = tracked;
-            Session::new(socket, gateway.shared).run(admission).await;
+            let shared = gateway.shared;
+            let session = Session::new(socket, shared.clone());
+            shared.spawn_session(async move {
+                session.run(admission).await;
+            });
+            drop(tracked);
         })
 }
 

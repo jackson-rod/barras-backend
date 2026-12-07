@@ -72,7 +72,8 @@
 //!   node's subscription comes back, every connection replays from where it stood, in pages, since
 //!   what was published while it was down never reached the node; each hub's first read then
 //!   waits a random moment of up to a second.
-//! - On shutdown each socket gets `Close(1001)`, and up to 2 seconds for its answer.
+//! - On shutdown each socket gets `Close(1001)`, and up to 2 seconds for its answer; the
+//!   shutdown aborts what is still open a second later.
 //!
 //! Its metrics are `realtime_connections_open`; `realtime_closes_total`, by `code`: the code the
 //! gateway closed with, `client` or `lost`; `realtime_events_sent_total`, by `type`, every user

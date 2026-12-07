@@ -98,10 +98,12 @@ pub(crate) enum LimiterAnswer {
     Failed,
 }
 
-/// A limiter that answers as told, and remembers whom it was asked about.
+/// A limiter that answers as told, and remembers whom it was asked about. It can hold each
+/// answer until the test lets it go.
 pub(crate) struct FakeLimiter {
     answer: Mutex<LimiterAnswer>,
     asked: Mutex<Vec<IpAddr>>,
+    held: Mutex<Option<Arc<Semaphore>>>,
 }
 
 impl FakeLimiter {
@@ -109,7 +111,20 @@ impl FakeLimiter {
         Arc::new(Self {
             answer: Mutex::new(answer),
             asked: Mutex::new(Vec::new()),
+            held: Mutex::new(None),
         })
+    }
+
+    /// Makes every answer from now on wait for [`release`](Self::release).
+    pub(crate) fn hold(&self) {
+        *self.held.lock().unwrap() = Some(Arc::new(Semaphore::new(0)));
+    }
+
+    /// Lets one held answer go.
+    pub(crate) fn release(&self) {
+        if let Some(held) = self.held.lock().unwrap().as_ref() {
+            held.add_permits(1);
+        }
     }
 
     pub(crate) fn answer(&self, answer: LimiterAnswer) {
@@ -125,6 +140,10 @@ impl FakeLimiter {
 impl ConnectLimiter for FakeLimiter {
     async fn check(&self, peer: IpAddr) -> Result<ConnectDecision, PortError> {
         self.asked.lock().unwrap().push(peer);
+        let held = self.held.lock().unwrap().clone();
+        if let Some(held) = held {
+            held.acquire().await.unwrap().forget();
+        }
         let answer = *self.answer.lock().unwrap();
         match answer {
             LimiterAnswer::Allow => Ok(ConnectDecision::Allowed),

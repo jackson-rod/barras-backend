@@ -216,3 +216,22 @@ async fn a_registry_that_holds_the_metrics_already_refuses_a_second_gateway() {
     );
     assert!(!error.to_string().contains(&source.to_string()), "{error}");
 }
+
+#[tokio::test(start_paused = true)]
+async fn the_shutdown_waits_at_most_the_close_grace_and_a_margin_then_aborts_what_is_left() {
+    let fixture = Fixture::new().await;
+    let shared = fixture.gateway.shared();
+    // A session that would never end, and an upgrade whose 101 never leaves.
+    let stuck = shared.spawn_session(std::future::pending());
+    let pending_upgrade = shared.sessions.token();
+    let start = Instant::now();
+
+    fixture.gateway.shutdown().await;
+
+    assert_eq!(
+        start.elapsed(),
+        CLOSE_GRACE + crate::gateway::SHUTDOWN_MARGIN
+    );
+    assert!(stuck.await.unwrap_err().is_cancelled());
+    drop(pending_upgrade);
+}
