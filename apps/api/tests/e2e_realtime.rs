@@ -1,7 +1,8 @@
 //! The realtime gateway of `barras-api` on a real socket (BAR-5 spec §9), each test with a Valkey
 //! container of its own, and every event published through the Valkey adapter, as a producer
 //! publishes it. The app is the one `build_app` wires and `serve` serves, as the binary does, with
-//! a verifier of the test's own, so that a session can authenticate.
+//! a verifier of the test's own, so that a session can authenticate; and the binary itself, as a
+//! real process, which refuses every token and closes every socket with 1001 on SIGTERM.
 //!
 //! The gateway closes every socket with 1013 until the node's subscription is up (plan,
 //! refinement 3), so a client tries again until it is let in. A client that should receive the
@@ -18,15 +19,26 @@ use barras_adapter_http::bind;
 use barras_adapter_redis::{EventId, EventLog, Tick, UserEvent, Valkey, ValkeyUrl};
 use barras_api::{Dependencies, RunError, build_app, serve};
 use barras_kernel::{Entitlements, FixedTokens, Principal, Role, UserId};
-use barras_testkit::{ConnectError, Received, ValkeyContainer, WebSocketClient};
+use barras_testkit::process::{
+    RunningBinary, address_in, describe, is_listening, text, with_example_values,
+};
+use barras_testkit::{
+    Close, ConnectError, Received, ValkeyContainer, WebSocketClient, closed_port,
+};
 use serde_json::{Value, json};
 use time::OffsetDateTime;
 use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
 use tokio::time::Instant;
 
+const BINARY: &str = env!("CARGO_BIN_EXE_barras-api");
+
 /// Long enough for anything the gateway sends at once, on a busy machine.
 const SOON: Duration = Duration::from_secs(10);
+
+/// How long the binary may take to start or to stop before the test fails: far longer than either
+/// takes, for an instrumented build on a busy machine.
+const PATIENCE: Duration = Duration::from_secs(30);
 
 /// The token the test's verifier knows, as the token of the user the test acts as.
 const TOKEN: &str = "token-of-alice";
@@ -277,4 +289,60 @@ async fn an_upgrade_storm_from_one_address_is_answered_429_rate_limited_with_ret
     // Gone at once, so that their sessions do not wait for a close the test would not answer.
     drop(opened);
     node.stop().await;
+}
+
+/// The binary with the values of `.env.example`, Valkey at `valkey`, both databases at a port
+/// where nothing listens, its logs in JSON and any free port for both addresses, once it logs
+/// where it listens; with its gateway's `ws://` URL. No test reaches the local services the file
+/// names.
+fn start_binary(valkey: &str) -> (RunningBinary, String) {
+    let database = format!(
+        "postgres://barras:barras@127.0.0.1:{}/barras",
+        closed_port()
+    );
+    let binary = with_example_values(BINARY)
+        .env("APP_ENV", "staging")
+        .env("API_DATABASE_URL", &database)
+        .env("API_DATABASE_READ_URL", &database)
+        .env("API_VALKEY_URL", valkey)
+        .env("API_BIND_ADDR", "127.0.0.1:0")
+        .env("API_INTERNAL_BIND_ADDR", "127.0.0.1:0")
+        .spawn();
+    let Some(listening) = binary.wait_for_line(is_listening, PATIENCE) else {
+        let output = binary.terminate(PATIENCE);
+        panic!(
+            "the binary did not log where it listens: {}",
+            describe(&output)
+        );
+    };
+    let public = address_in(&listening, "public_addr");
+    (binary, format!("ws://{public}/api/v1/realtime"))
+}
+
+/// What the gateway at `url` answers a first frame with `token`, once the node's subscription is
+/// up, when it refuses it: the event it sends, then its close.
+async fn refused(url: &str, token: &str) -> (Value, Close) {
+    let auth = json!({ "type": "auth", "token": token });
+    let (mut client, refusal) = admitted(url, &auth).await;
+    let close = client.next_close(SOON).await;
+    (refusal, close)
+}
+
+#[tokio::test]
+async fn the_binary_as_wired_refuses_every_token_with_close_4401() {
+    let container = ValkeyContainer::start().await;
+    let (binary, url) = start_binary(container.url());
+
+    let (refusal, close) = refused(&url, TOKEN).await;
+    let output = binary.terminate(PATIENCE);
+
+    assert_eq!(refusal["type"], "error", "{refusal}");
+    assert_eq!(refusal["data"], json!({ "code": "UNAUTHENTICATED" }));
+    assert_eq!(close.code, 4401);
+    assert_eq!(output.status.code(), Some(0), "{}", describe(&output));
+    assert!(
+        !text(&output.stdout).contains(TOKEN),
+        "{}",
+        describe(&output)
+    );
 }
