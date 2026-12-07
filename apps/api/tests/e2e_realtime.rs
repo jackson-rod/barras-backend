@@ -15,7 +15,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use barras_adapter_http::bind;
-use barras_adapter_redis::{EventId, EventLog, UserEvent, Valkey, ValkeyUrl};
+use barras_adapter_redis::{EventId, EventLog, Tick, UserEvent, Valkey, ValkeyUrl};
 use barras_api::{Dependencies, RunError, build_app, serve};
 use barras_kernel::{Entitlements, FixedTokens, Principal, Role, UserId};
 use barras_testkit::{Received, ValkeyContainer, WebSocketClient};
@@ -181,6 +181,61 @@ async fn a_last_event_id_the_history_no_longer_holds_gets_resync_then_the_events
     assert_eq!(client.next_json(SOON).await["type"], "resync");
     let next = publish(&events, alice, "plan.changed").await;
     assert_eq!(id_of(&client.next_json(SOON).await), next.to_string());
+    client.close().await;
+    node.stop().await;
+}
+
+/// A tick of `BTC-COP` at `price`, now.
+fn tick(price: &str) -> Tick {
+    Tick {
+        symbol: "BTC-COP".to_owned(),
+        at: OffsetDateTime::now_utc(),
+        data: json!({ "price": price }),
+    }
+}
+
+/// The price a tick event of `BTC-COP` carries, after checking it is one.
+fn price(event: &Value) -> &str {
+    assert_eq!(event["type"], "tick", "{event}");
+    assert_eq!(event["data"]["symbol"], "BTC-COP", "{event}");
+    event["data"]["quote"]["price"].as_str().unwrap()
+}
+
+#[tokio::test]
+async fn ticks_reach_a_subscriber_at_most_one_a_second_and_always_the_newest() {
+    let container = ValkeyContainer::start().await;
+    let valkey = valkey_of(&container);
+    let node = Node::start(&valkey, UserId::generate()).await;
+    let quotes = valkey.latest_values();
+    quotes
+        .set_quote(&tick("400"), Duration::from_secs(60))
+        .await
+        .unwrap();
+    let mut client = connect(&node, None).await;
+    let subscribe = json!({ "type": "subscribe", "channels": ["market:BTC-COP"] });
+
+    client.send_json(&subscribe).await;
+
+    // The current quote first, then nothing for a second however many ticks come: the newest.
+    assert_eq!(price(&client.next_json(SOON).await), "400");
+    let current_at = Instant::now();
+    for price in ["401", "402", "403", "404", "405"] {
+        valkey.publish_tick(&tick(price)).await.unwrap();
+    }
+    assert_eq!(price(&client.next_json(SOON).await), "405");
+    let newest_at = Instant::now();
+    assert!(
+        newest_at - current_at >= Duration::from_millis(900),
+        "{:?}",
+        newest_at - current_at
+    );
+    valkey.publish_tick(&tick("406")).await.unwrap();
+    assert_eq!(price(&client.next_json(SOON).await), "406");
+    assert!(
+        newest_at.elapsed() >= Duration::from_millis(900),
+        "{:?}",
+        newest_at.elapsed()
+    );
     client.close().await;
     node.stop().await;
 }
