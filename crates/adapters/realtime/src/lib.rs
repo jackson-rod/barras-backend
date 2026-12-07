@@ -22,14 +22,23 @@
 //! - Before the upgrade, the handler asks the limiter by the peer's address: over the limit, a
 //!   bare 429 with `Retry-After` in whole seconds, which the HTTP adapter's safety net makes the
 //!   `RATE_LIMITED` envelope. A limit that cannot be checked, or a node whose subscription is not
-//!   up, gets the upgrade and a close with 1013 at once.
-//! - The first frame, within 5 seconds, is `auth`, verified against the clock and answered
-//!   `ready`; anything else, or nothing, gets `error` `UNAUTHENTICATED` and a close with 4401.
-//!   A later `auth` of the same user moves the expiry and is answered `ready`; any other is
-//!   answered `UNAUTHENTICATED` and changes nothing. At the expiry: `TOKEN_EXPIRED`, then 4401.
+//!   up, from its first `Subscribed`, or from a drop to the next, gets the upgrade and a close
+//!   with 1013 at once. A feed that ends closes the open sockets with 1013 too.
+//! - The first frame, within 5 seconds, is `auth`, verified against the clock. The connection
+//!   then joins its user's events, and is answered `ready`: at once when it resumes with a
+//!   `lastEventId`, otherwise once its baseline is read, which a node that cannot read it by the
+//!   handshake's deadline answers with 1013. A ninth connection of one user on a node is closed
+//!   with 1008. Anything else than `auth`, or nothing, gets `error` `UNAUTHENTICATED` and a close
+//!   with 4401. A later `auth` of the same user moves the expiry and is answered `ready`; any
+//!   other is answered `UNAUTHENTICATED` and changes nothing. At the expiry: `TOKEN_EXPIRED`,
+//!   then 4401. Until `ready`, every frame the gateway sends has until the handshake's deadline
+//!   and the close's grace to leave.
 //! - A ping every 25 seconds; 60 seconds without a frame from the client, a pong included,
 //!   close the socket with 4408. A frame or a message over 16 KiB closes it with 1009. A frame
 //!   that cannot be read is answered `MALFORMED_FRAME`, and the third in a row closes with 1008.
+//!   A client may send 64 frames at once, then one a second, pings and pongs included; past
+//!   that, 1008. A socket keeps at most 64 KiB for writing while its client reads nothing, and
+//!   the gateway sends no frame over 32 KiB: a larger tick or trend is dropped.
 //! - A client sends [`ClientFrame`]s, and receives envelopes, `{ id, type, ts, data }`: the
 //!   events the gateway makes itself ([`RealtimeEvent`]), and the user's own
 //!   ([`UserEventFrame`]).

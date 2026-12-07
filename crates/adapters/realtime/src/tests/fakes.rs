@@ -20,7 +20,7 @@ use crate::ports::{
     ConnectDecision, ConnectLimiter, EventFeed, EventHistory, EventId, FeedEvent, PortError,
     Quotes, Replay, ReplayStart, StoredEvent, Tick, UserEvent,
 };
-use crate::session::Timings;
+use crate::session::{Limits, Timings};
 
 /// A token of Alice, which expires at [`ALICE_EXPIRES_IN`] from [`now`].
 pub(crate) const ALICE: &str = "token-of-alice";
@@ -511,8 +511,21 @@ impl Fixture {
         fixture
     }
 
+    /// A gateway with `timings` and `limits`, Alice's first token expiring in
+    /// [`ALICE_EXPIRES_IN`], whose subscription is up.
+    pub(crate) async fn with_limits(timings: Timings, limits: Limits) -> Self {
+        let fixture = Self::built(timings, limits, ALICE_EXPIRES_IN);
+        fixture.feed.send(FeedEvent::Subscribed).unwrap();
+        fixture.subscribed().await;
+        fixture
+    }
+
     /// A gateway whose feed runs and has not said `Subscribed` yet.
     pub(crate) fn unsubscribed(timings: Timings, alice_expires_in: Duration) -> Self {
+        Self::built(timings, Limits::SPEC, alice_expires_in)
+    }
+
+    fn built(timings: Timings, limits: Limits, alice_expires_in: Duration) -> Self {
         let users = Users::new();
         let clock = Arc::new(FixedClock::new(now()));
         let limiter = FakeLimiter::new(LimiterAnswer::Allow);
@@ -526,7 +539,7 @@ impl Fixture {
             limiter: limiter.clone(),
         };
         let registry = Registry::new();
-        let gateway = Gateway::with_timings(ports, timings, &registry).unwrap();
+        let gateway = Gateway::with_settings(ports, timings, limits, &registry).unwrap();
         let (feed, sender) = FakeFeed::open();
         let running = gateway.clone();
         tokio::spawn(async move { running.run_feed(feed).await });

@@ -21,7 +21,7 @@ use tokio_util::task::TaskTracker;
 use crate::market::Market;
 use crate::metrics::{GatewayMetrics, MetricsError};
 use crate::ports::{ConnectDecision, ConnectLimiter, EventFeed, EventHistory, FeedEvent, Quotes};
-use crate::session::{Admission, Session, Timings};
+use crate::session::{Admission, Limits, Session, Timings};
 use crate::user_events::UserEvents;
 
 /// The read buffer of each socket. tungstenite allocates it whole and keeps it, so 10,000
@@ -65,6 +65,7 @@ pub struct Gateway {
 pub(crate) struct Shared {
     pub(crate) ports: Ports,
     pub(crate) timings: Timings,
+    pub(crate) limits: Limits,
     /// Every session, from before its 101 to its end.
     pub(crate) sessions: TaskTracker,
     /// Whether the node's subscription is up: from the feed's first `Subscribed` on, until the
@@ -87,21 +88,23 @@ impl Gateway {
     /// the one the composition root hands the HTTP adapter's too, so that its internal port
     /// serves both. Fails only when the registry holds them already.
     pub fn new(ports: Ports, registry: &Registry) -> Result<Self, MetricsError> {
-        Self::with_timings(ports, Timings::SPEC, registry)
+        Self::with_settings(ports, Timings::SPEC, Limits::SPEC, registry)
     }
 
-    pub(crate) fn with_timings(
+    pub(crate) fn with_settings(
         ports: Ports,
         timings: Timings,
+        limits: Limits,
         registry: &Registry,
     ) -> Result<Self, MetricsError> {
         let metrics = GatewayMetrics::register(registry)?;
         let shutdown = CancellationToken::new();
-        let users = UserEvents::new(ports.history.clone(), shutdown.clone());
+        let users = UserEvents::new(ports.history.clone(), limits.per_user, shutdown.clone());
         Ok(Self {
             shared: Arc::new(Shared {
                 ports,
                 timings,
+                limits,
                 sessions: TaskTracker::new(),
                 subscribed: watch::Sender::new(false),
                 shutdown,

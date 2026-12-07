@@ -71,31 +71,45 @@ pub(crate) enum JoinStart {
 pub(crate) struct UserEvents {
     hubs: Mutex<HashMap<UserId, Arc<Hub>>>,
     history: Arc<dyn EventHistory>,
+    /// How many connections of one user the node takes at once.
+    per_user: usize,
     /// Ends every hub when the node shuts down.
     shutdown: CancellationToken,
     next_member: AtomicU64,
 }
 
 impl UserEvents {
-    pub(crate) fn new(history: Arc<dyn EventHistory>, shutdown: CancellationToken) -> Arc<Self> {
+    pub(crate) fn new(
+        history: Arc<dyn EventHistory>,
+        per_user: usize,
+        shutdown: CancellationToken,
+    ) -> Arc<Self> {
         Arc::new(Self {
             hubs: Mutex::new(HashMap::new()),
             history,
+            per_user,
             shutdown,
             next_member: AtomicU64::new(0),
         })
     }
 
     /// Joins a connection of `user`, starting at `start`, before anything is read for it: the
-    /// session's end of its queue, and the membership, which leaves the hub once dropped.
+    /// session's end of its queue, and the membership, which leaves the hub once dropped. `None`
+    /// when the user has as many connections on the node as it takes.
     pub(crate) fn join(
         self: &Arc<Self>,
         user: UserId,
         start: JoinStart,
-    ) -> (mpsc::Receiver<Delivery>, Membership) {
+    ) -> Option<(mpsc::Receiver<Delivery>, Membership)> {
+        let mut hubs = self.lock();
+        if hubs
+            .get(&user)
+            .is_some_and(|hub| hub.members() >= self.per_user)
+        {
+            return None;
+        }
         let (sender, receiver) = mpsc::channel(QUEUE);
         let id = self.next_member.fetch_add(1, Ordering::Relaxed);
-        let mut hubs = self.lock();
         let hub = hubs
             .entry(user)
             .or_insert_with(|| {
@@ -116,7 +130,7 @@ impl UserEvents {
             hub,
             id,
         };
-        (receiver, membership)
+        Some((receiver, membership))
     }
 
     /// Tells `user`'s hub, if the user has a connection here, that their history gave `id`.
@@ -360,6 +374,11 @@ impl Hub {
         };
         self.lock().members.insert(id, Member { queue, stage });
         self.wake.notify_one();
+    }
+
+    /// How many members the hub has.
+    fn members(&self) -> usize {
+        self.lock().members.len()
     }
 
     /// Takes member `id` out; `true` once no member is left.

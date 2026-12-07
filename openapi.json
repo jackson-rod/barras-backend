@@ -561,7 +561,7 @@
       },
       {
         "code": 1008,
-        "meaning": "Three frames in a row could not be read."
+        "meaning": "Three frames in a row could not be read. Frames came faster than allowed: 64 at once, then one a second. The user has 8 connections on this server already."
       },
       {
         "code": 1009,

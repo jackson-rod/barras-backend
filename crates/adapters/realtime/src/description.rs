@@ -70,15 +70,28 @@ pub fn description() -> GatewayDescription {
             channel("trends", &[TrendEvent::name().into_owned()]),
         ],
         client_frames: vec![ClientFrame::name().into_owned()],
-        close_codes: CloseReason::ALL
-            .iter()
-            .map(|reason| CloseCodeDescription {
-                code: reason.code(),
-                meaning: reason.meaning().to_owned(),
-            })
-            .collect(),
+        close_codes: close_codes(),
         error_codes: vec![RATE_LIMITED.to_owned()],
     }
+}
+
+/// Each code the gateway closes a socket with, once, with what it means: the meanings of its
+/// reasons, one after the other, for the reasons that share 1008.
+fn close_codes() -> Vec<CloseCodeDescription> {
+    let mut described: Vec<CloseCodeDescription> = Vec::new();
+    for reason in CloseReason::ALL {
+        match described.last_mut() {
+            Some(last) if last.code == reason.code() => {
+                last.meaning.push(' ');
+                last.meaning.push_str(reason.meaning());
+            }
+            _ => described.push(CloseCodeDescription {
+                code: reason.code(),
+                meaning: reason.meaning().to_owned(),
+            }),
+        }
+    }
+    described
 }
 
 /// The schemas of every frame the gateway sends and reads, for `components.schemas`: those each
@@ -307,6 +320,14 @@ mod tests {
         assert_eq!(codes, [1001, 1008, 1009, 1013, 4008, 4401, 4408]);
         for close in &description.close_codes {
             assert!(!close.meaning.is_empty(), "{}", close.code);
+        }
+        let policy = &description.close_codes[1].meaning;
+        for reason in [
+            CloseReason::Unreadable,
+            CloseReason::TooManyFrames,
+            CloseReason::TooManyConnections,
+        ] {
+            assert!(policy.contains(reason.meaning()), "{policy}");
         }
     }
 

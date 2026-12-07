@@ -623,3 +623,32 @@ async fn a_baseline_unread_by_the_handshakes_deadline_closes_with_1013() {
         Ending::Closed(crate::close::CloseReason::TryAgainLater)
     );
 }
+
+#[tokio::test(start_paused = true)]
+async fn a_ninth_connection_of_one_user_on_the_node_is_refused_with_1008() {
+    let fixture = Fixture::new().await;
+    let mut alices = Vec::new();
+    for _ in 0..8 {
+        alices.push(connect(&fixture, ALICE, None).await);
+    }
+    let (mut ninth, session) = start_session(&fixture, Admission::Open);
+
+    ninth.send_json(json!({ "type": "auth", "token": ALICE }));
+
+    let (code, reason) = ninth.next_close().await;
+    assert_eq!(code, 1008);
+    assert_eq!(
+        reason,
+        crate::close::CloseReason::TooManyConnections.meaning()
+    );
+    ninth.answer_close();
+    assert_eq!(
+        session.await.unwrap(),
+        Ending::Closed(crate::close::CloseReason::TooManyConnections)
+    );
+    let _bob = connect(&fixture, BOB, None).await;
+    let (mut first, first_session) = alices.remove(0);
+    first.hang_up();
+    first_session.await.unwrap();
+    let _again = connect(&fixture, ALICE, None).await;
+}

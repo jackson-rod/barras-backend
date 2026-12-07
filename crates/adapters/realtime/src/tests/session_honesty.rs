@@ -233,3 +233,43 @@ async fn a_frame_that_cannot_leave_within_60_seconds_ends_the_session_as_lost() 
     assert_eq!(session.await.unwrap(), Ending::Lost);
     assert_eq!(start.elapsed(), PING_EVERY + IDLE);
 }
+
+#[tokio::test(start_paused = true)]
+async fn a_client_may_send_a_burst_of_64_frames_and_the_65th_closes_with_1008() {
+    let fixture = Fixture::new().await;
+    // Its auth frame was the first.
+    let (mut client, session, _start) = authenticated(&fixture).await;
+    for _ in 0..62 {
+        client.send(Message::Pong(Default::default()));
+    }
+    assert_eq!(probe(&mut client).await, "MALFORMED_FRAME");
+
+    client.send(Message::Pong(Default::default()));
+
+    let (code, reason) = client.next_close().await;
+    assert_eq!(code, 1008);
+    assert_eq!(reason, CloseReason::TooManyFrames.meaning());
+    client.answer_close();
+    assert_eq!(
+        session.await.unwrap(),
+        Ending::Closed(CloseReason::TooManyFrames)
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_frame_budget_refills_by_one_frame_a_second() {
+    let fixture = Fixture::new().await;
+    let (mut client, _session, _start) = authenticated(&fixture).await;
+    for _ in 0..62 {
+        client.send(Message::Pong(Default::default()));
+    }
+    assert_eq!(probe(&mut client).await, "MALFORMED_FRAME");
+
+    tokio::time::advance(Duration::from_secs(3)).await;
+
+    client.send(Message::Pong(Default::default()));
+    client.send(Message::Pong(Default::default()));
+    assert_eq!(probe(&mut client).await, "MALFORMED_FRAME");
+    client.send(Message::Pong(Default::default()));
+    assert_eq!(client.next_close().await.0, 1008);
+}

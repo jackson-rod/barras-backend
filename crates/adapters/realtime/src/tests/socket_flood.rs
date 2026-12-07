@@ -8,8 +8,8 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpSocket, TcpStream};
 use tokio::time::{Instant, timeout};
 
-use crate::session::Timings;
-use crate::tests::fakes::{ALICE_EXPIRES_IN, Fixture};
+use crate::session::{Limits, Timings};
+use crate::tests::fakes::Fixture;
 use crate::tests::served::serve;
 
 /// How much the flood sends: far more than any buffer the server should keep.
@@ -64,7 +64,13 @@ async fn a_client_that_floods_pings_and_never_reads_holds_no_more_than_the_write
         handshake,
         ..Timings::SPEC
     };
-    let fixture = Fixture::with(timings, ALICE_EXPIRES_IN).await;
+    // No frame budget, which would close the socket long before: what is under test is the
+    // bound on what the socket keeps for writing.
+    let limits = Limits {
+        frame_burst: u32::MAX,
+        ..Limits::SPEC
+    };
+    let fixture = Fixture::with_limits(timings, limits).await;
     let url = serve(&fixture.gateway).await;
     let mut stream = upgraded(&url).await;
     let upgraded_at = Instant::now();

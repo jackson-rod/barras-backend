@@ -9,6 +9,11 @@ pub(crate) enum CloseReason {
     GoingAway,
     /// Three frames in a row could not be read (spec §6.8).
     Unreadable,
+    /// The client sent frames faster than its budget allows (the security audit of the
+    /// gateway).
+    TooManyFrames,
+    /// The user has as many connections on the node as it takes (the security audit).
+    TooManyConnections,
     /// A frame or a message was over 16 KiB (spec §6.7).
     TooBig,
     /// The node cannot count, replay or fan out, without its store (refinement 3).
@@ -23,9 +28,11 @@ pub(crate) enum CloseReason {
 
 impl CloseReason {
     /// Every reason, by code.
-    pub(crate) const ALL: [Self; 7] = [
+    pub(crate) const ALL: [Self; 9] = [
         Self::GoingAway,
         Self::Unreadable,
+        Self::TooManyFrames,
+        Self::TooManyConnections,
         Self::TooBig,
         Self::TryAgainLater,
         Self::FellBehind,
@@ -36,7 +43,8 @@ impl CloseReason {
     pub(crate) const fn code(self) -> u16 {
         match self {
             Self::GoingAway => 1001,
-            Self::Unreadable => 1008,
+            // Policy Violation: each is a rule of the gateway the client broke.
+            Self::Unreadable | Self::TooManyFrames | Self::TooManyConnections => 1008,
             Self::TooBig => 1009,
             Self::TryAgainLater => 1013,
             Self::FellBehind => 4008,
@@ -51,6 +59,10 @@ impl CloseReason {
         match self {
             Self::GoingAway => "The server is shutting down: reconnect with backoff and jitter.",
             Self::Unreadable => "Three frames in a row could not be read.",
+            Self::TooManyFrames => {
+                "Frames came faster than allowed: 64 at once, then one a second."
+            }
+            Self::TooManyConnections => "The user has 8 connections on this server already.",
             Self::TooBig => "A frame or a message was larger than 16 KiB.",
             Self::TryAgainLater => {
                 "The server cannot take the connection now: reconnect later, with backoff."
@@ -72,13 +84,16 @@ mod tests {
     use super::*;
 
     #[test]
-    fn every_reason_has_its_own_code_listed_in_order() {
+    fn every_reason_is_listed_by_code_and_only_the_rules_broken_share_1008() {
         let codes: Vec<u16> = CloseReason::ALL
             .iter()
             .map(|reason| reason.code())
             .collect();
 
-        assert_eq!(codes, [1001, 1008, 1009, 1013, 4008, 4401, 4408]);
+        assert_eq!(
+            codes,
+            [1001, 1008, 1008, 1008, 1009, 1013, 4008, 4401, 4408]
+        );
     }
 
     #[test]

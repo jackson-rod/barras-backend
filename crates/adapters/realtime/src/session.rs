@@ -64,6 +64,26 @@ impl Timings {
     };
 }
 
+/// How much a client may ask of the node (the security audit of the gateway).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Limits {
+    /// How many frames a client may send at once, from a budget that refills by one each
+    /// `frame_every`: enough for an app that subscribes to 50 symbols one frame at a time.
+    pub(crate) frame_burst: u32,
+    pub(crate) frame_every: Duration,
+    /// How many connections of one user a node takes at once.
+    pub(crate) per_user: usize,
+}
+
+impl Limits {
+    /// The gateway's: a burst of 64 frames, then one a second; 8 connections of a user.
+    pub(crate) const SPEC: Self = Self {
+        frame_burst: 64,
+        frame_every: Duration::from_secs(1),
+        per_user: 8,
+    };
+}
+
 /// Whether a session may start, as the handler found before the upgrade.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Admission {
@@ -147,6 +167,8 @@ pub(crate) struct Session<S> {
     next_ping: Instant,
     /// Unreadable frames since the last one the session could read.
     malformed_in_a_row: u8,
+    /// What is left of the frames the client may send.
+    budget: FrameBudget,
     /// The channels the client asked for, each with the node's slot it follows.
     channels: Channels<Follow>,
     /// The user's events, once authenticated.
@@ -167,6 +189,7 @@ impl<S: Socket> Session<S> {
     pub(crate) fn new(socket: S, shared: Arc<Shared>) -> Self {
         let now = Instant::now();
         let timings = shared.timings;
+        let budget = FrameBudget::new(shared.limits.frame_burst, now);
         Self {
             socket,
             shared,
@@ -176,6 +199,7 @@ impl<S: Socket> Session<S> {
             heard_at: now,
             next_ping: now + timings.ping_every,
             malformed_in_a_row: 0,
+            budget,
             channels: Channels::default(),
             inbox: None,
         }
@@ -281,6 +305,10 @@ impl<S: Socket> Session<S> {
             Some(Err(_)) | None => return Flow::End(Ending::Lost),
         };
         self.heard_at = Instant::now();
+        let limits = self.shared.limits;
+        if !matches!(message, Message::Close(_)) && !self.budget.take(&limits, self.heard_at) {
+            return Flow::Close(CloseReason::TooManyFrames);
+        }
         match message {
             Message::Close(_) => Flow::End(self.answer_close().await),
             Message::Ping(_) | Message::Pong(_) => Flow::Continue,
@@ -435,7 +463,9 @@ impl<S: Socket> Session<S> {
             Some(Ok(id)) => (JoinStart::After(id), Some(id)),
             Some(Err(_)) | None => (JoinStart::Now, None),
         };
-        let (queue, membership) = self.shared.users.join(principal.user_id, start);
+        let Some((queue, membership)) = self.shared.users.join(principal.user_id, start) else {
+            return Flow::Close(CloseReason::TooManyConnections);
+        };
         self.inbox = Some(Inbox {
             queue,
             membership,
@@ -650,6 +680,48 @@ impl Sent {
             Self::Yes => flow,
             Self::Lost => Flow::End(Ending::Lost),
             Self::Interrupted => Flow::Close(CloseReason::GoingAway),
+        }
+    }
+}
+
+/// What is left of the frames a client may send: a burst, refilled by one frame each period
+/// (the security audit of the gateway). Each frame but a close takes one, pings and pongs
+/// included: every frame costs the node a read, and some a call to Valkey.
+#[derive(Debug, Clone, Copy)]
+struct FrameBudget {
+    left: u32,
+    /// When the budget last earned a frame, or was full.
+    refilled_at: Instant,
+}
+
+impl FrameBudget {
+    fn new(burst: u32, now: Instant) -> Self {
+        Self {
+            left: burst,
+            refilled_at: now,
+        }
+    }
+
+    /// Takes a frame at `now`, after the frames earned since the last; `false` when none is
+    /// left.
+    fn take(&mut self, limits: &Limits, now: Instant) -> bool {
+        let period = limits.frame_every.as_nanos().max(1);
+        let elapsed = now.saturating_duration_since(self.refilled_at).as_nanos();
+        let earned = u32::try_from(elapsed / period).unwrap_or(u32::MAX);
+        if earned > 0 {
+            self.left = self.left.saturating_add(earned).min(limits.frame_burst);
+            self.refilled_at = if self.left == limits.frame_burst {
+                now
+            } else {
+                self.refilled_at + limits.frame_every * earned
+            };
+        }
+        match self.left.checked_sub(1) {
+            Some(left) => {
+                self.left = left;
+                true
+            }
+            None => false,
         }
     }
 }
