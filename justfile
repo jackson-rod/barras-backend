@@ -8,12 +8,19 @@ default:
 # runs with --no-dotenv: sqlx-cli would otherwise read a .env on its own, from this folder or one
 # above, and print any line of it that it cannot parse, a password included. The commands that
 # connect take DATABASE_URL from their environment instead.
+#
+# The quality tools of just quality need uv, which setup cannot install: its absence stops setup
+# before anything installs. The last line builds their pinned environment from tools/quality's
+# lock and fetches the Rust grammar, checked against tools/quality/parsers.json, so that just
+# quality needs no network afterwards (ADR-0032).
 
 setup:
+    @command -v uv >/dev/null || { echo 'install uv first, as README.md says: brew install uv' >&2; exit 1; }
     rustup toolchain install
     cargo install --locked cargo-nextest@0.9.152 cargo-deny@0.20.2 cargo-hakari@0.9.39 cargo-llvm-cov@0.9.1 watchexec-cli@2.8.0
     cargo install --locked sqlx-cli@0.9.0 --no-default-features --features postgres,sqlx-toml
     lefthook install
+    just _quality-tools python -I -c 'from tree_sitter_language_pack import download; download(["rust"])'
 
 # Runs barras-api with the variables of .env; restarts it when a Rust source or a Cargo.toml changes
 dev: (_watch "barras-api")
@@ -375,6 +382,186 @@ _no-stray-profiles:
         printf 'coverage profiles outside target/, from a process that lost LLVM_PROFILE_FILE; delete them once that is fixed:\n%s\n' "$stray" >&2
         exit 1
     fi
+
+# The tools read the production sources that ADR-0027 measures, named one by one (plan,
+# refinement 2): left to walk the tree, crapper and dryer skip every tests folder, but mutator
+# skips one only at the top of the repository, so it would mutate the integration tests of every
+# crate. git lists them, files not yet added included, so that a new file is measured. Each must
+# exist: the tools take a path that does not as a filter, and would keep only the files whose
+# path holds its text. A given path, from the repository's root or absolute, keeps the sources it
+# names or holds, and one that names none stops the run before any test, as does a missing uv or
+# a stale manifest. Then test-cov runs, so that no score comes from stale coverage: quality stops
+# where test-cov stops.
+#
+# mutator runs each mutant in a worker under target/mutation-workers that links every entry of
+# the repository but a few names, at any depth (SKIP_LINK in its workers.py). coverage, build,
+# out and dist are among them: xtask, whose src/coverage/ a worker lacks, cannot compile there,
+# so mutator reads the sources outside crates/xtask/ (plan, refinement 6), and a production folder
+# given one of those names would fail the same way.
+#
+# A worker is a workspace of its own, but cargo names a member's build after its path inside the
+# workspace and judges it fresh by file times. So in one target folder the workers' builds of a
+# crate overwrite each other, and a mutant can be tested with another mutant's build; and the
+# last mutant's build, left behind, can pass for the real one in a later build from that folder.
+# So the mutants build in target/mutation, which nothing else uses, whatever CARGO_TARGET_DIR
+# says; mutator runs crate by crate, one mutant at a time; and the crate's build is cleaned before
+# its run, so that the baseline compiles its real sources, and after it, so that no mutant's build
+# outlives the run. The dependencies, never mutated, stay compiled from one run to the next.
+# mutator exits 3 when a mutant survived, with its report written: a survivor, like any score,
+# fails nothing until the owner sets thresholds, and the next crate still runs.
+
+# Robert C. Martin's crapper, dryer and mutator over the production sources, or those under the given paths: a report that gates nothing (ADR-0032)
+[positional-arguments]
+quality *paths:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    root="$(pwd -P)"
+    production='^(apps/[^/]+|crates/(kernel|bootstrap|xtask)|crates/(adapters|modules)/[^/]+)/src/.+\.rs$'
+    test_code='(^|/)tests(/|\.rs$)'
+    listed="$(git ls-files --cached --others --exclude-standard | LC_ALL=C sort)"
+    files=()
+    while IFS= read -r file; do
+        if [[ $file =~ $production && ! $file =~ $test_code && -f $file ]]; then
+            files+=("$file")
+        fi
+    done <<< "$listed"
+    if [[ ${#files[@]} -eq 0 ]]; then
+        echo 'git lists no production source' >&2
+        exit 1
+    fi
+    # Whether the source $2 is the path $1 or lies under it. A path is read from the repository's
+    # root, or as an absolute path inside it, a trailing / and a leading ./ aside: ., ./ and the
+    # root itself stand for the whole of it.
+    covers() {
+        local path="${1%/}"
+        path="${path#"$root"/}"
+        path="${path#./}"
+        [[ $path == . || $path == "$root" || $2 == "$path" || $2 == "$path"/* ]]
+    }
+    if [[ $# -gt 0 ]]; then
+        unmatched=0
+        for given in "$@"; do
+            found=0
+            for file in "${files[@]}"; do
+                if covers "$given" "$file"; then
+                    found=1
+                    break
+                fi
+            done
+            if [[ $found -eq 0 ]]; then
+                echo "$given: neither a production source nor a folder that holds one. just quality measures the .rs files under src/ in apps/*, crates/kernel, crates/bootstrap, crates/xtask, crates/adapters/* and crates/modules/*, outside any tests folder and tests.rs file, and reads a path from the repository's root, or as an absolute path inside it" >&2
+                unmatched=1
+            fi
+        done
+        if [[ $unmatched -ne 0 ]]; then
+            exit 1
+        fi
+        selected=()
+        for file in "${files[@]}"; do
+            for given in "$@"; do
+                if covers "$given" "$file"; then
+                    selected+=("$file")
+                    break
+                fi
+            done
+        done
+        files=("${selected[@]}")
+    fi
+    # Fails at once on a missing uv, a lock out of step with pyproject.toml or a stale manifest.
+    just _quality-tools true
+    just test-cov
+    echo '==> crapper: the CRAP score of each function, worst first'
+    just _quality-tools crapper --use-existing-coverage "${files[@]}"
+    echo '==> dryer: the pairs of functions alike at 0.8 or above, closest first'
+    just _quality-tools dryer --threshold 0.8 "${files[@]}"
+    # The crates of the files outside crates/xtask/, each once: the files are sorted by path, so
+    # those of one crate come together.
+    crates=()
+    last=''
+    for file in "${files[@]}"; do
+        if [[ $file =~ $production ]]; then
+            crate="${BASH_REMATCH[1]}"
+            if [[ $crate != crates/xtask && $crate != "$last" ]]; then
+                crates+=("$crate")
+                last="$crate"
+            fi
+        fi
+    done
+    if [[ ${#crates[@]} -eq 0 ]]; then
+        echo '==> mutator: skipped. Mutation leaves crates/xtask/ out: its workers never link a folder named coverage, so xtask cannot compile in them'
+        exit 0
+    fi
+    mutation_target="$root/target/mutation"
+    for crate in "${crates[@]}"; do
+        package="$(awk -F'"' '/^\[/ { in_package = ($0 == "[package]") } in_package && /^name[[:space:]]*=/ { print $2; exit }' "$crate/Cargo.toml")"
+        if [[ -z $package ]]; then
+            echo "$crate/Cargo.toml names no package" >&2
+            exit 1
+        fi
+        batch=()
+        for file in "${files[@]}"; do
+            if [[ $file == "$crate"/src/* ]]; then
+                batch+=("$file")
+            fi
+        done
+        echo "==> mutator, $crate: the mutants of each function, one at a time, each run against the tests of $package"
+        cargo clean --locked --quiet --target-dir "$mutation_target" -p "$package"
+        status=0
+        CARGO_TARGET_DIR="$mutation_target" just _quality-tools mutator --use-existing-coverage --max-workers 1 "${batch[@]}" || status=$?
+        cargo clean --locked --quiet --target-dir "$mutation_target" -p "$package"
+        # 3: a mutant survived, and the report is written.
+        if [[ $status -ne 0 && $status -ne 3 ]]; then
+            exit "$status"
+        fi
+    done
+
+# Runs the given command from the repository's root in the pinned environment of tools/quality,
+# tools/quality/.venv whatever UV_PROJECT_ENVIRONMENT says, which uv first makes exactly what the
+# lock holds, failing when the lock no longer matches pyproject.toml (spec §7.2).
+#
+# uv fetches the three tools from GitHub with git, over HTTPS. Here git reads no system or global
+# setting (GIT_CONFIG_NOSYSTEM, GIT_CONFIG_GLOBAL), so a credential helper or a url.*.insteadOf
+# set there does not apply, nor a setting that an outer git -c passes down (GIT_CONFIG_PARAMETERS);
+# the list of credential helpers is emptied; an empty GIT_ASKPASS skips core.askPass and
+# SSH_ASKPASS; GIT_TERMINAL_PROMPT=0 stops the prompt on the terminal; and GIT_ALLOW_PROTOCOL
+# refuses every transport but https and local paths, ssh included: uv clones each checkout from
+# the copy it fetched into its cache. It does not cover a ~/.netrc or uv's own store of
+# credentials.
+#
+# tree-sitter-language-pack downloads its compiled grammars once and checks each against the
+# SHA-256 in tools/quality/parsers.json, a manifest the repository holds, into a cache folder that
+# only these recipes write, so no manifest or library another program cached is ever read (plan,
+# refinement 1). It loads a library from TREE_SITTER_LANGUAGE_PACK_LIBS_DIR before the cache, with
+# no check, so that folder is the cache's own. The manifest belongs to one release of the package,
+# so a version moved without it is refused before the command runs. The package reads a file://
+# URL as the path after it, with no percent-decoding, so the path goes in as it is. PYTHONPATH and
+# PYTHONHOME are cleared, and the check runs Python isolated, so that no module from elsewhere
+# takes the place of the environment's own.
+[positional-arguments]
+[no-exit-message]
+_quality-tools +command:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    root="$(pwd -P)"
+    manifest="$root/tools/quality/parsers.json"
+    cache="$root/tools/quality/.cache"
+    unset GIT_CONFIG_PARAMETERS PYTHONPATH PYTHONHOME TREE_SITTER_LANGUAGE_PACK_LIBS_DIR
+    export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=credential.helper GIT_CONFIG_VALUE_0=
+    export GIT_ASKPASS= GIT_TERMINAL_PROMPT=0 GIT_ALLOW_PROTOCOL=https:file
+    export UV_PROJECT_ENVIRONMENT="$root/tools/quality/.venv"
+    export TREE_SITTER_LANGUAGE_PACK_MANIFEST_URL="file://$manifest"
+    export TREE_SITTER_LANGUAGE_PACK_CACHE_DIR="$cache"
+    versions="$(uv run --locked --exact --project tools/quality -- python -I -c \
+        'import json, sys; from importlib.metadata import version; print(json.load(open(sys.argv[1]))["version"], version("tree-sitter-language-pack"))' \
+        "$manifest")"
+    manifest_version="${versions% *}"
+    installed="${versions#* }"
+    if [[ $manifest_version != "$installed" ]]; then
+        echo "tools/quality/parsers.json is the manifest of tree-sitter-language-pack $manifest_version, but $installed is installed: replace it with the parsers.json that release v$installed publishes, https://github.com/xberg-io/tree-sitter-language-pack/releases/download/v$installed/parsers.json" >&2
+        exit 1
+    fi
+    export TREE_SITTER_LANGUAGE_PACK_LIBS_DIR="$cache/tree-sitter-language-pack/v$installed/libs"
+    exec uv run --locked --exact --project tools/quality -- "$@"
 
 # What a release build builds: the workspace without barras-testkit and xtask, which only the
 # tests and the repository's checks use. cargo unifies the features of every package it builds,
