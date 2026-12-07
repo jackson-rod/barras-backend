@@ -6,6 +6,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use axum::extract::ws::Utf8Bytes;
+use time::OffsetDateTime;
 use tokio::sync::watch;
 
 use crate::channels::Symbol;
@@ -16,13 +17,15 @@ use crate::ports::{Tick, Trend};
 pub(crate) type Slot = watch::Receiver<Option<Arc<Frame>>>;
 
 /// A value of a slot, as every connection that follows the slot sends it: the event's text,
-/// written once for them all, and the value's place among the slot's values.
+/// written once for them all, its time, and the value's place among the slot's values.
 #[derive(Debug)]
 pub(crate) struct Frame {
     /// 1 for the slot's first value, and one more for each after it, so that a connection tells
     /// how many values were superseded before it was sent one.
     pub(crate) seq: u64,
     pub(crate) text: Utf8Bytes,
+    /// When the value was made: a subscriber is sent the latest quote instead, when it is newer.
+    pub(crate) at: OffsetDateTime,
 }
 
 /// The node's slots.
@@ -55,14 +58,14 @@ impl Market {
         let slot = instruments
             .entry(symbol)
             .or_insert_with(|| watch::Sender::new(None));
-        store(slot, text);
+        store(slot, text, tick.at);
     }
 
     /// Makes `trend` the trends' newest value. One whose event cannot be written is logged and
     /// dropped.
     pub(crate) fn publish_trend(&self, trend: &Trend) {
         if let Some(text) = written(TrendEvent::of(trend)) {
-            store(&self.trends, text);
+            store(&self.trends, text, trend.at);
         }
     }
 
@@ -90,18 +93,17 @@ impl Market {
     }
 }
 
-/// Makes `text` the newest value of `slot`, one place after the value it replaces.
-fn store(slot: &watch::Sender<Option<Arc<Frame>>>, text: Utf8Bytes) {
+/// Makes `text`, made `at`, the newest value of `slot`, one place after the value it replaces.
+fn store(slot: &watch::Sender<Option<Arc<Frame>>>, text: Utf8Bytes, at: OffsetDateTime) {
     slot.send_modify(|value| {
         let seq = value.as_ref().map_or(0, |frame| frame.seq) + 1;
-        *value = Some(Arc::new(Frame { seq, text }));
+        *value = Some(Arc::new(Frame { seq, text, at }));
     });
 }
 
 #[cfg(test)]
 mod tests {
     use serde_json::{Value, json};
-    use time::OffsetDateTime;
 
     use super::*;
 

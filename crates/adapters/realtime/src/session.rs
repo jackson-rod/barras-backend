@@ -349,8 +349,8 @@ impl<S: Socket> Session<S> {
     }
 
     /// Joins the channels `names` names, all or none, each sending its current value first: the
-    /// instrument's newest tick, from the node's slot or else from the quotes, and the newest
-    /// trend when the node has one. The quotes are asked once for every new symbol, and one
+    /// instrument's newest tick, from the node's slot or from the quotes, whichever is newer, and
+    /// the newest trend when the node has one. The quotes are asked once for every new symbol, and one
     /// without a latest quote is unknown; so is every symbol of the frame when the quotes cannot
     /// be asked, since the error names no symbol.
     async fn subscribe(&mut self, names: &[String]) -> Flow {
@@ -385,7 +385,10 @@ impl<S: Socket> Session<S> {
             let quote = channel.symbol().and_then(|_| quotes.next());
             let (follow, current) = Follow::begin(slot, spacing);
             self.channels.join(channel, follow);
+            // The node's slot misses what came while its subscription was down, or while it
+            // lagged: the quote just read wins when it is newer.
             let first = match (current, quote) {
+                (Some(frame), Some(tick)) if tick.at > frame.at => written(TickEvent::of(&tick)),
                 (Some(frame), _) => Some(frame.text.clone()),
                 (None, Some(tick)) => written(TickEvent::of(&tick)),
                 (None, None) => None,

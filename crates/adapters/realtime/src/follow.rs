@@ -172,6 +172,7 @@ mod tests {
                 *value = Some(Arc::new(Frame {
                     seq,
                     text: Utf8Bytes::from(text),
+                    at: time::OffsetDateTime::UNIX_EPOCH,
                 }));
             });
         }

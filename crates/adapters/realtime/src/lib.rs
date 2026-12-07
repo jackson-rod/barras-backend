@@ -48,7 +48,8 @@
 //!   frame, for its new symbols; quotes that cannot be read refuse it as `UNKNOWN_CHANNEL` too,
 //!   since the error names no symbol. `unsubscribe` leaves channels.
 //! - A new channel sends its current value first: the instrument's newest tick from the node's
-//!   slot, or else the latest quote the check read; the newest trend, when the node has one.
+//!   slot, or the latest quote the check read when it is newer or the node has none; the newest
+//!   trend, when the node has one.
 //!   Then each connection sends at most one tick a second per instrument, always the newest, and
 //!   each trend as it comes, the newest when the connection was busy: the node keeps one
 //!   latest-value slot per instrument and one for the trends, which a slow connection only skips.

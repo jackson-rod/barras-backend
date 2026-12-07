@@ -109,6 +109,24 @@ async fn a_new_subscriber_gets_the_nodes_newest_tick_first() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_quote_newer_than_the_nodes_tick_comes_first_instead() {
+    let fixture = Fixture::new().await;
+    // The node missed the instrument's later ticks, as while its subscription was down.
+    fixture
+        .publish(FeedEvent::Tick(tick("BTC-COP", "400", SECOND)))
+        .await;
+    fixture.quotes.know(tick("BTC-COP", "412", SECOND * 5));
+    let (mut client, _session) = authenticated(&fixture, ALICE).await;
+
+    client.send_json(subscribe(&["market:BTC-COP"]));
+
+    let first = client.next_json().await;
+    assert_eq!(quoted(&first), pair("BTC-COP", "412"));
+    assert_eq!(first["ts"], "2027-01-15T08:00:05.000Z");
+    nothing_else_sent(&mut client).await;
+}
+
+#[tokio::test(start_paused = true)]
 async fn without_a_tick_on_the_node_the_first_comes_from_the_quotes() {
     let fixture = Fixture::new().await;
     fixture.quotes.know(tick("BTC-COP", "400", Duration::ZERO));
