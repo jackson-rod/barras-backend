@@ -11,19 +11,22 @@ Barras is a mobile app for people in Colombia who invest: their money and the ma
 | Rust, through rustup | Rust 1.100.0 with rustfmt, clippy and llvm-tools, pinned by `rust-toolchain.toml`; rustup 1.28.0 or newer | Compiles, formats, lints and measures the workspace. `just setup` runs `rustup toolchain install` with no argument, which installs the pinned toolchain from rustup 1.28.0 on |
 | just | Set up with 1.59.0; a newer one is expected to work | Runs every command in the `justfile` |
 | lefthook | Set up with 2.2.2; a newer one is expected to work | Runs the git hooks in `lefthook.yml` |
+| uv | Set up with 0.13.10; a newer one is expected to work | Installs Python and the quality tools (`just setup`), and runs them (`just quality`) |
 | cargo-nextest | 0.9.152, installed by `just setup` | Runs the tests |
 | cargo-deny | 0.20.2, installed by `just setup` | Checks advisories, licences, sources and the layer bans (`just deny`, `just check-arch`) |
 | cargo-hakari | 0.9.39, installed by `just setup` | Generates `crates/workspace-hack` (`just hakari`, `just hakari-check`) |
 | cargo-llvm-cov | 0.9.1, installed by `just setup` | Measures coverage (`just test-cov`) |
 | watchexec | 2.8.0, installed by `just setup` | Restarts a binary when the code changes (`just dev`, `just dev-ingest`) |
 | sqlx-cli | 0.9.0, installed by `just setup`, with Postgres support and its `sqlx-toml` feature | Creates migrations and shows their status (`just db-migrate`, `just db-status`); applies them to a throwaway database and writes or checks `.sqlx/` (`just db-prepare`, `just db-check`) |
+| Python | 3.13.18, installed by uv from `tools/quality/.python-version`: nothing to install | Runs the quality tools |
+| crapper, dryer and mutator | Pinned by commit in `tools/quality/pyproject.toml`, installed by `just setup` | The quality report, run by `just quality`: the CRAP score of each function, functions alike in structure, and the mutants the tests miss |
 | Docker | Required, with `docker compose`; Docker Desktop has both | Runs the local Postgres of `compose.yaml` (`just db-up`), the throwaway Postgres of `just db-prepare` and `just db-check`, and the containers of the `int_` and `e2e_` tests; Redis from BAR-5 |
 | Postgres | 18, run by Docker from `compose.yaml`: nothing to install | The database |
 | Redis | 8, from BAR-5 | Live ticks, latest-quote cache, replay buffer, rate limits |
 
-- Install rustup, just, lefthook and Docker yourself. On macOS with Homebrew: `brew install rustup just lefthook`, and Docker Desktop from Docker's site.
+- Install rustup, just, lefthook, uv and Docker yourself. On macOS with Homebrew: `brew install rustup just lefthook uv`, and Docker Desktop from Docker's site.
 - Homebrew's rustup is keg-only: `cargo` is not on your `PATH` until you add `$(brew --prefix rustup)/bin` to it. Tools installed by `cargo install` (cargo-nextest, cargo-deny, cargo-hakari, cargo-llvm-cov, watchexec, sqlx-cli) live in `$HOME/.cargo/bin`, which must be on the `PATH` too.
-- In a checkout you already have, run `just setup` again whenever the `setup` recipe changes: `just verify`, and so the `pre-push` hook, needs every tool it installs. Since BAR-4 it installs sqlx-cli.
+- In a checkout you already have, run `just setup` again whenever the `setup` recipe changes: `just verify`, and so the `pre-push` hook, needs every tool it installs but the quality tools, which only `just quality` runs. Since BAR-4 it installs sqlx-cli; since BAR-93 it needs uv, and installs the quality tools.
 - An editor's Rust support may want the source of the standard library. `rustup component add rust-src`, run inside the repository, adds it to the pinned toolchain; nothing else needs it, so `rust-toolchain.toml` leaves it out.
 
 ## First run
@@ -32,7 +35,7 @@ Barras is a mobile app for people in Colombia who invest: their money and the ma
 git clone https://github.com/jackson-rod/barras-backend.git  # get the code
 cd barras-backend                                           # every command runs from the repository root
 git switch develop                                          # the integration branch: every work branch starts here
-just setup                                                  # installs the pinned Rust toolchain, the cargo tools, sqlx-cli and the git hooks
+just setup                                                  # installs the pinned Rust toolchain, the cargo tools, sqlx-cli, the git hooks and the quality tools
 just verify                                                 # every check, the tests under coverage and the release build; must end without error
 cp .env.example .env                                        # the variables the binaries read, with values for this machine
 just db-up                                                  # starts the local Postgres of compose.yaml, on 127.0.0.1:5433
@@ -68,6 +71,7 @@ With the values of `.env.example`, `barras-api` listens on two addresses:
 | `just test` | The tests that need nothing outside the process, then the doctests; no Docker |
 | `just test-int` | The `e2e_` and `int_` test targets: a whole binary, in process or as a real process, and the adapters against throwaway Postgres containers; needs Docker running |
 | `just test-cov` | Every test once under coverage, then the coverage thresholds; needs Docker running |
+| `just quality [paths…]` | A report on the production code: the CRAP score of each function, the pairs of functions alike at 0.8 or above, and the mutants each function's tests killed, those that survived and those no test reaches. It runs `just test-cov` first, so it needs Docker running. It gates nothing: no score fails it, and neither the hooks, `just verify` nor CI runs it. Over the whole workspace it takes about a quarter of an hour, most of it mutation. Paths narrow it to the production sources they name or hold: one file takes under a minute, `just test-cov` included |
 | `just fmt` | Formats the code |
 | `just lint` | clippy; any warning fails, cargo's own too |
 | `just check-arch` | The dependency rule between crates |
@@ -113,6 +117,7 @@ With the values of `.env.example`, `barras-api` listens on two addresses:
 | [`CONTRIBUTING.md`](CONTRIBUTING.md) | Tickets, specs, branches, commits and pull requests, day to day |
 | [`docs/README.md`](docs/README.md) | The plan: start here for specs, plans, ADRs, standards, schema, analysis and the work plan |
 | [`docs/adr/README.md`](docs/adr/README.md) | The index of architecture decision records |
+| [`docs/glossary.md`](docs/glossary.md) | The domain terms that the code, the specs and the pull requests use, each with its meaning and its source |
 | `apps/api/` | Binary `barras-api`: composition root only |
 | `apps/ingest/` | Binary `barras-ingest`: composition root only |
 | `crates/kernel/` | The shared kernel |
@@ -129,11 +134,13 @@ With the values of `.env.example`, `barras-api` listens on two addresses:
 | `.env.example` | Every variable the binaries read, with a value that works on a developer machine |
 | `justfile` | Every command |
 | `lefthook.yml` | The git hooks |
+| `tools/quality/` | The pinned environment of crapper, dryer and mutator, which `just setup` installs and `just quality` runs: `pyproject.toml`, `uv.lock`, `.python-version`, and `parsers.json`, the manifest of the grammars |
 | `Cargo.toml` | The workspace: members, versions pinned once, lints, release profile |
 | `rust-toolchain.toml` | The pinned Rust toolchain |
 | `clippy.toml` | clippy settings: test exemptions, disallowed methods |
 | `deny.toml` | cargo-deny policy: advisories, licences, sources, layer bans |
 | `.cargo/config.toml` | The `cargo xtask` alias, and `SQLX_OFFLINE=true` for every cargo command |
+| `.claude/skills/` | The agent skills `ub-mode` and `pr`, each with its licence and credits |
 | `.config/hakari.toml` | How cargo-hakari generates `crates/workspace-hack` |
 | `.config/nextest.toml` | The time limit of a test |
 | `.github/workflows/ci.yml` | The CI workflow |
@@ -155,6 +162,6 @@ Module crates go in `crates/modules/<module>/`, as [CLAUDE.md](CLAUDE.md#module-
 | Contract with the app | `openapi.json` generated with utoipa by `barras-api openapi` | [ADR-0002](docs/adr/0002-two-repositories-openapi-contract.md), [ADR-0028](docs/adr/0028-openapi-pipeline.md) |
 | Logging | `tracing`, JSON output | [ADR-0015](docs/adr/0015-observability.md) |
 | Metrics | `prometheus`, in a registry each binary creates | [ADR-0029](docs/adr/0029-http-contract-details.md) |
-| Tooling | just, lefthook, cargo-nextest, cargo-deny, cargo-hakari, cargo-llvm-cov, watchexec, sqlx-cli, Docker with testcontainers, `cargo xtask`, GitHub Actions | [spec §6.14](docs/specs/2026-11-15-barras-foundation-design.md), [ADR-0024](docs/adr/0024-enforcement-of-the-layer-rule.md), [ADR-0027](docs/adr/0027-test-tiers-and-coverage.md), [ADR-0030](docs/adr/0030-database-foundation.md) |
+| Tooling | just, lefthook, cargo-nextest, cargo-deny, cargo-hakari, cargo-llvm-cov, watchexec, sqlx-cli, Docker with testcontainers, `cargo xtask`, GitHub Actions; uv, with crapper, dryer and mutator for the quality report | [spec §6.14](docs/specs/2026-11-15-barras-foundation-design.md), [ADR-0024](docs/adr/0024-enforcement-of-the-layer-rule.md), [ADR-0027](docs/adr/0027-test-tiers-and-coverage.md), [ADR-0030](docs/adr/0030-database-foundation.md), [ADR-0032](docs/adr/0032-agent-skills-and-local-quality-tools.md) |
 
 Each part arrives with the first ticket that needs it; the [work plan](docs/backlog/work-plan.md) gives their order.

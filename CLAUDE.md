@@ -42,6 +42,7 @@ app ⇄ barras-api ⇄ Postgres 18 (schema `barras`)
 
 - [`docs/README.md`](docs/README.md) is the plan; start there. It links the spec, the [ADR index](docs/adr/README.md), the standards in `docs/standards/`, the [schema](docs/schema/barras-schema.md) and the [work plan](docs/backlog/work-plan.md), which mirrors the Trello board BARRAS.
 - A ticket starts with a spec in `docs/specs/BAR-<n>-<topic>.md`. No code before the owner approves it (spec §12). Its implementation plan is `docs/plans/BAR-<n>-<topic>.md` (BAR-3 spec §3.5).
+- [`docs/glossary.md`](docs/glossary.md) defines the domain terms that the code, the specs and the pull requests use, each with its source. A change that brings a new domain term adds it there in the same pull request (ADR-0032).
 
 ## Commands
 
@@ -50,7 +51,7 @@ Every command runs from the repository root through `just`.
 | Command | What it does |
 | --- | --- |
 | `just` | Lists the recipes (the `default` recipe) |
-| `just setup` | Installs the toolchain that `rust-toolchain.toml` names, with its components (`rustup toolchain install`); installs cargo-nextest 0.9.152, cargo-deny 0.20.2, cargo-hakari 0.9.39, cargo-llvm-cov 0.9.1 and watchexec 2.8.0, then sqlx-cli 0.9.0 with Postgres support alone and its `sqlx-toml` feature, without which it refuses to run beside `sqlx.toml` (`cargo install --locked`); installs the git hooks |
+| `just setup` | Fails before anything installs when uv is missing. Installs the toolchain that `rust-toolchain.toml` names, with its components (`rustup toolchain install`); installs cargo-nextest 0.9.152, cargo-deny 0.20.2, cargo-hakari 0.9.39, cargo-llvm-cov 0.9.1 and watchexec 2.8.0, then sqlx-cli 0.9.0 with Postgres support alone and its `sqlx-toml` feature, without which it refuses to run beside `sqlx.toml` (`cargo install --locked`); installs the git hooks; last, installs crapper, dryer and mutator in `tools/quality/.venv/` on Python 3.13.18, exactly as `tools/quality/uv.lock` pins them, and fetches the Rust grammar, checked against `tools/quality/parsers.json` (ADR-0032) |
 | `just dev` | Fails with `copy .env.example to .env` when `.env` is missing. Otherwise exports the variables of `.env` and runs `barras-api` under watchexec, which restarts it with SIGTERM whenever a `.rs` file or a `Cargo.toml` changes. It serves while the database is down, readiness answering 503. `.env` is read line by line, never run as a script: each line is blank, a `#` comment, or `NAME=value` with a value that follows the rule of `.env.example`, exported as written; any other line fails it, named by its number alone |
 | `just dev-ingest` | The same for `barras-ingest` |
 | `just db-up` | Starts the local Postgres, the `postgres` service of `compose.yaml` on `127.0.0.1:5433`, and waits until it accepts connections (`docker compose up --detach --wait`) |
@@ -76,13 +77,14 @@ Every command runs from the repository root through `just`.
 | `just test-doc` | The doctests, with `cargo test --doc`: nextest does not run them, and cargo-llvm-cov cannot measure them on stable |
 | `just test-int` | With cargo-nextest, the test targets named `e2e_` or `int_`; needs Docker running, for the tests that start a Postgres container |
 | `just test-cov` | Every test once under cargo-llvm-cov, into a fresh `target/coverage/lcov.info`; fails on a `.profraw` file outside `target/`; then `cargo xtask check-coverage` holds the thresholds. It runs the `e2e_` and `int_` tests too, so it needs Docker running |
+| `just quality [paths…]` | Runs `just test-cov`, then crapper, dryer and mutator over the production sources that `test-cov` measures, or those that the given paths name or hold: the CRAP score of each function, the pairs of functions alike at 0.8 or above, and the mutants each function's tests killed, those that survived and those no test reaches. mutator leaves `crates/xtask` out and runs crate by crate, each mutant against its own crate's tests, building in `target/mutation`. The snapshots go to `.metrics/`, which git ignores. Exits 0 once the three reports are written, whatever the scores; fails on a path that holds no production source, when `test-cov` fails, or when a tool cannot run. No hook, no `just verify` and no CI job runs it (ADR-0032) |
 | `just build` | Release build of the workspace without `barras-testkit` and `xtask`, which only the tests and the checks use: cargo unifies the features of every package it builds, so the testkit's would reach the binaries (ADR-0030). A plain `cargo build` leaves them out too: they are not among the `default-members` of the root `Cargo.toml` |
 | `just verify` | `check-arch`, `check-structure`, `hakari-check`, `fmt-check`, `deny`, `lint`, `openapi-check`, `db-check`, `test-cov`, `test-doc`, `build`, in that order, which is CI's: the first five compile no member, so they read the workspace before any build script of the change runs. It needs Docker running, for `db-check` and `test-cov`. It is what CI runs, apart from the branch, commit and pull request checks and the tree check |
 
 - `cargo xtask` subcommands: `check-branch [name]`, `check-commit-msg <file>`, `check-commits <range>`, `check-pr <file>`, `check-arch`, `check-structure` and `check-coverage <lcov-file> [workspace-root]`, whose root is this repository unless a test gives another. Each exits 1 with one line per problem on standard error, and 2 on a command line it does not know; `check-coverage` also prints each crate's figure.
 - The `db-*` commands that connect (`db-deploy`, `db-status`, `db-seed`, `db-reset`) read their database from `.env`, as `just dev` does, so they act on whatever database it names; `barras-api seed` and `reset` refuse one that is not the local one (ADR-0030). `db-prepare` and `db-check` never use the database of `.env`: each starts a throwaway Postgres of its own, labelled `barras-throwaway=1`.
 
-Git hooks (lefthook, installed by `just setup`; ADR-0018): `pre-commit` runs `just fmt-check`, `just lint`, `just check-arch` and `just check-structure`; `commit-msg` runs `cargo xtask check-commit-msg`; `pre-push` runs `cargo xtask check-branch` and `just verify`, so it needs the network, as `just deny` does, Docker running, and every tool `just setup` installs. Never bypass them: `--no-verify` is not allowed, and neither is `LEFTHOOK=0`, which turns lefthook off.
+Git hooks (lefthook, installed by `just setup`; ADR-0018): `pre-commit` runs `just fmt-check`, `just lint`, `just check-arch` and `just check-structure`; `commit-msg` runs `cargo xtask check-commit-msg`; `pre-push` runs `cargo xtask check-branch` and `just verify`, so it needs the network, as `just deny` does, Docker running, and every tool `just setup` installs but the quality tools of `just quality`. Never bypass them: `--no-verify` is not allowed, and neither is `LEFTHOOK=0`, which turns lefthook off.
 
 ## Repository layout
 
@@ -99,6 +101,7 @@ compose.yaml            the local Postgres, on 127.0.0.1:5433; the one place tha
 sqlx.toml               sqlx-cli's name for the history table, public._sqlx_migrations
 .env.example            every variable the binaries read, with a value for a developer machine
 .cargo/config.toml      the `cargo xtask` alias; SQLX_OFFLINE=true for every cargo command
+.claude/skills/         the agent skills ub-mode and pr, each with its licence and credits
 .config/
   hakari.toml           how cargo-hakari generates crates/workspace-hack
   nextest.toml          the time limit of a test
@@ -127,7 +130,10 @@ crates/
 migrations/             plain SQL migrations (sqlx), forward-only, embedded in barras-adapter-postgres
 .sqlx/                  offline query metadata, committed
 seeds/                  local development data in SQL files, from BAR-15
+tools/quality/          the pinned environment of crapper, dryer and mutator: pyproject.toml, uv.lock,
+                        .python-version, and parsers.json, the manifest of the grammars
 docs/                   the plan: specs, plans, ADRs, standards, schema, analysis, backlog
+  glossary.md           the domain terms, each with its meaning and its source
 ```
 
 - Modules: `identity`, `settings`, `billing`, `capital`, `budgets`, `goals`, `markets`, `news`, `indicators`, `assistant` (spec §6.2).
@@ -372,6 +378,17 @@ use workspace_hack as _;
 - Only `Environment::from_process` of `barras-bootstrap` reads the environment of a binary (ADR-0016, ADR-0026). clippy denies `std::env::var`, `std::env::var_os`, `std::env::vars` and `std::env::vars_os` (`clippy.toml`); that function carries one `#[allow(clippy::disallowed_methods)]`, and two more exist. One is the test-support exception: the testkit's process helper reads `LLVM_PROFILE_FILE` and passes it to each binary it starts, so that the binary's coverage is measured (`crates/testkit/src/process.rs`; ADR-0027). The other is the postgres adapter's build script, which reads `SQLX_OFFLINE` and, when it is unset, sets it to `true` for the adapter's own compilation: a build-time read, which no binary makes (`crates/adapters/postgres/build.rs`; ADR-0030). Review covers the rest, such as a library that reads a variable itself: `build_runtime` of `barras-bootstrap` gives tokio its worker count, so it never reads `TOKIO_WORKER_THREADS` (ADR-0029).
 - After SIGTERM or Ctrl-C a binary stops accepting connections, gives the requests in flight at most 10 seconds, and exits 0 (ADR-0029).
 
+## Agent skills
+
+- `.claude/skills/` holds two skills, which a session in this repository lists (ADR-0032):
+  - `ub-mode`, adapted from Robert C. Martin's: how to make a change. First make it work, then make it right, and follow practice.
+  - `pr`, adapted from Matt Pocock's: how to write a pull request's description.
+- `ub-mode` applies whenever an agent writes or changes code here, without being asked, and runs on `/ub-mode` (ADR-0032).
+- The `pr` skill writes every pull request description, on the template, `.github/pull_request_template.md`, and runs `cargo xtask check-pr` on the title and the description before the owner sees them (ADR-0032).
+- Where a skill and this file, an ADR or a check differ, the repository wins (ADR-0032).
+- `ub-mode`'s figures, a CRAP score under 10, no duplicate pair at 0.8 or above and no surviving mutant, are targets for the code an agent writes or changes, measured with `just quality` and the paths of the change. They are not gates: nothing fails on a score until the owner sets thresholds (ADR-0032).
+- Each skill's folder holds its `LICENSE` and a `CREDITS.md` that names its source, its commit and what was adapted. A copy of a skill takes both with it: the MIT licence asks that its notice travel with every copy (ADR-0032).
+
 ## Definition of done
 
 A change is done only when the same pull request contains (ADR-0017):
@@ -381,7 +398,7 @@ A change is done only when the same pull request contains (ADR-0017):
 3. **Docs.** The module `README.md` is current. A new or changed decision is an ADR, listed in the index.
 4. **`just verify` is green** locally and in CI.
 
-- The pull request template carries the four items as checkboxes (`.github/pull_request_template.md`).
+- The pull request template, `.github/pull_request_template.md`, carries the sections Ticket, Summary, Evidence and Merge Danger, then the four items as checkboxes; a test in `crates/xtask/tests/pr_text.rs` pins them (ADR-0032).
 
 ### Test tiers
 

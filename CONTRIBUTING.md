@@ -66,10 +66,24 @@ sqlx-cli is a tool, not a member of the workspace, so `just deny` never reads it
 - They read `.env` line by line and never run it as a script, so a value is exported exactly as written. A line that is not blank, a `#` comment or `NAME=value` with a value as below stops them before anything runs, named by its number alone, never by its text, which may hold a password.
 - The sqlx query macros read every `.env` from the crate's folder up to `/` when they compile, offline too. One that their parser cannot read fails every build, with `error reading dotenv file` and its path, not the line, and that includes a `.env` above the checkout, such as one in your home folder. Keep each line a comment or `NAME=value`, with a value of letters, digits and `. _ : / @ % + , = [ ] -` only, as `.env.example` has: a blank or an unclosed quote in a value breaks it.
 
+## Agent skills and the quality report
+
+The rules are in [CLAUDE.md](CLAUDE.md#agent-skills) and [ADR-0032](docs/adr/0032-agent-skills-and-local-quality-tools.md).
+
+- An agent follows the `ub-mode` skill whenever it writes or changes code here, without being asked; `/ub-mode` runs it. The `pr` skill writes pull request descriptions, as the next section says.
+- `just quality [paths…]` reports on the production code. Give it the files or folders your change touched, or nothing for the whole workspace. It runs `just test-cov` first, so Docker must be running. Its three reports:
+  - crapper: the CRAP score of each function, worst first. It grows with the function's complexity and with the share of it that no test runs; `ub-mode` aims under 10.
+  - dryer: the pairs of functions whose structure is alike, at 0.8 or above, closest first, with their similarity.
+  - mutator: for each function, the mutants its crate's tests killed, those that survived, each a change to the code that no test noticed, and those on lines no test reaches. It leaves `crates/xtask` out.
+- Nothing fails on a score until the owner sets thresholds: `just quality` exits 0 once the three reports are written, survivors included, and neither the hooks, `just verify` nor CI runs it.
+- `.metrics/` holds the snapshots, and git ignores it. mutator's next run starts from them, and redoes only the functions whose text changed and the mutants not killed; deleting `.metrics/` makes the next mutation run start over.
+
+crapper, dryer and mutator have no releases: each is pinned by commit in `tools/quality/pyproject.toml`, and `tools/quality/uv.lock` pins every Python package they need by version and hash. `just deny` never reads them, as it never reads sqlx-cli: no binary links them. To move a tool to a newer commit, read its changes since the pinned one, change its commit, run `uv lock` in `tools/quality/`, and commit both files, in a pull request of its own. `tree-sitter-language-pack` moves to a newer version the same way, and only with its manifest: replace `tools/quality/parsers.json` with the `parsers.json` of that release, and give in the pull request the SHA-256 that the release shows for it; the recipes refuse to run while the two versions differ. ADR-0032 says what each pin trusts.
+
 ## Pull requests
 
 1. Push your branch. The `pre-push` hook checks the branch name and runs `just verify`, which needs the network, and Docker running: `just db-check` and the `int_` and `e2e_` tests start Postgres containers.
-2. Open the pull request against `develop`. When the branch has more than one commit, GitHub pre-fills the title from the branch name, which `cargo xtask check-pr` refuses: replace it with `type(BAR-n): description`, as in the table above. Fill in the template: the ticket id and its Trello card, what and why, the four definition of done checkboxes, notes for the reviewer.
+2. Open the pull request against `develop`. When the branch has more than one commit, GitHub pre-fills the title from the branch name, which `cargo xtask check-pr` refuses: replace it with `type(BAR-n): description`, as in the table above. Fill in the template's sections, as `.claude/skills/pr/SKILL.md` describes: Ticket, the ticket id and its Trello card; Summary, the smallest view that makes the change clear; Evidence, before and after; Merge Danger, whether the merge is a one-way or a two-way door, and its blast radius; and the four definition of done checkboxes, each ticked only when true. The description is public, and editing it later does not erase it: Evidence never holds a token, a password, a database URL, a `.env` value or anyone's personal data. A squash merge may take the description as the commit's body, so remove the template's comments from it.
 3. Move the card to `EN PRUEBA`.
 4. CI runs `checks`, `test` and `build`. All three must pass. `checks` also checks the branch name, every commit message of the branch (not only the last one), and the pull request title and description. Editing the title or the description runs CI again. The README says what [each job runs](README.md#branches-pull-requests-and-ci).
 5. The owner reviews and merges by squash.
