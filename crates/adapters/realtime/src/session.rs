@@ -110,6 +110,18 @@ impl Socket for WebSocket {
 enum Phase {
     /// Waiting for the auth frame, until `deadline`.
     Handshake { deadline: Instant },
+    /// Authenticated as `user`, and joined to the user's events, waiting for the history's last
+    /// id, the connection's baseline, before it answers `ready`, until the handshake's
+    /// `deadline`. The client's frames wait meanwhile.
+    Joining {
+        user: UserId,
+        expiry: Option<Instant>,
+        deadline: Instant,
+        /// When the token expires, for `ready`.
+        expires_at: OffsetDateTime,
+        /// The client's `lastEventId` was no event id: `resync` follows `ready`.
+        resync: bool,
+    },
     /// Authenticated as `user`, until `expiry`, or for as long as the runtime's clock can tell
     /// when it has none.
     Ready {
@@ -193,7 +205,7 @@ impl<S: Socket> Session<S> {
                 () = self.shared.shutdown.cancelled() => Flow::Close(CloseReason::GoingAway),
                 () = self.shared.feed_ended.cancelled() => Flow::Close(CloseReason::TryAgainLater),
                 () = &mut timer => self.on_deadline().await,
-                message = self.socket.recv() => self.on_message(message).await,
+                message = self.socket.recv(), if !self.joining() => self.on_message(message).await,
                 delivery = next_delivery(&mut self.inbox) => self.on_delivery(delivery).await,
                 () = changed(&mut self.channels) => self.send_followed().await,
             };
@@ -205,13 +217,18 @@ impl<S: Socket> Session<S> {
         }
     }
 
+    /// Whether the session waits for its baseline before `ready`.
+    fn joining(&self) -> bool {
+        matches!(self.phase, Phase::Joining { .. })
+    }
+
     /// When the session next has something to do on its own: refuse a late handshake, close at
     /// the token's expiry or after the client's silence, ping, or send a tick held back.
     fn deadline(&self) -> Instant {
         let now = Instant::now();
         let silent_at = self.heard_at + self.shared.timings.idle;
         let own = match self.phase {
-            Phase::Handshake { deadline } => Some(deadline),
+            Phase::Handshake { deadline } | Phase::Joining { deadline, .. } => Some(deadline),
             Phase::Ready { expiry, .. } => expiry,
         };
         let followed = self
@@ -228,6 +245,10 @@ impl<S: Socket> Session<S> {
         match self.phase {
             Phase::Handshake { deadline } if now >= deadline => {
                 return self.refuse_handshake().await;
+            }
+            // The token was accepted, but the node could not read where the connection starts.
+            Phase::Joining { deadline, .. } if now >= deadline => {
+                return Flow::Close(CloseReason::TryAgainLater);
             }
             Phase::Ready {
                 expiry: Some(expiry),
@@ -283,6 +304,8 @@ impl<S: Socket> Session<S> {
                 }),
             ) => return self.authenticate(token, last_event_id).await,
             (Phase::Handshake { .. }, _) => return self.refuse_handshake().await,
+            // Never read: the client's frames wait until `ready`.
+            (Phase::Joining { .. }, _) => return Flow::Continue,
             (Phase::Ready { .. }, Err(malformed)) => return self.on_malformed(malformed).await,
             (Phase::Ready { user, .. }, Ok(frame)) => (user, frame),
         };
@@ -390,9 +413,13 @@ impl<S: Socket> Session<S> {
             .then(then)
     }
 
-    /// Verifies the first frame's token, then answers `ready` and joins the user's events, or
-    /// refuses the session. The connection resumes after `last_event_id`; one that is no event
-    /// id, such as the id of an event the gateway made itself, is answered `resync`.
+    /// Verifies the first frame's token and joins the user's events, before anything is read for
+    /// the connection; or refuses the session. A connection that resumes after `last_event_id` is
+    /// answered `ready` at once, since its replay holds every event after that id. Any other is
+    /// answered `ready` once its baseline, the history's last id, is read: an app that refetches
+    /// on `ready` then gets each event from its refetch or from the socket. A `last_event_id`
+    /// that is no event id, such as the id of an event the gateway made itself, is answered
+    /// `resync` after `ready`.
     async fn authenticate(&mut self, token: AccessToken, last_event_id: Option<String>) -> Flow {
         let now = self.shared.ports.clock.now();
         let verified = self.shared.ports.verifier.verify(token.expose(), now);
@@ -400,16 +427,9 @@ impl<S: Socket> Session<S> {
         let Ok(principal) = verified else {
             return self.refuse_handshake().await;
         };
-        self.phase = Phase::Ready {
-            user: principal.user_id,
-            expiry: expiry_of(principal.expires_at, now),
+        let Phase::Handshake { deadline } = self.phase else {
+            return Flow::Continue;
         };
-        let sent = self
-            .send_event(ReadyEvent::new(now, principal.expires_at))
-            .await;
-        if sent != Sent::Yes {
-            return sent.then(Flow::Continue);
-        }
         let resumed = last_event_id.map(|id| id.parse::<EventId>());
         let (start, last_sent) = match resumed {
             Some(Ok(id)) => (JoinStart::After(id), Some(id)),
@@ -421,13 +441,46 @@ impl<S: Socket> Session<S> {
             membership,
             last_sent,
         });
-        if matches!(resumed, Some(Err(_))) {
-            return self
-                .send_event(ResyncEvent::new(now))
-                .await
-                .then(Flow::Continue);
+        let user = principal.user_id;
+        let expiry = expiry_of(principal.expires_at, now);
+        if start == JoinStart::Now {
+            self.phase = Phase::Joining {
+                user,
+                expiry,
+                deadline,
+                expires_at: principal.expires_at,
+                resync: resumed.is_some(),
+            };
+            return Flow::Continue;
         }
-        Flow::Continue
+        self.phase = Phase::Ready { user, expiry };
+        self.send_event(ReadyEvent::new(now, principal.expires_at))
+            .await
+            .then(Flow::Continue)
+    }
+
+    /// Answers `ready` to a joining connection whose baseline is read, and `resync` after it
+    /// when its `lastEventId` was no event id.
+    async fn become_ready(&mut self) -> Flow {
+        let Phase::Joining {
+            user,
+            expiry,
+            expires_at,
+            resync,
+            ..
+        } = self.phase
+        else {
+            return Flow::Continue;
+        };
+        self.phase = Phase::Ready { user, expiry };
+        let now = self.shared.ports.clock.now();
+        let sent = self.send_event(ReadyEvent::new(now, expires_at)).await;
+        if sent != Sent::Yes || !resync {
+            return sent.then(Flow::Continue);
+        }
+        self.send_event(ResyncEvent::new(now))
+            .await
+            .then(Flow::Continue)
     }
 
     /// Sends what the user's hub handed the connection: an event it has not sent, a resync; or
@@ -452,7 +505,7 @@ impl<S: Socket> Session<S> {
             }
             Delivery::Baseline(last) => {
                 inbox.last_sent = last;
-                Flow::Continue
+                self.become_ready().await
             }
             Delivery::Resync(last) => {
                 inbox.last_sent = last;
@@ -527,7 +580,9 @@ impl<S: Socket> Session<S> {
     /// as long as the client may stay silent.
     fn send_by(&self) -> Instant {
         match self.phase {
-            Phase::Handshake { deadline } => deadline + self.shared.timings.close_grace,
+            Phase::Handshake { deadline } | Phase::Joining { deadline, .. } => {
+                deadline + self.shared.timings.close_grace
+            }
             Phase::Ready { .. } => Instant::now() + self.shared.timings.idle,
         }
     }

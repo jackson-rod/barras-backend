@@ -570,3 +570,56 @@ async fn a_baseline_read_in_flight_when_the_node_subscribes_again_is_followed_by
     assert_eq!(next_event(&mut client).await, missed.to_string());
     silent(&mut client).await;
 }
+
+#[tokio::test(start_paused = true)]
+async fn ready_comes_once_the_connection_has_joined_and_its_baseline_is_read() {
+    let fixture = Fixture::new().await;
+    fixture.history.append(fixture.alice, "e0");
+    fixture.history.hold();
+    let (mut client, _session) = start_session(&fixture, Admission::Open);
+    client.send_json(json!({ "type": "auth", "token": ALICE }));
+    fixture.history.calls_made(1).await;
+
+    silent(&mut client).await;
+    // Appended once the baseline was read, so after it: an app that refetches on `ready` gets
+    // it from its refetch or from the socket, never from neither.
+    let appended_after = appended(&fixture, fixture.alice, "e1").await;
+    fixture.history.release();
+    fixture.history.release();
+
+    assert_eq!(client.next_json().await["type"], "ready");
+    assert_eq!(next_event(&mut client).await, appended_after.to_string());
+    silent(&mut client).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_resumed_connection_gets_ready_at_once_and_its_replay_after() {
+    let fixture = Fixture::new().await;
+    let first = fixture.history.append(fixture.alice, "e0");
+    let second = fixture.history.append(fixture.alice, "e1");
+    fixture.history.hold();
+
+    let (mut client, _session) = connect(&fixture, ALICE, Some(&first.to_string())).await;
+
+    fixture.history.release();
+    assert_eq!(next_event(&mut client).await, second.to_string());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_baseline_unread_by_the_handshakes_deadline_closes_with_1013() {
+    let fixture = Fixture::new().await;
+    fixture.history.fail(true);
+    let (mut client, session) = start_session(&fixture, Admission::Open);
+    let start = tokio::time::Instant::now();
+
+    client.send_json(json!({ "type": "auth", "token": ALICE }));
+
+    let (code, _) = client.next_close().await;
+    assert_eq!(code, 1013);
+    assert_eq!(start.elapsed(), crate::session::Timings::SPEC.handshake);
+    client.answer_close();
+    assert_eq!(
+        session.await.unwrap(),
+        Ending::Closed(crate::close::CloseReason::TryAgainLater)
+    );
+}
