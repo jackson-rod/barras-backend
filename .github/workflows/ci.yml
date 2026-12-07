@@ -79,7 +79,8 @@ jobs:
       # ignored the file would pull from Docker Hub with nothing to show it until a
       # pull hit the limit, so the step fails unless dockerd lists the mirror after
       # the restart; it writes each one with a trailing slash. The checks and test
-      # jobs run this same step: keep the two copies identical.
+      # jobs of ci.yml and the job of load-smoke.yml run this same step: keep the
+      # three copies identical.
       - name: Pull Docker Hub images through mirror.gcr.io
         env:
           MIRROR: https://mirror.gcr.io
@@ -212,7 +213,8 @@ jobs:
       # ignored the file would pull from Docker Hub with nothing to show it until a
       # pull hit the limit, so the step fails unless dockerd lists the mirror after
       # the restart; it writes each one with a trailing slash. The checks and test
-      # jobs run this same step: keep the two copies identical.
+      # jobs of ci.yml and the job of load-smoke.yml run this same step: keep the
+      # three copies identical.
       - name: Pull Docker Hub images through mirror.gcr.io
         env:
           MIRROR: https://mirror.gcr.io
