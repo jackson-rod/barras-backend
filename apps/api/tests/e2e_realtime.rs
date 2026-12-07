@@ -82,32 +82,40 @@ impl Node {
     }
 }
 
-/// A client of `node`, authenticated with [`TOKEN`] and resuming after `last_event_id`, once the
-/// node's subscription is up: until then the gateway closes every new socket with 1013.
-async fn connect(node: &Node, last_event_id: Option<EventId>) -> WebSocketClient {
-    let mut auth = json!({ "type": "auth", "token": TOKEN });
-    if let Some(id) = last_event_id {
-        auth["lastEventId"] = json!(id.to_string());
-    }
+/// A client of the gateway at `url` that sent `auth`, and the first frame the gateway answered it
+/// with, once the node's subscription is up: until then the gateway closes every new socket with
+/// 1013, so the client tries again, less and less often, since the limit on upgrades counts
+/// each try.
+async fn admitted(url: &str, auth: &Value) -> (WebSocketClient, Value) {
     let deadline = Instant::now() + SOON;
+    let mut pause = Duration::from_millis(20);
     loop {
-        let mut client = WebSocketClient::connect(&node.url).await;
-        client.send_json(&auth).await;
+        let mut client = WebSocketClient::connect(url).await;
+        client.send_json(auth).await;
         match client.next_json_or_close(SOON).await {
-            Received::Json(ready) => {
-                assert_eq!(ready["type"], "ready", "{ready}");
-                return client;
-            }
+            Received::Json(answer) => return (client, answer),
             Received::Close(close) => {
                 assert_eq!(close.code, 1013, "{close:?}");
                 assert!(
                     Instant::now() < deadline,
                     "the node's subscription was not up within {SOON:?}"
                 );
-                tokio::time::sleep(Duration::from_millis(20)).await;
+                tokio::time::sleep(pause).await;
+                pause = (pause * 2).min(Duration::from_secs(1));
             }
         }
     }
+}
+
+/// A client of `node`, authenticated with [`TOKEN`] and resuming after `last_event_id`.
+async fn connect(node: &Node, last_event_id: Option<EventId>) -> WebSocketClient {
+    let mut auth = json!({ "type": "auth", "token": TOKEN });
+    if let Some(id) = last_event_id {
+        auth["lastEventId"] = json!(id.to_string());
+    }
+    let (client, ready) = admitted(&node.url, &auth).await;
+    assert_eq!(ready["type"], "ready", "{ready}");
+    client
 }
 
 /// Appends an event of `kind` to `user`'s history through the adapter, which tells every node;
@@ -153,5 +161,26 @@ async fn an_event_published_reaches_the_client_and_a_reconnect_with_its_id_gets_
     let live = publish(&events, alice, "goal.created").await;
     assert_eq!(id_of(&resumed.next_json(SOON).await), live.to_string());
     resumed.close().await;
+    node.stop().await;
+}
+
+#[tokio::test]
+async fn a_last_event_id_the_history_no_longer_holds_gets_resync_then_the_events_after_it() {
+    let container = ValkeyContainer::start().await;
+    let valkey = valkey_of(&container);
+    let events = valkey.event_log();
+    let alice = UserId::generate();
+    let node = Node::start(&valkey, alice).await;
+    let stale = publish(&events, alice, "goal.updated").await;
+    publish(&events, alice, "budget.updated").await;
+    // What `XADD … MAXLEN ~ 1000` does once a thousand more events have come: the oldest go.
+    container.cli(&["XTRIM", &format!("barras:rt:user:{alice}"), "MAXLEN", "1"]);
+
+    let mut client = connect(&node, Some(stale)).await;
+
+    assert_eq!(client.next_json(SOON).await["type"], "resync");
+    let next = publish(&events, alice, "plan.changed").await;
+    assert_eq!(id_of(&client.next_json(SOON).await), next.to_string());
+    client.close().await;
     node.stop().await;
 }
