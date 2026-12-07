@@ -14,8 +14,8 @@ use crate::ports::FeedEvent;
 use crate::session::{Admission, Ending, Timings};
 use crate::tests::fake_socket::{FakeClient, start_session};
 use crate::tests::fakes::{
-    ALICE, ALICE_EXPIRES_IN, EmptyHistory, FakeFeed, FakeLimiter, Fixture, LimiterAnswer, NoQuotes,
-    Users, now,
+    ALICE, ALICE_EXPIRES_IN, EmptyHistory, FakeFeed, FakeLimiter, FakeQuotes, Fixture,
+    LimiterAnswer, Users, now,
 };
 
 const CLOSE_GRACE: Duration = Timings::SPEC.close_grace;
@@ -198,7 +198,7 @@ async fn a_registry_that_holds_the_metrics_already_refuses_a_second_gateway() {
             verifier: std::sync::Arc::new(users.verifier(ALICE_EXPIRES_IN)),
             clock: std::sync::Arc::new(barras_kernel::FixedClock::new(now())),
             history: std::sync::Arc::new(EmptyHistory),
-            quotes: std::sync::Arc::new(NoQuotes),
+            quotes: FakeQuotes::new(),
             limiter: FakeLimiter::new(LimiterAnswer::Allow),
         }
     };

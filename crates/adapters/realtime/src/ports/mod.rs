@@ -44,6 +44,17 @@ impl PortError {
     pub fn is_unavailable(&self) -> bool {
         matches!(self, Self::Unavailable(_))
     }
+
+    /// Logs the failure with `message` and its cause: a warning when what the port reaches was
+    /// unavailable, which passes, and an error otherwise.
+    pub(crate) fn log(&self, message: &'static str) {
+        let cause = self.source().map(ToString::to_string);
+        if self.is_unavailable() {
+            tracing::warn!(error = %self, cause, "{message}");
+        } else {
+            tracing::error!(error = %self, cause, "{message}");
+        }
+    }
 }
 
 #[cfg(test)]

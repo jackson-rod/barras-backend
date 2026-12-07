@@ -2,6 +2,7 @@
 
 use std::net::IpAddr;
 use std::num::NonZeroUsize;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -11,6 +12,7 @@ use prometheus::{Registry, TextEncoder};
 use thiserror::Error;
 use time::OffsetDateTime;
 use tokio::sync::mpsc;
+use tokio::sync::mpsc::error::SendError;
 
 use crate::gateway::{Gateway, Ports};
 use crate::ports::{
@@ -154,33 +156,124 @@ impl EventHistory for EmptyHistory {
     }
 }
 
-/// Quotes of no instrument.
-pub(crate) struct NoQuotes;
+/// The latest quotes of the instruments a test gives them, which can fail as told, and remember
+/// each call.
+pub(crate) struct FakeQuotes {
+    known: Mutex<Vec<Tick>>,
+    failing: Mutex<bool>,
+    calls: Mutex<Vec<Vec<String>>>,
+}
+
+impl FakeQuotes {
+    /// Quotes of no instrument.
+    pub(crate) fn new() -> Arc<Self> {
+        Arc::new(Self {
+            known: Mutex::new(Vec::new()),
+            failing: Mutex::new(false),
+            calls: Mutex::new(Vec::new()),
+        })
+    }
+
+    /// Makes `tick` its instrument's latest quote.
+    pub(crate) fn know(&self, tick: Tick) {
+        let mut known = self.known.lock().unwrap();
+        known.retain(|held| held.symbol != tick.symbol);
+        known.push(tick);
+    }
+
+    /// Makes every call fail as Valkey being down does.
+    pub(crate) fn fail(&self) {
+        *self.failing.lock().unwrap() = true;
+    }
+
+    /// The symbols of each call, in order.
+    pub(crate) fn calls(&self) -> Vec<Vec<String>> {
+        self.calls.lock().unwrap().clone()
+    }
+}
 
 #[async_trait]
-impl Quotes for NoQuotes {
+impl Quotes for FakeQuotes {
     async fn quotes(&self, symbols: &[&str]) -> Result<Vec<Option<Tick>>, PortError> {
-        Ok(vec![None; symbols.len()])
+        let asked = symbols.iter().map(|symbol| (*symbol).to_owned()).collect();
+        self.calls.lock().unwrap().push(asked);
+        if *self.failing.lock().unwrap() {
+            return Err(PortError::unavailable(NoAnswer));
+        }
+        let known = self.known.lock().unwrap();
+        Ok(symbols
+            .iter()
+            .map(|symbol| known.iter().find(|tick| tick.symbol == *symbol).cloned())
+            .collect())
+    }
+}
+
+/// A tick of `symbol` at `price`, made at [`now`] and `after` later.
+pub(crate) fn tick(symbol: &str, price: &str, after: Duration) -> Tick {
+    Tick {
+        symbol: symbol.to_owned(),
+        at: now() + after,
+        data: serde_json::json!({ "price": price }),
     }
 }
 
 /// A feed that yields what the test sends it, and ends once the test drops its sender.
 pub(crate) struct FakeFeed {
     events: mpsc::UnboundedReceiver<FeedEvent>,
+    /// How many times the gateway asked for an event: once more than the events it has read.
+    asked: Arc<AtomicUsize>,
 }
 
 impl FakeFeed {
     /// The feed, as the gateway takes it, and the sender of its events.
-    pub(crate) fn open() -> (Box<dyn EventFeed>, mpsc::UnboundedSender<FeedEvent>) {
+    pub(crate) fn open() -> (Box<dyn EventFeed>, FeedSender) {
         let (sender, events) = mpsc::unbounded_channel();
-        (Box::new(Self { events }), sender)
+        let asked = Arc::new(AtomicUsize::new(0));
+        let feed = Self {
+            events,
+            asked: asked.clone(),
+        };
+        let sender = FeedSender {
+            sender,
+            sent: AtomicUsize::new(0),
+            asked,
+        };
+        (Box::new(feed), sender)
     }
 }
 
 #[async_trait]
 impl EventFeed for FakeFeed {
     async fn next(&mut self) -> Option<FeedEvent> {
+        self.asked.fetch_add(1, Ordering::SeqCst);
         self.events.recv().await
+    }
+}
+
+/// The test's end of a [`FakeFeed`]: dropping it ends the feed.
+pub(crate) struct FeedSender {
+    sender: mpsc::UnboundedSender<FeedEvent>,
+    sent: AtomicUsize,
+    asked: Arc<AtomicUsize>,
+}
+
+impl FeedSender {
+    pub(crate) fn send(&self, event: FeedEvent) -> Result<(), SendError<FeedEvent>> {
+        self.sender.send(event)?;
+        self.sent.fetch_add(1, Ordering::SeqCst);
+        Ok(())
+    }
+
+    /// Waits until the gateway has read every event sent so far, and dealt with each: it asks
+    /// for the next one only then.
+    pub(crate) async fn read(&self) {
+        for _ in 0..10_000 {
+            if self.asked.load(Ordering::SeqCst) > self.sent.load(Ordering::SeqCst) {
+                return;
+            }
+            tokio::task::yield_now().await;
+        }
+        panic!("the gateway did not read the feed's events");
     }
 }
 
@@ -190,9 +283,10 @@ pub(crate) struct Fixture {
     pub(crate) registry: Registry,
     pub(crate) clock: Arc<FixedClock>,
     pub(crate) limiter: Arc<FakeLimiter>,
+    pub(crate) quotes: Arc<FakeQuotes>,
     pub(crate) gateway: Gateway,
     /// Sends the feed's events; the feed has said `Subscribed` already.
-    pub(crate) feed: mpsc::UnboundedSender<FeedEvent>,
+    pub(crate) feed: FeedSender,
 }
 
 impl Fixture {
@@ -216,11 +310,12 @@ impl Fixture {
         let users = Users::new();
         let clock = Arc::new(FixedClock::new(now()));
         let limiter = FakeLimiter::new(LimiterAnswer::Allow);
+        let quotes = FakeQuotes::new();
         let ports = Ports {
             verifier: Arc::new(users.verifier(alice_expires_in)),
             clock: clock.clone(),
             history: Arc::new(EmptyHistory),
-            quotes: Arc::new(NoQuotes),
+            quotes: quotes.clone(),
             limiter: limiter.clone(),
         };
         let registry = Registry::new();
@@ -232,6 +327,7 @@ impl Fixture {
             registry,
             clock,
             limiter,
+            quotes,
             gateway,
             feed: sender,
         }
@@ -247,6 +343,23 @@ impl Fixture {
     pub(crate) fn closes(&self, code: &str) -> u64 {
         let series = format!(r#"realtime_closes_total{{code="{code}"}}"#);
         self.sample(&series).parse().unwrap()
+    }
+
+    /// How many events of `kind` the metrics count as sent.
+    pub(crate) fn sent(&self, kind: &str) -> u64 {
+        let series = format!(r#"realtime_events_sent_total{{type="{kind}"}}"#);
+        self.sample(&series).parse().unwrap()
+    }
+
+    /// How many ticks the metrics count as superseded before a connection was sent them.
+    pub(crate) fn ticks_dropped(&self) -> u64 {
+        self.sample("realtime_ticks_dropped_total").parse().unwrap()
+    }
+
+    /// Hands `event` to the gateway's feed, and waits until the gateway has dealt with it.
+    pub(crate) async fn publish(&self, event: FeedEvent) {
+        self.feed.send(event).unwrap();
+        self.feed.read().await;
     }
 
     /// The value of the sample `series`, as the text format writes it.

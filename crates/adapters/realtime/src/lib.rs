@@ -33,10 +33,22 @@
 //! - A client sends [`ClientFrame`]s, and receives envelopes, `{ id, type, ts, data }`: the
 //!   events the gateway makes itself ([`RealtimeEvent`]), and the user's own
 //!   ([`UserEventFrame`]).
+//! - `subscribe` joins `market:{symbol}` and `trends`, all of a frame's channels or none: a name
+//!   no client can ask for, or a symbol without a latest quote, is `UNKNOWN_CHANNEL`, and more
+//!   than 50 market channels `TOO_MANY_CHANNELS`, without a close. The quotes are asked once a
+//!   frame, for its new symbols; quotes that cannot be read refuse it as `UNKNOWN_CHANNEL` too,
+//!   since the error names no symbol. `unsubscribe` leaves channels.
+//! - A new channel sends its current value first: the instrument's newest tick from the node's
+//!   slot, or else the latest quote the check read; the newest trend, when the node has one.
+//!   Then each connection sends at most one tick a second per instrument, always the newest, and
+//!   each trend as it comes, the newest when the connection was busy: the node keeps one
+//!   latest-value slot per instrument and one for the trends, which a slow connection only skips.
+//!   Ticks and trends are never replayed.
 //! - On shutdown each socket gets `Close(1001)`, and up to 2 seconds for its answer.
 //!
-//! Its metrics are `realtime_connections_open` and `realtime_closes_total`, by `code`: the code
-//! the gateway closed with, `client` or `lost`.
+//! Its metrics are `realtime_connections_open`; `realtime_closes_total`, by `code`: the code the
+//! gateway closed with, `client` or `lost`; `realtime_events_sent_total`, by `type`; and
+//! `realtime_ticks_dropped_total`, the ticks superseded before a connection was sent them.
 
 // Taken for its features, not code; named so that cargo never reports it as an unused dependency.
 use workspace_hack as _;
@@ -45,8 +57,10 @@ mod channels;
 mod close;
 mod description;
 mod events;
+mod follow;
 mod frames;
 mod gateway;
+mod market;
 mod metrics;
 pub mod ports;
 mod session;

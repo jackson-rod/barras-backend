@@ -2,7 +2,7 @@
 //! over, beside the HTTP adapter's: nothing is global, and every label takes bounded values
 //! (ADR-0029).
 
-use prometheus::{IntCounterVec, IntGauge, Opts, Registry};
+use prometheus::{IntCounter, IntCounterVec, IntGauge, Opts, Registry};
 use thiserror::Error;
 
 use crate::close::CloseReason;
@@ -20,15 +20,49 @@ const LOST: &str = "lost";
 #[error("the realtime gateway's metrics could not be registered")]
 pub struct MetricsError(#[source] prometheus::Error);
 
-/// The sessions open, and how they ended.
+/// The type of an event a session sent, as its metric counts it. A user's events are counted
+/// under one value, since their producers choose their types.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum EventType {
+    Ready,
+    Error,
+    Resync,
+    Tick,
+    Trend,
+}
+
+impl EventType {
+    const ALL: [Self; 5] = [
+        Self::Ready,
+        Self::Error,
+        Self::Resync,
+        Self::Tick,
+        Self::Trend,
+    ];
+
+    const fn label(self) -> &'static str {
+        match self {
+            Self::Ready => "ready",
+            Self::Error => "error",
+            Self::Resync => "resync",
+            Self::Tick => "tick",
+            Self::Trend => "trend",
+        }
+    }
+}
+
+/// The sessions open, how they ended, the events they sent and the ticks they skipped.
 #[derive(Debug, Clone)]
 pub(crate) struct GatewayMetrics {
     open: IntGauge,
     closes: IntCounterVec,
+    sent: IntCounterVec,
+    ticks_dropped: IntCounter,
 }
 
 impl GatewayMetrics {
-    /// Registers `realtime_connections_open` and `realtime_closes_total` in `registry`.
+    /// Registers `realtime_connections_open`, `realtime_closes_total`,
+    /// `realtime_events_sent_total` and `realtime_ticks_dropped_total` in `registry`.
     pub(crate) fn register(registry: &Registry) -> Result<Self, MetricsError> {
         let open = IntGauge::new(
             "realtime_connections_open",
@@ -45,13 +79,34 @@ impl GatewayMetrics {
             &["code"],
         )
         .map_err(MetricsError)?;
-        registry
-            .register(Box::new(open.clone()))
-            .map_err(MetricsError)?;
-        registry
-            .register(Box::new(closes.clone()))
-            .map_err(MetricsError)?;
-        let metrics = Self { open, closes };
+        let sent = IntCounterVec::new(
+            Opts::new(
+                "realtime_events_sent_total",
+                "Events sent to websocket clients, by type: `user` for every event of a user.",
+            ),
+            &["type"],
+        )
+        .map_err(MetricsError)?;
+        let ticks_dropped = IntCounter::new(
+            "realtime_ticks_dropped_total",
+            "Ticks superseded by a newer one of their instrument before a connection that follows \
+             it was sent them.",
+        )
+        .map_err(MetricsError)?;
+        for collector in [
+            Box::new(open.clone()) as Box<dyn prometheus::core::Collector>,
+            Box::new(closes.clone()),
+            Box::new(sent.clone()),
+            Box::new(ticks_dropped.clone()),
+        ] {
+            registry.register(collector).map_err(MetricsError)?;
+        }
+        let metrics = Self {
+            open,
+            closes,
+            sent,
+            ticks_dropped,
+        };
         // Every series from the start, at 0, so that a rate over one is never missing.
         for label in labels() {
             metrics
@@ -59,7 +114,30 @@ impl GatewayMetrics {
                 .get_metric_with_label_values(&[&label])
                 .map_err(MetricsError)?;
         }
+        for kind in EventType::ALL {
+            metrics
+                .sent
+                .get_metric_with_label_values(&[kind.label()])
+                .map_err(MetricsError)?;
+        }
         Ok(metrics)
+    }
+
+    /// Counts an event of `kind` sent. A failure is logged and dropped, as in
+    /// [`ended`](Self::ended).
+    pub(crate) fn sent(&self, kind: EventType) {
+        let counted = self
+            .sent
+            .get_metric_with_label_values(&[kind.label()])
+            .map(|counter| counter.inc());
+        if let Err(error) = counted {
+            tracing::warn!(error = %error, "a realtime event sent could not be counted");
+        }
+    }
+
+    /// Counts `count` ticks superseded before a connection was sent them.
+    pub(crate) fn ticks_dropped(&self, count: u64) {
+        self.ticks_dropped.inc_by(count);
     }
 
     /// Counts a session as open until the value it returns is dropped, a panic included.

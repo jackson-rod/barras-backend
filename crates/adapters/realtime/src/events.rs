@@ -6,6 +6,7 @@
 
 use std::num::NonZeroU8;
 
+use axum::extract::ws::Utf8Bytes;
 use serde::{Serialize, Serializer};
 use serde_json::Value;
 use time::format_description::well_known::Iso8601;
@@ -14,6 +15,7 @@ use time::{OffsetDateTime, UtcOffset};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
+use crate::metrics::EventType;
 use crate::ports::{StoredEvent, Tick, Trend};
 
 /// RFC 3339 as ISO 8601 writes it in UTC, `2026-11-28T17:00:00.123Z`: always three digits of
@@ -290,6 +292,28 @@ impl RealtimeEvent {
     /// The frame's text.
     pub fn encode(&self) -> Result<String, serde_json::Error> {
         serde_json::to_string(self)
+    }
+
+    /// The event's type, as the gateway's metrics count it.
+    pub(crate) fn event_type(&self) -> EventType {
+        match self {
+            Self::Ready(_) => EventType::Ready,
+            Self::Error(_) => EventType::Error,
+            Self::Resync(_) => EventType::Resync,
+            Self::Tick(_) => EventType::Tick,
+            Self::Trend(_) => EventType::Trend,
+        }
+    }
+}
+
+/// The text of `event`, ready to send, or `None`, logged, when it cannot be written.
+pub(crate) fn written(event: impl Into<RealtimeEvent>) -> Option<Utf8Bytes> {
+    match event.into().encode() {
+        Ok(text) => Some(Utf8Bytes::from(text)),
+        Err(error) => {
+            tracing::error!(error = %error, "a realtime event could not be written");
+            None
+        }
     }
 }
 

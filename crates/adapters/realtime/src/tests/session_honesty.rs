@@ -13,7 +13,7 @@ use tokio_tungstenite::tungstenite::error::{CapacityError, ProtocolError};
 use crate::close::CloseReason;
 use crate::session::{Admission, Ending, Timings};
 use crate::tests::fake_socket::{FakeClient, start_session};
-use crate::tests::fakes::{ALICE, Fixture};
+use crate::tests::fakes::{ALICE, Fixture, tick};
 
 const PING_EVERY: Duration = Timings::SPEC.ping_every;
 const IDLE: Duration = Timings::SPEC.idle;
@@ -204,6 +204,7 @@ async fn a_frame_it_can_read_starts_the_count_again() {
 #[tokio::test(start_paused = true)]
 async fn a_channel_it_cannot_join_is_answered_with_its_code_and_the_socket_stays() {
     let fixture = Fixture::new().await;
+    fixture.quotes.know(tick("BTC-COP", "412", Duration::ZERO));
     let (mut client, session, _start) = authenticated(&fixture).await;
     let fifty_one: Vec<String> = (0..51).map(|n| format!("market:S{n}")).collect();
 
@@ -215,6 +216,7 @@ async fn a_channel_it_cannot_join_is_answered_with_its_code_and_the_socket_stays
     assert_eq!(error_code(&client.next_json().await), "TOO_MANY_CHANNELS");
 
     client.send_json(json!({ "type": "subscribe", "channels": ["market:BTC-COP", "trends"] }));
+    assert_eq!(client.next_json().await["type"], "tick");
     client.send_json(json!({ "type": "unsubscribe", "channels": ["trends"] }));
 
     assert_eq!(probe(&mut client).await, "MALFORMED_FRAME");

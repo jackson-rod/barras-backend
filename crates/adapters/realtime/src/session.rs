@@ -1,11 +1,13 @@
 //! One client's session, from the upgrade to the close (spec §6.2 to §6.8): the handshake by the
 //! first frame, the re-authentication that moves the token's expiry, and the close at that
 //! expiry; the pings, and the close of a silent socket; the close of one that sends a frame over
-//! the limit, or three frames in a row it cannot read; the channels the client asks for; the
-//! close when the node shuts down (§6.9).
+//! the limit, or three frames in a row it cannot read; the channels the client asks for, and the
+//! ticks and trends they carry (§6.4, §6.5); the close when the node shuts down (§6.9).
 
 use std::error::Error as _;
+use std::future::poll_fn;
 use std::sync::Arc;
+use std::task::Poll;
 use std::time::Duration;
 
 use async_trait::async_trait;
@@ -16,14 +18,20 @@ use time::OffsetDateTime;
 use tokio::time::{Instant, sleep_until, timeout};
 use tokio_tungstenite::tungstenite;
 
-use crate::channels::Channels;
+use crate::channels::{Channel, Channels};
 use crate::close::CloseReason;
-use crate::events::{ErrorEvent, ReadyEvent, RealtimeErrorCode, RealtimeEvent};
+use crate::events::{ErrorEvent, ReadyEvent, RealtimeErrorCode, RealtimeEvent, TickEvent, written};
+use crate::follow::Follow;
 use crate::frames::{AccessToken, ClientFrame, MalformedFrame};
 use crate::gateway::Shared;
+use crate::metrics::EventType;
+use crate::ports::Tick;
 
 /// How many unreadable frames in a row close the socket (spec §6.8).
 const MOST_MALFORMED_IN_A_ROW: u8 = 3;
+
+/// The least time between two ticks of one instrument on one connection (spec §6.5).
+const TICK_SPACING: Duration = Duration::from_secs(1);
 
 /// How long the session's steps may take.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -122,7 +130,8 @@ pub(crate) struct Session<S> {
     next_ping: Instant,
     /// Unreadable frames since the last one the session could read.
     malformed_in_a_row: u8,
-    channels: Channels,
+    /// The channels the client asked for, each with the node's slot it follows.
+    channels: Channels<Follow>,
 }
 
 impl<S: Socket> Session<S> {
@@ -166,6 +175,7 @@ impl<S: Socket> Session<S> {
                 () = self.shared.shutdown.cancelled() => Flow::Close(CloseReason::GoingAway),
                 () = &mut timer => self.on_deadline().await,
                 message = self.socket.recv() => self.on_message(message).await,
+                () = changed(&mut self.channels) => self.send_followed().await,
             };
             match flow {
                 Flow::Continue => {}
@@ -176,14 +186,20 @@ impl<S: Socket> Session<S> {
     }
 
     /// When the session next has something to do on its own: refuse a late handshake, close at
-    /// the token's expiry or after the client's silence, or ping.
+    /// the token's expiry or after the client's silence, ping, or send a tick held back.
     fn deadline(&self) -> Instant {
+        let now = Instant::now();
         let silent_at = self.heard_at + self.shared.timings.idle;
         let own = match self.phase {
             Phase::Handshake { deadline } => Some(deadline),
             Phase::Ready { expiry, .. } => expiry,
         };
+        let followed = self
+            .channels
+            .values()
+            .filter_map(|follow| follow.wakes_at(now));
         own.into_iter()
+            .chain(followed)
             .fold(self.next_ping.min(silent_at), Instant::min)
     }
 
@@ -209,12 +225,12 @@ impl<S: Socket> Session<S> {
         }
         if now >= self.next_ping {
             self.next_ping = now + self.shared.timings.ping_every;
-            return self
-                .send(Message::Ping(Bytes::new()))
-                .await
-                .then(Flow::Continue);
+            let sent = self.send(Message::Ping(Bytes::new())).await;
+            if sent != Sent::Yes {
+                return sent.then(Flow::Continue);
+            }
         }
-        Flow::Continue
+        self.send_followed().await
     }
 
     async fn on_message(&mut self, message: Option<Result<Message, axum::Error>>) -> Flow {
@@ -247,15 +263,92 @@ impl<S: Socket> Session<S> {
             (Phase::Ready { user, .. }, Ok(frame)) => (user, frame),
         };
         self.malformed_in_a_row = 0;
-        let changed = match frame {
-            ClientFrame::Auth { token, .. } => return self.reauthenticate(user, token).await,
-            ClientFrame::Subscribe { channels } => self.channels.subscribe(&channels),
-            ClientFrame::Unsubscribe { channels } => self.channels.unsubscribe(&channels),
-        };
-        match changed {
-            Ok(()) => Flow::Continue,
-            Err(code) => self.send_error(code).await.then(Flow::Continue),
+        match frame {
+            ClientFrame::Auth { token, .. } => self.reauthenticate(user, token).await,
+            ClientFrame::Subscribe { channels } => self.subscribe(&channels).await,
+            ClientFrame::Unsubscribe { channels } => match self.channels.unsubscribe(&channels) {
+                Ok(()) => Flow::Continue,
+                Err(code) => self.send_error(code).await.then(Flow::Continue),
+            },
         }
+    }
+
+    /// Joins the channels `names` names, all or none, each sending its current value first: the
+    /// instrument's newest tick, from the node's slot or else from the quotes, and the newest
+    /// trend when the node has one. The quotes are asked once for every new symbol, and one
+    /// without a latest quote is unknown; so is every symbol of the frame when the quotes cannot
+    /// be asked, since the error names no symbol.
+    async fn subscribe(&mut self, names: &[String]) -> Flow {
+        let joining = match self.channels.to_join(names) {
+            Ok(joining) => joining,
+            Err(code) => return self.send_error(code).await.then(Flow::Continue),
+        };
+        let quotes = match quotes_of(&self.shared, &joining).await {
+            Lookup::Found(quotes) => quotes,
+            Lookup::Unknown => {
+                return self
+                    .send_error(RealtimeErrorCode::UnknownChannel)
+                    .await
+                    .then(Flow::Continue);
+            }
+            Lookup::Interrupted => return Flow::Close(CloseReason::GoingAway),
+        };
+        let mut quotes = quotes.into_iter();
+        for channel in joining {
+            let (slot, spacing, kind) = match &channel {
+                Channel::Market(symbol) => (
+                    self.shared.market.instrument(symbol),
+                    TICK_SPACING,
+                    EventType::Tick,
+                ),
+                Channel::Trends => (
+                    self.shared.market.trends(),
+                    Duration::ZERO,
+                    EventType::Trend,
+                ),
+            };
+            let quote = channel.symbol().and_then(|_| quotes.next());
+            let (follow, current) = Follow::begin(slot, spacing);
+            self.channels.join(channel, follow);
+            let first = match (current, quote) {
+                (Some(frame), _) => Some(frame.text.clone()),
+                (None, Some(tick)) => written(TickEvent::of(&tick)),
+                (None, None) => None,
+            };
+            if let Some(text) = first {
+                let sent = self.send_frame(kind, text).await;
+                if sent != Sent::Yes {
+                    return sent.then(Flow::Continue);
+                }
+            }
+        }
+        Flow::Continue
+    }
+
+    /// Sends every followed value that is due: the newest of each slot whose follow may send.
+    async fn send_followed(&mut self) -> Flow {
+        let now = Instant::now();
+        let due: Vec<_> = self
+            .channels
+            .iter_mut()
+            .filter_map(|(channel, follow)| {
+                let kind = match channel {
+                    Channel::Market(_) => EventType::Tick,
+                    Channel::Trends => EventType::Trend,
+                };
+                follow.take(now).map(|outgoing| (kind, outgoing))
+            })
+            .collect();
+        for (kind, outgoing) in due {
+            if kind == EventType::Tick {
+                self.shared.metrics.ticks_dropped(outgoing.superseded);
+            }
+            let sent = self.send_frame(kind, outgoing.frame.text.clone()).await;
+            if sent != Sent::Yes {
+                return sent.then(Flow::Continue);
+            }
+        }
+        Flow::Continue
     }
 
     /// Answers a frame the session cannot read with `MALFORMED_FRAME`, which never quotes it;
@@ -326,13 +419,21 @@ impl<S: Socket> Session<S> {
 
     /// Sends `event`. One that cannot be written is logged and left out.
     async fn send_event(&mut self, event: impl Into<RealtimeEvent>) -> Sent {
-        match event.into().encode() {
-            Ok(text) => self.send(Message::text(text)).await,
-            Err(error) => {
-                tracing::error!(error = %error, "a realtime event could not be written");
-                Sent::Yes
-            }
+        let event = event.into();
+        let kind = event.event_type();
+        match written(event) {
+            Some(text) => self.send_frame(kind, text).await,
+            None => Sent::Yes,
         }
+    }
+
+    /// Sends the frame `text`, an event of `kind`, which is counted once it went out.
+    async fn send_frame(&mut self, kind: EventType, text: Utf8Bytes) -> Sent {
+        let sent = self.send(Message::Text(text)).await;
+        if sent == Sent::Yes {
+            self.shared.metrics.sent(kind);
+        }
+        sent
     }
 
     /// Sends `message`, for as long as the client may stay silent at most, and until the node
@@ -399,6 +500,64 @@ impl Sent {
             Self::Interrupted => Flow::Close(CloseReason::GoingAway),
         }
     }
+}
+
+/// What the quotes answered a subscription.
+enum Lookup {
+    /// The latest quote of each symbol, in order.
+    Found(Vec<Tick>),
+    /// A symbol has none, or the quotes could not say.
+    Unknown,
+    /// The node shut down meanwhile.
+    Interrupted,
+}
+
+/// The latest quote of each market channel of `joining`, in their order, from one call: the
+/// call is not made for a frame without one.
+async fn quotes_of(shared: &Shared, joining: &[Channel]) -> Lookup {
+    let symbols: Vec<&str> = joining
+        .iter()
+        .filter_map(Channel::symbol)
+        .map(|symbol| symbol.as_str())
+        .collect();
+    if symbols.is_empty() {
+        return Lookup::Found(Vec::new());
+    }
+    let asked = tokio::select! {
+        biased;
+        () = shared.shutdown.cancelled() => return Lookup::Interrupted,
+        asked = shared.ports.quotes.quotes(&symbols) => asked,
+    };
+    match asked {
+        Ok(quotes) if quotes.len() == symbols.len() => quotes
+            .into_iter()
+            .collect::<Option<Vec<Tick>>>()
+            .map_or(Lookup::Unknown, Lookup::Found),
+        Ok(_) => {
+            tracing::error!("the quotes answered a list of another length than asked");
+            Lookup::Unknown
+        }
+        Err(error) => {
+            error.log("the latest quotes could not be read");
+            Lookup::Unknown
+        }
+    }
+}
+
+/// Resolves once a slot the session follows has a value that may go out now.
+async fn changed(channels: &mut Channels<Follow>) {
+    poll_fn(|cx| {
+        let mut changed = false;
+        for (_, follow) in channels.iter_mut() {
+            changed |= follow.poll_changed(cx).is_ready();
+        }
+        if changed {
+            Poll::Ready(())
+        } else {
+            Poll::Pending
+        }
+    })
+    .await;
 }
 
 /// Whether `error` is tungstenite's refusal of a frame or a message over the limit, which axum

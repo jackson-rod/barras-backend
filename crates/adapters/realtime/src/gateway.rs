@@ -2,7 +2,6 @@
 //! an upgrade before it accepts it, what every session shares, and the close of every session
 //! on shutdown.
 
-use std::error::Error;
 use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
 use std::time::Duration;
@@ -19,6 +18,7 @@ use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
 use tokio_util::task::TaskTracker;
 
+use crate::market::Market;
 use crate::metrics::{GatewayMetrics, MetricsError};
 use crate::ports::{ConnectDecision, ConnectLimiter, EventFeed, EventHistory, FeedEvent, Quotes};
 use crate::session::{Admission, Session, Timings};
@@ -66,6 +66,8 @@ pub(crate) struct Shared {
     /// Cancelled when the node shuts down: every session then closes with 1001.
     pub(crate) shutdown: CancellationToken,
     pub(crate) metrics: GatewayMetrics,
+    /// The latest tick of each instrument and the latest trend, which the feed writes.
+    pub(crate) market: Market,
 }
 
 impl Gateway {
@@ -90,6 +92,7 @@ impl Gateway {
                 subscribed: watch::Sender::new(false),
                 shutdown: CancellationToken::new(),
                 metrics,
+                market: Market::new(),
             }),
         })
     }
@@ -116,7 +119,9 @@ impl Gateway {
                 Some(FeedEvent::Subscribed) => {
                     self.shared.subscribed.send_replace(true);
                 }
-                Some(_) => {}
+                Some(FeedEvent::Tick(tick)) => self.shared.market.publish_tick(&tick),
+                Some(FeedEvent::Trend(trend)) => self.shared.market.publish_trend(&trend),
+                Some(FeedEvent::UserEvent { .. }) => {}
                 None => break,
             }
         }
@@ -150,12 +155,7 @@ impl Gateway {
             Ok(ConnectDecision::Allowed) => Verdict::Upgrade(Admission::TryAgainLater),
             Ok(ConnectDecision::Limited { retry_after }) => Verdict::TooMany { retry_after },
             Err(error) => {
-                let cause = error.source().map(ToString::to_string);
-                if error.is_unavailable() {
-                    tracing::warn!(error = %error, cause, "the connection limit could not be checked");
-                } else {
-                    tracing::error!(error = %error, cause, "the connection limit could not be checked");
-                }
+                error.log("the connection limit could not be checked");
                 Verdict::Upgrade(Admission::TryAgainLater)
             }
         }
