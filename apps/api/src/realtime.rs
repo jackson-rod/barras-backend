@@ -106,7 +106,8 @@ pub(crate) fn description() -> RealtimeDescription {
 }
 
 /// The node's subscription: the adapter's fanout, each of its events the gateway's, and no other.
-/// Each `Subscribed` replays every connection, so the bridge adds none.
+/// Each `Subscribed` replays every connection, so the bridge adds none; a `Dropped` refuses new
+/// connections until the next.
 struct Feed(valkey::Fanout);
 
 #[async_trait]
@@ -233,6 +234,7 @@ fn feed_event(event: valkey::FanoutEvent) -> gateway::FeedEvent {
             id: event_id(id),
         },
         valkey::FanoutEvent::Subscribed => gateway::FeedEvent::Subscribed,
+        valkey::FanoutEvent::Dropped => gateway::FeedEvent::Dropped,
     }
 }
 
@@ -333,6 +335,7 @@ mod tests {
                 id: valkey::EventId::new(u64::MAX, 7),
             },
             valkey::FanoutEvent::Subscribed,
+            valkey::FanoutEvent::Dropped,
         ]
         .map(feed_event);
 
@@ -353,6 +356,7 @@ mod tests {
                     id: gateway::EventId::new(u64::MAX, 7),
                 },
                 gateway::FeedEvent::Subscribed,
+                gateway::FeedEvent::Dropped,
             ]
         );
     }

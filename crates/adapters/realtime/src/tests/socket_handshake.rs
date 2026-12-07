@@ -216,3 +216,39 @@ async fn a_request_that_is_no_upgrade_is_refused_before_the_limit_counts_it() {
     assert!(answer.starts_with("HTTP/1.1 400 "), "{answer}");
     assert_eq!(fixture.limiter.asked(), Vec::<IpAddr>::new());
 }
+
+#[tokio::test]
+async fn a_node_whose_subscription_dropped_refuses_new_sockets_until_it_is_back_and_keeps_the_open_ones()
+ {
+    let fixture = Fixture::new().await;
+    let url = serve(&fixture.gateway).await;
+    let mut open = WebSocketClient::connect(&url).await;
+    open.send_json(&auth(ALICE)).await;
+    assert_eq!(open.next_json(SOON).await["type"], "ready");
+
+    fixture.publish(crate::ports::FeedEvent::Dropped).await;
+
+    let mut refused = WebSocketClient::connect(&url).await;
+    assert_eq!(refused.next_close(SOON).await.code, 1013);
+    open.send_json(&auth(ALICE_LATER)).await;
+    assert_eq!(open.next_json(SOON).await["type"], "ready");
+    fixture.publish(crate::ports::FeedEvent::Subscribed).await;
+    let mut admitted = WebSocketClient::connect(&url).await;
+    admitted.send_json(&auth(BOB)).await;
+    assert_eq!(admitted.next_json(SOON).await["type"], "ready");
+    admitted.close().await;
+    open.close().await;
+}
+
+#[tokio::test]
+async fn a_node_whose_feed_ended_closes_its_open_sockets_with_1013() {
+    let Fixture { gateway, feed, .. } = Fixture::new().await;
+    let url = serve(&gateway).await;
+    let mut open = WebSocketClient::connect(&url).await;
+    open.send_json(&auth(ALICE)).await;
+    assert_eq!(open.next_json(SOON).await["type"], "ready");
+
+    drop(feed);
+
+    assert_eq!(open.next_close(SOON).await.code, 1013);
+}

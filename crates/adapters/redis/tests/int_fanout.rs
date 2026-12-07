@@ -1,6 +1,6 @@
 //! The node's subscription against a real Valkey, in a container of each test's own: each message
-//! of the three channels yielded once, a message it cannot read skipped, and the subscription back
-//! after a restart and after an outage longer than redis-rs's default retries.
+//! of the three channels yielded once, a message it cannot read skipped, and the subscription said
+//! to drop, then back, after a restart and after an outage longer than redis-rs's default retries.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)] // an integration test: a step that fails must fail the test
 
 use std::time::{Duration, Instant};
@@ -165,6 +165,10 @@ async fn back_after(outage: Duration) {
     // redis-rs's own.
     assert_eq!(
         next_within(&mut fanout, Duration::from_secs(4)).await,
+        Some(FanoutEvent::Dropped)
+    );
+    assert_eq!(
+        next_within(&mut fanout, Duration::from_secs(4)).await,
         Some(FanoutEvent::Subscribed)
     );
     assert!(started.elapsed() < Duration::from_secs(4));
@@ -192,7 +196,11 @@ async fn a_connection_that_stops_answering_is_made_again() {
     // without a FIN or a RST does; once it runs again, the old connection would work again too,
     // so only a new subscription says `Subscribed`.
     container.pause().await;
-    assert_eq!(next_within(&mut fanout, Duration::from_secs(7)).await, None);
+    // The fanout pings every five seconds and waits one for the answer.
+    assert_eq!(
+        next_within(&mut fanout, Duration::from_secs(7)).await,
+        Some(FanoutEvent::Dropped)
+    );
     container.unpause().await;
 
     assert_eq!(

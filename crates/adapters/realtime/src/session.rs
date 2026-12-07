@@ -191,6 +191,7 @@ impl<S: Socket> Session<S> {
             let flow = tokio::select! {
                 biased;
                 () = self.shared.shutdown.cancelled() => Flow::Close(CloseReason::GoingAway),
+                () = self.shared.feed_ended.cancelled() => Flow::Close(CloseReason::TryAgainLater),
                 () = &mut timer => self.on_deadline().await,
                 message = self.socket.recv() => self.on_message(message).await,
                 delivery = next_delivery(&mut self.inbox) => self.on_delivery(delivery).await,

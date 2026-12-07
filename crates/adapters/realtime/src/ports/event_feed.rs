@@ -31,6 +31,10 @@ pub enum FeedEvent {
     /// messages. Whatever was published meanwhile did not reach the node, so each connection is
     /// replayed from its baseline (spec §6.6; plan, refinement 1).
     Subscribed,
+    /// The subscription dropped: until the next [`Subscribed`](Self::Subscribed), nothing
+    /// published reaches the node, which refuses new connections with 1013 meanwhile; the open
+    /// ones stay, and are replayed once it is back (plan, refinement 3).
+    Dropped,
 }
 
 /// A tick of an instrument: its symbol, such as `BTC-COP`, the time of its quote, and the

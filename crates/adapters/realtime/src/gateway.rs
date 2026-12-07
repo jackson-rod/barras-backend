@@ -72,6 +72,9 @@ pub(crate) struct Shared {
     pub(crate) subscribed: watch::Sender<bool>,
     /// Cancelled when the node shuts down: every session then closes with 1001.
     pub(crate) shutdown: CancellationToken,
+    /// Cancelled when the node's subscription has ended for good: every session then closes with
+    /// 1013, since nothing reaches the node any more.
+    pub(crate) feed_ended: CancellationToken,
     pub(crate) metrics: GatewayMetrics,
     /// The latest tick of each instrument and the latest trend, which the feed writes.
     pub(crate) market: Market,
@@ -102,6 +105,7 @@ impl Gateway {
                 sessions: TaskTracker::new(),
                 subscribed: watch::Sender::new(false),
                 shutdown,
+                feed_ended: CancellationToken::new(),
                 metrics,
                 market: Market::new(),
                 users,
@@ -118,10 +122,11 @@ impl Gateway {
 
     /// Reads the node's subscription for as long as it lasts: it returns once the feed ends, or
     /// once [`shutdown`](Self::shutdown) is called. Until the feed's first
-    /// [`FeedEvent::Subscribed`], and once it has ended, every new connection is closed with
-    /// 1013, since the node could neither replay nor fan out to it. Each later `Subscribed`
-    /// replays every connection from where it stands: what was published while the subscription
-    /// was down never reached the node.
+    /// [`FeedEvent::Subscribed`], from each [`FeedEvent::Dropped`] to the next `Subscribed`, and
+    /// once the feed has ended, every new connection is closed with 1013, since the node could
+    /// neither replay nor fan out to it; the feed's end closes the open ones with 1013 too. Each
+    /// later `Subscribed` replays every connection from where it stands: what was published
+    /// while the subscription was down never reached the node.
     pub async fn run_feed(&self, mut feed: Box<dyn EventFeed>) {
         loop {
             let event = tokio::select! {
@@ -138,11 +143,15 @@ impl Gateway {
                 Some(FeedEvent::Tick(tick)) => self.shared.market.publish_tick(&tick),
                 Some(FeedEvent::Trend(trend)) => self.shared.market.publish_trend(&trend),
                 Some(FeedEvent::UserEvent { user, id }) => self.shared.users.notify(user, id),
+                Some(FeedEvent::Dropped) => {
+                    self.shared.subscribed.send_replace(false);
+                }
                 None => break,
             }
         }
         tracing::warn!("the node's subscription to the realtime events ended");
         self.shared.subscribed.send_replace(false);
+        self.shared.feed_ended.cancel();
     }
 
     /// Closes every session with 1001, each waiting up to 2 seconds for its client's answer, and

@@ -55,6 +55,10 @@ pub enum FanoutEvent {
     /// not reach this node, so each connection replays its user's stream from its baseline (spec
     /// §6.6, plan, refinement 1).
     Subscribed,
+    /// The subscription that was up dropped: Valkey's connection closed, or stopped answering
+    /// a `PING`. Until the next `Subscribed`, nothing published reaches this node (plan,
+    /// refinement 3).
+    Dropped,
 }
 
 /// The node's one subscription to `barras:rt:ticks`, `barras:rt:trends` and `barras:rt:user`, on
@@ -66,7 +70,7 @@ pub enum FanoutEvent {
 /// It connects and subscribes when [`next`](Self::next) is first awaited, and it must keep being
 /// awaited: at most [`CAPACITY`](Self::CAPACITY) messages wait for it in memory, and when more
 /// come it loses the oldest and says [`FanoutEvent::Subscribed`], so that every connection is
-/// replayed. Producers publish through [`Valkey::publish_tick`](crate::Valkey::publish_tick) and
+/// replayed. It says [`FanoutEvent::Dropped`] when a subscription that was up drops. Producers publish through [`Valkey::publish_tick`](crate::Valkey::publish_tick) and
 /// [`Valkey::publish_trend`](crate::Valkey::publish_trend), and through
 /// [`EventLog::append`](crate::EventLog::append) for a user's event.
 pub struct Fanout {
@@ -108,7 +112,9 @@ impl Fanout {
                     continue;
                 }
                 None if now >= self.next_ping => {
-                    self.ping().await;
+                    if let Some(dropped) = self.ping().await {
+                        return Some(dropped);
+                    }
                     continue;
                 }
                 _ => {}
@@ -133,8 +139,8 @@ impl Fanout {
     }
 
     /// Pings the connection, within the command's limit, and makes it again when no answer
-    /// comes.
-    async fn ping(&mut self) {
+    /// comes: the subscription has then dropped, which it answers.
+    async fn ping(&mut self) -> Option<FanoutEvent> {
         let ping = redis::cmd("PING");
         let answer = tokio::time::timeout(
             COMMAND_LIMIT,
@@ -142,7 +148,7 @@ impl Fanout {
         );
         if matches!(answer.await, Ok(Ok(_))) {
             self.next_ping = Instant::now() + PING_EVERY;
-            return;
+            return None;
         }
         tracing::warn!("the subscription to the realtime channels did not answer a PING");
         match connect(&self.client) {
@@ -150,10 +156,12 @@ impl Fanout {
                 self.subscription = subscription;
                 self.pushes = pushes;
                 self.next_attempt = Some(Instant::now());
+                Some(FanoutEvent::Dropped)
             }
             Err(error) => {
                 tracing::warn!(error = %error, "the subscription's connection could not be made again");
                 self.next_ping = Instant::now() + PING_EVERY;
+                None
             }
         }
     }
@@ -186,11 +194,12 @@ impl Fanout {
                 Some(FanoutEvent::Subscribed)
             }
             PushKind::Disconnection => {
-                if self.next_attempt.is_none() {
+                let was_up = self.next_attempt.is_none();
+                if was_up {
                     tracing::warn!("the subscription to the realtime channels dropped");
                 }
                 self.next_attempt = Some(Instant::now() + RESUBSCRIBE_AFTER);
-                None
+                was_up.then_some(FanoutEvent::Dropped)
             }
             _ => None,
         }
@@ -350,6 +359,34 @@ mod tests {
                 id: EventId::new(1_795_887_455_087, 2),
             })
         );
+    }
+
+    /// A fanout of a client that never connects: pushes are handed to it by the test.
+    fn unconnected() -> Fanout {
+        let url = crate::ValkeyUrl::parse("redis://127.0.0.1:1").unwrap();
+        crate::Valkey::new(&url).unwrap().fanout().unwrap()
+    }
+
+    fn push(kind: PushKind) -> PushInfo {
+        PushInfo {
+            kind,
+            data: Vec::new(),
+        }
+    }
+
+    #[tokio::test]
+    async fn the_drop_of_a_subscription_that_was_up_is_told_once() {
+        let mut fanout = unconnected();
+
+        let before_up = fanout.event_of(push(PushKind::Disconnection));
+        let up = fanout.event_of(push(PushKind::Subscribe));
+        let dropped = fanout.event_of(push(PushKind::Disconnection));
+        let again = fanout.event_of(push(PushKind::Disconnection));
+
+        assert_eq!(before_up, None);
+        assert_eq!(up, Some(FanoutEvent::Subscribed));
+        assert_eq!(dropped, Some(FanoutEvent::Dropped));
+        assert_eq!(again, None);
     }
 
     #[test]
