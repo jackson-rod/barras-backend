@@ -29,15 +29,17 @@ pub(crate) enum EventType {
     Resync,
     Tick,
     Trend,
+    User,
 }
 
 impl EventType {
-    const ALL: [Self; 5] = [
+    const ALL: [Self; 6] = [
         Self::Ready,
         Self::Error,
         Self::Resync,
         Self::Tick,
         Self::Trend,
+        Self::User,
     ];
 
     const fn label(self) -> &'static str {
@@ -47,6 +49,7 @@ impl EventType {
             Self::Resync => "resync",
             Self::Tick => "tick",
             Self::Trend => "trend",
+            Self::User => "user",
         }
     }
 }

@@ -22,6 +22,7 @@ use crate::market::Market;
 use crate::metrics::{GatewayMetrics, MetricsError};
 use crate::ports::{ConnectDecision, ConnectLimiter, EventFeed, EventHistory, FeedEvent, Quotes};
 use crate::session::{Admission, Session, Timings};
+use crate::user_events::UserEvents;
 
 /// The read buffer of each socket. tungstenite allocates it whole and keeps it, so 10,000
 /// sockets cost tens of megabytes with 4 KiB, against more than a gigabyte with its default of
@@ -68,6 +69,8 @@ pub(crate) struct Shared {
     pub(crate) metrics: GatewayMetrics,
     /// The latest tick of each instrument and the latest trend, which the feed writes.
     pub(crate) market: Market,
+    /// The hub of each user with a connection here, which the feed tells of their new events.
+    pub(crate) users: Arc<UserEvents>,
 }
 
 impl Gateway {
@@ -84,15 +87,18 @@ impl Gateway {
         registry: &Registry,
     ) -> Result<Self, MetricsError> {
         let metrics = GatewayMetrics::register(registry)?;
+        let shutdown = CancellationToken::new();
+        let users = UserEvents::new(ports.history.clone(), shutdown.clone());
         Ok(Self {
             shared: Arc::new(Shared {
                 ports,
                 timings,
                 sessions: TaskTracker::new(),
                 subscribed: watch::Sender::new(false),
-                shutdown: CancellationToken::new(),
+                shutdown,
                 metrics,
                 market: Market::new(),
+                users,
             }),
         })
     }
@@ -121,7 +127,7 @@ impl Gateway {
                 }
                 Some(FeedEvent::Tick(tick)) => self.shared.market.publish_tick(&tick),
                 Some(FeedEvent::Trend(trend)) => self.shared.market.publish_trend(&trend),
-                Some(FeedEvent::UserEvent { .. }) => {}
+                Some(FeedEvent::UserEvent { user, id }) => self.shared.users.notify(user, id),
                 None => break,
             }
         }

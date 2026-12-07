@@ -1,5 +1,6 @@
 //! Fakes of the gateway's ports, and the gateway built on them.
 
+use std::collections::HashMap;
 use std::net::IpAddr;
 use std::num::NonZeroUsize;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -11,13 +12,13 @@ use barras_kernel::{Entitlements, FixedClock, FixedTokens, Principal, Role, User
 use prometheus::{Registry, TextEncoder};
 use thiserror::Error;
 use time::OffsetDateTime;
-use tokio::sync::mpsc;
 use tokio::sync::mpsc::error::SendError;
+use tokio::sync::{Semaphore, mpsc};
 
 use crate::gateway::{Gateway, Ports};
 use crate::ports::{
     ConnectDecision, ConnectLimiter, EventFeed, EventHistory, EventId, FeedEvent, PortError,
-    Quotes, Replay, ReplayStart, Tick,
+    Quotes, Replay, ReplayStart, StoredEvent, Tick, UserEvent,
 };
 use crate::session::Timings;
 
@@ -134,26 +135,201 @@ impl ConnectLimiter for FakeLimiter {
     }
 }
 
-/// A history that holds nothing.
-pub(crate) struct EmptyHistory;
+/// A call the gateway made to the history.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum HistoryCall {
+    LastId(UserId),
+    Replay {
+        user: UserId,
+        start: ReplayStart,
+        max: usize,
+    },
+}
+
+/// Each user's events, in a stream that behaves as the Valkey adapter's does (plan, appendix
+/// A.2): ids in order, the oldest trimmed first, and a resync for a start older than the stream,
+/// newer than its last, from a stream made again, missing from it, or without a stream. It can
+/// fail, hold each replay until the test lets it go, and remembers every call.
+pub(crate) struct FakeHistory {
+    state: Mutex<HistoryState>,
+    /// When set, a replay answers the history as it was when asked, once a permit lets it.
+    held: Mutex<Option<Arc<Semaphore>>>,
+}
+
+#[derive(Default)]
+struct HistoryState {
+    streams: HashMap<UserId, Stream>,
+    calls: Vec<HistoryCall>,
+    failing: bool,
+    /// The milliseconds of the last id made.
+    ms: u64,
+}
+
+struct Stream {
+    entries: Vec<StoredEvent>,
+    /// How many entries the stream was ever given: above its length once trimmed.
+    added: usize,
+    last: EventId,
+}
+
+impl FakeHistory {
+    pub(crate) fn new() -> Arc<Self> {
+        Arc::new(Self {
+            state: Mutex::new(HistoryState {
+                ms: 1_800_000_000_000,
+                ..HistoryState::default()
+            }),
+            held: Mutex::new(None),
+        })
+    }
+
+    /// Appends an event of `kind` to `user`'s stream, making the stream when they have none;
+    /// answers its id. No node is told: the test publishes the notification.
+    pub(crate) fn append(&self, user: UserId, kind: &str) -> EventId {
+        let mut state = self.state.lock().unwrap();
+        state.ms += 1;
+        let id = EventId::new(state.ms, 0);
+        let event = StoredEvent {
+            id,
+            event: UserEvent {
+                kind: kind.to_owned(),
+                at: now(),
+                data: serde_json::json!({ "what": kind }),
+            },
+        };
+        let stream = state.streams.entry(user).or_insert_with(|| Stream {
+            entries: Vec::new(),
+            added: 0,
+            last: id,
+        });
+        stream.entries.push(event);
+        stream.added += 1;
+        stream.last = id;
+        id
+    }
+
+    /// Keeps the last `kept` events of `user`'s stream, as `MAXLEN` trims it.
+    pub(crate) fn trim(&self, user: UserId, kept: usize) {
+        let mut state = self.state.lock().unwrap();
+        let stream = state.streams.get_mut(&user).unwrap();
+        let trimmed = stream.entries.len().saturating_sub(kept);
+        stream.entries.drain(..trimmed);
+    }
+
+    /// Deletes `user`'s stream, as its expiry does.
+    pub(crate) fn delete(&self, user: UserId) {
+        self.state.lock().unwrap().streams.remove(&user);
+    }
+
+    pub(crate) fn fail(&self, failing: bool) {
+        self.state.lock().unwrap().failing = failing;
+    }
+
+    /// Makes every replay from now on wait for [`release`](Self::release).
+    pub(crate) fn hold(&self) {
+        *self.held.lock().unwrap() = Some(Arc::new(Semaphore::new(0)));
+    }
+
+    /// Lets one held replay answer.
+    pub(crate) fn release(&self) {
+        if let Some(held) = self.held.lock().unwrap().as_ref() {
+            held.add_permits(1);
+        }
+    }
+
+    pub(crate) fn calls(&self) -> Vec<HistoryCall> {
+        self.state.lock().unwrap().calls.clone()
+    }
+
+    /// The replays asked so far.
+    pub(crate) fn replays(&self) -> Vec<HistoryCall> {
+        self.calls()
+            .into_iter()
+            .filter(|call| matches!(call, HistoryCall::Replay { .. }))
+            .collect()
+    }
+
+    /// Waits until `count` replays have been asked.
+    pub(crate) async fn replays_asked(&self, count: usize) {
+        for _ in 0..10_000 {
+            if self.replays().len() >= count {
+                return;
+            }
+            tokio::task::yield_now().await;
+        }
+        panic!(
+            "the gateway did not ask {count} replays: {:?}",
+            self.calls()
+        );
+    }
+}
 
 #[async_trait]
-impl EventHistory for EmptyHistory {
-    async fn last_id(&self, _user: UserId) -> Result<Option<EventId>, PortError> {
-        Ok(None)
+impl EventHistory for FakeHistory {
+    async fn last_id(&self, user: UserId) -> Result<Option<EventId>, PortError> {
+        let mut state = self.state.lock().unwrap();
+        state.calls.push(HistoryCall::LastId(user));
+        if state.failing {
+            return Err(PortError::unavailable(NoAnswer));
+        }
+        Ok(state.streams.get(&user).map(|stream| stream.last))
     }
 
     async fn replay(
         &self,
-        _user: UserId,
-        _start: ReplayStart,
-        _max: NonZeroUsize,
+        user: UserId,
+        start: ReplayStart,
+        max: NonZeroUsize,
     ) -> Result<Replay, PortError> {
-        Ok(Replay::Events {
-            events: Vec::new(),
-            last: None,
-        })
+        let answer = {
+            let mut state = self.state.lock().unwrap();
+            state.calls.push(HistoryCall::Replay {
+                user,
+                start,
+                max: max.get(),
+            });
+            if state.failing {
+                return Err(PortError::unavailable(NoAnswer));
+            }
+            replay_of(state.streams.get(&user), start, max.get())
+        };
+        let held = self.held.lock().unwrap().clone();
+        if let Some(held) = held {
+            held.acquire().await.unwrap().forget();
+        }
+        Ok(answer)
     }
+}
+
+/// What a replay of `stream` from `start` answers, as the Valkey adapter's script does.
+fn replay_of(stream: Option<&Stream>, start: ReplayStart, max: usize) -> Replay {
+    let Some(stream) = stream else {
+        return match start {
+            ReplayStart::First => Replay::Events {
+                events: Vec::new(),
+                last: None,
+            },
+            ReplayStart::After(_) => Replay::Resync { last: None },
+        };
+    };
+    let last = Some(stream.last);
+    let trimmed = stream.added > stream.entries.len();
+    let from = match start {
+        ReplayStart::First if trimmed => return Replay::Resync { last },
+        ReplayStart::First => 0,
+        ReplayStart::After(id) => {
+            let first = stream.entries.first().map(|event| event.id);
+            if id > stream.last || first.is_none_or(|first| id < first) {
+                return Replay::Resync { last };
+            }
+            match stream.entries.iter().position(|event| event.id == id) {
+                Some(at) => at + 1,
+                None => return Replay::Resync { last },
+            }
+        }
+    };
+    let events = stream.entries[from..].iter().take(max).cloned().collect();
+    Replay::Events { events, last }
 }
 
 /// The latest quotes of the instruments a test gives them, which can fail as told, and remember
@@ -284,6 +460,10 @@ pub(crate) struct Fixture {
     pub(crate) clock: Arc<FixedClock>,
     pub(crate) limiter: Arc<FakeLimiter>,
     pub(crate) quotes: Arc<FakeQuotes>,
+    pub(crate) history: Arc<FakeHistory>,
+    /// The users [`ALICE`] and [`BOB`] stand for.
+    pub(crate) alice: UserId,
+    pub(crate) bob: UserId,
     pub(crate) gateway: Gateway,
     /// Sends the feed's events; the feed has said `Subscribed` already.
     pub(crate) feed: FeedSender,
@@ -311,10 +491,11 @@ impl Fixture {
         let clock = Arc::new(FixedClock::new(now()));
         let limiter = FakeLimiter::new(LimiterAnswer::Allow);
         let quotes = FakeQuotes::new();
+        let history = FakeHistory::new();
         let ports = Ports {
             verifier: Arc::new(users.verifier(alice_expires_in)),
             clock: clock.clone(),
-            history: Arc::new(EmptyHistory),
+            history: history.clone(),
             quotes: quotes.clone(),
             limiter: limiter.clone(),
         };
@@ -328,6 +509,9 @@ impl Fixture {
             clock,
             limiter,
             quotes,
+            history,
+            alice: users.alice,
+            bob: users.bob,
             gateway,
             feed: sender,
         }

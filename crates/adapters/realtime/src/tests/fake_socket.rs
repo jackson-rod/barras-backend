@@ -2,7 +2,8 @@
 //! test sends as the client, and what the session sends back.
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::time::Duration;
 
 use async_trait::async_trait;
 use axum::extract::ws::{CloseFrame, Message};
@@ -19,6 +20,8 @@ pub(crate) struct FakeSocket {
     to_client: mpsc::UnboundedSender<Message>,
     /// Once true, no send completes, as on a socket whose client reads nothing.
     stalled: Arc<AtomicBool>,
+    /// How long each send takes, in milliseconds, as on a slow link.
+    pace: Arc<AtomicU64>,
 }
 
 #[async_trait]
@@ -31,6 +34,10 @@ impl Socket for FakeSocket {
         if self.stalled.load(Ordering::SeqCst) {
             std::future::pending::<()>().await;
         }
+        let pace = self.pace.load(Ordering::SeqCst);
+        if pace > 0 {
+            tokio::time::sleep(Duration::from_millis(pace)).await;
+        }
         self.to_client
             .send(message)
             .map_err(|_| axum::Error::new("the client is gone"))
@@ -42,6 +49,7 @@ pub(crate) struct FakeClient {
     to_session: Option<mpsc::UnboundedSender<Result<Message, axum::Error>>>,
     from_session: mpsc::UnboundedReceiver<Message>,
     stalled: Arc<AtomicBool>,
+    pace: Arc<AtomicU64>,
 }
 
 /// A socket's two ends.
@@ -49,15 +57,18 @@ pub(crate) fn socket_pair() -> (FakeSocket, FakeClient) {
     let (to_session, from_client) = mpsc::unbounded_channel();
     let (to_client, from_session) = mpsc::unbounded_channel();
     let stalled = Arc::new(AtomicBool::new(false));
+    let pace = Arc::new(AtomicU64::new(0));
     let socket = FakeSocket {
         from_client,
         to_client,
         stalled: stalled.clone(),
+        pace: pace.clone(),
     };
     let client = FakeClient {
         to_session: Some(to_session),
         from_session,
         stalled,
+        pace,
     };
     (socket, client)
 }
@@ -102,6 +113,12 @@ impl FakeClient {
     /// makes it once the buffers between them are full.
     pub(crate) fn stall(&self) {
         self.stalled.store(true, Ordering::SeqCst);
+    }
+
+    /// Makes every send of the session from now on take `pace`, as on a slow link.
+    pub(crate) fn slow(&self, pace: Duration) {
+        let millis = u64::try_from(pace.as_millis()).unwrap();
+        self.pace.store(millis, Ordering::SeqCst);
     }
 
     /// Ends the connection, as a client that vanishes does.

@@ -2,7 +2,9 @@
 //! first frame, the re-authentication that moves the token's expiry, and the close at that
 //! expiry; the pings, and the close of a silent socket; the close of one that sends a frame over
 //! the limit, or three frames in a row it cannot read; the channels the client asks for, and the
-//! ticks and trends they carry (§6.4, §6.5); the close when the node shuts down (§6.9).
+//! ticks and trends they carry (§6.4, §6.5); the user's events, replayed from `lastEventId`, and
+//! the close of a connection that cannot keep up with them (§6.6); the close when the node shuts
+//! down (§6.9).
 
 use std::error::Error as _;
 use std::future::poll_fn;
@@ -20,12 +22,15 @@ use tokio_tungstenite::tungstenite;
 
 use crate::channels::{Channel, Channels};
 use crate::close::CloseReason;
-use crate::events::{ErrorEvent, ReadyEvent, RealtimeErrorCode, RealtimeEvent, TickEvent, written};
+use crate::events::{
+    ErrorEvent, ReadyEvent, RealtimeErrorCode, RealtimeEvent, ResyncEvent, TickEvent, written,
+};
 use crate::follow::Follow;
 use crate::frames::{AccessToken, ClientFrame, MalformedFrame};
 use crate::gateway::Shared;
 use crate::metrics::EventType;
-use crate::ports::Tick;
+use crate::ports::{EventId, Tick};
+use crate::user_events::{Delivery, JoinStart, Membership};
 
 /// How many unreadable frames in a row close the socket (spec §6.8).
 const MOST_MALFORMED_IN_A_ROW: u8 = 3;
@@ -132,6 +137,18 @@ pub(crate) struct Session<S> {
     malformed_in_a_row: u8,
     /// The channels the client asked for, each with the node's slot it follows.
     channels: Channels<Follow>,
+    /// The user's events, once authenticated.
+    inbox: Option<Inbox>,
+}
+
+/// A session's end of its user's events.
+struct Inbox {
+    queue: tokio::sync::mpsc::Receiver<Delivery>,
+    membership: Membership,
+    /// The last event id the client has: sent to it, or its `lastEventId`, or the baseline it
+    /// joined at. No id at or below it is sent, which drops what replay and live delivery both
+    /// hand over.
+    last_sent: Option<EventId>,
 }
 
 impl<S: Socket> Session<S> {
@@ -148,6 +165,7 @@ impl<S: Socket> Session<S> {
             next_ping: now + timings.ping_every,
             malformed_in_a_row: 0,
             channels: Channels::default(),
+            inbox: None,
         }
     }
 
@@ -175,6 +193,7 @@ impl<S: Socket> Session<S> {
                 () = self.shared.shutdown.cancelled() => Flow::Close(CloseReason::GoingAway),
                 () = &mut timer => self.on_deadline().await,
                 message = self.socket.recv() => self.on_message(message).await,
+                delivery = next_delivery(&mut self.inbox) => self.on_delivery(delivery).await,
                 () = changed(&mut self.channels) => self.send_followed().await,
             };
             match flow {
@@ -255,9 +274,13 @@ impl<S: Socket> Session<S> {
 
     async fn on_frame(&mut self, frame: Result<ClientFrame, MalformedFrame>) -> Flow {
         let (user, frame) = match (self.phase, frame) {
-            (Phase::Handshake { .. }, Ok(ClientFrame::Auth { token, .. })) => {
-                return self.authenticate(token).await;
-            }
+            (
+                Phase::Handshake { .. },
+                Ok(ClientFrame::Auth {
+                    token,
+                    last_event_id,
+                }),
+            ) => return self.authenticate(token, last_event_id).await,
             (Phase::Handshake { .. }, _) => return self.refuse_handshake().await,
             (Phase::Ready { .. }, Err(malformed)) => return self.on_malformed(malformed).await,
             (Phase::Ready { user, .. }, Ok(frame)) => (user, frame),
@@ -366,8 +389,10 @@ impl<S: Socket> Session<S> {
             .then(then)
     }
 
-    /// Verifies the first frame's token, then answers `ready`, or refuses the session.
-    async fn authenticate(&mut self, token: AccessToken) -> Flow {
+    /// Verifies the first frame's token, then answers `ready` and joins the user's events, or
+    /// refuses the session. The connection resumes after `last_event_id`; one that is no event
+    /// id, such as the id of an event the gateway made itself, is answered `resync`.
+    async fn authenticate(&mut self, token: AccessToken, last_event_id: Option<String>) -> Flow {
         let now = self.shared.ports.clock.now();
         let verified = self.shared.ports.verifier.verify(token.expose(), now);
         drop(token);
@@ -378,9 +403,68 @@ impl<S: Socket> Session<S> {
             user: principal.user_id,
             expiry: expiry_of(principal.expires_at, now),
         };
-        self.send_event(ReadyEvent::new(now, principal.expires_at))
-            .await
-            .then(Flow::Continue)
+        let sent = self
+            .send_event(ReadyEvent::new(now, principal.expires_at))
+            .await;
+        if sent != Sent::Yes {
+            return sent.then(Flow::Continue);
+        }
+        let resumed = last_event_id.map(|id| id.parse::<EventId>());
+        let (start, last_sent) = match resumed {
+            Some(Ok(id)) => (JoinStart::After(id), Some(id)),
+            Some(Err(_)) | None => (JoinStart::Now, None),
+        };
+        let (queue, membership) = self.shared.users.join(principal.user_id, start);
+        self.inbox = Some(Inbox {
+            queue,
+            membership,
+            last_sent,
+        });
+        if matches!(resumed, Some(Err(_))) {
+            return self
+                .send_event(ResyncEvent::new(now))
+                .await
+                .then(Flow::Continue);
+        }
+        Flow::Continue
+    }
+
+    /// Sends what the user's hub handed the connection: an event it has not sent, a resync; or
+    /// takes its baseline, or asks for the next page of its replay. A connection the hub dropped,
+    /// since it could not keep up, closes with 4008 at once, whatever its queue still holds.
+    async fn on_delivery(&mut self, delivery: Option<Delivery>) -> Flow {
+        let Some(inbox) = &mut self.inbox else {
+            return Flow::Continue;
+        };
+        let Some(delivery) = delivery.filter(|_| !inbox.queue.is_closed()) else {
+            return Flow::Close(CloseReason::FellBehind);
+        };
+        match delivery {
+            Delivery::Event { id, text } => {
+                if inbox.last_sent.is_some_and(|last| id <= last) {
+                    return Flow::Continue;
+                }
+                inbox.last_sent = Some(id);
+                self.send_frame(EventType::User, text)
+                    .await
+                    .then(Flow::Continue)
+            }
+            Delivery::Baseline(last) => {
+                inbox.last_sent = last;
+                Flow::Continue
+            }
+            Delivery::Resync(last) => {
+                inbox.last_sent = last;
+                let now = self.shared.ports.clock.now();
+                self.send_event(ResyncEvent::new(now))
+                    .await
+                    .then(Flow::Continue)
+            }
+            Delivery::More => {
+                inbox.membership.more();
+                Flow::Continue
+            }
+        }
     }
 
     /// Verifies a later frame's token: one of the same user moves the expiry, and is answered
@@ -541,6 +625,14 @@ async fn quotes_of(shared: &Shared, joining: &[Channel]) -> Lookup {
             error.log("the latest quotes could not be read");
             Lookup::Unknown
         }
+    }
+}
+
+/// The next delivery of the user's events; never, before the session is authenticated.
+async fn next_delivery(inbox: &mut Option<Inbox>) -> Option<Delivery> {
+    match inbox {
+        Some(inbox) => inbox.queue.recv().await,
+        None => std::future::pending().await,
     }
 }
 
