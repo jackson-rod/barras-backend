@@ -230,12 +230,21 @@ impl FakeHistory {
         self.state.lock().unwrap().failing = failing;
     }
 
-    /// Makes every replay from now on wait for [`release`](Self::release).
+    /// Waits for a permit of [`release`](Self::release) while reads are held.
+    async fn wait_if_held(&self) {
+        let held = self.held.lock().unwrap().clone();
+        if let Some(held) = held {
+            held.acquire().await.unwrap().forget();
+        }
+    }
+
+    /// Makes every read from now on, of a last id or a replay, wait for
+    /// [`release`](Self::release): it answers the history as it was when asked.
     pub(crate) fn hold(&self) {
         *self.held.lock().unwrap() = Some(Arc::new(Semaphore::new(0)));
     }
 
-    /// Lets one held replay answer.
+    /// Lets one held read answer.
     pub(crate) fn release(&self) {
         if let Some(held) = self.held.lock().unwrap().as_ref() {
             held.add_permits(1);
@@ -252,6 +261,17 @@ impl FakeHistory {
             .into_iter()
             .filter(|call| matches!(call, HistoryCall::Replay { .. }))
             .collect()
+    }
+
+    /// Waits until the gateway has made `count` calls, of either kind.
+    pub(crate) async fn calls_made(&self, count: usize) {
+        for _ in 0..10_000 {
+            if self.calls().len() >= count {
+                return;
+            }
+            tokio::task::yield_now().await;
+        }
+        panic!("the gateway did not make {count} calls: {:?}", self.calls());
     }
 
     /// Waits until `count` replays have been asked.
@@ -272,12 +292,16 @@ impl FakeHistory {
 #[async_trait]
 impl EventHistory for FakeHistory {
     async fn last_id(&self, user: UserId) -> Result<Option<EventId>, PortError> {
-        let mut state = self.state.lock().unwrap();
-        state.calls.push(HistoryCall::LastId(user));
-        if state.failing {
-            return Err(PortError::unavailable(NoAnswer));
-        }
-        Ok(state.streams.get(&user).map(|stream| stream.last))
+        let answer = {
+            let mut state = self.state.lock().unwrap();
+            state.calls.push(HistoryCall::LastId(user));
+            if state.failing {
+                return Err(PortError::unavailable(NoAnswer));
+            }
+            state.streams.get(&user).map(|stream| stream.last)
+        };
+        self.wait_if_held().await;
+        Ok(answer)
     }
 
     async fn replay(
@@ -298,10 +322,7 @@ impl EventHistory for FakeHistory {
             }
             replay_of(state.streams.get(&user), start, max.get())
         };
-        let held = self.held.lock().unwrap().clone();
-        if let Some(held) = held {
-            held.acquire().await.unwrap().forget();
-        }
+        self.wait_if_held().await;
         Ok(answer)
     }
 }

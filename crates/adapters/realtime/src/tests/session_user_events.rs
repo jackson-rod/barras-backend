@@ -458,16 +458,26 @@ async fn the_replay_after_the_subscription_comes_back_comes_in_pages() {
     assert_eq!(next_events(&mut client, 250).await, ids(&missed));
     silent(&mut client).await;
     assert!(!session.is_finished());
-    let maxima: Vec<usize> = fixture
+    let reads: Vec<(ReplayStart, usize)> = fixture
         .history
         .replays()
         .into_iter()
         .filter_map(|call| match call {
-            HistoryCall::Replay { max, .. } => Some(max),
+            HistoryCall::Replay { start, max, .. } => Some((start, max)),
             HistoryCall::LastId(_) => None,
         })
         .collect();
-    assert_eq!(maxima, [100, 100, 100]);
+    // Three pages, then one read of the live connections past where the pages ended, since a
+    // read in flight would have missed what came while the subscription was down.
+    assert_eq!(
+        reads,
+        [
+            (ReplayStart::First, 100),
+            (ReplayStart::After(missed[99]), 100),
+            (ReplayStart::After(missed[199]), 100),
+            (ReplayStart::After(missed[249]), 100),
+        ]
+    );
 }
 
 #[tokio::test(start_paused = true)]
@@ -520,5 +530,43 @@ async fn an_event_too_large_to_send_is_dropped_and_the_next_one_comes() {
     let next = appended(&fixture, fixture.alice, "e1").await;
 
     assert_eq!(next_event(&mut client).await, next.to_string());
+    silent(&mut client).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_replay_in_flight_when_the_node_subscribes_again_is_followed_by_what_it_missed() {
+    let fixture = Fixture::new().await;
+    let first = fixture.history.append(fixture.alice, "e0");
+    let second = fixture.history.append(fixture.alice, "e1");
+    fixture.history.hold();
+    let (mut client, _session) = connect(&fixture, ALICE, Some(&first.to_string())).await;
+    fixture.history.replays_asked(1).await;
+    // Published while the node's subscription was down: no notification reached it.
+    let missed = fixture.history.append(fixture.alice, "e2");
+
+    fixture.publish(FeedEvent::Subscribed).await;
+    fixture.history.release();
+    fixture.history.release();
+
+    assert_eq!(next_events(&mut client, 2).await, ids(&[second, missed]));
+    silent(&mut client).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_baseline_read_in_flight_when_the_node_subscribes_again_is_followed_by_what_it_missed() {
+    let fixture = Fixture::new().await;
+    fixture.history.append(fixture.alice, "e0");
+    fixture.history.hold();
+    let (mut client, _session) = start_session(&fixture, Admission::Open);
+    client.send_json(json!({ "type": "auth", "token": ALICE }));
+    fixture.history.calls_made(1).await;
+    let missed = fixture.history.append(fixture.alice, "e1");
+
+    fixture.publish(FeedEvent::Subscribed).await;
+    fixture.history.release();
+    fixture.history.release();
+
+    assert_eq!(client.next_json().await["type"], "ready");
+    assert_eq!(next_event(&mut client).await, missed.to_string());
     silent(&mut client).await;
 }

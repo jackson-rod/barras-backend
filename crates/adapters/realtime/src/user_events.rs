@@ -385,19 +385,19 @@ impl Hub {
     }
 
     /// Makes every live member replay from where the live members stand, a page at a time, as a
-    /// member that joins with its `lastEventId` does; the others replay or read their baseline
-    /// already.
+    /// member that joins with its `lastEventId` does. A read already in flight answers what the
+    /// history held before the subscription came back, and makes its member live there: so the
+    /// live members are read again once there are some, past what that read missed.
     fn resubscribed(&self) {
         let mut state = self.lock();
-        let Some(from) = state.cursor.take() else {
-            return;
-        };
-        for member in state.members.values_mut() {
-            if member.stage == Stage::Live {
-                member.stage = Stage::Replaying { from, asked: true };
+        if let Some(from) = state.cursor.take() {
+            for member in state.members.values_mut() {
+                if member.stage == Stage::Live {
+                    member.stage = Stage::Replaying { from, asked: true };
+                }
             }
         }
-        state.behind = false;
+        state.behind = true;
         drop(state);
         self.wake.notify_one();
     }
