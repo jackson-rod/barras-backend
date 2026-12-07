@@ -17,7 +17,7 @@ The spec says what and why; this plan says in which order, with which tests, and
 
 A decision made during the work that changes what the spec says is numbered here, with where it is recorded. Refinements 1 and 2 answer the two places where Task 0 contradicted the spec (appendix A); the owner approved both on 2026-11-28.
 
-1. **The pub/sub connection never stops retrying, and every command has a time limit** (spec §4.2, §6.6; A.1). With redis-rs's defaults the connection manager gives up after six retries, 6 to 13 seconds, and a subscription lost in a longer outage stays lost until a command is sent on that manager. So the pub/sub manager retries without end, at most one second apart, and the gateway replays each connection when the `Subscribe` push that follows a `Disconnection` says the subscription is back (spec §6.6, last point). redis-rs makes a command wait for the reconnection, up to 9.5 seconds with its defaults, so every command the adapter sends gives up after one second (**Call**). Recorded in ADR-0033.
+1. **The pub/sub connection never stops retrying, and every command has a time limit** (spec §4.2, §6.6; A.1). With redis-rs's defaults the connection manager gives up after six retries, 6 to 13 seconds, and a subscription lost in a longer outage stays lost until a command is sent on that manager. So the pub/sub manager retries without end, at most one second apart, and the gateway replays each connection when the `Subscribe` push that follows a `Disconnection` says the subscription is back (spec §6.6, last point). redis-rs makes a command wait for the reconnection, up to 9.5 seconds with its defaults, so every command the adapter sends gives up after one second (**Call**). Recorded in ADR-0032, and the gateway's replay in ADR-0033.
 2. **Upgrade requests lose `Accept-Encoding` before compression** (spec §4.4, §6.1; A.3). When `Accept-Encoding` refuses every encoding, tower-http's compression layer turns the 101 into a 406, and hyper still upgrades the connection, so the gateway would start a session on a socket the client has given up. The HTTP adapter drops `Accept-Encoding` from every request that carries an `Upgrade` header, the test hyper itself applies, before the compression layer reads it; a 101 has no body to encode. A narrower test, matching the websocket headers, left gaps that the reviews of Task 2 showed. Every other layer still applies to the door. Recorded in ADR-0033, beside ADR-0031's order of the layers.
 3. **A node without Valkey refuses a new socket with close 1013** (spec §4.5, §8). The spec asks for "a close that says so" and names no code. A node whose rate limit cannot reach Valkey, or whose subscription is down, can neither count, replay nor fan out. So it answers the upgrade and closes at once with 1013, "Try Again Later" in the IANA registry, which the app's backoff already handles; sockets already open stay. `x-realtime` lists 1013. Recorded in ADR-0033.
 4. **A silent connection closes with 4408** (spec §6.7, §8). The spec closes a connection silent for 60 seconds and names no code. 4408 follows the pattern of 4401: 4000 plus the HTTP status, here 408 Request Timeout. `x-realtime` lists it. Recorded in ADR-0033.
@@ -47,7 +47,7 @@ Done on 2026-11-28. Appendix A holds the answers; S1 and S3 contradict the spec,
 
 ## Task 2: The upgrade door, the events in the document and the 429 in `barras-adapter-http`
 
-- The door of spec §4.4 at `/api/v1/realtime`: `HttpAppBuilder::upgrade_route(path, MethodRouter)`, merged before `middleware::wrap`, so every layer applies to it (A.3); `TestClient`'s route guard knows it.
+- The door of spec §4.4 at `/api/v1/realtime`: `HttpAppBuilder::upgrade_route(path, MethodRouter)`, merged before `middleware::wrap`, so every layer applies to it (A.3); `TestClient`'s route guard knows it. The final method is `HttpAppBuilder::realtime(route, schemas, description)`, the one builder method below (ADR-0033).
 - Upgrade requests lose `Accept-Encoding` before the compression layer reads it (refinement 2); tested with `identity;q=0` and `*;q=0`, which answer 101.
 - The reviews of Task 2 changed three things. One builder method serves the door and documents it, so neither comes without the other, and it passes only GET and HEAD to the door. The server hands every request the peer's address, which the rate limit of spec §6.1 counts by. And `TestClient` lets the door through for GET and HEAD alone.
 - The builder method that adds event schemas to `components` and `x-realtime` to the root (A.6). It refuses a schema name the document already holds, since `components.schemas` is a map and would replace it silently; `metadata_problems` fails a name in `x-realtime` that the document lacks.
@@ -85,18 +85,19 @@ Done on 2026-11-28. Appendix A holds the answers; S1 and S3 contradict the spec,
 
 ## Task 6: The load smoke, the commands and CI
 
-- `just load-smoke` (A.8): `barras-api` with Valkey, 10,000 connections ramped up and held, an event checked on a sample, resident memory recorded.
-- The node is `barras-api`'s app built through its library with a fake verifier, as the `e2e_` tests build it: the binary refuses every token (spec §3.3), so it could hold no connection. It runs as a process of its own, so that the resident memory recorded is the node's alone.
-- The client raises its open-files limit with `rlimit` (MIT), a safe API, and keeps at most 256 handshakes in flight, since macOS's `somaxconn` is 128 (A.8). The run ends with SIGTERM to the node: its `Close(1001)` leaves the TIME_WAIT sockets on the node's port, so a second run can start at once.
-- A workflow on a schedule every night and on demand, with `contents: read`, that runs it and prints the runner's limits.
-- CI's `test` job pulls the Valkey image through the registry mirror.
-- Commits: `test(BAR-5): add the 10,000-connection load smoke`, `ci(BAR-5): run the load smoke every night`.
+- `just load-smoke [connections]` (A.8) runs `apps/api/examples/load_smoke.rs` in a release build: `barras-api` with Valkey, 10,000 connections unless told otherwise, ramped up and held, an event checked on a sample, resident memory recorded. It needs Docker. As an example, clippy lints it, coverage does not measure it (ADR-0027), and `check-structure` does not read it.
+- The program starts a Valkey container from the testkit, then starts itself again as `load_smoke node <valkey url> <users>`, so that the node is a process of its own and the resident memory recorded is the node's alone. The node is `build_app` plus `serve`, as the binary runs them, with `FixedTokens` holding one token per user: the binary refuses every token (spec §3.3), so it could hold no connection. Each socket is a user of its own, since a node takes 8 connections of one user.
+- `Dependencies::connect_limiter: Option<Arc<dyn ConnectLimiter>>` takes the place of the limit the wiring builds: `None` in the binary and in `offline()`. The smoke hands in one that admits every connection, since every socket comes from `127.0.0.1`, and the binary's limit, 30 upgrades a minute per address, in Valkey and on the node alone while Valkey cannot answer, would refuse the 31st. A unit test checks that a limiter handed in decides each upgrade.
+- Both processes raise their open-files limit with `rlimit` 0.12.0 (MIT, needing only `libc`), a safe API; the node logs its pid in its `listening` line, by which the run reads its memory. The client keeps at most 256 handshakes in flight, since macOS's `somaxconn` is 128 (A.8). It waits for the node's subscription, opens and holds the sockets, appends a user event for 100 users through the Valkey adapter and checks that each arrives, and reads the node's memory at rest and with the sockets held. The hold is the sample plus 3 seconds, short of the 25-second ping; a longer hold is a change of one constant. The run ends with SIGTERM to the node: every socket must get `Close(1001)` and the node exit 0; its `Close(1001)` leaves the TIME_WAIT sockets on the node's port, so a second run can start at once.
+- `.github/workflows/load-smoke.yml` runs it every night (`17 4 * * *`) and on `workflow_dispatch`, with `contents: read` alone, no `${{ }}` expression and no secret. It pins its actions by the same SHAs as `ci.yml`, with `persist-credentials: false`; runs the mirror step of `ci.yml`, now in three identical copies; pulls the Valkey image in a step bounded to 5 minutes; prints the runner's limits, read from `/proc`; and keeps no sccache, so the build is cold every night, within a job of 60 minutes and a step of 50. GitHub runs it, and offers to start it by hand, only once the file is on the default branch: its first run is read then (Task 8).
+- CI's `test` job pulls the Valkey image through the registry mirror, read from `compose.yaml`, in a step bounded to 5 minutes.
+- Commits: `test(BAR-5): add the 10,000-connection load smoke`, `ci(BAR-5): run the load smoke every night`, `ci(BAR-5): pull the valkey image through the mirror`.
 
 ## Task 7: Docs
 
-- ADR-0032 and ADR-0033 (spec §13), `Accepted`, with their rows in the index; pointers in ADR-0011, ADR-0024, ADR-0028 and ADR-0029; the design's §6.1 and §6.10 say Valkey.
-- `CLAUDE.md`: Valkey, the realtime rules as built, the setting, the commands, the bans and the licence. `README.md`: Valkey in the tools and the local routine. `CONTRIBUTING.md`: the load smoke.
-- Commit: `docs(BAR-5): record the realtime gateway`.
+- ADR-0032 and ADR-0033 (spec §13), `Accepted`, with their rows in the index; pointers in ADR-0004, ADR-0011, ADR-0024, ADR-0028, ADR-0029 and ADR-0030; the design's §6.1, §6.10 and §6.14 say Valkey. BAR-93, on another branch, also takes ADR-0032: the pull request that merges second renumbers its ADRs.
+- `CLAUDE.md`: Valkey, the realtime rules as built, the setting, the commands, the bans and the licence. `README.md`: Valkey in the tools and the local routine, and the load smoke. `CONTRIBUTING.md`: the load smoke. `docs/standards/testing.md`: the Valkey container. This plan: Task 6 as built, and the load smoke's row of Task 8.
+- Commits: `docs(BAR-5): record valkey and the realtime gateway in two adrs`, `docs(BAR-5): bring claude.md, the readme and contributing up to date`, `docs(BAR-5): fill the plan's load smoke and measurements`.
 
 ## Task 8: Whole-branch verification and review (gate)
 
@@ -113,7 +114,7 @@ Done on 2026-11-28. Appendix A holds the answers; S1 and S3 contradict the spec,
 | `just verify`, warm | to measure | 10 min |
 | `just test-int`, warm | to measure | none |
 | one Valkey container, start to ready | to measure | none |
-| 10,000 connections: time to open, resident memory | to measure | one node |
+| 10,000 connections: time to open, resident memory | `just load-smoke`, three passing runs: 10,000 opened (upgrade, `auth`, `ready`) in 0.25–0.26 s with 256 handshakes in flight; a handshake at median 6 ms, p99 14–16 ms, slowest 17–18 ms; no failure; 100 of 100 sample events delivered, the slowest 20–22 ms after its append; node memory 13.5–13.7 MiB at rest and 170.0–170.7 MiB with 10,000 held, about 16 KiB a socket against the spike's 6.5 KiB (A.5); after SIGTERM, 1001 × 10,000, the last 261–388 ms after the signal, exit 0; open files 61,440. A run takes about 4 s after a 55 s release build, and a second run straight after passes too | one node |
 | CI, pull request | read it from the first run | 10 min |
 | CI, nightly load smoke | read it from the first run | none |
 
@@ -207,7 +208,7 @@ A first version of the replay script read `max-deleted-entry-id` and labelled th
 
 ### A.3 S3, the upgrade through the HTTP stack
 
-**Answer.** A door outside `ApiRouter` (`HttpAppBuilder::upgrade_route(path, MethodRouter)`, merged before `middleware::wrap`, so every layer applies) serves the upgrade:
+**Answer.** A door outside `ApiRouter` (`HttpAppBuilder::upgrade_route(path, MethodRouter)`, merged before `middleware::wrap`, so every layer applies) serves the upgrade. The final method is `HttpAppBuilder::realtime(route, schemas, description)`, which serves and documents the door in one call (Task 2; ADR-0033):
 
 - the 101 carries `x-request-id` (the caller's, when well formed), is logged (`request finished`, status 101, path `/api/v1/realtime`) and counted (`http_requests_total{method="GET",path="/api/v1/realtime",status="101"}`);
 - the 5-second request limit never cuts the socket: it waits for the head of the answer only, and an echo 6.5 s after the upgrade still works;
