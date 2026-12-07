@@ -11,6 +11,7 @@ mod session_honesty;
 mod session_market;
 mod session_shutdown;
 mod session_user_events;
+mod socket_flood;
 mod socket_handshake;
 mod socket_honesty;
 mod socket_market;

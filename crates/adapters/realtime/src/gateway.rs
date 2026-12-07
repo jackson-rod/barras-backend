@@ -33,6 +33,12 @@ const READ_BUFFER: usize = 4 * 1024;
 /// tungstenite refuses more as a capacity error, which closes the socket with 1009.
 const MOST_FRAME_BYTES: usize = 16 * 1024;
 
+/// The most a socket keeps for writing while its client reads nothing. tungstenite's default is
+/// no limit, and a client that never reads but sends pings would make it queue a pong for each,
+/// without end (the security audit of the gateway): past it, only the latest pong waits. It is
+/// twice the largest frame the gateway sends, [`MOST_FRAME_SENT`](crate::events::MOST_FRAME_SENT).
+const MOST_WRITE_BUFFER: usize = 64 * 1024;
+
 /// The ports the gateway runs on, besides the node's subscription, which
 /// [`Gateway::run_feed`] takes.
 pub struct Ports {
@@ -197,6 +203,9 @@ async fn connect(
     let tracked = gateway.shared.sessions.token();
     upgrade
         .read_buffer_size(READ_BUFFER)
+        // Each frame goes to the socket at once, rather than gathered first.
+        .write_buffer_size(0)
+        .max_write_buffer_size(MOST_WRITE_BUFFER)
         .max_frame_size(MOST_FRAME_BYTES)
         .max_message_size(MOST_FRAME_BYTES)
         .on_failed_upgrade(|_| tracing::debug!("a websocket upgrade failed"))

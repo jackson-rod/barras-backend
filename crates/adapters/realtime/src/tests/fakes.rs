@@ -186,6 +186,11 @@ impl FakeHistory {
     /// Appends an event of `kind` to `user`'s stream, making the stream when they have none;
     /// answers its id. No node is told: the test publishes the notification.
     pub(crate) fn append(&self, user: UserId, kind: &str) -> EventId {
+        self.append_with(user, kind, serde_json::json!({ "what": kind }))
+    }
+
+    /// Appends an event of `kind` with `data`, as [`append`](Self::append) does.
+    pub(crate) fn append_with(&self, user: UserId, kind: &str, data: serde_json::Value) -> EventId {
         let mut state = self.state.lock().unwrap();
         state.ms += 1;
         let id = EventId::new(state.ms, 0);
@@ -194,7 +199,7 @@ impl FakeHistory {
             event: UserEvent {
                 kind: kind.to_owned(),
                 at: now(),
-                data: serde_json::json!({ "what": kind }),
+                data,
             },
         };
         let stream = state.streams.entry(user).or_insert_with(|| Stream {

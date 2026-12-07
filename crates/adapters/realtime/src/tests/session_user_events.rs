@@ -503,3 +503,22 @@ async fn a_connection_replaying_when_the_node_subscribes_again_goes_on_from_wher
     assert_eq!(next_events(&mut client, 139).await, ids(&history[11..]));
     silent(&mut client).await;
 }
+
+#[tokio::test(start_paused = true)]
+async fn an_event_too_large_to_send_is_dropped_and_the_next_one_comes() {
+    let fixture = Fixture::new().await;
+    let (mut client, _session) = connect(&fixture, ALICE, None).await;
+    let huge = json!({ "padding": "x".repeat(32 * 1024) });
+    let dropped = fixture.history.append_with(fixture.alice, "huge", huge);
+    fixture
+        .publish(FeedEvent::UserEvent {
+            user: fixture.alice,
+            id: dropped,
+        })
+        .await;
+
+    let next = appended(&fixture, fixture.alice, "e1").await;
+
+    assert_eq!(next_event(&mut client).await, next.to_string());
+    silent(&mut client).await;
+}

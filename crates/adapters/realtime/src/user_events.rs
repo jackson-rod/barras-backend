@@ -25,7 +25,7 @@ use barras_kernel::UserId;
 use tokio::sync::{Notify, mpsc};
 use tokio_util::sync::CancellationToken;
 
-use crate::events::UserEventFrame;
+use crate::events::{UserEventFrame, sendable};
 use crate::ports::{EventHistory, EventId, Replay, ReplayStart, StoredEvent};
 
 /// How many deliveries wait for a session at most (spec §6.6).
@@ -549,11 +549,11 @@ fn start_of(position: Position) -> ReplayStart {
     position.map_or(ReplayStart::First, ReplayStart::After)
 }
 
-/// The frame of `event`, or `None`, logged, when it cannot be written: its id still counts as
-/// handed, since writing it again would fail the same way.
+/// The frame of `event`, or `None`, logged, when it cannot be written or is too large to send:
+/// its id still counts as handed, since writing it again would fail the same way.
 fn written(event: &StoredEvent) -> Option<Utf8Bytes> {
     match UserEventFrame::of(event).encode() {
-        Ok(text) => Some(Utf8Bytes::from(text)),
+        Ok(text) => sendable(text),
         Err(error) => {
             tracing::error!(error = %error, "a user's event could not be written");
             None

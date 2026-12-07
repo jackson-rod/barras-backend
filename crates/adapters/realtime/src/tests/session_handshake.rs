@@ -291,3 +291,35 @@ async fn a_connection_that_breaks_ends_the_session_as_lost() {
         assert_eq!(session.await.unwrap(), Ending::Lost, "breaks: {breaks}");
     }
 }
+
+#[tokio::test(start_paused = true)]
+async fn a_refusal_that_cannot_be_written_ends_the_session_by_the_deadline_and_the_grace() {
+    let fixture = Fixture::new().await;
+    let (client, session) = start_session(&fixture, Admission::Open);
+    client.stall();
+    let start = Instant::now();
+
+    let ending = session.await.unwrap();
+
+    assert_eq!(ending, Ending::Lost);
+    assert_eq!(
+        start.elapsed(),
+        Timings::SPEC.handshake + Timings::SPEC.close_grace
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_answer_to_a_refused_token_that_cannot_be_written_keeps_to_the_handshakes_time() {
+    let fixture = Fixture::new().await;
+    let (client, session) = start_session(&fixture, Admission::Open);
+    client.stall();
+    let start = Instant::now();
+
+    client.send_json(auth("token-of-nobody"));
+
+    assert_eq!(session.await.unwrap(), Ending::Lost);
+    assert_eq!(
+        start.elapsed(),
+        Timings::SPEC.handshake + Timings::SPEC.close_grace
+    );
+}

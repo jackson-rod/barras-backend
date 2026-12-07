@@ -307,15 +307,33 @@ impl RealtimeEvent {
     }
 }
 
-/// The text of `event`, ready to send, or `None`, logged, when it cannot be written.
+/// The most a frame the gateway sends may hold: half of what a socket keeps for writing, so
+/// that one always fits. A user's event holds 8 KiB of data at most; a tick or a trend larger
+/// than this is dropped.
+pub(crate) const MOST_FRAME_SENT: usize = 32 * 1024;
+
+/// The text of `event`, ready to send, or `None`, logged, when it cannot be written or is larger
+/// than [`MOST_FRAME_SENT`].
 pub(crate) fn written(event: impl Into<RealtimeEvent>) -> Option<Utf8Bytes> {
     match event.into().encode() {
-        Ok(text) => Some(Utf8Bytes::from(text)),
+        Ok(text) => sendable(text),
         Err(error) => {
             tracing::error!(error = %error, "a realtime event could not be written");
             None
         }
     }
+}
+
+/// `text`, ready to send, or `None`, logged, when it is larger than [`MOST_FRAME_SENT`].
+pub(crate) fn sendable(text: String) -> Option<Utf8Bytes> {
+    if text.len() > MOST_FRAME_SENT {
+        tracing::warn!(
+            bytes = text.len(),
+            "a realtime event larger than 32 KiB was dropped"
+        );
+        return None;
+    }
+    Some(Utf8Bytes::from(text))
 }
 
 impl From<ReadyEvent> for RealtimeEvent {

@@ -17,7 +17,7 @@ use axum::body::Bytes;
 use axum::extract::ws::{CloseFrame, Message, Utf8Bytes, WebSocket};
 use barras_kernel::UserId;
 use time::OffsetDateTime;
-use tokio::time::{Instant, sleep_until, timeout};
+use tokio::time::{Instant, sleep_until, timeout, timeout_at};
 use tokio_tungstenite::tungstenite;
 
 use crate::channels::{Channel, Channels};
@@ -520,10 +520,21 @@ impl<S: Socket> Session<S> {
         sent
     }
 
-    /// Sends `message`, for as long as the client may stay silent at most, and until the node
-    /// shuts down: a frame stuck behind a client that reads nothing never holds the shutdown.
+    /// The latest instant a frame may take to leave. Before the session is ready, the
+    /// handshake's deadline and the close's grace: a socket nobody authenticated never outlives
+    /// them, even when its client reads nothing (the security audit of the gateway). Once ready,
+    /// as long as the client may stay silent.
+    fn send_by(&self) -> Instant {
+        match self.phase {
+            Phase::Handshake { deadline } => deadline + self.shared.timings.close_grace,
+            Phase::Ready { .. } => Instant::now() + self.shared.timings.idle,
+        }
+    }
+
+    /// Sends `message`, by [`send_by`](Self::send_by), and until the node shuts down: a frame
+    /// stuck behind a client that reads nothing never holds the shutdown.
     async fn send(&mut self, message: Message) -> Sent {
-        let sending = timeout(self.shared.timings.idle, self.socket.send(message));
+        let sending = timeout_at(self.send_by(), self.socket.send(message));
         tokio::select! {
             biased;
             sent = sending => match sent {
@@ -541,6 +552,7 @@ impl<S: Socket> Session<S> {
             code: reason.code(),
             reason: Utf8Bytes::from_static(reason.meaning()),
         };
+        let grace_ends = (Instant::now() + self.shared.timings.close_grace).min(self.send_by());
         let answered = async {
             if self.socket.send(Message::Close(Some(frame))).await.is_err() {
                 return;
@@ -551,7 +563,7 @@ impl<S: Socket> Session<S> {
                 }
             }
         };
-        let _ = timeout(self.shared.timings.close_grace, answered).await;
+        let _ = timeout_at(grace_ends, answered).await;
         tracing::debug!(code = reason.code(), "closed a websocket");
         Ending::Closed(reason)
     }

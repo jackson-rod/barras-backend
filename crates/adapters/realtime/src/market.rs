@@ -208,6 +208,21 @@ mod tests {
     }
 
     #[test]
+    fn a_tick_whose_frame_is_over_32_kib_is_dropped_and_the_slot_stays_as_it_was() {
+        let market = Market::new();
+        market.publish_tick(&tick("BTC-COP", "1"));
+        let huge = Tick {
+            data: json!({ "price": "2", "padding": "x".repeat(32 * 1024) }),
+            ..tick("BTC-COP", "2")
+        };
+
+        market.publish_tick(&huge);
+
+        let slot = market.instrument(&symbol("BTC-COP"));
+        assert_eq!(value(&slot).unwrap().1["data"]["quote"]["price"], "1");
+    }
+
+    #[test]
     fn a_trend_becomes_the_trends_newest_value() {
         let market = Market::new();
         let slot = market.trends();
