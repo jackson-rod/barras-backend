@@ -20,7 +20,7 @@ use barras_adapter_redis::{EventId, EventLog, Tick, UserEvent, Valkey, ValkeyUrl
 use barras_api::{Dependencies, RunError, build_app, serve};
 use barras_kernel::{Entitlements, FixedTokens, Principal, Role, UserId};
 use barras_testkit::process::{
-    RunningBinary, address_in, describe, is_listening, text, with_example_values,
+    RunningBinary, address_in, describe, is_listening, json_lines, text, with_example_values,
 };
 use barras_testkit::{
     Close, ConnectError, Received, ValkeyContainer, WebSocketClient, closed_port,
@@ -344,5 +344,44 @@ async fn the_binary_as_wired_refuses_every_token_with_close_4401() {
         !text(&output.stdout).contains(TOKEN),
         "{}",
         describe(&output)
+    );
+}
+
+#[tokio::test]
+async fn sigterm_closes_every_socket_of_the_binary_with_1001_and_it_exits_with_status_0() {
+    const SOCKETS: usize = 5;
+    let container = ValkeyContainer::start().await;
+    let (binary, url) = start_binary(container.url());
+    // A refusal says the node's subscription is up, so the sockets after it are let in, and wait
+    // for their first frame.
+    let (_, close) = refused(&url, TOKEN).await;
+    assert_eq!(close.code, 4401);
+    let mut clients = Vec::new();
+    for _ in 0..SOCKETS {
+        clients.push(WebSocketClient::connect(&url).await);
+    }
+
+    // On a thread of its own, so that each client answers its close meanwhile, as a client does.
+    let signalled_at = Instant::now();
+    let stopping = tokio::task::spawn_blocking(move || binary.terminate(PATIENCE));
+    let mut codes = Vec::new();
+    for client in &mut clients {
+        codes.push(client.next_close(SOON).await.code);
+    }
+    let output = stopping.await.unwrap();
+    let stopped_in = signalled_at.elapsed();
+
+    assert_eq!(codes, [1001; SOCKETS]);
+    assert_eq!(output.status.code(), Some(0), "{}", describe(&output));
+    // Within the drain's 10 seconds.
+    assert!(stopped_in < Duration::from_secs(10), "{stopped_in:?}");
+    let lines = json_lines(&output.stdout);
+    let messages: Vec<&str> = lines
+        .iter()
+        .map(|line| line["fields"]["message"].as_str().unwrap())
+        .collect();
+    assert!(
+        messages.ends_with(&["shutting down", "stopped"]),
+        "{messages:?}"
     );
 }
