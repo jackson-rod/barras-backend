@@ -319,6 +319,7 @@ version = "0.1.0"
 dependencies = [
  "barras-adapter-http",
  "barras-adapter-postgres",
+ "barras-adapter-redis",
  "barras-bootstrap",
  "barras-testkit",
  "serde_json",

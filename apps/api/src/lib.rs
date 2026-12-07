@@ -21,7 +21,7 @@ use barras_adapter_http::{
 use barras_adapter_postgres::Pools;
 use barras_bootstrap::{LoggingError, ShutdownSignal, init_logging, install_panic_hook};
 
-pub use config::{ApiConfig, DatabaseUrlValue, LocalDatabaseConfig, MigrateConfig};
+pub use config::{ApiConfig, DatabaseUrlValue, LocalDatabaseConfig, MigrateConfig, ValkeyUrlValue};
 
 /// The binary as it names itself in its metrics, on its internal port and to Postgres.
 const SERVICE: ServiceInfo = ServiceInfo {

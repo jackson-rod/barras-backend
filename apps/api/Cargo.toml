@@ -8,6 +8,8 @@ publish.workspace = true
 [dependencies]
 barras-adapter-http.workspace = true
 barras-adapter-postgres.workspace = true
+# The rule of a Valkey URL, which `API_VALKEY_URL` follows.
+barras-adapter-redis.workspace = true
 barras-bootstrap.workspace = true
 # The error of the canonical OpenAPI JSON, which `RunError` keeps as its source.
 serde_json.workspace = true

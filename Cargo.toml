@@ -35,6 +35,7 @@ async-trait = "0.1.92"
 axum = { version = "0.8.9", default-features = false }
 barras-adapter-http = { path = "crates/adapters/http" }
 barras-adapter-postgres = { path = "crates/adapters/postgres" }
+barras-adapter-redis = { path = "crates/adapters/redis" }
 barras-bootstrap = { path = "crates/bootstrap" }
 barras-kernel = { path = "crates/kernel" }
 barras-testkit = { path = "crates/testkit" }
