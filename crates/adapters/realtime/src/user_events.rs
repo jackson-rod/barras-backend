@@ -10,7 +10,9 @@
 //! connections stand, and hand what came to every one of them; a live connection whose queue is
 //! full is dropped, and its session closes with 4008. The live connections share where they
 //! stand, so one that comes live past it is handed again events its replay sent: its session
-//! drops every id at or below the last it sent.
+//! drops every id at or below the last it sent. When the node's subscription comes back, every
+//! live connection replays again from where it stood, since what was published meanwhile never
+//! reached the node.
 
 use std::collections::HashMap;
 use std::num::NonZeroUsize;
@@ -122,6 +124,16 @@ impl UserEvents {
         let hub = self.lock().get(&user).cloned();
         if let Some(hub) = hub {
             hub.notify(id);
+        }
+    }
+
+    /// Replays every connection from where it stands: the node's subscription came back, and
+    /// what was published while it was down never reached the node (spec §6.6; plan,
+    /// refinement 1).
+    pub(crate) fn resubscribed(&self) {
+        let hubs: Vec<Arc<Hub>> = self.lock().values().cloned().collect();
+        for hub in hubs {
+            hub.resubscribed();
         }
     }
 
@@ -368,6 +380,24 @@ impl Hub {
             return;
         }
         state.behind = true;
+        drop(state);
+        self.wake.notify_one();
+    }
+
+    /// Makes every live member replay from where the live members stand, a page at a time, as a
+    /// member that joins with its `lastEventId` does; the others replay or read their baseline
+    /// already.
+    fn resubscribed(&self) {
+        let mut state = self.lock();
+        let Some(from) = state.cursor.take() else {
+            return;
+        };
+        for member in state.members.values_mut() {
+            if member.stage == Stage::Live {
+                member.stage = Stage::Replaying { from, asked: true };
+            }
+        }
+        state.behind = false;
         drop(state);
         self.wake.notify_one();
     }

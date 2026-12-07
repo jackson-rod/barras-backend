@@ -113,7 +113,9 @@ impl Gateway {
     /// Reads the node's subscription for as long as it lasts: it returns once the feed ends, or
     /// once [`shutdown`](Self::shutdown) is called. Until the feed's first
     /// [`FeedEvent::Subscribed`], and once it has ended, every new connection is closed with
-    /// 1013, since the node could neither replay nor fan out to it.
+    /// 1013, since the node could neither replay nor fan out to it. Each later `Subscribed`
+    /// replays every connection from where it stands: what was published while the subscription
+    /// was down never reached the node.
     pub async fn run_feed(&self, mut feed: Box<dyn EventFeed>) {
         loop {
             let event = tokio::select! {
@@ -122,8 +124,10 @@ impl Gateway {
                 event = feed.next() => event,
             };
             match event {
+                // The first finds no connection to replay, since none is let in before it.
                 Some(FeedEvent::Subscribed) => {
                     self.shared.subscribed.send_replace(true);
+                    self.shared.users.resubscribed();
                 }
                 Some(FeedEvent::Tick(tick)) => self.shared.market.publish_tick(&tick),
                 Some(FeedEvent::Trend(trend)) => self.shared.market.publish_trend(&trend),

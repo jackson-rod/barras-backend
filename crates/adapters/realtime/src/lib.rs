@@ -53,7 +53,9 @@
 //!   at a time: one read per notification, for all of the user's connections. A session never
 //!   sends an id at or below the last it sent, which drops what replay and live delivery both
 //!   hand over. User events wait in a queue of 256 per connection; a connection whose queue a
-//!   live event finds full is closed with 4008, and resumes with its `lastEventId`.
+//!   live event finds full is closed with 4008, and resumes with its `lastEventId`. Each time the
+//!   node's subscription comes back, every connection replays from where it stood, in pages, since
+//!   what was published while it was down never reached the node.
 //! - On shutdown each socket gets `Close(1001)`, and up to 2 seconds for its answer.
 //!
 //! Its metrics are `realtime_connections_open`; `realtime_closes_total`, by `code`: the code the

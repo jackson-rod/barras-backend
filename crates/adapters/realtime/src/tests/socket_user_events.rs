@@ -86,3 +86,23 @@ async fn a_last_event_id_the_history_no_longer_holds_gets_resync() {
     assert_eq!(id_of(&client.next_json(SOON).await), next.to_string());
     client.close().await;
 }
+
+#[tokio::test]
+async fn the_events_published_while_the_nodes_subscription_was_down_come_once_it_is_back() {
+    let fixture = Fixture::new().await;
+    let url = serve(&fixture.gateway).await;
+    let mut client = connect(&url, None).await;
+    let first = appended(&fixture, "e0").await;
+    assert_eq!(id_of(&client.next_json(SOON).await), first.to_string());
+
+    let missed = [
+        fixture.history.append(fixture.alice, "e1"),
+        fixture.history.append(fixture.alice, "e2"),
+    ];
+    fixture.publish(FeedEvent::Subscribed).await;
+
+    for id in missed {
+        assert_eq!(id_of(&client.next_json(SOON).await), id.to_string());
+    }
+    client.close().await;
+}

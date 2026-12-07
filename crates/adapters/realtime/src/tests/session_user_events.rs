@@ -418,3 +418,88 @@ async fn a_history_that_cannot_be_read_is_read_again_a_second_later() {
     assert_eq!(next_event(&mut client).await, second.to_string());
     assert_eq!(fixture.history.replays().len(), 2);
 }
+
+#[tokio::test(start_paused = true)]
+async fn when_the_node_subscribes_again_every_connection_replays_what_it_missed() {
+    let fixture = Fixture::new().await;
+    let first = fixture.history.append(fixture.alice, "e0");
+    let (mut phone, _phone_session) = connect(&fixture, ALICE, None).await;
+    let (mut tablet, _tablet_session) = connect(&fixture, ALICE, Some(&first.to_string())).await;
+    let (mut bob, _bob_session) = connect(&fixture, BOB, None).await;
+    silent(&mut tablet).await;
+    // Published while the node's subscription was down: no notification reached it.
+    let missed: Vec<EventId> = (1..4)
+        .map(|n| fixture.history.append(fixture.alice, &format!("e{n}")))
+        .collect();
+    let bobs = fixture.history.append(fixture.bob, "b0");
+
+    fixture.publish(FeedEvent::Subscribed).await;
+
+    for client in [&mut phone, &mut tablet] {
+        assert_eq!(next_events(client, 3).await, ids(&missed));
+        silent(client).await;
+    }
+    assert_eq!(next_event(&mut bob).await, bobs.to_string());
+    silent(&mut bob).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_replay_after_the_subscription_comes_back_comes_in_pages() {
+    let fixture = Fixture::new().await;
+    let (mut client, session) = connect(&fixture, ALICE, None).await;
+    silent(&mut client).await;
+    let missed: Vec<EventId> = (0..250)
+        .map(|n| fixture.history.append(fixture.alice, &format!("e{n}")))
+        .collect();
+    client.slow(Duration::from_millis(10));
+
+    fixture.publish(FeedEvent::Subscribed).await;
+
+    assert_eq!(next_events(&mut client, 250).await, ids(&missed));
+    silent(&mut client).await;
+    assert!(!session.is_finished());
+    let maxima: Vec<usize> = fixture
+        .history
+        .replays()
+        .into_iter()
+        .filter_map(|call| match call {
+            HistoryCall::Replay { max, .. } => Some(max),
+            HistoryCall::LastId(_) => None,
+        })
+        .collect();
+    assert_eq!(maxima, [100, 100, 100]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_replay_after_the_subscription_comes_back_resyncs_what_the_history_lost() {
+    let fixture = Fixture::new().await;
+    fixture.history.append(fixture.alice, "e0");
+    let (mut client, _session) = connect(&fixture, ALICE, None).await;
+    silent(&mut client).await;
+    for n in 1..10 {
+        fixture.history.append(fixture.alice, &format!("e{n}"));
+    }
+    fixture.history.trim(fixture.alice, 3);
+
+    fixture.publish(FeedEvent::Subscribed).await;
+
+    resync(&mut client).await;
+    let next = appended(&fixture, fixture.alice, "e10").await;
+    assert_eq!(next_event(&mut client).await, next.to_string());
+    silent(&mut client).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_connection_replaying_when_the_node_subscribes_again_goes_on_from_where_it_was() {
+    let fixture = Fixture::new().await;
+    let history: Vec<EventId> = (0..150)
+        .map(|n| fixture.history.append(fixture.alice, &format!("e{n}")))
+        .collect();
+    let (mut client, _session) = connect(&fixture, ALICE, Some(&history[0].to_string())).await;
+    assert_eq!(next_events(&mut client, 10).await, ids(&history[1..11]));
+
+    fixture.publish(FeedEvent::Subscribed).await;
+
+    assert_eq!(next_events(&mut client, 139).await, ids(&history[11..]));
+    silent(&mut client).await;
+}
