@@ -216,7 +216,7 @@ async fn connect(
     ConnectInfo(peer): ConnectInfo<SocketAddr>,
     upgrade: WebSocketUpgrade,
 ) -> Response {
-    let admission = match gateway.admit(peer.ip()).await {
+    let admission = match gateway.admit(peer_of(peer)).await {
         Verdict::Upgrade(admission) => admission,
         Verdict::TooMany { retry_after } => return too_many_requests(retry_after),
     };
@@ -237,6 +237,13 @@ async fn connect(
         })
 }
 
+/// The address the limit counts `peer` by: an IPv4 address that a dual-stack listener hands over
+/// as IPv6 (`::ffff:a.b.c.d`) is itself, rather than one of the many in a /64 (the security
+/// audit of the gateway).
+fn peer_of(peer: SocketAddr) -> IpAddr {
+    peer.ip().to_canonical()
+}
+
 /// A bare 429, whose `Retry-After` is `retry_after` in whole seconds, rounded up: the HTTP
 /// adapter's safety net makes it the `RATE_LIMITED` envelope, keeping the header.
 fn too_many_requests(retry_after: Duration) -> Response {
@@ -251,6 +258,19 @@ fn too_many_requests(retry_after: Duration) -> Response {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_peer_is_its_address_as_ipv4_when_written_as_ipv6() {
+        for (peer, address) in [
+            ("[::ffff:203.0.113.7]:50000", "203.0.113.7"),
+            ("203.0.113.7:50000", "203.0.113.7"),
+            ("[2001:db8::7]:50000", "2001:db8::7"),
+        ] {
+            let peer: SocketAddr = peer.parse().unwrap();
+
+            assert_eq!(peer_of(peer), address.parse::<IpAddr>().unwrap(), "{peer}");
+        }
+    }
 
     #[test]
     fn retry_after_is_in_whole_seconds_rounded_up() {
