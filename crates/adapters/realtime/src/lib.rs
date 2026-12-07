@@ -23,7 +23,10 @@
 //!   bare 429 with `Retry-After` in whole seconds, which the HTTP adapter's safety net makes the
 //!   `RATE_LIMITED` envelope. A limit that cannot be checked, or a node whose subscription is not
 //!   up, from its first `Subscribed`, or from a drop to the next, gets the upgrade and a close
-//!   with 1013 at once. A feed that ends closes the open sockets with 1013 too.
+//!   with 1013 at once, without waiting for the client's answer. While the limit cannot be
+//!   checked, the node counts each address itself, 30 a minute, an IPv6 address by its /64, in a
+//!   window that keeps at most 10,000 addresses: past it, 429 as well. A feed that ends closes
+//!   the open sockets with 1013 too.
 //! - The first frame, within 5 seconds, is `auth`, verified against the clock. The connection
 //!   then joins its user's events, and is answered `ready`: at once when it resumes with a
 //!   `lastEventId`, otherwise once its baseline is read, which a node that cannot read it by the
@@ -85,6 +88,7 @@ mod channels;
 mod close;
 mod description;
 mod events;
+mod fallback;
 mod follow;
 mod frames;
 mod gateway;

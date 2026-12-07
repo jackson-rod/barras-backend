@@ -15,9 +15,11 @@ use axum::routing::{MethodRouter, get};
 use barras_kernel::{AccessTokenVerifier, Clock};
 use prometheus::Registry;
 use tokio::sync::watch;
+use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 use tokio_util::task::TaskTracker;
 
+use crate::fallback::{FALLBACK_LIMIT, FALLBACK_PEERS, FALLBACK_WINDOW, FallbackLimit};
 use crate::market::Market;
 use crate::metrics::{GatewayMetrics, MetricsError};
 use crate::pace::{Sampler, WARN_EVERY};
@@ -82,6 +84,8 @@ pub(crate) struct Shared {
     pub(crate) market: Market,
     /// The hub of each user with a connection here, which the feed tells of their new events.
     pub(crate) users: Arc<UserEvents>,
+    /// The limit on upgrades while the limiter cannot be asked.
+    pub(crate) fallback: FallbackLimit,
     /// The warnings of a limiter that cannot be asked, and of quotes that cannot be read, which
     /// every connection meets at once while Valkey is down.
     pub(crate) limit_failures: Sampler,
@@ -117,6 +121,12 @@ impl Gateway {
                 metrics,
                 market: Market::new(),
                 users,
+                fallback: FallbackLimit::new(
+                    FALLBACK_LIMIT,
+                    FALLBACK_WINDOW,
+                    FALLBACK_PEERS,
+                    Instant::now(),
+                ),
                 limit_failures: Sampler::new(WARN_EVERY),
                 quote_failures: Sampler::new(WARN_EVERY),
             }),
@@ -189,12 +199,17 @@ impl Gateway {
             }
             Ok(ConnectDecision::Allowed) => Verdict::Upgrade(Admission::TryAgainLater),
             Ok(ConnectDecision::Limited { retry_after }) => Verdict::TooMany { retry_after },
+            // The node can serve no session without the store, but the count goes on, on the
+            // node alone, so that a peer cannot make it open sockets without end meanwhile.
             Err(error) => {
                 error.log(
                     "the connection limit could not be checked",
                     &self.shared.limit_failures,
                 );
-                Verdict::Upgrade(Admission::TryAgainLater)
+                match self.shared.fallback.check(peer, Instant::now()) {
+                    ConnectDecision::Allowed => Verdict::Upgrade(Admission::TryAgainLater),
+                    ConnectDecision::Limited { retry_after } => Verdict::TooMany { retry_after },
+                }
             }
         }
     }

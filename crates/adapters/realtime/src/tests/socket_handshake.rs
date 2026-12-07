@@ -252,3 +252,23 @@ async fn a_node_whose_feed_ended_closes_its_open_sockets_with_1013() {
 
     assert_eq!(open.next_close(SOON).await.code, 1013);
 }
+
+#[tokio::test]
+async fn a_limit_that_cannot_be_checked_falls_back_to_one_counted_on_the_node() {
+    let fixture = Fixture::new().await;
+    fixture.limiter.answer(LimiterAnswer::Unavailable);
+    let url = serve(&fixture.gateway).await;
+
+    for _ in 0..30 {
+        let mut client = WebSocketClient::connect(&url).await;
+        assert_eq!(client.next_close(SOON).await.code, 1013);
+    }
+
+    let refused = WebSocketClient::try_connect(&url).await;
+    let Err(ConnectError::Refused(refusal)) = refused else {
+        panic!("not refused: {:?}", refused.err());
+    };
+    assert_eq!(refusal.status, 429);
+    let retry_after: u64 = refusal.header("retry-after").unwrap().parse().unwrap();
+    assert!((1..=60).contains(&retry_after), "{retry_after}");
+}

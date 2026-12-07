@@ -218,7 +218,7 @@ impl<S: Socket> Session<S> {
 
     async fn serve(&mut self, admission: Admission) -> Ending {
         if admission == Admission::TryAgainLater {
-            return self.close(CloseReason::TryAgainLater).await;
+            return self.close_at_once(CloseReason::TryAgainLater).await;
         }
         let timer = sleep_until(self.deadline());
         tokio::pin!(timer);
@@ -654,6 +654,17 @@ impl<S: Socket> Session<S> {
         };
         let _ = timeout_at(grace_ends, answered).await;
         tracing::debug!(code = reason.code(), "closed a websocket");
+        Ending::Closed(reason)
+    }
+
+    /// Sends the close of `reason`, and drops the socket without waiting for the client's
+    /// answer: for a session the node cannot serve, which a peer may open again and again.
+    async fn close_at_once(&mut self, reason: CloseReason) -> Ending {
+        let frame = CloseFrame {
+            code: reason.code(),
+            reason: Utf8Bytes::from_static(reason.meaning()),
+        };
+        let _ = self.send(Message::Close(Some(frame))).await;
         Ending::Closed(reason)
     }
 

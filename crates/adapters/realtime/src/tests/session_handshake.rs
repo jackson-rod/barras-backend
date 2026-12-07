@@ -323,3 +323,18 @@ async fn an_answer_to_a_refused_token_that_cannot_be_written_keeps_to_the_handsh
         Timings::SPEC.handshake + Timings::SPEC.close_grace
     );
 }
+
+#[tokio::test(start_paused = true)]
+async fn a_session_the_node_cannot_serve_waits_for_no_answer_to_its_1013() {
+    let fixture = Fixture::new().await;
+    let (mut client, session) = start_session(&fixture, Admission::TryAgainLater);
+    let start = Instant::now();
+
+    assert_eq!(client.next_close().await.0, 1013);
+
+    assert_eq!(
+        session.await.unwrap(),
+        Ending::Closed(CloseReason::TryAgainLater)
+    );
+    assert_eq!(start.elapsed(), Duration::ZERO);
+}
