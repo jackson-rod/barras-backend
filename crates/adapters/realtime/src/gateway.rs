@@ -20,6 +20,7 @@ use tokio_util::task::TaskTracker;
 
 use crate::market::Market;
 use crate::metrics::{GatewayMetrics, MetricsError};
+use crate::pace::{Sampler, WARN_EVERY};
 use crate::ports::{ConnectDecision, ConnectLimiter, EventFeed, EventHistory, FeedEvent, Quotes};
 use crate::session::{Admission, Limits, Session, Timings};
 use crate::user_events::UserEvents;
@@ -81,6 +82,10 @@ pub(crate) struct Shared {
     pub(crate) market: Market,
     /// The hub of each user with a connection here, which the feed tells of their new events.
     pub(crate) users: Arc<UserEvents>,
+    /// The warnings of a limiter that cannot be asked, and of quotes that cannot be read, which
+    /// every connection meets at once while Valkey is down.
+    pub(crate) limit_failures: Sampler,
+    pub(crate) quote_failures: Sampler,
 }
 
 impl Gateway {
@@ -112,6 +117,8 @@ impl Gateway {
                 metrics,
                 market: Market::new(),
                 users,
+                limit_failures: Sampler::new(WARN_EVERY),
+                quote_failures: Sampler::new(WARN_EVERY),
             }),
         })
     }
@@ -183,7 +190,10 @@ impl Gateway {
             Ok(ConnectDecision::Allowed) => Verdict::Upgrade(Admission::TryAgainLater),
             Ok(ConnectDecision::Limited { retry_after }) => Verdict::TooMany { retry_after },
             Err(error) => {
-                error.log("the connection limit could not be checked");
+                error.log(
+                    "the connection limit could not be checked",
+                    &self.shared.limit_failures,
+                );
                 Verdict::Upgrade(Admission::TryAgainLater)
             }
         }

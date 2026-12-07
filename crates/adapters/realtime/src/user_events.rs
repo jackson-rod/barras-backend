@@ -23,9 +23,11 @@ use std::time::Duration;
 use axum::extract::ws::Utf8Bytes;
 use barras_kernel::UserId;
 use tokio::sync::{Notify, mpsc};
+use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 
 use crate::events::{UserEventFrame, sendable};
+use crate::pace::{Sampler, WARN_EVERY, backoff, up_to};
 use crate::ports::{EventHistory, EventId, Replay, ReplayStart, StoredEvent};
 
 /// How many deliveries wait for a session at most (spec §6.6).
@@ -37,8 +39,14 @@ pub(crate) const PAGE: NonZeroUsize = match NonZeroUsize::new(100) {
     None => NonZeroUsize::MIN,
 };
 
-/// How long a hub waits after a read that failed before it reads again.
-const RETRY_AFTER: Duration = Duration::from_secs(1);
+/// How long a hub waits after a read that failed before it reads again: each failure in a row
+/// doubles it, up to [`MOST_RETRY`], each wait drawn from the upper half of its step (ADR-0012).
+const FIRST_RETRY: Duration = Duration::from_secs(1);
+const MOST_RETRY: Duration = Duration::from_secs(30);
+
+/// How far apart the hubs make their first read once the node subscribes again: every hub has
+/// something to read then, and Valkey has just come back.
+const RESUBSCRIBE_SPREAD: Duration = Duration::from_secs(1);
 
 /// Where a connection stands in its user's history: after an id, or before the first event when
 /// the user had no history.
@@ -76,6 +84,8 @@ pub(crate) struct UserEvents {
     /// Ends every hub when the node shuts down.
     shutdown: CancellationToken,
     next_member: AtomicU64,
+    /// The warnings of reads that failed, which every hub meets at once while Valkey is down.
+    read_failures: Sampler,
 }
 
 impl UserEvents {
@@ -90,6 +100,7 @@ impl UserEvents {
             per_user,
             shutdown,
             next_member: AtomicU64::new(0),
+            read_failures: Sampler::new(WARN_EVERY),
         })
     }
 
@@ -115,9 +126,8 @@ impl UserEvents {
             .or_insert_with(|| {
                 let hub = Arc::new(Hub::new(user));
                 let running = hub.clone();
-                let history = self.history.clone();
-                let shutdown = self.shutdown.clone();
-                tokio::spawn(async move { running.run(history.as_ref(), &shutdown).await });
+                let users = self.clone();
+                tokio::spawn(async move { running.run(&users).await });
                 hub
             })
             .clone();
@@ -208,6 +218,10 @@ struct HubState {
     behind: bool,
     /// No member is left: the hub's task ends.
     closed: bool,
+    /// No read is made before this: after a read that failed, or once the node subscribes again.
+    hold_until: Option<Instant>,
+    /// The reads that failed in a row.
+    failures: u32,
 }
 
 struct Member {
@@ -229,6 +243,7 @@ enum Stage {
 enum Next {
     Read(Read),
     Wait,
+    WaitUntil(Instant),
     End,
 }
 
@@ -256,8 +271,9 @@ impl Hub {
     }
 
     /// Reads the history for the hub's members, one call at a time, until the hub closes or the
-    /// node shuts down. A read that fails is tried again a second later.
-    async fn run(&self, history: &dyn EventHistory, shutdown: &CancellationToken) {
+    /// node shuts down. A read that fails is made again after a backoff.
+    async fn run(&self, users: &UserEvents) {
+        let shutdown = &users.shutdown;
         loop {
             let read = match self.next() {
                 Next::Read(read) => read,
@@ -268,48 +284,56 @@ impl Hub {
                         () = self.wake.notified() => continue,
                     }
                 }
+                Next::WaitUntil(until) => {
+                    tokio::select! {
+                        biased;
+                        () = shutdown.cancelled() => return,
+                        () = self.wake.notified() => continue,
+                        () = tokio::time::sleep_until(until) => continue,
+                    }
+                }
                 Next::End => return,
             };
-            let done = tokio::select! {
+            tokio::select! {
                 biased;
                 () = shutdown.cancelled() => return,
-                done = self.read(history, read) => done,
-            };
-            if !done {
-                tokio::select! {
-                    biased;
-                    () = shutdown.cancelled() => return,
-                    () = tokio::time::sleep(RETRY_AFTER) => {}
-                }
+                () = self.read(users, read) => {}
             }
         }
     }
 
-    /// Makes `read`, and hands its answer to the members; `false` when the history gave none.
-    async fn read(&self, history: &dyn EventHistory, read: Read) -> bool {
+    /// Makes `read`, and hands its answer to the members; when the history gives none, holds
+    /// the hub's next read back.
+    async fn read(&self, users: &UserEvents, read: Read) {
+        let history = users.history.as_ref();
         let user = self.user;
         let (error, message) = match read {
             Read::Baseline { member } => match history.last_id(user).await {
                 Ok(last) => {
-                    self.lock()
-                        .come_live(member, Delivery::Baseline(last), last);
-                    return true;
+                    let mut state = self.lock();
+                    state.failures = 0;
+                    state.come_live(member, Delivery::Baseline(last), last);
+                    return;
                 }
                 Err(error) => (error, "a user's last event id could not be read"),
             },
             Read::Page { member, from, max } => {
                 match history.replay(user, start_of(from), max).await {
                     Ok(replay) => {
-                        self.lock().hand_page(member, from, max, replay);
-                        return true;
+                        let mut state = self.lock();
+                        state.failures = 0;
+                        state.hand_page(member, from, max, replay);
+                        return;
                     }
                     Err(error) => (error, "a user's events could not be replayed"),
                 }
             }
             Read::Live { from } => match history.replay(user, start_of(from), PAGE).await {
                 Ok(replay) => {
-                    self.lock().hand_live(from, replay);
-                    return true;
+                    let mut state = self.lock();
+                    state.failures = 0;
+                    state.hand_live(from, replay);
+                    return;
                 }
                 Err(error) => {
                     self.lock().behind = true;
@@ -317,17 +341,24 @@ impl Hub {
                 }
             },
         };
-        error.log(message);
-        false
+        error.log(message, &users.read_failures);
+        let mut state = self.lock();
+        let wait = backoff(state.failures, FIRST_RETRY, MOST_RETRY);
+        state.failures = state.failures.saturating_add(1);
+        state.hold_until = Some(Instant::now() + wait);
     }
 
     /// The next read, by priority: a baseline, the live members' events, a page.
     fn next(&self) -> Next {
         let mut state = self.lock();
+        if state.closed {
+            return Next::End;
+        }
+        match state.hold_until {
+            Some(until) if Instant::now() < until => return Next::WaitUntil(until),
+            _ => state.hold_until = None,
+        }
         loop {
-            if state.closed {
-                return Next::End;
-            }
             let joining = state
                 .members
                 .iter()
@@ -417,6 +448,8 @@ impl Hub {
             }
         }
         state.behind = true;
+        let spread = Instant::now() + up_to(RESUBSCRIBE_SPREAD);
+        state.hold_until = Some(state.hold_until.map_or(spread, |held| held.max(spread)));
         drop(state);
         self.wake.notify_one();
     }

@@ -11,6 +11,8 @@ use std::error::Error;
 
 use thiserror::Error;
 
+use crate::pace::Sampler;
+
 pub use connect_limiter::{ConnectDecision, ConnectLimiter};
 pub use event_feed::{EventFeed, FeedEvent, Tick, Trend};
 pub use event_history::{
@@ -45,14 +47,18 @@ impl PortError {
         matches!(self, Self::Unavailable(_))
     }
 
-    /// Logs the failure with `message` and its cause: a warning when what the port reaches was
-    /// unavailable, which passes, and an error otherwise.
-    pub(crate) fn log(&self, message: &'static str) {
+    /// Logs the failure with `message` and its cause, when `sampler` lets it out, with how many
+    /// it held back: a warning when what the port reaches was unavailable, which passes, and an
+    /// error otherwise.
+    pub(crate) fn log(&self, message: &'static str, sampler: &Sampler) {
+        let Some(held_back) = sampler.admit() else {
+            return;
+        };
         let cause = self.source().map(ToString::to_string);
         if self.is_unavailable() {
-            tracing::warn!(error = %self, cause, "{message}");
+            tracing::warn!(error = %self, cause, held_back, "{message}");
         } else {
-            tracing::error!(error = %self, cause, "{message}");
+            tracing::error!(error = %self, cause, held_back, "{message}");
         }
     }
 }

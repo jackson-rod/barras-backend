@@ -60,18 +60,23 @@
 //!   that is no event id, or that the history no longer holds, is answered `resync`, and the
 //!   connection stands at the history's last id from then on. Without one it starts at that id.
 //!   Each user with a connection on the node has a hub, which reads the user's history one call
-//!   at a time: one read per notification, for all of the user's connections. A session never
+//!   at a time: one read per notification, for all of the user's connections. A read that fails
+//!   is made again after a backoff, from 1 second doubling up to 30, each wait drawn from the
+//!   upper half of its step, so that hubs that failed together try again apart. A session never
 //!   sends an id at or below the last it sent, which drops what replay and live delivery both
 //!   hand over. User events wait in a queue of 256 per connection; a connection whose queue a
 //!   live event finds full is closed with 4008, and resumes with its `lastEventId`. Each time the
 //!   node's subscription comes back, every connection replays from where it stood, in pages, since
-//!   what was published while it was down never reached the node.
+//!   what was published while it was down never reached the node; each hub's first read then
+//!   waits a random moment of up to a second.
 //! - On shutdown each socket gets `Close(1001)`, and up to 2 seconds for its answer.
 //!
 //! Its metrics are `realtime_connections_open`; `realtime_closes_total`, by `code`: the code the
 //! gateway closed with, `client` or `lost`; `realtime_events_sent_total`, by `type`, every user
 //! event counted as `user`, since their producers choose their types; and
-//! `realtime_ticks_dropped_total`, the ticks superseded before a connection was sent them.
+//! `realtime_ticks_dropped_total`, the ticks superseded before a connection was sent them. The
+//! warnings that every connection or hub meets at once, while Valkey is down, are logged once
+//! every 10 seconds at most, with the count of those held back.
 
 // Taken for its features, not code; named so that cargo never reports it as an unused dependency.
 use workspace_hack as _;
@@ -85,6 +90,7 @@ mod frames;
 mod gateway;
 mod market;
 mod metrics;
+mod pace;
 pub mod ports;
 mod session;
 #[cfg(test)]

@@ -405,18 +405,41 @@ async fn a_resync_while_live_moves_every_connection_to_the_historys_last() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_history_that_cannot_be_read_is_read_again_a_second_later() {
+async fn a_history_that_cannot_be_read_is_read_again_later_and_later() {
     let fixture = Fixture::new().await;
     let first = fixture.history.append(fixture.alice, "e0");
     let second = fixture.history.append(fixture.alice, "e1");
     fixture.history.fail(true);
     let (mut client, _session) = connect(&fixture, ALICE, Some(&first.to_string())).await;
-    fixture.history.replays_asked(1).await;
 
+    fixture.history.replays_asked(4).await;
     fixture.history.fail(false);
 
     assert_eq!(next_event(&mut client).await, second.to_string());
-    assert_eq!(fixture.history.replays().len(), 2);
+    let asked_at = fixture.history.replay_times(fixture.alice);
+    let waits: Vec<Duration> = asked_at.windows(2).map(|pair| pair[1] - pair[0]).collect();
+    // Each wait is drawn between half of its step and all of it: 1, 2, 4, then 8 seconds.
+    for (wait, step) in waits.iter().zip([1, 2, 4, 8]) {
+        let step = Duration::from_secs(step);
+        assert!(*wait >= step / 2 && *wait <= step, "{waits:?}");
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_hubs_of_two_users_retry_at_their_own_times() {
+    let fixture = Fixture::new().await;
+    let alices = fixture.history.append(fixture.alice, "a0");
+    let bobs = fixture.history.append(fixture.bob, "b0");
+    fixture.history.fail(true);
+    let _alice = connect(&fixture, ALICE, Some(&alices.to_string())).await;
+    let _bob = connect(&fixture, BOB, Some(&bobs.to_string())).await;
+
+    fixture.history.replays_asked(4).await;
+
+    let alices = fixture.history.replay_times(fixture.alice);
+    let bobs = fixture.history.replay_times(fixture.bob);
+    assert_eq!(alices[0], bobs[0]);
+    assert_ne!(alices[1], bobs[1]);
 }
 
 #[tokio::test(start_paused = true)]
@@ -651,4 +674,30 @@ async fn a_ninth_connection_of_one_user_on_the_node_is_refused_with_1008() {
     first.hang_up();
     first_session.await.unwrap();
     let _again = connect(&fixture, ALICE, None).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_hubs_read_apart_within_a_second_once_the_node_subscribes_again() {
+    let fixture = Fixture::new().await;
+    let (mut alice, _alice_session) = connect(&fixture, ALICE, None).await;
+    let (mut bob, _bob_session) = connect(&fixture, BOB, None).await;
+    let alices = fixture.history.append(fixture.alice, "a0");
+    let bobs = fixture.history.append(fixture.bob, "b0");
+    let subscribed_at = tokio::time::Instant::now();
+
+    fixture.publish(FeedEvent::Subscribed).await;
+
+    assert_eq!(next_event(&mut alice).await, alices.to_string());
+    assert_eq!(next_event(&mut bob).await, bobs.to_string());
+    let first_reads: Vec<tokio::time::Instant> = [fixture.alice, fixture.bob]
+        .into_iter()
+        .map(|user| fixture.history.replay_times(user)[0])
+        .collect();
+    for read in &first_reads {
+        assert!(
+            *read - subscribed_at <= Duration::from_secs(1),
+            "{first_reads:?}"
+        );
+    }
+    assert_ne!(first_reads[0], first_reads[1]);
 }

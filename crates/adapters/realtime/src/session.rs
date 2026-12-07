@@ -765,7 +765,10 @@ async fn quotes_of(shared: &Shared, joining: &[Channel]) -> Lookup {
             Lookup::Unknown
         }
         Err(error) => {
-            error.log("the latest quotes could not be read");
+            error.log(
+                "the latest quotes could not be read",
+                &shared.quote_failures,
+            );
             Lookup::Unknown
         }
     }

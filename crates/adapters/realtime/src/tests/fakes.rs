@@ -160,6 +160,8 @@ pub(crate) struct FakeHistory {
 struct HistoryState {
     streams: HashMap<UserId, Stream>,
     calls: Vec<HistoryCall>,
+    /// When each call was made, in the order of `calls`.
+    times: Vec<tokio::time::Instant>,
     failing: bool,
     /// The milliseconds of the last id made.
     ms: u64,
@@ -263,24 +265,37 @@ impl FakeHistory {
             .collect()
     }
 
-    /// Waits until the gateway has made `count` calls, of either kind.
+    /// When each replay of `user` was asked, in order.
+    pub(crate) fn replay_times(&self, user: UserId) -> Vec<tokio::time::Instant> {
+        let state = self.state.lock().unwrap();
+        state
+            .calls
+            .iter()
+            .zip(&state.times)
+            .filter(|(call, _)| matches!(call, HistoryCall::Replay { user: of, .. } if *of == user))
+            .map(|(_, at)| *at)
+            .collect()
+    }
+
+    /// Waits until the gateway has made `count` calls, of either kind, a millisecond at a time,
+    /// so that tokio's paused clock moves on to a hub that waits before it reads again.
     pub(crate) async fn calls_made(&self, count: usize) {
-        for _ in 0..10_000 {
+        for _ in 0..60_000 {
             if self.calls().len() >= count {
                 return;
             }
-            tokio::task::yield_now().await;
+            tokio::time::sleep(Duration::from_millis(1)).await;
         }
         panic!("the gateway did not make {count} calls: {:?}", self.calls());
     }
 
-    /// Waits until `count` replays have been asked.
+    /// Waits until `count` replays have been asked, as [`calls_made`](Self::calls_made) does.
     pub(crate) async fn replays_asked(&self, count: usize) {
-        for _ in 0..10_000 {
+        for _ in 0..60_000 {
             if self.replays().len() >= count {
                 return;
             }
-            tokio::task::yield_now().await;
+            tokio::time::sleep(Duration::from_millis(1)).await;
         }
         panic!(
             "the gateway did not ask {count} replays: {:?}",
@@ -295,6 +310,7 @@ impl EventHistory for FakeHistory {
         let answer = {
             let mut state = self.state.lock().unwrap();
             state.calls.push(HistoryCall::LastId(user));
+            state.times.push(tokio::time::Instant::now());
             if state.failing {
                 return Err(PortError::unavailable(NoAnswer));
             }
@@ -317,6 +333,7 @@ impl EventHistory for FakeHistory {
                 start,
                 max: max.get(),
             });
+            state.times.push(tokio::time::Instant::now());
             if state.failing {
                 return Err(PortError::unavailable(NoAnswer));
             }
