@@ -107,7 +107,8 @@ impl ReadyEvent {
 /// `TOKEN_EXPIRED`: the token expired without a fresh one, then the socket closes with 4401.
 /// `MALFORMED_FRAME`: a frame could not be read; the third in a row closes the socket with
 /// 1008. `UNKNOWN_CHANNEL`: a channel of a `subscribe` or `unsubscribe` frame does not exist, or
-/// names a symbol the server does not know; the frame changes nothing. `TOO_MANY_CHANNELS`: a
+/// names a symbol the server does not know, or could not look up then, which a later frame may
+/// try again; the frame changes nothing. `TOO_MANY_CHANNELS`: a
 /// `subscribe` frame would put the connection on more than 50 market channels; it changes
 /// nothing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
