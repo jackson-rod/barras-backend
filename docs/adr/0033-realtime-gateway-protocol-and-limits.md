@@ -1,4 +1,4 @@
-# ADR-0033: The realtime gateway
+# ADR-0033: The realtime gateway's protocol, limits and wiring
 
 Status: Accepted
 Date: 2026-12-07

@@ -158,7 +158,7 @@ Module crates go in `crates/modules/<module>/`, as [CLAUDE.md](CLAUDE.md#module-
 | --- | --- | --- |
 | Language | Rust 1.100.0, edition 2024; builds and runs on Unix only | `rust-toolchain.toml`, `Cargo.toml`, [ADR-0026](docs/adr/0026-process-start-up-crate.md) |
 | Shape | One Cargo workspace; hexagonal layers as crates; two binaries | [ADR-0003](docs/adr/0003-hexagonal-layers-enforced-by-crates.md), [ADR-0004](docs/adr/0004-two-deployables-one-workspace.md) |
-| HTTP and websockets | axum; its `ws` feature for the realtime gateway | [ADR-0004](docs/adr/0004-two-deployables-one-workspace.md), [ADR-0033](docs/adr/0033-the-realtime-gateway.md) |
+| HTTP and websockets | axum; its `ws` feature for the realtime gateway | [ADR-0004](docs/adr/0004-two-deployables-one-workspace.md), [ADR-0033](docs/adr/0033-realtime-gateway-protocol-and-limits.md) |
 | Validation | garde, behind the HTTP adapter's extractors | [ADR-0029](docs/adr/0029-http-contract-details.md) |
 | Database | Postgres 18; sqlx 0.9 with hand-written SQL; forward-only migrations applied by `barras-api migrate`; the local database in Docker Compose | [ADR-0007](docs/adr/0007-data-access.md), [ADR-0030](docs/adr/0030-database-foundation.md), [spec §6.1](docs/specs/2026-11-15-barras-foundation-design.md) |
 | Live data | Valkey 9, with redis-rs as its client | [ADR-0004](docs/adr/0004-two-deployables-one-workspace.md), [ADR-0032](docs/adr/0032-valkey-in-place-of-redis.md) |

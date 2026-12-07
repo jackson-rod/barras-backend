@@ -52,7 +52,7 @@ The rules are in [CLAUDE.md](CLAUDE.md#data-access) and [ADR-0030](docs/adr/0030
 
 ## The load smoke
 
-One `barras-api` node must hold 10,000 websockets, and `just load-smoke` checks that it does ([ADR-0033](docs/adr/0033-the-realtime-gateway.md)). It is in neither `just verify` nor a pull request's CI, which keep to their 10 minutes.
+One `barras-api` node must hold 10,000 websockets, and `just load-smoke` checks that it does ([ADR-0033](docs/adr/0033-realtime-gateway-protocol-and-limits.md)). It is in neither `just verify` nor a pull request's CI, which keep to their 10 minutes.
 
 - Run it by hand before you push a change that can alter what a socket costs the node, or how the gateway opens, holds or closes one: the realtime adapter, the Valkey adapter, the HTTP adapter's stack, the wiring of `barras-api`, the testkit's websocket client, or a version of a crate under them, such as axum, tungstenite, redis-rs or tokio.
 - It needs Docker running, and nothing else of the local routine: no `.env`, no `just db-up`. It starts a Valkey container and a `barras-api` node of its own, on a port of `127.0.0.1` the system picks. Its release build takes about a minute the first time; a run then takes a few seconds. `just load-smoke 2000` opens 2,000 websockets instead of 10,000.
