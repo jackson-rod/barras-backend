@@ -24,7 +24,7 @@ use barras_adapter_http::{
     ServeError, ServiceInfo, bind, serve_api,
 };
 use barras_adapter_postgres::Pools;
-use barras_adapter_realtime::{EventFeed, Gateway};
+use barras_adapter_realtime::{ConnectLimiter, EventFeed, Gateway};
 use barras_adapter_redis::{Valkey, ValkeyError};
 use barras_bootstrap::{LoggingError, ShutdownSignal, init_logging, install_panic_hook};
 use barras_kernel::{AccessTokenVerifier, RefuseEveryToken};
@@ -46,8 +46,8 @@ const SERVICE: ServiceInfo = ServiceInfo {
 const CLOSE_LIMIT: Duration = Duration::from_secs(10);
 
 /// What the wiring takes from outside the app: the registry its metrics go to, a probe for each
-/// dependency it reports on, who access tokens belong to, and the Valkey the realtime gateway
-/// runs on.
+/// dependency it reports on, who access tokens belong to, the Valkey the realtime gateway runs
+/// on, and, for the load smoke alone, a limit on connections of its own.
 pub struct Dependencies {
     pub metrics: Metrics,
     pub probes: Vec<HealthProbe>,
@@ -57,17 +57,24 @@ pub struct Dependencies {
     /// The Valkey the realtime gateway runs on, or `None` when nothing is served, as for the
     /// OpenAPI document: the gateway then closes every socket with 1013.
     pub valkey: Option<Valkey>,
+    /// The limit on the websockets one address opens, in place of the one the wiring builds:
+    /// Valkey's, 30 a minute, or without Valkey none that can answer, so that the gateway counts
+    /// on the node alone, 30 a minute too (BAR-5 spec §6.1). `None` in the binary. The load
+    /// smoke, whose every socket comes from `127.0.0.1`, hands in one that lets them all in.
+    pub connect_limiter: Option<Arc<dyn ConnectLimiter>>,
 }
 
 impl Dependencies {
     /// What the wiring needs when nothing is served, as for the OpenAPI document: metrics of its
-    /// own, no probe, a verifier that refuses every token, and no Valkey, so no runtime either.
+    /// own, no probe, a verifier that refuses every token, no Valkey, so no runtime either, and
+    /// the limit on connections the wiring builds.
     pub fn offline() -> Result<Self, MetricsError> {
         Ok(Self {
             metrics: Metrics::new(SERVICE)?,
             probes: Vec::new(),
             verifier: Arc::new(RefuseEveryToken),
             valkey: None,
+            connect_limiter: None,
         })
     }
 }
@@ -98,11 +105,15 @@ pub fn build_app(dependencies: Dependencies) -> Result<App, RunError> {
         probes,
         verifier,
         valkey,
+        connect_limiter,
     } = dependencies;
-    let Realtime { ports, feed } = match &valkey {
+    let Realtime { mut ports, feed } = match &valkey {
         Some(valkey) => Realtime::on(valkey, verifier).map_err(RunError::Gateway)?,
         None => Realtime::without_valkey(verifier),
     };
+    if let Some(limiter) = connect_limiter {
+        ports.limiter = limiter;
+    }
     // In the HTTP adapter's registry, so that the internal port serves the gateway's metrics too.
     let gateway = Gateway::new(ports, metrics.registry())
         .map_err(|error| RunError::Gateway(Box::new(error)))?;
@@ -157,6 +168,7 @@ pub async fn run(config: ApiConfig) -> Result<(), RunError> {
         probes,
         verifier: Arc::new(RefuseEveryToken),
         valkey: Some(valkey),
+        connect_limiter: None,
     };
     let served = listen(dependencies, config.bind_addr, config.internal_bind_addr).await;
     // Whatever ended the serving, so that Postgres sees each connection end rather than the
@@ -343,10 +355,12 @@ mod tests {
     use std::net::{IpAddr, Ipv4Addr};
     use std::num::NonZeroU32;
 
+    use async_trait::async_trait;
     use barras_adapter_http::testing::TestClient;
     use barras_adapter_postgres::DatabaseUrl;
+    use barras_adapter_realtime::{ConnectDecision, PortError};
     use barras_adapter_redis::ValkeyUrl;
-    use barras_testkit::{WebSocketClient, closed_port};
+    use barras_testkit::{ConnectError, WebSocketClient, closed_port};
     use serde_json::Value;
 
     use super::*;
@@ -490,6 +504,46 @@ mod tests {
         let served = serving.await.unwrap();
 
         assert_eq!(close.code, 1013);
+        assert!(served.is_ok(), "{served:?}");
+    }
+
+    /// A limit on connections that refuses every one, which may try again in 7 seconds.
+    struct RefuseEveryConnection;
+
+    #[async_trait]
+    impl ConnectLimiter for RefuseEveryConnection {
+        async fn check(&self, _peer: IpAddr) -> Result<ConnectDecision, PortError> {
+            Ok(ConnectDecision::Limited {
+                retry_after: Duration::from_secs(7),
+            })
+        }
+    }
+
+    #[tokio::test]
+    async fn a_connect_limiter_handed_in_decides_each_upgrade_in_place_of_the_wirings_own() {
+        // The wiring's own, without Valkey, would let the first 30 upgrades of an address in.
+        let dependencies = Dependencies {
+            connect_limiter: Some(Arc::new(RefuseEveryConnection)),
+            ..Dependencies::offline().unwrap()
+        };
+        let app = build_app(dependencies).unwrap();
+        let public = bind("public", ANY_PORT).await.unwrap();
+        let internal = bind("internal", ANY_PORT).await.unwrap();
+        let url = format!("ws://{}/api/v1/realtime", public.local_addr().unwrap());
+        let (stop, stopped) = oneshot::channel::<()>();
+        let serving = tokio::spawn(serve(app, public, internal, async move {
+            let _ = stopped.await;
+        }));
+
+        let first = WebSocketClient::try_connect(&url).await;
+        stop.send(()).unwrap();
+        let served = serving.await.unwrap();
+
+        let Err(ConnectError::Refused(refusal)) = first else {
+            panic!("the first upgrade was not refused");
+        };
+        assert_eq!(refusal.status, 429);
+        assert_eq!(refusal.header("retry-after"), Some("7"));
         assert!(served.is_ok(), "{served:?}");
     }
 

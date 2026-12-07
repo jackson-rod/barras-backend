@@ -377,6 +377,18 @@ _no-stray-profiles:
         exit 1
     fi
 
+# The load smoke of the realtime gateway (BAR-5 spec §9), apps/api/examples/load_smoke.rs: run by
+# hand and every night on CI, never by verify nor in a pull request's CI (spec §3.4). It starts a
+# Valkey container from the testkit and a barras-api node beside it, opens the websockets, checks
+# that a sample of user events reaches their sockets, records the node's resident memory, stops
+# the node with SIGTERM and prints a summary; it fails when any step did. A release build, since
+# what it measures is a node as deployed.
+
+# Holds 10,000 websockets, or as many as given, on one barras-api node with Valkey; needs Docker running
+[positional-arguments]
+load-smoke connections="10000":
+    cargo run --locked --release -p barras-api --example load_smoke -- "$1"
+
 # What a release build builds: the workspace without barras-testkit and xtask, which only the
 # tests and the repository's checks use. cargo unifies the features of every package it builds,
 # so with the testkit the binaries took testcontainers' features, such as hyper-util's http2 and
