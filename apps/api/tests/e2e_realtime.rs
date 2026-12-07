@@ -1,0 +1,157 @@
+//! The realtime gateway of `barras-api` on a real socket (BAR-5 spec §9), each test with a Valkey
+//! container of its own, and every event published through the Valkey adapter, as a producer
+//! publishes it. The app is the one `build_app` wires and `serve` serves, as the binary does, with
+//! a verifier of the test's own, so that a session can authenticate.
+//!
+//! The gateway closes every socket with 1013 until the node's subscription is up (plan,
+//! refinement 3), so a client tries again until it is let in. A client that should receive the
+//! first event published after it joined resumes after an event it knows of: one that joins
+//! without a `lastEventId` starts at the history's last id, read after its `ready`, which may
+//! already hold an event published at once.
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)] // integration test crate: every item is test code
+
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+use std::sync::Arc;
+use std::time::Duration;
+
+use barras_adapter_http::bind;
+use barras_adapter_redis::{EventId, EventLog, UserEvent, Valkey, ValkeyUrl};
+use barras_api::{Dependencies, RunError, build_app, serve};
+use barras_kernel::{Entitlements, FixedTokens, Principal, Role, UserId};
+use barras_testkit::{Received, ValkeyContainer, WebSocketClient};
+use serde_json::{Value, json};
+use time::OffsetDateTime;
+use tokio::sync::oneshot;
+use tokio::task::JoinHandle;
+use tokio::time::Instant;
+
+/// Long enough for anything the gateway sends at once, on a busy machine.
+const SOON: Duration = Duration::from_secs(10);
+
+/// The token the test's verifier knows, as the token of the user the test acts as.
+const TOKEN: &str = "token-of-alice";
+
+/// A free port of the loopback interface, which the system picks.
+const ANY_PORT: SocketAddr = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 0);
+
+/// A client of the container's Valkey, which the node and the test's producer share.
+fn valkey_of(container: &ValkeyContainer) -> Valkey {
+    Valkey::new(&ValkeyUrl::parse(container.url()).unwrap()).unwrap()
+}
+
+/// The app `build_app` wires on a test's Valkey, served by `serve` on two ports of `127.0.0.1`
+/// until [`stop`](Self::stop).
+struct Node {
+    /// The gateway's `ws://` URL.
+    url: String,
+    stop: oneshot::Sender<()>,
+    serving: JoinHandle<Result<(), RunError>>,
+}
+
+impl Node {
+    /// Serves the app on `valkey`, with a verifier that knows [`TOKEN`] as `user`'s, for an hour.
+    async fn start(valkey: &Valkey, user: UserId) -> Self {
+        let principal = Principal {
+            user_id: user,
+            role: Role::Trader,
+            entitlements: Entitlements::lite(),
+            expires_at: OffsetDateTime::now_utc() + time::Duration::hours(1),
+        };
+        let dependencies = Dependencies {
+            verifier: Arc::new(FixedTokens::new().with(TOKEN, principal)),
+            valkey: Some(valkey.clone()),
+            ..Dependencies::offline().unwrap()
+        };
+        let app = build_app(dependencies).unwrap();
+        let public = bind("public", ANY_PORT).await.unwrap();
+        let internal = bind("internal", ANY_PORT).await.unwrap();
+        let url = format!("ws://{}/api/v1/realtime", public.local_addr().unwrap());
+        let (stop, stopped) = oneshot::channel::<()>();
+        let shutdown = async move {
+            // The sender is dropped only once the test is over.
+            let _ = stopped.await;
+        };
+        let serving = tokio::spawn(serve(app, public, internal, shutdown));
+        Self { url, stop, serving }
+    }
+
+    /// Shuts the node down, as SIGTERM does, and waits until it has stopped.
+    async fn stop(self) {
+        self.stop.send(()).unwrap();
+        self.serving.await.unwrap().unwrap();
+    }
+}
+
+/// A client of `node`, authenticated with [`TOKEN`] and resuming after `last_event_id`, once the
+/// node's subscription is up: until then the gateway closes every new socket with 1013.
+async fn connect(node: &Node, last_event_id: Option<EventId>) -> WebSocketClient {
+    let mut auth = json!({ "type": "auth", "token": TOKEN });
+    if let Some(id) = last_event_id {
+        auth["lastEventId"] = json!(id.to_string());
+    }
+    let deadline = Instant::now() + SOON;
+    loop {
+        let mut client = WebSocketClient::connect(&node.url).await;
+        client.send_json(&auth).await;
+        match client.next_json_or_close(SOON).await {
+            Received::Json(ready) => {
+                assert_eq!(ready["type"], "ready", "{ready}");
+                return client;
+            }
+            Received::Close(close) => {
+                assert_eq!(close.code, 1013, "{close:?}");
+                assert!(
+                    Instant::now() < deadline,
+                    "the node's subscription was not up within {SOON:?}"
+                );
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        }
+    }
+}
+
+/// Appends an event of `kind` to `user`'s history through the adapter, which tells every node;
+/// answers its id.
+async fn publish(events: &EventLog, user: UserId, kind: &str) -> EventId {
+    let event = UserEvent {
+        kind: kind.to_owned(),
+        at: OffsetDateTime::now_utc(),
+        data: json!({ "goalId": "goal-1" }),
+    };
+    events.append(user, &event).await.unwrap()
+}
+
+fn id_of(event: &Value) -> &str {
+    event["id"].as_str().unwrap()
+}
+
+#[tokio::test]
+async fn an_event_published_reaches_the_client_and_a_reconnect_with_its_id_gets_what_it_missed() {
+    let container = ValkeyContainer::start().await;
+    let valkey = valkey_of(&container);
+    let events = valkey.event_log();
+    let alice = UserId::generate();
+    let node = Node::start(&valkey, alice).await;
+    let joined = publish(&events, alice, "account.created").await;
+    let mut client = connect(&node, Some(joined)).await;
+
+    let first = publish(&events, alice, "plan.changed").await;
+
+    let received = client.next_json(SOON).await;
+    assert_eq!(id_of(&received), first.to_string());
+    assert_eq!(received["type"], "plan.changed");
+    assert_eq!(received["data"], json!({ "goalId": "goal-1" }));
+    client.close().await;
+    let missed = [
+        publish(&events, alice, "goal.updated").await,
+        publish(&events, alice, "budget.updated").await,
+    ];
+    let mut resumed = connect(&node, Some(first)).await;
+    for id in missed {
+        assert_eq!(id_of(&resumed.next_json(SOON).await), id.to_string());
+    }
+    let live = publish(&events, alice, "goal.created").await;
+    assert_eq!(id_of(&resumed.next_json(SOON).await), live.to_string());
+    resumed.close().await;
+    node.stop().await;
+}
