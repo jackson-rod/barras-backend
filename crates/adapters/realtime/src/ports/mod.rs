@@ -47,19 +47,30 @@ impl PortError {
         matches!(self, Self::Unavailable(_))
     }
 
-    /// Logs the failure with `message` and its cause, when `sampler` lets it out, with how many
+    /// Logs the failure with `message` and its causes, when `sampler` lets it out, with how many
     /// it held back: a warning when what the port reaches was unavailable, which passes, and an
     /// error otherwise.
     pub(crate) fn log(&self, message: &'static str, sampler: &Sampler) {
         let Some(held_back) = sampler.admit() else {
             return;
         };
-        let cause = self.source().map(ToString::to_string);
+        let cause = self.causes();
         if self.is_unavailable() {
             tracing::warn!(error = %self, cause, held_back, "{message}");
         } else {
             tracing::error!(error = %self, cause, held_back, "{message}");
         }
+    }
+
+    /// What lay behind the failure, each source in turn, joined as a chain of errors is written:
+    /// the adapter's sentence, then what lay behind it in its words, such as the code Valkey
+    /// answered with, which the sentence alone would lose. No source quotes a value.
+    fn causes(&self) -> String {
+        std::iter::successors(self.source(), |&error| error.source())
+            .take(16)
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
+            .join(": ")
     }
 }
 
@@ -180,6 +191,28 @@ mod tests {
                 retry_after: Duration::from_millis(1500)
             }
         );
+    }
+
+    /// The Valkey adapter's refusal as the bridge hands it over: a fixed sentence, whose own
+    /// source says what lay behind it, the code the server answered with included.
+    #[derive(Debug, Error)]
+    #[error("Valkey refused the command")]
+    struct Refused(#[source] AnsweredWith);
+
+    #[derive(Debug, Error)]
+    #[error("Valkey answered with the error code NOPERM")]
+    struct AnsweredWith;
+
+    #[test]
+    fn what_a_port_error_logs_of_its_cause_is_each_source_in_turn_the_valkey_code_included() {
+        let refused = PortError::failed(Refused(AnsweredWith));
+        let behind = PortError::unavailable(Behind);
+
+        assert_eq!(
+            refused.causes(),
+            "Valkey refused the command: Valkey answered with the error code NOPERM"
+        );
+        assert_eq!(behind.causes(), "no answer within 1 second");
     }
 
     #[test]
