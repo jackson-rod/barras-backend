@@ -427,6 +427,33 @@ async fn a_history_that_cannot_be_read_is_read_again_later_and_later() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn the_node_subscribing_again_starts_a_hubs_backoff_over_with_a_read_within_a_second() {
+    let fixture = Fixture::new().await;
+    let first = fixture.history.append(fixture.alice, "e0");
+    let second = fixture.history.append(fixture.alice, "e1");
+    fixture.history.fail(true);
+    let (mut client, _session) = connect(&fixture, ALICE, Some(&first.to_string())).await;
+    // Five reads failed: the hub would wait 8 to 16 seconds before the sixth.
+    fixture.history.replays_asked(5).await;
+    let subscribed_at = tokio::time::Instant::now();
+
+    fixture.publish(FeedEvent::Subscribed).await;
+
+    fixture.history.replays_asked(7).await;
+    let reads = fixture.history.replay_times(fixture.alice);
+    let first_read = reads[5] - subscribed_at;
+    assert!(first_read <= Duration::from_secs(1), "{first_read:?}");
+    // The sixth read failed too: the next waits the backoff's first step again.
+    let wait = reads[6] - reads[5];
+    assert!(
+        wait >= Duration::from_millis(500) && wait <= Duration::from_secs(1),
+        "{wait:?}"
+    );
+    fixture.history.fail(false);
+    assert_eq!(next_event(&mut client).await, second.to_string());
+}
+
+#[tokio::test(start_paused = true)]
 async fn the_hubs_of_two_users_retry_at_their_own_times() {
     let fixture = Fixture::new().await;
     let alices = fixture.history.append(fixture.alice, "a0");

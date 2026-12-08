@@ -448,7 +448,9 @@ impl Hub {
     /// Makes every live member replay from where the live members stand, a page at a time, as a
     /// member that joins with its `lastEventId` does. A read already in flight answers what the
     /// history held before the subscription came back, and makes its member live there: so the
-    /// live members are read again once there are some, past what that read missed.
+    /// live members are read again once there are some, past what that read missed. Valkey is
+    /// back, so the backoff of the reads that failed while it was down starts over: the next read
+    /// waits only a random moment of up to a second, which spreads the hubs' reads apart.
     fn resubscribed(&self) {
         let mut state = self.lock();
         if let Some(from) = state.cursor.take() {
@@ -459,8 +461,8 @@ impl Hub {
             }
         }
         state.behind = true;
-        let spread = Instant::now() + up_to(RESUBSCRIBE_SPREAD);
-        state.hold_until = Some(state.hold_until.map_or(spread, |held| held.max(spread)));
+        state.failures = 0;
+        state.hold_until = Some(Instant::now() + up_to(RESUBSCRIBE_SPREAD));
         drop(state);
         self.wake.notify_one();
     }

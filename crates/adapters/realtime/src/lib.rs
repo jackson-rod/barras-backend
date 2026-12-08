@@ -75,7 +75,8 @@
 //!   live event finds full is closed with 4008, and resumes with its `lastEventId`. Each time the
 //!   node's subscription comes back, every connection replays from where it stood, in pages, since
 //!   what was published while it was down never reached the node; each hub's first read then
-//!   waits a random moment of up to a second.
+//!   waits a random moment of up to a second, however long its backoff had grown, and its
+//!   backoff starts over.
 //! - On shutdown each socket gets `Close(1001)`, and up to 2 seconds for its answer; the
 //!   shutdown aborts what is still open a second later.
 //!
