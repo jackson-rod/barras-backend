@@ -79,7 +79,8 @@ jobs:
       # ignored the file would pull from Docker Hub with nothing to show it until a
       # pull hit the limit, so the step fails unless dockerd lists the mirror after
       # the restart; it writes each one with a trailing slash. The checks and test
-      # jobs run this same step: keep the two copies identical.
+      # jobs of ci.yml and the job of load-smoke.yml run this same step: keep the
+      # three copies identical.
       - name: Pull Docker Hub images through mirror.gcr.io
         env:
           MIRROR: https://mirror.gcr.io
@@ -212,7 +213,8 @@ jobs:
       # ignored the file would pull from Docker Hub with nothing to show it until a
       # pull hit the limit, so the step fails unless dockerd lists the mirror after
       # the restart; it writes each one with a trailing slash. The checks and test
-      # jobs run this same step: keep the two copies identical.
+      # jobs of ci.yml and the job of load-smoke.yml run this same step: keep the
+      # three copies identical.
       - name: Pull Docker Hub images through mirror.gcr.io
         env:
           MIRROR: https://mirror.gcr.io
@@ -229,14 +231,21 @@ jobs:
             echo "dockerd does not list $MIRROR among its registry mirrors after the restart" >&2
             exit 1
           fi
-      # The int_ and e2e_ tests start their containers from the image of compose.yaml's
-      # postgres service, read from that file alone, without a .env, as the testkit
-      # reads it. Pulled in a step of its own, with its own bound, so that a slow pull is
-      # charged to no test's time limit.
+      # The int_ and e2e_ tests start their Postgres containers from the image of
+      # compose.yaml's postgres service, read from that file alone, without a .env, as the
+      # testkit reads it. Pulled in a step of its own, with its own bound, so that a slow
+      # pull is charged to no test's time limit.
       - name: Pull the Postgres image
         timeout-minutes: 5
         run: |
           image="$(docker compose --file compose.yaml --env-file /dev/null config --images postgres)"
+          docker pull "$image"
+      # And their Valkey containers from the image of its valkey service, read and pulled
+      # the same way, for the same reason.
+      - name: Pull the Valkey image
+        timeout-minutes: 5
+        run: |
+          image="$(docker compose --file compose.yaml --env-file /dev/null config --images valkey)"
           docker pull "$image"
       # Every test once under coverage, then the thresholds. nextest kills a test
       # that hangs (.config/nextest.toml).

@@ -1,6 +1,6 @@
 # Glossary
 
-The words the code, the specs, the pull requests and the app use, and what each one means in Barras. Agents and people use them as defined here. A change that brings a new domain term adds it to this file in the same pull request ([ADR-0032](adr/0032-agent-skills-and-local-quality-tools.md), [BAR-93 spec §4.2](specs/BAR-93-agent-skills.md)).
+The words the code, the specs, the pull requests and the app use, and what each one means in Barras. Agents and people use them as defined here. A change that brings a new domain term adds it to this file in the same pull request ([ADR-0034](adr/0034-agent-skills-and-local-quality-tools.md), [BAR-93 spec §4.2](specs/BAR-93-agent-skills.md)).
 
 The app speaks Spanish (es-CO) to its users first, with English second, while everything in this repository is in English ([design §3](specs/2026-11-15-barras-foundation-design.md) (Call), [ADR-0018](adr/0018-git-workflow.md)). The Spanish names that the app and the Trello board show, such as Tendencias and `EN PRUEBA`, are kept as written.
 
@@ -42,9 +42,9 @@ The Source column names where each meaning comes from: an ADR, a section of the 
 | indicator | An official figure, such as the TRM, a DANE figure or a bank's published CDT and savings rates; the `indicators` module holds them. | [design §4](specs/2026-11-15-barras-foundation-design.md), [schema: indicators](schema/barras-schema.md) |
 | instrument | A crypto pair or a Colombian stock listing in Barras's curated catalog, not everything an exchange lists. | [design §6.12](specs/2026-11-15-barras-foundation-design.md) (Call), [schema: markets](schema/barras-schema.md) |
 | money | An amount with its currency, never a floating-point number: `rust_decimal::Decimal` in Rust, `numeric` in Postgres (fiat in `numeric(20,2)`, quantities in `numeric(38,18)`) and a string on the wire; the kernel's `Money` is sized as `numeric(20,2)` and kept at scale 2. | [ADR-0008](adr/0008-money-time-and-ids.md), [ADR-0005](adr/0005-http-contract.md), [BAR-3 spec §4.1](specs/BAR-3-core-contract.md) |
-| quote | The latest quote of an instrument, kept in `quotes_latest` and in Redis's latest-quote cache; an app that subscribes gets the current quote first, then ticks, and no document says yet what a quote holds. | [schema: markets](schema/barras-schema.md), [ADR-0004](adr/0004-two-deployables-one-workspace.md), [ADR-0011](adr/0011-realtime-gateway.md) |
+| quote | The latest quote of an instrument, kept in `quotes_latest` and in Valkey's latest-quote cache; an app that subscribes gets the current quote first, then ticks, and no document says yet what a quote holds. | [schema: markets](schema/barras-schema.md), [ADR-0004](adr/0004-two-deployables-one-workspace.md), [ADR-0011](adr/0011-realtime-gateway.md), [ADR-0032](adr/0032-valkey-in-place-of-redis.md) |
 | symbol | The `{symbol}` of the channel `market:{symbol}`, which carries ticks; no document defines it further yet. | [ADR-0011](adr/0011-realtime-gateway.md) |
-| tick | A live update of an instrument from the Binance or Buda websockets, which `barras-ingest` publishes to Redis and the app receives on a `market:{symbol}` channel. | [ADR-0011](adr/0011-realtime-gateway.md), [ADR-0013](adr/0013-ingestion-jobs.md) |
+| tick | A live update of an instrument from the Binance or Buda websockets, which `barras-ingest` publishes to Valkey and the app receives on a `market:{symbol}` channel. | [ADR-0011](adr/0011-realtime-gateway.md), [ADR-0013](adr/0013-ingestion-jobs.md), [ADR-0032](adr/0032-valkey-in-place-of-redis.md) |
 | trend | An instrument's trend score, computed every minute from its price change, volume and news mentions and kept with its history; the `trends` channel carries changes to the ranking. | [design §6.11](specs/2026-11-15-barras-foundation-design.md), [ADR-0011](adr/0011-realtime-gateway.md) |
 | TRM | The USD/COP rate, an official figure taken daily from datos.gov.co (dataset `32sa-8pi3`). | [ADR-0020](adr/0020-market-data-sources.md), [data sources](analysis/data-sources.md) |
 
@@ -108,7 +108,7 @@ The Source column names where each meaning comes from: an ADR, a section of the 
 | channel | What the app subscribes to on the websocket: `user:{id}` for the user's private changes and the chatbot stream, `market:{symbol}` for ticks, and `trends` for ranking changes. | [ADR-0011](adr/0011-realtime-gateway.md) |
 | coalescing | Merging an instrument's ticks into at most one update per second per connection; a slow connection loses old ticks and never blocks the others. | [ADR-0011](adr/0011-realtime-gateway.md) |
 | event | A message on a channel, in the envelope `{ id, type, ts, data }`: a user event says what changed and the app refetches it, and every event's name and payload are part of `openapi.json`. | [ADR-0011](adr/0011-realtime-gateway.md), [ADR-0002](adr/0002-two-repositories-openapi-contract.md) |
-| replay | How the app resumes with `lastEventId`, through the replay buffer, a capped Redis stream. | [ADR-0011](adr/0011-realtime-gateway.md) |
+| replay | How the app resumes with `lastEventId`, through the replay buffer, a capped Valkey stream. | [ADR-0011](adr/0011-realtime-gateway.md), [ADR-0032](adr/0032-valkey-in-place-of-redis.md) |
 | websocket gateway | The one websocket endpoint, in `barras-api`: its first frame authenticates with the access token, so tokens never appear in a URL. | [ADR-0011](adr/0011-realtime-gateway.md) |
 
 ## The process

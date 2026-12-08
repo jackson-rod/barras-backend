@@ -30,26 +30,39 @@ rust-version = "1.100"
 publish = false
 
 [workspace.dependencies]
+# The async ports of the adapters, used behind `dyn` (ADR-0003).
+async-trait = "0.1.92"
 axum = { version = "0.8.9", default-features = false }
 barras-adapter-http = { path = "crates/adapters/http" }
 barras-adapter-postgres = { path = "crates/adapters/postgres" }
+barras-adapter-realtime = { path = "crates/adapters/realtime" }
+barras-adapter-redis = { path = "crates/adapters/redis" }
 barras-bootstrap = { path = "crates/bootstrap" }
 barras-kernel = { path = "crates/kernel" }
 barras-testkit = { path = "crates/testkit" }
 cargo_metadata = "0.23.1"
 form_urlencoded = { version = "1.2.2", default-features = false }
+futures-util = { version = "0.3.34", default-features = false }
 garde = { version = "0.23.0", default-features = false }
 http-body = "1.1.0"
 http-body-util = "0.1.5"
+# Only for `upgrade::on`, which the HTTP adapter's test door answers an upgrade with by hand.
+hyper = { version = "1.12.0", default-features = false }
 hyper-util = { version = "0.1.21", default-features = false }
 # Only for the `LevelFilter` of sqlx's statement logs, which sqlx does not re-export.
 log = { version = "0.4.35", default-features = false }
 proc-macro2 = { version = "1.0.107", default-features = false }
 prometheus = { version = "0.14.0", default-features = false }
+# Valkey, through redis-rs (BAR-5 spec §3.2): its connection manager, which reconnects on its own,
+# on tokio, Lua scripts and the replies of streams; only what the redis adapter uses.
+redis = { version = "1.8.3", default-features = false, features = ["connection-manager", "script", "streams", "tokio-comp"] }
 regex = "1.13.1"
+# The load smoke's open-files limit, raised through a safe API, since `unsafe` is forbidden
+# (BAR-5 plan, appendix A.8).
+rlimit = "0.12.0"
 rust_decimal = { version = "1.43.0", default-features = false }
 serde = "1.0.229"
-serde_json = "1.0.154"
+serde_json = "1.0.157"
 serde_path_to_error = "0.1.20"
 serde_urlencoded = "0.7.1"
 # Hand-written SQL checked at compile time against `.sqlx/` (ADR-0007), the pools and the
@@ -64,6 +77,11 @@ tempfile = "3.27.0"
 testcontainers = { version = "=0.28.0", default-features = false, features = ["watchdog"] }
 time = "0.3.55"
 tokio = "1.54.1"
+# The websocket protocol under axum's `ws` feature, at the version axum 0.8.9 takes: tungstenite's
+# error type for the realtime adapter, and the client of the tests in the testkit.
+tokio-tungstenite = { version = "0.29.0", default-features = false }
+# The task tracker of the realtime gateway's sessions.
+tokio-util = { version = "0.7.20", default-features = false }
 tower = { version = "0.5.3", default-features = false }
 tower-http = { version = "0.7.1", default-features = false }
 tracing = { version = "0.1.44", default-features = false }

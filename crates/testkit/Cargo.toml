@@ -6,13 +6,21 @@ rust-version.workspace = true
 publish.workspace = true
 
 [dependencies]
+# The websocket client's sending and reading: its socket is a `Sink` and a `Stream`.
+futures-util = { workspace = true, features = ["sink"] }
 # The JSON lines a binary logs outside `local`, parsed.
 serde_json.workspace = true
-# A Postgres container per test.
+# A Postgres container and a Valkey container per test.
 testcontainers.workspace = true
+# The wait for a Valkey container that starts again, without blocking the runtime the test's
+# own tasks run on; the websocket client's connection and its deadlines.
+tokio = { workspace = true, features = ["net", "time"] }
+# The websocket client of the tests and the load smoke (BAR-5 spec §4.6): `connect` opens a
+# `ws://` URL over TCP. No TLS: every test serves on loopback.
+tokio-tungstenite = { workspace = true, features = ["connect"] }
 
 [dev-dependencies]
-tokio = { workspace = true, features = ["macros", "rt"] }
+tokio = { workspace = true, features = ["macros", "net", "rt", "sync"] }
 
 [lints]
 workspace = true

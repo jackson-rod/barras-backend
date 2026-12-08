@@ -1,4 +1,4 @@
-# ADR-0032: Agent skills and local quality tools
+# ADR-0034: Agent skills and local quality tools
 
 Status: Accepted
 Date: 2026-11-28

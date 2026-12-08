@@ -1,6 +1,7 @@
 //! Serving the apps on TCP listeners until the shutdown future resolves, then answering the
 //! requests in flight before returning, for ten seconds at most (spec §8.3; appendix A.6 of the
-//! plan).
+//! plan). Every request is handed the address of its peer, `ConnectInfo<SocketAddr>`, by which
+//! the realtime gateway's rate limit counts connections (BAR-5 spec §6.1).
 
 use std::error::Error;
 use std::fmt;
@@ -108,9 +109,11 @@ async fn serve(
         shutdown.await;
         let _ = began.send(());
     };
-    // axum's future answers `Ok` once `shutdown` resolved and every connection is closed.
+    // axum's future answers `Ok` once `shutdown` resolved and every connection is closed. A
+    // handler that extracts `ConnectInfo` without it would answer `INTERNAL_ERROR`.
+    let peers = router.into_make_service_with_connect_info::<SocketAddr>();
     let mut serving = pin!(
-        axum::serve(tcp, router)
+        axum::serve(tcp, peers)
             .with_graceful_shutdown(shutdown)
             .into_future()
     );

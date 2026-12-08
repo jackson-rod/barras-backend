@@ -29,7 +29,7 @@ In scope:
 6. The `justfile`: `just setup` installs the three tools; a new recipe, `just quality` (section 7).
 7. `.gitignore`: the tools' reports, their environment, and the local files of Claude Code (section 7.5).
 8. `docs/glossary.md` (section 8).
-9. ADR-0032 (sections 3.2 and 13).
+9. ADR-0034 (sections 3.2 and 13).
 10. Docs: `CLAUDE.md`, `README.md`, `CONTRIBUTING.md`, `docs/README.md`, and the row of BAR-93 in the work plan (section 11).
 
 Not in this ticket:
@@ -55,6 +55,7 @@ Not in this ticket:
 **Q1. The number of the ADR.** The owner first gave this ticket ADR-0034, leaving 0032 and 0033 to BAR-5. But `cargo xtask check-structure` refuses a gap in the ADR numbers (`ADR 0032 is missing`), and the `pre-commit` hook runs it on the working tree. So ADR-0034 could not be committed on this branch while BAR-5's two ADRs are not on `develop`, and they are planned for BAR-5's last task.
 
 - **Answer:** this branch takes ADR-0032, the next free number. Whichever pull request merges second renumbers, as it already resolves the conflicts in `CLAUDE.md` and the `justfile`. If BAR-5 merges first, this ADR becomes ADR-0034: one file renamed, its index row and its links. If this ticket merges first, BAR-5 numbers its two ADRs 0033 and 0034.
+- BAR-5 merged first, as `24c3d50` on 2026-12-08, so this ADR is ADR-0034.
 - Not chosen: keeping ADR-0034 and merging this ticket after BAR-5.
 
 **Q2. Python for the three tools.** crapper, dryer and mutator are Python programs that need Python 3.11 or newer; the owner's Mac has only the system's Python 3.9.
@@ -220,7 +221,7 @@ CI, the hooks and `just verify` do not change.
 
 | ADR | What it records |
 | --- | --- |
-| ADR-0032, new (section 3.2) | Agent skills and local quality tools: the skills in `.claude/skills/` with their licences and credits, adapted, the repository winning where they differ; the sections of the pull request template; crapper, dryer and mutator pinned by commit and lock file, run by `just quality`, gating nothing until the owner sets thresholds; the glossary |
+| ADR-0034, new (section 3.2) | Agent skills and local quality tools: the skills in `.claude/skills/` with their licences and credits, adapted, the repository winning where they differ; the sections of the pull request template; crapper, dryer and mutator pinned by commit and lock file, run by `just quality`, gating nothing until the owner sets thresholds; the glossary |
 
 ## 14. Left to the plan
 

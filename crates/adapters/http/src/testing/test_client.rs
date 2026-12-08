@@ -2,9 +2,11 @@
 //! answers of a route, and a guard on the keys of a validation failure.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 
 use axum::Router;
 use axum::body::{Body, Bytes, to_bytes};
+use axum::extract::ConnectInfo;
 use axum::http::header::CONTENT_TYPE;
 use axum::http::response::Parts;
 use axum::http::{HeaderMap, HeaderName, HeaderValue, Method, Request};
@@ -19,6 +21,7 @@ use crate::extract::{camel_case, is_json};
 use crate::internal::InternalApp;
 use crate::middleware::MatchedRoute;
 use crate::openapi::{X_COMMON_ERROR_CODES, X_ERROR_CODES, operations};
+use crate::realtime::{RealtimeDescription, X_REALTIME};
 
 /// Each code of `x-common-error-codes` with the status the adapter answers it at: any route can
 /// give these answers, so no operation documents them. Pairs rather than a list of statuses, so
@@ -37,16 +40,25 @@ const COMMON_ANSWERS: [(&str, u16); 9] = [
     (ApiError::UNSUPPORTED_MEDIA_TYPE, 415),
 ];
 
+/// The peer's address a request sent in process is handed, as the server hands each request
+/// its own: no connection carries it, so it comes from the loopback address, port 0.
+const IN_PROCESS_PEER: SocketAddr = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 0);
+
 /// Sends requests to an app in-process, through the whole stack of middleware, and fails the
-/// test when a route the OpenAPI document does not have served one: so any test that reaches
-/// a route registered around `ApiRouter::route` fails, naming it.
+/// test when a route the OpenAPI document does not have served one, the realtime gateway's route
+/// aside: so any test that reaches a route registered around `ApiRouter::route` fails, naming
+/// it. Each request is handed the loopback address as its peer's, as the server hands each its
+/// peer's, so that a handler that reads it answers as it would on a socket.
 ///
 /// It also fails the test when a route the document has answers an error envelope whose
 /// `error.code` neither the operation's `x-error-codes` nor the document's
 /// `x-common-error-codes` lists, or whose status the operation documents neither as itself,
 /// nor as its range such as `4XX`, nor with `default`, unless the answer is a common code at
 /// its own status, such as `REQUEST_TIMEOUT` at 503: the document would otherwise hide from the
-/// app an answer it must handle.
+/// app an answer it must handle. The realtime route, which no operation describes, passes the
+/// route guard by GET and HEAD alone, the methods that reach it, and may answer an error
+/// envelope only with a code that the `errorCodes` of `x-realtime` lists, or with a common code
+/// at its own status: `x-realtime` documents no status.
 ///
 /// And it fails the test when a validation failure has a key in `error.fields` with a name
 /// that holds `_`, a Rust name where every JSON name is camelCase (spec §4.2), or, answered to
@@ -89,8 +101,7 @@ impl TestClient {
         let body = to_bytes(body, usize::MAX).await.unwrap();
         let response = TestResponse::new(parts, body);
         if let (Some(served), Some(document)) = (response.matched_route(), &self.document) {
-            let operation = document.operation(served);
-            document.hold_the_error(served, operation, &response);
+            document.hold(served, &response);
         }
         hold_the_keys(&response, sent.as_ref(), &parameters);
         response
@@ -103,6 +114,15 @@ struct Documented {
     operations: BTreeMap<(String, String), DocumentedErrors>,
     /// `x-common-error-codes`: the codes any route can answer.
     common_codes: BTreeSet<String>,
+    /// The realtime gateway's route, which no operation describes.
+    realtime: Option<RealtimeRoute>,
+}
+
+/// What `x-realtime` says of the realtime gateway's route.
+struct RealtimeRoute {
+    path: String,
+    /// Its `errorCodes`: the codes of the upgrade request's own answers.
+    codes: BTreeSet<String>,
 }
 
 /// What an operation documents of its error answers.
@@ -125,9 +145,61 @@ impl Documented {
                 ((method.to_owned(), path.to_owned()), errors)
             })
             .collect();
+        let realtime = RealtimeDescription::of(document)
+            .and_then(Result::ok)
+            .map(|described| RealtimeRoute {
+                path: described.path,
+                codes: described.error_codes.into_iter().collect(),
+            });
         Self {
             operations,
             common_codes: codes_at(document.extensions.as_ref(), X_COMMON_ERROR_CODES),
+            realtime,
+        }
+    }
+
+    /// Holds `response` to what the document says of the route that `served` the request: the
+    /// realtime route, by GET or HEAD, or the operation of that method and path.
+    fn hold(&self, served: &MatchedRoute, response: &TestResponse) {
+        let reaches_the_realtime_route =
+            served.method == Method::GET || served.method == Method::HEAD;
+        match &self.realtime {
+            Some(realtime) if realtime.path == served.template && reaches_the_realtime_route => {
+                self.hold_the_realtime_error(served, realtime, response);
+            }
+            _ => {
+                let operation = self.operation(served);
+                self.hold_the_error(served, operation, response);
+            }
+        }
+    }
+
+    /// When `response` is an error envelope, its code is a common one at the status the
+    /// adapter gives it, or one that `x-realtime` lists for the realtime route, at any status.
+    fn hold_the_realtime_error(
+        &self,
+        served: &MatchedRoute,
+        realtime: &RealtimeRoute,
+        response: &TestResponse,
+    ) {
+        let Some(code) = response.error_code() else {
+            return;
+        };
+        let route = format!("{} {}", served.method, served.template);
+        let status = response.status;
+        if self.common_codes.contains(&code) {
+            if !COMMON_ANSWERS.contains(&(code.as_str(), status)) {
+                panic!(
+                    "{route} answered {status} {code}, a common code at another status than its \
+                     own, which {X_REALTIME} cannot document"
+                );
+            }
+        } else if !realtime.codes.contains(&code) {
+            panic!(
+                "{route} answered {status} {code}, a code that neither the errorCodes of \
+                 {X_REALTIME} nor {X_COMMON_ERROR_CODES} lists: give it to the realtime \
+                 description among the codes of the upgrade"
+            );
         }
     }
 
@@ -342,6 +414,7 @@ impl TestRequest {
         let mut request = Request::builder()
             .method(self.method)
             .uri(self.path)
+            .extension(ConnectInfo(IN_PROCESS_PEER))
             .body(body)
             .unwrap();
         *request.headers_mut() = self.headers;
@@ -402,11 +475,68 @@ impl TestResponse {
 
 #[cfg(test)]
 mod tests {
+    use serde_json::json;
+
     use super::*;
     use crate::openapi::COMMON_ERROR_CODES;
 
+    /// Where the realtime gateway's route is served.
+    const DOOR: &str = "/api/v1/realtime";
+
     fn keys(keys: &[&str]) -> BTreeSet<String> {
         keys.iter().map(|&key| key.to_owned()).collect()
+    }
+
+    /// What the document of an app says when the realtime route at `DOOR`, which lists
+    /// `FIXTURE_LIMITED` among its codes, is its only route.
+    fn realtime_alone() -> Documented {
+        Documented {
+            operations: BTreeMap::new(),
+            common_codes: keys(COMMON_ERROR_CODES),
+            realtime: Some(RealtimeRoute {
+                path: DOOR.to_owned(),
+                codes: keys(&["FIXTURE_LIMITED"]),
+            }),
+        }
+    }
+
+    /// The realtime route, serving a request of `method`.
+    fn served_by(method: Method) -> MatchedRoute {
+        MatchedRoute {
+            method,
+            template: DOOR.to_owned(),
+        }
+    }
+
+    /// An answer of `status` with the error envelope of `code`.
+    fn refusal(status: u16, code: &str) -> TestResponse {
+        let (parts, ()) = axum::http::Response::builder()
+            .status(status)
+            .body(())
+            .unwrap()
+            .into_parts();
+        let envelope = json!({ "success": false, "code": status, "error": { "code": code } });
+        TestResponse::new(parts, Bytes::from(envelope.to_string()))
+    }
+
+    #[test]
+    fn the_realtime_route_passes_the_route_guard_by_get_and_head() {
+        let documented = realtime_alone();
+
+        for method in [Method::GET, Method::HEAD] {
+            documented.hold(&served_by(method), &refusal(429, "FIXTURE_LIMITED"));
+        }
+    }
+
+    // Only GET and HEAD reach the route, so another method served there is a route the document
+    // lacks.
+    #[test]
+    #[should_panic(
+        expected = "POST /api/v1/realtime served the request, and the OpenAPI document has no \
+                    such operation"
+    )]
+    fn the_realtime_route_serving_another_method_fails_the_route_guard() {
+        realtime_alone().hold(&served_by(Method::POST), &refusal(429, "FIXTURE_LIMITED"));
     }
 
     #[test]

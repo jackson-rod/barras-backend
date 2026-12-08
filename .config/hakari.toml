@@ -42,6 +42,11 @@ workspace-members = [
 # hakari-check` fails, naming the crate and the feature, when the generated crate changes a
 # release build.
 third-party = [
+    # Banned outside the HTTP and realtime adapters (`deny.toml`), which take it with different
+    # features: the realtime adapter adds `ws`. Left out so that the generated crate never takes
+    # it directly, which would make the generated crate one of its wrappers (BAR-5 plan,
+    # appendix A.9).
+    { name = "axum" },
     # `derive` and `email`: only the HTTP adapter's test fixtures derive their rules.
     { name = "garde" },
     # Banned outside the HTTP and realtime adapters (`deny.toml`): left out so that the generated

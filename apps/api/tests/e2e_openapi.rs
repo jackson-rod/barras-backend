@@ -18,7 +18,10 @@ use barras_testkit::{closed_port, env_file, repository_file};
 fn every_operation_of_the_document_has_the_metadata_of_the_contract() {
     let app = build_app(Dependencies::offline().unwrap()).unwrap();
 
-    assert_eq!(metadata_problems(app.openapi()), Vec::<String>::new());
+    assert_eq!(
+        metadata_problems(app.http().openapi()),
+        Vec::<String>::new()
+    );
 }
 
 #[test]

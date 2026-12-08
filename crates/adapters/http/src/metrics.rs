@@ -84,6 +84,13 @@ impl Metrics {
         self.service
     }
 
+    /// The registry these metrics live in, for the composition root to hand another adapter,
+    /// such as the realtime gateway: what it registers there is rendered with these, on the
+    /// internal port's `GET /metrics`. Its clones share it.
+    pub fn registry(&self) -> &Registry {
+        &self.registry
+    }
+
     /// Every metric, in the Prometheus text format (`prometheus::TEXT_FORMAT`).
     pub fn render(&self) -> Result<String, MetricsError> {
         TextEncoder::new()
@@ -283,6 +290,23 @@ mod tests {
             samples(&text, "http_request_duration_seconds_count"),
             [r#"http_request_duration_seconds_count{method="GET",path="/api/v1/goals/{id}"} 3"#]
         );
+    }
+
+    #[test]
+    fn a_metric_of_another_adapter_registered_in_the_registry_is_rendered_with_these() {
+        let metrics = Metrics::new(SERVICE).unwrap();
+        let open = IntGauge::new("realtime_connections_open", "Sessions open.").unwrap();
+        open.set(3);
+
+        // Through a clone, as the composition root hands the registry on.
+        metrics.clone().registry().register(Box::new(open)).unwrap();
+
+        let text = metrics.render().unwrap();
+        assert_eq!(
+            samples(&text, "realtime_connections_open"),
+            ["realtime_connections_open 3"]
+        );
+        assert_eq!(samples(&text, "barras_build_info").len(), 1, "{text}");
     }
 
     #[test]

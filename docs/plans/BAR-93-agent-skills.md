@@ -42,7 +42,11 @@ From the code review of Task 2 (2026-11-30):
 
 From the security review of Task 2 (2026-12-06):
 
-14. **Spec §7.2, everything the tools run is pinned or refused.** uv builds the three tools from git with setuptools, which the lock did not pin: `build-constraint-dependencies` pins it, `exclude-newer` caps what a new resolution may take, and `no-build-package` makes `tree-sitter` and `tree-sitter-language-pack` install from wheels only, never from a source build with unpinned tools. The helper also clears what the shell could slip in: settings passed by an outer `git -c` (`GIT_CONFIG_PARAMETERS`), any git protocol but HTTPS (`GIT_ALLOW_PROTOCOL=https`), an environment elsewhere that `--exact` would prune (`UV_PROJECT_ENVIRONMENT` set to `tools/quality/.venv`), a grammar folder the package would search before its checked cache (`TREE_SITTER_LANGUAGE_PACK_LIBS_DIR` set to that cache), and Python's search path (`PYTHONPATH`, `PYTHONHOME` unset; the version check runs `python -I`). What stays out of reach is said in ADR-0032: `~/.netrc`, uv's own credential store, and uv, git and Homebrew themselves.
+14. **Spec §7.2, everything the tools run is pinned or refused.** uv builds the three tools from git with setuptools, which the lock did not pin: `build-constraint-dependencies` pins it, `exclude-newer` caps what a new resolution may take, and `no-build-package` makes `tree-sitter` and `tree-sitter-language-pack` install from wheels only, never from a source build with unpinned tools. The helper also clears what the shell could slip in: settings passed by an outer `git -c` (`GIT_CONFIG_PARAMETERS`), any git protocol but HTTPS (`GIT_ALLOW_PROTOCOL=https`), an environment elsewhere that `--exact` would prune (`UV_PROJECT_ENVIRONMENT` set to `tools/quality/.venv`), a grammar folder the package would search before its checked cache (`TREE_SITTER_LANGUAGE_PACK_LIBS_DIR` set to that cache), and Python's search path (`PYTHONPATH`, `PYTHONHOME` unset; the version check runs `python -I`). What stays out of reach is said in ADR-0034: `~/.netrc`, uv's own credential store, and uv, git and Homebrew themselves.
+
+From the merge of BAR-5 (2026-12-08):
+
+15. **The ADR is ADR-0034.** BAR-5 merged into `develop` first, as `24c3d50`, with ADR-0032 and ADR-0033. This branch merged `develop`, resolved the conflicts in `CLAUDE.md`, `README.md`, `CONTRIBUTING.md`, the ADR index and the `justfile` by keeping both sides, and renumbered its ADR: the file, its title line, its index row, and every mention of it, found by searching the tree, while the mentions of BAR-5's ADR-0032 stay. The glossary's quote, tick and replay rows now say Valkey, as `develop` does. The merge also brought BAR-5's fix of the serde_json advisories and the yanked pin-project-lite.
 
 ## Task 1: The pull request template and its test
 
@@ -87,11 +91,11 @@ File: `docs/glossary.md`.
 
 Done when: every definition matches its source, and the review is answered (code reviewer).
 
-## Task 5: ADR-0032 and the docs
+## Task 5: ADR-0034 and the docs
 
-Files: `docs/adr/0032-agent-skills-and-local-quality-tools.md`, `docs/adr/README.md`, `CLAUDE.md`, `README.md`, `CONTRIBUTING.md`, `docs/README.md`, `docs/backlog/work-plan.md`.
+Files: `docs/adr/0034-agent-skills-and-local-quality-tools.md`, `docs/adr/README.md`, `CLAUDE.md`, `README.md`, `CONTRIBUTING.md`, `docs/README.md`, `docs/backlog/work-plan.md`.
 
-1. ADR-0032, `Accepted` (the owner decided it, spec §3): Context, Decision, Consequences, as spec §13 lists, with the refinements above; its row in the index.
+1. ADR-0034, `Accepted` (the owner decided it, spec §3): Context, Decision, Consequences, as spec §13 lists, with the refinements above; its row in the index.
 2. The docs of spec §11, each saying what Tasks 1 to 4 built, measured where a number is given: the time of a mutation run comes from appendix A.4.
 
 Done when: `just check-structure` passes, every command a doc names exists, and the review is answered (code reviewer).

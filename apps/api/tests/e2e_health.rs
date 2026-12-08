@@ -17,7 +17,7 @@ fn client(probes: Vec<HealthProbe>) -> TestClient {
         probes,
         ..Dependencies::offline().unwrap()
     };
-    TestClient::new(&build_app(dependencies).unwrap())
+    TestClient::new(build_app(dependencies).unwrap().http())
 }
 
 fn up(name: &'static str, criticality: Criticality) -> HealthProbe {

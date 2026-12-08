@@ -22,3 +22,4 @@ Date: 2026-11-15
 - Cost: two deployments and Redis as an extra piece.
 - Benefit: the user's read path is isolated, and the fragile part (external sources) deploys apart.
 - Because every module is hexagonal (ADR-0003), moving one to its own service later means moving a crate. `cargo xtask check-arch` keeps that true.
+- Pointer: Valkey 9, the BSD-licensed fork of Redis, takes the place of Redis 8, which no managed service offers under its licences; the extra piece is Valkey (ADR-0032).

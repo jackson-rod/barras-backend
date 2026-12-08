@@ -1,5 +1,5 @@
 # The pinned environment of Robert C. Martin's crapper, dryer and mutator, which `just setup`
-# installs and `just quality` runs (ADR-0032). The tools have no releases, so each moves by commit;
+# installs and `just quality` runs (ADR-0034). The tools have no releases, so each moves by commit;
 # uv.lock pins every package they need by version and hash, and .python-version the interpreter.
 # tree-sitter-language-pack downloads the compiled grammars and checks them against parsers.json,
 # the manifest its release publishes, so the two move together: a new version, a new manifest.

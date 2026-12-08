@@ -47,6 +47,13 @@ allow = [
     "Zlib",
 ]
 
+# The Boost Software License 1.0, permissive and OSI-approved, for xxhash-rust alone: a required
+# dependency of redis-rs, the Valkey client (BAR-5 spec §3.2). Any other crate under it is still
+# refused, and reviewed for itself.
+[[licenses.exceptions]]
+crate = "xxhash-rust"
+allow = ["BSL-1.0"]
+
 # Our own crates are unpublished and carry no licence field.
 [licenses.private]
 ignore = true
@@ -88,6 +95,12 @@ deny = [
     # containers, always: without this row a crate could serve or call HTTP/2 past the hyper ban.
     # No release build takes it: the binaries answer HTTP/1.1 alone.
     { crate = "h2", wrappers = ["hyper", "tonic"], reason = "HTTP/2 under hyper lives in the HTTP and realtime adapters, and the binaries answer HTTP/1.1 alone" },
+    # The websocket protocol under axum's `ws` feature. axum takes it for its websocket extractor,
+    # the realtime adapter for tungstenite's error type through its re-export, which tells a frame
+    # over the limit from the other failures (BAR-5 plan, appendix A.5), and the testkit for the
+    # tests' client. Without these rows a crate could serve or open a websocket past the axum ban.
+    { crate = "tokio-tungstenite", wrappers = ["axum", "barras-adapter-realtime", "barras-testkit"], reason = "websockets live in the realtime adapter, and the tests' client in the testkit" },
+    { crate = "tungstenite", wrappers = ["tokio-tungstenite"], reason = "the websocket protocol under tokio-tungstenite: websockets live in the realtime adapter, and the tests' client in the testkit" },
     # The Docker client of the test containers. testcontainers talks to Docker through `bollard`,
     # which reaches `hyper` and `hyper-util` directly, through the connectors below, and through
     # `tonic`, its gRPC client for buildkit, which also reaches `axum`. Each crate on that path is
@@ -108,7 +121,7 @@ deny = [
     # else.
     { crate = "astral-tokio-tar", wrappers = ["testcontainers"], reason = "unmaintained (RUSTSEC-2026-0440): its advisory is ignored only under testcontainers, in test builds" },
     { crate = "reqwest", wrappers = ["barras-adapter-providers"], reason = "outbound HTTP lives in the providers adapter" },
-    { crate = "redis", wrappers = ["barras-adapter-redis", "barras-testkit"], reason = "Redis access lives in the redis adapter" },
+    { crate = "redis", wrappers = ["barras-adapter-redis"], reason = "Valkey access lives in the redis adapter" },
     # Alternatives to the crates the ADRs chose. No crate may use them, not even
     # an adapter: each would be a second way to do what one adapter already owns.
     { crate = "actix-web", reason = "a second web framework: HTTP is axum, in the HTTP adapter (ADR-0004)" },
@@ -117,6 +130,12 @@ deny = [
     { crate = "poem", reason = "a second web framework: HTTP is axum, in the HTTP adapter (ADR-0004)" },
     { crate = "salvo", reason = "a second web framework: HTTP is axum, in the HTTP adapter (ADR-0004)" },
     { crate = "tide", reason = "a second web framework: HTTP is axum, in the HTTP adapter (ADR-0004)" },
+    # Each would serve or open websockets past the bans on axum, tokio-tungstenite and
+    # tungstenite above, or reach Valkey past the ban on redis.
+    { crate = "tokio-websockets", reason = "a second websocket implementation: websockets are axum's, over tungstenite, in the realtime adapter, and the tests' client in the testkit (ADR-0033)" },
+    { crate = "fastwebsockets", reason = "a second websocket implementation: websockets are axum's, over tungstenite, in the realtime adapter, and the tests' client in the testkit (ADR-0033)" },
+    { crate = "soketto", reason = "a second websocket implementation: websockets are axum's, over tungstenite, in the realtime adapter, and the tests' client in the testkit (ADR-0033)" },
+    { crate = "fred", reason = "a second Valkey client: Valkey is redis-rs, in the redis adapter (ADR-0032)" },
     { crate = "diesel", reason = "an ORM: data access is hand-written SQL with sqlx, in the postgres adapter (ADR-0007)" },
     { crate = "sea-orm", reason = "an ORM: data access is hand-written SQL with sqlx, in the postgres adapter (ADR-0007)" },
     { crate = "tokio-postgres", reason = "a second Postgres driver: data access is sqlx, in the postgres adapter (ADR-0007)" },

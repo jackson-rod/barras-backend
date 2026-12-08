@@ -115,14 +115,14 @@ Every time you are asked to make a change follow:
 * Use the crapper tool
 * Reduce each function under  CRAP 10 by splitting it, by testing it, or both.
 * Consider whether case statements are worth reducing.
-* Here `just quality <paths of the change>` runs crapper, dryer and mutator together, and they run only through it, never by hand; mutator leaves out `crates/xtask`, which its workers cannot build (ADR-0032).
-* CRAP under 10 is a target for the code you write or change, not a gate: nothing fails on it until the owner sets thresholds (ADR-0032).
+* Here `just quality <paths of the change>` runs crapper, dryer and mutator together, and they run only through it, never by hand; mutator leaves out `crates/xtask`, which its workers cannot build (ADR-0034).
+* CRAP under 10 is a target for the code you write or change, not a gate: nothing fails on it until the owner sets thresholds (ADR-0034).
 
 ## Dryer
 
 * Use the dryer tool to eliminate duplication that rank 0.8 or above.
 * Its report comes from the same `just quality` run.
-* No duplicate pair at 0.8 or above is the target for the code you write or change; it is not a gate (ADR-0032).
+* No duplicate pair at 0.8 or above is the target for the code you write or change; it is not a gate (ADR-0034).
 
 ## Mutator
 
@@ -131,7 +131,7 @@ Every time you are asked to make a change follow:
 * Kill the survivors.
 * Delete dead code.
 * Its report comes from the same `just quality` run.
-* Zero surviving mutants is the target for the code you write or change; it is not a gate (ADR-0032).
+* Zero surviving mutants is the target for the code you write or change; it is not a gate (ADR-0034).
 * A survivor in code that only another crate's tests reach, such as an HTTP route that `barras-api`'s e2e tests drive, may not be a real gap: each mutant runs its own crate's tests.
 
 ## Refactoring
