@@ -115,7 +115,7 @@ Every time you are asked to make a change follow:
 * Use the crapper tool
 * Reduce each function under  CRAP 10 by splitting it, by testing it, or both.
 * Consider whether case statements are worth reducing.
-* Here `just quality <paths of the change>` runs crapper, dryer and mutator together; mutator leaves out `crates/xtask`, which its workers cannot build (ADR-0032).
+* Here `just quality <paths of the change>` runs crapper, dryer and mutator together, and they run only through it, never by hand; mutator leaves out `crates/xtask`, which its workers cannot build (ADR-0032).
 * CRAP under 10 is a target for the code you write or change, not a gate: nothing fails on it until the owner sets thresholds (ADR-0032).
 
 ## Dryer

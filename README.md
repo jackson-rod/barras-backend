@@ -19,7 +19,7 @@ Barras is a mobile app for people in Colombia who invest: their money and the ma
 | watchexec | 2.8.0, installed by `just setup` | Restarts a binary when the code changes (`just dev`, `just dev-ingest`) |
 | sqlx-cli | 0.9.0, installed by `just setup`, with Postgres support and its `sqlx-toml` feature | Creates migrations and shows their status (`just db-migrate`, `just db-status`); applies them to a throwaway database and writes or checks `.sqlx/` (`just db-prepare`, `just db-check`) |
 | Python | 3.13.18, installed by uv from `tools/quality/.python-version`: nothing to install | Runs the quality tools |
-| crapper, dryer and mutator | Pinned by commit in `tools/quality/pyproject.toml`, installed by `just setup` | The quality report, run by `just quality`: the CRAP score of each function, functions alike in structure, and the mutants the tests miss |
+| crapper, dryer and mutator | Pinned by commit in `tools/quality/pyproject.toml`, installed by `just setup`; they need macOS 15 or newer, or Linux with glibc 2.34 or newer, where their parser has wheels | The quality report, run by `just quality`: the CRAP score of each function, functions alike in structure, and the mutants the tests miss |
 | Docker | Required, with `docker compose`; Docker Desktop has both | Runs the local Postgres of `compose.yaml` (`just db-up`), the throwaway Postgres of `just db-prepare` and `just db-check`, and the containers of the `int_` and `e2e_` tests; Redis from BAR-5 |
 | Postgres | 18, run by Docker from `compose.yaml`: nothing to install | The database |
 | Redis | 8, from BAR-5 | Live ticks, latest-quote cache, replay buffer, rate limits |
@@ -71,7 +71,7 @@ With the values of `.env.example`, `barras-api` listens on two addresses:
 | `just test` | The tests that need nothing outside the process, then the doctests; no Docker |
 | `just test-int` | The `e2e_` and `int_` test targets: a whole binary, in process or as a real process, and the adapters against throwaway Postgres containers; needs Docker running |
 | `just test-cov` | Every test once under coverage, then the coverage thresholds; needs Docker running |
-| `just quality [paths…]` | A report on the production code: the CRAP score of each function, the pairs of functions alike at 0.8 or above, and the mutants each function's tests killed, those that survived and those no test reaches. It runs `just test-cov` first, so it needs Docker running. It gates nothing: no score fails it, and neither the hooks, `just verify` nor CI runs it. Over the whole workspace it takes about a quarter of an hour, most of it mutation. Paths narrow it to the production sources they name or hold: one file takes under a minute, `just test-cov` included |
+| `just quality [paths…]` | A report on the production code: the CRAP score of each function, the pairs of functions alike at 0.8 or above, and the mutants each function's tests killed, those that survived and those no test reaches. It runs `just test-cov` first, so it needs Docker running. It gates nothing: no score fails it, and neither the hooks, `just verify` nor CI runs it. Mutation leaves `crates/xtask` out. Over the whole workspace it takes about a quarter of an hour, most of it mutation. Paths narrow it to the production sources they name or hold: one file takes under a minute, `just test-cov` included, once the first mutation run has compiled the dependencies into `target/mutation` |
 | `just fmt` | Formats the code |
 | `just lint` | clippy; any warning fails, cargo's own too |
 | `just check-arch` | The dependency rule between crates |

@@ -387,6 +387,7 @@ use workspace_hack as _;
 - The `pr` skill writes every pull request description, on the template, `.github/pull_request_template.md`, and runs `cargo xtask check-pr` on the title and the description before the owner sees them (ADR-0032).
 - Where a skill and this file, an ADR or a check differ, the repository wins (ADR-0032).
 - `ub-mode`'s figures, a CRAP score under 10, no duplicate pair at 0.8 or above and no surviving mutant, are targets for the code an agent writes or changes, measured with `just quality` and the paths of the change. They are not gates: nothing fails on a score until the owner sets thresholds (ADR-0032).
+- crapper, dryer and mutator run only through `just quality`, never by hand: the recipe names the production files, keeps mutants off the target folder of other builds, and points the grammars at the committed manifest (ADR-0032).
 - Each skill's folder holds its `LICENSE` and a `CREDITS.md` that names its source, its commit and what was adapted. A copy of a skill takes both with it: the MIT licence asks that its notice travel with every copy (ADR-0032).
 
 ## Definition of done
