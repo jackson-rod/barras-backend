@@ -110,10 +110,10 @@ Done on 2026-11-28. Appendix A holds the answers; S1 and S3 contradict the spec,
 
 | Measure | Result | Budget |
 | --- | --- | --- |
-| `just verify` from a clean clone, cold | to measure | 10 min |
-| `just verify`, warm | to measure | 10 min |
-| `just test-int`, warm | to measure | none |
-| one Valkey container, start to ready | to measure | none |
+| `just verify` from a clean clone, cold | 3 min 16 s, at `2e56f65`, with two review agents reading on the same machine | 10 min |
+| `just verify`, warm | 1 min 26 s in that clone; 1 min 18 s on the branch's tip | 10 min |
+| `just test-int`, warm | 46 s on the branch's tip, 166 tests | none |
+| one Valkey container, start to ready | 85 to 100 ms with the image pulled (S7, A.7) | none |
 | 10,000 connections: time to open, resident memory | `just load-smoke`, three passing runs: 10,000 opened (upgrade, `auth`, `ready`) in 0.25–0.26 s with 256 handshakes in flight; a handshake at median 6 ms, p99 14–16 ms, slowest 17–18 ms; no failure; 100 of 100 sample events delivered, the slowest 20–22 ms after its append; node memory 13.5–13.7 MiB at rest and 170.0–170.7 MiB with 10,000 held, about 16 KiB a socket against the spike's 6.5 KiB (A.5); after SIGTERM, 1001 × 10,000, the last 261–388 ms after the signal, exit 0; open files 61,440. A run takes about 4 s after a 55 s release build, and a second run straight after passes too | one node |
 | CI, pull request | read it from the first run | 10 min |
 | CI, nightly load smoke | read it from the first run | none |
