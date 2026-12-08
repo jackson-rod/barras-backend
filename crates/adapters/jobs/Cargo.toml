@@ -1,0 +1,14 @@
+[package]
+name = "barras-adapter-jobs"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+# The slots of the schedules; `macros` for Bogotá's fixed offset.
+time = { workspace = true, features = ["macros"] }
+workspace-hack.workspace = true
+
+[lints]
+workspace = true

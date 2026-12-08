@@ -5,7 +5,7 @@ members = [
   "crates/kernel",
   "crates/bootstrap",
   "crates/adapters/postgres", "crates/adapters/http", "crates/adapters/realtime",
-  "crates/adapters/redis", "crates/adapters/providers",
+  "crates/adapters/redis", "crates/adapters/providers", "crates/adapters/jobs",
   "crates/testkit", "crates/workspace-hack", "crates/xtask",
 ]
 # What a cargo command builds when it names no package, such as a plain `cargo build --release`:
@@ -19,7 +19,7 @@ default-members = [
   "crates/kernel",
   "crates/bootstrap",
   "crates/adapters/postgres", "crates/adapters/http", "crates/adapters/realtime",
-  "crates/adapters/redis", "crates/adapters/providers",
+  "crates/adapters/redis", "crates/adapters/providers", "crates/adapters/jobs",
   "crates/workspace-hack",
 ]
 

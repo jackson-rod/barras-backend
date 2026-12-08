@@ -40,6 +40,7 @@ uuid = { version = "1", features = ["v4", "v7"] }
 proc-macro2 = { version = "1" }
 quote = { version = "1" }
 syn = { version = "3", features = ["extra-traits", "fold", "full", "visit", "visit-mut"] }
+time-macros = { version = "0.2", default-features = false, features = ["formatting", "parsing"] }
 
 [target.aarch64-apple-darwin.dependencies]
 getrandom = { version = "0.4", default-features = false, features = ["std", "sys_rng"] }

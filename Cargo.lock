@@ -254,6 +254,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "barras-adapter-jobs"
+version = "0.1.0"
+dependencies = [
+ "time",
+ "workspace-hack",
+]
+
+[[package]]
 name = "barras-adapter-postgres"
 version = "0.1.0"
 dependencies = [
@@ -3793,6 +3801,7 @@ dependencies = [
  "syn 3.0.10",
  "thiserror",
  "time",
+ "time-macros",
  "tokio-util",
  "tracing",
  "tracing-core",
