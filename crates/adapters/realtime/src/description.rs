@@ -383,7 +383,7 @@ mod tests {
         let policy = &description.close_codes[1].meaning;
         for reason in [
             CloseReason::Unreadable,
-            CloseReason::TooManyFrames,
+            CloseReason::TooManyMessages,
             CloseReason::TooManyConnections,
         ] {
             assert!(policy.contains(reason.meaning()), "{policy}");

@@ -235,7 +235,7 @@ async fn a_frame_that_cannot_leave_within_60_seconds_ends_the_session_as_lost() 
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_client_may_send_a_burst_of_64_frames_and_the_65th_closes_with_1008() {
+async fn a_client_may_send_a_burst_of_64_messages_and_the_65th_closes_with_1008() {
     let fixture = Fixture::new().await;
     // Its auth frame was the first.
     let (mut client, session, _start) = authenticated(&fixture).await;
@@ -248,16 +248,16 @@ async fn a_client_may_send_a_burst_of_64_frames_and_the_65th_closes_with_1008() 
 
     let (code, reason) = client.next_close().await;
     assert_eq!(code, 1008);
-    assert_eq!(reason, CloseReason::TooManyFrames.meaning());
+    assert_eq!(reason, CloseReason::TooManyMessages.meaning());
     client.answer_close();
     assert_eq!(
         session.await.unwrap(),
-        Ending::Closed(CloseReason::TooManyFrames)
+        Ending::Closed(CloseReason::TooManyMessages)
     );
 }
 
 #[tokio::test(start_paused = true)]
-async fn the_frame_budget_refills_by_one_frame_a_second() {
+async fn the_message_budget_refills_by_one_message_a_second() {
     let fixture = Fixture::new().await;
     let (mut client, _session, _start) = authenticated(&fixture).await;
     for _ in 0..62 {

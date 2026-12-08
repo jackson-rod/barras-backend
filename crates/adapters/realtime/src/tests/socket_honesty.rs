@@ -111,7 +111,7 @@ async fn three_frames_in_a_row_it_cannot_read_are_closed_with_1008() {
 }
 
 #[tokio::test]
-async fn a_client_that_sends_frames_beyond_its_budget_is_closed_with_1008() {
+async fn a_client_that_sends_messages_beyond_its_budget_is_closed_with_1008() {
     let fixture = Fixture::new().await;
     let mut client = authenticated(&fixture).await;
 
@@ -125,6 +125,6 @@ async fn a_client_that_sends_frames_beyond_its_budget_is_closed_with_1008() {
     assert_eq!(close.code, 1008);
     assert_eq!(
         close.reason,
-        crate::close::CloseReason::TooManyFrames.meaning()
+        crate::close::CloseReason::TooManyMessages.meaning()
     );
 }

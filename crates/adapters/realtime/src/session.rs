@@ -68,10 +68,11 @@ impl Timings {
 /// How much a client may ask of the node (the security audit of the gateway).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Limits {
-    /// How many frames a client may send at once, from a budget that refills by one each
-    /// `frame_every`: enough for an app that subscribes to 50 symbols one frame at a time.
-    pub(crate) frame_burst: u32,
-    pub(crate) frame_every: Duration,
+    /// How many messages a client may send at once, from a budget that refills by one each
+    /// `message_every`: enough for an app that subscribes to 50 symbols one frame at a time.
+    /// tungstenite folds the frames of a message into one, so the budget counts messages.
+    pub(crate) message_burst: u32,
+    pub(crate) message_every: Duration,
     /// How many connections of one user a node takes at once.
     pub(crate) per_user: usize,
     /// How many websockets the node holds at once, from the upgrade to the session's end.
@@ -79,11 +80,11 @@ pub(crate) struct Limits {
 }
 
 impl Limits {
-    /// The gateway's: a burst of 64 frames, then one a second; 8 connections of a user;
+    /// The gateway's: a burst of 64 messages, then one a second; 8 connections of a user;
     /// [`MOST_SOCKETS`] websockets on the node.
     pub(crate) const SPEC: Self = Self {
-        frame_burst: 64,
-        frame_every: Duration::from_secs(1),
+        message_burst: 64,
+        message_every: Duration::from_secs(1),
         per_user: 8,
         sockets: MOST_SOCKETS,
     };
@@ -179,8 +180,8 @@ pub(crate) struct Session<S> {
     next_ping: Instant,
     /// Unreadable frames since the last one the session could read.
     malformed_in_a_row: u8,
-    /// What is left of the frames the client may send.
-    budget: FrameBudget,
+    /// What is left of the messages the client may send.
+    budget: MessageBudget,
     /// The channels the client asked for, each with the node's slot it follows.
     channels: Channels<Follow>,
     /// The user's events, once authenticated.
@@ -205,7 +206,7 @@ impl<S: Socket> Session<S> {
     pub(crate) fn new(socket: S, shared: Arc<Shared>, place: Option<OwnedSemaphorePermit>) -> Self {
         let now = Instant::now();
         let timings = shared.timings;
-        let budget = FrameBudget::new(shared.limits.frame_burst, now);
+        let budget = MessageBudget::new(shared.limits.message_burst, now);
         Self {
             socket,
             shared,
@@ -325,7 +326,7 @@ impl<S: Socket> Session<S> {
         self.heard_at = Instant::now();
         let limits = self.shared.limits;
         if !matches!(message, Message::Close(_)) && !self.budget.take(&limits, self.heard_at) {
-            return Flow::Close(CloseReason::TooManyFrames);
+            return Flow::Close(CloseReason::TooManyMessages);
         }
         match message {
             Message::Close(_) => Flow::End(self.answer_close().await),
@@ -716,17 +717,19 @@ impl Sent {
     }
 }
 
-/// What is left of the frames a client may send: a burst, refilled by one frame each period
-/// (the security audit of the gateway). Each frame but a close takes one, pings and pongs
-/// included: every frame costs the node a read, and some a call to Valkey.
+/// What is left of the messages a client may send: a burst, refilled by one message each period
+/// (the security audit of the gateway). Each message but a close takes one, pings and pongs
+/// included: every message costs the node a read, and some a call to Valkey. tungstenite folds
+/// the frames of a message into one before the session sees it, so the budget counts messages,
+/// not frames; the limit of 16 KiB on a message bounds what one costs.
 #[derive(Debug, Clone, Copy)]
-struct FrameBudget {
+struct MessageBudget {
     left: u32,
-    /// When the budget last earned a frame, or was full.
+    /// When the budget last earned a message, or was full.
     refilled_at: Instant,
 }
 
-impl FrameBudget {
+impl MessageBudget {
     fn new(burst: u32, now: Instant) -> Self {
         Self {
             left: burst,
@@ -734,18 +737,18 @@ impl FrameBudget {
         }
     }
 
-    /// Takes a frame at `now`, after the frames earned since the last; `false` when none is
+    /// Takes a message at `now`, after the messages earned since the last; `false` when none is
     /// left.
     fn take(&mut self, limits: &Limits, now: Instant) -> bool {
-        let period = limits.frame_every.as_nanos().max(1);
+        let period = limits.message_every.as_nanos().max(1);
         let elapsed = now.saturating_duration_since(self.refilled_at).as_nanos();
         let earned = u32::try_from(elapsed / period).unwrap_or(u32::MAX);
         if earned > 0 {
-            self.left = self.left.saturating_add(earned).min(limits.frame_burst);
-            self.refilled_at = if self.left == limits.frame_burst {
+            self.left = self.left.saturating_add(earned).min(limits.message_burst);
+            self.refilled_at = if self.left == limits.message_burst {
                 now
             } else {
-                self.refilled_at + limits.frame_every * earned
+                self.refilled_at + limits.message_every * earned
             };
         }
         match self.left.checked_sub(1) {

@@ -41,9 +41,10 @@
 //! - A ping every 25 seconds; 60 seconds without a frame from the client, a pong included,
 //!   close the socket with 4408. A frame or a message over 16 KiB closes it with 1009. A frame
 //!   that cannot be read is answered `MALFORMED_FRAME`, and the third in a row closes with 1008.
-//!   A client may send 64 frames at once, then one a second, pings and pongs included; past
-//!   that, 1008. A socket keeps at most 64 KiB for writing while its client reads nothing, and
-//!   the gateway sends no frame over 32 KiB: a larger tick or trend is dropped.
+//!   A client may send 64 messages at once, then one a second, pings and pongs included; past
+//!   that, 1008: tungstenite folds the frames of a message into one, so the budget counts
+//!   messages. A socket keeps at most 64 KiB for writing while its client reads nothing, and the
+//!   gateway sends no frame over 32 KiB: a larger tick or trend is dropped.
 //! - A client sends [`ClientFrame`]s, and receives envelopes, `{ id, type, ts, data }`: the
 //!   events the gateway makes itself ([`RealtimeEvent`]), and the user's own
 //!   ([`UserEventFrame`], documented as `UserEvent`), whose id alone a client resumes from.
@@ -81,11 +82,11 @@
 //!   shutdown aborts what is still open a second later.
 //!
 //! Its metrics are `realtime_connections_open`; `realtime_closes_total`, by `code`: the code the
-//! gateway closed with, `client`, `lost`, or `aborted` for a session the shutdown aborted; `realtime_events_sent_total`, by `type`, every user
-//! event counted as `user`, since their producers choose their types; and
-//! `realtime_ticks_dropped_total`, the ticks superseded before a connection was sent them. The
-//! warnings that every connection or hub meets at once, while Valkey is down, are logged once
-//! every 10 seconds at most, with the count of those held back.
+//! gateway closed with, `client`, `lost`, or `aborted` for a session the shutdown aborted;
+//! `realtime_events_sent_total`, by `type`, every user event counted as `user`, since their
+//! producers choose their types; and `realtime_ticks_dropped_total`, the ticks superseded before
+//! a connection was sent them. The warnings that every connection or hub meets at once, while
+//! Valkey is down, are logged once every 10 seconds at most, with the count of those held back.
 
 // Taken for its features, not code; named so that cargo never reports it as an unused dependency.
 use workspace_hack as _;

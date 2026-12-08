@@ -63,10 +63,10 @@ async fn a_client_that_floods_pings_and_never_reads_holds_no_more_than_the_write
     // `just test-cov` on a busy machine.
     let timings = Timings::SPEC;
     let handshake = timings.handshake;
-    // No frame budget, which would close the socket long before: what is under test is the
+    // No message budget, which would close the socket long before: what is under test is the
     // bound on what the socket keeps for writing.
     let limits = Limits {
-        frame_burst: u32::MAX,
+        message_burst: u32::MAX,
         ..Limits::SPEC
     };
     let fixture = Fixture::with_limits(timings, limits).await;

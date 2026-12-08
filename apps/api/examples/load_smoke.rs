@@ -20,8 +20,8 @@
 //! 1. waits for the node's subscription to Valkey, without which the gateway lets no socket in;
 //! 2. opens `<connections>` websockets, 10,000 unless told otherwise, each of a user of its own,
 //!    since a node takes 8 of one user, with at most 256 handshakes in flight, since macOS's
-//!    `somaxconn` is 128 (BAR-5 plan, appendix A.8). Each sends `auth`, its one frame, well inside
-//!    the 64 a client may send at once, and waits for `ready`;
+//!    `somaxconn` is 128 (BAR-5 plan, appendix A.8). Each sends `auth`, its one message, well
+//!    inside the 64 a client may send at once, and waits for `ready`;
 //! 3. holds them, each read without pause, as an app reads its socket, so that every ping of the
 //!    gateway is answered;
 //! 4. appends a user event for a sample of 100 users through the Valkey adapter, as a producer
