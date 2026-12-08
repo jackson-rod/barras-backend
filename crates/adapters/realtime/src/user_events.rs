@@ -8,11 +8,12 @@
 //! however much the client missed. One without starts at the history's last id, its baseline.
 //! Then the connection is live: each notification makes the hub read once after where the live
 //! connections stand, and hand what came to every one of them; a live connection whose queue is
-//! full is dropped, and its session closes with 4008. The live connections share where they
-//! stand, so one that comes live past it is handed again events its replay sent: its session
-//! drops every id at or below the last it sent. When the node's subscription comes back, every
-//! live connection replays again from where it stood, since what was published meanwhile never
-//! reached the node.
+//! full is dropped, and its session closes with 4008, though it counts among its user's
+//! connections until the session ends, which may wait on a client that reads nothing. The live
+//! connections share where they stand, so one that comes live past it is handed again events its
+//! replay sent: its session drops every id at or below the last it sent. When the node's
+//! subscription comes back, every live connection replays again from where it stood, since what
+//! was published meanwhile never reached the node.
 
 use std::collections::HashMap;
 use std::num::NonZeroUsize;
@@ -106,7 +107,8 @@ impl UserEvents {
 
     /// Joins a connection of `user`, starting at `start`, before anything is read for it: the
     /// session's end of its queue, and the membership, which leaves the hub once dropped. `None`
-    /// when the user has as many connections on the node as it takes.
+    /// when the user has as many connections on the node as it takes, each counted until its
+    /// membership is dropped, even once the hub has dropped it for falling behind.
     pub(crate) fn join(
         self: &Arc<Self>,
         user: UserId,
@@ -115,7 +117,7 @@ impl UserEvents {
         let mut hubs = self.lock();
         if hubs
             .get(&user)
-            .is_some_and(|hub| hub.members() >= self.per_user)
+            .is_some_and(|hub| hub.memberships() >= self.per_user)
         {
             return None;
         }
@@ -161,10 +163,10 @@ impl UserEvents {
         }
     }
 
-    /// Takes member `id` out of `hub`, and closes the hub once it has no member left.
+    /// Takes member `id` out of `hub`, and closes the hub once it has no membership left.
     fn leave(&self, user: UserId, hub: &Arc<Hub>, id: u64) {
         let mut hubs = self.lock();
-        if hub.remove(id) {
+        if hub.leave(id) {
             if hubs.get(&user).is_some_and(|held| Arc::ptr_eq(held, hub)) {
                 hubs.remove(&user);
             }
@@ -211,6 +213,10 @@ struct Hub {
 #[derive(Default)]
 struct HubState {
     members: HashMap<u64, Member>,
+    /// The memberships alive: the members, and those the hub dropped for falling behind whose
+    /// sessions have not ended yet. Each counts against the user's connections until its
+    /// session ends.
+    memberships: usize,
     /// Where the live members stand: they have been handed every event up to it, or stand at
     /// it. `None` while no member is live.
     cursor: Option<Position>,
@@ -403,20 +409,25 @@ impl Hub {
             },
             JoinStart::Now => Stage::Joining,
         };
-        self.lock().members.insert(id, Member { queue, stage });
+        let mut state = self.lock();
+        state.members.insert(id, Member { queue, stage });
+        state.memberships += 1;
+        drop(state);
         self.wake.notify_one();
     }
 
-    /// How many members the hub has.
-    fn members(&self) -> usize {
-        self.lock().members.len()
+    /// How many memberships of the hub are alive.
+    fn memberships(&self) -> usize {
+        self.lock().memberships
     }
 
-    /// Takes member `id` out; `true` once no member is left.
-    fn remove(&self, id: u64) -> bool {
+    /// Takes member `id` out, if the hub has not already, and its membership with it; `true` once
+    /// no membership is left.
+    fn leave(&self, id: u64) -> bool {
         let mut state = self.lock();
         state.remove(id);
-        state.members.is_empty()
+        state.memberships = state.memberships.saturating_sub(1);
+        state.memberships == 0
     }
 
     fn close(&self) {

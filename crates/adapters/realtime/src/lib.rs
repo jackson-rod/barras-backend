@@ -33,11 +33,11 @@
 //!   then joins its user's events, and is answered `ready`: at once when it resumes with a
 //!   `lastEventId`, otherwise once its baseline is read, which a node that cannot read it by the
 //!   handshake's deadline answers with 1013. A ninth connection of one user on a node is closed
-//!   with 1008. Anything else than `auth`, or nothing, gets `error` `UNAUTHENTICATED` and a close
-//!   with 4401. A later `auth` of the same user moves the expiry and is answered `ready`; any
-//!   other is answered `UNAUTHENTICATED` and changes nothing. At the expiry: `TOKEN_EXPIRED`,
-//!   then 4401. Until `ready`, every frame the gateway sends has until the handshake's deadline
-//!   and the close's grace to leave.
+//!   with 1008, each of the eight counted until its session ends. Anything else than `auth`, or
+//!   nothing, gets `error` `UNAUTHENTICATED` and a close with 4401. A later `auth` of the same
+//!   user moves the expiry and is answered `ready`; any other is answered `UNAUTHENTICATED` and
+//!   changes nothing. At the expiry: `TOKEN_EXPIRED`, then 4401. Until `ready`, every frame the
+//!   gateway sends has until the handshake's deadline and the close's grace to leave.
 //! - A ping every 25 seconds; 60 seconds without a frame from the client, a pong included,
 //!   close the socket with 4408. A frame or a message over 16 KiB closes it with 1009. A frame
 //!   that cannot be read is answered `MALFORMED_FRAME`, and the third in a row closes with 1008.

@@ -5,13 +5,14 @@
 
 use std::time::Duration;
 
+use axum::body::Bytes;
 use axum::extract::ws::Message;
 use barras_kernel::UserId;
 use serde_json::{Value, json};
 use tokio::task::JoinHandle;
 
 use crate::ports::{EventId, FeedEvent, ReplayStart};
-use crate::session::{Admission, Ending};
+use crate::session::{Admission, Ending, Limits, Timings};
 use crate::tests::fake_socket::{FakeClient, start_session};
 use crate::tests::fakes::{ALICE, BOB, Fixture, HistoryCall};
 
@@ -674,6 +675,49 @@ async fn a_ninth_connection_of_one_user_on_the_node_is_refused_with_1008() {
     first.hang_up();
     first_session.await.unwrap();
     let _again = connect(&fixture, ALICE, None).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_connection_dropped_for_falling_behind_counts_against_its_users_cap_until_its_session_ends()
+ {
+    let limits = Limits {
+        per_user: 2,
+        ..Limits::SPEC
+    };
+    let fixture = Fixture::with_limits(Timings::SPEC, limits).await;
+    let (stuck, stuck_session) = connect(&fixture, ALICE, None).await;
+    stuck.stall();
+    // Its session waits on this event's send, up to a minute, as behind a client that reads
+    // nothing.
+    appended(&fixture, fixture.alice, "e0").await;
+    tokio::time::sleep(QUIET).await;
+    let history: Vec<EventId> = (1..300)
+        .map(|n| fixture.history.append(fixture.alice, &format!("e{n}")))
+        .collect();
+    // The hub drops the stuck connection once its queue is full.
+    fixture
+        .publish(FeedEvent::UserEvent {
+            user: fixture.alice,
+            id: history[298],
+        })
+        .await;
+    tokio::time::sleep(QUIET).await;
+    let (phone, _phone_session) = connect(&fixture, ALICE, None).await;
+    let (mut third, third_session) = start_session(&fixture, Admission::Open);
+
+    third.send_json(json!({ "type": "auth", "token": ALICE }));
+
+    assert_eq!(third.next_close().await.0, 1008);
+    third.answer_close();
+    third_session.await.unwrap();
+    // Heard from, so that its session outlives the stuck one.
+    tokio::time::sleep(Duration::from_secs(30)).await;
+    phone.send(Message::Pong(Bytes::new()));
+    assert_eq!(stuck_session.await.unwrap(), Ending::Lost);
+    let _again = connect(&fixture, ALICE, None).await;
+    let (mut over, _over_session) = start_session(&fixture, Admission::Open);
+    over.send_json(json!({ "type": "auth", "token": ALICE }));
+    assert_eq!(over.next_close().await.0, 1008);
 }
 
 #[tokio::test(start_paused = true)]
