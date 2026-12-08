@@ -1,8 +1,8 @@
 name: Load smoke
 
-# One barras-api node holds 10,000 websockets with Valkey: `just load-smoke` (BAR-5 spec §9), every
-# night and when started by hand. Never on a pull request or a push, whose CI keeps to its 10
-# minutes (spec §3.4). GitHub runs a scheduled workflow from the default branch alone, on its
+# One node of barras-api's app holds 10,000 websockets with Valkey: `just load-smoke` (BAR-5 spec
+# §9), every night and when started by hand. Never on a pull request or a push, whose CI keeps to
+# its 10 minutes (spec §3.4). GitHub runs a scheduled workflow from the default branch alone, on its
 # latest commit, and offers to start it by hand only once this file is on that branch.
 on:
   schedule:

@@ -75,7 +75,7 @@ With the values of `.env.example`, `barras-api` listens on two addresses:
 | `just test` | The tests that need nothing outside the process, then the doctests; no Docker |
 | `just test-int` | The `e2e_` and `int_` test targets: a whole binary, in process or as a real process, and the adapters against throwaway Postgres and Valkey containers; needs Docker running |
 | `just test-cov` | Every test once under coverage, then the coverage thresholds; needs Docker running |
-| `just load-smoke` | One `barras-api` node with Valkey holds 10,000 websockets, in a release build; `just load-smoke 2000` opens 2,000. Needs Docker running, but no `.env` and no local service: it starts its own Valkey container and its own node. Not part of `just verify`; [CONTRIBUTING.md](CONTRIBUTING.md#the-load-smoke) says when to run it |
+| `just load-smoke` | One node of the app of `barras-api`, with Valkey, holds 10,000 websockets, in a release build of an example, which carries the features of the dev-dependencies too; `just load-smoke 2000` opens 2,000. Needs Docker running, but no `.env` and no local service: it starts its own Valkey container and its own node. Not part of `just verify`; [CONTRIBUTING.md](CONTRIBUTING.md#the-load-smoke) says when to run it |
 | `just fmt` | Formats the code |
 | `just lint` | clippy; any warning fails, cargo's own too |
 | `just check-arch` | The dependency rule between crates |

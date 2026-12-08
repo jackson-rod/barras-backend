@@ -9,11 +9,14 @@
 //! It starts a Valkey container from the testkit, then the node: this same program, started again
 //! as `load_smoke node <valkey url> <users>`, in a process of its own, so that the resident memory
 //! it records is the node's alone. The node is the app `build_app` wires, served by `serve` as the
-//! binary serves it, with two differences. Its verifier knows one token for each of its users,
-//! since the binary refuses every token until BAR-15 (spec §3.3). And its limit on connections
-//! lets every one in, since every socket comes from `127.0.0.1`, and the limit of the binary, 30
-//! upgrades a minute per address, in Valkey and on the node alone when Valkey cannot answer,
-//! would refuse the 31st.
+//! binary serves it, with two differences in its wiring. Its verifier knows one token for each of
+//! its users, since the binary refuses every token until BAR-15 (spec §3.3). And its limit on
+//! connections lets every one in, since every socket comes from `127.0.0.1`, and the limit of the
+//! binary, 30 upgrades a minute per address, in Valkey and on the node alone when Valkey cannot
+//! answer, would refuse the 31st. Nor is it the binary as deployed: an example builds against the
+//! dev-dependencies of `barras-api`, so the node carries their features too, such as
+//! `barras-kernel`'s `testing` and hyper-util's `http2` and `server-auto`, which the release build
+//! of `just build` leaves out (ADR-0030).
 //!
 //! Then it:
 //!
@@ -210,10 +213,10 @@ fn node(valkey_url: &str, users: usize) -> ExitCode {
     }
 }
 
-/// What the binary does once configured, on the app the node's dependencies wire: its logs as a
-/// deployed node writes them, one JSON object per line, then the app served on two ports of
-/// `127.0.0.1` until SIGTERM. Its `listening` line also gives its process id, whose memory the
-/// run reads, and its open-files limit.
+/// What the binary does once configured, on the app the node's dependencies wire: its logs in
+/// JSON, one object per line, as any environment but `local` writes them, then the app served on
+/// two ports of `127.0.0.1` until SIGTERM. Its `listening` line also gives its process id, whose
+/// memory the run reads, and its open-files limit.
 async fn serve_node(valkey_url: &str, users: usize, open_files: u64) -> Result<(), String> {
     init_logging(AppEnv::Staging, LogLevel::Info).map_err(whole)?;
     install_panic_hook();

@@ -379,12 +379,15 @@ _no-stray-profiles:
 
 # The load smoke of the realtime gateway (BAR-5 spec §9), apps/api/examples/load_smoke.rs: run by
 # hand and every night on CI, never by verify nor in a pull request's CI (spec §3.4). It starts a
-# Valkey container from the testkit and a barras-api node beside it, opens the websockets, checks
-# that a sample of user events reaches their sockets, records the node's resident memory, stops
-# the node with SIGTERM and prints a summary; it fails when any step did. A release build, since
-# what it measures is a node as deployed.
+# Valkey container from the testkit and a node of barras-api's app beside it, opens the
+# websockets, checks that a sample of user events reaches their sockets, records the node's
+# resident memory, stops the node with SIGTERM and prints a summary; it fails when any step did. A
+# release build, so that the app's code is optimised as the binary's is. Its node is not the
+# binary as deployed, though: an example builds against barras-api's dev-dependencies, so it
+# carries their features, such as barras-kernel's testing and hyper-util's http2 and server-auto,
+# which just build leaves out.
 
-# Holds 10,000 websockets, or as many as given, on one barras-api node with Valkey; needs Docker running
+# Holds 10,000 websockets, or as many as given, on one node of barras-api's app with Valkey; needs Docker running
 [positional-arguments]
 load-smoke connections="10000":
     cargo run --locked --release -p barras-api --example load_smoke -- "$1"
