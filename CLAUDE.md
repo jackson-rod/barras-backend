@@ -250,7 +250,7 @@ use workspace_hack as _;
 - Ports are traits named for the role. Use cases hold `Arc<dyn Port>`; `main.rs` builds every adapter and use case by hand (ADR-0003).
 - Async port traits use `async-trait`. Native async traits may replace it if they work behind `dyn` on the pinned toolchain (ADR-0003).
 - A module that needs another module declares its own port; the composition root supplies a bridge that calls the other module's use case. Example: `capital` declares `ExchangeRates`; the bridge calls `indicators` (ADR-0003).
-- An adapter that needs another adapter does the same: the realtime adapter declares `EventFeed`, `EventHistory`, `Quotes` and `ConnectLimiter`, which `apps/api/src/realtime.rs` bridges to the Valkey adapter, call for call. Valkey not answering in time, or not reached, is `PortError::Unavailable`; anything else is `Failed` (ADR-0003, ADR-0033).
+- An adapter that needs another adapter does the same: the realtime adapter declares `EventFeed`, `EventHistory`, `Quotes` and `ConnectLimiter`, which `apps/api/src/realtime.rs` bridges to the Valkey adapter, call for call. Valkey not answering in time, not reached, or refusing for a while with `LOADING`, `BUSY` or `READONLY` is `PortError::Unavailable`; anything else is `Failed`. A test makes such a refusal with `ValkeyError::refused_with`, behind the Valkey adapter's `testing` feature (ADR-0003, ADR-0033).
 
 ## Rules of the API
 

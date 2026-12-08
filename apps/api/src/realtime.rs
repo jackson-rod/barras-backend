@@ -207,14 +207,22 @@ fn no_valkey() -> gateway::PortError {
     gateway::PortError::unavailable("the app was built without Valkey")
 }
 
-/// The gateway's error for `error`: Valkey not answering in time, or not reached, is
-/// unavailable, and passes; anything else is a failure. The adapter's error, which quotes no
-/// value, is its source.
+/// The codes with which Valkey refuses a command for a while, as an outage does: it is loading
+/// its data at start (`LOADING`), running a script that is taking long (`BUSY`), or a replica
+/// that takes no write, as during a failover (`READONLY`).
+const PASSING_REFUSALS: [&str; 3] = ["LOADING", "BUSY", "READONLY"];
+
+/// The gateway's error for `error`: Valkey not answering in time, not reached, or refusing with
+/// one of [`PASSING_REFUSALS`] is unavailable, and passes; anything else is a failure. The
+/// adapter's error, which quotes no value, is its source.
 fn port_error(error: valkey::ValkeyError) -> gateway::PortError {
-    let unavailable = matches!(
-        error,
-        valkey::ValkeyError::NoAnswerInTime | valkey::ValkeyError::ConnectionFailed(_)
-    );
+    let unavailable = match &error {
+        valkey::ValkeyError::NoAnswerInTime | valkey::ValkeyError::ConnectionFailed(_) => true,
+        valkey::ValkeyError::Refused(cause) => cause
+            .code()
+            .is_some_and(|code| PASSING_REFUSALS.contains(&code)),
+        valkey::ValkeyError::Unreadable(_) | valkey::ValkeyError::ClientFailed(_) => false,
+    };
     if unavailable {
         gateway::PortError::unavailable(error)
     } else {
@@ -293,6 +301,7 @@ mod tests {
     use std::net::Ipv4Addr;
     use std::time::Duration;
 
+    use barras_bootstrap::with_sources;
     use barras_kernel::RefuseEveryToken;
     use serde_json::json;
     use time::OffsetDateTime;
@@ -454,6 +463,25 @@ mod tests {
         assert!(error.is_unavailable());
         let source = error.source().unwrap();
         assert_eq!(source.to_string(), "Valkey did not answer within 1 second");
+    }
+
+    #[test]
+    fn valkey_loading_busy_or_read_only_is_unavailable_as_an_outage_is_and_keeps_its_code() {
+        for code in ["LOADING", "BUSY", "READONLY"] {
+            let error = port_error(valkey::ValkeyError::refused_with(code));
+
+            assert!(error.is_unavailable(), "{code}");
+            assert!(with_sources(&error).contains(code), "{code}");
+        }
+    }
+
+    #[test]
+    fn any_other_refusal_of_valkey_is_a_failure() {
+        for code in ["NOPERM", "ERR", "WRONGTYPE", "NOSCRIPT"] {
+            let error = port_error(valkey::ValkeyError::refused_with(code));
+
+            assert!(!error.is_unavailable(), "{code}");
+        }
     }
 
     #[tokio::test]

@@ -38,6 +38,18 @@ impl ValkeyError {
     }
 }
 
+#[cfg(any(test, feature = "testing"))]
+impl ValkeyError {
+    /// The error of a command Valkey refused with the error code `code`, such as `LOADING`, as
+    /// the adapter makes it of the server's answer: for the tests of the crates that tell
+    /// refusals apart by their code, which have no server to refuse them. A `code` that is not
+    /// one word of upper-case letters is left out, as the server's would be.
+    pub fn refused_with(code: &str) -> Self {
+        let code = Some(code).filter(|code| is_error_code(code));
+        Self::Refused(Cause(Kind::Server(code.map(str::to_owned))))
+    }
+}
+
 impl From<ParsingError> for ValkeyError {
     fn from(_: ParsingError) -> Self {
         Self::Unreadable(Cause(Kind::UnexpectedType))
@@ -346,6 +358,45 @@ mod tests {
 
         assert_eq!(cause.code(), Some("NOPERM"));
         assert_eq!(Cause(Kind::Dropped).code(), None);
+    }
+
+    #[test]
+    fn a_refusal_made_for_a_test_is_the_one_the_server_s_answer_makes() {
+        let answers = [
+            (
+                "LOADING",
+                RedisError::from((
+                    ErrorKind::Server(redis::ServerErrorKind::BusyLoading),
+                    "loading",
+                )),
+            ),
+            (
+                "READONLY",
+                RedisError::from((
+                    ErrorKind::Server(redis::ServerErrorKind::ReadOnly),
+                    "replica",
+                )),
+            ),
+            (
+                "BUSY",
+                redis::make_extension_error("BUSY".to_owned(), Some(SECRET.to_owned())),
+            ),
+        ];
+
+        for (code, answer) in answers {
+            let made = ValkeyError::refused_with(code);
+            let answered = ValkeyError::from(answer);
+
+            assert_eq!(shown(&made), shown(&answered), "{code}");
+            let ValkeyError::Refused(cause) = made else {
+                panic!("{made:?}");
+            };
+            assert_eq!(cause.code(), Some(code));
+        }
+        let ValkeyError::Refused(cause) = ValkeyError::refused_with("not a code") else {
+            panic!("not a refusal");
+        };
+        assert_eq!(cause.code(), None);
     }
 
     #[test]

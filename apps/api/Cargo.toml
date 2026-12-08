@@ -30,6 +30,9 @@ workspace-hack.workspace = true
 barras-adapter-http = { workspace = true, features = ["testing"] }
 # A migration a run applied, made by hand; the feature is on only here, as above.
 barras-adapter-postgres = { workspace = true, features = ["testing"] }
+# A refusal of Valkey with the code a test gives, which the bridges tell apart; the feature is on
+# only here, as above.
+barras-adapter-redis = { workspace = true, features = ["testing"] }
 # `FixedTokens`, the verifier a test injects so that a session authenticates; the feature is on
 # only here, so no development verifier reaches the binary (BAR-5 spec §3.3).
 barras-kernel = { workspace = true, features = ["testing"] }
