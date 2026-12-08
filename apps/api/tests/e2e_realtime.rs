@@ -1,14 +1,15 @@
 //! The realtime gateway of `barras-api` on a real socket (BAR-5 spec §9), each test with a Valkey
 //! container of its own, and every event published through the Valkey adapter, as a producer
-//! publishes it. The app is the one `build_app` wires and `serve` serves, as the binary does, with
-//! a verifier of the test's own, so that a session can authenticate; and the binary itself, as a
-//! real process, which refuses every token and closes every socket with 1001 on SIGTERM.
+//! publishes it. The app is the one `build_app` wires and `serve` serves, as the binary does, in
+//! the test's process on ports of `127.0.0.1`, with a verifier of the test's own, so that a
+//! session can authenticate; two such nodes share one Valkey, as a deployment's do. And the
+//! binary itself, as a real process, which refuses every token and closes every socket with 1001
+//! on SIGTERM.
 //!
 //! The gateway closes every socket with 1013 until the node's subscription is up (plan,
-//! refinement 3), so a client tries again until it is let in. A client that should receive the
-//! first event published after it joined resumes after an event it knows of: one that joins
-//! without a `lastEventId` starts at the history's last id, read after its `ready`, which may
-//! already hold an event published at once.
+//! refinement 3), so a client tries again until it is let in. A client that joins without a
+//! `lastEventId` is answered `ready` once its baseline, the history's last id, is read, so every
+//! event published after its `ready` reaches it.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)] // integration test crate: every item is test code
 
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
@@ -146,34 +147,50 @@ fn id_of(event: &Value) -> &str {
 }
 
 #[tokio::test]
-async fn an_event_published_reaches_the_client_and_a_reconnect_with_its_id_gets_what_it_missed() {
+async fn an_event_reaches_each_client_of_its_user_on_each_node_and_a_reconnect_gets_what_it_missed()
+{
     let container = ValkeyContainer::start().await;
-    let valkey = valkey_of(&container);
-    let events = valkey.event_log();
+    let events = valkey_of(&container).event_log();
     let alice = UserId::generate();
-    let node = Node::start(&valkey, alice).await;
-    let joined = publish(&events, alice, "account.created").await;
-    let mut client = connect(&node, Some(joined)).await;
+    // Two nodes on one Valkey, as behind a load balancer, each with a client of its own.
+    let east = Node::start(&valkey_of(&container), alice).await;
+    let west = Node::start(&valkey_of(&container), alice).await;
+    // Alice's first login: she has no history yet, so each client starts at none, and her first
+    // event is read from the start of her stream.
+    let mut phone = connect(&east, None).await;
+    let mut tablet = connect(&east, None).await;
+    let mut laptop = connect(&west, None).await;
 
     let first = publish(&events, alice, "plan.changed").await;
 
-    let received = client.next_json(SOON).await;
-    assert_eq!(id_of(&received), first.to_string());
-    assert_eq!(received["type"], "plan.changed");
-    assert_eq!(received["data"], json!({ "goalId": "goal-1" }));
-    client.close().await;
+    for client in [&mut phone, &mut tablet, &mut laptop] {
+        let received = client.next_json(SOON).await;
+        assert_eq!(id_of(&received), first.to_string());
+        assert_eq!(received["type"], "plan.changed");
+        assert_eq!(received["data"], json!({ "goalId": "goal-1" }));
+    }
+    phone.close().await;
     let missed = [
         publish(&events, alice, "goal.updated").await,
         publish(&events, alice, "budget.updated").await,
     ];
-    let mut resumed = connect(&node, Some(first)).await;
+    // Back on the other node, which never had it.
+    let mut resumed = connect(&west, Some(first)).await;
     for id in missed {
         assert_eq!(id_of(&resumed.next_json(SOON).await), id.to_string());
     }
     let live = publish(&events, alice, "goal.created").await;
     assert_eq!(id_of(&resumed.next_json(SOON).await), live.to_string());
-    resumed.close().await;
-    node.stop().await;
+    for client in [&mut tablet, &mut laptop] {
+        for id in [missed[0], missed[1], live] {
+            assert_eq!(id_of(&client.next_json(SOON).await), id.to_string());
+        }
+    }
+    for client in [resumed, tablet, laptop] {
+        client.close().await;
+    }
+    east.stop().await;
+    west.stop().await;
 }
 
 #[tokio::test]
