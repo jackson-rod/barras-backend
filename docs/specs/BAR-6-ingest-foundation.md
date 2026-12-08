@@ -1,6 +1,6 @@
 # BAR-6: The ingest foundation
 
-Date: 2026-12-08. Status: draft, for the owner's review.
+Date: 2026-12-08. Status: approved by the owner on 2026-12-08.
 
 Ticket: BAR-6 (F-06), <https://trello.com/c/ah9x7ckY>. It depends on BAR-4, whose pools, migrations, testkit containers and `Secret` it reuses. Design: [foundation design](2026-11-15-barras-foundation-design.md) §6.1 and §6.11; [ADR-0012](../adr/0012-outside-systems-are-ports.md), [ADR-0013](../adr/0013-ingestion-jobs.md), ADR-0006, ADR-0027, ADR-0029 and ADR-0030.
 

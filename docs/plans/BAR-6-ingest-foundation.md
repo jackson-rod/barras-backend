@@ -1,0 +1,93 @@
+# BAR-6: The ingest foundation, implementation plan
+
+Date: 2026-12-08. Spec: [`docs/specs/BAR-6-ingest-foundation.md`](../specs/BAR-6-ingest-foundation.md), approved by the owner on 2026-12-08. Branch: `feat/BAR-6-ingest-foundation`, from `develop` at `24c3d50`.
+
+The spec says what and why. This plan says in which order, with which tests, and what each task leaves behind. Where the two disagree, the spec wins until a refinement below says otherwise.
+
+## How the work runs
+
+- The tasks run one after another. Each is built in this checkout by one subagent working alone. It commits each part through the hooks as soon as the part is done, and never pushes.
+- Test first: each step writes the failing test, sees it fail for the right reason, then writes the code.
+- To spend less, there is one whole-branch code review and one security audit, at the end (Task 6), not one per task. A task that a check refuses for a reason the spec did not foresee stops, and the owner hears it before anything is built on it. That covers `cargo deny`, the bans and `just hakari` refusing a new crate.
+- Commits read `type(BAR-6): lower-case description`, go through the hooks, and carry no attribution (ADR-0018). Nothing is pushed until the owner says so.
+
+## Refinements of the spec
+
+None yet. A decision made during the work that changes what the spec says is numbered here, with where it is recorded.
+
+## Task 1: Locks and runs in `barras-adapter-postgres`
+
+- **A migration for `ingest_runs`** (spec §6), with the CHECK on `outcome` and the index on `(job, started_at DESC)`, each commented. Then `just db-prepare`.
+- **`JobLocks`:** it takes a job's lock without waiting (`pg_try_advisory_lock`, two-key form, a fixed namespace and a stable hash of the name) on a connection held for the run. Releasing the lock, or dropping that connection, frees it.
+- **`IngestRuns`:** it records a run's start and its end (`succeeded`, `failed` with a code, `interrupted`), reads a job's last success, and prunes runs older than a given age. The mapper goes both ways.
+- **`int_` tests against a container each:**
+  - a lock taken by one pool is refused to another, and freed by an unlock and by a dropped connection;
+  - the repository round trip;
+  - the last success;
+  - pruning.
+- Commits: `feat(BAR-6): record ingest runs`, `feat(BAR-6): take a job's advisory lock`.
+
+## Task 2: The runner, `barras-adapter-jobs` (new)
+
+- **The crate:** `crates/adapters/jobs`, in `members` and `default-members`, with tokio and tokio-util. Its ports are `JobLock` and `RunLog`, and the kernel's `Clock`.
+- **`Job`, `Schedule` and `JobError`** (spec §4.1): `Every`, `Daily` and `Monthly` in Bogotá time (UTC−5); a stable code on every error.
+- **The runner** (spec §4.1):
+  - a skip when another instance holds the lock, counted and not recorded;
+  - a record at the start and at the end of each run;
+  - retries in the slot, from one minute, doubling, capped at the interval or an hour, at most five attempts, with full jitter;
+  - catch-up for a calendar job when the runner starts;
+  - feeds that hold their lock while they run, and reconnect with backoff;
+  - on shutdown, cancellation, then `interrupted` for a run still going after the drain;
+  - the metrics of spec §4.1.
+- **Tests:** unit tests under tokio's paused clock, with fake ports, for every rule above, the schedules' month ends included.
+- Commits, one per part: the schedules, the runner, retries and catch-up, feeds, shutdown, metrics.
+
+## Task 3: The provider template and the contract harness
+
+- **Workspace:** `reqwest` without default features, with rustls, and `wiremock` in the testkit. Then the bans of spec §3.3 (`wiremock` with `barras-testkit` as its wrapper, `wiremock` as a wrapper of `hyper` and `hyper-util`), and `just hakari`.
+  - If `cargo deny` reports a licence, a ban or an advisory the spec did not foresee, stop and report it.
+- **`barras-adapter-providers`:** the template of spec §4.3 (the client with its timeouts and retries, `ProviderError` with its codes, `Attribution`, the user agent, the metrics), and the sample provider behind `testing`.
+- **`barras-testkit`:** `RecordedSource` and the fixture loading of spec §4.4.
+- **Tests:**
+  - unit tests for the error mapping and the retry policy;
+  - `int_` contract tests of the sample provider against `RecordedSource`: a success, a 5xx retried then a success, a 429 with `Retry-After`, a timeout, an unexpected body.
+- Commits: `build(BAR-6): add the http client and the contract harness's server`, `feat(BAR-6): build providers from one template`, `test(BAR-6): replay recorded responses in contract tests`.
+
+## Task 4: `barras-ingest`
+
+- **Settings:** `INGEST_DATABASE_URL` (a `Secret`, parsed by `DatabaseUrl`) and `INGEST_DATABASE_POOL_SIZE`, in `IngestConfig::VARIABLES` and in `.env.example`.
+- **Wiring:**
+  - the pool, built lazily;
+  - the critical `postgres` probe;
+  - the bridges from `JobLock` and `RunLog` to Task 1's types;
+  - the runner with no jobs, and the daily pruning job (spec §4.2);
+  - the runner's close beside the internal server's drain.
+
+  The app's dependencies let a test hand in jobs, the sample job among them.
+- **`e2e_` tests:**
+  - two instances in one process, against one Postgres container, run the sample job once per slot;
+  - a failing sample source is recorded as `failed` and retried;
+  - the binary as wired starts with no jobs and answers its health with the `postgres` probe;
+  - SIGTERM during a run records `interrupted` and exits 0.
+- Commits: `feat(BAR-6): read the ingest database settings`, `feat(BAR-6): wire the job runner in barras-ingest`, `test(BAR-6): run a sample job once across two instances`.
+
+## Task 5: Docs
+
+- **One ADR, "The ingest foundation",** at the next free number on `develop` when this branch merges. BAR-93 takes ADR-0034, so it is probably ADR-0035. Its row goes in the index, with pointers from ADR-0012 and ADR-0013.
+- **`CLAUDE.md`:**
+  - the jobs adapter, in the layout and the dependency table;
+  - the runner's rules;
+  - `ingest_runs`;
+  - the provider template;
+  - the contract harness;
+  - the new variables;
+  - the new bans.
+- **`docs/schema/barras-schema.md`:** the columns of `ingest_runs`.
+- **`README.md`:** the new variables.
+- Commit: `docs(BAR-6): record the ingest foundation`.
+
+## Task 6: Verification, review and the push decision (gate)
+
+- `just verify` and `just test-int`.
+- A whole-branch `agent-skills:code-reviewer` and `agent-skills:security-auditor`; their findings are fixed.
+- The card to EN PRUEBA; stop for the owner's decision to push.
