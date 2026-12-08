@@ -4,6 +4,7 @@
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::error::Error;
 use std::fmt;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
@@ -15,6 +16,7 @@ use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
+use crate::backoff::Jitter;
 use crate::{
     HeldLock, Job, JobError, JobLock, NewRun, PortError, Ports, RunEnd, RunLog, Runner, Schedule,
 };
@@ -152,6 +154,11 @@ impl Fakes {
 
     pub(super) fn heal(&self, call: Call) {
         self.world().failing.remove(&call);
+    }
+
+    /// Records that the last run of `job` that succeeded served `slot`.
+    pub(super) fn succeeded(&self, job: &str, slot: OffsetDateTime) {
+        self.world().last_success.insert(job.to_owned(), slot);
     }
 }
 
@@ -305,10 +312,31 @@ impl Job for Scripted {
     }
 }
 
-/// The world of a test: the fake ports, the clock, and the registry of the runner's metrics.
+/// Full jitter that draws the longest wait it may, or the shortest when told, and notes each
+/// upper bound it was given.
+#[derive(Debug, Default)]
+pub(super) struct TestJitter {
+    shortest: AtomicBool,
+    uppers: Mutex<Vec<Duration>>,
+}
+
+impl Jitter for TestJitter {
+    fn draw(&self, upper: Duration) -> Duration {
+        self.uppers.lock().unwrap().push(upper);
+        if self.shortest.load(Ordering::SeqCst) {
+            Duration::ZERO
+        } else {
+            upper
+        }
+    }
+}
+
+/// The world of a test: the fake ports, the clock, the jitter, and the registry of the runner's
+/// metrics.
 pub(super) struct Harness {
     pub(super) fakes: Fakes,
     pub(super) clock: Arc<TestClock>,
+    pub(super) jitter: Arc<TestJitter>,
     pub(super) registry: Registry,
 }
 
@@ -325,8 +353,19 @@ impl Harness {
                 clock: Arc::clone(&clock),
             },
             clock,
+            jitter: Arc::default(),
             registry: Registry::new(),
         }
+    }
+
+    /// Makes the jitter draw no wait at all, instead of the longest.
+    pub(super) fn draw_the_shortest_waits(&self) {
+        self.jitter.shortest.store(true, Ordering::SeqCst);
+    }
+
+    /// The upper bounds the jitter was given, in order.
+    pub(super) fn uppers(&self) -> Vec<Duration> {
+        self.jitter.uppers.lock().unwrap().clone()
     }
 
     pub(super) fn job(
@@ -359,7 +398,9 @@ impl Harness {
             .iter()
             .map(|job| Arc::clone(job) as Arc<dyn Job>)
             .collect();
-        Runner::new(self.ports(), jobs, &self.registry).unwrap()
+        Runner::new(self.ports(), jobs, &self.registry)
+            .unwrap()
+            .with_jitter(self.jitter.clone())
     }
 
     /// The wall clock's time.

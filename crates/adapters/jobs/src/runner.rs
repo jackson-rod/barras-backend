@@ -16,6 +16,7 @@ use tokio_util::sync::CancellationToken;
 use tokio_util::task::TaskTracker;
 use uuid::Uuid;
 
+use crate::backoff::{Jitter, RandomJitter};
 use crate::job::{Job, JobError};
 use crate::metrics::{JobMetrics, Metrics};
 use crate::ports::{HeldLock, JobLock, NewRun, RunEnd, RunLog};
@@ -82,9 +83,17 @@ impl Runner {
                 clock: ports.clock,
                 instance: Uuid::now_v7(),
                 stop: CancellationToken::new(),
+                jitter: Arc::new(RandomJitter),
             },
             jobs,
         })
+    }
+
+    /// The same runner, drawing its waits from `jitter`.
+    #[cfg(test)]
+    pub(crate) fn with_jitter(mut self, jitter: Arc<dyn Jitter>) -> Self {
+        self.context.jitter = jitter;
+        self
     }
 
     /// The id the runner took when it was built, which each run it records carries.
@@ -128,6 +137,8 @@ pub(crate) struct Context {
     /// Cancelled when the runner shuts down: no slot starts after it, and each run's token is a
     /// child of it.
     pub(crate) stop: CancellationToken,
+    /// Where the waits before a retry are drawn from.
+    pub(crate) jitter: Arc<dyn Jitter>,
 }
 
 /// What became of a try to run.

@@ -20,8 +20,9 @@ tokio = { workspace = true, features = ["macros", "rt", "time"] }
 tokio-util = { workspace = true, features = ["rt"] }
 # What fails, and what is skipped.
 tracing.workspace = true
-# A run's id, and the instance's, a UUID v7 (ADR-0008).
-uuid = { workspace = true, features = ["v7"] }
+# A run's id and the instance's, a UUID v7 (ADR-0008); and the random bits of the full jitter,
+# from a UUID v4, whose generator the build has already.
+uuid = { workspace = true, features = ["v4", "v7"] }
 workspace-hack.workspace = true
 
 [dev-dependencies]

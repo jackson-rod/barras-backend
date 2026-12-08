@@ -2,4 +2,5 @@
 //! of each test follows.
 
 mod fakes;
+mod retries;
 mod scheduled;

@@ -4,6 +4,7 @@
 //! [`Schedule`] says when a job runs: every interval, daily at a time or monthly on a day at a
 //! time, read in Bogotá time ([`BOGOTA`]), which keeps no daylight saving time.
 
+mod backoff;
 mod job;
 mod metrics;
 mod ports;
