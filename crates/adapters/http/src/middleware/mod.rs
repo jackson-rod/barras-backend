@@ -7,6 +7,7 @@ mod request_id;
 mod request_log;
 mod safety_net;
 mod timeout;
+mod upgrade;
 
 use axum::Router;
 use axum::extract::DefaultBodyLimit;
@@ -64,6 +65,12 @@ pub(crate) fn wrap(router: Router, metrics: Metrics) -> Router {
                 // timeout is logged, counted and carries the request id; outside compression, the
                 // panic handler and the body limit, so that it bounds all a handler does.
                 .layer(from_fn(timeout::limit_request_time))
+                // Right outside compression, the one layer that reads `Accept-Encoding`: an
+                // upgrade's 101 has no body to encode, and the 406 the next layer would make of
+                // it when the header refuses every encoding still upgrades the connection.
+                .layer(MapRequestLayer::new(
+                    upgrade::drop_accept_encoding_of_upgrades,
+                ))
                 // An `Accept-Encoding` that refuses every encoding, such as `identity;q=0`,
                 // still runs the handler: this layer then changes only the status of its answer
                 // to 406, and the safety net above replaces the body.

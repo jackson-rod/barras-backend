@@ -11,8 +11,8 @@
 //! that was started is always ended within a deadline, by `terminate` or `run_within`, never
 //! dropped: a drop kills it, and a killed binary writes no coverage profile.
 //!
-//! No test reaches the local database that `.env.example` names: a binary that serves gets a
-//! container of its test's own, or a port where nothing listens.
+//! No test reaches the local database or the local Valkey that `.env.example` names: a binary
+//! that serves gets a container of its test's own for each, or a port where nothing listens.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)] // integration test crate: every item is test code
 
 use std::fs;
@@ -27,7 +27,7 @@ use barras_testkit::process::{
     BinaryCommand, RunningBinary, address_in, closed_pipe, describe, is_listening, json_lines,
     text, with_example_values,
 };
-use barras_testkit::{PostgresContainer, closed_port, repository_file};
+use barras_testkit::{PostgresContainer, ValkeyContainer, closed_port, repository_file};
 use serde_json::Value;
 
 const BINARY: &str = env!("CARGO_BIN_EXE_barras-api");
@@ -73,12 +73,20 @@ fn unreachable_database() -> String {
     )
 }
 
-/// The binary with the values of `.env.example`, and both database URLs at `database` instead of
-/// the local database the file names.
+/// A Valkey URL at a port where nothing listens: the client is built without connecting, so the
+/// binary serves with it, and its readiness says Valkey is down.
+fn unreachable_valkey() -> String {
+    format!("redis://127.0.0.1:{}", closed_port())
+}
+
+/// The binary with the values of `.env.example`, both database URLs at `database` instead of the
+/// local database the file names, and Valkey at a port where nothing listens instead of the local
+/// one.
 fn with_database(database: &str) -> BinaryCommand {
     with_example_values(BINARY)
         .env("API_DATABASE_URL", database)
         .env("API_DATABASE_READ_URL", database)
+        .env("API_VALKEY_URL", unreachable_valkey())
 }
 
 /// A binary that listens on both its addresses.
@@ -88,9 +96,9 @@ struct Serving {
     internal: SocketAddr,
 }
 
-/// Starts the binary with the values of `.env.example`, both database URLs at `database` and
-/// `variables` over them, and any free port for both addresses, and waits until it logs where it
-/// listens.
+/// Starts the binary with the values of `.env.example`, both database URLs at `database`, Valkey
+/// at a port where nothing listens and `variables` over them, and any free port for both
+/// addresses, and waits until it logs where it listens.
 fn serve(database: &str, variables: &[(&str, &str)]) -> Serving {
     let binary = variables
         .iter()
@@ -167,11 +175,18 @@ fn a_log_level_that_is_not_valid_stops_the_binary_before_it_listens() {
 // A runtime of the test's own, which the container must be dropped in, so each request is sent
 // with `fetch` on it.
 #[tokio::test]
-async fn with_the_database_up_the_binary_is_ready_and_its_internal_port_lists_each_pool() {
+async fn with_the_database_and_valkey_up_the_binary_is_ready_and_its_internal_port_lists_both() {
     let container = PostgresContainer::start().await;
+    let valkey = ValkeyContainer::start().await;
     // Another spelling of the same database, so that the read pool is a pool of its own.
     let read = container.url().replace("postgres://", "postgresql://");
-    let serving = serve(container.url(), &[("API_DATABASE_READ_URL", &read)]);
+    let serving = serve(
+        container.url(),
+        &[
+            ("API_DATABASE_READ_URL", &read),
+            ("API_VALKEY_URL", valkey.url()),
+        ],
+    );
 
     let ready = fetch(serving.public, "/api/v1/health").await;
     let live = fetch(serving.public, "/api/v1/health/live").await;
@@ -210,12 +225,13 @@ async fn with_the_database_up_the_binary_is_ready_and_its_internal_port_lists_ea
             )
         })
         .collect();
-    let critical = Value::Bool(true);
+    let (critical, optional) = (Value::Bool(true), Value::Bool(false));
     assert_eq!(
         reported,
         [
             ("postgres", &critical, "up"),
-            ("postgres-read", &critical, "up")
+            ("postgres-read", &critical, "up"),
+            ("valkey", &optional, "up"),
         ]
     );
     // The connection each pool's check opened, named after the binary, and kept for the next.
@@ -229,6 +245,11 @@ async fn with_the_database_up_the_binary_is_ready_and_its_internal_port_lists_ea
     assert!(metrics.contains(&build_info), "{metrics}");
     let ready_counted = r#"http_requests_total{method="GET",path="/api/v1/health",status="200"} 1"#;
     assert!(metrics.contains(ready_counted), "{metrics}");
+    // The realtime gateway's, in the same registry.
+    assert!(
+        metrics.contains("\nrealtime_connections_open 0\n"),
+        "{metrics}"
+    );
     assert_eq!(output.status.code(), Some(0), "{}", describe(&output));
     // The pools closed both connections before the binary exited. A connection that the end of
     // the process cut instead would count as abandoned (spec §4.2).
@@ -250,11 +271,15 @@ fn with_the_database_at_a_closed_port_readiness_is_503_and_no_output_shows_the_p
     assert!(!public.contains("postgres"), "{public}");
     assert_eq!(health.status, 503);
     let dependencies = health.json()["dependencies"].clone();
-    assert_eq!(dependencies.as_array().unwrap().len(), 1, "{dependencies}");
+    assert_eq!(dependencies.as_array().unwrap().len(), 2, "{dependencies}");
     assert_eq!(dependencies[0]["name"], "postgres");
     assert_eq!(dependencies[0]["status"], "down");
     let error = dependencies[0]["error"].as_str().unwrap();
     assert!(NO_ANSWER_IN_TIME.contains(&error), "{error}");
+    // Optional: it is named on the internal port, never in the 503's detail below.
+    assert_eq!(dependencies[1]["name"], "valkey");
+    assert_eq!(dependencies[1]["critical"], false);
+    assert_eq!(dependencies[1]["status"], "down");
     // The log names the probe and its sentence, as the public answer never does.
     let lines = json_lines(&output.stdout);
     let failed = lines

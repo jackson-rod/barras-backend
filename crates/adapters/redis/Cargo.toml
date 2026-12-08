@@ -6,7 +6,30 @@ rust-version.workspace = true
 publish.workspace = true
 
 [dependencies]
+# A user's id names the user's stream.
+barras-kernel.workspace = true
+redis.workspace = true
+# An event's data, as JSON.
+serde_json.workspace = true
+thiserror.workspace = true
+# An event's time.
+time.workspace = true
+# The time limit of every command, and the pushes of the subscription's connection.
+tokio = { workspace = true, features = ["sync", "time"] }
+# What the fanout skips, and its subscription dropping and coming back.
+tracing.workspace = true
+# The crate redis-rs reads its URLs with, so that the rule of a Valkey URL reads the URL itself.
+url.workspace = true
 workspace-hack.workspace = true
+
+[features]
+# `ValkeyError::refused_with`, for the tests of the crates that tell Valkey's refusals apart by
+# their code.
+testing = []
+
+[dev-dependencies]
+barras-testkit.workspace = true
+tokio = { workspace = true, features = ["macros", "rt", "sync", "time"] }
 
 [lints]
 workspace = true

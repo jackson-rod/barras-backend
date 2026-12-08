@@ -224,9 +224,10 @@ async fn only_a_statement_slower_than_250_milliseconds_is_logged_and_at_warn() {
     let _default = tracing::subscriber::set_default(subscriber);
 
     pools.check_primary().await.unwrap();
-    // Under the threshold, so not logged: with the 300 ms one alone, a threshold of a few
-    // milliseconds would pass too.
-    sqlx::query("SELECT pg_sleep(0.15)")
+    // Far under the threshold, so not logged: with the 300 ms one alone, a threshold of a few
+    // milliseconds would pass too. 50 ms rather than closer to 250 ms, since a loaded machine ran
+    // a sleep of 150 ms in 295, which crossed the threshold.
+    sqlx::query("SELECT pg_sleep(0.05)")
         .execute(pools.primary())
         .await
         .unwrap();
@@ -256,6 +257,6 @@ async fn only_a_statement_slower_than_250_milliseconds_is_logged_and_at_warn() {
             .filter(|statement| statement["fields"]["summary"] == sql)
             .count()
     };
-    assert_eq!(logged("SELECT pg_sleep(0.15)"), 0, "{text}");
+    assert_eq!(logged("SELECT pg_sleep(0.05)"), 0, "{text}");
     assert_eq!(logged("SELECT pg_sleep(0.3)"), 1, "{text}");
 }

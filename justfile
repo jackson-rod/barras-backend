@@ -77,21 +77,22 @@ _with-env +command:
     fi
     exec "$@"
 
-# The local database is the postgres service of compose.yaml, on 127.0.0.1:5433 (ADR-0007). The
-# commands below that connect read their database from .env, as just dev does, so they act on
-# whatever database it names: barras-api seed and reset refuse one that is not on this machine.
+# The local database is the postgres service of compose.yaml, on 127.0.0.1:5433 (ADR-0007), and
+# the local Valkey its valkey service, on 127.0.0.1:6380 (BAR-5 spec §3.1). The commands below
+# that connect read their database from .env, as just dev does, so they act on whatever database
+# it names: barras-api seed and reset refuse one that is not on this machine.
 
 # compose.yaml interpolates no variable, so these read neither a compose.override.yaml, a
 # COMPOSE_FILE nor .env: compose would otherwise parse .env and print a line it cannot read,
 # password included.
 
-# Starts the local Postgres of compose.yaml and waits until it accepts connections
+# Starts the local Postgres and Valkey of compose.yaml and waits until both accept connections
 db-up:
-    docker compose --file compose.yaml --env-file /dev/null up --detach --wait postgres
+    docker compose --file compose.yaml --env-file /dev/null up --detach --wait postgres valkey
 
-# Stops the local Postgres; its data stays in the volume
+# Stops the local Postgres and Valkey; Postgres's data stays in its volume, and Valkey keeps none
 db-down:
-    docker compose --file compose.yaml --env-file /dev/null stop postgres
+    docker compose --file compose.yaml --env-file /dev/null stop postgres valkey
 
 # Migrations are forward-only (spec §3.3), so the file is a simple one, with no script that
 # undoes it, and its version is the moment in UTC. sqlx-cli takes any description and turns its
@@ -375,6 +376,21 @@ _no-stray-profiles:
         printf 'coverage profiles outside target/, from a process that lost LLVM_PROFILE_FILE; delete them once that is fixed:\n%s\n' "$stray" >&2
         exit 1
     fi
+
+# The load smoke of the realtime gateway (BAR-5 spec §9), apps/api/examples/load_smoke.rs: run by
+# hand and every night on CI, never by verify nor in a pull request's CI (spec §3.4). It starts a
+# Valkey container from the testkit and a node of barras-api's app beside it, opens the
+# websockets, checks that a sample of user events reaches their sockets, records the node's
+# resident memory, stops the node with SIGTERM and prints a summary; it fails when any step did. A
+# release build, so that the app's code is optimised as the binary's is. Its node is not the
+# binary as deployed, though: an example builds against barras-api's dev-dependencies, so it
+# carries their features, such as barras-kernel's testing and hyper-util's http2 and server-auto,
+# which just build leaves out.
+
+# Holds 10,000 websockets, or as many as given, on one node of barras-api's app with Valkey; needs Docker running
+[positional-arguments]
+load-smoke connections="10000":
+    cargo run --locked --release -p barras-api --example load_smoke -- "$1"
 
 # What a release build builds: the workspace without barras-testkit and xtask, which only the
 # tests and the repository's checks use. cargo unifies the features of every package it builds,

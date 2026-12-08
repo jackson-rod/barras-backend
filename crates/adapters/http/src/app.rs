@@ -1,14 +1,14 @@
-//! The public application: the documented routes under `/api/v1`, wrapped in the middleware
-//! every answer goes through, and the OpenAPI document built from the same routes; with it,
-//! the internal app of the same binary.
+//! The public application: the documented routes under `/api/v1`, and the realtime gateway's
+//! route beside them, wrapped in the middleware every answer goes through, and the OpenAPI
+//! document built from the same routes; with it, the internal app of the same binary.
 
 use std::error::Error;
 use std::fmt;
 
 use axum::Router;
-#[cfg(any(test, feature = "testing"))]
-use axum::routing::MethodRouter;
-use utoipa::openapi::OpenApi;
+use axum::routing::{MethodRouter, get_service};
+use utoipa::openapi::schema::Schema;
+use utoipa::openapi::{OpenApi, RefOr};
 use utoipa_axum::router::OpenApiRouter;
 
 use crate::health::{HealthChecks, HealthProbe, health_routes};
@@ -16,6 +16,7 @@ use crate::internal::InternalApp;
 use crate::metrics::Metrics;
 use crate::middleware;
 use crate::openapi::{canonical_json, document_base};
+use crate::realtime::{RealtimeDescription, document_realtime};
 use crate::router::ApiRouter;
 
 /// Every public route lives under it (ADR-0005).
@@ -43,6 +44,7 @@ impl HttpApp {
             metrics,
             routes: ApiRouter::new(),
             probes: Vec::new(),
+            gateways: Vec::new(),
             #[cfg(any(test, feature = "testing"))]
             undocumented: Router::new(),
         }
@@ -68,14 +70,24 @@ impl HttpApp {
     }
 }
 
-/// Gathers the routes of the app. Only [`ApiRouter`] adds one, so every route is documented.
-/// The two health routes are always there.
+/// Gathers the routes of the app. Only [`ApiRouter`] adds an operation to the document, so
+/// every route is an operation but the realtime gateway's, whose 101 no operation can describe:
+/// `x-realtime` describes it. The two health routes are always there.
 pub struct HttpAppBuilder {
     metrics: Metrics,
     routes: ApiRouter,
     probes: Vec<HealthProbe>,
+    /// Each time the realtime gateway was given: `build` refuses more than one.
+    gateways: Vec<Gateway>,
     #[cfg(any(test, feature = "testing"))]
     undocumented: Router,
+}
+
+/// The realtime gateway, as [`HttpAppBuilder::realtime`] takes it.
+struct Gateway {
+    route: MethodRouter,
+    schemas: Vec<(String, RefOr<Schema>)>,
+    description: RealtimeDescription,
 }
 
 impl HttpAppBuilder {
@@ -91,6 +103,31 @@ impl HttpAppBuilder {
         self
     }
 
+    /// Serves and documents the realtime gateway, in one call so that neither comes without the
+    /// other. `route`, the route a websocket upgrade asks for, is served at the path of
+    /// `description`, written whole (`/api/v1/realtime`), with the middleware of every route;
+    /// only GET and HEAD reach it, and any other method gets the router's 405. It is no
+    /// operation of the document, since no operation can describe a 101: `schemas`, those of the
+    /// frames the gateway sends and reads (each type's `ToSchema::schemas`, then its own), join
+    /// `components.schemas`, and `description` the root of the document, as `x-realtime`.
+    ///
+    /// `build` refuses a second call; a path outside `/api/v1`, with a parameter or a wildcard,
+    /// or of a documented route; a schema name the document holds with another shape; and a
+    /// reference in a given schema to a schema the document lacks.
+    pub fn realtime(
+        mut self,
+        route: MethodRouter,
+        schemas: Vec<(String, RefOr<Schema>)>,
+        description: RealtimeDescription,
+    ) -> Self {
+        self.gateways.push(Gateway {
+            route,
+            schemas,
+            description,
+        });
+        self
+    }
+
     /// Serves `route` at `path` under `/api/v1`, with the middleware of every route, and
     /// leaves it out of the document: the bad case the test client's route guard exists for.
     #[cfg(any(test, feature = "testing"))]
@@ -102,7 +139,8 @@ impl HttpAppBuilder {
     }
 
     /// The app, or every problem `ApiRouter` recorded about a route the document cannot
-    /// describe: an app that would serve such a route is not built.
+    /// describe: an app that would serve such a route is not built. Once the routes have none,
+    /// the problems of the realtime gateway.
     pub fn build(self) -> Result<HttpApp, BuildError> {
         // One value for both ports, so that the public readiness route and the internal health
         // route share each run of the probes.
@@ -112,10 +150,40 @@ impl HttpAppBuilder {
             .into_router()
             .map_err(|problems| BuildError { problems })?;
         // Merging documents drops the top-level `info` and extensions, so the routes are nested
-        // into the base rather than the base merged into them.
-        let (router, document) = OpenApiRouter::with_openapi(document_base())
+        // into the base rather than the base merged into them, and the realtime gateway is
+        // documented once the routes are in it.
+        let (router, mut document) = OpenApiRouter::with_openapi(document_base())
             .nest(API_PREFIX, routes)
             .split_for_parts();
+        let mut problems = Vec::new();
+        let mut gateways = self.gateways.into_iter();
+        let door = gateways.next().map(|gateway| {
+            let Gateway {
+                route,
+                schemas,
+                description,
+            } = gateway;
+            let path = description.path.clone();
+            problems.extend(path_problems(&path, &document));
+            document_realtime(&mut document, schemas, description, &mut problems);
+            (path, route)
+        });
+        for gateway in gateways {
+            let path = &gateway.description.path;
+            problems.push(format!(
+                "a second realtime gateway, at {path}: the app serves one"
+            ));
+        }
+        if !problems.is_empty() {
+            return Err(BuildError { problems });
+        }
+        // Before the middleware wraps the router, so that every layer applies to it as it does
+        // to the documented routes. As the GET service of its path, so that GET and HEAD alone
+        // reach it.
+        let router = match door {
+            Some((path, route)) => router.route(&path, get_service(route)),
+            None => router,
+        };
         #[cfg(any(test, feature = "testing"))]
         let router = router.merge(self.undocumented);
         let internal = InternalApp::with_checks(self.metrics.clone(), checks);
@@ -125,6 +193,38 @@ impl HttpAppBuilder {
             internal,
         })
     }
+}
+
+/// Each reason why the realtime route cannot be served at `path` beside the routes of
+/// `document`, one problem each: a path outside `/api/v1`; a parameter or a wildcard, which
+/// axum would read as a capture, or panic over; and the path of a documented route, which axum
+/// would serve with either route, and panic over when both have a method.
+fn path_problems(path: &str, document: &OpenApi) -> Vec<String> {
+    let mut problems = Vec::new();
+    let under_the_prefix = path
+        .strip_prefix(API_PREFIX)
+        .and_then(|rest| rest.strip_prefix('/'))
+        .is_some_and(|rest| !rest.is_empty());
+    if !under_the_prefix {
+        problems.push(format!(
+            "the realtime route at {path} is not under {API_PREFIX}"
+        ));
+    }
+    let captures = path.contains(['{', '}'])
+        || path
+            .split('/')
+            .any(|segment| segment.starts_with([':', '*']));
+    if captures {
+        problems.push(format!(
+            "the realtime route at {path} has a parameter or a wildcard"
+        ));
+    }
+    if document.paths.paths.contains_key(path) {
+        problems.push(format!(
+            "the realtime route at {path} has the path of a documented route"
+        ));
+    }
+    problems
 }
 
 /// The routes of an app that the OpenAPI document cannot describe, one problem each.

@@ -6,6 +6,7 @@ use std::net::SocketAddr;
 use std::num::NonZeroU32;
 
 use barras_adapter_postgres::DatabaseUrl;
+use barras_adapter_redis::ValkeyUrl;
 use barras_bootstrap::{AppEnv, ConfigError, Environment, FromEnvValue, LogLevel, Secret};
 
 const APP_ENV: &str = "APP_ENV";
@@ -15,10 +16,11 @@ const API_INTERNAL_BIND_ADDR: &str = "API_INTERNAL_BIND_ADDR";
 const API_DATABASE_URL: &str = "API_DATABASE_URL";
 const API_DATABASE_READ_URL: &str = "API_DATABASE_READ_URL";
 const API_DATABASE_POOL_SIZE: &str = "API_DATABASE_POOL_SIZE";
+const API_VALKEY_URL: &str = "API_VALKEY_URL";
 
 /// Every setting of the binary. Each one is required: a default in code would be a second
-/// place where the configuration lives. Its `Debug` shows neither database URL, since each
-/// holds a password.
+/// place where the configuration lives. Its `Debug` shows no URL, since each may hold a
+/// password.
 #[derive(Debug)]
 pub struct ApiConfig {
     /// Decides the format of the logs.
@@ -35,6 +37,9 @@ pub struct ApiConfig {
     pub database_read_url: Secret<DatabaseUrlValue>,
     /// The most connections each pool opens.
     pub database_pool_size: NonZeroU32,
+    /// Valkey, which the realtime gateway runs on (BAR-5 spec §5): a deployed one may ask for a
+    /// password.
+    pub valkey_url: Secret<ValkeyUrlValue>,
 }
 
 impl ApiConfig {
@@ -47,6 +52,7 @@ impl ApiConfig {
         API_DATABASE_URL,
         API_DATABASE_READ_URL,
         API_DATABASE_POOL_SIZE,
+        API_VALKEY_URL,
     ];
 
     /// The configuration `env` holds, or every variable that is missing or not valid, at once.
@@ -58,6 +64,7 @@ impl ApiConfig {
         let database_url = env.required(API_DATABASE_URL);
         let database_read_url = env.required(API_DATABASE_READ_URL);
         let database_pool_size = env.required(API_DATABASE_POOL_SIZE);
+        let valkey_url = env.required(API_VALKEY_URL);
         let config = (|| {
             Some(Self {
                 env: app_env?,
@@ -67,6 +74,7 @@ impl ApiConfig {
                 database_url: database_url?,
                 database_read_url: database_read_url?,
                 database_pool_size: database_pool_size?,
+                valkey_url: valkey_url?,
             })
         })();
         env.finish(config)
@@ -148,6 +156,34 @@ impl FromEnvValue for DatabaseUrlValue {
     }
 }
 
+/// A Valkey URL read from a variable, as the Valkey adapter's rule accepts it (BAR-5 spec §5): it
+/// names its host and its port, and carries no query string, through which the driver would take
+/// settings the client sets itself. `rediss://`, with TLS, waits for BAR-12. The rule is the
+/// adapter's and the trait the start-up crate's, so a type of the binary joins the two.
+///
+/// It keeps the adapter's URL, never the text it was read from, and has no `Debug`: both may hold
+/// the password.
+pub struct ValkeyUrlValue(ValkeyUrl);
+
+impl ValkeyUrlValue {
+    /// The URL, for the adapter.
+    pub fn get(&self) -> &ValkeyUrl {
+        &self.0
+    }
+}
+
+impl FromEnvValue for ValkeyUrlValue {
+    // The scheme it refuses too, so that a URL with TLS never seems to meet the line.
+    const EXPECTED: &'static str = "a redis:// URL, not rediss://, that names its host and port, \
+                                    without a query string";
+
+    fn from_env_value(raw: &str) -> Option<Self> {
+        // As for a database URL: the adapter's reason stays out of the line, which names the
+        // variable and what a value must look like.
+        ValkeyUrl::parse(raw).ok().map(Self)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use barras_bootstrap::ProblemKind;
@@ -173,10 +209,15 @@ mod tests {
         format!("postgres://barras:{PASSWORD}@{host}/barras")
     }
 
+    fn valkey_url(host: &str) -> String {
+        format!("redis://barras:{PASSWORD}@{host}")
+    }
+
     /// A whole configuration, every value valid, with `changed` over it.
     fn environment(changed: &[(&'static str, &str)]) -> Environment {
         let primary = database_url("127.0.0.1:5433");
         let replica = database_url("replica.example:5432");
+        let valkey = valkey_url("valkey.example:6379");
         let valid = [
             ("APP_ENV", "staging"),
             ("LOG_LEVEL", "warn"),
@@ -185,6 +226,7 @@ mod tests {
             ("API_DATABASE_URL", primary.as_str()),
             ("API_DATABASE_READ_URL", replica.as_str()),
             ("API_DATABASE_POOL_SIZE", "12"),
+            ("API_VALKEY_URL", valkey.as_str()),
         ];
         let pairs: Vec<(&str, String)> = valid
             .iter()
@@ -195,7 +237,7 @@ mod tests {
     }
 
     #[test]
-    fn the_seven_variables_are_read_into_their_types() {
+    fn the_eight_variables_are_read_into_their_types() {
         let config = ApiConfig::from_env(environment(&[])).unwrap();
 
         assert_eq!(config.env, AppEnv::Staging);
@@ -206,15 +248,17 @@ mod tests {
     }
 
     #[test]
-    fn the_configuration_shows_neither_database_url() {
+    fn the_configuration_shows_no_url() {
         let config = ApiConfig::from_env(environment(&[])).unwrap();
 
         let shown = format!("{config:?}");
 
         assert!(shown.contains("database_url: [redacted]"), "{shown}");
         assert!(shown.contains("database_read_url: [redacted]"), "{shown}");
+        assert!(shown.contains("valkey_url: [redacted]"), "{shown}");
         assert!(!shown.contains(PASSWORD), "{shown}");
         assert!(!shown.contains("127.0.0.1:5433"), "{shown}");
+        assert!(!shown.contains("valkey.example"), "{shown}");
     }
 
     #[test]
@@ -238,6 +282,7 @@ mod tests {
                 "API_DATABASE_URL",
                 "API_DATABASE_READ_URL",
                 "API_DATABASE_POOL_SIZE",
+                "API_VALKEY_URL",
             ]
         );
     }
@@ -294,6 +339,53 @@ mod tests {
             );
             assert!(!format!("{error:?}").contains("hunter2"), "{refused}");
         }
+    }
+
+    #[test]
+    fn a_valkey_url_the_adapter_refuses_is_named_with_what_is_expected_and_never_shown() {
+        // The adapter's rule refuses each one for a reason of its own; the line is the same.
+        for refused in [
+            valkey_url("127.0.0.1:6380").replace("redis://", "rediss://"),
+            valkey_url("127.0.0.1"),
+            format!("{}?protocol=resp2", valkey_url("127.0.0.1:6380")),
+            format!("{}/?", valkey_url("127.0.0.1:6380")),
+            format!("redis://127.0.0.1:6380?password={PASSWORD}"),
+            valkey_url("127.0.0.1:6380").replace("redis://", "valkey://"),
+            format!("not a URL {PASSWORD}"),
+        ] {
+            let error =
+                ApiConfig::from_env(environment(&[("API_VALKEY_URL", &refused)])).unwrap_err();
+
+            assert_eq!(
+                error.to_string(),
+                "API_VALKEY_URL is not valid: expected a redis:// URL, not rediss://, that names \
+                 its host and port, without a query string",
+                "{refused}"
+            );
+            assert!(!format!("{error:?}").contains("hunter2"), "{refused}");
+        }
+    }
+
+    #[test]
+    fn a_valkey_url_is_any_url_the_adapter_accepts() {
+        for accepted in [
+            "redis://127.0.0.1:6380".to_owned(),
+            valkey_url("valkey.example:6379"),
+            format!("{}/2", valkey_url("valkey.example:6379")),
+            "redis://[::1]:6380".to_owned(),
+        ] {
+            assert!(
+                ValkeyUrlValue::from_env_value(&accepted).is_some(),
+                "{accepted}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_empty_valkey_url_is_missing() {
+        let error = ApiConfig::from_env(environment(&[("API_VALKEY_URL", "")])).unwrap_err();
+
+        assert_eq!(summary(&error), [("API_VALKEY_URL", ProblemKind::Missing)]);
     }
 
     #[test]

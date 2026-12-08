@@ -6,7 +6,48 @@ rust-version.workspace = true
 publish.workspace = true
 
 [dependencies]
+# The ports, used behind `dyn` (ADR-0003).
+async-trait.workspace = true
+# The upgrade to a websocket, and the route the HTTP adapter serves. Never `json`, `query` or
+# `form` (`deny.toml`).
+axum = { workspace = true, features = ["ws"] }
+# The user's id, and the kernel's token verifier and clock.
+barras-kernel.workspace = true
+# The metrics, in the registry the composition root hands over.
+prometheus.workspace = true
+# The frames, read and written as JSON.
+serde = { workspace = true, features = ["derive"] }
+serde_json.workspace = true
+thiserror.workspace = true
+# The times of the envelope, written as RFC 3339 in UTC.
+time = { workspace = true, features = ["formatting"] }
+# Each session's deadlines, the state of the node's subscription, and the tasks of the sessions
+# and of each user's hub, which the gateway spawns.
+tokio = { workspace = true, features = ["macros", "rt", "sync", "time"] }
+# tungstenite's error type, through its re-export, which tells a frame over the limit from the
+# other failures (BAR-5 plan, appendix A.5); axum takes the crate for its `ws` feature.
+tokio-tungstenite.workspace = true
+# The task tracker that holds every session until it ends, and the cancellation that closes
+# them on shutdown.
+tokio-util = { workspace = true, features = ["rt"] }
+# A limit that cannot be checked, and a session's end.
+tracing.workspace = true
+# The schemas of the frames, for the OpenAPI document.
+utoipa = { workspace = true, features = ["macros"] }
+# The id of each event the gateway makes itself.
+uuid = { workspace = true, features = ["v7"] }
 workspace-hack.workspace = true
+
+[dev-dependencies]
+# `serve`, which the tests serve the route with on a real socket.
+axum = { workspace = true, features = ["http1", "tokio", "ws"] }
+# `FixedTokens` and `FixedClock`.
+barras-kernel = { workspace = true, features = ["testing"] }
+# The websocket client of the tests.
+barras-testkit.workspace = true
+# `test-util` pauses the clock, so that the deadlines are tested without waiting; `net` serves
+# the route on a real socket.
+tokio = { workspace = true, features = ["macros", "net", "rt", "sync", "test-util", "time"] }
 
 [lints]
 workspace = true

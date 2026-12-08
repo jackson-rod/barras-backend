@@ -141,11 +141,12 @@ There is one sensible way: **Expo SDK 58** (React Native 0.88, Hermes V1, New Ar
 ```
 app ⇄ barras-api ⇄ Postgres 18 (schema `barras`)
           ▲
-        Redis 8 (live ticks, latest-quote cache, replay buffer, rate limits)
+        Valkey 9 (live ticks, latest-quote cache, replay buffer, rate limits)
           ▲
      barras-ingest ⇄ Binance, Buda, El Espectador, datos.gov.co, DANE, equities vendor
 ```
 
+- **Valkey 9**, the BSD-licensed fork of Redis, takes the place of the Redis 8 this design first named (ADR-0032).
 - **`barras-api`:** axum. HTTP under `/api/v1` and the websocket gateway in one process. Stateless, so it scales horizontally.
 - **`barras-ingest`:** long-lived feed connections and scheduled jobs. Each job runs on one instance at a time under its own Postgres advisory lock, and records each run in `ingest_runs`.
 - The chatbot runs inside `barras-api` and reaches the language model through a port. **Call:** the default adapter is Anthropic's Claude API; the model is chosen in the assistant spec.
@@ -259,9 +260,10 @@ Reject on sight: a framework type in a module crate; a database row type in a us
 
 - One websocket endpoint in `barras-api`. The first frame authenticates with the access token, so tokens never appear in a URL.
 - Channels: `user:{id}` (private changes and the chatbot stream), `market:{symbol}` (ticks), `trends` (ranking changes).
-- Envelope: `{ id, type, ts, data }`. User events say what changed and the app refetches it; a lost event only delays freshness. The app resumes with `lastEventId`; the replay buffer is a capped Redis stream.
+- Envelope: `{ id, type, ts, data }`. User events say what changed and the app refetches it; a lost event only delays freshness. The app resumes with `lastEventId`; the replay buffer is a capped Valkey stream (ADR-0032).
 - Ticks are coalesced to at most one update per second per instrument per connection. On subscribe the app gets the current quote first. A slow connection loses old ticks, never blocks the others.
-- `barras-ingest` publishes ticks to Redis; each API node subscribes once and fans out in memory.
+- `barras-ingest` publishes ticks to Valkey; each API node subscribes once and fans out in memory.
+- ADR-0033 records the gateway as BAR-5 built it.
 
 ### 6.11 Every system Barras does not own is a port
 
@@ -324,7 +326,7 @@ Everything runs from the repository root through `just`.
 | `just check-arch` | cargo-deny bans and `xtask check-arch` |
 | `just check-structure` | Module README, tests per layer, ADR index, migration names |
 | `just test` | Unit tests, no Docker |
-| `just test-int` | Integration and e2e tests against throwaway Postgres 18 and Redis 8 containers |
+| `just test-int` | Integration and e2e tests against throwaway Postgres 18 and Valkey 9 containers (ADR-0032) |
 | `just test-cov` | Both, with coverage thresholds |
 | `just db-migrate <name>` / `db-deploy` / `db-status` / `db-check` | Create, apply, inspect and verify migrations |
 | `just db-seed` / `just db-reset` | Seed or rebuild the local database; refuse a database that is not on this machine |

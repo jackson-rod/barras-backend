@@ -1,0 +1,91 @@
+name: Load smoke
+
+# One node of barras-api's app holds 10,000 websockets with Valkey: `just load-smoke` (BAR-5 spec
+# §9), every night and when started by hand. Never on a pull request or a push, whose CI keeps to
+# its 10 minutes (spec §3.4). GitHub runs a scheduled workflow from the default branch alone, on its
+# latest commit, and offers to start it by hand only once this file is on that branch.
+on:
+  schedule:
+    # Off the hour, when GitHub's scheduled runs crowd and start late.
+    - cron: "17 4 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  load-smoke:
+    runs-on: ubuntu-latest
+    # Mostly a release build from nothing, since this workflow keeps no cache, so that nothing it
+    # builds can reach another workflow's runs.
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Toolchain comes from rust-toolchain.toml, without the action's own cargo cache.
+      - uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30 # v2.0.1
+        with:
+          cache: false
+          # Its default sets CARGO_BUILD_WARNINGS=deny for every cargo command of the job; the smoke builds as it does locally.
+          build-warnings: ""
+      # In the action's manifest, with its checksum; `fallback: none` makes a tool that is not fail
+      # the step instead of being fetched by cargo-binstall, with no checksum pinned.
+      - uses: taiki-e/install-action@ab49d3c64680143e184118bed66a46419fc15519 # v2.90.5
+        with:
+          tool: just@1.59.0
+          fallback: none
+      # Docker Hub limits the pulls of an anonymous address, and a runner shares its
+      # address. So the runner's Docker pulls every Docker Hub image through
+      # mirror.gcr.io, Google's cache of Docker Hub, which sets no such limit: dockerd
+      # reads `registry-mirrors` from /etc/docker/daemon.json when it starts, and falls
+      # back to Docker Hub itself whenever the mirror fails or lacks the image. The
+      # settings the runner's image already keeps in that file stay. Done before any
+      # pull, so that every pull of the job goes through the mirror. A daemon that
+      # ignored the file would pull from Docker Hub with nothing to show it until a
+      # pull hit the limit, so the step fails unless dockerd lists the mirror after
+      # the restart; it writes each one with a trailing slash. The checks and test
+      # jobs of ci.yml and the job of load-smoke.yml run this same step: keep the
+      # three copies identical.
+      - name: Pull Docker Hub images through mirror.gcr.io
+        env:
+          MIRROR: https://mirror.gcr.io
+        run: |
+          daemon=/etc/docker/daemon.json
+          settings='{}'
+          if [ -s "$daemon" ]; then settings="$(sudo cat "$daemon")"; fi
+          jq --arg mirror "$MIRROR" '."registry-mirrors" = [$mirror]' <<< "$settings" > "$RUNNER_TEMP/daemon.json"
+          sudo install --mode=0644 "$RUNNER_TEMP/daemon.json" "$daemon"
+          sudo systemctl restart docker
+          mirrors="$(docker info --format '{{json .RegistryConfig.Mirrors}}')"
+          echo "registry mirrors: $mirrors"
+          if ! jq --exit-status --arg mirror "$MIRROR" 'any(.[]?; rtrimstr("/") == $mirror)' <<< "$mirrors" > /dev/null; then
+            echo "dockerd does not list $MIRROR among its registry mirrors after the restart" >&2
+            exit 1
+          fi
+      # The smoke starts its Valkey container from the image of compose.yaml's valkey service,
+      # read from that file alone, without a .env, as the testkit reads it. Pulled in a step of its
+      # own, with its own bound, so that a slow pull is charged to no other step.
+      - name: Pull the Valkey image
+        timeout-minutes: 5
+        run: |
+          image="$(docker compose --file compose.yaml --env-file /dev/null config --images valkey)"
+          docker pull "$image"
+      # What 10,000 sockets on one machine depend on, which GitHub does not document (BAR-5 spec
+      # §15, risk 1): the open-files limits, since the smoke raises its soft one up to the hard
+      # one; the listen backlog; the ephemeral ports its sockets take; the memory; the processors.
+      - name: The runner's limits
+        run: |
+          echo "open files: soft $(ulimit -Sn), hard $(ulimit -Hn)"
+          for setting in net/core/somaxconn net/ipv4/ip_local_port_range fs/nr_open fs/file-max; do
+            echo "$setting: $(cat "/proc/sys/$setting")"
+          done
+          echo "processors: $(nproc)"
+          grep -E '^(MemTotal|MemAvailable):' /proc/meminfo
+      # Builds the smoke and runs it: its summary, and a non-zero exit when any step failed.
+      - name: Load smoke
+        timeout-minutes: 50
+        run: just load-smoke

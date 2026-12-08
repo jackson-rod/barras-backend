@@ -59,6 +59,9 @@ impl ApiError {
     /// The code of the answer to a request whose handler, at the time limit, was waiting for
     /// more of a body that the client had not finished sending.
     pub const REQUEST_BODY_TIMEOUT: &'static str = "REQUEST_BODY_TIMEOUT";
+    /// The code of the answer to a request that a layer limiting the rate refused. It is not
+    /// common to every route: a route behind such a layer lists it among its own codes.
+    pub const RATE_LIMITED: &'static str = "RATE_LIMITED";
 
     /// 422 `VALIDATION_FAILED`, with every field that failed in `error.fields`.
     pub fn validation(fields: FieldErrors) -> Self {
@@ -160,6 +163,16 @@ impl ApiError {
             StatusCode::REQUEST_TIMEOUT,
             Self::REQUEST_BODY_TIMEOUT,
             "Request body took too long to arrive",
+        )
+    }
+
+    /// 429 `RATE_LIMITED`: a layer that limits the rate refused the request. The `Retry-After`
+    /// that layer sent stays on the answer the safety net makes of its own.
+    pub(crate) fn rate_limited() -> Self {
+        Self::client(
+            StatusCode::TOO_MANY_REQUESTS,
+            Self::RATE_LIMITED,
+            "Too many requests",
         )
     }
 
@@ -628,7 +641,7 @@ mod tests {
 
     #[test]
     fn a_client_error_writes_no_log() {
-        let cases: [MakeError; 4] = [
+        let cases: [MakeError; 5] = [
             || ApiError::from(SaveFailed::with_secret_cause(ErrorKind::Conflict)),
             || {
                 let message = vec!["is required".to_owned()];
@@ -636,6 +649,7 @@ mod tests {
             },
             ApiError::route_not_found,
             ApiError::request_body_timeout,
+            ApiError::rate_limited,
         ];
         for make in cases {
             let (response, lines) = respond_logged(make);
@@ -718,6 +732,7 @@ mod tests {
                 408,
                 "REQUEST_BODY_TIMEOUT",
             ),
+            (ApiError::rate_limited(), 429, "RATE_LIMITED"),
         ] {
             assert_eq!(error.status().as_u16(), status, "{code}");
             assert_eq!(error.code(), code);
@@ -815,6 +830,7 @@ mod tests {
                 ApiError::INTERNAL_ERROR,
                 ApiError::REQUEST_TIMEOUT,
                 ApiError::REQUEST_BODY_TIMEOUT,
+                ApiError::RATE_LIMITED,
             ],
             [
                 "VALIDATION_FAILED",
@@ -828,6 +844,7 @@ mod tests {
                 "INTERNAL_ERROR",
                 "REQUEST_TIMEOUT",
                 "REQUEST_BODY_TIMEOUT",
+                "RATE_LIMITED",
             ]
         );
     }

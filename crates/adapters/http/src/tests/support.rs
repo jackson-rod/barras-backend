@@ -7,7 +7,9 @@ use std::sync::{Arc, Mutex};
 
 use axum::body::Bytes;
 use axum::extract::Path;
-use axum::http::header::{CONTENT_LENGTH, CONTENT_RANGE, CONTENT_TYPE, ETAG, LAST_MODIFIED};
+use axum::http::header::{
+    CONTENT_LENGTH, CONTENT_RANGE, CONTENT_TYPE, ETAG, LAST_MODIFIED, RETRY_AFTER,
+};
 use axum::http::{HeaderName, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use garde::Validate;
@@ -38,6 +40,9 @@ pub(super) const BARE_TEXT: &str = "bare-secret from a library layer";
 
 /// A header the bare route sets, which the safety net keeps.
 pub(super) const KEPT_HEADER: &str = "x-fixture";
+
+/// The `Retry-After` the bare route sends, which the safety net keeps.
+pub(super) const RETRY_SECONDS: &str = "30";
 
 /// How many bytes the content route answers: over the size from which a body is compressed.
 pub(super) const CONTENT_SIZE: usize = 2048;
@@ -118,7 +123,7 @@ async fn length(body: Bytes) -> ApiResult<Length> {
 }
 
 /// Answer the status asked for as a library layer does: plain text, with a length, a range,
-/// and the validators of a cache.
+/// the validators of a cache, and the `Retry-After` a layer that limits the rate sends.
 #[utoipa::path(
     get,
     path = "/bare/{status}",
@@ -142,6 +147,7 @@ async fn bare(Path(status): Path<u16>) -> Response {
             LAST_MODIFIED,
             HeaderValue::from_static("Mon, 16 Nov 2026 00:00:00 GMT"),
         ),
+        (RETRY_AFTER, HeaderValue::from_static(RETRY_SECONDS)),
     ];
     (StatusCode::from_u16(status).unwrap(), headers, BARE_TEXT).into_response()
 }
@@ -458,7 +464,7 @@ pub(super) fn fixture_routes() -> ApiRouter {
         .route(routes!(big), Access::public(), &[])
         .route(routes!(explode), Access::public(), &[])
         .route(routes!(length), Access::public(), &[])
-        .route(routes!(bare), Access::public(), &[])
+        .route(routes!(bare), Access::public(), &[ApiError::RATE_LIMITED])
         .route(routes!(content), Access::public(), &[])
         .route(
             routes!(refused),

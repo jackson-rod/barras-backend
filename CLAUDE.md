@@ -14,10 +14,12 @@ These rules bind every contributor, human or agent. They restate the accepted AD
 ```
 app ⇄ barras-api ⇄ Postgres 18 (schema `barras`)
           ▲
-        Redis 8 (live ticks, latest-quote cache, replay buffer, rate limits)
+        Valkey 9 (live ticks, latest-quote cache, replay buffer, rate limits)
           ▲
      barras-ingest ⇄ Binance, Buda, El Espectador, datos.gov.co, DANE, equities vendor
 ```
+
+Valkey 9, the BSD-licensed fork of Redis, takes the place of Redis 8, which the design first named (ADR-0032).
 
 **Performance is the product** (ADR-0014; details in [`docs/standards/performance.md`](docs/standards/performance.md)):
 
@@ -53,8 +55,8 @@ Every command runs from the repository root through `just`.
 | `just setup` | Installs the toolchain that `rust-toolchain.toml` names, with its components (`rustup toolchain install`); installs cargo-nextest 0.9.152, cargo-deny 0.20.2, cargo-hakari 0.9.39, cargo-llvm-cov 0.9.1 and watchexec 2.8.0, then sqlx-cli 0.9.0 with Postgres support alone and its `sqlx-toml` feature, without which it refuses to run beside `sqlx.toml` (`cargo install --locked`); installs the git hooks |
 | `just dev` | Fails with `copy .env.example to .env` when `.env` is missing. Otherwise exports the variables of `.env` and runs `barras-api` under watchexec, which restarts it with SIGTERM whenever a `.rs` file or a `Cargo.toml` changes. It serves while the database is down, readiness answering 503. `.env` is read line by line, never run as a script: each line is blank, a `#` comment, or `NAME=value` with a value that follows the rule of `.env.example`, exported as written; any other line fails it, named by its number alone |
 | `just dev-ingest` | The same for `barras-ingest` |
-| `just db-up` | Starts the local Postgres, the `postgres` service of `compose.yaml` on `127.0.0.1:5433`, and waits until it accepts connections (`docker compose up --detach --wait`) |
-| `just db-down` | Stops it; its data stays in the volume |
+| `just db-up` | Starts the local Postgres and Valkey, the `postgres` service of `compose.yaml` on `127.0.0.1:5433` and its `valkey` service on `127.0.0.1:6380`, and waits until both accept connections (`docker compose up --detach --wait`) |
+| `just db-down` | Stops both; Postgres's data stays in its volume, and Valkey keeps none |
 | `just db-migrate <name>` | Creates `migrations/<UTC timestamp>_<name>.sql` with sqlx-cli, with no script that undoes it; refuses a name that is not snake_case before any file exists |
 | `just db-deploy` | `barras-api migrate` against the database of `.env`: applies the pending migrations |
 | `just db-status` | sqlx-cli's `migrate info` against the `API_DATABASE_URL` of `.env`: the migrations applied, those pending, and those changed after they ran. It creates `public._sqlx_migrations` in a database that lacks it. The URL reaches sqlx-cli's environment alone, never an argument or the output. A failure shows sqlx-cli's own error text, which can name the database user, as a refused password does |
@@ -74,8 +76,9 @@ Every command runs from the repository root through `just`.
 | `just db-check` | The same throwaway Postgres: fails when a migration does not apply to an empty database, when `cargo sqlx prepare --check` finds `.sqlx/` stale, or when `.sqlx/` holds a file that no query produces |
 | `just test` | With cargo-nextest, every test target not named `e2e_` or `int_`, then `just test-doc`; no Docker |
 | `just test-doc` | The doctests, with `cargo test --doc`: nextest does not run them, and cargo-llvm-cov cannot measure them on stable |
-| `just test-int` | With cargo-nextest, the test targets named `e2e_` or `int_`; needs Docker running, for the tests that start a Postgres container |
+| `just test-int` | With cargo-nextest, the test targets named `e2e_` or `int_`; needs Docker running, for the tests that start a Postgres or a Valkey container |
 | `just test-cov` | Every test once under cargo-llvm-cov, into a fresh `target/coverage/lcov.info`; fails on a `.profraw` file outside `target/`; then `cargo xtask check-coverage` holds the thresholds. It runs the `e2e_` and `int_` tests too, so it needs Docker running |
+| `just load-smoke [connections]` | The load smoke of the realtime gateway, `apps/api/examples/load_smoke.rs`, in a release build: a Valkey container of the testkit and one node of the app of `barras-api`, built as an example, which holds 10,000 websockets, or as many as given, delivers a sample of user events, has its resident memory read, and closes every socket with 1001 on SIGTERM; it prints a summary, and fails when any step did. Needs Docker running. Never in `just verify` nor a pull request's CI: `.github/workflows/load-smoke.yml` runs it every night (BAR-5 spec §3.4; ADR-0033) |
 | `just build` | Release build of the workspace without `barras-testkit` and `xtask`, which only the tests and the checks use: cargo unifies the features of every package it builds, so the testkit's would reach the binaries (ADR-0030). A plain `cargo build` leaves them out too: they are not among the `default-members` of the root `Cargo.toml` |
 | `just verify` | `check-arch`, `check-structure`, `hakari-check`, `fmt-check`, `deny`, `lint`, `openapi-check`, `db-check`, `test-cov`, `test-doc`, `build`, in that order, which is CI's: the first five compile no member, so they read the workspace before any build script of the change runs. It needs Docker running, for `db-check` and `test-cov`. It is what CI runs, apart from the branch, commit and pull request checks and the tree check |
 
@@ -95,16 +98,21 @@ deny.toml               cargo-deny: licences, advisories, sources, and the bans 
 justfile                every command
 lefthook.yml            git hooks
 openapi.json            the OpenAPI document, written by `just openapi`: the contract with the app
-compose.yaml            the local Postgres, on 127.0.0.1:5433; the one place that names its image
+compose.yaml            the local Postgres, on 127.0.0.1:5433, and Valkey, on 127.0.0.1:6380; the one place
+                        that names their images
 sqlx.toml               sqlx-cli's name for the history table, public._sqlx_migrations
 .env.example            every variable the binaries read, with a value for a developer machine
 .cargo/config.toml      the `cargo xtask` alias; SQLX_OFFLINE=true for every cargo command
 .config/
   hakari.toml           how cargo-hakari generates crates/workspace-hack
   nextest.toml          the time limit of a test
-.github/                CI workflow and pull request template
+.github/
+  workflows/ci.yml      CI: the checks, the tests and the build of every pull request and push
+  workflows/load-smoke.yml
+                        the load smoke, every night and by hand
+  pull_request_template.md
 apps/
-  api/                  binary barras-api: composition root only
+  api/                  binary barras-api: composition root only; examples/load_smoke.rs, the load smoke
   ingest/               binary barras-ingest: composition root only
 crates/
   kernel/               shared kernel: AppError, ErrorKind, Money, Currency, ids, Page and Cursor,
@@ -117,11 +125,13 @@ crates/
                         local-database guard; the repositories and mappers from the first table
     http/               axum: routers, DTOs, extractors, envelope, error mapping, OpenAPI, health,
                         internal port, metrics, server; the test client behind the `testing` feature
-    realtime/           websocket gateway
-    redis/              pub/sub, cache, rate limiter
+    realtime/           the websocket gateway: handshake, channels, coalescing, replay, the close on
+                        shutdown, the schemas of its frames; the ports it declares
+    redis/              Valkey: pub/sub, the cache of latest quotes, the capped streams that replay user
+                        events, the rate limiter
     providers/          outbound clients: exchanges, feeds, DANE, Apple, Google, store, model
-  testkit/              test-only helpers: a Postgres container per test, the process helper, the env file
-                        reader; fixtures, fakes
+  testkit/              test-only helpers: a Postgres and a Valkey container per test, the websocket client,
+                        the process helper, the env file reader; fixtures, fakes
   workspace-hack/       generated by cargo-hakari: unifies the features of third-party crates; holds no code
   xtask/                repository checks: architecture, structure, coverage, commit and branch names
 migrations/             plain SQL migrations (sqlx), forward-only, embedded in barras-adapter-postgres
@@ -175,11 +185,12 @@ crates/modules/<module>/        snake_case; plural for collections
   - `axum`: `barras-adapter-http` and `barras-adapter-realtime`, and the third-party `utoipa-axum` and `tonic`, a crate of the Docker client (below).
   - `axum-core`, `hyper` and `hyper-util`: the HTTP and realtime adapters, and the third-party crates that wrap them (`axum`; `hyper-util` for `hyper`; the crates of the Docker client).
   - `utoipa-axum`: `barras-adapter-http`.
+  - `tokio-tungstenite`: `axum`, `barras-adapter-realtime` and `barras-testkit`; and `tungstenite`: `tokio-tungstenite` alone, so that no crate serves or opens a websocket past the ban on `axum` (ADR-0033).
   - `reqwest`: `barras-adapter-providers`.
-  - `redis`: `barras-adapter-redis` and `barras-testkit`.
+  - `redis`: `barras-adapter-redis` alone; the testkit takes no Valkey client (ADR-0032).
   - `testcontainers`: `barras-testkit`. Each crate of the Docker client under it (`bollard`, `bollard-stubs`, `bollard-buildkit-proto`, `tonic`, `tonic-prost`, `hyper-named-pipe`, `hyper-rustls`, `hyper-timeout`, `hyperlocal`) is banned with its parents on that path as its wrappers, so that only the testkit reaches them and no crate reaches `hyper`, `hyper-util` or `axum` through them (ADR-0030).
   - `astral-tokio-tar`: `testcontainers` alone, which scopes the advisory `deny.toml` ignores (ADR-0030).
-- No crate, an adapter included, depends on `actix-web`, `rocket`, `warp`, `poem`, `salvo`, `tide`, `diesel`, `sea-orm`, `tokio-postgres`, `ureq`, `surf`, `isahc` or `curl`: each would be a second way to do what one adapter owns. A `*` version requirement fails, a path dependency between our crates aside. cargo-deny reads every feature of every member, so a banned crate cannot hide behind an optional dependency (`deny.toml`; ADR-0024).
+- No crate, an adapter included, depends on `actix-web`, `rocket`, `warp`, `poem`, `salvo`, `tide`, `tokio-websockets`, `fastwebsockets`, `soketto`, `fred`, `diesel`, `sea-orm`, `tokio-postgres`, `ureq`, `surf`, `isahc` or `curl`: each would be a second way to do what one adapter owns. A `*` version requirement fails, a path dependency between our crates aside. cargo-deny reads every feature of every member, so a banned crate cannot hide behind an optional dependency (`deny.toml`; ADR-0024).
 - No crate turns on axum's `json`, `query` or `form` feature, nor its `default`, which turns on all three: they bring axum's own `Json`, `Query` and `Form` extractors, whose rejections are not envelopes and quote the caller's input (`[[bans.features]]` in `deny.toml`; ADR-0024, ADR-0029).
 
 | Crate | May depend on | Enforced by |
@@ -188,8 +199,8 @@ crates/modules/<module>/        snake_case; plural for collections
 | `crates/modules/<m>` | `barras-kernel`, the same pure crates and `async-trait`. Never another module, an adapter, axum, sqlx, reqwest, redis, tokio's runtime or serde_json | `check-arch`: normal and build dependencies only from that list and `workspace-hack`; dev dependencies from them plus `tokio`, `mockall`, `insta` (`module-allowlist`, `module-dev-allowlist`); no build script (`no-build-script`) |
 | `crates/adapters/*` | `barras-kernel`, the module crates and its own technology. Never another adapter | `check-arch`: no other adapter (`adapter-isolation`). cargo-deny bans: a technology crate only in its own adapter. Any other library is left to review |
 | `crates/bootstrap` | the start-up the binaries share: configuration, logs, panic hook, runtime, shutdown signal, failures told on standard error. No workspace crate but `workspace-hack` | `check-arch`: no other member (`bootstrap-isolation`); only `apps/*` depend on it, in any kind (`bootstrap-apps-only`). cargo-deny bans: no technology crate. Any other library is left to review (ADR-0026) |
-| `apps/*` | everything. The only place where a concrete adapter meets a port | cargo-deny bans: no direct `sqlx`, `axum`, `axum-core`, `hyper`, `hyper-util`, `utoipa-axum`, `reqwest`, `redis` or `testcontainers`. `check-arch`: `barras-testkit` only as a dev dependency (`testkit-dev-only`); no crate depends on an app (`apps-are-roots`) |
-| `crates/testkit` | test-only helpers: containers, fixtures, fakes, the process helper | cargo-deny bans: `sqlx`, `redis` and `testcontainers` allowed directly, the other technology crates not. `check-arch` sets no list; every crate that uses it takes it only as a dev dependency (`testkit-dev-only`) |
+| `apps/*` | everything. The only place where a concrete adapter meets a port | cargo-deny bans: no direct `sqlx`, `axum`, `axum-core`, `hyper`, `hyper-util`, `utoipa-axum`, `tokio-tungstenite`, `tungstenite`, `reqwest`, `redis` or `testcontainers`. `check-arch`: `barras-testkit` only as a dev dependency (`testkit-dev-only`); no crate depends on an app (`apps-are-roots`) |
+| `crates/testkit` | test-only helpers: containers, the websocket client, fixtures, fakes, the process helper | cargo-deny bans: `sqlx`, `testcontainers` and `tokio-tungstenite` allowed directly, the other technology crates, `redis` among them, not. `check-arch` sets no list; every crate that uses it takes it only as a dev dependency (`testkit-dev-only`) |
 | `crates/workspace-hack` | generated by cargo-hakari: third-party crates and their features, no code | `check-arch`: every dependency from crates.io (`hack-isolation`); one library at `src/lib.rs` holding doc comments at most, at most a `build.rs` holding `fn main() {}`, nothing else (`hack-is-a-stub`). `just hakari-check`: in step with the dependency tree, and changing no release build |
 | `crates/xtask` | no workspace crate | `check-arch`: no member, `workspace-hack` included (`tool-isolation`) |
 
@@ -217,10 +228,12 @@ workspace = true
 
 - A module crate has the files and folders `check-structure` requires (see Module anatomy).
 - Declare each dependency once, with its version, in `[workspace.dependencies]` of the root `Cargo.toml`, and take it in the crate with `<name>.workspace = true`. Enable only the features you use (spec §6.2, spec §6.12).
+- Its licence, and every licence it brings, is on the allowlist of `deny.toml`: MIT, Apache-2.0, Apache-2.0 WITH LLVM-exception, BSD-2-Clause, BSD-3-Clause, ISC, Unicode-3.0 and Zlib. BSL-1.0 is allowed for `xxhash-rust` alone, which redis-rs requires, through `[[licenses.exceptions]]`: another crate under it is refused, and reviewed for itself (`just deny`; ADR-0032).
 - A workspace crate is declared there too, with its `path`, as in `barras-kernel = { path = "crates/kernel" }`, and taken with `barras-kernel.workspace = true` like any other dependency.
 - After adding a member, or changing a dependency or its features, run `just hakari` and commit what it changes: `crates/workspace-hack/Cargo.toml`, the members' `workspace-hack.workspace = true` lines and `Cargo.lock`. `just hakari-check` fails while the generated crate or a member's line to it would change; `just verify` and CI run it (ADR-0024).
 - Every member that depends on the generated crate takes whatever it holds into its release build. `just hakari-check` fails, naming the crate and the feature, when the generated crate changes what the release build of `just build` compiles. When only tests ask for that feature, the crate joins `third-party` under `[traversal-excludes]` in `.config/hakari.toml`, never `[final-excludes]`; then run `just hakari`. Only hakari writes `crates/workspace-hack/Cargo.toml`, its `[lints.cargo]` table aside (ADR-0024).
 - `barras-testkit` and `xtask` are left out of hakari's traversal (`workspace-members` under `[traversal-excludes]`): they take no line to the generated crate, and their dependencies never shape it (ADR-0024).
+- A banned crate that two members take with different features would enter the generated crate, past its ban: `hyper` and `axum` are under `third-party` in `[traversal-excludes]` for that, so that the generated crate never takes them directly (ADR-0024, ADR-0033).
 - A new member that depends on the generated crate names it once, in `lib.rs`, or in `main.rs` when it has no library. Without that line, cargo can report it as a dependency no code uses, which fails `just lint` (ADR-0024):
 
 ```rust
@@ -237,6 +250,7 @@ use workspace_hack as _;
 - Ports are traits named for the role. Use cases hold `Arc<dyn Port>`; `main.rs` builds every adapter and use case by hand (ADR-0003).
 - Async port traits use `async-trait`. Native async traits may replace it if they work behind `dyn` on the pinned toolchain (ADR-0003).
 - A module that needs another module declares its own port; the composition root supplies a bridge that calls the other module's use case. Example: `capital` declares `ExchangeRates`; the bridge calls `indicators` (ADR-0003).
+- An adapter that needs another adapter does the same: the realtime adapter declares `EventFeed`, `EventHistory`, `Quotes` and `ConnectLimiter`, which `apps/api/src/realtime.rs` bridges to the Valkey adapter, call for call. Valkey not answering in time, not reached, or refusing for a while with `LOADING`, `BUSY` or `READONLY` is `PortError::Unavailable`; anything else is `Failed`. A test makes such a refusal with `ValkeyError::refused_with`, behind the Valkey adapter's `testing` feature (ADR-0003, ADR-0033).
 
 ## Rules of the API
 
@@ -253,7 +267,9 @@ use workspace_hack as _;
 - Every answer the application gives on the public port carries `x-request-id`: the caller's when it is 1 to 64 characters of `A-Z a-z 0-9 . _ -`, a new UUID v7 otherwise. hyper answers a request head it cannot read itself (400, 414 or 431), with an empty body: no envelope, no request id, nothing logged or counted (ADR-0029).
 - A request body is a JSON object, sent as `application/json`, of at most 1 MiB. An answer of 1 KiB or more is compressed with gzip or brotli when `Accept-Encoding` allows (ADR-0029).
 - A request has 5 seconds from its arrival to the head of its answer, the reading of its body included; then its handler is dropped. A body that streams out after the head is not limited. The layer sits inside the request log, the request id, the metrics and the safety net, and outside compression, the panic handler and the body limit (ADR-0031).
-- The HTTP adapter's own codes, besides those of the module errors (ADR-0029, ADR-0031). All but `VALIDATION_FAILED` and `SERVICE_UNAVAILABLE` are the nine codes any route can return, listed once in `openapi.json` as `x-common-error-codes`:
+- Between that layer and compression, a request that carries an `Upgrade` header loses `Accept-Encoding`: compression would turn an upgrade's 101 into a 406, and hyper would still upgrade the connection (ADR-0033).
+- The server hands every request its peer's address, which a handler takes as `ConnectInfo<SocketAddr>`; `TestClient` hands it `127.0.0.1:0` (ADR-0033).
+- The HTTP adapter's own codes, besides those of the module errors (ADR-0029, ADR-0031, ADR-0033). All but `VALIDATION_FAILED`, `SERVICE_UNAVAILABLE` and `RATE_LIMITED` are the nine codes any route can return, listed once in `openapi.json` as `x-common-error-codes`:
 
 | `error.code` | Status | When |
 | --- | --- | --- |
@@ -267,13 +283,16 @@ use workspace_hack as _;
 | `REQUEST_BODY_TIMEOUT` | 408 | At the 5 seconds, the handler was waiting for more of a body the client had not finished sending. The answer carries `connection: close`, and logs no `request failed` |
 | `REQUEST_TIMEOUT` | 503 | No answer had started within the 5 seconds, and the handler was not waiting for the client's body: it had none, had read it all, or never read it or stopped reading it |
 | `SERVICE_UNAVAILABLE` | 503 | `GET /api/v1/health` with a critical probe failing |
+| `RATE_LIMITED` | 429 | A limit on the rate refused the request, as the realtime gateway's limit on upgrades does; the safety net keeps its `Retry-After`. The upgrade's own code, listed in `x-realtime`, not a common one |
 | `INTERNAL_ERROR` | 500 | A handler panicked |
 
-- `openapi.json` is generated from the code and committed with the change: run `just openapi` after any route change, or `just openapi-check` fails. It is the contract with the app, from BAR-5 including the realtime event names and payloads (ADR-0002, ADR-0028).
+- `openapi.json` is generated from the code and committed with the change: run `just openapi` after any route change, or `just openapi-check` fails. It is the contract with the app, the realtime gateway's included: the schemas of its frames in `components.schemas`, and `x-realtime` at the root, with its path, its channels and the events of each, the client's frames, its close codes and the upgrade's error codes (ADR-0002, ADR-0028, ADR-0033).
 - Add a route only with `ApiRouter::route(routes!(handler), access, codes)`: its `#[utoipa::path]` handlers, an `Access` value with the permission and the plan feature it needs (`Access::public()` for none), and its own error codes, without the nine codes every route can return (`x-common-error-codes`). The HTTP adapter's crate doc shows one (ADR-0028, ADR-0031).
-- Only `ApiRouter::route` adds a route to the public API: `ApiRouter`'s fields are private, and `undocumented_route`, which serves a route the document lacks, exists only behind the adapter's `testing` feature. The gap left: `route` takes the tuple `routes!` makes, and a tuple built by hand can serve a method its document lacks, which only `TestClient`'s route guard sees, on a request a test sends (ADR-0028).
+- Only `ApiRouter::route` adds a route to the public API, the realtime door aside (below): `ApiRouter`'s fields are private, and `undocumented_route`, which serves a route the document lacks, exists only behind the adapter's `testing` feature. The gap left: `route` takes the tuple `routes!` makes, and a tuple built by hand can serve a method its document lacks, which only `TestClient`'s route guard sees, on a request a test sends (ADR-0028).
+- The realtime door, `HttpAppBuilder::realtime(route, schemas, description)`, is the one other way, for the gateway's upgrade, whose 101 no operation can describe. It serves the route and documents it in one call: at the path of its description, with the middleware of every route, GET and HEAD alone reaching it; the schemas join `components.schemas`, and the description the root as `x-realtime`. `build` refuses a second call, a path outside `/api/v1`, with a parameter or a wildcard, or of a documented route, a schema name the document holds with another shape, and a `$ref` to a schema the document lacks; `metadata_problems` fails a name in `x-realtime` that `components.schemas` lacks, and a common code among its `errorCodes` (ADR-0033).
 - The handler's `#[utoipa::path]` has one tag, a summary (the first line of its doc comment), a description on every response, `SuccessEnvelope<T>` on its 2xx and `ErrorEnvelope` on every error status it can return. `metadata_problems`, run by an e2e test, fails an operation that lacks one or has more than one tag, and an operationId used twice (ADR-0017, ADR-0028).
 - `TestClient` fails a test when a documented route answers an error envelope whose `error.code` neither its `x-error-codes` nor `x-common-error-codes` lists, or whose status its operation does not document (as itself, as its range such as `4XX`, or with `default`), unless the answer is a common code at the status the adapter gives it: `INTERNAL_ERROR` 500, `MALFORMED_REQUEST` 400, `METHOD_NOT_ALLOWED` 405, `NOT_ACCEPTABLE` 406, `PAYLOAD_TOO_LARGE` 413, `REQUEST_BODY_TIMEOUT` 408, `REQUEST_TIMEOUT` 503, `ROUTE_NOT_FOUND` 404 or `UNSUPPORTED_MEDIA_TYPE` 415. So a route's own code at one of those statuses, such as a module error of kind `Unavailable` at 503, needs its status documented (ADR-0028, ADR-0031).
+- `TestClient` lets the realtime door through by GET and HEAD alone, and fails a test when it answers an error envelope whose code neither the `errorCodes` of `x-realtime` nor `x-common-error-codes` lists, or a common code at another status than its own. An upgrade is tested on a real socket: in process no connection can upgrade, so axum answers 426, which the safety net makes `MALFORMED_REQUEST` at 426, and the guard fails it (ADR-0033).
 - A schema name is registered once: when two modules have a type of the same name, one takes `#[schema(as = …)]`. The app refuses to build with a route the document cannot describe (ADR-0028).
 
 ### Errors
@@ -331,6 +350,17 @@ use workspace_hack as _;
 - Timestamps are `timestamptz` in UTC. The user's time zone applies only when presenting or grouping, such as a budget's month (ADR-0008).
 - Ids are UUID version 7 (ADR-0008).
 
+### Valkey
+
+- Valkey 9 holds the live ticks, the latest quotes, the replay buffer and the rate limits. `barras-adapter-redis`, which keeps the protocol's name, is the one way to it; its client is redis-rs (ADR-0032).
+- Every key and channel is named under `barras:` (BAR-5 spec §7).
+- `Valkey::new` builds the client from a `ValkeyUrl` without connecting, so `barras-api` serves while Valkey is down. Each connection, the commands' and the subscription's, retries without end, at most a second apart, whatever made it fail; every command gives up after one second, waiting for a connection included (`ValkeyError::NoAnswerInTime`). Each socket keeps itself alive: probed after 10 seconds of silence, then every 5 seconds, and given up after 3 unanswered probes; on Linux, `TCP_USER_TIMEOUT` ends it when data has waited 25 seconds unacknowledged (ADR-0032).
+- `EventLog`: each user's events in a capped stream, `barras:rt:user:{id}`, about the last 1,000, which expires a day after its last event. `append` refuses data over 8 KiB as JSON or nested deeper than 32 levels, and a type the gateway sends itself (`RESERVED_TYPES`); its Lua script publishes `<user id> <event id>` on `barras:rt:user` in the same step. `replay` starts after an id, at an id or at the first entry, and answers the events with the stream's last id, the connection's baseline (`last_id` gives it at a join), or `Resync` with that id and a reason: `OlderThanTheStream`, `NewerThanItsLast`, `Recreated`, `NoStream`, `NotInTheStream` or `UnreadableEvent` (ADR-0032).
+- `Fanout`: the node's one subscription, to `barras:rt:ticks`, `barras:rt:trends` and `barras:rt:user`. It says `Subscribed` when the subscription is up, the first time and after each drop, and `Dropped` when one that was up drops. At most 4,096 messages wait for it: past that it loses the oldest and says `Subscribed`, so that every connection replays. It pings its connection every 5 seconds, and makes it again when no answer comes (ADR-0032).
+- `LatestValues`: each instrument's latest quote, kept as its tick, time included, at `barras:rt:quote:{symbol}` for a time to live (`set_quote`); `quotes` reads many in one `MGET` (ADR-0032).
+- `RateLimiter`: fixed windows on Valkey's clock (`TIME`), each counted in one key, `barras:rl:{scope}:{key}:{window}`: right for one Valkey, while a cluster would refuse its script. A scope is 1 to 32 lower-case letters and underscores. A key is typed: `RateKey::peer`, an IPv6 address cut to its /64, an IPv4 address written as IPv6 counted as itself (ADR-0032).
+- A `ValkeyError` is a sentence of a fixed set. Its source, `Cause`, says what lay behind it in the adapter's words and keeps the server's error code alone (`Cause::code()`), never the driver's or the server's text, which can quote a command's arguments (ADR-0032).
+
 ### Every outside system is a port
 
 - Every system Barras does not own is reached through a port, implemented by an outbound adapter in `crates/adapters/providers/` (ADR-0012).
@@ -342,13 +372,27 @@ use workspace_hack as _;
 
 ### Realtime
 
-- One websocket endpoint in `barras-api`. The first frame authenticates with the access token; tokens never appear in a URL (ADR-0011).
-- Channels: `user:{id}` (private changes and the chatbot stream), `market:{symbol}` (ticks), `trends` (ranking changes) (ADR-0011).
-- Envelope: `{ id, type, ts, data }`. A user event says what changed and the app refetches it; a lost event only delays freshness (ADR-0011).
-- The app resumes with `lastEventId`; the replay buffer is a capped Redis stream (ADR-0011).
-- Ticks are coalesced to at most one update per second per instrument per connection. On subscribe the app gets the current quote first (ADR-0011).
-- A slow connection loses old ticks and never blocks the others (ADR-0011).
-- `barras-ingest` publishes ticks to Redis; each API node subscribes once and fans out in memory (ADR-0011).
+- One websocket endpoint in `barras-api`, `GET /api/v1/realtime`, served through the realtime door (above). The first frame authenticates with the access token; tokens never appear in a URL, and the gateway never logs, echoes or keeps one (ADR-0011, ADR-0033).
+- Tokens are verified through the kernel's `AccessTokenVerifier`. The binary wires `RefuseEveryToken` until BAR-15, so the gateway refuses every token in every environment; a test hands in `FixedTokens`, of the kernel's `testing` feature, through `Dependencies` (BAR-5 spec §3.3; ADR-0033).
+- Before the upgrade the limiter counts the peer's address, canonicalized: 30 upgrades a minute, an IPv6 address by its /64, in Valkey under the scope `connect`. Over it: 429 `RATE_LIMITED` with `Retry-After`. While Valkey's limit cannot be checked, the node counts each address itself, 30 a minute, at most 10,000 addresses a window, 429 past either. A node holds at most 12,000 websockets, each from before its upgrade to its session's end. A node that cannot check the limit, whose subscription is not up, or that holds 12,000 websockets already, takes the upgrade and closes with 1013 at once, without waiting for the client's answer. Every check runs before `on_upgrade` (ADR-0033).
+- The first frame, within 5 seconds, is `{"type":"auth","token":…,"lastEventId":…}`. Accepted, the connection joins its user's events, then gets `ready` with `expiresAt`: at once when it resumes with a `lastEventId`; otherwise once its baseline, the stream's last id, is read, and 1013 when that read misses the handshake's deadline. A first frame that is not a readable `auth`, a refused token, or nothing in time: `error` `UNAUTHENTICATED`, then close 4401 (ADR-0033).
+- A later `auth` of the same user moves the expiry and is answered `ready` with the new `expiresAt`; any other is answered `UNAUTHENTICATED`, without a close. At the expiry: `error` `TOKEN_EXPIRED`, then close 4401 (ADR-0033).
+- Channels: `user:{id}` (private changes and the chatbot stream), by the token alone; `market:{symbol}` (ticks) and `trends` (ranking changes), by `subscribe` and `unsubscribe`, all of a frame's channels or none (ADR-0011, ADR-0033).
+- A symbol is 1 to 32 characters of `A-Z 0-9 . - _`. A name no client can ask for, a symbol without a latest quote, or quotes that cannot be read: `UNKNOWN_CHANNEL`. More than 50 market channels: `TOO_MANY_CHANNELS`. Neither closes the socket (ADR-0033).
+- Envelope: `{ id, type, ts, data }`. A user event says what changed and the app refetches it; a lost event only delays freshness (ADR-0011). `ts` is RFC 3339 in UTC with exactly three digits of the second, cut rather than rounded. The gateway's own events carry a UUID v7 id; only a user's event carries the id of its stream, which a client can resume from. The document describes every user event with `UserEvent`, listed under `user:{id}`: that id, a `type` other than the gateway's five, `ts`, and `data` as an object (ADR-0033).
+- `error`'s data is `{ code }` alone, and never quotes a frame: `UNAUTHENTICATED`, `TOKEN_EXPIRED`, `MALFORMED_FRAME`, `UNKNOWN_CHANNEL` or `TOO_MANY_CHANNELS`. `tick`'s data is `{ symbol, quote }`; `trend`'s is the producer's value as given. A member of a client frame that the gateway does not know is ignored (ADR-0033).
+- A user event never takes a type of the gateway's own events, `ready`, `error`, `resync`, `tick` or `trend`: `EventLog::append` refuses it (`RESERVED_TYPES`), and the gateway drops it (`RESERVED_EVENT_TYPES`); a `barras-api` test keeps the two lists equal (ADR-0033).
+- The app resumes with `lastEventId`; the replay buffer is a capped Valkey stream (ADR-0011, ADR-0032). Each user with a connection on a node has a hub there, which reads the user's stream one call at a time: replays in pages of 100, each read once the session has sent the last. A session never sends an id at or below the last it sent. A `lastEventId` that is no event id, or after which the stream no longer holds every event, is answered `resync`, and the connection stands at the stream's last id. A read that fails is made again after a backoff, from 1 second doubling up to 30 (ADR-0033).
+- When the node's subscription comes back, every connection replays from where it stood, each hub's first read after a random wait of up to a second, however long its backoff had grown, and its backoff starts over (ADR-0033).
+- Ticks are coalesced to at most one update per second per instrument per connection, always the newest; trends go as they come, the newest when the connection was busy. On subscribe the app gets the current value first: the newer, by its time, of the node's tick and the latest quote. Ticks and trends are never replayed (ADR-0011, ADR-0033).
+- A slow connection loses old ticks and never blocks the others. User events wait in a queue of 256 per connection: a live event that finds it full closes the connection with 4008 (ADR-0011, ADR-0033).
+- A ping every 25 seconds; 60 seconds without a frame from the client, a pong included, close with 4408. A frame or a message over 16 KiB closes with 1009; the read buffer is 4 KiB. After the handshake, three unreadable frames in a row close with 1008. So do messages past a client's budget, 64 at once and then one a second, pings and pongs included: tungstenite folds a message's frames into one, so the budget counts messages. So does a ninth connection of one user on a node, each counted until its session ends (ADR-0033).
+- A socket keeps at most 64 KiB for writing, and the gateway sends no frame over 32 KiB. A send gives up after 60 seconds, and the session ends, counted as `lost`; before `ready`, at the handshake's deadline and the close's grace (ADR-0033).
+- The close codes, which `x-realtime` lists with their meanings: 1001 shutdown; 1008 a rule broken; 1009 too big; 1013 try again later; 4008 fell behind; 4401 no accepted token, or an expired one; 4408 silent (ADR-0033).
+- On shutdown each socket gets `Close(1001)` and up to 2 seconds for its answer; the gateway aborts the sessions still open 3 seconds after. `barras-api` runs it beside the HTTP drain, within its 10 seconds (ADR-0033).
+- `barras-ingest` publishes ticks to Valkey; each API node subscribes once and fans out in memory (ADR-0011, ADR-0032).
+- `build_app` takes `Dependencies`: the metrics, the probes, the `verifier`, `valkey: Option<Valkey>`, and `connect_limiter: Option<Arc<dyn ConnectLimiter>>`, which takes the place of the limit the wiring builds: `None` in the binary and in `offline()`; only the load smoke hands one in. `offline()` has no Valkey: its gateway's ports answer unavailable, and it has no feed (ADR-0033).
+- The gateway's metrics: `realtime_connections_open`; `realtime_closes_total`, by `code`, a close code, `client`, `lost` or `aborted`, a session the shutdown aborted; `realtime_events_sent_total`, by `type`, `ready`, `error`, `resync`, `tick`, `trend` or `user`; and `realtime_ticks_dropped_total` (ADR-0033).
 
 ### Logging, observability and configuration
 
@@ -359,18 +403,19 @@ use workspace_hack as _;
 - Never log credentials, tokens or request bodies (ADR-0015). The request log records the method, the route template (or `unmatched`), the request id, the status and the duration, never a header, the query string or the body (ADR-0029).
 - A 5xx logs one `error` event, `request failed`, with its code, status and detail; a handler panic also logs the panic hook's event (ADR-0026, ADR-0029).
 - A panic message never formats a value the caller sent: every panic is logged with its payload, by the panic hook and, for a handler's, in the detail of `request failed` (ADR-0026, ADR-0029).
-- `GET /api/v1/health` (ready: `ok`, `degraded`, or 503) and `GET /api/v1/health/live` are public and never name a dependency. Every probe runs at once, with 2 seconds to answer (ADR-0015, ADR-0029). Readiness requests share one run of the probes, on both ports, and the reports of a run that ended less than a second ago are given again (ADR-0031). `barras-api` has a critical probe per pool, `postgres` and `postgres-read`, or `postgres` alone when one pool serves both roles (ADR-0030).
-- A probe's error is one sentence of a fixed set, such as `no connection within 2 seconds` or `the server refused it with SQLSTATE 28P01`: never a URL, a user name, a password, or a driver's or a server's text (ADR-0031).
+- `GET /api/v1/health` (ready: `ok`, `degraded`, or 503) and `GET /api/v1/health/live` are public and never name a dependency. Every probe runs at once, with 2 seconds to answer (ADR-0015, ADR-0029). Readiness requests share one run of the probes, on both ports, and the reports of a run that ended less than a second ago are given again (ADR-0031). `barras-api` has a critical probe per pool, `postgres` and `postgres-read`, or `postgres` alone when one pool serves both roles (ADR-0030), and an optional one, `valkey`: without Valkey the HTTP API still answers, so readiness is `degraded`, while the realtime gateway closes each new socket with 1013 (ADR-0033).
+- A probe's error is one sentence of a fixed set, such as `no connection within 2 seconds` or `the server refused it with SQLSTATE 28P01`: never a URL, a user name, a password, or a driver's or a server's text (ADR-0031). The `valkey` probe's are `no answer within 1 second`, `the connection was refused`, `the connection failed`, `the server refused it with <code>`, `the server refused it`, `the server answered outside the protocol` and `the client failed` (ADR-0032).
 - Per-dependency detail and Prometheus metrics are only on an internal port: `GET /health` and `GET /metrics`, with no `/api/v1` prefix, no envelope and none of the public middleware, and not in `openapi.json` (ADR-0015, ADR-0029).
-- The metrics live in a registry the composition root creates and hands over; nothing is global. A label takes bounded values: the route template, never the path (ADR-0029).
+- The metrics live in a registry the composition root creates and hands over; nothing is global. A label takes bounded values: the route template, never the path (ADR-0029). The realtime gateway registers its own in the HTTP adapter's registry (`Metrics::registry()`), so that the internal `/metrics` serves both (ADR-0033).
 - Each binary loads one typed configuration from the environment at start and refuses to boot when a variable is missing or not valid. It prints one line per problem to standard error, all at once, naming the variable and what is expected and never the value, and exits non-zero before it opens a socket (ADR-0016, ADR-0026).
 - Every variable is required; there is no default in code. An empty value counts as missing (BAR-3 spec §8.1).
-- The variables: `APP_ENV` (`local`, `staging` or `production`) and `LOG_LEVEL` (`trace`, `debug`, `info`, `warn` or `error`), read by both binaries; `API_BIND_ADDR`, `API_INTERNAL_BIND_ADDR`, `API_DATABASE_URL`, `API_DATABASE_READ_URL` (the primary's URL when there is no replica) and `API_DATABASE_POOL_SIZE`, read by `barras-api`; `INGEST_INTERNAL_BIND_ADDR`, read by `barras-ingest`. `barras-api migrate` reads only `API_DATABASE_URL`, and `seed` and `reset` only `APP_ENV` and `API_DATABASE_URL` (ADR-0030).
+- The variables: `APP_ENV` (`local`, `staging` or `production`) and `LOG_LEVEL` (`trace`, `debug`, `info`, `warn` or `error`), read by both binaries; `API_BIND_ADDR`, `API_INTERNAL_BIND_ADDR`, `API_DATABASE_URL`, `API_DATABASE_READ_URL` (the primary's URL when there is no replica), `API_DATABASE_POOL_SIZE` and `API_VALKEY_URL`, read by `barras-api`; `INGEST_INTERNAL_BIND_ADDR`, read by `barras-ingest`. `barras-api migrate` reads only `API_DATABASE_URL`, and `seed` and `reset` only `APP_ENV` and `API_DATABASE_URL` (ADR-0030, ADR-0032).
 - Every variable that holds a credential is a `Secret<T>` of `barras-bootstrap`: `Debug` and `Display` print `[redacted]`, it implements no `Serialize`, and only `expose()` reaches the value. So a configuration that derives `Debug` shows no password (ADR-0016).
 - A database URL is a `postgres://` or `postgresql://` URL that names its host, port, user, password and database, one host and no IPv6 address in brackets, with no query string. Any other is refused at start, by its variable's name. So no part of it comes from the `PG*` variables or `~/.pgpass`. sqlx still reads those variables itself for the settings no URL of ours carries, such as `PGSSLMODE`, so no environment of ours sets one (ADR-0030).
+- `API_VALKEY_URL` is a `redis://` URL that names its host and its port, with no query string, through which the driver would take settings the client sets itself; `rediss://`, with TLS, waits for BAR-12. Any other is refused at start, by its variable's name. It is a `Secret`, since a deployed one may carry a password (ADR-0032).
 - Every variable is listed in `.env.example`, with a value that works on a developer machine (ADR-0016). The e2e tests check it both ways: each binary's variables are in the file, and each variable in the file is read by `barras-api` or starts with `INGEST_`, and is read by `barras-ingest` or starts with `API_`. So a variable that one binary alone reads takes its prefix. A value holds only letters, digits and `. _ : / @ % + , = [ ] -`, which a shell and a dotenv loader read the same way (`env_file` in `barras-testkit`).
 - Only `Environment::from_process` of `barras-bootstrap` reads the environment of a binary (ADR-0016, ADR-0026). clippy denies `std::env::var`, `std::env::var_os`, `std::env::vars` and `std::env::vars_os` (`clippy.toml`); that function carries one `#[allow(clippy::disallowed_methods)]`, and two more exist. One is the test-support exception: the testkit's process helper reads `LLVM_PROFILE_FILE` and passes it to each binary it starts, so that the binary's coverage is measured (`crates/testkit/src/process.rs`; ADR-0027). The other is the postgres adapter's build script, which reads `SQLX_OFFLINE` and, when it is unset, sets it to `true` for the adapter's own compilation: a build-time read, which no binary makes (`crates/adapters/postgres/build.rs`; ADR-0030). Review covers the rest, such as a library that reads a variable itself: `build_runtime` of `barras-bootstrap` gives tokio its worker count, so it never reads `TOKIO_WORKER_THREADS` (ADR-0029).
-- After SIGTERM or Ctrl-C a binary stops accepting connections, gives the requests in flight at most 10 seconds, and exits 0 (ADR-0029).
+- After SIGTERM or Ctrl-C a binary stops accepting connections, gives the requests in flight at most 10 seconds, and exits 0 (ADR-0029). The drain never waits for a websocket, so `barras-api` closes them with 1001 beside it, within the same 10 seconds (ADR-0033).
 
 ## Definition of done
 
@@ -386,13 +431,17 @@ A change is done only when the same pull request contains (ADR-0017):
 ### Test tiers
 
 - A test target's file name decides its tier, so a new test has nothing to register (ADR-0027):
-  - `tests/e2e_*.rs` drives a whole binary: its app in-process with the HTTP adapter's `TestClient`, or its real process with the testkit's `BinaryCommand`.
-  - `tests/int_*.rs` drives one adapter against a real outside system: from BAR-4, a throwaway Postgres container.
+  - `tests/e2e_*.rs` drives a whole binary: its app in-process with the HTTP adapter's `TestClient`; its app in process, wired by `build_app` and served by `serve` on ports of `127.0.0.1`, reached on a real socket, as the realtime gateway's tests reach it, since no upgrade happens through `TestClient` (ADR-0033); or its real process with the testkit's `BinaryCommand`.
+  - `tests/int_*.rs` drives one adapter against a real outside system: a throwaway Postgres container, from BAR-4, or a Valkey one, from BAR-5.
   - `just test` runs every other test, with no Docker; `just test-int` runs the `e2e_` and `int_` targets. `just test-int` and `just test-cov`, and so `just verify` and the `pre-push` hook, need Docker running (ADR-0027, ADR-0030).
 - A test that needs a database starts its own container with the testkit's `PostgresContainer::start()`: the image of `compose.yaml`, `fsync` off, its port on `127.0.0.1` alone, and an empty database `barras` that no other test touches. The test applies the migrations it needs (ADR-0030).
+- A test that needs Valkey starts its own container with the testkit's `ValkeyContainer::start()`: the image and the command of the `valkey` service of `compose.yaml`, which turns persistence off (`--save "" --appendonly no`), and its port on `127.0.0.1` alone. `start_restartable()` publishes it at a port the testkit picks, so that `stop` and `start_again` keep it; `start_with_arguments` adds arguments to the command; `pause` and `unpause` freeze it with its connections open; `cli` runs `valkey-cli` inside it (ADR-0032).
 - The container is removed when the value is dropped, a panic included, and when the test is stopped with SIGTERM or SIGINT. Only SIGKILL leaves one behind, which the label `barras-test=1` finds (ADR-0030).
 - Docker not running fails the test; no test skips itself (ADR-0030).
-- No test reaches the local database: every URL a test connects to comes from a container it started, the testkit reads no environment variable but the coverage profile its process helper hands on, and the process tests hand each binary its whole environment (ADR-0030).
+- No test reaches the local database or the local Valkey: every URL a test connects to comes from a container it started, the testkit reads no environment variable but the coverage profile its process helper hands on, and the process tests hand each binary its whole environment, `API_VALKEY_URL` at a closed port or at a container of their own (ADR-0030, ADR-0032).
+- The testkit's `WebSocketClient` is the websocket client of the tests and the load smoke: one `ws://` connection with a read buffer of 4 KiB, which sends JSON, raw and oversize frames, and reads the server's frames and its close, each within a deadline. An upgrade is tested on a real socket, never through `TestClient` (ADR-0033).
+- The gateway closes every socket with 1013 until the node's subscription is up, so a test of a node that has just started tries again on 1013, as the `e2e_` tests of the gateway do (ADR-0033).
+- The load smoke is an example, `apps/api/examples/load_smoke.rs`: no tier runs it, coverage does not measure it (ADR-0027) and `check-structure` does not read it, but `just lint` lints it. Its node is the app of `barras-api` as `build_app` wires it and `serve` serves it, not the binary as deployed: an example builds against the dev-dependencies, so it carries their features, `barras-kernel`'s `testing` and hyper-util's `http2` and `server-auto` among them, which the release build of `just build` leaves out (ADR-0030, ADR-0033).
 - An adapter's tests that need its `testing` feature live in `src/tests/`, declared `#[cfg(test)] mod tests;`: under `tests/` they would need a dependency of the adapter on itself (ADR-0027).
 - A test still running after two minutes is killed and fails under its own name (`.config/nextest.toml`).
 
