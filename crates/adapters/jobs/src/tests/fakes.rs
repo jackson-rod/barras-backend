@@ -118,6 +118,8 @@ struct World {
     running: HashMap<Uuid, (String, OffsetDateTime)>,
     last_success: HashMap<String, OffsetDateTime>,
     instances: HashSet<Uuid>,
+    /// How long the lock takes to answer.
+    lock_delay: Duration,
 }
 
 /// The lock and the record of runs, over one world that the test reads and steers.
@@ -157,6 +159,11 @@ impl Fakes {
         self.world().failing.remove(&call);
     }
 
+    /// Makes the lock take `delay` to answer, as a slow database would.
+    pub(super) fn slow_lock(&self, delay: Duration) {
+        self.world().lock_delay = delay;
+    }
+
     /// Records that the last run of `job` that succeeded served `slot`.
     pub(super) fn succeeded(&self, job: &str, slot: OffsetDateTime) {
         self.world().last_success.insert(job.to_owned(), slot);
@@ -166,6 +173,10 @@ impl Fakes {
 #[async_trait]
 impl JobLock for Fakes {
     async fn try_lock(&self, job: &str) -> Result<Option<Box<dyn HeldLock>>, PortError> {
+        let delay = self.world().lock_delay;
+        if !delay.is_zero() {
+            tokio::time::sleep(delay).await;
+        }
         let at = self.clock.now();
         let mut world = self.world();
         if world.failing.contains(&Call::TryLock) {
@@ -254,6 +265,8 @@ pub(super) enum Step {
     Work(Duration, Option<&'static str>),
     /// Waits for its cancellation, then succeeds, or fails with the code.
     UntilCancelled(Option<&'static str>),
+    /// Never ends, deaf to its cancellation.
+    Forever,
     Panic,
 }
 
@@ -292,6 +305,7 @@ impl Scripted {
                 cancel.cancelled().await;
                 failure
             }
+            Step::Forever => std::future::pending::<Option<&'static str>>().await,
             Step::Panic => panic!("the scripted run panicked"),
         };
         failure.map_or(Ok(()), |code| Err(JobError::new(code)))

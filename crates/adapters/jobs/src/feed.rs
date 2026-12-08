@@ -33,7 +33,10 @@ pub(crate) async fn run(context: Arc<Context>, feed: Arc<dyn Feed>, metrics: Job
     let Some(lock) = take_lock(&context, name, &metrics).await else {
         return;
     };
-    hold(&context, &feed, &metrics).await;
+    // The lock may come as the runner stops, while the database was slow to answer.
+    if !context.stop.is_cancelled() {
+        hold(&context, &feed, &metrics).await;
+    }
     release(name, lock).await;
 }
 

@@ -1,8 +1,29 @@
 //! The job runner of `barras-ingest`: a driving adapter that calls the work of each job on a
-//! schedule, as the HTTP adapter calls a use case on a request (BAR-6 spec §3.1).
+//! schedule, as the HTTP adapter calls a use case on a request (BAR-6 spec §3.1). Its scheduler
+//! is its own, small, on tokio, so that every rule is tested under tokio's paused clock (spec
+//! §3.2).
 //!
-//! [`Schedule`] says when a job runs: every interval, daily at a time or monthly on a day at a
-//! time, read in Bogotá time ([`BOGOTA`]), which keeps no daylight saving time.
+//! - [`Schedule`] says when a [`Job`] runs: every interval, daily at a time or monthly on a day at
+//!   a time, read in Bogotá time ([`BOGOTA`]), which keeps no daylight saving time.
+//! - The [`Runner`] runs each slot under the job's lock, taken without waiting: when another
+//!   instance holds it, the slot is skipped and counted, not recorded. A failed run is retried in
+//!   its slot, from a minute and doubling, capped at the job's interval or an hour, with full
+//!   jitter, for at most five tries in all. A calendar job whose last success is older than its
+//!   latest slot runs that slot once at start.
+//! - A [`Feed`] runs until it fails or is cancelled, under a lock it holds the whole time, and
+//!   reconnects after a wait of full jitter, from a second and doubling up to a minute.
+//! - Each run is a row of its own, recorded when it starts and when it ends, through
+//!   [`RunLog`]; a failure keeps its [`JobError`]'s code alone, never a source's text.
+//! - [`RunnerHandle::shutdown`] stops the scheduling and cancels the runs; one still going after
+//!   the grace, 10 seconds, is recorded as interrupted and its lock released.
+//! - The metrics live in the registry the composition root hands in: `ingest_job_runs_total`,
+//!   `ingest_job_run_seconds`, `ingest_job_skipped_total`,
+//!   `ingest_job_last_success_timestamp_seconds` and `ingest_feed_connected`, each labelled with
+//!   the job's name, and the first with its outcome too.
+//!
+//! The runner declares its ports, [`JobLock`] and [`RunLog`], and reads the time through the
+//! kernel's `Clock`; `barras-ingest` bridges the ports to the Postgres adapter, since adapters do
+//! not depend on each other.
 
 mod backoff;
 mod feed;

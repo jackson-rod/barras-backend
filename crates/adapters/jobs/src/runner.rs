@@ -29,6 +29,9 @@ pub(crate) const PANICKED: &str = "JOB_PANICKED";
 /// most this much when the wall clock jumps.
 const LONGEST_SLEEP: Duration = Duration::from_secs(3_600);
 
+/// The time a run gets to end after the shutdown cancels it: the drain of ADR-0029.
+const GRACE: Duration = Duration::from_secs(10);
+
 /// The ports the runner works through.
 #[derive(Clone)]
 pub struct Ports {
@@ -47,10 +50,16 @@ pub struct Ports {
 /// A feed takes its lock, trying again every 10 seconds while another instance holds it, and
 /// holds it until the runner stops: each of its runs is recorded, and one that ends is followed
 /// by another.
+///
+/// The shutdown stops the scheduling and cancels the runs. A run that ends within the grace is
+/// recorded as it ended, but as interrupted when it failed, since its cancellation most likely
+/// made it fail. One still going at the end of the grace is recorded as interrupted, and its lock
+/// released.
 pub struct Runner {
     context: Context,
     jobs: Vec<(Arc<dyn Job>, JobMetrics)>,
     feeds: Vec<(Arc<dyn Feed>, JobMetrics)>,
+    grace: Duration,
 }
 
 impl Runner {
@@ -94,11 +103,20 @@ impl Runner {
                 clock: ports.clock,
                 instance: Uuid::now_v7(),
                 stop: CancellationToken::new(),
+                interrupt: CancellationToken::new(),
                 jitter: Arc::new(RandomJitter),
             },
             jobs,
             feeds,
+            grace: GRACE,
         })
+    }
+
+    /// The same runner, giving each run `grace` to end after the shutdown cancels it, instead of
+    /// the 10 seconds of the drain, as a test does.
+    pub fn with_grace(mut self, grace: Duration) -> Self {
+        self.grace = grace;
+        self
     }
 
     /// The same runner, drawing its waits from `jitter`.
@@ -117,6 +135,7 @@ impl Runner {
     pub fn start(self) -> RunnerHandle {
         let tracker = TaskTracker::new();
         let stop = self.context.stop.clone();
+        let interrupt = self.context.interrupt.clone();
         let context = Arc::new(self.context);
         for (job, metrics) in self.jobs {
             tracker.spawn(scheduled::run(Arc::clone(&context), job, metrics));
@@ -124,22 +143,39 @@ impl Runner {
         for (feed, metrics) in self.feeds {
             tracker.spawn(feed::run(Arc::clone(&context), feed, metrics));
         }
-        RunnerHandle { stop, tracker }
+        RunnerHandle {
+            stop,
+            interrupt,
+            tracker,
+            grace: self.grace,
+        }
     }
 }
 
 /// A runner that runs, until it is shut down.
 pub struct RunnerHandle {
     stop: CancellationToken,
+    interrupt: CancellationToken,
     tracker: TaskTracker,
+    grace: Duration,
 }
 
 impl RunnerHandle {
-    /// Stops scheduling, cancels the runs, and returns when every task has ended.
+    /// Stops scheduling and cancels the runs. After the grace, the runs still going are
+    /// recorded as interrupted and their locks released. Returns when every job and every feed
+    /// has stopped.
     pub async fn shutdown(self) {
+        tracing::info!("the job runner stops");
         self.stop.cancel();
         self.tracker.close();
-        self.tracker.wait().await;
+        if tokio::time::timeout(self.grace, self.tracker.wait())
+            .await
+            .is_err()
+        {
+            tracing::warn!("the runs still going at the end of the grace are interrupted");
+            self.interrupt.cancel();
+            self.tracker.wait().await;
+        }
     }
 }
 
@@ -152,6 +188,8 @@ pub(crate) struct Context {
     /// Cancelled when the runner shuts down: no slot starts after it, and each run's token is a
     /// child of it.
     pub(crate) stop: CancellationToken,
+    /// Cancelled at the end of the shutdown's grace: a run still going is interrupted.
+    pub(crate) interrupt: CancellationToken,
     /// Where the waits before a retry are drawn from.
     pub(crate) jitter: Arc<dyn Jitter>,
 }
@@ -161,6 +199,8 @@ pub(crate) struct Context {
 pub(crate) enum Tried {
     Succeeded,
     Failed,
+    /// The shutdown ended the run.
+    Interrupted,
     /// Another instance held the job's lock.
     Skipped,
     /// A port failed before the run could start.
@@ -227,21 +267,38 @@ impl Context {
             }
         };
         let began = Instant::now();
-        let running = spawn(self.stop.child_token());
+        let mut running = spawn(self.stop.child_token());
         metrics.running();
-        let end = match running.await {
-            Ok(Ok(())) => RunEnd::Succeeded,
-            Ok(Err(error)) => {
-                tracing::warn!(
-                    job, %slot, attempt, code = error.code(), error = %Chain(&error),
-                    "a run failed"
-                );
-                RunEnd::Failed { code: error.code() }
-            }
-            Err(_) => {
-                // Nothing aborts the task, so it ended by panicking; the panic hook logged it.
-                tracing::error!(job, %slot, attempt, code = PANICKED, "a run panicked");
-                RunEnd::Failed { code: PANICKED }
+        let end = tokio::select! {
+            biased;
+            joined = &mut running => match joined {
+                Ok(Ok(())) => RunEnd::Succeeded,
+                Ok(Err(error)) if self.stop.is_cancelled() => {
+                    tracing::info!(
+                        job, %slot, attempt, code = error.code(),
+                        "a run failed once the shutdown cancelled it, so it was interrupted"
+                    );
+                    RunEnd::Interrupted
+                }
+                Ok(Err(error)) => {
+                    tracing::warn!(
+                        job, %slot, attempt, code = error.code(), error = %Chain(&error),
+                        "a run failed"
+                    );
+                    RunEnd::Failed { code: error.code() }
+                }
+                Err(_) => {
+                    // The task is aborted only in the other branch, so it ended by panicking;
+                    // the panic hook logged it.
+                    tracing::error!(job, %slot, attempt, code = PANICKED, "a run panicked");
+                    RunEnd::Failed { code: PANICKED }
+                }
+            },
+            () = self.interrupt.cancelled() => {
+                // Not awaited: a run that never yields would hold the shutdown past its grace.
+                running.abort();
+                tracing::warn!(job, %slot, attempt, "a run was interrupted at the end of the grace");
+                RunEnd::Interrupted
             }
         };
         let took = began.elapsed();
@@ -257,7 +314,8 @@ impl Context {
                 tracing::info!(job, %slot, attempt, seconds = took.as_secs_f64(), "a run succeeded");
                 Tried::Succeeded
             }
-            RunEnd::Failed { .. } | RunEnd::Interrupted => Tried::Failed,
+            RunEnd::Failed { .. } => Tried::Failed,
+            RunEnd::Interrupted => Tried::Interrupted,
         }
     }
 }

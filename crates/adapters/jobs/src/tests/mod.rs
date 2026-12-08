@@ -5,3 +5,4 @@ mod fakes;
 mod feeds;
 mod retries;
 mod scheduled;
+mod shutdown;

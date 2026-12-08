@@ -80,7 +80,7 @@ async fn run_slot(
     let next_slot = schedule.next_after(slot);
     for attempt in 1..=MOST_ATTEMPTS {
         match try_slot(context, job, metrics, slot, attempt).await {
-            Tried::Succeeded | Tried::Skipped => return,
+            Tried::Succeeded | Tried::Interrupted | Tried::Skipped => return,
             Tried::Failed | Tried::NotRun => {}
         }
         if attempt == MOST_ATTEMPTS {
