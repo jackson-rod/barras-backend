@@ -6,7 +6,7 @@
 
 use std::net::IpAddr;
 use std::num::NonZeroU32;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use barras_adapter_redis::{
     InvalidScope, Limit, RateDecision, RateKey, RateLimiter, Valkey, ValkeyUrl,
@@ -70,16 +70,23 @@ async fn a_window_allows_its_requests_and_limits_the_next_until_it_ends() {
     let key = peer("203.0.113.7");
     start_of_a_window(&container).await;
 
-    let first = decisions(&limiter, &key, 4).await;
+    let first = decisions(&limiter, &key, 3).await;
+    let asked_at = Instant::now();
+    let fourth = limiter.check(&key).await.unwrap();
 
-    assert_eq!(first[..3], [RateDecision::Allowed; 3]);
-    let RateDecision::Limited { retry_after } = first[3] else {
-        panic!("{first:?}");
+    // What is left of the window by Valkey's clock just after, however long a busy machine took
+    // over the checks: what was left when the limiter answered is no less, and no more than that
+    // and the time since it was asked.
+    let now = valkey_now_ms(&container).await;
+    let since = asked_at.elapsed() + Duration::from_millis(1);
+    assert_eq!(first, [RateDecision::Allowed; 3]);
+    let RateDecision::Limited { retry_after } = fourth else {
+        panic!("{fourth:?}");
     };
+    let left_now = Duration::from_millis(WINDOW_MS - now % WINDOW_MS);
     assert!(
-        retry_after > Duration::from_millis(1000)
-            && retry_after <= Duration::from_millis(WINDOW_MS),
-        "{retry_after:?}"
+        retry_after >= left_now && retry_after <= left_now + since,
+        "{retry_after:?}, with {left_now:?} left {since:?} after it was asked"
     );
     tokio::time::sleep(retry_after + Duration::from_millis(20)).await;
     assert_eq!(limiter.check(&key).await.unwrap(), RateDecision::Allowed);

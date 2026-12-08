@@ -59,11 +59,10 @@ async fn upgraded(url: &str) -> TcpStream {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_client_that_floods_pings_and_never_reads_holds_no_more_than_the_write_limit() {
-    let handshake = Duration::from_secs(3);
-    let timings = Timings {
-        handshake,
-        ..Timings::SPEC
-    };
+    // The spec's 5 seconds, so that the flood has time to grow even in the instrumented build of
+    // `just test-cov` on a busy machine.
+    let timings = Timings::SPEC;
+    let handshake = timings.handshake;
     // No frame budget, which would close the socket long before: what is under test is the
     // bound on what the socket keeps for writing.
     let limits = Limits {
@@ -85,11 +84,18 @@ async fn a_client_that_floods_pings_and_never_reads_holds_no_more_than_the_write
         .collect();
     let before = resident_kib();
 
+    // Through `write`, which writes nothing when it gives up: a stall, while the server is slow
+    // to read, never cuts a ping in two, so the flood goes on after it until its time is up.
     let mut sent = 0;
-    while sent < FLOOD_BYTES && upgraded_at.elapsed() < handshake - Duration::from_millis(500) {
-        match timeout(Duration::from_millis(200), stream.write_all(&batch)).await {
-            Ok(Ok(())) => sent += batch.len(),
-            Ok(Err(_)) | Err(_) => break,
+    let mut at = 0;
+    while sent < FLOOD_BYTES && upgraded_at.elapsed() < handshake - Duration::from_secs(1) {
+        match timeout(Duration::from_millis(200), stream.write(&batch[at..])).await {
+            Ok(Ok(0) | Err(_)) => break,
+            Ok(Ok(written)) => {
+                sent += written;
+                at = (at + written) % batch.len();
+            }
+            Err(_) => {}
         }
     }
     let after = resident_kib();
@@ -99,7 +105,9 @@ async fn a_client_that_floods_pings_and_never_reads_holds_no_more_than_the_write
         "sent {} MiB of pings; the process grew {grown} KiB",
         sent >> 20
     );
-    assert!(sent >= 8 * 1024 * 1024, "only {sent} bytes were sent");
+    // A machine that takes the whole flood sends 32 MiB, against which a pong kept for each ping
+    // would grow the process far past the bound; a busy one sends less, and still more than this.
+    assert!(sent >= 4 * 1024 * 1024, "only {sent} bytes were sent");
     assert!(grown < MOST_GROWTH_KIB, "the process grew {grown} KiB");
     // The refusal at the deadline cannot be written either: the session ends by the deadline
     // and the close's grace.

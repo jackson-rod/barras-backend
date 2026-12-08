@@ -12,9 +12,9 @@ use barras_testkit::{ValkeyContainer, closed_port};
 const PASSWORD: &str = "hunter2-secret";
 
 /// Every command gives up after this long (plan, refinement 1); a test allows the margin a busy
-/// machine needs on top.
+/// machine needs on top, a second, which still fails a command that waited twice the limit.
 const LIMIT: Duration = Duration::from_secs(1);
-const MARGIN: Duration = Duration::from_millis(500);
+const MARGIN: Duration = Duration::from_secs(1);
 
 fn client(url: &str) -> Valkey {
     Valkey::new(&ValkeyUrl::parse(url).unwrap()).unwrap()

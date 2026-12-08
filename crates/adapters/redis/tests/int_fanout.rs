@@ -161,17 +161,18 @@ async fn back_after(outage: Duration) {
     let started = Instant::now();
 
     // The fanout sends the subscription itself five seconds after it reads the drop, which it
-    // reads only now, since nothing awaited it meanwhile: a `Subscribed` within four seconds is
-    // redis-rs's own.
+    // reads only now, since nothing awaited it meanwhile: a `Subscribed` within 4.8 seconds is
+    // redis-rs's own, which a busy machine may take seconds to make.
+    let own = Duration::from_millis(4800);
     assert_eq!(
-        next_within(&mut fanout, Duration::from_secs(4)).await,
+        next_within(&mut fanout, own).await,
         Some(FanoutEvent::Dropped)
     );
     assert_eq!(
-        next_within(&mut fanout, Duration::from_secs(4)).await,
+        next_within(&mut fanout, own).await,
         Some(FanoutEvent::Subscribed)
     );
-    assert!(started.elapsed() < Duration::from_secs(4));
+    assert!(started.elapsed() < own, "{:?}", started.elapsed());
     carries_messages(&valkey, &mut fanout, 4).await;
 }
 

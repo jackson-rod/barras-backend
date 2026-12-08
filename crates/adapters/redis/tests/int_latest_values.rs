@@ -3,7 +3,7 @@
 //! one call in the order asked, and a value the adapter did not write.
 #![allow(clippy::unwrap_used, clippy::expect_used)] // an integration test: a step that fails must fail the test
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use barras_adapter_redis::{LatestValues, Tick, Valkey, ValkeyUrl};
 use barras_testkit::ValkeyContainer;
@@ -44,6 +44,7 @@ async fn a_quote_is_kept_with_its_time_until_its_time_to_live_ends() {
     let container = ValkeyContainer::start().await;
     let values = latest_values(&container);
     let quote = tick("BTC-COP", "412000000.50");
+    let set_at = Instant::now();
 
     values
         .set_quote(&quote, Duration::from_secs(2))
@@ -52,7 +53,13 @@ async fn a_quote_is_kept_with_its_time_until_its_time_to_live_ends() {
 
     assert_eq!(values.quotes(&["BTC-COP"]).await.unwrap(), [Some(quote)]);
     let ttl = pttl(&container, "barras:rt:quote:BTC-COP").await;
-    assert!(ttl > 1000 && ttl <= 2000, "{ttl}");
+    // Of the 2 seconds, no more is gone than the time since the quote was set, give or take the
+    // two milliseconds that rounding can cost, however long a busy machine took.
+    let gone = i64::try_from(set_at.elapsed().as_millis()).unwrap();
+    assert!(
+        ttl <= 2000 && ttl >= 2000 - gone - 2,
+        "{ttl} ms left after {gone} ms"
+    );
     tokio::time::sleep(Duration::from_millis(2200)).await;
     assert_eq!(values.quotes(&["BTC-COP"]).await.unwrap(), [None]);
 }

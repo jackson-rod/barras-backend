@@ -45,8 +45,15 @@ async fn a_silent_client_is_closed_with_4408() {
         ..Timings::SPEC
     };
     let fixture = Fixture::with(timings, ALICE_EXPIRES_IN).await;
-    let mut client = authenticated(&fixture).await;
+    let url = serve(&fixture.gateway).await;
+    let mut client = WebSocketClient::connect(&url).await;
+    // Before the auth frame, the last the client sends, from whose arrival the server counts the
+    // silence.
     let start = Instant::now();
+    client
+        .send_json(&json!({ "type": "auth", "token": ALICE }))
+        .await;
+    assert_eq!(client.next_json(SOON).await["type"], "ready");
 
     let close = client.next_close(SOON).await;
 
