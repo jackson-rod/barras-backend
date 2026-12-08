@@ -7,12 +7,15 @@ publish.workspace = true
 
 [dependencies]
 log.workspace = true
-sqlx.workspace = true
-# `migrate`, `seed` and `reset` log at `warn` a connection of theirs that does not close cleanly.
-# barras-api's commands install no subscriber, so those warnings show only where one is
-# installed, as in a test that installs its own.
+# `time` and `uuid` map `timestamptz` and `uuid` columns, as `ingest_runs` has.
+sqlx = { workspace = true, features = ["time", "uuid"] }
+time.workspace = true
+# `migrate`, `seed`, `reset` and the job locks log at `warn` a connection of theirs that does not
+# close cleanly. barras-api's commands install no subscriber, so those warnings show only where
+# one is installed, as in a test that installs its own.
 tracing.workspace = true
 url.workspace = true
+uuid = { workspace = true, features = ["v7"] }
 workspace-hack.workspace = true
 
 [features]

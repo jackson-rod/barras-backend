@@ -5,8 +5,9 @@
 //! ([`migrate`]); and, for the local database alone, the seed runner ([`seed`]) and the reset that
 //! rebuilds it ([`reset`]), both behind the local-database guard, which allows an address of this
 //! machine only and, on every connection, the server that started as the local one, and says why
-//! it refused one ([`NotLocal`]). The repositories that implement the modules' persistence ports
-//! join it with the first table.
+//! it refused one ([`NotLocal`]). It also holds what barras-ingest's runner keeps in Postgres:
+//! the record of each run of a job, in `barras.ingest_runs` ([`IngestRuns`]). The repositories
+//! that implement the modules' persistence ports join it with the first module's table.
 //!
 //! Its SQL is checked at compile time against the metadata committed in `.sqlx/`, which `just
 //! db-prepare` rewrites and `just db-check` holds to the queries and the migrations.
@@ -18,6 +19,7 @@
 
 mod database_url;
 mod guard;
+mod ingest;
 mod migrate;
 mod pools;
 mod reset;
@@ -26,6 +28,7 @@ mod unavailable;
 
 pub use database_url::{DatabaseUrl, UrlProblem};
 pub use guard::NotLocal;
+pub use ingest::{IngestRun, IngestRuns, IngestRunsError, NewRun, RunEnd, RunState};
 pub use migrate::{AppliedMigration, MigrateError, MigrationFailure, migrate, migrate_with};
 pub use pools::Pools;
 pub use reset::{Reset, ResetError, reset};

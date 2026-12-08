@@ -48,6 +48,17 @@ async fn tables(url: &str) -> Vec<String> {
     .unwrap()
 }
 
+/// The tables every migration leaves, sqlx's history among them, as `tables` lists them: a new
+/// migration that creates a table adds it here and to `SEEDED`.
+const MIGRATED: [&str; 2] = ["barras.ingest_runs", "public._sqlx_migrations"];
+
+/// The tables of `MIGRATED` and the demo seed's.
+const SEEDED: [&str; 3] = [
+    "barras.demo",
+    "barras.ingest_runs",
+    "public._sqlx_migrations",
+];
+
 /// The files of the repository's `migrations/` folder, in name order.
 fn migration_files() -> Vec<String> {
     let mut files: Vec<String> =
@@ -100,10 +111,7 @@ async fn reset_rebuilds_a_database_with_an_extra_table_and_another_session_open(
     assert!(rebuilt.dropped());
     assert_eq!(migrations_of(rebuilt.migrations()), migration_files());
     assert_eq!(seeds_of(rebuilt.seeds()), ["20261116000001_demo.sql"]);
-    assert_eq!(
-        tables(container.url()).await,
-        ["barras.demo", "public._sqlx_migrations"]
-    );
+    assert_eq!(tables(container.url()).await, SEEDED);
     let ids: Vec<i32> = sqlx::query_scalar("SELECT id FROM barras.demo ORDER BY id")
         .fetch_all(&mut connect(container.url()).await)
         .await
@@ -205,10 +213,7 @@ async fn reset_reaches_the_local_server_through_localhost_at_every_step() {
 
     assert!(rebuilt.dropped());
     assert_eq!(seeds_of(rebuilt.seeds()), ["20261116000001_demo.sql"]);
-    assert_eq!(
-        tables(container.url()).await,
-        ["barras.demo", "public._sqlx_migrations"]
-    );
+    assert_eq!(tables(container.url()).await, SEEDED);
 }
 
 #[tokio::test]
@@ -228,7 +233,7 @@ async fn reset_creates_a_database_that_does_not_exist_yet() {
     assert!(!rebuilt.dropped());
     assert_eq!(migrations_of(rebuilt.migrations()), migration_files());
     assert_eq!(rebuilt.seeds(), []);
-    assert_eq!(tables(&fresh).await, ["public._sqlx_migrations"]);
+    assert_eq!(tables(&fresh).await, MIGRATED);
 }
 
 #[tokio::test]
@@ -251,7 +256,7 @@ async fn reset_rebuilds_the_maintenance_database_itself_from_another_one() {
 
     assert_eq!(rebuilt.database(), "postgres");
     assert!(rebuilt.dropped());
-    assert_eq!(tables(&postgres).await, ["public._sqlx_migrations"]);
+    assert_eq!(tables(&postgres).await, MIGRATED);
 }
 
 #[tokio::test]
@@ -299,7 +304,7 @@ async fn a_failing_seed_leaves_the_database_created_again_and_migrated() {
     };
     assert_eq!(file, "20261116000001_demo.sql");
     assert_eq!(sqlstate.as_deref(), Some("42P01"));
-    assert_eq!(tables(container.url()).await, ["public._sqlx_migrations"]);
+    assert_eq!(tables(container.url()).await, MIGRATED);
 }
 
 #[tokio::test]
@@ -488,7 +493,7 @@ async fn reset_creates_and_drops_databases_whose_names_need_quoting() {
         assert_eq!(created.database(), *name);
         assert!(!created.dropped(), "{name}");
         assert!(rebuilt.dropped(), "{name}");
-        assert_eq!(tables(&url).await, ["public._sqlx_migrations"], "{name}");
+        assert_eq!(tables(&url).await, MIGRATED, "{name}");
     }
     let databases: Vec<String> = sqlx::query_scalar(
         "SELECT datname FROM pg_database WHERE NOT datistemplate ORDER BY datname COLLATE \"C\"",

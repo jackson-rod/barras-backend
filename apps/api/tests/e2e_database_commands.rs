@@ -236,9 +236,10 @@ async fn reset_rebuilds_the_database_with_only_the_migrations_and_the_seeds() {
     let tables = "SELECT string_agg(table_schema || '.' || table_name, ',' \
                   ORDER BY table_schema, table_name) FROM information_schema.tables \
                   WHERE table_schema NOT IN ('pg_catalog', 'information_schema')";
+    // The seed's table, and the migrations', sqlx's history among them.
     assert_eq!(
         container.psql(tables),
-        "barras.demo,public._sqlx_migrations"
+        "barras.demo,barras.ingest_runs,public._sqlx_migrations"
     );
     assert_eq!(container.psql("SELECT count(*) FROM barras.demo"), "2");
 }
