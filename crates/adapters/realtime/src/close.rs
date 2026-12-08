@@ -16,7 +16,8 @@ pub(crate) enum CloseReason {
     TooManyConnections,
     /// A frame or a message was over 16 KiB (spec §6.7).
     TooBig,
-    /// The node cannot count, replay or fan out, without its store (refinement 3).
+    /// The node cannot count, replay or fan out, without its store (refinement 3), or holds as
+    /// many websockets as it takes (the whole-branch security audit).
     TryAgainLater,
     /// The connection let its queue of user events fill (spec §6.6).
     FellBehind,

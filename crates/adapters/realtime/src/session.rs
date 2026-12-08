@@ -17,6 +17,7 @@ use axum::body::Bytes;
 use axum::extract::ws::{CloseFrame, Message, Utf8Bytes, WebSocket};
 use barras_kernel::UserId;
 use time::OffsetDateTime;
+use tokio::sync::OwnedSemaphorePermit;
 use tokio::time::{Instant, sleep_until, timeout, timeout_at};
 use tokio_tungstenite::tungstenite;
 
@@ -73,16 +74,27 @@ pub(crate) struct Limits {
     pub(crate) frame_every: Duration,
     /// How many connections of one user a node takes at once.
     pub(crate) per_user: usize,
+    /// How many websockets the node holds at once, from the upgrade to the session's end.
+    pub(crate) sockets: usize,
 }
 
 impl Limits {
-    /// The gateway's: a burst of 64 frames, then one a second; 8 connections of a user.
+    /// The gateway's: a burst of 64 frames, then one a second; 8 connections of a user;
+    /// [`MOST_SOCKETS`] websockets on the node.
     pub(crate) const SPEC: Self = Self {
         frame_burst: 64,
         frame_every: Duration::from_secs(1),
         per_user: 8,
+        sockets: MOST_SOCKETS,
     };
 }
+
+/// How many websockets one node holds at once: more than the 10,000 one node must hold (spec
+/// §1), which the load smoke opens, and few enough that they never starve the process. The limit
+/// on upgrades counts each address on its own, so without this a botnet, or the addresses of one
+/// IPv6 /48, could hold hundreds of thousands of sockets nobody authenticated, each for up to the
+/// 7 seconds of a handshake and its close (the whole-branch security audit).
+pub(crate) const MOST_SOCKETS: usize = 12_000;
 
 /// Whether a session may start, as the handler found before the upgrade.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -173,6 +185,9 @@ pub(crate) struct Session<S> {
     channels: Channels<Follow>,
     /// The user's events, once authenticated.
     inbox: Option<Inbox>,
+    /// The node's place the session holds until it ends; none for a session past the node's
+    /// ceiling, which closes at once.
+    _place: Option<OwnedSemaphorePermit>,
 }
 
 /// A session's end of its user's events.
@@ -186,7 +201,8 @@ struct Inbox {
 }
 
 impl<S: Socket> Session<S> {
-    pub(crate) fn new(socket: S, shared: Arc<Shared>) -> Self {
+    /// The session of `socket`, which holds `place` until it ends.
+    pub(crate) fn new(socket: S, shared: Arc<Shared>, place: Option<OwnedSemaphorePermit>) -> Self {
         let now = Instant::now();
         let timings = shared.timings;
         let budget = FrameBudget::new(shared.limits.frame_burst, now);
@@ -202,6 +218,7 @@ impl<S: Socket> Session<S> {
             budget,
             channels: Channels::default(),
             inbox: None,
+            _place: place,
         }
     }
 
@@ -211,6 +228,9 @@ impl<S: Socket> Session<S> {
         let metrics = self.shared.metrics.clone();
         let open = metrics.opened();
         let ending = self.serve(admission).await;
+        // The socket, the user's events and the node's place go first, so that a session counted
+        // as ended holds none of them.
+        drop(self);
         drop(open);
         metrics.ended(ending);
         ending

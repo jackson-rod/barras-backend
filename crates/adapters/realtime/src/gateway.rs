@@ -17,7 +17,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{MethodRouter, get};
 use barras_kernel::{AccessTokenVerifier, Clock};
 use prometheus::Registry;
-use tokio::sync::watch;
+use tokio::sync::{Semaphore, watch};
 use tokio::task::{AbortHandle, JoinHandle};
 use tokio::time::{Instant, timeout};
 use tokio_util::sync::CancellationToken;
@@ -79,6 +79,9 @@ pub(crate) struct Shared {
     pub(crate) limits: Limits,
     /// Every session, from before its limit is checked to its end.
     pub(crate) sessions: TaskTracker,
+    /// The node's places for websockets, [`Limits::sockets`] of them: each session holds one from
+    /// before its upgrade to its end.
+    pub(crate) places: Arc<Semaphore>,
     /// The abort handle of each session's task, until it ends.
     running: Mutex<HashMap<u64, AbortHandle>>,
     next_session: AtomicU64,
@@ -126,6 +129,7 @@ impl Gateway {
                 timings,
                 limits,
                 sessions: TaskTracker::new(),
+                places: Arc::new(Semaphore::new(limits.sockets)),
                 running: Mutex::new(HashMap::new()),
                 next_session: AtomicU64::new(0),
                 subscribed: watch::Sender::new(false),
@@ -293,6 +297,13 @@ async fn connect(
         Verdict::Upgrade(admission) => admission,
         Verdict::TooMany { retry_after } => return too_many_requests(retry_after),
     };
+    // Past the node's ceiling, the upgrade is taken and closed with 1013 at once, as it is while
+    // the node cannot serve; such a session holds no place, and ends as soon as its close is out.
+    let place = gateway.shared.places.clone().try_acquire_owned().ok();
+    let admission = match place {
+        Some(_) => admission,
+        None => Admission::TryAgainLater,
+    };
     upgrade
         .read_buffer_size(READ_BUFFER)
         // Each frame goes to the socket at once, rather than gathered first.
@@ -303,7 +314,7 @@ async fn connect(
         .on_failed_upgrade(|_| tracing::debug!("a websocket upgrade failed"))
         .on_upgrade(move |socket| async move {
             let shared = gateway.shared;
-            let session = Session::new(socket, shared.clone());
+            let session = Session::new(socket, shared.clone(), place);
             shared.spawn_session(async move {
                 session.run(admission).await;
             });

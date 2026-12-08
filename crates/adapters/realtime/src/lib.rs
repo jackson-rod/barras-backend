@@ -25,8 +25,10 @@
 //!   up, from its first `Subscribed`, or from a drop to the next, gets the upgrade and a close
 //!   with 1013 at once, without waiting for the client's answer. While the limit cannot be
 //!   checked, the node counts each address itself, 30 a minute, an IPv6 address by its /64, in a
-//!   window that keeps at most 10,000 addresses: past it, 429 as well. A feed that ends closes
-//!   the open sockets with 1013 too.
+//!   window that keeps at most 10,000 addresses: past it, 429 as well. A node holds at most
+//!   12,000 websockets, each from its upgrade to its session's end: past them, an upgrade gets
+//!   the 101 and a close with 1013 at once too. A feed that ends closes the open sockets with
+//!   1013 too.
 //! - The first frame, within 5 seconds, is `auth`, verified against the clock. The connection
 //!   then joins its user's events, and is answered `ready`: at once when it resumes with a
 //!   `lastEventId`, otherwise once its baseline is read, which a node that cannot read it by the

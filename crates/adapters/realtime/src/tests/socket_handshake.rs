@@ -1,6 +1,7 @@
 //! The upgrade and the handshake on a real socket, as a client meets them (spec §6.1 to §6.3;
 //! plan, refinement 3): the rate limit's 429 before the upgrade, the close with 1013 of a node
-//! that cannot serve, and the first frame's authentication, its renewal and its expiry.
+//! that cannot serve or holds as many websockets as it takes, and the first frame's
+//! authentication, its renewal and its expiry.
 
 use std::net::{IpAddr, Ipv4Addr};
 use std::time::Duration;
@@ -11,7 +12,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 use tokio::time::Instant;
 
-use crate::session::Timings;
+use crate::session::{Limits, Timings};
 use crate::tests::fakes::{ALICE, ALICE_LATER, BOB, Fixture, LimiterAnswer};
 use crate::tests::served::serve;
 
@@ -251,6 +252,33 @@ async fn a_node_whose_feed_ended_closes_its_open_sockets_with_1013() {
     drop(feed);
 
     assert_eq!(open.next_close(SOON).await.code, 1013);
+}
+
+#[tokio::test]
+async fn past_the_nodes_ceiling_an_upgrade_is_closed_with_1013_until_a_place_is_free() {
+    let limits = Limits {
+        sockets: 2,
+        ..Limits::SPEC
+    };
+    let fixture = Fixture::with_limits(Timings::SPEC, limits).await;
+    let url = serve(&fixture.gateway).await;
+    // Neither authenticates, as the sockets of a flood would not: each holds a place all the same.
+    let first = WebSocketClient::connect(&url).await;
+    let _second = WebSocketClient::connect(&url).await;
+
+    let mut past = WebSocketClient::connect(&url).await;
+
+    assert_eq!(past.next_close(SOON).await.code, 1013);
+    first.close().await;
+    let deadline = Instant::now() + SOON;
+    while fixture.open_sessions() > 1 {
+        assert!(Instant::now() < deadline, "the first session did not end");
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    let mut admitted = WebSocketClient::connect(&url).await;
+    admitted.send_json(&auth(ALICE)).await;
+    assert_eq!(admitted.next_json(SOON).await["type"], "ready");
+    admitted.close().await;
 }
 
 #[tokio::test]

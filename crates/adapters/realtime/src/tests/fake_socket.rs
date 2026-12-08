@@ -73,8 +73,9 @@ pub(crate) fn socket_pair() -> (FakeSocket, FakeClient) {
     (socket, client)
 }
 
-/// A session of `fixture`'s gateway on a fake socket, started now with `admission` and tracked
-/// as the handler tracks one: the client's end, and the session's task, which says how it ended.
+/// A session of `fixture`'s gateway on a fake socket, started now with `admission`, tracked as
+/// the handler tracks one and holding a place of the node when one is free: the client's end, and
+/// the session's task, which says how it ended.
 pub(crate) fn start_session(
     fixture: &Fixture,
     admission: Admission,
@@ -82,7 +83,8 @@ pub(crate) fn start_session(
     let (socket, client) = socket_pair();
     let shared = fixture.gateway.shared();
     let tracked = shared.sessions.token();
-    let session = Session::new(socket, shared);
+    let place = shared.places.clone().try_acquire_owned().ok();
+    let session = Session::new(socket, shared, place);
     let running = tokio::spawn(async move {
         let _tracked = tracked;
         session.run(admission).await
