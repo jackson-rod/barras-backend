@@ -1,14 +1,15 @@
 //! What barras-ingest's runner keeps in Postgres, against a real one in a container of each
 //! test's own: the runs of `barras.ingest_runs`, recorded when they start and when they end, a
-//! job's last success, and the pruning of old runs.
+//! job's last success, and the pruning of old runs; and a job's lock, contended by two pools as
+//! by two instances, freed by its release and by the end of its session.
 #![allow(clippy::unwrap_used, clippy::expect_used)] // an integration test: a step that fails must fail the test
 
 use std::num::NonZeroU32;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use barras_adapter_postgres::{
-    DatabaseUnavailable, DatabaseUrl, IngestRun, IngestRuns, IngestRunsError, NewRun, Pools,
-    RunEnd, RunState, migrate,
+    DatabaseUnavailable, DatabaseUrl, IngestRun, IngestRuns, IngestRunsError, JobLock,
+    JobLockError, JobLocks, NewRun, Pools, RunEnd, RunState, migrate,
 };
 use barras_testkit::{PostgresContainer, closed_port};
 use sqlx::{Connection, PgConnection};
@@ -38,8 +39,28 @@ async fn database() -> (PostgresContainer, Pools) {
     (container, pools)
 }
 
+/// A Postgres of the test's own, and two pools on it, as two instances of barras-ingest have.
+async fn two_instances() -> (PostgresContainer, Pools, Pools) {
+    let container = PostgresContainer::start().await;
+    let url = DatabaseUrl::parse(container.url()).unwrap();
+    (container, pools_for(&url), pools_for(&url))
+}
+
 async fn connect(container: &PostgresContainer) -> PgConnection {
     PgConnection::connect(container.url()).await.unwrap()
+}
+
+/// The lock of `job`, taken through `locks` once it is free, within 5 seconds: the server ends
+/// a session whose connection has closed when it reads the closed socket, a moment later.
+async fn take_once_free(locks: &JobLocks, job: &str) -> JobLock {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        if let Some(lock) = locks.try_lock(job).await.unwrap() {
+            return lock;
+        }
+        assert!(Instant::now() < deadline, "the lock of {job} stayed held");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
 }
 
 /// A time of a whole second: Postgres keeps microseconds, so it reads back as it was written.
@@ -260,6 +281,111 @@ async fn a_database_out_of_reach_is_a_fixed_sentence_without_the_credentials() {
     assert_eq!(
         error.to_string(),
         "cannot use barras.ingest_runs: no connection within 2 seconds"
+    );
+    assert!(!format!("{error:?}").contains(PASSWORD));
+}
+
+#[tokio::test]
+async fn a_jobs_lock_taken_through_one_pool_is_refused_to_another_and_to_its_own() {
+    let (_container, pools, others) = two_instances().await;
+    let locks = JobLocks::new(&pools);
+    let other_locks = JobLocks::new(&others);
+
+    let held = locks.try_lock(JOB).await.unwrap();
+
+    assert!(held.is_some());
+    assert!(other_locks.try_lock(JOB).await.unwrap().is_none());
+    // Each lock is held by a session of its own, so the pool that holds it is refused too.
+    assert!(locks.try_lock(JOB).await.unwrap().is_none());
+    assert!(other_locks.try_lock("another_job").await.unwrap().is_some());
+}
+
+#[tokio::test]
+async fn a_jobs_lock_is_the_two_key_lock_of_the_namespace_and_the_hash_of_its_name() {
+    let (container, pools, _) = two_instances().await;
+    let _held = JobLocks::new(&pools).try_lock(JOB).await.unwrap().unwrap();
+
+    let held: Vec<(i64, i64, i16, bool)> = sqlx::query_as(
+        "SELECT classid::bigint, objid::bigint, objsubid, granted FROM pg_locks \
+         WHERE locktype = 'advisory'",
+    )
+    .fetch_all(&mut connect(&container).await)
+    .await
+    .unwrap();
+
+    // `BARR` in ASCII, then the FNV-1a hash of `sample`, which Postgres shows unsigned; and 2, the
+    // two-key form.
+    assert_eq!(held, [(0x4241_5252, 0x96e3_82a7, 2, true)]);
+}
+
+#[tokio::test]
+async fn a_released_lock_is_free_for_another_pool_at_once() {
+    let (_container, pools, others) = two_instances().await;
+    let lock = JobLocks::new(&pools).try_lock(JOB).await.unwrap().unwrap();
+
+    lock.release().await.unwrap();
+
+    assert!(
+        JobLocks::new(&others)
+            .try_lock(JOB)
+            .await
+            .unwrap()
+            .is_some()
+    );
+}
+
+#[tokio::test]
+async fn a_lock_dropped_with_its_connection_is_freed_for_another_pool() {
+    let (_container, pools, others) = two_instances().await;
+    let other_locks = JobLocks::new(&others);
+    let lock = JobLocks::new(&pools).try_lock(JOB).await.unwrap().unwrap();
+    assert!(other_locks.try_lock(JOB).await.unwrap().is_none());
+
+    drop(lock);
+
+    take_once_free(&other_locks, JOB).await;
+}
+
+#[tokio::test]
+async fn a_lock_whose_session_the_server_ended_is_free_and_its_release_fails() {
+    let (container, pools, others) = two_instances().await;
+    let lock = JobLocks::new(&pools).try_lock(JOB).await.unwrap().unwrap();
+    let ended: bool = sqlx::query_scalar(
+        "SELECT pg_terminate_backend(pid) FROM pg_locks WHERE locktype = 'advisory'",
+    )
+    .fetch_one(&mut connect(&container).await)
+    .await
+    .unwrap();
+    assert!(ended);
+
+    take_once_free(&JobLocks::new(&others), JOB).await;
+    let released = lock.release().await;
+
+    assert!(
+        matches!(released, Err(JobLockError::Release(_))),
+        "{released:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_lock_that_cannot_be_asked_for_is_a_fixed_sentence_without_the_credentials() {
+    let url = format!(
+        "postgres://barras:{PASSWORD}@127.0.0.1:{}/barras",
+        closed_port()
+    );
+    let locks = JobLocks::new(&pools_for(&DatabaseUrl::parse(&url).unwrap()));
+
+    let Err(error) = locks.try_lock(JOB).await else {
+        panic!("the lock was asked for without a database");
+    };
+
+    assert_eq!(
+        error,
+        JobLockError::Take(DatabaseUnavailable::NoConnectionInTime)
+    );
+    assert_eq!(
+        error.to_string(),
+        "cannot take the job's lock: no connection within 2 seconds"
     );
     assert!(!format!("{error:?}").contains(PASSWORD));
 }
