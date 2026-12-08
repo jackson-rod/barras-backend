@@ -29,6 +29,16 @@ pub enum Schedule {
 }
 
 impl Schedule {
+    /// Whether the schedule has slots at all: not with an interval of zero, nor on a day of the
+    /// month outside 1 to 31.
+    pub(crate) fn has_slots(self) -> bool {
+        match self {
+            Self::Every(interval) => !interval.is_zero(),
+            Self::Daily(_) => true,
+            Self::Monthly(day, _) => (1..=31).contains(&day),
+        }
+    }
+
     /// The first slot after `at`: `at` itself is never its own next slot. `None` when there is
     /// none, because the schedule has no slot or the calendar ends first. The slot is in UTC, as
     /// the kernel's clock tells the time.

@@ -257,7 +257,14 @@ dependencies = [
 name = "barras-adapter-jobs"
 version = "0.1.0"
 dependencies = [
+ "async-trait",
+ "barras-kernel",
+ "prometheus",
  "time",
+ "tokio",
+ "tokio-util",
+ "tracing",
+ "uuid",
  "workspace-hack",
 ]
 

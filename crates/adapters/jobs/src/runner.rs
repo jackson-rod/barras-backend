@@ -1,0 +1,320 @@
+//! The runner: one task per job, which waits for each slot of its schedule and runs it under the
+//! job's lock, recording each run at its start and at its end.
+
+use std::collections::HashSet;
+use std::error::Error;
+use std::fmt;
+use std::sync::Arc;
+use std::time::Duration;
+
+use barras_kernel::Clock;
+use prometheus::Registry;
+use time::OffsetDateTime;
+use tokio::task::JoinHandle;
+use tokio::time::Instant;
+use tokio_util::sync::CancellationToken;
+use tokio_util::task::TaskTracker;
+use uuid::Uuid;
+
+use crate::job::{Job, JobError};
+use crate::metrics::{JobMetrics, Metrics};
+use crate::ports::{HeldLock, JobLock, NewRun, RunEnd, RunLog};
+use crate::scheduled;
+
+/// The code of a run that panicked: the runner's own, since the job could not give one.
+pub(crate) const PANICKED: &str = "JOB_PANICKED";
+
+/// The longest the runner sleeps before it reads the clock again, so that a slot is late by at
+/// most this much when the wall clock jumps.
+const LONGEST_SLEEP: Duration = Duration::from_secs(3_600);
+
+/// The ports the runner works through.
+#[derive(Clone)]
+pub struct Ports {
+    pub locks: Arc<dyn JobLock>,
+    pub runs: Arc<dyn RunLog>,
+    pub clock: Arc<dyn Clock>,
+}
+
+/// The runner, built and not started.
+///
+/// Each job's slots run one after another, each under the job's lock, taken without waiting:
+/// when another instance holds it, the slot is skipped and counted, not recorded. A run is
+/// recorded when it starts and when it ends. A run that panics is recorded as failed with the
+/// code `JOB_PANICKED`, and its job keeps its schedule.
+pub struct Runner {
+    context: Context,
+    jobs: Vec<(Arc<dyn Job>, JobMetrics)>,
+}
+
+impl Runner {
+    /// A runner of `jobs`, with its metrics registered in `registry`. Refused when a job's name
+    /// is not snake_case or is another job's, when a schedule has no slot, or when the registry
+    /// holds the metrics already.
+    pub fn new(
+        ports: Ports,
+        jobs: Vec<Arc<dyn Job>>,
+        registry: &Registry,
+    ) -> Result<Self, RunnerError> {
+        let mut names = HashSet::new();
+        for job in &jobs {
+            let name = job.name();
+            if !is_snake_case(name) {
+                return Err(RunnerError::NotSnakeCase { job: name });
+            }
+            if !names.insert(name) {
+                return Err(RunnerError::NameTaken { job: name });
+            }
+            if !job.schedule().has_slots() {
+                return Err(RunnerError::NoSlots { job: name });
+            }
+        }
+        let metrics = Metrics::register(registry).map_err(RunnerError::Metrics)?;
+        let jobs = jobs
+            .into_iter()
+            .map(|job| metrics.of(job.name()).map(|metrics| (job, metrics)))
+            .collect::<Result<_, _>>()
+            .map_err(RunnerError::Metrics)?;
+        Ok(Self {
+            context: Context {
+                locks: ports.locks,
+                runs: ports.runs,
+                clock: ports.clock,
+                instance: Uuid::now_v7(),
+                stop: CancellationToken::new(),
+            },
+            jobs,
+        })
+    }
+
+    /// The id the runner took when it was built, which each run it records carries.
+    pub fn instance(&self) -> Uuid {
+        self.context.instance
+    }
+
+    /// Starts a task per job, on the current tokio runtime.
+    pub fn start(self) -> RunnerHandle {
+        let tracker = TaskTracker::new();
+        let stop = self.context.stop.clone();
+        let context = Arc::new(self.context);
+        for (job, metrics) in self.jobs {
+            tracker.spawn(scheduled::run(Arc::clone(&context), job, metrics));
+        }
+        RunnerHandle { stop, tracker }
+    }
+}
+
+/// A runner that runs, until it is shut down.
+pub struct RunnerHandle {
+    stop: CancellationToken,
+    tracker: TaskTracker,
+}
+
+impl RunnerHandle {
+    /// Stops scheduling, cancels the runs, and returns when every task has ended.
+    pub async fn shutdown(self) {
+        self.stop.cancel();
+        self.tracker.close();
+        self.tracker.wait().await;
+    }
+}
+
+/// What the runner's tasks share.
+pub(crate) struct Context {
+    pub(crate) locks: Arc<dyn JobLock>,
+    pub(crate) runs: Arc<dyn RunLog>,
+    pub(crate) clock: Arc<dyn Clock>,
+    pub(crate) instance: Uuid,
+    /// Cancelled when the runner shuts down: no slot starts after it, and each run's token is a
+    /// child of it.
+    pub(crate) stop: CancellationToken,
+}
+
+/// What became of a try to run.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Tried {
+    Succeeded,
+    Failed,
+    /// Another instance held the job's lock.
+    Skipped,
+    /// A port failed before the run could start.
+    NotRun,
+}
+
+impl Context {
+    /// Waits until the clock reaches `at`: false when the runner stopped first.
+    pub(crate) async fn sleep_until(&self, at: OffsetDateTime) -> bool {
+        loop {
+            if self.stop.is_cancelled() {
+                return false;
+            }
+            let now = self.clock.now();
+            if now >= at {
+                return true;
+            }
+            let wait = (at - now).unsigned_abs().min(LONGEST_SLEEP);
+            tokio::select! {
+                biased;
+                () = self.stop.cancelled() => return false,
+                () = tokio::time::sleep(wait) => {}
+            }
+        }
+    }
+
+    /// Records that a run of `job` starts, runs it, and records its end. `spawn` starts the run
+    /// as a task of its own, so that a panic ends that run alone.
+    pub(crate) async fn run_recorded(
+        &self,
+        job: &'static str,
+        metrics: &JobMetrics,
+        slot: OffsetDateTime,
+        attempt: u8,
+        spawn: impl FnOnce(CancellationToken) -> JoinHandle<Result<(), JobError>>,
+    ) -> Tried {
+        let run = NewRun {
+            job,
+            attempt,
+            slot,
+            started_at: self.clock.now(),
+            instance: self.instance,
+        };
+        let id = match self.runs.start(&run).await {
+            Ok(id) => id,
+            Err(error) => {
+                tracing::warn!(
+                    job, %slot, attempt, error = %Chain(&error),
+                    "the start of a run could not be recorded, so it did not run"
+                );
+                return Tried::NotRun;
+            }
+        };
+        let began = Instant::now();
+        let end = match spawn(self.stop.child_token()).await {
+            Ok(Ok(())) => RunEnd::Succeeded,
+            Ok(Err(error)) => {
+                tracing::warn!(
+                    job, %slot, attempt, code = error.code(), error = %Chain(&error),
+                    "a run failed"
+                );
+                RunEnd::Failed { code: error.code() }
+            }
+            Err(_) => {
+                // Nothing aborts the task, so it ended by panicking; the panic hook logged it.
+                tracing::error!(job, %slot, attempt, code = PANICKED, "a run panicked");
+                RunEnd::Failed { code: PANICKED }
+            }
+        };
+        let took = began.elapsed();
+        if let Err(error) = self.runs.finish(id, end, self.clock.now()).await {
+            tracing::warn!(
+                job, %slot, attempt, error = %Chain(&error),
+                "the end of a run could not be recorded"
+            );
+        }
+        metrics.ended(end, took, slot);
+        match end {
+            RunEnd::Succeeded => {
+                tracing::info!(job, %slot, attempt, seconds = took.as_secs_f64(), "a run succeeded");
+                Tried::Succeeded
+            }
+            RunEnd::Failed { .. } | RunEnd::Interrupted => Tried::Failed,
+        }
+    }
+}
+
+/// Lets the lock of `job` go; a failure is logged, since the lock goes with its connection.
+pub(crate) async fn release(job: &'static str, lock: Box<dyn HeldLock>) {
+    if let Err(error) = lock.release().await {
+        tracing::warn!(job, error = %Chain(&error), "the lock of a job could not be released");
+    }
+}
+
+/// An error and each of its sources, after a colon, for the logs.
+pub(crate) struct Chain<'a>(pub(crate) &'a (dyn Error + 'static));
+
+impl fmt::Display for Chain<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}", self.0)?;
+        let mut source = self.0.source();
+        while let Some(cause) = source {
+            write!(f, ": {cause}")?;
+            source = cause.source();
+        }
+        Ok(())
+    }
+}
+
+/// Lower-case ASCII letters and digits, in words joined by single underscores, the first word
+/// starting with a letter.
+fn is_snake_case(name: &str) -> bool {
+    name.starts_with(|first: char| first.is_ascii_lowercase())
+        && name.split('_').all(|word| {
+            !word.is_empty()
+                && word
+                    .chars()
+                    .all(|letter| letter.is_ascii_lowercase() || letter.is_ascii_digit())
+        })
+}
+
+/// Why a runner could not be built: a fault of the code that wires it.
+#[derive(Debug)]
+pub enum RunnerError {
+    /// A job's name is not snake_case: lower-case letters and digits, in words joined by single
+    /// underscores, the first word starting with a letter.
+    NotSnakeCase { job: &'static str },
+    /// Two jobs have this name.
+    NameTaken { job: &'static str },
+    /// A job's schedule has no slot: an interval of zero, or a day of the month outside 1 to 31.
+    NoSlots { job: &'static str },
+    /// The metrics could not be registered: the registry holds one of their names already.
+    Metrics(prometheus::Error),
+}
+
+impl fmt::Display for RunnerError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::NotSnakeCase { job } => write!(f, "the job name `{job}` is not snake_case"),
+            Self::NameTaken { job } => write!(f, "two jobs are named `{job}`"),
+            Self::NoSlots { job } => write!(f, "the schedule of the job `{job}` has no slot"),
+            Self::Metrics(_) => {
+                f.write_str("the metrics of the job runner could not be registered")
+            }
+        }
+    }
+}
+
+impl Error for RunnerError {
+    fn source(&self) -> Option<&(dyn Error + 'static)> {
+        match self {
+            Self::Metrics(source) => Some(source),
+            Self::NotSnakeCase { .. } | Self::NameTaken { .. } | Self::NoSlots { .. } => None,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::PortError;
+
+    #[derive(Debug)]
+    struct Cause;
+
+    impl fmt::Display for Cause {
+        fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+            f.write_str("no connection within 2 seconds")
+        }
+    }
+
+    impl Error for Cause {}
+
+    #[test]
+    fn a_chain_writes_an_error_and_each_of_its_sources() {
+        let error = PortError::new(Cause);
+
+        assert_eq!(
+            Chain(&error).to_string(),
+            "a port of the job runner failed: no connection within 2 seconds"
+        );
+    }
+}
