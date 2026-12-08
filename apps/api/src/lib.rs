@@ -465,7 +465,13 @@ mod tests {
             document["x-realtime"]["errorCodes"],
             serde_json::json!(["RATE_LIMITED"])
         );
-        for schema in ["RealtimeEvent", "ClientFrame", "TickEvent", "ResyncEvent"] {
+        for schema in [
+            "RealtimeEvent",
+            "ClientFrame",
+            "TickEvent",
+            "ResyncEvent",
+            "UserEvent",
+        ] {
             assert!(
                 document["components"]["schemas"][schema].is_object(),
                 "{schema} is not in the document"

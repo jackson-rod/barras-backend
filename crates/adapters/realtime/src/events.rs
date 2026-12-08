@@ -78,7 +78,7 @@ pub struct ReadyEventData {
 /// channel, `user:{id}`; after a later one, of the same user, its expiry moved.
 #[derive(Debug, Clone, PartialEq, Serialize, ToSchema)]
 pub struct ReadyEvent {
-    /// A UUID, unique to this event.
+    /// A UUID, unique to this event, which no client resumes from.
     pub id: String,
     pub r#type: ReadyEventType,
     /// When the gateway sent it. RFC 3339, UTC.
@@ -137,7 +137,7 @@ pub struct ErrorEventData {
 /// The gateway refused a frame or a token. It never quotes the frame.
 #[derive(Debug, Clone, PartialEq, Serialize, ToSchema)]
 pub struct ErrorEvent {
-    /// A UUID, unique to this event.
+    /// A UUID, unique to this event, which no client resumes from.
     pub id: String,
     pub r#type: ErrorEventType,
     /// When the gateway sent it. RFC 3339, UTC.
@@ -173,7 +173,7 @@ pub struct ResyncEventData {}
 /// a lost event only delays (ADR-0011).
 #[derive(Debug, Clone, PartialEq, Serialize, ToSchema)]
 pub struct ResyncEvent {
-    /// A UUID, unique to this event.
+    /// A UUID, unique to this event, which no client resumes from.
     pub id: String,
     pub r#type: ResyncEventType,
     /// When the gateway sent it. RFC 3339, UTC.
@@ -370,13 +370,26 @@ impl From<TrendEvent> for RealtimeEvent {
     }
 }
 
-/// A user's event, as the envelope carries it: the id its history gave it, which the client
-/// sends back as its `lastEventId`, and its producer's type, time and data.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+/// An event of the user's own, on `user:{id}`: what changed for the user, sent by a module of the
+/// server, which documents the events it sends; the app refetches what it shows. Its `id` is the
+/// one id a client resumes from: sent back as `lastEventId` in an `auth` frame, it replays every
+/// event of the user after it. The ids of the gateway's own events resume nothing.
+#[derive(Debug, Clone, PartialEq, Serialize, ToSchema)]
+#[schema(as = UserEvent)]
 pub struct UserEventFrame {
+    /// The id the user's history gave it, `<milliseconds>-<sequence>`, which orders the user's
+    /// events: the one kind of id a client resumes from.
+    #[schema(pattern = "^[0-9]+-[0-9]+$", example = "1795887455087-3")]
     pub id: String,
+    /// What changed, named by the module that sent it, such as `plan.changed`: never `ready`,
+    /// `error`, `resync`, `tick` or `trend`, the types of the gateway's own events.
+    #[schema(pattern = "^(?!(?:ready|error|resync|tick|trend)$)")]
     pub r#type: String,
+    /// When it happened, as its module dates it. RFC 3339, UTC.
+    #[schema(value_type = String, format = DateTime)]
     pub ts: Timestamp,
+    /// What changed, as its module writes it: an object, which the module documents.
+    #[schema(value_type = Object)]
     pub data: Value,
 }
 

@@ -19,8 +19,9 @@ pub enum ClientFrame {
         /// The access token. It is never logged, echoed or kept once it is verified.
         #[schema(value_type = String)]
         token: AccessToken,
-        /// On the first frame, the id of the last user event the client received, to resume
-        /// after it; ignored on a re-authentication.
+        /// On the first frame, the `id` of the last `UserEvent` the client received, to resume
+        /// after it: only a user event's id resumes, and any other is answered `resync`. Ignored
+        /// on a re-authentication.
         last_event_id: Option<String>,
     },
     /// Joins channels: `market:{symbol}`, at most 50 of them, and `trends`.

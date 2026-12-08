@@ -46,7 +46,7 @@
 //!   the gateway sends no frame over 32 KiB: a larger tick or trend is dropped.
 //! - A client sends [`ClientFrame`]s, and receives envelopes, `{ id, type, ts, data }`: the
 //!   events the gateway makes itself ([`RealtimeEvent`]), and the user's own
-//!   ([`UserEventFrame`]).
+//!   ([`UserEventFrame`], documented as `UserEvent`), whose id alone a client resumes from.
 //! - `subscribe` joins `market:{symbol}` and `trends`, all of a frame's channels or none: a name
 //!   no client can ask for, or a symbol without a latest quote, is `UNKNOWN_CHANNEL`, and more
 //!   than 50 market channels `TOO_MANY_CHANNELS`, without a close. The quotes are asked once a

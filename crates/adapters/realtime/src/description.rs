@@ -8,7 +8,9 @@ use utoipa::openapi::schema::Schema;
 use utoipa::{PartialSchema, ToSchema};
 
 use crate::close::CloseReason;
-use crate::events::{ErrorEvent, ReadyEvent, RealtimeEvent, ResyncEvent, TickEvent, TrendEvent};
+use crate::events::{
+    ErrorEvent, ReadyEvent, RealtimeEvent, ResyncEvent, TickEvent, TrendEvent, UserEventFrame,
+};
 use crate::frames::ClientFrame;
 
 /// The path of the gateway's route, which the HTTP adapter serves it at.
@@ -48,8 +50,9 @@ pub struct CloseCodeDescription {
     pub meaning: String,
 }
 
-/// The description of the gateway. `user:{id}` lists the events the gateway itself sends there;
-/// each module documents the events it sends a user when it starts sending them.
+/// The description of the gateway. `user:{id}` lists the events the gateway itself sends there,
+/// and `UserEvent`, the envelope every event of the user's own shares, whose `id` alone a client
+/// resumes from; each module documents the events it sends a user when it starts sending them.
 pub fn description() -> GatewayDescription {
     let channel = |name: &str, events: &[String]| ChannelDescription {
         name: name.to_owned(),
@@ -64,6 +67,7 @@ pub fn description() -> GatewayDescription {
                     ReadyEvent::name().into_owned(),
                     ErrorEvent::name().into_owned(),
                     ResyncEvent::name().into_owned(),
+                    UserEventFrame::name().into_owned(),
                 ],
             ),
             channel("market:{symbol}", &[TickEvent::name().into_owned()]),
@@ -100,6 +104,11 @@ pub fn schemas() -> Vec<(String, RefOr<Schema>)> {
     let mut schemas = Vec::new();
     RealtimeEvent::schemas(&mut schemas);
     schemas.push((RealtimeEvent::name().into_owned(), RealtimeEvent::schema()));
+    UserEventFrame::schemas(&mut schemas);
+    schemas.push((
+        UserEventFrame::name().into_owned(),
+        UserEventFrame::schema(),
+    ));
     ClientFrame::schemas(&mut schemas);
     schemas.push((ClientFrame::name().into_owned(), ClientFrame::schema()));
     let mut named = std::collections::BTreeSet::new();
@@ -175,6 +184,7 @@ mod tests {
             "TickEventData",
             "TrendEvent",
             "TrendEventType",
+            "UserEvent",
             "ClientFrame",
         ] {
             assert!(
@@ -275,6 +285,38 @@ mod tests {
     }
 
     #[test]
+    fn a_users_event_is_the_envelope_with_its_own_type_its_data_and_the_id_to_resume_from() {
+        let schema = written_schema("UserEvent");
+
+        let required: BTreeSet<&str> = schema["required"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(Value::as_str)
+            .collect();
+        assert_eq!(required, BTreeSet::from(["data", "id", "ts", "type"]));
+        let properties = &schema["properties"];
+        assert_eq!(properties["id"]["type"], "string");
+        assert_eq!(properties["id"]["pattern"], "^[0-9]+-[0-9]+$");
+        assert_eq!(properties["type"]["type"], "string");
+        assert_eq!(properties["ts"]["format"], "date-time");
+        assert_eq!(properties["data"]["type"], "object");
+        let description = schema["description"].as_str().unwrap();
+        assert!(description.contains("lastEventId"), "{description}");
+    }
+
+    #[test]
+    fn a_users_event_takes_any_type_but_those_of_the_gateways_own_events() {
+        let schema = written_schema("UserEvent");
+
+        let reserved = crate::RESERVED_EVENT_TYPES.join("|");
+        assert_eq!(
+            schema["properties"]["type"]["pattern"],
+            format!("^(?!(?:{reserved})$)")
+        );
+    }
+
+    #[test]
     fn a_client_frame_is_one_of_three_frames_keyed_on_type() {
         let schema = written_schema("ClientFrame");
 
@@ -313,7 +355,10 @@ mod tests {
         assert_eq!(
             channels,
             [
-                ("user:{id}", vec!["ReadyEvent", "ErrorEvent", "ResyncEvent"]),
+                (
+                    "user:{id}",
+                    vec!["ReadyEvent", "ErrorEvent", "ResyncEvent", "UserEvent"]
+                ),
                 ("market:{symbol}", vec!["TickEvent"]),
                 ("trends", vec!["TrendEvent"]),
             ]

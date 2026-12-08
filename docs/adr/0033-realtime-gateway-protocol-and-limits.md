@@ -99,8 +99,9 @@ Date: 2026-12-07
 
 ### In the OpenAPI document
 
-- `RealtimeEvent`, a `oneOf` of the gateway's own events with a discriminator on `type`, and `ClientFrame`, a `oneOf` of the client's frames, join `components.schemas` with every schema they refer to, so that the app's generated types cover them (ADR-0002, ADR-0028).
-- `x-realtime` holds the path; the channels, each with the schemas of the events it carries; the client's frames; the close codes, each with its meaning; and the upgrade's error codes, `RATE_LIMITED`. `user:{id}` lists the events the gateway sends there: each module documents the events it sends a user when it starts sending them.
+- `RealtimeEvent`, a `oneOf` of the gateway's own events with a discriminator on `type`; `UserEvent`, the envelope every event of the user's own shares; and `ClientFrame`, a `oneOf` of the client's frames, join `components.schemas` with every schema they refer to, so that the app's generated types cover them (ADR-0002, ADR-0028).
+- `UserEvent` is generic: its `id`, `<milliseconds>-<sequence>`, is the one kind a client resumes from, as its description and `lastEventId`'s say; its `type` is any but the five of the gateway's own events, a pattern that a test keeps equal to `RESERVED_EVENT_TYPES`; its `data` is an object. Without it the document had no schema for the one id that resumes (the whole-branch review).
+- `x-realtime` holds the path; the channels, each with the schemas of the events it carries; the client's frames; the close codes, each with its meaning; and the upgrade's error codes, `RATE_LIMITED`. `user:{id}` lists the events the gateway sends there, and `UserEvent`: each module documents the events it sends a user, their types and their data, when it starts sending them.
 
 ### The composition root
 

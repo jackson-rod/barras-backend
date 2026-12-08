@@ -8,7 +8,7 @@
             "description": "The first frame, within 5 seconds of the upgrade, and each re-authentication before the\ntoken expires, with a token of the same user.",
             "properties": {
               "lastEventId": {
-                "description": "On the first frame, the id of the last user event the client received, to resume\nafter it; ignored on a re-authentication.",
+                "description": "On the first frame, the `id` of the last `UserEvent` the client received, to resume\nafter it: only a user event's id resumes, and any other is answered `resync`. Ignored\non a re-authentication.",
                 "type": [
                   "string",
                   "null"
@@ -138,7 +138,7 @@
             "$ref": "#/components/schemas/ErrorEventData"
           },
           "id": {
-            "description": "A UUID, unique to this event.",
+            "description": "A UUID, unique to this event, which no client resumes from.",
             "type": "string"
           },
           "ts": {
@@ -201,7 +201,7 @@
             "$ref": "#/components/schemas/ReadyEventData"
           },
           "id": {
-            "description": "A UUID, unique to this event.",
+            "description": "A UUID, unique to this event, which no client resumes from.",
             "type": "string"
           },
           "ts": {
@@ -290,7 +290,7 @@
             "$ref": "#/components/schemas/ResyncEventData"
           },
           "id": {
-            "description": "A UUID, unique to this event.",
+            "description": "A UUID, unique to this event, which no client resumes from.",
             "type": "string"
           },
           "ts": {
@@ -445,6 +445,38 @@
           "trend"
         ],
         "type": "string"
+      },
+      "UserEvent": {
+        "description": "An event of the user's own, on `user:{id}`: what changed for the user, sent by a module of the\nserver, which documents the events it sends; the app refetches what it shows. Its `id` is the\none id a client resumes from: sent back as `lastEventId` in an `auth` frame, it replays every\nevent of the user after it. The ids of the gateway's own events resume nothing.",
+        "properties": {
+          "data": {
+            "description": "What changed, as its module writes it: an object, which the module documents.",
+            "type": "object"
+          },
+          "id": {
+            "description": "The id the user's history gave it, `<milliseconds>-<sequence>`, which orders the user's\nevents: the one kind of id a client resumes from.",
+            "example": "1795887455087-3",
+            "pattern": "^[0-9]+-[0-9]+$",
+            "type": "string"
+          },
+          "ts": {
+            "description": "When it happened, as its module dates it. RFC 3339, UTC.",
+            "format": "date-time",
+            "type": "string"
+          },
+          "type": {
+            "description": "What changed, named by the module that sent it, such as `plan.changed`: never `ready`,\n`error`, `resync`, `tick` or `trend`, the types of the gateway's own events.",
+            "pattern": "^(?!(?:ready|error|resync|tick|trend)$)",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "type",
+          "ts",
+          "data"
+        ],
+        "type": "object"
       }
     }
   },
@@ -534,7 +566,8 @@
         "events": [
           "ReadyEvent",
           "ErrorEvent",
-          "ResyncEvent"
+          "ResyncEvent",
+          "UserEvent"
         ],
         "name": "user:{id}"
       },
