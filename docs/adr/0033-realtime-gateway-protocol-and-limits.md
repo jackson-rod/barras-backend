@@ -114,7 +114,7 @@ Date: 2026-12-07
 ### Crates
 
 - The realtime adapter takes axum with its `ws` feature and `default-features = false`, never `json`, `query` or `form` (ADR-0024), and `tokio-tungstenite` 0.29, the version axum 0.8.9 takes, without default features, for tungstenite's error type. The testkit takes it for the websocket client of the tests and the load smoke, `WebSocketClient`, whose read buffer is 4 KiB too.
-- `deny.toml` bans `tokio-tungstenite` with `axum`, the realtime adapter and the testkit as its wrappers, and `tungstenite` with `tokio-tungstenite` alone, so that no crate serves or opens a websocket past the ban on `axum`.
+- `deny.toml` bans `tokio-tungstenite` with `axum`, the realtime adapter and the testkit as its wrappers, and `tungstenite` with `tokio-tungstenite` alone, so that no crate serves or opens a websocket past the ban on `axum`. It bans `tokio-websockets`, `fastwebsockets` and `soketto` outright, beside the second web frameworks: each would be a second way to serve or open websockets, past those bans (the whole-branch review).
 - The HTTP and the realtime adapters take axum with different features, so hakari would put it in the generated crate, which would then reach it past its ban: `axum` joins `hyper` under `third-party` in `[traversal-excludes]` of `.config/hakari.toml` (plan, appendix A.9).
 
 ### The load smoke

@@ -17,7 +17,7 @@ Date: 2026-12-07
 
 - Valkey 9 takes the place of Redis 8 wherever the design, ADR-0004 and ADR-0011 name it. Its image is `valkey/valkey:9.2.1-trixie`, pinned by digest: the project's own repository on Docker Hub, not a Docker Official Image.
 - The client is redis-rs: `redis` 1.8.3 without default features, with `tokio-comp`, `connection-manager`, `streams` and `script`. It speaks RESP3, set in code rather than in the URL, so that the pushes of pub/sub, on which its resubscription rests, arrive on the connection.
-- The adapter keeps the name `barras-adapter-redis`, the protocol's, so its folder and the bans stay. It is the one way to Valkey: `deny.toml` bans `redis` with the adapter as its only wrapper. The testkit, which ADR-0024 listed beside it, takes no client: a test reads and changes a container's data with `valkey-cli` inside the container.
+- The adapter keeps the name `barras-adapter-redis`, the protocol's, so its folder and the bans stay. It is the one way to Valkey: `deny.toml` bans `redis` with the adapter as its only wrapper, and `fred`, a second client, outright. The testkit, which ADR-0024 listed beside it, takes no client: a test reads and changes a container's data with `valkey-cli` inside the container.
 - `xxhash-rust`, which redis-rs requires, is under the Boost Software License 1.0, permissive and OSI-approved. `deny.toml` allows that licence for that crate alone, under `[[licenses.exceptions]]`, rather than on the allowlist the spec named: any other crate under it is still refused, and reviewed for itself.
 - Every key and every channel is named under `barras:`, so that an instance can be shared (spec §7).
 
