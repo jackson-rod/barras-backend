@@ -4,7 +4,8 @@
 use std::time::Duration;
 
 use prometheus::{
-    GaugeVec, Histogram, HistogramOpts, HistogramVec, IntCounter, IntCounterVec, Opts, Registry,
+    GaugeVec, Histogram, HistogramOpts, HistogramVec, IntCounter, IntCounterVec, IntGauge,
+    IntGaugeVec, Opts, Registry,
 };
 use time::OffsetDateTime;
 
@@ -23,6 +24,7 @@ pub(crate) struct Metrics {
     durations: HistogramVec,
     skipped: IntCounterVec,
     last_success: GaugeVec,
+    connected: IntGaugeVec,
 }
 
 impl Metrics {
@@ -58,15 +60,24 @@ impl Metrics {
             ),
             &["job"],
         )?;
+        let connected = IntGaugeVec::new(
+            Opts::new(
+                "ingest_feed_connected",
+                "1 while a run of the feed goes on in this instance, 0 otherwise.",
+            ),
+            &["job"],
+        )?;
         registry.register(Box::new(runs.clone()))?;
         registry.register(Box::new(durations.clone()))?;
         registry.register(Box::new(skipped.clone()))?;
         registry.register(Box::new(last_success.clone()))?;
+        registry.register(Box::new(connected.clone()))?;
         Ok(Self {
             runs,
             durations,
             skipped,
             last_success,
+            connected,
         })
     }
 
@@ -85,6 +96,16 @@ impl Metrics {
             duration: self.durations.get_metric_with_label_values(&[job])?,
             skipped: self.skipped.get_metric_with_label_values(&[job])?,
             last_success: self.last_success.clone(),
+            connected: None,
+        })
+    }
+
+    /// The metrics of the feed `feed`: those of a job, and whether it is connected, at 0 until
+    /// its first run.
+    pub(crate) fn of_feed(&self, feed: &'static str) -> Result<JobMetrics, prometheus::Error> {
+        Ok(JobMetrics {
+            connected: Some(self.connected.get_metric_with_label_values(&[feed])?),
+            ..self.of(feed)?
         })
     }
 }
@@ -99,6 +120,8 @@ pub(crate) struct JobMetrics {
     duration: Histogram,
     skipped: IntCounter,
     last_success: GaugeVec,
+    /// A feed's alone.
+    connected: Option<IntGauge>,
 }
 
 impl JobMetrics {
@@ -107,9 +130,19 @@ impl JobMetrics {
         self.skipped.inc();
     }
 
+    /// Says that a run goes on: a feed is connected.
+    pub(crate) fn running(&self) {
+        if let Some(connected) = &self.connected {
+            connected.set(1);
+        }
+    }
+
     /// Counts and times a run that ended after `took`; a success also moves the time of the last
-    /// success to its slot.
+    /// success to its slot. A feed is no longer connected.
     pub(crate) fn ended(&self, end: RunEnd, took: Duration, slot: OffsetDateTime) {
+        if let Some(connected) = &self.connected {
+            connected.set(0);
+        }
         self.duration.observe(took.as_secs_f64());
         match end {
             RunEnd::Succeeded => {

@@ -17,10 +17,10 @@ use tokio_util::task::TaskTracker;
 use uuid::Uuid;
 
 use crate::backoff::{Jitter, RandomJitter};
-use crate::job::{Job, JobError};
+use crate::job::{Feed, Job, JobError};
 use crate::metrics::{JobMetrics, Metrics};
 use crate::ports::{HeldLock, JobLock, NewRun, RunEnd, RunLog};
-use crate::scheduled;
+use crate::{feed, scheduled};
 
 /// The code of a run that panicked: the runner's own, since the job could not give one.
 pub(crate) const PANICKED: &str = "JOB_PANICKED";
@@ -43,37 +43,48 @@ pub struct Ports {
 /// when another instance holds it, the slot is skipped and counted, not recorded. A run is
 /// recorded when it starts and when it ends. A run that panics is recorded as failed with the
 /// code `JOB_PANICKED`, and its job keeps its schedule.
+///
+/// A feed takes its lock, trying again every 10 seconds while another instance holds it, and
+/// holds it until the runner stops: each of its runs is recorded, and one that ends is followed
+/// by another.
 pub struct Runner {
     context: Context,
     jobs: Vec<(Arc<dyn Job>, JobMetrics)>,
+    feeds: Vec<(Arc<dyn Feed>, JobMetrics)>,
 }
 
 impl Runner {
-    /// A runner of `jobs`, with its metrics registered in `registry`. Refused when a job's name
-    /// is not snake_case or is another job's, when a schedule has no slot, or when the registry
-    /// holds the metrics already.
+    /// A runner of `jobs` and `feeds`, with its metrics registered in `registry`. Refused when a
+    /// name is not snake_case or is taken already, when a schedule has no slot, or when the
+    /// registry holds the metrics already.
     pub fn new(
         ports: Ports,
         jobs: Vec<Arc<dyn Job>>,
+        feeds: Vec<Arc<dyn Feed>>,
         registry: &Registry,
     ) -> Result<Self, RunnerError> {
         let mut names = HashSet::new();
-        for job in &jobs {
-            let name = job.name();
+        let all = jobs.iter().map(|job| job.name());
+        for name in all.chain(feeds.iter().map(|feed| feed.name())) {
             if !is_snake_case(name) {
                 return Err(RunnerError::NotSnakeCase { job: name });
             }
             if !names.insert(name) {
                 return Err(RunnerError::NameTaken { job: name });
             }
-            if !job.schedule().has_slots() {
-                return Err(RunnerError::NoSlots { job: name });
-            }
+        }
+        if let Some(job) = jobs.iter().find(|job| !job.schedule().has_slots()) {
+            return Err(RunnerError::NoSlots { job: job.name() });
         }
         let metrics = Metrics::register(registry).map_err(RunnerError::Metrics)?;
         let jobs = jobs
             .into_iter()
             .map(|job| metrics.of(job.name()).map(|metrics| (job, metrics)))
+            .collect::<Result<_, _>>()
+            .map_err(RunnerError::Metrics)?;
+        let feeds = feeds
+            .into_iter()
+            .map(|feed| metrics.of_feed(feed.name()).map(|metrics| (feed, metrics)))
             .collect::<Result<_, _>>()
             .map_err(RunnerError::Metrics)?;
         Ok(Self {
@@ -86,6 +97,7 @@ impl Runner {
                 jitter: Arc::new(RandomJitter),
             },
             jobs,
+            feeds,
         })
     }
 
@@ -101,13 +113,16 @@ impl Runner {
         self.context.instance
     }
 
-    /// Starts a task per job, on the current tokio runtime.
+    /// Starts a task per job and per feed, on the current tokio runtime.
     pub fn start(self) -> RunnerHandle {
         let tracker = TaskTracker::new();
         let stop = self.context.stop.clone();
         let context = Arc::new(self.context);
         for (job, metrics) in self.jobs {
             tracker.spawn(scheduled::run(Arc::clone(&context), job, metrics));
+        }
+        for (feed, metrics) in self.feeds {
+            tracker.spawn(feed::run(Arc::clone(&context), feed, metrics));
         }
         RunnerHandle { stop, tracker }
     }
@@ -172,21 +187,33 @@ impl Context {
         }
     }
 
-    /// Records that a run of `job` starts, runs it, and records its end. `spawn` starts the run
-    /// as a task of its own, so that a panic ends that run alone.
+    /// Waits for `wait`: false when the runner stopped first.
+    pub(crate) async fn sleep(&self, wait: Duration) -> bool {
+        tokio::select! {
+            biased;
+            () = self.stop.cancelled() => false,
+            () = tokio::time::sleep(wait) => true,
+        }
+    }
+
+    /// Records that a run of `job` starts, runs it, and records its end. The run serves `slot`;
+    /// a feed's run, which has none, serves the time it starts. `spawn` starts the run as a task
+    /// of its own, so that a panic ends that run alone.
     pub(crate) async fn run_recorded(
         &self,
         job: &'static str,
         metrics: &JobMetrics,
-        slot: OffsetDateTime,
+        slot: Option<OffsetDateTime>,
         attempt: u8,
         spawn: impl FnOnce(CancellationToken) -> JoinHandle<Result<(), JobError>>,
     ) -> Tried {
+        let started_at = self.clock.now();
+        let slot = slot.unwrap_or(started_at);
         let run = NewRun {
             job,
             attempt,
             slot,
-            started_at: self.clock.now(),
+            started_at,
             instance: self.instance,
         };
         let id = match self.runs.start(&run).await {
@@ -200,7 +227,9 @@ impl Context {
             }
         };
         let began = Instant::now();
-        let end = match spawn(self.stop.child_token()).await {
+        let running = spawn(self.stop.child_token());
+        metrics.running();
+        let end = match running.await {
             Ok(Ok(())) => RunEnd::Succeeded,
             Ok(Err(error)) => {
                 tracing::warn!(

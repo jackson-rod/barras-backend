@@ -18,7 +18,8 @@ use uuid::Uuid;
 
 use crate::backoff::Jitter;
 use crate::{
-    HeldLock, Job, JobError, JobLock, NewRun, PortError, Ports, RunEnd, RunLog, Runner, Schedule,
+    Feed, HeldLock, Job, JobError, JobLock, NewRun, PortError, Ports, RunEnd, RunLog, Runner,
+    Schedule,
 };
 
 pub(super) const MINUTE: Duration = Duration::from_secs(60);
@@ -262,7 +263,7 @@ pub(super) fn fail(code: &'static str) -> Step {
     Step::Work(Duration::ZERO, Some(code))
 }
 
-/// A job that does a step of its script per run, then `then` at each run after.
+/// A job, or a feed, that does a step of its script per run, then `then` at each run after.
 #[derive(Debug)]
 pub(super) struct Scripted {
     name: &'static str,
@@ -305,6 +306,17 @@ impl Job for Scripted {
 
     fn schedule(&self) -> Schedule {
         self.schedule
+    }
+
+    async fn run(&self, cancel: CancellationToken) -> Result<(), JobError> {
+        self.act(cancel).await
+    }
+}
+
+#[async_trait]
+impl Feed for Scripted {
+    fn name(&self) -> &'static str {
+        self.name
     }
 
     async fn run(&self, cancel: CancellationToken) -> Result<(), JobError> {
@@ -385,6 +397,16 @@ impl Harness {
         })
     }
 
+    /// A feed, whose schedule nothing reads.
+    pub(super) fn feed(
+        &self,
+        name: &'static str,
+        steps: impl IntoIterator<Item = Step>,
+        then: Step,
+    ) -> Arc<Scripted> {
+        self.job(name, Schedule::Every(MINUTE), steps, then)
+    }
+
     pub(super) fn ports(&self) -> Ports {
         Ports {
             locks: Arc::new(self.fakes.clone()),
@@ -394,11 +416,23 @@ impl Harness {
     }
 
     pub(super) fn runner(&self, jobs: &[&Arc<Scripted>]) -> Runner {
+        self.runner_with_feeds(jobs, &[])
+    }
+
+    pub(super) fn runner_with_feeds(
+        &self,
+        jobs: &[&Arc<Scripted>],
+        feeds: &[&Arc<Scripted>],
+    ) -> Runner {
         let jobs = jobs
             .iter()
             .map(|job| Arc::clone(job) as Arc<dyn Job>)
             .collect();
-        Runner::new(self.ports(), jobs, &self.registry)
+        let feeds = feeds
+            .iter()
+            .map(|feed| Arc::clone(feed) as Arc<dyn Feed>)
+            .collect();
+        Runner::new(self.ports(), jobs, feeds, &self.registry)
             .unwrap()
             .with_jitter(self.jitter.clone())
     }

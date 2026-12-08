@@ -5,6 +5,7 @@
 //! time, read in Bogotá time ([`BOGOTA`]), which keeps no daylight saving time.
 
 mod backoff;
+mod feed;
 mod job;
 mod metrics;
 mod ports;
@@ -12,7 +13,7 @@ mod runner;
 mod schedule;
 mod scheduled;
 
-pub use job::{Job, JobError};
+pub use job::{Feed, Job, JobError};
 pub use ports::{HeldLock, JobLock, NewRun, PortError, RunEnd, RunLog};
 pub use runner::{Ports, Runner, RunnerError, RunnerHandle};
 pub use schedule::{BOGOTA, Schedule};

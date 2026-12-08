@@ -395,7 +395,7 @@ fn a_job_whose_name_is_not_snake_case_is_refused() {
     for name in names {
         let h = Harness::at(datetime!(2026-12-08 18:00 -5));
         let job = h.job(name, Schedule::Every(MINUTE), [], SUCCEED);
-        let refused = Runner::new(h.ports(), vec![job], &h.registry);
+        let refused = Runner::new(h.ports(), vec![job], Vec::new(), &h.registry);
         assert!(
             matches!(refused, Err(RunnerError::NotSnakeCase { job }) if job == name),
             "{name:?}"
@@ -409,7 +409,7 @@ fn a_job_whose_name_is_snake_case_is_taken() {
         let h = Harness::at(datetime!(2026-12-08 18:00 -5));
         let job = h.job(name, Schedule::Every(MINUTE), [], SUCCEED);
         assert!(
-            Runner::new(h.ports(), vec![job], &h.registry).is_ok(),
+            Runner::new(h.ports(), vec![job], Vec::new(), &h.registry).is_ok(),
             "{name:?}"
         );
     }
@@ -423,7 +423,7 @@ fn two_jobs_of_one_name_are_refused() {
         h.job(JOB, Schedule::Daily(time!(18:00)), [], SUCCEED) as _,
     ];
 
-    let refused = Runner::new(h.ports(), jobs, &h.registry);
+    let refused = Runner::new(h.ports(), jobs, Vec::new(), &h.registry);
 
     assert!(matches!(refused, Err(RunnerError::NameTaken { job: JOB })));
 }
@@ -438,7 +438,7 @@ fn a_job_whose_schedule_has_no_slot_is_refused() {
     for schedule in schedules {
         let h = Harness::at(datetime!(2026-12-08 18:00 -5));
         let job = h.job(JOB, schedule, [], SUCCEED);
-        let refused = Runner::new(h.ports(), vec![job], &h.registry);
+        let refused = Runner::new(h.ports(), vec![job], Vec::new(), &h.registry);
         assert!(
             matches!(refused, Err(RunnerError::NoSlots { job: JOB })),
             "{schedule:?}"
@@ -451,7 +451,7 @@ fn a_registry_that_holds_the_metrics_already_refuses_a_second_runner() {
     let h = Harness::at(datetime!(2026-12-08 18:00 -5));
     let _first = h.runner(&[]);
 
-    let second = Runner::new(h.ports(), Vec::new(), &h.registry);
+    let second = Runner::new(h.ports(), Vec::new(), Vec::new(), &h.registry);
 
     assert!(matches!(
         second,

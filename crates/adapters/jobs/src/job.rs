@@ -1,4 +1,5 @@
-//! What the runner runs: a job, at each slot of its schedule.
+//! What the runner runs: a job, at each slot of its schedule, and a feed, which runs until it
+//! fails or is cancelled.
 
 use std::error::Error;
 use std::fmt;
@@ -24,6 +25,20 @@ pub trait Job: Send + Sync {
     fn schedule(&self) -> Schedule;
 
     /// Does the work of one run. The runner cancels `cancel` when it shuts down.
+    async fn run(&self, cancel: CancellationToken) -> Result<(), JobError>;
+}
+
+/// A job that runs until it fails or is cancelled, such as a stream of quotes: the runner holds
+/// its lock the whole time, and starts it again when it ends. The same rule holds as for a
+/// [`Job`]: a run done twice is harmless (spec §3.6).
+#[async_trait]
+pub trait Feed: Send + Sync {
+    /// The feed's name: snake_case and stable, and no job's, since it names the feed's lock, its
+    /// metrics and its runs.
+    fn name(&self) -> &'static str;
+
+    /// Runs until the feed fails, or until `cancel` is cancelled, which the runner does when it
+    /// shuts down.
     async fn run(&self, cancel: CancellationToken) -> Result<(), JobError>;
 }
 

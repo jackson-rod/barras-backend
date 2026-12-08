@@ -131,7 +131,7 @@ async fn try_slot(
         let job = Arc::clone(job);
         let spawn = move |cancel| tokio::spawn(async move { job.run(cancel).await });
         context
-            .run_recorded(name, metrics, slot, attempt, spawn)
+            .run_recorded(name, metrics, Some(slot), attempt, spawn)
             .await
     };
     release(name, lock).await;
