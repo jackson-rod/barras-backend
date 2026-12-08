@@ -431,7 +431,7 @@ A change is done only when the same pull request contains (ADR-0017):
 ### Test tiers
 
 - A test target's file name decides its tier, so a new test has nothing to register (ADR-0027):
-  - `tests/e2e_*.rs` drives a whole binary: its app in-process with the HTTP adapter's `TestClient`, or its real process with the testkit's `BinaryCommand`.
+  - `tests/e2e_*.rs` drives a whole binary: its app in-process with the HTTP adapter's `TestClient`; its app in process, wired by `build_app` and served by `serve` on ports of `127.0.0.1`, reached on a real socket, as the realtime gateway's tests reach it, since no upgrade happens through `TestClient` (ADR-0033); or its real process with the testkit's `BinaryCommand`.
   - `tests/int_*.rs` drives one adapter against a real outside system: a throwaway Postgres container, from BAR-4, or a Valkey one, from BAR-5.
   - `just test` runs every other test, with no Docker; `just test-int` runs the `e2e_` and `int_` targets. `just test-int` and `just test-cov`, and so `just verify` and the `pre-push` hook, need Docker running (ADR-0027, ADR-0030).
 - A test that needs a database starts its own container with the testkit's `PostgresContainer::start()`: the image of `compose.yaml`, `fsync` off, its port on `127.0.0.1` alone, and an empty database `barras` that no other test touches. The test applies the migrations it needs (ADR-0030).

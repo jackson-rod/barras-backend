@@ -1,6 +1,6 @@
 # Testing
 
-Source: [ADR-0017](../adr/0017-definition-of-done.md), [ADR-0027](../adr/0027-test-tiers-and-coverage.md) and [ADR-0030](../adr/0030-database-foundation.md). Change the ADR and this file in the same pull request; if they disagree, the ADR wins.
+Source: [ADR-0017](../adr/0017-definition-of-done.md), [ADR-0027](../adr/0027-test-tiers-and-coverage.md), [ADR-0030](../adr/0030-database-foundation.md) and [ADR-0033](../adr/0033-realtime-gateway-protocol-and-limits.md). Change the ADR and this file in the same pull request; if they disagree, the ADR wins.
 
 This restates the foundation design, sections 9 and 6.14, the BAR-3 spec, section 9, and the BAR-4 spec, section 11.
 
@@ -22,10 +22,11 @@ A test target's file name decides its tier, so a new test has nothing to registe
 | Tier | Where | Runs in | Needs |
 | --- | --- | --- | --- |
 | Unit and in-process | `#[cfg(test)]` modules, and every test target under `tests/` not named below | `just test` | Nothing outside the process |
-| e2e | `tests/e2e_*.rs`: a whole binary, its app in-process through the HTTP adapter's `TestClient`, or its real process through the testkit's `BinaryCommand` | `just test-int` | Docker, for the tests that give the binary a database or Valkey |
+| e2e | `tests/e2e_*.rs`: a whole binary, its app in-process through the HTTP adapter's `TestClient`; its app in process, wired by `build_app` and served by `serve` on ports of `127.0.0.1`, through a real socket, as the realtime gateway's tests reach it; or its real process through the testkit's `BinaryCommand` | `just test-int` | Docker, for the tests that give the binary a database or Valkey |
 | int | `tests/int_*.rs`: one adapter against a real outside system | `just test-int` | Docker: a throwaway Postgres 18 or Valkey 9 container per test |
 
 - `just test` runs the doctests after the tests; nextest does not run them. It needs no Docker.
+- An upgrade to a websocket happens only on a real socket: in process, axum answers 426 to `TestClient`. So the realtime gateway's `e2e_` tests serve the app in their own process with `serve`, on ports of `127.0.0.1` the system picks, and connect with the testkit's `WebSocketClient`; two such apps on one Valkey container stand for two nodes ([ADR-0033](../adr/0033-realtime-gateway-protocol-and-limits.md)).
 - `just test-cov` runs every test of both tiers once, under coverage, then the thresholds. `just verify` and CI run it, and the doctests apart.
 - `just test-int` and `just test-cov`, and so `just verify` and the `pre-push` hook, need Docker running.
 - An adapter's tests that need its `testing` feature live in `src/tests/`, declared `#[cfg(test)] mod tests;`. Under `tests/` they would need a dependency of the adapter on itself, which `check-arch` refuses.
