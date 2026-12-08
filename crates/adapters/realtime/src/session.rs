@@ -225,14 +225,12 @@ impl<S: Socket> Session<S> {
     /// Runs the session until it ends, counted as open meanwhile, and says how it ended, which
     /// is counted too.
     pub(crate) async fn run(mut self, admission: Admission) -> Ending {
-        let metrics = self.shared.metrics.clone();
-        let open = metrics.opened();
+        let open = self.shared.metrics.opened();
         let ending = self.serve(admission).await;
         // The socket, the user's events and the node's place go first, so that a session counted
         // as ended holds none of them.
         drop(self);
-        drop(open);
-        metrics.ended(ending);
+        open.ended(ending);
         ending
     }
 

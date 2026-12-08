@@ -392,7 +392,7 @@ use workspace_hack as _;
 - On shutdown each socket gets `Close(1001)` and up to 2 seconds for its answer; the gateway aborts the sessions still open 3 seconds after. `barras-api` runs it beside the HTTP drain, within its 10 seconds (ADR-0033).
 - `barras-ingest` publishes ticks to Valkey; each API node subscribes once and fans out in memory (ADR-0011, ADR-0032).
 - `build_app` takes `Dependencies`: the metrics, the probes, the `verifier`, `valkey: Option<Valkey>`, and `connect_limiter: Option<Arc<dyn ConnectLimiter>>`, which takes the place of the limit the wiring builds: `None` in the binary and in `offline()`; only the load smoke hands one in. `offline()` has no Valkey: its gateway's ports answer unavailable, and it has no feed (ADR-0033).
-- The gateway's metrics: `realtime_connections_open`; `realtime_closes_total`, by `code`, a close code, `client` or `lost`; `realtime_events_sent_total`, by `type`, `ready`, `error`, `resync`, `tick`, `trend` or `user`; and `realtime_ticks_dropped_total` (ADR-0033).
+- The gateway's metrics: `realtime_connections_open`; `realtime_closes_total`, by `code`, a close code, `client`, `lost` or `aborted`, a session the shutdown aborted; `realtime_events_sent_total`, by `type`, `ready`, `error`, `resync`, `tick`, `trend` or `user`; and `realtime_ticks_dropped_total` (ADR-0033).
 
 ### Logging, observability and configuration
 

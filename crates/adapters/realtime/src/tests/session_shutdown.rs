@@ -148,7 +148,7 @@ async fn a_session_is_counted_open_while_it_lasts() {
 async fn every_end_is_counted_under_its_code_and_each_series_is_there_from_the_start() {
     let fixture = Fixture::new().await;
     for code in [
-        "1001", "1008", "1009", "1013", "4008", "4401", "4408", "client", "lost",
+        "1001", "1008", "1009", "1013", "4008", "4401", "4408", "client", "lost", "aborted",
     ] {
         assert_eq!(fixture.closes(code), 0, "{code}");
     }
@@ -183,6 +183,7 @@ async fn every_end_is_counted_under_its_code_and_each_series_is_there_from_the_s
         ("1001", 1),
         ("1008", 0),
         ("4408", 0),
+        ("aborted", 0),
     ] {
         assert_eq!(fixture.closes(code), count, "{code}");
     }
@@ -234,4 +235,23 @@ async fn the_shutdown_waits_at_most_the_close_grace_and_a_margin_then_aborts_wha
     );
     assert!(stuck.await.unwrap_err().is_cancelled());
     drop(pending_upgrade);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_session_the_shutdown_aborts_is_counted_as_aborted_and_no_longer_open() {
+    let fixture = Fixture::new().await;
+    let shared = fixture.gateway.shared();
+    // A session, counted open as each is, that would never end.
+    let open = shared.metrics.opened();
+    let stuck = shared.spawn_session(async move {
+        let _open = open;
+        std::future::pending::<()>().await;
+    });
+    assert_eq!(fixture.open_sessions(), 1);
+
+    fixture.gateway.shutdown().await;
+
+    assert!(stuck.await.unwrap_err().is_cancelled());
+    assert_eq!(fixture.closes("aborted"), 1);
+    assert_eq!(fixture.open_sessions(), 0);
 }

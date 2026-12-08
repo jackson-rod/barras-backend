@@ -81,7 +81,7 @@
 //!   shutdown aborts what is still open a second later.
 //!
 //! Its metrics are `realtime_connections_open`; `realtime_closes_total`, by `code`: the code the
-//! gateway closed with, `client` or `lost`; `realtime_events_sent_total`, by `type`, every user
+//! gateway closed with, `client`, `lost`, or `aborted` for a session the shutdown aborted; `realtime_events_sent_total`, by `type`, every user
 //! event counted as `user`, since their producers choose their types; and
 //! `realtime_ticks_dropped_total`, the ticks superseded before a connection was sent them. The
 //! warnings that every connection or hub meets at once, while Valkey is down, are logged once

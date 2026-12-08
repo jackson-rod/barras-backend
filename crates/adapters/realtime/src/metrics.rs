@@ -14,6 +14,10 @@ const CLOSED_BY_THE_CLIENT: &str = "client";
 /// The label of a session that ended without a close: the connection broke, or took no frame.
 const LOST: &str = "lost";
 
+/// The label of a session whose task was stopped before it ended, as the shutdown stops those
+/// still open past the close's grace.
+const ABORTED: &str = "aborted";
+
 /// The gateway's metrics could not be registered, as when the registry holds them already: a
 /// fault of the composition root. The cause is the [`source`](std::error::Error::source).
 #[derive(Debug, Error)]
@@ -76,8 +80,8 @@ impl GatewayMetrics {
             Opts::new(
                 "realtime_closes_total",
                 "Websocket sessions ended, by the code the gateway closed them with, `client` \
-                 when the client closed first, or `lost` when the connection ended without a \
-                 close.",
+                 when the client closed first, `lost` when the connection ended without a close, \
+                 or `aborted` when the shutdown stopped the session before it ended.",
             ),
             &["code"],
         )
@@ -146,15 +150,18 @@ impl GatewayMetrics {
     /// Counts a session as open until the value it returns is dropped, a panic included.
     pub(crate) fn opened(&self) -> OpenSession {
         self.open.inc();
-        OpenSession(self.open.clone())
+        OpenSession {
+            metrics: self.clone(),
+            ended: false,
+        }
     }
 
-    /// Counts a session that ended as `ending` says. A failure is logged and dropped: the
-    /// metrics never cost a session anything.
-    pub(crate) fn ended(&self, ending: Ending) {
+    /// Counts a session that ended under `label`. A failure is logged and dropped: the metrics
+    /// never cost a session anything.
+    fn count_end(&self, label: &str) {
         let counted = self
             .closes
-            .get_metric_with_label_values(&[&label_of(ending)])
+            .get_metric_with_label_values(&[label])
             .map(|counter| counter.inc());
         if let Err(error) = counted {
             // The error says how many labels were given, never their values.
@@ -163,12 +170,27 @@ impl GatewayMetrics {
     }
 }
 
-/// A session counted as open.
-pub(crate) struct OpenSession(IntGauge);
+/// A session counted as open. Dropped before its end is counted, as when the shutdown aborts its
+/// task, it is counted as `aborted`.
+pub(crate) struct OpenSession {
+    metrics: GatewayMetrics,
+    ended: bool,
+}
+
+impl OpenSession {
+    /// Counts the session as ended as `ending` says, and no longer open.
+    pub(crate) fn ended(mut self, ending: Ending) {
+        self.ended = true;
+        self.metrics.count_end(&label_of(ending));
+    }
+}
 
 impl Drop for OpenSession {
     fn drop(&mut self) {
-        self.0.dec();
+        self.metrics.open.dec();
+        if !self.ended {
+            self.metrics.count_end(ABORTED);
+        }
     }
 }
 
@@ -188,4 +210,5 @@ fn labels() -> impl Iterator<Item = String> {
         .map(Ending::Closed)
         .chain([Ending::ClientClosed, Ending::Lost])
         .map(label_of)
+        .chain([ABORTED.to_owned()])
 }

@@ -214,6 +214,7 @@ impl Gateway {
             left = left.len(),
             "aborted the websockets still open past the close's grace"
         );
+        // Each session counts itself as `aborted` in `realtime_closes_total` as its task drops it.
         for handle in left {
             handle.abort();
         }
