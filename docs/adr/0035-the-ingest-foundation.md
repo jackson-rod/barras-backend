@@ -1,4 +1,4 @@
-# ADR-0034: The ingest foundation
+# ADR-0035: The ingest foundation
 
 Status: Proposed
 Date: 2026-12-12

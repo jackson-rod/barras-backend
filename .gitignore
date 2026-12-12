@@ -4,3 +4,8 @@ target/
 !.env.example
 .DS_Store
 lcov.info
+.metrics/
+/tools/quality/.venv/
+/tools/quality/.cache/
+/.claude/settings.local.json
+/.claude/worktrees/

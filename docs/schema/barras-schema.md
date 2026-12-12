@@ -205,7 +205,7 @@ The messages of each conversation. Columns are defined in this module's spec.
 
 ### ingest_runs
 
-A record of each ingestion job run: one row per try of a scheduled job's slot, and one per connection of a feed. `barras-ingest`'s runner writes it when the run starts and again when it ends. A daily job, `prune_ingest_runs`, deletes the runs that started more than 90 days ago ([ADR-0034](../adr/0034-the-ingest-foundation.md)).
+A record of each ingestion job run: one row per try of a scheduled job's slot, and one per connection of a feed. `barras-ingest`'s runner writes it when the run starts and again when it ends. A daily job, `prune_ingest_runs`, deletes the runs that started more than 90 days ago ([ADR-0035](../adr/0035-the-ingest-foundation.md)).
 
 | Column | Type | Notes |
 | --- | --- | --- |
