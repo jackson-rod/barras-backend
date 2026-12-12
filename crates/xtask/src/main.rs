@@ -67,7 +67,7 @@ fn check_current_branch() -> Problems {
 fn check_commit_file(file: &str) -> Problems {
     let raw =
         std::fs::read_to_string(file).map_err(|e| vec![format!("could not read {file}: {e}")])?;
-    git_rules::check_commit_message(&git_rules::strip_git_noise(&raw)).map_err(|e| vec![e])
+    git_rules::check_commit_file(&raw).map_err(|e| vec![e])
 }
 
 /// The title on the first line, a blank line, then the description: a squash merge turns

@@ -4,7 +4,7 @@ use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsStr;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use regex::Regex;
 
@@ -64,7 +64,11 @@ pub fn check_adrs(adr_dir: &Path) -> Result<Vec<String>, XtaskError> {
     let name_rule = pattern(r"^(\d{4})-[a-z0-9]+(-[a-z0-9]+)*\.md$")?;
     let status_rule = pattern(r"^Status: (Proposed|Accepted|Superseded by ADR-(\d{4}))$")?;
     let link_rule = pattern(r"\((\d{4}-[^()\s]+\.md)\)")?;
-    let index = read(&adr_dir.join(README))?;
+    // The loop below reports a README.md that is not a regular file, which is never read.
+    let index = match kind_at(adr_dir, Path::new(README))? {
+        Some(kind) if kind != EntryKind::File => String::new(),
+        _ => read(&adr_dir.join(README))?,
+    };
     let mut problems = Vec::new();
     let mut files = Vec::new();
     let mut numbers = BTreeSet::new();
@@ -193,46 +197,77 @@ pub fn check_modules(modules_dir: &Path) -> Result<Vec<String>, XtaskError> {
         if !name_rule.is_match(&module) {
             problems.push(format!("{module}: name must be snake_case"));
         }
-        for required in ["README.md", "src/lib.rs", "src/domain/errors.rs"] {
-            if !root.join(required).is_file() {
-                problems.push(format!("{module}: {required} is missing"));
-            }
+        for file in ["README.md", "src/lib.rs", "src/domain/errors.rs"] {
+            problems.extend(file_problem(&module, &root, file)?);
         }
-        for required in ["src/ports", "src/application"] {
-            let dir = root.join(required);
-            if !dir.is_dir() {
-                problems.push(format!("{module}: {required} is missing"));
-            } else if !entries(&dir)?
-                .iter()
-                .any(|(file, kind)| *kind != EntryKind::Folder && file.ends_with(".rs"))
-            {
-                // git does not track an empty folder: it would pass here and fail in CI.
-                problems.push(format!("{module}: {required} has no .rs file"));
-            }
+        for folder in ["src/ports", "src/application", "src/domain"] {
+            problems.extend(folder_problem(&module, &root, folder)?);
         }
-        for file in files_without_tests(&root)? {
-            problems.push(format!("{module}: {} has no tests", file.display()));
-        }
+        problems.extend(source_problems(&module, &root)?);
     }
     Ok(problems)
 }
 
-/// Each `.rs` file under `src/application` and `src/domain` of the module at `root`, at any
-/// depth, that must hold tests and holds no `#[cfg(test)]`, named from `root`.
-fn files_without_tests(root: &Path) -> Result<Vec<PathBuf>, XtaskError> {
-    let mut found = Vec::new();
+/// The problem of the required file `file` of the module at `root`, which must be a regular
+/// file. A link in its place is never followed.
+fn file_problem(module: &str, root: &Path, file: &str) -> Result<Option<String>, XtaskError> {
+    Ok(match kind_at(root, Path::new(file))? {
+        Some(EntryKind::File) => None,
+        None | Some(EntryKind::Folder) => Some(format!("{module}: {file} is missing")),
+        Some(kind) => Some(not_a_regular_file(module, file, kind)),
+    })
+}
+
+/// The problem of `folder` of the module at `root`. `src/ports` and `src/application` must be
+/// folders that hold a `.rs` file; `src/domain`, whose `errors.rs` is required, must be a
+/// folder when it exists. A link in its place is never followed: it could lead the check to
+/// any folder, outside the repository too.
+fn folder_problem(module: &str, root: &Path, folder: &str) -> Result<Option<String>, XtaskError> {
+    let required = folder != "src/domain";
+    let problem = match kind_at(root, Path::new(folder))? {
+        Some(EntryKind::Folder) if required && !holds_a_source(&root.join(folder))? => {
+            // git does not track an empty folder: it would pass here and fail in CI.
+            format!("{module}: {folder} has no .rs file")
+        }
+        Some(EntryKind::Folder) => return Ok(None),
+        None | Some(EntryKind::File) if required => format!("{module}: {folder} is missing"),
+        None | Some(EntryKind::File) => return Ok(None),
+        Some(kind) => {
+            let path = format!("{module}/{folder}");
+            format!("{path:?}: must be a folder, not {}", described(kind))
+        }
+    };
+    Ok(Some(problem))
+}
+
+fn holds_a_source(folder: &Path) -> Result<bool, XtaskError> {
+    Ok(entries(folder)?
+        .iter()
+        .any(|(file, kind)| *kind != EntryKind::Folder && file.ends_with(".rs")))
+}
+
+/// The problem of each `.rs` source under `src/application` and `src/domain` of the module at
+/// `root`, at any depth, that must hold tests: one that holds no `#[cfg(test)]`, and one that
+/// is not a regular file. That one is never read: a symlink, which git keeps, could point at
+/// any file outside the repository or at a device that never ends.
+fn source_problems(module: &str, root: &Path) -> Result<Vec<String>, XtaskError> {
+    let mut problems = Vec::new();
     for folder in ["src/application", "src/domain"] {
-        if !root.join(folder).is_dir() {
+        // A start folder that is not a folder is `folder_problem`'s to report.
+        if kind_at(root, Path::new(folder))? != Some(EntryKind::Folder) {
             continue;
         }
         let walked = walk(root, Path::new(folder), is_searched)?;
         for entry in walked.into_iter().filter(needs_tests) {
-            if !read(&root.join(&entry.path))?.contains("#[cfg(test)]") {
-                found.push(entry.path);
+            let path = entry.path.to_string_lossy();
+            if entry.kind != EntryKind::File {
+                problems.push(not_a_regular_file(module, &path, entry.kind));
+            } else if !read(&root.join(&entry.path))?.contains("#[cfg(test)]") {
+                problems.push(format!("{module}: {path} has no tests"));
             }
         }
     }
-    Ok(found)
+    Ok(problems)
 }
 
 /// Whether the walk enters `folder`; it never enters a symlink. A `tests` folder holds test code
@@ -481,6 +516,22 @@ mod tests {
         );
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn an_index_that_is_a_link_is_refused_and_never_read() {
+        // Read, a link to /dev/zero would never end.
+        let dir = tempfile::tempdir().unwrap();
+        write(dir.path(), "0001-a.md", &adr(1, "A"));
+        std::os::unix::fs::symlink("/dev/zero", dir.path().join("README.md")).unwrap();
+        assert_eq!(
+            check_adrs(dir.path()).unwrap(),
+            [
+                "0001-a.md is not listed in README.md",
+                "\"docs/adr/README.md\": must be a regular file, not a symlink",
+            ]
+        );
+    }
+
     #[test]
     fn module_violations_are_reported() {
         let dir = tempfile::tempdir().unwrap();
@@ -601,6 +652,60 @@ mod tests {
         )
         .unwrap();
         assert_eq!(check_modules(root).unwrap(), Vec::<String>::new());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_source_that_is_a_link_is_reported_and_never_read() {
+        // Read, a link to /dev/zero would never end, and one to a file outside the repository
+        // would be checked in its place.
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        module(root, "capital");
+        write(
+            root,
+            "capital/src/domain/tested.rs",
+            "#[cfg(test)]\nmod tests {}\n",
+        );
+        std::os::unix::fs::symlink("/dev/zero", root.join("capital/src/domain/zero.rs")).unwrap();
+        std::os::unix::fs::symlink("tested.rs", root.join("capital/src/domain/again.rs")).unwrap();
+        assert_eq!(
+            check_modules(root).unwrap(),
+            [
+                "\"capital/src/domain/again.rs\": must be a regular file, not a symlink",
+                "\"capital/src/domain/zero.rs\": must be a regular file, not a symlink",
+            ]
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_required_folder_or_file_that_is_a_link_is_reported_and_not_followed() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let elsewhere = tempfile::tempdir().unwrap();
+        write(elsewhere.path(), "errors.rs", "");
+        write(elsewhere.path(), "untested.rs", "fn f() {}\n");
+        module(root, "capital");
+        fs::remove_dir_all(root.join("capital/src/domain")).unwrap();
+        fs::remove_dir_all(root.join("capital/src/application")).unwrap();
+        fs::remove_file(root.join("capital/README.md")).unwrap();
+        for link in ["src/domain", "src/application"] {
+            std::os::unix::fs::symlink(elsewhere.path(), root.join("capital").join(link)).unwrap();
+        }
+        std::os::unix::fs::symlink(
+            root.join("capital/src/lib.rs"),
+            root.join("capital/README.md"),
+        )
+        .unwrap();
+        assert_eq!(
+            check_modules(root).unwrap(),
+            [
+                "\"capital/README.md\": must be a regular file, not a symlink",
+                "\"capital/src/application\": must be a folder, not a symlink",
+                "\"capital/src/domain\": must be a folder, not a symlink",
+            ]
+        );
     }
 
     #[test]

@@ -65,9 +65,21 @@ fn a_trailer_with_a_space_before_its_colon_a_quoted_one_and_made_with_fail() {
 }
 
 #[test]
-fn a_marker_in_a_comment_git_drops_is_not_part_of_the_message() {
+fn a_marker_on_a_comment_line_fails_since_git_commit_m_keeps_the_line() {
     let (code, stderr) = check_commit_msg(
         "docs(BAR-3): fix a typo in the readme\n\n# [skip ci] would skip the run\n",
     );
+    assert_eq!(code, Some(1), "{stderr}");
+    assert!(stderr.contains("no skip-CI marker rule"), "{stderr}");
+}
+
+#[test]
+fn a_marker_in_the_diff_below_the_scissors_line_is_not_read() {
+    let (code, stderr) = check_commit_msg(concat!(
+        "docs(BAR-3): fix a typo in the readme\n",
+        "# ------------------------ >8 ------------------------\n",
+        "# Do not modify or remove the line above.\n",
+        "+    \"[skip ci]\",\n",
+    ));
     assert_eq!(code, Some(0), "{stderr}");
 }
