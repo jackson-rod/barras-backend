@@ -71,7 +71,9 @@ fn wait_before_retry(tries: u32, error: &ProviderError, jitter: &dyn Jitter) -> 
         ProviderError::RateLimited {
             retry_after: Some(wait),
         } => (*wait <= LONGEST_RETRY_AFTER).then_some(*wait),
-        ProviderError::Rejected { .. } | ProviderError::UnexpectedResponse(_) => None,
+        ProviderError::Rejected { .. }
+        | ProviderError::UnexpectedResponse(_)
+        | ProviderError::InsecureOrigin => None,
     }
 }
 

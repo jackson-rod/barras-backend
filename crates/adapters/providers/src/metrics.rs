@@ -84,7 +84,6 @@ pub(crate) struct Series {
 impl Series {
     /// Counts and times an attempt that took `took` and failed with `failure`, or succeeded.
     pub(crate) fn observe(&self, failure: Option<&ProviderError>, took: Duration) {
-        self.duration.observe(took.as_secs_f64());
         let outcome = match failure {
             None => &self.succeeded,
             Some(ProviderError::Timeout(_)) => &self.timeout,
@@ -92,7 +91,10 @@ impl Series {
             Some(ProviderError::RateLimited { .. }) => &self.rate_limited,
             Some(ProviderError::Rejected { .. }) => &self.rejected,
             Some(ProviderError::UnexpectedResponse(_)) => &self.unexpected_response,
+            // Refused before it was sent: no attempt, so nothing to count.
+            Some(ProviderError::InsecureOrigin) => return,
         };
+        self.duration.observe(took.as_secs_f64());
         outcome.inc();
     }
 }
@@ -193,6 +195,32 @@ mod tests {
         }
         let durations = metrics.durations.with_label_values(&["sample"]);
         assert_eq!(durations.get_sample_count(), 7);
+    }
+
+    #[test]
+    fn a_request_refused_before_it_was_sent_counts_nothing() {
+        let registry = Registry::new();
+        let metrics = ProviderMetrics::register(&registry).unwrap();
+        let series = metrics.of("sample").unwrap();
+
+        series.observe(Some(&ProviderError::InsecureOrigin), Duration::ZERO);
+
+        for outcome in [
+            "succeeded",
+            "timeout",
+            "unavailable",
+            "rate_limited",
+            "rejected",
+            "unexpected_response",
+        ] {
+            assert_eq!(
+                requests(&registry, outcome).as_deref(),
+                Some("0"),
+                "{outcome}"
+            );
+        }
+        let durations = metrics.durations.with_label_values(&["sample"]);
+        assert_eq!(durations.get_sample_count(), 0);
     }
 
     #[test]

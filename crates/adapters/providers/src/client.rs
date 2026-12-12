@@ -12,7 +12,7 @@ use rustls_platform_verifier::BuilderVerifierExt;
 use serde::de::DeserializeOwned;
 use serde_json::error::Category;
 use thiserror::Error;
-use url::Url;
+use url::{Host, Url};
 
 use crate::error::{Cause, Kind, ProviderError, error_of_status};
 use crate::metrics::{ProviderMetrics, Series};
@@ -51,6 +51,9 @@ impl Default for ClientSettings {
 /// - HTTP/1.1 over rustls, on `ring`, with the operating system's root certificates;
 /// - the timeouts of its [`ClientSettings`];
 /// - the user agent `barras-ingest/<version>`;
+/// - only `https` URLs, or `http` ones on a loopback host, as a recorded source's: any other is
+///   refused before a request, since plain HTTP would carry the request, a key in its query
+///   included, in the clear;
 /// - no proxy, since a proxy would come from the environment, which only `barras-bootstrap` reads;
 /// - no redirect followed, so that a request goes only where its provider sends it, and a redirect
 ///   is an answer the adapter cannot read;
@@ -99,8 +102,12 @@ impl ProviderClient {
     }
 
     /// Gets `url` and reads its body as a JSON document of the type `T`, making the attempts the
-    /// template allows.
+    /// template allows. A URL that is not `https`, nor `http` on a loopback host, is refused
+    /// before any attempt.
     pub async fn get_json<T: DeserializeOwned>(&self, url: &Url) -> Result<T, ProviderError> {
+        if !is_allowed_origin(url) {
+            return Err(ProviderError::InsecureOrigin);
+        }
         retrying(self.provider, &RandomJitter, || {
             self.attempt(url, json::<T>)
         })
@@ -195,9 +202,9 @@ pub enum BuildError {
         /// The name.
         provider: &'static str,
     },
-    /// The base URL the provider was given is not an `http` or `https` URL with a host. The
-    /// sentence does not quote it, since a URL can hold a key.
-    #[error("the base URL of the provider `{provider}` is not an http or https URL with a host")]
+    /// The base URL the provider was given is not an `https` URL, nor an `http` one on a loopback
+    /// host. The sentence does not quote it, since a URL can hold a key.
+    #[error("the base URL of the provider `{provider}` is not https, nor http on a loopback host")]
     BaseUrl {
         /// The provider's name.
         provider: &'static str,
@@ -222,6 +229,18 @@ fn tls_configuration() -> Result<ClientConfig, rustls::Error> {
         .with_no_client_auth();
     configuration.alpn_protocols = vec![b"http/1.1".to_vec()];
     Ok(configuration)
+}
+
+/// Whether a request may go to `url`: an `https` URL, or an `http` one whose host is loopback
+/// (`127.0.0.0/8`, `::1` or `localhost`), as a recorded source's is.
+pub(crate) fn is_allowed_origin(url: &Url) -> bool {
+    match (url.scheme(), url.host()) {
+        ("https", Some(_)) => true,
+        ("http", Some(Host::Ipv4(address))) => address.is_loopback(),
+        ("http", Some(Host::Ipv6(address))) => address.is_loopback(),
+        ("http", Some(Host::Domain(domain))) => domain == "localhost",
+        _ => false,
+    }
 }
 
 /// Reads `body` as a JSON document of the type `T`. A failure keeps where in the body it happened,
@@ -253,7 +272,7 @@ fn is_snake_case(name: &str) -> bool {
 mod tests {
     use std::net::Ipv4Addr;
 
-    use prometheus::Registry;
+    use prometheus::{Encoder as _, Registry, TextEncoder};
     use serde::Deserialize;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::TcpListener;
@@ -374,6 +393,65 @@ mod tests {
             format!("barras-ingest/{}", env!("CARGO_PKG_VERSION"))
         );
         assert!(document.items.is_empty());
+    }
+
+    #[test]
+    fn a_request_may_go_to_an_https_url_or_an_http_one_on_a_loopback_host() {
+        for allowed in [
+            "https://example.com/v1/items?page=1",
+            "https://127.0.0.1/",
+            "http://127.0.0.1:8080/v1/items?page=1",
+            "http://127.1.2.3/",
+            "http://[::1]:8080/",
+            "http://localhost:8080/",
+            "http://LOCALHOST/",
+        ] {
+            assert!(
+                is_allowed_origin(&Url::parse(allowed).unwrap()),
+                "{allowed}"
+            );
+        }
+        for refused in [
+            "http://example.com/",
+            "http://192.0.2.1/",
+            "http://[2001:db8::1]/",
+            "http://localhost.example.com/",
+            "http://127.0.0.1.example.com/",
+            "ftp://127.0.0.1/",
+            "ws://localhost/",
+            "file:///tmp/sample",
+            "mailto:sample@example.com",
+        ] {
+            assert!(
+                !is_allowed_origin(&Url::parse(refused).unwrap()),
+                "{refused}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn a_plain_http_url_off_the_loopback_host_is_refused_before_any_attempt() {
+        let registry = Registry::new();
+        let metrics = ProviderMetrics::register(&registry).unwrap();
+        let client = ProviderClient::new("sample", ClientSettings::default(), &metrics).unwrap();
+        let url = Url::parse("http://provider.invalid/v1/items?key=s3cr3t").unwrap();
+
+        let error = client.get_json::<Document>(&url).await.unwrap_err();
+
+        assert_eq!(error.code(), "PROVIDER_INSECURE_ORIGIN");
+        assert_eq!(
+            error.to_string(),
+            "the request was not sent: its URL is not https, nor http on a loopback host"
+        );
+        let mut text = Vec::new();
+        TextEncoder::new()
+            .encode(&registry.gather(), &mut text)
+            .unwrap();
+        let text = String::from_utf8(text).unwrap();
+        assert!(
+            text.contains("provider_request_seconds_count{provider=\"sample\"} 0"),
+            "{text}"
+        );
     }
 
     #[tokio::test]

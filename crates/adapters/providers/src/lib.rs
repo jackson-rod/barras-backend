@@ -5,14 +5,16 @@
 //!   operating system's root certificates; a connect timeout of 2 seconds and a request timeout of
 //!   10 seconds unless the provider sets its own ([`ClientSettings`]); the user agent
 //!   `barras-ingest/<version>`, naming no person and no company; no proxy; no redirect followed;
-//!   a body of at most 8 MiB.
+//!   a body of at most 8 MiB; only `https` URLs, or `http` ones on a loopback host, as a recorded
+//!   source's.
 //! - Every request is a GET, so idempotent, and is made again after a timeout, a connection error,
 //!   a 5xx or a 429: at most three attempts in all, each after a wait of full jitter up to 250 ms,
 //!   doubled for each retry. A 429's `Retry-After` is waited for up to 30 seconds; a longer one
 //!   goes back to the caller at once.
 //! - [`ProviderError`] says why a request failed, with a stable code: `PROVIDER_TIMEOUT`,
-//!   `PROVIDER_UNAVAILABLE`, `PROVIDER_RATE_LIMITED`, `PROVIDER_REJECTED` or
-//!   `PROVIDER_UNEXPECTED_RESPONSE`. Its sentence quotes no body, no query and no header.
+//!   `PROVIDER_UNAVAILABLE`, `PROVIDER_RATE_LIMITED`, `PROVIDER_REJECTED`,
+//!   `PROVIDER_UNEXPECTED_RESPONSE` or `PROVIDER_INSECURE_ORIGIN`. Its sentence quotes no body, no
+//!   query, no header and no URL.
 //! - Each provider declares the [`Attribution`] its source requires.
 //! - The metrics live in the registry the composition root hands in ([`ProviderMetrics`]):
 //!   `provider_requests_total`, by provider and outcome, and `provider_request_seconds`, by

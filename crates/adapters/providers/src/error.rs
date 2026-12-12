@@ -36,6 +36,10 @@ pub enum ProviderError {
     /// over the limit, or one that is not the document expected.
     #[error("the provider answered what the adapter cannot read")]
     UnexpectedResponse(#[source] Cause),
+    /// The URL is not `https`, nor `http` on a loopback host: refused before any attempt, since
+    /// plain HTTP would carry the request, a key in its query included, in the clear.
+    #[error("the request was not sent: its URL is not https, nor http on a loopback host")]
+    InsecureOrigin,
 }
 
 impl ProviderError {
@@ -48,6 +52,7 @@ impl ProviderError {
             Self::RateLimited { .. } => "PROVIDER_RATE_LIMITED",
             Self::Rejected { .. } => "PROVIDER_REJECTED",
             Self::UnexpectedResponse(_) => "PROVIDER_UNEXPECTED_RESPONSE",
+            Self::InsecureOrigin => "PROVIDER_INSECURE_ORIGIN",
         }
     }
 }
@@ -294,6 +299,7 @@ mod tests {
             ProviderError::RateLimited { retry_after: None },
             ProviderError::Rejected { status: 404 },
             ProviderError::UnexpectedResponse(Cause::new(Kind::CutShort)),
+            ProviderError::InsecureOrigin,
         ]
         .map(|error| error.code());
 
@@ -305,6 +311,7 @@ mod tests {
                 "PROVIDER_RATE_LIMITED",
                 "PROVIDER_REJECTED",
                 "PROVIDER_UNEXPECTED_RESPONSE",
+                "PROVIDER_INSECURE_ORIGIN",
             ]
         );
     }
@@ -350,6 +357,7 @@ mod tests {
             },
             ProviderError::Rejected { status: 404 },
             ProviderError::UnexpectedResponse(Cause::new(Kind::TooLarge(1024))),
+            ProviderError::InsecureOrigin,
         ]
         .map(|error| chain(&error));
 
@@ -362,6 +370,7 @@ mod tests {
                 "the provider refused the request with the status 404",
                 "the provider answered what the adapter cannot read: the body is longer than 1024 \
                  bytes",
+                "the request was not sent: its URL is not https, nor http on a loopback host",
             ]
         );
     }

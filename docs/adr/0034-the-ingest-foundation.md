@@ -88,6 +88,7 @@ Date: 2026-12-12
 - `ProviderClient` is the template's HTTP client: reqwest without default features, HTTP/1.1 alone, over rustls on `ring` with the operating system's root certificates (`rustls-platform-verifier`). No OpenSSL, and no HTTP/2, so no release build takes `h2`.
 - `ClientSettings` gives a connect timeout of 2 seconds, a request timeout of 10 seconds and a body of at most 8 MiB, unless the provider sets its own.
 - The user agent is `barras-ingest/<version>`. No proxy is read from the environment. `rustls-platform-verifier` reads the roots where the system keeps them: on Linux where OpenSSL would, `SSL_CERT_FILE` and `SSL_CERT_DIR` included. No redirect is followed: a redirect is an unexpected response.
+- A request goes only to an `https` URL, or to an `http` one whose host is loopback (`127.0.0.0/8`, `::1` or `localhost`), as a recorded source's is. Any other URL is refused before a request, with `InsecureOrigin`, and makes no attempt: plain HTTP would carry the request, a key in its query included, in the clear.
 - Every request is a GET, so idempotent. It is made again after a timeout, a connection error, a 5xx or a 429: at most three attempts in all, each retry after a wait of full jitter, from 250 ms and doubling.
 - A 429's `Retry-After`, in seconds or as an HTTP date, is waited for when it is 30 seconds or less. A longer one goes back to the caller at once. Any other 4xx, and an unexpected response, are not retried.
 - `ProviderError` says why a request failed, with a stable code:
@@ -95,12 +96,13 @@ Date: 2026-12-12
   - `Unavailable`, `PROVIDER_UNAVAILABLE`: the connection failed, the exchange broke off, or the source answered 5xx;
   - `RateLimited { retry_after }`, `PROVIDER_RATE_LIMITED`: a 429;
   - `Rejected { status }`, `PROVIDER_REJECTED`: any other 4xx;
-  - `UnexpectedResponse`, `PROVIDER_UNEXPECTED_RESPONSE`: a redirect or another status, a body over the limit, not JSON, or not the document.
-- Its sentence quotes no body, no query and no header. Its source, `Cause`, says what lay behind it in the adapter's words, and never keeps reqwest's or serde_json's text. A JSON error keeps its line and column alone.
+  - `UnexpectedResponse`, `PROVIDER_UNEXPECTED_RESPONSE`: a redirect or another status, a body over the limit, not JSON, or not the document;
+  - `InsecureOrigin`, `PROVIDER_INSECURE_ORIGIN`: a URL that is not `https`, nor `http` on a loopback host. It is never retried.
+- Its sentence quotes no body, no query, no header and no URL. Its source, `Cause`, says what lay behind it in the adapter's words, and never keeps reqwest's or serde_json's text. A JSON error keeps its line and column alone.
 - Each provider declares the `Attribution` its source requires: the source, the text and the link.
-- `ProviderMetrics::register` puts their metrics in the registry the composition root hands in: `provider_requests_total`, by `provider` and `outcome` (`succeeded`, `timeout`, `unavailable`, `rate_limited`, `rejected` or `unexpected_response`), and `provider_request_seconds`, by `provider`. Each attempt counts as a request.
+- `ProviderMetrics::register` puts their metrics in the registry the composition root hands in: `provider_requests_total`, by `provider` and `outcome` (`succeeded`, `timeout`, `unavailable`, `rate_limited`, `rejected` or `unexpected_response`), and `provider_request_seconds`, by `provider`. Each attempt counts as a request; a URL refused before a request counts none.
 - A provider's name is snake_case: `ProviderClient::new` refuses any other.
-- Behind the `testing` feature, `SampleProvider` reads one JSON document under a base URL. It shows the template's shape, for the tests. The binary wires no provider yet (spec §3.5).
+- Behind the `testing` feature, `SampleProvider` reads one JSON document under a base URL. It shows the template's shape, for the tests. It refuses a base URL that is not `https`, nor `http` on a loopback host, with `BuildError::BaseUrl`, whose sentence quotes no URL; its `Debug` names the source's host alone, since a URL's user, path and query can hold a key. The binary wires no provider yet (spec §3.5).
 
 ### The contract harness
 
