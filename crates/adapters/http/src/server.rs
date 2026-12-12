@@ -1,7 +1,8 @@
 //! Serving the apps on TCP listeners until the shutdown future resolves, then answering the
 //! requests in flight before returning, for ten seconds at most (spec §8.3; appendix A.6 of the
-//! plan). Every request is handed the address of its peer, `ConnectInfo<SocketAddr>`, by which
-//! the realtime gateway's rate limit counts connections (BAR-5 spec §6.1).
+//! plan). Every request is handed the address of its peer, `ConnectInfo<SocketAddr>`, which the
+//! app's middleware replaces with the client's behind proxies, and by which the realtime
+//! gateway's rate limit counts connections (BAR-5 spec §6.1; BAR-12 spec §3.5).
 
 use std::error::Error;
 use std::fmt;
@@ -110,7 +111,8 @@ async fn serve(
         let _ = began.send(());
     };
     // axum's future answers `Ok` once `shutdown` resolved and every connection is closed. A
-    // handler that extracts `ConnectInfo` without it would answer `INTERNAL_ERROR`.
+    // handler that extracts `ConnectInfo` without it would answer `INTERNAL_ERROR`. It is inserted
+    // before the app's middleware runs, so that the middleware can replace it with the client's.
     let peers = router.into_make_service_with_connect_info::<SocketAddr>();
     let mut serving = pin!(
         axum::serve(tcp, peers)

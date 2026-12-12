@@ -4,7 +4,8 @@
 //! id, is logged and counted under the route's path, and survives the request's time limit, even
 //! when `Accept-Encoding` refuses every encoding (plan, refinement 2). In process: what is not an
 //! upgrade gets an envelope, only GET and HEAD reach the route, and the route guard lets it
-//! through. On a socket and in process, its handler is handed the peer's address. And `build`
+//! through. On a socket and in process, its handler is handed the client's address: the peer's,
+//! or behind proxies the one their `X-Forwarded-For` gives (BAR-12 spec §3.5). And `build`
 //! refuses an app that cannot serve it as one route under `/api/v1`, with no parameter, beside the
 //! documented ones.
 
@@ -28,7 +29,7 @@ use tracing::Level;
 use super::support::{assert_error, fixture_metrics, fixture_routes, logged_json};
 use crate::middleware::REQUEST_TIME_LIMIT;
 use crate::testing::{TestClient, TestRequest};
-use crate::{ApiError, HttpApp, Metrics, RealtimeDescription, bind, serve_api};
+use crate::{ApiError, HttpApp, Metrics, ProxyHops, RealtimeDescription, bind, serve_api};
 
 /// Where the realtime gateway's route is served.
 const DOOR: &str = "/api/v1/realtime";
@@ -98,7 +99,7 @@ async fn reached() -> Response {
     ([(REACHED, "yes")], StatusCode::OK).into_response()
 }
 
-/// A door that answers with the peer's address it is handed, by which the gateway's rate limit
+/// A door that answers with the client's address it is handed, by which the gateway's rate limit
 /// counts connections (spec §6.1).
 async fn peer(ConnectInfo(peer): ConnectInfo<SocketAddr>) -> Response {
     ([(PEER, peer.to_string())], StatusCode::OK).into_response()
@@ -127,6 +128,16 @@ fn app_with_door(metrics: Metrics) -> HttpApp {
 /// The fixture app, with the door of [`peer`].
 fn app_with_peer_door() -> HttpApp {
     HttpApp::builder(fixture_metrics())
+        .routes(fixture_routes())
+        .realtime(get(peer), Vec::new(), described_at(DOOR))
+        .build()
+        .unwrap()
+}
+
+/// The fixture app, with the door of [`peer`], behind `hops` proxies.
+fn app_with_peer_door_behind(hops: u8) -> HttpApp {
+    HttpApp::builder(fixture_metrics())
+        .proxy_hops(ProxyHops::new(hops).unwrap())
         .routes(fixture_routes())
         .realtime(get(peer), Vec::new(), described_at(DOOR))
         .build()
@@ -343,6 +354,49 @@ async fn in_process_the_door_is_handed_the_loopback_address() {
     let response = client.get(DOOR).await;
 
     assert_eq!(response.status, 200);
+    assert_eq!(response.header(PEER), Some("127.0.0.1:0"));
+}
+
+#[tokio::test]
+async fn on_a_socket_behind_a_proxy_the_door_is_handed_the_address_it_forwards() {
+    let addr = served(app_with_peer_door_behind(1)).await;
+
+    let (_stream, head) = exchange(
+        addr,
+        &format!(
+            "GET {DOOR} HTTP/1.1\r\nHost: barras\r\n\
+             X-Forwarded-For: 198.51.100.1, 203.0.113.7\r\n\r\n"
+        ),
+    )
+    .await;
+
+    assert!(head.starts_with("HTTP/1.1 200 OK\r\n"), "{head}");
+    assert!(
+        head.contains(&format!("\r\n{PEER}: 203.0.113.7:0\r\n")),
+        "{head}"
+    );
+}
+
+#[tokio::test]
+async fn in_process_behind_a_proxy_the_door_is_handed_the_address_it_forwards() {
+    let client = TestClient::new(&app_with_peer_door_behind(2));
+    let forwarded = |list: &str| TestRequest::new("GET", DOOR).header("x-forwarded-for", list);
+
+    let behind_both = client.send(forwarded("2001:db8::7, 10.0.0.5")).await;
+    let missing_one = client.send(forwarded("10.0.0.5")).await;
+
+    assert_eq!(behind_both.header(PEER), Some("[2001:db8::7]:0"));
+    assert_eq!(missing_one.header(PEER), Some("127.0.0.1:0"));
+}
+
+#[tokio::test]
+async fn with_no_proxy_the_door_is_handed_the_peer_whatever_the_request_forwards() {
+    let client = TestClient::new(&app_with_peer_door());
+
+    let response = client
+        .send(TestRequest::new("GET", DOOR).header("x-forwarded-for", "203.0.113.7"))
+        .await;
+
     assert_eq!(response.header(PEER), Some("127.0.0.1:0"));
 }
 

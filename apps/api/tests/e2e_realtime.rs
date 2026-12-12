@@ -4,7 +4,8 @@
 //! the test's process on ports of `127.0.0.1`, with a verifier of the test's own, so that a
 //! session can authenticate; two such nodes share one Valkey, as a deployment's do. And the
 //! binary itself, as a real process, which refuses every token and closes every socket with 1001
-//! on SIGTERM.
+//! on SIGTERM. Behind proxies, the limit on upgrades counts the address their `X-Forwarded-For`
+//! gives, not the last proxy's (BAR-12 spec §3.5).
 //!
 //! The gateway closes every socket with 1013 until the node's subscription is up (plan,
 //! refinement 3), so a client tries again until it is let in. A client that joins without a
@@ -16,7 +17,7 @@ use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::sync::Arc;
 use std::time::Duration;
 
-use barras_adapter_http::bind;
+use barras_adapter_http::{ProxyHops, bind};
 use barras_adapter_redis::{EventId, EventLog, Tick, UserEvent, Valkey, ValkeyUrl};
 use barras_api::{Dependencies, RunError, build_app, serve};
 use barras_kernel::{Entitlements, FixedTokens, Principal, Role, UserId};
@@ -24,7 +25,7 @@ use barras_testkit::process::{
     RunningBinary, address_in, describe, is_listening, json_lines, text, with_example_values,
 };
 use barras_testkit::{
-    Close, ConnectError, Received, ValkeyContainer, WebSocketClient, closed_port,
+    Close, ConnectError, Received, Refusal, ValkeyContainer, WebSocketClient, closed_port,
 };
 use serde_json::{Value, json};
 use time::OffsetDateTime;
@@ -47,6 +48,10 @@ const TOKEN: &str = "token-of-alice";
 /// A free port of the loopback interface, which the system picks.
 const ANY_PORT: SocketAddr = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 0);
 
+/// Two clients behind the test's proxy, as its `X-Forwarded-For` gives them.
+const FIRST_CLIENT: &str = "203.0.113.7";
+const SECOND_CLIENT: &str = "198.51.100.9";
+
 /// A client of the container's Valkey, which the node and the test's producer share.
 fn valkey_of(container: &ValkeyContainer) -> Valkey {
     Valkey::new(&ValkeyUrl::parse(container.url()).unwrap()).unwrap()
@@ -64,6 +69,11 @@ struct Node {
 impl Node {
     /// Serves the app on `valkey`, with a verifier that knows [`TOKEN`] as `user`'s, for an hour.
     async fn start(valkey: &Valkey, user: UserId) -> Self {
+        Self::start_behind(valkey, user, ProxyHops::NONE).await
+    }
+
+    /// The same, behind `hops` proxies.
+    async fn start_behind(valkey: &Valkey, user: UserId, hops: ProxyHops) -> Self {
         let principal = Principal {
             user_id: user,
             role: Role::Trader,
@@ -73,6 +83,7 @@ impl Node {
         let dependencies = Dependencies {
             verifier: Arc::new(FixedTokens::new().with(TOKEN, principal)),
             valkey: Some(valkey.clone()),
+            proxy_hops: hops,
             ..Dependencies::offline().unwrap()
         };
         let app = build_app(dependencies).unwrap();
@@ -272,25 +283,59 @@ async fn ticks_reach_a_subscriber_at_most_one_a_second_and_always_the_newest() {
     node.stop().await;
 }
 
-#[tokio::test]
-async fn an_upgrade_storm_from_one_address_is_answered_429_rate_limited_with_retry_after() {
-    let container = ValkeyContainer::start().await;
-    let valkey = valkey_of(&container);
-    let node = Node::start(&valkey, UserId::generate()).await;
-
-    // 30 upgrades a minute are let in, counted in windows of Valkey's clock: the storm is refused
-    // by the 31st, or by the 61st when a window ends during it.
+/// Upgrades to `url` until one is refused, the `n`-th forwarded for the address
+/// `forwarded_for(n)` gives, if any: the clients let in, and the refusal. 30 upgrades a minute are
+/// let in, counted in windows of Valkey's clock, so the refusal comes by the 31st, or by the 61st
+/// when a window ends during the storm.
+async fn storm(
+    url: &str,
+    forwarded_for: impl Fn(usize) -> Option<String>,
+) -> (Vec<WebSocketClient>, Refusal) {
     let mut opened = Vec::new();
     let refusal = loop {
-        match WebSocketClient::try_connect(&node.url).await {
+        match upgrade(url, forwarded_for(opened.len()).as_deref()).await {
             Ok(client) => opened.push(client),
             Err(ConnectError::Refused(refusal)) => break refusal,
             Err(ConnectError::Failed(error)) => panic!("an upgrade failed: {error}"),
         }
         assert!(opened.len() <= 60, "{} upgrades were let in", opened.len());
     };
-
     assert!(opened.len() >= 30, "{} upgrades were let in", opened.len());
+    (opened, refusal)
+}
+
+/// An upgrade to `url`, forwarded for `client` when there is one.
+async fn upgrade(url: &str, client: Option<&str>) -> Result<WebSocketClient, ConnectError> {
+    let forwarded: Vec<_> = client
+        .map(|client| ("x-forwarded-for", client))
+        .into_iter()
+        .collect();
+    WebSocketClient::try_connect_with_headers(url, &forwarded).await
+}
+
+/// Whether `refusal` is the limit's: 429 `RATE_LIMITED`.
+fn is_rate_limited(refusal: &Refusal) -> bool {
+    let envelope: Value = serde_json::from_slice(&refusal.body).unwrap();
+    refusal.status == 429 && envelope["error"]["code"] == "RATE_LIMITED"
+}
+
+/// The status an upgrade got: 101 when it was let in.
+fn status_of(upgrade: &Result<WebSocketClient, ConnectError>) -> u16 {
+    match upgrade {
+        Ok(_) => 101,
+        Err(ConnectError::Refused(refusal)) => refusal.status,
+        Err(ConnectError::Failed(error)) => panic!("an upgrade failed: {error}"),
+    }
+}
+
+#[tokio::test]
+async fn an_upgrade_storm_from_one_address_is_answered_429_rate_limited_with_retry_after() {
+    let container = ValkeyContainer::start().await;
+    let valkey = valkey_of(&container);
+    let node = Node::start(&valkey, UserId::generate()).await;
+
+    let (opened, refusal) = storm(&node.url, |_| None).await;
+
     assert_eq!(refusal.status, 429);
     let retry_after: u64 = refusal.header("retry-after").unwrap().parse().unwrap();
     assert!((1..=60).contains(&retry_after), "{retry_after}");
@@ -311,11 +356,49 @@ async fn an_upgrade_storm_from_one_address_is_answered_429_rate_limited_with_ret
     node.stop().await;
 }
 
+/// Asserts that the gateway at `url`, behind one proxy, gives each forwarded address a budget of
+/// its own. The first client is refused before and after the second is let in, so that a window
+/// ending in between cannot pass for the second client's own budget.
+async fn assert_each_forwarded_address_has_a_budget_of_its_own(url: &str) {
+    let (_opened, refusal) = storm(url, |_| Some(FIRST_CLIENT.to_owned())).await;
+    let second = upgrade(url, Some(SECOND_CLIENT)).await;
+    let first_again = upgrade(url, Some(FIRST_CLIENT)).await;
+
+    assert!(is_rate_limited(&refusal), "{refusal:?}");
+    assert_eq!(status_of(&second), 101);
+    assert_eq!(status_of(&first_again), 429);
+}
+
+#[tokio::test]
+async fn behind_a_proxy_each_forwarded_address_has_a_budget_of_its_own() {
+    let container = ValkeyContainer::start().await;
+    let hops = ProxyHops::new(1).unwrap();
+    let node = Node::start_behind(&valkey_of(&container), UserId::generate(), hops).await;
+
+    assert_each_forwarded_address_has_a_budget_of_its_own(&node.url).await;
+
+    node.stop().await;
+}
+
+// Each upgrade is forwarded for an address of its own: were the header read, none would be
+// refused.
+#[tokio::test]
+async fn with_no_proxy_upgrades_forwarded_for_other_addresses_share_their_peer_s_budget() {
+    let container = ValkeyContainer::start().await;
+    let node = Node::start(&valkey_of(&container), UserId::generate()).await;
+
+    let (opened, refusal) = storm(&node.url, |n| Some(format!("10.0.0.{n}"))).await;
+
+    assert!(is_rate_limited(&refusal), "{refusal:?}");
+    drop(opened);
+    node.stop().await;
+}
+
 /// The binary with the values of `.env.example`, Valkey at `valkey`, both databases at a port
-/// where nothing listens, its logs in JSON and any free port for both addresses, once it logs
-/// where it listens; with its gateway's `ws://` URL. No test reaches the local services the file
-/// names.
-fn start_binary(valkey: &str) -> (RunningBinary, String) {
+/// where nothing listens, `proxy_hops` proxies in front, its logs in JSON and any free port for
+/// both addresses, once it logs where it listens; with its gateway's `ws://` URL. No test reaches
+/// the local services the file names.
+fn start_binary(valkey: &str, proxy_hops: u8) -> (RunningBinary, String) {
     let database = format!(
         "postgres://barras:barras@127.0.0.1:{}/barras",
         closed_port()
@@ -325,6 +408,7 @@ fn start_binary(valkey: &str) -> (RunningBinary, String) {
         .env("API_DATABASE_URL", &database)
         .env("API_DATABASE_READ_URL", &database)
         .env("API_VALKEY_URL", valkey)
+        .env("API_PROXY_HOPS", proxy_hops.to_string())
         .env("API_BIND_ADDR", "127.0.0.1:0")
         .env("API_INTERNAL_BIND_ADDR", "127.0.0.1:0")
         .spawn();
@@ -351,7 +435,7 @@ async fn refused(url: &str, token: &str) -> (Value, Close) {
 #[tokio::test]
 async fn the_binary_as_wired_refuses_every_token_with_close_4401() {
     let container = ValkeyContainer::start().await;
-    let (binary, url) = start_binary(container.url());
+    let (binary, url) = start_binary(container.url(), 0);
 
     let (refusal, close) = refused(&url, TOKEN).await;
     let output = binary.terminate(PATIENCE);
@@ -367,11 +451,23 @@ async fn the_binary_as_wired_refuses_every_token_with_close_4401() {
     );
 }
 
+// The binary reads the number of proxies from its configuration, as the wiring hands it in.
+#[tokio::test]
+async fn the_binary_behind_a_proxy_gives_each_forwarded_address_a_budget_of_its_own() {
+    let container = ValkeyContainer::start().await;
+    let (binary, url) = start_binary(container.url(), 1);
+
+    assert_each_forwarded_address_has_a_budget_of_its_own(&url).await;
+
+    let output = binary.terminate(PATIENCE);
+    assert_eq!(output.status.code(), Some(0), "{}", describe(&output));
+}
+
 #[tokio::test]
 async fn sigterm_closes_every_socket_of_the_binary_with_1001_and_it_exits_with_status_0() {
     const SOCKETS: usize = 5;
     let container = ValkeyContainer::start().await;
-    let (binary, url) = start_binary(container.url());
+    let (binary, url) = start_binary(container.url(), 0);
     // A refusal says the node's subscription is up, so the sockets after it are let in, and wait
     // for their first frame.
     let (_, close) = refused(&url, TOKEN).await;

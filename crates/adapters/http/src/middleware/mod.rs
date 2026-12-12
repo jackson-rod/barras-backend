@@ -1,5 +1,6 @@
 //! The middleware every public answer goes through, and the fallbacks it wraps.
 
+mod client_address;
 mod fallback;
 mod http_metrics;
 mod matched_route;
@@ -19,6 +20,7 @@ use tower_http::compression::CompressionLayer;
 use tower_http::compression::predicate::{NotForContentType, Predicate, SizeAbove};
 use tower_http::request_id::{PropagateRequestIdLayer, SetRequestIdLayer};
 
+pub use client_address::ProxyHops;
 #[cfg(any(test, feature = "testing"))]
 pub use matched_route::MatchedRoute;
 #[cfg(test)]
@@ -33,8 +35,8 @@ const BODY_LIMIT: usize = 1024 * 1024;
 const COMPRESS_FROM: u64 = 1024;
 
 /// `router` with its fallbacks, wrapped in the stack, outermost layer first, its answers
-/// recorded in `metrics`.
-pub(crate) fn wrap(router: Router, metrics: Metrics) -> Router {
+/// recorded in `metrics`, behind `proxy_hops` proxies.
+pub(crate) fn wrap(router: Router, metrics: Metrics, proxy_hops: ProxyHops) -> Router {
     router
         .fallback(fallback::route_not_found)
         // It patches only the routes registered before it, so it is the last routing call.
@@ -43,6 +45,11 @@ pub(crate) fn wrap(router: Router, metrics: Metrics) -> Router {
         // too. axum applies it inside each route, after routing, where the template is known.
         .layer(
             ServiceBuilder::new()
+                // First, so that no layer or handler ever reads the address of a proxy as the
+                // client's.
+                .layer(MapRequestLayer::new(client_address::with_client_address(
+                    proxy_hops,
+                )))
                 // The next layer keeps whatever id the header holds.
                 .layer(MapRequestLayer::new(request_id::drop_invalid_request_id))
                 .layer(SetRequestIdLayer::x_request_id(
