@@ -205,7 +205,21 @@ The messages of each conversation. Columns are defined in this module's spec.
 
 ### ingest_runs
 
-A record of each ingestion job run. Columns are defined by the ingest foundation ticket (F-06, BAR-6).
+A record of each ingestion job run: one row per try of a scheduled job's slot, and one per connection of a feed. `barras-ingest`'s runner writes it when the run starts and again when it ends. A daily job, `prune_ingest_runs`, deletes the runs that started more than 90 days ago ([ADR-0035](../adr/0035-the-ingest-foundation.md)).
+
+| Column | Type | Notes |
+| --- | --- | --- |
+| `id` | `uuid` | UUID v7, primary key |
+| `job` | `text` | the job's name: snake_case and stable, as its lock and its metrics name it |
+| `attempt` | `smallint` | 1 for the first try of a slot; each retry is a row of its own |
+| `slot` | `timestamptz` | the scheduled time this run serves; a feed's run serves the time it starts |
+| `started_at` | `timestamptz` | |
+| `finished_at` | `timestamptz`, null | null while it runs |
+| `outcome` | `text` | `running`, `succeeded`, `failed` or `interrupted`, with a CHECK rather than an enum type, since a value of an enum type can never be dropped |
+| `error_code` | `text`, null | the job's or the provider's stable code when it failed; never a message or a body |
+| `instance` | `uuid` | the id each process takes at start, to tell instances apart |
+
+Every column but `finished_at` and `error_code` is `NOT NULL`. The index `ingest_runs_job_started_at_idx` on `(job, started_at DESC)` serves the catch-up check, which reads a job's last success, and a job's history, newest first.
 
 ## Reference data and seeds
 

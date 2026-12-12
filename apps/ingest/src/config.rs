@@ -1,41 +1,91 @@
 //! The configuration of `barras-ingest`, read from the environment once, at start (spec §8.1).
 
 use std::net::SocketAddr;
+use std::num::NonZeroU32;
 
-use barras_bootstrap::{AppEnv, ConfigError, Environment, LogLevel};
+use barras_adapter_postgres::DatabaseUrl;
+use barras_bootstrap::{AppEnv, ConfigError, Environment, FromEnvValue, LogLevel, Secret};
 
 const APP_ENV: &str = "APP_ENV";
 const LOG_LEVEL: &str = "LOG_LEVEL";
 const INGEST_INTERNAL_BIND_ADDR: &str = "INGEST_INTERNAL_BIND_ADDR";
+const INGEST_DATABASE_URL: &str = "INGEST_DATABASE_URL";
+const INGEST_DATABASE_POOL_SIZE: &str = "INGEST_DATABASE_POOL_SIZE";
 
 /// Every setting of the binary. Each one is required: a default in code would be a second
-/// place where the configuration lives.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// place where the configuration lives. Its `Debug` shows no URL, since it holds a password.
+#[derive(Debug)]
 pub struct IngestConfig {
     /// Decides the format of the logs.
     pub env: AppEnv,
     pub log_level: LogLevel,
     /// The detail of the health probes, and the metrics.
     pub internal_bind_addr: SocketAddr,
+    /// The database the jobs keep their locks and their runs in (BAR-6 spec §4.5).
+    pub database_url: Secret<DatabaseUrlValue>,
+    /// The most connections its pool opens, for the runs' records and the readiness probe: the
+    /// lock of a job that runs keeps a connection of its own, out of the pool.
+    pub database_pool_size: NonZeroU32,
 }
 
 impl IngestConfig {
     /// Every variable the configuration reads, in the order it reads them.
-    pub const VARIABLES: &[&str] = &[APP_ENV, LOG_LEVEL, INGEST_INTERNAL_BIND_ADDR];
+    pub const VARIABLES: &[&str] = &[
+        APP_ENV,
+        LOG_LEVEL,
+        INGEST_INTERNAL_BIND_ADDR,
+        INGEST_DATABASE_URL,
+        INGEST_DATABASE_POOL_SIZE,
+    ];
 
     /// The configuration `env` holds, or every variable that is missing or not valid, at once.
     pub fn from_env(mut env: Environment) -> Result<Self, ConfigError> {
         let app_env = env.required(APP_ENV);
         let log_level = env.required(LOG_LEVEL);
         let internal_bind_addr = env.required(INGEST_INTERNAL_BIND_ADDR);
+        let database_url = env.required(INGEST_DATABASE_URL);
+        let database_pool_size = env.required(INGEST_DATABASE_POOL_SIZE);
         let config = (|| {
             Some(Self {
                 env: app_env?,
                 log_level: log_level?,
                 internal_bind_addr: internal_bind_addr?,
+                database_url: database_url?,
+                database_pool_size: database_pool_size?,
             })
         })();
         env.finish(config)
+    }
+}
+
+/// A database URL read from a variable, as the postgres adapter's rule accepts it, under the
+/// same rule as `barras-api`'s: it names its user, password, host, port and database, so that no
+/// part of it comes from anywhere else. The rule is the adapter's and the trait the start-up
+/// crate's, so a type of the binary joins the two; no app depends on another, so each has its
+/// own.
+///
+/// It keeps the adapter's URL, never the text it was read from, and has no `Debug`: both hold the
+/// password.
+pub struct DatabaseUrlValue(DatabaseUrl);
+
+impl DatabaseUrlValue {
+    /// The URL, for the adapter.
+    pub fn get(&self) -> &DatabaseUrl {
+        &self.0
+    }
+}
+
+impl FromEnvValue for DatabaseUrlValue {
+    // What the rule refuses besides a missing part too, so that a URL refused for one of those
+    // never seems to meet the line that names it.
+    const EXPECTED: &'static str = "a postgres:// URL that names its user, password, host, port \
+                                    and database, without a query string, an IPv6 address in \
+                                    brackets or several hosts";
+
+    fn from_env_value(raw: &str) -> Option<Self> {
+        // The trait answers only whether the text is a value, so the adapter's reason goes with
+        // the text: the problem line names the variable and what a value must look like.
+        DatabaseUrl::parse(raw).ok().map(Self)
     }
 }
 
@@ -44,6 +94,9 @@ mod tests {
     use barras_bootstrap::ProblemKind;
 
     use super::*;
+
+    /// What the tests keep secret; no output may show it.
+    const PASSWORD: &str = "hunter2-secret";
 
     fn summary(error: &ConfigError) -> Vec<(&'static str, ProblemKind)> {
         error
@@ -57,24 +110,47 @@ mod tests {
         text.parse().unwrap()
     }
 
-    #[test]
-    fn the_three_variables_are_read_into_their_types() {
-        let env = Environment::from_pairs([
+    fn database_url(host: &str) -> String {
+        format!("postgres://barras:{PASSWORD}@{host}/barras")
+    }
+
+    /// A whole configuration, every value valid, with `changed` over it.
+    fn environment(changed: &[(&'static str, &str)]) -> Environment {
+        let database = database_url("db.example:5432");
+        let valid = [
             ("APP_ENV", "production"),
             ("LOG_LEVEL", "debug"),
             ("INGEST_INTERNAL_BIND_ADDR", "[::1]:9081"),
-        ]);
+            ("INGEST_DATABASE_URL", database.as_str()),
+            ("INGEST_DATABASE_POOL_SIZE", "6"),
+        ];
+        let pairs: Vec<(&str, String)> = valid
+            .iter()
+            .chain(changed)
+            .map(|&(name, value)| (name, value.to_owned()))
+            .collect();
+        Environment::from_pairs(pairs)
+    }
 
-        let config = IngestConfig::from_env(env).unwrap();
+    #[test]
+    fn the_five_variables_are_read_into_their_types() {
+        let config = IngestConfig::from_env(environment(&[])).unwrap();
 
-        assert_eq!(
-            config,
-            IngestConfig {
-                env: AppEnv::Production,
-                log_level: LogLevel::Debug,
-                internal_bind_addr: address("[::1]:9081"),
-            }
-        );
+        assert_eq!(config.env, AppEnv::Production);
+        assert_eq!(config.log_level, LogLevel::Debug);
+        assert_eq!(config.internal_bind_addr, address("[::1]:9081"));
+        assert_eq!(config.database_pool_size.get(), 6);
+    }
+
+    #[test]
+    fn the_configuration_shows_no_url() {
+        let config = IngestConfig::from_env(environment(&[])).unwrap();
+
+        let shown = format!("{config:?}");
+
+        assert!(shown.contains("database_url: [redacted]"), "{shown}");
+        assert!(!shown.contains(PASSWORD), "{shown}");
+        assert!(!shown.contains("db.example"), "{shown}");
     }
 
     #[test]
@@ -90,31 +166,39 @@ mod tests {
         assert_eq!(summary(&error), every_variable);
         assert_eq!(
             IngestConfig::VARIABLES,
-            ["APP_ENV", "LOG_LEVEL", "INGEST_INTERNAL_BIND_ADDR"]
+            [
+                "APP_ENV",
+                "LOG_LEVEL",
+                "INGEST_INTERNAL_BIND_ADDR",
+                "INGEST_DATABASE_URL",
+                "INGEST_DATABASE_POOL_SIZE",
+            ]
         );
     }
 
     #[test]
     fn the_variables_of_barras_api_are_neither_needed_nor_read() {
-        let env = Environment::from_pairs([
-            ("APP_ENV", "local"),
-            ("LOG_LEVEL", "info"),
-            ("INGEST_INTERNAL_BIND_ADDR", "127.0.0.1:9081"),
-            // The API's internal port: a binary that read it by mistake would listen there.
-            ("API_INTERNAL_BIND_ADDR", "127.0.0.1:9080"),
+        let env = environment(&[
+            // Each one not valid: a binary that read one by mistake would refuse to start.
+            ("API_INTERNAL_BIND_ADDR", PASSWORD),
+            ("API_DATABASE_URL", PASSWORD),
+            ("API_DATABASE_POOL_SIZE", "0"),
         ]);
 
         let config = IngestConfig::from_env(env).unwrap();
 
-        assert_eq!(config.internal_bind_addr, address("127.0.0.1:9081"));
+        assert_eq!(config.internal_bind_addr, address("[::1]:9081"));
+        assert_eq!(config.database_pool_size.get(), 6);
     }
 
     #[test]
     fn every_value_that_is_not_valid_is_named_and_none_is_repeated() {
-        let env = Environment::from_pairs([
-            ("APP_ENV", "hunter2-secret"),
-            ("LOG_LEVEL", "info"),
-            ("INGEST_INTERNAL_BIND_ADDR", "hunter2-secret"),
+        let no_port = database_url("db.example");
+        let env = environment(&[
+            ("APP_ENV", PASSWORD),
+            ("INGEST_INTERNAL_BIND_ADDR", PASSWORD),
+            ("INGEST_DATABASE_URL", &no_port),
+            ("INGEST_DATABASE_POOL_SIZE", "0"),
         ]);
 
         let error = IngestConfig::from_env(env).unwrap_err();
@@ -123,9 +207,62 @@ mod tests {
             summary(&error),
             [
                 ("APP_ENV", ProblemKind::Invalid),
-                ("INGEST_INTERNAL_BIND_ADDR", ProblemKind::Invalid)
+                ("INGEST_INTERNAL_BIND_ADDR", ProblemKind::Invalid),
+                ("INGEST_DATABASE_URL", ProblemKind::Invalid),
+                ("INGEST_DATABASE_POOL_SIZE", ProblemKind::Invalid),
             ]
         );
-        assert!(!error.to_string().contains("hunter2"), "{error}");
+        for shown in [error.to_string(), format!("{error:?}")] {
+            assert!(!shown.contains("hunter2"), "{shown}");
+        }
+    }
+
+    #[test]
+    fn a_database_url_the_adapter_refuses_is_named_with_what_is_expected_and_never_shown() {
+        // The adapter's rule refuses each one for a reason of its own; the line is the same.
+        for refused in [
+            database_url("db.example"),
+            format!("postgres://barras@db.example:5432/barras?password={PASSWORD}"),
+            database_url("db.example:5432").replace("postgres://", "mysql://"),
+            format!("not a URL {PASSWORD}"),
+        ] {
+            let error = IngestConfig::from_env(environment(&[("INGEST_DATABASE_URL", &refused)]))
+                .unwrap_err();
+
+            assert_eq!(
+                error.to_string(),
+                "INGEST_DATABASE_URL is not valid: expected a postgres:// URL that names its \
+                 user, password, host, port and database, without a query string, an IPv6 \
+                 address in brackets or several hosts",
+                "{refused}"
+            );
+            assert!(!format!("{error:?}").contains("hunter2"), "{refused}");
+        }
+    }
+
+    #[test]
+    fn a_database_url_is_any_url_the_adapter_accepts() {
+        for accepted in [
+            database_url("127.0.0.1:5433"),
+            database_url("localhost:5432").replace("postgres://", "postgresql://"),
+            database_url("%2Fvar%2Frun%2Fpostgresql:5432"),
+        ] {
+            assert!(
+                DatabaseUrlValue::from_env_value(&accepted).is_some(),
+                "{accepted}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_pool_size_is_a_whole_number_from_one() {
+        for (size, read) in [("1", Some(1)), ("10", Some(10)), ("0", None), ("-1", None)] {
+            let config =
+                IngestConfig::from_env(environment(&[("INGEST_DATABASE_POOL_SIZE", size)]));
+
+            let size_read = config.ok().map(|config| config.database_pool_size.get());
+
+            assert_eq!(size_read, read, "{size}");
+        }
     }
 }

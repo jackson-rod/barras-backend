@@ -1,0 +1,9 @@
+{
+  "origin": "Written by hand for the sample job's end-to-end tests on 2026-12-12: the sample has no real source, so nothing was captured.",
+  "exchanges": [
+    {
+      "request": { "method": "GET", "path": "/v1/items", "query": "page=1" },
+      "response": { "status": 200, "headers": { "content-type": "application/json" }, "body": "items.json", "delayMs": 2000 }
+    }
+  ]
+}

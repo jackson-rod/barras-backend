@@ -5,8 +5,43 @@ edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
 
+[features]
+# The sample provider, for the tests of the crates that run a provider, such as the sample job of
+# `barras-ingest` (BAR-6 spec §4.3).
+testing = []
+
 [dependencies]
+# The dates a `Retry-After` may carry instead of seconds.
+httpdate.workspace = true
+# The template's metrics, in the registry the composition root hands in.
+prometheus.workspace = true
+# The HTTP client of every provider.
+reqwest.workspace = true
+# The TLS configuration the client is handed: `ring` as its crypto provider, and the operating
+# system's root certificates.
+rustls.workspace = true
+rustls-platform-verifier.workspace = true
+# The documents the providers read, in JSON; `derive` for the sample's.
+serde = { workspace = true, features = ["derive"] }
+serde_json.workspace = true
+# The errors' fixed sentences.
+thiserror.workspace = true
+# The waits between the attempts at a request.
+tokio = { workspace = true, features = ["time"] }
+# An attempt that failed and is made again.
+tracing.workspace = true
+# The URLs the providers ask for.
+url.workspace = true
+# The random bits of the full jitter, from a UUID v4, whose generator the build has already.
+uuid = { workspace = true, features = ["v4"] }
 workspace-hack.workspace = true
+
+[dev-dependencies]
+# The recorded sources of the contract tests.
+barras-testkit.workspace = true
+# `test-util` pauses the clock, so that the waits between attempts are tested without waiting;
+# `net` and `io-util` for a server that shows what a request sends.
+tokio = { workspace = true, features = ["io-util", "macros", "net", "rt", "test-util", "time"] }
 
 [lints]
 workspace = true

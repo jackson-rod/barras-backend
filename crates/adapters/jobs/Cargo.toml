@@ -1,0 +1,33 @@
+[package]
+name = "barras-adapter-jobs"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+# The ports, used behind `dyn` (ADR-0003).
+async-trait.workspace = true
+# The clock the runner reads the time through.
+barras-kernel.workspace = true
+# The runner's metrics, in the registry the composition root hands in.
+prometheus.workspace = true
+# The slots of the schedules; `macros` for Bogotá's fixed offset.
+time = { workspace = true, features = ["macros"] }
+# A task per job and per run, the waits for the slots, and the grace of the shutdown.
+tokio = { workspace = true, features = ["macros", "rt", "time"] }
+# The cancellation of the runs, and the tracker of the tasks the shutdown waits for.
+tokio-util = { workspace = true, features = ["rt"] }
+# What fails, and what is skipped.
+tracing.workspace = true
+# A run's id and the instance's, a UUID v7 (ADR-0008); and the random bits of the full jitter,
+# from a UUID v4, whose generator the build has already.
+uuid = { workspace = true, features = ["v4", "v7"] }
+workspace-hack.workspace = true
+
+[dev-dependencies]
+# `test-util` pauses the clock, so that the schedules are tested without waiting.
+tokio = { workspace = true, features = ["macros", "rt", "test-util", "time"] }
+
+[lints]
+workspace = true

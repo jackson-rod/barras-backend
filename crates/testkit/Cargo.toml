@@ -8,7 +8,9 @@ publish.workspace = true
 [dependencies]
 # The websocket client's sending and reading: its socket is a `Sink` and a `Stream`.
 futures-util = { workspace = true, features = ["sink"] }
-# The JSON lines a binary logs outside `local`, parsed.
+# The recordings of the providers' contract tests, read into their types.
+serde = { workspace = true, features = ["derive"] }
+# The JSON lines a binary logs outside `local`, parsed; and the recordings.
 serde_json.workspace = true
 # A Postgres container and a Valkey container per test.
 testcontainers.workspace = true
@@ -18,9 +20,14 @@ tokio = { workspace = true, features = ["net", "time"] }
 # The websocket client of the tests and the load smoke (BAR-5 spec §4.6): `connect` opens a
 # `ws://` URL over TCP. No TLS: every test serves on loopback.
 tokio-tungstenite = { workspace = true, features = ["connect"] }
+# The recorded source of the providers' contract tests (BAR-6 spec §4.4): a server that answers
+# the exchanges of a recording, and checks, when it is dropped, that it was asked for each of them
+# and for nothing else.
+wiremock.workspace = true
 
 [dev-dependencies]
-tokio = { workspace = true, features = ["macros", "net", "rt", "sync"] }
+# `io-util` for the raw HTTP/1.1 requests that try the recorded source.
+tokio = { workspace = true, features = ["io-util", "macros", "net", "rt", "sync"] }
 
 [lints]
 workspace = true

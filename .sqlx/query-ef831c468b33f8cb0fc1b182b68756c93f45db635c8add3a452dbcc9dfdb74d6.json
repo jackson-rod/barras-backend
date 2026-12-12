@@ -1,0 +1,12 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SET tcp_keepalives_interval = 5",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": []
+  },
+  "hash": "ef831c468b33f8cb0fc1b182b68756c93f45db635c8add3a452dbcc9dfdb74d6"
+}

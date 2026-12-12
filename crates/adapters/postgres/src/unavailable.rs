@@ -9,6 +9,12 @@ use sqlx::error::DatabaseError;
 /// How long getting a connection from a pool may take, opening it included (spec §6.1).
 pub(crate) const ACQUIRE_TIMEOUT: Duration = Duration::from_secs(2);
 
+/// How long the client waits for the server's answer where it bounds the wait itself, as on the
+/// connection of a job's lock. The server's `statement_timeout` and keepalives end nothing on a
+/// client that waits on a socket the network has cut: the kernel gives that up a quarter of an
+/// hour later.
+pub(crate) const ANSWER_TIMEOUT: Duration = Duration::from_secs(2);
+
 /// Why the database could not be used: one sentence of a fixed set, with the SQLSTATE when the
 /// server gave one. Never sqlx's text: it can carry the server's message, which names the user
 /// when a password is refused, and one SCRAM failure prints a character of the password.
@@ -17,6 +23,9 @@ pub enum DatabaseUnavailable {
     /// No connection within the pool's limit: the database cannot be reached, or every
     /// connection is busy.
     NoConnectionInTime,
+    /// No answer within the client's own limit, where it bounds the wait itself: the server, or
+    /// the network to it, is gone.
+    NoAnswerInTime,
     /// The pool was closed.
     PoolClosed,
     /// The server answered with an error, with its SQLSTATE when it gave one.
@@ -67,6 +76,10 @@ impl fmt::Display for DatabaseUnavailable {
             Self::NoConnectionInTime => {
                 let limit = ACQUIRE_TIMEOUT.as_secs();
                 write!(f, "no connection within {limit} seconds")
+            }
+            Self::NoAnswerInTime => {
+                let limit = ANSWER_TIMEOUT.as_secs();
+                write!(f, "no answer within {limit} seconds")
             }
             Self::PoolClosed => f.write_str("the pool is closed"),
             Self::Refused {
@@ -202,6 +215,10 @@ mod tests {
             (
                 DatabaseUnavailable::NoConnectionInTime,
                 "no connection within 2 seconds",
+            ),
+            (
+                DatabaseUnavailable::NoAnswerInTime,
+                "no answer within 2 seconds",
             ),
             (DatabaseUnavailable::PoolClosed, "the pool is closed"),
             (

@@ -1,42 +1,162 @@
 //! `barras-ingest`: the feed connections and the scheduled jobs (BAR-6), and the internal port
 //! that reports on them. This is the composition root; `main.rs` only hands it the command line,
 //! so the tests reach the same code as the binary.
+//!
+//! The jobs run on the runner of `barras-adapter-jobs`, whose ports are bridged to the Postgres
+//! adapter's locks and runs. The binary runs one job of its own, which prunes the old runs, and
+//! none of a source yet (BAR-6 spec §3.5); a test hands in its own through [`Dependencies`].
 
 // Taken for its features, not code; named so that cargo never reports it as an unused dependency.
 use workspace_hack as _;
 
 pub mod cli;
 mod config;
+mod pruning;
+mod runner;
 
 use std::error::Error;
 use std::fmt;
+use std::future::Future;
 use std::io;
+use std::net::SocketAddr;
+use std::sync::Arc;
+use std::time::Duration;
 
 use barras_adapter_http::{
-    InternalApp, Metrics, MetricsError, ServeError, ServiceInfo, bind, serve_internal,
+    Criticality, HealthProbe, InternalApp, Listener, Metrics, MetricsError, ServeError,
+    ServiceInfo, bind, serve_internal,
 };
+use barras_adapter_jobs::{Job, Runner, RunnerError};
+use barras_adapter_postgres::{IngestRuns, Pools};
 use barras_bootstrap::{LoggingError, ShutdownSignal, init_logging, install_panic_hook};
+use tokio_util::sync::CancellationToken;
 
-pub use config::IngestConfig;
+use crate::pruning::PruneIngestRuns;
 
-/// The binary as it names itself in its metrics and on its internal port.
+pub use config::{DatabaseUrlValue, IngestConfig};
+
+/// The binary as it names itself in its metrics, on its internal port and to Postgres.
 const SERVICE: ServiceInfo = ServiceInfo {
     name: "barras-ingest",
     version: env!("CARGO_PKG_VERSION"),
 };
 
-/// Starts the logs, then serves the internal port until SIGTERM or Ctrl-C, and returns once the
-/// requests in flight are answered.
+// The 10 seconds the binary has after SIGTERM or Ctrl-C (ADR-0029), shared out. The runs get 6
+// to end once cancelled; the runner then waits at most 2 more for the interrupted ones to be
+// recorded and their locks released, each release bounded on its own. The drain of the internal
+// port and the runner's stop get 9 in all, and the pool closes in the last one.
+
+/// The time a run gets to end once the shutdown cancels it.
+const RUNS_GRACE: Duration = Duration::from_secs(6);
+
+/// The most the drain of the internal port and the runner's stop take together, from the signal.
+const STOP_LIMIT: Duration = Duration::from_secs(9);
+
+/// The most the pool takes to close: a connection a stuck task still holds would keep it open.
+const CLOSE_LIMIT: Duration = Duration::from_secs(1);
+
+/// What the wiring takes from outside the app: the registry its metrics go to, the database the
+/// jobs keep their locks and their runs in, and the jobs it runs besides its own.
+pub struct Dependencies {
+    pub metrics: Metrics,
+    /// The pool of the jobs' database, built without connecting, so that the binary serves while
+    /// Postgres is down, its readiness answering 503 (BAR-6 spec §4.5).
+    pub pools: Pools,
+    /// The jobs the runner runs besides the one that prunes the old runs: none in the binary until
+    /// the first source's (spec §3.5). A test hands in its own.
+    pub jobs: Vec<Arc<dyn Job>>,
+}
+
+impl Dependencies {
+    /// What the binary hands the wiring: metrics of its own, the jobs' database, and no job.
+    pub fn new(pools: Pools) -> Result<Self, MetricsError> {
+        Ok(Self {
+            metrics: Metrics::new(SERVICE)?,
+            pools,
+            jobs: Vec::new(),
+        })
+    }
+}
+
+/// The application, as [`build_app`] wires it: the internal port's app, and the runner, which
+/// [`serve`] starts beside it.
+pub struct App {
+    internal: InternalApp,
+    runner: Runner,
+}
+
+impl App {
+    /// The internal port: the health of the database, and the metrics, the runner's among them.
+    pub fn internal(&self) -> &InternalApp {
+        &self.internal
+    }
+}
+
+/// The one function that wires the application: the runner, its ports bridged to the Postgres
+/// adapter, with the job that prunes the old runs and those handed in; the probe of the
+/// database; and the internal app, which reports it and renders the runner's metrics beside its
+/// own. Refused when two jobs share a name, or a job's name or schedule is not valid.
+pub fn build_app(dependencies: Dependencies) -> Result<App, RunError> {
+    let Dependencies {
+        metrics,
+        pools,
+        jobs,
+    } = dependencies;
+    let pruning: Arc<dyn Job> = Arc::new(PruneIngestRuns::new(IngestRuns::new(&pools)));
+    let jobs = std::iter::once(pruning).chain(jobs).collect();
+    // No feed until the first source's (spec §3.5).
+    let runner = Runner::new(runner::ports(&pools), jobs, Vec::new(), metrics.registry())
+        .map_err(RunError::Runner)?
+        .with_grace(RUNS_GRACE);
+    let internal = InternalApp::new(metrics, vec![database_probe(&pools)]);
+    Ok(App { internal, runner })
+}
+
+/// Starts the logs, then runs the jobs and serves the internal port until SIGTERM or Ctrl-C, and
+/// returns once the requests in flight are answered, the runs stopped and the database pool
+/// closed: within 10 seconds of the signal.
 pub async fn run(config: IngestConfig) -> Result<(), RunError> {
     init_logging(config.env, config.log_level).map_err(RunError::Logs)?;
     install_panic_hook();
-    let metrics = Metrics::new(SERVICE).map_err(RunError::Metrics)?;
-    // No probe until BAR-4 brings the first dependency.
-    let app = InternalApp::new(metrics, Vec::new());
+    // Inside the runtime, since the pool starts a task on it, and without connecting: a database
+    // that is down at start leaves the binary unready, not stopped (BAR-6 spec §4.5). One URL, so
+    // one pool, for the writes and the reads.
+    let database_url = config.database_url.expose().get();
+    let pools = Pools::new(
+        SERVICE.name,
+        database_url,
+        database_url,
+        config.database_pool_size,
+    );
+    let dependencies = Dependencies::new(pools.clone()).map_err(RunError::Metrics)?;
+    let served = listen(dependencies, config.internal_bind_addr).await;
+    // Whatever ended the serving, so that Postgres sees each connection end rather than the
+    // process vanish from under it.
+    if tokio::time::timeout(CLOSE_LIMIT, pools.close())
+        .await
+        .is_err()
+    {
+        tracing::warn!(
+            waited_seconds = CLOSE_LIMIT.as_secs(),
+            "stopped waiting for the database pool to close"
+        );
+    }
+    served?;
+    tracing::info!("stopped");
+    Ok(())
+}
+
+/// Wires the app that `dependencies` give, binds the internal address and serves it there until
+/// SIGTERM or Ctrl-C, as [`serve`] does.
+async fn listen(
+    dependencies: Dependencies,
+    internal_bind_addr: SocketAddr,
+) -> Result<(), RunError> {
+    let app = build_app(dependencies)?;
     // Before anything is bound, so that failing to listen for the signals stops the binary at
     // start rather than once it serves.
     let mut signal = ShutdownSignal::install().map_err(RunError::Signal)?;
-    let internal = bind("internal", config.internal_bind_addr)
+    let internal = bind("internal", internal_bind_addr)
         .await
         .map_err(RunError::Serve)?;
     let internal_addr = internal.local_addr().map_err(RunError::Serve)?;
@@ -45,11 +165,75 @@ pub async fn run(config: IngestConfig) -> Result<(), RunError> {
         signal.recv().await;
         tracing::info!("shutting down");
     };
-    serve_internal(app, internal, shutdown)
-        .await
-        .map_err(RunError::Serve)?;
-    tracing::info!("stopped");
-    Ok(())
+    serve(app, internal, shutdown).await
+}
+
+/// Runs the jobs of `app` and serves its internal port on `internal` until `shutdown` resolves.
+/// Then the server stops taking connections and answers the requests in flight, and meanwhile
+/// the runner stops scheduling and cancels its runs, which have 6 seconds to end: one still
+/// going then is recorded as interrupted and its lock released (BAR-6 spec §4.1). It returns
+/// once both are done, or 9 seconds after `shutdown` resolved, with a warning. It binds nothing.
+pub async fn serve(
+    app: App,
+    internal: Listener,
+    shutdown: impl Future<Output = ()> + Send + 'static,
+) -> Result<(), RunError> {
+    let App {
+        internal: internal_app,
+        runner,
+    } = app;
+    let running = runner.start();
+    // One shutdown, two drains: the server starts its own when it resolves, and tells the runner.
+    let stopping = CancellationToken::new();
+    // Dropped as well when the server stops on a failure before the shutdown, which drops this
+    // future: the runner stops all the same.
+    let told = stopping.clone().drop_guard();
+    let shutdown = async move {
+        shutdown.await;
+        drop(told);
+    };
+    let runner_stopped = async {
+        stopping.cancelled().await;
+        running.shutdown().await;
+    };
+    let both = async {
+        let (served, ()) = tokio::join!(
+            serve_internal(internal_app, internal, shutdown),
+            runner_stopped
+        );
+        served
+    };
+    let deadline = async {
+        stopping.cancelled().await;
+        tokio::time::sleep(STOP_LIMIT).await;
+    };
+    tokio::select! {
+        biased;
+        served = both => served.map_err(RunError::Serve),
+        () = deadline => {
+            // What is left goes with the runtime, and a job's lock with its connection.
+            tracing::warn!(
+                waited_seconds = STOP_LIMIT.as_secs(),
+                "stopped waiting for the internal port and the runner to stop"
+            );
+            Ok(())
+        }
+    }
+}
+
+/// The probe of the jobs' database, `postgres`: critical, since no job runs without its lock and
+/// its record. It answers with the adapter's sentence, which holds no credential.
+fn database_probe(pools: &Pools) -> HealthProbe {
+    let pools = pools.clone();
+    HealthProbe::new("postgres", Criticality::Critical, move || {
+        let pools = pools.clone();
+        async move {
+            pools
+                .check_primary()
+                .await
+                .map_err(|cause| cause.to_string())
+        }
+    })
 }
 
 /// Why the binary stopped on a failure. Its text says what failed, and its sources say why.
@@ -58,6 +242,8 @@ pub enum RunError {
     /// The logs could not start, so the failure is in no log.
     Logs(LoggingError),
     Metrics(MetricsError),
+    /// The jobs handed to the runner could not be run: a fault of the wiring.
+    Runner(RunnerError),
     /// SIGTERM and SIGINT could not be listened for.
     Signal(io::Error),
     /// The listener could not be bound, or stopped serving.
@@ -69,6 +255,7 @@ impl fmt::Display for RunError {
         match self {
             Self::Logs(error) => error.fmt(f),
             Self::Metrics(error) => error.fmt(f),
+            Self::Runner(error) => error.fmt(f),
             Self::Signal(_) => f.write_str("SIGTERM and SIGINT could not be listened for"),
             Self::Serve(error) => error.fmt(f),
         }
@@ -82,6 +269,7 @@ impl Error for RunError {
         match self {
             Self::Logs(error) => error.source(),
             Self::Metrics(error) => error.source(),
+            Self::Runner(error) => error.source(),
             Self::Signal(error) => Some(error),
             Self::Serve(error) => error.source(),
         }
@@ -90,9 +278,132 @@ impl Error for RunError {
 
 #[cfg(test)]
 mod tests {
+    use std::net::{IpAddr, Ipv4Addr};
+    use std::num::NonZeroU32;
+
+    use async_trait::async_trait;
+    use barras_adapter_http::testing::{TestClient, fetch};
+    use barras_adapter_jobs::{JobError, Schedule};
+    use barras_adapter_postgres::DatabaseUrl;
     use barras_bootstrap::with_sources;
+    use tokio::sync::oneshot;
 
     use super::*;
+
+    /// A database nobody connects to: its pool is closed before anything uses it.
+    const DATABASE: &str = "postgres://barras:hunter2-secret@127.0.0.1:5999/barras";
+
+    /// A free port of the loopback interface, which the system picks.
+    const ANY_PORT: SocketAddr = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 0);
+
+    /// The pool of a database nobody connects to, closed, so that every use of it fails at once,
+    /// without a connection.
+    pub(crate) async fn closed_pools() -> Pools {
+        let url = DatabaseUrl::parse(DATABASE).unwrap();
+        let pools = Pools::new(SERVICE.name, &url, &url, NonZeroU32::MIN);
+        pools.close().await;
+        pools
+    }
+
+    /// A job that never runs here, since its lock cannot be taken on a closed pool.
+    struct Named(&'static str);
+
+    #[async_trait]
+    impl Job for Named {
+        fn name(&self) -> &'static str {
+            self.0
+        }
+
+        fn schedule(&self) -> Schedule {
+            Schedule::Every(Duration::from_secs(60))
+        }
+
+        async fn run(&self, _cancel: CancellationToken) -> Result<(), JobError> {
+            Ok(())
+        }
+    }
+
+    /// The app on a closed pool, with `jobs` handed in.
+    async fn app_with(jobs: Vec<Arc<dyn Job>>) -> Result<App, RunError> {
+        let dependencies = Dependencies {
+            jobs,
+            ..Dependencies::new(closed_pools().await).unwrap()
+        };
+        build_app(dependencies)
+    }
+
+    #[tokio::test]
+    async fn the_internal_port_reports_the_jobs_database_as_the_critical_probe_postgres() {
+        let app = app_with(Vec::new()).await.unwrap();
+
+        let health = TestClient::internal(app.internal()).get("/health").await;
+
+        assert_eq!(health.status, 503);
+        let body = String::from_utf8_lossy(health.bytes());
+        assert!(!body.contains("hunter2"), "{body}");
+        let dependencies = health.json()["dependencies"].clone();
+        assert_eq!(dependencies.as_array().unwrap().len(), 1, "{dependencies}");
+        assert_eq!(dependencies[0]["name"], "postgres");
+        assert_eq!(dependencies[0]["critical"], true);
+        // The adapter's sentence, as the check gives it.
+        assert_eq!(dependencies[0]["error"], "the pool is closed");
+    }
+
+    #[tokio::test]
+    async fn the_runner_runs_the_pruning_job_and_those_handed_in_its_metrics_on_the_internal_port()
+    {
+        let app = app_with(vec![Arc::new(Named("sample"))]).await.unwrap();
+
+        let metrics = TestClient::internal(app.internal()).get("/metrics").await;
+
+        assert_eq!(metrics.status, 200);
+        let text = String::from_utf8_lossy(metrics.bytes());
+        for job in ["prune_ingest_runs", "sample"] {
+            let line =
+                format!("\ningest_job_runs_total{{job=\"{job}\",outcome=\"succeeded\"}} 0\n");
+            assert!(text.contains(&line), "{job}: {text}");
+        }
+        assert!(text.contains("\nbarras_build_info{"), "{text}");
+    }
+
+    #[tokio::test]
+    async fn a_job_handed_in_cannot_take_the_name_of_the_pruning_job() {
+        let Err(error) = app_with(vec![Arc::new(Named("prune_ingest_runs"))]).await else {
+            panic!("two jobs shared a name");
+        };
+
+        assert!(
+            matches!(
+                error,
+                RunError::Runner(RunnerError::NameTaken {
+                    job: "prune_ingest_runs"
+                })
+            ),
+            "{error:?}"
+        );
+        assert_eq!(
+            with_sources(&error),
+            "two jobs are named `prune_ingest_runs`"
+        );
+    }
+
+    #[tokio::test]
+    async fn with_the_database_down_the_app_serves_its_internal_port_and_stops_when_told() {
+        let app = app_with(Vec::new()).await.unwrap();
+        let internal = bind("internal", ANY_PORT).await.unwrap();
+        let internal_addr = internal.local_addr().unwrap();
+        let (stop, stopped) = oneshot::channel::<()>();
+        let serving = tokio::spawn(serve(app, internal, async move {
+            let _ = stopped.await;
+        }));
+
+        let health = fetch(internal_addr, "/health").await;
+        stop.send(()).unwrap();
+        let served = tokio::time::timeout(Duration::from_secs(10), serving).await;
+
+        assert_eq!(health.status, 503);
+        assert!(matches!(served, Ok(Ok(Ok(())))), "{served:?}");
+    }
 
     #[test]
     fn a_failure_whose_cause_names_no_step_names_it_and_keeps_the_cause() {

@@ -1,27 +1,34 @@
 //! The real `barras-ingest` binary, started as an operator starts it (spec §8, §9.2): it refuses
 //! to start without its configuration, naming each variable and never a value; it serves its
-//! internal port on the address it is given, logs JSON outside `local`, and stops with status 0
-//! on SIGTERM. Neither a closed standard error nor a worker count for tokio in the environment
-//! turns a run into a panic. `.env.example` holds a configuration it accepts.
+//! internal port on the address it is given, reports its database there as the critical probe
+//! `postgres` without ever showing a credential, prunes the runs past their 90 days once it
+//! starts (BAR-6 spec §4.2, §4.5), logs JSON outside `local`, and stops with status 0 on SIGTERM,
+//! its database connections closed. Neither a closed standard error nor a worker count for tokio
+//! in the environment turns a run into a panic. `.env.example` holds a configuration it accepts.
 //!
 //! The address the binary binds is `127.0.0.1:0`: the system picks a free port, so no other
 //! process can take it first, and the test reads the port from the `listening` line. A binary
 //! that was started is always ended within a deadline, by `terminate` or `run_within`, never
 //! dropped: a drop kills it, and a killed binary writes no coverage profile.
+//!
+//! No test reaches the local database that `.env.example` names: a binary that serves gets a
+//! container of its test's own, or a port where nothing listens.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)] // integration test crate: every item is test code
 
 use std::net::{Ipv4Addr, SocketAddr, TcpListener};
-use std::time::Duration;
+use std::thread;
+use std::time::{Duration, Instant};
 
 use barras_adapter_http::testing::{TestResponse, fetch};
+use barras_adapter_postgres::{DatabaseUrl, migrate};
 use barras_bootstrap::{AppEnv, Environment, LogLevel};
 use barras_ingest::IngestConfig;
 use barras_testkit::process::{
     BinaryCommand, RunningBinary, address_in, closed_pipe, describe, is_listening, json_lines,
     text, with_example_values,
 };
-use barras_testkit::{env_file, repository_file};
-use serde_json::json;
+use barras_testkit::{PostgresContainer, closed_port, env_file, repository_file};
+use serde_json::{Value, json};
 
 const BINARY: &str = env!("CARGO_BIN_EXE_barras-ingest");
 
@@ -32,6 +39,22 @@ const PATIENCE: Duration = Duration::from_secs(30);
 /// A free port of the loopback interface, which the system picks when the binary binds it.
 const ANY_PORT: &str = "127.0.0.1:0";
 
+/// The password of every database URL a test gives the binary, which no output may show.
+const PASSWORD: &str = "hunter2-secret";
+
+/// What a probe of a database that cannot be reached answers. The pool gives up on a connection
+/// after two seconds and the probe on an answer after two seconds too, so whichever of the two
+/// the runtime's timer ends first gives the sentence; each is one of a fixed set.
+const NO_ANSWER_IN_TIME: [&str; 2] = [
+    "no connection within 2 seconds",
+    "did not answer within 2 seconds",
+];
+
+/// How many sessions the binary has in a container's server: each of its connections names
+/// itself after it.
+const BINARY_SESSIONS: &str =
+    "SELECT count(*) FROM pg_stat_activity WHERE application_name = 'barras-ingest'";
+
 /// `GET path` on `addr`, from a test that has no runtime of its own.
 fn get(addr: SocketAddr, path: &str) -> TestResponse {
     tokio::runtime::Builder::new_current_thread()
@@ -41,18 +64,42 @@ fn get(addr: SocketAddr, path: &str) -> TestResponse {
         .block_on(fetch(addr, path))
 }
 
+/// A database URL at a port where nothing listens: the pool is built without connecting, so the
+/// binary serves with it, and its readiness says the database is down.
+fn unreachable_database() -> String {
+    format!(
+        "postgres://barras:{PASSWORD}@127.0.0.1:{}/barras",
+        closed_port()
+    )
+}
+
+/// The binary with the values of `.env.example`, its database at `database` instead of the local
+/// one the file names.
+fn with_database(database: &str) -> BinaryCommand {
+    with_example_values(BINARY).env("INGEST_DATABASE_URL", database)
+}
+
+/// Waits until `done` says so, within the test's patience.
+fn wait_until(what: &str, done: impl Fn() -> bool) {
+    let deadline = Instant::now() + PATIENCE;
+    while !done() {
+        assert!(Instant::now() < deadline, "{what} after {PATIENCE:?}");
+        thread::sleep(Duration::from_millis(50));
+    }
+}
+
 /// A binary that listens on its internal address.
 struct Serving {
     binary: RunningBinary,
     internal: SocketAddr,
 }
 
-/// Starts the binary with the values of `.env.example`, `variables` over them and any free port
-/// for its address, and waits until it logs where it listens.
-fn serve(variables: &[(&str, &str)]) -> Serving {
+/// Starts the binary with the values of `.env.example`, its database at `database`, `variables`
+/// over them and any free port for its address, and waits until it logs where it listens.
+fn serve(database: &str, variables: &[(&str, &str)]) -> Serving {
     let binary = variables
         .iter()
-        .fold(with_example_values(BINARY), |command, (name, value)| {
+        .fold(with_database(database), |command, (name, value)| {
             command.env(name, value)
         })
         .env("INGEST_INTERNAL_BIND_ADDR", ANY_PORT)
@@ -105,22 +152,100 @@ fn an_app_env_that_is_not_valid_stops_the_binary_before_it_listens() {
     assert_eq!(text(&output.stdout), "");
 }
 
-#[test]
-fn the_values_of_env_example_serve_health_and_metrics_on_the_internal_port() {
-    let serving = serve(&[]);
+/// The line of the metrics that counts the pruning job's runs that succeeded, at `count`.
+fn prunings_that_succeeded(count: u32) -> String {
+    format!(r#"ingest_job_runs_total{{job="prune_ingest_runs",outcome="succeeded"}} {count}"#)
+}
 
-    let health = get(serving.internal, "/health");
-    let metrics = get(serving.internal, "/metrics");
-    let public_route = get(serving.internal, "/api/v1/health");
+// A runtime of the test's own, which the container must be dropped in, so each request is sent
+// with `fetch` on it.
+#[tokio::test]
+async fn with_the_database_up_the_binary_is_ready_and_prunes_the_runs_past_90_days_at_start() {
+    let container = PostgresContainer::start().await;
+    migrate(&DatabaseUrl::parse(container.url()).unwrap())
+        .await
+        .unwrap();
+    // A run of 100 days ago, which the pruning deletes, and one of 89 days ago, which it keeps.
+    container.psql(
+        "INSERT INTO barras.ingest_runs \
+             (id, job, attempt, slot, started_at, finished_at, outcome, instance) \
+         SELECT gen_random_uuid(), 'sample', 1, at, at, at, 'succeeded', gen_random_uuid() \
+         FROM (VALUES (now() - interval '100 days'), (now() - interval '89 days')) AS runs (at)",
+    );
+    let serving = serve(container.url(), &[("APP_ENV", "staging")]);
+
+    // No run of the pruning job has succeeded yet, so it catches up with its latest slot at once;
+    // its record is written before it is counted.
+    let deadline = Instant::now() + PATIENCE;
+    let metrics = loop {
+        let metrics = text(fetch(serving.internal, "/metrics").await.bytes()).to_owned();
+        if metrics.contains(&prunings_that_succeeded(1)) {
+            break metrics;
+        }
+        assert!(Instant::now() < deadline, "no pruning succeeded: {metrics}");
+        thread::sleep(Duration::from_millis(50));
+    };
+    let health = fetch(serving.internal, "/health").await;
     let output = serving.binary.terminate(PATIENCE);
+    wait_until("the binary's sessions were still open", || {
+        container.psql(BINARY_SESSIONS) == "0"
+    });
+    let abandoned =
+        container.psql("SELECT sessions_abandoned FROM pg_stat_database WHERE datname = 'barras'");
 
     assert_eq!(health.status, 200);
     let health = health.json();
     assert_eq!(health["status"], "ok");
     assert_eq!(health["service"], "barras-ingest");
     assert_eq!(health["version"], env!("CARGO_PKG_VERSION"));
-    // No probe until BAR-4 brings the first dependency.
-    assert_eq!(health["dependencies"], json!([]));
+    let reported: Vec<(&Value, &Value, &Value)> = health["dependencies"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|dependency| {
+            (
+                &dependency["name"],
+                &dependency["critical"],
+                &dependency["status"],
+            )
+        })
+        .collect();
+    assert_eq!(reported, [(&json!("postgres"), &json!(true), &json!("up"))]);
+    let jobs = container.psql("SELECT job FROM barras.ingest_runs ORDER BY started_at");
+    assert_eq!(jobs, "sample\nprune_ingest_runs");
+    // Its slot is the latest at 03:00 in Bogotá, 08:00 in UTC.
+    let pruning = container.psql(
+        "SELECT attempt, outcome, to_char(slot AT TIME ZONE 'UTC', 'HH24:MI') \
+         FROM barras.ingest_runs WHERE job = 'prune_ingest_runs'",
+    );
+    assert_eq!(pruning, "1|succeeded|08:00");
+    assert!(metrics.contains("\nbarras_build_info{"), "{metrics}");
+    assert_eq!(output.status.code(), Some(0), "{}", describe(&output));
+    // The pool closed its connections before the binary exited, and the lock its own once
+    // released. A connection that the end of the process cut instead would count as abandoned.
+    assert_eq!(abandoned, "0");
+}
+
+#[test]
+fn with_the_database_at_a_closed_port_readiness_is_503_and_no_output_shows_the_password() {
+    let serving = serve(&unreachable_database(), &[("APP_ENV", "staging")]);
+
+    let health = get(serving.internal, "/health");
+    let metrics = get(serving.internal, "/metrics");
+    let public_route = get(serving.internal, "/api/v1/health");
+    let output = serving.binary.terminate(PATIENCE);
+
+    assert_eq!(health.status, 503);
+    let health = health.json();
+    assert_eq!(health["service"], "barras-ingest");
+    assert_eq!(health["version"], env!("CARGO_PKG_VERSION"));
+    let dependencies = health["dependencies"].as_array().unwrap();
+    assert_eq!(dependencies.len(), 1, "{dependencies:?}");
+    assert_eq!(dependencies[0]["name"], "postgres");
+    assert_eq!(dependencies[0]["critical"], true);
+    assert_eq!(dependencies[0]["status"], "down");
+    let error = dependencies[0]["error"].as_str().unwrap();
+    assert!(NO_ANSWER_IN_TIME.contains(&error), "{error}");
     assert_eq!(metrics.status, 200);
     let metrics = text(metrics.bytes());
     let build_info = format!(
@@ -128,14 +253,19 @@ fn the_values_of_env_example_serve_health_and_metrics_on_the_internal_port() {
         env!("CARGO_PKG_VERSION")
     );
     assert!(metrics.contains(&build_info), "{metrics}");
+    // The runner's, in the same registry: the pruning job cannot run without its database.
+    assert!(metrics.contains(&prunings_that_succeeded(0)), "{metrics}");
     // The ingestor has no public API.
     assert_eq!(public_route.status, 404);
     assert_eq!(output.status.code(), Some(0), "{}", describe(&output));
+    for printed in [&output.stdout, &output.stderr] {
+        assert!(!text(printed).contains(PASSWORD), "{}", describe(&output));
+    }
 }
 
 #[test]
 fn sigterm_stops_the_binary_with_status_0() {
-    let serving = serve(&[]);
+    let serving = serve(&unreachable_database(), &[]);
 
     let output = serving.binary.terminate(PATIENCE);
 
@@ -145,30 +275,36 @@ fn sigterm_stops_the_binary_with_status_0() {
 
 #[test]
 fn outside_local_every_line_of_the_log_is_json_from_listening_to_stopped() {
-    let serving = serve(&[("APP_ENV", "production")]);
+    let serving = serve(&unreachable_database(), &[("APP_ENV", "production")]);
 
     let health = get(serving.internal, "/health");
     let output = serving.binary.terminate(PATIENCE);
 
-    assert_eq!(health.status, 200);
+    assert_eq!(health.status, 503);
     assert_eq!(output.status.code(), Some(0), "{}", describe(&output));
     let lines = json_lines(&output.stdout);
     let messages: Vec<&str> = lines
         .iter()
         .map(|line| line["fields"]["message"].as_str().unwrap())
         .collect();
-    // The internal port logs no request, so a quiet run writes these three lines and no other.
-    assert_eq!(messages, ["listening", "shutting down", "stopped"]);
+    // The internal port logs no request; the runner logs what it could not do without its
+    // database, and that it stops.
+    assert_eq!(messages.first(), Some(&"listening"), "{messages:?}");
+    assert_eq!(messages.last(), Some(&"stopped"), "{messages:?}");
+    for logged in ["shutting down", "the job runner stops"] {
+        assert!(messages.contains(&logged), "{messages:?}");
+    }
 }
 
 #[test]
 fn a_worker_count_for_tokio_in_the_environment_is_never_read() {
-    let serving = serve(&[("TOKIO_WORKER_THREADS", "abc")]);
+    let serving = serve(&unreachable_database(), &[("TOKIO_WORKER_THREADS", "abc")]);
 
     let health = get(serving.internal, "/health");
     let output = serving.binary.terminate(PATIENCE);
 
-    assert_eq!(health.status, 200);
+    // Answered: the binary serves, its database down.
+    assert_eq!(health.status, 503);
     assert_eq!(output.status.code(), Some(0), "{}", describe(&output));
     assert_eq!(text(&output.stderr), "");
 }
@@ -178,7 +314,7 @@ fn an_address_already_taken_stops_the_binary_and_the_log_says_why() {
     let taken = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
     let internal = taken.local_addr().unwrap();
 
-    let output = with_example_values(BINARY)
+    let output = with_database(&unreachable_database())
         .env("APP_ENV", "staging")
         .env("INGEST_INTERNAL_BIND_ADDR", internal.to_string())
         .run_within(PATIENCE);
@@ -259,14 +395,13 @@ fn the_configuration_loads_from_the_values_of_env_example() {
 
     let config = IngestConfig::from_env(Environment::from_pairs(variables)).unwrap();
 
+    assert_eq!(config.env, AppEnv::Local);
+    assert_eq!(config.log_level, LogLevel::Info);
     assert_eq!(
-        config,
-        IngestConfig {
-            env: AppEnv::Local,
-            log_level: LogLevel::Info,
-            internal_bind_addr: "127.0.0.1:9081".parse().unwrap(),
-        }
+        config.internal_bind_addr,
+        "127.0.0.1:9081".parse::<SocketAddr>().unwrap()
     );
+    assert_eq!(config.database_pool_size.get(), 4);
 }
 
 #[test]
