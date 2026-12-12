@@ -18,7 +18,7 @@ use barras_adapter_postgres::{DatabaseUrl, JobLocks, Pools, migrate};
 use barras_ingest::{Dependencies, build_app, serve};
 use barras_testkit::PostgresContainer;
 use tokio::sync::{mpsc, oneshot};
-use tokio::time::timeout;
+use tokio::time::{sleep, timeout};
 use tokio_util::sync::CancellationToken;
 
 /// How long a start, a run or a stop may take before the test fails: far longer than any takes,
@@ -104,6 +104,18 @@ async fn a_job_handed_in_runs_under_its_lock_and_the_shutdown_cancels_its_run_be
         container.psql("SELECT outcome FROM barras.ingest_runs WHERE job = 'until_cancelled'");
     let lock_while_running = other_locks.try_lock(JOB).await.unwrap();
     let health = fetch(internal_addr, "/health").await;
+    // The pruning job catches up with its latest slot at start, beside the job handed in: a stop
+    // sent before its run is recorded as succeeded would interrupt it, or find no row of it.
+    let deadline = Instant::now() + PATIENCE;
+    while container.psql("SELECT outcome FROM barras.ingest_runs WHERE job = 'prune_ingest_runs'")
+        != "succeeded"
+    {
+        assert!(
+            Instant::now() < deadline,
+            "no run of the pruning job succeeded"
+        );
+        sleep(Duration::from_millis(50)).await;
+    }
     stop.send(()).unwrap();
     let stopping = Instant::now();
     let served = timeout(PATIENCE, serving).await.unwrap().unwrap();
