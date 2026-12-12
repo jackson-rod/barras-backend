@@ -259,14 +259,13 @@ fn the_configuration_loads_from_the_values_of_env_example() {
 
     let config = IngestConfig::from_env(Environment::from_pairs(variables)).unwrap();
 
+    assert_eq!(config.env, AppEnv::Local);
+    assert_eq!(config.log_level, LogLevel::Info);
     assert_eq!(
-        config,
-        IngestConfig {
-            env: AppEnv::Local,
-            log_level: LogLevel::Info,
-            internal_bind_addr: "127.0.0.1:9081".parse().unwrap(),
-        }
+        config.internal_bind_addr,
+        "127.0.0.1:9081".parse::<SocketAddr>().unwrap()
     );
+    assert_eq!(config.database_pool_size.get(), 4);
 }
 
 #[test]

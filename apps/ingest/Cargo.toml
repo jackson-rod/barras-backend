@@ -7,6 +7,8 @@ publish.workspace = true
 
 [dependencies]
 barras-adapter-http.workspace = true
+# The rule of a database URL, which `INGEST_DATABASE_URL` follows.
+barras-adapter-postgres.workspace = true
 barras-bootstrap.workspace = true
 tracing.workspace = true
 workspace-hack.workspace = true
