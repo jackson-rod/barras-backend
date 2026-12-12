@@ -128,7 +128,15 @@ async fn try_slot(
         let job = Arc::clone(job);
         let spawn = move |cancel| tokio::spawn(async move { job.run(cancel).await });
         context
-            .run_recorded(name, metrics, Some(slot), attempt, spawn)
+            // A slot's run is short, and its lock is not watched: jobs are idempotent.
+            .run_recorded(
+                name,
+                metrics,
+                Some(slot),
+                attempt,
+                spawn,
+                std::future::pending(),
+            )
             .await
     };
     release(name, lock).await;

@@ -13,7 +13,10 @@
 //!   unless the job says otherwise. A calendar job whose last success is older than its latest
 //!   slot runs that slot once at start.
 //! - A [`Feed`] runs until it fails or is cancelled, under a lock it holds the whole time, and
-//!   reconnects after a wait of full jitter, from a second and doubling up to a minute.
+//!   reconnects after a wait of full jitter, from a second and doubling up to a minute. Its lock
+//!   is checked every 10 seconds while it runs, and before each reconnection: once found lost,
+//!   the run is cancelled, aborted 2 seconds later if it has not ended, recorded as interrupted,
+//!   and the lock taken again.
 //! - Each run is a row of its own, recorded when it starts and when it ends, through
 //!   [`RunLog`]; a failure keeps its [`JobError`]'s code alone, never a source's text.
 //! - [`RunnerHandle::shutdown`] stops the scheduling and cancels the runs; one still going after
@@ -25,8 +28,8 @@
 //!   `ingest_job_last_success_timestamp_seconds` and `ingest_feed_connected`, each labelled with
 //!   the job's name, and the first with its outcome too.
 //!
-//! The runner declares its ports, [`JobLock`] and [`RunLog`], and reads the time through the
-//! kernel's `Clock`; `barras-ingest` bridges the ports to the Postgres adapter, since adapters do
+//! The runner declares its ports, [`JobLock`], [`HeldLock`] and [`RunLog`], and reads the time
+//! through the kernel's `Clock`; `barras-ingest` bridges the ports to the Postgres adapter, since adapters do
 //! not depend on each other.
 
 mod backoff;

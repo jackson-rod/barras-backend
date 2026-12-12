@@ -367,9 +367,10 @@ async fn a_lock_dropped_with_its_connection_is_freed_for_another_pool() {
 }
 
 #[tokio::test]
-async fn a_lock_whose_session_the_server_ended_is_free_and_its_release_fails() {
+async fn a_lock_whose_session_the_server_ended_is_free_found_lost_and_its_release_fails() {
     let (container, pools, others) = two_instances().await;
-    let lock = JobLocks::new(&pools).try_lock(JOB).await.unwrap().unwrap();
+    let mut lock = JobLocks::new(&pools).try_lock(JOB).await.unwrap().unwrap();
+    let held = lock.check().await;
     let ended: bool = sqlx::query_scalar(
         "SELECT pg_terminate_backend(pid) FROM pg_locks WHERE locktype = 'advisory'",
     )
@@ -379,8 +380,11 @@ async fn a_lock_whose_session_the_server_ended_is_free_and_its_release_fails() {
     assert!(ended);
 
     take_once_free(&JobLocks::new(&others), JOB).await;
+    let checked = lock.check().await;
     let released = lock.release().await;
 
+    assert_eq!(held, Ok(()));
+    assert!(matches!(checked, Err(JobLockError::Lost(_))), "{checked:?}");
     assert!(
         matches!(released, Err(JobLockError::Release(_))),
         "{released:?}"

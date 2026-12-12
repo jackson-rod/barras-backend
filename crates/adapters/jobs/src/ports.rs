@@ -19,6 +19,11 @@ pub trait JobLock: Send + Sync {
 /// A job's lock that this instance holds until it releases it.
 #[async_trait]
 pub trait HeldLock: Send {
+    /// Says whether the lock is still held. An error says it may not be: its session ended, as
+    /// a restart of the database ends it, or the database did not answer. Then another instance
+    /// may take it, and the run under it is to be given up.
+    async fn check(&mut self) -> Result<(), PortError>;
+
     /// Lets the lock go, so that another instance may take it.
     async fn release(self: Box<Self>) -> Result<(), PortError>;
 }

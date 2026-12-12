@@ -37,6 +37,10 @@ struct Held(postgres::JobLock);
 
 #[async_trait]
 impl HeldLock for Held {
+    async fn check(&mut self) -> Result<(), PortError> {
+        self.0.check().await.map_err(PortError::new)
+    }
+
     async fn release(self: Box<Self>) -> Result<(), PortError> {
         self.0.release().await.map_err(PortError::new)
     }

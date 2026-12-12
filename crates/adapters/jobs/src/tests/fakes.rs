@@ -122,6 +122,8 @@ struct World {
     lock_delay: Duration,
     /// Whether a release never answers, as one sent on a dead socket would not.
     release_hangs: bool,
+    /// The jobs whose lock this instance held until the server ended its session.
+    lost: HashSet<String>,
 }
 
 /// The lock and the record of runs, over one world that the test reads and steers.
@@ -173,6 +175,14 @@ impl Fakes {
         self.world().release_hangs = true;
     }
 
+    /// Ends the session that holds the lock of `job` here, as a restart of Postgres would: the
+    /// lock is free, and its check fails from then on.
+    pub(super) fn lose(&self, job: &str) {
+        let mut world = self.world();
+        world.held_here.remove(job);
+        world.lost.insert(job.to_owned());
+    }
+
     /// Records that the last run of `job` that succeeded served `slot`.
     pub(super) fn succeeded(&self, job: &str, slot: OffsetDateTime) {
         self.world().last_success.insert(job.to_owned(), slot);
@@ -195,6 +205,7 @@ impl JobLock for Fakes {
             world.events.push(busy(job, at));
             return Ok(None);
         }
+        world.lost.remove(job);
         world.events.push(taken(job, at));
         Ok(Some(Box::new(Held {
             job: job.to_owned(),
@@ -211,6 +222,13 @@ struct Held {
 
 #[async_trait]
 impl HeldLock for Held {
+    async fn check(&mut self) -> Result<(), PortError> {
+        if self.fakes.world().lost.contains(&self.job) {
+            return Err(PortError::new(Refused));
+        }
+        Ok(())
+    }
+
     async fn release(self: Box<Self>) -> Result<(), PortError> {
         let hangs = self.fakes.world().release_hangs;
         if hangs {

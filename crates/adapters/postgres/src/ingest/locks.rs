@@ -125,6 +125,21 @@ impl JobLock {
         Ok(())
     }
 
+    /// Checks, within 2 seconds, that the session holding the lock is still there, with a round
+    /// trip to the server. The lock is the session's: while the session lives it holds the lock,
+    /// and once it has ended, as a restart or a failover of the server ends it, the lock is free
+    /// for another instance, and the check fails.
+    pub async fn check(&mut self) -> Result<(), JobLockError> {
+        answered(async {
+            self.connection
+                .ping()
+                .await
+                .map_err(|error| DatabaseUnavailable::from(&error))
+        })
+        .await
+        .map_err(JobLockError::Lost)
+    }
+
     /// The TCP keepalives the server keeps on the lock's session, as it reads them back on it.
     /// Over a Unix socket, which needs none, Postgres reads each as 0.
     pub async fn keepalives(&mut self) -> Result<Keepalives, DatabaseUnavailable> {
@@ -205,6 +220,9 @@ pub enum JobLockError {
     /// The unlock failed, as when the connection had broken, or had no answer in time. The
     /// connection is closed or dropped, which frees the lock if its session still held it.
     Release(DatabaseUnavailable),
+    /// The check found the session of the lock ended, as when the connection had broken, or had
+    /// no answer in time: the lock may be another instance's already.
+    Lost(DatabaseUnavailable),
 }
 
 impl fmt::Display for JobLockError {
@@ -214,6 +232,10 @@ impl fmt::Display for JobLockError {
             Self::Release(cause) => write!(
                 f,
                 "cannot release the job's lock, which closing its connection frees: {cause}"
+            ),
+            Self::Lost(cause) => write!(
+                f,
+                "the job's lock may be lost, with the session that held it: {cause}"
             ),
         }
     }
@@ -266,6 +288,11 @@ mod tests {
                 JobLockError::Release(DatabaseUnavailable::NoAnswerInTime),
                 "cannot release the job's lock, which closing its connection frees: no answer \
                  within 2 seconds",
+            ),
+            (
+                JobLockError::Lost(DatabaseUnavailable::NoAnswerInTime),
+                "the job's lock may be lost, with the session that held it: no answer within 2 \
+                 seconds",
             ),
         ] {
             assert_eq!(error.to_string(), sentence);

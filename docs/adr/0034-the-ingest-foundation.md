@@ -15,7 +15,7 @@ Date: 2026-12-12
 ### The runner
 
 - `barras-adapter-jobs`, in `crates/adapters/jobs`, is the runner of `barras-ingest`. It is a driving adapter: it calls a job's work on a schedule, as the HTTP adapter calls a use case on a request (spec §3.1). It takes `barras-kernel`, for `Clock`, and async-trait, tokio, tokio-util, tracing, prometheus, time and uuid: no technology crate, and no other adapter.
-- It declares its ports: `JobLock`, which takes a job's lock without waiting, and `RunLog`, which records a run's start and end and reads a job's last success. `apps/ingest/src/runner.rs` bridges both to the Postgres adapter, call for call. The time comes from the kernel's `Clock`.
+- It declares its ports: `JobLock`, which takes a job's lock without waiting; `HeldLock`, a lock taken, which checks that it is still held and releases it; and `RunLog`, which records a run's start and end and reads a job's last success. `apps/ingest/src/runner.rs` bridges them to the Postgres adapter, call for call. The time comes from the kernel's `Clock`.
 - A `Job` has a name, a schedule, a retry policy, and an async `run` that takes a cancellation token and returns `Result<(), JobError>`. A `Feed` has a name and a `run` that goes on until it fails or is cancelled. A name is snake_case and stable: it names the lock, the metrics and the runs.
 - `JobError` carries a stable `SCREAMING_SNAKE_CASE` code, and its source for the logs. Its message names the code alone, never the source's text. A job turns a provider's failure into a `JobError` with the provider's code.
 - `Runner::new` refuses a name that is not snake_case, a name taken twice, a schedule with no slot, and a registry that holds one of its metrics' names already.
@@ -69,6 +69,7 @@ Date: 2026-12-12
 ### Feeds
 
 - A feed holds its lock for as long as the runner runs. While another instance holds it, the runner tries again every 10 seconds, each try counted as a skip. When the holder dies, its lock goes with its connection, and another instance takes the feed over.
+- A lock also goes when the server ends its session, as a restart or a failover of Postgres does, while the instance that held it goes on. So while a feed runs, the runner checks its lock every 10 seconds, and before each run after the first; the Postgres adapter checks it with a round trip on the lock's connection, within 2 seconds, and the runner gives a check 3 (plan, refinement 3). A check that fails or has no answer in time is a lost lock: the run is cancelled, aborted when it has not ended 2 seconds later, and recorded `interrupted`, as a run the shutdown ended is, since its source did not fail it. The lock is then dropped, not released, with a warning, and the feed takes its lock again, as it did at start.
 - Each run of a feed is recorded. Its slot is the time it starts. Its `attempt` is 1, plus the runs just before it that each ended within a minute of their start.
 - When a run ends, the feed starts again after a wait of full jitter: from a second, doubling with each run in a row that ended within a minute, up to a minute.
 
@@ -134,7 +135,7 @@ Date: 2026-12-12
 
 - A new source is a provider on the template, a job or a feed with a stable name, and contract tests against its recordings. Its job writes with upserts on natural keys.
 - Cost: each running job and feed holds a connection for its lock, outside the pool and its `INGEST_DATABASE_POOL_SIZE`. Postgres's `max_connections` must count them.
-- A lock is lost with its connection, so a second instance can start a run while the first goes on (spec §11, risk 1). Idempotent jobs make that harmless; the lock alone cannot.
+- A lock is lost with its connection, so a second instance can start a run while the first goes on (spec §11, risk 1). Idempotent jobs make that harmless; the lock alone cannot. A feed whose lock was lost stops within about 15 seconds: its next check, the check's 3 seconds, and the run's 2. A slot's run is not checked: it is short, and its job idempotent.
 - A job that ignores its cancellation holds the shutdown for the 6 seconds of the grace. Then its run is aborted and recorded `interrupted` (spec §11, risk 2).
 - A network cut between an instance and Postgres costs a job's loop at most 3 seconds per release, and the shutdown at most its 10 seconds. A run then left unrecorded stays `running` in `ingest_runs`.
 - `barras-ingest` migrates nothing: until `barras-api migrate` has applied `ingest_runs`, no run can be recorded, and so none runs.

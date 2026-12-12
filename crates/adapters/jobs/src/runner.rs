@@ -4,6 +4,7 @@
 use std::collections::HashSet;
 use std::error::Error;
 use std::fmt;
+use std::future::Future;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -41,6 +42,10 @@ const AFTER_INTERRUPT: Duration = Duration::from_secs(2);
 /// would hold its job's loop, and the shutdown, until the network gave up, a quarter of an hour
 /// later. The lock goes once dropped, as it does with its connection.
 const RELEASE_LIMIT: Duration = Duration::from_secs(3);
+
+/// The time a run gets to end once cancelled because its lock was lost: short, since another
+/// instance may hold the lock, and run the same feed, already.
+const LOST_GRACE: Duration = Duration::from_secs(2);
 
 /// The ports the runner works through.
 #[derive(Clone)]
@@ -259,7 +264,9 @@ impl Context {
 
     /// Records that a run of `job` starts, runs it, and records its end. The run serves `slot`;
     /// a feed's run, which has none, serves the time it starts. `spawn` starts the run as a task
-    /// of its own, so that a panic ends that run alone.
+    /// of its own, so that a panic ends that run alone. Once `lost` resolves, the lock the run
+    /// holds is lost: the run is cancelled, aborted 2 seconds later if it has not ended, and
+    /// recorded as interrupted.
     pub(crate) async fn run_recorded(
         &self,
         job: &'static str,
@@ -267,6 +274,7 @@ impl Context {
         slot: Option<OffsetDateTime>,
         attempt: u8,
         spawn: impl FnOnce(CancellationToken) -> JoinHandle<Result<(), JobError>>,
+        lost: impl Future<Output = ()>,
     ) -> Tried {
         let started_at = self.clock.now();
         let slot = slot.unwrap_or(started_at);
@@ -288,7 +296,8 @@ impl Context {
             }
         };
         let began = Instant::now();
-        let mut running = spawn(self.stop.child_token());
+        let cancel = self.stop.child_token();
+        let mut running = spawn(cancel.clone());
         metrics.running();
         let end = tokio::select! {
             biased;
@@ -319,6 +328,14 @@ impl Context {
                 // Not awaited: a run that never yields would hold the shutdown past its grace.
                 running.abort();
                 tracing::warn!(job, %slot, attempt, "a run was interrupted at the end of the grace");
+                RunEnd::Interrupted
+            }
+            () = lost => {
+                cancel.cancel();
+                if tokio::time::timeout(LOST_GRACE, &mut running).await.is_err() {
+                    running.abort();
+                }
+                tracing::warn!(job, %slot, attempt, "a run was interrupted, since its lock was lost");
                 RunEnd::Interrupted
             }
         };

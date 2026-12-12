@@ -221,6 +221,92 @@ async fn a_feed_is_said_to_be_connected_while_a_run_goes_on() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_feed_whose_lock_was_lost_is_stopped_at_the_next_check_and_takes_its_lock_again() {
+    let h = Harness::at(at(Duration::ZERO));
+    let feed = h.feed(FEED, [], Step::UntilCancelled(None));
+    let running = h.runner_with_feeds(&[], &[&feed]).start();
+
+    h.until(at(seconds(25))).await;
+    h.fakes.lose(FEED);
+    h.until(at(seconds(45))).await;
+    running.shutdown().await;
+
+    // Checked every 10 seconds: fine at 10 and 20, lost at 30.
+    let (start, lost, stopped) = (at(Duration::ZERO), at(seconds(30)), at(seconds(45)));
+    assert_eq!(
+        h.fakes.events(),
+        [
+            taken(FEED, start),
+            started(FEED, 1, start, start),
+            finished(FEED, RunEnd::Interrupted, lost),
+            taken(FEED, lost),
+            started(FEED, 1, lost, lost),
+            finished(FEED, RunEnd::Succeeded, stopped),
+            released(FEED, stopped),
+        ]
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_feed_deaf_to_its_cancellation_is_aborted_2_seconds_after_its_lock_was_found_lost() {
+    let h = Harness::at(at(Duration::ZERO));
+    let feed = h.feed(FEED, [Step::Forever], Step::UntilCancelled(None));
+    let running = h.runner_with_feeds(&[], &[&feed]).start();
+
+    h.until(at(seconds(25))).await;
+    h.fakes.lose(FEED);
+    h.until(at(seconds(45))).await;
+    running.shutdown().await;
+
+    let (start, aborted, stopped) = (at(Duration::ZERO), at(seconds(32)), at(seconds(45)));
+    assert_eq!(
+        h.fakes.events(),
+        [
+            taken(FEED, start),
+            started(FEED, 1, start, start),
+            finished(FEED, RunEnd::Interrupted, aborted),
+            taken(FEED, aborted),
+            started(FEED, 1, aborted, aborted),
+            finished(FEED, RunEnd::Succeeded, stopped),
+            released(FEED, stopped),
+        ]
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_feed_whose_lock_was_lost_while_it_waited_to_reconnect_takes_its_lock_again_first() {
+    let h = Harness::at(at(Duration::ZERO));
+    let drops = Step::Work(seconds(10), Some("STREAM_DROPPED"));
+    let feed = h.feed(FEED, [drops], Step::UntilCancelled(None));
+    let running = h.runner_with_feeds(&[], &[&feed]).start();
+
+    // The run drops at 10 seconds, and the next would start a second later.
+    h.until(at(Duration::from_millis(10_500))).await;
+    h.fakes.lose(FEED);
+    h.until(at(seconds(30))).await;
+    running.shutdown().await;
+
+    let (start, dropped, again, stopped) = (
+        at(Duration::ZERO),
+        at(seconds(10)),
+        at(seconds(11)),
+        at(seconds(30)),
+    );
+    assert_eq!(
+        h.fakes.events(),
+        [
+            taken(FEED, start),
+            started(FEED, 1, start, start),
+            finished(FEED, DROPPED, dropped),
+            taken(FEED, again),
+            started(FEED, 1, again, again),
+            finished(FEED, RunEnd::Succeeded, stopped),
+            released(FEED, stopped),
+        ]
+    );
+}
+
+#[tokio::test(start_paused = true)]
 async fn shutdown_stops_a_feed_that_waits_for_its_lock() {
     let h = Harness::at(at(Duration::ZERO));
     h.fakes.hold_elsewhere(FEED);
