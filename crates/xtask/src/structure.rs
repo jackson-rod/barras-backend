@@ -1,13 +1,15 @@
 //! The layout rules for docs, module crates, migrations and seeds.
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
+use std::ffi::OsStr;
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use regex::Regex;
 
 use crate::error::XtaskError;
-use crate::walk::{EntryKind, kind_at};
+use crate::walk::{Entry, EntryKind, kind_at, walk};
 
 const README: &str = "README.md";
 
@@ -46,22 +48,37 @@ fn described(kind: EntryKind) -> &'static str {
     }
 }
 
+/// The problem of the entry `name` of `folder`, of `kind`, where only a regular file belongs. The
+/// path is printed as `{:?}` prints it: a newline or an escape sequence in a name would otherwise
+/// forge a line of the output or rewrite the terminal.
+fn not_a_regular_file(folder: &str, name: &str, kind: EntryKind) -> String {
+    let path = format!("{folder}/{name}");
+    format!("{path:?}: must be a regular file, not {}", described(kind))
+}
+
 fn read(path: &Path) -> Result<String, XtaskError> {
     fs::read_to_string(path).map_err(XtaskError::io(path))
 }
 
 pub fn check_adrs(adr_dir: &Path) -> Result<Vec<String>, XtaskError> {
     let name_rule = pattern(r"^(\d{4})-[a-z0-9]+(-[a-z0-9]+)*\.md$")?;
-    let status_rule = pattern(r"^Status: (Proposed|Accepted|Superseded by ADR-\d{4})$")?;
+    let status_rule = pattern(r"^Status: (Proposed|Accepted|Superseded by ADR-(\d{4}))$")?;
     let link_rule = pattern(r"\((\d{4}-[^()\s]+\.md)\)")?;
     let index = read(&adr_dir.join(README))?;
     let mut problems = Vec::new();
     let mut files = Vec::new();
     let mut numbers = BTreeSet::new();
     let mut duplicates = BTreeSet::new();
+    let mut supersessions = Vec::new();
 
     for (file, kind) in entries(adr_dir)? {
-        if kind == EntryKind::Folder || file == README {
+        // A folder's files would escape every rule here; a symlink's text could be any file's,
+        // outside the repository too; and opening a FIFO waits for ever for a writer.
+        if kind != EntryKind::File {
+            problems.push(not_a_regular_file("docs/adr", &file, kind));
+            continue;
+        }
+        if file == README {
             continue;
         }
         let Some(captures) = name_rule.captures(&file) else {
@@ -80,11 +97,25 @@ pub fn check_adrs(adr_dir: &Path) -> Result<Vec<String>, XtaskError> {
                 "{file}: title line must start with \"# ADR-{number}: \""
             ));
         }
-        if !lines.iter().any(|l| status_rule.is_match(l)) {
+        let statuses: Vec<_> = lines
+            .iter()
+            .filter_map(|l| status_rule.captures(l))
+            .collect();
+        if statuses.is_empty() {
             problems.push(format!(
                 "{file}: status line must be Proposed, Accepted or Superseded by ADR-NNNN"
             ));
         }
+        supersessions.extend(
+            statuses
+                .iter()
+                .filter_map(|s| s.get(2))
+                .map(|by| Supersession {
+                    file: file.clone(),
+                    number: number.clone(),
+                    by: by.as_str().to_owned(),
+                }),
+        );
         if !index.contains(&format!("({file})")) {
             problems.push(format!("{file} is not listed in {README}"));
         }
@@ -108,6 +139,7 @@ pub fn check_adrs(adr_dir: &Path) -> Result<Vec<String>, XtaskError> {
     for number in duplicates {
         problems.push(format!("ADR {number:04} is used by more than one file"));
     }
+    problems.extend(check_supersessions(&supersessions, &numbers));
     for linked in link_rule.captures_iter(&index) {
         if !files.contains(&linked[1].to_owned()) {
             problems.push(format!(
@@ -117,6 +149,37 @@ pub fn check_adrs(adr_dir: &Path) -> Result<Vec<String>, XtaskError> {
         }
     }
     Ok(problems)
+}
+
+/// A `Status: Superseded by ADR-NNNN` line: the file it stands in, that ADR's number, and the
+/// number it names.
+struct Supersession {
+    file: String,
+    number: String,
+    by: String,
+}
+
+/// A superseded ADR points its reader at the ADR that took its place, so that ADR must exist
+/// and must be another. `numbers` holds the number of every ADR in the folder. A number that the
+/// status rule's `\d` lets through in another script names no ADR: `parse` takes ASCII digits
+/// alone.
+fn check_supersessions(supersessions: &[Supersession], numbers: &BTreeSet<u32>) -> Vec<String> {
+    supersessions
+        .iter()
+        .filter_map(|Supersession { file, number, by }| {
+            if by == number {
+                Some(format!(
+                    "{file}: status line names ADR-{by}, the ADR itself"
+                ))
+            } else if by.parse::<u32>().is_ok_and(|n| numbers.contains(&n)) {
+                None
+            } else {
+                Some(format!(
+                    "{file}: status line names ADR-{by}, which does not exist"
+                ))
+            }
+        })
+        .collect()
 }
 
 pub fn check_modules(modules_dir: &Path) -> Result<Vec<String>, XtaskError> {
@@ -147,28 +210,56 @@ pub fn check_modules(modules_dir: &Path) -> Result<Vec<String>, XtaskError> {
                 problems.push(format!("{module}: {required} has no .rs file"));
             }
         }
-        for (folder, exempt) in [
-            ("src/application", &["mod.rs"][..]),
-            ("src/domain", &["mod.rs", "errors.rs"][..]),
-        ] {
-            let dir = root.join(folder);
-            if !dir.is_dir() {
-                continue;
-            }
-            for (file, kind) in entries(&dir)? {
-                if kind == EntryKind::Folder
-                    || !file.ends_with(".rs")
-                    || exempt.contains(&file.as_str())
-                {
-                    continue;
-                }
-                if !read(&dir.join(&file))?.contains("#[cfg(test)]") {
-                    problems.push(format!("{module}: {folder}/{file} has no tests"));
-                }
-            }
+        for file in files_without_tests(&root)? {
+            problems.push(format!("{module}: {} has no tests", file.display()));
         }
     }
     Ok(problems)
+}
+
+/// Each `.rs` file under `src/application` and `src/domain` of the module at `root`, at any
+/// depth, that must hold tests and holds no `#[cfg(test)]`, named from `root`.
+fn files_without_tests(root: &Path) -> Result<Vec<PathBuf>, XtaskError> {
+    let mut found = Vec::new();
+    for folder in ["src/application", "src/domain"] {
+        if !root.join(folder).is_dir() {
+            continue;
+        }
+        let walked = walk(root, Path::new(folder), is_searched)?;
+        for entry in walked.into_iter().filter(needs_tests) {
+            if !read(&root.join(&entry.path))?.contains("#[cfg(test)]") {
+                found.push(entry.path);
+            }
+        }
+    }
+    Ok(found)
+}
+
+/// Whether the walk enters `folder`; it never enters a symlink. A `tests` folder holds test code
+/// (ADR-0027), and a hidden one an editor's or a tool's files.
+fn is_searched(folder: &Entry) -> bool {
+    let name = name_of(folder);
+    !name.starts_with('.') && name != "tests"
+}
+
+/// Whether `entry`, met by the walk, is a source that must hold tests. A `mod.rs` only declares
+/// its folder's modules; a `tests.rs` is test code, its `#[cfg(test)]` on the `mod tests;` that
+/// declares it; and `src/domain/errors.rs` is the module's errors enum.
+fn needs_tests(entry: &Entry) -> bool {
+    let name = name_of(entry);
+    entry.kind != EntryKind::Folder
+        && name.ends_with(".rs")
+        && !name.starts_with('.')
+        && !["mod.rs", "tests.rs"].contains(&name.as_ref())
+        && entry.path != Path::new("src/domain/errors.rs")
+}
+
+fn name_of(entry: &Entry) -> Cow<'_, str> {
+    entry
+        .path
+        .file_name()
+        .map(OsStr::to_string_lossy)
+        .unwrap_or_default()
 }
 
 /// sqlx keys its history by version alone, so of two migrations that share one, only one is
@@ -208,18 +299,15 @@ fn check_versioned_sql(dir: &Path, folder: &str) -> Result<Vec<String>, XtaskErr
     // Every name is printed as `{:?}` prints it: a newline or an escape sequence in one would
     // otherwise forge a line of the output or rewrite the terminal.
     for (name, kind) in entries(dir)? {
-        let path = format!("{folder}/{name}");
         // sqlx and the seed runner follow a symlink, so the SQL that runs could be any file,
         // outside the repository too; and they skip whatever else is not a file, so the
         // migration or the seed it stands for would never run.
         if kind != EntryKind::File {
-            problems.push(format!(
-                "{path:?}: must be a regular file, not {}",
-                described(kind)
-            ));
+            problems.push(not_a_regular_file(folder, &name, kind));
             continue;
         }
         let Some(version) = name_rule.captures(&name).map(|c| c[1].to_owned()) else {
+            let path = format!("{folder}/{name}");
             problems.push(format!(
                 "{path:?}: name must match YYYYMMDDHHMMSS_snake_case.sql"
             ));
@@ -326,6 +414,74 @@ mod tests {
     }
 
     #[test]
+    fn a_superseded_adr_names_another_adr_that_exists() {
+        let dir = tempfile::tempdir().unwrap();
+        let superseded = |n, by: &str| {
+            adr(n, "X").replace(
+                "Status: Accepted",
+                &format!("Status: Superseded by ADR-{by}"),
+            )
+        };
+        write(
+            dir.path(),
+            "README.md",
+            "[0001](0001-a.md)\n[0002](0002-b.md)\n[0003](0003-c.md)\n[0004](0004-d.md)\n",
+        );
+        write(dir.path(), "0001-a.md", &superseded(1, "0002"));
+        write(dir.path(), "0002-b.md", &superseded(2, "0009"));
+        write(dir.path(), "0003-c.md", &superseded(3, "0003"));
+        // `\d` takes a digit of any script; no ADR is numbered in these.
+        write(dir.path(), "0004-d.md", &superseded(4, "٠٠٠١"));
+        assert_eq!(
+            check_adrs(dir.path()).unwrap(),
+            [
+                "0002-b.md: status line names ADR-0009, which does not exist",
+                "0003-c.md: status line names ADR-0003, the ADR itself",
+                "0004-d.md: status line names ADR-٠٠٠١, which does not exist",
+            ]
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_entry_of_docs_adr_that_is_not_a_regular_file_is_refused() {
+        use std::os::unix::fs::symlink;
+        let dir = tempfile::tempdir().unwrap();
+        let elsewhere = tempfile::tempdir().unwrap();
+        write(elsewhere.path(), "0002-b.md", &adr(2, "B"));
+        write(
+            dir.path(),
+            "README.md",
+            "[0001](0001-a.md)\n[0002](0002-b.md)\n",
+        );
+        write(dir.path(), "0001-a.md", &adr(1, "A"));
+        // Read through, it would pass: its text is a valid ADR's, from outside the folder.
+        symlink(
+            elsewhere.path().join("0002-b.md"),
+            dir.path().join("0002-b.md"),
+        )
+        .unwrap();
+        write(dir.path(), "drafts/0003-c.md", &adr(3, "C"));
+        // Named so that no check opens it: opening a FIFO waits for a writer.
+        let made = std::process::Command::new("mkfifo")
+            .arg(dir.path().join("pipe"))
+            .status()
+            .unwrap();
+        assert!(made.success());
+        // Hidden entries stay out of the check, whatever they are.
+        symlink(elsewhere.path(), dir.path().join(".hidden")).unwrap();
+        assert_eq!(
+            check_adrs(dir.path()).unwrap(),
+            [
+                "\"docs/adr/0002-b.md\": must be a regular file, not a symlink",
+                "\"docs/adr/drafts\": must be a regular file, not a folder",
+                "\"docs/adr/pipe\": must be a regular file, not a FIFO, a socket or a device",
+                "0002-b.md does not exist, but README.md links it",
+            ]
+        );
+    }
+
+    #[test]
     fn module_violations_are_reported() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
@@ -362,6 +518,89 @@ mod tests {
             assert!(found.contains(expected), "{expected}\n{found}");
         }
         assert!(!found.contains("identity"));
+    }
+
+    /// A module that passes every rule, `src/application` and `src/domain` aside.
+    fn module(root: &Path, name: &str) {
+        write(root, &format!("{name}/README.md"), "");
+        write(root, &format!("{name}/src/lib.rs"), "");
+        write(root, &format!("{name}/src/domain/errors.rs"), "");
+        write(root, &format!("{name}/src/ports/mod.rs"), "");
+        write(
+            root,
+            &format!("{name}/src/application/register_user.rs"),
+            "#[cfg(test)]\nmod tests {}\n",
+        );
+    }
+
+    #[test]
+    fn a_file_with_no_tests_is_reported_at_any_depth() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        module(root, "capital");
+        write(
+            root,
+            "capital/src/application/services/fees.rs",
+            "#[cfg(test)]\nmod tests {}\n",
+        );
+        write(
+            root,
+            "capital/src/application/services/pricing.rs",
+            "fn f() {}\n",
+        );
+        write(root, "capital/src/domain/account/balance.rs", "fn f() {}\n");
+        // The module's errors enum lives directly in src/domain; an errors.rs elsewhere is
+        // ordinary code.
+        write(root, "capital/src/application/errors.rs", "");
+        write(root, "capital/src/domain/account/errors.rs", "");
+        assert_eq!(
+            check_modules(root).unwrap(),
+            [
+                "capital: src/application/errors.rs has no tests",
+                "capital: src/application/services/pricing.rs has no tests",
+                "capital: src/domain/account/balance.rs has no tests",
+                "capital: src/domain/account/errors.rs has no tests",
+            ]
+        );
+    }
+
+    #[test]
+    fn test_code_and_mod_files_need_no_tests_at_any_depth() {
+        // `#[cfg(test)]` sits on the `mod tests;` that declares a test file, not in the file.
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        module(root, "identity");
+        for file in [
+            "src/application/mod.rs",
+            "src/application/tests.rs",
+            "src/application/services/mod.rs",
+            "src/application/services/tests.rs",
+            "src/application/services/tests/helpers.rs",
+            "src/domain/user/mod.rs",
+            "src/domain/tests/fixtures.rs",
+            "src/domain/.scratch.rs",
+            "src/domain/.cache/notes.rs",
+        ] {
+            write(root, &format!("identity/{file}"), "fn f() {}\n");
+        }
+        assert_eq!(check_modules(root).unwrap(), Vec::<String>::new());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_symlinked_folder_is_not_followed() {
+        // Followed, it would lead the check to any folder, outside the repository too.
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let elsewhere = tempfile::tempdir().unwrap();
+        write(elsewhere.path(), "untested.rs", "fn f() {}\n");
+        module(root, "identity");
+        std::os::unix::fs::symlink(
+            elsewhere.path(),
+            root.join("identity/src/application/services"),
+        )
+        .unwrap();
+        assert_eq!(check_modules(root).unwrap(), Vec::<String>::new());
     }
 
     #[test]
