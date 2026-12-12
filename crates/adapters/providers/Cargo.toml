@@ -37,6 +37,8 @@ uuid = { workspace = true, features = ["v4"] }
 workspace-hack.workspace = true
 
 [dev-dependencies]
+# The recorded sources of the contract tests.
+barras-testkit.workspace = true
 # `test-util` pauses the clock, so that the waits between attempts are tested without waiting;
 # `net` and `io-util` for a server that shows what a request sends.
 tokio = { workspace = true, features = ["io-util", "macros", "net", "rt", "test-util", "time"] }

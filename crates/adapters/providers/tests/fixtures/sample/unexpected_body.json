@@ -1,0 +1,9 @@
+{
+  "origin": "Written by hand for the sample provider on 2026-12-11: the sample has no real source, so nothing was captured.",
+  "exchanges": [
+    {
+      "request": { "method": "GET", "path": "/v1/items", "query": "page=1" },
+      "response": { "status": 200, "headers": { "content-type": "text/html" }, "body": "maintenance.html" }
+    }
+  ]
+}

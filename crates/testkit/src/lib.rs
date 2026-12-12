@@ -15,7 +15,10 @@
 //!   stopped with SIGTERM, and what it printed;
 //! - a websocket client ([`WebSocketClient`]) for the realtime gateway's tests and the load
 //!   smoke: one `ws://` connection with a read buffer of 4 KiB, which sends JSON, raw and
-//!   oversize frames, and reads the server's frames and its close, each within a deadline.
+//!   oversize frames, and reads the server's frames and its close, each within a deadline;
+//! - a recorded source ([`RecordedSource`]) for the providers' contract tests: a server on a port
+//!   of `127.0.0.1` that answers the exchanges of a recording, each once, and fails the test on a
+//!   request it holds no exchange for, or on an exchange no request asked for.
 //!
 //! It reads no environment variable, apart from the coverage profile the process helper hands
 //! on, so a test reaches only the containers it started, never the local database or the local
@@ -30,6 +33,7 @@ mod postgres;
 // The binaries stop on SIGTERM, a Unix signal, and Barras builds and runs only on Unix.
 #[cfg(unix)]
 pub mod process;
+mod recorded_source;
 mod repository_file;
 mod seed_folder;
 mod valkey;
@@ -38,6 +42,7 @@ mod websocket;
 pub use closed_port::closed_port;
 pub use env_file::env_file;
 pub use postgres::{LoopbackRelay, PostgresContainer};
+pub use recorded_source::RecordedSource;
 pub use repository_file::repository_file;
 pub use seed_folder::SeedFolder;
 pub use valkey::ValkeyContainer;

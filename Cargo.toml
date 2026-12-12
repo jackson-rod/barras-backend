@@ -106,6 +106,9 @@ url = "2.5.9"
 utoipa = { version = "6.0.0", default-features = false }
 utoipa-axum = "0.3.0"
 uuid = "1.29.2"
+# The server of the providers' contract tests, in the testkit alone (BAR-6 spec §3.3): it answers
+# from a recording on 127.0.0.1, and fails a test on a request it was not given.
+wiremock = "0.6.5"
 workspace-hack = { version = "0.1", path = "crates/workspace-hack" }
 
 [workspace.lints.rust]
