@@ -52,8 +52,10 @@ third-party = [
     # Banned outside the HTTP and realtime adapters (`deny.toml`): left out so that the generated
     # crate never takes it directly, which would make the generated crate one of its wrappers.
     { name = "hyper" },
-    # `client-legacy`, the test client's: only the HTTP adapter's dev-dependencies and its
-    # `testing` feature, which only dev-dependencies turn on, ask for it.
+    # Banned outside its wrappers (`deny.toml`), which take it with different features: reqwest,
+    # the providers' HTTP client, with `client-legacy` in every build, and the HTTP adapter's
+    # test client in its tests alone. Left out so that the generated crate never takes it
+    # directly, which would make the generated crate one of its wrappers.
     { name = "hyper-util" },
     # sqlx's query macros, and what they run on at compile time: sqlx-core with `any`, sha2,
     # digest and others, built for the compiler's host. hakari unifies a crate built for both the

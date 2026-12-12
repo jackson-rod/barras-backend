@@ -1,0 +1,453 @@
+//! The template's HTTP client (BAR-6 spec §4.3): one per provider, with its timeouts, its
+//! attempts, its metrics and its limit on a body.
+
+use std::error::Error as StdError;
+use std::sync::Arc;
+use std::time::{Duration, Instant, SystemTime};
+
+use reqwest::{Client, Response, redirect};
+use rustls::ClientConfig;
+use rustls::crypto::ring;
+use rustls_platform_verifier::BuilderVerifierExt;
+use serde::de::DeserializeOwned;
+use serde_json::error::Category;
+use thiserror::Error;
+use url::Url;
+
+use crate::error::{Cause, Kind, ProviderError, error_of_status};
+use crate::metrics::{ProviderMetrics, Series};
+use crate::retry::{RandomJitter, retrying};
+
+/// What every provider sends as its user agent: the binary that runs the providers, and its
+/// version, naming no person and no company contact (BAR-6 spec §4.3).
+pub(crate) const USER_AGENT: &str = concat!("barras-ingest/", env!("CARGO_PKG_VERSION"));
+
+/// The settings of a provider's client. The defaults suit most sources; a provider may set its
+/// own, as in `ClientSettings { request_timeout: Duration::from_secs(30), ..Default::default() }`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ClientSettings {
+    /// How long a connection may take to open, its TLS handshake included: 2 seconds by default.
+    pub connect_timeout: Duration,
+    /// How long one attempt may take, from the start of its connection to the last byte of its
+    /// body: 10 seconds by default.
+    pub request_timeout: Duration,
+    /// The longest body read, in bytes: 8 MiB by default. A longer one is an answer the adapter
+    /// cannot read, so that no source can fill the memory.
+    pub max_body_bytes: usize,
+}
+
+impl Default for ClientSettings {
+    fn default() -> Self {
+        Self {
+            connect_timeout: Duration::from_secs(2),
+            request_timeout: Duration::from_secs(10),
+            max_body_bytes: 8 * 1024 * 1024,
+        }
+    }
+}
+
+/// The HTTP client of one provider, built from the template:
+///
+/// - HTTP/1.1 over rustls, on `ring`, with the operating system's root certificates;
+/// - the timeouts of its [`ClientSettings`];
+/// - the user agent `barras-ingest/<version>`;
+/// - no proxy, since a proxy would come from the environment, which only `barras-bootstrap` reads;
+/// - no redirect followed, so that a request goes only where its provider sends it, and a redirect
+///   is an answer the adapter cannot read;
+/// - every request a GET, so idempotent: made again after a timeout, a connection error, a 5xx or
+///   a 429, at most three attempts in all;
+/// - each attempt counted and timed in the provider's metrics.
+#[derive(Debug)]
+pub struct ProviderClient {
+    provider: &'static str,
+    http: Client,
+    settings: ClientSettings,
+    series: Series,
+}
+
+impl ProviderClient {
+    /// The client of the provider named `provider`, which labels its metrics: so snake_case and
+    /// stable. Its series are made now, at zero.
+    pub fn new(
+        provider: &'static str,
+        settings: ClientSettings,
+        metrics: &ProviderMetrics,
+    ) -> Result<Self, BuildError> {
+        if !is_snake_case(provider) {
+            return Err(BuildError::NotSnakeCase { provider });
+        }
+        let failed =
+            |source: Box<dyn StdError + Send + Sync>| BuildError::Client { provider, source };
+        let series = metrics.of(provider).map_err(|error| failed(error.into()))?;
+        let tls = tls_configuration().map_err(|error| failed(error.into()))?;
+        let http = Client::builder()
+            .tls_backend_preconfigured(tls)
+            .http1_only()
+            .connect_timeout(settings.connect_timeout)
+            .timeout(settings.request_timeout)
+            .user_agent(USER_AGENT)
+            .no_proxy()
+            .redirect(redirect::Policy::none())
+            .build()
+            .map_err(|error| failed(error.into()))?;
+        Ok(Self {
+            provider,
+            http,
+            settings,
+            series,
+        })
+    }
+
+    /// Gets `url` and reads its body as a JSON document of the type `T`, making the attempts the
+    /// template allows.
+    pub async fn get_json<T: DeserializeOwned>(&self, url: &Url) -> Result<T, ProviderError> {
+        retrying(self.provider, &RandomJitter, || {
+            self.attempt(url, json::<T>)
+        })
+        .await
+    }
+
+    /// One attempt: the exchange, counted and timed.
+    async fn attempt<T>(
+        &self,
+        url: &Url,
+        decode: fn(&[u8]) -> Result<T, Cause>,
+    ) -> Result<T, ProviderError> {
+        let started = Instant::now();
+        let result = self.exchange(url, decode).await;
+        self.series
+            .observe(result.as_ref().err(), started.elapsed());
+        result
+    }
+
+    async fn exchange<T>(
+        &self,
+        url: &Url,
+        decode: fn(&[u8]) -> Result<T, Cause>,
+    ) -> Result<T, ProviderError> {
+        let response = self
+            .http
+            .get(url.clone())
+            .send()
+            .await
+            .map_err(|error| self.broke_off(&error))?;
+        // A `Retry-After` date counts from the wall clock, on which the source wrote it.
+        if let Some(error) =
+            error_of_status(response.status(), response.headers(), SystemTime::now())
+        {
+            return Err(error);
+        }
+        let body = self.body(response).await?;
+        decode(&body).map_err(ProviderError::UnexpectedResponse)
+    }
+
+    /// The body of `response`, refused once it passes the limit, whatever its length says.
+    async fn body(&self, mut response: Response) -> Result<Vec<u8>, ProviderError> {
+        let limit = self.settings.max_body_bytes;
+        let too_large = || ProviderError::UnexpectedResponse(Cause::new(Kind::TooLarge(limit)));
+        let longest = u64::try_from(limit).unwrap_or(u64::MAX);
+        if response
+            .content_length()
+            .is_some_and(|length| length > longest)
+        {
+            return Err(too_large());
+        }
+        let mut body = Vec::new();
+        while let Some(chunk) = response
+            .chunk()
+            .await
+            .map_err(|error| self.broke_off(&error))?
+        {
+            if body.len().saturating_add(chunk.len()) > limit {
+                return Err(too_large());
+            }
+            body.extend_from_slice(&chunk);
+        }
+        Ok(body)
+    }
+
+    /// The error of an exchange that broke off before its whole answer, in the adapter's words:
+    /// the client's own names the URL, its query included.
+    fn broke_off(&self, error: &reqwest::Error) -> ProviderError {
+        if error.is_timeout() {
+            let kind = if error.is_connect() {
+                Kind::NoConnectionWithin(self.settings.connect_timeout)
+            } else {
+                Kind::NoAnswerWithin(self.settings.request_timeout)
+            };
+            ProviderError::Timeout(Cause::new(kind))
+        } else if error.is_connect() {
+            ProviderError::Unavailable(Cause::new(Kind::ConnectionFailed))
+        } else {
+            ProviderError::Unavailable(Cause::new(Kind::ExchangeFailed))
+        }
+    }
+}
+
+/// Why a provider's client could not be built: a fault of the code that wires it, or of the
+/// machine it runs on.
+#[derive(Debug, Error)]
+pub enum BuildError {
+    /// The provider's name is not snake_case: lower-case letters and digits, in words joined by
+    /// single underscores, the first word starting with a letter.
+    #[error("the provider name `{provider}` is not snake_case")]
+    NotSnakeCase {
+        /// The name.
+        provider: &'static str,
+    },
+    /// The base URL the provider was given is not an `http` or `https` URL with a host. The
+    /// sentence does not quote it, since a URL can hold a key.
+    #[error("the base URL of the provider `{provider}` is not an http or https URL with a host")]
+    BaseUrl {
+        /// The provider's name.
+        provider: &'static str,
+    },
+    /// The client could not be built: its metrics, its TLS configuration or its HTTP client.
+    #[error("the client of the provider `{provider}` could not be built")]
+    Client {
+        /// The provider's name.
+        provider: &'static str,
+        /// What failed.
+        #[source]
+        source: Box<dyn StdError + Send + Sync>,
+    },
+}
+
+/// The TLS configuration of every client: rustls on `ring`, so that neither OpenSSL nor aws-lc is
+/// built, with the operating system's root certificates, offering HTTP/1.1 alone.
+fn tls_configuration() -> Result<ClientConfig, rustls::Error> {
+    let mut configuration = ClientConfig::builder_with_provider(Arc::new(ring::default_provider()))
+        .with_safe_default_protocol_versions()?
+        .with_platform_verifier()?
+        .with_no_client_auth();
+    configuration.alpn_protocols = vec![b"http/1.1".to_vec()];
+    Ok(configuration)
+}
+
+/// Reads `body` as a JSON document of the type `T`. A failure keeps where in the body it happened,
+/// never what the body holds, which serde_json's message quotes.
+fn json<T: DeserializeOwned>(body: &[u8]) -> Result<T, Cause> {
+    serde_json::from_slice(body).map_err(|error| {
+        let (line, column) = (error.line(), error.column());
+        Cause::new(match error.classify() {
+            Category::Eof => Kind::CutShort,
+            Category::Data => Kind::NotTheDocument { line, column },
+            Category::Syntax | Category::Io => Kind::NotJson { line, column },
+        })
+    })
+}
+
+/// Lower-case ASCII letters and digits, in words joined by single underscores, the first word
+/// starting with a letter.
+fn is_snake_case(name: &str) -> bool {
+    name.starts_with(|first: char| first.is_ascii_lowercase())
+        && name.split('_').all(|word| {
+            !word.is_empty()
+                && word
+                    .chars()
+                    .all(|letter| letter.is_ascii_lowercase() || letter.is_ascii_digit())
+        })
+}
+
+#[cfg(test)]
+mod tests {
+    use std::net::Ipv4Addr;
+
+    use prometheus::Registry;
+    use serde::Deserialize;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::TcpListener;
+    use tokio::task::JoinHandle;
+
+    use super::*;
+
+    #[derive(Debug, Deserialize)]
+    struct Document {
+        items: Vec<u32>,
+    }
+
+    fn metrics() -> ProviderMetrics {
+        ProviderMetrics::register(&Registry::new()).unwrap()
+    }
+
+    fn client(settings: ClientSettings) -> ProviderClient {
+        ProviderClient::new("sample", settings, &metrics()).unwrap()
+    }
+
+    /// A server on a port of 127.0.0.1 that answers its first connection with `answer`, as
+    /// written, and hands back the head of the request it read; and the URL of a document on it.
+    async fn answering_once(answer: &'static [u8]) -> (Url, JoinHandle<String>) {
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut head = Vec::new();
+            let mut byte = [0];
+            while !head.ends_with(b"\r\n\r\n") {
+                socket.read_exact(&mut byte).await.unwrap();
+                head.push(byte[0]);
+            }
+            // The client may close the connection before the answer is all written, as it does
+            // past the limit on a body.
+            let _ = socket.write_all(answer).await;
+            String::from_utf8(head).unwrap()
+        });
+        let url = Url::parse(&format!("http://{address}/v1/items?page=1")).unwrap();
+        (url, server)
+    }
+
+    #[test]
+    fn a_provider_s_name_must_be_snake_case() {
+        for name in ["sample", "binance_spot", "dane2", "a_1_b"] {
+            assert!(ProviderClient::new(name, ClientSettings::default(), &metrics()).is_ok());
+        }
+        for name in [
+            "",
+            "Sample",
+            "sample-spot",
+            "_sample",
+            "sample_",
+            "a__b",
+            "1sample",
+            "ñ",
+        ] {
+            let error =
+                ProviderClient::new(name, ClientSettings::default(), &metrics()).unwrap_err();
+
+            assert!(
+                matches!(error, BuildError::NotSnakeCase { .. }),
+                "{name}: {error}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_http_client_takes_the_tls_configuration_built_on_ring() {
+        // reqwest builds no client from a configuration of a rustls it does not link, nor
+        // without a crypto provider: so the client built here has both.
+        let built = ProviderClient::new("sample", ClientSettings::default(), &metrics());
+
+        assert!(built.is_ok(), "{:?}", built.err());
+    }
+
+    #[test]
+    fn the_defaults_are_2_seconds_to_connect_10_for_an_attempt_and_8_mib_of_body() {
+        assert_eq!(
+            ClientSettings::default(),
+            ClientSettings {
+                connect_timeout: Duration::from_secs(2),
+                request_timeout: Duration::from_secs(10),
+                max_body_bytes: 8 * 1024 * 1024,
+            }
+        );
+    }
+
+    #[tokio::test]
+    async fn a_request_is_an_http_1_1_get_naming_barras_ingest_as_its_user_agent_and_nothing_else()
+    {
+        let (url, server) = answering_once(
+            b"HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: 13\r\n\r\n\
+              {\"items\": []}",
+        )
+        .await;
+
+        let document: Document = client(ClientSettings::default())
+            .get_json(&url)
+            .await
+            .unwrap();
+
+        let head = server.await.unwrap().to_ascii_lowercase();
+        let mut lines = head.lines();
+        assert_eq!(lines.next(), Some("get /v1/items?page=1 http/1.1"));
+        let mut headers: Vec<&str> = lines.filter(|line| !line.is_empty()).collect();
+        headers.sort_unstable();
+        assert_eq!(
+            headers,
+            [
+                "accept: */*".to_owned(),
+                format!("host: {}", url.authority()),
+                format!("user-agent: barras-ingest/{}", env!("CARGO_PKG_VERSION")),
+            ]
+        );
+        assert_eq!(
+            USER_AGENT,
+            format!("barras-ingest/{}", env!("CARGO_PKG_VERSION"))
+        );
+        assert!(document.items.is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_body_whose_length_passes_the_limit_is_refused_unread() {
+        let (url, server) = answering_once(
+            b"HTTP/1.1 200 OK\r\ncontent-length: 32\r\n\r\n{\"items\": [1, 2, 3, 4, 5, 6, 7]}",
+        )
+        .await;
+        let settings = ClientSettings {
+            max_body_bytes: 31,
+            ..ClientSettings::default()
+        };
+
+        let error = client(settings)
+            .get_json::<Document>(&url)
+            .await
+            .unwrap_err();
+
+        assert_eq!(error.code(), "PROVIDER_UNEXPECTED_RESPONSE");
+        assert_eq!(
+            std::error::Error::source(&error).unwrap().to_string(),
+            "the body is longer than 31 bytes"
+        );
+        server.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_body_without_a_length_is_refused_once_it_passes_the_limit() {
+        let (url, server) = answering_once(
+            b"HTTP/1.1 200 OK\r\ntransfer-encoding: chunked\r\n\r\n\
+              10\r\n{\"items\": [1, 2,\r\n10\r\n 3, 4, 5, 6, 7]}\r\n0\r\n\r\n",
+        )
+        .await;
+        let settings = ClientSettings {
+            max_body_bytes: 20,
+            ..ClientSettings::default()
+        };
+
+        let error = client(settings)
+            .get_json::<Document>(&url)
+            .await
+            .unwrap_err();
+
+        assert_eq!(error.code(), "PROVIDER_UNEXPECTED_RESPONSE");
+        assert_eq!(
+            std::error::Error::source(&error).unwrap().to_string(),
+            "the body is longer than 20 bytes"
+        );
+        server.await.unwrap();
+    }
+
+    #[test]
+    fn a_body_that_is_not_the_document_is_told_by_where_it_fails_quoting_nothing_of_it() {
+        let failures = [
+            &b"<html>s3cr3t</html>"[..],
+            br#"{"items": ["s3cr3t"]}"#,
+            br#"{"items": [1, 2"#,
+        ]
+        .map(|body| json::<Document>(body).unwrap_err().to_string());
+
+        assert_eq!(
+            failures,
+            [
+                "the body is not JSON, from line 1, column 1",
+                "the body is not the document expected, from line 1, column 19",
+                "the body ends before the document does",
+            ]
+        );
+    }
+
+    #[test]
+    fn a_body_that_is_the_document_is_read() {
+        let document = json::<Document>(br#"{"items": [1, 2], "more": true}"#).unwrap();
+
+        assert_eq!(document.items, [1, 2]);
+    }
+}

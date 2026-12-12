@@ -46,6 +46,8 @@ futures-util = { version = "0.3.34", default-features = false }
 garde = { version = "0.23.0", default-features = false }
 http-body = "1.1.0"
 http-body-util = "0.1.5"
+# The dates a provider's `Retry-After` may carry instead of seconds (RFC 9110, §10.2.3).
+httpdate = "1.0.3"
 # Only for `upgrade::on`, which the HTTP adapter's test door answers an upgrade with by hand.
 hyper = { version = "1.12.0", default-features = false }
 hyper-util = { version = "0.1.21", default-features = false }
@@ -57,10 +59,23 @@ prometheus = { version = "0.14.0", default-features = false }
 # on tokio, Lua scripts and the replies of streams; only what the redis adapter uses.
 redis = { version = "1.8.3", default-features = false, features = ["connection-manager", "script", "streams", "tokio-comp"] }
 regex = "1.13.1"
+# Outbound HTTP, in the providers adapter alone (BAR-6 spec §4.3): HTTP/1.1 over rustls, with no
+# crypto provider of its own (`rustls-no-provider`): the adapter hands it a TLS configuration
+# built on `ring`, so neither OpenSSL nor aws-lc is built. Without `http2`, no release build takes
+# h2. Without `system-proxy`, and with the client's `no_proxy`, it reads no proxy from the
+# environment, which only `barras-bootstrap` reads.
+reqwest = { version = "0.13.5", default-features = false, features = ["rustls-no-provider"] }
 # The load smoke's open-files limit, raised through a safe API, since `unsafe` is forbidden
 # (BAR-5 plan, appendix A.8).
 rlimit = "0.12.0"
 rust_decimal = { version = "1.43.0", default-features = false }
+# The TLS of reqwest, at the version it takes, for the configuration the providers adapter hands
+# it: `ring` as its crypto provider.
+rustls = { version = "0.23.46", default-features = false, features = ["ring"] }
+# The operating system's root certificates, for that configuration, at the version reqwest takes.
+# On Linux it reads them where OpenSSL would, `SSL_CERT_FILE` and `SSL_CERT_DIR` included: the
+# system's own configuration of its roots.
+rustls-platform-verifier = "0.7.1"
 serde = "1.0.229"
 serde_json = "1.0.157"
 serde_path_to_error = "0.1.20"

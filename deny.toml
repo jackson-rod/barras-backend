@@ -54,6 +54,15 @@ allow = [
 crate = "xxhash-rust"
 allow = ["BSL-1.0"]
 
+# The Community Data License Agreement Permissive 2.0, for webpki-root-certs alone: the owner's
+# decision of 2026-12-08 (BAR-6). It is Mozilla's root-certificate data, a dependency of
+# `rustls-platform-verifier` on wasm32 alone, so it is never built into our binaries; cargo-deny
+# reads every target, so it sees it. Any other crate under it is still refused, and reviewed for
+# itself.
+[[licenses.exceptions]]
+crate = "webpki-root-certs"
+allow = ["CDLA-Permissive-2.0"]
+
 # Our own crates are unpublished and carry no licence field.
 [licenses.private]
 ignore = true
@@ -86,11 +95,13 @@ deny = [
     { crate = "utoipa-axum", wrappers = ["barras-adapter-http"], reason = "it builds axum routers, so any crate that took it would reach axum past its ban: it lives in the HTTP adapter" },
     # The crates under axum: without these rows a crate could serve HTTP, or call
     # out, past the axum ban. `axum` depends on all three directly, `hyper-util` on
-    # `hyper`, and the HTTP adapter on `hyper-util` for its test client. From `bollard` on, each
-    # wrapper is the Docker client of the test containers (below).
+    # `hyper`, and the HTTP adapter on `hyper-util` for its test client. `reqwest`, the HTTP
+    # client of the providers adapter (banned below), calls out through `hyper` and `hyper-util`
+    # directly. From `bollard` on, each wrapper is the Docker client of the test containers
+    # (below).
     { crate = "axum-core", wrappers = ["barras-adapter-http", "barras-adapter-realtime", "axum"], reason = "the core of the web framework lives in the HTTP and realtime adapters" },
-    { crate = "hyper", wrappers = ["barras-adapter-http", "barras-adapter-realtime", "axum", "hyper-util", "bollard", "hyper-named-pipe", "hyper-rustls", "hyper-timeout", "hyperlocal", "tonic"], reason = "the HTTP server and client under axum live in the HTTP and realtime adapters" },
-    { crate = "hyper-util", wrappers = ["barras-adapter-http", "barras-adapter-realtime", "axum", "bollard", "hyper-named-pipe", "hyper-rustls", "hyper-timeout", "hyperlocal", "tonic"], reason = "the HTTP server and client under axum live in the HTTP and realtime adapters" },
+    { crate = "hyper", wrappers = ["barras-adapter-http", "barras-adapter-realtime", "axum", "hyper-util", "reqwest", "bollard", "hyper-named-pipe", "hyper-rustls", "hyper-timeout", "hyperlocal", "tonic"], reason = "the HTTP server and client under axum live in the HTTP and realtime adapters, and the client under reqwest in the providers adapter" },
+    { crate = "hyper-util", wrappers = ["barras-adapter-http", "barras-adapter-realtime", "axum", "reqwest", "bollard", "hyper-named-pipe", "hyper-rustls", "hyper-timeout", "hyperlocal", "tonic"], reason = "the HTTP server and client under axum live in the HTTP and realtime adapters, and the client under reqwest in the providers adapter" },
     # HTTP/2, which `hyper` takes for its `http2` feature and `tonic`, the gRPC client of the test
     # containers, always: without this row a crate could serve or call HTTP/2 past the hyper ban.
     # No release build takes it: the binaries answer HTTP/1.1 alone.
@@ -113,7 +124,8 @@ deny = [
     { crate = "tonic", wrappers = ["bollard", "bollard-buildkit-proto", "tonic-prost"], reason = "the Docker client of the test containers: a gRPC framework that reaches axum and hyper" },
     { crate = "tonic-prost", wrappers = ["bollard-buildkit-proto"], reason = "the Docker client of the test containers" },
     { crate = "hyper-named-pipe", wrappers = ["bollard"], reason = "the Docker client of the test containers: an HTTP connector over hyper" },
-    { crate = "hyper-rustls", wrappers = ["bollard"], reason = "the Docker client of the test containers: an HTTP connector over hyper" },
+    # `reqwest` takes it too, as its TLS connector: outbound HTTP lives in the providers adapter.
+    { crate = "hyper-rustls", wrappers = ["bollard", "reqwest"], reason = "an HTTP connector over hyper, for TLS: under the Docker client of the test containers, and under reqwest in the providers adapter" },
     { crate = "hyper-timeout", wrappers = ["tonic"], reason = "the Docker client of the test containers: an HTTP connector over hyper" },
     { crate = "hyperlocal", wrappers = ["bollard"], reason = "the Docker client of the test containers: an HTTP connector over hyper" },
     # Unmaintained (RUSTSEC-2026-0440), and ignored in [advisories] only because testcontainers

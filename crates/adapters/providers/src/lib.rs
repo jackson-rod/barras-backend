@@ -1,4 +1,38 @@
-//! Adapters for the external data providers.
+//! The outbound adapters of Barras: one provider for each outside source (ADR-0012), each built
+//! from one template (BAR-6 spec §4.3).
+//!
+//! - [`ProviderClient`] is the template's HTTP client: HTTP/1.1 over rustls, on `ring`, with the
+//!   operating system's root certificates; a connect timeout of 2 seconds and a request timeout of
+//!   10 seconds unless the provider sets its own ([`ClientSettings`]); the user agent
+//!   `barras-ingest/<version>`, naming no person and no company; no proxy; no redirect followed;
+//!   a body of at most 8 MiB.
+//! - Every request is a GET, so idempotent, and is made again after a timeout, a connection error,
+//!   a 5xx or a 429: at most three attempts in all, each after a wait of full jitter up to 250 ms,
+//!   doubled for each retry. A 429's `Retry-After` is waited for up to 30 seconds; a longer one
+//!   goes back to the caller at once.
+//! - [`ProviderError`] says why a request failed, with a stable code: `PROVIDER_TIMEOUT`,
+//!   `PROVIDER_UNAVAILABLE`, `PROVIDER_RATE_LIMITED`, `PROVIDER_REJECTED` or
+//!   `PROVIDER_UNEXPECTED_RESPONSE`. Its sentence quotes no body, no query and no header.
+//! - Each provider declares the [`Attribution`] its source requires.
+//! - The metrics live in the registry the composition root hands in ([`ProviderMetrics`]):
+//!   `provider_requests_total`, by provider and outcome, and `provider_request_seconds`, by
+//!   provider. Each attempt counts as a request.
+//!
+//! Behind the `testing` feature, [`sample::SampleProvider`] reads one JSON document: the template's
+//! shape, for the tests of the crates that run a provider.
+
+mod attribution;
+mod client;
+mod error;
+mod metrics;
+mod retry;
+#[cfg(any(test, feature = "testing"))]
+pub mod sample;
+
+pub use attribution::Attribution;
+pub use client::{BuildError, ClientSettings, ProviderClient};
+pub use error::{Cause, ProviderError};
+pub use metrics::ProviderMetrics;
 
 // Taken for its features, not code; named so that cargo never reports it as an unused dependency.
 use workspace_hack as _;
