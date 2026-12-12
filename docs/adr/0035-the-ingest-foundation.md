@@ -1,6 +1,6 @@
 # ADR-0035: The ingest foundation
 
-Status: Proposed
+Status: Accepted
 Date: 2026-12-12
 
 ## Context

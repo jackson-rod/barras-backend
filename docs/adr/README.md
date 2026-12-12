@@ -42,4 +42,4 @@ When something is not covered: if the decision for an area does not exist, stop 
 | [0032](0032-valkey-in-place-of-redis.md) | Valkey 9 in place of Redis 8 | Accepted |
 | [0033](0033-realtime-gateway-protocol-and-limits.md) | The realtime gateway's protocol, limits and wiring | Accepted |
 | [0034](0034-agent-skills-and-local-quality-tools.md) | Agent skills and local quality tools | Accepted |
-| [0035](0035-the-ingest-foundation.md) | The ingest foundation | Proposed |
+| [0035](0035-the-ingest-foundation.md) | The ingest foundation | Accepted |
