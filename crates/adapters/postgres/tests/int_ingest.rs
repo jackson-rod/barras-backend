@@ -1,7 +1,8 @@
 //! What barras-ingest's runner keeps in Postgres, against a real one in a container of each
 //! test's own: the runs of `barras.ingest_runs`, recorded when they start and when they end, a
 //! job's last success, and the pruning of old runs; and a job's lock, contended by two pools as
-//! by two instances, freed by its release and by the end of its session.
+//! by two instances, freed by its release and by the end of its session, which the server probes
+//! so that a holder that died without a word frees it within half a minute.
 #![allow(clippy::unwrap_used, clippy::expect_used)] // an integration test: a step that fails must fail the test
 
 use std::num::NonZeroU32;
@@ -9,7 +10,7 @@ use std::time::{Duration, Instant};
 
 use barras_adapter_postgres::{
     DatabaseUnavailable, DatabaseUrl, IngestRun, IngestRuns, IngestRunsError, JobLock,
-    JobLockError, JobLocks, NewRun, Pools, RunEnd, RunState, migrate,
+    JobLockError, JobLocks, Keepalives, NewRun, Pools, RunEnd, RunState, migrate,
 };
 use barras_testkit::{PostgresContainer, closed_port};
 use sqlx::{Connection, PgConnection};
@@ -316,6 +317,25 @@ async fn a_jobs_lock_is_the_two_key_lock_of_the_namespace_and_the_hash_of_its_na
     // `BARR` in ASCII, then the FNV-1a hash of `sample`, which Postgres shows unsigned; and 2, the
     // two-key form.
     assert_eq!(held, [(0x4241_5252, 0x96e3_82a7, 2, true)]);
+}
+
+#[tokio::test]
+async fn the_server_probes_a_held_locks_session_after_10_silent_seconds_3_times_5_seconds_apart() {
+    let (_container, pools, _) = two_instances().await;
+    let mut lock = JobLocks::new(&pools).try_lock(JOB).await.unwrap().unwrap();
+
+    let keepalives = lock.keepalives().await;
+
+    // So the server ends the session of a holder that died without a word, and frees its lock,
+    // within 10 + 3 × 5 = 25 seconds.
+    assert_eq!(
+        keepalives,
+        Ok(Keepalives {
+            idle_seconds: 10,
+            interval_seconds: 5,
+            count: 3,
+        })
+    );
 }
 
 #[tokio::test]

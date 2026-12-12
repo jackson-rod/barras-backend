@@ -5,5 +5,5 @@
 mod locks;
 mod runs;
 
-pub use locks::{JobLock, JobLockError, JobLocks};
+pub use locks::{JobLock, JobLockError, JobLocks, Keepalives};
 pub use runs::{IngestRun, IngestRuns, IngestRunsError, NewRun, RunEnd, RunState};

@@ -1,0 +1,12 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SET tcp_keepalives_idle = 10",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": []
+  },
+  "hash": "318f284a88b4ec0846da85259186706235ca149da41a2ec63e4058520482bfe3"
+}

@@ -30,8 +30,8 @@ mod unavailable;
 pub use database_url::{DatabaseUrl, UrlProblem};
 pub use guard::NotLocal;
 pub use ingest::{
-    IngestRun, IngestRuns, IngestRunsError, JobLock, JobLockError, JobLocks, NewRun, RunEnd,
-    RunState,
+    IngestRun, IngestRuns, IngestRunsError, JobLock, JobLockError, JobLocks, Keepalives, NewRun,
+    RunEnd, RunState,
 };
 pub use migrate::{AppliedMigration, MigrateError, MigrationFailure, migrate, migrate_with};
 pub use pools::Pools;

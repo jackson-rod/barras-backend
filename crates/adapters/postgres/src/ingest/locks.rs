@@ -21,7 +21,9 @@ const NAMESPACE: i32 = 0x4241_5252;
 /// taken from the primary pool and detached from it at once, which the lock keeps for the run:
 /// whatever ends that connection, the release, a drop, or the network, frees the lock, and no
 /// connection ever goes back to the pool holding one. It counts no more against the pool's size,
-/// so locks held by long runs never starve the pool.
+/// so locks held by long runs never starve the pool. The server probes that connection's socket
+/// once it is silent, so a holder that died without a word frees its lock within about 25
+/// seconds ([`JobLock::keepalives`]).
 ///
 /// Cloning shares the pool. Like the pools, it has no `Debug`.
 #[derive(Clone)]
@@ -44,6 +46,22 @@ impl JobLocks {
         // Out of the pool before it asks: whatever stops this from here on, the drop of this
         // future included, closes the connection, and its session with any lock it took.
         let mut connection = self.pool.acquire().await.map_err(take_failure)?.detach();
+        // A holder that dies without a word, its machine gone or its network cut, sends no
+        // goodbye, and with the system's defaults the server would keep its session, and the
+        // lock, for two hours and more. With these, it probes the socket after 10 silent seconds,
+        // and ends the session once 3 probes 5 seconds apart go unanswered: about 25 seconds.
+        sqlx::query!("SET tcp_keepalives_idle = 10")
+            .execute(&mut connection)
+            .await
+            .map_err(take_failure)?;
+        sqlx::query!("SET tcp_keepalives_interval = 5")
+            .execute(&mut connection)
+            .await
+            .map_err(take_failure)?;
+        sqlx::query!("SET tcp_keepalives_count = 3")
+            .execute(&mut connection)
+            .await
+            .map_err(take_failure)?;
         let key = job_key(job);
         let taken = sqlx::query_scalar!(
             r#"SELECT pg_try_advisory_lock($1, $2) AS "taken!""#,
@@ -92,6 +110,32 @@ impl JobLock {
             Err(error) => Err(JobLockError::Release(DatabaseUnavailable::from(&error))),
         }
     }
+
+    /// The TCP keepalives the server keeps on the lock's session, as it reads them back on it.
+    /// Over a Unix socket, which needs none, Postgres reads each as 0.
+    pub async fn keepalives(&mut self) -> Result<Keepalives, DatabaseUnavailable> {
+        sqlx::query_as!(
+            Keepalives,
+            r#"SELECT current_setting('tcp_keepalives_idle')::int AS "idle_seconds!",
+                      current_setting('tcp_keepalives_interval')::int AS "interval_seconds!",
+                      current_setting('tcp_keepalives_count')::int AS "count!""#
+        )
+        .fetch_one(&mut self.connection)
+        .await
+        .map_err(|error| DatabaseUnavailable::from(&error))
+    }
+}
+
+/// What the server keeps of the TCP keepalives of a session: when it probes a silent socket, and
+/// when it gives up on one that does not answer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Keepalives {
+    /// The seconds of silence before the first probe.
+    pub idle_seconds: i32,
+    /// The seconds between two probes.
+    pub interval_seconds: i32,
+    /// The probes left unanswered before the server ends the session.
+    pub count: i32,
 }
 
 /// Closes `connection` with a goodbye to the server. One that cannot is dropped instead, which

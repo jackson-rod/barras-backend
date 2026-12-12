@@ -1,0 +1,12 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SET tcp_keepalives_count = 3",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": []
+  },
+  "hash": "436353c78d50984de62813084a9130a16c8181a3c8642b0ac38f2d51cf95f5dd"
+}
