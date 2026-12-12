@@ -156,7 +156,7 @@ With the values of `.env.example`, `barras-api` listens on two addresses:
 | `.github/workflows/ci.yml` | The CI workflow |
 | `.github/workflows/load-smoke.yml` | The nightly load smoke |
 | `.github/pull_request_template.md` | The pull request template |
-| [`LICENSE`](LICENSE) | MIT licence |
+| [`LICENSE`](LICENSE) | All rights reserved; the agent skills keep their own MIT licences |
 
 Module crates go in `crates/modules/<module>/`, as [CLAUDE.md](CLAUDE.md#module-anatomy) describes.
 
