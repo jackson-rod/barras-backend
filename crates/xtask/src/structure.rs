@@ -197,7 +197,15 @@ pub fn check_modules(modules_dir: &Path) -> Result<Vec<String>, XtaskError> {
         if !name_rule.is_match(&module) {
             problems.push(format!("{module}: name must be snake_case"));
         }
-        for file in ["README.md", "src/lib.rs", "src/domain/errors.rs"] {
+        problems.extend(file_problem(&module, &root, "README.md")?);
+        // Every path below runs through `src`: a link there would lead each of them elsewhere.
+        if let Some(kind @ (EntryKind::Symlink | EntryKind::Special)) =
+            kind_at(&root, Path::new("src"))?
+        {
+            problems.push(not_a_folder(&module, "src", kind));
+            continue;
+        }
+        for file in ["src/lib.rs", "src/domain/errors.rs"] {
             problems.extend(file_problem(&module, &root, file)?);
         }
         for folder in ["src/ports", "src/application", "src/domain"] {
@@ -232,12 +240,16 @@ fn folder_problem(module: &str, root: &Path, folder: &str) -> Result<Option<Stri
         Some(EntryKind::Folder) => return Ok(None),
         None | Some(EntryKind::File) if required => format!("{module}: {folder} is missing"),
         None | Some(EntryKind::File) => return Ok(None),
-        Some(kind) => {
-            let path = format!("{module}/{folder}");
-            format!("{path:?}: must be a folder, not {}", described(kind))
-        }
+        Some(kind) => not_a_folder(module, folder, kind),
     };
     Ok(Some(problem))
+}
+
+/// The problem of `folder` of `module`, of `kind`, where only a folder belongs, its path
+/// printed as `not_a_regular_file` prints one.
+fn not_a_folder(module: &str, folder: &str, kind: EntryKind) -> String {
+    let path = format!("{module}/{folder}");
+    format!("{path:?}: must be a folder, not {}", described(kind))
 }
 
 fn holds_a_source(folder: &Path) -> Result<bool, XtaskError> {
@@ -704,6 +716,48 @@ mod tests {
                 "\"capital/README.md\": must be a regular file, not a symlink",
                 "\"capital/src/application\": must be a folder, not a symlink",
                 "\"capital/src/domain\": must be a folder, not a symlink",
+            ]
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_src_that_is_a_link_is_reported_alone_and_not_followed() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let elsewhere = tempfile::tempdir().unwrap();
+        module(elsewhere.path(), "copy");
+        write(
+            elsewhere.path(),
+            "copy/src/domain/untested.rs",
+            "fn f() {}\n",
+        );
+        write(root, "capital/README.md", "");
+        std::os::unix::fs::symlink(elsewhere.path().join("copy/src"), root.join("capital/src"))
+            .unwrap();
+        assert_eq!(
+            check_modules(root).unwrap(),
+            ["\"capital/src\": must be a folder, not a symlink"]
+        );
+    }
+
+    #[test]
+    fn a_src_or_a_domain_that_is_a_file_leaves_what_it_should_hold_missing() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        write(root, "capital/README.md", "");
+        write(root, "capital/src", "");
+        module(root, "identity");
+        fs::remove_dir_all(root.join("identity/src/domain")).unwrap();
+        write(root, "identity/src/domain", "");
+        assert_eq!(
+            check_modules(root).unwrap(),
+            [
+                "capital: src/lib.rs is missing",
+                "capital: src/domain/errors.rs is missing",
+                "capital: src/ports is missing",
+                "capital: src/application is missing",
+                "identity: src/domain/errors.rs is missing",
             ]
         );
     }
