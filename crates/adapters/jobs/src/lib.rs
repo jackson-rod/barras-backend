@@ -6,11 +6,12 @@
 //! - [`Schedule`] says when a [`Job`] runs: every interval, daily at a time or monthly on a day at
 //!   a time, read in Bogotá time ([`BOGOTA`]), which keeps no daylight saving time.
 //! - The [`Runner`] runs each slot under the job's lock, taken without waiting: when another
-//!   instance holds it, the slot is skipped and counted, not recorded. A failed run is retried in
-//!   its slot, with full jitter, as the job's [`RetryPolicy`] says, and never waits longer than
-//!   the job's interval; [`RetryPolicy::STANDARD`], from a minute and doubling up to an hour, for
-//!   five tries in all, unless the job says otherwise. A calendar job whose last success is older
-//!   than its latest slot runs that slot once at start.
+//!   instance holds it, or has already run the slot to success, the slot is skipped and counted,
+//!   not recorded. A failed run is retried in its slot, with full jitter, as the job's
+//!   [`RetryPolicy`] says, and never waits longer than the job's interval;
+//!   [`RetryPolicy::STANDARD`], from a minute and doubling up to an hour, for five tries in all,
+//!   unless the job says otherwise. A calendar job whose last success is older than its latest
+//!   slot runs that slot once at start.
 //! - A [`Feed`] runs until it fails or is cancelled, under a lock it holds the whole time, and
 //!   reconnects after a wait of full jitter, from a second and doubling up to a minute.
 //! - Each run is a row of its own, recorded when it starts and when it ends, through

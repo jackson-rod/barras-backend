@@ -201,7 +201,7 @@ pub(crate) enum Tried {
     Failed,
     /// The shutdown ended the run.
     Interrupted,
-    /// Another instance held the job's lock.
+    /// Another instance held the job's lock, or had run the slot to success.
     Skipped,
     /// A port failed before the run could start.
     NotRun,

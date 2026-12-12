@@ -13,7 +13,9 @@ The spec says what and why. This plan says in which order, with which tests, and
 
 ## Refinements of the spec
 
-None yet. A decision made during the work that changes what the spec says is numbered here, with where it is recorded.
+A decision made during the work that changes what the spec says is numbered here, with where it is recorded.
+
+1. **A slot that has succeeded already is skipped** (spec §4.1, "One instance per run"). The lock only keeps runs from overlapping, so an instance that asks for it once another's run of the slot has ended would run the slot again: once the lock is taken, the runner reads the job's last success and, when it is at or after the slot, releases the lock and skips the slot, counted and not recorded, while a failed read runs the slot anyway, since jobs are idempotent (spec §3.6); feeds are unchanged. ADR-0035 records it (Task 5).
 
 ## Task 1: Locks and runs in `barras-adapter-postgres`
 

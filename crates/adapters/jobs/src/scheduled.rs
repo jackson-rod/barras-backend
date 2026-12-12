@@ -91,7 +91,8 @@ async fn run_slot(
     }
 }
 
-/// One try of `slot`, under the job's lock, taken without waiting.
+/// One try of `slot`, under the job's lock, taken without waiting; skipped when the slot has
+/// succeeded already.
 async fn try_slot(
     context: &Context,
     job: &Arc<dyn Job>,
@@ -120,6 +121,9 @@ async fn try_slot(
     };
     let tried = if context.stop.is_cancelled() {
         Tried::NotRun
+    } else if succeeded_already(context, name, slot, attempt).await {
+        metrics.skipped();
+        Tried::Skipped
     } else {
         let job = Arc::clone(job);
         let spawn = move |cancel| tokio::spawn(async move { job.run(cancel).await });
@@ -129,6 +133,35 @@ async fn try_slot(
     };
     release(name, lock).await;
     tried
+}
+
+/// Whether a run of `slot` has succeeded already: the lock keeps runs from overlapping, not
+/// another instance from running the slot again once a run of it has ended. Read once the lock
+/// is taken, when no other run of the job goes on.
+async fn succeeded_already(
+    context: &Context,
+    name: &'static str,
+    slot: OffsetDateTime,
+    attempt: u8,
+) -> bool {
+    match context.runs.last_success(name).await {
+        Ok(last) if last.is_some_and(|last| last >= slot) => {
+            tracing::info!(
+                job = name, %slot, attempt,
+                "a run was skipped: its slot has succeeded already"
+            );
+            true
+        }
+        Ok(_) => false,
+        Err(error) => {
+            // Jobs are idempotent (spec §3.6): a run too many is harmless, a missed slot is not.
+            tracing::warn!(
+                job = name, %slot, attempt, error = %Chain(&error),
+                "the last success of a job could not be read, so its slot runs"
+            );
+            false
+        }
+    }
 }
 
 /// The longest wait before a retry of a slot of `schedule`: the longest of `policy`, or the job's

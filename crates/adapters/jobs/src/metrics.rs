@@ -48,7 +48,7 @@ impl Metrics {
         let skipped = IntCounterVec::new(
             Opts::new(
                 "ingest_job_skipped_total",
-                "Runs of each job skipped because another instance held the job's lock.",
+                "Runs of each job skipped because another instance held its lock or ran its slot.",
             ),
             &["job"],
         )?;
@@ -125,7 +125,7 @@ pub(crate) struct JobMetrics {
 }
 
 impl JobMetrics {
-    /// Counts a run skipped because another instance held the job's lock.
+    /// Counts a run skipped because another instance held the job's lock or had run its slot.
     pub(crate) fn skipped(&self) {
         self.skipped.inc();
     }

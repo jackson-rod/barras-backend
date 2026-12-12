@@ -74,6 +74,68 @@ async fn a_slot_whose_lock_another_instance_holds_is_skipped_and_counted_but_not
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_slot_that_another_instance_ran_before_the_lock_was_taken_is_skipped_and_counted() {
+    let h = Harness::at(datetime!(2026-12-08 17:59:30 -5));
+    h.fakes.slow_lock(Duration::from_secs(1));
+    let job = h.job(JOB, Schedule::Every(MINUTE), [], SUCCEED);
+    let running = h.runner(&[&job]).start();
+
+    // While the lock answers, another instance's run of the slot succeeds and lets the lock go.
+    let slot = datetime!(2026-12-08 18:00 -5);
+    h.until(datetime!(2026-12-08 18:00:00.5 -5)).await;
+    h.fakes.succeeded(JOB, slot);
+    h.until(datetime!(2026-12-08 18:01:30 -5)).await;
+    running.shutdown().await;
+
+    let answered = datetime!(2026-12-08 18:00:01 -5);
+    let next = datetime!(2026-12-08 18:01 -5);
+    let next_answered = datetime!(2026-12-08 18:01:01 -5);
+    assert_eq!(job.starts(), [next_answered]);
+    assert_eq!(
+        h.fakes.events(),
+        [
+            taken(JOB, answered),
+            released(JOB, answered),
+            taken(JOB, next_answered),
+            started(JOB, 1, next, next_answered),
+            finished(JOB, RunEnd::Succeeded, next_answered),
+            released(JOB, next_answered),
+        ]
+    );
+    assert_eq!(
+        h.samples("ingest_job_skipped_total"),
+        [r#"ingest_job_skipped_total{job="trm_daily"} 1"#]
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_slot_whose_last_success_cannot_be_read_once_the_lock_is_taken_still_runs() {
+    let h = Harness::at(datetime!(2026-12-08 17:59:30 -5));
+    h.fakes.fail(Call::LastSuccess);
+    let job = h.job(JOB, Schedule::Every(MINUTE), [], SUCCEED);
+    let running = h.runner(&[&job]).start();
+
+    h.until(datetime!(2026-12-08 18:00:30 -5)).await;
+    running.shutdown().await;
+
+    let ran = datetime!(2026-12-08 18:00 -5);
+    assert_eq!(job.starts(), [ran]);
+    assert_eq!(
+        h.fakes.events(),
+        [
+            taken(JOB, ran),
+            started(JOB, 1, ran, ran),
+            finished(JOB, RunEnd::Succeeded, ran),
+            released(JOB, ran),
+        ]
+    );
+    assert_eq!(
+        h.samples("ingest_job_skipped_total"),
+        [r#"ingest_job_skipped_total{job="trm_daily"} 0"#]
+    );
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_run_that_fails_is_recorded_with_its_code() {
     let h = Harness::at(datetime!(2026-12-08 17:59:30 -5));
     let job = h.job(
