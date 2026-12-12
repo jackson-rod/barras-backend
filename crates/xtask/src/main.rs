@@ -76,11 +76,13 @@ fn check_commit_file(file: &str) -> Problems {
 fn check_pr_file(file: &str) -> Problems {
     let text =
         std::fs::read_to_string(file).map_err(|e| vec![format!("could not read {file}: {e}")])?;
-    git_rules::check_commit_message(&text).map_err(|e| vec![e])
+    git_rules::check_pr_text(&text).map_err(|e| vec![e])
 }
 
 fn check_commit_range(range: &str) -> Problems {
-    let hashes = git(&["log", "--format=%H", range]).map_err(|e| vec![e])?;
+    // Without `--end-of-options`, a range that starts with `-` is a git option, and
+    // `--output=<file>` would make git write the file.
+    let hashes = git(&["log", "--format=%H", "--end-of-options", range]).map_err(|e| vec![e])?;
     let mut problems = Vec::new();
     for hash in hashes.lines() {
         match git(&["log", "-1", "--format=%B", hash]) {
