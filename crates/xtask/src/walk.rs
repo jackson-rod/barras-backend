@@ -93,12 +93,20 @@ pub fn is_folder(root: &Path, relative: &Path) -> Result<bool, XtaskError> {
     }
 }
 
-/// What `root/relative` is on disk, a symlink never followed; `None` when it does not exist.
+/// What `root/relative` is on disk, a symlink never followed; `None` when it does not exist,
+/// a path that runs through a file included.
 pub fn kind_at(root: &Path, relative: &Path) -> Result<Option<EntryKind>, XtaskError> {
     let absolute = root.join(relative);
     match fs::symlink_metadata(&absolute) {
         Ok(found) => Ok(Some(EntryKind::of(found.file_type()))),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error)
+            if matches!(
+                error.kind(),
+                std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+            ) =>
+        {
+            Ok(None)
+        }
         Err(error) => Err(XtaskError::io(&absolute)(error)),
     }
 }
@@ -170,6 +178,12 @@ mod tests {
             Some(EntryKind::Symlink)
         );
         assert_eq!(kind_at(root.path(), Path::new("gone")).unwrap(), None);
+        fs::write(root.path().join("plain"), "").unwrap();
+        // A path through a file names nothing, as one through a missing folder does.
+        assert_eq!(
+            kind_at(root.path(), Path::new("plain/inner")).unwrap(),
+            None
+        );
     }
 
     #[test]

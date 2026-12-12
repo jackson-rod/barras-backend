@@ -6,6 +6,7 @@ mod metadata;
 mod rules;
 
 use std::collections::BTreeMap;
+use std::fmt;
 use std::path::{Path, PathBuf};
 
 use cargo_metadata::TargetKind;
@@ -107,6 +108,34 @@ pub struct Violation {
     pub rule: &'static str,
 }
 
+impl fmt::Display for Violation {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Self {
+            krate,
+            dependency,
+            rule,
+        } = self;
+        match hint(rule) {
+            Some(hint) if dependency.is_empty() => write!(f, "{krate} ({rule}): {hint}"),
+            _ => write!(f, "{krate}: {dependency} ({rule})"),
+        }
+    }
+}
+
+/// What to do about a rule that names no dependency: its line would otherwise point at
+/// nothing to change.
+fn hint(rule: &str) -> Option<&'static str> {
+    match rule {
+        "not-a-member" => Some(
+            "list it in members of the root Cargo.toml, and in default-members unless only the tests or the checks use it; or remove the folder",
+        ),
+        "unknown-location" => Some(
+            "move it to a folder of the layer table in docs/standards/module-anatomy.md, or remove it",
+        ),
+        _ => None,
+    }
+}
+
 fn violation(krate: &CrateInfo, dependency: &str, rule: &'static str) -> Violation {
     Violation {
         krate: krate.name.clone(),
@@ -149,5 +178,38 @@ mod tests {
         ] {
             assert_eq!(TargetRole::of(kinds), TargetRole::Other, "{kinds:?}");
         }
+    }
+
+    fn line(krate: &str, dependency: &str, rule: &'static str) -> String {
+        Violation {
+            krate: krate.to_owned(),
+            dependency: dependency.to_owned(),
+            rule,
+        }
+        .to_string()
+    }
+
+    #[test]
+    fn a_violation_with_a_dependency_names_it() {
+        assert_eq!(
+            line("barras-identity", "sqlx", "module-allowlist"),
+            "barras-identity: sqlx (module-allowlist)"
+        );
+        assert_eq!(
+            line("Cargo.toml", "patch", "no-patch"),
+            "Cargo.toml: patch (no-patch)"
+        );
+    }
+
+    #[test]
+    fn a_violation_without_a_dependency_says_what_to_do() {
+        assert_eq!(
+            line("crates/adapters/x", "", "not-a-member"),
+            "crates/adapters/x (not-a-member): list it in members of the root Cargo.toml, and in default-members unless only the tests or the checks use it; or remove the folder"
+        );
+        assert_eq!(
+            line("barras-misc", "", "unknown-location"),
+            "barras-misc (unknown-location): move it to a folder of the layer table in docs/standards/module-anatomy.md, or remove it"
+        );
     }
 }

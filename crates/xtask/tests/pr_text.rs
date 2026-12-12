@@ -43,6 +43,20 @@ fn a_title_that_breaks_the_subject_rule_fails() {
 }
 
 #[test]
+fn a_title_never_passes_as_a_merge_or_revert_subject() {
+    // A squash merge makes the title a commit git did not write, so the exemption for the
+    // subjects git and GitHub write does not apply to it.
+    for title in [
+        "Merge branch 'x' into develop",
+        "Revert \"feat(BAR-1): add x\"",
+    ] {
+        let (code, stderr) = check_pr(&format!("{title}\n\n## Ticket\n\nBAR-1:\n"));
+        assert_eq!(code, Some(1), "{title}");
+        assert!(stderr.contains("commit subject rule"), "{stderr}");
+    }
+}
+
+#[test]
 fn a_marker_that_skips_ci_fails_in_the_title_or_the_description() {
     for text in [
         "build(BAR-2): add the workspace skeleton [skip ci]\n\n## Ticket\n\nBAR-2:\n",

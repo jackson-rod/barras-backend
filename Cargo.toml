@@ -99,6 +99,8 @@ tokio = "1.54.1"
 tokio-tungstenite = { version = "0.29.0", default-features = false }
 # The task tracker of the realtime gateway's sessions.
 tokio-util = { version = "0.7.20", default-features = false }
+# The TOML parser of check-arch's no-patch rule: parsing alone, never writing.
+toml_edit = { version = "0.25.19", default-features = false, features = ["parse"] }
 tower = { version = "0.5.3", default-features = false }
 tower-http = { version = "0.7.1", default-features = false }
 tracing = { version = "0.1.44", default-features = false }

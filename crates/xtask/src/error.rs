@@ -76,6 +76,13 @@ pub enum XtaskError {
     Unreported { report: PathBuf, path: PathBuf },
     #[error("could not parse on a thread of its own: {0}")]
     ParseThread(std::io::Error),
+    /// `line` is where parsing stopped, when the parser says.
+    #[error(
+        "{}{}: the file does not parse as TOML",
+        escaped(path),
+        line.map(|line| format!(":{line}")).unwrap_or_default()
+    )]
+    Toml { path: PathBuf, line: Option<usize> },
 }
 
 /// A file or a folder under a measured `src/` that would hide code from the measure, or
@@ -246,6 +253,14 @@ mod tests {
             XtaskError::Unreported {
                 report: path.clone(),
                 path: path.clone(),
+            },
+            XtaskError::Toml {
+                path: path.clone(),
+                line: Some(5),
+            },
+            XtaskError::Toml {
+                path: path.clone(),
+                line: None,
             },
         ] {
             let message = error.to_string();

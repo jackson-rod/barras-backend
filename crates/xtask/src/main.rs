@@ -67,7 +67,7 @@ fn check_current_branch() -> Problems {
 fn check_commit_file(file: &str) -> Problems {
     let raw =
         std::fs::read_to_string(file).map_err(|e| vec![format!("could not read {file}: {e}")])?;
-    git_rules::check_commit_message(&git_rules::strip_git_noise(&raw)).map_err(|e| vec![e])
+    git_rules::check_commit_file(&raw).map_err(|e| vec![e])
 }
 
 /// The title on the first line, a blank line, then the description: a squash merge turns
@@ -76,11 +76,13 @@ fn check_commit_file(file: &str) -> Problems {
 fn check_pr_file(file: &str) -> Problems {
     let text =
         std::fs::read_to_string(file).map_err(|e| vec![format!("could not read {file}: {e}")])?;
-    git_rules::check_commit_message(&text).map_err(|e| vec![e])
+    git_rules::check_pr_text(&text).map_err(|e| vec![e])
 }
 
 fn check_commit_range(range: &str) -> Problems {
-    let hashes = git(&["log", "--format=%H", range]).map_err(|e| vec![e])?;
+    // Without `--end-of-options`, a range that starts with `-` is a git option, and
+    // `--output=<file>` would make git write the file.
+    let hashes = git(&["log", "--format=%H", "--end-of-options", range]).map_err(|e| vec![e])?;
     let mut problems = Vec::new();
     for hash in hashes.lines() {
         match git(&["log", "-1", "--format=%B", hash]) {
@@ -105,10 +107,7 @@ fn check_architecture() -> Problems {
     if violations.is_empty() {
         return Ok(());
     }
-    Err(violations
-        .iter()
-        .map(|v| format!("{}: {} ({})", v.krate, v.dependency, v.rule))
-        .collect())
+    Err(violations.iter().map(ToString::to_string).collect())
 }
 
 fn check_repository_structure() -> Problems {
