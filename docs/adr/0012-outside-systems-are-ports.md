@@ -23,3 +23,4 @@ Date: 2026-11-15
 - Definition of done item 1 (ADR-0017) requires the contract test, so a pull request without it is not done.
 - The default adapter for the chatbot's model is Anthropic's Claude API, a **Call** of the designer; the model is chosen in the assistant spec.
 - Replacing a provider means a new adapter, not a change to a module.
+- Pointer: ADR-0034 records the template every provider is built from, as BAR-6 built it: the HTTP client, its timeouts and retries, the `PROVIDER_*` codes, the attribution, the metrics, and the contract tests against the testkit's recorded sources.

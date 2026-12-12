@@ -15,7 +15,7 @@ The spec says what and why. This plan says in which order, with which tests, and
 
 A decision made during the work that changes what the spec says is numbered here, with where it is recorded.
 
-1. **A slot that has succeeded already is skipped** (spec §4.1, "One instance per run"). The lock only keeps runs from overlapping, so an instance that asks for it once another's run of the slot has ended would run the slot again: once the lock is taken, the runner reads the job's last success and, when it is at or after the slot, releases the lock and skips the slot, counted and not recorded, while a failed read runs the slot anyway, since jobs are idempotent (spec §3.6); feeds are unchanged. ADR-0035 records it (Task 5).
+1. **A slot that has succeeded already is skipped** (spec §4.1, "One instance per run"). The lock only keeps runs from overlapping, so an instance that asks for it once another's run of the slot has ended would run the slot again: once the lock is taken, the runner reads the job's last success and, when it is at or after the slot, releases the lock and skips the slot, counted and not recorded, while a failed read runs the slot anyway, since jobs are idempotent (spec §3.6); feeds are unchanged. ADR-0034 records it (Task 5).
 
 ## Task 1: Locks and runs in `barras-adapter-postgres`
 
@@ -36,7 +36,7 @@ A decision made during the work that changes what the spec says is numbered here
 - **The runner** (spec §4.1):
   - a skip when another instance holds the lock, counted and not recorded;
   - a record at the start and at the end of each run;
-  - retries in the slot, from one minute, doubling, capped at the interval or an hour, at most five attempts, with full jitter;
+  - retries in the slot, with full jitter, as the job's `RetryPolicy` says: `RetryPolicy::STANDARD`, from one minute, doubling, up to an hour, at most five attempts, unless the job sets its own; a job on `Every` never waits longer than its interval, and a retry that would reach the next slot is left to it;
   - catch-up for a calendar job when the runner starts;
   - feeds that hold their lock while they run, and reconnect with backoff;
   - on shutdown, cancellation, then `interrupted` for a run still going after the drain;
@@ -75,7 +75,7 @@ A decision made during the work that changes what the spec says is numbered here
 
 ## Task 5: Docs
 
-- **One ADR, "The ingest foundation",** at the next free number on `develop` when this branch merges. BAR-93 takes ADR-0034, so it is probably ADR-0035. Its row goes in the index, with pointers from ADR-0012 and ADR-0013.
+- **One ADR, "The ingest foundation",** ADR-0034, the next free number on `develop`: `check-structure` refuses a gap in the numbers. Its row goes in the index, with pointers from ADR-0012 and ADR-0013.
 - **`CLAUDE.md`:**
   - the jobs adapter, in the layout and the dependency table;
   - the runner's rules;

@@ -22,3 +22,4 @@ Date: 2026-11-15
 - Cost: a lock and a run record for every job, and operational care when a source changes shape.
 - `ingest_runs` shows what ran and what failed, and the ingest foundation ticket (F-06) provides the job runner and an adapter template with contract tests.
 - The Colombian stocks vendor is chosen in the licensing spike (F-10).
+- Pointer: ADR-0034 records the job runner as BAR-6 built it: the schedules in Bogotá time, one advisory lock per run, the skip of a slot another instance holds or has run, the columns of `ingest_runs` and their pruning after 90 days, each job's retry policy, the catch-up, the feeds and the shutdown.

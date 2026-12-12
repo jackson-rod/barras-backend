@@ -41,3 +41,4 @@ When something is not covered: if the decision for an area does not exist, stop 
 | [0031](0031-request-timeout-and-shared-readiness.md) | Request timeout and shared readiness | Accepted |
 | [0032](0032-valkey-in-place-of-redis.md) | Valkey 9 in place of Redis 8 | Accepted |
 | [0033](0033-realtime-gateway-protocol-and-limits.md) | The realtime gateway's protocol, limits and wiring | Accepted |
+| [0034](0034-the-ingest-foundation.md) | The ingest foundation | Proposed |
