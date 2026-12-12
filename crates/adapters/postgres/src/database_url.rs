@@ -1,24 +1,29 @@
-//! The rule a database URL follows: it names every part the driver connects with, so that no
-//! part comes from anywhere else.
+//! The rule a database URL follows: it names every part the driver connects with, and whether
+//! the connection verifies the server over TLS, so that no part comes from anywhere else.
 
 use std::fmt;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use log::LevelFilter;
 use sqlx::ConnectOptions;
-use sqlx::postgres::PgConnectOptions;
+use sqlx::postgres::{PgConnectOptions, PgSslMode};
 use url::{Host, Url};
 
 /// A statement that runs longer is logged at `warn`, with its SQL and its duration (spec §6.2).
 /// sqlx's own threshold is 1 second.
 const SLOW_STATEMENT: Duration = Duration::from_millis(250);
 
-/// A database URL that names its host, port, user, password and database itself.
+/// A database URL that names its host, port, user, password and database itself, and either
+/// verifies the server over TLS against a root it names or connects without TLS.
 ///
 /// sqlx fills whatever a URL leaves out from the `PG*` environment variables and `~/.pgpass`,
 /// which would be a second place where the configuration lives (ADR-0016), and its getters show
 /// a part filled in that way as if the URL had named it. So the rule reads the URL itself, with
-/// the crate sqlx reads it with.
+/// the crate sqlx reads it with, and sets the TLS mode and the root itself, whatever sqlx's
+/// default and `PGSSLMODE` or `PGSSLROOTCERT` say (BAR-12 spec §3.6). `PGSSLCERT` and `PGSSLKEY`
+/// still reach the options, since sqlx offers no way to clear them: no environment of ours sets
+/// them.
 ///
 /// It holds the password, so it has no `Debug`: the driver's options and the URL both print it.
 pub struct DatabaseUrl {
@@ -30,7 +35,9 @@ impl DatabaseUrl {
     /// The URL `text`, or the first problem it has: its scheme is `postgres` or `postgresql`;
     /// it names its host, port, user, password and database; its host is one host, no list, and
     /// no IPv6 address in brackets, which sqlx 0.9 cannot connect to (a name such as `localhost`
-    /// reaches `::1`); it has no query string; and the driver can read it.
+    /// reaches `::1`); it has no query string, or one that holds `sslmode=verify-full` and
+    /// `sslrootcert=<absolute path>`, each once, in either order, and nothing else; and the
+    /// driver can read it.
     pub fn parse(text: &str) -> Result<Self, UrlProblem> {
         let url = Url::parse(text).map_err(|_| UrlProblem::NotAUrl)?;
         if !matches!(url.scheme(), "postgres" | "postgresql") {
@@ -60,11 +67,16 @@ impl DatabaseUrl {
         if url.path().trim_start_matches('/').is_empty() {
             return Err(UrlProblem::NoDatabase);
         }
-        // An empty one too: no setting of a connection comes from the URL (plan, refinement 10).
-        if url.query().is_some() {
-            return Err(UrlProblem::QueryString);
-        }
-        let options = PgConnectOptions::from_url(&url).map_err(|_| UrlProblem::Unreadable)?;
+        let root = verified_root(&url)?;
+        // The driver reads the rest; the two parameters are set below, as the rule read them.
+        let mut without_query = url.clone();
+        without_query.set_query(None);
+        let options =
+            PgConnectOptions::from_url(&without_query).map_err(|_| UrlProblem::Unreadable)?;
+        let options = match root {
+            Some(root) => options.ssl_mode(PgSslMode::VerifyFull).ssl_root_cert(root),
+            None => options.ssl_mode(PgSslMode::Disable),
+        };
         Ok(Self {
             url,
             // sqlx's event for each statement has no message, which every log line must have,
@@ -84,6 +96,36 @@ impl DatabaseUrl {
     pub(crate) fn is_same_as(&self, other: &Self) -> bool {
         self.url == other.url
     }
+}
+
+/// The root that `url`'s query has the connection verify the server against, `None` when it has
+/// no query string, or the first problem of its query. It reads the query as sqlx does, so `+`
+/// stands for a space.
+fn verified_root(url: &Url) -> Result<Option<PathBuf>, UrlProblem> {
+    if url.query().is_none() {
+        return Ok(None);
+    }
+    let (mut mode, mut root) = (None, None);
+    for (key, value) in url.query_pairs() {
+        let parameter = match key.as_ref() {
+            "sslmode" => &mut mode,
+            "sslrootcert" => &mut root,
+            _ => return Err(UrlProblem::OtherParameter),
+        };
+        if parameter.replace(value).is_some() {
+            return Err(UrlProblem::RepeatedParameter);
+        }
+    }
+    let (Some(mode), Some(root)) = (mode, root) else {
+        return Err(UrlProblem::TlsIncomplete);
+    };
+    if mode != "verify-full" {
+        return Err(UrlProblem::OtherTlsMode);
+    }
+    if !Path::new(root.as_ref()).is_absolute() {
+        return Err(UrlProblem::RelativeRoot);
+    }
+    Ok(Some(PathBuf::from(root.into_owned())))
 }
 
 /// Why a text is not a database URL: one sentence of a fixed set, which never quotes the text,
@@ -109,11 +151,23 @@ pub enum UrlProblem {
     NoPassword,
     /// It names no database.
     NoDatabase,
-    /// It has a query string. Through one, sqlx would take the host, the port, the user, the
-    /// password or the database from somewhere the rule does not read, let `options` or
+    /// Its query string has a parameter other than `sslmode` and `sslrootcert`, or sqlx's other
+    /// spellings of them. Through one, sqlx would take the host, the port, the user, the password
+    /// or the database from somewhere the rule does not read, let `options` or
     /// `application_name` contest the settings the binary gives each connection, and log the
-    /// value of a key it does not know. BAR-12, which brings TLS, decides what TLS needs here.
-    QueryString,
+    /// value of a key it does not know.
+    OtherParameter,
+    /// It names `sslmode` or `sslrootcert` more than once: sqlx would take the last, and a reader
+    /// the first.
+    RepeatedParameter,
+    /// It has a query string without both `sslmode` and `sslrootcert`, an empty one included.
+    TlsIncomplete,
+    /// Its `sslmode` is not `verify-full`: any other mode trusts a server that it cannot verify,
+    /// or connects without TLS, which a URL without a query string already says.
+    OtherTlsMode,
+    /// Its `sslrootcert` is not an absolute path, so the folder the binary runs in would decide
+    /// which file it is.
+    RelativeRoot,
     /// It follows the rule, but the driver cannot read it, as with a password that decodes to
     /// something other than UTF-8.
     Unreadable,
@@ -133,7 +187,16 @@ impl fmt::Display for UrlProblem {
             Self::NoUser => "names no user",
             Self::NoPassword => "names no password",
             Self::NoDatabase => "names no database",
-            Self::QueryString => "has a query string, and must have none",
+            Self::OtherParameter => {
+                "has a query parameter other than sslmode and sslrootcert, which alone it may have"
+            }
+            Self::RepeatedParameter => "names sslmode or sslrootcert more than once",
+            Self::TlsIncomplete => {
+                "has a query string without both sslmode and sslrootcert: it must have both, or \
+                 no query string"
+            }
+            Self::OtherTlsMode => "has an sslmode other than verify-full",
+            Self::RelativeRoot => "has an sslrootcert that is not an absolute path",
             Self::Unreadable => "cannot be read by the database driver",
         };
         write!(f, "the database URL {what}")
@@ -199,10 +262,65 @@ mod tests {
         }
     }
 
+    /// What the options of `url` say of TLS: its mode, and the root they verify the server
+    /// against, as sqlx writes it, `file: <path>`. sqlx has no getter for the root.
+    fn tls_of(url: &str) -> (PgSslMode, Option<String>) {
+        let options = DatabaseUrl::parse(url).unwrap().connect_options();
+        let root = options
+            .to_url_lossy()
+            .query_pairs()
+            .find(|(key, _)| key == "sslrootcert")
+            .map(|(_, root)| root.into_owned());
+        (options.get_ssl_mode(), root)
+    }
+
+    /// A URL whose query is `query`, its root at an absolute path.
+    fn with_query(query: &str) -> String {
+        format!("postgres://u:p@127.0.0.1:5432/db?{query}")
+    }
+
     #[test]
-    fn a_url_with_a_query_string_is_refused_whatever_it_holds() {
+    fn a_url_without_a_query_string_connects_without_tls() {
+        // sqlx's default, `prefer`, and `PGSSLMODE` would otherwise decide.
+        let (mode, _) = tls_of("postgres://u:p@127.0.0.1:5432/db");
+
+        assert!(matches!(mode, PgSslMode::Disable), "{mode:?}");
+    }
+
+    #[test]
+    fn a_url_with_both_tls_parameters_verifies_the_server_against_its_root() {
+        for query in [
+            "sslmode=verify-full&sslrootcert=/etc/barras/root.pem",
+            "sslrootcert=/etc/barras/root.pem&sslmode=verify-full",
+            // Percent-encoded, as a path with a reserved character must be.
+            "sslmode=verify-full&sslrootcert=%2Fetc%2Fbarras%2Froot.pem",
+        ] {
+            let (mode, root) = tls_of(&with_query(query));
+
+            assert!(matches!(mode, PgSslMode::VerifyFull), "{query}: {mode:?}");
+            assert_eq!(
+                root.as_deref(),
+                Some("file: /etc/barras/root.pem"),
+                "{query}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_url_with_both_tls_parameters_is_another_url_than_the_one_without() {
+        let plain = DatabaseUrl::parse("postgres://u:p@127.0.0.1:5432/db").unwrap();
+        let verified =
+            DatabaseUrl::parse(&with_query("sslmode=verify-full&sslrootcert=/root.pem")).unwrap();
+
+        assert!(!plain.is_same_as(&verified));
+        assert!(verified.is_same_as(&verified));
+    }
+
+    #[test]
+    fn a_url_with_another_query_parameter_is_refused_whatever_it_holds() {
         // The keys that replace one of the URL's own parts; the settings the binary sets itself;
-        // one the driver does not know, whose value it would log; and no key at all.
+        // sqlx's other spellings of the two parameters, and libpq's client certificate; one the
+        // driver does not know, whose value it would log; and no key at all.
         for query in [
             "host=/tmp",
             "hostaddr=127.0.0.1",
@@ -212,16 +330,90 @@ mod tests {
             "dbname=db",
             "options=-c%20statement_timeout%3D0",
             "application_name=other",
-            "sslmode=disable",
+            "ssl-mode=verify-full&sslrootcert=/root.pem",
+            "sslmode=verify-full&ssl-root-cert=/root.pem",
+            "sslmode=verify-full&ssl-ca=/root.pem",
+            "sslmode=verify-full&sslrootcert=/root.pem&sslcert=/client.pem",
+            "sslmode=verify-full&sslrootcert=/root.pem&sslkey=/client.key",
+            "SSLMODE=verify-full&sslrootcert=/root.pem",
             "statement-cache-capacity=0",
             "unknown=x",
-            "",
-            "&",
             "=x",
         ] {
-            let url = format!("postgres://u:p@127.0.0.1:5432/db?{query}");
+            assert_eq!(
+                problem_of(&with_query(query)),
+                UrlProblem::OtherParameter,
+                "{query}"
+            );
+        }
+    }
 
-            assert_eq!(problem_of(&url), UrlProblem::QueryString, "{url}");
+    #[test]
+    fn a_url_with_a_tls_parameter_twice_is_refused() {
+        for query in [
+            "sslmode=verify-full&sslmode=verify-full&sslrootcert=/root.pem",
+            "sslmode=verify-full&sslrootcert=/root.pem&sslrootcert=/other.pem",
+            "sslmode=disable&sslmode=verify-full&sslrootcert=/root.pem",
+        ] {
+            assert_eq!(
+                problem_of(&with_query(query)),
+                UrlProblem::RepeatedParameter,
+                "{query}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_url_with_one_tls_parameter_alone_or_an_empty_query_is_refused() {
+        // An empty query string too: no setting of a connection comes from the URL but these two
+        // (plan, refinement 10).
+        for query in [
+            "sslmode=verify-full",
+            "sslmode=disable",
+            "sslrootcert=/root.pem",
+            "",
+            "&",
+        ] {
+            assert_eq!(
+                problem_of(&with_query(query)),
+                UrlProblem::TlsIncomplete,
+                "{query}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_url_with_another_tls_mode_is_refused() {
+        for mode in [
+            "disable",
+            "allow",
+            "prefer",
+            "require",
+            "verify-ca",
+            "VERIFY-FULL",
+            "verify-full%20",
+            "",
+        ] {
+            let query = format!("sslmode={mode}&sslrootcert=/root.pem");
+
+            assert_eq!(
+                problem_of(&with_query(&query)),
+                UrlProblem::OtherTlsMode,
+                "{query}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_url_whose_root_is_not_an_absolute_path_is_refused() {
+        for root in ["root.pem", "./root.pem", "certs/root.pem", "~/root.pem", ""] {
+            let query = format!("sslmode=verify-full&sslrootcert={root}");
+
+            assert_eq!(
+                problem_of(&with_query(&query)),
+                UrlProblem::RelativeRoot,
+                "{query}"
+            );
         }
     }
 
@@ -262,8 +454,26 @@ mod tests {
             (UrlProblem::NoPassword, "the database URL names no password"),
             (UrlProblem::NoDatabase, "the database URL names no database"),
             (
-                UrlProblem::QueryString,
-                "the database URL has a query string, and must have none",
+                UrlProblem::OtherParameter,
+                "the database URL has a query parameter other than sslmode and sslrootcert, \
+                 which alone it may have",
+            ),
+            (
+                UrlProblem::RepeatedParameter,
+                "the database URL names sslmode or sslrootcert more than once",
+            ),
+            (
+                UrlProblem::TlsIncomplete,
+                "the database URL has a query string without both sslmode and sslrootcert: it \
+                 must have both, or no query string",
+            ),
+            (
+                UrlProblem::OtherTlsMode,
+                "the database URL has an sslmode other than verify-full",
+            ),
+            (
+                UrlProblem::RelativeRoot,
+                "the database URL has an sslrootcert that is not an absolute path",
             ),
             (
                 UrlProblem::Unreadable,
@@ -285,6 +495,15 @@ mod tests {
                 "postgres://barras:{PASSWORD}@127.0.0.1:5432/barras?application_name={PASSWORD}"
             ),
             format!("postgres://barras:{PASSWORD}@127.0.0.1,{PASSWORD}:5432/barras"),
+            format!(
+                "postgres://barras:{PASSWORD}@127.0.0.1:5432/barras?sslmode={PASSWORD}\
+                 &sslrootcert=/root.pem"
+            ),
+            format!(
+                "postgres://barras:{PASSWORD}@127.0.0.1:5432/barras?sslmode=verify-full\
+                 &sslrootcert={PASSWORD}"
+            ),
+            format!("postgres://barras:{PASSWORD}@127.0.0.1:5432/barras?sslrootcert={PASSWORD}"),
             format!("postgres://barras:{PASSWORD}%FF@127.0.0.1:5432/barras"),
         ] {
             let problem = problem_of(&url);

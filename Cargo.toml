@@ -86,8 +86,10 @@ serde_json = "1.0.157"
 serde_path_to_error = "0.1.20"
 serde_urlencoded = "0.7.1"
 # Hand-written SQL checked at compile time against `.sqlx/` (ADR-0007), the pools and the
-# embedded migrations; only what the postgres adapter uses.
-sqlx = { version = "0.9.0", default-features = false, features = ["macros", "migrate", "postgres", "runtime-tokio"] }
+# embedded migrations; only what the postgres adapter uses. TLS on rustls with `ring`, the one
+# crypto provider of the tree, and the system's roots, to which a URL's `sslrootcert` adds its
+# own (BAR-12 spec §3.6).
+sqlx = { version = "0.9.0", default-features = false, features = ["macros", "migrate", "postgres", "runtime-tokio", "tls-rustls-ring-native-roots"] }
 syn = { version = "3.0.10", default-features = false }
 thiserror = "2.0.21"
 tempfile = "3.27.0"
