@@ -27,9 +27,11 @@ Product-wide documents live in this repository (spec section 10). The frontend's
 | `standards/` | Code standard, module anatomy, performance and testing | [code-standard.md](standards/code-standard.md) |
 | `backlog/` | The order of work; mirrors Trello | [work-plan.md](backlog/work-plan.md) |
 | `runbooks/` | Operational runbooks | none yet |
+| `glossary.md` | A file at the root of `docs/`: the domain terms that the code, the specs and the pull requests use, each with its meaning and its source | [glossary.md](glossary.md) |
 
 ## Start here
 
 - [Foundation design](specs/2026-11-15-barras-foundation-design.md)
 - [Work plan](backlog/work-plan.md)
 - [ADR index](adr/README.md)
+- [Glossary](glossary.md)
