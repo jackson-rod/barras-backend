@@ -1,6 +1,6 @@
 # BAR-92: Harden the repository checks
 
-Date: 2026-12-12. Status: draft, for the owner's review.
+Date: 2026-12-12. Status: approved by the owner on 2026-12-12.
 
 Ticket: BAR-92 (F-14), <https://trello.com/c/N4td4M3l>. Depends on BAR-3, merged into `develop`. Holds the fixes deferred from BAR-2, split from BAR-3 in its spec, section 3.6. Touches [ADR-0001](../adr/0001-record-architecture-decisions.md), [ADR-0018](../adr/0018-git-workflow.md), [ADR-0024](../adr/0024-enforcement-of-the-layer-rule.md) and [ADR-0025](../adr/0025-tickets-cards-and-merges.md), and changes none of their Decisions.
 
@@ -34,6 +34,8 @@ In scope, each with its section:
 Not in this ticket, as the card says (**Decided**, BAR-3 spec section 3.6): `deny.toml` changes, the order of the CI steps, `barras-kernel` at the member's path, a wider clippy rule on reading the environment, and the document fixes BAR-3 took. Also left out: a `revert` commit type, and any check on cargo configuration outside the repository.
 
 ## 3. Decisions
+
+**Answered by the owner in this review (Decided, 2026-12-12):** every Call below is accepted. No form of AI attribution passes, a co-authored trailer in any spelling included (3.3). `check-branch HEAD` stays refused, with a clearer message (3.5).
 
 What today's binary does, run on `develop` at `98f3443`:
 
