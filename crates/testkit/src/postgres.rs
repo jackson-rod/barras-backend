@@ -1,5 +1,5 @@
-//! A Postgres container per test, from the image of the `postgres` service of `compose.yaml`, and
-//! a relay that reaches one through a port of this machine.
+//! A Postgres container per test, from the image of the `postgres` service of `compose.yaml`, one
+//! that serves TLS alone, and a relay that reaches one through a port of this machine.
 
 use std::borrow::Cow;
 use std::net::SocketAddr;
@@ -9,6 +9,7 @@ use testcontainers::core::{ContainerPort, WaitFor};
 use testcontainers::runners::AsyncRunner;
 use testcontainers::{ContainerAsync, Image, ImageExt};
 
+use crate::authority::{ServerCertificate, TestAuthority};
 use crate::compose::compose_image;
 use crate::container::{LABEL, publish_on_loopback, start_failure};
 
@@ -69,6 +70,35 @@ while (1) {
 /// What the relay prints once it listens.
 const RELAY_READY: &str = "relay ready";
 
+/// Where a TLS container receives its certificate and key. Docker copies them in owned by root
+/// and readable by all, and Postgres refuses a key that is not its own user's and private.
+const TLS_DELIVERED: &str = "/tls";
+
+/// The shell that starts a TLS container in place of the image's entrypoint, as root: it copies
+/// the certificate and the key where the server's user owns them, private, writes an `hba` file
+/// that lets in TCP over TLS alone, and hands over to the image's entrypoint with its arguments.
+/// It runs before that entrypoint, since the server it starts first to create the database takes
+/// the same settings. The `local` line lets that server in through its socket, as the image's own
+/// file does.
+const TLS_SETUP: &str = r#"set -e
+install -d -o postgres -g postgres -m 0700 /run/barras-tls
+install -o postgres -g postgres -m 0600 /tls/server.crt /tls/server.key /run/barras-tls/
+printf 'local all all trust\nhostssl all all all scram-sha-256\n' > /run/barras-tls/pg_hba.conf
+exec docker-entrypoint.sh "$@"
+"#;
+
+/// The settings of a TLS server: the files [`TLS_SETUP`] writes.
+const TLS_SETTINGS: [&str; 8] = [
+    "-c",
+    "ssl=on",
+    "-c",
+    "ssl_cert_file=/run/barras-tls/server.crt",
+    "-c",
+    "ssl_key_file=/run/barras-tls/server.key",
+    "-c",
+    "hba_file=/run/barras-tls/pg_hba.conf",
+];
+
 /// A Postgres 18 container that one test started, with an empty database `barras`. Each test
 /// starts its own, so no test sees another's data, and a container held in a `static` would
 /// never be removed: nextest runs every test in a process of its own.
@@ -90,22 +120,48 @@ impl PostgresContainer {
     /// connections. Its port is published on `127.0.0.1` only, at a port Docker picks. The test
     /// fails when Docker is not running: a test that skipped itself would hide a failure.
     pub async fn start() -> Self {
-        Self::start_with(true).await
+        Self::start_with(Server::Local).await
     }
 
     /// [`start`](Self::start), without the `cluster_name` of the local database: a server that
     /// stands for one on another machine, such as staging, which `seed` and `reset` must refuse
     /// through whatever port of this machine reaches it.
     pub async fn start_as_another_server() -> Self {
-        Self::start_with(false).await
+        Self::start_with(Server::Another).await
     }
 
-    async fn start_with(local: bool) -> Self {
+    /// [`start_as_another_server`](Self::start_as_another_server), with a server that serves TLS
+    /// with `certificate`, which a [`TestAuthority`] signed, and lets in TCP over TLS alone, as a
+    /// managed database does: a client that connects in plaintext is refused, by the server's
+    /// `hba` rules, before it authenticates.
+    pub async fn start_tls(certificate: &ServerCertificate) -> Self {
+        Self::start_with(Server::Tls(certificate)).await
+    }
+
+    async fn start_with(server: Server<'_>) -> Self {
         let (name, tag) = compose_image("postgres");
-        let container = ThrowawayPostgres { name, tag, local }
+        let image = ThrowawayPostgres {
+            name,
+            tag,
+            local: matches!(server, Server::Local),
+            tls: matches!(server, Server::Tls(_)),
+        };
+        let mut request = image
             .with_label(LABEL.0, LABEL.1)
             .with_network(NETWORK)
-            .with_host_config_modifier(publish_on_loopback(PORT, None))
+            .with_host_config_modifier(publish_on_loopback(PORT, None));
+        if let Server::Tls(certificate) = server {
+            request = request
+                .with_copy_to(
+                    format!("{TLS_DELIVERED}/server.crt"),
+                    certificate.certificate_pem().as_bytes().to_vec(),
+                )
+                .with_copy_to(
+                    format!("{TLS_DELIVERED}/server.key"),
+                    certificate.key_pem().as_bytes().to_vec(),
+                );
+        }
+        let container = request
             .start()
             .await
             .unwrap_or_else(|error| panic!("{}", start_failure("a Postgres container", &error)));
@@ -117,6 +173,22 @@ impl PostgresContainer {
     /// `postgres://barras:barras@127.0.0.1:<port>/barras`.
     pub fn url(&self) -> &str {
         &self.url
+    }
+
+    /// [`url`](Self::url), with the query that has a client verify the server against
+    /// `authority`, the one that signed the certificate of a [`start_tls`](Self::start_tls)
+    /// container: `?sslmode=verify-full&sslrootcert=<the authority's file>`, the path
+    /// percent-encoded.
+    pub fn verified_url(&self, authority: &TestAuthority) -> String {
+        let root = authority
+            .root_path()
+            .to_str()
+            .unwrap_or_else(|| panic!("the authority's file has a path that is not UTF-8"));
+        format!(
+            "{}?sslmode=verify-full&sslrootcert={}",
+            self.url,
+            percent_encoded(root)
+        )
     }
 
     /// The container's id, for a test that asks Docker about it.
@@ -227,6 +299,28 @@ async fn loopback_url<I: Image>(container: &ContainerAsync<I>) -> String {
     format!("postgres://{USER}:{PASSWORD}@127.0.0.1:{port}/{DATABASE}")
 }
 
+/// `text` as a URL's query value: every byte but the unreserved ones and `/` percent-encoded.
+fn percent_encoded(text: &str) -> String {
+    text.bytes()
+        .map(|byte| match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' | b'/' => {
+                char::from(byte).to_string()
+            }
+            _ => format!("%{byte:02X}"),
+        })
+        .collect()
+}
+
+/// The server a [`PostgresContainer`] stands for.
+enum Server<'a> {
+    /// The local database, with its `cluster_name`.
+    Local,
+    /// A server on another machine, without it.
+    Another,
+    /// A server on another machine that serves TLS with this certificate, and refuses plaintext.
+    Tls(&'a ServerCertificate),
+}
+
 /// The image of `compose.yaml`, run as a throwaway database.
 #[derive(Debug)]
 struct ThrowawayPostgres {
@@ -234,6 +328,8 @@ struct ThrowawayPostgres {
     tag: String,
     /// Whether its server starts as the local one, with the `cluster_name` of the local database.
     local: bool,
+    /// Whether its server serves TLS alone, with the certificate copied to [`TLS_DELIVERED`].
+    tls: bool,
 }
 
 impl Image for ThrowawayPostgres {
@@ -265,10 +361,23 @@ impl Image for ThrowawayPostgres {
         ]
     }
 
+    fn entrypoint(&self) -> Option<&str> {
+        self.tls.then_some("sh")
+    }
+
     fn cmd(&self) -> impl IntoIterator<Item = impl Into<Cow<'_, str>>> {
-        let mut command = vec!["postgres", "-c", "fsync=off"];
+        // `sh -c` takes the word after the script as its `$0`, and the rest as `"$@"`.
+        let mut command = if self.tls {
+            vec!["-c", TLS_SETUP, "sh"]
+        } else {
+            Vec::new()
+        };
+        command.extend(["postgres", "-c", "fsync=off"]);
         if self.local {
             command.extend(["-c", LOCAL_CLUSTER_SETTING]);
+        }
+        if self.tls {
+            command.extend(TLS_SETTINGS);
         }
         command
     }
