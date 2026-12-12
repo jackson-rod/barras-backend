@@ -393,6 +393,7 @@ dependencies = [
  "barras-adapter-http",
  "barras-adapter-jobs",
  "barras-adapter-postgres",
+ "barras-adapter-providers",
  "barras-bootstrap",
  "barras-kernel",
  "barras-testkit",
@@ -401,6 +402,7 @@ dependencies = [
  "tokio",
  "tokio-util",
  "tracing",
+ "url",
  "uuid",
  "workspace-hack",
 ]
