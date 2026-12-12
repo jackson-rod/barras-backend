@@ -11,7 +11,7 @@ use crate::backoff::longest_wait;
 use crate::job::Feed;
 use crate::metrics::JobMetrics;
 use crate::ports::HeldLock;
-use crate::runner::{Chain, Context, release};
+use crate::runner::{Chain, Context, GiveUp, release};
 
 /// How long a feed waits before it tries again to take its lock, while another instance holds it
 /// or the lock cannot be taken. When the instance that holds it dies, the lock goes with its
@@ -116,6 +116,7 @@ async fn hold(
         let watching = async {
             watch(name, &mut *lock).await;
             lost = true;
+            GiveUp::LockLost
         };
         context
             .run_recorded(name, metrics, None, attempt, spawn, watching)

@@ -19,7 +19,7 @@ use uuid::Uuid;
 use crate::backoff::Jitter;
 use crate::{
     Feed, HeldLock, Job, JobError, JobLock, NewRun, PortError, Ports, RetryPolicy, RunEnd, RunLog,
-    Runner, Schedule,
+    Runner, STANDARD_DEADLINE, Schedule,
 };
 
 pub(super) const MINUTE: Duration = Duration::from_secs(60);
@@ -318,10 +318,23 @@ pub(super) struct Scripted {
     name: &'static str,
     schedule: Schedule,
     retry_policy: RetryPolicy,
+    deadline: Duration,
     steps: Mutex<VecDeque<Step>>,
     then: Step,
     starts: Mutex<Vec<OffsetDateTime>>,
+    ends: Mutex<Vec<OffsetDateTime>>,
     clock: Arc<TestClock>,
+}
+
+/// Notes, by the test's clock, when a run ends: when it returns, panics, or is aborted.
+struct Ending<'a>(&'a Scripted);
+
+impl Drop for Ending<'_> {
+    fn drop(&mut self) {
+        if let Ok(mut ends) = self.0.ends.lock() {
+            ends.push(self.0.clock.now());
+        }
+    }
 }
 
 impl Scripted {
@@ -330,8 +343,14 @@ impl Scripted {
         self.starts.lock().unwrap().clone()
     }
 
+    /// When each run ended, by the test's clock, an aborted one included.
+    pub(super) fn ends(&self) -> Vec<OffsetDateTime> {
+        self.ends.lock().unwrap().clone()
+    }
+
     async fn act(&self, cancel: CancellationToken) -> Result<(), JobError> {
         self.starts.lock().unwrap().push(self.clock.now());
+        let _ending = Ending(self);
         let step = self.steps.lock().unwrap().pop_front();
         let failure = match step.unwrap_or_else(|| self.then.clone()) {
             Step::Work(took, failure) => {
@@ -361,6 +380,10 @@ impl Job for Scripted {
 
     fn retry_policy(&self) -> RetryPolicy {
         self.retry_policy
+    }
+
+    fn deadline(&self) -> Duration {
+        self.deadline
     }
 
     async fn run(&self, cancel: CancellationToken) -> Result<(), JobError> {
@@ -435,7 +458,7 @@ impl Harness {
         self.jitter.uppers.lock().unwrap().clone()
     }
 
-    /// A job on the standard retry policy.
+    /// A job on the standard retry policy and the standard deadline.
     pub(super) fn job(
         &self,
         name: &'static str,
@@ -446,6 +469,7 @@ impl Harness {
         self.job_with_retries(name, schedule, RetryPolicy::STANDARD, steps, then)
     }
 
+    /// A job on the standard deadline.
     pub(super) fn job_with_retries(
         &self,
         name: &'static str,
@@ -454,13 +478,39 @@ impl Harness {
         steps: impl IntoIterator<Item = Step>,
         then: Step,
     ) -> Arc<Scripted> {
+        self.scripted(name, schedule, retry_policy, STANDARD_DEADLINE, steps, then)
+    }
+
+    /// A job on the standard retry policy, with a deadline of its own.
+    pub(super) fn job_with_deadline(
+        &self,
+        name: &'static str,
+        schedule: Schedule,
+        deadline: Duration,
+        steps: impl IntoIterator<Item = Step>,
+        then: Step,
+    ) -> Arc<Scripted> {
+        self.scripted(name, schedule, RetryPolicy::STANDARD, deadline, steps, then)
+    }
+
+    fn scripted(
+        &self,
+        name: &'static str,
+        schedule: Schedule,
+        retry_policy: RetryPolicy,
+        deadline: Duration,
+        steps: impl IntoIterator<Item = Step>,
+        then: Step,
+    ) -> Arc<Scripted> {
         Arc::new(Scripted {
             name,
             schedule,
             retry_policy,
+            deadline,
             steps: Mutex::new(steps.into_iter().collect()),
             then,
             starts: Mutex::default(),
+            ends: Mutex::default(),
             clock: Arc::clone(&self.clock),
         })
     }

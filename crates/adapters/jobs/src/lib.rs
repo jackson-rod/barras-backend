@@ -11,12 +11,14 @@
 //!   [`RetryPolicy`] says, and never waits longer than the job's interval;
 //!   [`RetryPolicy::STANDARD`], from a minute and doubling up to an hour, for five tries in all,
 //!   unless the job says otherwise. A calendar job whose last success is older than its latest
-//!   slot runs that slot once at start.
-//! - A [`Feed`] runs until it fails or is cancelled, under a lock it holds the whole time, and
-//!   reconnects after a wait of full jitter, from a second and doubling up to a minute. Its lock
-//!   is checked every 10 seconds while it runs, and before each reconnection: once found lost,
-//!   the run is cancelled, aborted 2 seconds later if it has not ended, recorded as interrupted,
-//!   and the lock taken again.
+//!   slot runs that slot once at start. A try that reaches its job's deadline,
+//!   [`STANDARD_DEADLINE`] of 10 minutes unless the job says otherwise, is cancelled, aborted 2
+//!   seconds later if it has not ended, and recorded as failed with `JOB_TIMED_OUT`.
+//! - A [`Feed`] runs until it fails or is cancelled, with no deadline, under a lock it holds the
+//!   whole time, and reconnects after a wait of full jitter, from a second and doubling up to a
+//!   minute. Its lock is checked every 10 seconds while it runs, and before each reconnection:
+//!   once found lost, the run is cancelled, aborted 2 seconds later if it has not ended, recorded
+//!   as interrupted, and the lock taken again.
 //! - Each run is a row of its own, recorded when it starts and when it ends, through
 //!   [`RunLog`]; a failure keeps its [`JobError`]'s code alone, never a source's text.
 //! - [`RunnerHandle::shutdown`] stops the scheduling and cancels the runs; one still going after
@@ -41,7 +43,7 @@ mod runner;
 mod schedule;
 mod scheduled;
 
-pub use job::{Feed, Job, JobError, RetryPolicy};
+pub use job::{Feed, Job, JobError, RetryPolicy, STANDARD_DEADLINE};
 pub use ports::{HeldLock, JobLock, NewRun, PortError, RunEnd, RunLog};
 pub use runner::{Ports, Runner, RunnerError, RunnerHandle};
 pub use schedule::{BOGOTA, Schedule};

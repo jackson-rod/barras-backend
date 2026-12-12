@@ -1,5 +1,5 @@
-//! The task of a job on a schedule: it waits for each slot and runs it under the job's lock,
-//! retrying a failed run within its slot.
+//! The task of a job on a schedule: it waits for each slot and runs it under the job's lock, up to
+//! the job's deadline, retrying a failed run within its slot.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -125,18 +125,12 @@ async fn try_slot(
         metrics.skipped();
         Tried::Skipped
     } else {
+        let deadline = context.deadline(job.deadline());
         let job = Arc::clone(job);
         let spawn = move |cancel| tokio::spawn(async move { job.run(cancel).await });
         context
-            // A slot's run is short, and its lock is not watched: jobs are idempotent.
-            .run_recorded(
-                name,
-                metrics,
-                Some(slot),
-                attempt,
-                spawn,
-                std::future::pending(),
-            )
+            // Its lock is not watched: a try is bounded by its deadline, and jobs are idempotent.
+            .run_recorded(name, metrics, Some(slot), attempt, spawn, deadline)
             .await
     };
     release(name, lock).await;

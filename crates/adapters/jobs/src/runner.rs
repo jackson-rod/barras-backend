@@ -26,6 +26,10 @@ use crate::{feed, scheduled};
 /// The code of a run that panicked: the runner's own, since the job could not give one.
 pub(crate) const PANICKED: &str = "JOB_PANICKED";
 
+/// The code of a try that reached its job's deadline: the runner's own, whatever the run returned
+/// once cancelled.
+pub(crate) const TIMED_OUT: &str = "JOB_TIMED_OUT";
+
 /// The longest the runner sleeps before it reads the clock again, so that a slot is late by at
 /// most this much when the wall clock jumps.
 const LONGEST_SLEEP: Duration = Duration::from_secs(3_600);
@@ -43,9 +47,10 @@ const AFTER_INTERRUPT: Duration = Duration::from_secs(2);
 /// later. The lock goes once dropped, as it does with its connection.
 const RELEASE_LIMIT: Duration = Duration::from_secs(3);
 
-/// The time a run gets to end once cancelled because its lock was lost: short, since another
-/// instance may hold the lock, and run the same feed, already.
-const LOST_GRACE: Duration = Duration::from_secs(2);
+/// The time a run gets to end once the runner gives it up before the shutdown: short, since
+/// another instance may hold its lock, and run the same feed, already, or since it has had its
+/// deadline's whole time already.
+const GIVE_UP_GRACE: Duration = Duration::from_secs(2);
 
 /// The ports the runner works through.
 #[derive(Clone)]
@@ -60,7 +65,9 @@ pub struct Ports {
 /// Each job's slots run one after another, each under the job's lock, taken without waiting:
 /// when another instance holds it, the slot is skipped and counted, not recorded. A run is
 /// recorded when it starts and when it ends. A run that panics is recorded as failed with the
-/// code `JOB_PANICKED`, and its job keeps its schedule.
+/// code `JOB_PANICKED`, and its job keeps its schedule. A try that reaches its job's deadline is
+/// cancelled, aborted 2 seconds later if it has not ended, and recorded as failed with the code
+/// `JOB_TIMED_OUT`, whatever it returned once cancelled; it is retried as any failed try is.
 ///
 /// A feed takes its lock, trying again every 10 seconds while another instance holds it, and
 /// holds it until the runner stops: each of its runs is recorded, and one that ends is followed
@@ -220,6 +227,15 @@ pub(crate) struct Context {
     pub(crate) jitter: Arc<dyn Jitter>,
 }
 
+/// Why the runner gives up a run before the shutdown does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum GiveUp {
+    /// The lock the run holds was lost: the run is recorded as interrupted.
+    LockLost,
+    /// The run reached its job's deadline: it is recorded as failed with `JOB_TIMED_OUT`.
+    TimedOut,
+}
+
 /// What became of a try to run.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Tried {
@@ -262,11 +278,22 @@ impl Context {
         }
     }
 
+    /// Resolves once `deadline` has passed, to give up the run started then; never once the
+    /// runner stops first, since the shutdown's grace bounds the run from then on, and it is
+    /// interrupted, not timed out.
+    pub(crate) async fn deadline(&self, deadline: Duration) -> GiveUp {
+        tokio::select! {
+            biased;
+            () = self.stop.cancelled() => std::future::pending().await,
+            () = tokio::time::sleep(deadline) => GiveUp::TimedOut,
+        }
+    }
+
     /// Records that a run of `job` starts, runs it, and records its end. The run serves `slot`;
     /// a feed's run, which has none, serves the time it starts. `spawn` starts the run as a task
-    /// of its own, so that a panic ends that run alone. Once `lost` resolves, the lock the run
-    /// holds is lost: the run is cancelled, aborted 2 seconds later if it has not ended, and
-    /// recorded as interrupted.
+    /// of its own, so that a panic ends that run alone. Once `give_up` resolves, the run is
+    /// cancelled, aborted 2 seconds later if it has not ended, and recorded as its [`GiveUp`]
+    /// says, whatever it returned once cancelled.
     pub(crate) async fn run_recorded(
         &self,
         job: &'static str,
@@ -274,7 +301,7 @@ impl Context {
         slot: Option<OffsetDateTime>,
         attempt: u8,
         spawn: impl FnOnce(CancellationToken) -> JoinHandle<Result<(), JobError>>,
-        lost: impl Future<Output = ()>,
+        give_up: impl Future<Output = GiveUp>,
     ) -> Tried {
         let started_at = self.clock.now();
         let slot = slot.unwrap_or(started_at);
@@ -318,7 +345,7 @@ impl Context {
                     RunEnd::Failed { code: error.code() }
                 }
                 Err(_) => {
-                    // The task is aborted only in the other branch, so it ended by panicking;
+                    // The task is aborted only in the other branches, so it ended by panicking;
                     // the panic hook logged it.
                     tracing::error!(job, %slot, attempt, code = PANICKED, "a run panicked");
                     RunEnd::Failed { code: PANICKED }
@@ -330,13 +357,27 @@ impl Context {
                 tracing::warn!(job, %slot, attempt, "a run was interrupted at the end of the grace");
                 RunEnd::Interrupted
             }
-            () = lost => {
+            why = give_up => {
                 cancel.cancel();
-                if tokio::time::timeout(LOST_GRACE, &mut running).await.is_err() {
+                if tokio::time::timeout(GIVE_UP_GRACE, &mut running).await.is_err() {
                     running.abort();
                 }
-                tracing::warn!(job, %slot, attempt, "a run was interrupted, since its lock was lost");
-                RunEnd::Interrupted
+                match why {
+                    GiveUp::LockLost => {
+                        tracing::warn!(
+                            job, %slot, attempt,
+                            "a run was interrupted, since its lock was lost"
+                        );
+                        RunEnd::Interrupted
+                    }
+                    GiveUp::TimedOut => {
+                        tracing::warn!(
+                            job, %slot, attempt, code = TIMED_OUT,
+                            "a run reached its deadline, so it was given up"
+                        );
+                        RunEnd::Failed { code: TIMED_OUT }
+                    }
+                }
             }
         };
         let took = began.elapsed();

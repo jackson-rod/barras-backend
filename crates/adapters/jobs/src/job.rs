@@ -32,9 +32,19 @@ pub trait Job: Send + Sync {
         RetryPolicy::STANDARD
     }
 
-    /// Does the work of one run. The runner cancels `cancel` when it shuts down.
+    /// How long a try of a slot may run: [`STANDARD_DEADLINE`] unless the job says otherwise.
+    fn deadline(&self) -> Duration {
+        STANDARD_DEADLINE
+    }
+
+    /// Does the work of one run. The runner cancels `cancel` when it shuts down, and when the run
+    /// reaches the job's deadline.
     async fn run(&self, cancel: CancellationToken) -> Result<(), JobError>;
 }
+
+/// How long a try of a job's slot may run, unless the job says otherwise: 10 minutes. A run that
+/// hangs would otherwise hold its job's loop, and its lock, until the next restart.
+pub const STANDARD_DEADLINE: Duration = Duration::from_secs(600);
 
 /// How a job retries a failed run within its slot: after a wait of full jitter, whose upper
 /// bound starts at the first retry's and doubles with each retry after, up to the longest retry's
@@ -213,5 +223,28 @@ mod tests {
         }
 
         assert_eq!(Plain.retry_policy(), RetryPolicy::STANDARD);
+    }
+
+    #[test]
+    fn a_job_that_names_no_deadline_takes_the_standard_one_of_10_minutes() {
+        struct Plain;
+
+        #[async_trait]
+        impl Job for Plain {
+            fn name(&self) -> &'static str {
+                "plain"
+            }
+
+            fn schedule(&self) -> Schedule {
+                Schedule::Every(Duration::from_secs(60))
+            }
+
+            async fn run(&self, _cancel: CancellationToken) -> Result<(), JobError> {
+                Ok(())
+            }
+        }
+
+        assert_eq!(Plain.deadline(), STANDARD_DEADLINE);
+        assert_eq!(STANDARD_DEADLINE, Duration::from_secs(600));
     }
 }
