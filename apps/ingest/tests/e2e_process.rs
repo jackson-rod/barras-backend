@@ -2,9 +2,10 @@
 //! to start without its configuration, naming each variable and never a value; it serves its
 //! internal port on the address it is given, reports its database there as the critical probe
 //! `postgres` without ever showing a credential, prunes the runs past their 90 days once it
-//! starts (BAR-6 spec §4.2, §4.5), logs JSON outside `local`, and stops with status 0 on SIGTERM,
-//! its database connections closed. Neither a closed standard error nor a worker count for tokio
-//! in the environment turns a run into a panic. `.env.example` holds a configuration it accepts.
+//! starts (BAR-6 spec §4.2, §4.5), logs JSON outside `local`, the event of a run that succeeded
+//! among it (BAR-12 spec §3.14), and stops with status 0 on SIGTERM, its database connections
+//! closed. Neither a closed standard error nor a worker count for tokio in the environment turns
+//! a run into a panic. `.env.example` holds a configuration it accepts.
 //!
 //! The address the binary binds is `127.0.0.1:0`: the system picks a free port, so no other
 //! process can take it first, and the test reads the port from the `listening` line. A binary
@@ -224,6 +225,47 @@ async fn with_the_database_up_the_binary_is_ready_and_prunes_the_runs_past_90_da
     // The pool closed its connections before the binary exited, and the lock its own once
     // released. A connection that the end of the process cut instead would count as abandoned.
     assert_eq!(abandoned, "0");
+}
+
+/// Whether `line` is the JSON event of a run that succeeded, whichever job ran.
+fn is_a_run_that_succeeded(line: &str) -> bool {
+    serde_json::from_str::<Value>(line)
+        .is_ok_and(|json| json["fields"]["message"] == "a run succeeded")
+}
+
+// The evidence of a healthy job that staging's logs hold (BAR-12 spec §3.14, §7). A runtime of
+// the test's own, which the container must be dropped in.
+#[tokio::test]
+async fn a_run_that_succeeds_logs_its_job_slot_attempt_and_seconds_as_json() {
+    let container = PostgresContainer::start().await;
+    migrate(&DatabaseUrl::parse(container.url()).unwrap())
+        .await
+        .unwrap();
+    let serving = serve(container.url(), &[("APP_ENV", "staging")]);
+
+    // The pruning job catches up with its latest slot at start, and logs once it is recorded.
+    let logged = serving
+        .binary
+        .wait_for_line(is_a_run_that_succeeded, PATIENCE);
+    let output = serving.binary.terminate(PATIENCE);
+
+    assert!(logged.is_some(), "no run succeeded: {}", describe(&output));
+    let successes: Vec<Value> = json_lines(&output.stdout)
+        .into_iter()
+        .filter(|line| line["fields"]["message"] == "a run succeeded")
+        .collect();
+    let [success] = successes.as_slice() else {
+        panic!("not one run succeeded: {}", describe(&output));
+    };
+    assert_eq!(success["level"], "INFO", "{success}");
+    let fields = &success["fields"];
+    assert_eq!(fields["job"], "prune_ingest_runs", "{success}");
+    assert_eq!(fields["attempt"], 1, "{success}");
+    let slot = fields["slot"].as_str().unwrap_or_default();
+    assert!(!slot.is_empty(), "{success}");
+    let seconds = fields["seconds"].as_f64();
+    assert!(seconds.is_some_and(|seconds| seconds >= 0.0), "{success}");
+    assert_eq!(output.status.code(), Some(0), "{}", describe(&output));
 }
 
 #[test]
