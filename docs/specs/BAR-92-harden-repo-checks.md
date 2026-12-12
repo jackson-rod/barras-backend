@@ -87,7 +87,7 @@ ADR-0025 says the title becomes the subject of the commit on `develop` and follo
 ### 3.5 Git options, `check-branch HEAD`, and tests through the binary (**Call**)
 
 - `check-commits` runs `git log --format=%H --end-of-options <range>`. git (2.24 and later) then reads the range as a revision, never as an option, and refuses one that starts with `-`. Checked with git 2.54: `--output=<file>` is refused and nothing is written.
-- `check-branch HEAD` stays refused. `git check-ref-format --branch HEAD` refuses the name. But `git push` accepts `refs/heads/HEAD` to a bare repository (checked), and whether GitHub does was not checked. Passing an explicit `HEAD`, as a detached `HEAD` passes, would let such a branch past CI, which passes the branch name. The message changes to say that `HEAD` names no branch, and to run the command without a name to check the current branch. Not chosen: passing it, as the card first suggested.
+- `check-branch HEAD` stays refused: what it does does not change, only its message. `git check-ref-format --branch HEAD` refuses the name. But `git push` accepts `refs/heads/HEAD` to a bare repository (checked), and whether GitHub does was not checked. Passing an explicit `HEAD`, as a detached `HEAD` passes, would let such a branch past CI, which passes the branch name. The message changes to say that `HEAD` names no branch, and to run the command without a name to check the current branch. Not chosen: passing it, as the card first suggested.
 - New tests through the binary: `check-branch` (a good name, a bad one, `HEAD`; with no name, on a detached `HEAD` and on a badly named branch), `check-commits` (a good range, a bad commit named by its short hash, the injection) and `check-arch` (the real workspace passes). The tests that run git make a repository in a temporary folder, and remove from the command the variables that make git read another repository or configuration (`GIT_DIR`, `GIT_INDEX_FILE` and the like, which a hook sets). They point the global configuration at an empty file and give `user.name`, `user.email` and `commit.gpgsign=false` on the command line. Under `pre-push` they must not reach this repository.
 
 ### 3.6 `check-structure`: nested folders, the entries of `docs/adr`, superseded ADRs (**Call**)
@@ -131,6 +131,7 @@ The new files only add tests through the binary. `tests/` is not measured (ADR-0
 ## 6. Docs
 
 - `CLAUDE.md`: the attribution bullet (whole words, the trailer forms, "made with"); the pull request title, never exempt; the `no-patch` bullet (`.cargo/config`); the `check-structure` bullets (any depth, the entries of `docs/adr`, a superseded ADR).
+- `CLAUDE.md`, the branch rule: a detached `HEAD` passes, and an explicit `HEAD` is refused, with why.
 - `README.md` and `CONTRIBUTING.md`: the same rules where they state them.
 - `docs/standards/module-anatomy.md`: the test rule at any depth.
 - ADR-0024, Consequences: a pointer that `no-patch` parses the files and reads `.cargo/config` too. ADR-0025, Consequences: a pointer that a title never takes the exemption of the subjects git and GitHub write. Their Decisions do not change.
@@ -156,6 +157,8 @@ No new ADR: each fix makes a check do what its ADR already says. The two pointer
 
 - **This ticket checks itself.** Its own commits and its pull request's text pass through the new rules before it merges. That is a test, and a wrong rule shows up at once.
 - **A revert pull request needs a new title** (section 3.4).
+- **The repository's own names.** The repository's agent instructions file and its skills folder carry a listed name as a whole word. So a trailer, or a "generated" or "made" line, that mentions either is refused. That is true today, and "made with" and "made by" widen it. Commit bodies and pull request text name them in ordinary sentences.
+- **A pull request into `main`.** CI runs `check-pr` on every pull request, whatever its base. A pull request from `develop` into `main` needs a title by the subject rule too.
 - **Whole words miss a glued name.** A tool name inside a longer made-up word passes. Review catches the rest, as `CLAUDE.md` already says.
 - **A listed name is also an ordinary word.** A trailer or a "made with" line that uses that word on its own is still refused. The cost is accepted, as it is today for a person who shares a listed name.
 - **cargo configuration outside the repository is not read.** A `[patch]` in a parent folder's or the home folder's configuration is out of reach. CI's runner has none.
