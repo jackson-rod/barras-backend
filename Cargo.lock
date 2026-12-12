@@ -389,13 +389,19 @@ dependencies = [
 name = "barras-ingest"
 version = "0.1.0"
 dependencies = [
+ "async-trait",
  "barras-adapter-http",
+ "barras-adapter-jobs",
  "barras-adapter-postgres",
  "barras-bootstrap",
+ "barras-kernel",
  "barras-testkit",
  "serde_json",
+ "time",
  "tokio",
+ "tokio-util",
  "tracing",
+ "uuid",
  "workspace-hack",
 ]
 
