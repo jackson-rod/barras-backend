@@ -107,10 +107,7 @@ fn check_architecture() -> Problems {
     if violations.is_empty() {
         return Ok(());
     }
-    Err(violations
-        .iter()
-        .map(|v| format!("{}: {} ({})", v.krate, v.dependency, v.rule))
-        .collect())
+    Err(violations.iter().map(ToString::to_string).collect())
 }
 
 fn check_repository_structure() -> Problems {

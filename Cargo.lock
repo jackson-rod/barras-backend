@@ -4161,6 +4161,7 @@ dependencies = [
  "syn 3.0.10",
  "tempfile",
  "thiserror",
+ "toml_edit",
 ]
 
 [[package]]

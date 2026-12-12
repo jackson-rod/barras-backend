@@ -132,7 +132,7 @@ fn a_patch_in_the_root_manifest_is_a_violation() {
     let root = temp_workspace("\n[patch.crates-io]\nuuid = { path = \"vendor/uuid\" }\n");
     assert_eq!(
         rules(&check_workspace(root.path()).unwrap()),
-        [("Cargo.toml", "[patch.crates-io]", "no-patch")]
+        [("Cargo.toml", "patch", "no-patch")]
     );
 }
 
@@ -146,7 +146,22 @@ fn a_patch_in_the_cargo_config_is_a_violation() {
     );
     assert_eq!(
         rules(&check_workspace(root.path()).unwrap()),
-        [(".cargo/config.toml", "[patch.crates-io]", "no-patch")]
+        [(".cargo/config.toml", "patch", "no-patch")]
+    );
+}
+
+/// cargo still reads the name `config.toml` replaced, and ignores `config.toml` beside it.
+#[test]
+fn a_patch_in_the_legacy_cargo_config_is_a_violation() {
+    let root = temp_workspace("");
+    write(
+        root.path(),
+        ".cargo/config",
+        "[patch.crates-io]\nuuid = { path = \"vendor/uuid\" }\n",
+    );
+    assert_eq!(
+        rules(&check_workspace(root.path()).unwrap()),
+        [(".cargo/config", "patch", "no-patch")]
     );
 }
 
