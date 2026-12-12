@@ -26,7 +26,7 @@ crates/modules/<module>/        snake_case; plural for collections
       services/                 only for a decision shared by two or more use cases of the module
 ```
 
-`cargo xtask check-structure` fails a `.rs` file at any depth under `src/domain/` or `src/application/` that holds no `#[cfg(test)]`, except a `mod.rs`, a `tests.rs`, a file under a `tests` folder, and `errors.rs` directly in `src/domain/`.
+`cargo xtask check-structure` fails a `.rs` file at any depth under `src/domain/` or `src/application/` that holds no `#[cfg(test)]`, except a `mod.rs`, a `tests.rs`, a file under a `tests` folder, and `errors.rs` directly in `src/domain/`. Such a source that is a symlink or a special file fails without being read, and so does a required file or folder of a module that is one: a link could lead the check to any file, outside the repository too.
 
 ## Adapter mirror paths
 

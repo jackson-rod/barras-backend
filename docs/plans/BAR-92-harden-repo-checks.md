@@ -52,4 +52,17 @@ Files: `crates/xtask/src/structure.rs`, `crates/xtask/tests/structure_repo.rs`.
 
 ## Refinements of the spec
 
-None yet.
+The code review and the security audit of the branch found these, settled in the same branch:
+
+- **"Made with" as a raw prefix.** "Made without a cursor" and "Made within the cursor module" were refused. `with` and `by` are now whole words, and any space, a non-breaking one included, may stand between the two words of the line.
+- **A co-authored trailer in any spelling (3.3, the owner's answer).** The words of a trailer key may be joined by any dash, such as U+2010 or an en dash, or an underscore; its colon may be fullwidth; and a letter or roman list mark, such as `a)` or `iv.`, may stand before it.
+- **A skip-CI marker on a `#` line.** The `commit-msg` hook dropped every line that starts with `#`, as git's cleanup does, but `git commit -m` keeps such a line, so `#[skip ci]` reached the commit and GitHub would run no CI. The hook now reads those lines for the markers too, above git's scissors line. The test of BAR-3 that let a marker in a comment line pass now expects it refused.
+- **Links under a module (3.6).** A `.rs` source under `src/application` or `src/domain` that is a symlink or a special file was read through: a link to `/dev/zero` never ends, and one to a file outside the repository was checked in its place. It now fails without being read. So does a required file or folder of a module that is a link, which was followed, and `docs/adr/README.md`, which was read before its kind was checked.
+
+Found, and left to a later ticket, since each needs a rule or a decision of its own:
+
+- **Cargo's configuration in the repository.** A `[target.<cfg>] runner`, an `[env]` table, `include`, `paths` or a `[source]` replacement in `.cargo/config.toml` can change what the checks run or which code they build, past `no-patch`. Closing it is an allowlist of the keys that file may hold: a new rule, for an ADR.
+- **The checker judging its own change.** CI builds `xtask` from the branch it checks, so a change to `xtask` can weaken the check that judges it. Building it from the base branch, and making the checks required on `main` and `develop`, are the owner's to decide (ADR-0025).
+- **Git's environment.** The checks run git with the environment they inherit, so a `GIT_DIR` or a `GIT_*` variable set by the hook's caller points them elsewhere.
+- **Tests read as text.** `#[cfg(test)]` in a comment or a string counts as tests, and a `mod.rs` at any depth is exempt. Reading the source with a parser is a change of the rule.
+- **Attribution in other shapes.** Markup inside a name, a zero-width character, a session link of another tool, and trailer keys outside the list, such as `Co-developed-by:` or "Written by", pass. CLAUDE.md leaves them to review, as before.
