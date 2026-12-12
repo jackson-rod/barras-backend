@@ -159,8 +159,10 @@ impl FromEnvValue for DatabaseUrlValue {
 
 /// A Valkey URL read from a variable, as the Valkey adapter's rule accepts it (BAR-5 spec §5): it
 /// names its host and its port, and carries no query string, through which the driver would take
-/// settings the client sets itself. `rediss://`, with TLS, waits for BAR-12. The rule is the
-/// adapter's and the trait the start-up crate's, so a type of the binary joins the two.
+/// settings the client sets itself, and no fragment, through which it would leave the server's
+/// certificate unchecked. A `rediss://` one connects over TLS and verifies the server against the
+/// system's roots (BAR-12 spec §3.7). The rule is the adapter's and the trait the start-up
+/// crate's, so a type of the binary joins the two.
 ///
 /// It keeps the adapter's URL, never the text it was read from, and has no `Debug`: both may hold
 /// the password.
@@ -174,9 +176,8 @@ impl ValkeyUrlValue {
 }
 
 impl FromEnvValue for ValkeyUrlValue {
-    // The scheme it refuses too, so that a URL with TLS never seems to meet the line.
-    const EXPECTED: &'static str = "a redis:// URL, not rediss://, that names its host and port, \
-                                    without a query string";
+    const EXPECTED: &'static str = "a redis:// or rediss:// URL that names its host and port, \
+                                    without a query string or a fragment";
 
     fn from_env_value(raw: &str) -> Option<Self> {
         // As for a database URL: the adapter's reason stays out of the line, which names the
@@ -351,12 +352,21 @@ mod tests {
     fn a_valkey_url_the_adapter_refuses_is_named_with_what_is_expected_and_never_shown() {
         // The adapter's rule refuses each one for a reason of its own; the line is the same.
         for refused in [
-            valkey_url("127.0.0.1:6380").replace("redis://", "rediss://"),
+            format!(
+                "{}#insecure",
+                valkey_url("127.0.0.1:6380").replace("redis://", "rediss://")
+            ),
+            format!(
+                "{}#",
+                valkey_url("127.0.0.1:6380").replace("redis://", "rediss://")
+            ),
+            format!("rediss://127.0.0.1:6380#{PASSWORD}"),
             valkey_url("127.0.0.1"),
             format!("{}?protocol=resp2", valkey_url("127.0.0.1:6380")),
             format!("{}/?", valkey_url("127.0.0.1:6380")),
             format!("redis://127.0.0.1:6380?password={PASSWORD}"),
             valkey_url("127.0.0.1:6380").replace("redis://", "valkey://"),
+            valkey_url("127.0.0.1:6380").replace("redis://", "valkeys://"),
             format!("not a URL {PASSWORD}"),
         ] {
             let error =
@@ -364,8 +374,8 @@ mod tests {
 
             assert_eq!(
                 error.to_string(),
-                "API_VALKEY_URL is not valid: expected a redis:// URL, not rediss://, that names \
-                 its host and port, without a query string",
+                "API_VALKEY_URL is not valid: expected a redis:// or rediss:// URL that names its \
+                 host and port, without a query string or a fragment",
                 "{refused}"
             );
             assert!(!format!("{error:?}").contains("hunter2"), "{refused}");
@@ -379,6 +389,8 @@ mod tests {
             valkey_url("valkey.example:6379"),
             format!("{}/2", valkey_url("valkey.example:6379")),
             "redis://[::1]:6380".to_owned(),
+            "rediss://valkey.example:6380".to_owned(),
+            valkey_url("valkey.example:6380").replace("redis://", "rediss://"),
         ] {
             assert!(
                 ValkeyUrlValue::from_env_value(&accepted).is_some(),

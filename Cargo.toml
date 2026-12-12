@@ -61,8 +61,10 @@ prometheus = { version = "0.14.0", default-features = false }
 # key is committed. On `ring`, the one crypto provider of the tree, never aws-lc.
 rcgen = { version = "0.14.12", default-features = false, features = ["crypto", "pem", "ring"] }
 # Valkey, through redis-rs (BAR-5 spec §3.2): its connection manager, which reconnects on its own,
-# on tokio, Lua scripts and the replies of streams; only what the redis adapter uses.
-redis = { version = "1.8.3", default-features = false, features = ["connection-manager", "script", "streams", "tokio-comp"] }
+# on tokio, Lua scripts and the replies of streams; only what the redis adapter uses. TLS through
+# rustls on `ring`, the one provider of the tree, verified against the system's roots (BAR-12 spec
+# §3.7): never `tls-rustls-insecure` nor `tls-rustls-webpki-roots`.
+redis = { version = "1.8.3", default-features = false, features = ["connection-manager", "script", "streams", "tokio-comp", "tokio-rustls-comp"] }
 regex = "1.13.1"
 # Outbound HTTP, in the providers adapter alone (BAR-6 spec §4.3): HTTP/1.1 over rustls, with no
 # crypto provider of its own (`rustls-no-provider`): the adapter hands it a TLS configuration

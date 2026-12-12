@@ -23,22 +23,29 @@ const KEEPALIVE_PROBES: u32 = 3;
 const USER_TIMEOUT: Duration = Duration::from_secs(25);
 
 /// A Valkey URL that names its host and port, such as `redis://127.0.0.1:6380`, or one with a
-/// user and a password, as a deployed server may ask for (spec §5).
+/// user and a password, as a deployed server may ask for (spec §5). A `rediss://` one connects
+/// over TLS and verifies the server against the system's roots (BAR-12 spec §3.7).
 ///
-/// It holds the password, so it has no `Debug`: the URL prints it, and the driver's settings
-/// print the user name.
+/// It holds the password, so its `Debug` shows nothing of it: the URL would print the password,
+/// and the driver's settings the user name.
 pub struct ValkeyUrl {
     info: ConnectionInfo,
 }
 
+impl fmt::Debug for ValkeyUrl {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("ValkeyUrl([redacted])")
+    }
+}
+
 impl ValkeyUrl {
-    /// The URL `text`, or the first problem it has: its scheme is `redis`, so `rediss`, with TLS,
-    /// waits for BAR-12; it names its host and its port; it has no query string, through which
-    /// the driver would take settings, such as the protocol, that the client sets itself; and
+    /// The URL `text`, or the first problem it has: its scheme is `redis`, or `rediss` with TLS;
+    /// it names its host and its port; it has no query string, through which the driver would
+    /// take settings, such as the protocol, that the client sets itself; it has no fragment; and
     /// the driver can read it.
     pub fn parse(text: &str) -> Result<Self, UrlProblem> {
         let url = Url::parse(text).map_err(|_| UrlProblem::NotAUrl)?;
-        if url.scheme() != "redis" {
+        if !matches!(url.scheme(), "redis" | "rediss") {
             return Err(UrlProblem::NotRedis);
         }
         if url.host_str().is_none_or(str::is_empty) {
@@ -50,6 +57,11 @@ impl ValkeyUrl {
         // An empty one too: no setting of the client comes from the URL.
         if url.query().is_some() {
             return Err(UrlProblem::QueryString);
+        }
+        // The driver reads `#insecure` as leave the server's certificate unchecked; no other
+        // fragment means anything, so none, an empty one included, is let through.
+        if url.fragment().is_some() {
+            return Err(UrlProblem::Fragment);
         }
         let info = url
             .into_connection_info()
@@ -93,7 +105,7 @@ fn tcp_settings() -> TcpSettings {
 pub enum UrlProblem {
     /// It is not a URL at all.
     NotAUrl,
-    /// Its scheme is not `redis`. `rediss`, with TLS, waits for BAR-12.
+    /// Its scheme is neither `redis` nor `rediss`.
     NotRedis,
     /// It names no host.
     NoHost,
@@ -102,6 +114,9 @@ pub enum UrlProblem {
     /// It has a query string, through which the driver would take settings, such as the
     /// protocol, that the client sets itself.
     QueryString,
+    /// It has a fragment, through which the driver would take a setting, leaving the server's
+    /// certificate unchecked.
+    Fragment,
     /// It follows the rule, but the driver cannot read it, as with a database that is not a
     /// number or a password that decodes to something other than UTF-8.
     Unreadable,
@@ -111,10 +126,11 @@ impl fmt::Display for UrlProblem {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
             Self::NotAUrl => "it is not a URL",
-            Self::NotRedis => "its scheme is not redis",
+            Self::NotRedis => "its scheme is neither redis nor rediss",
             Self::NoHost => "it names no host",
             Self::NoPort => "it names no port",
             Self::QueryString => "it has a query string",
+            Self::Fragment => "it has a fragment",
             Self::Unreadable => "the driver cannot read it",
         })
     }
@@ -177,6 +193,41 @@ mod tests {
     }
 
     #[test]
+    fn a_rediss_url_connects_over_tls_verified_against_the_systems_roots() {
+        let url =
+            ValkeyUrl::parse(&format!("rediss://barras:{PASSWORD}@valkey.example:6380/1")).unwrap();
+
+        let info = url.connection_info();
+        // No parameters of its own: the client trusts the system's roots alone.
+        assert!(
+            matches!(
+                info.addr(),
+                ConnectionAddr::TcpTls { host, port: 6380, insecure: false, tls_params: None }
+                    if host == "valkey.example"
+            ),
+            "{:?}",
+            info.addr()
+        );
+        assert_eq!(info.redis_settings().username(), Some("barras"));
+        assert_eq!(info.redis_settings().password(), Some(PASSWORD));
+        assert_eq!(info.redis_settings().db(), 1);
+        assert_eq!(info.redis_settings().protocol(), ProtocolVersion::RESP3);
+        assert!(info.tcp_settings().keepalive().is_some());
+    }
+
+    #[test]
+    fn debug_shows_nothing_of_the_url() {
+        for text in [
+            format!("redis://barras:{PASSWORD}@valkey.example:6379"),
+            format!("rediss://barras:{PASSWORD}@valkey.example:6380"),
+        ] {
+            let shown = format!("{:?}", ValkeyUrl::parse(&text).unwrap());
+
+            assert_eq!(shown, "ValkeyUrl([redacted])");
+        }
+    }
+
+    #[test]
     fn an_ipv6_address_in_brackets_is_a_host() {
         let url = ValkeyUrl::parse("redis://[::1]:6380").unwrap();
 
@@ -190,8 +241,8 @@ mod tests {
     fn each_problem_is_found() {
         for (text, expected) in [
             ("not a url", UrlProblem::NotAUrl),
-            ("rediss://127.0.0.1:6380", UrlProblem::NotRedis),
             ("valkey://127.0.0.1:6380", UrlProblem::NotRedis),
+            ("valkeys://127.0.0.1:6380", UrlProblem::NotRedis),
             ("http://127.0.0.1:6380", UrlProblem::NotRedis),
             ("redis://:6380", UrlProblem::NotAUrl),
             ("redis:///0", UrlProblem::NoHost),
@@ -201,6 +252,13 @@ mod tests {
                 UrlProblem::QueryString,
             ),
             ("redis://127.0.0.1:6380/?", UrlProblem::QueryString),
+            // The driver reads this one as leave the server's certificate unchecked.
+            ("rediss://127.0.0.1:6380#insecure", UrlProblem::Fragment),
+            ("rediss://127.0.0.1:6380/#insecure", UrlProblem::Fragment),
+            ("rediss://127.0.0.1:6380#", UrlProblem::Fragment),
+            ("rediss://127.0.0.1:6380#secure", UrlProblem::Fragment),
+            ("redis://127.0.0.1:6380#insecure", UrlProblem::Fragment),
+            ("redis://127.0.0.1:6380#", UrlProblem::Fragment),
             ("redis://127.0.0.1:6380/zero", UrlProblem::Unreadable),
             ("redis://0.0.0.0:6380", UrlProblem::Unreadable),
             ("redis://:%FF@127.0.0.1:6380", UrlProblem::Unreadable),
@@ -213,10 +271,14 @@ mod tests {
     fn each_problem_is_a_fixed_sentence() {
         for (problem, sentence) in [
             (UrlProblem::NotAUrl, "it is not a URL"),
-            (UrlProblem::NotRedis, "its scheme is not redis"),
+            (
+                UrlProblem::NotRedis,
+                "its scheme is neither redis nor rediss",
+            ),
             (UrlProblem::NoHost, "it names no host"),
             (UrlProblem::NoPort, "it names no port"),
             (UrlProblem::QueryString, "it has a query string"),
+            (UrlProblem::Fragment, "it has a fragment"),
             (UrlProblem::Unreadable, "the driver cannot read it"),
         ] {
             assert_eq!(problem.to_string(), sentence);
@@ -226,7 +288,8 @@ mod tests {
     #[test]
     fn no_problem_shows_the_url() {
         for text in [
-            format!("rediss://:{PASSWORD}@127.0.0.1:6380"),
+            format!("valkeys://:{PASSWORD}@127.0.0.1:6380"),
+            format!("rediss://:{PASSWORD}@127.0.0.1:6380#{PASSWORD}"),
             format!("redis://:{PASSWORD}@127.0.0.1"),
             format!("redis://:{PASSWORD}@127.0.0.1:6380?{PASSWORD}"),
             format!("redis://:{PASSWORD}@127.0.0.1:6380/{PASSWORD}"),
