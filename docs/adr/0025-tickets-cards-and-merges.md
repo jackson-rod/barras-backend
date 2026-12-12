@@ -23,3 +23,4 @@ Date: 2026-11-15
 - Cost: each change of state is a manual move of the card.
 - `develop` gets one commit per pull request; the commits of the branch stay readable only in the pull request.
 - CI runs `cargo xtask check-pr` on the title and the description, and runs again when either is edited.
+- Pointer: BAR-92 holds the title to the commit subject rule without the exemption of the merge and revert subjects that git and GitHub write, since a squash merge makes it a subject that git did not write; a revert's pull request is retitled.
