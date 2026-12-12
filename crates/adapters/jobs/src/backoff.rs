@@ -34,7 +34,7 @@ impl Jitter for RandomJitter {
         let span =
             u64::try_from(upper.as_nanos()).map_or(RANDOM_BITS, |span| span.min(RANDOM_BITS));
         // The remainder favours no wait by more than one in a million up to an hour, the longest
-        // wait the runner draws.
+        // wait of the standard retry policy.
         Duration::from_nanos((low & RANDOM_BITS) % (span + 1))
     }
 }

@@ -3,6 +3,8 @@
 
 use std::error::Error;
 use std::fmt;
+use std::num::NonZeroU8;
+use std::time::Duration;
 
 use async_trait::async_trait;
 use tokio_util::sync::CancellationToken;
@@ -24,8 +26,62 @@ pub trait Job: Send + Sync {
     /// When the job runs.
     fn schedule(&self) -> Schedule;
 
+    /// How a failed run is retried in its slot: [`RetryPolicy::STANDARD`] unless the job says
+    /// otherwise.
+    fn retry_policy(&self) -> RetryPolicy {
+        RetryPolicy::STANDARD
+    }
+
     /// Does the work of one run. The runner cancels `cancel` when it shuts down.
     async fn run(&self, cancel: CancellationToken) -> Result<(), JobError>;
+}
+
+/// How a job retries a failed run within its slot: after a wait of full jitter, whose upper
+/// bound starts at the first retry's and doubles with each retry after, up to the longest retry's
+/// and the job's interval, for at most the policy's tries in all. A retry that would start at the
+/// next slot or after is left to that slot.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RetryPolicy {
+    first_retry: Duration,
+    longest_retry: Duration,
+    tries: NonZeroU8,
+}
+
+impl RetryPolicy {
+    /// From a minute, doubling, up to an hour, for five tries in all (spec §4.1).
+    pub const STANDARD: Self = Self::new(
+        Duration::from_secs(60),
+        Duration::from_secs(3_600),
+        match NonZeroU8::new(5) {
+            Some(tries) => tries,
+            None => NonZeroU8::MIN,
+        },
+    );
+
+    /// A policy whose first retry waits at most `first_retry`, whose retries never wait longer
+    /// than `longest_retry`, and which tries a slot `tries` times at most, the first included.
+    pub const fn new(first_retry: Duration, longest_retry: Duration, tries: NonZeroU8) -> Self {
+        Self {
+            first_retry,
+            longest_retry,
+            tries,
+        }
+    }
+
+    /// The longest wait before the first retry of a slot.
+    pub const fn first_retry(&self) -> Duration {
+        self.first_retry
+    }
+
+    /// The longest wait before any retry of a slot.
+    pub const fn longest_retry(&self) -> Duration {
+        self.longest_retry
+    }
+
+    /// The tries of a slot, the first included.
+    pub const fn tries(&self) -> NonZeroU8 {
+        self.tries
+    }
 }
 
 /// A job that runs until it fails or is cancelled, such as a stream of quotes: the runner holds
@@ -116,5 +172,46 @@ mod tests {
 
         assert_eq!(error.code(), "ROW_REFUSED");
         assert!(error.source().is_none());
+    }
+
+    #[test]
+    fn the_standard_policy_retries_from_a_minute_up_to_an_hour_for_five_tries_in_all() {
+        let standard = RetryPolicy::STANDARD;
+
+        assert_eq!(standard.first_retry(), Duration::from_secs(60));
+        assert_eq!(standard.longest_retry(), Duration::from_secs(3_600));
+        assert_eq!(standard.tries().get(), 5);
+    }
+
+    #[test]
+    fn a_policy_keeps_what_it_was_given() {
+        let tries = NonZeroU8::new(2).unwrap();
+        let policy = RetryPolicy::new(Duration::from_millis(100), Duration::from_secs(4), tries);
+
+        assert_eq!(policy.first_retry(), Duration::from_millis(100));
+        assert_eq!(policy.longest_retry(), Duration::from_secs(4));
+        assert_eq!(policy.tries(), tries);
+    }
+
+    #[test]
+    fn a_job_that_names_no_policy_takes_the_standard_one() {
+        struct Plain;
+
+        #[async_trait]
+        impl Job for Plain {
+            fn name(&self) -> &'static str {
+                "plain"
+            }
+
+            fn schedule(&self) -> Schedule {
+                Schedule::Every(Duration::from_secs(60))
+            }
+
+            async fn run(&self, _cancel: CancellationToken) -> Result<(), JobError> {
+                Ok(())
+            }
+        }
+
+        assert_eq!(Plain.retry_policy(), RetryPolicy::STANDARD);
     }
 }

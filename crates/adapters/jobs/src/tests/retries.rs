@@ -1,12 +1,18 @@
-//! A failed run retried in its slot, and a calendar job that catches up with the slot it missed.
+//! A failed run retried in its slot, by the standard policy or the job's own, and a calendar job
+//! that catches up with the slot it missed.
+
+use std::num::NonZeroU8;
+use std::time::Duration;
 
 use time::OffsetDateTime;
 use time::macros::{datetime, time};
 
 use super::fakes::*;
-use crate::{RunEnd, Schedule};
+use crate::{RetryPolicy, RunEnd, Schedule};
 
 const JOB: &str = "trm_daily";
+
+const SECOND: Duration = Duration::from_secs(1);
 
 const SOURCE_DOWN: RunEnd = RunEnd::Failed {
     code: "SOURCE_UNAVAILABLE",
@@ -158,6 +164,71 @@ async fn the_wait_before_a_retry_is_capped_at_the_interval_of_its_job() {
     let slot = datetime!(2026-12-08 18:00 -5);
     assert_eq!(job.starts(), [slot; 5]);
     assert_eq!(h.uppers(), [MINUTE, MINUTE * 2, MINUTE * 3, MINUTE * 3]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_job_with_its_own_policy_is_retried_after_the_waits_of_its_policy() {
+    let h = Harness::at(datetime!(2026-12-08 17:59:30 -5));
+    h.fakes.succeeded(JOB, datetime!(2026-12-07 18:00 -5));
+    let policy = RetryPolicy::new(SECOND, SECOND * 4, NonZeroU8::new(5).unwrap());
+    let job = h.job_with_retries(JOB, daily(), policy, [], fail("SOURCE_UNAVAILABLE"));
+    let running = h.runner(&[&job]).start();
+
+    h.until(datetime!(2026-12-08 18:01 -5)).await;
+    running.shutdown().await;
+
+    let slot = datetime!(2026-12-08 18:00 -5);
+    assert_eq!(
+        job.starts(),
+        [
+            slot,
+            datetime!(2026-12-08 18:00:01 -5),
+            datetime!(2026-12-08 18:00:03 -5),
+            datetime!(2026-12-08 18:00:07 -5),
+            datetime!(2026-12-08 18:00:11 -5),
+        ]
+    );
+    assert_eq!(h.uppers(), [SECOND, SECOND * 2, SECOND * 4, SECOND * 4]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_job_with_its_own_policy_stops_after_the_tries_of_its_policy() {
+    let h = Harness::at(datetime!(2026-12-08 17:59:30 -5));
+    h.fakes.succeeded(JOB, datetime!(2026-12-07 18:00 -5));
+    let policy = RetryPolicy::new(SECOND, SECOND * 4, NonZeroU8::new(2).unwrap());
+    let job = h.job_with_retries(JOB, daily(), policy, [], fail("SOURCE_UNAVAILABLE"));
+    let running = h.runner(&[&job]).start();
+
+    h.until(datetime!(2026-12-08 19:00 -5)).await;
+    running.shutdown().await;
+
+    let slot = datetime!(2026-12-08 18:00 -5);
+    let retried = datetime!(2026-12-08 18:00:01 -5);
+    let expected: Vec<Event> = [failed_try(1, slot, slot), failed_try(2, slot, retried)].concat();
+    assert_eq!(h.fakes.events(), expected);
+    assert_eq!(h.uppers(), [SECOND]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_wait_of_a_job_with_its_own_policy_is_still_capped_at_its_interval() {
+    let h = Harness::at(datetime!(2026-12-08 17:59:59 -5));
+    h.draw_the_shortest_waits();
+    let policy = RetryPolicy::new(SECOND, SECOND * 4, NonZeroU8::new(5).unwrap());
+    let job = h.job_with_retries(
+        JOB,
+        Schedule::Every(SECOND * 2),
+        policy,
+        [],
+        fail("SOURCE_UNAVAILABLE"),
+    );
+    let running = h.runner(&[&job]).start();
+
+    h.until(datetime!(2026-12-08 18:00:01 -5)).await;
+    running.shutdown().await;
+
+    let slot = datetime!(2026-12-08 18:00 -5);
+    assert_eq!(job.starts(), [slot; 5]);
+    assert_eq!(h.uppers(), [SECOND, SECOND * 2, SECOND * 2, SECOND * 2]);
 }
 
 #[tokio::test(start_paused = true)]

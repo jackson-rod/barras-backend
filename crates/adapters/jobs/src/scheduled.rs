@@ -7,20 +7,10 @@ use std::time::Duration;
 use time::OffsetDateTime;
 
 use crate::backoff::longest_wait;
-use crate::job::Job;
+use crate::job::{Job, RetryPolicy};
 use crate::metrics::JobMetrics;
 use crate::runner::{Chain, Context, Tried, release};
 use crate::schedule::Schedule;
-
-/// The longest wait before the first retry of a slot; each retry after may wait twice as long
-/// as the one before.
-const FIRST_RETRY: Duration = Duration::from_secs(60);
-
-/// No retry waits longer than an hour, nor longer than its job's interval.
-const LONGEST_RETRY: Duration = Duration::from_secs(3_600);
-
-/// The tries of a slot, the first included.
-const MOST_ATTEMPTS: u8 = 5;
 
 /// Runs each slot of `job`'s schedule, one after another, until the runner stops. A slot that
 /// comes while a run goes on is left out: the next run is the first slot after it ends. A
@@ -67,8 +57,8 @@ async fn catch_up(context: &Context, job: &Arc<dyn Job>, metrics: &JobMetrics) {
     }
 }
 
-/// Runs `slot`, and retries a failed try within the slot: after a wait of full jitter, from a
-/// minute and doubling, capped at the job's interval or an hour, for at most five tries in all.
+/// Runs `slot`, and retries a failed try within the slot as the job's [`RetryPolicy`] says: after
+/// a wait of full jitter, capped at the job's interval too, for at most the policy's tries in all.
 /// A retry that would start at the next slot or after is left to that slot.
 async fn run_slot(
     context: &Context,
@@ -77,17 +67,20 @@ async fn run_slot(
     slot: OffsetDateTime,
 ) {
     let schedule = job.schedule();
+    let policy = job.retry_policy();
+    let tries = policy.tries().get();
     let next_slot = schedule.next_after(slot);
-    for attempt in 1..=MOST_ATTEMPTS {
+    for attempt in 1..=tries {
         match try_slot(context, job, metrics, slot, attempt).await {
             Tried::Succeeded | Tried::Interrupted | Tried::Skipped => return,
             Tried::Failed | Tried::NotRun => {}
         }
-        if attempt == MOST_ATTEMPTS {
+        if attempt == tries {
             tracing::warn!(job = job.name(), %slot, "every try of a slot failed");
             return;
         }
-        let upper = longest_wait(FIRST_RETRY, u32::from(attempt), longest_retry(schedule));
+        let longest = longest_retry(schedule, policy);
+        let upper = longest_wait(policy.first_retry(), u32::from(attempt), longest);
         let wait = context.jitter.draw(upper);
         let Some(retry_at) = later(context.clock.now(), wait) else {
             return;
@@ -138,12 +131,12 @@ async fn try_slot(
     tried
 }
 
-/// The longest wait before a retry of a slot of `schedule`: an hour, or the job's interval when
-/// that is shorter.
-fn longest_retry(schedule: Schedule) -> Duration {
+/// The longest wait before a retry of a slot of `schedule`: the longest of `policy`, or the job's
+/// interval when that is shorter.
+fn longest_retry(schedule: Schedule, policy: RetryPolicy) -> Duration {
     match schedule {
-        Schedule::Every(interval) => interval.min(LONGEST_RETRY),
-        Schedule::Daily(_) | Schedule::Monthly(..) => LONGEST_RETRY,
+        Schedule::Every(interval) => interval.min(policy.longest_retry()),
+        Schedule::Daily(_) | Schedule::Monthly(..) => policy.longest_retry(),
     }
 }
 
@@ -154,20 +147,40 @@ fn later(at: OffsetDateTime, by: Duration) -> Option<OffsetDateTime> {
 
 #[cfg(test)]
 mod tests {
+    use std::num::NonZeroU8;
+
     use time::macros::{datetime, time};
 
     use super::*;
 
     #[test]
-    fn a_retry_waits_at_most_an_hour_or_the_interval_of_its_job_when_shorter() {
-        let minute = Duration::from_secs(60);
+    fn a_retry_waits_at_most_the_longest_of_its_policy_or_the_interval_of_its_job_when_shorter() {
+        let (second, minute, hour) = (
+            Duration::from_secs(1),
+            Duration::from_secs(60),
+            Duration::from_secs(3_600),
+        );
+        let standard = RetryPolicy::STANDARD;
+        let quick = RetryPolicy::new(second, second * 4, NonZeroU8::MIN);
 
-        assert_eq!(longest_retry(Schedule::Every(minute * 3)), minute * 3);
-        assert_eq!(longest_retry(Schedule::Every(minute * 120)), LONGEST_RETRY);
-        assert_eq!(longest_retry(Schedule::Daily(time!(18:00))), LONGEST_RETRY);
         assert_eq!(
-            longest_retry(Schedule::Monthly(31, time!(06:00))),
-            LONGEST_RETRY
+            longest_retry(Schedule::Every(minute * 3), standard),
+            minute * 3
+        );
+        assert_eq!(longest_retry(Schedule::Every(minute * 120), standard), hour);
+        assert_eq!(longest_retry(Schedule::Daily(time!(18:00)), standard), hour);
+        assert_eq!(
+            longest_retry(Schedule::Monthly(31, time!(06:00)), standard),
+            hour
+        );
+        assert_eq!(
+            longest_retry(Schedule::Every(second * 2), quick),
+            second * 2
+        );
+        assert_eq!(longest_retry(Schedule::Every(minute), quick), second * 4);
+        assert_eq!(
+            longest_retry(Schedule::Daily(time!(18:00)), quick),
+            second * 4
         );
     }
 

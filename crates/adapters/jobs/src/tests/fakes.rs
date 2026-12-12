@@ -18,8 +18,8 @@ use uuid::Uuid;
 
 use crate::backoff::Jitter;
 use crate::{
-    Feed, HeldLock, Job, JobError, JobLock, NewRun, PortError, Ports, RunEnd, RunLog, Runner,
-    Schedule,
+    Feed, HeldLock, Job, JobError, JobLock, NewRun, PortError, Ports, RetryPolicy, RunEnd, RunLog,
+    Runner, Schedule,
 };
 
 pub(super) const MINUTE: Duration = Duration::from_secs(60);
@@ -281,6 +281,7 @@ pub(super) fn fail(code: &'static str) -> Step {
 pub(super) struct Scripted {
     name: &'static str,
     schedule: Schedule,
+    retry_policy: RetryPolicy,
     steps: Mutex<VecDeque<Step>>,
     then: Step,
     starts: Mutex<Vec<OffsetDateTime>>,
@@ -320,6 +321,10 @@ impl Job for Scripted {
 
     fn schedule(&self) -> Schedule {
         self.schedule
+    }
+
+    fn retry_policy(&self) -> RetryPolicy {
+        self.retry_policy
     }
 
     async fn run(&self, cancel: CancellationToken) -> Result<(), JobError> {
@@ -394,6 +399,7 @@ impl Harness {
         self.jitter.uppers.lock().unwrap().clone()
     }
 
+    /// A job on the standard retry policy.
     pub(super) fn job(
         &self,
         name: &'static str,
@@ -401,9 +407,21 @@ impl Harness {
         steps: impl IntoIterator<Item = Step>,
         then: Step,
     ) -> Arc<Scripted> {
+        self.job_with_retries(name, schedule, RetryPolicy::STANDARD, steps, then)
+    }
+
+    pub(super) fn job_with_retries(
+        &self,
+        name: &'static str,
+        schedule: Schedule,
+        retry_policy: RetryPolicy,
+        steps: impl IntoIterator<Item = Step>,
+        then: Step,
+    ) -> Arc<Scripted> {
         Arc::new(Scripted {
             name,
             schedule,
+            retry_policy,
             steps: Mutex::new(steps.into_iter().collect()),
             then,
             starts: Mutex::default(),
