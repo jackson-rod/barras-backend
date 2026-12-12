@@ -10,6 +10,8 @@ log.workspace = true
 # `time` and `uuid` map `timestamptz` and `uuid` columns, as `ingest_runs` has.
 sqlx = { workspace = true, features = ["time", "uuid"] }
 time.workspace = true
+# The client's own limit on the waits for the server on the connection of a job's lock.
+tokio = { workspace = true, features = ["time"] }
 # `migrate`, `seed`, `reset` and the job locks log at `warn` a connection of theirs that does not
 # close cleanly. barras-api's commands install no subscriber, so those warnings show only where
 # one is installed, as in a test that installs its own.
@@ -26,7 +28,8 @@ testing = []
 barras-testkit.workspace = true
 # The statement logs, written as JSON lines and read back.
 serde_json.workspace = true
-tokio = { workspace = true, features = ["macros", "rt", "time"] }
+# `test-util` pauses the clock, so that the limit on a lock's waits is tested without waiting.
+tokio = { workspace = true, features = ["macros", "rt", "test-util", "time"] }
 tracing-subscriber = { workspace = true, features = ["fmt", "json"] }
 
 [lints]

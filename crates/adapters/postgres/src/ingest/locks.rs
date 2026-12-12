@@ -2,10 +2,12 @@
 //! Postgres, held on a connection of its own for the whole run.
 
 use std::fmt;
+use std::future::Future;
 
 use sqlx::Connection;
 use sqlx::postgres::{PgConnection, PgPool};
 
+use crate::unavailable::ANSWER_TIMEOUT;
 use crate::{DatabaseUnavailable, Pools};
 
 /// The first key of every job's lock in `pg_try_advisory_lock(int4, int4)`: `BARR` in ASCII, so
@@ -41,49 +43,59 @@ impl JobLocks {
     }
 
     /// Takes the lock of `job` without waiting: `None` when another session holds it, which
-    /// another instance's run does, or another run of this one.
+    /// another instance's run does, or another run of this one. Once it has its connection, it
+    /// gives the server 2 seconds to answer, and drops the connection when it has not.
     pub async fn try_lock(&self, job: &str) -> Result<Option<JobLock>, JobLockError> {
         // Out of the pool before it asks: whatever stops this from here on, the drop of this
         // future included, closes the connection, and its session with any lock it took.
-        let mut connection = self.pool.acquire().await.map_err(take_failure)?.detach();
-        // A holder that dies without a word, its machine gone or its network cut, sends no
-        // goodbye, and with the system's defaults the server would keep its session, and the
-        // lock, for two hours and more. With these, it probes the socket after 10 silent seconds,
-        // and ends the session once 3 probes 5 seconds apart go unanswered: about 25 seconds.
-        sqlx::query!("SET tcp_keepalives_idle = 10")
-            .execute(&mut connection)
+        let connection = self.pool.acquire().await.map_err(take_failure)?.detach();
+        answered(ask(connection, job_key(job)))
             .await
-            .map_err(take_failure)?;
-        sqlx::query!("SET tcp_keepalives_interval = 5")
-            .execute(&mut connection)
-            .await
-            .map_err(take_failure)?;
-        sqlx::query!("SET tcp_keepalives_count = 3")
-            .execute(&mut connection)
-            .await
-            .map_err(take_failure)?;
-        let key = job_key(job);
-        let taken = sqlx::query_scalar!(
-            r#"SELECT pg_try_advisory_lock($1, $2) AS "taken!""#,
-            NAMESPACE,
-            key,
-        )
-        .fetch_one(&mut connection)
-        .await
-        .map_err(take_failure)?;
-        if !taken {
-            // Its session holds nothing, and it cannot go back to the pool: the pool opens
-            // another connection when one is needed.
-            close(connection).await;
-            return Ok(None);
-        }
-        Ok(Some(JobLock { connection, key }))
+            .map_err(JobLockError::Take)
     }
+}
+
+/// Asks for the lock of `key` on `connection`, which keeps it when it is taken.
+async fn ask(
+    mut connection: PgConnection,
+    key: i32,
+) -> Result<Option<JobLock>, DatabaseUnavailable> {
+    // A holder that dies without a word, its machine gone or its network cut, sends no goodbye,
+    // and with the system's defaults the server would keep its session, and the lock, for two
+    // hours and more. With these, it probes the socket after 10 silent seconds, and ends the
+    // session once 3 probes 5 seconds apart go unanswered: about 25 seconds.
+    sqlx::query!("SET tcp_keepalives_idle = 10")
+        .execute(&mut connection)
+        .await
+        .map_err(|error| DatabaseUnavailable::from(&error))?;
+    sqlx::query!("SET tcp_keepalives_interval = 5")
+        .execute(&mut connection)
+        .await
+        .map_err(|error| DatabaseUnavailable::from(&error))?;
+    sqlx::query!("SET tcp_keepalives_count = 3")
+        .execute(&mut connection)
+        .await
+        .map_err(|error| DatabaseUnavailable::from(&error))?;
+    let taken = sqlx::query_scalar!(
+        r#"SELECT pg_try_advisory_lock($1, $2) AS "taken!""#,
+        NAMESPACE,
+        key,
+    )
+    .fetch_one(&mut connection)
+    .await
+    .map_err(|error| DatabaseUnavailable::from(&error))?;
+    if !taken {
+        // Its session holds nothing, and it cannot go back to the pool: the pool opens another
+        // connection when one is needed.
+        close(connection).await;
+        return Ok(None);
+    }
+    Ok(Some(JobLock { connection, key }))
 }
 
 /// A job's lock, held by the session of the connection it keeps for the run. Dropped, it
 /// closes that connection, and the server frees the lock once it reads the closed socket, a
-/// moment later.
+/// moment later, or once its keepalives give up on a network that was cut.
 pub struct JobLock {
     connection: PgConnection,
     key: i32,
@@ -91,24 +103,26 @@ pub struct JobLock {
 
 impl JobLock {
     /// Releases the lock with `pg_advisory_unlock`, which frees it at once, then closes its
-    /// connection. An error says the unlock failed, as when the connection had broken: the
-    /// connection is closed all the same, which frees the lock if its session still held it.
-    pub async fn release(mut self) -> Result<(), JobLockError> {
-        let released = sqlx::query_scalar!(
+    /// connection, all within 2 seconds. An error says the unlock failed, as when the connection
+    /// had broken, or that the server gave no answer in time, as when the network to it is cut:
+    /// the connection is closed or dropped all the same, which frees the lock if its session
+    /// still held it.
+    pub async fn release(self) -> Result<(), JobLockError> {
+        answered(self.unlock()).await.map_err(JobLockError::Release)
+    }
+
+    async fn unlock(mut self) -> Result<(), DatabaseUnavailable> {
+        // `false` would say that the session no longer held the lock, as a release wants.
+        sqlx::query_scalar!(
             r#"SELECT pg_advisory_unlock($1, $2) AS "released!""#,
             NAMESPACE,
             self.key,
         )
         .fetch_one(&mut self.connection)
-        .await;
-        match released {
-            // `false` would say that the session no longer held the lock, as a release wants.
-            Ok(_) => {
-                close(self.connection).await;
-                Ok(())
-            }
-            Err(error) => Err(JobLockError::Release(DatabaseUnavailable::from(&error))),
-        }
+        .await
+        .map_err(|error| DatabaseUnavailable::from(&error))?;
+        close(self.connection).await;
+        Ok(())
     }
 
     /// The TCP keepalives the server keeps on the lock's session, as it reads them back on it.
@@ -124,6 +138,16 @@ impl JobLock {
         .await
         .map_err(|error| DatabaseUnavailable::from(&error))
     }
+}
+
+/// What `asking` answers, or `NoAnswerInTime` once the server has not answered within 2 seconds:
+/// `asking` is then dropped, and with it the connection it holds, which ends its session.
+async fn answered<T>(
+    asking: impl Future<Output = Result<T, DatabaseUnavailable>>,
+) -> Result<T, DatabaseUnavailable> {
+    tokio::time::timeout(ANSWER_TIMEOUT, asking)
+        .await
+        .unwrap_or(Err(DatabaseUnavailable::NoAnswerInTime))
 }
 
 /// What the server keeps of the TCP keepalives of a session: when it probes a silent socket, and
@@ -175,10 +199,11 @@ fn fnv1a(bytes: &[u8]) -> u32 {
 /// Why a job's lock could not be taken or released.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum JobLockError {
-    /// The lock could not be asked for: no connection, or the server refused. It is not held.
+    /// The lock could not be asked for: no connection, no answer in time, or the server refused.
+    /// It is not held.
     Take(DatabaseUnavailable),
-    /// The unlock failed, as when the connection had broken. The connection is closed, which
-    /// frees the lock if its session still held it.
+    /// The unlock failed, as when the connection had broken, or had no answer in time. The
+    /// connection is closed or dropped, which frees the lock if its session still held it.
     Release(DatabaseUnavailable),
 }
 
@@ -198,6 +223,8 @@ impl std::error::Error for JobLockError {}
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
     use super::*;
 
     #[test]
@@ -235,9 +262,33 @@ mod tests {
                 "cannot release the job's lock, which closing its connection frees: the \
                  connection failed: connection reset",
             ),
+            (
+                JobLockError::Release(DatabaseUnavailable::NoAnswerInTime),
+                "cannot release the job's lock, which closing its connection frees: no answer \
+                 within 2 seconds",
+            ),
         ] {
             assert_eq!(error.to_string(), sentence);
         }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_wait_for_the_server_is_given_up_after_2_seconds() {
+        let began = tokio::time::Instant::now();
+
+        let answer = answered(std::future::pending::<Result<(), DatabaseUnavailable>>()).await;
+
+        assert_eq!(answer, Err(DatabaseUnavailable::NoAnswerInTime));
+        assert_eq!(began.elapsed(), Duration::from_secs(2));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_answer_in_time_is_given_as_it_came() {
+        let refused = DatabaseUnavailable::Refused { sqlstate: None };
+
+        let answer = answered(std::future::ready(Err::<(), _>(refused.clone()))).await;
+
+        assert_eq!(answer, Err(refused));
     }
 
     #[test]

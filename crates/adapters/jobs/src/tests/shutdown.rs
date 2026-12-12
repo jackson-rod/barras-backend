@@ -133,6 +133,52 @@ async fn the_grace_can_be_set() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_release_that_never_answers_within_the_grace_is_given_up_after_3_seconds() {
+    let h = Harness::at(datetime!(2026-12-08 17:59:30 -5));
+    h.fakes.hang_release();
+    let five_seconds = Step::Work(Duration::from_secs(5), None);
+    let job = h.job(JOB, Schedule::Every(MINUTE), [five_seconds], SUCCEED);
+    let running = h.runner(&[&job]).start();
+
+    h.until(datetime!(2026-12-08 18:00:02 -5)).await;
+    running.shutdown().await;
+
+    let (slot, ended) = (
+        datetime!(2026-12-08 18:00 -5),
+        datetime!(2026-12-08 18:00:05 -5),
+    );
+    assert_eq!(h.now(), datetime!(2026-12-08 18:00:08 -5));
+    assert_eq!(
+        h.fakes.events(),
+        [
+            taken(JOB, slot),
+            started(JOB, 1, slot, slot),
+            finished(JOB, RunEnd::Succeeded, ended),
+        ]
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn after_the_grace_the_shutdown_waits_2_seconds_at_most_for_the_interrupted_runs() {
+    let h = Harness::at(datetime!(2026-12-08 17:59:30 -5));
+    h.fakes.hang_release();
+    let job = h.job(JOB, Schedule::Every(MINUTE), [Step::Forever], SUCCEED);
+    let running = h.runner(&[&job]).start();
+
+    h.until(datetime!(2026-12-08 18:00:30 -5)).await;
+    running.shutdown().await;
+
+    // The grace's 10 seconds, then 2 for the interrupted run's record and its lock, whose
+    // release never answers.
+    let interrupted = datetime!(2026-12-08 18:00:40 -5);
+    assert_eq!(h.now(), datetime!(2026-12-08 18:00:42 -5));
+    assert_eq!(
+        h.fakes.events()[2..],
+        [finished(JOB, RunEnd::Interrupted, interrupted)]
+    );
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_feed_still_running_after_the_grace_is_interrupted_and_its_lock_released() {
     let h = Harness::at(datetime!(2026-12-08 18:00 -5));
     let feed = h.feed(FEED, [], Step::Forever);

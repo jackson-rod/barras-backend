@@ -20,9 +20,10 @@ barras-bootstrap.workspace = true
 barras-kernel.workspace = true
 # The times of a run in the bridges; `macros` for the time of day the pruning job runs at.
 time = { workspace = true, features = ["macros"] }
-# The runner's stop beside the internal server's drain.
-tokio = { workspace = true, features = ["macros", "sync"] }
-# The cancellation a job's run is handed.
+# The runner's stop beside the internal server's drain, and the limits on the stop and on the
+# pool's close.
+tokio = { workspace = true, features = ["macros", "time"] }
+# The cancellation a job's run is handed, and the shutdown that the runner's stop waits for.
 tokio-util.workspace = true
 tracing.workspace = true
 # A run's id in the bridges.

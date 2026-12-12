@@ -17,7 +17,9 @@
 //! - Each run is a row of its own, recorded when it starts and when it ends, through
 //!   [`RunLog`]; a failure keeps its [`JobError`]'s code alone, never a source's text.
 //! - [`RunnerHandle::shutdown`] stops the scheduling and cancels the runs; one still going after
-//!   the grace, 10 seconds, is recorded as interrupted and its lock released.
+//!   the grace, 10 seconds unless the runner is given another, is recorded as interrupted and its
+//!   lock released, within 2 seconds more at most. A release of a lock that gets no answer within
+//!   3 seconds is given up, and the lock dropped.
 //! - The metrics live in the registry the composition root hands in: `ingest_job_runs_total`,
 //!   `ingest_job_run_seconds`, `ingest_job_skipped_total`,
 //!   `ingest_job_last_success_timestamp_seconds` and `ingest_feed_connected`, each labelled with

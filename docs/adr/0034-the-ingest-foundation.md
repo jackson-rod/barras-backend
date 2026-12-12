@@ -37,6 +37,7 @@ Date: 2026-12-12
 - The lock is a session-level advisory lock of Postgres in its two-key form: the namespace `0x42415252` (`BARR`) and the 32-bit FNV-1a hash of the job's name.
 - It is held on a connection of its own for the run, taken from the primary pool and detached from it at once. So it does not count against the pool's size, and no connection goes back to the pool holding a lock. The release (`pg_advisory_unlock`), a drop or the network ends that connection, which frees the lock.
 - That connection asks the server for TCP keepalives: a probe after 10 seconds of silence, then every 5 seconds, given up after 3. So the lock of a holder that died without a word is freed within about 25 seconds.
+- The keepalives and `statement_timeout` are the server's: they never end a client that waits on a socket the network cut, which the system gives up only after about 15 minutes. So the client gives every wait for the server on that connection 2 seconds, each statement of a take and the whole of a release, unlock and close (plan, refinement 2). A take with no answer in time is a lock that cannot be taken. A release with no answer in time drops the connection, which frees the lock on the server; the runner gives a release 3 seconds, and logs a warning when one did not end in time.
 - A lock that cannot be taken, or a run whose start cannot be recorded, does not run. It counts as a failed try, and is retried.
 
 ### The record of the runs
@@ -61,7 +62,8 @@ Date: 2026-12-12
 
 - When the runner starts, a `Daily` or `Monthly` job runs its latest slot once when its last success is older, when it has none, or when the read fails. So a deploy across the time of a slot does not skip it.
 - A job on `Every` needs no catch-up: its next slot is never far.
-- On shutdown the runner stops scheduling and cancels the runs. They get the 10 seconds of the drain (ADR-0029). A run still going then is aborted, recorded `interrupted`, and its lock released.
+- On shutdown the runner stops scheduling and cancels the runs. In `barras-ingest` they get 6 of the 10 seconds of the drain (ADR-0029), the runner's grace; the spec gave them all 10 (plan, refinement 2). A run still going then is aborted, recorded `interrupted`, and its lock released.
+- After the grace the runner waits at most 2 seconds for the interrupted runs to be recorded and their locks released, then returns, with a warning. What is left goes with the runtime, and a lock with its connection.
 - A run that fails once the shutdown has cancelled it is recorded `interrupted`, not `failed`.
 
 ### Feeds
@@ -115,7 +117,8 @@ Date: 2026-12-12
 - The internal port's readiness has one probe, `postgres`, critical: no job runs without its lock and its record. While Postgres is down, `GET /health` answers 503 and the binary goes on serving.
 - `build_app` takes `Dependencies`: the metrics, the pool, and the jobs besides its own. The binary hands in none until the first source's ticket (spec §3.5); a test hands in its own. No feed is wired yet.
 - The runner's metrics go to the HTTP adapter's registry (`Metrics::registry()`), so the internal `GET /metrics` serves them.
-- `serve` starts the runner beside the internal server. One shutdown starts both: the server answers the requests in flight while the runner cancels its runs, within the same 10 seconds. `serve` returns once both are done.
+- `serve` starts the runner beside the internal server. One shutdown starts both: the server answers the requests in flight while the runner cancels its runs. `serve` returns once both are done.
+- The 10 seconds after a signal are shared out: 6 for the runs, 2 more for the records and the releases of those interrupted, each release within its 3 seconds; `serve` waits at most 9 seconds from the signal for the drain and the runner together, then returns with a warning; the pool gets the last second to close, and the binary logs a warning when it did not (plan, refinement 2). A pool's close waits for every connection it lent, which a task left running could keep.
 - `barras-ingest` takes no Valkey yet (spec §3.4).
 
 ### Crates and bans
@@ -132,7 +135,8 @@ Date: 2026-12-12
 - A new source is a provider on the template, a job or a feed with a stable name, and contract tests against its recordings. Its job writes with upserts on natural keys.
 - Cost: each running job and feed holds a connection for its lock, outside the pool and its `INGEST_DATABASE_POOL_SIZE`. Postgres's `max_connections` must count them.
 - A lock is lost with its connection, so a second instance can start a run while the first goes on (spec §11, risk 1). Idempotent jobs make that harmless; the lock alone cannot.
-- A job that ignores its cancellation holds the shutdown for the 10 seconds of the grace. Then its run is aborted and recorded `interrupted` (spec §11, risk 2).
+- A job that ignores its cancellation holds the shutdown for the 6 seconds of the grace. Then its run is aborted and recorded `interrupted` (spec §11, risk 2).
+- A network cut between an instance and Postgres costs a job's loop at most 3 seconds per release, and the shutdown at most its 10 seconds. A run then left unrecorded stays `running` in `ingest_runs`.
 - `barras-ingest` migrates nothing: until `barras-api migrate` has applied `ingest_runs`, no run can be recorded, and so none runs.
 - Until the first source's ticket, the binary runs `prune_ingest_runs` alone, with no feed and no provider. So it serves no `provider_*` metric yet.
 - ADR-0012 and ADR-0013 keep their Decisions, which this record builds; each points here.

@@ -120,6 +120,8 @@ struct World {
     instances: HashSet<Uuid>,
     /// How long the lock takes to answer.
     lock_delay: Duration,
+    /// Whether a release never answers, as one sent on a dead socket would not.
+    release_hangs: bool,
 }
 
 /// The lock and the record of runs, over one world that the test reads and steers.
@@ -164,6 +166,13 @@ impl Fakes {
         self.world().lock_delay = delay;
     }
 
+    /// Makes every release wait for an answer that never comes, as one sent to a database cut off
+    /// from the instance would. The lock still goes once the runner drops it, as it would with its
+    /// connection.
+    pub(super) fn hang_release(&self) {
+        self.world().release_hangs = true;
+    }
+
     /// Records that the last run of `job` that succeeded served `slot`.
     pub(super) fn succeeded(&self, job: &str, slot: OffsetDateTime) {
         self.world().last_success.insert(job.to_owned(), slot);
@@ -203,15 +212,24 @@ struct Held {
 #[async_trait]
 impl HeldLock for Held {
     async fn release(self: Box<Self>) -> Result<(), PortError> {
+        let hangs = self.fakes.world().release_hangs;
+        if hangs {
+            std::future::pending::<()>().await;
+        }
         let at = self.fakes.clock.now();
         let mut world = self.fakes.world();
-        // A lock whose release fails still goes with its connection.
-        world.held_here.remove(&self.job);
         world.events.push(released(&self.job, at));
         if world.failing.contains(&Call::Release) {
             return Err(PortError::new(Refused));
         }
         Ok(())
+    }
+}
+
+/// A lock goes with its connection: released, refused, or dropped while its release waited.
+impl Drop for Held {
+    fn drop(&mut self) {
+        self.fakes.world().held_here.remove(&self.job);
     }
 }
 

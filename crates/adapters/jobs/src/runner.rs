@@ -29,8 +29,18 @@ pub(crate) const PANICKED: &str = "JOB_PANICKED";
 /// most this much when the wall clock jumps.
 const LONGEST_SLEEP: Duration = Duration::from_secs(3_600);
 
-/// The time a run gets to end after the shutdown cancels it: the drain of ADR-0029.
+/// The time a run gets to end after the shutdown cancels it, unless the runner is given another:
+/// the drain of ADR-0029.
 const GRACE: Duration = Duration::from_secs(10);
+
+/// The most the shutdown waits, once the grace is over, for the interrupted runs to be recorded
+/// and their locks released: a database cut off from the instance would never answer.
+const AFTER_INTERRUPT: Duration = Duration::from_secs(2);
+
+/// The most a release may take. A lock's port bounds its own, within this; one that does not
+/// would hold its job's loop, and the shutdown, until the network gave up, a quarter of an hour
+/// later. The lock goes once dropped, as it does with its connection.
+const RELEASE_LIMIT: Duration = Duration::from_secs(3);
 
 /// The ports the runner works through.
 #[derive(Clone)]
@@ -113,7 +123,8 @@ impl Runner {
     }
 
     /// The same runner, giving each run `grace` to end after the shutdown cancels it, instead of
-    /// the 10 seconds of the drain, as a test does.
+    /// the 10 seconds of the drain: barras-ingest gives it less, so that its whole stop fits in
+    /// those 10 seconds.
     pub fn with_grace(mut self, grace: Duration) -> Self {
         self.grace = grace;
         self
@@ -163,7 +174,8 @@ pub struct RunnerHandle {
 impl RunnerHandle {
     /// Stops scheduling and cancels the runs. After the grace, the runs still going are
     /// recorded as interrupted and their locks released. Returns when every job and every feed
-    /// has stopped.
+    /// has stopped, or 2 seconds after the grace, with a warning: so within the grace and 2
+    /// seconds, whatever the database does.
     pub async fn shutdown(self) {
         tracing::info!("the job runner stops");
         self.stop.cancel();
@@ -174,7 +186,16 @@ impl RunnerHandle {
         {
             tracing::warn!("the runs still going at the end of the grace are interrupted");
             self.interrupt.cancel();
-            self.tracker.wait().await;
+            if tokio::time::timeout(AFTER_INTERRUPT, self.tracker.wait())
+                .await
+                .is_err()
+            {
+                // What is left goes with the runtime, and a lock with its connection.
+                tracing::warn!(
+                    waited_seconds = AFTER_INTERRUPT.as_secs(),
+                    "stopped waiting for the interrupted runs to be recorded and their locks released"
+                );
+            }
         }
     }
 }
@@ -320,10 +341,19 @@ impl Context {
     }
 }
 
-/// Lets the lock of `job` go; a failure is logged, since the lock goes with its connection.
+/// Lets the lock of `job` go; a failure is logged, since the lock goes with its connection. A
+/// release that has not answered within 3 seconds is dropped, which drops the lock.
 pub(crate) async fn release(job: &'static str, lock: Box<dyn HeldLock>) {
-    if let Err(error) = lock.release().await {
-        tracing::warn!(job, error = %Chain(&error), "the lock of a job could not be released");
+    match tokio::time::timeout(RELEASE_LIMIT, lock.release()).await {
+        Ok(Ok(())) => {}
+        Ok(Err(error)) => {
+            tracing::warn!(job, error = %Chain(&error), "the lock of a job could not be released");
+        }
+        Err(_) => tracing::warn!(
+            job,
+            waited_seconds = RELEASE_LIMIT.as_secs(),
+            "the release of a job's lock did not answer in time, so the lock was dropped"
+        ),
     }
 }
 

@@ -39,7 +39,7 @@ impl Job for PruneIngestRuns {
         Schedule::Daily(time!(03:00))
     }
 
-    /// One statement, which the shutdown does not cut short: it gets the drain's grace.
+    /// One statement, which the shutdown does not cut short: it gets the runner's grace.
     async fn run(&self, _cancel: CancellationToken) -> Result<(), JobError> {
         let deleted = self
             .runs

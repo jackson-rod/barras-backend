@@ -54,6 +54,31 @@ impl Job for UntilCancelled {
     }
 }
 
+/// The name of the job whose run never ends.
+const DEAF: &str = "deaf_to_cancel";
+
+/// A job whose slot comes every second, and whose run says that it started, then never ends,
+/// deaf to its cancellation, as a run stuck on a source would be.
+struct DeafToCancel {
+    started: mpsc::UnboundedSender<()>,
+}
+
+#[async_trait]
+impl Job for DeafToCancel {
+    fn name(&self) -> &'static str {
+        DEAF
+    }
+
+    fn schedule(&self) -> Schedule {
+        Schedule::Every(Duration::from_secs(1))
+    }
+
+    async fn run(&self, _cancel: CancellationToken) -> Result<(), JobError> {
+        let _ = self.started.send(());
+        std::future::pending().await
+    }
+}
+
 #[tokio::test]
 async fn a_job_handed_in_runs_under_its_lock_and_the_shutdown_cancels_its_run_beside_the_drain() {
     let container = PostgresContainer::start().await;
@@ -101,6 +126,46 @@ async fn a_job_handed_in_runs_under_its_lock_and_the_shutdown_cancels_its_run_be
         runs,
         "prune_ingest_runs|1|succeeded|t\nuntil_cancelled|1|interrupted|t"
     );
+    let lock = lock_once_stopped.expect("the lock was not released");
+    lock.release().await.unwrap();
+    other_pools.close().await;
+    pools.close().await;
+}
+
+#[tokio::test]
+async fn a_run_deaf_to_its_cancellation_is_interrupted_6_seconds_into_the_shutdown() {
+    let container = PostgresContainer::start().await;
+    let url = DatabaseUrl::parse(container.url()).unwrap();
+    migrate(&url).await.unwrap();
+    let pools = Pools::new("barras-ingest", &url, &url, NonZeroU32::new(4).unwrap());
+    let other_pools = Pools::new("another-instance", &url, &url, NonZeroU32::MIN);
+    let (started, mut starts) = mpsc::unbounded_channel();
+    let mut dependencies = Dependencies::new(pools.clone()).unwrap();
+    dependencies.jobs.push(Arc::new(DeafToCancel { started }));
+    let app = build_app(dependencies).unwrap();
+    let internal = bind("internal", ANY_PORT).await.unwrap();
+    let (stop, stopped) = oneshot::channel::<()>();
+    let serving = tokio::spawn(serve(app, internal, async move {
+        let _ = stopped.await;
+    }));
+
+    timeout(PATIENCE, starts.recv()).await.unwrap().unwrap();
+    stop.send(()).unwrap();
+    let stopping = Instant::now();
+    let served = timeout(PATIENCE, serving).await.unwrap().unwrap();
+    let took = stopping.elapsed();
+    let outcome =
+        container.psql("SELECT outcome FROM barras.ingest_runs WHERE job = 'deaf_to_cancel'");
+    let lock_once_stopped = JobLocks::new(&other_pools).try_lock(DEAF).await.unwrap();
+
+    assert!(served.is_ok(), "{served:?}");
+    // The runs get 6 of the 10 seconds a binary has after a signal; the interrupted run is then
+    // recorded and its lock released, within the 9 that the stop gets before the pool closes.
+    assert!(
+        took >= Duration::from_secs(6) && took < Duration::from_secs(9),
+        "{took:?}"
+    );
+    assert_eq!(outcome, "interrupted");
     let lock = lock_once_stopped.expect("the lock was not released");
     lock.release().await.unwrap();
     other_pools.close().await;

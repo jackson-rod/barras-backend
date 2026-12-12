@@ -20,6 +20,7 @@ use std::future::Future;
 use std::io;
 use std::net::SocketAddr;
 use std::sync::Arc;
+use std::time::Duration;
 
 use barras_adapter_http::{
     Criticality, HealthProbe, InternalApp, Listener, Metrics, MetricsError, ServeError,
@@ -28,7 +29,7 @@ use barras_adapter_http::{
 use barras_adapter_jobs::{Job, Runner, RunnerError};
 use barras_adapter_postgres::{IngestRuns, Pools};
 use barras_bootstrap::{LoggingError, ShutdownSignal, init_logging, install_panic_hook};
-use tokio::sync::oneshot;
+use tokio_util::sync::CancellationToken;
 
 use crate::pruning::PruneIngestRuns;
 
@@ -39,6 +40,20 @@ const SERVICE: ServiceInfo = ServiceInfo {
     name: "barras-ingest",
     version: env!("CARGO_PKG_VERSION"),
 };
+
+// The 10 seconds the binary has after SIGTERM or Ctrl-C (ADR-0029), shared out. The runs get 6
+// to end once cancelled; the runner then waits at most 2 more for the interrupted ones to be
+// recorded and their locks released, each release bounded on its own. The drain of the internal
+// port and the runner's stop get 9 in all, and the pool closes in the last one.
+
+/// The time a run gets to end once the shutdown cancels it.
+const RUNS_GRACE: Duration = Duration::from_secs(6);
+
+/// The most the drain of the internal port and the runner's stop take together, from the signal.
+const STOP_LIMIT: Duration = Duration::from_secs(9);
+
+/// The most the pool takes to close: a connection a stuck task still holds would keep it open.
+const CLOSE_LIMIT: Duration = Duration::from_secs(1);
 
 /// What the wiring takes from outside the app: the registry its metrics go to, the database the
 /// jobs keep their locks and their runs in, and the jobs it runs besides its own.
@@ -91,14 +106,15 @@ pub fn build_app(dependencies: Dependencies) -> Result<App, RunError> {
     let jobs = std::iter::once(pruning).chain(jobs).collect();
     // No feed until the first source's (spec §3.5).
     let runner = Runner::new(runner::ports(&pools), jobs, Vec::new(), metrics.registry())
-        .map_err(RunError::Runner)?;
+        .map_err(RunError::Runner)?
+        .with_grace(RUNS_GRACE);
     let internal = InternalApp::new(metrics, vec![database_probe(&pools)]);
     Ok(App { internal, runner })
 }
 
 /// Starts the logs, then runs the jobs and serves the internal port until SIGTERM or Ctrl-C, and
 /// returns once the requests in flight are answered, the runs stopped and the database pool
-/// closed.
+/// closed: within 10 seconds of the signal.
 pub async fn run(config: IngestConfig) -> Result<(), RunError> {
     init_logging(config.env, config.log_level).map_err(RunError::Logs)?;
     install_panic_hook();
@@ -116,7 +132,15 @@ pub async fn run(config: IngestConfig) -> Result<(), RunError> {
     let served = listen(dependencies, config.internal_bind_addr).await;
     // Whatever ended the serving, so that Postgres sees each connection end rather than the
     // process vanish from under it.
-    pools.close().await;
+    if tokio::time::timeout(CLOSE_LIMIT, pools.close())
+        .await
+        .is_err()
+    {
+        tracing::warn!(
+            waited_seconds = CLOSE_LIMIT.as_secs(),
+            "stopped waiting for the database pool to close"
+        );
+    }
     served?;
     tracing::info!("stopped");
     Ok(())
@@ -146,9 +170,9 @@ async fn listen(
 
 /// Runs the jobs of `app` and serves its internal port on `internal` until `shutdown` resolves.
 /// Then the server stops taking connections and answers the requests in flight, and meanwhile
-/// the runner stops scheduling and cancels its runs, which have the drain's 10 seconds to end:
-/// one still going then is recorded as interrupted and its lock released (BAR-6 spec §4.1). It
-/// returns once both are done. It binds nothing.
+/// the runner stops scheduling and cancels its runs, which have 6 seconds to end: one still
+/// going then is recorded as interrupted and its lock released (BAR-6 spec §4.1). It returns
+/// once both are done, or 9 seconds after `shutdown` resolved, with a warning. It binds nothing.
 pub async fn serve(
     app: App,
     internal: Listener,
@@ -160,20 +184,41 @@ pub async fn serve(
     } = app;
     let running = runner.start();
     // One shutdown, two drains: the server starts its own when it resolves, and tells the runner.
-    let (draining, drain) = oneshot::channel();
+    let stopping = CancellationToken::new();
+    // Dropped as well when the server stops on a failure before the shutdown, which drops this
+    // future: the runner stops all the same.
+    let told = stopping.clone().drop_guard();
     let shutdown = async move {
         shutdown.await;
-        // The receiver is gone only once the runner has stopped, which waits for this send.
-        let _ = draining.send(());
+        drop(told);
     };
-    let stopping = async {
-        // An error says the server stopped on a failure before the shutdown: the runner stops all
-        // the same.
-        let _ = drain.await;
+    let runner_stopped = async {
+        stopping.cancelled().await;
         running.shutdown().await;
     };
-    let (served, ()) = tokio::join!(serve_internal(internal_app, internal, shutdown), stopping);
-    served.map_err(RunError::Serve)
+    let both = async {
+        let (served, ()) = tokio::join!(
+            serve_internal(internal_app, internal, shutdown),
+            runner_stopped
+        );
+        served
+    };
+    let deadline = async {
+        stopping.cancelled().await;
+        tokio::time::sleep(STOP_LIMIT).await;
+    };
+    tokio::select! {
+        biased;
+        served = both => served.map_err(RunError::Serve),
+        () = deadline => {
+            // What is left goes with the runtime, and a job's lock with its connection.
+            tracing::warn!(
+                waited_seconds = STOP_LIMIT.as_secs(),
+                "stopped waiting for the internal port and the runner to stop"
+            );
+            Ok(())
+        }
+    }
 }
 
 /// The probe of the jobs' database, `postgres`: critical, since no job runs without its lock and
@@ -235,14 +280,13 @@ impl Error for RunError {
 mod tests {
     use std::net::{IpAddr, Ipv4Addr};
     use std::num::NonZeroU32;
-    use std::time::Duration;
 
     use async_trait::async_trait;
     use barras_adapter_http::testing::{TestClient, fetch};
     use barras_adapter_jobs::{JobError, Schedule};
     use barras_adapter_postgres::DatabaseUrl;
     use barras_bootstrap::with_sources;
-    use tokio_util::sync::CancellationToken;
+    use tokio::sync::oneshot;
 
     use super::*;
 

@@ -338,6 +338,35 @@ async fn a_lock_whose_release_fails_does_not_stop_its_job() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_release_that_never_answers_is_given_up_and_its_job_keeps_its_schedule() {
+    let h = Harness::at(datetime!(2026-12-08 17:59:30 -5));
+    h.fakes.hang_release();
+    let job = h.job(JOB, Schedule::Every(MINUTE), [], SUCCEED);
+    let running = h.runner(&[&job]).start();
+
+    h.until(datetime!(2026-12-08 18:01:30 -5)).await;
+    running.shutdown().await;
+
+    let (first, second) = (
+        datetime!(2026-12-08 18:00 -5),
+        datetime!(2026-12-08 18:01 -5),
+    );
+    assert_eq!(job.starts(), [first, second]);
+    // No release answered: each lock went with the release the runner gave up.
+    assert_eq!(
+        h.fakes.events(),
+        [
+            taken(JOB, first),
+            started(JOB, 1, first, first),
+            finished(JOB, RunEnd::Succeeded, first),
+            taken(JOB, second),
+            started(JOB, 1, second, second),
+            finished(JOB, RunEnd::Succeeded, second),
+        ]
+    );
+}
+
+#[tokio::test(start_paused = true)]
 async fn after_shutdown_no_slot_runs() {
     let h = Harness::at(datetime!(2026-12-08 17:59:30 -5));
     let job = h.job(JOB, Schedule::Every(MINUTE), [], SUCCEED);
