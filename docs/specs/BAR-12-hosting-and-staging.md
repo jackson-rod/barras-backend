@@ -1,6 +1,6 @@
 # BAR-12: Hosting, environments and staging
 
-Date: 2026-12-12. Status: draft, for the owner's review.
+Date: 2026-12-12. Status: approved by the owner on 2026-12-12.
 
 Ticket: BAR-12 (F-12), <https://trello.com/c/3uoqAX8D>. It takes over the deployment items that BAR-3, BAR-4, BAR-5 and BAR-6 left to it (section 2). Its last part needs BAR-13 (F-13): no cloud account and no domain exist yet. Design: [foundation design](2026-11-15-barras-foundation-design.md) §6.1 and §13; ADR-0004, ADR-0011, ADR-0014, ADR-0015, ADR-0016, ADR-0029, ADR-0030, ADR-0032, ADR-0033, ADR-0035.
 
@@ -64,7 +64,7 @@ Out of scope:
 
 ## 3. Decisions
 
-### 3.1 AWS, in us-east-1 (**Call**; ADR-0037, Proposed)
+### 3.1 AWS, in us-east-1 (decided by the owner; ADR-0037, Proposed until the probe)
 
 What Barras needs from a provider, and what the candidates offer, as researched on 2026-12-12:
 
@@ -350,6 +350,14 @@ Files added: `Dockerfile`, `.dockerignore`, `infra/` (README, `bootstrap/`, `sta
 - CLAUDE.md: the URL rules, `API_PROXY_HOPS`, the new recipes and jobs, and `infra/` in the layout.
 
 ## 9. Questions for the owner
+
+Answered on 2026-12-12, approving this spec:
+
+- Question 1: (a). BAR-12 delivers part A; part B gets a card of its own.
+- Question 2: AWS, in us-east-1. Within part A, the work tied to AWS comes last: `infra/`, the deploy and its rollback, ADR-0037 and the RDS bundle. The account waits for part B.
+- Questions 3 to 6 are asked again when part B starts. Question 7 is the Call of section 3.15, which approving the spec accepts.
+
+The questions as asked:
 
 1. **Split the ticket.** Part A needs no account; part B needs the account and the domain. Options:
    - (a) BAR-12's pull request delivers part A and merges when it is green. A new card does part B.
