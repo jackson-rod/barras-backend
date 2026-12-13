@@ -23,6 +23,7 @@ Repository tags: BE backend, FE frontend, DOC docs, DS design, OWN the owner.
 | 13 | F-13 | Foundations | OWN | Accounts and identifiers: Apple Developer, Google Play, Expo, RevenueCat, bundle id, domain |
 | 92 | F-14 | Foundations | BE | Harden the repository checks (fixes deferred from BAR-2) |
 | 93 | F-15 | Foundations | BE | Agent skills: ub-mode and pr |
+| 94 | F-16 | Foundations | BE+FE | Proprietary licence for both repositories |
 | 14 | A-01 | Sign up and sign in | DOC | Identity spec |
 | 15 | A-02 | Sign up and sign in | BE | Users, roles and permissions; email sign-up with verification; sign-in; token refresh; sign-out; password reset |
 | 16 | A-03 | Sign up and sign in | BE | Sign in with Apple and Google; account linking |
