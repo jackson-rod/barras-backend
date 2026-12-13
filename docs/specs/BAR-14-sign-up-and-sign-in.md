@@ -80,7 +80,7 @@ With every account-creating request carrying the consent, no sign-up step of its
 
 - A code is 6 digits, from the operating system's random source. It lives 10 minutes and allows 5 attempts. A new request for the same address replaces the code before it.
 - Every request with a valid address and the current consent sends a code, whether an account exists or not. So the answer, its time and the email say nothing of the account. `POST /api/v1/auth/email/verify` with the right code signs in, or creates the account when there is none.
-- The address is kept in its canonical form: trimmed, all of it lower case, at most 254 characters, ASCII alone, one `@` between a non-empty local part and a domain that holds a dot. No dot or `+` is removed. Any other address is refused with 422 `VALIDATION_FAILED`.
+- The address is kept in its canonical form: trimmed, all of it lower case, at most 254 characters, visible ASCII alone (no space, and no control character such as a line break), one `@` between a non-empty local part and a domain that holds a dot. No dot or `+` is removed. Any other address is refused with 422 `VALIDATION_FAILED`.
 - The challenge lives in Valkey, at `barras:auth:code:{digest}`, where the digest is the HMAC-SHA-256 of the canonical address under `API_HMAC_KEY`. It holds the HMAC of the code, the attempts made and the consent version the request carried, and expires with the code. No address and no code is stored in clear.
 - A verify counts its attempt before it compares, in one step, so that concurrent guesses cannot pass five. The right code deletes the challenge in a step that only one request can win, so a code signs in once.
 - A wrong code answers 401 `CODE_INVALID`. No live challenge, because it expired, was used or ran out of attempts, answers 401 `CODE_EXPIRED`, and the app offers a new code.
@@ -94,7 +94,7 @@ With every account-creating request carrying the consent, no sign-up step of its
   - at most three attempts, each retry after a wait of full jitter from 250 ms and doubling, as ADR-0035's template. A connection failure, a timeout or a 4xx reply is tried again; a 5xx reply is not;
   - a `ProviderError` with the template's codes, whose sentence quotes no address, no reply and no message;
   - `cargo deny` bans `lettre` to that crate.
-- `API_SMTP_URL` is a `Secret`. It is `smtps://` for TLS from the connection's start, or `smtp://` for STARTTLS, which the adapter requires, and refuses a server that does not offer. lettre builds the two as `relay` (TLS from the start, port 465 by default) and `starttls_relay` (STARTTLS required, port 587 by default), and the second fails rather than send in plaintext when the upgrade fails. Only an `smtp://` URL on a loopback host, as Mailpit's, goes in plaintext, as ADR-0035 allows `http` on loopback. SES offers STARTTLS on 587 and TLS on 465; Mailtrap offers STARTTLS on 587. A query string or a fragment is refused, as for `API_VALKEY_URL`.
+- `API_SMTP_URL` is a `Secret`. It is `smtps://` for TLS from the connection's start, or `smtp://` for STARTTLS, which the adapter requires, and refuses a server that does not offer. lettre builds the two as `relay` (TLS from the start, port 465 by default) and `starttls_relay` (STARTTLS required, port 587 by default), and the second fails rather than send in plaintext when the upgrade fails. Only an `smtp://` URL on a loopback host, as Mailpit's, may go in plaintext, as ADR-0035 allows `http` on loopback: it upgrades with STARTTLS when the server offers it, and goes in plaintext when it does not (BAR-15 plan, R18). SES offers STARTTLS on 587 and TLS on 465; Mailtrap offers STARTTLS on 587. A query string or a fragment is refused, as for `API_VALKEY_URL`.
 - The send stays off the request's path. A code request puts the message in a bounded queue of `barras-api`, and a worker sends it. A full queue answers 503 `SIGN_IN_UNAVAILABLE`. A message still queued when the process ends is lost: the person asks for a new code.
 - The email says the code and its lifetime, from `API_EMAIL_FROM` with the display name "Barras". Its text is Spanish, as the consent's (owner question 5). The code is in the body alone, never in the subject, which a locked phone shows.
 - `barras-api` takes `barras-adapter-providers` for the first time. The release build of `barras-api` gains reqwest and lettre, and `just hakari` regenerates the generated crate.
@@ -215,6 +215,7 @@ Every route is under `/api/v1`, but the two association files. Every body is a J
 | `PASSKEY_ALREADY_REGISTERED` | 409 | The credential is registered already |
 | `RATE_LIMITED` | 429 | A limit of §3.9; `Retry-After` says when to try again |
 | `SIGN_IN_UNAVAILABLE` | 503 | Valkey cannot be reached, the email queue is full, or the key set has not loaded |
+| `IDENTITY_UNAVAILABLE` | 503 | Postgres cannot be reached; any identity route can answer it (BAR-15 plan, R2) |
 | `PERMISSION_DENIED` | 403 | The role does not grant the route's permission (BAR-17) |
 | `PLAN_REQUIRED` | 403 | The plan does not allow the route's feature (BAR-17) |
 
@@ -273,7 +274,7 @@ Every variable is required, has no default in code, and is listed in `.env.examp
 | --- | --- | --- | --- |
 | `API_ACCESS_TOKEN_KEYS` | 15 | yes | The signing keys of §3.4 |
 | `API_HMAC_KEY` | 15 | yes | 32 bytes, in base64: the key of the codes' and addresses' HMACs |
-| `API_SMTP_URL` | 15 | yes | The mail server of §3.3; locally Mailpit, `smtp://127.0.0.1:1025` |
+| `API_SMTP_URL` | 15 | yes | The mail server of §3.3; locally Mailpit, `smtp://127.0.0.1:1027` (BAR-15 plan, R1) |
 | `API_EMAIL_FROM` | 15 | no | The sender's address; locally `no-reply@barras.test` |
 | `API_APPLE_AUDIENCES` | 16 | no | The app's identifiers that Apple's tokens name |
 | `API_GOOGLE_AUDIENCES` | 16 | no | The client ids that Google's tokens name |

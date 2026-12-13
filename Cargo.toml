@@ -4,8 +4,10 @@ members = [
   "apps/api", "apps/ingest",
   "crates/kernel",
   "crates/bootstrap",
+  "crates/modules/identity",
   "crates/adapters/postgres", "crates/adapters/http", "crates/adapters/realtime",
   "crates/adapters/redis", "crates/adapters/providers", "crates/adapters/jobs",
+  "crates/adapters/crypto",
   "crates/testkit", "crates/workspace-hack", "crates/xtask",
 ]
 # What a cargo command builds when it names no package, such as a plain `cargo build --release`:
@@ -18,8 +20,10 @@ default-members = [
   "apps/api", "apps/ingest",
   "crates/kernel",
   "crates/bootstrap",
+  "crates/modules/identity",
   "crates/adapters/postgres", "crates/adapters/http", "crates/adapters/realtime",
   "crates/adapters/redis", "crates/adapters/providers", "crates/adapters/jobs",
+  "crates/adapters/crypto",
   "crates/workspace-hack",
 ]
 
@@ -40,8 +44,12 @@ barras-adapter-providers = { path = "crates/adapters/providers" }
 barras-adapter-realtime = { path = "crates/adapters/realtime" }
 barras-adapter-redis = { path = "crates/adapters/redis" }
 barras-bootstrap = { path = "crates/bootstrap" }
+barras-identity = { path = "crates/modules/identity" }
 barras-kernel = { path = "crates/kernel" }
 barras-testkit = { path = "crates/testkit" }
+# Standard base64, at the version sqlx and axum take: the keys of `API_ACCESS_TOKEN_KEYS` and
+# `API_HMAC_KEY`, and the refresh tokens in base64url.
+base64 = { version = "0.22.1", default-features = false, features = ["alloc"] }
 cargo_metadata = "0.23.1"
 form_urlencoded = { version = "1.2.2", default-features = false }
 futures-util = { version = "0.3.34", default-features = false }
@@ -50,6 +58,9 @@ http-body = "1.1.0"
 http-body-util = "0.1.5"
 # The dates a provider's `Retry-After` may carry instead of seconds (RFC 9110, §10.2.3).
 httpdate = "1.0.3"
+# Access tokens, in the crypto adapter alone (BAR-14 spec §3.4): JWTs on the RustCrypto backend,
+# with no default feature, so no PEM parser. jsonwebtoken dropped its ring backend in 10.0.
+jsonwebtoken = { version = "12.0.0", default-features = false, features = ["rust_crypto"] }
 # Only for `upgrade::on`, which the HTTP adapter's test door answers an upgrade with by hand.
 hyper = { version = "1.12.0", default-features = false }
 hyper-util = { version = "0.1.21", default-features = false }
@@ -60,6 +71,9 @@ prometheus = { version = "0.14.0", default-features = false }
 # The certificate authority made per test, in the testkit alone (BAR-12 plan, Task 1), so that no
 # key is committed. On `ring`, the one crypto provider of the tree, never aws-lc.
 rcgen = { version = "0.14.12", default-features = false, features = ["crypto", "pem", "ring"] }
+# The one crypto provider of the tree, which rustls and rcgen take already: the crypto adapter
+# reads Ed25519 keys, draws random values and computes HMAC-SHA-256 and SHA-256 with it.
+ring = { version = "0.17.14", default-features = false }
 # Valkey, through redis-rs (BAR-5 spec §3.2): its connection manager, which reconnects on its own,
 # on tokio, Lua scripts and the replies of streams; only what the redis adapter uses. TLS through
 # rustls on `ring`, the one provider of the tree, verified against the system's roots (BAR-12 spec

@@ -1,0 +1,146 @@
+//! `IdentityError`: one variant per failure case of the module, each with a stable code.
+
+use std::error::Error as StdError;
+use std::time::Duration;
+
+use barras_kernel::{AppError, ErrorKind};
+use thiserror::Error;
+
+/// What lay behind a failure of a store or a service, for the logs alone.
+pub type Cause = Box<dyn StdError + Send + Sync + 'static>;
+
+/// A failure of the identity module. Its `Display` is the message for developers, which the
+/// client receives verbatim for every kind but `Internal` and `Unavailable`: it never quotes
+/// what the caller sent, nor the cause of a failure.
+#[derive(Debug, Error)]
+pub enum IdentityError {
+    /// The consent version sent, or the one a code was asked with, is not the current one.
+    #[error("the consent version is not the current one")]
+    ConsentOutdated,
+    /// A wrong email code, with attempts left.
+    #[error("the code is not the one sent")]
+    CodeInvalid,
+    /// No live code for the address: it expired, was used, or ran out of attempts.
+    #[error("no live code for the address")]
+    CodeExpired,
+    /// A refresh token that is unknown, expired, revoked or reused: one answer for the four,
+    /// so that it tells no attacker which.
+    #[error("the session has ended")]
+    SessionEnded,
+    /// A limit on the rate refused the request until `retry_after` has passed.
+    #[error("too many requests")]
+    RateLimited { retry_after: Duration },
+    /// Valkey cannot be reached, the email queue is full, or a key set has not loaded.
+    #[error("sign-in is unavailable")]
+    SignInUnavailable(#[source] Cause),
+    /// Postgres cannot be reached.
+    #[error("the identity store is unavailable")]
+    Unavailable(#[source] Cause),
+}
+
+impl AppError for IdentityError {
+    fn code(&self) -> &'static str {
+        match self {
+            Self::ConsentOutdated => "CONSENT_OUTDATED",
+            Self::CodeInvalid => "CODE_INVALID",
+            Self::CodeExpired => "CODE_EXPIRED",
+            Self::SessionEnded => "SESSION_ENDED",
+            Self::RateLimited { .. } => "RATE_LIMITED",
+            Self::SignInUnavailable(_) => "SIGN_IN_UNAVAILABLE",
+            Self::Unavailable(_) => "IDENTITY_UNAVAILABLE",
+        }
+    }
+
+    fn kind(&self) -> ErrorKind {
+        match self {
+            Self::ConsentOutdated => ErrorKind::Conflict,
+            Self::CodeInvalid | Self::CodeExpired | Self::SessionEnded => {
+                ErrorKind::Unauthenticated
+            }
+            Self::RateLimited { .. } => ErrorKind::RateLimited,
+            Self::SignInUnavailable(_) | Self::Unavailable(_) => ErrorKind::Unavailable,
+        }
+    }
+
+    fn retry_after(&self) -> Option<Duration> {
+        match self {
+            Self::RateLimited { retry_after } => Some(*retry_after),
+            _ => None,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn every_error() -> [(IdentityError, &'static str, ErrorKind); 7] {
+        [
+            (
+                IdentityError::ConsentOutdated,
+                "CONSENT_OUTDATED",
+                ErrorKind::Conflict,
+            ),
+            (
+                IdentityError::CodeInvalid,
+                "CODE_INVALID",
+                ErrorKind::Unauthenticated,
+            ),
+            (
+                IdentityError::CodeExpired,
+                "CODE_EXPIRED",
+                ErrorKind::Unauthenticated,
+            ),
+            (
+                IdentityError::SessionEnded,
+                "SESSION_ENDED",
+                ErrorKind::Unauthenticated,
+            ),
+            (
+                IdentityError::RateLimited {
+                    retry_after: Duration::from_secs(7),
+                },
+                "RATE_LIMITED",
+                ErrorKind::RateLimited,
+            ),
+            (
+                IdentityError::SignInUnavailable("valkey did not answer".into()),
+                "SIGN_IN_UNAVAILABLE",
+                ErrorKind::Unavailable,
+            ),
+            (
+                IdentityError::Unavailable("postgres did not answer".into()),
+                "IDENTITY_UNAVAILABLE",
+                ErrorKind::Unavailable,
+            ),
+        ]
+    }
+
+    #[test]
+    fn each_error_has_its_code_its_kind_and_a_message() {
+        for (error, code, kind) in every_error() {
+            assert_eq!((error.code(), error.kind()), (code, kind));
+            assert!(!error.to_string().is_empty(), "{code} has no message");
+        }
+    }
+
+    #[test]
+    fn only_a_limit_on_the_rate_says_when_to_try_again() {
+        for (error, code, _) in every_error() {
+            let expected = (code == "RATE_LIMITED").then_some(Duration::from_secs(7));
+            assert_eq!(error.retry_after(), expected, "{code}");
+        }
+    }
+
+    #[test]
+    fn a_failure_keeps_its_cause_as_its_source_and_out_of_its_message() {
+        for error in [
+            IdentityError::SignInUnavailable("valkey did not answer".into()),
+            IdentityError::Unavailable("postgres did not answer".into()),
+        ] {
+            assert!(!error.to_string().contains("did not answer"));
+            let source = error.source().map(ToString::to_string);
+            assert!(source.is_some_and(|text| text.ends_with("did not answer")));
+        }
+    }
+}

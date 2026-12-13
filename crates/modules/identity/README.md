@@ -1,0 +1,58 @@
+# identity
+
+The module `barras-identity`: who a person is to Barras. The consent to the processing of their
+personal data, the email code that signs them up or in, their sessions and refresh tokens, and the
+access tokens that carry their role and plan (ADR-0038, ADR-0039). Apple, Google and the passkeys
+come in BAR-16 and BAR-95; the permissions in BAR-17.
+
+## Routes
+
+None yet: the HTTP adapter adds them in BAR-15, as the BAR-14 spec §3.11 lists them.
+
+## Use cases
+
+- `AcceptConsent`: records the user's acceptance of the current version alone; an older one is
+  `ConsentOutdated`, so that the app shows the text it does not have.
+- `GetConsent`: the version published last.
+- `GetMe`: the account an access token names, in one query, `consentCurrent` included.
+- `RefreshSession`: rotates the refresh token as `rotation::decide` says, and answers a new access
+  token with the account read in the rotation's own step. Any end of the session is
+  `SessionEnded`, which says nothing of why.
+- `RequestEmailCode`: stores a new code for the address, which replaces any before it, and queues
+  its email. It holds the email's place in the queue first, so a full queue spends nothing: the code
+  before still works, and the request is not counted. It never reads the accounts, so its answer
+  says nothing of whether the address has one.
+- `SignOut`: revokes the session of the token given; an unknown token is no error.
+- `VerifyEmailCode`: spends one attempt of the address's code. A right code creates the account on
+  the first sign-in, starts a session and answers its tokens. Every read that can fail comes
+  before the attempt, so an outage spends none. The sign-in's write comes after it: Postgres
+  failing there spends the right code, and the person asks for a new one.
+
+## Ports
+
+| Port | Methods | What it is | Implemented by |
+| --- | --- | --- | --- |
+| `AccessTokenIssuer` | `issue` | Signs an access token for 15 minutes | the crypto adapter |
+| `AccountStore` | `sign_up_or_in`, `me`, `accept` | The accounts; `sign_up_or_in` creates the account when none exists and starts its session, in one step | the Postgres adapter, in BAR-15 |
+| `CodeChallenges` | `store`, `attempt` | The email codes, one per address, kept by digests; `attempt` counts before it compares, and the right code deletes the challenge | the Valkey adapter, in BAR-15 |
+| `CodeMailer` | `reserve`, then `QueuePlace::fill` | Holds a place in the email queue before the code is stored, then queues the code's email in it, which cannot fail; a full queue is `SignInUnavailable` and spends nothing | `barras-api`'s queue, in BAR-15 |
+| `ConsentCatalog` | `current` | The published versions of the consent | the Postgres adapter, in BAR-15 |
+| `Digester` | `address`, `code`, `token` | The digests of addresses, codes and refresh tokens; none can fail, so each answers a plain value | the crypto adapter |
+| `SecretSource` | `code`, `refresh_token` | The operating system's random source | the crypto adapter |
+| `SessionStore` | `rotate`, `end` | The sessions and their chains of refresh tokens; `rotate` is one step that answers the session and its account | the Postgres adapter, in BAR-15 |
+| `SignInLimits` | `code_request`, `verify` | The limits of the BAR-14 spec §3.9; past one, `RateLimited` | the Valkey adapter, in BAR-15 |
+
+The kernel's `AccessTokenVerifier`, which the crypto adapter implements too, checks the access
+tokens this module issues.
+
+## Errors
+
+`IdentityError`, in `src/domain/errors.rs`: `CONSENT_OUTDATED`, `CODE_INVALID`, `CODE_EXPIRED`,
+`SESSION_ENDED`, `RATE_LIMITED`, `SIGN_IN_UNAVAILABLE` and `IDENTITY_UNAVAILABLE`. A domain type's
+constructor returns its own error, with no code: `EmailAddressError`, `NotACode`,
+`NotAConsentVersion` and `NotARefreshToken` (ADR-0039).
+
+## Tables
+
+None yet: BAR-15's migrations create `roles`, `users`, `user_identities`, `sessions`,
+`refresh_tokens`, `consent_versions` and `user_consents`, all of which it owns.

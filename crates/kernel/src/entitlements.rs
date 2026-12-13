@@ -10,12 +10,19 @@ pub enum Plan {
 }
 
 impl Plan {
+    const ALL: [Self; 2] = [Self::Lite, Self::Pro];
+
     /// The stable code of the plan. It is public API, like an error code.
     pub const fn code(self) -> &'static str {
         match self {
             Self::Lite => "LITE",
             Self::Pro => "PRO",
         }
+    }
+
+    /// The plan whose code is `code`, or `None` for a code no plan has.
+    pub fn from_code(code: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|plan| plan.code() == code)
     }
 
     /// The catalog: what each plan unlocks beyond what every user has.
@@ -74,6 +81,16 @@ impl Entitlements {
     /// What a new user has.
     pub const fn lite() -> Self {
         Self::new(Plan::Lite, None)
+    }
+
+    /// The plan as given, whether or not it has ended: what the access token carries.
+    pub const fn plan(&self) -> Plan {
+        self.plan
+    }
+
+    /// The instant the plan ends, if it ends.
+    pub const fn expires_at(&self) -> Option<OffsetDateTime> {
+        self.expires_at
     }
 
     pub fn effective_plan(&self, now: OffsetDateTime) -> Plan {
@@ -181,5 +198,29 @@ mod tests {
             assert_eq!(trial.effective_plan(now), Plan::Lite);
             assert!(allowed(trial, now).is_empty());
         }
+    }
+
+    #[test]
+    fn a_plan_round_trips_through_its_code() {
+        for plan in [Plan::Lite, Plan::Pro] {
+            assert_eq!(Plan::from_code(plan.code()), Some(plan));
+        }
+    }
+
+    #[test]
+    fn an_unknown_plan_code_is_none() {
+        for code in ["", "lite", "PREMIUM", "PRO "] {
+            assert_eq!(Plan::from_code(code), None, "{code:?}");
+        }
+    }
+
+    #[test]
+    fn entitlements_give_back_the_plan_and_the_expiry_they_took() {
+        let trial = Entitlements::new(Plan::Pro, Some(expiry()));
+        assert_eq!(trial.plan(), Plan::Pro);
+        assert_eq!(trial.expires_at(), Some(expiry()));
+        let lite = Entitlements::lite();
+        assert_eq!(lite.plan(), Plan::Lite);
+        assert_eq!(lite.expires_at(), None);
     }
 }

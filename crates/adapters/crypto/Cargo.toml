@@ -1,0 +1,38 @@
+[package]
+name = "barras-adapter-crypto"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+# The user id a token names, the role, the plan and the verifier the kernel declares.
+barras-kernel.workspace = true
+# The ports this adapter implements: the issuer of access tokens, the secrets and the digests.
+barras-identity.workspace = true
+# The keys of `API_ACCESS_TOKEN_KEYS` and `API_HMAC_KEY`, written in standard base64.
+base64.workspace = true
+# The access tokens: JWTs signed with Ed25519 (BAR-14 spec §3.4).
+jsonwebtoken.workspace = true
+# Reads each Ed25519 key and gives its public key; draws codes and tokens from the system's
+# random source; HMAC-SHA-256 and SHA-256 (BAR-14 spec §3.4).
+ring.workspace = true
+# The claims of an access token.
+serde = { workspace = true, features = ["derive"] }
+# The claims and headers `TestKeys` signs as given, behind `testing`.
+serde_json = { workspace = true, optional = true }
+thiserror.workspace = true
+# A token's times.
+time.workspace = true
+workspace-hack.workspace = true
+
+[features]
+# `TestKeys`: fresh keys for the tests of the crates that wire the adapter, never `.env.example`'s
+# (BAR-15 plan, R12), and tokens signed with any header and claims.
+testing = ["dep:serde_json"]
+
+[dev-dependencies]
+serde_json.workspace = true
+
+[lints]
+workspace = true

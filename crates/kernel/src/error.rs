@@ -28,6 +28,13 @@ pub trait AppError: std::error::Error + Send + Sync + 'static {
     fn code(&self) -> &'static str;
 
     fn kind(&self) -> ErrorKind;
+
+    /// How long the caller should wait before trying again, when the error knows: a limit on
+    /// the rate that refused a request says when its window ends. The HTTP adapter writes it
+    /// as `Retry-After`.
+    fn retry_after(&self) -> Option<std::time::Duration> {
+        None
+    }
 }
 
 /// The failures of the kernel's own types.
@@ -143,5 +150,12 @@ mod tests {
         assert_eq!(error.kind(), ErrorKind::Validation);
         let as_std: &dyn std::error::Error = &*error;
         assert!(as_std.source().is_none());
+    }
+
+    #[test]
+    fn an_error_that_names_no_retry_time_answers_none() {
+        for error in EVERY_ERROR {
+            assert_eq!(error.retry_after(), None, "{}", error.code());
+        }
     }
 }

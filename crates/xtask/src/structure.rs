@@ -186,8 +186,14 @@ fn check_supersessions(supersessions: &[Supersession], numbers: &BTreeSet<u32>) 
         .collect()
 }
 
+/// A module's name: snake_case, the folder under `crates/modules/` and the package's suffix.
+/// `check-structure` holds every module to it, and `new-module` refuses any other.
+pub fn module_name_rule() -> Result<Regex, XtaskError> {
+    pattern(r"^[a-z][a-z0-9]*(_[a-z0-9]+)*$")
+}
+
 pub fn check_modules(modules_dir: &Path) -> Result<Vec<String>, XtaskError> {
-    let name_rule = pattern(r"^[a-z][a-z0-9]*(_[a-z0-9]+)*$")?;
+    let name_rule = module_name_rule()?;
     let mut problems = Vec::new();
     for (module, kind) in entries(modules_dir)? {
         if kind != EntryKind::Folder {

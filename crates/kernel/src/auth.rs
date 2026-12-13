@@ -17,6 +17,23 @@ pub enum Role {
     Trader,
 }
 
+impl Role {
+    const ALL: [Self; 1] = [Self::Trader];
+
+    /// The stable code of the role, as `barras.roles` and the access token hold it. It is
+    /// public API, like an error code.
+    pub const fn code(self) -> &'static str {
+        match self {
+            Self::Trader => "trader",
+        }
+    }
+
+    /// The role whose code is `code`, or `None` for a code no role has.
+    pub fn from_code(code: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|role| role.code() == code)
+    }
+}
+
 /// Who an access token belongs to, as the token says. The role and the entitlements travel in
 /// it, so that no request reads the database to authorise (ADR-0010).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -297,5 +314,18 @@ mod tests {
             .collect();
 
         assert_eq!(verified, [Err(AuthError::Invalid), Ok(alice)]);
+    }
+
+    #[test]
+    fn a_role_round_trips_through_its_code() {
+        assert_eq!(Role::Trader.code(), "trader");
+        assert_eq!(Role::from_code("trader"), Some(Role::Trader));
+    }
+
+    #[test]
+    fn an_unknown_role_code_is_none() {
+        for code in ["", "TRADER", "admin", "trader "] {
+            assert_eq!(Role::from_code(code), None, "{code:?}");
+        }
     }
 }

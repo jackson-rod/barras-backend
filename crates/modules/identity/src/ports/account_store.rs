@@ -1,0 +1,50 @@
+//! `AccountStore`, where accounts live, and where a sign-in starts its session.
+
+use async_trait::async_trait;
+use barras_kernel::UserId;
+use time::OffsetDateTime;
+
+use crate::domain::account::Account;
+use crate::domain::consent::ConsentVersion;
+use crate::domain::digests::TokenHash;
+use crate::domain::email_address::EmailAddress;
+use crate::domain::errors::IdentityError;
+use crate::domain::session::SessionId;
+
+/// What a sign-in's one step answers.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SignedUpOrIn {
+    pub account: Account,
+    /// Whether this step created the account.
+    pub new_user: bool,
+    /// The session it started.
+    pub session: SessionId,
+}
+
+/// The accounts. Every user a session or an access token names has one: no account is deleted
+/// in this stage, so the store answers a missing one as `Unavailable`.
+#[async_trait]
+pub trait AccountStore: Send + Sync {
+    /// In one step that either happens whole or not at all (BAR-15 plan, R14, R23): finds the
+    /// account of `email`, or creates it; records the acceptance of `consent` unless it is the
+    /// account's latest already; and starts a session whose first refresh token is `token`.
+    async fn sign_up_or_in(
+        &self,
+        email: &EmailAddress,
+        consent: &ConsentVersion,
+        token: TokenHash,
+        now: OffsetDateTime,
+    ) -> Result<SignedUpOrIn, IdentityError>;
+
+    /// The user's account.
+    async fn me(&self, user: UserId) -> Result<Account, IdentityError>;
+
+    /// Records the user's acceptance of `consent`, unless it is their latest already, and answers
+    /// the account.
+    async fn accept(
+        &self,
+        user: UserId,
+        consent: &ConsentVersion,
+        now: OffsetDateTime,
+    ) -> Result<Account, IdentityError>;
+}
