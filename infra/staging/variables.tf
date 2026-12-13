@@ -28,3 +28,24 @@ variable "desired_tasks" {
     error_message = "Each service runs 0, 1 or 2 tasks."
   }
 }
+
+variable "smtp_url" {
+  description = "API_SMTP_URL: the mail server with its credentials, Mailtrap's testing inbox for now (BAR-14 spec §5)"
+  type        = string
+  sensitive   = true
+
+  validation {
+    condition     = can(regex("^smtps?://", var.smtp_url))
+    error_message = "The URL starts with smtps:// or smtp://; the binary checks the rest at start."
+  }
+}
+
+variable "email_from" {
+  description = "API_EMAIL_FROM: the address the email codes are sent from, such as no-reply@<domain>"
+  type        = string
+
+  validation {
+    condition     = can(regex("^[^@\\s]+@([a-z0-9]([a-z0-9-]*[a-z0-9])?\\.)+[a-z]{2,}$", var.email_from))
+    error_message = "The address has no space and one @, before a lower-case DNS name with at least two labels."
+  }
+}

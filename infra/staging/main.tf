@@ -60,6 +60,9 @@ module "secrets" {
     root_cert = local.rds_root_cert
   }
   valkey_url = module.valkey.url
+  # The first kid signs; a rotation adds one second, then moves it first (BAR-14 spec §3.4).
+  access_token_kids = ["staging-1"]
+  smtp_url          = var.smtp_url
 }
 
 module "ecr" {
@@ -89,12 +92,16 @@ module "api" {
     API_DATABASE_POOL_SIZE = "10"
     # The load balancer alone reaches the tasks, and appends to X-Forwarded-For (spec §3.5).
     API_PROXY_HOPS = "1"
+    API_EMAIL_FROM = var.email_from
   }
 
   secrets = {
     API_DATABASE_URL      = module.secrets.arns["api-database-url"]
     API_DATABASE_READ_URL = module.secrets.arns["api-database-url"]
     API_VALKEY_URL        = module.secrets.arns["valkey-url"]
+    API_ACCESS_TOKEN_KEYS = module.secrets.arns["access-token-keys"]
+    API_HMAC_KEY          = module.secrets.arns["hmac-key"]
+    API_SMTP_URL          = module.secrets.arns["smtp-url"]
   }
 
   service = {

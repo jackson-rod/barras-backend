@@ -1,5 +1,6 @@
 # The secrets the tasks read as variables (BAR-12 spec §3.8), and the passwords of the three
-# database roles, which the roles task sets. They live in the state, which OpenTofu encrypts.
+# database roles, which the roles task sets. They live in the state, which OpenTofu encrypts: the
+# generated passwords and keys alike.
 
 terraform {
   required_providers {
@@ -8,6 +9,9 @@ terraform {
     }
     random = {
       source = "hashicorp/random"
+    }
+    tls = {
+      source = "hashicorp/tls"
     }
   }
 }
@@ -35,15 +39,41 @@ locals {
     )
   }
 
+  # `<kid>:<base64 of the PKCS#8 DER>` for each key, in the order of the kids: the first signs, and
+  # every one verifies (BAR-14 spec §3.4). The PEM's body is that base64, once its armour and its
+  # line breaks are gone.
+  access_token_keys = join(",", [
+    for kid in var.access_token_kids : format("%s:%s", kid, join("", [
+      for line in split("\n", trimspace(tls_private_key.access_token[kid].private_key_pem_pkcs8)) :
+      line if !startswith(line, "-----")
+    ]))
+  ])
+
   values = {
     api-database-url    = local.database_urls.api
     ingest-database-url = local.database_urls.ingest
     owner-database-url  = local.database_urls.owner
     valkey-url          = var.valkey_url
+    access-token-keys   = local.access_token_keys
+    hmac-key            = random_bytes.hmac.base64
+    smtp-url            = var.smtp_url
     role-passwords = jsonencode({
       for key, role in local.roles : role => random_password.role[key].result
     })
   }
+}
+
+# One key per kid. A rotation takes three applies, each followed by a deploy: add the new kid
+# second, move it first, then, 15 minutes later, remove the old one (BAR-14 spec §3.4).
+resource "tls_private_key" "access_token" {
+  for_each = toset(var.access_token_kids)
+
+  algorithm = "ED25519"
+}
+
+# The key of the HMACs of the email addresses and the codes (BAR-14 spec §3.2).
+resource "random_bytes" "hmac" {
+  length = 32
 }
 
 # Letters and digits alone, so that a URL carries them unescaped.

@@ -10,6 +10,10 @@ terraform {
       source  = "hashicorp/random"
       version = "3.9.1"
     }
+    tls = {
+      source  = "hashicorp/tls"
+      version = "4.4.2"
+    }
   }
 
   # The bucket is bootstrap's output, given at init: `-backend-config="bucket=<state_bucket>"`.
