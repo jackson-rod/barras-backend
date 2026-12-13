@@ -183,8 +183,8 @@ pub(super) async fn read_account(
     Account::try_from(row.ok_or(StoreError::NoAccount)?)
 }
 
-/// A row of `barras.users`, with the consent columns its read adds.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// A row of `barras.users`, with the consent columns its read adds. It has no `Debug`, which
+/// would print the address that `EmailAddress` hides.
 struct AccountRow {
     id: Uuid,
     email: String,
