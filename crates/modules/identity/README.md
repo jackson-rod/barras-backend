@@ -26,7 +26,8 @@ None yet: the HTTP adapter adds them in BAR-15, as the BAR-14 spec §3.11 lists 
 - `VerifyEmailCode`: spends one attempt of the address's code. A right code creates the account on
   the first sign-in, starts a session and answers its tokens. Every read that can fail comes
   before the attempt, so an outage spends none. The sign-in's write comes after it: Postgres
-  failing there spends the right code, and the person asks for a new one.
+  failing there spends the right code, and the person asks for a new one. Past its 10 wrong
+  guesses of the day, an address's verify answers `RATE_LIMITED` and spends nothing.
 
 ## Ports
 
@@ -34,7 +35,7 @@ None yet: the HTTP adapter adds them in BAR-15, as the BAR-14 spec §3.11 lists 
 | --- | --- | --- | --- |
 | `AccessTokenIssuer` | `issue` | Signs an access token for 15 minutes | the crypto adapter |
 | `AccountStore` | `sign_up_or_in`, `me`, `accept` | The accounts; `sign_up_or_in` creates the account when none exists and starts its session, in one step | the Postgres adapter, in BAR-15 |
-| `CodeChallenges` | `store`, `attempt` | The email codes, one per address, kept by digests; `attempt` counts before it compares, and the right code deletes the challenge | the Valkey adapter, in BAR-15 |
+| `CodeChallenges` | `store`, `attempt` | The email codes, one per address, kept by digests; `attempt` counts before it compares, and the right code deletes the challenge; the same step counts an address's wrong guesses of the day, and past 10 answers `Locked` | the Valkey adapter, in BAR-15 |
 | `CodeMailer` | `reserve`, then `QueuePlace::fill` | Holds a place in the email queue before the code is stored, then queues the code's email in it, which cannot fail; a full queue is `SignInUnavailable` and spends nothing | `barras-api`'s queue, in BAR-15 |
 | `ConsentCatalog` | `current` | The published versions of the consent | the Postgres adapter, in BAR-15 |
 | `Digester` | `address`, `code`, `token` | The digests of addresses, codes and refresh tokens; none can fail, so each answers a plain value | the crypto adapter |
