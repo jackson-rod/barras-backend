@@ -156,6 +156,24 @@ R20. **The grace happens once.**
 R21. **An address is visible ASCII alone.**
 - §3.2 said "ASCII alone", which lets in a space and a control character such as a line break. An address goes into an email's headers (§3.3), so the domain refuses both, and §3.2 now says so (spec line 83).
 
+R22. **The last wrong guess is out of attempts.**
+- §3.2 answers a wrong code `CODE_INVALID` (spec line 86); §3.12, the table the app keys on, narrows it to "a wrong email code, with attempts left", and gives "out of attempts" to `CODE_EXPIRED` (spec lines 209-210).
+- So a wrong fifth guess answers `CODE_EXPIRED`, and the app offers a new code rather than a sixth try that cannot work.
+- `attempt` reports the facts, `Wrong { attempts_left }`, and the use case decides: none left is `CODE_EXPIRED`. The script of task 10 still deletes the challenge at the maximum.
+
+R23. **The account and session step is one port method.**
+- R14 names "the account and session step of a sign-in" one atomic step, while task 5's table first split it into `sign_up_or_in` and `SessionStore::start`.
+- Split, a failure between the two would leave an account with no session and a spent code, and the retry would answer `newUser: false` to a person who never saw the first.
+- So `AccountStore::sign_up_or_in` takes the first refresh token's hash and starts the session in its transaction; it answers the account, `newUser` and the session's id. `SessionStore` keeps `rotate` and `end`; BAR-95 adds `start`, for a passkey's sign-in, which creates no account.
+
+R24. **`Me` is one query.**
+- `consentCurrent` compares the user's latest acceptance with the version published last (§3.1). Read in the use case, `GET /api/v1/me` would take two queries, against "one query per read model" (`docs/standards/performance.md:23`).
+- So the store answers an `Account` with `consent_current` read in the same query as the rest, and `Account::me` adds the plan's entitlements: Lite for every user (R4). The fake store compares with its own catalog, as the SQL does.
+
+R25. **A port that cannot fail answers a plain value, and reads come before the step that spends.**
+- HMAC-SHA-256 and SHA-256 cannot fail, so `Digester` answers plain values, as the kernel's `Clock::now` does (`crates/kernel/src/clock.rs:9-11`); ADR-0006's `Result` binds the ports that can (`docs/adr/0006-errors-as-typed-results.md:14`). ADR-0039 records it.
+- A use case draws its refresh token and reads the consent before `attempt` or `rotate`, which spend a code or a token: a failure of either then spends nothing.
+
 ## Settled points
 
 D1 answers spec line 363. D2 and D3 name what R2 and R6 leave open. D4 records the check of the new dependencies. D2, R1 and R18 amend the approved spec, and PR 1's description lists them.
@@ -281,12 +299,12 @@ Two throwaway crates outside the workspace ran on 2026-12-13, on Rust 1.100.0. T
 | File | Trait | Methods |
 | --- | --- | --- |
 | `consent_catalog.rs` | `ConsentCatalog` | `current()` |
-| `account_store.rs` | `AccountStore` | `sign_up_or_in(email, consent, now) -> Account` (one transaction, R14); `me(user)`; `accept(user, consent, now)` |
-| `session_store.rs` | `SessionStore` | `start(user, token_hash, now) -> SessionId`; `rotate(presented, replacement, now, lifetimes) -> Rotated`, which calls `rotation::decide` inside its transaction (R14); `end(token_hash, now)` |
-| `code_challenges.rs` | `CodeChallenges` | `store(digest, code_digest, consent, lifetime)`; `attempt(digest, code_digest, max) -> Attempt` (`Signed(consent)`, `Wrong`, `NoChallenge`) |
+| `account_store.rs` | `AccountStore` | `sign_up_or_in(email, consent, token_hash, now) -> SignedUpOrIn` (the account, `new_user` and the session's id; one transaction, R14, R23); `me(user) -> Account`; `accept(user, consent, now) -> Account`. An `Account` carries `consent_current` (R24). |
+| `session_store.rs` | `SessionStore` | `rotate(presented, replacement, now, lifetimes) -> Option<Rotated>`, which calls `rotation::decide` inside its transaction (R14), `None` for any end; `end(token_hash, now)` |
+| `code_challenges.rs` | `CodeChallenges` | `store(digest, code_digest, consent, lifetime)`; `attempt(digest, code_digest, max) -> Attempt` (`Signed(consent)`, `Wrong { attempts_left }`, `NoChallenge`; R22) |
 | `sign_in_limits.rs` | `SignInLimits` | `code_request(peer, digest)` and `verify(peer)`, each `Ok` or `RateLimited` |
 | `secret_source.rs` | `SecretSource` | `code()`, `refresh_token()` (synchronous) |
-| `digester.rs` | `Digester` | `address(&EmailAddress)`, `code(&AddressDigest, &Code)`, `token(&RefreshToken)` (synchronous) |
+| `digester.rs` | `Digester` | `address(&EmailAddress)`, `code(&AddressDigest, &Code)`, `token(&RefreshToken)` (synchronous, plain values; R25) |
 | `access_token_issuer.rs` | `AccessTokenIssuer` | `issue(user, session, role, entitlements, now) -> IssuedToken` (synchronous) |
 | `code_mailer.rs` | `CodeMailer` | `enqueue(CodeEmail)`. Synchronous: it only queues (R10). |
 
@@ -294,7 +312,7 @@ Two throwaway crates outside the workspace ran on 2026-12-13, on Rust 1.100.0. T
 - **Use cases**, one per file under `src/application/`, each a struct of `Arc<dyn Port>` with one `execute`, its input and its output:
   - `get_consent.rs`;
   - `request_email_code.rs`: consent, limits, code, store, enqueue;
-  - `verify_email_code.rs`: limit, attempt, consent still current, sign up or in, start, issue;
+  - `verify_email_code.rs`: limit, consent, refresh token, attempt, consent still current, sign up or in, issue (R23, R25);
   - `refresh_session.rs`;
   - `sign_out.rs`: `Ok` whatever the token, a storage failure aside;
   - `get_me.rs`;
@@ -395,7 +413,7 @@ Two throwaway crates outside the workspace ran on 2026-12-13, on Rust 1.100.0. T
 | File | Implements | What it does |
 | --- | --- | --- |
 | `consent_repository.rs` | `ConsentCatalog` | Reads the version published last, on the read pool (`crates/adapters/postgres/src/pools.rs:74`). |
-| `account_repository.rs` | `AccountStore` | `sign_up_or_in` is one transaction on the primary pool (`crates/adapters/postgres/src/pools.rs:69`): `INSERT … ON CONFLICT (email) DO NOTHING RETURNING id`, then a `SELECT` when nothing came back; the email identity; the acceptance, when the latest one is of another version. `newUser` is whether the insert took. `me` and `accept` read and write on the primary pool, since a write precedes them. |
+| `account_repository.rs` | `AccountStore` | `sign_up_or_in` is one transaction on the primary pool (`crates/adapters/postgres/src/pools.rs:69`): `INSERT … ON CONFLICT (email) DO NOTHING RETURNING id`, then a `SELECT` when nothing came back; the email identity; the acceptance, when the latest one is of another version. `newUser` is whether the insert took; then the session and its first refresh token (R23). `me` and `accept` read and write on the primary pool, since a write precedes them, and read `consent_current` in the same query (R24). |
 | `session_repository.rs` | `SessionStore` | `rotate` is one transaction. It locks the session (`SELECT … FOR UPDATE`), reads the presented token and its successor, calls `identity::domain::rotation::decide`, and writes its outcome: the new token, `replaced_at` and `replaced_by`, `last_used_at`, or the revocation. `end` revokes with `sign_out`, and changes nothing for an unknown token. |
 
   - Every failure maps through `DatabaseUnavailable` (`crates/adapters/postgres/src/unavailable.rs:43-56`) to `IdentityError::Unavailable`, with that as its source (R2).
@@ -422,12 +440,12 @@ Two throwaway crates outside the workspace ran on 2026-12-13, on Rust 1.100.0. T
 | Script | Steps |
 | --- | --- |
 | `STORE` | `DEL`, `HSET` of the code's digest, `attempts` 0 and the consent version, then `PEXPIRE`, in one step. A new code replaces the old one (§3.2). |
-| `ATTEMPT` | When the key is missing: `none`. Otherwise `HINCRBY attempts 1`, before the compare. When the digest matches: read the consent, `DEL`, answer `signed` with the consent. When it does not and the count reached the maximum: `DEL`. Answer `wrong`. |
+| `ATTEMPT` | When the key is missing: `none`. Otherwise `HINCRBY attempts 1`, before the compare. When the digest matches: read the consent, `DEL`, answer `signed` with the consent. When it does not and the count reached the maximum: `DEL`. Answer `wrong` with the attempts left (R22). |
 
   - `crates/adapters/redis/src/identity/sign_in_limits.rs`: `ValkeySignInLimits`, which implements `SignInLimits` with four limiters made by `Valkey::rate_limiter` (`crates/adapters/redis/src/client.rs:77-86`). The scopes and the limits are those of §3.9. `Limited { retry_after }` becomes `IdentityError::RateLimited`.
   - Every `ValkeyError` becomes `SignInUnavailable`, with that error as its source (§3.10).
 - **Tests:** `crates/adapters/redis/tests/int_identity.rs`, each test with its own `ValkeyContainer::start()`:
-  - 10 concurrent wrong guesses make exactly 5 `wrong` and 5 `none`, and then the right code gets `none`;
+  - 10 concurrent wrong guesses make exactly 5 `wrong`, one of them with no attempt left, and 5 `none`, and then the right code gets `none`;
   - 2 concurrent right codes make one `signed` and one `none`;
   - a challenge stored for one second is `none` after it;
   - a second `store` resets the attempts;

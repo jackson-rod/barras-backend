@@ -3,11 +3,14 @@
 use std::fmt;
 
 use barras_kernel::{Entitlements, Role, UserId};
-use time::OffsetDateTime;
+use time::{Duration, OffsetDateTime};
 
 use super::consent::ConsentVersion;
 use super::email_address::EmailAddress;
 use super::refresh_token::RefreshToken;
+
+/// How long an access token lives (ADR-0038).
+pub const ACCESS_TOKEN_LIFETIME: Duration = Duration::minutes(15);
 
 /// An access token as issued: the signed text and its expiry. `Debug` hides the text.
 #[derive(Clone, PartialEq, Eq)]

@@ -13,7 +13,12 @@ time.workspace = true
 workspace-hack.workspace = true
 
 [dev-dependencies]
+barras-kernel = { workspace = true, features = ["testing"] }
 tokio = { workspace = true, features = ["macros", "rt"] }
+
+[features]
+# The fakes of the ports, for the tests of the crates that wire the module.
+testing = ["barras-kernel/testing"]
 
 [lints]
 workspace = true

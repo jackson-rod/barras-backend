@@ -1,0 +1,271 @@
+//! `VerifyEmailCode`: signs a person up or in with the code sent to their address (BAR-14
+//! spec §3.2, §3.3).
+
+use std::net::IpAddr;
+use std::sync::Arc;
+
+use barras_kernel::Clock;
+
+use crate::domain::code::Code;
+use crate::domain::email_address::EmailAddress;
+use crate::domain::errors::IdentityError;
+use crate::domain::sign_in::SignedIn;
+use crate::ports::{
+    AccessTokenIssuer, AccountStore, Attempt, CodeChallenges, ConsentCatalog, Digester,
+    SecretSource, SignInLimits,
+};
+
+/// What `VerifyEmailCode` takes: the address, the code typed, and the client's address.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VerifyEmailCodeInput {
+    pub email: EmailAddress,
+    pub code: Code,
+    pub peer: IpAddr,
+}
+
+/// Spends one attempt of the address's code. A right code creates the account on the first
+/// sign-in, starts a session, and answers its tokens. Every read that can fail comes before
+/// the attempt, so that an outage spends no attempt (BAR-15 plan, R25).
+pub struct VerifyEmailCode {
+    pub limits: Arc<dyn SignInLimits>,
+    pub catalog: Arc<dyn ConsentCatalog>,
+    pub secrets: Arc<dyn SecretSource>,
+    pub digester: Arc<dyn Digester>,
+    pub challenges: Arc<dyn CodeChallenges>,
+    pub accounts: Arc<dyn AccountStore>,
+    pub issuer: Arc<dyn AccessTokenIssuer>,
+    pub clock: Arc<dyn Clock>,
+}
+
+impl VerifyEmailCode {
+    pub async fn execute(&self, input: VerifyEmailCodeInput) -> Result<SignedIn, IdentityError> {
+        self.limits.verify(input.peer).await?;
+        let current = self.catalog.current().await?.version;
+        let refresh_token = self.secrets.refresh_token()?;
+        let address = self.digester.address(&input.email);
+        let code = self.digester.code(&address, &input.code);
+        let consent = match self
+            .challenges
+            .attempt(address, code, Code::MAX_ATTEMPTS)
+            .await?
+        {
+            Attempt::Signed(consent) => consent,
+            // The last wrong guess leaves no live code (BAR-15 plan, R22).
+            Attempt::Wrong { attempts_left: 0 } | Attempt::NoChallenge => {
+                return Err(IdentityError::CodeExpired);
+            }
+            Attempt::Wrong { .. } => return Err(IdentityError::CodeInvalid),
+        };
+        if consent != current {
+            return Err(IdentityError::ConsentOutdated);
+        }
+        let now = self.clock.now();
+        let signed = self
+            .accounts
+            .sign_up_or_in(
+                &input.email,
+                &consent,
+                self.digester.token(&refresh_token),
+                now,
+            )
+            .await?;
+        let user = signed.account.me();
+        let access_token =
+            self.issuer
+                .issue(user.id, signed.session, user.role, user.entitlements, now)?;
+        Ok(SignedIn {
+            access_token,
+            refresh_token,
+            new_user: signed.new_user,
+            user,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::net::Ipv4Addr;
+    use std::time::Duration as StdDuration;
+
+    use barras_kernel::{AppError, Entitlements};
+    use time::Duration;
+
+    use super::*;
+    use crate::application::RequestEmailCodeInput;
+    use crate::domain::sign_in::ACCESS_TOKEN_LIFETIME;
+    use crate::testing::{Fakes, Limit, PEER};
+
+    fn ana() -> EmailAddress {
+        EmailAddress::parse("ana@example.com").unwrap()
+    }
+
+    async fn request(fakes: &Fakes) -> Code {
+        fakes
+            .request_email_code()
+            .execute(RequestEmailCodeInput {
+                email: ana(),
+                consent: fakes.consent(),
+                peer: PEER,
+            })
+            .await
+            .unwrap();
+        fakes.mailer.code_sent_to(&ana()).unwrap()
+    }
+
+    async fn verify(fakes: &Fakes, code: &Code) -> Result<SignedIn, IdentityError> {
+        verify_from(fakes, code, PEER).await
+    }
+
+    async fn verify_from(
+        fakes: &Fakes,
+        code: &Code,
+        peer: IpAddr,
+    ) -> Result<SignedIn, IdentityError> {
+        fakes
+            .verify_email_code()
+            .execute(VerifyEmailCodeInput {
+                email: ana(),
+                code: code.clone(),
+                peer,
+            })
+            .await
+    }
+
+    fn wrong() -> Code {
+        Code::parse("999999").unwrap()
+    }
+
+    fn code_of(result: Result<SignedIn, IdentityError>) -> &'static str {
+        result.unwrap_err().code()
+    }
+
+    #[tokio::test]
+    async fn the_first_sign_in_creates_the_account_and_the_next_finds_it() {
+        let fakes = Fakes::default();
+        let start = fakes.clock.now();
+
+        let first = verify(&fakes, &request(&fakes).await).await.unwrap();
+        fakes.clock.advance(Duration::minutes(1));
+        let second = verify(&fakes, &request(&fakes).await).await.unwrap();
+
+        assert!(first.new_user);
+        assert_eq!(first.user.email, ana());
+        assert_eq!(first.user.entitlements, Entitlements::lite());
+        assert!(first.user.consent_current);
+        assert_eq!(first.access_token.expires_at, start + ACCESS_TOKEN_LIFETIME);
+        assert!(!second.new_user);
+        assert_eq!(second.user.id, first.user.id);
+        assert_eq!(second.user.created_at, first.user.created_at);
+        assert_ne!(second.refresh_token, first.refresh_token);
+        assert_ne!(second.access_token, first.access_token);
+    }
+
+    #[tokio::test]
+    async fn a_wrong_code_is_invalid_while_attempts_are_left() {
+        let fakes = Fakes::default();
+        let code = request(&fakes).await;
+
+        for _ in 1..Code::MAX_ATTEMPTS {
+            assert_eq!(code_of(verify(&fakes, &wrong()).await), "CODE_INVALID");
+        }
+
+        assert!(verify(&fakes, &code).await.is_ok());
+    }
+
+    #[tokio::test]
+    async fn the_last_wrong_guess_leaves_no_code() {
+        let fakes = Fakes::default();
+        let code = request(&fakes).await;
+        for _ in 1..Code::MAX_ATTEMPTS {
+            verify(&fakes, &wrong()).await.unwrap_err();
+        }
+
+        assert_eq!(code_of(verify(&fakes, &wrong()).await), "CODE_EXPIRED");
+        assert_eq!(code_of(verify(&fakes, &code).await), "CODE_EXPIRED");
+    }
+
+    #[tokio::test]
+    async fn no_live_code_is_expired() {
+        let fakes = Fakes::default();
+        assert_eq!(code_of(verify(&fakes, &wrong()).await), "CODE_EXPIRED");
+
+        let used = request(&fakes).await;
+        verify(&fakes, &used).await.unwrap();
+        assert_eq!(code_of(verify(&fakes, &used).await), "CODE_EXPIRED");
+
+        let late = request(&fakes).await;
+        fakes.clock.advance(Code::LIFETIME);
+        assert_eq!(code_of(verify(&fakes, &late).await), "CODE_EXPIRED");
+    }
+
+    #[tokio::test]
+    async fn a_new_request_replaces_the_code_and_its_attempts() {
+        let fakes = Fakes::default();
+        let replaced = request(&fakes).await;
+        for _ in 1..Code::MAX_ATTEMPTS {
+            verify(&fakes, &wrong()).await.unwrap_err();
+        }
+
+        let code = request(&fakes).await;
+
+        assert_eq!(code_of(verify(&fakes, &replaced).await), "CODE_INVALID");
+        for _ in 2..Code::MAX_ATTEMPTS {
+            verify(&fakes, &wrong()).await.unwrap_err();
+        }
+        assert!(verify(&fakes, &code).await.is_ok());
+    }
+
+    #[tokio::test]
+    async fn a_consent_published_after_the_request_is_outdated() {
+        let fakes = Fakes::default();
+        let code = request(&fakes).await;
+        fakes.catalog.publish("v2", fakes.clock.now());
+
+        assert_eq!(code_of(verify(&fakes, &code).await), "CONSENT_OUTDATED");
+    }
+
+    #[tokio::test]
+    async fn a_refused_client_spends_no_attempt() {
+        let fakes = Fakes::default();
+        let code = request(&fakes).await;
+        fakes
+            .limits
+            .refuse(Limit::VerifiesFrom(PEER), StdDuration::from_secs(60));
+
+        for _ in 0..Code::MAX_ATTEMPTS {
+            let error = verify(&fakes, &wrong()).await.unwrap_err();
+            assert_eq!(error.code(), "RATE_LIMITED");
+            assert_eq!(error.retry_after(), Some(StdDuration::from_secs(60)));
+        }
+
+        let other = Ipv4Addr::new(192, 0, 2, 7).into();
+        assert!(verify_from(&fakes, &code, other).await.is_ok());
+    }
+
+    #[tokio::test]
+    async fn an_outage_before_the_attempt_spends_none() {
+        let fakes = Fakes::default();
+        let code = request(&fakes).await;
+
+        fakes.catalog.outage.set(true);
+        assert_eq!(code_of(verify(&fakes, &code).await), "IDENTITY_UNAVAILABLE");
+        fakes.catalog.outage.set(false);
+        fakes.limits.outage.set(true);
+        assert_eq!(code_of(verify(&fakes, &code).await), "SIGN_IN_UNAVAILABLE");
+        fakes.limits.outage.set(false);
+        fakes.challenges.outage.set(true);
+        assert_eq!(code_of(verify(&fakes, &code).await), "SIGN_IN_UNAVAILABLE");
+        fakes.challenges.outage.set(false);
+
+        assert!(verify(&fakes, &code).await.is_ok());
+    }
+
+    #[tokio::test]
+    async fn an_account_store_that_is_down_is_unavailable() {
+        let fakes = Fakes::default();
+        let code = request(&fakes).await;
+        fakes.accounts.outage.set(true);
+
+        assert_eq!(code_of(verify(&fakes, &code).await), "IDENTITY_UNAVAILABLE");
+    }
+}

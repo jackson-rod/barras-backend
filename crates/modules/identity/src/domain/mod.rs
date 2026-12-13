@@ -1,5 +1,6 @@
 //! The module's domain: its types, each owning its invariants, and its error.
 
+pub mod account;
 pub mod code;
 pub mod code_email;
 pub mod consent;

@@ -1,0 +1,190 @@
+//! `RefreshSession`: trades a refresh token for new tokens (BAR-14 spec §3.5).
+
+use std::sync::Arc;
+
+use barras_kernel::Clock;
+
+use crate::domain::errors::IdentityError;
+use crate::domain::refresh_token::RefreshToken;
+use crate::domain::session::SessionLifetimes;
+use crate::domain::sign_in::SignedIn;
+use crate::ports::{AccessTokenIssuer, AccountStore, Digester, SecretSource, SessionStore};
+
+/// Rotates the refresh token as `rotation::decide` says, then answers a new access token with
+/// the account as it stands. Any end of the session, a reuse included, is `SessionEnded`, so
+/// that the answer says nothing of why.
+pub struct RefreshSession {
+    pub secrets: Arc<dyn SecretSource>,
+    pub digester: Arc<dyn Digester>,
+    pub sessions: Arc<dyn SessionStore>,
+    pub accounts: Arc<dyn AccountStore>,
+    pub issuer: Arc<dyn AccessTokenIssuer>,
+    pub clock: Arc<dyn Clock>,
+}
+
+impl RefreshSession {
+    pub async fn execute(&self, presented: RefreshToken) -> Result<SignedIn, IdentityError> {
+        let refresh_token = self.secrets.refresh_token()?;
+        let now = self.clock.now();
+        let rotated = self
+            .sessions
+            .rotate(
+                self.digester.token(&presented),
+                self.digester.token(&refresh_token),
+                now,
+                SessionLifetimes::STANDARD,
+            )
+            .await?
+            .ok_or(IdentityError::SessionEnded)?;
+        let user = self.accounts.me(rotated.user).await?.me();
+        let access_token =
+            self.issuer
+                .issue(user.id, rotated.session, user.role, user.entitlements, now)?;
+        Ok(SignedIn {
+            access_token,
+            refresh_token,
+            new_user: false,
+            user,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use barras_kernel::AppError;
+    use time::Duration;
+
+    use super::*;
+    use crate::domain::email_address::EmailAddress;
+    use crate::domain::rotation::GRACE;
+    use crate::domain::sign_in::ACCESS_TOKEN_LIFETIME;
+    use crate::testing::Fakes;
+
+    async fn signed_in(fakes: &Fakes) -> SignedIn {
+        fakes
+            .sign_in(&EmailAddress::parse("ana@example.com").unwrap())
+            .await
+            .unwrap()
+    }
+
+    async fn refresh(fakes: &Fakes, token: &RefreshToken) -> Result<SignedIn, IdentityError> {
+        fakes.refresh_session().execute(token.clone()).await
+    }
+
+    fn ended(result: Result<SignedIn, IdentityError>) -> bool {
+        result.is_err_and(|error| error.code() == "SESSION_ENDED")
+    }
+
+    #[tokio::test]
+    async fn rotates_the_token_and_answers_the_account() {
+        let fakes = Fakes::default();
+        let first = signed_in(&fakes).await;
+        fakes.clock.advance(Duration::minutes(20));
+
+        let second = refresh(&fakes, &first.refresh_token).await.unwrap();
+
+        assert_ne!(second.refresh_token, first.refresh_token);
+        assert!(!second.new_user);
+        assert_eq!(second.user, first.user);
+        assert_eq!(
+            second.access_token.expires_at,
+            fakes.clock.now() + ACCESS_TOKEN_LIFETIME
+        );
+        assert!(refresh(&fakes, &second.refresh_token).await.is_ok());
+    }
+
+    #[tokio::test]
+    async fn an_unknown_token_has_no_session() {
+        let fakes = Fakes::default();
+        signed_in(&fakes).await;
+
+        assert!(ended(
+            refresh(&fakes, &RefreshToken::parse(&"A".repeat(43)).unwrap()).await
+        ));
+    }
+
+    #[tokio::test]
+    async fn a_reuse_after_the_grace_revokes_the_session() {
+        let fakes = Fakes::default();
+        let first = signed_in(&fakes).await;
+        let second = refresh(&fakes, &first.refresh_token).await.unwrap();
+        fakes.clock.advance(GRACE);
+
+        assert!(ended(refresh(&fakes, &first.refresh_token).await));
+        assert!(ended(refresh(&fakes, &second.refresh_token).await));
+    }
+
+    #[tokio::test]
+    async fn a_reuse_after_the_successor_was_used_revokes_the_session() {
+        let fakes = Fakes::default();
+        let first = signed_in(&fakes).await;
+        let second = refresh(&fakes, &first.refresh_token).await.unwrap();
+        let third = refresh(&fakes, &second.refresh_token).await.unwrap();
+
+        assert!(ended(refresh(&fakes, &first.refresh_token).await));
+        assert!(ended(refresh(&fakes, &third.refresh_token).await));
+    }
+
+    #[tokio::test]
+    async fn a_retry_within_the_grace_rotates_once_more_and_retires_the_lost_answer() {
+        let fakes = Fakes::default();
+        let first = signed_in(&fakes).await;
+        let lost = refresh(&fakes, &first.refresh_token).await.unwrap();
+        fakes.clock.advance(GRACE - Duration::seconds(1));
+
+        let retried = refresh(&fakes, &first.refresh_token).await.unwrap();
+
+        assert_ne!(retried.refresh_token, lost.refresh_token);
+        assert!(refresh(&fakes, &retried.refresh_token).await.is_ok());
+        assert!(ended(refresh(&fakes, &lost.refresh_token).await));
+    }
+
+    #[tokio::test]
+    async fn a_second_retry_of_the_same_token_revokes_the_session() {
+        let fakes = Fakes::default();
+        let first = signed_in(&fakes).await;
+        refresh(&fakes, &first.refresh_token).await.unwrap();
+        let retried = refresh(&fakes, &first.refresh_token).await.unwrap();
+
+        assert!(ended(refresh(&fakes, &first.refresh_token).await));
+        assert!(ended(refresh(&fakes, &retried.refresh_token).await));
+    }
+
+    #[tokio::test]
+    async fn a_session_unused_for_its_idle_lifetime_has_ended() {
+        let fakes = Fakes::default();
+        let first = signed_in(&fakes).await;
+        fakes.clock.advance(SessionLifetimes::STANDARD.idle);
+
+        assert!(ended(refresh(&fakes, &first.refresh_token).await));
+    }
+
+    #[tokio::test]
+    async fn a_session_refreshed_often_still_ends_at_its_absolute_lifetime() {
+        let fakes = Fakes::default();
+        let mut token = signed_in(&fakes).await.refresh_token;
+        for _ in 0..3 {
+            fakes.clock.advance(Duration::days(29));
+            token = refresh(&fakes, &token).await.unwrap().refresh_token;
+        }
+
+        fakes.clock.advance(Duration::days(3));
+
+        assert!(ended(refresh(&fakes, &token).await));
+    }
+
+    #[tokio::test]
+    async fn a_store_that_is_down_is_unavailable() {
+        let fakes = Fakes::default();
+        let first = signed_in(&fakes).await;
+
+        fakes.sessions.outage.set(true);
+        let sessions_down = refresh(&fakes, &first.refresh_token).await;
+        fakes.sessions.outage.set(false);
+        fakes.accounts.outage.set(true);
+        let accounts_down = refresh(&fakes, &first.refresh_token).await;
+
+        assert_eq!(sessions_down.unwrap_err().code(), "IDENTITY_UNAVAILABLE");
+        assert_eq!(accounts_down.unwrap_err().code(), "IDENTITY_UNAVAILABLE");
+    }
+}
