@@ -140,3 +140,4 @@ Date: 2026-12-07
 - What a GitHub runner allows for 10,000 sockets is read from the nightly workflow's first run (spec §15, risk 1), which comes once the file is on the default branch.
 - ADR-0011 keeps its Decision, which this record builds. ADR-0024, ADR-0028, ADR-0029 and ADR-0030 keep theirs; each points here.
 - Left to BAR-12: the client's address behind a proxy, by which the limit counts. Left to the modules: their user events, and their schemas in the document.
+- Pointer: ADR-0036 settles the client's address, as BAR-12 built it. `API_PROXY_HOPS` says how many proxies append to `X-Forwarded-For`; the HTTP adapter's first layer replaces each request's `ConnectInfo<SocketAddr>` with the client's address, by which the limit on upgrades counts; `Dependencies` carries `proxy_hops`, none in `offline()` (ADR-0036).

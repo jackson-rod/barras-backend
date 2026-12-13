@@ -70,6 +70,7 @@ With the values of `.env.example`, `barras-api` listens on two addresses:
 - `just db-up` starts it beside Postgres and waits until both accept connections; `just db-down` stops both.
 - `just dev` serves while Valkey is down too: `GET /api/v1/health` then answers `degraded`, the internal `GET /health` says why, and the realtime gateway closes each new socket with 1013 until Valkey is back.
 - A `.env` from before Valkey: add `API_VALKEY_URL` of `.env.example` to it. Without it `barras-api` refuses to start, naming the variable, and so `just dev` serves nothing. Then run `just db-up`, which starts Valkey too.
+- A `.env` from before the proxy count: add `API_PROXY_HOPS` of `.env.example` to it, `0` on a developer machine, where no proxy stands in front of `barras-api`. Without it `barras-api` refuses to start, naming the variable.
 
 ## Everyday commands
 
@@ -102,21 +103,23 @@ With the values of `.env.example`, `barras-api` listens on two addresses:
 ## Branches, pull requests and CI
 
 - Work happens on a branch from `develop` named after its ticket. The pull request targets `develop`, and the owner merges it. `main` and `develop` are protected. The rules are in [CLAUDE.md](CLAUDE.md#git-and-pull-requests); the routine is in [CONTRIBUTING.md](CONTRIBUTING.md).
-- CI (`.github/workflows/ci.yml`) runs three jobs in parallel on every pull request, again when its title or description is edited, and on every push to `develop` and `main`. All three must pass before a merge. On a pull request a newer run cancels the older one; on `develop` and `main` it does not.
+- CI (`.github/workflows/ci.yml`) runs four jobs in parallel on every pull request, again when its title or description is edited, and on every push to `develop` and `main`. All four must pass before a merge. On a pull request a newer run cancels the older one; on `develop` and `main` it does not.
 
 | Job | What it runs, in order |
 | --- | --- |
 | `checks` | Once the tools are installed, the Postgres image of `compose.yaml`, pulled in a step bounded to 5 minutes. On a pull request, the branch name (`cargo xtask check-branch`) and every commit message of the branch (`cargo xtask check-commits`). Then `just check-arch check-structure`; `just hakari-check`, which also fails when the generated `crates/workspace-hack` would change what a release build compiles; `just fmt-check` and `just deny`. None of them compiles a member, so no build script of the change runs before they have read the workspace. On a pull request, its title and description (`cargo xtask check-pr`). Last, `just lint`, then `just openapi-check` and `just db-check`, each bounded to 10 minutes |
 | `test` | Once the tools are installed, the Postgres and the Valkey images of `compose.yaml`, each pulled in a step bounded to 5 minutes, so that a slow pull is charged to no test. Then `just test-cov`, then `just test-doc`, bounded to 5 minutes |
 | `build` | `just build` |
+| `image` | On an arm64 runner, the images of `barras-api` and `barras-ingest` from the `Dockerfile`, with Buildx; nothing is pushed. Then the `api` image checks `openapi.json` (`openapi --check`), the `ingest` image, run with no environment, must fail naming `INGEST_DATABASE_URL`, and both must run as user `65532:65532` |
 
 - A second workflow, `.github/workflows/load-smoke.yml`, runs `just load-smoke` every night at 04:17 UTC and when started by hand, never on a pull request or a push ([CONTRIBUTING.md](CONTRIBUTING.md#the-load-smoke)).
 - Every check runs even when one before it failed, so one finding never hides another.
-- Every job ends by failing when a step changed a tracked file or wrote any file outside `target/`, ignored ones included, such as `.env` or `lcov.info`. This catches mistakes, not a hostile build script, which can undo its writes first.
-- Every action is pinned to a commit: `actions/checkout` v7.0.1, `actions-rust-lang/setup-rust-toolchain` v2.0.1, `mozilla-actions/sccache-action` v0.0.11, which installs sccache v0.19.0, and `taiki-e/install-action` v2.90.5. The toolchain comes from `rust-toolchain.toml`.
+- Every job but `image` ends by failing when a step changed a tracked file or wrote any file outside `target/`, ignored ones included, such as `.env` or `lcov.info`. This catches mistakes, not a hostile build script, which can undo its writes first.
+- Every action is pinned to a commit: `actions/checkout` v7.0.1, `actions-rust-lang/setup-rust-toolchain` v2.0.1, `mozilla-actions/sccache-action` v0.0.11, which installs sccache v0.19.0, and `taiki-e/install-action` v2.90.5; the `image` job adds `docker/setup-buildx-action` v4.4.1 and `docker/build-push-action` v7.4.0. The toolchain comes from `rust-toolchain.toml`.
 - `taiki-e/install-action` installs just 1.59.0, cargo-deny 0.20.2, cargo-nextest 0.9.152 and cargo-llvm-cov 0.9.1, each checked against the checksum in its manifest. `fallback: none` makes a tool or a version missing from that manifest fail the step, instead of being downloaded with no checksum. cargo-hakari 0.9.39 and sqlx-cli 0.9.0, which the manifest lacks, are built from their crates.io source with `cargo install --locked`, sqlx-cli with the features `just setup` gives it.
-- Docker Hub limits the pulls of an anonymous address, and a runner shares its address. So the `checks` and `test` jobs, and the load smoke's, first set `mirror.gcr.io`, Google's cache of Docker Hub, as the runner's registry mirror; Docker falls back to Docker Hub when the mirror fails or lacks the image.
+- Docker Hub limits the pulls of an anonymous address, and a runner shares its address. So the `checks`, `test` and `image` jobs, and the load smoke's, first set `mirror.gcr.io`, Google's cache of Docker Hub, as the runner's registry mirror; Docker falls back to Docker Hub when the mirror fails or lacks the image.
 - sccache caches the compiled crates in GitHub's cache. A pull request only reads it; pushes to `develop` and `main` write to it. The cache token stays in the environment of every later step, so a hostile build script could still write to the pull request's own cache: the run on `develop` after the merge is the authoritative result ([ADR-0027](docs/adr/0027-test-tiers-and-coverage.md)).
+- The `image` job keeps its layers in GitHub's cache through Buildx: every run reads it, and only a push to `develop` writes it.
 - CI compiles as `just verify` does: the toolchain action's own cache and its default of denying cargo warnings are off. Each job stops after 20 minutes, and the workflow's token may only read the repository's contents.
 
 ## Where things are
@@ -133,13 +136,15 @@ With the values of `.env.example`, `barras-api` listens on two addresses:
 | `crates/kernel/` | The shared kernel |
 | `crates/bootstrap/` | The start-up both binaries share: configuration, logs, panic hook, runtime, shutdown signal, failures told on standard error |
 | `crates/adapters/` | Adapters: `postgres`, `http`, `realtime`, `redis`, `providers`, `jobs` |
-| `crates/testkit/` | Test-only helpers, among them a Postgres and a Valkey container per test, a websocket client, and the recorded sources of the providers' contract tests |
+| `crates/testkit/` | Test-only helpers, among them a Postgres and a Valkey container per test, plain or over TLS with a test certificate authority, a websocket client, and the recorded sources of the providers' contract tests |
 | `crates/workspace-hack/` | Generated by cargo-hakari; only its `[lints.cargo]` table is written by hand |
 | `crates/xtask/` | The repository checks behind `cargo xtask` |
 | `migrations/` | The SQL migrations, forward-only, which `barras-api migrate` applies |
 | `.sqlx/` | The offline query metadata, written by `just db-prepare` and committed |
 | `openapi.json` | The OpenAPI document of the public API, generated by `just openapi`: the contract with the app |
 | `compose.yaml` | The local Postgres and Valkey, and the one place that names their images |
+| `Dockerfile` | The images of `barras-api` and `barras-ingest`: `docker build --target api --tag barras-api .`, and `--target ingest` for the other |
+| `.dockerignore` | What the image build may read, and nothing else |
 | `sqlx.toml` | sqlx-cli's name for the history table of the migrations |
 | `.env.example` | Every variable the binaries read, with a value that works on a developer machine |
 | `justfile` | Every command |

@@ -43,3 +43,4 @@ When something is not covered: if the decision for an area does not exist, stop 
 | [0033](0033-realtime-gateway-protocol-and-limits.md) | The realtime gateway's protocol, limits and wiring | Accepted |
 | [0034](0034-agent-skills-and-local-quality-tools.md) | Agent skills and local quality tools | Accepted |
 | [0035](0035-the-ingest-foundation.md) | The ingest foundation | Accepted |
+| [0036](0036-tls-to-the-data-stores-and-the-clients-address.md) | TLS to the data stores and the client's address | Accepted |
