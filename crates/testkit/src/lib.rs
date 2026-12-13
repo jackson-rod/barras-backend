@@ -3,7 +3,8 @@
 //!
 //! - containers, for the `int_` and `e2e_` tests, each removed when the test ends:
 //!   [`PostgresContainer`], a throwaway Postgres 18 that one test starts and reads with `psql`
-//!   inside it; [`LoopbackRelay`], a port of this machine that leads to one, or to two in turn, as
+//!   inside it, and that serves TLS alone with a certificate of the test's own
+//!   [`TestAuthority`]; [`LoopbackRelay`], a port of this machine that leads to one, or to two in turn, as
 //!   a relay to another machine would; and [`ValkeyContainer`], a throwaway Valkey 9 without
 //!   persistence that one test starts, reads with `valkey-cli` inside it, can stop and start
 //!   again on the same port, and can freeze. Each comes from the image of its service in
@@ -25,6 +26,7 @@
 //! Valkey.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)] // test support: a step that fails must stop the test that took it
 
+mod authority;
 mod closed_port;
 mod compose;
 mod container;
@@ -39,6 +41,7 @@ mod seed_folder;
 mod valkey;
 mod websocket;
 
+pub use authority::{ServerCertificate, TestAuthority};
 pub use closed_port::closed_port;
 pub use env_file::env_file;
 pub use postgres::{LoopbackRelay, PostgresContainer};

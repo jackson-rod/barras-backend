@@ -19,8 +19,47 @@ setup:
     rustup toolchain install
     cargo install --locked cargo-nextest@0.9.152 cargo-deny@0.20.2 cargo-hakari@0.9.39 cargo-llvm-cov@0.9.1 watchexec-cli@2.8.0
     cargo install --locked sqlx-cli@0.9.0 --no-default-features --features postgres,sqlx-toml
+    just _install-tofu
     lefthook install
     just _quality-tools python -I -c 'from tree_sitter_language_pack import download; download(["rust"])'
+
+# OpenTofu, for infra-check, from its release archive for this machine, refused unless it has the
+# SHA-256 written here, which the release's tofu_1.13.11_SHA256SUMS lists. It goes beside the tools
+# cargo installs, in cargo's bin folder, which is on PATH already. CI installs the same version with
+# its own action.
+_install-tofu:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    version=1.13.11
+    case "$(uname -s) $(uname -m)" in
+        "Darwin arm64") platform=darwin_arm64 sha256=c8ee182ccaef2385133724d5267143aa209908f959abfa90be327348f21d9c4e ;;
+        "Darwin x86_64") platform=darwin_amd64 sha256=d0710fc9792e7a5ff5b4d5e04a60c509c0bcb36cb85dbcb7c762e63a8c64597b ;;
+        "Linux x86_64") platform=linux_amd64 sha256=a1a6709a90d0e83a8ad8108df9a1aeec7e9d33127670e5a4ccbe244125a79e44 ;;
+        "Linux aarch64" | "Linux arm64") platform=linux_arm64 sha256=f161e2190a1b1c743748bc73acb2a0d9f139e01334d10fbf5213ced0cf7484aa ;;
+        *)
+            echo "no OpenTofu archive is pinned for $(uname -s) $(uname -m)" >&2
+            exit 1
+            ;;
+    esac
+    archive="tofu_${version}_${platform}.tar.gz"
+    work="$(mktemp -d)"
+    trap 'rm -rf "$work"' EXIT
+    curl --fail --silent --show-error --location --proto '=https' --output "$work/$archive" \
+        "https://github.com/opentofu/opentofu/releases/download/v${version}/${archive}"
+    if command -v sha256sum >/dev/null; then
+        actual="$(sha256sum "$work/$archive")"
+    else
+        actual="$(shasum -a 256 "$work/$archive")"
+    fi
+    if [[ "${actual%% *}" != "$sha256" ]]; then
+        echo "$archive does not have its pinned SHA-256: nothing was installed" >&2
+        exit 1
+    fi
+    tar -xzf "$work/$archive" -C "$work" tofu
+    bin="${CARGO_HOME:-$HOME/.cargo}/bin"
+    mkdir -p "$bin"
+    install -m 0755 "$work/tofu" "$bin/tofu"
+    "$bin/tofu" version
 
 # Runs barras-api with the variables of .env; restarts it when a Rust source or a Cargo.toml changes
 dev: (_watch "barras-api")
@@ -180,6 +219,39 @@ hakari-check:
     cargo hakari verify
     just _hack-release-graph
 
+# OpenTofu keeps each root's working folder and the providers it downloads under target/tofu/,
+# never in infra/. init reads each root's .terraform.lock.hcl and never rewrites it, so a provider
+# the lock file does not pin, or whose hash it lacks, fails it; it leaves the backend out, so
+# nothing reaches AWS. No file of infra/ names the setting by which the local-database guard knows
+# the Postgres of compose.yaml: a deployed server that carried it would pass for the local one
+# (BAR-12 spec §3.6; ADR-0030).
+
+# Fails on OpenTofu code in infra/ that is unformatted or not valid, on a provider its lock files do not pin, or on infra/ naming the local Postgres's setting
+infra-check:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    found=0
+    # git grep reads the files git tracks or would track, so it skips what .gitignore keeps out: the
+    # .terraform/ folders of an owner's init, whose provider binaries hold the word, and local state.
+    git grep -n --untracked cluster_name -- infra || found=$?
+    case "$found" in
+        0)
+            echo "infra/ names the setting that marks the local Postgres: a deployed server must never carry it" >&2
+            exit 1
+            ;;
+        1) ;;
+        *) exit "$found" ;;
+    esac
+    tofu fmt -check -recursive infra
+    export TF_IN_AUTOMATION=1
+    export TF_PLUGIN_CACHE_DIR="{{justfile_directory()}}/target/tofu/plugin-cache"
+    mkdir -p "$TF_PLUGIN_CACHE_DIR"
+    for root in bootstrap staging; do
+        export TF_DATA_DIR="{{justfile_directory()}}/target/tofu/$root"
+        tofu -chdir="infra/$root" init -backend=false -lockfile=readonly -input=false
+        tofu -chdir="infra/$root" validate
+    done
+
 # Every member depends on crates/workspace-hack, so whatever it holds reaches each member's
 # release build, while hakari unifies the features of test builds too. For each platform of
 # .config/hakari.toml, this compares the crates and features of the release build of just build,
@@ -214,9 +286,11 @@ _hack-release-graph:
         | tar --null -T - -cf - | tar -xf - -C "$copy"
     (cd "$copy" && cargo hakari remove-deps --yes --quiet)
     # One line per crate and set of features; the members, the hack among them, are left out.
+    # --color never: CI sets CARGO_TERM_COLOR=always, under which cargo tree wraps the (*) of a
+    # repeated crate in escape codes that the sed would not strip.
     graph() {
-        (cd "$1" && cargo tree --locked {{release_packages}} --exclude workspace-hack -e normal,build \
-            --target "$2" --prefix none -f '{p} [{f}]') \
+        (cd "$1" && cargo tree --locked --color never {{release_packages}} --exclude workspace-hack \
+            -e normal,build --target "$2" --prefix none -f '{p} [{f}]') \
             | sed 's/ (\*)$//' | awk -v member="($1/" 'index($0, member) == 0' | sort -u
     }
     failed=0
@@ -592,7 +666,9 @@ build:
 
 # In CI's order. check-arch, check-structure, hakari-check, fmt-check and deny compile no
 # member, so they read the workspace before any build script of the change runs: cargo xtask
-# builds only xtask, and cargo metadata and cargo tree run no build script.
+# builds only xtask, and cargo metadata and cargo tree run no build script. infra-check comes
+# after them, since validate starts the providers that infra/'s lock files pin, code the change
+# chooses.
 
 # What CI runs, apart from the branch, commit and pull request checks and the tree check
-verify: check-arch check-structure hakari-check fmt-check deny lint openapi-check db-check test-cov test-doc build
+verify: check-arch check-structure hakari-check fmt-check deny infra-check lint openapi-check db-check test-cov test-doc build

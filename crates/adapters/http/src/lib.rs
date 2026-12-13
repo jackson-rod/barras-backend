@@ -74,9 +74,10 @@
 //! to the app with [`HttpAppBuilder::realtime`], with the schemas of the gateway's frames and
 //! the [`RealtimeDescription`] that the document holds as `x-realtime`. The one call serves the
 //! route at the description's path, through the middleware of every route, and documents it,
-//! so neither comes without the other. Only GET and HEAD reach the route. The server hands
-//! every request its peer's address, which a handler takes as `ConnectInfo<SocketAddr>`, and
-//! `TestClient` hands it the loopback address.
+//! so neither comes without the other. Only GET and HEAD reach the route. Every request is
+//! handed its client's address, which a handler takes as `ConnectInfo<SocketAddr>`: its peer's,
+//! the loopback address through `TestClient`, or behind the proxies of
+//! [`HttpAppBuilder::proxy_hops`] the address their `X-Forwarded-For` gives, with port 0.
 //!
 //! ```
 //! use std::net::SocketAddr;
@@ -158,6 +159,7 @@ pub use metrics::{Metrics, MetricsError};
 // What the test client reads; the metrics layer records it on every build.
 #[cfg(any(test, feature = "testing"))]
 pub use middleware::MatchedRoute;
+pub use middleware::ProxyHops;
 pub use openapi::{COMMON_ERROR_CODES, canonical_json, metadata_problems};
 pub use realtime::{CloseCode, RealtimeChannel, RealtimeDescription};
 pub use router::{Access, ApiRouter};

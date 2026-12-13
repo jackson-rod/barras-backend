@@ -8,10 +8,16 @@ publish.workspace = true
 [dependencies]
 # The websocket client's sending and reading: its socket is a `Sink` and a `Stream`.
 futures-util = { workspace = true, features = ["sink"] }
+# The certificate authority of a test, and the certificates it signs for the servers of its
+# containers.
+rcgen.workspace = true
 # The recordings of the providers' contract tests, read into their types.
 serde = { workspace = true, features = ["derive"] }
 # The JSON lines a binary logs outside `local`, parsed; and the recordings.
 serde_json.workspace = true
+# The authority's certificate in a file of its own, removed with the authority, for a client
+# that reads its root from a path.
+tempfile.workspace = true
 # A Postgres container and a Valkey container per test.
 testcontainers.workspace = true
 # The wait for a Valkey container that starts again, without blocking the runtime the test's

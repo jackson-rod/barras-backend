@@ -79,8 +79,9 @@ impl FromEnvValue for DatabaseUrlValue {
     // What the rule refuses besides a missing part too, so that a URL refused for one of those
     // never seems to meet the line that names it.
     const EXPECTED: &'static str = "a postgres:// URL that names its user, password, host, port \
-                                    and database, without a query string, an IPv6 address in \
-                                    brackets or several hosts";
+                                    and database, without an IPv6 address in brackets or several \
+                                    hosts, and without a query string but sslmode=verify-full \
+                                    and sslrootcert=<absolute path> together";
 
     fn from_env_value(raw: &str) -> Option<Self> {
         // The trait answers only whether the text is a value, so the adapter's reason goes with
@@ -224,6 +225,7 @@ mod tests {
             database_url("db.example"),
             format!("postgres://barras@db.example:5432/barras?password={PASSWORD}"),
             database_url("db.example:5432").replace("postgres://", "mysql://"),
+            format!("{}?sslmode=require", database_url("db.example:5432")),
             format!("not a URL {PASSWORD}"),
         ] {
             let error = IngestConfig::from_env(environment(&[("INGEST_DATABASE_URL", &refused)]))
@@ -232,8 +234,9 @@ mod tests {
             assert_eq!(
                 error.to_string(),
                 "INGEST_DATABASE_URL is not valid: expected a postgres:// URL that names its \
-                 user, password, host, port and database, without a query string, an IPv6 \
-                 address in brackets or several hosts",
+                 user, password, host, port and database, without an IPv6 address in brackets \
+                 or several hosts, and without a query string but sslmode=verify-full and \
+                 sslrootcert=<absolute path> together",
                 "{refused}"
             );
             assert!(!format!("{error:?}").contains("hunter2"), "{refused}");
@@ -246,6 +249,10 @@ mod tests {
             database_url("127.0.0.1:5433"),
             database_url("localhost:5432").replace("postgres://", "postgresql://"),
             database_url("%2Fvar%2Frun%2Fpostgresql:5432"),
+            format!(
+                "{}?sslmode=verify-full&sslrootcert=/etc/barras/root.pem",
+                database_url("db.example:5432")
+            ),
         ] {
             assert!(
                 DatabaseUrlValue::from_env_value(&accepted).is_some(),

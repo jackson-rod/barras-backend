@@ -41,7 +41,8 @@ const COMMON_ANSWERS: [(&str, u16); 9] = [
 ];
 
 /// The peer's address a request sent in process is handed, as the server hands each request
-/// its own: no connection carries it, so it comes from the loopback address, port 0.
+/// its own: no connection carries it, so it comes from the loopback address, port 0. The app's
+/// middleware replaces it with the client's behind proxies, as on a socket.
 const IN_PROCESS_PEER: SocketAddr = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 0);
 
 /// Sends requests to an app in-process, through the whole stack of middleware, and fails the

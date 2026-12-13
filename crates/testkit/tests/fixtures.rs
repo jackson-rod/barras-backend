@@ -1,5 +1,5 @@
-//! The fixtures that need no container: a folder of seed files that a test writes, and a port of
-//! this machine where nothing listens.
+//! The fixtures that need no container: a folder of seed files that a test writes, a port of this
+//! machine where nothing listens, and a certificate authority of the test's own.
 #![allow(clippy::unwrap_used, clippy::expect_used)] // an integration test: a step that fails must fail the test
 
 use std::fs;
@@ -7,7 +7,10 @@ use std::io;
 use std::net::{Ipv4Addr, TcpStream};
 use std::path::Path;
 
-use barras_testkit::{SeedFolder, closed_port};
+use barras_testkit::{SeedFolder, TestAuthority, closed_port};
+
+const CERTIFICATE: &str = "-----BEGIN CERTIFICATE-----";
+const PRIVATE_KEY: &str = "-----BEGIN PRIVATE KEY-----";
 
 #[test]
 fn a_seed_folder_holds_what_the_test_writes_and_goes_away_with_its_value() {
@@ -53,4 +56,43 @@ fn nothing_answers_at_a_closed_port() {
     let refused = TcpStream::connect((Ipv4Addr::LOCALHOST, closed_port())).unwrap_err();
 
     assert_eq!(refused.kind(), io::ErrorKind::ConnectionRefused);
+}
+
+#[test]
+fn an_authority_writes_its_certificate_to_a_file_it_removes_when_dropped() {
+    let authority = TestAuthority::new(env!("CARGO_TARGET_TMPDIR"));
+    let path = authority.root_path().to_owned();
+
+    assert!(path.is_absolute(), "{}", path.display());
+    assert_eq!(path.parent(), Some(Path::new(env!("CARGO_TARGET_TMPDIR"))));
+    assert!(fs::read_to_string(&path).unwrap().starts_with(CERTIFICATE));
+
+    drop(authority);
+
+    assert!(!path.exists(), "{}", path.display());
+}
+
+#[test]
+fn each_authority_has_a_file_and_a_certificate_of_its_own() {
+    let first = TestAuthority::new(env!("CARGO_TARGET_TMPDIR"));
+    let second = TestAuthority::new(env!("CARGO_TARGET_TMPDIR"));
+
+    assert_ne!(first.root_path(), second.root_path());
+    assert_ne!(
+        fs::read_to_string(first.root_path()).unwrap(),
+        fs::read_to_string(second.root_path()).unwrap()
+    );
+}
+
+#[test]
+fn a_server_certificate_comes_with_its_private_key() {
+    let authority = TestAuthority::new(env!("CARGO_TARGET_TMPDIR"));
+
+    for server in [
+        authority.server_certificate(),
+        authority.server_certificate_for("db.example"),
+    ] {
+        assert!(server.certificate_pem().starts_with(CERTIFICATE));
+        assert!(server.key_pem().starts_with(PRIVATE_KEY));
+    }
 }

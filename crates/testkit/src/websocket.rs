@@ -9,7 +9,8 @@ use futures_util::{SinkExt, StreamExt};
 use serde_json::Value;
 use tokio::net::TcpStream;
 use tokio::time::{Instant, timeout_at};
-use tokio_tungstenite::tungstenite::http::Response;
+use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+use tokio_tungstenite::tungstenite::http::{HeaderName, HeaderValue, Response};
 use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
 use tokio_tungstenite::tungstenite::protocol::frame::coding::{CloseCode, Data, OpCode};
 use tokio_tungstenite::tungstenite::protocol::frame::{CloseFrame, Frame};
@@ -98,9 +99,28 @@ impl WebSocketClient {
     /// Opens a connection to `url`, or says why it did not upgrade, the server's answer
     /// included when it refused.
     pub async fn try_connect(url: &str) -> Result<Self, ConnectError> {
+        Self::try_connect_with_headers(url, &[]).await
+    }
+
+    /// Opens a connection to `url` with `headers` added to the handshake's request, as a proxy
+    /// adds `X-Forwarded-For`, or says why it did not upgrade.
+    pub async fn try_connect_with_headers(
+        url: &str,
+        headers: &[(&str, &str)],
+    ) -> Result<Self, ConnectError> {
+        let mut request = url
+            .into_client_request()
+            .map_err(|error| ConnectError::Failed(error.to_string()))?;
+        for &(name, value) in headers {
+            let name = HeaderName::from_bytes(name.as_bytes())
+                .map_err(|error| ConnectError::Failed(error.to_string()))?;
+            let value = HeaderValue::from_str(value)
+                .map_err(|error| ConnectError::Failed(error.to_string()))?;
+            request.headers_mut().append(name, value);
+        }
         let config = WebSocketConfig::default().read_buffer_size(READ_BUFFER);
         // Without Nagle's delay, so that a frame a test sends leaves at once.
-        match tokio_tungstenite::connect_async_with_config(url, Some(config), true).await {
+        match tokio_tungstenite::connect_async_with_config(request, Some(config), true).await {
             Ok((socket, _)) => Ok(Self { socket }),
             Err(Error::Http(response)) => Err(ConnectError::Refused(Refusal::of(*response))),
             Err(error) => Err(ConnectError::Failed(error.to_string())),

@@ -69,6 +69,27 @@ jobs:
       # which sqlx-cli refuses to run beside the repository's sqlx.toml.
       - name: Install sqlx-cli
         run: cargo install --locked sqlx-cli@0.9.0 --no-default-features --features postgres,sqlx-toml
+      # For `just infra-check`: the version `just setup` installs, its archive refused
+      # unless it has one of these SHA-256s, the release's own for the Linux zips. The
+      # wrapper is off, so that tofu's exit code and output reach the recipe unchanged.
+      - name: Install OpenTofu
+        uses: opentofu/setup-opentofu@a1320f892987e89d278cc92dc5adc984fb93aca4 # v2.0.2
+        with:
+          tofu_version: 1.13.11
+          tofu_wrapper: "false"
+          checksums: |
+            3bbd03884e96daa05e11c94ae3d785ba4506d945993c636868eb9b847e3298ba
+            9ac9aba534832edfa9d667a818841374ec04c3355dd22d746fc3ca66a50f4c6a
+      # The providers `just infra-check` downloads, kept under target/ as the recipe
+      # keeps them. Read on every run, written only by a push (the last step), as the
+      # sccache cache is. tofu checks each provider it takes from here against the
+      # hashes of the lock files, so a provider that differs fails the check.
+      - name: Restore the OpenTofu providers
+        id: providers
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: target/tofu/plugin-cache
+          key: opentofu-providers-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('infra/bootstrap/.terraform.lock.hcl', 'infra/staging/.terraform.lock.hcl') }}
       # Docker Hub limits the pulls of an anonymous address, and a runner shares its
       # address. So the runner's Docker pulls every Docker Hub image through
       # mirror.gcr.io, Google's cache of Docker Hub, which sets no such limit: dockerd
@@ -78,9 +99,9 @@ jobs:
       # pull, so that every pull of the job goes through the mirror. A daemon that
       # ignored the file would pull from Docker Hub with nothing to show it until a
       # pull hit the limit, so the step fails unless dockerd lists the mirror after
-      # the restart; it writes each one with a trailing slash. The checks and test
-      # jobs of ci.yml and the job of load-smoke.yml run this same step: keep the
-      # three copies identical.
+      # the restart; it writes each one with a trailing slash. The checks, test and
+      # image jobs of ci.yml, the job of deploy-staging.yml and the job of
+      # load-smoke.yml run this same step: keep the five copies identical.
       - name: Pull Docker Hub images through mirror.gcr.io
         env:
           MIRROR: https://mirror.gcr.io
@@ -152,7 +173,16 @@ jobs:
         run: |
           printf '%s\n\n%s\n' "$PR_TITLE" "$PR_BODY" > "$RUNNER_TEMP/pull-request.txt"
           cargo xtask check-pr "$RUNNER_TEMP/pull-request.txt"
-      # The steps that compile the members, and so run their build scripts, come last.
+      # The steps that run code the change chooses come last: validate starts the
+      # providers the lock files pin, and the steps after it compile the members, and
+      # so run their build scripts.
+      #
+      # tofu fmt and validate on both roots of infra/, with no account and no
+      # backend; init downloads the providers, unless the cache above holds them.
+      - name: Infrastructure code
+        id: infra-check
+        if: ${{ !cancelled() }}
+        run: just infra-check
       - name: Lint
         if: ${{ !cancelled() }}
         run: just lint
@@ -182,6 +212,15 @@ jobs:
             printf 'The steps above changed the tree:\n%s\n' "$changes"
             exit 1
           fi
+      # Only a push writes the providers' cache, after every check, never a pull
+      # request, and only the providers of an infra-check that passed, when the
+      # restore found no entry for the lock files.
+      - name: Save the OpenTofu providers
+        if: ${{ !cancelled() && github.event_name == 'push' && steps.infra-check.outcome == 'success' && steps.providers.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: target/tofu/plugin-cache
+          key: opentofu-providers-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('infra/bootstrap/.terraform.lock.hcl', 'infra/staging/.terraform.lock.hcl') }}
 
   test:
     runs-on: ubuntu-latest
@@ -212,9 +251,9 @@ jobs:
       # pull, so that every pull of the job goes through the mirror. A daemon that
       # ignored the file would pull from Docker Hub with nothing to show it until a
       # pull hit the limit, so the step fails unless dockerd lists the mirror after
-      # the restart; it writes each one with a trailing slash. The checks and test
-      # jobs of ci.yml and the job of load-smoke.yml run this same step: keep the
-      # three copies identical.
+      # the restart; it writes each one with a trailing slash. The checks, test and
+      # image jobs of ci.yml, the job of deploy-staging.yml and the job of
+      # load-smoke.yml run this same step: keep the five copies identical.
       - name: Pull Docker Hub images through mirror.gcr.io
         env:
           MIRROR: https://mirror.gcr.io
@@ -300,3 +339,136 @@ jobs:
             printf 'The steps above changed the tree:\n%s\n' "$changes"
             exit 1
           fi
+
+  # The images of barras-api and barras-ingest, from the Dockerfile, on arm64 like the tasks
+  # that run them, each started once. Nothing is pushed.
+  image:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Docker Hub limits the pulls of an anonymous address, and a runner shares its
+      # address. So the runner's Docker pulls every Docker Hub image through
+      # mirror.gcr.io, Google's cache of Docker Hub, which sets no such limit: dockerd
+      # reads `registry-mirrors` from /etc/docker/daemon.json when it starts, and falls
+      # back to Docker Hub itself whenever the mirror fails or lacks the image. The
+      # settings the runner's image already keeps in that file stay. Done before any
+      # pull, so that every pull of the job goes through the mirror. A daemon that
+      # ignored the file would pull from Docker Hub with nothing to show it until a
+      # pull hit the limit, so the step fails unless dockerd lists the mirror after
+      # the restart; it writes each one with a trailing slash. The checks, test and
+      # image jobs of ci.yml, the job of deploy-staging.yml and the job of
+      # load-smoke.yml run this same step: keep the five copies identical.
+      - name: Pull Docker Hub images through mirror.gcr.io
+        env:
+          MIRROR: https://mirror.gcr.io
+        run: |
+          daemon=/etc/docker/daemon.json
+          settings='{}'
+          if [ -s "$daemon" ]; then settings="$(sudo cat "$daemon")"; fi
+          jq --arg mirror "$MIRROR" '."registry-mirrors" = [$mirror]' <<< "$settings" > "$RUNNER_TEMP/daemon.json"
+          sudo install --mode=0644 "$RUNNER_TEMP/daemon.json" "$daemon"
+          sudo systemctl restart docker
+          mirrors="$(docker info --format '{{json .RegistryConfig.Mirrors}}')"
+          echo "registry mirrors: $mirrors"
+          if ! jq --exit-status --arg mirror "$MIRROR" 'any(.[]?; rtrimstr("/") == $mirror)' <<< "$mirrors" > /dev/null; then
+            echo "dockerd does not list $MIRROR among its registry mirrors after the restart" >&2
+            exit 1
+          fi
+      # A builder whose BuildKit runs in a container, the driver that can write the GitHub
+      # Actions cache. dockerd pulls its image, through the mirror set above. BuildKit pulls
+      # the Dockerfile's base images itself and reads no daemon.json, so its own configuration
+      # sends its Docker Hub pulls, the Rust image's, through the same mirror; it too falls back
+      # to Docker Hub when the mirror fails. The distroless image comes from gcr.io, which sets
+      # no such limit. BuildKit is pinned by the digest of its tag's multi-platform index: to
+      # refresh it, take the newest release of moby/buildkit and the digest that
+      # `docker buildx imagetools inspect moby/buildkit:<version>` prints first.
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with:
+          driver-opts: image=moby/buildkit:v0.35.2@sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c
+          buildkitd-config-inline: |
+            [registry."docker.io"]
+              mirrors = ["mirror.gcr.io"]
+      # Each build reads the GitHub Actions cache, and only a push to develop writes it, every
+      # stage of its build (BAR-12 spec §3.11). As with sccache above, a pull request's run
+      # never writes what later runs read. Unlike sccache, a push to main writes nothing; it
+      # cannot read develop's cache either, main being the default branch, so it builds cold.
+      # `mode=max` keeps every stage, the dependencies' layer of cargo-chef among them, not
+      # only the final image's. Each target has its own scope, so that one's export does not
+      # replace the other's; they share the layers they have in common. A cache that cannot be
+      # written fails no build. The second build takes the builder stage the first left in the
+      # builder. `load` puts each image in dockerd, for the steps below.
+      - name: Build the api image
+        id: api
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          target: api
+          tags: barras-api:ci
+          load: true
+          provenance: false
+          cache-from: type=gha,scope=image-api
+          cache-to: ${{ github.event_name == 'push' && github.ref == 'refs/heads/develop' && 'type=gha,scope=image-api,mode=max,ignore-error=true' || '' }}
+      - name: Build the ingest image
+        id: ingest
+        if: ${{ !cancelled() }}
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          target: ingest
+          tags: barras-ingest:ci
+          load: true
+          provenance: false
+          cache-from: type=gha,scope=image-ingest
+          cache-to: ${{ github.event_name == 'push' && github.ref == 'refs/heads/develop' && 'type=gha,scope=image-ingest,mode=max,ignore-error=true' || '' }}
+      # The binary of the api image runs, and the code it was built from generates the
+      # committed document.
+      - name: The api image checks openapi.json
+        if: ${{ !cancelled() && steps.api.outcome == 'success' }}
+        run: docker run --rm --network none --volume "$PWD/openapi.json:/openapi.json:ro" barras-api:ci openapi --check /openapi.json
+      # The binary of the ingest image runs: given no environment, it names the variables it
+      # lacks and exits non-zero. Docker's own failures, 125 to 127, do not count.
+      - name: The ingest image refuses an empty environment
+        if: ${{ !cancelled() && steps.ingest.outcome == 'success' }}
+        run: |
+          status=0
+          output="$(docker run --rm --network none barras-ingest:ci 2>&1)" || status=$?
+          printf '%s\n' "$output"
+          if [ "$status" -eq 0 ] || [ "$status" -ge 125 ]; then
+            echo "barras-ingest exited $status with no environment, not its own failure" >&2
+            exit 1
+          fi
+          if ! grep --quiet --fixed-strings INGEST_DATABASE_URL <<< "$output"; then
+            echo "barras-ingest named no INGEST_DATABASE_URL" >&2
+            exit 1
+          fi
+      # Distroless has no shell and no `id`, so the image's configuration says who runs it:
+      # nonroot, 65532, as the Dockerfile sets.
+      - name: Both images run as nonroot
+        if: ${{ !cancelled() && steps.api.outcome == 'success' && steps.ingest.outcome == 'success' }}
+        run: |
+          status=0
+          for image in barras-api:ci barras-ingest:ci; do
+            user="$(docker inspect --format '{{.Config.User}}' "$image")"
+            echo "$image runs as $user"
+            if [ "$user" != "65532:65532" ]; then
+              echo "$image runs as '$user', not nonroot (65532:65532)" >&2
+              status=1
+            fi
+          done
+          exit "$status"
+
+  # Staging, on a push to develop once the four jobs above pass: .github/workflows/deploy-staging.yml,
+  # whose deploy job runs in the environment staging. Off until the repository variable
+  # STAGING_DEPLOY is `on`, which the owner sets once staging exists. A called workflow can take
+  # no permission its caller lacks, so this job grants the OIDC token that the deploy job alone
+  # asks for.
+  deploy-staging:
+    needs: [checks, test, build, image]
+    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/develop' && vars.STAGING_DEPLOY == 'on' }}
+    permissions:
+      contents: read
+      id-token: write
+    uses: ./.github/workflows/deploy-staging.yml

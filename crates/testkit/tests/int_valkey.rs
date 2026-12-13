@@ -1,11 +1,11 @@
 //! The Valkey container of a test, checked through the Docker command line and `valkey-cli`
 //! inside it: where it listens, how it runs, that it can stop and start again on the same port,
-//! and that it goes away with the test.
+//! that it can serve TLS alone, and that it goes away with the test.
 #![allow(clippy::unwrap_used, clippy::expect_used)] // an integration test: a step that fails must fail the test
 
 use std::process::Command;
 
-use barras_testkit::ValkeyContainer;
+use barras_testkit::{TestAuthority, ValkeyContainer};
 
 /// What `docker` printed, trimmed; the test fails when the command does.
 fn docker(args: &[&str]) -> String {
@@ -43,6 +43,46 @@ async fn a_container_serves_valkey_on_a_loopback_port_without_persistence() {
         container.cli(&["CONFIG", "GET", "appendonly"]),
         "appendonly\nno"
     );
+}
+
+/// What `valkey-cli`, run inside `container` with `args`, printed on standard output when it
+/// succeeded, or on standard error when it failed.
+fn valkey_cli(container: &ValkeyContainer, args: &[&str]) -> Result<String, String> {
+    let output = Command::new("docker")
+        .args(["exec", container.id(), "valkey-cli"])
+        .args(args)
+        .output()
+        .unwrap();
+    let printed = |bytes: Vec<u8>| String::from_utf8(bytes).unwrap().trim().to_owned();
+    if output.status.success() {
+        Ok(printed(output.stdout))
+    } else {
+        Err(printed(output.stderr))
+    }
+}
+
+#[tokio::test]
+async fn a_tls_container_serves_its_certificate_alone_and_refuses_plaintext() {
+    let authority = TestAuthority::new(env!("CARGO_TARGET_TMPDIR"));
+    let container = ValkeyContainer::start_tls(&authority.server_certificate()).await;
+
+    let published = docker(&["port", container.id(), "6379/tcp"]);
+    assert_eq!(container.url(), format!("rediss://{published}"));
+    assert_eq!(published.lines().count(), 1, "{published}");
+    assert_eq!(container.cli(&["PING"]), "PONG");
+    assert_eq!(
+        container.cli(&["CONFIG", "GET", "tls-auth-clients"]),
+        "tls-auth-clients\nno"
+    );
+    assert_eq!(container.cli(&["CONFIG", "GET", "save"]), "save");
+    // The server's certificate chains to the test's authority and names the address.
+    let root = format!("{}:/tmp/root.pem", container.id());
+    docker(&["cp", authority.root_path().to_str().unwrap(), &root]);
+    assert_eq!(
+        valkey_cli(&container, &["--tls", "--cacert", "/tmp/root.pem", "PING"]),
+        Ok("PONG".to_owned())
+    );
+    assert!(valkey_cli(&container, &["PING"]).is_err());
 }
 
 #[tokio::test]

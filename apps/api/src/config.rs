@@ -5,6 +5,7 @@
 use std::net::SocketAddr;
 use std::num::NonZeroU32;
 
+use barras_adapter_http::ProxyHops;
 use barras_adapter_postgres::DatabaseUrl;
 use barras_adapter_redis::ValkeyUrl;
 use barras_bootstrap::{AppEnv, ConfigError, Environment, FromEnvValue, LogLevel, Secret};
@@ -17,6 +18,7 @@ const API_DATABASE_URL: &str = "API_DATABASE_URL";
 const API_DATABASE_READ_URL: &str = "API_DATABASE_READ_URL";
 const API_DATABASE_POOL_SIZE: &str = "API_DATABASE_POOL_SIZE";
 const API_VALKEY_URL: &str = "API_VALKEY_URL";
+const API_PROXY_HOPS: &str = "API_PROXY_HOPS";
 
 /// Every setting of the binary. Each one is required: a default in code would be a second
 /// place where the configuration lives. Its `Debug` shows no URL, since each may hold a
@@ -40,6 +42,9 @@ pub struct ApiConfig {
     /// Valkey, which the realtime gateway runs on (BAR-5 spec §5): a deployed one may ask for a
     /// password.
     pub valkey_url: Secret<ValkeyUrlValue>,
+    /// The proxies in front of the public port, by whose `X-Forwarded-For` the limit on upgrades
+    /// counts the client rather than the load balancer (BAR-12 spec §3.5): 0 locally.
+    pub proxy_hops: ProxyHopsValue,
 }
 
 impl ApiConfig {
@@ -53,6 +58,7 @@ impl ApiConfig {
         API_DATABASE_READ_URL,
         API_DATABASE_POOL_SIZE,
         API_VALKEY_URL,
+        API_PROXY_HOPS,
     ];
 
     /// The configuration `env` holds, or every variable that is missing or not valid, at once.
@@ -65,6 +71,7 @@ impl ApiConfig {
         let database_read_url = env.required(API_DATABASE_READ_URL);
         let database_pool_size = env.required(API_DATABASE_POOL_SIZE);
         let valkey_url = env.required(API_VALKEY_URL);
+        let proxy_hops = env.required(API_PROXY_HOPS);
         let config = (|| {
             Some(Self {
                 env: app_env?,
@@ -75,6 +82,7 @@ impl ApiConfig {
                 database_read_url: database_read_url?,
                 database_pool_size: database_pool_size?,
                 valkey_url: valkey_url?,
+                proxy_hops: proxy_hops?,
             })
         })();
         env.finish(config)
@@ -146,8 +154,9 @@ impl FromEnvValue for DatabaseUrlValue {
     // What the rule refuses besides a missing part too, so that a URL refused for one of those
     // never seems to meet the line that names it.
     const EXPECTED: &'static str = "a postgres:// URL that names its user, password, host, port \
-                                    and database, without a query string, an IPv6 address in \
-                                    brackets or several hosts";
+                                    and database, without an IPv6 address in brackets or several \
+                                    hosts, and without a query string but sslmode=verify-full \
+                                    and sslrootcert=<absolute path> together";
 
     fn from_env_value(raw: &str) -> Option<Self> {
         // The trait answers only whether the text is a value, so the adapter's reason goes with
@@ -158,8 +167,10 @@ impl FromEnvValue for DatabaseUrlValue {
 
 /// A Valkey URL read from a variable, as the Valkey adapter's rule accepts it (BAR-5 spec §5): it
 /// names its host and its port, and carries no query string, through which the driver would take
-/// settings the client sets itself. `rediss://`, with TLS, waits for BAR-12. The rule is the
-/// adapter's and the trait the start-up crate's, so a type of the binary joins the two.
+/// settings the client sets itself, and no fragment, through which it would leave the server's
+/// certificate unchecked. A `rediss://` one connects over TLS and verifies the server against the
+/// system's roots (BAR-12 spec §3.7). The rule is the adapter's and the trait the start-up
+/// crate's, so a type of the binary joins the two.
 ///
 /// It keeps the adapter's URL, never the text it was read from, and has no `Debug`: both may hold
 /// the password.
@@ -173,14 +184,39 @@ impl ValkeyUrlValue {
 }
 
 impl FromEnvValue for ValkeyUrlValue {
-    // The scheme it refuses too, so that a URL with TLS never seems to meet the line.
-    const EXPECTED: &'static str = "a redis:// URL, not rediss://, that names its host and port, \
-                                    without a query string";
+    const EXPECTED: &'static str = "a redis:// or rediss:// URL that names its host and port, \
+                                    without a query string or a fragment";
 
     fn from_env_value(raw: &str) -> Option<Self> {
         // As for a database URL: the adapter's reason stays out of the line, which names the
         // variable and what a value must look like.
         ValkeyUrl::parse(raw).ok().map(Self)
+    }
+}
+
+/// The number of proxies in front of the public port, read from a variable, as the HTTP adapter's
+/// rule accepts it. The rule is the adapter's and the trait the start-up crate's, so a type of the
+/// binary joins the two.
+#[derive(Debug)]
+pub struct ProxyHopsValue(ProxyHops);
+
+impl ProxyHopsValue {
+    /// The number, for the adapter.
+    pub fn get(&self) -> ProxyHops {
+        self.0
+    }
+}
+
+impl FromEnvValue for ProxyHopsValue {
+    const EXPECTED: &'static str = "a whole number from 0 to 8";
+
+    fn from_env_value(raw: &str) -> Option<Self> {
+        // Digits alone: Rust's parse takes a leading `+` too, which no whole number is written with.
+        if !raw.bytes().all(|byte| byte.is_ascii_digit()) {
+            return None;
+        }
+        let hops = raw.parse().ok()?;
+        ProxyHops::new(hops).map(Self)
     }
 }
 
@@ -215,6 +251,11 @@ mod tests {
 
     /// A whole configuration, every value valid, with `changed` over it.
     fn environment(changed: &[(&'static str, &str)]) -> Environment {
+        Environment::from_pairs(pairs(changed))
+    }
+
+    /// The variables of a whole configuration, every value valid, with `changed` after them.
+    fn pairs(changed: &[(&'static str, &str)]) -> Vec<(&'static str, String)> {
         let primary = database_url("127.0.0.1:5433");
         let replica = database_url("replica.example:5432");
         let valkey = valkey_url("valkey.example:6379");
@@ -227,17 +268,17 @@ mod tests {
             ("API_DATABASE_READ_URL", replica.as_str()),
             ("API_DATABASE_POOL_SIZE", "12"),
             ("API_VALKEY_URL", valkey.as_str()),
+            ("API_PROXY_HOPS", "1"),
         ];
-        let pairs: Vec<(&str, String)> = valid
+        valid
             .iter()
             .chain(changed)
             .map(|&(name, value)| (name, value.to_owned()))
-            .collect();
-        Environment::from_pairs(pairs)
+            .collect()
     }
 
     #[test]
-    fn the_eight_variables_are_read_into_their_types() {
+    fn the_nine_variables_are_read_into_their_types() {
         let config = ApiConfig::from_env(environment(&[])).unwrap();
 
         assert_eq!(config.env, AppEnv::Staging);
@@ -245,6 +286,7 @@ mod tests {
         assert_eq!(config.bind_addr, address("127.0.0.1:8080"));
         assert_eq!(config.internal_bind_addr, address("[::1]:9080"));
         assert_eq!(config.database_pool_size.get(), 12);
+        assert_eq!(config.proxy_hops.get(), ProxyHops::new(1).unwrap());
     }
 
     #[test]
@@ -283,6 +325,7 @@ mod tests {
                 "API_DATABASE_READ_URL",
                 "API_DATABASE_POOL_SIZE",
                 "API_VALKEY_URL",
+                "API_PROXY_HOPS",
             ]
         );
     }
@@ -322,6 +365,10 @@ mod tests {
             database_url("127.0.0.1"),
             format!("postgres://barras@127.0.0.1:5433/barras?password={PASSWORD}"),
             format!("{}?sslmode=disable", database_url("127.0.0.1:5433")),
+            format!(
+                "{}?sslmode=verify-full&sslrootcert=root.pem",
+                database_url("127.0.0.1:5433")
+            ),
             database_url("127.0.0.1:5433").replace("postgres://", "mysql://"),
             database_url("[::1]:5433"),
             database_url("127.0.0.1,10.0.0.1:5433"),
@@ -333,8 +380,9 @@ mod tests {
             assert_eq!(
                 error.to_string(),
                 "API_DATABASE_URL is not valid: expected a postgres:// URL that names its user, \
-                 password, host, port and database, without a query string, an IPv6 address in \
-                 brackets or several hosts",
+                 password, host, port and database, without an IPv6 address in brackets or \
+                 several hosts, and without a query string but sslmode=verify-full and \
+                 sslrootcert=<absolute path> together",
                 "{refused}"
             );
             assert!(!format!("{error:?}").contains("hunter2"), "{refused}");
@@ -345,12 +393,21 @@ mod tests {
     fn a_valkey_url_the_adapter_refuses_is_named_with_what_is_expected_and_never_shown() {
         // The adapter's rule refuses each one for a reason of its own; the line is the same.
         for refused in [
-            valkey_url("127.0.0.1:6380").replace("redis://", "rediss://"),
+            format!(
+                "{}#insecure",
+                valkey_url("127.0.0.1:6380").replace("redis://", "rediss://")
+            ),
+            format!(
+                "{}#",
+                valkey_url("127.0.0.1:6380").replace("redis://", "rediss://")
+            ),
+            format!("rediss://127.0.0.1:6380#{PASSWORD}"),
             valkey_url("127.0.0.1"),
             format!("{}?protocol=resp2", valkey_url("127.0.0.1:6380")),
             format!("{}/?", valkey_url("127.0.0.1:6380")),
             format!("redis://127.0.0.1:6380?password={PASSWORD}"),
             valkey_url("127.0.0.1:6380").replace("redis://", "valkey://"),
+            valkey_url("127.0.0.1:6380").replace("redis://", "valkeys://"),
             format!("not a URL {PASSWORD}"),
         ] {
             let error =
@@ -358,11 +415,57 @@ mod tests {
 
             assert_eq!(
                 error.to_string(),
-                "API_VALKEY_URL is not valid: expected a redis:// URL, not rediss://, that names \
-                 its host and port, without a query string",
+                "API_VALKEY_URL is not valid: expected a redis:// or rediss:// URL that names its \
+                 host and port, without a query string or a fragment",
                 "{refused}"
             );
             assert!(!format!("{error:?}").contains("hunter2"), "{refused}");
+        }
+    }
+
+    #[test]
+    fn a_count_of_proxies_from_0_to_8_is_read() {
+        for hops in 0..=8u8 {
+            let config =
+                ApiConfig::from_env(environment(&[("API_PROXY_HOPS", &hops.to_string())])).unwrap();
+
+            assert_eq!(config.proxy_hops.get(), ProxyHops::new(hops).unwrap());
+        }
+    }
+
+    #[test]
+    fn a_count_of_proxies_that_is_not_a_whole_number_from_0_to_8_is_named_and_never_shown() {
+        for refused in [
+            "9", "10", "256", "-1", "+1", " 1", "1 ", "1.0", "1e0", "0x1", "one", PASSWORD,
+        ] {
+            let error =
+                ApiConfig::from_env(environment(&[("API_PROXY_HOPS", refused)])).unwrap_err();
+
+            assert_eq!(
+                error.to_string(),
+                "API_PROXY_HOPS is not valid: expected a whole number from 0 to 8",
+                "{refused}"
+            );
+            assert!(!format!("{error:?}").contains("hunter2"), "{refused}");
+        }
+    }
+
+    #[test]
+    fn a_count_of_proxies_left_out_or_empty_is_missing() {
+        let empty = environment(&[("API_PROXY_HOPS", "")]);
+        let left_out = Environment::from_pairs(
+            pairs(&[])
+                .into_iter()
+                .filter(|&(name, _)| name != "API_PROXY_HOPS"),
+        );
+
+        for env in [empty, left_out] {
+            let error = ApiConfig::from_env(env).unwrap_err();
+
+            assert_eq!(
+                error.to_string(),
+                "API_PROXY_HOPS is missing: expected a whole number from 0 to 8"
+            );
         }
     }
 
@@ -373,6 +476,8 @@ mod tests {
             valkey_url("valkey.example:6379"),
             format!("{}/2", valkey_url("valkey.example:6379")),
             "redis://[::1]:6380".to_owned(),
+            "rediss://valkey.example:6380".to_owned(),
+            valkey_url("valkey.example:6380").replace("redis://", "rediss://"),
         ] {
             assert!(
                 ValkeyUrlValue::from_env_value(&accepted).is_some(),
@@ -395,6 +500,10 @@ mod tests {
             database_url("localhost:5432").replace("postgres://", "postgresql://"),
             database_url("db.example.com:5432"),
             database_url("%2Fvar%2Frun%2Fpostgresql:5432"),
+            format!(
+                "{}?sslmode=verify-full&sslrootcert=/etc/barras/root.pem",
+                database_url("db.example.com:5432")
+            ),
         ] {
             assert!(
                 DatabaseUrlValue::from_env_value(&accepted).is_some(),

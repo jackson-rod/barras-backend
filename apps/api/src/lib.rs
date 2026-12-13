@@ -21,7 +21,7 @@ use std::time::Duration;
 
 use barras_adapter_http::{
     BuildError, Criticality, HealthProbe, HttpApp, HttpAppBuilder, Listener, Metrics, MetricsError,
-    ServeError, ServiceInfo, bind, serve_api,
+    ProxyHops, ServeError, ServiceInfo, bind, serve_api,
 };
 use barras_adapter_postgres::Pools;
 use barras_adapter_realtime::{ConnectLimiter, EventFeed, Gateway};
@@ -32,7 +32,9 @@ use tokio::sync::oneshot;
 
 use crate::realtime::Realtime;
 
-pub use config::{ApiConfig, DatabaseUrlValue, LocalDatabaseConfig, MigrateConfig, ValkeyUrlValue};
+pub use config::{
+    ApiConfig, DatabaseUrlValue, LocalDatabaseConfig, MigrateConfig, ProxyHopsValue, ValkeyUrlValue,
+};
 
 /// The binary as it names itself in its metrics, on its internal port and to Postgres.
 const SERVICE: ServiceInfo = ServiceInfo {
@@ -47,7 +49,8 @@ const CLOSE_LIMIT: Duration = Duration::from_secs(10);
 
 /// What the wiring takes from outside the app: the registry its metrics go to, a probe for each
 /// dependency it reports on, who access tokens belong to, the Valkey the realtime gateway runs
-/// on, and, for the load smoke alone, a limit on connections of its own.
+/// on, the proxies in front of it, and, for the load smoke alone, a limit on connections of its
+/// own.
 pub struct Dependencies {
     pub metrics: Metrics,
     pub probes: Vec<HealthProbe>,
@@ -62,12 +65,15 @@ pub struct Dependencies {
     /// on the node alone, 30 a minute too (BAR-5 spec §6.1). `None` in the binary. The load
     /// smoke, whose every socket comes from `127.0.0.1`, hands in one that lets them all in.
     pub connect_limiter: Option<Arc<dyn ConnectLimiter>>,
+    /// The proxies in front of the public port, whose `X-Forwarded-For` gives the client's
+    /// address, by which the limit on upgrades counts (BAR-12 spec §3.5).
+    pub proxy_hops: ProxyHops,
 }
 
 impl Dependencies {
     /// What the wiring needs when nothing is served, as for the OpenAPI document: metrics of its
-    /// own, no probe, a verifier that refuses every token, no Valkey, so no runtime either, and
-    /// the limit on connections the wiring builds.
+    /// own, no probe, a verifier that refuses every token, no Valkey, so no runtime either, the
+    /// limit on connections the wiring builds, and no proxy.
     pub fn offline() -> Result<Self, MetricsError> {
         Ok(Self {
             metrics: Metrics::new(SERVICE)?,
@@ -75,6 +81,7 @@ impl Dependencies {
             verifier: Arc::new(RefuseEveryToken),
             valkey: None,
             connect_limiter: None,
+            proxy_hops: ProxyHops::NONE,
         })
     }
 }
@@ -106,6 +113,7 @@ pub fn build_app(dependencies: Dependencies) -> Result<App, RunError> {
         verifier,
         valkey,
         connect_limiter,
+        proxy_hops,
     } = dependencies;
     let Realtime { mut ports, feed } = match &valkey {
         Some(valkey) => Realtime::on(valkey, verifier).map_err(RunError::Gateway)?,
@@ -119,7 +127,10 @@ pub fn build_app(dependencies: Dependencies) -> Result<App, RunError> {
         .map_err(|error| RunError::Gateway(Box::new(error)))?;
     let http = probes
         .into_iter()
-        .fold(HttpApp::builder(metrics), HttpAppBuilder::probe)
+        .fold(
+            HttpApp::builder(metrics).proxy_hops(proxy_hops),
+            HttpAppBuilder::probe,
+        )
         .realtime(
             gateway.route(),
             barras_adapter_realtime::schemas(),
@@ -169,6 +180,7 @@ pub async fn run(config: ApiConfig) -> Result<(), RunError> {
         verifier: Arc::new(RefuseEveryToken),
         valkey: Some(valkey),
         connect_limiter: None,
+        proxy_hops: config.proxy_hops.get(),
     };
     let served = listen(dependencies, config.bind_addr, config.internal_bind_addr).await;
     // Whatever ended the serving, so that Postgres sees each connection end rather than the

@@ -34,8 +34,9 @@ const PASSWORD: &str = "hunter2-secret";
 
 /// What a database URL must look like, as the problem line of either variable says it.
 const URL_EXPECTED: &str = "expected a postgres:// URL that names its user, password, host, \
-                            port and database, without a query string, an IPv6 address in \
-                            brackets or several hosts";
+                            port and database, without an IPv6 address in brackets or several \
+                            hosts, and without a query string but sslmode=verify-full and \
+                            sslrootcert=<absolute path> together";
 
 /// Runs `barras-api` with `args` to its end, with `variables` as its whole environment; the last
 /// value given for a name wins.

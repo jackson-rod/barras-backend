@@ -9,3 +9,10 @@ lcov.info
 /tools/quality/.cache/
 /.claude/settings.local.json
 /.claude/worktrees/
+# OpenTofu's working folder, and any state, plan or override on the owner's machine: staging's
+# state holds the generated passwords. `just infra-check` keeps its own under target/tofu/.
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfplan
+*_override.tf

@@ -1,0 +1,181 @@
+# Staging (BAR-12 spec §3.2 to §3.14). The owner applies it, never CI (spec §3.10); the deploy
+# then registers each new revision of the task definitions and runs it.
+
+module "names" {
+  source      = "../modules/names"
+  environment = "staging"
+}
+
+locals {
+  prefix   = module.names.prefix
+  api_port = 8080
+
+  # Where the images carry the root of RDS's certificates (spec §3.6).
+  rds_root_cert = "/etc/barras/rds-global-bundle.pem"
+
+  images = {
+    for binary, repository in module.names.services :
+    binary => "${module.ecr.urls[repository]}:${var.image_tag}"
+  }
+}
+
+module "network" {
+  source   = "../modules/network"
+  name     = local.prefix
+  cidr     = "10.20.0.0/16"
+  api_port = local.api_port
+}
+
+module "alb" {
+  source            = "../modules/alb"
+  name              = local.prefix
+  host              = var.api_host
+  vpc_id            = module.network.vpc_id
+  subnet_ids        = module.network.public_subnet_ids
+  security_group_id = module.network.security_group_ids.alb
+  target_port       = local.api_port
+}
+
+module "postgres" {
+  source            = "../modules/postgres"
+  name              = local.prefix
+  subnet_ids        = module.network.private_subnet_ids
+  security_group_id = module.network.security_group_ids.postgres
+}
+
+module "valkey" {
+  source            = "../modules/valkey"
+  name              = local.prefix
+  subnet_ids        = module.network.private_subnet_ids
+  security_group_id = module.network.security_group_ids.valkey
+}
+
+module "secrets" {
+  source = "../modules/secrets"
+  prefix = local.prefix
+  postgres = {
+    address   = module.postgres.address
+    port      = module.postgres.port
+    database  = module.postgres.database
+    root_cert = local.rds_root_cert
+  }
+  valkey_url = module.valkey.url
+}
+
+module "ecr" {
+  source       = "../modules/ecr"
+  repositories = toset(values(module.names.services))
+}
+
+resource "aws_ecs_cluster" "this" {
+  name = module.names.ecs_cluster
+}
+
+# One pool of 10, since the read URL is the primary's, and 4 for ingest: with a second task of
+# each during a deploy, 28 connections, well under what a db.t4g.micro allows (plan, task 7).
+module "api" {
+  source             = "../modules/ecs_service"
+  family             = module.names.services.api
+  image              = local.images.api
+  execution_role_arn = aws_iam_role.execution.arn
+  task_role_arn      = aws_iam_role.task["api"].arn
+  port               = local.api_port
+
+  environment = {
+    APP_ENV                = "staging"
+    LOG_LEVEL              = "info"
+    API_BIND_ADDR          = "0.0.0.0:${local.api_port}"
+    API_INTERNAL_BIND_ADDR = "0.0.0.0:9080"
+    API_DATABASE_POOL_SIZE = "10"
+    # The load balancer alone reaches the tasks, and appends to X-Forwarded-For (spec §3.5).
+    API_PROXY_HOPS = "1"
+  }
+
+  secrets = {
+    API_DATABASE_URL      = module.secrets.arns["api-database-url"]
+    API_DATABASE_READ_URL = module.secrets.arns["api-database-url"]
+    API_VALKEY_URL        = module.secrets.arns["valkey-url"]
+  }
+
+  service = {
+    cluster_arn        = aws_ecs_cluster.this.arn
+    desired_count      = var.desired_tasks
+    subnet_ids         = module.network.public_subnet_ids
+    security_group_ids = [module.network.security_group_ids.api]
+    target_group_arn   = module.alb.target_group_arn
+  }
+}
+
+module "ingest" {
+  source             = "../modules/ecs_service"
+  family             = module.names.services.ingest
+  image              = local.images.ingest
+  execution_role_arn = aws_iam_role.execution.arn
+  task_role_arn      = aws_iam_role.task["ingest"].arn
+
+  environment = {
+    APP_ENV                   = "staging"
+    LOG_LEVEL                 = "info"
+    INGEST_INTERNAL_BIND_ADDR = "0.0.0.0:9081"
+    INGEST_DATABASE_POOL_SIZE = "4"
+  }
+
+  secrets = {
+    INGEST_DATABASE_URL = module.secrets.arns["ingest-database-url"]
+  }
+
+  service = {
+    cluster_arn        = aws_ecs_cluster.this.arn
+    desired_count      = var.desired_tasks
+    subnet_ids         = module.network.public_subnet_ids
+    security_group_ids = [module.network.security_group_ids.ingest]
+  }
+}
+
+# The deploy's one-off task: the new api image applies the pending migrations as barras_owner, the
+# only role that owns anything (spec §3.6, §3.11).
+module "migrate" {
+  source             = "../modules/ecs_service"
+  family             = module.names.migrate_family
+  image              = local.images.api
+  execution_role_arn = aws_iam_role.execution.arn
+  command            = ["migrate"]
+
+  secrets = {
+    API_DATABASE_URL = module.secrets.arns["owner-database-url"]
+  }
+}
+
+# The owner's one-off task, run once after the first apply and again whenever roles.sql changes:
+# it makes the three roles and hands the database to barras_owner (spec §3.6).
+#
+# It runs psql from the Postgres image that compose.yaml names, pinned by its digest. That image
+# does not carry RDS's root, and the bundle is larger than a task definition may be, so the
+# connection is TLS with channel binding: SCRAM proves the server knows the master's password,
+# bound to that TLS channel, before any statement is sent.
+module "roles" {
+  source             = "../modules/ecs_service"
+  family             = module.names.roles_family
+  image              = replace(yamldecode(file("${path.root}/../../compose.yaml")).services.postgres.image, "/:[^@]*@/", "@")
+  execution_role_arn = aws_iam_role.roles_execution.arn
+  entry_point        = ["sh", "-c"]
+  command            = ["printf '%s\\n' \"$ROLES_SQL\" | psql --no-psqlrc --quiet"]
+
+  environment = {
+    ROLES_SQL         = file("${path.module}/sql/roles.sql")
+    PGHOST            = module.postgres.address
+    PGPORT            = tostring(module.postgres.port)
+    PGDATABASE        = module.postgres.database
+    PGSSLMODE         = "require"
+    PGCHANNELBINDING  = "require"
+    PGCONNECT_TIMEOUT = "10"
+  }
+
+  secrets = {
+    PGUSER                 = "${module.postgres.master_secret_arn}:username::"
+    PGPASSWORD             = "${module.postgres.master_secret_arn}:password::"
+    BARRAS_OWNER_PASSWORD  = "${module.secrets.role_passwords_arn}:barras_owner::"
+    BARRAS_API_PASSWORD    = "${module.secrets.role_passwords_arn}:barras_api::"
+    BARRAS_INGEST_PASSWORD = "${module.secrets.role_passwords_arn}:barras_ingest::"
+  }
+}

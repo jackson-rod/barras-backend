@@ -14,7 +14,7 @@ use utoipa_axum::router::OpenApiRouter;
 use crate::health::{HealthChecks, HealthProbe, health_routes};
 use crate::internal::InternalApp;
 use crate::metrics::Metrics;
-use crate::middleware;
+use crate::middleware::{self, ProxyHops};
 use crate::openapi::{canonical_json, document_base};
 use crate::realtime::{RealtimeDescription, document_realtime};
 use crate::router::ApiRouter;
@@ -42,6 +42,7 @@ impl HttpApp {
     pub fn builder(metrics: Metrics) -> HttpAppBuilder {
         HttpAppBuilder {
             metrics,
+            proxy_hops: ProxyHops::NONE,
             routes: ApiRouter::new(),
             probes: Vec::new(),
             gateways: Vec::new(),
@@ -75,6 +76,7 @@ impl HttpApp {
 /// `x-realtime` describes it. The two health routes are always there.
 pub struct HttpAppBuilder {
     metrics: Metrics,
+    proxy_hops: ProxyHops,
     routes: ApiRouter,
     probes: Vec<HealthProbe>,
     /// Each time the realtime gateway was given: `build` refuses more than one.
@@ -91,6 +93,15 @@ struct Gateway {
 }
 
 impl HttpAppBuilder {
+    /// Puts the app behind `hops` proxies, which each append the address they saw to
+    /// `X-Forwarded-For`: every handler is then handed the client's address as its
+    /// `ConnectInfo<SocketAddr>`, in place of the last proxy's (BAR-12 spec §3.5). None unless
+    /// called.
+    pub fn proxy_hops(mut self, hops: ProxyHops) -> Self {
+        self.proxy_hops = hops;
+        self
+    }
+
     /// Adds `routes`, served and documented under `/api/v1`.
     pub fn routes(mut self, routes: ApiRouter) -> Self {
         self.routes = self.routes.merge(routes);
@@ -188,7 +199,7 @@ impl HttpAppBuilder {
         let router = router.merge(self.undocumented);
         let internal = InternalApp::with_checks(self.metrics.clone(), checks);
         Ok(HttpApp {
-            router: middleware::wrap(router, self.metrics),
+            router: middleware::wrap(router, self.metrics, self.proxy_hops),
             document,
             internal,
         })
