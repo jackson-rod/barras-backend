@@ -10,10 +10,10 @@ use lettre::transport::smtp::Error as SmtpError;
 use lettre::transport::smtp::authentication::Credentials;
 use lettre::transport::smtp::client::{Certificate, CertificateStore, Tls, TlsParameters};
 use lettre::transport::smtp::extension::ClientId;
-use lettre::{Address, AsyncSmtpTransport, AsyncTransport as _, Tokio1Executor};
+use lettre::{AsyncSmtpTransport, AsyncTransport as _, Tokio1Executor};
 use thiserror::Error;
 
-use super::message::{NotAnAddress, OutgoingEmail, compose};
+use super::message::{NotAnAddress, OutgoingEmail, ascii_address, compose};
 use super::settings::SmtpSettings;
 use super::url::{SmtpUrl, TlsMode};
 use crate::error::{Cause, Kind, ProviderError};
@@ -53,7 +53,7 @@ pub struct SmtpMailer {
 /// Why the mailer could not be built: a fault of its configuration or of the code that wires it.
 #[derive(Debug, Error)]
 pub enum SmtpBuildError {
-    /// The sender is not an email address. The sentence does not quote it.
+    /// The sender is not an email address in ASCII. The sentence does not quote it.
     #[error("the sender is not an email address")]
     Sender,
     /// The extra root holds no certificate in PEM.
@@ -88,7 +88,7 @@ impl SmtpMailer {
         metrics: &ProviderMetrics,
         jitter: Box<dyn Jitter>,
     ) -> Result<Self, SmtpBuildError> {
-        let address: Address = sender.parse().map_err(|_| SmtpBuildError::Sender)?;
+        let address = ascii_address(sender).ok_or(SmtpBuildError::Sender)?;
         let domain = address.domain().to_owned();
         let series = metrics
             .of(PROVIDER)

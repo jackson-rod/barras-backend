@@ -48,6 +48,11 @@ fn local(port: u16) -> SmtpUrl {
     SmtpUrl::parse(&format!("smtp://127.0.0.1:{port}")).unwrap()
 }
 
+/// The same, signed in as `a@b` with the password `p/ss+w`, each percent-encoded.
+fn signed_in(port: u16) -> SmtpUrl {
+    SmtpUrl::parse(&format!("smtp://a%40b:p%2Fss%2Bw@127.0.0.1:{port}")).unwrap()
+}
+
 /// What a scripted server answers to the commands a test turns on.
 #[derive(Debug, Clone, Copy)]
 struct Script {
@@ -55,12 +60,15 @@ struct Script {
     mail: &'static str,
     /// The reply to the end of the data.
     end_of_data: &'static str,
+    /// The reply to `AUTH`, when the server offers it, as PLAIN alone.
+    auth: Option<&'static str>,
 }
 
-/// A server that takes every message.
+/// A server that takes every message, and offers no sign-in.
 const TAKES: Script = Script {
     mail: "250 2.1.0 OK",
     end_of_data: "250 2.0.0 queued",
+    auth: None,
 };
 
 /// What a client sent in one session: each command line, and the data of the message, without
@@ -72,8 +80,8 @@ struct Session {
 }
 
 /// An SMTP server on `127.0.0.1` that answers as its [`Script`] says, and keeps each session. It
-/// offers no extension: neither STARTTLS, nor 8BITMIME, nor SMTPUTF8, so that a message must
-/// reach it in ASCII.
+/// offers no extension but the AUTH of its script: neither STARTTLS, nor 8BITMIME, nor SMTPUTF8, so
+/// that a message must reach it in ASCII.
 struct ScriptedServer {
     port: u16,
     sessions: Arc<Mutex<Vec<Session>>>,
@@ -135,7 +143,9 @@ async fn serve(stream: TcpStream, script: Script, sessions: Arc<Mutex<Vec<Sessio
             .unwrap_or_default()
             .to_ascii_uppercase();
         let reply = match verb.as_str() {
+            "EHLO" if script.auth.is_some() => "250-scripted\r\n250 AUTH PLAIN",
             "EHLO" => "250 scripted",
+            "AUTH" => script.auth.unwrap_or("502 5.5.2 not implemented"),
             "MAIL" => script.mail,
             "RCPT" | "RSET" | "NOOP" => "250 2.0.0 OK",
             "DATA" => {
@@ -282,6 +292,73 @@ async fn a_reply_4xx_to_the_sender_is_retried() {
 
     assert_eq!(error.code(), "PROVIDER_UNAVAILABLE");
     assert_eq!(server.sessions().len(), 3);
+    assert_eq!(attempts(&registry, "smtp"), ["unavailable 3"]);
+}
+
+#[tokio::test]
+async fn a_url_with_credentials_signs_in_with_them_decoded() {
+    let server = ScriptedServer::start(Script {
+        auth: Some("235 2.7.0 accepted"),
+        ..TAKES
+    })
+    .await;
+    let registry = Registry::new();
+    let mailer = mailer(&signed_in(server.port), SmtpSettings::default(), &registry);
+    let email = mailer
+        .compose("persona@example.org", SUBJECT, TEXT)
+        .unwrap();
+
+    mailer.send(&email).await.unwrap();
+
+    let sessions = server.sessions();
+    assert_eq!(sessions.len(), 1);
+    // `\0a@b\0p/ss+w` in base64: no identity to act for, then the user and the password.
+    let sign_in = "AUTH PLAIN AGFAYgBwL3NzK3c=".to_owned();
+    assert!(
+        sessions[0].commands.contains(&sign_in),
+        "{:?}",
+        sessions[0].commands
+    );
+    assert!(sessions[0].data.is_some());
+}
+
+#[tokio::test]
+async fn credentials_the_server_refuses_are_rejected_without_a_retry() {
+    let server = ScriptedServer::start(Script {
+        auth: Some("535 5.7.8 bad credentials"),
+        ..TAKES
+    })
+    .await;
+    let registry = Registry::new();
+    let mailer = mailer(&signed_in(server.port), SmtpSettings::default(), &registry);
+    let email = mailer
+        .compose("persona@example.org", SUBJECT, TEXT)
+        .unwrap();
+
+    let error = mailer.send(&email).await.unwrap_err();
+
+    assert!(matches!(error, ProviderError::Rejected { status: 535 }));
+    assert_eq!(server.sessions().len(), 1);
+    assert_eq!(attempts(&registry, "smtp"), ["rejected 1"]);
+}
+
+#[tokio::test]
+async fn credentials_for_a_server_that_offers_no_sign_in_send_nothing() {
+    // lettre refuses to go on without a way to sign in, with no reply to tell why: a session that
+    // ended early, which the next attempt may not meet.
+    let server = ScriptedServer::start(TAKES).await;
+    let registry = Registry::new();
+    let mailer = mailer(&signed_in(server.port), SmtpSettings::default(), &registry);
+    let email = mailer
+        .compose("persona@example.org", SUBJECT, TEXT)
+        .unwrap();
+
+    let error = mailer.send(&email).await.unwrap_err();
+
+    assert_eq!(error.code(), "PROVIDER_UNAVAILABLE");
+    let sessions = server.sessions();
+    assert_eq!(sessions.len(), 3);
+    assert!(sessions.iter().all(|session| session.data.is_none()));
     assert_eq!(attempts(&registry, "smtp"), ["unavailable 3"]);
 }
 
@@ -534,7 +611,14 @@ fn an_email_shows_none_of_its_content() {
 fn a_recipient_that_is_not_an_address_is_refused() {
     let mailer = mailer(&local(25), SmtpSettings::default(), &Registry::new());
 
-    for recipient in ["persona", "persona@", "persona (yo)@example.org"] {
+    // The last two are addresses, but not in ASCII, which a server without SMTPUTF8 cannot take.
+    for recipient in [
+        "persona",
+        "persona@",
+        "persona (yo)@example.org",
+        "josé@example.org",
+        "persona@ejemplo.ñ",
+    ] {
         assert_eq!(
             mailer.compose(recipient, SUBJECT, TEXT).unwrap_err(),
             NotAnAddress,
@@ -547,10 +631,12 @@ fn a_recipient_that_is_not_an_address_is_refused() {
 fn a_sender_that_is_not_an_address_is_refused() {
     let metrics = ProviderMetrics::register(&Registry::new()).unwrap();
 
-    let error =
-        SmtpMailer::new(&local(25), "codes", SmtpSettings::default(), &metrics).unwrap_err();
+    for sender in ["codes", "códigos@example.com"] {
+        let error =
+            SmtpMailer::new(&local(25), sender, SmtpSettings::default(), &metrics).unwrap_err();
 
-    assert!(matches!(error, SmtpBuildError::Sender));
+        assert!(matches!(error, SmtpBuildError::Sender), "{sender}");
+    }
 }
 
 #[test]

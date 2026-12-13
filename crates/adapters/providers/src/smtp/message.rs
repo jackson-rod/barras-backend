@@ -23,7 +23,8 @@ impl fmt::Debug for OutgoingEmail {
     }
 }
 
-/// The recipient is not an address the mailer can send to. The sentence never quotes it.
+/// The recipient is not an address the mailer can send to: not an address, or not in ASCII, which
+/// a server without SMTPUTF8 cannot take. The sentence never quotes it.
 #[derive(Debug, Error, Clone, Copy, PartialEq, Eq)]
 #[error("the recipient is not an email address the mailer can send to")]
 pub struct NotAnAddress;
@@ -36,7 +37,7 @@ pub(crate) fn compose(
     subject: &str,
     text: &str,
 ) -> Result<OutgoingEmail, NotAnAddress> {
-    let to: Address = to.parse().map_err(|_| NotAnAddress)?;
+    let to = ascii_address(to).ok_or(NotAnAddress)?;
     let message = Message::builder()
         .from(sender.clone())
         .to(Mailbox::new(None, to))
@@ -50,4 +51,10 @@ pub(crate) fn compose(
         envelope: message.envelope().clone(),
         bytes: message.formatted(),
     })
+}
+
+/// `text` as an address in ASCII, the one form every server takes: lettre would send another only
+/// to a server that offers SMTPUTF8, and refuse it, as a session that failed, to any other.
+pub(crate) fn ascii_address(text: &str) -> Option<Address> {
+    text.is_ascii().then(|| text.parse().ok()).flatten()
 }
