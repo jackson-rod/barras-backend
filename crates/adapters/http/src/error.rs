@@ -3,8 +3,9 @@
 
 use std::collections::BTreeMap;
 use std::error::Error;
+use std::time::Duration;
 
-use axum::http::header::WWW_AUTHENTICATE;
+use axum::http::header::{RETRY_AFTER, WWW_AUTHENTICATE};
 use axum::http::{HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use barras_kernel::{AppError, ErrorKind};
@@ -32,6 +33,8 @@ pub struct ApiError {
     fields: Option<FieldErrors>,
     /// For the log only.
     detail: Option<String>,
+    /// A module error's wait before the request may succeed, sent as `Retry-After`.
+    retry_after: Option<Duration>,
 }
 
 impl ApiError {
@@ -209,6 +212,7 @@ impl ApiError {
             message: message.into(),
             fields: None,
             detail: None,
+            retry_after: None,
         }
     }
 
@@ -226,6 +230,7 @@ impl ApiError {
             message: message.to_owned(),
             fields: None,
             detail: Some(detail),
+            retry_after: None,
         }
     }
 }
@@ -239,10 +244,14 @@ impl ApiError {
 impl<E: AppError> From<E> for ApiError {
     fn from(error: E) -> Self {
         let status = status_of(error.kind());
-        if status.is_server_error() {
+        let answer = if status.is_server_error() {
             Self::server(status, error.code(), with_sources(&error))
         } else {
             Self::client(status, error.code(), error.to_string())
+        };
+        Self {
+            retry_after: error.retry_after(),
+            ..answer
         }
     }
 }
@@ -283,8 +292,19 @@ impl IntoResponse for ApiError {
         if response.status() == StatusCode::UNAUTHORIZED {
             response.headers_mut().insert(WWW_AUTHENTICATE, BEARER);
         }
+        if let Some(wait) = self.retry_after {
+            let seconds = HeaderValue::from(whole_seconds(wait));
+            response.headers_mut().insert(RETRY_AFTER, seconds);
+        }
         response
     }
+}
+
+/// `Retry-After` counts whole seconds: a wait is rounded up, so that a client that waits as
+/// told never comes back early, and is at least 1.
+fn whole_seconds(wait: Duration) -> u64 {
+    let rounded_up = wait.as_secs() + u64::from(wait.subsec_nanos() > 0);
+    rounded_up.max(1)
 }
 
 /// The one log event of a failure on the server's side: what was answered, and the detail
@@ -300,7 +320,9 @@ mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::{Arc, Mutex};
 
-    use axum::http::header::{CONTENT_TYPE, WWW_AUTHENTICATE};
+    use std::time::Duration;
+
+    use axum::http::header::{CONTENT_TYPE, RETRY_AFTER, WWW_AUTHENTICATE};
     use barras_kernel::{Currency, KernelError};
     use http_body_util::BodyExt;
     use serde_json::{Value, json};
@@ -691,6 +713,60 @@ mod tests {
             challenged,
             [(ErrorKind::Unauthenticated, "Bearer".to_owned())]
         );
+    }
+
+    /// A module's refusal that says when to come back.
+    #[derive(Debug)]
+    struct Throttled(Option<Duration>);
+
+    impl fmt::Display for Throttled {
+        fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+            f.write_str("too many tries")
+        }
+    }
+
+    impl Error for Throttled {}
+
+    impl AppError for Throttled {
+        fn code(&self) -> &'static str {
+            "TRIES_EXHAUSTED"
+        }
+
+        fn kind(&self) -> ErrorKind {
+            ErrorKind::RateLimited
+        }
+
+        fn retry_after(&self) -> Option<Duration> {
+            self.0
+        }
+    }
+
+    #[test]
+    fn a_module_error_answers_its_retry_after_in_whole_seconds_rounded_up() {
+        for (wait, expected) in [
+            (Some(Duration::from_millis(1_200)), Some("2")),
+            (Some(Duration::from_secs(7)), Some("7")),
+            (Some(Duration::from_millis(100)), Some("1")),
+            (Some(Duration::ZERO), Some("1")),
+            (None, None),
+        ] {
+            let response = ApiError::from(Throttled(wait)).into_response();
+            let header = response.headers().get(RETRY_AFTER);
+
+            assert_eq!(response.status(), StatusCode::TOO_MANY_REQUESTS);
+            assert_eq!(
+                header.map(|value| value.to_str().unwrap()),
+                expected,
+                "{wait:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_adapters_own_answers_carry_no_retry_after() {
+        let response = ApiError::rate_limited().into_response();
+
+        assert_eq!(response.headers().get(RETRY_AFTER), None);
     }
 
     #[tokio::test]
