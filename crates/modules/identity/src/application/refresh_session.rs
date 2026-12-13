@@ -58,7 +58,7 @@ mod tests {
     use crate::domain::email_address::EmailAddress;
     use crate::domain::rotation::GRACE;
     use crate::domain::sign_in::ACCESS_TOKEN_LIFETIME;
-    use crate::testing::Fakes;
+    use crate::testing::{FakeIssuer, Fakes};
 
     async fn signed_in(fakes: &Fakes) -> SignedIn {
         fakes
@@ -86,6 +86,7 @@ mod tests {
         assert_ne!(second.refresh_token, first.refresh_token);
         assert!(!second.new_user);
         assert_eq!(second.user, first.user);
+        assert!(FakeIssuer::issued_for(&second.access_token, &second.user));
         assert_eq!(
             second.access_token.expires_at,
             fakes.clock.now() + ACCESS_TOKEN_LIFETIME

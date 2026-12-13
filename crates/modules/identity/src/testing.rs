@@ -28,7 +28,7 @@ use crate::domain::errors::{Cause, IdentityError};
 use crate::domain::refresh_token::RefreshToken;
 use crate::domain::rotation::{self, PresentedToken, RefreshState, Rotation};
 use crate::domain::session::{Session, SessionId, SessionLifetimes};
-use crate::domain::sign_in::{ACCESS_TOKEN_LIFETIME, IssuedToken, SignedIn};
+use crate::domain::sign_in::{ACCESS_TOKEN_LIFETIME, IssuedToken, Me, SignedIn};
 use crate::ports::{
     AccessTokenIssuer, AccountStore, Attempt, CodeChallenges, CodeMailer, ConsentCatalog, Digester,
     QueuePlace, Rotated, SecretSource, SessionStore, SignInLimits, SignedUpOrIn,
@@ -477,21 +477,34 @@ impl Digester for FakeDigester {
     }
 }
 
-/// The issuer, whose token names its user and its session in clear.
+/// The issuer, whose token names its user, the user's role and plan, and its session, in clear.
 #[derive(Debug, Default)]
 pub struct FakeIssuer;
+
+impl FakeIssuer {
+    /// Whether `token` was issued for `user` as they stand: their id, their role and their plan.
+    pub fn issued_for(token: &IssuedToken, user: &Me) -> bool {
+        token
+            .token
+            .starts_with(&Self::subject(user.id, user.role, &user.entitlements))
+    }
+
+    fn subject(user: UserId, role: Role, entitlements: &Entitlements) -> String {
+        format!("{user}/{}/{}/", role.code(), entitlements.plan().code())
+    }
+}
 
 impl AccessTokenIssuer for FakeIssuer {
     fn issue(
         &self,
         user: UserId,
         session: SessionId,
-        _role: Role,
-        _entitlements: Entitlements,
+        role: Role,
+        entitlements: Entitlements,
         now: OffsetDateTime,
     ) -> Result<IssuedToken, IdentityError> {
         Ok(IssuedToken {
-            token: format!("{user}/{session}"),
+            token: format!("{}{session}", Self::subject(user, role, &entitlements)),
             expires_at: now + ACCESS_TOKEN_LIFETIME,
         })
     }

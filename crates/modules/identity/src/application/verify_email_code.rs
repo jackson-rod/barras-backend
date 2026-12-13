@@ -101,7 +101,7 @@ mod tests {
     use super::*;
     use crate::application::RequestEmailCodeInput;
     use crate::domain::sign_in::ACCESS_TOKEN_LIFETIME;
-    use crate::testing::{Fakes, Limit, PEER};
+    use crate::testing::{FakeIssuer, Fakes, Limit, PEER};
 
     fn ana() -> EmailAddress {
         EmailAddress::parse("ana@example.com").unwrap()
@@ -161,6 +161,7 @@ mod tests {
         assert_eq!(first.user.entitlements, Entitlements::lite());
         assert!(first.user.consent_current);
         assert_eq!(first.access_token.expires_at, start + ACCESS_TOKEN_LIFETIME);
+        assert!(FakeIssuer::issued_for(&first.access_token, &first.user));
         assert!(!second.new_user);
         assert_eq!(second.user.id, first.user.id);
         assert_eq!(second.user.created_at, first.user.created_at);
