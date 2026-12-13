@@ -11,33 +11,47 @@ The initial schema, in the Postgres schema `barras`. It is a starting point, bui
 
 ## identity
 
-### users
-
-The people who sign up. Columns are defined in this module's spec.
-
-### user_identities
-
-How a user signs in: Apple, Google, an email code or a passkey, of which the public key and the credential id are kept; never a password (ADR-0038). Columns are defined in this module's spec.
-
-### sessions
-
-Sessions, with hashed refresh tokens. Columns are defined in this module's spec.
-
-### email_challenges
-
-Verification codes sent by email. Columns are defined in this module's spec.
+The [BAR-14 spec](../specs/BAR-14-sign-up-and-sign-in.md) §3.13 settles these tables; each ticket's migration gives the columns' types. The email codes, the nonces and the passkey ceremonies live in Valkey, not here.
 
 ### roles
 
-The roles a user can hold. Columns are defined in this module's spec.
+The roles a user can hold, by name; the row `trader`, which every user holds (BAR-15).
+
+### users
+
+The people who sign up: the id, the email in its canonical form (unique), the role and the time of sign-up (BAR-15).
+
+### user_identities
+
+How a user signs in with Apple, Google or an email code: the provider, the provider's subject, the user, the email the provider gave and the time; unique by provider and subject. Never a password (ADR-0038) (BAR-15, BAR-16).
+
+### sessions
+
+One per device that signed in: the user, its start, its last use, and when and why it was revoked. It ends after 30 days without use (BAR-15).
+
+### refresh_tokens
+
+The SHA-256 of each refresh token, never the token: its session, its time, and when and by which token it was replaced (BAR-15).
+
+### consent_versions
+
+Each published version of the data processing consent: its kind, its name, its text, the text's SHA-256 and its publication time. A migration publishes each one (BAR-15).
+
+### user_consents
+
+Each acceptance: the user, the kind, the version and the time (BAR-15).
 
 ### permissions
 
-The permission catalog, seeded from code. Columns are defined in this module's spec.
+The permission catalog, written from code by a migration, never a seed (ADR-0030) (BAR-17).
 
 ### role_permissions
 
-The permissions granted to each role. Columns are defined in this module's spec.
+The permissions granted to each role, written the same way (BAR-17).
+
+### passkeys
+
+Each passkey: its user, the credential id, the public key and its counter, and its times. Never a biometric (ADR-0038) (BAR-95).
 
 ## settings
 
