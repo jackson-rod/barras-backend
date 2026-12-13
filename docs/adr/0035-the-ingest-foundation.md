@@ -148,3 +148,4 @@ Date: 2026-12-12
 - Until the first source's ticket, the binary runs `prune_ingest_runs` alone, with no feed and no provider. So it serves no `provider_*` metric yet.
 - ADR-0012 and ADR-0013 keep their Decisions, which this record builds; each points here.
 - Left to later tickets: Valkey in `barras-ingest`, to publish ticks (spec §3.4), and a recording command, with the first real provider (spec §4.4).
+- Pointer: ADR-0040, proposed, gives each binary its own user agent, `<binary>/<version>`, so that `barras-api`, which takes the providers adapter from BAR-15, sends `barras-api/<version>` where the Decision names `barras-ingest/<version>` alone. It also adds the template's second shape, email over SMTP.
