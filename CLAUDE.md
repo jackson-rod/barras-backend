@@ -141,7 +141,7 @@ crates/
     realtime/           the websocket gateway: handshake, channels, coalescing, replay, the close on
                         shutdown, the schemas of its frames; the ports it declares
     redis/              Valkey: pub/sub, the cache of latest quotes, the capped streams that replay user
-                        events, the rate limiter
+                        events, the rate limiter; the email codes' challenges and the sign-in limits
     providers/          outbound clients, each built from one template: exchanges, feeds, DANE, Apple,
                         Google, store, model; the sample provider behind the `testing` feature
     jobs/               the job runner of barras-ingest: schedules, a lock per run, retries, catch-up,
@@ -176,7 +176,6 @@ docs/                   the plan: specs, plans, ADRs, standards, schema, analysi
 ```
 
 - Modules: `identity`, `settings`, `billing`, `capital`, `budgets`, `goals`, `markets`, `news`, `indicators`, `assistant` (spec §6.2).
-- `seeds/` does not exist yet: BAR-15 creates it, with the demo user.
 
 ## Module anatomy
 
@@ -392,13 +391,14 @@ use workspace_hack as _;
 
 ### Valkey
 
-- Valkey 9 holds the live ticks, the latest quotes, the replay buffer and the rate limits. `barras-adapter-redis`, which keeps the protocol's name, is the one way to it; its client is redis-rs (ADR-0032).
+- Valkey 9 holds the live ticks, the latest quotes, the replay buffer, the rate limits and the email codes' challenges. `barras-adapter-redis`, which keeps the protocol's name, is the one way to it; its client is redis-rs (ADR-0032).
 - Every key and channel is named under `barras:` (BAR-5 spec §7).
 - `Valkey::new` builds the client from a `ValkeyUrl` without connecting, so `barras-api` serves while Valkey is down. Each connection, the commands' and the subscription's, retries without end, at most a second apart, whatever made it fail; every command gives up after one second, waiting for a connection included (`ValkeyError::NoAnswerInTime`). Each socket keeps itself alive: probed after 10 seconds of silence, then every 5 seconds, and given up after 3 unanswered probes; on Linux, `TCP_USER_TIMEOUT` ends it when data has waited 25 seconds unacknowledged (ADR-0032).
 - `EventLog`: each user's events in a capped stream, `barras:rt:user:{id}`, about the last 1,000, which expires a day after its last event. `append` refuses data over 8 KiB as JSON or nested deeper than 32 levels, and a type the gateway sends itself (`RESERVED_TYPES`); its Lua script publishes `<user id> <event id>` on `barras:rt:user` in the same step. `replay` starts after an id, at an id or at the first entry, and answers the events with the stream's last id, the connection's baseline (`last_id` gives it at a join), or `Resync` with that id and a reason: `OlderThanTheStream`, `NewerThanItsLast`, `Recreated`, `NoStream`, `NotInTheStream` or `UnreadableEvent` (ADR-0032).
 - `Fanout`: the node's one subscription, to `barras:rt:ticks`, `barras:rt:trends` and `barras:rt:user`. It says `Subscribed` when the subscription is up, the first time and after each drop, and `Dropped` when one that was up drops. At most 4,096 messages wait for it: past that it loses the oldest and says `Subscribed`, so that every connection replays. It pings its connection every 5 seconds, and makes it again when no answer comes (ADR-0032).
 - `LatestValues`: each instrument's latest quote, kept as its tick, time included, at `barras:rt:quote:{symbol}` for a time to live (`set_quote`); `quotes` reads many in one `MGET` (ADR-0032).
-- `RateLimiter`: fixed windows on Valkey's clock (`TIME`), each counted in one key, `barras:rl:{scope}:{key}:{window}`: right for one Valkey, while a cluster would refuse its script. A scope is 1 to 32 lower-case letters and underscores. A key is typed: `RateKey::peer`, an IPv6 address cut to its /64, an IPv4 address written as IPv6 counted as itself (ADR-0032).
+- `RateLimiter`: fixed windows on Valkey's clock (`TIME`), each counted in one key, `barras:rl:{scope}:{key}:{window}`: right for one Valkey, while a cluster would refuse its script. A scope is 1 to 32 lower-case letters and underscores. A key is typed: `RateKey::peer`, an IPv6 address cut to its /64, an IPv4 address written as IPv6 counted as itself; `RateKey::digest`, a digest in lower-case hex (ADR-0032).
+- `ValkeyCodeChallenges` and `ValkeySignInLimits`, identity's `CodeChallenges` and `SignInLimits`. An email code's challenge is a hash at `barras:auth:code:{address digest}`, of the code's digest, the attempts made and the consent version, which expires with the code. One Lua script stores it whole; another weighs a guess in one step, so that concurrent guesses spend exactly the code's attempts and a right code signs in once, and counts the address's wrong guesses of the day at `barras:auth:wrong:{address digest}:{day}`, locked past 10 (`Attempt::Locked`). A guess with no live challenge counts nothing. The limits are the rate limiter's scopes `code_peer`, `code_email_hour`, `code_email_day` and `verify_peer`. Every `ValkeyError` is `SIGN_IN_UNAVAILABLE`, with it as its source (BAR-14 spec §3.2, §3.9, §3.10).
 - A `ValkeyError` is a sentence of a fixed set. Its source, `Cause`, says what lay behind it in the adapter's words and keeps the server's error code alone (`Cause::code()`), never the driver's or the server's text, which can quote a command's arguments (ADR-0032).
 
 ### Every outside system is a port

@@ -6,10 +6,11 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)] // an integration test: a step that fails must fail the test
 
 use std::num::NonZeroU32;
+use std::path::Path;
 use std::sync::Arc;
 
 use barras_adapter_postgres::{
-    AccountRepository, ConsentRepository, DatabaseUrl, Pools, SessionRepository, migrate,
+    AccountRepository, ConsentRepository, DatabaseUrl, Pools, SessionRepository, migrate, seed,
 };
 use barras_identity::application::{
     AcceptConsent, AcceptConsentInput, GetMe, RefreshSession, RequestEmailCode,
@@ -160,6 +161,42 @@ async fn the_current_consent_is_the_one_published_last() {
     assert_eq!(second.version, version("draft-2"));
     assert_eq!(second.text, "draft two");
     assert_eq!(second.published_at, first.published_at + Duration::days(1));
+}
+
+#[tokio::test]
+async fn the_demo_user_of_the_seeds_signs_in_as_an_account_that_exists() {
+    let identity = Identity::start().await;
+    let url = DatabaseUrl::parse(identity.container.url()).unwrap();
+    let seeds = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../seeds");
+
+    seed(&url, &seeds).await.unwrap();
+    seed(&url, &seeds).await.unwrap();
+    let signed = identity
+        .accounts
+        .sign_up_or_in(
+            &email("demo@barras.test"),
+            &version("draft-1"),
+            token(1),
+            at(0),
+        )
+        .await
+        .unwrap();
+
+    assert!(!signed.new_user);
+    assert_eq!(
+        signed.account.id,
+        UserId::from_uuid(Uuid::parse_str("01a26cb3-0000-7000-8000-00000000de30").unwrap())
+    );
+    assert_eq!(signed.account.role, Role::Trader);
+    assert_eq!(signed.account.consent_version, version("draft-1"));
+    assert!(signed.account.consent_current);
+    assert_eq!(
+        identity
+            .count("SELECT count(*) FROM barras.user_consents")
+            .await,
+        1,
+        "a second run of the seeds adds nothing, and a sign-in with the accepted version neither"
+    );
 }
 
 #[tokio::test]

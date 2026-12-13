@@ -34,14 +34,14 @@ None yet: the HTTP adapter adds them in BAR-15, as the BAR-14 spec §3.11 lists 
 | Port | Methods | What it is | Implemented by |
 | --- | --- | --- | --- |
 | `AccessTokenIssuer` | `issue` | Signs an access token for 15 minutes | the crypto adapter |
-| `AccountStore` | `sign_up_or_in`, `me`, `accept` | The accounts; `sign_up_or_in` creates the account when none exists and starts its session, in one step | the Postgres adapter, in BAR-15 |
-| `CodeChallenges` | `store`, `attempt` | The email codes, one per address, kept by digests; `attempt` counts before it compares, and the right code deletes the challenge; the same step counts an address's wrong guesses of the day, and past 10 answers `Locked` | the Valkey adapter, in BAR-15 |
+| `AccountStore` | `sign_up_or_in`, `me`, `accept` | The accounts; `sign_up_or_in` creates the account when none exists and starts its session, in one step | the Postgres adapter, `AccountRepository` |
+| `CodeChallenges` | `store`, `attempt` | The email codes, one per address, kept by digests; `attempt` counts before it compares, and the right code deletes the challenge; the same step counts an address's wrong guesses of the day, and past 10 answers `Locked` | the Valkey adapter, `ValkeyCodeChallenges` |
 | `CodeMailer` | `reserve`, then `QueuePlace::fill` | Holds a place in the email queue before the code is stored, then queues the code's email in it, which cannot fail; a full queue is `SignInUnavailable` and spends nothing | `barras-api`'s queue, in BAR-15 |
-| `ConsentCatalog` | `current` | The published versions of the consent | the Postgres adapter, in BAR-15 |
+| `ConsentCatalog` | `current` | The published versions of the consent | the Postgres adapter, `ConsentRepository` |
 | `Digester` | `address`, `code`, `token` | The digests of addresses, codes and refresh tokens; none can fail, so each answers a plain value | the crypto adapter |
 | `SecretSource` | `code`, `refresh_token` | The operating system's random source | the crypto adapter |
-| `SessionStore` | `rotate`, `end` | The sessions and their chains of refresh tokens; `rotate` is one step that answers the session and its account | the Postgres adapter, in BAR-15 |
-| `SignInLimits` | `code_request`, `verify` | The limits of the BAR-14 spec §3.9; past one, `RateLimited` | the Valkey adapter, in BAR-15 |
+| `SessionStore` | `rotate`, `end` | The sessions and their chains of refresh tokens; `rotate` is one step that answers the session and its account | the Postgres adapter, `SessionRepository` |
+| `SignInLimits` | `code_request`, `verify` | The limits of the BAR-14 spec §3.9; past one, `RateLimited` | the Valkey adapter, `ValkeySignInLimits` |
 
 The kernel's `AccessTokenVerifier`, which the crypto adapter implements too, checks the access
 tokens this module issues.
@@ -55,5 +55,9 @@ constructor returns its own error, with no code: `EmailAddressError`, `NotACode`
 
 ## Tables
 
-None yet: BAR-15's migrations create `roles`, `users`, `user_identities`, `sessions`,
-`refresh_tokens`, `consent_versions` and `user_consents`, all of which it owns.
+It owns `roles`, `users`, `user_identities`, `sessions`, `refresh_tokens`, `consent_versions`
+and `user_consents`, which `migrations/20261213141202_create_identity.sql` creates, with the role
+`trader`; `migrations/20261213141203_publish_consent_draft_1.sql` publishes the consent
+`draft-1`. It reads no other module's table. Locally, `seeds/20261213144851_demo_user.sql` adds
+the demo user `demo@barras.test`, a trader who accepted `draft-1` and signs in with an email
+code.
