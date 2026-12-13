@@ -7,8 +7,9 @@
 //!   [`TestAuthority`]; [`LoopbackRelay`], a port of this machine that leads to one, or to two in turn, as
 //!   a relay to another machine would; and [`ValkeyContainer`], a throwaway Valkey 9 without
 //!   persistence that one test starts, reads with `valkey-cli` inside it, can stop and start
-//!   again on the same port, and can freeze. Each comes from the image of its service in
-//!   `compose.yaml`;
+//!   again on the same port, and can freeze; and [`MailpitContainer`], a throwaway Mailpit that
+//!   keeps every message sent to it over SMTP and shows them through its API, and can require
+//!   STARTTLS. Each comes from the image of its service in `compose.yaml`;
 //! - fixtures: the files of the repository ([`repository_file`]), the variables of an env file
 //!   such as `.env.example` ([`env_file`]), a folder of seed files that a test writes
 //!   ([`SeedFolder`]) and a port of this machine where nothing listens ([`closed_port`]);
@@ -22,8 +23,8 @@
 //!   request it holds no exchange for, or on an exchange no request asked for.
 //!
 //! It reads no environment variable, apart from the coverage profile the process helper hands
-//! on, so a test reaches only the containers it started, never the local database or the local
-//! Valkey.
+//! on, so a test reaches only the containers it started, never the local database, the local
+//! Valkey or the local Mailpit.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)] // test support: a step that fails must stop the test that took it
 
 mod authority;
@@ -31,6 +32,7 @@ mod closed_port;
 mod compose;
 mod container;
 mod env_file;
+mod mailpit;
 mod postgres;
 // The binaries stop on SIGTERM, a Unix signal, and Barras builds and runs only on Unix.
 #[cfg(unix)]
@@ -44,6 +46,7 @@ mod websocket;
 pub use authority::{ServerCertificate, TestAuthority};
 pub use closed_port::closed_port;
 pub use env_file::env_file;
+pub use mailpit::MailpitContainer;
 pub use postgres::{LoopbackRelay, PostgresContainer};
 pub use recorded_source::RecordedSource;
 pub use repository_file::repository_file;

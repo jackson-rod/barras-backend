@@ -64,8 +64,15 @@ jsonwebtoken = { version = "12.0.0", default-features = false, features = ["rust
 # Only for `upgrade::on`, which the HTTP adapter's test door answers an upgrade with by hand.
 hyper = { version = "1.12.0", default-features = false }
 hyper-util = { version = "0.1.21", default-features = false }
+# Email over SMTP, in the providers adapter alone (BAR-14 spec §3.3): the async transport on tokio,
+# with TLS through rustls on `ring`, the one provider of the tree, against the system's roots.
+# No default feature: no native-tls, no pool, no hostname lookup, and never `tracing`, which
+# would log the addresses of an envelope.
+lettre = { version = "0.11.26", default-features = false, features = ["builder", "ring", "rustls-native-certs", "smtp-transport", "tokio1", "tokio1-rustls"] }
 # Only for the `LevelFilter` of sqlx's statement logs, which sqlx does not re-export.
 log = { version = "0.4.35", default-features = false }
+# The user and password of an SMTP URL, which the URL keeps percent-encoded.
+percent-encoding = "2.3.2"
 proc-macro2 = { version = "1.0.107", default-features = false }
 prometheus = { version = "0.14.0", default-features = false }
 # The certificate authority made per test, in the testkit alone (BAR-12 plan, Task 1), so that no

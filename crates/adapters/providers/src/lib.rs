@@ -3,10 +3,10 @@
 //!
 //! - [`ProviderClient`] is the template's HTTP client: HTTP/1.1 over rustls, on `ring`, with the
 //!   operating system's root certificates; a connect timeout of 2 seconds and a request timeout of
-//!   10 seconds unless the provider sets its own ([`ClientSettings`]); the user agent
-//!   `barras-ingest/<version>`, naming no person and no company; no proxy; no redirect followed;
-//!   a body of at most 8 MiB; only `https` URLs, or `http` ones on a loopback host, as a recorded
-//!   source's.
+//!   10 seconds unless the provider sets its own ([`ClientSettings`]); the [`UserAgent`] of the
+//!   binary that runs it, as `barras-ingest/<version>`, naming no person and no company; no
+//!   proxy; no redirect followed; a body of at most 8 MiB; only `https` URLs, or `http` ones on a
+//!   loopback host, as a recorded source's.
 //! - Every request is a GET, so idempotent, and is made again after a timeout, a connection error,
 //!   a 5xx or a 429: at most three attempts in all, each after a wait of full jitter up to 250 ms,
 //!   doubled for each retry. A 429's `Retry-After` is waited for up to 30 seconds; a longer one
@@ -19,6 +19,12 @@
 //! - The metrics live in the registry the composition root hands in ([`ProviderMetrics`]):
 //!   `provider_requests_total`, by provider and outcome, and `provider_request_seconds`, by
 //!   provider. Each attempt counts as a request.
+//! - [`SmtpMailer`] sends email over SMTP, as the provider `smtp`, to the server of an
+//!   [`SmtpUrl`]: TLS from the first byte for `smtps://`; STARTTLS for `smtp://`, which only a
+//!   loopback host may go without, when its server offers none. It builds each [`OutgoingEmail`]
+//!   once, with a `Message-ID` of its own, and sends the same bytes on every attempt: at most three,
+//!   each within the send's deadline of its [`SmtpSettings`], after a reply 4xx, a session that
+//!   ended early or a deadline passed; a reply 5xx is `PROVIDER_REJECTED` at once.
 //!
 //! Behind the `testing` feature, [`sample::SampleProvider`] reads one JSON document: the template's
 //! shape, for the tests of the crates that run a provider.
@@ -30,11 +36,15 @@ mod metrics;
 mod retry;
 #[cfg(any(test, feature = "testing"))]
 pub mod sample;
+mod smtp;
 
 pub use attribution::Attribution;
-pub use client::{BuildError, ClientSettings, ProviderClient};
+pub use client::{BuildError, ClientSettings, NotAUserAgent, ProviderClient, UserAgent};
 pub use error::{Cause, ProviderError};
 pub use metrics::ProviderMetrics;
+pub use smtp::{
+    NotAnAddress, OutgoingEmail, SmtpBuildError, SmtpMailer, SmtpSettings, SmtpUrl, SmtpUrlError,
+};
 
 // Taken for its features, not code; named so that cargo never reports it as an unused dependency.
 use workspace_hack as _;

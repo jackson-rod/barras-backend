@@ -1,7 +1,10 @@
 # The local services, started by `just db-up`: Postgres 18, the database (ADR-0007), on
-# 127.0.0.1:5433, and Valkey 9, the pub/sub, cache, replay buffer and rate limits of the realtime
-# gateway (BAR-5 spec §3.1), on 127.0.0.1:6380. Each port is one above its default, so that
-# neither clashes with a native server.
+# 127.0.0.1:5433; Valkey 9, the pub/sub, cache, replay buffer and rate limits of the realtime
+# gateway (BAR-5 spec §3.1), on 127.0.0.1:6380; and Mailpit, which receives every email sent
+# locally (BAR-14 spec §3.3), its SMTP server on 127.0.0.1:1027 and its web UI and API on
+# 127.0.0.1:8027. Each port of Postgres and Valkey is one above its default, so that neither
+# clashes with a native server; Mailpit's are two above, since its defaults, 1025 and 8025, and
+# the ports one above them were taken on a developer's machine (BAR-15 plan, R1).
 services:
   postgres:
     # The one place that names the image: the testkit's containers and the throwaway database of
@@ -53,6 +56,23 @@ services:
       # valkey-cli exits non-zero when it cannot connect; the server answers PONG once it accepts
       # connections.
       test: ["CMD-SHELL", "valkey-cli -h 127.0.0.1 -p 6379 ping | grep -qx PONG"]
+      interval: 1s
+      timeout: 3s
+      retries: 30
+
+  mailpit:
+    # The one place that names the image: the testkit's containers read it from this line, by
+    # the service's name. Pinned by tag and digest, written the same way everywhere, since an
+    # image pulled by digest is stored under that whole reference. No command: the image's
+    # entrypoint, `/mailpit`, runs with its defaults here and with the testkit's flags in a test.
+    # No volume: what it receives is test mail, worth nothing once read.
+    image: axllent/mailpit:v1.35.0@sha256:e8e223dffcee725fc0e54371980e4c640a8994bcc38426a381f71988ef0749ec
+    ports:
+      - "127.0.0.1:1027:1025"
+      - "127.0.0.1:8027:8025"
+    healthcheck:
+      # Mailpit's own check asks its web server, which starts beside its SMTP server.
+      test: ["CMD", "/mailpit", "readyz"]
       interval: 1s
       timeout: 3s
       retries: 30

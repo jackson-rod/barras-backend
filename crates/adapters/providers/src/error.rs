@@ -8,16 +8,17 @@ use reqwest::StatusCode;
 use reqwest::header::{HeaderMap, RETRY_AFTER};
 use thiserror::Error;
 
-/// Why a request to a provider failed (ADR-0012). Each case has a stable code, which a job's run
-/// keeps; its sentence is fixed and quotes nothing that the request carried or the source sent: no
-/// body, no query, no header.
+/// Why a request to a provider failed (ADR-0012), or a send to the SMTP server. Each case has a
+/// stable code, which a job's run keeps; its sentence is fixed and quotes nothing that the request
+/// carried or the source sent: no body, no query, no header, no address, no reply's text.
 #[derive(Debug, Error)]
 pub enum ProviderError {
     /// No answer in time: no connection within the connect timeout, or no whole answer within the
-    /// request timeout.
+    /// request timeout; for the mailer, no answer to the message within the send's deadline.
     #[error("the provider did not answer in time")]
     Timeout(#[source] Cause),
-    /// The provider could not be reached, the exchange broke off, or it answered with a 5xx.
+    /// The provider could not be reached, the exchange broke off, or it answered with a 5xx; for
+    /// the mailer, a reply 4xx, or a session that ended before the server took the message.
     #[error("the provider is unavailable")]
     Unavailable(#[source] Cause),
     /// The provider limited the rate of requests, with a 429.
@@ -26,7 +27,8 @@ pub enum ProviderError {
         /// How long the provider asked to wait, when its `Retry-After` said.
         retry_after: Option<Duration>,
     },
-    /// The provider refused the request with a 4xx other than 429: asking again would not help.
+    /// The provider refused the request with a 4xx other than 429, or the SMTP server with a reply
+    /// 5xx: asking again would not help.
     #[error("the provider refused the request with the status {status}")]
     Rejected {
         /// The status of the answer.
@@ -83,6 +85,9 @@ pub(crate) enum Kind {
     NotTheDocument { line: usize, column: usize },
     /// A body that ends before the document does.
     CutShort,
+    /// An SMTP session that ended before the server took the message, with no reply to say why:
+    /// no connection, no TLS, no STARTTLS where it is required, or the connection lost.
+    SessionEnded,
 }
 
 impl Cause {
@@ -108,6 +113,9 @@ impl fmt::Display for Cause {
                 "the body is not the document expected, from line {line}, column {column}"
             ),
             Kind::CutShort => f.write_str("the body ends before the document does"),
+            Kind::SessionEnded => {
+                f.write_str("the session ended before the server took the message")
+            }
         }
     }
 }

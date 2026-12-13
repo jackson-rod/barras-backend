@@ -63,6 +63,14 @@ allow = ["BSL-1.0"]
 crate = "webpki-root-certs"
 allow = ["CDLA-Permissive-2.0"]
 
+# The BSD Zero Clause License, more permissive than MIT and OSI-approved, for quoted_printable
+# alone: lettre's message builder encodes the email's text with it. The owner's decision of
+# 2026-12-13 (BAR-14 spec §9, question 4; ADR-0040). Any other crate under it is still refused,
+# and reviewed for itself.
+[[licenses.exceptions]]
+crate = "quoted_printable"
+allow = ["0BSD"]
+
 # Our own crates are unpublished and carry no licence field.
 [licenses.private]
 ignore = true
@@ -134,6 +142,8 @@ deny = [
     # else.
     { crate = "astral-tokio-tar", wrappers = ["testcontainers"], reason = "unmaintained (RUSTSEC-2026-0440): its advisory is ignored only under testcontainers, in test builds" },
     { crate = "reqwest", wrappers = ["barras-adapter-providers"], reason = "outbound HTTP lives in the providers adapter" },
+    # Email over SMTP, the template's second shape (ADR-0040).
+    { crate = "lettre", wrappers = ["barras-adapter-providers"], reason = "outbound email lives in the providers adapter" },
     # The server of the recorded sources (BAR-6 spec §3.3). It serves through hyper and hyper-util,
     # so without this row a crate could serve HTTP past their bans.
     { crate = "wiremock", wrappers = ["barras-testkit"], reason = "the recorded sources of the providers' contract tests live in the testkit" },

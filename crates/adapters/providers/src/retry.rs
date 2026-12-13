@@ -24,8 +24,10 @@ const LONGEST_RETRY_AFTER: Duration = Duration::from_secs(30);
 const RANDOM_BITS: u64 = u64::MAX >> 2;
 
 /// Makes the attempts at a request, each by calling `attempt`, until one succeeds, one fails in a
-/// way another would not mend, or three have failed; then answers what the last one did. Only an
-/// idempotent request goes through it: an attempt that timed out may have reached the provider.
+/// way another would not mend, or three have failed; then answers what the last one did. An
+/// attempt that timed out may have reached the provider, so a request goes through it only when
+/// doing it twice is harmless: a GET, or an email, whose every attempt sends the same bytes with
+/// the same `Message-ID`, so that at worst it arrives twice.
 pub(crate) async fn retrying<T, F, Fut>(
     provider: &'static str,
     jitter: &dyn Jitter,

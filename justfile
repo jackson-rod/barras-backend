@@ -123,22 +123,24 @@ _with-env +command:
     fi
     exec "$@"
 
-# The local database is the postgres service of compose.yaml, on 127.0.0.1:5433 (ADR-0007), and
-# the local Valkey its valkey service, on 127.0.0.1:6380 (BAR-5 spec §3.1). The commands below
-# that connect read their database from .env, as just dev does, so they act on whatever database
-# it names: barras-api seed and reset refuse one that is not on this machine.
+# The local database is the postgres service of compose.yaml, on 127.0.0.1:5433 (ADR-0007), the
+# local Valkey its valkey service, on 127.0.0.1:6380 (BAR-5 spec §3.1), and the local mail server
+# its mailpit service, SMTP on 127.0.0.1:1027 and the web UI on 127.0.0.1:8027 (BAR-15 plan,
+# R1). The commands below that connect read their database from .env, as just dev does, so they
+# act on whatever database it names: barras-api seed and reset refuse one that is not on this
+# machine.
 
 # compose.yaml interpolates no variable, so these read neither a compose.override.yaml, a
 # COMPOSE_FILE nor .env: compose would otherwise parse .env and print a line it cannot read,
 # password included.
 
-# Starts the local Postgres and Valkey of compose.yaml and waits until both accept connections
+# Starts the local Postgres, Valkey and Mailpit of compose.yaml and waits until each answers
 db-up:
-    docker compose --file compose.yaml --env-file /dev/null up --detach --wait postgres valkey
+    docker compose --file compose.yaml --env-file /dev/null up --detach --wait postgres valkey mailpit
 
-# Stops the local Postgres and Valkey; Postgres's data stays in its volume, and Valkey keeps none
+# Stops the local Postgres, Valkey and Mailpit; only Postgres's data stays, in its volume
 db-down:
-    docker compose --file compose.yaml --env-file /dev/null stop postgres valkey
+    docker compose --file compose.yaml --env-file /dev/null stop postgres valkey mailpit
 
 # Migrations are forward-only (spec §3.3), so the file is a simple one, with no script that
 # undoes it, and its version is the moment in UTC. sqlx-cli takes any description and turns its

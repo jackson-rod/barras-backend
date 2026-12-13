@@ -572,7 +572,7 @@ Two throwaway crates outside the workspace ran on 2026-12-13, on Rust 1.100.0. T
     - the ban list gains `lettre`;
     - the licence line gains 0BSD;
     - "Every outside system is a port" gains the second shape and the user agent per binary.
-- **Note:** `barras-ingest` takes the providers adapter, so its release build compiles lettre too, which it never calls. hakari would unify a feature anyway, so a feature would not keep it out. The cost is build time. This is to measure with `just build`.
+- **Note:** `barras-ingest` takes the providers adapter as a dev dependency alone (`apps/ingest/Cargo.toml:37`), so its release build compiles no lettre until its first real provider; `barras-api`'s does from Task 21. Measured in a release build: lettre about 2.6 s of compilation, and `nom`, which lettre alone brings, about 1.4 s, in parallel with the rest. ADR-0040 records it.
 - **Commit:** `docs(BAR-15): propose adr-0040 for email over smtp`.
 
 **PR 4: HTTP and wiring (`feat/BAR-15-sign-in-routes`).**

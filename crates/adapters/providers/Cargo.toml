@@ -13,6 +13,10 @@ testing = []
 [dependencies]
 # The dates a `Retry-After` may carry instead of seconds.
 httpdate.workspace = true
+# The SMTP client of the mailer: the message, its envelope and the transport.
+lettre.workspace = true
+# The user and password of an SMTP URL, decoded.
+percent-encoding.workspace = true
 # The template's metrics, in the registry the composition root hands in.
 prometheus.workspace = true
 # The HTTP client of every provider.
@@ -32,8 +36,9 @@ tokio = { workspace = true, features = ["time"] }
 tracing.workspace = true
 # The URLs the providers ask for.
 url.workspace = true
-# The random bits of the full jitter, from a UUID v4, whose generator the build has already.
-uuid = { workspace = true, features = ["v4"] }
+# The random bits of the full jitter, from a UUID v4, whose generator the build has already; a
+# message's id, a UUID v7.
+uuid = { workspace = true, features = ["v4", "v7"] }
 workspace-hack.workspace = true
 
 [dev-dependencies]

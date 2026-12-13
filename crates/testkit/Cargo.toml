@@ -18,11 +18,12 @@ serde_json.workspace = true
 # The authority's certificate in a file of its own, removed with the authority, for a client
 # that reads its root from a path.
 tempfile.workspace = true
-# A Postgres container and a Valkey container per test.
+# A Postgres container, a Valkey container and a Mailpit container per test.
 testcontainers.workspace = true
-# The wait for a Valkey container that starts again, without blocking the runtime the test's
-# own tasks run on; the websocket client's connection and its deadlines.
-tokio = { workspace = true, features = ["net", "time"] }
+# The wait for a Valkey container that starts again, and for a Mailpit container's ports to
+# answer, without blocking the runtime the test's own tasks run on; the websocket client's
+# connection and its deadlines.
+tokio = { workspace = true, features = ["io-util", "net", "time"] }
 # The websocket client of the tests and the load smoke (BAR-5 spec §4.6): `connect` opens a
 # `ws://` URL over TCP. No TLS: every test serves on loopback.
 tokio-tungstenite = { workspace = true, features = ["connect"] }

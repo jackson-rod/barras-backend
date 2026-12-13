@@ -2,7 +2,7 @@
 //! in: nothing is global. Every label takes a value from code alone: a provider's name or an
 //! outcome.
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use prometheus::{
     Histogram, HistogramOpts, HistogramVec, IntCounter, IntCounterVec, Opts, Registry,
@@ -82,8 +82,19 @@ pub(crate) struct Series {
 }
 
 impl Series {
+    /// Runs `attempt`, and counts and times it.
+    pub(crate) async fn time<T>(
+        &self,
+        attempt: impl Future<Output = Result<T, ProviderError>>,
+    ) -> Result<T, ProviderError> {
+        let started = Instant::now();
+        let result = attempt.await;
+        self.observe(result.as_ref().err(), started.elapsed());
+        result
+    }
+
     /// Counts and times an attempt that took `took` and failed with `failure`, or succeeded.
-    pub(crate) fn observe(&self, failure: Option<&ProviderError>, took: Duration) {
+    fn observe(&self, failure: Option<&ProviderError>, took: Duration) {
         let outcome = match failure {
             None => &self.succeeded,
             Some(ProviderError::Timeout(_)) => &self.timeout,
