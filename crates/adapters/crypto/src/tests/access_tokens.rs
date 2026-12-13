@@ -174,6 +174,8 @@ fn a_token_for_another_audience_or_from_another_issuer_is_invalid() {
         with(claims(), "aud", json!("another-app")),
         with(claims(), "iss", json!("another-issuer")),
         with(claims(), "aud", json!([AUDIENCE, "another-app"])),
+        // The app's tokens carry one audience, as a string: a list is refused, even of ours alone.
+        with(claims(), "aud", json!([AUDIENCE])),
     ] {
         let token = keys.sign_claims(&header(), &claims);
         assert_eq!(verdict(&keys, &token), Err(AuthError::Invalid), "{claims}");
