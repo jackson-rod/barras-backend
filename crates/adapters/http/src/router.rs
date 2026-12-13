@@ -18,8 +18,9 @@ use crate::openapi::{
 };
 
 /// What a route needs from the caller: a permission and a plan feature, each optional. The
-/// document states them from this value, and the guard that will enforce them reads the same
-/// value, so what a route documents and what it enforces cannot differ.
+/// document states them from this value, and the bearer guard reads the same value. Today the
+/// guard checks the token alone, all that [`signed_in`](Self::signed_in) asks: the first route
+/// that needs a permission or a plan feature brings the guard's check of it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Access {
     permission: Option<&'static str>,

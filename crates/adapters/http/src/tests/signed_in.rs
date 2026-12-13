@@ -233,10 +233,12 @@ fn assert_owner(response: &TestResponse, user_id: UserId) {
 async fn a_signed_in_route_refuses_every_request_without_an_accepted_bearer_token() {
     let fixture = Fixture::new();
     let bearer = bearer();
+    let basic = format!("Basic {TOKEN}");
     let no_header: &[&str] = &[];
-    let refused: [(&str, &[&str]); 10] = [
+    let refused: [(&str, &[&str]); 11] = [
         ("no header", no_header),
         ("another scheme", &["Basic dXNlcjpwYXNzd29yZA=="]),
+        ("an accepted token under another scheme", &[&basic]),
         ("the token alone", &[TOKEN]),
         ("the scheme alone", &["Bearer"]),
         ("an empty token", &["Bearer "]),

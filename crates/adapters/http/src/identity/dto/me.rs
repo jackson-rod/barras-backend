@@ -8,7 +8,8 @@ use utoipa::ToSchema;
 use crate::timestamp::Timestamp;
 
 /// The signed-in user: who they are, what they may use, and the consent they accepted.
-#[derive(Debug, Serialize, ToSchema)]
+// No `Debug`: it holds the email address.
+#[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Me {
     #[schema(format = "uuid")]

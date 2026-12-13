@@ -746,6 +746,7 @@ mod tests {
         for (wait, expected) in [
             (Some(Duration::from_millis(1_200)), Some("2")),
             (Some(Duration::from_secs(7)), Some("7")),
+            (Some(Duration::new(3, 1)), Some("4")),
             (Some(Duration::from_millis(100)), Some("1")),
             (Some(Duration::ZERO), Some("1")),
             (None, None),
