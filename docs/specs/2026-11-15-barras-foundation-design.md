@@ -77,7 +77,7 @@ Barras is a mobile app for people in Colombia who invest. It shows their money a
 ### Screens and navigation
 
 ```
-(auth)        Welcome · Sign up · Email code · Data consent · Passkey offer · Sign in
+(auth)        Welcome · Data consent · Sign up · Email code · Passkey offer · Sign in
 (onboarding)  Financial profile steps · summary · first preferences (currency, language)
 (tabs)        Home · Tendencias · Capital · Metas · Perfil
               Menú (preferences, currency, notifications, language) opens from the header
@@ -85,7 +85,7 @@ Barras is a mobile app for people in Colombia who invest. It shows their money a
 
 The stage plan the owner approved changes two lines of this map: onboarding builds the declared financial profile and ends with its summary, settled by the onboarding spec (O-03), and Perfil and the Menú become one side menu that the user's photo opens, settled by the profile and menu spec (P-05). This map first named 4 to 5 explanation slides (BAR-102).
 
-- **Sign-up and sign-in** have no password: Apple, Google or a code sent by email, the consent to the processing of personal data, given before any of it is kept, and the offer of a passkey, which signs the user in from then on. The email code recovers an account. This design first named a password, its verification and its reset (ADR-0038).
+- **Sign-up and sign-in** have no password: the consent to the processing of personal data first, before any of it is kept or used, then Apple, Google or a code sent by email, and the offer of a passkey, which signs the user in from then on. The email code recovers an account. This design first named a password, its verification and its reset (ADR-0038).
 - **Onboarding** also leaves a short first-visit guide in each section, so the user is accompanied the first time they open Tendencias, Capital and Metas.
 - **Home:** total capital with currency switch; its percentage change over 24 hours, 7 days or 30 days; a breakdown by class (crypto, stocks, bank) and by investment, each with its own change; latest investment activity. Total capital is the sum of the user's account balances and the current value of their investments.
 - **Tendencias:** instrument list with live price and change; instrument detail with bars chart, its latest news and a favourite toggle; suggestions; news feed; official figures (TRM, DANE, bank rates); chatbot (Pro).

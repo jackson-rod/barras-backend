@@ -45,4 +45,4 @@ When something is not covered: if the decision for an area does not exist, stop 
 | [0035](0035-the-ingest-foundation.md) | The ingest foundation | Accepted |
 | [0036](0036-tls-to-the-data-stores-and-the-clients-address.md) | TLS to the data stores and the client's address | Accepted |
 | [0037](0037-hosting-and-the-deploy.md) | Hosting and the deploy | Proposed |
-| [0038](0038-sign-in-without-passwords.md) | Sign-in without passwords | Proposed |
+| [0038](0038-sign-in-without-passwords.md) | Sign-in without passwords | Accepted |
