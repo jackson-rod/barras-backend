@@ -37,7 +37,7 @@ The state bucket is made by this root, so its first apply keeps the state on you
 
 - The override file takes precedence over the `backend "s3"` block of `versions.tf`.
 - git ignores `*_override.tf`.
-- `repository` is the GitHub repository, `owner/name`. The deploy role trusts its environment `staging` alone.
+- `repository` is the GitHub repository, `owner/name`. The deploy role trusts a job of its workflow `deploy-staging.yml`, as `develop` holds it, in its environment `staging`, and nothing else (step 7).
 
 ```sh
 cat > infra/bootstrap/backend_override.tf <<'EOF'
@@ -133,6 +133,7 @@ run_once barras-staging-migrate
 - Each prints its exit code first. Their logs are in `/ecs/barras-staging-roles` and `/ecs/barras-staging-migrate`, for example `aws logs tail /ecs/barras-staging-migrate`.
 - Run the roles task again whenever `staging/sql/roles.sql` changes, after the apply that carries the change.
 - Only the owner can run it: the deploy role cannot pass its execution role.
+- Its `ALTER ROLE … PASSWORD` statements carry each password as written, and Postgres logs a statement that fails, whole. So when the roles task fails, replace the three passwords before running it again: `tofu -chdir=infra/staging apply -replace='module.secrets.random_password.role["api"]'`, and the same for `ingest` and `owner`; then run the roles task, then the rollback (below) to the commit staging runs, so that the services start with the new ones. Never raise `log_statement` in the parameter group: it would log them on success too.
 
 ### 6. Start the services
 
@@ -154,7 +155,18 @@ An apply never moves a service to a revision. A revision it registers, with a ne
 ### 7. GitHub
 
 1. In the repository's settings, create the environment `staging`. Limit its deployment branches to `develop`.
-2. Give the environment three variables:
+2. As the repository's admin, set its OIDC subject template, which has no page in the settings, through GitHub's REST API. The deploy role trusts this subject alone, so until it is set the deploy cannot take the role:
+
+   ```sh
+   curl --fail --request PUT \
+     --header "Authorization: Bearer $GITHUB_TOKEN" \
+     --header "Accept: application/vnd.github+json" \
+     https://api.github.com/repos/OWNER/NAME/actions/oidc/customization/sub \
+     --data '{"use_default":false,"include_claim_keys":["repo","context","job_workflow_ref"]}'
+   ```
+
+   A token then has the subject `repo:OWNER/NAME:environment:staging:job_workflow_ref:OWNER/NAME/.github/workflows/deploy-staging.yml@refs/heads/develop`, which names the workflow and its branch. So a job on another branch, or of another workflow, gets no role even when it names the environment.
+3. Give the environment three variables:
 
    | Variable | Value |
    | --- | --- |
@@ -162,7 +174,7 @@ An apply never moves a service to a revision. A revision it registers, with a ne
    | `API_HOST` | the value of `TF_VAR_api_host`, with no scheme or port |
    | `ONEOFF_NETWORK_CONFIGURATION` | `tofu -chdir=infra/staging output -raw oneoff_network_configuration` |
 
-3. Set the repository variable `STAGING_DEPLOY` to `on`.
+4. Set the repository variable `STAGING_DEPLOY` to `on`.
 
 From then on, CI's job `deploy-staging` deploys every push to `develop` once its checks pass. Any other value of `STAGING_DEPLOY` stops the deploys.
 

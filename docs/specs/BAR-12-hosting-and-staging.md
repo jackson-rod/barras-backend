@@ -223,7 +223,7 @@ A new job in `ci.yml`, `deploy-staging`:
 
 - It runs only on a push to `develop`, after `checks`, `test`, `build` and `image` pass. A red commit never deploys.
 - It runs in the GitHub environment `staging`, which only `develop` may use.
-- It alone has `id-token: write`. Its AWS role trusts only the subject `repo:<owner>/barras-backend:environment:staging`, so a pull request, a fork or another branch can never assume it.
+- It alone has `id-token: write`. Its AWS role trusts only the subject `repo:<owner>/barras-backend:environment:staging:job_workflow_ref:<owner>/barras-backend/.github/workflows/deploy-staging.yml@refs/heads/develop`, so a pull request, a fork, another branch or another workflow can never assume it. GitHub writes that subject once the repository's OIDC subject template includes `repo`, `context` and `job_workflow_ref`. (Narrowed at the security review: the environment's branch rule alone is a setting outside the code.)
 - A deploy that has started is never cancelled. While one runs, the newest push waits and replaces any older one waiting, so staging ends at the newest commit.
 
 The deploy job's steps, each of which stops the deploy if it fails:
@@ -326,6 +326,8 @@ Files added: `Dockerfile`, `.dockerignore`, `infra/` (README, `bootstrap/`, `sta
 4. A websocket upgrade through the ALB reaches the gateway, which answers `error` `UNAUTHENTICATED` and closes with 4401: the binary refuses every token until BAR-15.
 5. A merge to `develop` rolls out both services with no other step.
 6. The Binance probe's result is in ADR-0037, which the owner then accepts or changes.
+7. The first deploy takes the deploy role: the token of the job that `ci.yml` calls has the subject the role trusts, which names `deploy-staging.yml` on `develop` (added at the security review).
+8. Through the ALB, 31 upgrades from one client in a minute, each sending an `X-Forwarded-For` of its own, in one header line or in two, get 429 on the 31st: the client's address is the entry the ALB appends, never one the client wrote (added at the security review).
 
 ## 8. Decisions to record
 

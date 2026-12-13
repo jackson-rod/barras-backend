@@ -103,6 +103,7 @@ Date: 2026-12-12
   - Its image carries no RDS root, and the bundle is larger than a task definition may be.
   - So SCRAM, bound to the TLS channel, proves the server before any statement is sent.
   - The owner alone runs it, once after the first apply and again whenever `roles.sql` changes.
+- Its `ALTER ROLE … PASSWORD` statements carry each password as written. The parameter group leaves `log_statement` at RDS's default, `none`, so no statement is logged when it succeeds; a statement that fails is logged whole. So a failed roles task may leave passwords in the database's log, and the owner then replaces them (`infra/README.md`).
 - The binaries and the migrate task connect with `sslmode=verify-full` and `sslrootcert=/etc/barras/rds-global-bundle.pem` (ADR-0036):
   - `barras-api` as `barras_api`;
   - `barras-ingest` as `barras_ingest`;
@@ -150,7 +151,7 @@ Date: 2026-12-12
   - locked by OpenTofu's lock file in the bucket;
   - old versions expire after 90 days.
 - The owner applies both roots from their own machine, never CI, as `infra/README.md` says. `just infra-check` formats and validates them with no account, in `just verify` and in CI.
-- The deploy role, `barras-staging-deploy`, trusts the OIDC tokens of the repository's GitHub environment `staging` alone. It may:
+- The deploy role, `barras-staging-deploy`, trusts the OIDC tokens of one workflow, `deploy-staging.yml` as `develop` holds it, run in the repository's GitHub environment `staging`, and no other. The token's subject names the three, once the repository's OIDC subject template includes `repo`, `context` and `job_workflow_ref`, which the owner sets once (`infra/README.md`). The environment's branch rule is a setting outside the code, so the role does not rest on it alone. It may:
   - register the api, ingest and migrate families;
   - run the migrate family in the cluster, and describe tasks;
   - describe and update the two services;

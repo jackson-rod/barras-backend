@@ -155,7 +155,7 @@ A decision made during the work that changes what the spec says is numbered here
   - Together they stay well under the connections a db.t4g.micro allows, with room for a second task of each during a deploy.
 - **The deploy role** (spec §3.10, §3.11):
   - The repository it trusts is a variable with no default.
-  - Its trust allows `sub = repo:<repository>:environment:staging` and `aud = sts.amazonaws.com` alone.
+  - Its trust allows `sub = repo:<repository>:environment:staging:job_workflow_ref:<repository>/.github/workflows/deploy-staging.yml@refs/heads/develop` and `aud = sts.amazonaws.com` alone (narrowed at the security review of Task 10).
   - Its policy names `staging/`'s resources by their fixed names, so `bootstrap/` reads no output of `staging/`. That covers the two ECR repositories, the cluster, the two services, the task definitions' families, and the migrate task.
   - `iam:PassRole` is limited to the execution role and the two task roles, and to `ecs-tasks.amazonaws.com`.
 - **Task definitions against OpenTofu:**

@@ -83,15 +83,20 @@ jobs:
             push) mode=deploy; sha="$PUSHED_SHA" ;;
             *) echo "no deploy on the event $EVENT" >&2; exit 1 ;;
           esac
-          if ! grep --quiet --extended-regexp '^[0-9a-f]{40}$' <<< "$sha"; then
+          # [[ =~ ]] matches the whole value, where grep would pass a value with one good line among others,
+          # and a newline in a value written to GITHUB_OUTPUT would add an output of its own.
+          full_sha='^[0-9a-f]{40}$'
+          deploy_role='^arn:aws:iam::[0-9]{12}:role/barras-staging-deploy$'
+          dns_name='^([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}$'
+          if ! [[ $sha =~ $full_sha ]]; then
             echo "the commit to $mode is not a full lower-case SHA" >&2
             status=1
           fi
-          if ! grep --quiet --extended-regexp '^arn:aws:iam::[0-9]{12}:role/barras-staging-deploy$' <<< "$DEPLOY_ROLE_ARN"; then
+          if ! [[ $DEPLOY_ROLE_ARN =~ $deploy_role ]]; then
             echo "DEPLOY_ROLE_ARN is not the ARN of the role barras-staging-deploy" >&2
             status=1
           fi
-          if ! grep --quiet --extended-regexp '^([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}$' <<< "$API_HOST"; then
+          if ! [[ $API_HOST =~ $dns_name ]]; then
             echo "API_HOST is not a lower-case DNS name, without a scheme or a port" >&2
             status=1
           fi

@@ -24,8 +24,12 @@ locals {
   )
 }
 
-# Only a job of the repository that runs in its environment `staging`, which only develop may use,
-# gets a token with this subject: never a pull request, a fork or another branch.
+# Only a job of deploy-staging.yml, as develop holds it, that runs in the repository's environment
+# `staging` gets a token with this subject: never a pull request, a fork, another branch or another
+# workflow. The environment's branch rule is a setting outside this code, so the subject names the
+# workflow and its branch too. GitHub writes that subject only once the repository's OIDC template
+# includes `repo`, `context` and `job_workflow_ref` (infra/README.md, step 7); until then, no token
+# matches and the role refuses every one.
 data "aws_iam_policy_document" "deploy_trust" {
   statement {
     actions = ["sts:AssumeRoleWithWebIdentity"]
@@ -44,7 +48,9 @@ data "aws_iam_policy_document" "deploy_trust" {
     condition {
       test     = "StringEquals"
       variable = "token.actions.githubusercontent.com:sub"
-      values   = ["repo:${var.repository}:environment:staging"]
+      values = [
+        "repo:${var.repository}:environment:staging:job_workflow_ref:${var.repository}/.github/workflows/deploy-staging.yml@refs/heads/develop",
+      ]
     }
   }
 }
