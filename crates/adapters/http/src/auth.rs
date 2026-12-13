@@ -1,0 +1,90 @@
+//! The access token of a request: the guard the router puts in front of every route that is
+//! not public, and [`SignedIn`], which hands a handler the principal of an accepted token. The
+//! token is read from `Authorization: Bearer` alone, and never logged, echoed or kept.
+
+use std::sync::Arc;
+
+use axum::extract::{FromRequestParts, Request};
+use axum::http::header::AUTHORIZATION;
+use axum::http::request::Parts;
+use axum::http::{Extensions, HeaderMap};
+use axum::middleware::Next;
+use axum::response::{IntoResponse, Response};
+use barras_kernel::{AccessTokenVerifier, AuthError, Clock, Principal};
+
+use crate::error::ApiError;
+
+/// Verifies the access token of a request at the time its clock gives. The app puts it in every
+/// request's extensions, where the guard and [`SignedIn`] find it.
+#[derive(Clone)]
+pub(crate) struct Authenticator {
+    verifier: Arc<dyn AccessTokenVerifier>,
+    clock: Arc<dyn Clock>,
+}
+
+impl Authenticator {
+    pub(crate) fn new(verifier: Arc<dyn AccessTokenVerifier>, clock: Arc<dyn Clock>) -> Self {
+        Self { verifier, clock }
+    }
+
+    fn authenticate(&self, headers: &HeaderMap) -> Result<Principal, AuthError> {
+        let token = bearer_token(headers).ok_or(AuthError::Invalid)?;
+        self.verifier.verify(token, self.clock.now())
+    }
+}
+
+/// The principal the guard verified, so that [`SignedIn`] does not verify the token again.
+#[derive(Clone, Copy)]
+struct Verified(Principal);
+
+/// The token of the one `Authorization` header, when it says `Bearer` in any case, then one or
+/// more spaces, then the token. Two headers are refused: which of them would be the caller's?
+fn bearer_token(headers: &HeaderMap) -> Option<&str> {
+    let mut values = headers.get_all(AUTHORIZATION).iter();
+    let value = values.next()?;
+    if values.next().is_some() {
+        return None;
+    }
+    let (scheme, token) = value.to_str().ok()?.split_once(' ')?;
+    let token = token.trim_start_matches(' ');
+    (scheme.eq_ignore_ascii_case("Bearer") && !token.is_empty()).then_some(token)
+}
+
+/// The principal of the request's token, verified by the app's authenticator. A request served
+/// without one is a mistake of the app, never the caller's, so it answers 500 rather than let
+/// the request in.
+fn authenticate(extensions: &Extensions, headers: &HeaderMap) -> Result<Principal, ApiError> {
+    let authenticator = extensions.get::<Authenticator>().ok_or_else(|| {
+        ApiError::internal("a request needs a token, but the app has no authentication".into())
+    })?;
+    Ok(authenticator.authenticate(headers)?)
+}
+
+/// Answers 401 before the handler runs, its body unread, unless the request carries an accepted
+/// token.
+pub(crate) async fn guard(mut request: Request, next: Next) -> Response {
+    match authenticate(request.extensions(), request.headers()) {
+        Ok(principal) => {
+            request.extensions_mut().insert(Verified(principal));
+            next.run(request).await
+        }
+        Err(refused) => refused.into_response(),
+    }
+}
+
+/// The principal of the request's access token, for a handler. On a signed-in route it is the
+/// one the guard verified; on any other route the extractor verifies the token itself, and
+/// refuses the request as the guard would.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SignedIn(pub Principal);
+
+impl<S: Send + Sync> FromRequestParts<S> for SignedIn {
+    type Rejection = ApiError;
+
+    async fn from_request_parts(parts: &mut Parts, _state: &S) -> Result<Self, ApiError> {
+        if let Some(Verified(principal)) = parts.extensions.get::<Verified>() {
+            return Ok(Self(*principal));
+        }
+        authenticate(&parts.extensions, &parts.headers).map(Self)
+    }
+}

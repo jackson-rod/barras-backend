@@ -133,6 +133,7 @@
 use workspace_hack as _;
 
 mod app;
+mod auth;
 mod envelope;
 mod error;
 mod extract;
@@ -150,6 +151,7 @@ pub mod testing;
 mod tests;
 
 pub use app::{BuildError, HttpApp, HttpAppBuilder, ServiceInfo};
+pub use auth::SignedIn;
 pub use envelope::{ApiResult, ApiSuccess, ErrorEnvelope, NoData, SuccessEnvelope};
 pub use error::{ApiError, FieldErrors};
 pub use extract::{ValidatedJson, ValidatedQuery};

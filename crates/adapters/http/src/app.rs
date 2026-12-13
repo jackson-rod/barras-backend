@@ -4,13 +4,16 @@
 
 use std::error::Error;
 use std::fmt;
+use std::sync::Arc;
 
-use axum::Router;
 use axum::routing::{MethodRouter, get_service};
+use axum::{Extension, Router};
+use barras_kernel::{AccessTokenVerifier, Clock};
 use utoipa::openapi::schema::Schema;
 use utoipa::openapi::{OpenApi, RefOr};
 use utoipa_axum::router::OpenApiRouter;
 
+use crate::auth::Authenticator;
 use crate::health::{HealthChecks, HealthProbe, health_routes};
 use crate::internal::InternalApp;
 use crate::metrics::Metrics;
@@ -46,6 +49,7 @@ impl HttpApp {
             routes: ApiRouter::new(),
             probes: Vec::new(),
             gateways: Vec::new(),
+            authenticator: None,
             #[cfg(any(test, feature = "testing"))]
             undocumented: Router::new(),
         }
@@ -81,6 +85,7 @@ pub struct HttpAppBuilder {
     probes: Vec<HealthProbe>,
     /// Each time the realtime gateway was given: `build` refuses more than one.
     gateways: Vec<Gateway>,
+    authenticator: Option<Authenticator>,
     #[cfg(any(test, feature = "testing"))]
     undocumented: Router,
 }
@@ -99,6 +104,18 @@ impl HttpAppBuilder {
     /// called.
     pub fn proxy_hops(mut self, hops: ProxyHops) -> Self {
         self.proxy_hops = hops;
+        self
+    }
+
+    /// Verifies the access token of a request with `verifier`, at the time `clock` gives: the
+    /// bearer guard of every signed-in route, and `SignedIn` on any route, read it. `build`
+    /// refuses an app with a signed-in route unless this was called.
+    pub fn authentication(
+        mut self,
+        verifier: Arc<dyn AccessTokenVerifier>,
+        clock: Arc<dyn Clock>,
+    ) -> Self {
+        self.authenticator = Some(Authenticator::new(verifier, clock));
         self
     }
 
@@ -151,13 +168,15 @@ impl HttpAppBuilder {
 
     /// The app, or every problem `ApiRouter` recorded about a route the document cannot
     /// describe: an app that would serve such a route is not built. Once the routes have none,
-    /// the problems of the realtime gateway.
+    /// a signed-in route in an app without authentication, and the problems of the realtime
+    /// gateway.
     pub fn build(self) -> Result<HttpApp, BuildError> {
         // One value for both ports, so that the public readiness route and the internal health
         // route share each run of the probes.
         let checks = HealthChecks::new(self.probes);
-        let routes = health_routes(checks.clone())
-            .merge(self.routes)
+        let routes = health_routes(checks.clone()).merge(self.routes);
+        let unauthenticated = routes.needs_authentication() && self.authenticator.is_none();
+        let routes = routes
             .into_router()
             .map_err(|problems| BuildError { problems })?;
         // Merging documents drops the top-level `info` and extensions, so the routes are nested
@@ -167,6 +186,13 @@ impl HttpAppBuilder {
             .nest(API_PREFIX, routes)
             .split_for_parts();
         let mut problems = Vec::new();
+        if unauthenticated {
+            problems.push(
+                "a route is signed in, but the app has no authentication: \
+                 call HttpAppBuilder::authentication"
+                    .to_owned(),
+            );
+        }
         let mut gateways = self.gateways.into_iter();
         let door = gateways.next().map(|gateway| {
             let Gateway {
@@ -197,6 +223,11 @@ impl HttpAppBuilder {
         };
         #[cfg(any(test, feature = "testing"))]
         let router = router.merge(self.undocumented);
+        // Every route, so that `SignedIn` finds it on a public route too.
+        let router = match self.authenticator {
+            Some(authenticator) => router.layer(Extension(authenticator)),
+            None => router,
+        };
         let internal = InternalApp::with_checks(self.metrics.clone(), checks);
         Ok(HttpApp {
             router: middleware::wrap(router, self.metrics, self.proxy_hops),

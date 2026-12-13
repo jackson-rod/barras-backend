@@ -13,6 +13,7 @@ mod realtime;
 mod request_log;
 mod route_guard;
 mod server;
+mod signed_in;
 mod stack;
 mod support;
 mod timeout;
