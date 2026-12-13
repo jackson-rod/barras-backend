@@ -286,9 +286,11 @@ _hack-release-graph:
         | tar --null -T - -cf - | tar -xf - -C "$copy"
     (cd "$copy" && cargo hakari remove-deps --yes --quiet)
     # One line per crate and set of features; the members, the hack among them, are left out.
+    # --color never: CI sets CARGO_TERM_COLOR=always, under which cargo tree wraps the (*) of a
+    # repeated crate in escape codes that the sed would not strip.
     graph() {
-        (cd "$1" && cargo tree --locked {{release_packages}} --exclude workspace-hack -e normal,build \
-            --target "$2" --prefix none -f '{p} [{f}]') \
+        (cd "$1" && cargo tree --locked --color never {{release_packages}} --exclude workspace-hack \
+            -e normal,build --target "$2" --prefix none -f '{p} [{f}]') \
             | sed 's/ (\*)$//' | awk -v member="($1/" 'index($0, member) == 0' | sort -u
     }
     failed=0
