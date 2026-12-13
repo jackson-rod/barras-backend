@@ -8,16 +8,16 @@ use crate::domain::errors::IdentityError;
 use crate::domain::refresh_token::RefreshToken;
 use crate::domain::session::SessionLifetimes;
 use crate::domain::sign_in::SignedIn;
-use crate::ports::{AccessTokenIssuer, AccountStore, Digester, SecretSource, SessionStore};
+use crate::ports::{AccessTokenIssuer, Digester, SecretSource, SessionStore};
 
 /// Rotates the refresh token as `rotation::decide` says, then answers a new access token with
-/// the account as it stands. Any end of the session, a reuse included, is `SessionEnded`, so
+/// the account as it stands, read in the rotation's own step: after the step that spends the
+/// token, only signing is left to fail (BAR-15 plan, R26). Any end of the session, a reuse included, is `SessionEnded`, so
 /// that the answer says nothing of why.
 pub struct RefreshSession {
     pub secrets: Arc<dyn SecretSource>,
     pub digester: Arc<dyn Digester>,
     pub sessions: Arc<dyn SessionStore>,
-    pub accounts: Arc<dyn AccountStore>,
     pub issuer: Arc<dyn AccessTokenIssuer>,
     pub clock: Arc<dyn Clock>,
 }
@@ -36,7 +36,7 @@ impl RefreshSession {
             )
             .await?
             .ok_or(IdentityError::SessionEnded)?;
-        let user = self.accounts.me(rotated.user).await?.me();
+        let user = rotated.account.me();
         let access_token =
             self.issuer
                 .issue(user.id, rotated.session, user.role, user.entitlements, now)?;
@@ -174,17 +174,21 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_store_that_is_down_is_unavailable() {
+    async fn a_store_that_is_down_is_unavailable_and_spends_nothing() {
         let fakes = Fakes::default();
         let first = signed_in(&fakes).await;
 
-        fakes.sessions.outage.set(true);
-        let sessions_down = refresh(&fakes, &first.refresh_token).await;
-        fakes.sessions.outage.set(false);
-        fakes.accounts.outage.set(true);
-        let accounts_down = refresh(&fakes, &first.refresh_token).await;
+        fakes.database.outage.set(true);
+        let tries = [
+            refresh(&fakes, &first.refresh_token).await,
+            refresh(&fakes, &first.refresh_token).await,
+        ];
+        fakes.database.outage.set(false);
+        fakes.clock.advance(GRACE + Duration::seconds(1));
 
-        assert_eq!(sessions_down.unwrap_err().code(), "IDENTITY_UNAVAILABLE");
-        assert_eq!(accounts_down.unwrap_err().code(), "IDENTITY_UNAVAILABLE");
+        for down in tries {
+            assert_eq!(down.unwrap_err().code(), "IDENTITY_UNAVAILABLE");
+        }
+        assert!(refresh(&fakes, &first.refresh_token).await.is_ok());
     }
 }

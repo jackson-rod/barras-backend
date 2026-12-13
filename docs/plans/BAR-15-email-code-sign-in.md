@@ -112,6 +112,7 @@ R12. **The process tests run under `staging` with `.env.example`'s keys.**
 R13. **`RateKey` for a digest, and the scopes.**
 - `RateKey` has `peer` alone (`crates/adapters/redis/src/rate_limiter.rs:44-67`). PR 2 adds `RateKey::digest(&[u8; 32])`, written as lower-case hex.
 - §3.9's four BAR-15 scopes are lower-case letters and `_`, as `is_scope` requires (`crates/adapters/redis/src/rate_limiter.rs:134-140`).
+- The fifth, `sign_in_peer`, guards the nonce, Apple, Google and the passkey options routes (spec §3.9), none of them BAR-15's: BAR-16 and BAR-95 add it, with the method of `SignInLimits` that counts it.
 - Limiters are built with `Valkey::rate_limiter(scope, limit)` (`crates/adapters/redis/src/client.rs:77-86`). `RateLimiter::new` is crate-private (`crates/adapters/redis/src/rate_limiter.rs:96-111`).
 
 R14. **Atomic steps are port methods, and ADR-0039 records the pattern.**
@@ -173,6 +174,10 @@ R24. **`Me` is one query.**
 R25. **A port that cannot fail answers a plain value, and reads come before the step that spends.**
 - HMAC-SHA-256 and SHA-256 cannot fail, so `Digester` answers plain values, as the kernel's `Clock::now` does (`crates/kernel/src/clock.rs:9-11`); ADR-0006's `Result` binds the ports that can (`docs/adr/0006-errors-as-typed-results.md:14`). ADR-0039 records it.
 - A use case draws its refresh token and reads the consent before `attempt` or `rotate`, which spend a code or a token: a failure of either then spends nothing.
+
+R26. **A refresh reads its account in the rotation's step.**
+- R25 puts reads before the step that spends; a refresh cannot, since the presented token names the user. Read after `rotate`, a failure of that read would spend the rotation: the app's retry rotates again within the grace, and a second failure makes the third try a reuse, which revokes the session. An outage of the server would sign its users out.
+- So `SessionStore::rotate` answers the account with the session, `Rotated { session, account }`, read in its transaction with `consent_current` (R24). After the spend only signing is left, which is local. The fakes keep accounts and sessions in one store, as Postgres does, so that one outage fails both.
 
 ## Settled points
 
@@ -300,7 +305,7 @@ Two throwaway crates outside the workspace ran on 2026-12-13, on Rust 1.100.0. T
 | --- | --- | --- |
 | `consent_catalog.rs` | `ConsentCatalog` | `current()` |
 | `account_store.rs` | `AccountStore` | `sign_up_or_in(email, consent, token_hash, now) -> SignedUpOrIn` (the account, `new_user` and the session's id; one transaction, R14, R23); `me(user) -> Account`; `accept(user, consent, now) -> Account`. An `Account` carries `consent_current` (R24). |
-| `session_store.rs` | `SessionStore` | `rotate(presented, replacement, now, lifetimes) -> Option<Rotated>`, which calls `rotation::decide` inside its transaction (R14), `None` for any end; `end(token_hash, now)` |
+| `session_store.rs` | `SessionStore` | `rotate(presented, replacement, now, lifetimes) -> Option<Rotated>`, which calls `rotation::decide` inside its transaction (R14) and answers the session with its account (R26), `None` for any end; `end(token_hash, now)` |
 | `code_challenges.rs` | `CodeChallenges` | `store(digest, code_digest, consent, lifetime)`; `attempt(digest, code_digest, max) -> Attempt` (`Signed(consent)`, `Wrong { attempts_left }`, `NoChallenge`; R22) |
 | `sign_in_limits.rs` | `SignInLimits` | `code_request(peer, digest)` and `verify(peer)`, each `Ok` or `RateLimited` |
 | `secret_source.rs` | `SecretSource` | `code()`, `refresh_token()` (synchronous) |
@@ -313,7 +318,7 @@ Two throwaway crates outside the workspace ran on 2026-12-13, on Rust 1.100.0. T
   - `get_consent.rs`;
   - `request_email_code.rs`: consent, limits, code, store, enqueue;
   - `verify_email_code.rs`: limit, consent, refresh token, attempt, consent still current, sign up or in, issue (R23, R25);
-  - `refresh_session.rs`;
+  - `refresh_session.rs`: refresh token, rotate with the account, issue (R26);
   - `sign_out.rs`: `Ok` whatever the token, a storage failure aside;
   - `get_me.rs`;
   - `accept_consent.rs`.
@@ -414,7 +419,7 @@ Two throwaway crates outside the workspace ran on 2026-12-13, on Rust 1.100.0. T
 | --- | --- | --- |
 | `consent_repository.rs` | `ConsentCatalog` | Reads the version published last, on the read pool (`crates/adapters/postgres/src/pools.rs:74`). |
 | `account_repository.rs` | `AccountStore` | `sign_up_or_in` is one transaction on the primary pool (`crates/adapters/postgres/src/pools.rs:69`): `INSERT … ON CONFLICT (email) DO NOTHING RETURNING id`, then a `SELECT` when nothing came back; the email identity; the acceptance, when the latest one is of another version. `newUser` is whether the insert took; then the session and its first refresh token (R23). `me` and `accept` read and write on the primary pool, since a write precedes them, and read `consent_current` in the same query (R24). |
-| `session_repository.rs` | `SessionStore` | `rotate` is one transaction. It locks the session (`SELECT … FOR UPDATE`), reads the presented token and its successor, calls `identity::domain::rotation::decide`, and writes its outcome: the new token, `replaced_at` and `replaced_by`, `last_used_at`, or the revocation. `end` revokes with `sign_out`, and changes nothing for an unknown token. |
+| `session_repository.rs` | `SessionStore` | `rotate` is one transaction. It locks the session (`SELECT … FOR UPDATE`), reads the presented token and its successor, calls `identity::domain::rotation::decide`, and writes its outcome: the new token, `replaced_at` and `replaced_by`, `last_used_at`, or the revocation. A rotation that went through reads the account as `me` does, in the same transaction (R26). `end` revokes with `sign_out`, and changes nothing for an unknown token. |
 
   - Every failure maps through `DatabaseUnavailable` (`crates/adapters/postgres/src/unavailable.rs:43-56`) to `IdentityError::Unavailable`, with that as its source (R2).
   - `lib.rs` exports the three beside the others (`crates/adapters/postgres/src/lib.rs:30-40`).

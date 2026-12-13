@@ -116,9 +116,9 @@ mod tests {
             consent: fakes.consent(),
         };
 
-        fakes.accounts.outage.set(true);
+        fakes.database.outage.set(true);
         let accounts_down = fakes.accept_consent().execute(input.clone()).await;
-        fakes.accounts.outage.set(false);
+        fakes.database.outage.set(false);
         fakes.catalog.outage.set(true);
         let catalog_down = fakes.accept_consent().execute(input).await;
 

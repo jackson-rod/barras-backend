@@ -66,7 +66,7 @@ mod tests {
             .sign_in(&EmailAddress::parse("ana@example.com").unwrap())
             .await
             .unwrap();
-        fakes.accounts.outage.set(true);
+        fakes.database.outage.set(true);
 
         let error = fakes.get_me().execute(signed_in.user.id).await.unwrap_err();
 

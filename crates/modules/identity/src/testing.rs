@@ -121,87 +121,6 @@ struct AccountRow {
     created_at: OffsetDateTime,
 }
 
-/// The accounts, which start their sessions in `FakeSessions` as the real store does in its
-/// transaction, and read `consent_current` against the catalog.
-#[derive(Debug)]
-pub struct FakeAccounts {
-    catalog: Arc<FakeCatalog>,
-    sessions: Arc<FakeSessions>,
-    rows: Mutex<HashMap<UserId, AccountRow>>,
-    pub outage: Outage,
-}
-
-impl FakeAccounts {
-    fn account(&self, id: UserId, row: AccountRow) -> Account {
-        Account {
-            id,
-            email: row.email,
-            role: Role::Trader,
-            consent_current: row.consent == self.catalog.version(),
-            consent_version: row.consent,
-            created_at: row.created_at,
-        }
-    }
-}
-
-#[async_trait]
-impl AccountStore for FakeAccounts {
-    async fn sign_up_or_in(
-        &self,
-        email: &EmailAddress,
-        consent: &ConsentVersion,
-        token: TokenHash,
-        now: OffsetDateTime,
-    ) -> Result<SignedUpOrIn, IdentityError> {
-        self.outage.check(IdentityError::Unavailable)?;
-        let mut rows = lock(&self.rows);
-        let found = rows
-            .iter()
-            .find(|(_, row)| row.email == *email)
-            .map(|(id, _)| *id);
-        let new_user = found.is_none();
-        let id = found.unwrap_or_else(UserId::generate);
-        let row = rows.entry(id).or_insert_with(|| AccountRow {
-            email: email.clone(),
-            consent: consent.clone(),
-            created_at: now,
-        });
-        row.consent = consent.clone();
-        let row = row.clone();
-        drop(rows);
-        let session = self.sessions.start(id, token, now);
-        Ok(SignedUpOrIn {
-            account: self.account(id, row),
-            new_user,
-            session,
-        })
-    }
-
-    async fn me(&self, user: UserId) -> Result<Account, IdentityError> {
-        self.outage.check(IdentityError::Unavailable)?;
-        let row = lock(&self.rows).get(&user).cloned();
-        let row = row.ok_or_else(|| IdentityError::Unavailable(down()))?;
-        Ok(self.account(user, row))
-    }
-
-    async fn accept(
-        &self,
-        user: UserId,
-        consent: &ConsentVersion,
-        _now: OffsetDateTime,
-    ) -> Result<Account, IdentityError> {
-        self.outage.check(IdentityError::Unavailable)?;
-        let mut rows = lock(&self.rows);
-        let row = rows
-            .get_mut(&user)
-            .ok_or_else(|| IdentityError::Unavailable(down()))?;
-        row.consent = consent.clone();
-        let row = row.clone();
-        drop(rows);
-        Ok(self.account(user, row))
-    }
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum TokenRow {
     Live,
@@ -210,12 +129,27 @@ enum TokenRow {
 }
 
 #[derive(Debug, Default)]
-struct SessionRows {
+struct Rows {
+    accounts: HashMap<UserId, AccountRow>,
     sessions: HashMap<SessionId, Session>,
     tokens: HashMap<TokenHash, (SessionId, TokenRow)>,
 }
 
-impl SessionRows {
+impl Rows {
+    fn start(&mut self, user: UserId, token: TokenHash, now: OffsetDateTime) -> SessionId {
+        let id = SessionId::generate();
+        let session = Session {
+            id,
+            user,
+            created_at: now,
+            last_used_at: now,
+            revoked: false,
+        };
+        self.sessions.insert(id, session);
+        self.tokens.insert(token, (id, TokenRow::Live));
+        id
+    }
+
     /// The presented token as `rotation::decide` reads it: a replaced token's successor is
     /// unused while it is live.
     fn presented(&self, row: TokenRow) -> PresentedToken {
@@ -228,36 +162,94 @@ impl SessionRows {
             TokenRow::Retired => PresentedToken::Retired,
         }
     }
+
+    fn revoke(&mut self, session: SessionId) {
+        self.sessions
+            .entry(session)
+            .and_modify(|session| session.revoked = true);
+    }
 }
 
-/// The sessions and their chains of refresh tokens.
-#[derive(Debug, Default)]
-pub struct FakeSessions {
-    rows: Mutex<SessionRows>,
+/// The accounts, the sessions and their chains of refresh tokens, in one store as they are in
+/// Postgres: each step holds the one lock, as the real one is one transaction, and an outage
+/// fails them all. `consent_current` is read against the catalog, as the SQL reads it.
+#[derive(Debug)]
+pub struct FakeDatabase {
+    catalog: Arc<FakeCatalog>,
+    rows: Mutex<Rows>,
     pub outage: Outage,
 }
 
-impl FakeSessions {
-    fn start(&self, user: UserId, token: TokenHash, now: OffsetDateTime) -> SessionId {
-        let id = SessionId::generate();
-        let mut rows = lock(&self.rows);
-        rows.sessions.insert(
+impl FakeDatabase {
+    fn account(&self, rows: &Rows, id: UserId) -> Result<Account, IdentityError> {
+        let row = rows
+            .accounts
+            .get(&id)
+            .ok_or_else(|| IdentityError::Unavailable(down()))?;
+        Ok(Account {
             id,
-            Session {
-                id,
-                user,
-                created_at: now,
-                last_used_at: now,
-                revoked: false,
-            },
-        );
-        rows.tokens.insert(token, (id, TokenRow::Live));
-        id
+            email: row.email.clone(),
+            role: Role::Trader,
+            consent_version: row.consent.clone(),
+            consent_current: row.consent == self.catalog.version(),
+            created_at: row.created_at,
+        })
     }
 }
 
 #[async_trait]
-impl SessionStore for FakeSessions {
+impl AccountStore for FakeDatabase {
+    async fn sign_up_or_in(
+        &self,
+        email: &EmailAddress,
+        consent: &ConsentVersion,
+        token: TokenHash,
+        now: OffsetDateTime,
+    ) -> Result<SignedUpOrIn, IdentityError> {
+        self.outage.check(IdentityError::Unavailable)?;
+        let mut rows = lock(&self.rows);
+        let found = rows
+            .accounts
+            .iter()
+            .find(|(_, row)| row.email == *email)
+            .map(|(id, _)| *id);
+        let id = found.unwrap_or_else(UserId::generate);
+        let row = rows.accounts.entry(id).or_insert_with(|| AccountRow {
+            email: email.clone(),
+            consent: consent.clone(),
+            created_at: now,
+        });
+        row.consent = consent.clone();
+        let session = rows.start(id, token, now);
+        Ok(SignedUpOrIn {
+            account: self.account(&rows, id)?,
+            new_user: found.is_none(),
+            session,
+        })
+    }
+
+    async fn me(&self, user: UserId) -> Result<Account, IdentityError> {
+        self.outage.check(IdentityError::Unavailable)?;
+        self.account(&lock(&self.rows), user)
+    }
+
+    async fn accept(
+        &self,
+        user: UserId,
+        consent: &ConsentVersion,
+        _now: OffsetDateTime,
+    ) -> Result<Account, IdentityError> {
+        self.outage.check(IdentityError::Unavailable)?;
+        let mut rows = lock(&self.rows);
+        if let Some(row) = rows.accounts.get_mut(&user) {
+            row.consent = consent.clone();
+        }
+        self.account(&rows, user)
+    }
+}
+
+#[async_trait]
+impl SessionStore for FakeDatabase {
     async fn rotate(
         &self,
         presented: TokenHash,
@@ -281,24 +273,17 @@ impl SessionStore for FakeSessions {
         };
         match (rotation::decide(&state, lifetimes, now), row) {
             (Rotation::Rotate, _) => {
-                rows.tokens.insert(
-                    presented,
-                    (
-                        id,
-                        TokenRow::Replaced {
-                            at: now,
-                            by: replacement,
-                        },
-                    ),
-                );
+                let replaced = TokenRow::Replaced {
+                    at: now,
+                    by: replacement,
+                };
+                rows.tokens.insert(presented, (id, replaced));
             }
             (Rotation::RotateAgain, TokenRow::Replaced { by, .. }) => {
                 rows.tokens.insert(by, (id, TokenRow::Retired));
             }
             (Rotation::Revoke(_), _) => {
-                rows.sessions
-                    .entry(id)
-                    .and_modify(|session| session.revoked = true);
+                rows.revoke(id);
                 return Ok(None);
             }
             _ => return Ok(None),
@@ -309,7 +294,7 @@ impl SessionStore for FakeSessions {
             .and_modify(|session| session.last_used_at = now);
         Ok(Some(Rotated {
             session: id,
-            user: state.session.user,
+            account: self.account(&rows, state.session.user)?,
         }))
     }
 
@@ -317,9 +302,7 @@ impl SessionStore for FakeSessions {
         self.outage.check(IdentityError::Unavailable)?;
         let mut rows = lock(&self.rows);
         if let Some(&(id, _)) = rows.tokens.get(&token) {
-            rows.sessions
-                .entry(id)
-                .and_modify(|session| session.revoked = true);
+            rows.revoke(id);
         }
         Ok(())
     }
@@ -551,8 +534,7 @@ impl CodeMailer for FakeMailer {
 pub struct Fakes {
     pub clock: Arc<FixedClock>,
     pub catalog: Arc<FakeCatalog>,
-    pub accounts: Arc<FakeAccounts>,
-    pub sessions: Arc<FakeSessions>,
+    pub database: Arc<FakeDatabase>,
     pub challenges: Arc<FakeChallenges>,
     pub limits: Arc<FakeLimits>,
     pub secrets: Arc<FakeSecrets>,
@@ -566,11 +548,9 @@ impl Default for Fakes {
     fn default() -> Self {
         let clock = Arc::new(FixedClock::new(OffsetDateTime::UNIX_EPOCH));
         let catalog = Arc::new(FakeCatalog::new(clock.now()));
-        let sessions = Arc::new(FakeSessions::default());
         Self {
-            accounts: Arc::new(FakeAccounts {
+            database: Arc::new(FakeDatabase {
                 catalog: Arc::clone(&catalog),
-                sessions: Arc::clone(&sessions),
                 rows: Mutex::default(),
                 outage: Outage::default(),
             }),
@@ -581,7 +561,6 @@ impl Default for Fakes {
             }),
             clock,
             catalog,
-            sessions,
             limits: Arc::default(),
             secrets: Arc::default(),
             digester: Arc::default(),
@@ -643,7 +622,7 @@ impl Fakes {
             secrets: self.secrets.clone(),
             digester: self.digester.clone(),
             challenges: self.challenges.clone(),
-            accounts: self.accounts.clone(),
+            accounts: self.database.clone(),
             issuer: self.issuer.clone(),
             clock: self.clock.clone(),
         }
@@ -653,8 +632,7 @@ impl Fakes {
         RefreshSession {
             secrets: self.secrets.clone(),
             digester: self.digester.clone(),
-            sessions: self.sessions.clone(),
-            accounts: self.accounts.clone(),
+            sessions: self.database.clone(),
             issuer: self.issuer.clone(),
             clock: self.clock.clone(),
         }
@@ -663,21 +641,21 @@ impl Fakes {
     pub fn sign_out(&self) -> SignOut {
         SignOut {
             digester: self.digester.clone(),
-            sessions: self.sessions.clone(),
+            sessions: self.database.clone(),
             clock: self.clock.clone(),
         }
     }
 
     pub fn get_me(&self) -> GetMe {
         GetMe {
-            accounts: self.accounts.clone(),
+            accounts: self.database.clone(),
         }
     }
 
     pub fn accept_consent(&self) -> AcceptConsent {
         AcceptConsent {
             catalog: self.catalog.clone(),
-            accounts: self.accounts.clone(),
+            accounts: self.database.clone(),
             clock: self.clock.clone(),
         }
     }

@@ -76,7 +76,7 @@ mod tests {
     #[tokio::test]
     async fn a_store_that_is_down_is_unavailable() {
         let fakes = Fakes::default();
-        fakes.sessions.outage.set(true);
+        fakes.database.outage.set(true);
 
         let error = fakes
             .sign_out()

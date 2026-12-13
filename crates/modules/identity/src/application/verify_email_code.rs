@@ -264,7 +264,7 @@ mod tests {
     async fn an_account_store_that_is_down_is_unavailable() {
         let fakes = Fakes::default();
         let code = request(&fakes).await;
-        fakes.accounts.outage.set(true);
+        fakes.database.outage.set(true);
 
         assert_eq!(code_of(verify(&fakes, &code).await), "IDENTITY_UNAVAILABLE");
     }
