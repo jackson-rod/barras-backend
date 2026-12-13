@@ -53,16 +53,22 @@ fn valkey_now_ms(container: &ValkeyContainer) -> u64 {
     seconds * 1000 + micros / 1000
 }
 
-/// The key that counts `address`'s wrong guesses in the window of `window_ms` Valkey is in.
-fn wrong_key(container: &ValkeyContainer, address: u8, window_ms: u64) -> String {
-    let window = valkey_now_ms(container) / window_ms;
+/// The key that counts `address`'s wrong guesses in the window numbered `window`.
+fn wrong_key_of(address: u8, window: u64) -> String {
     format!("barras:auth:wrong:{}:{window}", hex(address))
 }
 
-/// Waits until a window of `window_ms` of Valkey's clock has just begun.
-async fn start_of_a_window(container: &ValkeyContainer, window_ms: u64) {
-    let left = window_ms - valkey_now_ms(container) % window_ms;
+/// The key that counts `address`'s wrong guesses in the window of `window_ms` Valkey is in.
+fn wrong_key(container: &ValkeyContainer, address: u8, window_ms: u64) -> String {
+    wrong_key_of(address, valkey_now_ms(container) / window_ms)
+}
+
+/// Waits until a window of `window_ms` of Valkey's clock has just begun, and answers its number.
+async fn start_of_a_window(container: &ValkeyContainer, window_ms: u64) -> u64 {
+    let now = valkey_now_ms(container);
+    let left = window_ms - now % window_ms;
     tokio::time::sleep(StdDuration::from_millis(left + 20)).await;
+    now / window_ms + 1
 }
 
 /// `count` guesses of `guess` at `address`'s challenge, sent at once.
@@ -288,41 +294,43 @@ async fn a_guess_without_a_live_challenge_counts_nothing() {
 async fn the_wrong_guesses_of_a_window_are_not_counted_in_the_next() {
     let container = ValkeyContainer::start().await;
     let challenges = client(&container).code_challenges();
-    let one_a_second = Guesses {
+    // Four seconds, so that both guesses fall in the window just begun, however slow the
+    // machine is.
+    let one_a_window = Guesses {
         per_code: 5,
         wrong_per_window: 1,
-        window: Duration::seconds(1),
+        window: Duration::seconds(4),
     };
     store(&challenges, address(0xa1), code(0xc1)).await;
-    start_of_a_window(&container, 1000).await;
+    let window = start_of_a_window(&container, 4000).await;
 
     let first = challenges
-        .attempt(address(0xa1), code(0xee), one_a_second)
+        .attempt(address(0xa1), code(0xee), one_a_window)
+        .await
+        .unwrap();
+    let second = challenges
+        .attempt(address(0xa1), code(0xee), one_a_window)
         .await
         .unwrap();
     let ttl: u64 = container
-        .cli(&["PTTL", &wrong_key(&container, 0xa1, 1000)])
+        .cli(&["PTTL", &wrong_key_of(0xa1, window)])
         .parse()
-        .unwrap();
-    let second = challenges
-        .attempt(address(0xa1), code(0xee), one_a_second)
-        .await
         .unwrap();
     let Attempt::Locked { retry_after } = second else {
         panic!("expected a lock, got {second:?}");
     };
     tokio::time::sleep(retry_after + StdDuration::from_millis(20)).await;
     let third = challenges
-        .attempt(address(0xa1), code(0xee), one_a_second)
+        .attempt(address(0xa1), code(0xee), one_a_window)
         .await
         .unwrap();
 
     assert_eq!(first, Attempt::Wrong { attempts_left: 4 });
     assert!(
-        ttl > 0 && ttl <= 1000,
+        ttl > 0 && ttl <= 4000,
         "the count expires with its window: {ttl}"
     );
-    assert!(retry_after <= StdDuration::from_secs(1), "{retry_after:?}");
+    assert!(retry_after <= StdDuration::from_secs(4), "{retry_after:?}");
     assert_eq!(
         third,
         Attempt::Wrong { attempts_left: 3 },
