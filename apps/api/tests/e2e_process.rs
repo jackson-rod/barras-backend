@@ -21,13 +21,14 @@ use std::path::Path;
 use std::thread;
 use std::time::{Duration, Instant};
 
+use barras_adapter_crypto::testing::TestKeys;
 use barras_adapter_http::testing::{TestResponse, fetch};
 use barras_api::ApiConfig;
 use barras_testkit::process::{
     BinaryCommand, RunningBinary, address_in, closed_pipe, describe, is_listening, json_lines,
     text, with_example_values,
 };
-use barras_testkit::{PostgresContainer, ValkeyContainer, closed_port, repository_file};
+use barras_testkit::{PostgresContainer, ValkeyContainer, closed_port, env_file, repository_file};
 use serde_json::Value;
 
 const BINARY: &str = env!("CARGO_BIN_EXE_barras-api");
@@ -79,14 +80,29 @@ fn unreachable_valkey() -> String {
     format!("redis://127.0.0.1:{}", closed_port())
 }
 
+/// The value `.env.example` gives `name`.
+fn example(name: &str) -> String {
+    env_file(repository_file(".env.example"))
+        .into_iter()
+        .find_map(|(variable, value)| (variable == name).then_some(value))
+        .unwrap()
+}
+
 /// The binary with the values of `.env.example`, both database URLs at `database` instead of the
-/// local database the file names, and Valkey at a port where nothing listens instead of the local
-/// one.
+/// local database the file names, Valkey and the mail server at ports where nothing listens
+/// instead of the local ones, and fresh keys instead of the file's, which `staging` refuses.
 fn with_database(database: &str) -> BinaryCommand {
+    let keys = TestKeys::generate();
     with_example_values(BINARY)
         .env("API_DATABASE_URL", database)
         .env("API_DATABASE_READ_URL", database)
         .env("API_VALKEY_URL", unreachable_valkey())
+        .env("API_ACCESS_TOKEN_KEYS", keys.access_token_keys)
+        .env("API_HMAC_KEY", keys.hmac_key)
+        .env(
+            "API_SMTP_URL",
+            format!("smtp://127.0.0.1:{}", closed_port()),
+        )
 }
 
 /// A binary that listens on both its addresses.
@@ -150,6 +166,46 @@ fn an_empty_environment_stops_the_binary_naming_every_variable() {
         );
     }
     // Nothing logged, so nothing listened.
+    assert_eq!(text(&output.stdout), "");
+}
+
+#[test]
+fn outside_local_the_env_example_keys_stop_the_binary_each_named() {
+    let output = with_database(&unreachable_database())
+        .env("APP_ENV", "staging")
+        .env("API_ACCESS_TOKEN_KEYS", example("API_ACCESS_TOKEN_KEYS"))
+        .env("API_HMAC_KEY", example("API_HMAC_KEY"))
+        .run_within(PATIENCE);
+
+    assert_eq!(output.status.code(), Some(1), "{}", describe(&output));
+    let stderr = text(&output.stderr);
+    let named: Vec<&str> = stderr
+        .lines()
+        .map(|line| line.split_once(' ').unwrap().0)
+        .collect();
+    assert_eq!(named, ["API_ACCESS_TOKEN_KEYS", "API_HMAC_KEY"], "{stderr}");
+    assert!(!stderr.contains(&example("API_HMAC_KEY")[..12]), "{stderr}");
+    assert_eq!(text(&output.stdout), "");
+}
+
+#[test]
+fn a_malformed_key_and_a_malformed_mail_server_stop_the_binary_each_named() {
+    let output = with_database(&unreachable_database())
+        .env("API_ACCESS_TOKEN_KEYS", format!("test:{PASSWORD}"))
+        .env(
+            "API_SMTP_URL",
+            format!("smtps://barras:{PASSWORD}@smtp.example/inbox"),
+        )
+        .run_within(PATIENCE);
+
+    assert_eq!(output.status.code(), Some(1), "{}", describe(&output));
+    let stderr = text(&output.stderr);
+    let named: Vec<&str> = stderr
+        .lines()
+        .map(|line| line.split_once(' ').unwrap().0)
+        .collect();
+    assert_eq!(named, ["API_ACCESS_TOKEN_KEYS", "API_SMTP_URL"], "{stderr}");
+    assert!(!stderr.contains("hunter2"), "{stderr}");
     assert_eq!(text(&output.stdout), "");
 }
 

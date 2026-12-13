@@ -3,8 +3,8 @@
 //! publishes it. The app is the one `build_app` wires and `serve` serves, as the binary does, in
 //! the test's process on ports of `127.0.0.1`, with a verifier of the test's own, so that a
 //! session can authenticate; two such nodes share one Valkey, as a deployment's do. And the
-//! binary itself, as a real process, which refuses every token and closes every socket with 1001
-//! on SIGTERM. Behind proxies, the limit on upgrades counts the address their `X-Forwarded-For`
+//! binary itself, as a real process, which lets in a token signed with its keys, refuses any
+//! other, and closes every socket with 1001 on SIGTERM. Behind proxies, the limit on upgrades counts the address their `X-Forwarded-For`
 //! gives, not the last proxy's (BAR-12 spec §3.5).
 //!
 //! The gateway closes every socket with 1013 until the node's subscription is up (plan,
@@ -17,9 +17,13 @@ use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::sync::Arc;
 use std::time::Duration;
 
+use barras_adapter_crypto::testing::TestKeys;
+use barras_adapter_crypto::{AccessTokenKeys, AccessTokens};
 use barras_adapter_http::{ProxyHops, bind};
 use barras_adapter_redis::{EventId, EventLog, Tick, UserEvent, Valkey, ValkeyUrl};
 use barras_api::{Dependencies, RunError, build_app, serve};
+use barras_identity::domain::session::SessionId;
+use barras_identity::ports::AccessTokenIssuer;
 use barras_kernel::{Entitlements, FixedTokens, Principal, Role, UserId};
 use barras_testkit::process::{
     RunningBinary, address_in, describe, is_listening, json_lines, text, with_example_values,
@@ -394,11 +398,11 @@ async fn with_no_proxy_upgrades_forwarded_for_other_addresses_share_their_peer_s
     node.stop().await;
 }
 
-/// The binary with the values of `.env.example`, Valkey at `valkey`, both databases at a port
-/// where nothing listens, `proxy_hops` proxies in front, its logs in JSON and any free port for
-/// both addresses, once it logs where it listens; with its gateway's `ws://` URL. No test reaches
-/// the local services the file names.
-fn start_binary(valkey: &str, proxy_hops: u8) -> (RunningBinary, String) {
+/// The binary with the values of `.env.example`, Valkey at `valkey`, both databases and the mail
+/// server at ports where nothing listens, `keys`, `proxy_hops` proxies in front, its logs in
+/// JSON and any free port for both addresses, once it logs where it listens; with its gateway's
+/// `ws://` URL. No test reaches the local services the file names.
+fn start_binary(valkey: &str, proxy_hops: u8, keys: &TestKeys) -> (RunningBinary, String) {
     let database = format!(
         "postgres://barras:barras@127.0.0.1:{}/barras",
         closed_port()
@@ -409,6 +413,12 @@ fn start_binary(valkey: &str, proxy_hops: u8) -> (RunningBinary, String) {
         .env("API_DATABASE_READ_URL", &database)
         .env("API_VALKEY_URL", valkey)
         .env("API_PROXY_HOPS", proxy_hops.to_string())
+        .env("API_ACCESS_TOKEN_KEYS", &keys.access_token_keys)
+        .env("API_HMAC_KEY", &keys.hmac_key)
+        .env(
+            "API_SMTP_URL",
+            format!("smtp://127.0.0.1:{}", closed_port()),
+        )
         .env("API_BIND_ADDR", "127.0.0.1:0")
         .env("API_INTERNAL_BIND_ADDR", "127.0.0.1:0")
         .spawn();
@@ -432,10 +442,40 @@ async fn refused(url: &str, token: &str) -> (Value, Close) {
     (refusal, close)
 }
 
+// The binary verifies with the keys of its configuration (BAR-15 plan, task 22).
 #[tokio::test]
-async fn the_binary_as_wired_refuses_every_token_with_close_4401() {
+async fn the_binary_lets_in_a_token_signed_with_its_keys() {
     let container = ValkeyContainer::start().await;
-    let (binary, url) = start_binary(container.url(), 0);
+    let keys = TestKeys::generate();
+    let (binary, url) = start_binary(container.url(), 0, &keys);
+    let tokens = AccessTokens::new(AccessTokenKeys::parse(&keys.access_token_keys).unwrap());
+    let issued = tokens
+        .issue(
+            UserId::generate(),
+            SessionId::generate(),
+            Role::Trader,
+            Entitlements::lite(),
+            OffsetDateTime::now_utc(),
+        )
+        .unwrap();
+
+    let (client, ready) = admitted(&url, &json!({ "type": "auth", "token": issued.token })).await;
+    drop(client);
+    let output = binary.terminate(PATIENCE);
+
+    assert_eq!(ready["type"], "ready", "{ready}");
+    assert_eq!(output.status.code(), Some(0), "{}", describe(&output));
+    assert!(
+        !text(&output.stdout).contains(&issued.token),
+        "{}",
+        describe(&output)
+    );
+}
+
+#[tokio::test]
+async fn the_binary_refuses_a_token_not_signed_with_its_keys_with_close_4401() {
+    let container = ValkeyContainer::start().await;
+    let (binary, url) = start_binary(container.url(), 0, &TestKeys::generate());
 
     let (refusal, close) = refused(&url, TOKEN).await;
     let output = binary.terminate(PATIENCE);
@@ -455,7 +495,7 @@ async fn the_binary_as_wired_refuses_every_token_with_close_4401() {
 #[tokio::test]
 async fn the_binary_behind_a_proxy_gives_each_forwarded_address_a_budget_of_its_own() {
     let container = ValkeyContainer::start().await;
-    let (binary, url) = start_binary(container.url(), 1);
+    let (binary, url) = start_binary(container.url(), 1, &TestKeys::generate());
 
     assert_each_forwarded_address_has_a_budget_of_its_own(&url).await;
 
@@ -467,7 +507,7 @@ async fn the_binary_behind_a_proxy_gives_each_forwarded_address_a_budget_of_its_
 async fn sigterm_closes_every_socket_of_the_binary_with_1001_and_it_exits_with_status_0() {
     const SOCKETS: usize = 5;
     let container = ValkeyContainer::start().await;
-    let (binary, url) = start_binary(container.url(), 0);
+    let (binary, url) = start_binary(container.url(), 0, &TestKeys::generate());
     // A refusal says the node's subscription is up, so the sockets after it are let in, and wait
     // for their first frame.
     let (_, close) = refused(&url, TOKEN).await;

@@ -15,13 +15,14 @@ use std::net::SocketAddr;
 use std::path::Path;
 use std::time::Duration;
 
+use barras_adapter_crypto::testing::TestKeys;
 use barras_adapter_http::testing::fetch;
 use barras_testkit::process::{
     RunningBinary, address_in, describe, is_listening, text, with_example_values,
 };
 use barras_testkit::{
     Close, PostgresContainer, Received, ServerCertificate, TestAuthority, ValkeyContainer,
-    WebSocketClient,
+    WebSocketClient, closed_port,
 };
 use serde_json::{Value, json};
 use tokio::time::Instant;
@@ -62,15 +63,23 @@ struct Serving {
 }
 
 /// Starts the binary with the values of `.env.example`, both databases at `database`, Valkey at
-/// `valkey`, the certificates of `roots` alone as the system's roots, its logs in JSON and any
-/// free port for both addresses, and waits until it logs where it listens.
+/// `valkey`, the certificates of `roots` alone as the system's roots, fresh keys, the mail server
+/// at a port where nothing listens, its logs in JSON and any free port for both addresses, and
+/// waits until it logs where it listens.
 fn serve(database: &str, valkey: &str, roots: &Path) -> Serving {
+    let keys = TestKeys::generate();
     let binary = with_example_values(BINARY)
         .env("APP_ENV", "staging")
         .env("API_DATABASE_URL", database)
         .env("API_DATABASE_READ_URL", database)
         .env("API_VALKEY_URL", valkey)
         .env("SSL_CERT_FILE", roots)
+        .env("API_ACCESS_TOKEN_KEYS", keys.access_token_keys)
+        .env("API_HMAC_KEY", keys.hmac_key)
+        .env(
+            "API_SMTP_URL",
+            format!("smtp://127.0.0.1:{}", closed_port()),
+        )
         .env("API_BIND_ADDR", ANY_PORT)
         .env("API_INTERNAL_BIND_ADDR", ANY_PORT)
         .spawn();

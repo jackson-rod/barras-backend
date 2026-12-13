@@ -5,10 +5,13 @@
 use std::net::SocketAddr;
 use std::num::NonZeroU32;
 
+use barras_adapter_crypto::{AccessTokenKeys, HmacKey};
 use barras_adapter_http::ProxyHops;
 use barras_adapter_postgres::DatabaseUrl;
+use barras_adapter_providers::SmtpUrl;
 use barras_adapter_redis::ValkeyUrl;
 use barras_bootstrap::{AppEnv, ConfigError, Environment, FromEnvValue, LogLevel, Secret};
+use barras_identity::domain::email_address::EmailAddress;
 
 const APP_ENV: &str = "APP_ENV";
 const LOG_LEVEL: &str = "LOG_LEVEL";
@@ -19,6 +22,27 @@ const API_DATABASE_READ_URL: &str = "API_DATABASE_READ_URL";
 const API_DATABASE_POOL_SIZE: &str = "API_DATABASE_POOL_SIZE";
 const API_VALKEY_URL: &str = "API_VALKEY_URL";
 const API_PROXY_HOPS: &str = "API_PROXY_HOPS";
+const API_ACCESS_TOKEN_KEYS: &str = "API_ACCESS_TOKEN_KEYS";
+const API_HMAC_KEY: &str = "API_HMAC_KEY";
+const API_SMTP_URL: &str = "API_SMTP_URL";
+const API_EMAIL_FROM: &str = "API_EMAIL_FROM";
+
+/// The SHA-256 of the public key of `.env.example`'s `API_ACCESS_TOKEN_KEYS`: that key is public,
+/// so outside `local` it is refused (BAR-14 spec §3.4). A test keeps the two in step.
+const EXAMPLE_ACCESS_TOKEN_KEY: [u8; 32] = [
+    0xcd, 0xd3, 0x2e, 0x56, 0xd3, 0x44, 0xac, 0xb1, 0x1f, 0xc8, 0xb6, 0x5f, 0x89, 0xdf, 0xf8, 0x7c,
+    0xe0, 0x06, 0xfe, 0x9c, 0xf0, 0x97, 0xd0, 0x51, 0xd6, 0xed, 0xb5, 0xce, 0xf1, 0x90, 0xde, 0x69,
+];
+
+/// The SHA-256 of `.env.example`'s `API_HMAC_KEY`, refused outside `local` as its key is.
+const EXAMPLE_HMAC_KEY: [u8; 32] = [
+    0x3a, 0xbc, 0xdd, 0x4b, 0xf0, 0x89, 0xcd, 0x0d, 0x64, 0x9c, 0x76, 0xb8, 0x16, 0xbd, 0xf0, 0x27,
+    0x54, 0x37, 0xdf, 0xd1, 0x4d, 0x0e, 0xbb, 0xaf, 0x12, 0xdd, 0xcf, 0x78, 0xfa, 0x79, 0x45, 0xfa,
+];
+
+/// What a key refused for being `.env.example`'s is expected to be.
+const NOT_THE_EXAMPLE: &str =
+    "a key of its own, since .env.example's is public and serves APP_ENV=local alone";
 
 /// Every setting of the binary. Each one is required: a default in code would be a second
 /// place where the configuration lives. Its `Debug` shows no URL, since each may hold a
@@ -45,6 +69,14 @@ pub struct ApiConfig {
     /// The proxies in front of the public port, by whose `X-Forwarded-For` the limit on upgrades
     /// counts the client rather than the load balancer (BAR-12 spec §3.5): 0 locally.
     pub proxy_hops: ProxyHopsValue,
+    /// The keys of the access tokens: the first signs, every one verifies (BAR-14 spec §3.4).
+    pub access_token_keys: Secret<AccessTokenKeysValue>,
+    /// The key of the email codes' and the addresses' HMACs.
+    pub hmac_key: Secret<HmacKeyValue>,
+    /// The mail server the email codes go through: a deployed one asks for a password.
+    pub smtp_url: Secret<SmtpUrlValue>,
+    /// The address the email codes are sent from.
+    pub email_from: EmailFromValue,
 }
 
 impl ApiConfig {
@@ -59,11 +91,16 @@ impl ApiConfig {
         API_DATABASE_POOL_SIZE,
         API_VALKEY_URL,
         API_PROXY_HOPS,
+        API_ACCESS_TOKEN_KEYS,
+        API_HMAC_KEY,
+        API_SMTP_URL,
+        API_EMAIL_FROM,
     ];
 
     /// The configuration `env` holds, or every variable that is missing or not valid, at once.
+    /// Outside `local`, `.env.example`'s keys are not valid either.
     pub fn from_env(mut env: Environment) -> Result<Self, ConfigError> {
-        let app_env = env.required(APP_ENV);
+        let app_env: Option<AppEnv> = env.required(APP_ENV);
         let log_level = env.required(LOG_LEVEL);
         let bind_addr = env.required(API_BIND_ADDR);
         let internal_bind_addr = env.required(API_INTERNAL_BIND_ADDR);
@@ -72,6 +109,29 @@ impl ApiConfig {
         let database_pool_size = env.required(API_DATABASE_POOL_SIZE);
         let valkey_url = env.required(API_VALKEY_URL);
         let proxy_hops = env.required(API_PROXY_HOPS);
+        let access_token_keys = env.required(API_ACCESS_TOKEN_KEYS);
+        let access_token_keys = refuse_the_example(
+            &mut env,
+            app_env,
+            API_ACCESS_TOKEN_KEYS,
+            access_token_keys,
+            |keys: &Secret<AccessTokenKeysValue>| {
+                keys.expose()
+                    .0
+                    .fingerprints()
+                    .any(|fingerprint| fingerprint == EXAMPLE_ACCESS_TOKEN_KEY)
+            },
+        );
+        let hmac_key = env.required(API_HMAC_KEY);
+        let hmac_key = refuse_the_example(
+            &mut env,
+            app_env,
+            API_HMAC_KEY,
+            hmac_key,
+            |key: &Secret<HmacKeyValue>| key.expose().0.fingerprint() == EXAMPLE_HMAC_KEY,
+        );
+        let smtp_url = env.required(API_SMTP_URL);
+        let email_from = env.required(API_EMAIL_FROM);
         let config = (|| {
             Some(Self {
                 env: app_env?,
@@ -83,10 +143,33 @@ impl ApiConfig {
                 database_pool_size: database_pool_size?,
                 valkey_url: valkey_url?,
                 proxy_hops: proxy_hops?,
+                access_token_keys: access_token_keys?,
+                hmac_key: hmac_key?,
+                smtp_url: smtp_url?,
+                email_from: email_from?,
             })
         })();
         env.finish(config)
     }
+}
+
+/// `value`, unless it is `.env.example`'s where the binary does not run `local`: that one is
+/// public, so it is refused by its variable's name. While `APP_ENV` is missing or not valid,
+/// where the binary runs is unknown, and that variable is named already.
+fn refuse_the_example<T>(
+    env: &mut Environment,
+    app_env: Option<AppEnv>,
+    name: &'static str,
+    value: Option<T>,
+    is_example: impl Fn(&T) -> bool,
+) -> Option<T> {
+    let value = value?;
+    let deployed = app_env.is_some_and(|app_env| app_env != AppEnv::Local);
+    if deployed && is_example(&value) {
+        env.refuse(name, NOT_THE_EXAMPLE);
+        return None;
+    }
+    Some(value)
 }
 
 /// What `barras-api migrate` reads: the primary database alone, so that a deploy step needs no
@@ -194,6 +277,89 @@ impl FromEnvValue for ValkeyUrlValue {
     }
 }
 
+/// The keys of the access tokens, read from a variable as the crypto adapter's rule accepts them
+/// (BAR-14 spec §3.4). No `Debug`: it holds the private keys.
+pub struct AccessTokenKeysValue(AccessTokenKeys);
+
+impl AccessTokenKeysValue {
+    /// The keys, for the signer that keeps them.
+    pub fn into_inner(self) -> AccessTokenKeys {
+        self.0
+    }
+}
+
+impl FromEnvValue for AccessTokenKeysValue {
+    const EXPECTED: &'static str = "<kid>:<standard base64 of the PKCS#8 DER of an Ed25519 \
+                                    key>, one or more separated by commas, each kid of its own \
+                                    and 1 to 64 characters of A-Z a-z 0-9 . _ -";
+
+    fn from_env_value(raw: &str) -> Option<Self> {
+        // As for a URL: the adapter's reason stays out of the line, which names the variable.
+        AccessTokenKeys::parse(raw).ok().map(Self)
+    }
+}
+
+/// The key of the HMACs, read from a variable as the crypto adapter's rule accepts it. No
+/// `Debug`: it is a secret.
+pub struct HmacKeyValue(HmacKey);
+
+impl HmacKeyValue {
+    /// The key, for the adapter that keeps it.
+    pub fn into_inner(self) -> HmacKey {
+        self.0
+    }
+}
+
+impl FromEnvValue for HmacKeyValue {
+    const EXPECTED: &'static str = "32 bytes in standard base64";
+
+    fn from_env_value(raw: &str) -> Option<Self> {
+        HmacKey::parse(raw).ok().map(Self)
+    }
+}
+
+/// The mail server's URL, read from a variable as the providers adapter's rule accepts it
+/// (ADR-0040). It keeps the adapter's URL, never the text it was read from, and has no `Debug`:
+/// both may hold the password.
+pub struct SmtpUrlValue(SmtpUrl);
+
+impl SmtpUrlValue {
+    /// The URL, for the adapter.
+    pub fn get(&self) -> &SmtpUrl {
+        &self.0
+    }
+}
+
+impl FromEnvValue for SmtpUrlValue {
+    const EXPECTED: &'static str = "an smtp:// or smtps:// URL that names its host, with both a \
+                                    user and a password or neither, and without a path, a query \
+                                    string or a fragment";
+
+    fn from_env_value(raw: &str) -> Option<Self> {
+        SmtpUrl::parse(raw).ok().map(Self)
+    }
+}
+
+/// The address the email codes are sent from, read as identity reads any address.
+#[derive(Debug)]
+pub struct EmailFromValue(EmailAddress);
+
+impl EmailFromValue {
+    /// The address.
+    pub fn get(&self) -> &EmailAddress {
+        &self.0
+    }
+}
+
+impl FromEnvValue for EmailFromValue {
+    const EXPECTED: &'static str = "an email address of visible ASCII characters, with one @ and \
+                                    a dot in its domain";
+
+    fn from_env_value(raw: &str) -> Option<Self> {
+        EmailAddress::parse(raw).ok().map(Self)
+    }
+}
+
 /// The number of proxies in front of the public port, read from a variable, as the HTTP adapter's
 /// rule accepts it. The rule is the adapter's and the trait the start-up crate's, so a type of the
 /// binary joins the two.
@@ -222,7 +388,9 @@ impl FromEnvValue for ProxyHopsValue {
 
 #[cfg(test)]
 mod tests {
+    use barras_adapter_crypto::testing::TestKeys;
     use barras_bootstrap::ProblemKind;
+    use barras_testkit::{env_file, repository_file};
 
     use super::*;
 
@@ -254,11 +422,22 @@ mod tests {
         Environment::from_pairs(pairs(changed))
     }
 
-    /// The variables of a whole configuration, every value valid, with `changed` after them.
+    /// The value `.env.example` gives `name`.
+    fn example(name: &str) -> String {
+        env_file(repository_file(".env.example"))
+            .into_iter()
+            .find_map(|(variable, value)| (variable == name).then_some(value))
+            .unwrap()
+    }
+
+    /// The variables of a whole configuration, every value valid, with `changed` after them. Its
+    /// keys are fresh ones, never `.env.example`'s, which `staging` refuses.
     fn pairs(changed: &[(&'static str, &str)]) -> Vec<(&'static str, String)> {
         let primary = database_url("127.0.0.1:5433");
         let replica = database_url("replica.example:5432");
         let valkey = valkey_url("valkey.example:6379");
+        let keys = TestKeys::generate();
+        let smtp = format!("smtps://barras:{PASSWORD}@smtp.example");
         let valid = [
             ("APP_ENV", "staging"),
             ("LOG_LEVEL", "warn"),
@@ -269,6 +448,10 @@ mod tests {
             ("API_DATABASE_POOL_SIZE", "12"),
             ("API_VALKEY_URL", valkey.as_str()),
             ("API_PROXY_HOPS", "1"),
+            ("API_ACCESS_TOKEN_KEYS", keys.access_token_keys.as_str()),
+            ("API_HMAC_KEY", keys.hmac_key.as_str()),
+            ("API_SMTP_URL", smtp.as_str()),
+            ("API_EMAIL_FROM", "No-Reply@Barras.example"),
         ];
         valid
             .iter()
@@ -278,7 +461,7 @@ mod tests {
     }
 
     #[test]
-    fn the_nine_variables_are_read_into_their_types() {
+    fn every_variable_is_read_into_its_type() {
         let config = ApiConfig::from_env(environment(&[])).unwrap();
 
         assert_eq!(config.env, AppEnv::Staging);
@@ -287,10 +470,14 @@ mod tests {
         assert_eq!(config.internal_bind_addr, address("[::1]:9080"));
         assert_eq!(config.database_pool_size.get(), 12);
         assert_eq!(config.proxy_hops.get(), ProxyHops::new(1).unwrap());
+        assert_eq!(
+            config.email_from.get(),
+            &EmailAddress::parse("no-reply@barras.example").unwrap()
+        );
     }
 
     #[test]
-    fn the_configuration_shows_no_url() {
+    fn the_configuration_shows_no_url_and_no_key() {
         let config = ApiConfig::from_env(environment(&[])).unwrap();
 
         let shown = format!("{config:?}");
@@ -298,7 +485,11 @@ mod tests {
         assert!(shown.contains("database_url: [redacted]"), "{shown}");
         assert!(shown.contains("database_read_url: [redacted]"), "{shown}");
         assert!(shown.contains("valkey_url: [redacted]"), "{shown}");
+        assert!(shown.contains("access_token_keys: [redacted]"), "{shown}");
+        assert!(shown.contains("hmac_key: [redacted]"), "{shown}");
+        assert!(shown.contains("smtp_url: [redacted]"), "{shown}");
         assert!(!shown.contains(PASSWORD), "{shown}");
+        assert!(!shown.contains("smtp.example"), "{shown}");
         assert!(!shown.contains("127.0.0.1:5433"), "{shown}");
         assert!(!shown.contains("valkey.example"), "{shown}");
     }
@@ -326,8 +517,179 @@ mod tests {
                 "API_DATABASE_POOL_SIZE",
                 "API_VALKEY_URL",
                 "API_PROXY_HOPS",
+                "API_ACCESS_TOKEN_KEYS",
+                "API_HMAC_KEY",
+                "API_SMTP_URL",
+                "API_EMAIL_FROM",
             ]
         );
+    }
+
+    #[test]
+    fn the_fingerprints_compiled_in_are_those_of_the_env_example_keys() {
+        let keys = AccessTokenKeys::parse(&example("API_ACCESS_TOKEN_KEYS")).unwrap();
+        let hmac_key = HmacKey::parse(&example("API_HMAC_KEY")).unwrap();
+
+        assert_eq!(
+            keys.fingerprints().collect::<Vec<_>>(),
+            [EXAMPLE_ACCESS_TOKEN_KEY]
+        );
+        assert_eq!(hmac_key.fingerprint(), EXAMPLE_HMAC_KEY);
+    }
+
+    #[test]
+    fn outside_local_the_env_example_keys_are_refused_each_by_its_name() {
+        for app_env in ["staging", "production"] {
+            let env = environment(&[
+                ("APP_ENV", app_env),
+                ("API_ACCESS_TOKEN_KEYS", &example("API_ACCESS_TOKEN_KEYS")),
+                ("API_HMAC_KEY", &example("API_HMAC_KEY")),
+            ]);
+
+            let error = ApiConfig::from_env(env).unwrap_err();
+
+            assert_eq!(
+                error.to_string(),
+                "API_ACCESS_TOKEN_KEYS is not valid: expected a key of its own, since \
+                 .env.example's is public and serves APP_ENV=local alone\n\
+                 API_HMAC_KEY is not valid: expected a key of its own, since .env.example's is \
+                 public and serves APP_ENV=local alone",
+                "{app_env}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_env_example_key_is_refused_wherever_it_stands_in_the_list() {
+        let keys = format!(
+            "{},{}",
+            TestKeys::generate()
+                .access_token_keys
+                .replacen("test:", "mine:", 1),
+            example("API_ACCESS_TOKEN_KEYS")
+        );
+
+        let error =
+            ApiConfig::from_env(environment(&[("API_ACCESS_TOKEN_KEYS", &keys)])).unwrap_err();
+
+        assert_eq!(
+            summary(&error),
+            [("API_ACCESS_TOKEN_KEYS", ProblemKind::Invalid)]
+        );
+    }
+
+    #[test]
+    fn locally_the_env_example_keys_serve() {
+        let env = environment(&[
+            ("APP_ENV", "local"),
+            ("API_ACCESS_TOKEN_KEYS", &example("API_ACCESS_TOKEN_KEYS")),
+            ("API_HMAC_KEY", &example("API_HMAC_KEY")),
+        ]);
+
+        assert!(ApiConfig::from_env(env).is_ok());
+    }
+
+    #[test]
+    fn where_the_binary_runs_unknown_no_key_is_refused_for_being_the_example() {
+        let env = environment(&[
+            ("APP_ENV", "test"),
+            ("API_ACCESS_TOKEN_KEYS", &example("API_ACCESS_TOKEN_KEYS")),
+            ("API_HMAC_KEY", &example("API_HMAC_KEY")),
+        ]);
+
+        let error = ApiConfig::from_env(env).unwrap_err();
+
+        assert_eq!(summary(&error), [("APP_ENV", ProblemKind::Invalid)]);
+    }
+
+    #[test]
+    fn a_key_list_the_adapter_refuses_is_named_with_what_is_expected_and_never_shown() {
+        let key = TestKeys::generate().access_token_keys;
+        let secret = key.split_once(':').unwrap().1.to_owned();
+        for refused in [
+            secret.clone(),
+            format!("{key},{key}"),
+            format!("{key},"),
+            format!("bad kid:{secret}"),
+            format!("test:{}", &secret[1..]),
+            format!("test:{}", example("API_HMAC_KEY")),
+        ] {
+            let error = ApiConfig::from_env(environment(&[("API_ACCESS_TOKEN_KEYS", &refused)]))
+                .unwrap_err();
+
+            assert_eq!(
+                error.to_string(),
+                "API_ACCESS_TOKEN_KEYS is not valid: expected <kid>:<standard base64 of the \
+                 PKCS#8 DER of an Ed25519 key>, one or more separated by commas, each kid of its \
+                 own and 1 to 64 characters of A-Z a-z 0-9 . _ -",
+                "{refused}"
+            );
+            let shown = format!("{error:?}");
+            assert!(!shown.contains(&secret[..16]), "{shown}");
+        }
+    }
+
+    #[test]
+    fn an_hmac_key_that_is_not_32_bytes_in_standard_base64_is_named_and_never_shown() {
+        for refused in [
+            "c2hvcnQ=",
+            "pA9Wc8hJ5B5uQu3o4rPjPcbGZ-CMkYqWNSKnVtwTffw=",
+            PASSWORD,
+        ] {
+            let error = ApiConfig::from_env(environment(&[("API_HMAC_KEY", refused)])).unwrap_err();
+
+            assert_eq!(
+                error.to_string(),
+                "API_HMAC_KEY is not valid: expected 32 bytes in standard base64",
+                "{refused}"
+            );
+            assert!(!format!("{error:?}").contains("hunter2"), "{refused}");
+        }
+    }
+
+    #[test]
+    fn an_smtp_url_the_adapter_refuses_is_named_with_what_is_expected_and_never_shown() {
+        for refused in [
+            format!("https://barras:{PASSWORD}@smtp.example"),
+            format!("smtps://barras:{PASSWORD}@smtp.example/inbox"),
+            format!("smtps://barras:{PASSWORD}@smtp.example?tls=off"),
+            format!("smtps://barras:{PASSWORD}@smtp.example#{PASSWORD}"),
+            format!("smtps://barras@smtp.example?{PASSWORD}"),
+            format!("smtps://:{PASSWORD}@smtp.example"),
+            format!("not a URL {PASSWORD}"),
+        ] {
+            let error =
+                ApiConfig::from_env(environment(&[("API_SMTP_URL", &refused)])).unwrap_err();
+
+            assert_eq!(
+                error.to_string(),
+                "API_SMTP_URL is not valid: expected an smtp:// or smtps:// URL that names its \
+                 host, with both a user and a password or neither, and without a path, a query \
+                 string or a fragment",
+                "{refused}"
+            );
+            assert!(!format!("{error:?}").contains("hunter2"), "{refused}");
+        }
+    }
+
+    #[test]
+    fn a_sender_that_is_not_an_address_is_named() {
+        for refused in [
+            "no-reply",
+            "no reply@barras.example",
+            "a@b@barras.example",
+            "a@barras",
+        ] {
+            let error =
+                ApiConfig::from_env(environment(&[("API_EMAIL_FROM", refused)])).unwrap_err();
+
+            assert_eq!(
+                error.to_string(),
+                "API_EMAIL_FROM is not valid: expected an email address of visible ASCII \
+                 characters, with one @ and a dot in its domain",
+                "{refused}"
+            );
+        }
     }
 
     #[test]

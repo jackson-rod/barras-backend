@@ -161,6 +161,18 @@ impl Environment {
         None
     }
 
+    /// Records `name` as not valid, though its value is one of its type: for a rule that only
+    /// the caller knows, such as a key that must not be the example's outside `local`. Call it
+    /// right after [`required`](Self::required) read `name`, so that the problems stay in the
+    /// order the names were asked for.
+    pub fn refuse(&mut self, name: &'static str, expected: &'static str) {
+        self.problems.push(ConfigProblem {
+            name,
+            kind: ProblemKind::Invalid,
+            expected,
+        });
+    }
+
     /// Ends the reading: the configuration the caller assembled from what
     /// [`required`](Self::required) returned, or every problem recorded, in the order the
     /// names were asked for. Any recorded problem is an error, whatever `config` is, so a
@@ -598,6 +610,25 @@ mod tests {
         for text in [error.to_string(), format!("{error:?}")] {
             assert!(!text.contains("hunter2"), "{text}");
         }
+    }
+
+    #[test]
+    fn a_value_the_caller_refuses_is_a_problem_in_the_order_asked() {
+        let mut env = Environment::from_pairs([("APP_ENV", "staging"), ("API_HMAC_KEY", "x")]);
+        let app_env = env.required::<AppEnv>("APP_ENV");
+        let key = env.required::<String>("API_HMAC_KEY");
+        env.refuse("API_HMAC_KEY", "a key of its own");
+        let log_level = env.required::<LogLevel>("LOG_LEVEL");
+        let error = env.finish(app_env.zip(key).zip(log_level)).unwrap_err();
+
+        assert_eq!(
+            summary(&error),
+            [("API_HMAC_KEY", Invalid), ("LOG_LEVEL", Missing)]
+        );
+        assert_eq!(
+            error.to_string().lines().next(),
+            Some("API_HMAC_KEY is not valid: expected a key of its own")
+        );
     }
 
     #[test]

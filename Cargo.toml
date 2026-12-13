@@ -37,6 +37,7 @@ publish = false
 # The async ports of the adapters, used behind `dyn` (ADR-0003).
 async-trait = "0.1.92"
 axum = { version = "0.8.9", default-features = false }
+barras-adapter-crypto = { path = "crates/adapters/crypto" }
 barras-adapter-http = { path = "crates/adapters/http" }
 barras-adapter-jobs = { path = "crates/adapters/jobs" }
 barras-adapter-postgres = { path = "crates/adapters/postgres" }

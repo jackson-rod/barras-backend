@@ -9,6 +9,8 @@ use workspace_hack as _;
 pub mod cli;
 mod config;
 mod database_commands;
+mod identity;
+mod mail_queue;
 mod realtime;
 
 use std::error::Error;
@@ -19,22 +21,26 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
+use barras_adapter_crypto::AccessTokens;
 use barras_adapter_http::{
     BuildError, Criticality, HealthProbe, HttpApp, HttpAppBuilder, Listener, Metrics, MetricsError,
-    ProxyHops, ServeError, ServiceInfo, bind, serve_api,
+    ProxyHops, ServeError, ServiceInfo, bind, identity_routes, serve_api,
 };
 use barras_adapter_postgres::Pools;
+use barras_adapter_providers::{ProviderMetrics, SmtpMailer, SmtpSettings};
 use barras_adapter_realtime::{ConnectLimiter, EventFeed, Gateway};
 use barras_adapter_redis::{Valkey, ValkeyError};
 use barras_bootstrap::{LoggingError, ShutdownSignal, init_logging, install_panic_hook};
-use barras_kernel::{AccessTokenVerifier, RefuseEveryToken};
+use barras_kernel::{AccessTokenVerifier, RefuseEveryToken, SystemClock};
 use tokio::sync::oneshot;
 
+use crate::mail_queue::MailWorker;
 use crate::realtime::Realtime;
 
 pub use config::{
     ApiConfig, DatabaseUrlValue, LocalDatabaseConfig, MigrateConfig, ProxyHopsValue, ValkeyUrlValue,
 };
+pub use identity::IdentityPorts;
 
 /// The binary as it names itself in its metrics, on its internal port and to Postgres.
 const SERVICE: ServiceInfo = ServiceInfo {
@@ -48,15 +54,18 @@ const SERVICE: ServiceInfo = ServiceInfo {
 const CLOSE_LIMIT: Duration = Duration::from_secs(10);
 
 /// What the wiring takes from outside the app: the registry its metrics go to, a probe for each
-/// dependency it reports on, who access tokens belong to, the Valkey the realtime gateway runs
-/// on, the proxies in front of it, and, for the load smoke alone, a limit on connections of its
-/// own.
+/// dependency it reports on, who access tokens belong to, identity's ports, the Valkey the
+/// realtime gateway runs on, the proxies in front of it, and, for the load smoke alone, a limit on
+/// connections of its own.
 pub struct Dependencies {
     pub metrics: Metrics,
     pub probes: Vec<HealthProbe>,
-    /// Who an access token belongs to: [`RefuseEveryToken`] in the binary until identity lands
-    /// (BAR-5 spec §3.3). A test hands in a verifier of its own.
+    /// Who an access token belongs to, for the signed-in routes and the realtime gateway: in the
+    /// binary, the keys that sign identity's tokens (BAR-14 spec §3.4). A test hands in a verifier
+    /// of its own.
     pub verifier: Arc<dyn AccessTokenVerifier>,
+    /// The ports of identity's use cases, whose clock also judges an access token's expiry.
+    pub identity: IdentityPorts,
     /// The Valkey the realtime gateway runs on, or `None` when nothing is served, as for the
     /// OpenAPI document: the gateway then closes every socket with 1013.
     pub valkey: Option<Valkey>,
@@ -72,13 +81,14 @@ pub struct Dependencies {
 
 impl Dependencies {
     /// What the wiring needs when nothing is served, as for the OpenAPI document: metrics of its
-    /// own, no probe, a verifier that refuses every token, no Valkey, so no runtime either, the
-    /// limit on connections the wiring builds, and no proxy.
+    /// own, no probe, a verifier that refuses every token, identity's ports answering unavailable,
+    /// no Valkey, so no runtime either, the limit on connections the wiring builds, and no proxy.
     pub fn offline() -> Result<Self, MetricsError> {
         Ok(Self {
             metrics: Metrics::new(SERVICE)?,
             probes: Vec::new(),
             verifier: Arc::new(RefuseEveryToken),
+            identity: IdentityPorts::offline(),
             valkey: None,
             connect_limiter: None,
             proxy_hops: ProxyHops::NONE,
@@ -103,21 +113,23 @@ impl App {
     }
 }
 
-/// The one function that wires the application: the routes of the public API, the realtime
-/// gateway beside them on its ports, the probes of its dependencies, and the internal app, which
-/// shares the probes and the metrics, the gateway's among them.
+/// The one function that wires the application: the routes of the public API, identity's among
+/// them, the realtime gateway beside them on its ports, the probes of its dependencies, and the
+/// internal app, which shares the probes and the metrics, the gateway's among them.
 pub fn build_app(dependencies: Dependencies) -> Result<App, RunError> {
     let Dependencies {
         metrics,
         probes,
         verifier,
+        identity,
         valkey,
         connect_limiter,
         proxy_hops,
     } = dependencies;
+    let clock = identity.clock();
     let Realtime { mut ports, feed } = match &valkey {
-        Some(valkey) => Realtime::on(valkey, verifier).map_err(RunError::Gateway)?,
-        None => Realtime::without_valkey(verifier),
+        Some(valkey) => Realtime::on(valkey, Arc::clone(&verifier)).map_err(RunError::Gateway)?,
+        None => Realtime::without_valkey(Arc::clone(&verifier)),
     };
     if let Some(limiter) = connect_limiter {
         ports.limiter = limiter;
@@ -131,6 +143,8 @@ pub fn build_app(dependencies: Dependencies) -> Result<App, RunError> {
             HttpApp::builder(metrics).proxy_hops(proxy_hops),
             HttpAppBuilder::probe,
         )
+        .authentication(verifier, clock)
+        .routes(identity_routes(identity.use_cases()))
         .realtime(
             gateway.route(),
             barras_adapter_realtime::schemas(),
@@ -154,8 +168,8 @@ pub fn openapi_json() -> Result<String, RunError> {
 }
 
 /// Starts the logs, then serves the public API, the realtime gateway and the internal port until
-/// SIGTERM or Ctrl-C, and returns once the requests in flight are answered, the websockets closed
-/// and the database pools closed.
+/// SIGTERM or Ctrl-C, and returns once the requests in flight are answered, the websockets closed,
+/// the email worker stopped and the database pools closed.
 pub async fn run(config: ApiConfig) -> Result<(), RunError> {
     init_logging(config.env, config.log_level).map_err(RunError::Logs)?;
     install_panic_hook();
@@ -174,15 +188,44 @@ pub async fn run(config: ApiConfig) -> Result<(), RunError> {
     );
     let mut probes = database_probes(&pools);
     probes.push(valkey_probe(&valkey));
+    // One set of keys signs identity's tokens and verifies them, on every route and socket.
+    let tokens = Arc::new(AccessTokens::new(
+        config.access_token_keys.into_exposed().into_inner(),
+    ));
+    let (mailer, waiting) = mail_queue::queue();
+    let identity = IdentityPorts::wire(
+        &pools,
+        &valkey,
+        Arc::clone(&tokens),
+        config.hmac_key.into_exposed().into_inner(),
+        Arc::new(mailer),
+        Arc::new(SystemClock),
+    )
+    .map_err(|error| RunError::Identity(Box::new(error)))?;
+    let provider_metrics = ProviderMetrics::register(metrics.registry())
+        .map_err(|error| RunError::Mail(Box::new(error)))?;
+    let smtp = SmtpMailer::new(
+        config.smtp_url.expose().get(),
+        config.email_from.get().as_str(),
+        SmtpSettings::default(),
+        &provider_metrics,
+    )
+    .map_err(|error| RunError::Mail(Box::new(error)))?;
     let dependencies = Dependencies {
         metrics,
         probes,
-        verifier: Arc::new(RefuseEveryToken),
+        verifier: tokens,
+        identity,
         valkey: Some(valkey),
         connect_limiter: None,
         proxy_hops: config.proxy_hops.get(),
     };
+    // Once nothing else can fail at start, so that a failure leaves no task behind.
+    let worker = MailWorker::spawn(waiting, Arc::new(smtp));
     let served = listen(dependencies, config.bind_addr, config.internal_bind_addr).await;
+    // After the drain, so that no request queues an email the worker no longer takes; what is
+    // still queued is lost, and its person asks for a new code (BAR-14 spec §3.3).
+    worker.stop().await;
     // Whatever ended the serving, so that Postgres sees each connection end rather than the
     // process vanish from under it.
     pools.close().await;
@@ -320,6 +363,10 @@ pub enum RunError {
     Valkey(ValkeyError),
     /// The realtime gateway could not be wired: its limiter, its subscription or its metrics.
     Gateway(Box<dyn Error + Send + Sync>),
+    /// Identity's ports could not be wired: its limits on signing in.
+    Identity(Box<dyn Error + Send + Sync>),
+    /// The client of the mail server could not be built, or its metrics made.
+    Mail(Box<dyn Error + Send + Sync>),
     /// A route the OpenAPI document cannot describe.
     App(BuildError),
     /// The OpenAPI document could not be written as JSON.
@@ -337,6 +384,8 @@ impl fmt::Display for RunError {
             Self::Metrics(error) => error.fmt(f),
             Self::Valkey(_) => f.write_str("the Valkey client could not be built"),
             Self::Gateway(_) => f.write_str("the realtime gateway could not be wired"),
+            Self::Identity(_) => f.write_str("identity could not be wired"),
+            Self::Mail(_) => f.write_str("the mail server's client could not be built"),
             Self::App(error) => error.fmt(f),
             Self::Document(_) => f.write_str("the OpenAPI document could not be written as JSON"),
             Self::Signal(_) => f.write_str("SIGTERM and SIGINT could not be listened for"),
@@ -353,7 +402,9 @@ impl Error for RunError {
             Self::Logs(error) => error.source(),
             Self::Metrics(error) => error.source(),
             Self::Valkey(error) => Some(error),
-            Self::Gateway(error) => Some(error.as_ref()),
+            Self::Gateway(error) | Self::Identity(error) | Self::Mail(error) => {
+                Some(error.as_ref())
+            }
             Self::App(error) => error.source(),
             Self::Document(error) => Some(error),
             Self::Signal(error) => Some(error),
@@ -491,6 +542,38 @@ mod tests {
         }
     }
 
+    #[test]
+    fn the_document_holds_the_identity_routes() {
+        let app = build_app(Dependencies::offline().unwrap()).unwrap();
+
+        let document: Value = serde_json::from_str(&app.http().openapi_json().unwrap()).unwrap();
+
+        for path in [
+            "/api/v1/consent",
+            "/api/v1/auth/email/code",
+            "/api/v1/auth/email/verify",
+            "/api/v1/auth/refresh",
+            "/api/v1/auth/sign-out",
+            "/api/v1/me",
+            "/api/v1/me/consent",
+        ] {
+            assert!(
+                document["paths"][path].is_object(),
+                "{path} is not in the document"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn offline_an_identity_route_answers_that_its_store_is_unavailable() {
+        let app = build_app(Dependencies::offline().unwrap()).unwrap();
+
+        let consent = TestClient::new(app.http()).get("/api/v1/consent").await;
+
+        assert_eq!(consent.status, 503);
+        assert_eq!(consent.json()["error"]["code"], "IDENTITY_UNAVAILABLE");
+    }
+
     #[tokio::test]
     async fn the_internal_port_renders_the_gateways_metrics_beside_the_http_ones() {
         let app = build_app(Dependencies::offline().unwrap()).unwrap();
@@ -571,6 +654,8 @@ mod tests {
         let document = RunError::Document(serde_json::from_str::<u8>("x").unwrap_err());
         let valkey = RunError::Valkey(ValkeyError::NoAnswerInTime);
         let gateway = RunError::Gateway("the registry holds the metrics already".into());
+        let identity = RunError::Identity("a scope is 1 to 32 letters".into());
+        let mail = RunError::Mail("the sender is not an email address".into());
 
         assert_eq!(
             signal.to_string(),
@@ -591,6 +676,19 @@ mod tests {
         assert_eq!(
             gateway.source().unwrap().to_string(),
             "the registry holds the metrics already"
+        );
+        assert_eq!(identity.to_string(), "identity could not be wired");
+        assert_eq!(
+            identity.source().unwrap().to_string(),
+            "a scope is 1 to 32 letters"
+        );
+        assert_eq!(
+            mail.to_string(),
+            "the mail server's client could not be built"
+        );
+        assert_eq!(
+            mail.source().unwrap().to_string(),
+            "the sender is not an email address"
         );
     }
 
