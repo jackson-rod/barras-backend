@@ -208,7 +208,7 @@ Two throwaway crates outside the workspace ran on 2026-12-13, on Rust 1.100.0. T
   - The template's tests reach every production line it writes, the error's `Display` included, without asserting a message. The crate has few lines, so one missed line would put it under 95%.
   - This is spec §3.14's "a port and a use case, each with its test" (spec line 248). The example is real code, so the crate is measured from its first commit, and its tests hold it at 95% or more (`crates/xtask/src/coverage/bars.rs:11`, `:57-62`).
   - The `.rs` files under `src/domain/` and `src/application/` hold `#[cfg(test)]`, and `src/ports/` and `src/application/` each hold a `.rs` file, as `check-structure` requires (`crates/xtask/src/structure.rs:233-265`, `:295-302`).
-  - It edits the root `Cargo.toml` with `toml_edit`, which xtask already takes (`crates/xtask/Cargo.toml:17`). It adds the folder to `members` and `default-members` (`Cargo.toml:3-10`, `:17-24`), and adds `barras-<name> = { path = "crates/modules/<name>" }` to `[workspace.dependencies]`.
+  - It edits the root `Cargo.toml` with `toml_edit`, which xtask already takes (`crates/xtask/Cargo.toml:17`). It adds the folder to `members` and `default-members` (`Cargo.toml:3-10`, `:17-24`). It leaves `[workspace.dependencies]` alone: cargo warns on a workspace dependency that no member takes (`unused_workspace_dependencies`), and `build.warnings = "deny"` makes that warning fail `just lint`, as the first run of `just verify` on the generated identity module showed. The first crate that takes the module declares it there.
   - `toml_edit` keeps the layout of every other line. A test pins that the rest of the file is byte for byte the same.
 - **Tests:** `crates/xtask/tests/new_module.rs`, on a temporary workspace built as `crates/xtask/tests/arch_workspace.rs:9-55` builds one. They check that:
   - the generated module makes `check_structure` and `check_workspace` answer no problem (`crates/xtask/src/structure.rs:377`; `crates/xtask/src/arch.rs:147-155`);
@@ -303,7 +303,7 @@ Two throwaway crates outside the workspace ran on 2026-12-13, on Rust 1.100.0. T
 ## Task 6: The crypto adapter
 
 - **Rests on:** A.D. `just deny` runs on the new tree before any code (D4).
-- **Files:** `crates/adapters/crypto/`, package `barras-adapter-crypto`. It is listed in `members`, `default-members` and `[workspace.dependencies]`, then `just hakari` runs.
+- **Files:** `crates/adapters/crypto/`, package `barras-adapter-crypto`. It is listed in `members` and `default-members`, then `just hakari` runs; the first crate that takes it declares it in `[workspace.dependencies]`, for the reason of Task 3.
   - `jsonwebtoken = { version = "12", default-features = false, features = ["rust_crypto"] }`.
   - `ring`, at the version the lock file holds (`Cargo.lock:2569`).
   - It depends on `barras-kernel` and `barras-identity`.

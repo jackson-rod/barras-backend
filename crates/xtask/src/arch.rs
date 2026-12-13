@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 
 use cargo_metadata::TargetKind;
 
+pub(crate) use manifests::line_at;
 pub use metadata::load_workspace;
 pub use rules::{check_arch, expected_name};
 

@@ -3,9 +3,9 @@
 use std::path::Path;
 use std::process::{Command, ExitCode};
 
-use xtask::{arch, coverage, git_rules, structure};
+use xtask::{arch, coverage, git_rules, new_module, structure};
 
-const USAGE: &str = "subcommands:\n  check-branch [name]\n  check-commit-msg <file>\n  check-commits <range>\n  check-pr <file>\n  check-arch\n  check-structure\n  check-coverage <lcov-file> [workspace-root]";
+const USAGE: &str = "subcommands:\n  check-branch [name]\n  check-commit-msg <file>\n  check-commits <range>\n  check-pr <file>\n  check-arch\n  check-structure\n  check-coverage <lcov-file> [workspace-root]\n  new-module <name> [workspace-root]";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -22,6 +22,9 @@ fn main() -> ExitCode {
         // The root is an argument so that the tests of this binary can measure a
         // temporary workspace. `just test-cov` gives none.
         ["check-coverage", report, root] => check_coverage_report(report, Path::new(root)),
+        ["new-module", name] => create_module(name, &arch::workspace_root()),
+        // The root is an argument for the tests, as check-coverage's is.
+        ["new-module", name, root] => create_module(name, Path::new(root)),
         _ => {
             eprintln!("{USAGE}");
             return ExitCode::from(2);
@@ -133,4 +136,12 @@ fn check_coverage_report(report: &str, root: &Path) -> Problems {
     } else {
         Err(failures.iter().map(ToString::to_string).collect())
     }
+}
+
+fn create_module(name: &str, root: &Path) -> Problems {
+    let written = new_module::new_module(root, name).map_err(|e| vec![e.to_string()])?;
+    for path in written {
+        println!("wrote {}", path.display());
+    }
+    Ok(())
 }

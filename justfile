@@ -201,6 +201,15 @@ check-arch:
 check-structure:
     cargo xtask check-structure
 
+# A new module starts from the anatomy check-structure requires and the layers check-arch allow,
+# its example tested, so it passes `just verify` before its own code exists. hakari then gives the
+# generated crate and the new member's line to it their place in the dependency tree (ADR-0024).
+
+# Creates crates/modules/<name> and lists it in the root Cargo.toml; the name is snake_case
+new-module $name:
+    cargo xtask new-module "$name"
+    just hakari
+
 # crates/workspace-hack is generated from the dependency tree and .config/hakari.toml (ADR-0024).
 # cargo hakari reads the tree with a plain cargo metadata, which runs no build script but would
 # rewrite a stale Cargo.lock: hakari-check reads it with --locked first, so it fails on one

@@ -83,6 +83,15 @@ pub enum XtaskError {
         line.map(|line| format!(":{line}")).unwrap_or_default()
     )]
     Toml { path: PathBuf, line: Option<usize> },
+    #[error(
+        "`{}` is not a module name: expected snake_case, such as `identity` or `sign_in`",
+        name.escape_debug()
+    )]
+    ModuleName { name: String },
+    #[error("{} exists already: a module is generated once", escaped(path))]
+    ModuleExists { path: PathBuf },
+    #[error("{} {problem}", escaped(path))]
+    Manifest { path: PathBuf, problem: String },
 }
 
 /// A file or a folder under a measured `src/` that would hide code from the measure, or

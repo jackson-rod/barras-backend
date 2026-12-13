@@ -76,7 +76,7 @@ fn root_keys(path: &Path, names: &[&str]) -> Result<Vec<String>, XtaskError> {
 }
 
 /// The line, counted from 1, that holds byte `offset` of `text`.
-fn line_at(text: &str, offset: usize) -> usize {
+pub(crate) fn line_at(text: &str, offset: usize) -> usize {
     1 + text
         .as_bytes()
         .iter()
