@@ -141,6 +141,7 @@ Date: 2026-12-13
 - Gain: a key rotation never signs anybody out, and a stolen refresh token and the real app cannot both go on.
 - Cost: every sign-up or sign-in by email sends an email, and the email provider is on the path to signing in (ADR-0038).
 - Cost: a signed-out device keeps its access token for up to 15 minutes, and its websocket with it.
+- Cost: a sign-in's account and session can only be written after the code is found right, and no transaction spans Valkey, which spends the code, and Postgres, which writes them. Postgres failing between the two spends a right code: the person asks for a new one.
 - Cost: a key rotation takes three deploys, and every deployed environment must carry keys of its own.
 - A new consent text is a new migration; a new email text, a release of `barras-api`.
 - The first three patterns bind every later module, and the fourth every step that spends. A module that needs another pattern proposes an ADR.

@@ -175,6 +175,7 @@ R24. **`Me` is one query.**
 R25. **A port that cannot fail answers a plain value, and reads come before the step that spends.**
 - HMAC-SHA-256 and SHA-256 cannot fail, so `Digester` answers plain values, as the kernel's `Clock::now` does (`crates/kernel/src/clock.rs:9-11`); ADR-0006's `Result` binds the ports that can (`docs/adr/0006-errors-as-typed-results.md:14`). ADR-0039 records it.
 - A use case draws its refresh token and reads the consent before `attempt` or `rotate`, which spend a code or a token: a failure of either then spends nothing.
+- `sign_up_or_in` writes what only a right code allows, so it follows `attempt`, and no transaction spans Valkey and Postgres: Postgres failing between them spends the right code, and the person asks for a new one. ADR-0039 records it as a cost.
 
 R26. **A refresh reads its account in the rotation's step.**
 - R25 puts reads before the step that spends; a refresh cannot, since the presented token names the user. Read after `rotate`, a failure of that read would spend the rotation: the app's retry rotates again within the grace, and a second failure makes the third try a reuse, which revokes the session. An outage of the server would sign its users out.

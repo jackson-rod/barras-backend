@@ -25,7 +25,8 @@ None yet: the HTTP adapter adds them in BAR-15, as the BAR-14 spec §3.11 lists 
 - `SignOut`: revokes the session of the token given; an unknown token is no error.
 - `VerifyEmailCode`: spends one attempt of the address's code. A right code creates the account on
   the first sign-in, starts a session and answers its tokens. Every read that can fail comes
-  before the attempt, so an outage spends none.
+  before the attempt, so an outage spends none. The sign-in's write comes after it: Postgres
+  failing there spends the right code, and the person asks for a new one.
 
 ## Ports
 

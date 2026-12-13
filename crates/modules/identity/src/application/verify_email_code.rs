@@ -26,7 +26,9 @@ pub struct VerifyEmailCodeInput {
 
 /// Spends one attempt of the address's code. A right code creates the account on the first
 /// sign-in, starts a session, and answers its tokens. Every read that can fail comes before
-/// the attempt, so that an outage spends no attempt (BAR-15 plan, R25).
+/// the attempt, so that an outage spends no attempt (BAR-15 plan, R25). The sign-in's write
+/// cannot: Postgres failing after a right code's attempt spends that code, and the person asks
+/// for a new one (ADR-0039).
 pub struct VerifyEmailCode {
     pub limits: Arc<dyn SignInLimits>,
     pub catalog: Arc<dyn ConsentCatalog>,
@@ -267,11 +269,15 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn an_account_store_that_is_down_is_unavailable() {
+    async fn an_account_store_that_is_down_is_unavailable_and_the_right_code_is_spent() {
         let fakes = Fakes::default();
         let code = request(&fakes).await;
         fakes.database.outage.set(true);
+        let down = verify(&fakes, &code).await;
+        fakes.database.outage.set(false);
 
-        assert_eq!(code_of(verify(&fakes, &code).await), "IDENTITY_UNAVAILABLE");
+        // The sign-in's write follows the attempt, and no transaction spans Valkey and Postgres.
+        assert_eq!(code_of(down), "IDENTITY_UNAVAILABLE");
+        assert_eq!(code_of(verify(&fakes, &code).await), "CODE_EXPIRED");
     }
 }
