@@ -83,6 +83,7 @@ With every account-creating request carrying the consent, no sign-up step of its
 - The address is kept in its canonical form: trimmed, all of it lower case, at most 254 characters, visible ASCII alone (no space, and no control character such as a line break), one `@` between a non-empty local part and a domain that holds a dot. No dot or `+` is removed. Any other address is refused with 422 `VALIDATION_FAILED`.
 - The challenge lives in Valkey, at `barras:auth:code:{digest}`, where the digest is the HMAC-SHA-256 of the canonical address under `API_HMAC_KEY`. It holds the HMAC of the code, the attempts made and the consent version the request carried, and expires with the code. No address and no code is stored in clear.
 - A verify counts its attempt before it compares, in one step, so that concurrent guesses cannot pass five. The right code deletes the challenge in a step that only one request can win, so a code signs in once.
+- An address may make 10 wrong guesses a day, across its codes, counted in the same step. Past them, a verify answers 429 `RATE_LIMITED`: it compares nothing and spends no attempt (§3.9).
 - A wrong code answers 401 `CODE_INVALID`. No live challenge, because it expired, was used or ran out of attempts, answers 401 `CODE_EXPIRED`, and the app offers a new code.
 - The challenge's consent version must still be the current one at verify; otherwise 409 `CONSENT_OUTDATED`, and the app shows the new text and asks for a new code.
 
@@ -168,6 +169,7 @@ Each limit is a scope of the Valkey `RateLimiter` (`crates/adapters/redis/src/ra
 | `verify_peer` | the client's address | 120 an hour |
 | `sign_in_peer` | the client's address | 60 a minute, for the nonce, Apple, Google and the two passkey options routes |
 
+- One limit is not a scope: an address's wrong guesses, 10 a day across its codes (§3.2). The limiter counts every call (`rate_limiter.rs:26-33`), and a verify is known to be wrong only after its compare, so the challenge's own step counts them. A verify that finds no live code counts nothing: nobody stops an address's verifies without a code asked for, and each code asked for emails the person. Its days are counted from the Unix epoch on Valkey's clock, as the scopes' windows are, and its `Retry-After` is the time left of the day.
 - `RateKey` has one constructor today, `RateKey::peer` (`rate_limiter.rs:53`); BAR-15 adds one for a digest.
 - The kernel's `AppError` (`crates/kernel/src/error.rs:25-31`) gains `retry_after()`, `None` unless an error says otherwise, so that a module's 429 carries `Retry-After` as the adapter's own does (`crates/adapters/http/src/error.rs:169-176`).
 - Refresh and sign-out take no limit: a refresh token has 256 bits, and a limit by address would also hit the many phones behind one carrier's address.
@@ -365,7 +367,8 @@ The owner answered on 2026-12-13: each recommendation below is accepted.
 
 ## 11. Risks
 
-- **A stranger can delay someone's email code.** Requests replace the code, and the address allows 10 a day, so someone who knows an address can spend its day. The person still signs in with a passkey, Apple or Google. The limit by client address slows one sender.
+- **A stranger can delay someone's email code.** Requests replace the code, and the address allows 10 a day, so someone who knows an address can spend its day. Five wrong guesses spend a live code too, and ten in a day stop the address's verifies until the next day (§3.2). The person still signs in with a passkey, Apple or Google. The limit by client address slows one sender, and every guess that counts needs a live code, which someone asked for and the person was emailed.
+- **The answer to a wrong guess tells whether a code is live.** `CODE_INVALID` says the address has one, `CODE_EXPIRED` that it has none, so a stranger learns that someone asked for a code in the last 10 minutes. Nothing tells whether an account exists.
 - **Many phones behind one carrier's address** share the limits by address. The limits are generous for that reason; the logs will say whether they bite.
 - **Valkey becomes part of signing in** (§3.10). A signed-in user does not notice it.
 - **A code queued in memory is lost** when the process ends; the person asks again.

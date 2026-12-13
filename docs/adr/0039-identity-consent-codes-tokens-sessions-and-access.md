@@ -29,6 +29,7 @@ Date: 2026-12-13
 - An address is kept in its canonical form: trimmed, lower case, at most 254 characters, visible ASCII alone, with no space and no control character, since it goes into an email's headers; one `@` between a non-empty local part and a domain that holds a dot. No dot or `+` is removed.
 - The challenge lives in Valkey at `barras:auth:code:{digest}`, where the digest is the HMAC-SHA-256 of the canonical address under `API_HMAC_KEY`. It holds the HMAC of the address's digest and the code under the same key, the attempts made and the consent version, and expires with the code. No address and no code is stored in clear.
 - A verify counts its attempt before it compares, in one step, so that concurrent guesses cannot pass five; the right code deletes the challenge, so a code signs in once.
+- The same step counts an address's wrong guesses, at most 10 a day across its codes, at `barras:auth:wrong:{digest}:{day}`. Past them, a verify of a live code compares nothing, spends no attempt and answers 429 `RATE_LIMITED` until the day ends; a verify that finds no live code counts nothing.
 - A wrong code with attempts left is 401 `CODE_INVALID`. No live challenge, because it expired, was used or ran out of attempts, is 401 `CODE_EXPIRED`, a wrong fifth guess included, and the app offers a new code. A challenge whose consent version is no longer the current one is 409 `CONSENT_OUTDATED`.
 - The email is Spanish, from `API_EMAIL_FROM` with the display name "Barras"; the domain's `CodeEmail` writes it. Its subject is "Tu código para entrar a Barras". The code is in its text alone, never in the subject, which a locked phone shows:
 
@@ -99,6 +100,7 @@ Date: 2026-12-13
 | `verify_peer` | the client's address | 120 an hour |
 | `sign_in_peer` | the client's address | 60 a minute, for the nonce, Apple, Google and the two passkey options routes |
 
+- One limit is not a scope: an address's wrong guesses (above). The limiter counts every call, and a guess is known to be wrong only after its compare, so a scope before the compare would count verifies that test nothing, and a stranger with made-up codes could stop an address's verifies without asking for a code. Its days are counted from the Unix epoch on Valkey's clock, as the scopes' windows are.
 - Refresh and sign-out take no limit: a refresh token has 256 bits, and a limit by address would also hit the many phones behind one carrier's address.
 - The codes, the nonces, the ceremonies and the limits live in Valkey, so every route that signs in or up answers 503 `SIGN_IN_UNAVAILABLE` while it cannot be reached. Refresh, sign-out and every signed-in route need Postgres alone, and keep working. The `valkey` probe stays optional (ADR-0033).
 
@@ -142,6 +144,7 @@ Date: 2026-12-13
 - Cost: every sign-up or sign-in by email sends an email, and the email provider is on the path to signing in (ADR-0038).
 - Cost: a signed-out device keeps its access token for up to 15 minutes, and its websocket with it.
 - Cost: a sign-in's account and session can only be written after the code is found right, and no transaction spans Valkey, which spends the code, and Postgres, which writes them. Postgres failing between the two spends a right code: the person asks for a new one.
+- Cost: ten wrong guesses stop an address's verifies until the day ends, and five spend its live code. A stranger who knows the address can do either, but only against a code someone asked for, each of which emails the person.
 - Cost: a key rotation takes three deploys, and every deployed environment must carry keys of its own.
 - A new consent text is a new migration; a new email text, a release of `barras-api`.
 - The first three patterns bind every later module, and the fourth every step that spends. A module that needs another pattern proposes an ADR.
