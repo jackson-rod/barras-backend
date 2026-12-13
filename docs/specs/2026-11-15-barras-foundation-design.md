@@ -2,13 +2,13 @@
 
 Date: 2026-11-15. Status: draft, waiting for the product owner's approval.
 
-This is the foundation design for Barras. It fixes the architecture, the working rules, the repository layouts, the first schema, the module map and the ordered backlog. It does not design each feature in detail: every module gets its own spec in `docs/specs/` before it is built (section 12).
+This is the foundation design for Barras. It fixes the architecture, the working rules, the repository layouts, the first schema, the module map and the ordered backlog. It does not design each feature in detail: every stage of the work plan gets its own spec in `docs/specs/` before it is built (section 12).
 
 Throughout this document, **Decided** marks what the product owner said. **Call** marks a decision the designer made and the owner has not confirmed. Facts about tool versions and data sources were checked on live pages on 2026-11-15 unless marked *unverified*.
 
 ## 1. Intent
 
-Barras is a mobile app for people in Colombia who invest. It shows their money and the market in one place: capital in Colombian pesos with a switch to other currencies, trends for crypto and stocks with news and official figures, income and expense records, budgets per category, and savings goals.
+Barras is a mobile app for people in Colombia who invest. It shows their money and the market in one place: capital in the user's display currency with a switch to other currencies, trends for crypto and stocks with news and official figures, income and expense records, budgets per category, and savings goals.
 
 **Call (the why):** Barras is a product to launch and charge for through two plans, Lite and Pro. The owner was asked and did not answer; this is the working assumption.
 
@@ -32,12 +32,12 @@ Barras is a mobile app for people in Colombia who invest. It shows their money a
 
 ### Goals
 
-1. A person registers with email, Apple or Google, goes through a guided onboarding, and lands on Home.
-2. Home shows total capital in COP with a switch to the user's display currency, the percentage change, and the latest investment activity.
+1. A person registers with Apple, Google or a code sent to their email, never a password, goes through a guided onboarding, and lands on Home (ADR-0038).
+2. Home shows total capital in the user's display currency first, with a switch to other currencies, the percentage change, and the latest investment activity. This design first showed it in COP (BAR-102).
 3. Tendencias shows crypto and stocks, each with its price bars and latest news; the user can favourite instruments.
 4. Capital records investments (crypto, stocks, bank), expenses and income, and budgets per category.
 5. Metas: create a goal, add money to it, see where that money is held, close it, see achieved goals and time.
-6. Perfil and Menú: profile, plan, settings, security and privacy; preferences, currency, notifications, language.
+6. Perfil and Menú: profile, plan, settings, security and privacy; preferences, currency, notifications, language. The stage plan the owner approved gathers them in one side menu that the user's photo opens; the profile and menu spec (P-05) settles the screens (BAR-102).
 7. Lite and Pro work end to end, with the server as the only authority on what a user may use.
 8. The architecture rules are enforced by the compiler and by checks, not by convention.
 9. Both repositories can be run by a new developer on the first try from their `README.md`.
@@ -63,8 +63,8 @@ Barras is a mobile app for people in Colombia who invest. It shows their money a
 | Area | Constraint |
 | --- | --- |
 | Language | Everything in the repositories is in English: code, comments, commits, pull requests, docs. The app's interface is Spanish (es-CO) first, with English as the second language. **Call.** |
-| Stores | Apple and Google require in-app purchase for digital subscriptions. Apple requires Sign in with Apple when Google sign-in is offered, and in-app account deletion. |
-| Regulation | Generic trend lists marked "informativo, no constituye asesoría" are defensible. Suggestions personalised from the user's own finances are not. A lawyer reviews this before launch. Personal data falls under Ley 1581 of 2012 (*unverified*, from the designer's own knowledge). |
+| Stores | Apple and Google require in-app purchase for digital subscriptions. Apple asks an app that offers Google sign-in to offer an equivalent private login, which Sign in with Apple meets (guideline 4.8), and in-app account deletion (5.1.1(v)) (ADR-0038). |
+| Regulation | Generic trend lists marked "informativo, no constituye asesoría" are defensible. Suggestions personalised from the user's own finances are not. A lawyer reviews this before launch. Personal data falls under Ley 1581 of 2012, whose Art. 9 requires the person's prior and informed authorisation (ADR-0038). |
 | News | El Espectador: headline and link only. The only live feed is `https://www.elespectador.com/arc/outboundfeeds/discover/category/economia/`. |
 | Colombian stocks | End-of-day prices only until a licence is bought. Vendors that cover the exchange give end-of-day data; the one found with display rights lists about USD 1,099 per month. Yahoo has no redistribution right and is not used. |
 | Crypto | Binance public websocket (`wss://data-stream.binance.vision`, no key) and Buda (COP pairs: BTC, ETH, SOL, USDC, USDT, LTC, BCH). Their terms for showing data in a commercial app are *unverified*. |
@@ -77,18 +77,21 @@ Barras is a mobile app for people in Colombia who invest. It shows their money a
 ### Screens and navigation
 
 ```
-(auth)        Sign in · Sign up · Verify email · Forgot password
-(onboarding)  4 to 5 explanation slides · first preferences (currency, language)
+(auth)        Welcome · Sign up · Email code · Data consent · Passkey offer · Sign in
+(onboarding)  Financial profile steps · summary · first preferences (currency, language)
 (tabs)        Home · Tendencias · Capital · Metas · Perfil
               Menú (preferences, currency, notifications, language) opens from the header
 ```
 
+The stage plan the owner approved changes two lines of this map: onboarding builds the declared financial profile and ends with its summary, settled by the onboarding spec (O-03), and Perfil and the Menú become one side menu that the user's photo opens, settled by the profile and menu spec (P-05). This map first named 4 to 5 explanation slides (BAR-102).
+
+- **Sign-up and sign-in** have no password: Apple, Google or a code sent by email, the consent to the processing of personal data, given before any of it is kept, and the offer of a passkey, which signs the user in from then on. The email code recovers an account. This design first named a password, its verification and its reset (ADR-0038).
 - **Onboarding** also leaves a short first-visit guide in each section, so the user is accompanied the first time they open Tendencias, Capital and Metas.
 - **Home:** total capital with currency switch; its percentage change over 24 hours, 7 days or 30 days; a breakdown by class (crypto, stocks, bank) and by investment, each with its own change; latest investment activity. Total capital is the sum of the user's account balances and the current value of their investments.
 - **Tendencias:** instrument list with live price and change; instrument detail with bars chart, its latest news and a favourite toggle; suggestions; news feed; official figures (TRM, DANE, bank rates); chatbot (Pro).
 - **Capital:** investments by class, register an investment and its movements, register an expense or income, budgets per category. Scanning a receipt into an expense draft comes last.
 - **Metas:** create, contribute from an account, progress and time, close, achieved list.
-- **Perfil:** personalise the profile, see and change the plan, settings, security (password, sessions) and privacy (delete account).
+- **Perfil:** personalise the profile, see and change the plan, settings, security (passkeys, sessions) and privacy (delete account).
 
 Visual design is not part of this document. The owner supplies it; F-09 tracks its delivery, and every frontend screen ticket depends on it.
 
@@ -103,7 +106,7 @@ Visual design is not part of this document. The owner supplies it; F-09 tracks i
 - **Switch to Lite:** the app opens the store's subscription screen; Lite starts when the paid period ends.
 - **Change of capital:** the current value compared with the daily snapshot at the start of the chosen period.
 - **Pro trial:** offered at the end of onboarding. Its length (starting proposal: 7 days) and its mechanism (a store introductory offer or a trial granted by the server) are decided in the billing spec.
-- **Display currencies (seed list):** COP, USD, EUR, GBP, MXN, BRL.
+- **Display currencies (seed list):** COP, USD, EUR, GBP, MXN, BRL and VES, the bolívar at the official rate of Venezuela's central bank (BCV), never the parallel rate. The display currency the user chose comes first on Home; its default is left to the onboarding spec (O-03). H-01 finds a source that publishes the BCV rate, ADR-0020's or another, and records a new one in an ADR (BAR-102).
 
 ### Plans
 
@@ -240,7 +243,7 @@ Reject on sight: a framework type in a module crate; a database row type in a us
 
 ### 6.8 Authentication and authorisation (**Calls**)
 
-- Barras owns identity. Email and password (argon2id) with a verification code by email; Apple and Google by verifying their ID token against the provider's keys (issuer, audience, nonce, expiry). The same verified email links to one user.
+- Barras owns identity, without passwords: Apple, Google or a code sent by email, and a passkey for daily sign-in; the email code recovers an account. Apple and Google by verifying their ID token against the provider's keys (issuer, audience, nonce, expiry). The same verified email links to one user. This design first named email and password with argon2id (ADR-0038).
 - The app sends `Authorization: Bearer <access token>`. Access tokens are signed JWTs that live 15 minutes. Refresh tokens rotate on every use, are stored hashed, and reuse of an old one revokes the session. No cookies and no CSRF, because there is no browser.
 - The token carries the role and the plan's entitlements, so no request reads the database to authorise. When a plan changes, the server sends a realtime event and the app refreshes its token.
 - A new user starts on Lite. Entitlements can carry an expiry, so a Pro trial ends on its own without a store event.
@@ -406,7 +409,7 @@ A starting point, built from the owner's table list. Each module's spec refines 
 
 | Module | Tables |
 | --- | --- |
-| identity | `users`, `user_identities` (password, Apple, Google), `sessions` (hashed refresh tokens), `email_challenges`, `roles`, `permissions`, `role_permissions` |
+| identity | `users`, `user_identities` (Apple, Google, email, passkeys; never a password, ADR-0038), `sessions` (hashed refresh tokens), `email_challenges`, `roles`, `permissions`, `role_permissions` |
 | settings | `user_settings` (display currency, language, time zone, notification preferences, onboarding completed), `currencies`, `device_tokens` |
 | billing | `plans`, `subscriptions`, `subscription_events` (store events, idempotent) |
 | capital | `banks`, `exchanges`, `accounts` (where money is held), `categories`, `transactions` (income and expense), `investments`, `investment_movements`, `capital_snapshots` (one row per user per day, total and per class, written by a daily job), `receipts` |
@@ -468,7 +471,7 @@ Read the ADR for the area. If the decision does not exist, stop and ask, or prop
 ```
 docs/
   README.md             the plan; start here
-  specs/                one spec per module or feature, approved before any code
+  specs/                one spec per stage of the work plan, approved before any code
   adr/                  README.md (index) and NNNN-title.md
   analysis/             data sources, licensing, spikes, benchmarks
   schema/               barras-schema.md
@@ -482,6 +485,8 @@ Product-wide documents (the plan, the schema, the contract ADRs) live in `barras
 First ADRs, each recording a decision in this document: architecture decision records; two repositories with OpenAPI as the contract; hexagonal layers enforced by crates; two deployables from one workspace; the HTTP contract; errors as typed results; data access; money, time and ids; authentication; authorisation and entitlements; realtime; outside systems as ports; ingestion jobs; performance budgets; observability; configuration; definition of done; git workflow; frontend stack and anatomy; market data sources; news as headline and link; informational suggestions and chatbot; subscriptions through the stores.
 
 ## 11. Backlog, ordered by the user flow
+
+This is the backlog as first ordered. The live one is the [work plan](../backlog/work-plan.md), which mirrors the board: it holds the tickets added since, the titles changed since, such as those of the passwordless sign-in (ADR-0038), and the nine stages, each with its spec (BAR-102).
 
 The Trello board BARRAS has status columns: ACT - DEV, ACT - DISEÑO, EN PROCESO, EN PRUEBA, APROBADA, PRODUCCIÓN. Cards are created in ACT - DEV, and design cards in ACT - DISEÑO, in the order below. Each title starts with its stage and repository so the order survives moving between columns. Ticket titles are in English, like the branches made from them.
 
@@ -563,15 +568,15 @@ Notes on the order (**Calls**):
 
 ## 12. Spec-driven workflow
 
-1. A ticket starts with a spec in `docs/specs/BAR-<n>-<topic>.md`: intent, behaviour, routes, schema changes, error codes, tests.
+1. A stage starts with one spec in `docs/specs/BAR-<n>-<topic>.md`, on its DOC card: intent, behaviour, routes, schema changes, error codes, tests. It covers every backend ticket of the stage and governs its contract; the stage's frontend spec in `barras-frontend` links it. A Foundations ticket has a spec of its own, unless it changes docs alone. This design first gave every ticket its own spec (BAR-102).
 2. The owner approves the spec.
-3. An implementation plan is written from the spec.
+3. An implementation plan is written from the spec for each ticket.
 4. The code is written test first, and `verify` passes.
 5. The pull request updates the module README, the schema doc and any ADR it touches.
 
 ## 13. Left to the builder
 
-- Exact dependency versions at scaffold time, starting from those verified on 2026-11-15: Rust 1.100, axum 0.8, tokio 1.54, sqlx 0.9, utoipa 6, jsonwebtoken 12, argon2 0.6, cargo-nextest 0.9, testcontainers 0.28; Expo SDK 58, React Native 0.88, TypeScript 6.0 and 7.0, oxlint 1.9x, bun 1.4, Jest 30.
+- Exact dependency versions at scaffold time, starting from those verified on 2026-11-15: Rust 1.100, axum 0.8, tokio 1.54, sqlx 0.9, utoipa 6, jsonwebtoken 12, cargo-nextest 0.9, testcontainers 0.28; Expo SDK 58, React Native 0.88, TypeScript 6.0 and 7.0, oxlint 1.9x, bun 1.4, Jest 30. argon2 0.6 left the list with passwords (ADR-0038).
 - `async-trait` or native async traits.
 - Hand-written fakes or mockall, case by case.
 - Hosting provider and region (ADR in F-12).

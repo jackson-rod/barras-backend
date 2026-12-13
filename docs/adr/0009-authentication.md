@@ -1,6 +1,6 @@
 # ADR-0009: Authentication
 
-Status: Accepted
+Status: Superseded by ADR-0038
 Date: 2026-11-15
 
 ## Context

@@ -16,7 +16,7 @@ How we work day to day. The rules themselves are in [CLAUDE.md](CLAUDE.md) and b
 
 ## From ticket to code
 
-1. The ticket starts with a spec in `docs/specs/BAR-<n>-<topic>.md`: intent, behaviour, routes, schema changes, error codes, tests.
+1. The ticket's stage starts with one spec in `docs/specs/BAR-<n>-<topic>.md`, which covers each backend ticket of the stage: intent, behaviour, routes, schema changes, error codes, tests. A ticket outside the stages, such as a Foundations ticket, has its own, unless it changes docs alone.
 2. The owner approves the spec.
 3. An implementation plan is written from the spec, in `docs/plans/BAR-<n>-<topic>.md`.
 4. The code is written test first, and `just verify` passes.

@@ -16,7 +16,7 @@ When something is not covered: if the decision for an area does not exist, stop 
 | [0006](0006-errors-as-typed-results.md) | Errors as typed results | Accepted |
 | [0007](0007-data-access.md) | Data access with sqlx and hand-written SQL | Accepted |
 | [0008](0008-money-time-and-ids.md) | Money, time and ids | Accepted |
-| [0009](0009-authentication.md) | Authentication | Accepted |
+| [0009](0009-authentication.md) | Authentication | Superseded by ADR-0038 |
 | [0010](0010-authorisation-and-entitlements.md) | Authorisation and entitlements | Accepted |
 | [0011](0011-realtime-gateway.md) | The realtime gateway | Accepted |
 | [0012](0012-outside-systems-are-ports.md) | Every outside system is a port | Accepted |
@@ -45,3 +45,4 @@ When something is not covered: if the decision for an area does not exist, stop 
 | [0035](0035-the-ingest-foundation.md) | The ingest foundation | Accepted |
 | [0036](0036-tls-to-the-data-stores-and-the-clients-address.md) | TLS to the data stores and the client's address | Accepted |
 | [0037](0037-hosting-and-the-deploy.md) | Hosting and the deploy | Proposed |
+| [0038](0038-sign-in-without-passwords.md) | Sign-in without passwords | Proposed |
