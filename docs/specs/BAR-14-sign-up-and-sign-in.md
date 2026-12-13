@@ -1,10 +1,10 @@
 # BAR-14: Sign up and sign in
 
-Date: 2026-12-13. Status: draft, for the owner's review.
+Date: 2026-12-13. Status: approved by the owner on 2026-12-13, with every recommendation of §9.
 
 Ticket: BAR-14 (A-01), <https://trello.com/c/98WPJXgV>. The spec of stage 1 of the [work plan](../backlog/work-plan.md), Sign up and sign in. It governs the contract of BAR-15 (A-02), BAR-16 (A-03), BAR-17 (A-04) and BAR-95 (A-06); BAR-18 (A-05), the app's screens, follows it. Design: [foundation design](2026-11-15-barras-foundation-design.md) §6.2 and §8; ADR-0005, ADR-0006, ADR-0010, ADR-0012, ADR-0016, ADR-0029, ADR-0032, ADR-0033, ADR-0035, ADR-0038.
 
-**Call** marks a decision of this spec that the owner has not confirmed one by one. Approving the spec accepts them.
+**Call** marks a decision of this spec that the owner did not confirm one by one: approving the spec accepted them.
 
 ## 1. Intent
 
@@ -118,7 +118,7 @@ With every account-creating request carrying the consent, no sign-up step of its
 
 ### 3.5 Sessions and refresh tokens (**Call**; the idle lifetime is the owner's decision)
 
-- A session starts at each sign-in or sign-up, so each device holds its own. It ends after 30 days without a refresh (the idle lifetime of the owner's list, which question 2 confirms), at its absolute lifetime (owner question 2), at sign-out, or when its refresh token is reused.
+- A session starts at each sign-in or sign-up, so each device holds its own. It ends after 30 days without a refresh, 90 days after it started (owner question 2), at sign-out, or when its refresh token is reused.
 - A refresh token is 32 bytes from the system's random source, sent as base64url. The server keeps only its SHA-256, in `barras.refresh_tokens`, with its session, its time and the token that replaced it.
 - `POST /api/v1/auth/refresh { refreshToken }` rotates it: the old token is marked replaced, a new one and a new access token come back, and the session's last use moves.
 - Reuse of a replaced token revokes its session, so that a stolen token and the real app cannot both go on. One grace: a token presented again within 30 seconds of its rotation, while its successor has never been presented, rotates once more, so that an answer lost on a weak network does not end the session.
@@ -340,6 +340,8 @@ By layer (ADR-0017):
   - `docs/glossary.md` adds session, refresh token, ID token, nonce and account linking.
 
 ## 9. Questions for the owner
+
+The owner answered on 2026-12-13: each recommendation below is accepted.
 
 1. **The consent before every way in that can create an account.** The app shows the consent before the email code, Apple and Google, sign-in included, once per device and version (§3.1). Recommended: yes. It is what ADR-0038 asks, and it never tells whether an address has an account.
 2. **The lifetimes of a session.** Recommended: it ends after 30 days without use, as your list says, and in any case 90 days after it started. A passkey makes signing in again one tap; the other choices for the second are 180 days, or none.

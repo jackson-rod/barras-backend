@@ -27,7 +27,7 @@ How a user signs in with Apple, Google or an email code: the provider, the provi
 
 ### sessions
 
-One per device that signed in: the user, its start, its last use, and when and why it was revoked. It ends after 30 days without use (BAR-15).
+One per device that signed in: the user, its start, its last use, and when and why it was revoked. It ends after 30 days without use, or 90 days after it started (BAR-15).
 
 ### refresh_tokens
 
