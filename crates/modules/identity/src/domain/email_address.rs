@@ -1,5 +1,7 @@
 //! `EmailAddress`: an address in the canonical form that names an account (BAR-14 spec §3.2).
 
+use std::fmt;
+
 use thiserror::Error;
 
 /// The longest address the canonical form keeps: RFC 5321's longest path, less its brackets.
@@ -7,8 +9,9 @@ const MAX_LENGTH: usize = 254;
 
 /// An email address in its canonical form: trimmed, lower case, at most 254 characters of
 /// visible ASCII, one `@` between a non-empty local part and a domain that holds a dot. No dot
-/// or `+` is removed, so two spellings of one mailbox are two accounts.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+/// or `+` is removed, so two spellings of one mailbox are two accounts. `Debug` hides it: an
+/// address is personal data, which no log of an account or an input carries.
+#[derive(Clone, PartialEq, Eq, Hash)]
 pub struct EmailAddress(String);
 
 /// Why a text is not an address. It names the rule broken, never the text.
@@ -58,12 +61,28 @@ impl EmailAddress {
     }
 }
 
+impl fmt::Debug for EmailAddress {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("EmailAddress(******)")
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     fn refusal(text: &str) -> Option<EmailAddressError> {
         EmailAddress::parse(text).err()
+    }
+
+    #[test]
+    fn debug_hides_the_address() {
+        let address = EmailAddress::parse("ana.maria@example.com").unwrap();
+
+        let shown = format!("{address:?}");
+
+        assert!(!shown.contains("ana"), "{shown}");
+        assert!(!shown.contains("example"), "{shown}");
     }
 
     /// An address of `length` characters, in the domain `example.com`.
