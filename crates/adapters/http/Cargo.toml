@@ -8,9 +8,11 @@ publish.workspace = true
 [dependencies]
 # `tokio` and `http1` for `axum::serve`.
 axum = { workspace = true, features = ["http1", "matched-path", "tokio"] }
+barras-identity.workspace = true
 barras-kernel.workspace = true
 form_urlencoded = { workspace = true, features = ["alloc"] }
-garde.workspace = true
+# The request bodies of the identity routes derive their rules.
+garde = { workspace = true, features = ["derive"] }
 # `Frame` and `SizeHint`, which axum does not re-export, for the request body that the timeout
 # layer watches.
 http-body.workspace = true
@@ -21,6 +23,8 @@ serde = { workspace = true, features = ["derive"] }
 serde_json.workspace = true
 serde_path_to_error.workspace = true
 serde_urlencoded.workspace = true
+# The instants of the identity routes' answers, written in RFC 3339.
+time = { workspace = true, features = ["formatting"] }
 # The listeners, the shutdown of both servers, and the probes run at once with a time limit.
 tokio = { workspace = true, features = ["macros", "net", "rt", "sync", "time"] }
 tower = { workspace = true, features = ["util"] }
@@ -36,9 +40,11 @@ workspace-hack.workspace = true
 testing = ["dep:hyper-util"]
 
 [dev-dependencies]
+# The fakes of identity's ports, which the tests of its routes run the use cases on.
+barras-identity = { workspace = true, features = ["testing"] }
 # `FixedTokens` and `FixedClock`, which the tests of the signed-in routes verify tokens with.
 barras-kernel = { workspace = true, features = ["testing"] }
-# The fixtures derive their rules; the extractors need only the trait.
+# The fixtures check addresses with garde's own rule.
 garde = { workspace = true, features = ["derive", "email"] }
 http-body-util.workspace = true
 # `upgrade::on`, with which the test door answers an upgrade by hand: this adapter takes no
@@ -50,7 +56,7 @@ hyper-util = { workspace = true, features = ["client-legacy", "http1", "tokio"] 
 # `io-util` reads and writes the sockets of the upgrade route's tests.
 tokio = { workspace = true, features = ["io-util", "macros", "rt", "test-util"] }
 # The instants of the tokens' principals, and the counting verifier's signature.
-time.workspace = true
+time = { workspace = true, features = ["formatting", "macros"] }
 tracing-subscriber = { workspace = true, features = ["fmt", "json"] }
 
 [lints]
