@@ -7,6 +7,7 @@ use std::sync::Arc;
 use barras_kernel::Clock;
 
 use crate::domain::code::Code;
+use crate::domain::consent::ConsentVersion;
 use crate::domain::email_address::EmailAddress;
 use crate::domain::errors::IdentityError;
 use crate::domain::sign_in::SignedIn;
@@ -37,6 +38,18 @@ pub struct VerifyEmailCode {
     pub clock: Arc<dyn Clock>,
 }
 
+/// The consent a right code was asked with; a wrong code, or none live, is refused.
+fn signed_consent(attempt: Attempt) -> Result<ConsentVersion, IdentityError> {
+    match attempt {
+        Attempt::Signed(consent) => Ok(consent),
+        // The last wrong guess leaves no live code (BAR-15 plan, R22).
+        Attempt::Wrong { attempts_left: 0 } | Attempt::NoChallenge => {
+            Err(IdentityError::CodeExpired)
+        }
+        Attempt::Wrong { .. } => Err(IdentityError::CodeInvalid),
+    }
+}
+
 impl VerifyEmailCode {
     pub async fn execute(&self, input: VerifyEmailCodeInput) -> Result<SignedIn, IdentityError> {
         self.limits.verify(input.peer).await?;
@@ -44,18 +57,11 @@ impl VerifyEmailCode {
         let refresh_token = self.secrets.refresh_token()?;
         let address = self.digester.address(&input.email);
         let code = self.digester.code(&address, &input.code);
-        let consent = match self
-            .challenges
-            .attempt(address, code, Code::MAX_ATTEMPTS)
-            .await?
-        {
-            Attempt::Signed(consent) => consent,
-            // The last wrong guess leaves no live code (BAR-15 plan, R22).
-            Attempt::Wrong { attempts_left: 0 } | Attempt::NoChallenge => {
-                return Err(IdentityError::CodeExpired);
-            }
-            Attempt::Wrong { .. } => return Err(IdentityError::CodeInvalid),
-        };
+        let consent = signed_consent(
+            self.challenges
+                .attempt(address, code, Code::MAX_ATTEMPTS)
+                .await?,
+        )?;
         if consent != current {
             return Err(IdentityError::ConsentOutdated);
         }

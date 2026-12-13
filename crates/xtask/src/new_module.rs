@@ -74,16 +74,8 @@ pub fn new_module(root: &Path, name: &str) -> Result<Vec<PathBuf>, XtaskError> {
     }
     let manifest_path = root.join("Cargo.toml");
     let manifest = fs::read_to_string(&manifest_path).map_err(XtaskError::io(&manifest_path))?;
-    let manifest = with_module(&manifest, name).map_err(|problem| match problem {
-        ManifestProblem::Unparsable(line) => XtaskError::Toml {
-            path: manifest_path.clone(),
-            line,
-        },
-        ManifestProblem::Shape(problem) => XtaskError::Manifest {
-            path: manifest_path.clone(),
-            problem,
-        },
-    })?;
+    let manifest =
+        with_module(&manifest, name).map_err(|problem| problem.of_manifest(&manifest_path))?;
     let mut written = Vec::new();
     for (file, template) in TEMPLATES {
         let path = folder.join(file);
@@ -101,6 +93,17 @@ enum ManifestProblem {
     Unparsable(Option<usize>),
     /// It is TOML without the shape of a workspace manifest, or it lists the module already.
     Shape(String),
+}
+
+impl ManifestProblem {
+    /// The error that names the manifest at `path` with this problem.
+    fn of_manifest(self, path: &Path) -> XtaskError {
+        let path = path.to_path_buf();
+        match self {
+            Self::Unparsable(line) => XtaskError::Toml { path, line },
+            Self::Shape(problem) => XtaskError::Manifest { path, problem },
+        }
+    }
 }
 
 /// `manifest` with the folder of the module `name` in `members` and `default-members`, before
