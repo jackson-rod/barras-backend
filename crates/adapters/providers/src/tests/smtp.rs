@@ -575,10 +575,15 @@ fn an_smtp_url_on_a_loopback_host_upgrades_when_it_can() {
 
 #[test]
 fn an_smtp_url_on_another_host_requires_starttls() {
+    // Each looks like a loopback host and is not one by the check, so it fails safe.
     for text in [
         "smtp://128.0.0.1",
         "smtp://[::2]",
         "smtp://localhost.example.com",
+        "smtp://localhost.",
+        "smtp://127.0.0.1.example.com",
+        "smtp://[::ffff:127.0.0.1]",
+        "smtp://0x7f.1",
     ] {
         assert_eq!(
             SmtpUrl::parse(text).unwrap().mode,

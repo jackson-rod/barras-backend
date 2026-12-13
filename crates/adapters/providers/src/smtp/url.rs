@@ -64,38 +64,51 @@ impl SmtpUrl {
     /// Reads `text` as the URL of an SMTP server.
     pub fn parse(text: &str) -> Result<Self, SmtpUrlError> {
         let url = Url::parse(text).map_err(|_| SmtpUrlError::NotAUrl)?;
-        let (mode, default_port) = match url.scheme() {
-            "smtps" => (TlsMode::Wrapper, 465),
-            "smtp" => (TlsMode::Required, 587),
-            _ => return Err(SmtpUrlError::NotSmtp),
-        };
+        let (mode, default_port) = scheme(&url)?;
         let host = url
             .host()
             .filter(|host| *host != Host::Domain(""))
             .ok_or(SmtpUrlError::NoHost)?;
-        if !matches!(url.path(), "" | "/") {
-            return Err(SmtpUrlError::HasPath);
-        }
-        if url.query().is_some() {
-            return Err(SmtpUrlError::HasQuery);
-        }
-        if url.fragment().is_some() {
-            return Err(SmtpUrlError::HasFragment);
-        }
-        let mode = match mode {
-            TlsMode::Required if is_loopback(host.clone()) => TlsMode::Opportunistic,
-            mode => mode,
-        };
+        nothing_but_the_server(&url)?;
         Ok(Self {
-            host: match host {
-                // Without its brackets, as a socket address and a certificate name it.
-                Host::Ipv6(address) => address.to_string(),
-                host => host.to_string(),
+            mode: match mode {
+                TlsMode::Required if is_loopback(host.clone()) => TlsMode::Opportunistic,
+                mode => mode,
             },
+            host: name(host),
             port: url.port().unwrap_or(default_port),
-            mode,
             credentials: credentials(&url)?,
         })
+    }
+}
+
+/// `host` as a socket address and a certificate name it: an IPv6 address without its brackets.
+fn name(host: Host<&str>) -> String {
+    match host {
+        Host::Ipv6(address) => address.to_string(),
+        host => host.to_string(),
+    }
+}
+
+/// The mode and the default port of `url`'s scheme.
+fn scheme(url: &Url) -> Result<(TlsMode, u16), SmtpUrlError> {
+    match url.scheme() {
+        "smtps" => Ok((TlsMode::Wrapper, 465)),
+        "smtp" => Ok((TlsMode::Required, 587)),
+        _ => Err(SmtpUrlError::NotSmtp),
+    }
+}
+
+/// Refuses a path, a query string or a fragment, which no SMTP server reads.
+fn nothing_but_the_server(url: &Url) -> Result<(), SmtpUrlError> {
+    if !matches!(url.path(), "" | "/") {
+        Err(SmtpUrlError::HasPath)
+    } else if url.query().is_some() {
+        Err(SmtpUrlError::HasQuery)
+    } else if url.fragment().is_some() {
+        Err(SmtpUrlError::HasFragment)
+    } else {
+        Ok(())
     }
 }
 
