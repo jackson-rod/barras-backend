@@ -108,7 +108,8 @@ resource "aws_ecs_service" "this" {
   health_check_grace_period_seconds = var.service.target_group_arn == null ? null : 30
 
   # The deploy registers each new revision and points the service at it; an apply must never put
-  # the service back on the revision OpenTofu made.
+  # the service back on the revision OpenTofu made. A revision an apply registers reaches the
+  # service with the next deploy, which starts from the family's latest revision.
   lifecycle {
     ignore_changes = [task_definition]
   }

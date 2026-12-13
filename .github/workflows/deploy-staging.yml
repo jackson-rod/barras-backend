@@ -246,8 +246,11 @@ jobs:
             exit 1
           fi
           echo "the migrate task exited 0"
-      # Each service's current revision with the commit's image, registered as a new revision
-      # of its family: the deploy changes the image alone.
+      # Each service's family at its latest revision, with the commit's image, registered as a new
+      # revision: the deploy changes the image alone. The latest, not the one the service runs, so
+      # that a variable or a secret an apply has added since the last deploy reaches the service
+      # with this one, as it reaches the migrate task; otherwise an image that needs it would fail
+      # to start, and every deploy after it too.
       - name: Register the services' task definitions
         id: register
         env:
@@ -257,15 +260,10 @@ jobs:
           for pair in "ingest=$INGEST" "api=$API"; do
             output="${pair%%=*}"
             service="${pair#*=}"
-            current="$(aws ecs describe-services --cluster "$CLUSTER" --services "$service" --query 'services[0].taskDefinition' --output text)"
-            if ! grep --quiet --extended-regexp "^arn:aws:ecs:$AWS_REGION:[0-9]{12}:task-definition/$service:[0-9]+$" <<< "$current"; then
-              echo "the service $service runs no task definition of its family: $current" >&2
-              exit 1
-            fi
-            revision="$(aws ecs describe-task-definition --task-definition "$current" --query taskDefinition --output json)"
+            revision="$(aws ecs describe-task-definition --task-definition "$service" --query taskDefinition --output json)"
             input="$(jq --arg container "$CONTAINER" --arg image "$REGISTRY/$service:$SHA" "$REGISTER_INPUT" <<< "$revision")"
             registered="$(aws ecs register-task-definition --cli-input-json "$input" --query taskDefinition.taskDefinitionArn --output text)"
-            echo "$service: $current, then $registered"
+            echo "$service: $(jq --raw-output .taskDefinitionArn <<< "$revision"), then $registered"
             echo "$output=$registered" >> "$GITHUB_OUTPUT"
           done
       # ingest first, then api (spec §3.11). ECS's circuit breaker rolls back a service whose new

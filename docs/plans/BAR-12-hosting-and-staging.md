@@ -184,7 +184,7 @@ A decision made during the work that changes what the spec says is numbered here
   1. Log in with OIDC.
   2. Build and push both images, tagged with the SHA.
   3. Run the migrate task, wait for it to stop, and fail unless it exited 0.
-  4. Read each service's current task definition, change its image, and register it.
+  4. Read the latest revision of each service's family, change its image, and register it. The latest, not the one the service runs: with `ignore_changes = [task_definition]`, an apply's new revision reaches the service only through the next deploy.
   5. Update both services, and wait until they are stable.
   6. `GET /api/v1/health` answers 200 with `ok`.
 - **Rollback:** the same workflow, dispatched by hand from `develop` with a SHA.
