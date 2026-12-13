@@ -146,6 +146,8 @@ crates/
                         Google, store, model; the sample provider behind the `testing` feature
     jobs/               the job runner of barras-ingest: schedules, a lock per run, retries, catch-up,
                         feeds, the record of each run, the shutdown; the ports it declares
+    crypto/             the access tokens, signed and verified on jsonwebtoken; the email codes and
+                        refresh tokens, drawn and digested on ring; test keys behind `testing`
   testkit/              test-only helpers: a Postgres and a Valkey container per test, plain or over TLS,
                         `TestAuthority` for the TLS ones, the websocket client, the process helper, the
                         env file reader, `RecordedSource` for the providers' contract tests; fixtures,
@@ -222,6 +224,8 @@ crates/modules/<module>/        snake_case; plural for collections
   - `reqwest`: `barras-adapter-providers`.
   - `wiremock`: `barras-testkit`, for the recorded sources of the providers' contract tests; it serves through `hyper` and `hyper-util`, so that no crate serves HTTP past their bans (ADR-0035).
   - `redis`: `barras-adapter-redis` alone; the testkit takes no Valkey client (ADR-0032).
+  - `jsonwebtoken`: `barras-adapter-crypto` alone, which signs and verifies the access tokens (ADR-0039, proposed).
+  - `ring`: `barras-adapter-crypto`, and `rustls`, `rustls-webpki` and `rcgen`, which take it as their crypto provider: random values, digests and keys live in the crypto adapter (ADR-0039, proposed).
   - `testcontainers`: `barras-testkit`. Each crate of the Docker client under it (`bollard`, `bollard-stubs`, `bollard-buildkit-proto`, `tonic`, `tonic-prost`, `hyper-named-pipe`, `hyper-rustls`, `hyper-timeout`, `hyperlocal`) is banned with its parents on that path as its wrappers, so that only the testkit reaches them and no crate reaches `hyper`, `hyper-util` or `axum` through them (ADR-0030). `hyper-rustls` is the one exception: `reqwest` takes it too, as its TLS connector (ADR-0035).
   - `astral-tokio-tar`: `testcontainers` alone, which scopes the advisory `deny.toml` ignores (ADR-0030).
 - No crate, an adapter included, depends on `actix-web`, `rocket`, `warp`, `poem`, `salvo`, `tide`, `tokio-websockets`, `fastwebsockets`, `soketto`, `fred`, `diesel`, `sea-orm`, `tokio-postgres`, `ureq`, `surf`, `isahc` or `curl`: each would be a second way to do what one adapter owns. A `*` version requirement fails, a path dependency between our crates aside. cargo-deny reads every feature of every member, so a banned crate cannot hide behind an optional dependency (`deny.toml`; ADR-0024).
@@ -233,7 +237,7 @@ crates/modules/<module>/        snake_case; plural for collections
 | `crates/modules/<m>` | `barras-kernel`, the same pure crates and `async-trait`. Never another module, an adapter, axum, sqlx, reqwest, redis, tokio's runtime or serde_json | `check-arch`: normal and build dependencies only from that list and `workspace-hack`; dev dependencies from them plus `tokio`, `mockall`, `insta` (`module-allowlist`, `module-dev-allowlist`); no build script (`no-build-script`) |
 | `crates/adapters/*` | `barras-kernel`, the module crates and its own technology. Never another adapter | `check-arch`: no other adapter (`adapter-isolation`). cargo-deny bans: a technology crate only in its own adapter. Any other library is left to review |
 | `crates/bootstrap` | the start-up the binaries share: configuration, logs, panic hook, runtime, shutdown signal, failures told on standard error. No workspace crate but `workspace-hack` | `check-arch`: no other member (`bootstrap-isolation`); only `apps/*` depend on it, in any kind (`bootstrap-apps-only`). cargo-deny bans: no technology crate. Any other library is left to review (ADR-0026) |
-| `apps/*` | everything. The only place where a concrete adapter meets a port | cargo-deny bans: no direct `sqlx`, `axum`, `axum-core`, `hyper`, `hyper-util`, `utoipa-axum`, `tokio-tungstenite`, `tungstenite`, `reqwest`, `redis`, `testcontainers` or `wiremock`. `check-arch`: `barras-testkit` only as a dev dependency (`testkit-dev-only`); no crate depends on an app (`apps-are-roots`) |
+| `apps/*` | everything. The only place where a concrete adapter meets a port | cargo-deny bans: no direct `sqlx`, `axum`, `axum-core`, `hyper`, `hyper-util`, `utoipa-axum`, `tokio-tungstenite`, `tungstenite`, `reqwest`, `redis`, `jsonwebtoken`, `ring`, `testcontainers` or `wiremock`. `check-arch`: `barras-testkit` only as a dev dependency (`testkit-dev-only`); no crate depends on an app (`apps-are-roots`) |
 | `crates/testkit` | test-only helpers: containers, the test certificate authority, the websocket client, the recorded sources, fixtures, fakes, the process helper | cargo-deny bans: `sqlx`, `testcontainers`, `tokio-tungstenite` and `wiremock` allowed directly, the other technology crates, `redis` among them, not. `check-arch` sets no list; every crate that uses it takes it only as a dev dependency (`testkit-dev-only`) |
 | `crates/workspace-hack` | generated by cargo-hakari: third-party crates and their features, no code | `check-arch`: every dependency from crates.io (`hack-isolation`); one library at `src/lib.rs` holding doc comments at most, at most a `build.rs` holding `fn main() {}`, nothing else (`hack-is-a-stub`). `just hakari-check`: in step with the dependency tree, and changing no release build |
 | `crates/xtask` | no workspace crate | `check-arch`: no member, `workspace-hack` included (`tool-isolation`) |
@@ -267,7 +271,7 @@ workspace = true
 - After adding a member, or changing a dependency or its features, run `just hakari` and commit what it changes: `crates/workspace-hack/Cargo.toml`, the members' `workspace-hack.workspace = true` lines and `Cargo.lock`. `just hakari-check` fails while the generated crate or a member's line to it would change; `just verify` and CI run it (ADR-0024).
 - Every member that depends on the generated crate takes whatever it holds into its release build. `just hakari-check` fails, naming the crate and the feature, when the generated crate changes what the release build of `just build` compiles. When only tests ask for that feature, the crate joins `third-party` under `[traversal-excludes]` in `.config/hakari.toml`, never `[final-excludes]`; then run `just hakari`. Only hakari writes `crates/workspace-hack/Cargo.toml`, its `[lints.cargo]` table aside (ADR-0024).
 - `barras-testkit` and `xtask` are left out of hakari's traversal (`workspace-members` under `[traversal-excludes]`): they take no line to the generated crate, and their dependencies never shape it (ADR-0024).
-- A banned crate that two members take with different features would enter the generated crate, past its ban: `hyper` and `axum` are under `third-party` in `[traversal-excludes]` for that, so that the generated crate never takes them directly (ADR-0024, ADR-0033).
+- A banned crate that two members take with different features would enter the generated crate, past its ban: `hyper`, `hyper-util`, `axum` and `ring` are under `third-party` in `[traversal-excludes]` for that, so that the generated crate never takes them directly (ADR-0024, ADR-0033, ADR-0039).
 - A new member that depends on the generated crate names it once, in `lib.rs`, or in `main.rs` when it has no library. Without that line, cargo can report it as a dependency no code uses, which fails `just lint` (ADR-0024):
 
 ```rust
@@ -283,6 +287,7 @@ use workspace_hack as _;
 
 - Ports are traits named for the role. Use cases hold `Arc<dyn Port>`; `main.rs` builds every adapter and use case by hand (ADR-0003).
 - Async port traits use `async-trait`. Native async traits may replace it if they work behind `dyn` on the pinned toolchain (ADR-0003).
+- A step that must happen whole, such as a sign-in's account and session or a refresh token's rotation, is one port method, which the Postgres adapter runs in one transaction. Its decision stays a pure function of the domain, such as `rotation::decide`, which the adapter calls inside the transaction and the fakes call too. A use case reads what can fail before the step that spends a code or a token, so that an outage spends nothing (ADR-0039, proposed).
 - A module that needs another module declares its own port; the composition root supplies a bridge that calls the other module's use case. Example: `capital` declares `ExchangeRates`; the bridge calls `indicators` (ADR-0003).
 - An adapter that needs another adapter does the same: the realtime adapter declares `EventFeed`, `EventHistory`, `Quotes` and `ConnectLimiter`, which `apps/api/src/realtime.rs` bridges to the Valkey adapter, call for call. Valkey not answering in time, not reached, or refusing for a while with `LOADING`, `BUSY` or `READONLY` is `PortError::Unavailable`; anything else is `Failed`. A test makes such a refusal with `ValkeyError::refused_with`, behind the Valkey adapter's `testing` feature (ADR-0003, ADR-0033).
 
@@ -331,7 +336,7 @@ use workspace_hack as _;
 
 ### Errors
 
-- Every use case and port returns `Result<T, <Module>Error>`. No exceptions, and no `anyhow` outside `main.rs` (ADR-0006).
+- Every use case, and every port that can fail, returns `Result<T, <Module>Error>`; a port that cannot fail, as the kernel's `Clock` or identity's `Digester`, answers a plain value. No exceptions, and no `anyhow` outside `main.rs` (ADR-0006; ADR-0039, proposed).
 - `<Module>Error` is one enum per module, in `src/domain/errors.rs`, with one variant per failure case (ADR-0006; spec §6.3).
 - Each variant has a stable `SCREAMING_SNAKE_CASE` code and an `ErrorKind`: validation, unauthenticated, forbidden, not found, conflict, rate limited, unavailable or internal (ADR-0006).
 - The code is public API: renaming it is a breaking change (ADR-0006).
@@ -345,7 +350,7 @@ use workspace_hack as _;
 - A handler takes its body with `ValidatedJson<T>` and its query with `ValidatedQuery<T>`, never axum's `Json` or `Query`, whose rejections are not envelopes. Every crate that takes axum keeps `default-features = false`, and cargo-deny refuses axum's `json`, `query` and `form` features, so those extractors exist nowhere (ADR-0029; `deny.toml`).
 - A route that takes a validating extractor lists `VALIDATION_FAILED` among its codes and documents a 422 (ADR-0029; review).
 - Validate at the boundary. Inner layers trust their inputs (code standard).
-- A domain type owns its invariants: its constructor returns `Result` (spec §6.3).
+- A domain type owns its invariants: its constructor returns `Result` (spec §6.3), with an error of its own, such as `EmailAddressError`, that has no code and names the rule broken, never the input; the DTO's validation turns it into a field of `VALIDATION_FAILED` (ADR-0039, proposed).
 - A validation failure answers 422 `VALIDATION_FAILED` with `error.fields`, a map from each field's JSON path (`address.zip`, `tags[1]`) to messages. A module error of kind `Validation` answers 422 with its own code and no `error.fields` (ADR-0005, ADR-0029).
 - Every DTO, body and query alike, takes `#[serde(rename_all = "camelCase")]` and never renames a field one by one: garde 0.23 parses `#[garde(rename(…))]` but never applies it (ADR-0029).
 - A DTO holds no map keyed by caller data, such as a `HashMap<String, _>`: its keys would come back as field keys. A list of objects takes its place (ADR-0029).

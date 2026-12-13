@@ -46,3 +46,4 @@ When something is not covered: if the decision for an area does not exist, stop 
 | [0036](0036-tls-to-the-data-stores-and-the-clients-address.md) | TLS to the data stores and the client's address | Accepted |
 | [0037](0037-hosting-and-the-deploy.md) | Hosting and the deploy | Proposed |
 | [0038](0038-sign-in-without-passwords.md) | Sign-in without passwords | Accepted |
+| [0039](0039-identity-consent-codes-tokens-sessions-and-access.md) | Identity: the consent, the email code, the tokens, the sessions and the access | Proposed |
