@@ -39,7 +39,7 @@ Date: 2026-12-12
 
 ### Plaintext
 
-- The server, not the binary, refuses plaintext. A database URL without the two parameters, or a `redis://` URL, connects in plaintext in every `APP_ENV`, as the local services of `compose.yaml` need. A server that requires TLS refuses it: Postgres, whose `pg_hba.conf` takes a network connection over `hostssl` alone, with SQLSTATE 28000 before any password is asked; Valkey, listening for TLS alone, by ending the connection.
+- The server, not the binary, refuses plaintext. A database URL without the two parameters, or a `redis://` URL, connects in plaintext in every `APP_ENV`, as the local services of `compose.yaml` need. A server that requires TLS refuses it: a Postgres whose `pg_hba.conf` takes a network connection over `hostssl` alone answers SQLSTATE 28000 before any password is asked, as `int_tls` shows; a Valkey that listens for TLS alone, as the testkit's does with its plaintext port off (`--port 0`), has no plaintext port to reach.
 - Not chosen: refusing plaintext in the binary when `APP_ENV` is not `local`. A deployed server refuses it already, and the process tests that run with `APP_ENV=staging` against plain containers would need TLS for nothing (spec §3.6).
 
 ### The client's address
@@ -71,7 +71,8 @@ Date: 2026-12-12
 
 - The local database and Valkey stay plaintext, as `.env.example` says, and the tests that need no TLS keep plain containers.
 - A binary whose URL lacks TLS still starts against a server that requires it: the refusal shows in readiness, not at start.
-- A certificate refused reads as an outage, in a sentence of the existing sets: the `postgres` probe says `the connection failed: invalid data`, and the `valkey` probe `no answer within 1 second`. Neither says which check failed, so the cause is read on the server's side.
+- `.env` cannot hold a database URL with TLS: its rule allows no `?` or `&` in a value, so `just dev` and the `db-*` recipes that connect reach a database in plaintext alone. A deployed binary takes its environment from its host, never from `.env`.
+- A certificate refused reads as an outage, in a sentence of the existing sets: the `postgres` probe says `the connection failed: invalid data`, the pools' check that `int_tls` asserts, and the `valkey` probe `no answer within 1 second`, as `e2e_tls` asserts. Neither says which check failed, so the cause is read on the server's side.
 - `SSL_CERT_FILE` or `SSL_CERT_DIR`, set on a host, replaces the system's roots for all three clients. The image relies on the one its base sets.
 - `API_PROXY_HOPS` is one more required variable: a `.env` from before it stops `barras-api` at start, naming it.
 - The limit on upgrades is as sound as the count and the network that `API_PROXY_HOPS` describes.
