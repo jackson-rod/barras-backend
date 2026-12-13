@@ -1,0 +1,375 @@
+//! `SessionStore` on `barras.sessions` and `barras.refresh_tokens`, on the primary pool: each
+//! refresh is one transaction under its session's lock, decided by `rotation::decide`.
+
+use async_trait::async_trait;
+use barras_identity::domain::digests::TokenHash;
+use barras_identity::domain::errors::IdentityError;
+use barras_identity::domain::rotation::{self, PresentedToken, RefreshState, Rotation};
+use barras_identity::domain::session::{Revocation, Session, SessionId, SessionLifetimes};
+use barras_identity::ports::{Rotated, SessionStore};
+use barras_kernel::UserId;
+use sqlx::{PgConnection, PgPool};
+use time::OffsetDateTime;
+use uuid::Uuid;
+
+use super::account_repository::read_account;
+use super::{StoreError, database};
+use crate::Pools;
+
+/// The sessions, each with the refresh tokens it was given.
+#[derive(Debug, Clone)]
+pub struct SessionRepository {
+    pool: PgPool,
+}
+
+impl SessionRepository {
+    pub fn new(pools: &Pools) -> Self {
+        Self {
+            pool: pools.primary().clone(),
+        }
+    }
+}
+
+#[async_trait]
+impl SessionStore for SessionRepository {
+    async fn rotate(
+        &self,
+        presented: TokenHash,
+        replacement: TokenHash,
+        now: OffsetDateTime,
+        lifetimes: SessionLifetimes,
+    ) -> Result<Option<Rotated>, IdentityError> {
+        let mut transaction = self.pool.begin().await.map_err(database)?;
+        let session = sqlx::query_as!(
+            SessionRow,
+            r#"SELECT id, user_id, created_at, last_used_at, revoked_at IS NOT NULL AS "revoked!"
+               FROM barras.sessions
+               WHERE id = (SELECT session_id FROM barras.refresh_tokens WHERE sha256 = $1)
+               FOR UPDATE"#,
+            presented.as_bytes().as_slice(),
+        )
+        .fetch_optional(&mut *transaction)
+        .await
+        .map_err(database)?;
+        let Some(session) = session.map(Session::from) else {
+            return Ok(None);
+        };
+        // The tokens are read by a statement of their own, once the lock is held: under READ
+        // COMMITTED it sees what a rotation of the same session committed while this one waited,
+        // which a read joined to the lock's statement would not.
+        let token = sqlx::query_as!(
+            TokenRow,
+            r#"SELECT presented.replaced_at,
+                      presented.replaced_by IS NOT NULL AS "replaced!",
+                      successor.replaced_at IS NULL AS "successor_unused!"
+               FROM barras.refresh_tokens presented
+               LEFT JOIN barras.refresh_tokens successor
+                 ON successor.sha256 = presented.replaced_by
+               WHERE presented.sha256 = $1"#,
+            presented.as_bytes().as_slice(),
+        )
+        .fetch_one(&mut *transaction)
+        .await
+        .map_err(database)?;
+        let state = RefreshState {
+            session,
+            token: PresentedToken::try_from(token)?,
+        };
+        let session = state.session.id.as_uuid();
+        match rotation::decide(&state, lifetimes, now) {
+            Rotation::Rotate => {
+                // The successor's row comes first: the presented row's `replaced_by` refers to it.
+                insert_token(&mut transaction, replacement, session, now).await?;
+                sqlx::query!(
+                    "UPDATE barras.refresh_tokens SET replaced_at = $2, replaced_by = $3 \
+                     WHERE sha256 = $1",
+                    presented.as_bytes().as_slice(),
+                    now,
+                    replacement.as_bytes().as_slice(),
+                )
+                .execute(&mut *transaction)
+                .await
+                .map_err(database)?;
+            }
+            Rotation::RotateAgain => {
+                // Retired: replaced, by no token. The presented row keeps its successor, so the
+                // next time it is presented, its grace is spent.
+                sqlx::query!(
+                    "UPDATE barras.refresh_tokens SET replaced_at = $2 WHERE sha256 = \
+                     (SELECT replaced_by FROM barras.refresh_tokens WHERE sha256 = $1)",
+                    presented.as_bytes().as_slice(),
+                    now,
+                )
+                .execute(&mut *transaction)
+                .await
+                .map_err(database)?;
+                insert_token(&mut transaction, replacement, session, now).await?;
+            }
+            Rotation::Revoke(revocation) => {
+                revoke(&mut transaction, session, revocation, now).await?;
+                transaction.commit().await.map_err(database)?;
+                return Ok(None);
+            }
+            // Dropped, the transaction rolls back: a refusal writes nothing.
+            Rotation::Refuse(_) => return Ok(None),
+        }
+        sqlx::query!(
+            "UPDATE barras.sessions SET last_used_at = $2 WHERE id = $1",
+            session,
+            now,
+        )
+        .execute(&mut *transaction)
+        .await
+        .map_err(database)?;
+        let account = read_account(&mut transaction, state.session.user.as_uuid()).await?;
+        transaction.commit().await.map_err(database)?;
+        Ok(Some(Rotated {
+            session: state.session.id,
+            account,
+        }))
+    }
+
+    async fn end(&self, token: TokenHash, now: OffsetDateTime) -> Result<(), IdentityError> {
+        // A session revoked already keeps the time and the reason of its first revocation.
+        sqlx::query!(
+            "UPDATE barras.sessions SET revoked_at = $2, revoked_reason = $3 \
+             WHERE id = (SELECT session_id FROM barras.refresh_tokens WHERE sha256 = $1) \
+             AND revoked_at IS NULL",
+            token.as_bytes().as_slice(),
+            now,
+            reason(Revocation::SignedOut),
+        )
+        .execute(&self.pool)
+        .await
+        .map_err(database)?;
+        Ok(())
+    }
+}
+
+/// Starts a session of `user` at `now`, with `token` as its first refresh token.
+pub(super) async fn start_session(
+    connection: &mut PgConnection,
+    user: Uuid,
+    token: TokenHash,
+    now: OffsetDateTime,
+) -> Result<SessionId, IdentityError> {
+    let session = SessionId::generate();
+    sqlx::query!(
+        "INSERT INTO barras.sessions (id, user_id, created_at, last_used_at) \
+         VALUES ($1, $2, $3, $3)",
+        session.as_uuid(),
+        user,
+        now,
+    )
+    .execute(&mut *connection)
+    .await
+    .map_err(database)?;
+    insert_token(connection, token, session.as_uuid(), now).await?;
+    Ok(session)
+}
+
+async fn insert_token(
+    connection: &mut PgConnection,
+    token: TokenHash,
+    session: Uuid,
+    now: OffsetDateTime,
+) -> Result<(), IdentityError> {
+    sqlx::query!(
+        "INSERT INTO barras.refresh_tokens (sha256, session_id, created_at) VALUES ($1, $2, $3)",
+        token.as_bytes().as_slice(),
+        session,
+        now,
+    )
+    .execute(connection)
+    .await
+    .map_err(database)?;
+    Ok(())
+}
+
+async fn revoke(
+    connection: &mut PgConnection,
+    session: Uuid,
+    revocation: Revocation,
+    now: OffsetDateTime,
+) -> Result<(), IdentityError> {
+    sqlx::query!(
+        "UPDATE barras.sessions SET revoked_at = $2, revoked_reason = $3 WHERE id = $1",
+        session,
+        now,
+        reason(revocation),
+    )
+    .execute(connection)
+    .await
+    .map_err(database)?;
+    Ok(())
+}
+
+/// `revoked_reason` of a revocation, as the column's CHECK names it.
+fn reason(revocation: Revocation) -> &'static str {
+    match revocation {
+        Revocation::SignedOut => "sign_out",
+        Revocation::Reuse => "reuse",
+    }
+}
+
+/// A row of `barras.sessions`, as a refresh reads it under its lock.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct SessionRow {
+    id: Uuid,
+    user_id: Uuid,
+    created_at: OffsetDateTime,
+    last_used_at: OffsetDateTime,
+    revoked: bool,
+}
+
+impl From<Session> for SessionRow {
+    fn from(session: Session) -> Self {
+        Self {
+            id: session.id.as_uuid(),
+            user_id: session.user.as_uuid(),
+            created_at: session.created_at,
+            last_used_at: session.last_used_at,
+            revoked: session.revoked,
+        }
+    }
+}
+
+impl From<SessionRow> for Session {
+    fn from(row: SessionRow) -> Self {
+        Self {
+            id: SessionId::from_uuid(row.id),
+            user: UserId::from_uuid(row.user_id),
+            created_at: row.created_at,
+            last_used_at: row.last_used_at,
+            revoked: row.revoked,
+        }
+    }
+}
+
+/// The presented token's row: when it was replaced, whether by a token, and whether that
+/// successor is unused. The foreign key keeps the successor's row whenever `replaced` holds, so
+/// `successor_unused` is read only then.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct TokenRow {
+    replaced_at: Option<OffsetDateTime>,
+    replaced: bool,
+    successor_unused: bool,
+}
+
+impl From<PresentedToken> for TokenRow {
+    fn from(token: PresentedToken) -> Self {
+        match token {
+            PresentedToken::Live => Self {
+                replaced_at: None,
+                replaced: false,
+                successor_unused: true,
+            },
+            PresentedToken::Replaced {
+                at,
+                successor_unused,
+            } => Self {
+                replaced_at: Some(at),
+                replaced: true,
+                successor_unused,
+            },
+            // A retired row has no successor, so the left join reads its columns as null.
+            PresentedToken::Retired => Self {
+                replaced_at: Some(OffsetDateTime::UNIX_EPOCH),
+                replaced: false,
+                successor_unused: true,
+            },
+        }
+    }
+}
+
+impl TryFrom<TokenRow> for PresentedToken {
+    type Error = IdentityError;
+
+    fn try_from(row: TokenRow) -> Result<Self, Self::Error> {
+        match (row.replaced_at, row.replaced) {
+            (None, false) => Ok(Self::Live),
+            (Some(at), true) => Ok(Self::Replaced {
+                at,
+                successor_unused: row.successor_unused,
+            }),
+            (Some(_), false) => Ok(Self::Retired),
+            // The table's CHECK refuses a successor without the time of the replacement.
+            (None, true) => Err(StoreError::Unreadable {
+                table: "refresh_tokens",
+            }
+            .into()),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use barras_kernel::AppError;
+
+    use super::*;
+
+    fn at(seconds: i64) -> OffsetDateTime {
+        OffsetDateTime::from_unix_timestamp(1_800_000_000 + seconds).unwrap()
+    }
+
+    #[test]
+    fn a_session_round_trips_through_its_row() {
+        for revoked in [false, true] {
+            let session = Session {
+                id: SessionId::from_uuid(Uuid::from_u128(1)),
+                user: UserId::from_uuid(Uuid::from_u128(2)),
+                created_at: at(0),
+                last_used_at: at(60),
+                revoked,
+            };
+            let row = SessionRow::from(session.clone());
+            assert_eq!(row.id, Uuid::from_u128(1));
+            assert_eq!(row.user_id, Uuid::from_u128(2));
+            assert_eq!(Session::from(row), session);
+        }
+    }
+
+    #[test]
+    fn every_state_of_a_token_round_trips_through_its_row() {
+        let states = [
+            PresentedToken::Live,
+            PresentedToken::Replaced {
+                at: at(5),
+                successor_unused: true,
+            },
+            PresentedToken::Replaced {
+                at: at(5),
+                successor_unused: false,
+            },
+            PresentedToken::Retired,
+        ];
+        for state in states {
+            assert_eq!(
+                PresentedToken::try_from(TokenRow::from(state)).unwrap(),
+                state
+            );
+        }
+    }
+
+    #[test]
+    fn a_successor_without_the_time_of_the_replacement_is_unreadable() {
+        let row = TokenRow {
+            replaced_at: None,
+            replaced: true,
+            successor_unused: true,
+        };
+        let error = PresentedToken::try_from(row).unwrap_err();
+        assert_eq!(error.code(), "IDENTITY_UNAVAILABLE");
+        let cause = std::error::Error::source(&error).map(ToString::to_string);
+        assert_eq!(
+            cause.as_deref(),
+            Some("a row of barras.refresh_tokens cannot be read")
+        );
+    }
+
+    #[test]
+    fn each_revocation_has_the_reason_the_column_accepts() {
+        assert_eq!(reason(Revocation::SignedOut), "sign_out");
+        assert_eq!(reason(Revocation::Reuse), "reuse");
+    }
+}

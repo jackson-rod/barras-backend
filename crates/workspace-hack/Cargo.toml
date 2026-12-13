@@ -43,7 +43,6 @@ sha2 = { version = "0.11", features = ["zeroize"] }
 smallvec = { version = "1", default-features = false, features = ["const_generics", "serde"] }
 subtle = { version = "2", default-features = false, features = ["const-generics", "i128"] }
 sync_wrapper = { version = "1", default-features = false, features = ["futures"] }
-thiserror = { version = "2" }
 time = { version = "0.3", features = ["formatting", "macros", "parsing"] }
 tokio-util = { version = "0.7", features = ["codec", "io", "rt"] }
 tracing = { version = "0.1", features = ["log"] }

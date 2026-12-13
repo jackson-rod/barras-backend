@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE barras.refresh_tokens SET replaced_at = $2, replaced_by = $3 WHERE sha256 = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Bytea",
+        "Timestamptz",
+        "Bytea"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "0e9fe9d5072e2ce42d1f332d11baeb36bfb743d4e0b756e2adf2d4c98c633763"
+}
