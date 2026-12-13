@@ -33,7 +33,7 @@ Repository tags: BE backend, FE frontend, DOC docs, DS design, OWN the owner.
 | 16 | A-03 | Sign up and sign in | BE | Sign in with Apple and Google; account linking |
 | 17 | A-04 | Sign up and sign in | BE | Authorisation: permission catalog, route guards, entitlements in the token |
 | 95 | A-06 | Sign up and sign in | BE | Passkeys: register, sign in, recover with the email code; the domain's association files |
-| 18 | A-05 | Sign up and sign in | FE | Welcome, sign-up, email code, data consent, passkey offer and sign-in screens; session and token refresh |
+| 18 | A-05 | Sign up and sign in | FE | Welcome, data consent, sign-up, email code, passkey offer and sign-in screens; session and token refresh |
 | 96 | O-03 | Onboarding | DOC | Onboarding and financial profile spec |
 | 19 | O-01 | Onboarding | BE | Settings, the declared financial profile, the onboarding draft and the lists it needs: currencies, banks, exchanges, cryptos |
 | 20 | O-02 | Onboarding | FE | Onboarding steps, summary and first-visit tours per section |

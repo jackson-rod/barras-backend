@@ -288,7 +288,7 @@ use workspace_hack as _;
 
 ### Contract with the app
 
-- Every route is under `/api/v1` (ADR-0005). The one exception planned is the two association files of the passkeys, under `/.well-known/` at the root of the app's domain (ADR-0038, proposed).
+- Every route is under `/api/v1` (ADR-0005). The one exception planned is the two association files of the passkeys, under `/.well-known/` at the root of the app's domain (ADR-0038).
 - Success: `{ success: true, message, data, code }`. Error: `{ success: false, message, data: null, code, error: { code, fields? } }` (ADR-0005).
 - The top-level `code` is the HTTP status as a number. `error.code` is the stable `SCREAMING_SNAKE_CASE` string of the error variant (ADR-0005, ADR-0006).
 - `message` is English and for developers. The app shows its own translated text chosen by `error.code` (ADR-0005).
@@ -352,11 +352,11 @@ use workspace_hack as _;
 
 ### Authentication and authorisation
 
-- Barras owns identity, without passwords: a person signs up with Apple, Google or a code sent to their email, gives consent to the processing of their personal data, and is offered a passkey. They sign in with the passkey first, Apple or Google, or the email code as the fallback; the email code and a new passkey recover an account. No password is stored, reset or changed (ADR-0038, proposed).
-- A passkey is bound to the app's domain, which must be kept for as long as its passkeys are in use: its two association files are served under `/.well-known/` at the root of that domain. The server keeps a passkey's public key and its id, never a biometric (ADR-0038, proposed).
-- Apple and Google sign-in verify the provider's ID token against the provider's keys: issuer, audience, nonce and expiry. The same verified email links to one user (ADR-0038, proposed).
-- The app sends `Authorization: Bearer <access token>`. Access tokens are signed JWTs that live 15 minutes (ADR-0038, proposed). A 401 carries `WWW-Authenticate: Bearer` (ADR-0029).
-- Refresh tokens rotate on every use and are stored hashed. Reuse of an old one revokes the session. No cookies, no CSRF (ADR-0038, proposed).
+- Barras owns identity, without passwords: a person gives consent to the processing of their personal data first, then signs up with Apple, Google or a code sent to their email, and is offered a passkey. They sign in with the passkey first, Apple or Google, or the email code as the fallback; the email code and a new passkey recover an account. No password is stored, reset or changed (ADR-0038).
+- A passkey is bound to the app's domain, which must be kept for as long as its passkeys are in use: its two association files are served under `/.well-known/` at the root of that domain. The server keeps a passkey's public key and its id, never a biometric (ADR-0038).
+- Apple and Google sign-in verify the provider's ID token against the provider's keys: issuer, audience, nonce and expiry. The same verified email links to one user (ADR-0038).
+- The app sends `Authorization: Bearer <access token>`. Access tokens are signed JWTs that live 15 minutes (ADR-0038). A 401 carries `WWW-Authenticate: Bearer` (ADR-0029).
+- Refresh tokens rotate on every use and are stored hashed. Reuse of an old one revokes the session. No cookies, no CSRF (ADR-0038).
 - The access token carries the role and the plan's entitlements; no request reads the database to authorise. When a plan changes, the server sends a realtime event and the app refreshes its token (ADR-0010).
 - A new user starts on Lite. Entitlements can carry an expiry, so a Pro trial ends on its own (ADR-0010).
 - Permissions are a catalog in code, written into `permissions` by code or a migration, never by a seed file (ADR-0030), and granted to roles through `role_permissions`. Each route declares the permission and the plan feature it needs, through its `Access` value (ADR-0010, ADR-0028).

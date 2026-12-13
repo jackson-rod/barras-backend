@@ -1,6 +1,6 @@
 # ADR-0038: Sign-in without passwords
 
-Status: Proposed
+Status: Accepted
 Date: 2026-12-12
 
 ## Context
@@ -15,7 +15,7 @@ Date: 2026-12-12
 ## Decision
 
 - Barras owns identity, without passwords. Three ways in prove who a person is: a code sent to their email, Apple, and Google. Once in, a person can register a passkey, which then signs them in.
-- **Sign-up:** Apple, Google or the email code; the person's consent to the processing of their personal data; then the offer to register a passkey; then onboarding (stage 2). No personal data is kept before the consent is given. Whether the consent screen comes before the identity step or right after it is settled by the stage 1 spec (BAR-14), with the legal review of the launch (L-01).
+- **Sign-up:** first, the person's consent to the processing of their personal data; then Apple, Google or the email code; then the offer to register a passkey; then onboarding (stage 2). Asked first, the consent comes before any of their personal data is kept or used, the address an email code is sent to included. The legal review of the launch (L-01) reviews its text.
 - **Daily sign-in:** the passkey first; Apple and Google; the email code as the fallback.
 - **Recovery:** the email code signs the person in, and they register a new passkey.
 - No password exists: none is stored, reset or changed, and argon2id leaves the design.
