@@ -23,6 +23,20 @@ output "oneoff_security_group_id" {
   value       = module.network.security_group_ids.oneoff
 }
 
+# What `aws ecs run-task --network-configuration` takes, and the deploy reads from the GitHub
+# environment staging's variable ONEOFF_NETWORK_CONFIGURATION to run the migrate task. A public
+# address, as the services have: with no NAT, the task reaches ECR and Secrets Manager through it.
+output "oneoff_network_configuration" {
+  description = "The network of a one-off task, as aws ecs run-task takes it"
+  value = jsonencode({
+    awsvpcConfiguration = {
+      subnets        = module.network.public_subnet_ids
+      securityGroups = [module.network.security_group_ids.oneoff]
+      assignPublicIp = "ENABLED"
+    }
+  })
+}
+
 output "ecr_repository_urls" {
   description = "Where the deploy pushes each image, by repository"
   value       = module.ecr.urls

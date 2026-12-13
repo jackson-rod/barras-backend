@@ -100,8 +100,8 @@ jobs:
       # ignored the file would pull from Docker Hub with nothing to show it until a
       # pull hit the limit, so the step fails unless dockerd lists the mirror after
       # the restart; it writes each one with a trailing slash. The checks, test and
-      # image jobs of ci.yml and the job of load-smoke.yml run this same step: keep
-      # the four copies identical.
+      # image jobs of ci.yml, the job of deploy-staging.yml and the job of
+      # load-smoke.yml run this same step: keep the five copies identical.
       - name: Pull Docker Hub images through mirror.gcr.io
         env:
           MIRROR: https://mirror.gcr.io
@@ -252,8 +252,8 @@ jobs:
       # ignored the file would pull from Docker Hub with nothing to show it until a
       # pull hit the limit, so the step fails unless dockerd lists the mirror after
       # the restart; it writes each one with a trailing slash. The checks, test and
-      # image jobs of ci.yml and the job of load-smoke.yml run this same step: keep
-      # the four copies identical.
+      # image jobs of ci.yml, the job of deploy-staging.yml and the job of
+      # load-smoke.yml run this same step: keep the five copies identical.
       - name: Pull Docker Hub images through mirror.gcr.io
         env:
           MIRROR: https://mirror.gcr.io
@@ -359,8 +359,8 @@ jobs:
       # ignored the file would pull from Docker Hub with nothing to show it until a
       # pull hit the limit, so the step fails unless dockerd lists the mirror after
       # the restart; it writes each one with a trailing slash. The checks, test and
-      # image jobs of ci.yml and the job of load-smoke.yml run this same step: keep
-      # the four copies identical.
+      # image jobs of ci.yml, the job of deploy-staging.yml and the job of
+      # load-smoke.yml run this same step: keep the five copies identical.
       - name: Pull Docker Hub images through mirror.gcr.io
         env:
           MIRROR: https://mirror.gcr.io
@@ -459,3 +459,16 @@ jobs:
             fi
           done
           exit "$status"
+
+  # Staging, on a push to develop once the four jobs above pass: .github/workflows/deploy-staging.yml,
+  # whose deploy job runs in the environment staging. Off until the repository variable
+  # STAGING_DEPLOY is `on`, which the owner sets once staging exists. A called workflow can take
+  # no permission its caller lacks, so this job grants the OIDC token that the deploy job alone
+  # asks for.
+  deploy-staging:
+    needs: [checks, test, build, image]
+    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/develop' && vars.STAGING_DEPLOY == 'on' }}
+    permissions:
+      contents: read
+      id-token: write
+    uses: ./.github/workflows/deploy-staging.yml

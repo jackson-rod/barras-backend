@@ -1,0 +1,316 @@
+name: Deploy staging
+
+# Two ways in (BAR-12 spec §3.11):
+# - The deploy: ci.yml's job deploy-staging calls this workflow on a push to develop, after
+#   checks, test, build and image pass, and only while the repository variable STAGING_DEPLOY
+#   is `on`. It builds and pushes both images for the pushed commit, migrates, and rolls both
+#   services out.
+# - The rollback: a run started by hand from develop, with the SHA of a commit whose images are
+#   in ECR already. It rolls both services out on those images, without building and without
+#   migrating.
+on:
+  workflow_call:
+  workflow_dispatch:
+    inputs:
+      sha:
+        description: The full SHA of the commit to roll back to; both its images must be in ECR
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 45
+    # Its variables hold the deploy role's ARN, the API's host and the one-off task's network;
+    # the role trusts this environment alone, which only develop may use.
+    environment: staging
+    # A deploy or a rollback that has started is never cancelled. While one runs, the newest
+    # waits, and replaces any older one waiting, so staging ends at the newest commit.
+    concurrency:
+      group: deploy-staging
+      cancel-in-progress: false
+    # The only job with an OIDC token, which the deploy role takes.
+    permissions:
+      contents: read
+      id-token: write
+    # The names infra/modules/names gives, which the deploy role's policy in
+    # infra/bootstrap/github.tf allows. Each service's name is also its task definition's
+    # family and its image repository's name; every family names its container `app`.
+    env:
+      AWS_REGION: us-east-1
+      CLUSTER: barras-staging
+      API: barras-staging-api
+      INGEST: barras-staging-ingest
+      MIGRATE: barras-staging-migrate
+      CONTAINER: app
+      # A revision as describe-task-definition gives it, made the input of
+      # register-task-definition: the keys that command takes, those without a value left out,
+      # and the image of the container `app` replaced. Not the tags, which the role may not set.
+      REGISTER_INPUT: >-
+        if ([.containerDefinitions[] | select(.name == $container)] | length) != 1
+        then error("the task definition has no single container \($container)") else . end
+        | {family, taskRoleArn, executionRoleArn, networkMode, containerDefinitions, volumes,
+        placementConstraints, requiresCompatibilities, cpu, memory, pidMode, ipcMode,
+        proxyConfiguration, inferenceAccelerators, ephemeralStorage, runtimePlatform,
+        enableFaultInjection, trustedExecutionConfiguration}
+        | with_entries(select(.value != null))
+        | .containerDefinitions |= map(if .name == $container then .image = $image else . end)
+    steps:
+      # Inside a called workflow github.event_name is the caller's, so only a run started by
+      # hand is workflow_dispatch. The variables are checked before the role is assumed, so a
+      # mistake in them fails here, by name, rather than as an AWS error later.
+      - name: Decide the commit and check the environment's variables
+        id: commit
+        env:
+          EVENT: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+          PUSHED_SHA: ${{ github.sha }}
+          ROLLBACK_SHA: ${{ inputs.sha }}
+          DEPLOY_ROLE_ARN: ${{ vars.DEPLOY_ROLE_ARN }}
+          API_HOST: ${{ vars.API_HOST }}
+          ONEOFF_NETWORK_CONFIGURATION: ${{ vars.ONEOFF_NETWORK_CONFIGURATION }}
+        run: |
+          status=0
+          if [ "$REF" != refs/heads/develop ]; then
+            echo "staging deploys from develop alone, not $REF" >&2
+            exit 1
+          fi
+          case "$EVENT" in
+            workflow_dispatch) mode=rollback; sha="$ROLLBACK_SHA" ;;
+            push) mode=deploy; sha="$PUSHED_SHA" ;;
+            *) echo "no deploy on the event $EVENT" >&2; exit 1 ;;
+          esac
+          if ! grep --quiet --extended-regexp '^[0-9a-f]{40}$' <<< "$sha"; then
+            echo "the commit to $mode is not a full lower-case SHA" >&2
+            status=1
+          fi
+          if ! grep --quiet --extended-regexp '^arn:aws:iam::[0-9]{12}:role/barras-staging-deploy$' <<< "$DEPLOY_ROLE_ARN"; then
+            echo "DEPLOY_ROLE_ARN is not the ARN of the role barras-staging-deploy" >&2
+            status=1
+          fi
+          if ! grep --quiet --extended-regexp '^([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}$' <<< "$API_HOST"; then
+            echo "API_HOST is not a lower-case DNS name, without a scheme or a port" >&2
+            status=1
+          fi
+          if ! jq --exit-status '.awsvpcConfiguration | (.subnets | length > 0) and (.securityGroups | length == 1) and .assignPublicIp == "ENABLED"' <<< "$ONEOFF_NETWORK_CONFIGURATION" > /dev/null 2>&1; then
+            echo "ONEOFF_NETWORK_CONFIGURATION is not the output oneoff_network_configuration of infra/staging" >&2
+            status=1
+          fi
+          if [ "$status" -ne 0 ]; then exit "$status"; fi
+          echo "staging: $mode to $sha"
+          {
+            echo "mode=$mode"
+            echo "sha=$sha"
+          } >> "$GITHUB_OUTPUT"
+      - uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
+        with:
+          role-to-assume: ${{ vars.DEPLOY_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+      # Logs Docker in to the account's registry, and gives its host, which names the images.
+      - name: Log in to ECR
+        id: ecr
+        uses: aws-actions/amazon-ecr-login@4e2d8e39d7a39068ab482ed3757ebcfbe06f5e47 # v2.2.1
+      # A tag is never moved (spec §3.9), so pushing one again fails. A deploy run again after a
+      # later step failed builds only the images it lacks; a rollback needs both.
+      - name: Find the commit's images
+        id: images
+        env:
+          MODE: ${{ steps.commit.outputs.mode }}
+          SHA: ${{ steps.commit.outputs.sha }}
+        run: |
+          missing=()
+          for repository in "$API" "$INGEST"; do
+            status=0
+            output="$(aws ecr describe-images --repository-name "$repository" --image-ids "imageTag=$SHA" --query 'imageDetails[0].imageDigest' --output text 2>&1)" || status=$?
+            if [ "$status" -eq 0 ]; then
+              echo "$repository:$SHA is in ECR, $output"
+            elif grep --quiet ImageNotFoundException <<< "$output"; then
+              echo "$repository:$SHA is not in ECR"
+              missing+=("$repository")
+            else
+              printf '%s\n' "$output" >&2
+              exit 1
+            fi
+          done
+          if [ "$MODE" = rollback ] && [ "${#missing[@]}" -gt 0 ]; then
+            echo "no rollback to $SHA: ${missing[*]} lacks its image" >&2
+            exit 1
+          fi
+          build_api=false
+          build_ingest=false
+          for repository in "${missing[@]}"; do
+            if [ "$repository" = "$API" ]; then build_api=true; else build_ingest=true; fi
+          done
+          {
+            echo "build-api=$build_api"
+            echo "build-ingest=$build_ingest"
+          } >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: ${{ steps.images.outputs.build-api == 'true' || steps.images.outputs.build-ingest == 'true' }}
+        with:
+          persist-credentials: false
+      # Docker Hub limits the pulls of an anonymous address, and a runner shares its
+      # address. So the runner's Docker pulls every Docker Hub image through
+      # mirror.gcr.io, Google's cache of Docker Hub, which sets no such limit: dockerd
+      # reads `registry-mirrors` from /etc/docker/daemon.json when it starts, and falls
+      # back to Docker Hub itself whenever the mirror fails or lacks the image. The
+      # settings the runner's image already keeps in that file stay. Done before any
+      # pull, so that every pull of the job goes through the mirror. A daemon that
+      # ignored the file would pull from Docker Hub with nothing to show it until a
+      # pull hit the limit, so the step fails unless dockerd lists the mirror after
+      # the restart; it writes each one with a trailing slash. The checks, test and
+      # image jobs of ci.yml, the job of deploy-staging.yml and the job of
+      # load-smoke.yml run this same step: keep the five copies identical.
+      - name: Pull Docker Hub images through mirror.gcr.io
+        if: ${{ steps.images.outputs.build-api == 'true' || steps.images.outputs.build-ingest == 'true' }}
+        env:
+          MIRROR: https://mirror.gcr.io
+        run: |
+          daemon=/etc/docker/daemon.json
+          settings='{}'
+          if [ -s "$daemon" ]; then settings="$(sudo cat "$daemon")"; fi
+          jq --arg mirror "$MIRROR" '."registry-mirrors" = [$mirror]' <<< "$settings" > "$RUNNER_TEMP/daemon.json"
+          sudo install --mode=0644 "$RUNNER_TEMP/daemon.json" "$daemon"
+          sudo systemctl restart docker
+          mirrors="$(docker info --format '{{json .RegistryConfig.Mirrors}}')"
+          echo "registry mirrors: $mirrors"
+          if ! jq --exit-status --arg mirror "$MIRROR" 'any(.[]?; rtrimstr("/") == $mirror)' <<< "$mirrors" > /dev/null; then
+            echo "dockerd does not list $MIRROR among its registry mirrors after the restart" >&2
+            exit 1
+          fi
+      # The builder of ci.yml's image job, BuildKit pinned the same way and its Docker Hub pulls
+      # sent through the same mirror.
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        if: ${{ steps.images.outputs.build-api == 'true' || steps.images.outputs.build-ingest == 'true' }}
+        with:
+          driver-opts: image=moby/buildkit:v0.35.2@sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c
+          buildkitd-config-inline: |
+            [registry."docker.io"]
+              mirrors = ["mirror.gcr.io"]
+      # For arm64, which the tasks run on. Each build reads the layers that the image job of the
+      # same push wrote to GitHub's cache, and writes none.
+      - name: Build and push the api image
+        if: ${{ steps.images.outputs.build-api == 'true' }}
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          target: api
+          platforms: linux/arm64
+          tags: ${{ steps.ecr.outputs.registry }}/${{ env.API }}:${{ steps.commit.outputs.sha }}
+          push: true
+          provenance: false
+          cache-from: type=gha,scope=image-api
+      - name: Build and push the ingest image
+        if: ${{ steps.images.outputs.build-ingest == 'true' }}
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          target: ingest
+          platforms: linux/arm64
+          tags: ${{ steps.ecr.outputs.registry }}/${{ env.INGEST }}:${{ steps.commit.outputs.sha }}
+          push: true
+          provenance: false
+          cache-from: type=gha,scope=image-ingest
+      # `barras-api migrate` from the new api image, as barras_owner, in the one-off tasks'
+      # subnets and security group. A task cannot be given another image, so the latest revision
+      # of the migrate family is registered again with the new one, and that revision runs. The
+      # task's logs are in CloudWatch, which the role cannot read, so a failure names the task
+      # for the owner to look up.
+      - name: Migrate
+        if: ${{ steps.commit.outputs.mode == 'deploy' }}
+        env:
+          IMAGE: ${{ steps.ecr.outputs.registry }}/${{ env.API }}:${{ steps.commit.outputs.sha }}
+          NETWORK: ${{ vars.ONEOFF_NETWORK_CONFIGURATION }}
+        run: |
+          revision="$(aws ecs describe-task-definition --task-definition "$MIGRATE" --query taskDefinition --output json)"
+          input="$(jq --arg container "$CONTAINER" --arg image "$IMAGE" "$REGISTER_INPUT" <<< "$revision")"
+          task_definition="$(aws ecs register-task-definition --cli-input-json "$input" --query taskDefinition.taskDefinitionArn --output text)"
+          echo "registered $task_definition"
+          run="$(aws ecs run-task --cluster "$CLUSTER" --task-definition "$task_definition" --launch-type FARGATE --network-configuration "$NETWORK" --count 1 --output json)"
+          if ! jq --exit-status '(.failures | length) == 0 and (.tasks | length) == 1' <<< "$run" > /dev/null; then
+            jq '.failures' <<< "$run" >&2
+            echo "the migrate task did not start" >&2
+            exit 1
+          fi
+          task="$(jq --raw-output '.tasks[0].taskArn' <<< "$run")"
+          echo "started $task"
+          aws ecs wait tasks-stopped --cluster "$CLUSTER" --tasks "$task"
+          stopped="$(aws ecs describe-tasks --cluster "$CLUSTER" --tasks "$task" --output json)"
+          exit_code="$(jq --raw-output --arg container "$CONTAINER" '.tasks[0].containers[] | select(.name == $container) | .exitCode // "none"' <<< "$stopped")"
+          if [ "$exit_code" != 0 ]; then
+            jq --arg container "$CONTAINER" '.tasks[0] | {stopCode, stoppedReason, container: (.containers[] | select(.name == $container) | {exitCode, reason})}' <<< "$stopped" >&2
+            echo "the migrate task $task exited $exit_code; its logs are in the log group /ecs/$MIGRATE" >&2
+            exit 1
+          fi
+          echo "the migrate task exited 0"
+      # Each service's current revision with the commit's image, registered as a new revision
+      # of its family: the deploy changes the image alone.
+      - name: Register the services' task definitions
+        id: register
+        env:
+          REGISTRY: ${{ steps.ecr.outputs.registry }}
+          SHA: ${{ steps.commit.outputs.sha }}
+        run: |
+          for pair in "ingest=$INGEST" "api=$API"; do
+            output="${pair%%=*}"
+            service="${pair#*=}"
+            current="$(aws ecs describe-services --cluster "$CLUSTER" --services "$service" --query 'services[0].taskDefinition' --output text)"
+            if ! grep --quiet --extended-regexp "^arn:aws:ecs:$AWS_REGION:[0-9]{12}:task-definition/$service:[0-9]+$" <<< "$current"; then
+              echo "the service $service runs no task definition of its family: $current" >&2
+              exit 1
+            fi
+            revision="$(aws ecs describe-task-definition --task-definition "$current" --query taskDefinition --output json)"
+            input="$(jq --arg container "$CONTAINER" --arg image "$REGISTRY/$service:$SHA" "$REGISTER_INPUT" <<< "$revision")"
+            registered="$(aws ecs register-task-definition --cli-input-json "$input" --query taskDefinition.taskDefinitionArn --output text)"
+            echo "$service: $current, then $registered"
+            echo "$output=$registered" >> "$GITHUB_OUTPUT"
+          done
+      # ingest first, then api (spec §3.11). ECS's circuit breaker rolls back a service whose new
+      # tasks do not become healthy, which still ends stable; so each service must stand on its
+      # new revision, its one deployment completed.
+      - name: Roll out ingest, then api, and wait until both are stable
+        env:
+          INGEST_REVISION: ${{ steps.register.outputs.ingest }}
+          API_REVISION: ${{ steps.register.outputs.api }}
+        run: |
+          aws ecs update-service --cluster "$CLUSTER" --service "$INGEST" --task-definition "$INGEST_REVISION" --query service.serviceName --output text
+          aws ecs update-service --cluster "$CLUSTER" --service "$API" --task-definition "$API_REVISION" --query service.serviceName --output text
+          aws ecs wait services-stable --cluster "$CLUSTER" --services "$INGEST" "$API"
+          status=0
+          for pair in "$INGEST=$INGEST_REVISION" "$API=$API_REVISION"; do
+            service="${pair%%=*}"
+            revision="${pair#*=}"
+            state="$(aws ecs describe-services --cluster "$CLUSTER" --services "$service" --output json)"
+            if jq --exit-status --arg revision "$revision" '.services[0] | .taskDefinition == $revision and ([.deployments[] | select(.status == "PRIMARY" and .taskDefinition == $revision and .rolloutState == "COMPLETED")] | length == 1)' <<< "$state" > /dev/null; then
+              echo "$service runs $revision"
+            else
+              jq '.services[0] | {taskDefinition, deployments: [.deployments[] | {status, taskDefinition, rolloutState, rolloutStateReason}]}' <<< "$state" >&2
+              echo "$service did not roll out $revision" >&2
+              status=1
+            fi
+          done
+          exit "$status"
+      # Readiness through the load balancer: 200 with `ok`. `degraded`, also a 200, means Valkey
+      # is out of reach, which fails the deploy.
+      - name: The API answers ok
+        env:
+          API_HOST: ${{ vars.API_HOST }}
+        run: |
+          url="https://$API_HOST/api/v1/health"
+          for attempt in 1 2 3 4 5 6; do
+            status=0
+            code="$(curl --proto '=https' --silent --show-error --max-time 10 --output "$RUNNER_TEMP/health.json" --write-out '%{http_code}' "$url")" || status=$?
+            if [ "$status" -eq 0 ]; then
+              readiness="$(jq --raw-output '.data.status // "none"' "$RUNNER_TEMP/health.json" 2> /dev/null || echo unreadable)"
+              echo "attempt $attempt: $code, $readiness"
+              if [ "$code" = 200 ] && [ "$readiness" = ok ]; then exit 0; fi
+            else
+              echo "attempt $attempt: curl failed with $status"
+            fi
+            sleep 10
+          done
+          echo "$url did not answer 200 with ok" >&2
+          exit 1
