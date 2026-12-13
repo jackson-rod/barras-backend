@@ -1,0 +1,30 @@
+variable "api_host" {
+  description = "The API's host name, such as api.staging.<domain>: the certificate names it (spec §3.16)"
+  type        = string
+
+  validation {
+    condition     = can(regex("^([a-z0-9]([a-z0-9-]*[a-z0-9])?\\.)+[a-z]{2,}$", var.api_host))
+    error_message = "The host is a lower-case DNS name with at least two labels, without a scheme or a port."
+  }
+}
+
+variable "image_tag" {
+  description = "The commit whose images the first revision of each task definition runs; later revisions are the deploy's"
+  type        = string
+
+  validation {
+    condition     = can(regex("^[0-9a-f]{40}$", var.image_tag))
+    error_message = "The tag is a commit's full SHA, 40 lower-case hexadecimal digits."
+  }
+}
+
+variable "desired_tasks" {
+  description = "How many tasks each service runs: 0 until the images and the database roles exist"
+  type        = number
+  default     = 0
+
+  validation {
+    condition     = var.desired_tasks >= 0 && var.desired_tasks <= 2 && floor(var.desired_tasks) == var.desired_tasks
+    error_message = "Each service runs 0, 1 or 2 tasks."
+  }
+}
