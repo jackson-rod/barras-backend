@@ -57,6 +57,10 @@ third-party = [
     # test client in its tests alone. Left out so that the generated crate never takes it
     # directly, which would make the generated crate one of its wrappers.
     { name = "hyper-util" },
+    # Banned outside its wrappers (`deny.toml`): rustls, rcgen and the crypto adapter. Left out so
+    # that the generated crate never takes it directly, which would make the generated crate one
+    # of its wrappers (BAR-15 plan, D1).
+    { name = "ring" },
     # sqlx's query macros, and what they run on at compile time: sqlx-core with `any`, sha2,
     # digest and others, built for the compiler's host. hakari unifies a crate built for both the
     # host and the target, so through the generated crate these features would reach the release

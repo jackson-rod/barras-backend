@@ -179,6 +179,14 @@ R26. **A refresh reads its account in the rotation's step.**
 - R25 puts reads before the step that spends; a refresh cannot, since the presented token names the user. Read after `rotate`, a failure of that read would spend the rotation: the app's retry rotates again within the grace, and a second failure makes the third try a reuse, which revokes the session. An outage of the server would sign its users out.
 - So `SessionStore::rotate` answers the account with the session, `Rotated { session, account }`, read in its transaction with `consent_current` (R24). After the spend only signing is left, which is local. The fakes keep accounts and sessions in one store, as Postgres does, so that one outage fails both.
 
+R27. **The crypto adapter's details, settled in task 6.**
+- An access token key's fingerprint is the SHA-256 of its public key, not of its DER: the same key written as PKCS#8 v1 or v2 has one fingerprint, so a key of `.env.example` written again in the other form cannot slip past the check of task 20. `API_HMAC_KEY`'s is the SHA-256 of its 32 bytes.
+- An entry of `API_ACCESS_TOKEN_KEYS` is `<kid>:<key>`, its `kid` 1 to 64 characters of `A-Z a-z 0-9 . _ -`. Nothing is trimmed: a space, an empty entry and a trailing comma are malformed.
+- The adapter takes `base64` 0.22 with `alloc` alone, which sqlx and axum already bring into the tree, to decode the keys and encode refresh tokens.
+- The issuer is `barras-api` and the audience `barras-app`, which the spec leaves to code (spec line 106).
+- A code digest is the HMAC of the address digest's 32 bytes followed by the code's six ASCII digits; a token hash is the SHA-256 of the token's 43 characters. Each has a known-answer test computed with OpenSSL.
+- A code is drawn from 32 random bits: a draw from 4,294,000,000 up, the last whole million, is drawn again, and the rest give `draw % 1_000_000` in six digits. No code is likelier than another, and one draw in about 4,400 is thrown away, where a rejection below 10^6 would throw away almost every 32-bit draw.
+
 ## Settled points
 
 D1 answers spec line 363. D2 and D3 name what R2 and R6 leave open. D4 records the check of the new dependencies. D2, R1 and R18 amend the approved spec, and PR 1's description lists them.
@@ -348,7 +356,7 @@ Two throwaway crates outside the workspace ran on 2026-12-13, on Rust 1.100.0. T
     - It splits on `,` and `:`, and decodes standard base64.
     - Each DER goes through ring's `Ed25519KeyPair::from_pkcs8_maybe_unchecked`, and its public key to `DecodingKey::from_ed_der` (R5).
     - It refuses a `kid` used twice, an empty list, and a key that fails the sign-and-verify round trip (R5).
-    - `fingerprints()` gives each key's SHA-256, for the check in task 20.
+    - `fingerprints()` gives the SHA-256 of each key's public key, for the check in task 20 (R27).
   - `access_tokens.rs`: `AccessTokens`, which implements identity's `AccessTokenIssuer` and the kernel's `AccessTokenVerifier` (`crates/kernel/src/auth.rs:57-63`).
     - The issuer, audience and lifetime of 15 minutes are constants (§3.4).
     - The verifier does, in order: `decode_header`; check `alg`, `typ` and `kid`; decode with leeway 0, `validate_exp` and `validate_nbf` false, and the four required claims; check `exp` against `now`; build the `Principal` through `Role::from_code`, `Plan::from_code` and `Entitlements::new`.
@@ -624,7 +632,7 @@ Two throwaway crates outside the workspace ran on 2026-12-13, on Rust 1.100.0. T
     - Each has a value type, as `ValkeyUrlValue` has (`apps/api/src/config.rs:144-215`), which answers `None` on a bad value, so the problem names the variable alone (`crates/bootstrap/src/environment.rs:144-162`).
     - The first three are `Secret` (`crates/bootstrap/src/secret.rs:18`, `:44-46`).
     - `API_EMAIL_FROM` is an `EmailAddress`.
-  - **The fingerprint check.** Unless `APP_ENV` is `local`, `from_env` refuses a key whose SHA-256 is one of the fingerprints compiled into `config.rs` for `.env.example`'s keys, naming the variable (spec line 117).
+  - **The fingerprint check.** Unless `APP_ENV` is `local`, `from_env` refuses a key whose fingerprint (R27) is one of those compiled into `config.rs` for `.env.example`'s keys, naming the variable (spec line 117).
   - `.env.example` gains the four. Its key is made with `openssl genpkey -algorithm ed25519 -outform DER`, base64 of PKCS#8 v1 (R5), its HMAC key is 32 random bytes, `API_SMTP_URL=smtp://127.0.0.1:1027` (R1), and the sender of §5. Each value keeps to the file's rule, which standard base64 meets (spec §5).
 - **Tests:**
   - inline: each value type, good and bad;

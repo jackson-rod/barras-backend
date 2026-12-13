@@ -138,6 +138,12 @@ deny = [
     # so without this row a crate could serve HTTP past their bans.
     { crate = "wiremock", wrappers = ["barras-testkit"], reason = "the recorded sources of the providers' contract tests live in the testkit" },
     { crate = "redis", wrappers = ["barras-adapter-redis"], reason = "Valkey access lives in the redis adapter" },
+    # Access tokens, and the ID tokens of BAR-16, live in the crypto adapter (BAR-14 spec §3.4).
+    { crate = "jsonwebtoken", wrappers = ["barras-adapter-crypto"], reason = "tokens are signed and verified in the crypto adapter" },
+    # The crypto provider of rustls and rcgen: the TLS of the clients, and the test certificate
+    # authority of the testkit. Any other use of it, random values, digests or keys, lives in the
+    # crypto adapter (BAR-15 plan, D1).
+    { crate = "ring", wrappers = ["barras-adapter-crypto", "rcgen", "rustls", "rustls-webpki"], reason = "random values, digests and keys live in the crypto adapter; rustls and rcgen take it as their crypto provider" },
     # Alternatives to the crates the ADRs chose. No crate may use them, not even
     # an adapter: each would be a second way to do what one adapter already owns.
     { crate = "actix-web", reason = "a second web framework: HTTP is axum, in the HTTP adapter (ADR-0004)" },
