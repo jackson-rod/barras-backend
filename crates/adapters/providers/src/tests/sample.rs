@@ -10,7 +10,7 @@ use prometheus::{Encoder as _, Registry, TextEncoder};
 use url::Url;
 
 use crate::sample::{SampleDocument, SampleItem, SampleProvider};
-use crate::{ClientSettings, ProviderError, ProviderMetrics};
+use crate::{ClientSettings, ProviderError, ProviderMetrics, UserAgent};
 
 /// The source answering the recording `name` of the sample's fixtures.
 async fn recorded(name: &str) -> RecordedSource {
@@ -24,7 +24,8 @@ async fn recorded(name: &str) -> RecordedSource {
 /// The sample provider of the source at `base`, with `settings`, its metrics in `registry`.
 fn sample_at(base: &str, settings: ClientSettings, registry: &Registry) -> SampleProvider {
     let metrics = ProviderMetrics::register(registry).unwrap();
-    SampleProvider::new(&Url::parse(base).unwrap(), settings, &metrics).unwrap()
+    let user_agent = UserAgent::new("barras-test", "1.2.3").unwrap();
+    SampleProvider::new(&Url::parse(base).unwrap(), &user_agent, settings, &metrics).unwrap()
 }
 
 /// The document of `items.json`.

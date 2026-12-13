@@ -10,6 +10,7 @@ use url::Url;
 use crate::client::is_allowed_origin;
 use crate::{
     Attribution, BuildError, ClientSettings, ProviderClient, ProviderError, ProviderMetrics,
+    UserAgent,
 };
 
 /// The sample provider's name, which labels its metrics.
@@ -30,15 +31,16 @@ pub struct SampleProvider {
 
 impl SampleProvider {
     /// The sample provider of the source at `base`, an `https` URL or an `http` one on a loopback
-    /// host, whether or not its path ends in `/`.
+    /// host, whether or not its path ends in `/`; its requests name `user_agent`.
     pub fn new(
         base: &Url,
+        user_agent: &UserAgent,
         settings: ClientSettings,
         metrics: &ProviderMetrics,
     ) -> Result<Self, BuildError> {
         let document = document_at(base).ok_or(BuildError::BaseUrl { provider: NAME })?;
         Ok(Self {
-            client: ProviderClient::new(NAME, settings, metrics)?,
+            client: ProviderClient::new(NAME, user_agent, settings, metrics)?,
             document,
         })
     }
@@ -102,6 +104,10 @@ mod tests {
 
     use super::*;
 
+    fn user_agent() -> UserAgent {
+        UserAgent::new("barras-test", "1.2.3").unwrap()
+    }
+
     fn document_under(base: &str) -> Option<String> {
         document_at(&Url::parse(base).unwrap()).map(String::from)
     }
@@ -139,6 +145,7 @@ mod tests {
         ] {
             let built = SampleProvider::new(
                 &Url::parse(base).unwrap(),
+                &user_agent(),
                 ClientSettings::default(),
                 &metrics,
             );
@@ -162,6 +169,7 @@ mod tests {
         ] {
             let built = SampleProvider::new(
                 &Url::parse(base).unwrap(),
+                &user_agent(),
                 ClientSettings::default(),
                 &metrics,
             );
@@ -175,7 +183,8 @@ mod tests {
         let metrics = ProviderMetrics::register(&Registry::new()).unwrap();
         let base = Url::parse("https://user:s3cr3t@example.com/k3y-s3cr3t/?token=s3cr3t").unwrap();
 
-        let provider = SampleProvider::new(&base, ClientSettings::default(), &metrics).unwrap();
+        let provider =
+            SampleProvider::new(&base, &user_agent(), ClientSettings::default(), &metrics).unwrap();
 
         assert_eq!(
             format!("{provider:?}"),
@@ -188,7 +197,8 @@ mod tests {
         let metrics = ProviderMetrics::register(&Registry::new()).unwrap();
         let base = Url::parse("http://127.0.0.1:8080/").unwrap();
 
-        let provider = SampleProvider::new(&base, ClientSettings::default(), &metrics).unwrap();
+        let provider =
+            SampleProvider::new(&base, &user_agent(), ClientSettings::default(), &metrics).unwrap();
 
         assert_eq!(provider.attribution(), ATTRIBUTION);
     }

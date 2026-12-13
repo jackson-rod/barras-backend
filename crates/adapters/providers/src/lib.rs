@@ -3,10 +3,10 @@
 //!
 //! - [`ProviderClient`] is the template's HTTP client: HTTP/1.1 over rustls, on `ring`, with the
 //!   operating system's root certificates; a connect timeout of 2 seconds and a request timeout of
-//!   10 seconds unless the provider sets its own ([`ClientSettings`]); the user agent
-//!   `barras-ingest/<version>`, naming no person and no company; no proxy; no redirect followed;
-//!   a body of at most 8 MiB; only `https` URLs, or `http` ones on a loopback host, as a recorded
-//!   source's.
+//!   10 seconds unless the provider sets its own ([`ClientSettings`]); the [`UserAgent`] of the
+//!   binary that runs it, as `barras-ingest/<version>`, naming no person and no company; no
+//!   proxy; no redirect followed; a body of at most 8 MiB; only `https` URLs, or `http` ones on a
+//!   loopback host, as a recorded source's.
 //! - Every request is a GET, so idempotent, and is made again after a timeout, a connection error,
 //!   a 5xx or a 429: at most three attempts in all, each after a wait of full jitter up to 250 ms,
 //!   doubled for each retry. A 429's `Retry-After` is waited for up to 30 seconds; a longer one
@@ -32,7 +32,7 @@ mod retry;
 pub mod sample;
 
 pub use attribution::Attribution;
-pub use client::{BuildError, ClientSettings, ProviderClient};
+pub use client::{BuildError, ClientSettings, NotAUserAgent, ProviderClient, UserAgent};
 pub use error::{Cause, ProviderError};
 pub use metrics::ProviderMetrics;
 

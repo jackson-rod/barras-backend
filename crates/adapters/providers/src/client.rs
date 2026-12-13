@@ -18,9 +18,29 @@ use crate::error::{Cause, Kind, ProviderError, error_of_status};
 use crate::metrics::{ProviderMetrics, Series};
 use crate::retry::{RandomJitter, retrying};
 
-/// What every provider sends as its user agent: the binary that runs the providers, and its
-/// version, naming no person and no company contact (BAR-6 spec §4.3).
-pub(crate) const USER_AGENT: &str = concat!("barras-ingest/", env!("CARGO_PKG_VERSION"));
+/// What a provider's client sends as its user agent: the binary that runs it and the binary's
+/// version, as in `barras-ingest/0.1.0`, naming no person and no company contact (BAR-6 spec
+/// §4.3). Each binary gives its own (BAR-14 spec §4).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UserAgent(String);
+
+impl UserAgent {
+    /// The user agent `<binary>/<version>`. Each part is an HTTP token (RFC 9110 §5.6.2), so that
+    /// the header names one product and nothing else: a space, a `/` or a line break in either is
+    /// refused.
+    pub fn new(binary: &str, version: &str) -> Result<Self, NotAUserAgent> {
+        if is_token(binary) && is_token(version) {
+            Ok(Self(format!("{binary}/{version}")))
+        } else {
+            Err(NotAUserAgent)
+        }
+    }
+}
+
+/// A user agent's binary or version that is not an HTTP token.
+#[derive(Debug, Error, PartialEq, Eq)]
+#[error("a user agent's binary and version must each be an HTTP token")]
+pub struct NotAUserAgent;
 
 /// The settings of a provider's client. The defaults suit most sources; a provider may set its
 /// own, as in `ClientSettings { request_timeout: Duration::from_secs(30), ..Default::default() }`.
@@ -50,7 +70,7 @@ impl Default for ClientSettings {
 ///
 /// - HTTP/1.1 over rustls, on `ring`, with the operating system's root certificates;
 /// - the timeouts of its [`ClientSettings`];
-/// - the user agent `barras-ingest/<version>`;
+/// - the [`UserAgent`] of the binary that runs it, as `barras-ingest/<version>`;
 /// - only `https` URLs, or `http` ones on a loopback host, as a recorded source's: any other is
 ///   refused before a request, since plain HTTP would carry the request, a key in its query
 ///   included, in the clear;
@@ -73,6 +93,7 @@ impl ProviderClient {
     /// stable. Its series are made now, at zero.
     pub fn new(
         provider: &'static str,
+        user_agent: &UserAgent,
         settings: ClientSettings,
         metrics: &ProviderMetrics,
     ) -> Result<Self, BuildError> {
@@ -88,7 +109,7 @@ impl ProviderClient {
             .http1_only()
             .connect_timeout(settings.connect_timeout)
             .timeout(settings.request_timeout)
-            .user_agent(USER_AGENT)
+            .user_agent(user_agent.0.as_str())
             .no_proxy()
             .redirect(redirect::Policy::none())
             .build()
@@ -256,6 +277,14 @@ fn json<T: DeserializeOwned>(body: &[u8]) -> Result<T, Cause> {
     })
 }
 
+/// One or more of the characters of an HTTP token: ASCII letters, digits and ``!#$%&'*+-.^_`|~``.
+fn is_token(part: &str) -> bool {
+    !part.is_empty()
+        && part
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&byte))
+}
+
 /// Lower-case ASCII letters and digits, in words joined by single underscores, the first word
 /// starting with a letter.
 fn is_snake_case(name: &str) -> bool {
@@ -289,8 +318,12 @@ mod tests {
         ProviderMetrics::register(&Registry::new()).unwrap()
     }
 
+    fn user_agent() -> UserAgent {
+        UserAgent::new("barras-test", "1.2.3").unwrap()
+    }
+
     fn client(settings: ClientSettings) -> ProviderClient {
-        ProviderClient::new("sample", settings, &metrics()).unwrap()
+        ProviderClient::new("sample", &user_agent(), settings, &metrics()).unwrap()
     }
 
     /// A server on a port of 127.0.0.1 that answers its first connection with `answer`, as
@@ -318,7 +351,10 @@ mod tests {
     #[test]
     fn a_provider_s_name_must_be_snake_case() {
         for name in ["sample", "binance_spot", "dane2", "a_1_b"] {
-            assert!(ProviderClient::new(name, ClientSettings::default(), &metrics()).is_ok());
+            let built =
+                ProviderClient::new(name, &user_agent(), ClientSettings::default(), &metrics());
+
+            assert!(built.is_ok(), "{name}");
         }
         for name in [
             "",
@@ -331,7 +367,8 @@ mod tests {
             "ñ",
         ] {
             let error =
-                ProviderClient::new(name, ClientSettings::default(), &metrics()).unwrap_err();
+                ProviderClient::new(name, &user_agent(), ClientSettings::default(), &metrics())
+                    .unwrap_err();
 
             assert!(
                 matches!(error, BuildError::NotSnakeCase { .. }),
@@ -344,9 +381,48 @@ mod tests {
     fn the_http_client_takes_the_tls_configuration_built_on_ring() {
         // reqwest builds no client from a configuration of a rustls it does not link, nor
         // without a crypto provider: so the client built here has both.
-        let built = ProviderClient::new("sample", ClientSettings::default(), &metrics());
+        let built = ProviderClient::new(
+            "sample",
+            &user_agent(),
+            ClientSettings::default(),
+            &metrics(),
+        );
 
         assert!(built.is_ok(), "{:?}", built.err());
+    }
+
+    #[test]
+    fn a_user_agent_is_its_binary_and_its_version_each_an_http_token() {
+        for (binary, version, expected) in [
+            ("barras-api", "0.1.0", "barras-api/0.1.0"),
+            (
+                "barras-ingest",
+                "1.0.0-rc.1+b2",
+                "barras-ingest/1.0.0-rc.1+b2",
+            ),
+            ("a!#$%&'*+-.^_`|~Z", "9", "a!#$%&'*+-.^_`|~Z/9"),
+        ] {
+            assert_eq!(
+                UserAgent::new(binary, version).map(|agent| agent.0),
+                Ok(expected.to_owned())
+            );
+        }
+        for (binary, version) in [
+            ("", "0.1.0"),
+            ("barras-api", ""),
+            ("barras api", "0.1.0"),
+            ("barras/api", "0.1.0"),
+            ("barras-api", "0.1.0 (x)"),
+            ("barras-api", "0.1.0\r\nx-key: 1"),
+            ("barrás", "0.1.0"),
+            ("barras-api", "0.1.0\u{7f}"),
+        ] {
+            assert_eq!(
+                UserAgent::new(binary, version),
+                Err(NotAUserAgent),
+                "{binary:?} {version:?}"
+            );
+        }
     }
 
     #[test]
@@ -362,8 +438,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_request_is_an_http_1_1_get_naming_barras_ingest_as_its_user_agent_and_nothing_else()
-    {
+    async fn a_request_is_an_http_1_1_get_naming_its_binary_as_its_user_agent_and_nothing_else() {
         let (url, server) = answering_once(
             b"HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: 13\r\n\r\n\
               {\"items\": []}",
@@ -385,12 +460,8 @@ mod tests {
             [
                 "accept: */*".to_owned(),
                 format!("host: {}", url.authority()),
-                format!("user-agent: barras-ingest/{}", env!("CARGO_PKG_VERSION")),
+                "user-agent: barras-test/1.2.3".to_owned(),
             ]
-        );
-        assert_eq!(
-            USER_AGENT,
-            format!("barras-ingest/{}", env!("CARGO_PKG_VERSION"))
         );
         assert!(document.items.is_empty());
     }
@@ -433,7 +504,9 @@ mod tests {
     async fn a_plain_http_url_off_the_loopback_host_is_refused_before_any_attempt() {
         let registry = Registry::new();
         let metrics = ProviderMetrics::register(&registry).unwrap();
-        let client = ProviderClient::new("sample", ClientSettings::default(), &metrics).unwrap();
+        let client =
+            ProviderClient::new("sample", &user_agent(), ClientSettings::default(), &metrics)
+                .unwrap();
         let url = Url::parse("http://provider.invalid/v1/items?key=s3cr3t").unwrap();
 
         let error = client.get_json::<Document>(&url).await.unwrap_err();

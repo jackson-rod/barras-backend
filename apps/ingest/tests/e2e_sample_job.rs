@@ -15,7 +15,7 @@ use barras_adapter_http::{Listener, bind};
 use barras_adapter_jobs::{BOGOTA, Job, JobError, RetryPolicy, Schedule};
 use barras_adapter_postgres::{DatabaseUrl, Pools, migrate};
 use barras_adapter_providers::sample::SampleProvider;
-use barras_adapter_providers::{ClientSettings, ProviderMetrics};
+use barras_adapter_providers::{ClientSettings, ProviderMetrics, UserAgent};
 use barras_ingest::{App, Dependencies, RunError, build_app, serve};
 use barras_testkit::process::text;
 use barras_testkit::{PostgresContainer, RecordedSource};
@@ -101,7 +101,9 @@ impl Instance {
         let mut dependencies = Dependencies::new(pools.clone()).unwrap();
         let metrics = ProviderMetrics::register(dependencies.metrics.registry()).unwrap();
         let base = Url::parse(source).unwrap();
-        let provider = SampleProvider::new(&base, ClientSettings::default(), &metrics).unwrap();
+        let user_agent = UserAgent::new("barras-ingest", env!("CARGO_PKG_VERSION")).unwrap();
+        let provider =
+            SampleProvider::new(&base, &user_agent, ClientSettings::default(), &metrics).unwrap();
         dependencies.jobs.push(Arc::new(SampleJob { provider, at }));
         Self {
             pools,
