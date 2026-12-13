@@ -123,7 +123,7 @@ impl ValkeyContainer {
         };
         let mut request = image
             .with_label(LABEL.0, LABEL.1)
-            .with_host_config_modifier(publish_on_loopback(PORT, fixed_port));
+            .with_host_config_modifier(publish_on_loopback(&[(PORT, fixed_port)]));
         if let Server::Tls(certificate) = server {
             request = request
                 .with_copy_to(

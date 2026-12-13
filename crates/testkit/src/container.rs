@@ -12,19 +12,24 @@ use testcontainers::core::ContainerPort;
 pub(crate) const LABEL: (&str, &str) = ("barras-test", "1");
 
 /// testcontainers publishes every exposed port on all of the host's addresses; this publishes
-/// `port` on the loopback address alone, at `host_port`, or at a port Docker picks when it is
-/// `None`.
+/// each of `ports` on the loopback address alone, at its host port, or at a port Docker picks
+/// when that is `None`, and no other port of the image.
 pub(crate) fn publish_on_loopback(
-    port: ContainerPort,
-    host_port: Option<u16>,
+    ports: &[(ContainerPort, Option<u16>)],
 ) -> impl Fn(&mut HostConfig) + Send + Sync + 'static {
+    let bindings: HashMap<String, Option<Vec<PortBinding>>> = ports
+        .iter()
+        .map(|(port, host_port)| {
+            let binding = PortBinding {
+                host_ip: Some("127.0.0.1".to_owned()),
+                host_port: Some(host_port.map(|port| port.to_string()).unwrap_or_default()),
+            };
+            (port.to_string(), Some(vec![binding]))
+        })
+        .collect();
     move |config: &mut HostConfig| {
-        let binding = PortBinding {
-            host_ip: Some("127.0.0.1".to_owned()),
-            host_port: Some(host_port.map(|port| port.to_string()).unwrap_or_default()),
-        };
         config.publish_all_ports = Some(false);
-        config.port_bindings = Some(HashMap::from([(port.to_string(), Some(vec![binding]))]));
+        config.port_bindings = Some(bindings.clone());
     }
 }
 
@@ -62,18 +67,20 @@ mod tests {
     }
 
     #[test]
-    fn a_port_is_published_on_the_loopback_address_alone() {
-        let mut picked = HostConfig::default();
-        let mut fixed = HostConfig::default();
+    fn each_port_is_published_on_the_loopback_address_alone() {
+        let mut config = HostConfig::default();
 
-        publish_on_loopback(ContainerPort::Tcp(6379), None)(&mut picked);
-        publish_on_loopback(ContainerPort::Tcp(6379), Some(41234))(&mut fixed);
+        publish_on_loopback(&[
+            (ContainerPort::Tcp(1025), None),
+            (ContainerPort::Tcp(6379), Some(41234)),
+        ])(&mut config);
 
-        for (config, host_port) in [(picked, ""), (fixed, "41234")] {
-            assert_eq!(config.publish_all_ports, Some(false));
-            let bindings = config.port_bindings.unwrap();
-            let [binding] = &bindings["6379/tcp"].as_ref().unwrap()[..] else {
-                panic!("one binding: {bindings:?}");
+        assert_eq!(config.publish_all_ports, Some(false));
+        let bindings = config.port_bindings.unwrap();
+        assert_eq!(bindings.len(), 2, "{bindings:?}");
+        for (port, host_port) in [("1025/tcp", ""), ("6379/tcp", "41234")] {
+            let [binding] = &bindings[port].as_ref().unwrap()[..] else {
+                panic!("one binding of {port}: {bindings:?}");
             };
             assert_eq!(binding.host_ip.as_deref(), Some("127.0.0.1"));
             assert_eq!(binding.host_port.as_deref(), Some(host_port));

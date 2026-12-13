@@ -149,7 +149,7 @@ impl PostgresContainer {
         let mut request = image
             .with_label(LABEL.0, LABEL.1)
             .with_network(NETWORK)
-            .with_host_config_modifier(publish_on_loopback(PORT, None));
+            .with_host_config_modifier(publish_on_loopback(&[(PORT, None)]));
         if let Server::Tls(certificate) = server {
             request = request
                 .with_copy_to(
@@ -269,7 +269,7 @@ impl LoopbackRelay {
         }
         .with_label(LABEL.0, LABEL.1)
         .with_network(NETWORK)
-        .with_host_config_modifier(publish_on_loopback(PORT, None))
+        .with_host_config_modifier(publish_on_loopback(&[(PORT, None)]))
         .start()
         .await
         .unwrap_or_else(|error| panic!("{}", start_failure("a relay container", &error)));
