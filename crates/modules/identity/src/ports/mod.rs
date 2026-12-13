@@ -13,7 +13,7 @@ mod sign_in_limits;
 pub use access_token_issuer::AccessTokenIssuer;
 pub use account_store::{AccountStore, SignedUpOrIn};
 pub use code_challenges::{Attempt, CodeChallenges};
-pub use code_mailer::CodeMailer;
+pub use code_mailer::{CodeMailer, QueuePlace};
 pub use consent_catalog::ConsentCatalog;
 pub use digester::Digester;
 pub use secret_source::SecretSource;

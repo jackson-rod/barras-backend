@@ -31,7 +31,7 @@ use crate::domain::session::{Session, SessionId, SessionLifetimes};
 use crate::domain::sign_in::{ACCESS_TOKEN_LIFETIME, IssuedToken, SignedIn};
 use crate::ports::{
     AccessTokenIssuer, AccountStore, Attempt, CodeChallenges, CodeMailer, ConsentCatalog, Digester,
-    Rotated, SecretSource, SessionStore, SignInLimits, SignedUpOrIn,
+    QueuePlace, Rotated, SecretSource, SessionStore, SignInLimits, SignedUpOrIn,
 };
 
 /// The client's address of every request the fakes' helpers make.
@@ -500,7 +500,7 @@ impl AccessTokenIssuer for FakeIssuer {
 /// The queue of emails, which keeps each email it is handed. Its outage is a full queue.
 #[derive(Debug, Default)]
 pub struct FakeMailer {
-    sent: Mutex<Vec<CodeEmail>>,
+    sent: Arc<Mutex<Vec<CodeEmail>>>,
     pub outage: Outage,
 }
 
@@ -522,10 +522,22 @@ impl FakeMailer {
 }
 
 impl CodeMailer for FakeMailer {
-    fn enqueue(&self, email: CodeEmail) -> Result<(), IdentityError> {
+    fn reserve(&self) -> Result<Box<dyn QueuePlace>, IdentityError> {
         self.outage.check(IdentityError::SignInUnavailable)?;
+        Ok(Box::new(FakePlace {
+            sent: Arc::clone(&self.sent),
+        }))
+    }
+}
+
+/// A place in the fake queue, which keeps the email it is filled with.
+struct FakePlace {
+    sent: Arc<Mutex<Vec<CodeEmail>>>,
+}
+
+impl QueuePlace for FakePlace {
+    fn fill(self: Box<Self>, email: CodeEmail) {
         lock(&self.sent).push(email);
-        Ok(())
     }
 }
 

@@ -38,13 +38,15 @@ impl RequestEmailCode {
             return Err(IdentityError::ConsentOutdated);
         }
         let address = self.digester.address(&input.email);
+        let place = self.mailer.reserve()?;
         self.limits.code_request(input.peer, &address).await?;
         let code = self.secrets.code()?;
         let digest = self.digester.code(&address, &code);
         self.challenges
             .store(address, digest, input.consent, Code::LIFETIME)
             .await?;
-        self.mailer.enqueue(CodeEmail::new(input.email, &code))
+        place.fill(CodeEmail::new(input.email, &code));
+        Ok(())
     }
 }
 
@@ -56,6 +58,7 @@ mod tests {
     use barras_kernel::{AppError, Clock};
 
     use super::*;
+    use crate::application::VerifyEmailCodeInput;
     use crate::testing::{Fakes, Limit, PEER};
 
     fn ana() -> EmailAddress {
@@ -193,6 +196,40 @@ mod tests {
         assert_eq!(challenges_down.unwrap_err().code(), "SIGN_IN_UNAVAILABLE");
         assert_eq!(limits_down.unwrap_err().code(), "SIGN_IN_UNAVAILABLE");
         assert!(fakes.mailer.sent().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_full_queue_keeps_the_code_before_it_and_reaches_no_limit() {
+        let fakes = Fakes::default();
+        fakes
+            .request_email_code()
+            .execute(input(&fakes, ana()))
+            .await
+            .unwrap();
+        let first = fakes.mailer.code_sent_to(&ana()).unwrap();
+
+        fakes.mailer.outage.set(true);
+        // A limit reached would answer RATE_LIMITED: the full queue answers first.
+        let digest = fakes.digester.address(&ana());
+        fakes
+            .limits
+            .refuse(Limit::CodeRequestsFor(digest), Duration::from_secs(60));
+        let resend = fakes
+            .request_email_code()
+            .execute(input(&fakes, ana()))
+            .await;
+        fakes.mailer.outage.set(false);
+        let verified = fakes
+            .verify_email_code()
+            .execute(VerifyEmailCodeInput {
+                email: ana(),
+                code: first,
+                peer: PEER,
+            })
+            .await;
+
+        assert_eq!(resend.unwrap_err().code(), "SIGN_IN_UNAVAILABLE");
+        assert!(verified.is_ok());
     }
 
     #[tokio::test]

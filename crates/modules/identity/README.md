@@ -19,8 +19,9 @@ None yet: the HTTP adapter adds them in BAR-15, as the BAR-14 spec §3.11 lists 
   token with the account read in the rotation's own step. Any end of the session is
   `SessionEnded`, which says nothing of why.
 - `RequestEmailCode`: stores a new code for the address, which replaces any before it, and queues
-  its email. It never reads the accounts, so its answer says nothing of whether the address has
-  one.
+  its email. It holds the email's place in the queue first, so a full queue spends nothing: the code
+  before still works, and the request is not counted. It never reads the accounts, so its answer
+  says nothing of whether the address has one.
 - `SignOut`: revokes the session of the token given; an unknown token is no error.
 - `VerifyEmailCode`: spends one attempt of the address's code. A right code creates the account on
   the first sign-in, starts a session and answers its tokens. Every read that can fail comes
@@ -33,7 +34,7 @@ None yet: the HTTP adapter adds them in BAR-15, as the BAR-14 spec §3.11 lists 
 | `AccessTokenIssuer` | `issue` | Signs an access token for 15 minutes | the crypto adapter |
 | `AccountStore` | `sign_up_or_in`, `me`, `accept` | The accounts; `sign_up_or_in` creates the account when none exists and starts its session, in one step | the Postgres adapter, in BAR-15 |
 | `CodeChallenges` | `store`, `attempt` | The email codes, one per address, kept by digests; `attempt` counts before it compares, and the right code deletes the challenge | the Valkey adapter, in BAR-15 |
-| `CodeMailer` | `enqueue` | Queues a code's email; a full queue is `SignInUnavailable` | `barras-api`'s queue, in BAR-15 |
+| `CodeMailer` | `reserve`, then `QueuePlace::fill` | Holds a place in the email queue before the code is stored, then queues the code's email in it, which cannot fail; a full queue is `SignInUnavailable` and spends nothing | `barras-api`'s queue, in BAR-15 |
 | `ConsentCatalog` | `current` | The published versions of the consent | the Postgres adapter, in BAR-15 |
 | `Digester` | `address`, `code`, `token` | The digests of addresses, codes and refresh tokens; none can fail, so each answers a plain value | the crypto adapter |
 | `SecretSource` | `code`, `refresh_token` | The operating system's random source | the crypto adapter |

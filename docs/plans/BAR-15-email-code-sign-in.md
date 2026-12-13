@@ -99,6 +99,7 @@ R9. **The mailer reuses the template's retries.**
 R10. **The queue is the app's.**
 - The identity module declares `CodeMailer`. `apps/api` implements it with a bounded queue and a worker that calls the providers' `SmtpMailer`. So the providers adapter knows nothing of identity, and identity nothing of SMTP.
 - The queue holds 1,024 messages (§10 leaves its size here). The worker sends at most 4 at once. A full queue answers `SIGN_IN_UNAVAILABLE` (spec line 98).
+- The use case holds a place in the queue before the limits count the request and before the new code replaces the one before it; the email fills the place once the code is stored, which cannot fail. So a full queue spends nothing: the code the person has still works, and their requests are not counted (ADR-0039: what can fail comes before the step that spends).
 
 R11. **`draft-1` comes from a migration; the demo user from a seed.**
 - §2 and §4 put the demo user, with consent `draft-1`, in `seeds/`.
@@ -319,12 +320,12 @@ Two throwaway crates outside the workspace ran on 2026-12-13, on Rust 1.100.0. T
 | `secret_source.rs` | `SecretSource` | `code()`, `refresh_token()` (synchronous) |
 | `digester.rs` | `Digester` | `address(&EmailAddress)`, `code(&AddressDigest, &Code)`, `token(&RefreshToken)` (synchronous, plain values; R25) |
 | `access_token_issuer.rs` | `AccessTokenIssuer` | `issue(user, session, role, entitlements, now) -> IssuedToken` (synchronous) |
-| `code_mailer.rs` | `CodeMailer` | `enqueue(CodeEmail)`. Synchronous: it only queues (R10). |
+| `code_mailer.rs` | `CodeMailer`, `QueuePlace` | `reserve() -> Box<dyn QueuePlace>`, then `QueuePlace::fill(CodeEmail)`, which cannot fail. Synchronous: it only queues (R10). |
 
   - The kernel's `Clock` gives the time (`crates/kernel/src/clock.rs:9-11`).
 - **Use cases**, one per file under `src/application/`, each a struct of `Arc<dyn Port>` with one `execute`, its input and its output:
   - `get_consent.rs`;
-  - `request_email_code.rs`: consent, limits, code, store, enqueue;
+  - `request_email_code.rs`: consent, a place in the queue, limits, code, store, the email into the place;
   - `verify_email_code.rs`: limit, consent, refresh token, attempt, consent still current, sign up or in, issue (R23, R25);
   - `refresh_session.rs`: refresh token, rotate with the account, issue (R26);
   - `sign_out.rs`: `Ok` whatever the token, a storage failure aside;
@@ -649,7 +650,7 @@ Two throwaway crates outside the workspace ran on 2026-12-13, on Rust 1.100.0. T
 - **Files:**
   - `apps/api/Cargo.toml`: `barras-adapter-providers` (`apps/api/Cargo.toml:8-27`), then `just hakari`.
   - `apps/api/src/mail_queue.rs`: `QueuedCodeMailer`, which implements identity's `CodeMailer`.
-    - It uses `tokio::sync::mpsc` with room for 1,024 messages. `try_send` on a full queue answers `SignInUnavailable` (R10).
+    - It uses `tokio::sync::mpsc` with room for 1,024 messages. `reserve` is `try_reserve_owned`, which on a full queue answers `SignInUnavailable`; `fill` sends through the `OwnedPermit` it gave (R10).
     - One worker sends at most 4 at once through `SmtpMailer`.
     - A failure logs its code alone: never the address, never the code.
     - The worker is aborted at shutdown, and what is queued is lost (spec line 98).
