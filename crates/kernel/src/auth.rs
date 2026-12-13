@@ -29,7 +29,7 @@ pub struct Principal {
 }
 
 /// Why a token was refused. Neither message quotes the token: an error's text reaches the
-/// client and the log, and a token is a credential (ADR-0009, ADR-0015).
+/// client and the log, and a token is a credential (ADR-0038, ADR-0015).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
 pub enum AuthError {
     /// Not a token the verifier accepts: malformed, signed with another key, or for another

@@ -53,7 +53,7 @@ pub(crate) const SHUTDOWN_MARGIN: Duration = Duration::from_secs(1);
 /// The ports the gateway runs on, besides the node's subscription, which
 /// [`Gateway::run_feed`] takes.
 pub struct Ports {
-    /// Who a token belongs to, until when (ADR-0009).
+    /// Who a token belongs to, until when (ADR-0038).
     pub verifier: Arc<dyn AccessTokenVerifier>,
     /// The wall clock that tokens are verified against, and that events are dated by.
     pub clock: Arc<dyn Clock>,

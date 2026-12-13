@@ -17,7 +17,7 @@ The people who sign up. Columns are defined in this module's spec.
 
 ### user_identities
 
-How a user signs in: password, Apple or Google. Columns are defined in this module's spec.
+How a user signs in: Apple, Google, an email code or a passkey, whose public key alone is kept; never a password (ADR-0038). Columns are defined in this module's spec.
 
 ### sessions
 

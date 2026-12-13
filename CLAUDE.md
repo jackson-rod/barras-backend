@@ -43,7 +43,7 @@ Valkey 9, the BSD-licensed fork of Redis, takes the place of Redis 8, which the 
 **Where the plan lives:**
 
 - [`docs/README.md`](docs/README.md) is the plan; start there. It links the spec, the [ADR index](docs/adr/README.md), the standards in `docs/standards/`, the [schema](docs/schema/barras-schema.md) and the [work plan](docs/backlog/work-plan.md), which mirrors the Trello board BARRAS.
-- A ticket starts with a spec in `docs/specs/BAR-<n>-<topic>.md`. No code before the owner approves it (spec §12). Its implementation plan is `docs/plans/BAR-<n>-<topic>.md` (BAR-3 spec §3.5).
+- Work starts with a spec in `docs/specs/BAR-<n>-<topic>.md`: one per stage of the work plan, on the stage's spec card, covering every backend ticket of the stage and governing its contract; a ticket outside the nine stages, such as a Foundations ticket, has its own. No code before the owner approves it (spec §12). Each ticket's implementation plan is `docs/plans/BAR-<n>-<topic>.md` (BAR-3 spec §3.5).
 - [`docs/glossary.md`](docs/glossary.md) defines the domain terms that the code, the specs and the pull requests use, each with its source. A change that brings a new domain term adds it there in the same pull request (ADR-0034).
 
 ## Commands
@@ -352,10 +352,11 @@ use workspace_hack as _;
 
 ### Authentication and authorisation
 
-- Barras owns identity. Email and password use argon2id, with a verification code by email (ADR-0009).
-- Apple and Google sign-in verify the provider's ID token against the provider's keys: issuer, audience, nonce and expiry. The same verified email links to one user (ADR-0009).
-- The app sends `Authorization: Bearer <access token>`. Access tokens are signed JWTs that live 15 minutes (ADR-0009). A 401 carries `WWW-Authenticate: Bearer` (ADR-0029).
-- Refresh tokens rotate on every use and are stored hashed. Reuse of an old one revokes the session. No cookies, no CSRF (ADR-0009).
+- Barras owns identity, without passwords: a person signs up with Apple, Google or a code sent to their email, gives consent to the processing of their personal data, and is offered a passkey. They sign in with the passkey first, Apple or Google, or the email code as the fallback; the email code and a new passkey recover an account. No password is stored, reset or changed (ADR-0038).
+- A passkey is bound to the app's domain forever: its two association files are served at the root of that domain, outside `/api/v1`. The server keeps a passkey's public key, never a biometric (ADR-0038).
+- Apple and Google sign-in verify the provider's ID token against the provider's keys: issuer, audience, nonce and expiry. The same verified email links to one user (ADR-0038).
+- The app sends `Authorization: Bearer <access token>`. Access tokens are signed JWTs that live 15 minutes (ADR-0038). A 401 carries `WWW-Authenticate: Bearer` (ADR-0029).
+- Refresh tokens rotate on every use and are stored hashed. Reuse of an old one revokes the session. No cookies, no CSRF (ADR-0038).
 - The access token carries the role and the plan's entitlements; no request reads the database to authorise. When a plan changes, the server sends a realtime event and the app refreshes its token (ADR-0010).
 - A new user starts on Lite. Entitlements can carry an expiry, so a Pro trial ends on its own (ADR-0010).
 - Permissions are a catalog in code, written into `permissions` by code or a migration, never by a seed file (ADR-0030), and granted to roles through `role_permissions`. Each route declares the permission and the plan feature it needs, through its `Access` value (ADR-0010, ADR-0028).
