@@ -63,15 +63,7 @@ const NEW_LINE: &str = "\n  ";
 /// dependency no member takes, which fails `just lint`. Answers the paths it wrote, relative to `root`, the manifest last. Writes nothing when
 /// the name is not snake_case, the module's folder exists, or the manifest cannot take it.
 pub fn new_module(root: &Path, name: &str) -> Result<Vec<PathBuf>, XtaskError> {
-    if !module_name_rule()?.is_match(name) {
-        return Err(XtaskError::ModuleName {
-            name: name.to_owned(),
-        });
-    }
-    let folder = Path::new("crates/modules").join(name);
-    if kind_at(root, &folder)?.is_some() {
-        return Err(XtaskError::ModuleExists { path: folder });
-    }
+    let folder = free_folder(root, name)?;
     let manifest_path = root.join("Cargo.toml");
     let manifest = fs::read_to_string(&manifest_path).map_err(XtaskError::io(&manifest_path))?;
     let manifest =
@@ -85,6 +77,21 @@ pub fn new_module(root: &Path, name: &str) -> Result<Vec<PathBuf>, XtaskError> {
     fs::write(&manifest_path, manifest).map_err(XtaskError::io(&manifest_path))?;
     written.push(PathBuf::from("Cargo.toml"));
     Ok(written)
+}
+
+/// The folder of the module `name`, relative to `root`, when the name is snake_case and nothing
+/// is there yet.
+fn free_folder(root: &Path, name: &str) -> Result<PathBuf, XtaskError> {
+    if !module_name_rule()?.is_match(name) {
+        return Err(XtaskError::ModuleName {
+            name: name.to_owned(),
+        });
+    }
+    let folder = Path::new("crates/modules").join(name);
+    if kind_at(root, &folder)?.is_some() {
+        return Err(XtaskError::ModuleExists { path: folder });
+    }
+    Ok(folder)
 }
 
 /// Why the root manifest cannot take a module.
