@@ -6,8 +6,11 @@ use std::collections::BTreeMap;
 use serde_json::Value;
 use utoipa::openapi::extensions::ExtensionsBuilder;
 use utoipa::openapi::path::{Operation, PathItem};
-use utoipa::openapi::{Info, OpenApi, Paths, RefOr, Response};
+use utoipa::openapi::schema::Schema;
+use utoipa::openapi::{Content, Info, OpenApi, Paths, Ref, RefOr, Response, ResponseBuilder};
+use utoipa::{PartialSchema, ToSchema};
 
+use crate::envelope::ErrorEnvelope;
 use crate::error::ApiError;
 use crate::realtime;
 
@@ -41,6 +44,32 @@ pub(crate) const X_COMMON_ERROR_CODES: &str = "x-common-error-codes";
 pub(crate) const SCHEMA_REFERENCE: &str = "#/components/schemas/";
 const SUCCESS_ENVELOPE_PREFIX: &str = "SuccessEnvelope_";
 const ERROR_ENVELOPE: &str = "ErrorEnvelope";
+
+/// The 401 the bearer guard answers, as a signed-in route documents it when it does not
+/// document its own.
+const REFUSED_TOKEN: &str = "The access token is missing, not valid or expired";
+
+/// Documents the bearer guard's 401 on `operation`, unless it documents a 401 of its own.
+pub(crate) fn document_refused_token(operation: &mut Operation) {
+    let responses = &mut operation.responses.responses;
+    responses.entry("401".to_owned()).or_insert_with(|| {
+        let body = Content::new(Some(Ref::from_schema_name(ERROR_ENVELOPE)));
+        let response = ResponseBuilder::new()
+            .description(REFUSED_TOKEN)
+            .content("application/json", body)
+            .build();
+        RefOr::T(response)
+    });
+}
+
+/// The components the guard's 401 refers to, `ErrorEnvelope` and the schemas it holds, so that
+/// a document whose routes refer to it nowhere else still has it.
+pub(crate) fn error_envelope_schemas() -> Vec<(String, RefOr<Schema>)> {
+    let mut schemas = Vec::new();
+    <ErrorEnvelope as ToSchema>::schemas(&mut schemas);
+    schemas.push((ERROR_ENVELOPE.to_owned(), ErrorEnvelope::schema()));
+    schemas
+}
 
 /// The document as it is committed: every object's keys sorted, pretty-printed, one final
 /// newline. Two runs give the same bytes.
@@ -453,6 +482,24 @@ mod tests {
         answered.sort_unstable();
 
         assert_eq!(COMMON_ERROR_CODES, answered);
+    }
+
+    #[test]
+    fn a_signed_in_route_that_documents_only_its_success_gets_a_complete_401() {
+        let routes = ApiRouter::new().route(routes!(first::read), Access::signed_in(), &[]);
+
+        let document = document_of(routes);
+
+        let operation = document
+            .paths
+            .get_path_operation("/api/v1/first", HttpMethod::Get)
+            .unwrap();
+        let unauthorized = operation.responses.responses.get("401").unwrap();
+        assert_eq!(
+            body_component(&document, unauthorized),
+            Some(ERROR_ENVELOPE)
+        );
+        assert_eq!(metadata_problems(&document), Vec::<String>::new());
     }
 
     #[test]

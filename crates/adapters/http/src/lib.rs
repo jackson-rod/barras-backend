@@ -133,10 +133,12 @@
 use workspace_hack as _;
 
 mod app;
+mod auth;
 mod envelope;
 mod error;
 mod extract;
 mod health;
+mod identity;
 mod internal;
 mod metrics;
 mod middleware;
@@ -148,12 +150,15 @@ mod server;
 pub mod testing;
 #[cfg(test)]
 mod tests;
+mod timestamp;
 
 pub use app::{BuildError, HttpApp, HttpAppBuilder, ServiceInfo};
+pub use auth::SignedIn;
 pub use envelope::{ApiResult, ApiSuccess, ErrorEnvelope, NoData, SuccessEnvelope};
 pub use error::{ApiError, FieldErrors};
 pub use extract::{ValidatedJson, ValidatedQuery};
 pub use health::{Criticality, HealthProbe};
+pub use identity::{IdentityUseCases, identity_routes};
 pub use internal::InternalApp;
 pub use metrics::{Metrics, MetricsError};
 // What the test client reads; the metrics layer records it on every build.

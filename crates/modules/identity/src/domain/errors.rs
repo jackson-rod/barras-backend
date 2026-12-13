@@ -38,16 +38,27 @@ pub enum IdentityError {
     Unavailable(#[source] Cause),
 }
 
+// The codes as constants too, for the routes that list them.
+impl IdentityError {
+    pub const CONSENT_OUTDATED: &'static str = "CONSENT_OUTDATED";
+    pub const CODE_INVALID: &'static str = "CODE_INVALID";
+    pub const CODE_EXPIRED: &'static str = "CODE_EXPIRED";
+    pub const SESSION_ENDED: &'static str = "SESSION_ENDED";
+    pub const RATE_LIMITED: &'static str = "RATE_LIMITED";
+    pub const SIGN_IN_UNAVAILABLE: &'static str = "SIGN_IN_UNAVAILABLE";
+    pub const UNAVAILABLE: &'static str = "IDENTITY_UNAVAILABLE";
+}
+
 impl AppError for IdentityError {
     fn code(&self) -> &'static str {
         match self {
-            Self::ConsentOutdated => "CONSENT_OUTDATED",
-            Self::CodeInvalid => "CODE_INVALID",
-            Self::CodeExpired => "CODE_EXPIRED",
-            Self::SessionEnded => "SESSION_ENDED",
-            Self::RateLimited { .. } => "RATE_LIMITED",
-            Self::SignInUnavailable(_) => "SIGN_IN_UNAVAILABLE",
-            Self::Unavailable(_) => "IDENTITY_UNAVAILABLE",
+            Self::ConsentOutdated => Self::CONSENT_OUTDATED,
+            Self::CodeInvalid => Self::CODE_INVALID,
+            Self::CodeExpired => Self::CODE_EXPIRED,
+            Self::SessionEnded => Self::SESSION_ENDED,
+            Self::RateLimited { .. } => Self::RATE_LIMITED,
+            Self::SignInUnavailable(_) => Self::SIGN_IN_UNAVAILABLE,
+            Self::Unavailable(_) => Self::UNAVAILABLE,
         }
     }
 

@@ -1,6 +1,19 @@
 {
   "components": {
     "schemas": {
+      "AcceptConsentBody": {
+        "description": "The version of the consent the user accepts: the current one.",
+        "properties": {
+          "consentVersion": {
+            "pattern": "^[a-z0-9.-]{1,32}$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "consentVersion"
+        ],
+        "type": "object"
+      },
       "ClientFrame": {
         "description": "A frame a client sends, keyed on `type`. A member a frame does not know is ignored, so that\nan app newer than the server still talks to it.",
         "oneOf": [
@@ -76,6 +89,30 @@
             "type": "object"
           }
         ]
+      },
+      "Consent": {
+        "description": "A version of the consent to the processing of personal data.",
+        "properties": {
+          "publishedAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "text": {
+            "description": "The text the person reads before accepting it.",
+            "type": "string"
+          },
+          "version": {
+            "description": "The version's name, which a body sends back as `consentVersion`.",
+            "pattern": "^[a-z0-9.-]{1,32}$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "version",
+          "text",
+          "publishedAt"
+        ],
+        "type": "object"
       },
       "ErrorDetail": {
         "description": "What failed: the stable code to choose a text by and, on a validation failure only, the\nmessages for each field path.",
@@ -194,6 +231,68 @@
         ],
         "type": "object"
       },
+      "Me": {
+        "description": "The signed-in user: who they are, what they may use, and the consent they accepted.",
+        "properties": {
+          "consentCurrent": {
+            "description": "Whether that version is the current one: when it is not, the app asks again.",
+            "type": "boolean"
+          },
+          "consentVersion": {
+            "description": "The latest version of the consent the user accepted.",
+            "pattern": "^[a-z0-9.-]{1,32}$",
+            "type": "string"
+          },
+          "createdAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "email": {
+            "format": "email",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "plan": {
+            "description": "The user's plan.",
+            "enum": [
+              "LITE",
+              "PRO"
+            ],
+            "type": "string"
+          },
+          "planExpiresAt": {
+            "description": "When the plan ends, as a trial does; `null` while it does not end.",
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "role": {
+            "description": "The user's role.",
+            "enum": [
+              "trader"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "email",
+          "role",
+          "plan",
+          "consentVersion",
+          "consentCurrent",
+          "createdAt"
+        ],
+        "type": "object"
+      },
+      "NoData": {
+        "type": "null"
+      },
       "ReadyEvent": {
         "description": "An `auth` frame's token was accepted: after the first frame, the connection is on its user's\nchannel, `user:{id}`; after a later one, of the same user, its expiry moved.",
         "properties": {
@@ -283,6 +382,37 @@
           }
         ]
       },
+      "RefreshTokenBody": {
+        "description": "A session's refresh token.",
+        "properties": {
+          "refreshToken": {
+            "pattern": "^[A-Za-z0-9_-]{43}$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "refreshToken"
+        ],
+        "type": "object"
+      },
+      "RequestEmailCodeBody": {
+        "description": "An address to send a code to, and the version of the consent the person accepted.",
+        "properties": {
+          "consentVersion": {
+            "pattern": "^[a-z0-9.-]{1,32}$",
+            "type": "string"
+          },
+          "email": {
+            "format": "email",
+            "type": "string"
+          }
+        },
+        "required": [
+          "email",
+          "consentVersion"
+        ],
+        "type": "object"
+      },
       "ResyncEvent": {
         "description": "Some of the user's events can no longer be replayed: the app refetches what it shows, which\na lost event only delays (ADR-0011).",
         "properties": {
@@ -321,6 +451,86 @@
         ],
         "type": "string"
       },
+      "SignedIn": {
+        "description": "A session's tokens, and the user they belong to.",
+        "properties": {
+          "accessToken": {
+            "description": "Sent as `Authorization: Bearer <access token>` until it expires.",
+            "type": "string"
+          },
+          "accessTokenExpiresAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "newUser": {
+            "description": "Whether this sign-in created the account.",
+            "type": "boolean"
+          },
+          "refreshToken": {
+            "description": "Exchanged once, at `POST /auth/refresh`, for the session's next tokens.",
+            "pattern": "^[A-Za-z0-9_-]{43}$",
+            "type": "string"
+          },
+          "user": {
+            "$ref": "#/components/schemas/Me"
+          }
+        },
+        "required": [
+          "accessToken",
+          "accessTokenExpiresAt",
+          "refreshToken",
+          "newUser",
+          "user"
+        ],
+        "type": "object"
+      },
+      "SuccessEnvelope_Consent": {
+        "description": "The body of every successful response. `success` is always true and `code` is always the\nHTTP status of the response.",
+        "properties": {
+          "code": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "data": {
+            "description": "A version of the consent to the processing of personal data.",
+            "properties": {
+              "publishedAt": {
+                "format": "date-time",
+                "type": "string"
+              },
+              "text": {
+                "description": "The text the person reads before accepting it.",
+                "type": "string"
+              },
+              "version": {
+                "description": "The version's name, which a body sends back as `consentVersion`.",
+                "pattern": "^[a-z0-9.-]{1,32}$",
+                "type": "string"
+              }
+            },
+            "required": [
+              "version",
+              "text",
+              "publishedAt"
+            ],
+            "type": "object"
+          },
+          "message": {
+            "type": "string"
+          },
+          "success": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "success",
+          "message",
+          "data",
+          "code"
+        ],
+        "type": "object"
+      },
       "SuccessEnvelope_HealthStatus": {
         "description": "The body of every successful response. `success` is always true and `code` is always the\nHTTP status of the response.",
         "properties": {
@@ -343,6 +553,170 @@
             },
             "required": [
               "status"
+            ],
+            "type": "object"
+          },
+          "message": {
+            "type": "string"
+          },
+          "success": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "success",
+          "message",
+          "data",
+          "code"
+        ],
+        "type": "object"
+      },
+      "SuccessEnvelope_Me": {
+        "description": "The body of every successful response. `success` is always true and `code` is always the\nHTTP status of the response.",
+        "properties": {
+          "code": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "data": {
+            "description": "The signed-in user: who they are, what they may use, and the consent they accepted.",
+            "properties": {
+              "consentCurrent": {
+                "description": "Whether that version is the current one: when it is not, the app asks again.",
+                "type": "boolean"
+              },
+              "consentVersion": {
+                "description": "The latest version of the consent the user accepted.",
+                "pattern": "^[a-z0-9.-]{1,32}$",
+                "type": "string"
+              },
+              "createdAt": {
+                "format": "date-time",
+                "type": "string"
+              },
+              "email": {
+                "format": "email",
+                "type": "string"
+              },
+              "id": {
+                "format": "uuid",
+                "type": "string"
+              },
+              "plan": {
+                "description": "The user's plan.",
+                "enum": [
+                  "LITE",
+                  "PRO"
+                ],
+                "type": "string"
+              },
+              "planExpiresAt": {
+                "description": "When the plan ends, as a trial does; `null` while it does not end.",
+                "format": "date-time",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "role": {
+                "description": "The user's role.",
+                "enum": [
+                  "trader"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "email",
+              "role",
+              "plan",
+              "consentVersion",
+              "consentCurrent",
+              "createdAt"
+            ],
+            "type": "object"
+          },
+          "message": {
+            "type": "string"
+          },
+          "success": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "success",
+          "message",
+          "data",
+          "code"
+        ],
+        "type": "object"
+      },
+      "SuccessEnvelope_NoData": {
+        "description": "The body of every successful response. `success` is always true and `code` is always the\nHTTP status of the response.",
+        "properties": {
+          "code": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "data": {
+            "type": "null"
+          },
+          "message": {
+            "type": "string"
+          },
+          "success": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "success",
+          "message",
+          "data",
+          "code"
+        ],
+        "type": "object"
+      },
+      "SuccessEnvelope_SignedIn": {
+        "description": "The body of every successful response. `success` is always true and `code` is always the\nHTTP status of the response.",
+        "properties": {
+          "code": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "data": {
+            "description": "A session's tokens, and the user they belong to.",
+            "properties": {
+              "accessToken": {
+                "description": "Sent as `Authorization: Bearer <access token>` until it expires.",
+                "type": "string"
+              },
+              "accessTokenExpiresAt": {
+                "format": "date-time",
+                "type": "string"
+              },
+              "newUser": {
+                "description": "Whether this sign-in created the account.",
+                "type": "boolean"
+              },
+              "refreshToken": {
+                "description": "Exchanged once, at `POST /auth/refresh`, for the session's next tokens.",
+                "pattern": "^[A-Za-z0-9_-]{43}$",
+                "type": "string"
+              },
+              "user": {
+                "$ref": "#/components/schemas/Me"
+              }
+            },
+            "required": [
+              "accessToken",
+              "accessTokenExpiresAt",
+              "refreshToken",
+              "newUser",
+              "user"
             ],
             "type": "object"
           },
@@ -477,6 +851,24 @@
           "data"
         ],
         "type": "object"
+      },
+      "VerifyEmailCodeBody": {
+        "description": "The address a code was sent to, and the code.",
+        "properties": {
+          "code": {
+            "pattern": "^[0-9]{6}$",
+            "type": "string"
+          },
+          "email": {
+            "format": "email",
+            "type": "string"
+          }
+        },
+        "required": [
+          "email",
+          "code"
+        ],
+        "type": "object"
       }
     }
   },
@@ -486,6 +878,344 @@
   },
   "openapi": "3.1.0",
   "paths": {
+    "/api/v1/auth/email/code": {
+      "post": {
+        "description": "The code signs the person in, and signs them up when the address has no account yet. The\nanswer is the same whether or not the address has an account.",
+        "operationId": "request_email_code",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RequestEmailCodeBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuccessEnvelope_NoData"
+                }
+              }
+            },
+            "description": "A code is on its way"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`CONSENT_OUTDATED`: the version accepted is not the current one"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`VALIDATION_FAILED`: a field is missing or not valid"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`RATE_LIMITED`: too many codes asked for; `Retry-After` says when to try again"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`SIGN_IN_UNAVAILABLE` or `IDENTITY_UNAVAILABLE`: try again later"
+          }
+        },
+        "summary": "Sends a sign-in code to an address.",
+        "tags": [
+          "identity"
+        ],
+        "x-error-codes": [
+          "CONSENT_OUTDATED",
+          "IDENTITY_UNAVAILABLE",
+          "RATE_LIMITED",
+          "SIGN_IN_UNAVAILABLE",
+          "VALIDATION_FAILED"
+        ],
+        "x-permission": "public",
+        "x-plan-feature": "none"
+      }
+    },
+    "/api/v1/auth/email/verify": {
+      "post": {
+        "description": "A right code signs the person in, creating their account on their first sign-in under the\nconsent they accepted when they asked for it.",
+        "operationId": "verify_email_code",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VerifyEmailCodeBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuccessEnvelope_SignedIn"
+                }
+              }
+            },
+            "description": "Signed in"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`CODE_INVALID`: not the code sent; `CODE_EXPIRED`: no live code for the address"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`CONSENT_OUTDATED`: a new version was published since the code was sent"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`VALIDATION_FAILED`: a field is missing or not valid"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`RATE_LIMITED`: too many tries; `Retry-After` says when to try again"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`SIGN_IN_UNAVAILABLE` or `IDENTITY_UNAVAILABLE`: try again later"
+          }
+        },
+        "summary": "Signs in with the code sent to an address.",
+        "tags": [
+          "identity"
+        ],
+        "x-error-codes": [
+          "CODE_EXPIRED",
+          "CODE_INVALID",
+          "CONSENT_OUTDATED",
+          "IDENTITY_UNAVAILABLE",
+          "RATE_LIMITED",
+          "SIGN_IN_UNAVAILABLE",
+          "VALIDATION_FAILED"
+        ],
+        "x-permission": "public",
+        "x-plan-feature": "none"
+      }
+    },
+    "/api/v1/auth/refresh": {
+      "post": {
+        "description": "A refresh token works once. Presenting one that was already exchanged ends the session.",
+        "operationId": "refresh_session",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RefreshTokenBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuccessEnvelope_SignedIn"
+                }
+              }
+            },
+            "description": "The session's next tokens"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`SESSION_ENDED`: the session ended, or the token was used already"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`VALIDATION_FAILED`: the token is missing or not a refresh token"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`IDENTITY_UNAVAILABLE`: try again later"
+          }
+        },
+        "summary": "Exchanges a refresh token for the session's next tokens.",
+        "tags": [
+          "identity"
+        ],
+        "x-error-codes": [
+          "IDENTITY_UNAVAILABLE",
+          "SESSION_ENDED",
+          "VALIDATION_FAILED"
+        ],
+        "x-permission": "public",
+        "x-plan-feature": "none"
+      }
+    },
+    "/api/v1/auth/sign-out": {
+      "post": {
+        "description": "The answer is the same whether or not the token belonged to a live session.",
+        "operationId": "sign_out",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RefreshTokenBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuccessEnvelope_NoData"
+                }
+              }
+            },
+            "description": "The session is over"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`VALIDATION_FAILED`: the token is missing or not a refresh token"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`IDENTITY_UNAVAILABLE`: try again later"
+          }
+        },
+        "summary": "Ends the session of a refresh token.",
+        "tags": [
+          "identity"
+        ],
+        "x-error-codes": [
+          "IDENTITY_UNAVAILABLE",
+          "VALIDATION_FAILED"
+        ],
+        "x-permission": "public",
+        "x-plan-feature": "none"
+      }
+    },
+    "/api/v1/consent": {
+      "get": {
+        "description": "A person accepts it before a code is sent, and again when a new version is published.",
+        "operationId": "get_consent",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuccessEnvelope_Consent"
+                }
+              }
+            },
+            "description": "The current version"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`IDENTITY_UNAVAILABLE`: the consent could not be read"
+          }
+        },
+        "summary": "The current version of the consent to the processing of personal data.",
+        "tags": [
+          "identity"
+        ],
+        "x-error-codes": [
+          "IDENTITY_UNAVAILABLE"
+        ],
+        "x-permission": "public",
+        "x-plan-feature": "none"
+      }
+    },
     "/api/v1/health": {
       "get": {
         "description": "Every probe of a dependency runs at once, each with two seconds to answer. The answer is\n`ok` when every probe passes and `degraded` when only probes of optional dependencies fail.\nRequests that arrive while the probes run share their answer, and an answer less than one\nsecond old is given again.",
@@ -545,6 +1275,134 @@
         ],
         "x-error-codes": [],
         "x-permission": "public",
+        "x-plan-feature": "none"
+      }
+    },
+    "/api/v1/me": {
+      "get": {
+        "operationId": "get_me",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuccessEnvelope_Me"
+                }
+              }
+            },
+            "description": "The signed-in user"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The access token is missing, not valid or expired"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`IDENTITY_UNAVAILABLE`: try again later"
+          }
+        },
+        "summary": "The signed-in user.",
+        "tags": [
+          "identity"
+        ],
+        "x-error-codes": [
+          "IDENTITY_UNAVAILABLE",
+          "TOKEN_EXPIRED",
+          "UNAUTHENTICATED"
+        ],
+        "x-permission": "signed_in",
+        "x-plan-feature": "none"
+      }
+    },
+    "/api/v1/me/consent": {
+      "post": {
+        "operationId": "accept_consent",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AcceptConsentBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuccessEnvelope_Me"
+                }
+              }
+            },
+            "description": "The user, with the version accepted"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The access token is missing, not valid or expired"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`CONSENT_OUTDATED`: the version is not the current one"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`VALIDATION_FAILED`: the version is missing or not valid"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`IDENTITY_UNAVAILABLE`: try again later"
+          }
+        },
+        "summary": "Accepts the current version of the consent.",
+        "tags": [
+          "identity"
+        ],
+        "x-error-codes": [
+          "CONSENT_OUTDATED",
+          "IDENTITY_UNAVAILABLE",
+          "TOKEN_EXPIRED",
+          "UNAUTHENTICATED",
+          "VALIDATION_FAILED"
+        ],
+        "x-permission": "signed_in",
         "x-plan-feature": "none"
       }
     }

@@ -37,8 +37,8 @@ data "aws_iam_policy_document" "ecs_task_trust" {
   }
 }
 
-# Pulls the images, writes the logs, and reads the four secrets the services and the migrate task
-# take as variables.
+# Pulls the images, writes the logs, and reads the secrets the services and the migrate task take
+# as variables.
 resource "aws_iam_role" "execution" {
   name               = module.names.execution_role
   assume_role_policy = data.aws_iam_policy_document.ecs_execution_trust.json
@@ -57,6 +57,9 @@ data "aws_iam_policy_document" "execution_secrets" {
       module.secrets.arns["ingest-database-url"],
       module.secrets.arns["owner-database-url"],
       module.secrets.arns["valkey-url"],
+      module.secrets.arns["access-token-keys"],
+      module.secrets.arns["hmac-key"],
+      module.secrets.arns["smtp-url"],
     ]
   }
 }

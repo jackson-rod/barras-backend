@@ -23,6 +23,12 @@ impl<T> Secret<T> {
     pub fn expose(&self) -> &T {
         &self.0
     }
+
+    /// The value itself, for the code that keeps it, such as a signer that owns its keys. As
+    /// with [`expose`](Self::expose), whatever formats it shows the credential.
+    pub fn into_exposed(self) -> T {
+        self.0
+    }
 }
 
 // `pad`, so that a width or a fill applies to `[redacted]` as it would to the value.
@@ -115,6 +121,12 @@ mod tests {
     #[test]
     fn expose_reaches_the_value() {
         assert_eq!(password().expose(), PASSWORD);
+    }
+
+    #[test]
+    fn into_exposed_hands_the_value_over() {
+        let value: String = password().into_exposed();
+        assert_eq!(value, PASSWORD);
     }
 
     #[test]

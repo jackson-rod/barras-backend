@@ -18,3 +18,21 @@ variable "valkey_url" {
   type        = string
   sensitive   = true
 }
+
+variable "access_token_kids" {
+  description = "The kid of each key of API_ACCESS_TOKEN_KEYS, in its order: the first signs"
+  type        = list(string)
+
+  validation {
+    condition = length(var.access_token_kids) > 0 && length(distinct(var.access_token_kids)) == length(var.access_token_kids) && alltrue([
+      for kid in var.access_token_kids : can(regex("^[A-Za-z0-9._-]{1,64}$", kid))
+    ])
+    error_message = "At least one kid, none twice, each 1 to 64 characters of A-Z a-z 0-9 . _ -."
+  }
+}
+
+variable "smtp_url" {
+  description = "API_SMTP_URL: the mail server, with its user and password"
+  type        = string
+  sensitive   = true
+}

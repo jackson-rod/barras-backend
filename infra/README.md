@@ -70,11 +70,17 @@ The image repositories are in `staging/`, and the task definitions name images t
 ```sh
 export TF_VAR_api_host=api.staging.<domain>
 export TF_VAR_image_tag="$(git rev-parse HEAD)"
+export TF_VAR_email_from=no-reply@<domain>
+read -rs TF_VAR_smtp_url && export TF_VAR_smtp_url
 tofu -chdir=infra/staging init -backend-config="bucket=$bucket"
 tofu -chdir=infra/staging apply -target=module.ecr -target=module.alb.aws_acm_certificate.api
 ```
 
 OpenTofu warns that a targeted apply is partial; that is expected. Every root variable is still required.
+
+- `TF_VAR_email_from` is the address the email codes come from, `API_EMAIL_FROM`.
+- `TF_VAR_smtp_url` is `API_SMTP_URL`: Mailtrap's testing inbox, as `smtp://<user>:<password>@<host>:587`, with the host, the user and the password of its SMTP settings, the last two percent-encoded. `read -rs` takes it without echoing it or keeping it in the shell's history. It is `smtp://`, on which the binary requires STARTTLS: Mailtrap's inbox speaks STARTTLS on every port, 465 included, so `smtps://`, TLS from the first byte, fails there.
+- OpenTofu generates the signing key of the access tokens and the HMAC key into Secrets Manager, and keeps them in the encrypted state, as it does the database passwords.
 
 Add the certificate's validation records where the domain's DNS lives:
 
@@ -145,7 +151,7 @@ curl --silent "https://$TF_VAR_api_host/api/v1/health"
 
 Once both tasks are up, readiness answers 200, with `ok` as its `data.status`.
 
-From here on, every apply of `staging/` sets two variables:
+From here on, every apply of `staging/` sets the three variables of step 3 that stay the same from one apply to the next, `TF_VAR_api_host`, `TF_VAR_email_from` and `TF_VAR_smtp_url`, the last again with `read -rs` in a new shell, and two more:
 
 - `TF_VAR_desired_tasks=1`. The default, 0, scales both services to zero, which is also how to stop staging's Fargate cost while it is unused.
 - `TF_VAR_image_tag`: the commit staging runs, whose images are in ECR.

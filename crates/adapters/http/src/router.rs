@@ -3,20 +3,24 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use barras_kernel::Feature;
+use axum::middleware::from_fn;
+use barras_kernel::{AppError, AuthError, Feature};
 use utoipa::openapi::extensions::ExtensionsBuilder;
 use utoipa::openapi::path::Paths;
 use utoipa::openapi::schema::Schema;
 use utoipa::openapi::{OpenApi, RefOr};
 use utoipa_axum::router::{OpenApiRouter, UtoipaMethodRouter};
 
+use crate::auth;
 use crate::openapi::{
-    X_ERROR_CODES, X_PERMISSION, X_PLAN_FEATURE, operations, operations_mut, operations_of,
+    X_ERROR_CODES, X_PERMISSION, X_PLAN_FEATURE, document_refused_token, error_envelope_schemas,
+    operations, operations_mut, operations_of,
 };
 
 /// What a route needs from the caller: a permission and a plan feature, each optional. The
-/// document states them from this value, and the guard that will enforce them reads the same
-/// value, so what a route documents and what it enforces cannot differ.
+/// document states them from this value, and the bearer guard reads the same value. Today the
+/// guard checks the token alone, all that [`signed_in`](Self::signed_in) asks: the first route
+/// that needs a permission or a plan feature brings the guard's check of it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Access {
     permission: Option<&'static str>,
@@ -30,6 +34,35 @@ impl Access {
             permission: None,
             feature: None,
         }
+    }
+
+    /// Only a caller with an accepted access token may call the route: `x-permission` is
+    /// `signed_in`, and the route needs no plan feature.
+    pub const fn signed_in() -> Self {
+        Self {
+            permission: Some("signed_in"),
+            feature: None,
+        }
+    }
+
+    /// Whether the route needs an accepted access token: every access but the public one does.
+    fn needs_token(self) -> bool {
+        self != Self::public()
+    }
+
+    /// The error codes the route can return: its own, and those of a refused token when it
+    /// needs one, sorted, each once.
+    fn error_codes(self, own: &[&'static str]) -> Vec<&'static str> {
+        let refused = [AuthError::Invalid.code(), AuthError::Expired.code()];
+        let refused = if self.needs_token() {
+            &refused[..]
+        } else {
+            &[]
+        };
+        let mut codes: Vec<&'static str> = own.iter().chain(refused).copied().collect();
+        codes.sort_unstable();
+        codes.dedup();
+        codes
     }
 
     /// `x-permission`: the permission, or `public`.
@@ -51,7 +84,7 @@ impl Access {
 /// refuses one the document cannot describe, and `HttpAppBuilder::build` then refuses the app;
 /// a method the tuple serves and its document lacks is left to the test client's route guard.
 ///
-/// Both fields are private, not `pub(crate)`: every handler lives in this crate, so with fields
+/// Its fields are private, not `pub(crate)`: every handler lives in this crate, so with fields
 /// its modules could set, any of them could build an `ApiRouter` around an axum router of its
 /// own, whose routes the app would serve with no document, no error codes and no problem
 /// recorded. No test here can show that such code fails to compile, hence this note.
@@ -59,10 +92,26 @@ pub struct ApiRouter<S = ()> {
     router: OpenApiRouter<S>,
     /// One line for each route refused and each schema name given two shapes.
     problems: Vec<String>,
+    /// Whether a route sits behind the bearer guard, which needs the app's authentication.
+    needs_authentication: bool,
 }
 
 /// The schema components of a document, by name.
 type Schemas = BTreeMap<String, RefOr<Schema>>;
+
+/// `route` behind the bearer guard, each of its operations documenting the guard's 401.
+fn guarded<S: Clone + Send + Sync + 'static>(
+    route: UtoipaMethodRouter<S>,
+) -> UtoipaMethodRouter<S> {
+    let (mut schemas, mut paths, method_router) = route;
+    schemas.extend(error_envelope_schemas());
+    paths
+        .paths
+        .values_mut()
+        .flat_map(operations_mut)
+        .for_each(document_refused_token);
+    (schemas, paths, method_router.layer(from_fn(auth::guard)))
+}
 
 impl<S: Clone + Send + Sync + 'static> ApiRouter<S> {
     /// A router with no route, whose document holds nothing else: the title, the version and
@@ -72,6 +121,7 @@ impl<S: Clone + Send + Sync + 'static> ApiRouter<S> {
             // `OpenApiRouter::new()` would stamp utoipa-axum's own title, version and licence.
             router: OpenApiRouter::default(),
             problems: Vec::new(),
+            needs_authentication: false,
         }
     }
 
@@ -80,6 +130,11 @@ impl<S: Clone + Send + Sync + 'static> ApiRouter<S> {
     /// Every operation of the route gets `x-permission` and `x-plan-feature` from `access`,
     /// and `x-error-codes`: `error_codes`, the codes of its own the route can return, sorted,
     /// each once. These replace any key of the same name the handler declared itself.
+    ///
+    /// A route whose access is not public sits behind the bearer guard, which answers 401 before
+    /// the handler runs unless the request carries an accepted access token. Its codes then
+    /// include `UNAUTHENTICATED` and `TOKEN_EXPIRED`, and each of its operations that does not
+    /// document a 401 gets the guard's.
     ///
     /// A route the document cannot describe is not added; a problem is recorded instead. That
     /// is a route that names other than exactly one path (utoipa-axum serves each handler of a
@@ -93,15 +148,19 @@ impl<S: Clone + Send + Sync + 'static> ApiRouter<S> {
         access: Access,
         error_codes: &'static [&'static str],
     ) -> Self {
+        let route = if access.needs_token() {
+            guarded(route)
+        } else {
+            route
+        };
         let (schemas, mut paths, method_router) = route;
         let problems = route_problems(&paths, &schemas, self.router.get_openapi());
         if !problems.is_empty() {
             self.problems.extend(problems);
             return self;
         }
-        let mut codes = error_codes.to_vec();
-        codes.sort_unstable();
-        codes.dedup();
+        self.needs_authentication |= access.needs_token();
+        let codes = access.error_codes(error_codes);
         for operation in paths.paths.values_mut().flat_map(operations_mut) {
             let extensions = ExtensionsBuilder::new()
                 .add(X_PERMISSION, access.permission_code())
@@ -141,6 +200,7 @@ impl<S: Clone + Send + Sync + 'static> ApiRouter<S> {
         self.problems.extend(other.problems);
         if mergeable {
             self.router = self.router.merge(other.router);
+            self.needs_authentication |= other.needs_authentication;
         }
         self
     }
@@ -150,7 +210,13 @@ impl<S: Clone + Send + Sync + 'static> ApiRouter<S> {
         ApiRouter {
             router: self.router.with_state(state),
             problems: self.problems,
+            needs_authentication: self.needs_authentication,
         }
+    }
+
+    /// Whether a route sits behind the bearer guard, so that the app must verify tokens.
+    pub(crate) fn needs_authentication(&self) -> bool {
+        self.needs_authentication
     }
 
     /// The routes with their document, or every problem recorded when the document cannot
@@ -459,9 +525,57 @@ mod tests {
             json!({
                 "x-permission": "goals.write",
                 "x-plan-feature": "FULL_HISTORY",
-                "x-error-codes": [],
+                "x-error-codes": ["TOKEN_EXPIRED", "UNAUTHENTICATED"],
             })
         );
+    }
+
+    #[test]
+    fn a_signed_in_route_writes_signed_in_and_adds_the_codes_of_a_refused_token_to_its_own() {
+        let router: ApiRouter = ApiRouter::new().route(
+            routes!(read_fixture),
+            Access::signed_in(),
+            &["UNAUTHENTICATED", "FIXTURE_GONE"],
+        );
+
+        let document = document_of(router);
+
+        assert_eq!(
+            metadata(operation(&document, "/fixtures", HttpMethod::Get)),
+            json!({
+                "x-permission": "signed_in",
+                "x-plan-feature": "none",
+                "x-error-codes": ["FIXTURE_GONE", "TOKEN_EXPIRED", "UNAUTHENTICATED"],
+            })
+        );
+    }
+
+    fn public_fixtures() -> ApiRouter {
+        ApiRouter::new().route(routes!(read_fixture), Access::public(), &[])
+    }
+
+    fn signed_in_widgets() -> ApiRouter {
+        ApiRouter::new().route(routes!(create_widget), Access::signed_in(), &[])
+    }
+
+    #[test]
+    fn a_router_needs_authentication_once_any_of_its_routes_is_signed_in() {
+        let greetings: ApiRouter<&'static str> =
+            ApiRouter::new().route(routes!(greet), Access::signed_in(), &[]);
+
+        assert!(!public_fixtures().needs_authentication());
+        assert!(signed_in_widgets().needs_authentication());
+        assert!(
+            public_fixtures()
+                .merge(signed_in_widgets())
+                .needs_authentication()
+        );
+        assert!(
+            signed_in_widgets()
+                .merge(public_fixtures())
+                .needs_authentication()
+        );
+        assert!(greetings.with_state::<()>("hello").needs_authentication());
     }
 
     #[test]

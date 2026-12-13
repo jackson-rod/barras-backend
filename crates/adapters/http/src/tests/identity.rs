@@ -1,0 +1,697 @@
+//! The identity routes (BAR-14 spec §3.11), over identity's use cases on its fakes: each answers
+//! its shape in camelCase, each of its codes at its status, a body that breaks a domain type's
+//! rule as a field of `VALIDATION_FAILED`, and its operation lists its codes.
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use barras_identity::domain::email_address::EmailAddress;
+use barras_identity::domain::rotation::GRACE;
+use barras_identity::domain::sign_in::SignedIn;
+use barras_identity::testing::{Fakes, Limit, PEER};
+use barras_kernel::{Clock, Entitlements, FixedTokens, Principal, Role};
+use serde_json::{Value, json};
+use time::OffsetDateTime;
+use utoipa::openapi::OpenApi;
+use utoipa::openapi::path::{HttpMethod, Operation};
+
+use super::support::{assert_error, fixture_metrics};
+use crate::testing::{TestClient, TestRequest, TestResponse};
+use crate::{HttpApp, IdentityUseCases, identity_routes, metadata_problems};
+
+/// The one token the verifier accepts, which belongs to the user that `Fixture::signed_in` makes.
+const TOKEN: &str = "token-of-the-fixture";
+
+const ADDRESS: &str = "ana@example.com";
+
+/// The instant of the fakes' clock, as the routes write it.
+const EPOCH: &str = "1970-01-01T00:00:00.000Z";
+
+/// The app of the identity routes over the fakes, and the fakes, which a test steers.
+struct Fixture {
+    fakes: Fakes,
+    app: HttpApp,
+    client: TestClient,
+}
+
+impl Fixture {
+    fn new() -> Self {
+        Self::with_tokens(Fakes::default(), FixedTokens::new())
+    }
+
+    /// A fixture whose `TOKEN` belongs to a user who has signed in, and what the sign-in gave.
+    async fn signed_in() -> (Self, SignedIn) {
+        let fakes = Fakes::default();
+        let signed_in = fakes.sign_in(&address()).await.unwrap();
+        let principal = Principal {
+            user_id: signed_in.user.id,
+            role: Role::Trader,
+            entitlements: Entitlements::lite(),
+            expires_at: fakes.clock.now() + time::Duration::minutes(15),
+        };
+        let fixture = Self::with_tokens(fakes, FixedTokens::new().with(TOKEN, principal));
+        (fixture, signed_in)
+    }
+
+    fn with_tokens(fakes: Fakes, tokens: FixedTokens) -> Self {
+        let clock: Arc<dyn Clock> = fakes.clock.clone();
+        let app = HttpApp::builder(fixture_metrics())
+            .routes(identity_routes(use_cases(&fakes)))
+            .authentication(Arc::new(tokens), clock)
+            .build()
+            .unwrap();
+        let client = TestClient::new(&app);
+        Self { fakes, app, client }
+    }
+
+    async fn post(&self, path: &str, body: Value) -> TestResponse {
+        self.client
+            .send(TestRequest::new("POST", path).json(&body))
+            .await
+    }
+
+    async fn post_signed_in(&self, path: &str, body: Value) -> TestResponse {
+        self.client
+            .send(
+                TestRequest::new("POST", path)
+                    .header("authorization", &format!("Bearer {TOKEN}"))
+                    .json(&body),
+            )
+            .await
+    }
+
+    async fn get_signed_in(&self, path: &str) -> TestResponse {
+        self.client
+            .send(TestRequest::new("GET", path).header("authorization", &format!("Bearer {TOKEN}")))
+            .await
+    }
+
+    /// Asks for a code for `ADDRESS` through the use case, and answers the code mailed.
+    async fn mailed_code(&self) -> String {
+        self.fakes
+            .request_email_code()
+            .execute(barras_identity::application::RequestEmailCodeInput {
+                email: address(),
+                consent: self.fakes.consent(),
+                peer: PEER,
+            })
+            .await
+            .unwrap();
+        let code = self.fakes.mailer.code_sent_to(&address()).unwrap();
+        code.as_str().to_owned()
+    }
+
+    fn now(&self) -> OffsetDateTime {
+        self.fakes.clock.now()
+    }
+}
+
+fn use_cases(fakes: &Fakes) -> IdentityUseCases {
+    IdentityUseCases {
+        get_consent: fakes.get_consent(),
+        request_email_code: fakes.request_email_code(),
+        verify_email_code: fakes.verify_email_code(),
+        refresh_session: fakes.refresh_session(),
+        sign_out: fakes.sign_out(),
+        get_me: fakes.get_me(),
+        accept_consent: fakes.accept_consent(),
+    }
+}
+
+fn address() -> EmailAddress {
+    EmailAddress::parse(ADDRESS).unwrap()
+}
+
+/// A code that is not `code`.
+fn other_than(code: &str) -> &'static str {
+    if code == "123456" { "654321" } else { "123456" }
+}
+
+fn assert_fields(response: &TestResponse, fields: &Value) {
+    assert_error(response, 422, "VALIDATION_FAILED");
+    assert_eq!(response.json()["error"]["fields"], *fields);
+}
+
+/// The `Me` of the user `signed_in` gave, as the routes write it.
+fn me_of(signed_in: &SignedIn, consent: &str, consent_current: bool) -> Value {
+    json!({
+        "id": signed_in.user.id.to_string(),
+        "email": ADDRESS,
+        "role": "trader",
+        "plan": "LITE",
+        "planExpiresAt": null,
+        "consentVersion": consent,
+        "consentCurrent": consent_current,
+        "createdAt": EPOCH,
+    })
+}
+
+#[tokio::test]
+async fn the_consent_answers_its_version_text_and_time() {
+    let fixture = Fixture::new();
+
+    let response = fixture.client.get("/api/v1/consent").await;
+
+    assert_eq!(response.status, 200);
+    assert_eq!(
+        response.json()["data"],
+        json!({ "version": "v1", "text": "El consentimiento v1.", "publishedAt": EPOCH })
+    );
+}
+
+#[tokio::test]
+async fn the_consent_answers_503_while_the_catalog_is_down() {
+    let fixture = Fixture::new();
+    fixture.fakes.catalog.outage.set(true);
+
+    let response = fixture.client.get("/api/v1/consent").await;
+
+    assert_error(&response, 503, "IDENTITY_UNAVAILABLE");
+}
+
+#[tokio::test]
+async fn a_code_request_answers_null_and_mails_a_code() {
+    let fixture = Fixture::new();
+
+    let response = fixture
+        .post(
+            "/api/v1/auth/email/code",
+            json!({ "email": ADDRESS, "consentVersion": "v1" }),
+        )
+        .await;
+
+    assert_eq!(response.status, 200);
+    assert_eq!(response.json()["data"], Value::Null);
+    assert!(fixture.fakes.mailer.code_sent_to(&address()).is_some());
+}
+
+#[tokio::test]
+async fn a_code_request_under_an_old_consent_answers_409() {
+    let fixture = Fixture::new();
+    fixture.fakes.catalog.publish("v2", fixture.now());
+
+    let response = fixture
+        .post(
+            "/api/v1/auth/email/code",
+            json!({ "email": ADDRESS, "consentVersion": "v1" }),
+        )
+        .await;
+
+    assert_error(&response, 409, "CONSENT_OUTDATED");
+    assert!(fixture.fakes.mailer.sent().is_empty());
+}
+
+#[tokio::test]
+async fn every_field_a_domain_type_refuses_is_a_field_of_the_422() {
+    let fixture = Fixture::new();
+
+    let response = fixture
+        .post(
+            "/api/v1/auth/email/code",
+            json!({ "email": "ana.example.com", "consentVersion": "V 1" }),
+        )
+        .await;
+
+    assert_fields(
+        &response,
+        &json!({ "consentVersion": ["is not valid"], "email": ["is not valid"] }),
+    );
+    assert!(fixture.fakes.mailer.sent().is_empty());
+}
+
+#[tokio::test]
+async fn a_code_request_over_the_limit_answers_429_with_retry_after() {
+    let fixture = Fixture::new();
+    fixture
+        .fakes
+        .limits
+        .refuse(Limit::CodeRequestsFrom(PEER), Duration::from_secs(42));
+
+    let response = fixture
+        .post(
+            "/api/v1/auth/email/code",
+            json!({ "email": ADDRESS, "consentVersion": "v1" }),
+        )
+        .await;
+
+    assert_error(&response, 429, "RATE_LIMITED");
+    assert_eq!(response.header("retry-after"), Some("42"));
+}
+
+#[tokio::test]
+async fn a_code_request_answers_503_while_the_limits_cannot_be_checked() {
+    let fixture = Fixture::new();
+    fixture.fakes.limits.outage.set(true);
+
+    let response = fixture
+        .post(
+            "/api/v1/auth/email/code",
+            json!({ "email": ADDRESS, "consentVersion": "v1" }),
+        )
+        .await;
+
+    assert_error(&response, 503, "SIGN_IN_UNAVAILABLE");
+}
+
+#[tokio::test]
+async fn the_code_mailed_signs_a_new_user_up() {
+    let fixture = Fixture::new();
+    let code = fixture.mailed_code().await;
+
+    let response = fixture
+        .post(
+            "/api/v1/auth/email/verify",
+            json!({ "email": ADDRESS, "code": code }),
+        )
+        .await;
+
+    assert_eq!(response.status, 200);
+    let data = response.json()["data"].clone();
+    let user_id = data["user"]["id"].as_str().unwrap().to_owned();
+    assert!(
+        data["accessToken"]
+            .as_str()
+            .unwrap()
+            .starts_with(&format!("{user_id}/trader/LITE/"))
+    );
+    assert_eq!(data["accessTokenExpiresAt"], "1970-01-01T00:15:00.000Z");
+    assert_eq!(data["refreshToken"].as_str().unwrap().len(), 43);
+    assert_eq!(data["newUser"], true);
+    let me = fixture.fakes.get_me();
+    let account = me
+        .execute(barras_kernel::UserId::parse(&user_id).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(account.email, address());
+    assert_eq!(
+        data["user"],
+        json!({
+            "id": user_id,
+            "email": ADDRESS,
+            "role": "trader",
+            "plan": "LITE",
+            "planExpiresAt": null,
+            "consentVersion": "v1",
+            "consentCurrent": true,
+            "createdAt": EPOCH,
+        })
+    );
+}
+
+#[tokio::test]
+async fn a_wrong_code_answers_401_with_the_bearer_challenge() {
+    let fixture = Fixture::new();
+    let code = fixture.mailed_code().await;
+
+    let response = fixture
+        .post(
+            "/api/v1/auth/email/verify",
+            json!({ "email": ADDRESS, "code": other_than(&code) }),
+        )
+        .await;
+
+    assert_error(&response, 401, "CODE_INVALID");
+    assert_eq!(response.header("www-authenticate"), Some("Bearer"));
+}
+
+#[tokio::test]
+async fn a_code_never_sent_answers_401_code_expired() {
+    let fixture = Fixture::new();
+
+    let response = fixture
+        .post(
+            "/api/v1/auth/email/verify",
+            json!({ "email": ADDRESS, "code": "123456" }),
+        )
+        .await;
+
+    assert_error(&response, 401, "CODE_EXPIRED");
+}
+
+#[tokio::test]
+async fn a_code_that_is_not_six_digits_is_a_field_of_the_422() {
+    let fixture = Fixture::new();
+
+    let response = fixture
+        .post(
+            "/api/v1/auth/email/verify",
+            json!({ "email": ADDRESS, "code": "12345" }),
+        )
+        .await;
+
+    assert_fields(&response, &json!({ "code": ["is not valid"] }));
+}
+
+#[tokio::test]
+async fn a_code_signed_under_an_old_consent_answers_409() {
+    let fixture = Fixture::new();
+    let code = fixture.mailed_code().await;
+    fixture.fakes.catalog.publish("v2", fixture.now());
+
+    let response = fixture
+        .post(
+            "/api/v1/auth/email/verify",
+            json!({ "email": ADDRESS, "code": code }),
+        )
+        .await;
+
+    assert_error(&response, 409, "CONSENT_OUTDATED");
+}
+
+#[tokio::test]
+async fn a_verify_over_the_limit_answers_429_with_retry_after() {
+    let fixture = Fixture::new();
+    let code = fixture.mailed_code().await;
+    fixture
+        .fakes
+        .limits
+        .refuse(Limit::VerifiesFrom(PEER), Duration::from_secs(9));
+
+    let response = fixture
+        .post(
+            "/api/v1/auth/email/verify",
+            json!({ "email": ADDRESS, "code": code }),
+        )
+        .await;
+
+    assert_error(&response, 429, "RATE_LIMITED");
+    assert_eq!(response.header("retry-after"), Some("9"));
+}
+
+#[tokio::test]
+async fn a_verify_answers_503_while_the_challenges_are_down() {
+    let fixture = Fixture::new();
+    let code = fixture.mailed_code().await;
+    fixture.fakes.challenges.outage.set(true);
+
+    let response = fixture
+        .post(
+            "/api/v1/auth/email/verify",
+            json!({ "email": ADDRESS, "code": code }),
+        )
+        .await;
+
+    assert_error(&response, 503, "SIGN_IN_UNAVAILABLE");
+}
+
+#[tokio::test]
+async fn a_verify_answers_503_while_the_accounts_are_down() {
+    let fixture = Fixture::new();
+    let code = fixture.mailed_code().await;
+    fixture.fakes.database.outage.set(true);
+
+    let response = fixture
+        .post(
+            "/api/v1/auth/email/verify",
+            json!({ "email": ADDRESS, "code": code }),
+        )
+        .await;
+
+    assert_error(&response, 503, "IDENTITY_UNAVAILABLE");
+}
+
+#[tokio::test]
+async fn a_refresh_rotates_the_token_and_the_old_one_past_its_grace_ends_the_session() {
+    let (fixture, signed_in) = Fixture::signed_in().await;
+    let old = signed_in.refresh_token.as_str();
+
+    let response = fixture
+        .post("/api/v1/auth/refresh", json!({ "refreshToken": old }))
+        .await;
+
+    assert_eq!(response.status, 200);
+    let data = response.json()["data"].clone();
+    assert_eq!(data["newUser"], false);
+    assert_ne!(data["refreshToken"], old);
+    assert_eq!(data["user"], me_of(&signed_in, "v1", true));
+    fixture
+        .fakes
+        .clock
+        .advance(GRACE + time::Duration::seconds(1));
+    let reused = fixture
+        .post("/api/v1/auth/refresh", json!({ "refreshToken": old }))
+        .await;
+    assert_error(&reused, 401, "SESSION_ENDED");
+    assert_eq!(reused.header("www-authenticate"), Some("Bearer"));
+}
+
+#[tokio::test]
+async fn a_refresh_token_of_the_wrong_shape_is_a_field_of_the_422() {
+    let fixture = Fixture::new();
+
+    let response = fixture
+        .post("/api/v1/auth/refresh", json!({ "refreshToken": "short" }))
+        .await;
+
+    assert_fields(&response, &json!({ "refreshToken": ["is not valid"] }));
+}
+
+#[tokio::test]
+async fn a_refresh_answers_503_while_the_sessions_are_down() {
+    let (fixture, signed_in) = Fixture::signed_in().await;
+    fixture.fakes.database.outage.set(true);
+
+    let response = fixture
+        .post(
+            "/api/v1/auth/refresh",
+            json!({ "refreshToken": signed_in.refresh_token.as_str() }),
+        )
+        .await;
+
+    assert_error(&response, 503, "IDENTITY_UNAVAILABLE");
+}
+
+#[tokio::test]
+async fn a_sign_out_answers_null_and_ends_the_session() {
+    let (fixture, signed_in) = Fixture::signed_in().await;
+    let token = signed_in.refresh_token.as_str();
+
+    let response = fixture
+        .post("/api/v1/auth/sign-out", json!({ "refreshToken": token }))
+        .await;
+
+    assert_eq!(response.status, 200);
+    assert_eq!(response.json()["data"], Value::Null);
+    let refreshed = fixture
+        .post("/api/v1/auth/refresh", json!({ "refreshToken": token }))
+        .await;
+    assert_error(&refreshed, 401, "SESSION_ENDED");
+}
+
+#[tokio::test]
+async fn a_sign_out_with_a_token_no_session_holds_answers_null() {
+    let fixture = Fixture::new();
+
+    let response = fixture
+        .post(
+            "/api/v1/auth/sign-out",
+            json!({ "refreshToken": "A".repeat(43) }),
+        )
+        .await;
+
+    assert_eq!(response.status, 200);
+    assert_eq!(response.json()["data"], Value::Null);
+}
+
+#[tokio::test]
+async fn a_sign_out_refuses_a_token_of_the_wrong_shape() {
+    let fixture = Fixture::new();
+
+    let response = fixture
+        .post("/api/v1/auth/sign-out", json!({ "refreshToken": "A=" }))
+        .await;
+
+    assert_fields(&response, &json!({ "refreshToken": ["is not valid"] }));
+}
+
+#[tokio::test]
+async fn a_sign_out_answers_503_while_the_sessions_are_down() {
+    let fixture = Fixture::new();
+    fixture.fakes.database.outage.set(true);
+
+    let response = fixture
+        .post(
+            "/api/v1/auth/sign-out",
+            json!({ "refreshToken": "A".repeat(43) }),
+        )
+        .await;
+
+    assert_error(&response, 503, "IDENTITY_UNAVAILABLE");
+}
+
+#[tokio::test]
+async fn me_answers_the_signed_in_user() {
+    let (fixture, signed_in) = Fixture::signed_in().await;
+
+    let response = fixture.get_signed_in("/api/v1/me").await;
+
+    assert_eq!(response.status, 200);
+    assert_eq!(response.json()["data"], me_of(&signed_in, "v1", true));
+}
+
+#[tokio::test]
+async fn me_without_a_token_answers_401() {
+    let fixture = Fixture::new();
+
+    let response = fixture.client.get("/api/v1/me").await;
+
+    assert_error(&response, 401, "UNAUTHENTICATED");
+    assert_eq!(response.header("www-authenticate"), Some("Bearer"));
+}
+
+#[tokio::test]
+async fn me_answers_503_while_the_accounts_are_down() {
+    let (fixture, _) = Fixture::signed_in().await;
+    fixture.fakes.database.outage.set(true);
+
+    let response = fixture.get_signed_in("/api/v1/me").await;
+
+    assert_error(&response, 503, "IDENTITY_UNAVAILABLE");
+}
+
+#[tokio::test]
+async fn accepting_the_current_consent_makes_it_current() {
+    let (fixture, signed_in) = Fixture::signed_in().await;
+    fixture.fakes.catalog.publish("v2", fixture.now());
+    let before = fixture.get_signed_in("/api/v1/me").await;
+
+    let response = fixture
+        .post_signed_in("/api/v1/me/consent", json!({ "consentVersion": "v2" }))
+        .await;
+
+    assert_eq!(
+        before.json()["data"],
+        me_of(&signed_in, "v1", false),
+        "a new version leaves the user's behind"
+    );
+    assert_eq!(response.status, 200);
+    assert_eq!(response.json()["data"], me_of(&signed_in, "v2", true));
+}
+
+#[tokio::test]
+async fn accepting_an_old_consent_answers_409() {
+    let (fixture, _) = Fixture::signed_in().await;
+    fixture.fakes.catalog.publish("v2", fixture.now());
+
+    let response = fixture
+        .post_signed_in("/api/v1/me/consent", json!({ "consentVersion": "v1" }))
+        .await;
+
+    assert_error(&response, 409, "CONSENT_OUTDATED");
+}
+
+#[tokio::test]
+async fn accepting_a_version_of_the_wrong_shape_is_a_field_of_the_422() {
+    let (fixture, _) = Fixture::signed_in().await;
+
+    let response = fixture
+        .post_signed_in("/api/v1/me/consent", json!({ "consentVersion": "" }))
+        .await;
+
+    assert_fields(&response, &json!({ "consentVersion": ["is not valid"] }));
+}
+
+fn operation<'a>(document: &'a OpenApi, path: &str, method: HttpMethod) -> &'a Operation {
+    document.paths.get_path_operation(path, method).unwrap()
+}
+
+/// The codes an operation lists, in order, and the statuses it documents.
+fn codes_and_statuses(document: &OpenApi, path: &str, method: HttpMethod) -> Value {
+    let operation = operation(document, path, method);
+    let extensions = operation.extensions.as_ref().unwrap();
+    let statuses: Vec<&String> = operation.responses.responses.keys().collect();
+    json!({
+        "codes": extensions.get("x-error-codes"),
+        "tag": operation.tags,
+        "statuses": statuses,
+    })
+}
+
+#[test]
+fn every_route_lists_its_codes_and_documents_their_statuses() {
+    let fixture = Fixture::new();
+    let document = fixture.app.openapi();
+    let expected = [
+        (
+            "/api/v1/consent",
+            HttpMethod::Get,
+            json!(["IDENTITY_UNAVAILABLE"]),
+            json!(["200", "503"]),
+        ),
+        (
+            "/api/v1/auth/email/code",
+            HttpMethod::Post,
+            json!([
+                "CONSENT_OUTDATED",
+                "IDENTITY_UNAVAILABLE",
+                "RATE_LIMITED",
+                "SIGN_IN_UNAVAILABLE",
+                "VALIDATION_FAILED"
+            ]),
+            json!(["200", "409", "422", "429", "503"]),
+        ),
+        (
+            "/api/v1/auth/email/verify",
+            HttpMethod::Post,
+            json!([
+                "CODE_EXPIRED",
+                "CODE_INVALID",
+                "CONSENT_OUTDATED",
+                "IDENTITY_UNAVAILABLE",
+                "RATE_LIMITED",
+                "SIGN_IN_UNAVAILABLE",
+                "VALIDATION_FAILED"
+            ]),
+            json!(["200", "401", "409", "422", "429", "503"]),
+        ),
+        (
+            "/api/v1/auth/refresh",
+            HttpMethod::Post,
+            json!(["IDENTITY_UNAVAILABLE", "SESSION_ENDED", "VALIDATION_FAILED"]),
+            json!(["200", "401", "422", "503"]),
+        ),
+        (
+            "/api/v1/auth/sign-out",
+            HttpMethod::Post,
+            json!(["IDENTITY_UNAVAILABLE", "VALIDATION_FAILED"]),
+            json!(["200", "422", "503"]),
+        ),
+        (
+            "/api/v1/me",
+            HttpMethod::Get,
+            json!(["IDENTITY_UNAVAILABLE", "TOKEN_EXPIRED", "UNAUTHENTICATED"]),
+            json!(["200", "401", "503"]),
+        ),
+        (
+            "/api/v1/me/consent",
+            HttpMethod::Post,
+            json!([
+                "CONSENT_OUTDATED",
+                "IDENTITY_UNAVAILABLE",
+                "TOKEN_EXPIRED",
+                "UNAUTHENTICATED",
+                "VALIDATION_FAILED"
+            ]),
+            json!(["200", "401", "409", "422", "503"]),
+        ),
+    ];
+
+    for (path, method, codes, statuses) in expected {
+        assert_eq!(
+            codes_and_statuses(document, path, method),
+            json!({ "codes": codes, "tag": ["identity"], "statuses": statuses }),
+            "{path}"
+        );
+    }
+    assert_eq!(metadata_problems(document), Vec::<String>::new());
+}
+
+#[test]
+fn the_answers_are_registered_under_the_names_of_the_spec() {
+    let fixture = Fixture::new();
+    let schemas = &fixture.app.openapi().components.as_ref().unwrap().schemas;
+
+    for name in ["Consent", "Me", "SignedIn"] {
+        assert!(schemas.contains_key(name), "{name}");
+    }
+}
