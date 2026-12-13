@@ -22,7 +22,7 @@
 //!   time in one call.
 //! - [`RateLimiter`]: a limit over fixed windows on Valkey's clock, each counted in one key,
 //!   `barras:rl:{scope}:{key}:{window}`, that expires one window after its first request; the key
-//!   is a peer's address, an IPv6 one cut to its /64 ([`RateKey`]); it answers whether a request
+//!   is a peer's address, an IPv6 one cut to its /64, or a digest in hex ([`RateKey`]); it answers whether a request
 //!   is allowed, or when its key may try again ([`RateDecision`]).
 //!
 //! Each connection retries without end, at most a second apart, whatever made it fail, and its
@@ -34,13 +34,24 @@
 //! adapter never logs, displays or returns: its types that hold one have no `Debug` that shows
 //! it.
 //!
-//! The adapter speaks in its own terms; the realtime adapter declares the ports it needs, which
-//! `barras-api` bridges to this one.
+//! Two stores implement the identity module's ports themselves (BAR-14 spec §3.2, §3.9):
+//!
+//! - [`ValkeyCodeChallenges`]: each address's live email code, as its digest, with the attempts it
+//!   has had and the consent version it was asked under, at `barras:auth:code:{address digest}`,
+//!   and each address's wrong guesses of a window at `barras:auth:wrong:{address digest}:{window}`;
+//!   a guess is weighed, counted and spent in one step.
+//! - [`ValkeySignInLimits`]: the limits on asking for a code and on guessing one, scopes of the
+//!   [`RateLimiter`] keyed by the client's address or by an email address's digest.
+//!
+//! Each answers every [`ValkeyError`] as `SIGN_IN_UNAVAILABLE`, with the error as its source. The
+//! rest of the adapter speaks in its own terms; the realtime adapter declares the ports it needs,
+//! which `barras-api` bridges to this one.
 
 mod client;
 mod error;
 mod event_log;
 mod fanout;
+mod identity;
 mod latest_values;
 mod rate_limiter;
 mod valkey_url;
@@ -53,6 +64,7 @@ pub use event_log::{
     Replay, ReplayStart, ResyncReason, StoredEvent, UserEvent,
 };
 pub use fanout::{Fanout, FanoutEvent, Tick, Trend};
+pub use identity::{ValkeyCodeChallenges, ValkeySignInLimits};
 pub use latest_values::LatestValues;
 pub use rate_limiter::{InvalidScope, Limit, RateDecision, RateKey, RateLimiter};
 pub use valkey_url::{UrlProblem, ValkeyUrl};

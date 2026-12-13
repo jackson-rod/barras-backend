@@ -10,6 +10,7 @@ use thiserror::Error;
 
 use crate::ValkeyError;
 use crate::client::Commands;
+use crate::wire::hex_of;
 
 /// The most bytes a scope may take.
 const MOST_SCOPE_BYTES: usize = 32;
@@ -58,6 +59,12 @@ impl RateKey {
                 Self(format!("{}/64", Ipv6Addr::new(a, b, c, d, 0, 0, 0, 0)))
             }
         }
+    }
+
+    /// A digest, such as an email address's, in lower-case hex: 64 characters and never a `:`,
+    /// so that the caller's text never reaches a key (plan, refinement 13).
+    pub fn digest(bytes: &[u8; 32]) -> Self {
+        Self(hex_of(bytes))
     }
 
     /// The key, as the limiter's keys name it.
@@ -162,6 +169,22 @@ mod tests {
         assert_eq!(
             peer("ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff"),
             "ffff:ffff:ffff:ffff::/64"
+        );
+    }
+
+    #[test]
+    fn a_digest_is_a_key_in_lower_case_hex() {
+        let mut bytes = [0_u8; 32];
+        bytes[0] = 0xab;
+        bytes[1] = 0x0f;
+        bytes[31] = 0xff;
+
+        let key = RateKey::digest(&bytes);
+
+        assert_eq!(
+            key.as_str(),
+            format!("ab0f{}ff", "00".repeat(29)),
+            "two characters a byte, each byte's high half first"
         );
     }
 
