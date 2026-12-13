@@ -3,6 +3,7 @@
 use async_trait::async_trait;
 use time::Duration;
 
+use crate::domain::code::Guesses;
 use crate::domain::consent::ConsentVersion;
 use crate::domain::digests::{AddressDigest, CodeDigest};
 use crate::domain::errors::IdentityError;
@@ -16,6 +17,9 @@ pub enum Attempt {
     Wrong { attempts_left: u32 },
     /// No live challenge: none was asked, it expired, it was used, or its attempts ran out.
     NoChallenge,
+    /// A live challenge, left untouched: the address made its wrong guesses of the window, and
+    /// the next window starts after `retry_after`.
+    Locked { retry_after: std::time::Duration },
 }
 
 /// The challenges, one per address at most, kept by the address's digest. Neither the address
@@ -32,12 +36,14 @@ pub trait CodeChallenges: Send + Sync {
     ) -> Result<(), IdentityError>;
 
     /// Counts one attempt, then compares, in one step, so that concurrent guesses never pass
-    /// `max`. An attempt past `max` finds `NoChallenge`; the right code deletes the challenge, so
-    /// only one attempt can be `Signed`.
+    /// `guesses.per_code`. An attempt past it finds `NoChallenge`; the right code deletes the
+    /// challenge, so only one attempt can be `Signed`. The same step counts a wrong guess in the
+    /// address's window, and once the window holds `guesses.wrong_per_window` it answers
+    /// `Locked`, counting and comparing nothing. With no live challenge, nothing is counted.
     async fn attempt(
         &self,
         address: AddressDigest,
         code: CodeDigest,
-        max: u32,
+        guesses: Guesses,
     ) -> Result<Attempt, IdentityError>;
 }

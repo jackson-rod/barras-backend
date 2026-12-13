@@ -14,12 +14,28 @@ pub struct Code(String);
 #[error("a code is six ASCII digits")]
 pub struct NotACode;
 
+/// How many guesses an address may make: the attempts each code allows, and the wrong guesses
+/// across its codes in each window, the windows counted from the Unix epoch (BAR-15 plan, R28).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Guesses {
+    /// The attempts a code allows, the right one included.
+    pub per_code: u32,
+    /// The wrong guesses an address may make in one window; past them its verifies wait for
+    /// the next.
+    pub wrong_per_window: u32,
+    pub window: Duration,
+}
+
 impl Code {
     /// How long a code lives once sent.
     pub const LIFETIME: Duration = Duration::minutes(10);
 
-    /// How many attempts a code allows, the right one included.
-    pub const MAX_ATTEMPTS: u32 = 5;
+    /// The guesses an address may make (BAR-14 spec §3.2).
+    pub const GUESSES: Guesses = Guesses {
+        per_code: 5,
+        wrong_per_window: 10,
+        window: Duration::DAY,
+    };
 
     /// Reads six ASCII digits, as they are: nothing is trimmed.
     pub fn parse(text: &str) -> Result<Self, NotACode> {

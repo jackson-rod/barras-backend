@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO barras.user_identities (provider, subject, user_id, email, created_at) VALUES ('email', $1, $2, $1, $3) ON CONFLICT (provider, subject) DO NOTHING",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Uuid",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "98023f73b17d55babae987ce80a8250ef2588215c769cf0be1ef7ba7d4b5d833"
+}

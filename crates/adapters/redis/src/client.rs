@@ -9,8 +9,8 @@ use redis::{Client, Cmd, FromRedisValue, ScriptInvocation};
 
 use crate::fanout::{publish_tick, publish_trend};
 use crate::{
-    EventLog, Fanout, InvalidScope, LatestValues, Limit, RateLimiter, Tick, Trend, ValkeyError,
-    ValkeyUnavailable, ValkeyUrl,
+    EventLog, Fanout, InvalidScope, LatestValues, Limit, RateLimiter, Tick, Trend,
+    ValkeyCodeChallenges, ValkeyError, ValkeyUnavailable, ValkeyUrl,
 };
 
 /// How long every command may take, waiting for a connection included. redis-rs makes a command
@@ -67,6 +67,11 @@ impl Valkey {
     /// The users' event streams, on this client's connection.
     pub fn event_log(&self) -> EventLog {
         EventLog::new(self.commands.clone())
+    }
+
+    /// The email codes' challenges, on this client's connection.
+    pub fn code_challenges(&self) -> ValkeyCodeChallenges {
+        ValkeyCodeChallenges::new(self.commands.clone())
     }
 
     /// The instruments' latest quotes, on this client's connection.

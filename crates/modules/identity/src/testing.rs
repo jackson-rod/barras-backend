@@ -1,6 +1,7 @@
 //! Fakes of the module's ports, in memory, for its own tests and for the tests of the crates that
 //! wire it. Each keeps to its port's contract as the real adapter will: the sessions decide a
-//! refresh with `rotation::decide`, and the challenges count an attempt before they compare.
+//! refresh with `rotation::decide`, and the challenges count an attempt before they compare and
+//! an address's wrong guesses in each window.
 #![allow(clippy::expect_used)] // test support: the fakes parse fixed values of their own, which cannot fail
 
 use std::collections::HashMap;
@@ -19,7 +20,7 @@ use crate::application::{
     SignOut, VerifyEmailCode, VerifyEmailCodeInput,
 };
 use crate::domain::account::Account;
-use crate::domain::code::Code;
+use crate::domain::code::{Code, Guesses};
 use crate::domain::code_email::CodeEmail;
 use crate::domain::consent::{Consent, ConsentVersion};
 use crate::domain::digests::{AddressDigest, CodeDigest, TokenHash};
@@ -316,11 +317,28 @@ struct Challenge {
     expires_at: OffsetDateTime,
 }
 
+#[derive(Debug, Default)]
+struct ChallengeRows {
+    challenges: HashMap<AddressDigest, Challenge>,
+    /// The wrong guesses of each address, by the number of their window.
+    wrong: HashMap<(AddressDigest, i128), u32>,
+}
+
+/// The number of the window `now` falls in, its windows counted from the Unix epoch, and the
+/// time left of it.
+fn window(now: OffsetDateTime, length: Duration) -> (i128, std::time::Duration) {
+    let elapsed = (now - OffsetDateTime::UNIX_EPOCH).whole_milliseconds();
+    let length = length.whole_milliseconds();
+    let number = elapsed.div_euclid(length);
+    let left = u64::try_from((number + 1) * length - elapsed).expect("a window is short");
+    (number, std::time::Duration::from_millis(left))
+}
+
 /// The challenges, which expire on the clock they are given.
 #[derive(Debug)]
 pub struct FakeChallenges {
     clock: Arc<FixedClock>,
-    rows: Mutex<HashMap<AddressDigest, Challenge>>,
+    rows: Mutex<ChallengeRows>,
     pub outage: Outage,
 }
 
@@ -340,7 +358,7 @@ impl CodeChallenges for FakeChallenges {
             attempts: 0,
             expires_at: self.clock.now() + lifetime,
         };
-        lock(&self.rows).insert(address, challenge);
+        lock(&self.rows).challenges.insert(address, challenge);
         Ok(())
     }
 
@@ -348,24 +366,31 @@ impl CodeChallenges for FakeChallenges {
         &self,
         address: AddressDigest,
         code: CodeDigest,
-        max: u32,
+        guesses: Guesses,
     ) -> Result<Attempt, IdentityError> {
         self.outage.check(IdentityError::SignInUnavailable)?;
         let now = self.clock.now();
         let mut rows = lock(&self.rows);
-        rows.retain(|_, challenge| challenge.expires_at > now);
-        let Some(challenge) = rows.get_mut(&address) else {
+        let ChallengeRows { challenges, wrong } = &mut *rows;
+        challenges.retain(|_, challenge| challenge.expires_at > now);
+        let Some(challenge) = challenges.get_mut(&address) else {
             return Ok(Attempt::NoChallenge);
         };
+        let (number, retry_after) = window(now, guesses.window);
+        let wrong_guesses = wrong.entry((address, number)).or_default();
+        if *wrong_guesses >= guesses.wrong_per_window {
+            return Ok(Attempt::Locked { retry_after });
+        }
         challenge.attempts += 1;
-        let attempts_left = max.saturating_sub(challenge.attempts);
+        let attempts_left = guesses.per_code.saturating_sub(challenge.attempts);
         let answer = if challenge.code == code {
             Attempt::Signed(challenge.consent.clone())
         } else {
+            *wrong_guesses += 1;
             Attempt::Wrong { attempts_left }
         };
         if matches!(answer, Attempt::Signed(_)) || attempts_left == 0 {
-            rows.remove(&address);
+            challenges.remove(&address);
         }
         Ok(answer)
     }

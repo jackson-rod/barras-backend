@@ -1,0 +1,763 @@
+//! What identity keeps in Postgres, against a real one in a container of each test's own: the
+//! consent published last, a sign-up or sign-in with its first session, an account and its
+//! consent, and the rotation of refresh tokens, with its grace, its reuse and its ends; each step
+//! whole, under two callers at once too; every failure the one code of an outage; and the use
+//! cases run over the repositories, from a code sent to a session signed out.
+#![allow(clippy::unwrap_used, clippy::expect_used)] // an integration test: a step that fails must fail the test
+
+use std::num::NonZeroU32;
+use std::path::Path;
+use std::sync::Arc;
+
+use barras_adapter_postgres::{
+    AccountRepository, ConsentRepository, DatabaseUrl, Pools, SessionRepository, migrate, seed,
+};
+use barras_identity::application::{
+    AcceptConsent, AcceptConsentInput, GetMe, RefreshSession, RequestEmailCode,
+    RequestEmailCodeInput, SignOut, VerifyEmailCode, VerifyEmailCodeInput,
+};
+use barras_identity::domain::consent::ConsentVersion;
+use barras_identity::domain::digests::TokenHash;
+use barras_identity::domain::email_address::EmailAddress;
+use barras_identity::domain::session::SessionLifetimes;
+use barras_identity::ports::{AccountStore, ConsentCatalog, SessionStore};
+use barras_identity::testing::{Fakes, PEER};
+use barras_kernel::{AppError, Role, UserId};
+use barras_testkit::{PostgresContainer, closed_port};
+use sqlx::{Connection, PgConnection};
+use time::{Duration, OffsetDateTime};
+use uuid::Uuid;
+
+const LIFETIMES: SessionLifetimes = SessionLifetimes::STANDARD;
+
+/// An instant of the test, `seconds` after a fixed one, after draft-1's publication.
+fn at(seconds: i64) -> OffsetDateTime {
+    OffsetDateTime::from_unix_timestamp(1_800_000_000 + seconds).unwrap()
+}
+
+fn token(n: u8) -> TokenHash {
+    TokenHash::from_bytes([n; 32])
+}
+
+fn email(text: &str) -> EmailAddress {
+    EmailAddress::parse(text).unwrap()
+}
+
+fn version(text: &str) -> ConsentVersion {
+    ConsentVersion::parse(text).unwrap()
+}
+
+/// A Postgres of the test's own with every migration applied, and identity's repositories on it.
+struct Identity {
+    container: PostgresContainer,
+    accounts: AccountRepository,
+    sessions: SessionRepository,
+    consents: ConsentRepository,
+}
+
+impl Identity {
+    async fn start() -> Self {
+        let container = PostgresContainer::start().await;
+        let url = DatabaseUrl::parse(container.url()).unwrap();
+        migrate(&url).await.unwrap();
+        let pools = Pools::new("barras-api", &url, &url, NonZeroU32::new(4).unwrap());
+        Self {
+            accounts: AccountRepository::new(&pools),
+            sessions: SessionRepository::new(&pools),
+            consents: ConsentRepository::new(&pools),
+            container,
+        }
+    }
+
+    async fn connect(&self) -> PgConnection {
+        PgConnection::connect(self.container.url()).await.unwrap()
+    }
+
+    /// Publishes draft-2 a day after draft-1, as a migration would.
+    async fn publish_draft_2(&self) {
+        sqlx::query(
+            "INSERT INTO barras.consent_versions (id, kind, name, text, text_sha256, published_at) \
+             SELECT gen_random_uuid(), 'data_processing', 'draft-2', 'draft two', \
+                    sha256(convert_to('draft two', 'UTF8')), published_at + interval '1 day' \
+             FROM barras.consent_versions WHERE name = 'draft-1'",
+        )
+        .execute(&mut self.connect().await)
+        .await
+        .unwrap();
+    }
+
+    async fn count(&self, sql: &'static str) -> i64 {
+        sqlx::query_scalar(sql)
+            .fetch_one(&mut self.connect().await)
+            .await
+            .unwrap()
+    }
+
+    /// The time and the reason of the session's revocation, if it has one.
+    async fn revocation(&self, session: Uuid) -> (Option<OffsetDateTime>, Option<String>) {
+        sqlx::query_as("SELECT revoked_at, revoked_reason FROM barras.sessions WHERE id = $1")
+            .bind(session)
+            .fetch_one(&mut self.connect().await)
+            .await
+            .unwrap()
+    }
+
+    async fn last_used(&self, session: Uuid) -> OffsetDateTime {
+        sqlx::query_scalar("SELECT last_used_at FROM barras.sessions WHERE id = $1")
+            .bind(session)
+            .fetch_one(&mut self.connect().await)
+            .await
+            .unwrap()
+    }
+
+    /// The token's `replaced_at` and `replaced_by`.
+    async fn token_row(&self, hash: TokenHash) -> (Option<OffsetDateTime>, Option<Vec<u8>>) {
+        sqlx::query_as(
+            "SELECT replaced_at, replaced_by FROM barras.refresh_tokens WHERE sha256 = $1",
+        )
+        .bind(hash.as_bytes().as_slice())
+        .fetch_one(&mut self.connect().await)
+        .await
+        .unwrap()
+    }
+
+    /// The hashes of the session's tokens that no token replaced.
+    async fn live_tokens(&self, session: Uuid) -> Vec<Vec<u8>> {
+        sqlx::query_scalar(
+            "SELECT sha256 FROM barras.refresh_tokens WHERE session_id = $1 AND replaced_at IS NULL",
+        )
+        .bind(session)
+        .fetch_all(&mut self.connect().await)
+        .await
+        .unwrap()
+    }
+
+    /// Signs `address` up or in at `now` with draft-1, starting a session with `first`.
+    async fn sign_in(
+        &self,
+        address: &str,
+        first: TokenHash,
+        now: OffsetDateTime,
+    ) -> (UserId, Uuid) {
+        let signed = self
+            .accounts
+            .sign_up_or_in(&email(address), &version("draft-1"), first, now)
+            .await
+            .unwrap();
+        (signed.account.id, signed.session.as_uuid())
+    }
+}
+
+#[tokio::test]
+async fn the_current_consent_is_the_one_published_last() {
+    let identity = Identity::start().await;
+
+    let first = identity.consents.current().await.unwrap();
+    assert_eq!(first.version, version("draft-1"));
+    assert!(!first.text.is_empty());
+
+    identity.publish_draft_2().await;
+    let second = identity.consents.current().await.unwrap();
+    assert_eq!(second.version, version("draft-2"));
+    assert_eq!(second.text, "draft two");
+    assert_eq!(second.published_at, first.published_at + Duration::days(1));
+}
+
+#[tokio::test]
+async fn the_demo_user_of_the_seeds_signs_in_as_an_account_that_exists() {
+    let identity = Identity::start().await;
+    let url = DatabaseUrl::parse(identity.container.url()).unwrap();
+    let seeds = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../seeds");
+
+    seed(&url, &seeds).await.unwrap();
+    seed(&url, &seeds).await.unwrap();
+    let signed = identity
+        .accounts
+        .sign_up_or_in(
+            &email("demo@barras.test"),
+            &version("draft-1"),
+            token(1),
+            at(0),
+        )
+        .await
+        .unwrap();
+
+    assert!(!signed.new_user);
+    assert_eq!(
+        signed.account.id,
+        UserId::from_uuid(Uuid::parse_str("01a26cb3-0000-7000-8000-00000000de30").unwrap())
+    );
+    assert_eq!(signed.account.role, Role::Trader);
+    assert_eq!(signed.account.consent_version, version("draft-1"));
+    assert!(signed.account.consent_current);
+    assert_eq!(
+        identity
+            .count("SELECT count(*) FROM barras.user_consents")
+            .await,
+        1,
+        "a second run of the seeds adds nothing, and a sign-in with the accepted version neither"
+    );
+}
+
+#[tokio::test]
+async fn the_seeds_keep_a_demo_user_who_signed_up_before_they_ran() {
+    let identity = Identity::start().await;
+    let url = DatabaseUrl::parse(identity.container.url()).unwrap();
+    let seeds = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../seeds");
+    let demo = email("demo@barras.test");
+    let first = identity
+        .accounts
+        .sign_up_or_in(&demo, &version("draft-1"), token(1), at(0))
+        .await
+        .unwrap();
+
+    seed(&url, &seeds).await.unwrap();
+    let again = identity
+        .accounts
+        .sign_up_or_in(&demo, &version("draft-1"), token(2), at(1))
+        .await
+        .unwrap();
+
+    assert!(first.new_user);
+    assert_eq!(again.account.id, first.account.id);
+    assert_eq!(
+        identity
+            .count("SELECT count(*) FROM barras.user_consents")
+            .await,
+        1,
+        "the seed adds no acceptance to the one the sign-up made"
+    );
+}
+
+#[tokio::test]
+async fn a_first_sign_in_creates_the_account_and_a_later_one_starts_another_session() {
+    let identity = Identity::start().await;
+    let address = email("ana@example.com");
+    let consent = version("draft-1");
+
+    let first = identity
+        .accounts
+        .sign_up_or_in(&address, &consent, token(1), at(0))
+        .await
+        .unwrap();
+    let second = identity
+        .accounts
+        .sign_up_or_in(&address, &consent, token(2), at(60))
+        .await
+        .unwrap();
+
+    assert!(first.new_user);
+    assert!(!second.new_user);
+    assert_eq!(second.account, first.account);
+    assert_eq!(first.account.email, address);
+    assert_eq!(first.account.role, Role::Trader);
+    assert_eq!(first.account.consent_version, consent);
+    assert!(first.account.consent_current);
+    assert_eq!(first.account.created_at, at(0));
+    assert_ne!(second.session, first.session);
+    assert_eq!(identity.count("SELECT count(*) FROM barras.users").await, 1);
+    assert_eq!(
+        identity.count("SELECT count(*) FROM barras.sessions").await,
+        2
+    );
+    assert_eq!(
+        identity
+            .count(
+                "SELECT count(*) FROM barras.user_identities \
+                 WHERE provider = 'email' AND subject = 'ana@example.com'"
+            )
+            .await,
+        1
+    );
+    assert_eq!(
+        identity
+            .count("SELECT count(*) FROM barras.user_consents")
+            .await,
+        1
+    );
+}
+
+#[tokio::test]
+async fn a_sign_in_with_a_consent_never_published_leaves_nothing() {
+    let identity = Identity::start().await;
+
+    let error = identity
+        .accounts
+        .sign_up_or_in(
+            &email("ana@example.com"),
+            &version("draft-9"),
+            token(1),
+            at(0),
+        )
+        .await
+        .unwrap_err();
+
+    assert_eq!(error.code(), "IDENTITY_UNAVAILABLE");
+    assert_eq!(identity.count("SELECT count(*) FROM barras.users").await, 0);
+    assert_eq!(
+        identity.count("SELECT count(*) FROM barras.sessions").await,
+        0
+    );
+}
+
+#[tokio::test]
+async fn two_first_sign_ins_at_once_make_one_account_and_two_sessions() {
+    let identity = Identity::start().await;
+    let address = email("ana@example.com");
+    let consent = version("draft-1");
+
+    let (first, second) = tokio::join!(
+        identity
+            .accounts
+            .sign_up_or_in(&address, &consent, token(1), at(0)),
+        identity
+            .accounts
+            .sign_up_or_in(&address, &consent, token(2), at(0)),
+    );
+    let (first, second) = (first.unwrap(), second.unwrap());
+
+    assert_eq!(first.account.id, second.account.id);
+    assert!(first.new_user ^ second.new_user);
+    assert_eq!(identity.count("SELECT count(*) FROM barras.users").await, 1);
+    assert_eq!(
+        identity.count("SELECT count(*) FROM barras.sessions").await,
+        2
+    );
+}
+
+#[tokio::test]
+async fn an_account_tells_whether_it_accepted_the_consent_published_last() {
+    let identity = Identity::start().await;
+    let (user, _) = identity.sign_in("ana@example.com", token(1), at(0)).await;
+
+    identity.publish_draft_2().await;
+    let outdated = identity.accounts.me(user).await.unwrap();
+    let accepted = identity
+        .accounts
+        .accept(user, &version("draft-2"), at(60))
+        .await
+        .unwrap();
+    let again = identity
+        .accounts
+        .accept(user, &version("draft-2"), at(120))
+        .await
+        .unwrap();
+
+    assert_eq!(outdated.consent_version, version("draft-1"));
+    assert!(!outdated.consent_current);
+    assert_eq!(accepted.consent_version, version("draft-2"));
+    assert!(accepted.consent_current);
+    assert_eq!(again, accepted);
+    let first_acceptance: OffsetDateTime = sqlx::query_scalar(
+        "SELECT accepted_at FROM barras.user_consents uc \
+         JOIN barras.consent_versions cv ON cv.id = uc.consent_version_id \
+         WHERE cv.name = 'draft-2'",
+    )
+    .fetch_one(&mut identity.connect().await)
+    .await
+    .unwrap();
+    assert_eq!(first_acceptance, at(60));
+}
+
+#[tokio::test]
+async fn an_account_that_does_not_exist_or_a_consent_never_published_is_an_outage() {
+    let identity = Identity::start().await;
+    let (user, _) = identity.sign_in("ana@example.com", token(1), at(0)).await;
+
+    let missing = identity.accounts.me(UserId::generate()).await.unwrap_err();
+    let unpublished = identity
+        .accounts
+        .accept(user, &version("draft-9"), at(60))
+        .await
+        .unwrap_err();
+
+    assert_eq!(missing.code(), "IDENTITY_UNAVAILABLE");
+    assert_eq!(unpublished.code(), "IDENTITY_UNAVAILABLE");
+}
+
+#[tokio::test]
+async fn a_live_token_rotates_and_its_successor_rotates_in_turn() {
+    let identity = Identity::start().await;
+    let (user, session) = identity.sign_in("ana@example.com", token(1), at(0)).await;
+
+    let first = identity
+        .sessions
+        .rotate(token(1), token(2), at(60), LIFETIMES)
+        .await
+        .unwrap()
+        .unwrap();
+    let second = identity
+        .sessions
+        .rotate(token(2), token(3), at(120), LIFETIMES)
+        .await
+        .unwrap()
+        .unwrap();
+
+    assert_eq!(first.session.as_uuid(), session);
+    assert_eq!(first.account.id, user);
+    assert_eq!(second.session.as_uuid(), session);
+    assert_eq!(
+        identity.token_row(token(1)).await,
+        (Some(at(60)), Some(token(2).as_bytes().to_vec()))
+    );
+    assert_eq!(
+        identity.token_row(token(2)).await,
+        (Some(at(120)), Some(token(3).as_bytes().to_vec()))
+    );
+    assert_eq!(
+        identity.live_tokens(session).await,
+        [token(3).as_bytes().to_vec()]
+    );
+    assert_eq!(identity.last_used(session).await, at(120));
+}
+
+#[tokio::test]
+async fn a_token_replaced_within_the_grace_rotates_once_more_and_then_revokes_its_session() {
+    let identity = Identity::start().await;
+    let (_, session) = identity.sign_in("ana@example.com", token(1), at(0)).await;
+
+    let rotated = identity
+        .sessions
+        .rotate(token(1), token(2), at(60), LIFETIMES)
+        .await;
+    let again = identity
+        .sessions
+        .rotate(token(1), token(3), at(70), LIFETIMES)
+        .await;
+    let reused = identity
+        .sessions
+        .rotate(token(1), token(4), at(80), LIFETIMES)
+        .await;
+
+    assert!(rotated.unwrap().is_some());
+    assert!(again.unwrap().is_some());
+    assert!(reused.unwrap().is_none());
+    // The successor the grace retired: replaced, by no token. The presented one keeps its own.
+    assert_eq!(identity.token_row(token(2)).await, (Some(at(70)), None));
+    assert_eq!(
+        identity.token_row(token(1)).await,
+        (Some(at(60)), Some(token(2).as_bytes().to_vec()))
+    );
+    assert_eq!(
+        identity.revocation(session).await,
+        (Some(at(80)), Some("reuse".to_owned()))
+    );
+    let after = identity
+        .sessions
+        .rotate(token(3), token(5), at(90), LIFETIMES)
+        .await;
+    assert!(after.unwrap().is_none());
+}
+
+#[tokio::test]
+async fn a_token_presented_after_the_grace_revokes_its_session_and_ends_its_successor() {
+    let identity = Identity::start().await;
+    let (_, session) = identity.sign_in("ana@example.com", token(1), at(0)).await;
+    identity
+        .sessions
+        .rotate(token(1), token(2), at(60), LIFETIMES)
+        .await
+        .unwrap()
+        .unwrap();
+
+    let reused = identity
+        .sessions
+        .rotate(token(1), token(3), at(91), LIFETIMES)
+        .await;
+    let successor = identity
+        .sessions
+        .rotate(token(2), token(4), at(92), LIFETIMES)
+        .await;
+
+    assert!(reused.unwrap().is_none());
+    assert!(successor.unwrap().is_none());
+    assert_eq!(
+        identity.revocation(session).await,
+        (Some(at(91)), Some("reuse".to_owned()))
+    );
+    assert_eq!(
+        identity.live_tokens(session).await,
+        [token(2).as_bytes().to_vec()]
+    );
+}
+
+#[tokio::test]
+async fn a_session_past_a_lifetime_is_refused_and_nothing_is_written() {
+    let identity = Identity::start().await;
+    let (_, idle) = identity.sign_in("ana@example.com", token(1), at(0)).await;
+    let (_, old) = identity.sign_in("ana@example.com", token(2), at(0)).await;
+    let short = SessionLifetimes {
+        idle: Duration::days(1),
+        absolute: Duration::hours(1),
+    };
+
+    let after_idle = identity
+        .sessions
+        .rotate(token(1), token(3), at(0) + Duration::days(31), LIFETIMES)
+        .await;
+    let after_absolute = identity
+        .sessions
+        .rotate(token(2), token(4), at(0) + Duration::hours(2), short)
+        .await;
+
+    assert!(after_idle.unwrap().is_none());
+    assert!(after_absolute.unwrap().is_none());
+    for (session, first) in [(idle, token(1)), (old, token(2))] {
+        assert_eq!(identity.revocation(session).await, (None, None));
+        assert_eq!(identity.last_used(session).await, at(0));
+        assert_eq!(
+            identity.live_tokens(session).await,
+            [first.as_bytes().to_vec()]
+        );
+    }
+    assert_eq!(
+        identity
+            .count("SELECT count(*) FROM barras.refresh_tokens")
+            .await,
+        2
+    );
+}
+
+#[tokio::test]
+async fn an_unknown_token_rotates_nothing() {
+    let identity = Identity::start().await;
+    identity.sign_in("ana@example.com", token(1), at(0)).await;
+
+    let rotated = identity
+        .sessions
+        .rotate(token(9), token(2), at(60), LIFETIMES)
+        .await;
+
+    assert!(rotated.unwrap().is_none());
+    assert_eq!(
+        identity
+            .count("SELECT count(*) FROM barras.refresh_tokens")
+            .await,
+        1
+    );
+}
+
+#[tokio::test]
+async fn one_token_rotated_twice_at_once_leaves_one_live_token() {
+    let identity = Identity::start().await;
+    let (_, session) = identity.sign_in("ana@example.com", token(1), at(0)).await;
+
+    let (first, second) = tokio::join!(
+        identity
+            .sessions
+            .rotate(token(1), token(2), at(60), LIFETIMES),
+        identity
+            .sessions
+            .rotate(token(1), token(3), at(60), LIFETIMES),
+    );
+
+    assert!(first.unwrap().is_some());
+    assert!(second.unwrap().is_some());
+    let live = identity.live_tokens(session).await;
+    assert_eq!(live.len(), 1);
+    let retired = if live[0] == token(2).as_bytes().to_vec() {
+        token(3)
+    } else {
+        token(2)
+    };
+    assert_eq!(identity.token_row(retired).await, (Some(at(60)), None));
+    assert_eq!(identity.revocation(session).await, (None, None));
+}
+
+#[tokio::test]
+async fn a_token_and_its_live_successor_rotated_at_once_revoke_their_session() {
+    let identity = Identity::start().await;
+    let (_, session) = identity.sign_in("ana@example.com", token(1), at(0)).await;
+    identity
+        .sessions
+        .rotate(token(1), token(2), at(60), LIFETIMES)
+        .await
+        .unwrap()
+        .unwrap();
+
+    let (old, successor) = tokio::join!(
+        identity
+            .sessions
+            .rotate(token(1), token(3), at(70), LIFETIMES),
+        identity
+            .sessions
+            .rotate(token(2), token(4), at(70), LIFETIMES),
+    );
+
+    let (old, successor) = (old.unwrap(), successor.unwrap());
+    assert!(old.is_some() ^ successor.is_some());
+    assert_eq!(
+        identity.revocation(session).await,
+        (Some(at(70)), Some("reuse".to_owned()))
+    );
+}
+
+#[tokio::test]
+async fn ending_a_session_signs_it_out_once() {
+    let identity = Identity::start().await;
+    let (_, signed_out) = identity.sign_in("ana@example.com", token(1), at(0)).await;
+    let (_, reused) = identity.sign_in("ana@example.com", token(2), at(0)).await;
+    identity
+        .sessions
+        .rotate(token(2), token(3), at(10), LIFETIMES)
+        .await
+        .unwrap();
+    identity
+        .sessions
+        .rotate(token(2), token(4), at(100), LIFETIMES)
+        .await
+        .unwrap();
+
+    identity.sessions.end(token(1), at(60)).await.unwrap();
+    identity.sessions.end(token(1), at(120)).await.unwrap();
+    identity.sessions.end(token(3), at(120)).await.unwrap();
+    identity.sessions.end(token(9), at(120)).await.unwrap();
+
+    assert_eq!(
+        identity.revocation(signed_out).await,
+        (Some(at(60)), Some("sign_out".to_owned()))
+    );
+    assert_eq!(
+        identity.revocation(reused).await,
+        (Some(at(100)), Some("reuse".to_owned()))
+    );
+    let rotated = identity
+        .sessions
+        .rotate(token(1), token(5), at(130), LIFETIMES)
+        .await;
+    assert!(rotated.unwrap().is_none());
+}
+
+#[tokio::test]
+async fn a_database_out_of_reach_is_an_outage_for_every_step() {
+    let url = format!(
+        "postgres://barras:secret@127.0.0.1:{}/barras",
+        closed_port()
+    );
+    let pools = Pools::new(
+        "barras-api",
+        &DatabaseUrl::parse(&url).unwrap(),
+        &DatabaseUrl::parse(&url).unwrap(),
+        NonZeroU32::new(4).unwrap(),
+    );
+    let accounts = AccountRepository::new(&pools);
+    let sessions = SessionRepository::new(&pools);
+    let consents = ConsentRepository::new(&pools);
+    let address = email("ana@example.com");
+    let consent = version("draft-1");
+    let user = UserId::generate();
+
+    let (current, signed, me, accepted, rotated, ended) = tokio::join!(
+        consents.current(),
+        accounts.sign_up_or_in(&address, &consent, token(1), at(0)),
+        accounts.me(user),
+        accounts.accept(user, &consent, at(0)),
+        sessions.rotate(token(1), token(2), at(0), LIFETIMES),
+        sessions.end(token(1), at(0)),
+    );
+
+    let codes = [
+        current.unwrap_err().code(),
+        signed.unwrap_err().code(),
+        me.unwrap_err().code(),
+        accepted.unwrap_err().code(),
+        rotated.unwrap_err().code(),
+        ended.unwrap_err().code(),
+    ];
+    assert_eq!(codes, ["IDENTITY_UNAVAILABLE"; 6]);
+}
+
+#[tokio::test]
+async fn the_use_cases_sign_up_refresh_accept_and_sign_out_over_postgres() {
+    let identity = Identity::start().await;
+    let fakes = Fakes::default();
+    fakes.clock.set(at(0));
+    let accounts = Arc::new(identity.accounts.clone());
+    let sessions = Arc::new(identity.sessions.clone());
+    let catalog = Arc::new(identity.consents.clone());
+    let address = email("ana@example.com");
+
+    RequestEmailCode {
+        catalog: catalog.clone(),
+        limits: fakes.limits.clone(),
+        digester: fakes.digester.clone(),
+        secrets: fakes.secrets.clone(),
+        challenges: fakes.challenges.clone(),
+        mailer: fakes.mailer.clone(),
+    }
+    .execute(RequestEmailCodeInput {
+        email: address.clone(),
+        consent: version("draft-1"),
+        peer: PEER,
+    })
+    .await
+    .unwrap();
+    let signed_in = VerifyEmailCode {
+        limits: fakes.limits.clone(),
+        catalog: catalog.clone(),
+        secrets: fakes.secrets.clone(),
+        digester: fakes.digester.clone(),
+        challenges: fakes.challenges.clone(),
+        accounts: accounts.clone(),
+        issuer: fakes.issuer.clone(),
+        clock: fakes.clock.clone(),
+    }
+    .execute(VerifyEmailCodeInput {
+        email: address.clone(),
+        code: fakes.mailer.code_sent_to(&address).unwrap(),
+        peer: PEER,
+    })
+    .await
+    .unwrap();
+    assert!(signed_in.new_user);
+    assert!(signed_in.user.consent_current);
+
+    let refresh = RefreshSession {
+        secrets: fakes.secrets.clone(),
+        digester: fakes.digester.clone(),
+        sessions: sessions.clone(),
+        issuer: fakes.issuer.clone(),
+        clock: fakes.clock.clone(),
+    };
+    fakes.clock.set(at(60));
+    let refreshed = refresh.execute(signed_in.refresh_token).await.unwrap();
+    assert!(!refreshed.new_user);
+    assert_eq!(refreshed.user, signed_in.user);
+
+    identity.publish_draft_2().await;
+    let get_me = GetMe {
+        accounts: accounts.clone(),
+    };
+    assert!(
+        !get_me
+            .execute(signed_in.user.id)
+            .await
+            .unwrap()
+            .consent_current
+    );
+    let accepted = AcceptConsent {
+        catalog: catalog.clone(),
+        accounts: accounts.clone(),
+        clock: fakes.clock.clone(),
+    }
+    .execute(AcceptConsentInput {
+        user: signed_in.user.id,
+        consent: version("draft-2"),
+    })
+    .await
+    .unwrap();
+    assert!(accepted.consent_current);
+    assert_eq!(accepted.consent_version, version("draft-2"));
+
+    SignOut {
+        digester: fakes.digester.clone(),
+        sessions: sessions.clone(),
+        clock: fakes.clock.clone(),
+    }
+    .execute(refreshed.refresh_token.clone())
+    .await
+    .unwrap();
+    fakes.clock.set(at(120));
+    let ended = refresh.execute(refreshed.refresh_token).await.unwrap_err();
+    assert_eq!(ended.code(), "SESSION_ENDED");
+}

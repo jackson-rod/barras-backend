@@ -189,9 +189,16 @@ R27. **The crypto adapter's details, settled in task 6.**
 - A code digest is the HMAC of the address digest's 32 bytes followed by the code's six ASCII digits; a token hash is the SHA-256 of the token's 43 characters. Each has a known-answer test computed with OpenSSL.
 - A code is drawn from 32 random bits: a draw from 4,294,000,000 up, the last whole million, is drawn again, and the rest give `draw % 1_000_000` in six digits. No code is likelier than another, and one draw in about 4,400 is thrown away, where a rejection below 10^6 would throw away almost every 32-bit draw.
 
+R28. **Ten wrong guesses a day per address, counted in the attempt's step.** The owner's decision on a finding of PR 1's security audit; it amends spec §3.2, §3.9 and §11.
+- Five guesses a code and ten codes a day let one address take 50 wrong guesses a day. The owner set 10, across its codes.
+- A `RateLimiter` scope cannot count them: `check` counts every call (`crates/adapters/redis/src/rate_limiter.rs:26-33`), and a guess is known to be wrong only after its compare. A scope before the attempt would count verifies that find no live code, so a stranger could stop an address's verifies for a day with eleven made-up codes, asking for none and emailing nobody.
+- So the challenge store counts them in the attempt's own step, at `barras:auth:wrong:{digest hex}:{window}`, its windows counted from the Unix epoch on Valkey's clock, as the scopes' are. No live challenge: nothing counted. The window's count at its limit: locked, before the attempt is counted, so nothing is compared or spent. A wrong compare counts one.
+- `CodeChallenges::attempt` takes `Code::GUESSES`, a `Guesses` with the attempts a code allows, the wrong guesses an address may make in a window and the window, in place of `max`. `Attempt` gains `Locked { retry_after }`, which `VerifyEmailCode` answers as `RATE_LIMITED`. The fake keeps the same rule on its clock. A test can hand the store a window of a second.
+- PR 2 builds it, with the module's change first, since task 10 writes the script.
+
 ## Settled points
 
-D1 answers spec line 363. D2 and D3 name what R2 and R6 leave open. D4 records the check of the new dependencies. D2, R1 and R18 amend the approved spec, and PR 1's description lists them.
+D1 answers spec line 363. D2 and D3 name what R2 and R6 leave open. D4 records the check of the new dependencies. D2, R1 and R18 amend the approved spec, and PR 1's description lists them; R28, PR 2's.
 
 - D1. **`ring` is banned.** `ring` 0.17.14 (`Cargo.lock:2569`) is taken today by `rcgen`, `rustls` and `rustls-webpki` alone, in every feature and on every target (`cargo tree -i ring@0.17.14 --workspace --all-features --target all -e normal,build,dev`). Those three are its wrappers, with `barras-adapter-crypto`, the one crate of ours that calls it. `ring` joins `third-party` under `[traversal-excludes]` in `.config/hakari.toml`, as `hyper` and `axum` do (`.config/hakari.toml:44-54`), so that the generated crate never takes it directly and never becomes one of its wrappers. lettre takes no `ring` of its own: its `ring` feature turns on `rustls?/ring` (`Cargo.toml:116` of lettre 0.11.26). jsonwebtoken's `rust_crypto` tree holds no `ring`.
 - D2. **The storage code (R2)** is `IDENTITY_UNAVAILABLE`, 503.
@@ -316,7 +323,7 @@ Two throwaway crates outside the workspace ran on 2026-12-13, on Rust 1.100.0. T
 | `consent_catalog.rs` | `ConsentCatalog` | `current()` |
 | `account_store.rs` | `AccountStore` | `sign_up_or_in(email, consent, token_hash, now) -> SignedUpOrIn` (the account, `new_user` and the session's id; one transaction, R14, R23); `me(user) -> Account`; `accept(user, consent, now) -> Account`. An `Account` carries `consent_current` (R24). |
 | `session_store.rs` | `SessionStore` | `rotate(presented, replacement, now, lifetimes) -> Option<Rotated>`, which calls `rotation::decide` inside its transaction (R14) and answers the session with its account (R26), `None` for any end; `end(token_hash, now)` |
-| `code_challenges.rs` | `CodeChallenges` | `store(digest, code_digest, consent, lifetime)`; `attempt(digest, code_digest, max) -> Attempt` (`Signed(consent)`, `Wrong { attempts_left }`, `NoChallenge`; R22) |
+| `code_challenges.rs` | `CodeChallenges` | `store(digest, code_digest, consent, lifetime)`; `attempt(digest, code_digest, guesses) -> Attempt` (`Signed(consent)`, `Wrong { attempts_left }`, `NoChallenge`, `Locked { retry_after }`; R22, R28) |
 | `sign_in_limits.rs` | `SignInLimits` | `code_request(peer, digest)` and `verify(peer)`, each `Ok` or `RateLimited` |
 | `secret_source.rs` | `SecretSource` | `code()`, `refresh_token()` (synchronous) |
 | `digester.rs` | `Digester` | `address(&EmailAddress)`, `code(&AddressDigest, &Code)`, `token(&RefreshToken)` (synchronous, plain values; R25) |
@@ -455,7 +462,7 @@ Two throwaway crates outside the workspace ran on 2026-12-13, on Rust 1.100.0. T
 | Script | Steps |
 | --- | --- |
 | `STORE` | `DEL`, `HSET` of the code's digest, `attempts` 0 and the consent version, then `PEXPIRE`, in one step. A new code replaces the old one (§3.2). |
-| `ATTEMPT` | When the key is missing: `none`. Otherwise `HINCRBY attempts 1`, before the compare. When the digest matches: read the consent, `DEL`, answer `signed` with the consent. When it does not and the count reached the maximum: `DEL`. Answer `wrong` with the attempts left (R22). |
+| `ATTEMPT` | When the key is missing: `none`. When the address's wrong guesses of the window reached their limit: `locked` with the time left of the window (R28). Otherwise `HINCRBY attempts 1`, before the compare. When the digest matches: read the consent, `DEL`, answer `signed` with the consent. When it does not: count a wrong guess in the window's key, which expires with the window; when the attempts reached the maximum, `DEL`. Answer `wrong` with the attempts left (R22). |
 
   - `crates/adapters/redis/src/identity/sign_in_limits.rs`: `ValkeySignInLimits`, which implements `SignInLimits` with four limiters made by `Valkey::rate_limiter` (`crates/adapters/redis/src/client.rs:77-86`). The scopes and the limits are those of §3.9. `Limited { retry_after }` becomes `IdentityError::RateLimited`.
   - Every `ValkeyError` becomes `SignInUnavailable`, with that error as its source (§3.10).
@@ -464,6 +471,9 @@ Two throwaway crates outside the workspace ran on 2026-12-13, on Rust 1.100.0. T
   - 2 concurrent right codes make one `signed` and one `none`;
   - a challenge stored for one second is `none` after it;
   - a second `store` resets the attempts;
+  - with 8 wrong guesses counted in the window, 5 concurrent wrong guesses at a new code make 2 `wrong` and 3 `locked`, and the code keeps 3 attempts;
+  - guesses with no live challenge count nothing;
+  - with a window of a second, the wrong guesses of one window are not counted in the next;
   - each scope refuses past its limit, with a `retry_after`;
   - a key and a scope name fit `is_scope` (`crates/adapters/redis/src/rate_limiter.rs:134-140`).
 - **Commit:** `feat(BAR-15): keep email code challenges and sign-in limits in valkey`.

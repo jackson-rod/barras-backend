@@ -49,6 +49,7 @@ fn signed_consent(attempt: Attempt) -> Result<ConsentVersion, IdentityError> {
             Err(IdentityError::CodeExpired)
         }
         Attempt::Wrong { .. } => Err(IdentityError::CodeInvalid),
+        Attempt::Locked { retry_after } => Err(IdentityError::RateLimited { retry_after }),
     }
 }
 
@@ -61,7 +62,7 @@ impl VerifyEmailCode {
         let code = self.digester.code(&address, &input.code);
         let consent = signed_consent(
             self.challenges
-                .attempt(address, code, Code::MAX_ATTEMPTS)
+                .attempt(address, code, Code::GUESSES)
                 .await?,
         )?;
         if consent != current {
@@ -174,7 +175,7 @@ mod tests {
         let fakes = Fakes::default();
         let code = request(&fakes).await;
 
-        for _ in 1..Code::MAX_ATTEMPTS {
+        for _ in 1..Code::GUESSES.per_code {
             assert_eq!(code_of(verify(&fakes, &wrong()).await), "CODE_INVALID");
         }
 
@@ -185,7 +186,7 @@ mod tests {
     async fn the_last_wrong_guess_leaves_no_code() {
         let fakes = Fakes::default();
         let code = request(&fakes).await;
-        for _ in 1..Code::MAX_ATTEMPTS {
+        for _ in 1..Code::GUESSES.per_code {
             verify(&fakes, &wrong()).await.unwrap_err();
         }
 
@@ -211,16 +212,53 @@ mod tests {
     async fn a_new_request_replaces_the_code_and_its_attempts() {
         let fakes = Fakes::default();
         let replaced = request(&fakes).await;
-        for _ in 1..Code::MAX_ATTEMPTS {
+        for _ in 1..Code::GUESSES.per_code {
             verify(&fakes, &wrong()).await.unwrap_err();
         }
 
         let code = request(&fakes).await;
 
         assert_eq!(code_of(verify(&fakes, &replaced).await), "CODE_INVALID");
-        for _ in 2..Code::MAX_ATTEMPTS {
+        for _ in 2..Code::GUESSES.per_code {
             verify(&fakes, &wrong()).await.unwrap_err();
         }
+        assert!(verify(&fakes, &code).await.is_ok());
+    }
+
+    #[tokio::test]
+    async fn ten_wrong_guesses_a_day_lock_the_address_until_the_next() {
+        let fakes = Fakes::default();
+        fakes.clock.advance(Duration::DAY - Duration::minutes(5));
+        for _ in 0..2 {
+            request(&fakes).await;
+            for _ in 0..Code::GUESSES.per_code {
+                verify(&fakes, &wrong()).await.unwrap_err();
+            }
+        }
+        assert_eq!(code_of(verify(&fakes, &wrong()).await), "CODE_EXPIRED");
+        let code = request(&fakes).await;
+        fakes.clock.advance(Duration::minutes(3));
+
+        for _ in 0..Code::GUESSES.per_code {
+            let error = verify(&fakes, &code).await.unwrap_err();
+            assert_eq!(error.code(), "RATE_LIMITED");
+            assert_eq!(error.retry_after(), Some(StdDuration::from_secs(120)));
+        }
+
+        fakes.clock.advance(Duration::minutes(2));
+        assert!(verify(&fakes, &code).await.is_ok());
+    }
+
+    #[tokio::test]
+    async fn guesses_with_no_live_code_count_for_nothing() {
+        let fakes = Fakes::default();
+        for _ in 0..2 * Code::GUESSES.wrong_per_window {
+            assert_eq!(code_of(verify(&fakes, &wrong()).await), "CODE_EXPIRED");
+        }
+
+        let code = request(&fakes).await;
+
+        assert_eq!(code_of(verify(&fakes, &wrong()).await), "CODE_INVALID");
         assert!(verify(&fakes, &code).await.is_ok());
     }
 
@@ -241,7 +279,7 @@ mod tests {
             .limits
             .refuse(Limit::VerifiesFrom(PEER), StdDuration::from_secs(60));
 
-        for _ in 0..Code::MAX_ATTEMPTS {
+        for _ in 0..Code::GUESSES.per_code {
             let error = verify(&fakes, &wrong()).await.unwrap_err();
             assert_eq!(error.code(), "RATE_LIMITED");
             assert_eq!(error.retry_after(), Some(StdDuration::from_secs(60)));

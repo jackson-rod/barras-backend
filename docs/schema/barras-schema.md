@@ -11,7 +11,7 @@ The initial schema, in the Postgres schema `barras`. It is a starting point, bui
 
 ## identity
 
-The [BAR-14 spec](../specs/BAR-14-sign-up-and-sign-in.md) §3.13 settles these tables; each ticket's migration gives the columns' types. The email codes, the nonces and the passkey ceremonies live in Valkey, not here.
+The [BAR-14 spec](../specs/BAR-14-sign-up-and-sign-in.md) §3.13 settles these tables; each ticket's migration gives the columns' types. The email codes, the nonces and the passkey ceremonies live in Valkey, not here. Locally, a seed adds the demo user `demo@barras.test`, a trader who accepted `draft-1`.
 
 ### roles
 
@@ -39,7 +39,7 @@ Each published version of the data processing consent: its kind, its name, its t
 
 ### user_consents
 
-Each acceptance: the user, the kind, the version and the time (BAR-15).
+Each acceptance: the user, the version, which names its kind, and the time; a user accepts a version once (BAR-15).
 
 ### permissions
 

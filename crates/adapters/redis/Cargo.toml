@@ -6,6 +6,9 @@ rust-version.workspace = true
 publish.workspace = true
 
 [dependencies]
+# The identity module's ports for the email codes and the sign-in limits.
+async-trait.workspace = true
+barras-identity.workspace = true
 # A user's id names the user's stream.
 barras-kernel.workspace = true
 redis.workspace = true

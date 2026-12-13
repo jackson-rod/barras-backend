@@ -337,6 +337,9 @@ dependencies = [
 name = "barras-adapter-postgres"
 version = "0.1.0"
 dependencies = [
+ "async-trait",
+ "barras-identity",
+ "barras-kernel",
  "barras-testkit",
  "log",
  "serde_json",
@@ -396,6 +399,8 @@ dependencies = [
 name = "barras-adapter-redis"
 version = "0.1.0"
 dependencies = [
+ "async-trait",
+ "barras-identity",
  "barras-kernel",
  "barras-testkit",
  "redis",
@@ -4684,7 +4689,6 @@ dependencies = [
  "syn 2.0.119",
  "syn 3.0.10",
  "sync_wrapper",
- "thiserror",
  "time",
  "time-macros",
  "tokio-rustls",

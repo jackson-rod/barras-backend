@@ -26,6 +26,12 @@ pub(crate) fn time_of(ms: i64) -> Option<OffsetDateTime> {
     OffsetDateTime::from_unix_timestamp_nanos(i128::from(ms) * 1_000_000).ok()
 }
 
+/// A digest in lower-case hex, two characters a byte: how a key names a digest, so that it never
+/// holds a `:` nor the text the digest was made from.
+pub(crate) fn hex_of(bytes: &[u8; 32]) -> String {
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
 #[cfg(test)]
 mod tests {
     use time::Duration;
