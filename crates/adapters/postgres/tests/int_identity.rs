@@ -200,6 +200,36 @@ async fn the_demo_user_of_the_seeds_signs_in_as_an_account_that_exists() {
 }
 
 #[tokio::test]
+async fn the_seeds_keep_a_demo_user_who_signed_up_before_they_ran() {
+    let identity = Identity::start().await;
+    let url = DatabaseUrl::parse(identity.container.url()).unwrap();
+    let seeds = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../seeds");
+    let demo = email("demo@barras.test");
+    let first = identity
+        .accounts
+        .sign_up_or_in(&demo, &version("draft-1"), token(1), at(0))
+        .await
+        .unwrap();
+
+    seed(&url, &seeds).await.unwrap();
+    let again = identity
+        .accounts
+        .sign_up_or_in(&demo, &version("draft-1"), token(2), at(1))
+        .await
+        .unwrap();
+
+    assert!(first.new_user);
+    assert_eq!(again.account.id, first.account.id);
+    assert_eq!(
+        identity
+            .count("SELECT count(*) FROM barras.user_consents")
+            .await,
+        1,
+        "the seed adds no acceptance to the one the sign-up made"
+    );
+}
+
+#[tokio::test]
 async fn a_first_sign_in_creates_the_account_and_a_later_one_starts_another_session() {
     let identity = Identity::start().await;
     let address = email("ana@example.com");
