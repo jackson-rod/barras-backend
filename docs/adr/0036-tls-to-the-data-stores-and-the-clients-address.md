@@ -35,7 +35,7 @@ Date: 2026-12-12
 - sqlx and redis-rs read the operating system's roots through rustls-native-certs. When `SSL_CERT_FILE` or `SSL_CERT_DIR` is set, the roots they name alone are read, in place of the system's store, on every platform. So the same two variables decide the roots of Postgres, of Valkey and of the providers' client (ADR-0035).
 - For Postgres, sqlx adds the URL's `sslrootcert` to those roots rather than replacing them: a server passes when its certificate chains to either and names the URL's host, which `verify-full` checks.
 - For Valkey, the system's roots are the whole set, so a managed Valkey's certificate must chain to a public authority.
-- The runtime image's base, distroless `cc` for Debian 13, sets `SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt` in its own configuration; the `Dockerfile` sets no variable in the runtime. So in the image, that bundle is the roots of all three clients. The image carries no other root file yet: the one a deployed database URL names comes with the deploy (ADR-0037).
+- The runtime image's base, distroless `cc` for Debian 13, sets `SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt` in its own configuration; the `Dockerfile` sets no variable in the runtime. So in the image, that bundle is the roots of all three clients. The image also carries the RDS certificate bundle, `infra/certs/rds-global-bundle.pem`, at `/etc/barras/rds-global-bundle.pem`, the root a deployed database URL names as its `sslrootcert` (ADR-0037).
 
 ### Plaintext
 
@@ -64,7 +64,7 @@ Date: 2026-12-12
 
 - One `Dockerfile` with a target per binary, `api` and `ingest`, built with cargo-chef: the dependencies in a cached layer, then the workspace. The builder is the Rust image of `rust-toolchain.toml`'s version on Debian 13. It runs `cargo build --release --locked`, which builds the default members, the packages of `just build`, offline from `.sqlx/`.
 - The runtime is distroless `cc` for Debian 13, as user `nonroot`, 65532, with the binary as its exec-form entry point and no shell. The base images and cargo-chef are pinned in the `Dockerfile`, the images by digest.
-- `.dockerignore` lets in only what the build reads: the manifests, `rust-toolchain.toml`, `.cargo/`, `apps/`, `crates/`, `migrations/` and `.sqlx/`. So `target/`, `.env`, `.git` and `seeds/` stay out, and no seed reaches an image (ADR-0030).
+- `.dockerignore` lets in only what the build reads: the manifests, `rust-toolchain.toml`, `.cargo/`, `apps/`, `crates/`, `migrations/`, `.sqlx/` and `infra/certs/`. So `target/`, `.env`, `.git`, `seeds/` and the rest of `infra/` stay out, and no seed reaches an image (ADR-0030).
 - CI's `image` job, on GitHub's arm64 runner, builds both targets with Buildx and pushes nothing. It reads GitHub's cache on every run and writes it only on a push to `develop`. The `api` image must pass `openapi --check` on the committed `openapi.json`; the `ingest` image, run with no environment, must exit non-zero naming `INGEST_DATABASE_URL`; both must run as `65532:65532`. It pulls through the same mirror step as the other jobs.
 
 ## Consequences
