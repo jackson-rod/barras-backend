@@ -22,8 +22,8 @@
 //!   time in one call.
 //! - [`RateLimiter`]: a limit over fixed windows on Valkey's clock, each counted in one key,
 //!   `barras:rl:{scope}:{key}:{window}`, that expires one window after its first request; the key
-//!   is a peer's address, an IPv6 one cut to its /64, or a digest in hex ([`RateKey`]); it answers whether a request
-//!   is allowed, or when its key may try again ([`RateDecision`]).
+//!   is a peer's address, an IPv6 one cut to its /64, or a digest in hex ([`RateKey`]); it answers
+//!   whether a request is allowed, or when its key may try again ([`RateDecision`]).
 //!
 //! Each connection retries without end, at most a second apart, whatever made it fail, and its
 //! socket keeps itself alive; every command gives up after one second, waiting for a connection

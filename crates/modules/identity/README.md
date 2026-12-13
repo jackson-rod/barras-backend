@@ -27,7 +27,8 @@ None yet: the HTTP adapter adds them in BAR-15, as the BAR-14 spec §3.11 lists 
   the first sign-in, starts a session and answers its tokens. Every read that can fail comes
   before the attempt, so an outage spends none. The sign-in's write comes after it: Postgres
   failing there spends the right code, and the person asks for a new one. Past its 10 wrong
-  guesses of the day, an address's verify answers `RATE_LIMITED` and spends nothing.
+  guesses of the day, a UTC day, which ends at 19:00 in Bogotá, an address's verify answers
+  `RATE_LIMITED`: it spends no attempt and counts no wrong guess.
 
 ## Ports
 

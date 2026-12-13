@@ -367,7 +367,7 @@ The owner answered on 2026-12-13: each recommendation below is accepted.
 
 ## 11. Risks
 
-- **A stranger can delay someone's email code.** Requests replace the code, and the address allows 10 a day, so someone who knows an address can spend its day. Five wrong guesses spend a live code too, and ten in a day stop the address's verifies until the next day (§3.2). The person still signs in with a passkey, Apple or Google. The limit by client address slows one sender, and every guess that counts needs a live code, which someone asked for and the person was emailed.
+- **A stranger can delay someone's email code.** Requests replace the code, and the address allows 10 a day, so someone who knows an address can spend its day. Five wrong guesses spend a live code too, and ten in a day stop the address's verifies until the next day, a UTC day, which starts at 19:00 in Bogotá (§3.2). The person still signs in with a passkey, Apple or Google. The limit by client address slows one sender, and every guess that counts needs a live code, which someone asked for and the person was emailed.
 - **The answer to a wrong guess tells whether a code is live.** `CODE_INVALID` says the address has one, `CODE_EXPIRED` that it has none, so a stranger learns that someone asked for a code in the last 10 minutes. Nothing tells whether an account exists.
 - **Many phones behind one carrier's address** share the limits by address. The limits are generous for that reason; the logs will say whether they bite.
 - **Valkey becomes part of signing in** (§3.10). A signed-in user does not notice it.
