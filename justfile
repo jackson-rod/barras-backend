@@ -231,7 +231,9 @@ infra-check:
     #!/usr/bin/env bash
     set -euo pipefail
     found=0
-    grep -rn cluster_name infra || found=$?
+    # git grep reads the files git tracks or would track, so it skips what .gitignore keeps out: the
+    # .terraform/ folders of an owner's init, whose provider binaries hold the word, and local state.
+    git grep -n --untracked cluster_name -- infra || found=$?
     case "$found" in
         0)
             echo "infra/ names the setting that marks the local Postgres: a deployed server must never carry it" >&2
