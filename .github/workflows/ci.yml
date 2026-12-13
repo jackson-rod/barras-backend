@@ -69,6 +69,27 @@ jobs:
       # which sqlx-cli refuses to run beside the repository's sqlx.toml.
       - name: Install sqlx-cli
         run: cargo install --locked sqlx-cli@0.9.0 --no-default-features --features postgres,sqlx-toml
+      # For `just infra-check`: the version `just setup` installs, its archive refused
+      # unless it has one of these SHA-256s, the release's own for the Linux zips. The
+      # wrapper is off, so that tofu's exit code and output reach the recipe unchanged.
+      - name: Install OpenTofu
+        uses: opentofu/setup-opentofu@a1320f892987e89d278cc92dc5adc984fb93aca4 # v2.0.2
+        with:
+          tofu_version: 1.13.11
+          tofu_wrapper: "false"
+          checksums: |
+            3bbd03884e96daa05e11c94ae3d785ba4506d945993c636868eb9b847e3298ba
+            9ac9aba534832edfa9d667a818841374ec04c3355dd22d746fc3ca66a50f4c6a
+      # The providers `just infra-check` downloads, kept under target/ as the recipe
+      # keeps them. Read on every run, written only by a push (the last step), as the
+      # sccache cache is. tofu checks each provider it takes from here against the
+      # hashes of the lock files, so a provider that differs fails the check.
+      - name: Restore the OpenTofu providers
+        id: providers
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: target/tofu/plugin-cache
+          key: opentofu-providers-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('infra/bootstrap/.terraform.lock.hcl', 'infra/staging/.terraform.lock.hcl') }}
       # Docker Hub limits the pulls of an anonymous address, and a runner shares its
       # address. So the runner's Docker pulls every Docker Hub image through
       # mirror.gcr.io, Google's cache of Docker Hub, which sets no such limit: dockerd
@@ -152,7 +173,16 @@ jobs:
         run: |
           printf '%s\n\n%s\n' "$PR_TITLE" "$PR_BODY" > "$RUNNER_TEMP/pull-request.txt"
           cargo xtask check-pr "$RUNNER_TEMP/pull-request.txt"
-      # The steps that compile the members, and so run their build scripts, come last.
+      # The steps that run code the change chooses come last: validate starts the
+      # providers the lock files pin, and the steps after it compile the members, and
+      # so run their build scripts.
+      #
+      # tofu fmt and validate on both roots of infra/, with no account and no
+      # backend; init downloads the providers, unless the cache above holds them.
+      - name: Infrastructure code
+        id: infra-check
+        if: ${{ !cancelled() }}
+        run: just infra-check
       - name: Lint
         if: ${{ !cancelled() }}
         run: just lint
@@ -182,6 +212,15 @@ jobs:
             printf 'The steps above changed the tree:\n%s\n' "$changes"
             exit 1
           fi
+      # Only a push writes the providers' cache, after every check, never a pull
+      # request, and only the providers of an infra-check that passed, when the
+      # restore found no entry for the lock files.
+      - name: Save the OpenTofu providers
+        if: ${{ !cancelled() && github.event_name == 'push' && steps.infra-check.outcome == 'success' && steps.providers.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: target/tofu/plugin-cache
+          key: opentofu-providers-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('infra/bootstrap/.terraform.lock.hcl', 'infra/staging/.terraform.lock.hcl') }}
 
   test:
     runs-on: ubuntu-latest
