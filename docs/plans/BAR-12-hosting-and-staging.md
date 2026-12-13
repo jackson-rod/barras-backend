@@ -169,7 +169,7 @@ A decision made during the work that changes what the spec says is numbered here
 - **`just infra-check`:**
   - `tofu fmt -check`, then `tofu init -backend=false` and `tofu validate` on both roots.
   - A check that `infra/` never names `cluster_name` (spec §3.6).
-  - It joins `just verify` after `hakari-check`, and CI's `checks` job with the provider cached.
+  - It joins `just verify` after `deny`, and CI's `checks` job, with the providers cached, after the pull request text: `tofu validate` starts the providers the lock files pin, code the change chooses, so it follows the checks that read the workspace before any such code runs.
   - Its time goes in the pull request.
 - Commits: `feat(BAR-12): describe the bootstrap of the aws account`, `feat(BAR-12): describe staging in opentofu`, `ci(BAR-12): check the infrastructure code`.
 
