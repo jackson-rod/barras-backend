@@ -48,6 +48,8 @@ impl AccessTokens {
         let mut validation = Validation::new(Algorithm::EdDSA);
         // The expiry is checked against the `now` the caller gives, not the system's clock.
         validation.validate_exp = false;
+        // No check reads it while both time checks are off; set so that turning one on never brings
+        // the library's default of 60 seconds.
         validation.leeway = 0;
         validation.set_issuer(&[ISSUER]);
         validation.set_audience(&[AUDIENCE]);

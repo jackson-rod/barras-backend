@@ -429,7 +429,7 @@ pub struct FakeSecrets {
 
 impl FakeSecrets {
     fn next(&self) -> u64 {
-        self.drawn.fetch_add(1, Ordering::SeqCst) + 1
+        self.drawn.fetch_add(1, Ordering::SeqCst)
     }
 }
 
