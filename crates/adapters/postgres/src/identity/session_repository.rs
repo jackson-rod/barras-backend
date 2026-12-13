@@ -138,37 +138,59 @@ async fn write(
     now: OffsetDateTime,
 ) -> Result<(), IdentityError> {
     match rotation {
-        Rotation::Rotate => {
-            // The successor's row comes first: the presented row's `replaced_by` refers to it.
-            insert_token(connection, replacement, session, now).await?;
-            sqlx::query!(
-                "UPDATE barras.refresh_tokens SET replaced_at = $2, replaced_by = $3 \
-                 WHERE sha256 = $1",
-                presented.as_bytes().as_slice(),
-                now,
-                replacement.as_bytes().as_slice(),
-            )
-            .execute(&mut *connection)
-            .await
-            .map_err(database)?;
-        }
+        Rotation::Rotate => replace(connection, presented, replacement, session, now).await?,
         Rotation::RotateAgain => {
-            // Retired: replaced, by no token. The presented row keeps its successor, so the
-            // next time it is presented, its grace is spent.
-            sqlx::query!(
-                "UPDATE barras.refresh_tokens SET replaced_at = $2 WHERE sha256 = \
-                 (SELECT replaced_by FROM barras.refresh_tokens WHERE sha256 = $1)",
-                presented.as_bytes().as_slice(),
-                now,
-            )
-            .execute(&mut *connection)
-            .await
-            .map_err(database)?;
-            insert_token(connection, replacement, session, now).await?;
+            replace_again(connection, presented, replacement, session, now).await?;
         }
         Rotation::Revoke(revocation) => revoke(connection, session, revocation, now).await?,
         Rotation::Refuse(_) => {}
     }
+    Ok(())
+}
+
+/// Replaces the live `presented` with `replacement`.
+async fn replace(
+    connection: &mut PgConnection,
+    presented: TokenHash,
+    replacement: TokenHash,
+    session: Uuid,
+    now: OffsetDateTime,
+) -> Result<(), IdentityError> {
+    // The successor's row comes first: the presented row's `replaced_by` refers to it.
+    insert_token(connection, replacement, session, now).await?;
+    sqlx::query!(
+        "UPDATE barras.refresh_tokens SET replaced_at = $2, replaced_by = $3 \
+         WHERE sha256 = $1",
+        presented.as_bytes().as_slice(),
+        now,
+        replacement.as_bytes().as_slice(),
+    )
+    .execute(&mut *connection)
+    .await
+    .map_err(database)?;
+    Ok(())
+}
+
+/// Replaces `presented` once more, its answer lost, and retires the successor it was given.
+async fn replace_again(
+    connection: &mut PgConnection,
+    presented: TokenHash,
+    replacement: TokenHash,
+    session: Uuid,
+    now: OffsetDateTime,
+) -> Result<(), IdentityError> {
+    // Retired: replaced, by no token. The presented row keeps its successor, so the
+    // next time it is presented, its grace is spent.
+    sqlx::query!(
+        "UPDATE barras.refresh_tokens SET replaced_at = $2 WHERE sha256 = \
+         (SELECT replaced_by FROM barras.refresh_tokens WHERE sha256 = $1)",
+        presented.as_bytes().as_slice(),
+        now,
+    )
+    .execute(&mut *connection)
+    .await
+    .map_err(database)?;
+    insert_token(connection, replacement, session, now).await?;
     Ok(())
 }
 
@@ -390,6 +412,24 @@ mod tests {
             assert_eq!(
                 PresentedToken::try_from(TokenRow::from(state)).unwrap(),
                 state
+            );
+        }
+    }
+
+    #[test]
+    fn a_token_without_a_successor_writes_its_successor_unused_as_the_left_join_reads_it() {
+        // No successor's row joins, so `successor.replaced_at IS NULL` reads true.
+        for (state, replaced_at) in [
+            (PresentedToken::Live, None),
+            (PresentedToken::Retired, Some(OffsetDateTime::UNIX_EPOCH)),
+        ] {
+            assert_eq!(
+                TokenRow::from(state),
+                TokenRow {
+                    replaced_at,
+                    replaced: false,
+                    successor_unused: true,
+                }
             );
         }
     }
