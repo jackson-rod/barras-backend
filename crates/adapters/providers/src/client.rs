@@ -2,8 +2,9 @@
 //! attempts, its metrics and its limit on a body.
 
 use std::error::Error as StdError;
+use std::net::IpAddr;
 use std::sync::Arc;
-use std::time::{Duration, Instant, SystemTime};
+use std::time::{Duration, SystemTime};
 
 use reqwest::{Client, Response, redirect};
 use rustls::ClientConfig;
@@ -141,11 +142,7 @@ impl ProviderClient {
         url: &Url,
         decode: fn(&[u8]) -> Result<T, Cause>,
     ) -> Result<T, ProviderError> {
-        let started = Instant::now();
-        let result = self.exchange(url, decode).await;
-        self.series
-            .observe(result.as_ref().err(), started.elapsed());
-        result
+        self.series.time(self.exchange(url, decode)).await
     }
 
     async fn exchange<T>(
@@ -252,15 +249,29 @@ fn tls_configuration() -> Result<ClientConfig, rustls::Error> {
     Ok(configuration)
 }
 
-/// Whether a request may go to `url`: an `https` URL, or an `http` one whose host is loopback
-/// (`127.0.0.0/8`, `::1` or `localhost`), as a recorded source's is.
+/// Whether a request may go to `url`: an `https` URL, or an `http` one whose host is loopback, as a
+/// recorded source's is.
 pub(crate) fn is_allowed_origin(url: &Url) -> bool {
     match (url.scheme(), url.host()) {
         ("https", Some(_)) => true,
-        ("http", Some(Host::Ipv4(address))) => address.is_loopback(),
-        ("http", Some(Host::Ipv6(address))) => address.is_loopback(),
-        ("http", Some(Host::Domain(domain))) => domain == "localhost",
+        ("http", Some(host)) => is_loopback(host),
         _ => false,
+    }
+}
+
+/// Whether `host` is the machine itself: `127.0.0.0/8`, `::1` or `localhost`, in any case. Under a
+/// scheme the URL standard does not know, as `smtp`, an IPv4 address comes as a name, so a name
+/// that reads as an address counts as that address.
+pub(crate) fn is_loopback(host: Host<&str>) -> bool {
+    match host {
+        Host::Ipv4(address) => address.is_loopback(),
+        Host::Ipv6(address) => address.is_loopback(),
+        Host::Domain(name) => {
+            name.eq_ignore_ascii_case("localhost")
+                || name
+                    .parse::<IpAddr>()
+                    .is_ok_and(|address| address.is_loopback())
+        }
     }
 }
 

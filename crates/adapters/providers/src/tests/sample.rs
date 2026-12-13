@@ -6,9 +6,10 @@
 use std::time::{Duration, Instant};
 
 use barras_testkit::{RecordedSource, closed_port};
-use prometheus::{Encoder as _, Registry, TextEncoder};
+use prometheus::Registry;
 use url::Url;
 
+use super::attempts;
 use crate::sample::{SampleDocument, SampleItem, SampleProvider};
 use crate::{ClientSettings, ProviderError, ProviderMetrics, UserAgent};
 
@@ -44,25 +45,6 @@ fn recorded_document() -> SampleDocument {
     }
 }
 
-/// Each outcome under which the sample's attempts were counted, with its count, as
-/// `<outcome> <count>`.
-fn attempts(registry: &Registry) -> Vec<String> {
-    let mut text = Vec::new();
-    TextEncoder::new()
-        .encode(&registry.gather(), &mut text)
-        .unwrap();
-    let mut counted: Vec<String> = String::from_utf8(text)
-        .unwrap()
-        .lines()
-        .filter_map(|line| line.strip_prefix("provider_requests_total{outcome=\""))
-        .filter_map(|line| line.split_once("\",provider=\"sample\"} "))
-        .filter(|(_, count)| *count != "0")
-        .map(|(outcome, count)| format!("{outcome} {count}"))
-        .collect();
-    counted.sort();
-    counted
-}
-
 #[tokio::test]
 async fn the_recorded_document_is_read() {
     let source = recorded("success").await;
@@ -74,7 +56,7 @@ async fn the_recorded_document_is_read() {
         .unwrap();
 
     assert_eq!(document, recorded_document());
-    assert_eq!(attempts(&registry), ["succeeded 1"]);
+    assert_eq!(attempts(&registry, "sample"), ["succeeded 1"]);
 }
 
 #[tokio::test]
@@ -88,7 +70,10 @@ async fn a_5xx_is_asked_again_and_the_success_after_it_read() {
         .unwrap();
 
     assert_eq!(document, recorded_document());
-    assert_eq!(attempts(&registry), ["succeeded 1", "unavailable 1"]);
+    assert_eq!(
+        attempts(&registry, "sample"),
+        ["succeeded 1", "unavailable 1"]
+    );
 }
 
 #[tokio::test]
@@ -102,7 +87,10 @@ async fn a_429_is_asked_again_once_its_retry_after_has_passed() {
 
     assert!(started.elapsed() >= Duration::from_secs(1));
     assert_eq!(document, recorded_document());
-    assert_eq!(attempts(&registry), ["rate_limited 1", "succeeded 1"]);
+    assert_eq!(
+        attempts(&registry, "sample"),
+        ["rate_limited 1", "succeeded 1"]
+    );
 }
 
 #[tokio::test]
@@ -120,7 +108,7 @@ async fn a_429_asking_more_than_30_seconds_answers_rate_limited_with_its_wait_at
         error,
         ProviderError::RateLimited { retry_after: Some(wait) } if wait == Duration::from_secs(120)
     ));
-    assert_eq!(attempts(&registry), ["rate_limited 1"]);
+    assert_eq!(attempts(&registry, "sample"), ["rate_limited 1"]);
 }
 
 #[tokio::test]
@@ -138,7 +126,7 @@ async fn a_source_slower_than_the_request_timeout_gives_a_timeout_after_three_at
         .unwrap_err();
 
     assert_eq!(error.code(), "PROVIDER_TIMEOUT");
-    assert_eq!(attempts(&registry), ["timeout 3"]);
+    assert_eq!(attempts(&registry, "sample"), ["timeout 3"]);
 }
 
 #[tokio::test]
@@ -152,7 +140,7 @@ async fn a_body_that_is_not_the_document_gives_an_unexpected_response_at_once() 
         .unwrap_err();
 
     assert_eq!(error.code(), "PROVIDER_UNEXPECTED_RESPONSE");
-    assert_eq!(attempts(&registry), ["unexpected_response 1"]);
+    assert_eq!(attempts(&registry, "sample"), ["unexpected_response 1"]);
 }
 
 #[tokio::test]
@@ -167,7 +155,7 @@ async fn a_4xx_gives_a_rejection_with_its_status_at_once() {
 
     assert_eq!(error.code(), "PROVIDER_REJECTED");
     assert!(matches!(error, ProviderError::Rejected { status: 404 }));
-    assert_eq!(attempts(&registry), ["rejected 1"]);
+    assert_eq!(attempts(&registry, "sample"), ["rejected 1"]);
 }
 
 #[tokio::test]
@@ -181,5 +169,5 @@ async fn a_source_that_refuses_the_connection_is_unavailable_after_three_attempt
         .unwrap_err();
 
     assert_eq!(error.code(), "PROVIDER_UNAVAILABLE");
-    assert_eq!(attempts(&registry), ["unavailable 3"]);
+    assert_eq!(attempts(&registry, "sample"), ["unavailable 3"]);
 }
