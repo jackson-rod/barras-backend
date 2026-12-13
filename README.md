@@ -63,7 +63,7 @@ With the values of `.env.example`, `barras-api` listens on two addresses:
 - A checkout from before the database: run `just setup` again, which installs sqlx-cli; add the three `API_DATABASE_*` variables of `.env.example` to your `.env`, since `barras-api` refuses to start without them; then `just db-up`.
 - A Postgres of your own instead, such as a native one: point `API_DATABASE_URL`, `API_DATABASE_READ_URL` and `INGEST_DATABASE_URL` at it. `just db-seed` and `just db-reset` change a database only when `APP_ENV` is `local`, the database is on this machine, and its server started with `cluster_name = 'barras-local'`: add that line to its `postgresql.conf`, then restart it. A port of this machine can lead to another machine, so they refuse any other server.
 - A `.env` from before the job runner: add `INGEST_DATABASE_URL` and `INGEST_DATABASE_POOL_SIZE` of `.env.example` to it. Without them `barras-ingest` refuses to start, naming each, and so `just dev-ingest` serves nothing. Then run `just db-deploy`, which creates the table of the runs, `ingest_runs`: `barras-ingest` applies no migration itself.
-- Seeds are local development data. There is none until BAR-15 adds a demo user, so `just db-reset` applies only the migrations.
+- Seeds are local development data, such as the demo user, `demo@barras.test`, who signs in with an email code and has accepted the consent. `just db-reset` applies them after the migrations, and `just db-seed` again on a database that has them.
 
 ## The local Valkey
 
@@ -72,6 +72,13 @@ With the values of `.env.example`, `barras-api` listens on two addresses:
 - `just dev` serves while Valkey is down too: `GET /api/v1/health` then answers `degraded`, the internal `GET /health` says why, and the realtime gateway closes each new socket with 1013 until Valkey is back.
 - A `.env` from before Valkey: add `API_VALKEY_URL` of `.env.example` to it. Without it `barras-api` refuses to start, naming the variable, and so `just dev` serves nothing. Then run `just db-up`, which starts Valkey too.
 - A `.env` from before the proxy count: add `API_PROXY_HOPS` of `.env.example` to it, `0` on a developer machine, where no proxy stands in front of `barras-api`. Without it `barras-api` refuses to start, naming the variable.
+
+## The local mail server
+
+- The local mail server is the `mailpit` service of `compose.yaml`: Mailpit in Docker, which receives every email `barras-api` sends locally, the email codes among them, and delivers none. Its SMTP server is on `127.0.0.1:1027`, as `API_SMTP_URL` of `.env.example` says, and its web UI, where you read each email, on `http://127.0.0.1:8027`. It keeps nothing on disk.
+- `just db-up` starts it beside Postgres and Valkey; `just db-down` stops it. While it is down, `barras-api` still serves, and a code request is answered but its email is not sent: the log says `a code email was not sent`.
+- To sign in locally as the demo user: `GET /api/v1/consent` gives the consent's `version`; `POST /api/v1/auth/email/code` with `{"email":"demo@barras.test","consentVersion":…}` sends the code; read it in Mailpit's web UI; `POST /api/v1/auth/email/verify` with `{"email":"demo@barras.test","code":…}` answers the session, whose `accessToken` goes in `Authorization: Bearer …` for `GET /api/v1/me`.
+- A `.env` from before email code sign-in: add `API_ACCESS_TOKEN_KEYS`, `API_HMAC_KEY`, `API_SMTP_URL` and `API_EMAIL_FROM` of `.env.example` to it. Without them `barras-api` refuses to start, naming each. The keys of `.env.example` are public: they serve `APP_ENV=local` alone, and `barras-api` refuses them in any other.
 
 ## Everyday commands
 

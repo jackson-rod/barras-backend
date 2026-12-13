@@ -151,7 +151,7 @@ curl --silent "https://$TF_VAR_api_host/api/v1/health"
 
 Once both tasks are up, readiness answers 200, with `ok` as its `data.status`.
 
-From here on, every apply of `staging/` sets two variables:
+From here on, every apply of `staging/` sets the three variables of step 3 that stay the same from one apply to the next, `TF_VAR_api_host`, `TF_VAR_email_from` and `TF_VAR_smtp_url`, the last again with `read -rs` in a new shell, and two more:
 
 - `TF_VAR_desired_tasks=1`. The default, 0, scales both services to zero, which is also how to stop staging's Fargate cost while it is unused.
 - `TF_VAR_image_tag`: the commit staging runs, whose images are in ECR.

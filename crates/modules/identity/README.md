@@ -7,7 +7,24 @@ come in BAR-16 and BAR-95; the permissions in BAR-17.
 
 ## Routes
 
-None yet: the HTTP adapter adds them in BAR-15, as the BAR-14 spec §3.11 lists them.
+The HTTP adapter serves them, in `crates/adapters/http/src/identity/`, as the BAR-14 spec §3.11
+lists them; `openapi.json` holds their bodies and answers. Each handler calls one use case. A
+signed-in route sits behind the bearer guard, which answers 401 `UNAUTHENTICATED` or
+`TOKEN_EXPIRED` before the handler runs; its use case takes the user of the accepted token.
+
+| Route | Access | Use case | Error codes |
+| --- | --- | --- | --- |
+| `GET /api/v1/consent` | public | `GetConsent` | `IDENTITY_UNAVAILABLE` |
+| `POST /api/v1/auth/email/code` | public | `RequestEmailCode` | `CONSENT_OUTDATED`, `IDENTITY_UNAVAILABLE`, `RATE_LIMITED`, `SIGN_IN_UNAVAILABLE`, `VALIDATION_FAILED` |
+| `POST /api/v1/auth/email/verify` | public | `VerifyEmailCode` | `CODE_EXPIRED`, `CODE_INVALID`, `CONSENT_OUTDATED`, `IDENTITY_UNAVAILABLE`, `RATE_LIMITED`, `SIGN_IN_UNAVAILABLE`, `VALIDATION_FAILED` |
+| `POST /api/v1/auth/refresh` | public | `RefreshSession` | `IDENTITY_UNAVAILABLE`, `SESSION_ENDED`, `VALIDATION_FAILED` |
+| `POST /api/v1/auth/sign-out` | public | `SignOut` | `IDENTITY_UNAVAILABLE`, `VALIDATION_FAILED` |
+| `GET /api/v1/me` | signed in | `GetMe` | `IDENTITY_UNAVAILABLE`, `TOKEN_EXPIRED`, `UNAUTHENTICATED` |
+| `POST /api/v1/me/consent` | signed in | `AcceptConsent` | `CONSENT_OUTDATED`, `IDENTITY_UNAVAILABLE`, `TOKEN_EXPIRED`, `UNAUTHENTICATED`, `VALIDATION_FAILED` |
+
+`barras-api` wires the ports in `apps/api/src/identity.rs`: Postgres, Valkey, the crypto adapter,
+and the email queue of `apps/api/src/mail_queue.rs`, which one worker drains through the mail
+server.
 
 ## Use cases
 
