@@ -40,7 +40,9 @@ mod tests {
     #[async_trait]
     impl ExampleSource for FixedSource {
         async fn text(&self) -> Result<String, IdentityError> {
-            self.0.map(str::to_owned).ok_or(IdentityError::Unavailable)
+            self.0
+                .map(str::to_owned)
+                .ok_or_else(|| IdentityError::Unavailable("no text".into()))
         }
     }
 

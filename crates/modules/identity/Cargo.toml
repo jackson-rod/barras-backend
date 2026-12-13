@@ -9,6 +9,7 @@ publish.workspace = true
 async-trait.workspace = true
 barras-kernel.workspace = true
 thiserror.workspace = true
+time.workspace = true
 workspace-hack.workspace = true
 
 [dev-dependencies]

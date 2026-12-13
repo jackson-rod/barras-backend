@@ -143,6 +143,19 @@ R18. **`smtp://` on a loopback host upgrades when it can.**
 - So such a URL takes lettre's `Tls::Opportunistic`: STARTTLS, verified as any other, when the server offers it; plaintext when it does not, as local Mailpit. A certificate refused during the upgrade fails the send; it never falls back to plaintext (`src/executor.rs:159-165` of lettre 0.11.26).
 - Every other `smtp://` URL takes `Tls::Required`, and `smtps://` takes `Tls::Wrapper`, as spec line 97 says. Plaintext stays on loopback alone.
 
+R19. **A constructor's error is its own, with no code.**
+- ADR-0006 binds use cases and ports to `Result<T, <Module>Error>` (`docs/adr/0006-errors-as-typed-results.md:14`). The module anatomy asks only that a constructor return `Result` (`docs/standards/module-anatomy.md:20`).
+- So each domain type's constructor returns a small error of its own: `EmailAddressError`, `NotACode`, `NotAConsentVersion` and `NotARefreshToken`. Its message names the rule broken, never the input, and it has no code or kind. The DTO's garde rule turns it into a field's 422 `VALIDATION_FAILED` (Task 19), and `IdentityError` keeps the seven failures of a use case.
+- ADR-0039 records the pattern.
+
+R20. **The grace happens once.**
+- §3.5 rotates once more a token presented again within 30 seconds of its rotation, while its successor has never been presented (spec line 124). If that successor stayed live, a thief who presented the old token first would hold one live token and the person's app another.
+- So `RotateAgain` retires the unused successor: its `replaced_at` is set, its `replaced_by` stays null, and the presented token's `replaced_by` is not changed. Presented again, the old token finds its successor used and is a reuse; the retired one is a reuse too, and earns no grace of its own (`PresentedToken::Retired`).
+- `decide` takes the session's lifetimes, which the store's `rotate` passes (Task 5). `Session::ended` gives the first end: revoked, then absolute, then idle. An end is reached at its very instant, and an end past the last time `time` can hold never comes.
+
+R21. **An address is visible ASCII alone.**
+- §3.2 said "ASCII alone", which lets in a space and a control character such as a line break. An address goes into an email's headers (§3.3), so the domain refuses both, and §3.2 now says so (spec line 83).
+
 ## Settled points
 
 D1 answers spec line 363. D2 and D3 name what R2 and R6 leave open. D4 records the check of the new dependencies. D2, R1 and R18 amend the approved spec, and PR 1's description lists them.
@@ -224,19 +237,19 @@ Two throwaway crates outside the workspace ran on 2026-12-13, on Rust 1.100.0. T
   - **Proves:** the generator's output passes `check-structure`, `check-arch`, `hakari-check` and `test-cov` on the real workspace.
   - The example's tests hold the crate at 95% or more under `test-cov`.
   - **Commit:** `feat(BAR-15): generate the identity module`.
-- **Then the domain.** The generator gave the module `barras-kernel`, `thiserror` and `async-trait`. It now takes `time` and `uuid`, then `just hakari` runs. `SessionId` is made with the kernel's exported `define_id!` (`crates/kernel/src/id.rs:19-58`), as `UserId` is. One type per file goes under `crates/modules/identity/src/domain/`, each with its constructor returning `Result` and its tests inline (`#[cfg(test)]`, which `check-structure` requires):
+- **Then the domain.** The generator gave the module `barras-kernel`, `thiserror` and `async-trait`. It now takes `time`, then `just hakari` runs: `define_id!` brings its own UUID, so the module takes no `uuid`. `SessionId` is made with the kernel's exported `define_id!` (`crates/kernel/src/id.rs:19-58`), as `UserId` is. One type per file goes under `crates/modules/identity/src/domain/`, each with its constructor returning `Result` and its tests inline (`#[cfg(test)]`, which `check-structure` requires):
 
 | File | Type | What it owns |
 | --- | --- | --- |
-| `email_address.rs` | `EmailAddress` | The canonical form of §3.2. `parse` trims, lower-cases, then refuses: non-ASCII, over 254 characters, not exactly one `@`, an empty local part, a domain without a dot. Its error names no input. |
-| `code.rs` | `Code` | Six ASCII digits. `parse` refuses anything else. `Debug` prints `Code(******)`. |
-| `consent.rs` | `ConsentVersion`, `Consent` | A version name, 1 to 32 characters of `a-z 0-9 . -`, and a published version with its text and time. |
+| `email_address.rs` | `EmailAddress`, `EmailAddressError` | The canonical form of §3.2. `parse` trims, then refuses: a character that is not visible ASCII, over 254 characters, not exactly one `@`, an empty local part, a domain without a dot; then lower-cases. Its error names the rule, never the input (R19). |
+| `code.rs` | `Code`, `NotACode` | Six ASCII digits. `parse` refuses anything else. `Debug` prints `Code(******)`. `Code::LIFETIME` (10 minutes) and `Code::MAX_ATTEMPTS` (5) live here. |
+| `consent.rs` | `ConsentVersion`, `NotAConsentVersion`, `Consent` | A version name, 1 to 32 characters of `a-z 0-9 . -`, and a published version with its text and time. |
 | `digests.rs` | `AddressDigest`, `CodeDigest`, `TokenHash` | 32 bytes each, opaque. `TokenHash` is the SHA-256 of the refresh token's text, as sent. |
-| `refresh_token.rs` | `RefreshToken` | 43 characters of base64url without padding: the 32 bytes of §3.5. `Debug` prints no value. |
-| `session.rs` | `SessionId` (UUID v7), `Session`, `SessionLifetimes` | 30 days idle, 90 days absolute. `ended_at(created, last_used)` gives the first end. |
-| `rotation.rs` | `RefreshState`, `Rotation`, `fn decide(state, now) -> Rotation` | §3.5: `Rotate`, `RotateAgain` (the 30-second grace, while the successor was never presented), `Revoke(Reuse)`, or `Refuse(Idle, Absolute, Revoked)`. Pure: no port. |
+| `refresh_token.rs` | `RefreshToken`, `NotARefreshToken` | 43 characters of base64url without padding: the 32 bytes of §3.5. `Debug` prints no value. |
+| `session.rs` | `SessionId` (UUID v7), `Session`, `SessionLifetimes`, `Ended`, `Revocation` | 30 days idle, 90 days absolute. `Session::ended(lifetimes, now)` gives the first end, `Revoked`, `Absolute` or `Idle` (R20). |
+| `rotation.rs` | `RefreshState`, `PresentedToken`, `Rotation`, `fn decide(state, lifetimes, now) -> Rotation` | §3.5: `Rotate`, `RotateAgain` (the 30-second grace, while the successor was never presented, once: R20), `Revoke(Reuse)`, or `Refuse(Idle, Absolute, Revoked)`. Pure: no port. |
 | `code_email.rs` | `CodeEmail` | The address, the code, its lifetime, and the Spanish subject and text of §3.3. The code is in the text alone. |
-| `sign_in.rs` | `SignedIn`, `Me` | The outputs of §3.11, in domain types. |
+| `sign_in.rs` | `SignedIn`, `Me`, `IssuedToken` | The outputs of §3.11, in domain types. `Debug` prints neither token. |
 | `errors.rs` | `IdentityError` | One variant per failure, in the table below. |
 
   - **`IdentityError`** has these variants:
@@ -342,7 +355,7 @@ Two throwaway crates outside the workspace ran on 2026-12-13, on Rust 1.100.0. T
 ## Task 7: ADR-0039 and the docs of PR 1
 
 - **Files:**
-  - `docs/adr/0039-<title>.md`, with `Status: Proposed`. It records §3.1, §3.2, §3.4 to §3.7 and §3.9 to §3.14, and R14's pattern for atomic steps.
+  - `docs/adr/0039-<title>.md`, with `Status: Proposed`. It records §3.1, §3.2, §3.4 to §3.7 and §3.9 to §3.14, and R14's pattern for atomic steps, and R19's for a constructor's error.
   - Its row in `docs/adr/README.md`.
   - `crates/modules/identity/README.md`: its use cases and ports. Its routes and tables come in PRs 2 and 4.
   - `docs/glossary.md`: session, refresh token, ID token, nonce, account linking (§8).
