@@ -51,3 +51,4 @@ Date: 2026-11-17
 - Readiness can be up to a second behind, plus the length of a run: a database that has just gone down still reads as up until the next run.
 - `HealthProbe::new` takes any text as a probe's error, so review holds a probe added later to a fixed set.
 - ADR-0028 and ADR-0029 keep their Decisions; each points here.
+- Pointer: ADR-0037 puts an AWS Application Load Balancer in front of `barras-api`, which, as BAR-12's research found, reads each request's head before it opens a connection to a task, so a client slow to send its head waits there, before this layer's 5 seconds start. Staging is to confirm it; if heads reach the binary slowly, a header-read timeout moves into the server, through a new ADR. Its deregistration delay, 10 seconds, is above the 5 seconds a request has (ADR-0037).
