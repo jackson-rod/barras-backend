@@ -186,36 +186,39 @@ fn attempt_of(answer: Value) -> Result<Attempt, ValkeyError> {
         ));
     };
     let mut parts = parts.into_iter();
-    let kind = String::from_redis_value(
-        parts
-            .next()
-            .ok_or_else(|| ValkeyError::unreadable("the attempt answered an empty list"))?,
-    )?;
-    let attempt = match (kind.as_str(), parts.next()) {
-        ("none", None) => Attempt::NoChallenge,
-        ("signed", Some(consent)) => Attempt::Signed(
-            ConsentVersion::parse(&String::from_redis_value(consent)?).map_err(|_| {
-                ValkeyError::unreadable("a challenge's consent is not a consent version")
-            })?,
-        ),
-        ("wrong", Some(left)) => Attempt::Wrong {
-            attempts_left: u32::from_redis_value(left)?,
-        },
-        ("locked", Some(left)) => Attempt::Locked {
-            retry_after: std::time::Duration::from_millis(u64::from_redis_value(left)?),
-        },
-        _ => {
-            return Err(ValkeyError::unreadable(
-                "the attempt answered an unknown kind",
-            ));
-        }
-    };
+    let kind = parts
+        .next()
+        .ok_or_else(|| ValkeyError::unreadable("the attempt answered an empty list"))?;
+    let attempt = attempt_named(&String::from_redis_value(kind)?, parts.next())?;
     if parts.next().is_some() {
         return Err(ValkeyError::unreadable(
             "the attempt answered a list of another length",
         ));
     }
     Ok(attempt)
+}
+
+/// The attempt of the kind the script named, with the value that follows it, if any.
+fn attempt_named(kind: &str, value: Option<Value>) -> Result<Attempt, ValkeyError> {
+    match (kind, value) {
+        ("none", None) => Ok(Attempt::NoChallenge),
+        ("signed", Some(consent)) => consent_of(consent).map(Attempt::Signed),
+        ("wrong", Some(left)) => Ok(Attempt::Wrong {
+            attempts_left: u32::from_redis_value(left)?,
+        }),
+        ("locked", Some(left)) => Ok(Attempt::Locked {
+            retry_after: std::time::Duration::from_millis(u64::from_redis_value(left)?),
+        }),
+        _ => Err(ValkeyError::unreadable(
+            "the attempt answered an unknown kind",
+        )),
+    }
+}
+
+/// The consent version a challenge was stored with.
+fn consent_of(value: Value) -> Result<ConsentVersion, ValkeyError> {
+    ConsentVersion::parse(&String::from_redis_value(value)?)
+        .map_err(|_| ValkeyError::unreadable("a challenge's consent is not a consent version"))
 }
 
 #[cfg(test)]

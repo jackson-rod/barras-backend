@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT presented.replaced_at,\n                      presented.replaced_by IS NOT NULL AS \"replaced!\",\n                      successor.replaced_at IS NULL AS \"successor_unused!\"\n               FROM barras.refresh_tokens presented\n               LEFT JOIN barras.refresh_tokens successor\n                 ON successor.sha256 = presented.replaced_by\n               WHERE presented.sha256 = $1",
+  "query": "SELECT presented.replaced_at,\n                  presented.replaced_by IS NOT NULL AS \"replaced!\",\n                  successor.replaced_at IS NULL AS \"successor_unused!\"\n           FROM barras.refresh_tokens presented\n           LEFT JOIN barras.refresh_tokens successor\n             ON successor.sha256 = presented.replaced_by\n           WHERE presented.sha256 = $1",
   "describe": {
     "columns": [
       {
@@ -38,5 +38,5 @@
       null
     ]
   },
-  "hash": "53063ec0e44fb3f4bb12a6db287d01b7c7eb98568d2bdb7f5b82cf2e281f50dd"
+  "hash": "b61c43357ce9edc129f76ce2347b8b6cdec91326cd5ccef648c5a5566d2c2a2b"
 }

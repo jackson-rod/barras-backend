@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id, user_id, created_at, last_used_at, revoked_at IS NOT NULL AS \"revoked!\"\n               FROM barras.sessions\n               WHERE id = (SELECT session_id FROM barras.refresh_tokens WHERE sha256 = $1)\n               FOR UPDATE",
+  "query": "SELECT id, user_id, created_at, last_used_at, revoked_at IS NOT NULL AS \"revoked!\"\n           FROM barras.sessions\n           WHERE id = (SELECT session_id FROM barras.refresh_tokens WHERE sha256 = $1)\n           FOR UPDATE",
   "describe": {
     "columns": [
       {
@@ -67,5 +67,5 @@
       null
     ]
   },
-  "hash": "99f34153a31ad5eb6ebcf8092e18cc66ad8a524d4ac5bcc1ecb3d33e3b28f671"
+  "hash": "ab8119672d818707f2f86e219394554346a82a1b7006acead93ccb2afc177dbb"
 }

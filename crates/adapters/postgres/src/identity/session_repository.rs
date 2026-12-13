@@ -2,6 +2,7 @@
 //! refresh is one transaction under its session's lock, decided by `rotation::decide`.
 
 use async_trait::async_trait;
+use barras_identity::domain::account::Account;
 use barras_identity::domain::digests::TokenHash;
 use barras_identity::domain::errors::IdentityError;
 use barras_identity::domain::rotation::{self, PresentedToken, RefreshState, Rotation};
@@ -40,93 +41,30 @@ impl SessionStore for SessionRepository {
         lifetimes: SessionLifetimes,
     ) -> Result<Option<Rotated>, IdentityError> {
         let mut transaction = self.pool.begin().await.map_err(database)?;
-        let session = sqlx::query_as!(
-            SessionRow,
-            r#"SELECT id, user_id, created_at, last_used_at, revoked_at IS NOT NULL AS "revoked!"
-               FROM barras.sessions
-               WHERE id = (SELECT session_id FROM barras.refresh_tokens WHERE sha256 = $1)
-               FOR UPDATE"#,
-            presented.as_bytes().as_slice(),
-        )
-        .fetch_optional(&mut *transaction)
-        .await
-        .map_err(database)?;
-        let Some(session) = session.map(Session::from) else {
+        let Some(state) = locked_state(&mut transaction, presented).await? else {
             return Ok(None);
         };
-        // The tokens are read by a statement of their own, once the lock is held: under READ
-        // COMMITTED it sees what a rotation of the same session committed while this one waited,
-        // which a read joined to the lock's statement would not.
-        let token = sqlx::query_as!(
-            TokenRow,
-            r#"SELECT presented.replaced_at,
-                      presented.replaced_by IS NOT NULL AS "replaced!",
-                      successor.replaced_at IS NULL AS "successor_unused!"
-               FROM barras.refresh_tokens presented
-               LEFT JOIN barras.refresh_tokens successor
-                 ON successor.sha256 = presented.replaced_by
-               WHERE presented.sha256 = $1"#,
-            presented.as_bytes().as_slice(),
-        )
-        .fetch_one(&mut *transaction)
-        .await
-        .map_err(database)?;
-        let state = RefreshState {
-            session,
-            token: PresentedToken::try_from(token)?,
-        };
-        let session = state.session.id.as_uuid();
-        match rotation::decide(&state, lifetimes, now) {
-            Rotation::Rotate => {
-                // The successor's row comes first: the presented row's `replaced_by` refers to it.
-                insert_token(&mut transaction, replacement, session, now).await?;
-                sqlx::query!(
-                    "UPDATE barras.refresh_tokens SET replaced_at = $2, replaced_by = $3 \
-                     WHERE sha256 = $1",
-                    presented.as_bytes().as_slice(),
-                    now,
-                    replacement.as_bytes().as_slice(),
-                )
-                .execute(&mut *transaction)
-                .await
-                .map_err(database)?;
-            }
-            Rotation::RotateAgain => {
-                // Retired: replaced, by no token. The presented row keeps its successor, so the
-                // next time it is presented, its grace is spent.
-                sqlx::query!(
-                    "UPDATE barras.refresh_tokens SET replaced_at = $2 WHERE sha256 = \
-                     (SELECT replaced_by FROM barras.refresh_tokens WHERE sha256 = $1)",
-                    presented.as_bytes().as_slice(),
-                    now,
-                )
-                .execute(&mut *transaction)
-                .await
-                .map_err(database)?;
-                insert_token(&mut transaction, replacement, session, now).await?;
-            }
-            Rotation::Revoke(revocation) => {
-                revoke(&mut transaction, session, revocation, now).await?;
-                transaction.commit().await.map_err(database)?;
-                return Ok(None);
-            }
-            // Dropped, the transaction rolls back: a refusal writes nothing.
-            Rotation::Refuse(_) => return Ok(None),
-        }
-        sqlx::query!(
-            "UPDATE barras.sessions SET last_used_at = $2 WHERE id = $1",
-            session,
+        let rotation = rotation::decide(&state, lifetimes, now);
+        let session = state.session.id;
+        write(
+            &mut transaction,
+            rotation,
+            presented,
+            replacement,
+            session.as_uuid(),
             now,
         )
-        .execute(&mut *transaction)
-        .await
-        .map_err(database)?;
-        let account = read_account(&mut transaction, state.session.user.as_uuid()).await?;
+        .await?;
+        let rotated = match rotation {
+            Rotation::Rotate | Rotation::RotateAgain => Some(Rotated {
+                session,
+                account: used(&mut transaction, &state.session, now).await?,
+            }),
+            // A refusal wrote nothing, so its commit only releases the lock.
+            Rotation::Revoke(_) | Rotation::Refuse(_) => None,
+        };
         transaction.commit().await.map_err(database)?;
-        Ok(Some(Rotated {
-            session: state.session.id,
-            account,
-        }))
+        Ok(rotated)
     }
 
     async fn end(&self, token: TokenHash, now: OffsetDateTime) -> Result<(), IdentityError> {
@@ -144,6 +82,111 @@ impl SessionStore for SessionRepository {
         .map_err(database)?;
         Ok(())
     }
+}
+
+/// The state of the session that `presented` belongs to, read under the session's lock; `None`
+/// when no session has that token.
+async fn locked_state(
+    connection: &mut PgConnection,
+    presented: TokenHash,
+) -> Result<Option<RefreshState>, IdentityError> {
+    let session = sqlx::query_as!(
+        SessionRow,
+        r#"SELECT id, user_id, created_at, last_used_at, revoked_at IS NOT NULL AS "revoked!"
+           FROM barras.sessions
+           WHERE id = (SELECT session_id FROM barras.refresh_tokens WHERE sha256 = $1)
+           FOR UPDATE"#,
+        presented.as_bytes().as_slice(),
+    )
+    .fetch_optional(&mut *connection)
+    .await
+    .map_err(database)?;
+    let Some(session) = session.map(Session::from) else {
+        return Ok(None);
+    };
+    // The tokens are read by a statement of their own, once the lock is held: under READ
+    // COMMITTED it sees what a rotation of the same session committed while this one waited,
+    // which a read joined to the lock's statement would not.
+    let token = sqlx::query_as!(
+        TokenRow,
+        r#"SELECT presented.replaced_at,
+                  presented.replaced_by IS NOT NULL AS "replaced!",
+                  successor.replaced_at IS NULL AS "successor_unused!"
+           FROM barras.refresh_tokens presented
+           LEFT JOIN barras.refresh_tokens successor
+             ON successor.sha256 = presented.replaced_by
+           WHERE presented.sha256 = $1"#,
+        presented.as_bytes().as_slice(),
+    )
+    .fetch_one(&mut *connection)
+    .await
+    .map_err(database)?;
+    Ok(Some(RefreshState {
+        session,
+        token: PresentedToken::try_from(token)?,
+    }))
+}
+
+/// Writes what `rotation` decided for `session`, where `presented` was presented and
+/// `replacement` is the token that takes its place. A refusal writes nothing.
+async fn write(
+    connection: &mut PgConnection,
+    rotation: Rotation,
+    presented: TokenHash,
+    replacement: TokenHash,
+    session: Uuid,
+    now: OffsetDateTime,
+) -> Result<(), IdentityError> {
+    match rotation {
+        Rotation::Rotate => {
+            // The successor's row comes first: the presented row's `replaced_by` refers to it.
+            insert_token(connection, replacement, session, now).await?;
+            sqlx::query!(
+                "UPDATE barras.refresh_tokens SET replaced_at = $2, replaced_by = $3 \
+                 WHERE sha256 = $1",
+                presented.as_bytes().as_slice(),
+                now,
+                replacement.as_bytes().as_slice(),
+            )
+            .execute(&mut *connection)
+            .await
+            .map_err(database)?;
+        }
+        Rotation::RotateAgain => {
+            // Retired: replaced, by no token. The presented row keeps its successor, so the
+            // next time it is presented, its grace is spent.
+            sqlx::query!(
+                "UPDATE barras.refresh_tokens SET replaced_at = $2 WHERE sha256 = \
+                 (SELECT replaced_by FROM barras.refresh_tokens WHERE sha256 = $1)",
+                presented.as_bytes().as_slice(),
+                now,
+            )
+            .execute(&mut *connection)
+            .await
+            .map_err(database)?;
+            insert_token(connection, replacement, session, now).await?;
+        }
+        Rotation::Revoke(revocation) => revoke(connection, session, revocation, now).await?,
+        Rotation::Refuse(_) => {}
+    }
+    Ok(())
+}
+
+/// Moves the last use of `session` to `now`, and reads its user's account.
+async fn used(
+    connection: &mut PgConnection,
+    session: &Session,
+    now: OffsetDateTime,
+) -> Result<Account, IdentityError> {
+    sqlx::query!(
+        "UPDATE barras.sessions SET last_used_at = $2 WHERE id = $1",
+        session.id.as_uuid(),
+        now,
+    )
+    .execute(&mut *connection)
+    .await
+    .map_err(database)?;
+    read_account(connection, session.user.as_uuid()).await
 }
 
 /// Starts a session of `user` at `now`, with `token` as its first refresh token.

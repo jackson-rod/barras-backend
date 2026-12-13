@@ -27,16 +27,12 @@ const VERIFY_PEER: (&str, Limit) = ("verify_peer", limit(120, HOUR));
 const HOUR: u32 = 60 * 60;
 const DAY: u32 = 24 * HOUR;
 
+/// A limit of `requests` in `seconds`. Each is counted from one, so that a limit of zero, a
+/// constant, fails to compile rather than becoming one.
 const fn limit(requests: u32, seconds: u32) -> Limit {
     Limit {
-        requests: match NonZeroU32::new(requests) {
-            Some(requests) => requests,
-            None => NonZeroU32::MIN,
-        },
-        seconds: match NonZeroU32::new(seconds) {
-            Some(seconds) => seconds,
-            None => NonZeroU32::MIN,
-        },
+        requests: NonZeroU32::MIN.saturating_add(requests - 1),
+        seconds: NonZeroU32::MIN.saturating_add(seconds - 1),
     }
 }
 

@@ -45,40 +45,7 @@ impl AccountStore for AccountRepository {
     ) -> Result<SignedUpOrIn, IdentityError> {
         let mut transaction = self.pool.begin().await.map_err(database)?;
         let consent = published(&mut transaction, consent).await?;
-        // A first sign-in of the same address that committed while this one waited on its row
-        // leaves nothing to insert; the select that follows is a new statement, so it sees it.
-        let inserted = sqlx::query_scalar!(
-            "INSERT INTO barras.users (id, email, role, created_at) VALUES ($1, $2, $3, $4) \
-             ON CONFLICT (email) DO NOTHING RETURNING id",
-            UserId::generate().as_uuid(),
-            email.as_str(),
-            NEW_USER_ROLE.code(),
-            now,
-        )
-        .fetch_optional(&mut *transaction)
-        .await
-        .map_err(database)?;
-        let new_user = inserted.is_some();
-        let user = match inserted {
-            Some(user) => user,
-            None => sqlx::query_scalar!(
-                "SELECT id FROM barras.users WHERE email = $1",
-                email.as_str()
-            )
-            .fetch_one(&mut *transaction)
-            .await
-            .map_err(database)?,
-        };
-        sqlx::query!(
-            "INSERT INTO barras.user_identities (provider, subject, user_id, email, created_at) \
-             VALUES ('email', $1, $2, $1, $3) ON CONFLICT (provider, subject) DO NOTHING",
-            email.as_str(),
-            user,
-            now,
-        )
-        .execute(&mut *transaction)
-        .await
-        .map_err(database)?;
+        let (user, new_user) = email_user(&mut transaction, email, now).await?;
         record_acceptance(&mut transaction, user, consent, now).await?;
         let session = start_session(&mut transaction, user, token, now).await?;
         let account = read_account(&mut transaction, user).await?;
@@ -108,6 +75,50 @@ impl AccountStore for AccountRepository {
         transaction.commit().await.map_err(database)?;
         Ok(account)
     }
+}
+
+/// The id of the user `email` names, made at `now` when there is none, with its email identity;
+/// and whether this call made it.
+async fn email_user(
+    connection: &mut PgConnection,
+    email: &EmailAddress,
+    now: OffsetDateTime,
+) -> Result<(Uuid, bool), IdentityError> {
+    // A first sign-in of the same address that committed while this one waited on its row
+    // leaves nothing to insert; the select that follows is a new statement, so it sees it.
+    let inserted = sqlx::query_scalar!(
+        "INSERT INTO barras.users (id, email, role, created_at) VALUES ($1, $2, $3, $4) \
+         ON CONFLICT (email) DO NOTHING RETURNING id",
+        UserId::generate().as_uuid(),
+        email.as_str(),
+        NEW_USER_ROLE.code(),
+        now,
+    )
+    .fetch_optional(&mut *connection)
+    .await
+    .map_err(database)?;
+    let new_user = inserted.is_some();
+    let user = match inserted {
+        Some(user) => user,
+        None => sqlx::query_scalar!(
+            "SELECT id FROM barras.users WHERE email = $1",
+            email.as_str()
+        )
+        .fetch_one(&mut *connection)
+        .await
+        .map_err(database)?,
+    };
+    sqlx::query!(
+        "INSERT INTO barras.user_identities (provider, subject, user_id, email, created_at) \
+         VALUES ('email', $1, $2, $1, $3) ON CONFLICT (provider, subject) DO NOTHING",
+        email.as_str(),
+        user,
+        now,
+    )
+    .execute(&mut *connection)
+    .await
+    .map_err(database)?;
+    Ok((user, new_user))
 }
 
 /// The id of the published consent of `version`.
