@@ -8,8 +8,8 @@ pub struct SmtpSettings {
     /// How long the TCP connection may take to open: 2 seconds by default.
     pub connect_timeout: Duration,
     /// How long one attempt may take, from the start of its connection to the server's answer to
-    /// the message: 10 seconds by default. The connection's own timeout bounds no reply, so this
-    /// one does.
+    /// the message, by which it has succeeded: 10 seconds by default. The QUIT that follows gets
+    /// what is left of it. The connection's own timeout bounds no reply, so this one does.
     pub send_deadline: Duration,
     /// A root certificate, in PEM, trusted beside the system's, as a database URL's `sslrootcert`
     /// is: a test's certificate authority. None by default.

@@ -7,11 +7,13 @@ use std::time::Duration;
 
 use lettre::message::Mailbox;
 use lettre::transport::smtp::Error as SmtpError;
-use lettre::transport::smtp::authentication::Credentials;
-use lettre::transport::smtp::client::{Certificate, CertificateStore, Tls, TlsParameters};
+use lettre::transport::smtp::authentication::{Credentials, DEFAULT_MECHANISMS};
+use lettre::transport::smtp::client::{
+    AsyncSmtpConnection, Certificate, CertificateStore, TlsParameters,
+};
 use lettre::transport::smtp::extension::ClientId;
-use lettre::{AsyncSmtpTransport, AsyncTransport as _, Tokio1Executor};
 use thiserror::Error;
+use tokio::time::{Instant, timeout};
 
 use super::message::{NotAnAddress, OutgoingEmail, ascii_address, compose};
 use super::settings::SmtpSettings;
@@ -28,22 +30,26 @@ const DISPLAY_NAME: &str = "Barras";
 
 /// The mailer of one sender to one SMTP server:
 ///
-/// - the transport, built once: TLS as the URL's mode says, verified against the system's roots
-///   and the settings' extra root, on rustls and `ring`; the sender's domain as its EHLO name; the
-///   URL's user and password, when it has them;
+/// - TLS as the URL's mode says, verified against the system's roots and the settings' extra root,
+///   on rustls and `ring`; the sender's domain as its EHLO name; the URL's user and password, when
+///   it has them, sent once the connection is secured as the mode says;
 /// - one connection per attempt, opened within the connect timeout, and the attempt within the
-///   send's deadline;
+///   send's deadline, which it has met once the server answers the message: the QUIT that follows
+///   gets what is left of it, and whatever that QUIT meets, the attempt has succeeded;
 /// - a reply 4xx, a session that ended early or a deadline passed made again, at most three
 ///   attempts in all, and a reply 5xx refused at once;
 /// - each attempt counted and timed in the metrics of the provider `smtp`.
 ///
 /// It shows its host and its mode alone.
 pub struct SmtpMailer {
-    transport: AsyncSmtpTransport<Tokio1Executor>,
+    host: String,
+    port: u16,
+    mode: TlsMode,
+    tls: TlsParameters,
+    hello: ClientId,
+    credentials: Option<Credentials>,
     sender: Mailbox,
     domain: String,
-    host: String,
-    mode: TlsMode,
     connect_timeout: Duration,
     send_deadline: Duration,
     series: Series,
@@ -93,21 +99,18 @@ impl SmtpMailer {
         let series = metrics
             .of(PROVIDER)
             .map_err(|error| SmtpBuildError::Metrics(error.into()))?;
-        let mut transport = AsyncSmtpTransport::<Tokio1Executor>::builder_dangerous(&url.host)
-            // Always named, since the builder's own default is 25, which no submission uses.
-            .port(url.port)
-            .timeout(Some(settings.connect_timeout))
-            .hello_name(ClientId::Domain(domain.clone()))
-            .tls(tls(url, settings.extra_root.as_deref())?);
-        if let Some((user, password)) = &url.credentials {
-            transport = transport.credentials(Credentials::new(user.clone(), password.clone()));
-        }
         Ok(Self {
-            transport: transport.build(),
+            host: url.host.clone(),
+            port: url.port,
+            mode: url.mode,
+            tls: tls(&url.host, settings.extra_root.as_deref())?,
+            hello: ClientId::Domain(domain.clone()),
+            credentials: url
+                .credentials
+                .as_ref()
+                .map(|(user, password)| Credentials::new(user.clone(), password.clone())),
             sender: Mailbox::new(Some(DISPLAY_NAME.to_owned()), address),
             domain,
-            host: url.host.clone(),
-            mode: url.mode,
             connect_timeout: settings.connect_timeout,
             send_deadline: settings.send_deadline,
             series,
@@ -135,9 +138,16 @@ impl SmtpMailer {
     async fn attempt(&self, email: &OutgoingEmail) -> Result<(), ProviderError> {
         self.series
             .time(async {
-                let sent = self.transport.send_raw(&email.envelope, &email.bytes);
-                match tokio::time::timeout(self.send_deadline, sent).await {
-                    Ok(Ok(_)) => Ok(()),
+                let started = Instant::now();
+                match timeout(self.send_deadline, self.deliver(email)).await {
+                    Ok(Ok(mut connection)) => {
+                        // The server has taken the message, so the QUIT's outcome changes nothing:
+                        // lettre waits for its answer without a limit, and an attempt it made fail
+                        // would send the message again.
+                        let left = self.send_deadline.saturating_sub(started.elapsed());
+                        let _quit = timeout(left, connection.abort()).await;
+                        Ok(())
+                    }
                     Ok(Err(error)) => Err(failure(&error, self.connect_timeout)),
                     Err(_) => Err(ProviderError::Timeout(Cause::new(Kind::NoAnswerWithin(
                         self.send_deadline,
@@ -145,6 +155,40 @@ impl SmtpMailer {
                 }
             })
             .await
+    }
+
+    /// One session up to the server's answer to the message: the connection, secured as the URL's
+    /// mode says; the sign-in, when the URL has credentials; then `email`. A failure ends the
+    /// session at once, lettre's QUIT included.
+    async fn deliver(&self, email: &OutgoingEmail) -> Result<AsyncSmtpConnection, SmtpError> {
+        let from_the_first_byte = (self.mode == TlsMode::Wrapper).then(|| self.tls.clone());
+        let mut connection = AsyncSmtpConnection::connect_tokio1(
+            (self.host.as_str(), self.port),
+            Some(self.connect_timeout),
+            &self.hello,
+            from_the_first_byte,
+            None,
+        )
+        .await?;
+        if upgrades(self.mode, connection.can_starttls()) {
+            connection.starttls(self.tls.clone(), &self.hello).await?;
+        }
+        if let Some(credentials) = &self.credentials {
+            connection.auth(DEFAULT_MECHANISMS, credentials).await?;
+        }
+        connection.send(&email.envelope, &email.bytes).await?;
+        Ok(connection)
+    }
+}
+
+/// Whether a connection in `mode` upgrades with STARTTLS, its server `offering` it or not: always
+/// when it is required, since lettre then refuses a server that does not offer it, before anything
+/// else is sent; when it is offered, on a loopback host; never on TLS from the first byte.
+pub(crate) fn upgrades(mode: TlsMode, offering: bool) -> bool {
+    match mode {
+        TlsMode::Required => true,
+        TlsMode::Opportunistic => offering,
+        TlsMode::Wrapper => false,
     }
 }
 
@@ -157,22 +201,17 @@ impl fmt::Debug for SmtpMailer {
     }
 }
 
-/// The TLS of the URL's mode, verified against the system's roots and `extra_root`.
-fn tls(url: &SmtpUrl, extra_root: Option<&str>) -> Result<Tls, SmtpBuildError> {
+/// The TLS of a connection to `host`, verified against the system's roots and `extra_root`.
+fn tls(host: &str, extra_root: Option<&str>) -> Result<TlsParameters, SmtpBuildError> {
     let mut parameters =
-        TlsParameters::builder(url.host.clone()).certificate_store(CertificateStore::Default);
+        TlsParameters::builder(host.to_owned()).certificate_store(CertificateStore::Default);
     if let Some(pem) = extra_root {
         let root = Certificate::from_pem(pem.as_bytes()).map_err(|_| SmtpBuildError::ExtraRoot)?;
         parameters = parameters.add_root_certificate(root);
     }
-    let parameters = parameters
+    parameters
         .build_rustls()
-        .map_err(|error| SmtpBuildError::Tls(error.into()))?;
-    Ok(match url.mode {
-        TlsMode::Wrapper => Tls::Wrapper(parameters),
-        TlsMode::Required => Tls::Required(parameters),
-        TlsMode::Opportunistic => Tls::Opportunistic(parameters),
-    })
+        .map_err(|error| SmtpBuildError::Tls(error.into()))
 }
 
 /// The [`ProviderError`] of an attempt that ended with `error`: a reply 5xx is refused for good; a

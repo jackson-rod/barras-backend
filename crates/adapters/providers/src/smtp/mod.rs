@@ -9,7 +9,9 @@ mod url;
 pub use self::mailer::{SmtpBuildError, SmtpMailer};
 pub use self::message::{NotAnAddress, OutgoingEmail};
 pub use self::settings::SmtpSettings;
-// Only the tests read a URL's mode.
+// Only the tests read a URL's mode, and the mailer's choice by it.
+#[cfg(test)]
+pub(crate) use self::mailer::upgrades;
 #[cfg(test)]
 pub(crate) use self::url::TlsMode;
 pub use self::url::{SmtpUrl, SmtpUrlError};

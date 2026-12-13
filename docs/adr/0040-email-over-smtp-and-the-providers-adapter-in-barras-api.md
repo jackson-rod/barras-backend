@@ -27,7 +27,8 @@ Date: 2026-12-13
   - A user and a password in the URL, percent-encoded, sign in. A path, a query string or a fragment, an empty one included, is refused at start, by the variable's name.
   - The URL shows its host, its port and its mode alone, never its user or its password.
 - It is the template's second shape:
-  - a connect timeout of 2 seconds, and a deadline of 10 seconds on each attempt, from its connection to the server's answer to the message, which the adapter sets around lettre's call (`SmtpSettings`);
+  - a connect timeout of 2 seconds, and a deadline of 10 seconds on each attempt, from its connection to the server's answer to the message, which the adapter sets itself, since lettre bounds the connection alone (`SmtpSettings`);
+  - an attempt that the server answered with a 2xx at the end of the message has succeeded. The adapter drives lettre's connection itself rather than its transport, whose send also waits, with no limit, for the answer to the QUIT that ends the session: a deadline around that call would fail an attempt that had delivered, and the retry would send the message again. The QUIT gets what is left of the deadline, and whatever it meets, the attempt has succeeded;
   - the template's retries: at most three attempts, each retry after a wait of full jitter, from 250 ms and doubling;
   - every attempt counted in `provider_requests_total` and timed in `provider_request_seconds`, under `smtp`;
   - each outcome mapped onto the template's `ProviderError`, whose sentence quotes no address, no reply and no message:
@@ -44,7 +45,7 @@ Date: 2026-12-13
 - The sender and every recipient are email addresses in ASCII: a server without SMTPUTF8 could take no other. The sender is refused when the mailer is built, and a recipient when its message is composed. ADR-0039 keeps a user's address in visible ASCII, so no user's address meets the refusal.
 - The email carries no data of a source, so the mailer declares no `Attribution`.
 - Its contract tests:
-  - in `src/tests/smtp.rs`, under `just test`, against a scripted SMTP server on `127.0.0.1`: its replies 4xx and 5xx, a server that never greets, a closed port, a sign-in, and a required STARTTLS that the server does not offer;
+  - in `src/tests/smtp.rs`, under `just test`, against a scripted SMTP server on `127.0.0.1`: its replies 4xx and 5xx, a server that never greets, one that never answers the QUIT, a closed port, a sign-in, TLS from the first byte, and a required STARTTLS that the server does not offer, before which nothing, a sign-in included, is sent;
   - in `tests/int_smtp.rs`, against the testkit's Mailpit container, in plaintext and over STARTTLS, reading the message back through Mailpit's API.
 - No recorded HTTP exchange fits SMTP, so these take the place of the recorded sources.
 

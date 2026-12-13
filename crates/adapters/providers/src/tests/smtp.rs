@@ -13,7 +13,7 @@ use tokio::task::JoinHandle;
 
 use super::attempts;
 use crate::retry::Jitter;
-use crate::smtp::TlsMode;
+use crate::smtp::{TlsMode, upgrades};
 use crate::{
     NotAnAddress, ProviderError, ProviderMetrics, SmtpBuildError, SmtpMailer, SmtpSettings,
     SmtpUrl, SmtpUrlError,
@@ -62,6 +62,8 @@ struct Script {
     end_of_data: &'static str,
     /// The reply to `AUTH`, when the server offers it, as PLAIN alone.
     auth: Option<&'static str>,
+    /// Whether it answers `QUIT`; when it does not, it holds the connection open.
+    answers_quit: bool,
 }
 
 /// A server that takes every message, and offers no sign-in.
@@ -69,6 +71,7 @@ const TAKES: Script = Script {
     mail: "250 2.1.0 OK",
     end_of_data: "250 2.0.0 queued",
     auth: None,
+    answers_quit: true,
 };
 
 /// What a client sent in one session: each command line, and the data of the message, without
@@ -154,10 +157,11 @@ async fn serve(stream: TcpStream, script: Script, sessions: Arc<Mutex<Vec<Sessio
                 sessions.lock().unwrap()[index].data = Some(data);
                 script.end_of_data
             }
-            "QUIT" => {
+            "QUIT" if script.answers_quit => {
                 let _ = writer.write_all(b"221 2.0.0 bye\r\n").await;
                 return;
             }
+            "QUIT" => std::future::pending().await,
             _ => "502 5.5.2 not implemented",
         };
         writer
@@ -411,6 +415,31 @@ async fn a_server_that_never_answers_times_out_after_three_attempts() {
 }
 
 #[tokio::test]
+async fn a_message_the_server_took_is_sent_once_though_it_never_answers_the_quit() {
+    let server = ScriptedServer::start(Script {
+        answers_quit: false,
+        ..TAKES
+    })
+    .await;
+    let registry = Registry::new();
+    let settings = SmtpSettings {
+        send_deadline: Duration::from_millis(300),
+        ..SmtpSettings::default()
+    };
+    let mailer = mailer(&local(server.port), settings, &registry);
+    let email = mailer
+        .compose("persona@example.org", SUBJECT, TEXT)
+        .unwrap();
+
+    mailer.send(&email).await.unwrap();
+
+    let sessions = server.sessions();
+    assert_eq!(sessions.len(), 1);
+    assert!(sessions[0].data.is_some());
+    assert_eq!(attempts(&registry, "smtp"), ["succeeded 1"]);
+}
+
+#[tokio::test]
 async fn a_closed_port_is_unavailable_after_three_attempts() {
     let registry = Registry::new();
     let mailer = mailer(&local(closed_port()), SmtpSettings::default(), &registry);
@@ -426,11 +455,16 @@ async fn a_closed_port_is_unavailable_after_three_attempts() {
 
 #[tokio::test]
 async fn a_required_upgrade_that_the_server_does_not_offer_sends_nothing() {
-    let server = ScriptedServer::start(TAKES).await;
+    // It offers a sign-in, which must not be taken in plaintext either.
+    let server = ScriptedServer::start(Script {
+        auth: Some("235 2.7.0 accepted"),
+        ..TAKES
+    })
+    .await;
     let registry = Registry::new();
     let url = SmtpUrl {
         mode: TlsMode::Required,
-        ..local(server.port)
+        ..signed_in(server.port)
     };
     let mailer = mailer(&url, SmtpSettings::default(), &registry);
     let email = mailer
@@ -445,11 +479,53 @@ async fn a_required_upgrade_that_the_server_does_not_offer_sends_nothing() {
     for session in sessions {
         assert!(session.data.is_none());
         assert!(
+            session
+                .commands
+                .iter()
+                .all(|command| command.starts_with("EHLO") || command == "QUIT"),
+            "{:?}",
+            session.commands
+        );
+    }
+}
+
+#[tokio::test]
+async fn an_smtps_mailer_speaks_tls_from_the_first_byte() {
+    // The server greets in plaintext, which a TLS handshake cannot read.
+    let server = ScriptedServer::start(TAKES).await;
+    let registry = Registry::new();
+    let url = SmtpUrl {
+        mode: TlsMode::Wrapper,
+        ..local(server.port)
+    };
+    let mailer = mailer(&url, SmtpSettings::default(), &registry);
+    let email = mailer
+        .compose("persona@example.org", SUBJECT, TEXT)
+        .unwrap();
+
+    let error = mailer.send(&email).await.unwrap_err();
+
+    assert_eq!(error.code(), "PROVIDER_UNAVAILABLE");
+    let sessions = server.sessions();
+    assert_eq!(sessions.len(), 3);
+    for session in sessions {
+        assert!(
             !session
                 .commands
                 .iter()
-                .any(|command| command.starts_with("MAIL"))
+                .any(|command| command.starts_with("EHLO")),
+            "{:?}",
+            session.commands
         );
+    }
+}
+
+#[test]
+fn only_a_loopback_connection_upgrades_as_its_server_offers() {
+    for offering in [true, false] {
+        assert!(upgrades(TlsMode::Required, offering));
+        assert_eq!(upgrades(TlsMode::Opportunistic, offering), offering);
+        assert!(!upgrades(TlsMode::Wrapper, offering));
     }
 }
 
