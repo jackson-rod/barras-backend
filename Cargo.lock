@@ -425,6 +425,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "barras-identity"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "barras-kernel",
+ "thiserror",
+ "tokio",
+ "workspace-hack",
+]
+
+[[package]]
 name = "barras-ingest"
 version = "0.1.0"
 dependencies = [

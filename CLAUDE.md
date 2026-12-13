@@ -174,7 +174,7 @@ docs/                   the plan: specs, plans, ADRs, standards, schema, analysi
 ```
 
 - Modules: `identity`, `settings`, `billing`, `capital`, `budgets`, `goals`, `markets`, `news`, `indicators`, `assistant` (spec §6.2).
-- `crates/modules/` and `seeds/` do not exist yet: the first module creates the one, and BAR-15, with the demo user, the other.
+- `seeds/` does not exist yet: BAR-15 creates it, with the demo user.
 
 ## Module anatomy
 
