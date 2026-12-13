@@ -28,6 +28,7 @@ Repository tags: BE backend, FE frontend, DOC docs, DS design, OWN the owner.
 | 103 | F-18 | Foundations | BE | Valkey 9.1 everywhere, and a refused certificate named as such |
 | 104 | F-19 | Foundations | BE | Make the `int_pools` timeout test deterministic |
 | 105 | F-20 | Foundations | BE | Staging live: part B of BAR-12, once hosting and the domain are decided |
+| 106 | F-21 | Foundations | BE | Least privilege for the api and ingest database roles |
 | 14 | A-01 | Sign up and sign in | DOC | Identity spec |
 | 15 | A-02 | Sign up and sign in | BE | Users, roles and permissions; sign-up and sign-in with an email code; data consent; token refresh; sign-out |
 | 16 | A-03 | Sign up and sign in | BE | Sign in with Apple and Google; account linking |
