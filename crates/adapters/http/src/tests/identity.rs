@@ -659,8 +659,13 @@ fn every_route_lists_its_codes_and_documents_their_statuses() {
         (
             "/api/v1/me",
             HttpMethod::Get,
-            json!(["IDENTITY_UNAVAILABLE", "TOKEN_EXPIRED", "UNAUTHENTICATED"]),
-            json!(["200", "401", "503"]),
+            json!([
+                "IDENTITY_UNAVAILABLE",
+                "PERMISSION_DENIED",
+                "TOKEN_EXPIRED",
+                "UNAUTHENTICATED"
+            ]),
+            json!(["200", "401", "403", "503"]),
         ),
         (
             "/api/v1/me/consent",
@@ -668,11 +673,12 @@ fn every_route_lists_its_codes_and_documents_their_statuses() {
             json!([
                 "CONSENT_OUTDATED",
                 "IDENTITY_UNAVAILABLE",
+                "PERMISSION_DENIED",
                 "TOKEN_EXPIRED",
                 "UNAUTHENTICATED",
                 "VALIDATION_FAILED"
             ]),
-            json!(["200", "401", "409", "422", "503"]),
+            json!(["200", "401", "403", "409", "422", "503"]),
         ),
     ];
 

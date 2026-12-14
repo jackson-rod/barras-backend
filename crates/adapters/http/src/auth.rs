@@ -1,10 +1,11 @@
 //! The access token of a request: the guard the router puts in front of every route that is
-//! not public, and [`SignedIn`], which hands a handler the principal of an accepted token. The
-//! token is read from `Authorization: Bearer` alone, and never logged, echoed or kept.
+//! not public, which checks the token, then the route's permission, then its plan feature; and
+//! [`SignedIn`], which hands a handler the principal of an accepted token. The token is read
+//! from `Authorization: Bearer` alone, and never logged, echoed or kept.
 
 use std::sync::Arc;
 
-use axum::extract::{FromRequestParts, Request};
+use axum::extract::{FromRequestParts, Request, State};
 use axum::http::header::AUTHORIZATION;
 use axum::http::request::Parts;
 use axum::http::{Extensions, HeaderMap};
@@ -13,6 +14,7 @@ use axum::response::{IntoResponse, Response};
 use barras_kernel::{AccessTokenVerifier, AuthError, Clock, Principal};
 
 use crate::error::ApiError;
+use crate::router::Access;
 
 /// Verifies the access token of a request at the time its clock gives. The app puts it in every
 /// request's extensions, where the guard and [`SignedIn`] find it.
@@ -27,9 +29,15 @@ impl Authenticator {
         Self { verifier, clock }
     }
 
-    fn authenticate(&self, headers: &HeaderMap) -> Result<Principal, AuthError> {
+    /// The principal of the request's token, when the token is accepted and `access` lets it
+    /// in. Both are judged at one reading of the clock, so that a token and a plan that end at
+    /// the same instant are never judged on either side of it.
+    fn authenticate(&self, headers: &HeaderMap, access: Access) -> Result<Principal, ApiError> {
         let token = bearer_token(headers).ok_or(AuthError::Invalid)?;
-        self.verifier.verify(token, self.clock.now())
+        let now = self.clock.now();
+        let principal = self.verifier.verify(token, now)?;
+        access.permits(&principal, now)?;
+        Ok(principal)
     }
 }
 
@@ -50,20 +58,29 @@ fn bearer_token(headers: &HeaderMap) -> Option<&str> {
     (scheme.eq_ignore_ascii_case("Bearer") && !token.is_empty()).then_some(token)
 }
 
-/// The principal of the request's token, verified by the app's authenticator. A request served
-/// without one is a mistake of the app, never the caller's, so it answers 500 rather than let
-/// the request in.
-fn authenticate(extensions: &Extensions, headers: &HeaderMap) -> Result<Principal, ApiError> {
+/// The principal of the request's token, verified by the app's authenticator and let in by
+/// `access`. A request served without one is a mistake of the app, never the caller's, so it
+/// answers 500 rather than let the request in.
+fn authenticate(
+    extensions: &Extensions,
+    headers: &HeaderMap,
+    access: Access,
+) -> Result<Principal, ApiError> {
     let authenticator = extensions.get::<Authenticator>().ok_or_else(|| {
         ApiError::internal("a request needs a token, but the app has no authentication".into())
     })?;
-    Ok(authenticator.authenticate(headers)?)
+    authenticator.authenticate(headers, access)
 }
 
-/// Answers 401 before the handler runs, its body unread, unless the request carries an accepted
-/// token.
-pub(crate) async fn guard(mut request: Request, next: Next) -> Response {
-    match authenticate(request.extensions(), request.headers()) {
+/// Answers before the handler runs, its body unread: 401 unless the request carries an accepted
+/// token, then 403 unless the token's role grants the route's permission and its plan includes
+/// the route's feature.
+pub(crate) async fn guard(
+    State(access): State<Access>,
+    mut request: Request,
+    next: Next,
+) -> Response {
+    match authenticate(request.extensions(), request.headers(), access) {
         Ok(principal) => {
             request.extensions_mut().insert(Verified(principal));
             next.run(request).await
@@ -85,6 +102,8 @@ impl<S: Send + Sync> FromRequestParts<S> for SignedIn {
         if let Some(Verified(principal)) = parts.extensions.get::<Verified>() {
             return Ok(Self(*principal));
         }
-        authenticate(&parts.extensions, &parts.headers).map(Self)
+        // The route asked for nothing, or its guard would have verified the token: only the
+        // token is checked here.
+        authenticate(&parts.extensions, &parts.headers, Access::public()).map(Self)
     }
 }

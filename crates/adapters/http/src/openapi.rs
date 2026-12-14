@@ -49,13 +49,28 @@ const ERROR_ENVELOPE: &str = "ErrorEnvelope";
 /// document its own.
 const REFUSED_TOKEN: &str = "The access token is missing, not valid or expired";
 
+/// The 403 the bearer guard answers, as a signed-in route documents it when it does not
+/// document its own. It names neither the permission nor the plan: `error.code` does.
+const REFUSED_ACCESS: &str = "The user's role or plan does not allow this";
+
 /// Documents the bearer guard's 401 on `operation`, unless it documents a 401 of its own.
 pub(crate) fn document_refused_token(operation: &mut Operation) {
+    document_guard_answer(operation, "401", REFUSED_TOKEN);
+}
+
+/// Documents the bearer guard's 403 on `operation`, unless it documents a 403 of its own.
+pub(crate) fn document_refused_access(operation: &mut Operation) {
+    document_guard_answer(operation, "403", REFUSED_ACCESS);
+}
+
+/// An error envelope at `status`, described by `description`, unless `operation` documents
+/// `status` already.
+fn document_guard_answer(operation: &mut Operation, status: &str, description: &str) {
     let responses = &mut operation.responses.responses;
-    responses.entry("401".to_owned()).or_insert_with(|| {
+    responses.entry(status.to_owned()).or_insert_with(|| {
         let body = Content::new(Some(Ref::from_schema_name(ERROR_ENVELOPE)));
         let response = ResponseBuilder::new()
-            .description(REFUSED_TOKEN)
+            .description(description)
             .content("application/json", body)
             .build();
         RefOr::T(response)
@@ -302,6 +317,7 @@ pub(crate) fn operations_mut(item: &mut PathItem) -> impl Iterator<Item = &mut O
 
 #[cfg(test)]
 mod tests {
+    use barras_kernel::Permission;
     use serde::Serialize;
     use serde_json::{Value, json};
     use utoipa::ToSchema;
@@ -485,8 +501,9 @@ mod tests {
     }
 
     #[test]
-    fn a_signed_in_route_that_documents_only_its_success_gets_a_complete_401() {
-        let routes = ApiRouter::new().route(routes!(first::read), Access::signed_in(), &[]);
+    fn a_signed_in_route_that_documents_only_its_success_gets_a_complete_401_and_403() {
+        let access = Access::to(Permission::AccountRead);
+        let routes = ApiRouter::new().route(routes!(first::read), access, &[]);
 
         let document = document_of(routes);
 
@@ -494,11 +511,14 @@ mod tests {
             .paths
             .get_path_operation("/api/v1/first", HttpMethod::Get)
             .unwrap();
-        let unauthorized = operation.responses.responses.get("401").unwrap();
-        assert_eq!(
-            body_component(&document, unauthorized),
-            Some(ERROR_ENVELOPE)
-        );
+        for status in ["401", "403"] {
+            let refused = operation.responses.responses.get(status).unwrap();
+            assert_eq!(
+                body_component(&document, refused),
+                Some(ERROR_ENVELOPE),
+                "{status}"
+            );
+        }
         assert_eq!(metadata_problems(&document), Vec::<String>::new());
     }
 

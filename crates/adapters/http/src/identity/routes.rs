@@ -10,6 +10,7 @@ use barras_identity::application::{
     AcceptConsent, GetConsent, GetMe, RefreshSession, RequestEmailCode, SignOut, VerifyEmailCode,
 };
 use barras_identity::domain::errors::IdentityError as E;
+use barras_kernel::Permission;
 use utoipa_axum::routes;
 
 use super::dto::{
@@ -78,10 +79,14 @@ pub fn identity_routes(use_cases: IdentityUseCases) -> ApiRouter {
             Access::public(),
             &[ApiError::VALIDATION_FAILED, E::UNAVAILABLE],
         )
-        .route(routes!(get_me), Access::signed_in(), &[E::UNAVAILABLE])
+        .route(
+            routes!(get_me),
+            Access::to(Permission::AccountRead),
+            &[E::UNAVAILABLE],
+        )
         .route(
             routes!(accept_consent),
-            Access::signed_in(),
+            Access::to(Permission::AccountWrite),
             &[
                 ApiError::VALIDATION_FAILED,
                 E::CONSENT_OUTDATED,
