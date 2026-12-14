@@ -43,11 +43,11 @@ Each acceptance: the user, the version, which names its kind, and the time; a us
 
 ### permissions
 
-The permission catalog, written from code by a migration, never a seed (ADR-0030) (BAR-17).
+The permission catalog: each permission's name, its stable code (`Permission::code`), such as `account:read`, the key. A migration writes the kernel's catalog as SQL literals, never a seed (ADR-0030); `int_permissions` keeps the table equal to the code, and no request reads it (BAR-17).
 
 ### role_permissions
 
-The permissions granted to each role, written the same way (BAR-17).
+The permissions each role grants, as `Role::permissions` names them: the role and the permission, each the name of a row of its table, unique together. Written and checked the same way (BAR-17).
 
 ### passkeys
 
