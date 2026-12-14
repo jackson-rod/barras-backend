@@ -79,8 +79,8 @@ constructor returns its own error, with no code: `EmailAddressError`, `NotACode`
 It owns `roles`, `users`, `user_identities`, `sessions`, `refresh_tokens`, `consent_versions`
 and `user_consents`, which `migrations/20261213141202_create_identity.sql` creates, with the role
 `trader`; `migrations/20261213141203_publish_consent_draft_1.sql` publishes the consent
-`draft-1`. `migrations/20261214033758_create_permissions.sql` adds `permissions` and
-`role_permissions`, the record of the kernel's `Permission` and `Role::permissions`, which no
-request reads. It reads no other module's table. Locally, `seeds/20261213144851_demo_user.sql`
+`draft-1`. It also owns `permissions` and `role_permissions`, which
+`migrations/20261214033758_create_permissions.sql` adds: the record of the kernel's `Permission`
+and `Role::permissions`, which no request reads. Identity reads no other module's table. Locally, `seeds/20261213144851_demo_user.sql`
 adds the demo user `demo@barras.test`, a trader who accepted `draft-1` and signs in with an email
 code.

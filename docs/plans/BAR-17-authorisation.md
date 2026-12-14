@@ -20,7 +20,7 @@ The access token carries the role and the entitlements already: BAR-15 signs `ro
 
 R1. **One role.** The design keeps one role, Trader ([design §1](../specs/2026-11-15-barras-foundation-design.md), line 21), and the glossary says so (`docs/glossary.md:38`). The comment on `Role` said "BAR-17 adds the others", which is false: BAR-17 adds no role. Task 1 fixes the comment (`crates/kernel/src/auth.rs:14-15`).
 
-R2. **`Access::signed_in()` goes.** ADR-0039 says BAR-17 replaces it with `account:read` and `account:write`. Once `GET /me` and `POST /me/consent` take those, nothing uses it (`crates/adapters/http/src/identity/routes.rs:84`, `:89`), and keeping it would let a route need a token and no permission. So every access but `public()` names a permission, and "every route declares its access" (§7) holds by type. BAR-95's rows of §3.11 that say "signed in" name a permission when BAR-95 builds them, as §3.7 says each stage does for its routes.
+R2. **`Access::signed_in()` goes.** ADR-0039 says BAR-17 replaces it with `account:read` and `account:write`. Once `GET /me` and `POST /me/consent` take those, nothing uses it (`crates/adapters/http/src/identity/routes.rs:84`, `:89`), and keeping it would let a route need a token and no permission. So every access but `public()` names a permission, and "every route declares its access" (§7) holds by type for every route the guard serves. One way around it stays: a handler that takes `SignedIn` on a public route verifies the token alone and documents no 401 (settled points). No route does so, and the pull request leaves it to the owner. BAR-95's rows of §3.11 that say "signed in" name a permission when BAR-95 builds them, as §3.7 says each stage does for its routes.
 
 R3. **A feature comes with a permission.** A plan belongs to a signed-in user, so a public route cannot need a feature. `Access` has three constructors and no way to build a public access with a feature: `public()`, `to(permission)` and `to_with_feature(permission, feature)`.
 
@@ -73,7 +73,7 @@ R9. **The spec's amendments.** Task 4 amends two lines of the spec: §3.11 (line
 
 **Tests:**
 - Each code is `<resource>:<action>` and unique.
-- `Permission::ALL` and `Role::ALL` hold every variant, through a match with no wildcard.
+- `Permission::ALL` and `Role::ALL` are listed by hand. A match with no wildcard forces a code for every variant, and the tests compare each `ALL` with a literal list; a variant left out of both is caught only by `int_permissions`, when a role grants it.
 - Trader grants `account:read` and `account:write`.
 - `authorize` allows:
   - a granted permission with no feature;
