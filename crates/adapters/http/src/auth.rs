@@ -41,7 +41,7 @@ impl Authenticator {
     }
 }
 
-/// The principal the guard verified, so that [`SignedIn`] does not verify the token again.
+/// The principal the guard verified, which [`SignedIn`] hands to the route's handler.
 #[derive(Clone, Copy)]
 struct Verified(Principal);
 

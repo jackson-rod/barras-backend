@@ -199,6 +199,17 @@ The gate of BAR-15's task 25:
 
 The gate: `just verify`, through the pre-push hook; then the card moves back to `EN PRUEBA`.
 
+## Carried to later cards
+
+The review left four more points, which no route of this ticket meets. Each is a comment on the card that closes it, and on its stage's spec card:
+
+| Point | Where it is closed |
+| --- | --- |
+| A Pro plan with no end: a token without `plan_exp` (`crates/adapters/crypto/src/access_tokens.rs:91`) lets the plan's features through for its whole life. Every Pro token carries `plan_exp`, and signing one without it is refused. | S-02, where billing first issues Pro; S-01, its spec |
+| The realtime gateway weighs no role or plan: `subscribe` (`crates/adapters/realtime/src/session.rs:375`) calls `authorize` once a channel needs a permission or a plan feature. | T-05; T-01, its spec |
+| `PERMISSION_DENIED` is reached by no request to the real app, since Trader grants every permission (R1, R4). The ticket that adds a second role, or a permission Trader lacks, adds the e2e test of its 403. | No card yet; noted on A-04's card |
+| `PLAN_REQUIRED` is not in `openapi.json` until a route names a feature. The first route built with `Access::to_with_feature` adds the e2e test of its 403. | S-04, or S-05 or S-06 if one ships first; S-01, its spec |
+
 ## Merge Danger
 
 - **The contract changes.** In `openapi.json`, `GET /me` and `POST /me/consent` change their `x-permission` from `signed_in` to `account:read` and `account:write`. Both document a 403 and list `PERMISSION_DENIED`. No app reads them yet: the frontend's work starts at BAR-7.
