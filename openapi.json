@@ -1302,6 +1302,16 @@
             },
             "description": "The access token is missing, not valid or expired"
           },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The user's role or plan does not allow this"
+          },
           "503": {
             "content": {
               "application/json": {
@@ -1319,10 +1329,11 @@
         ],
         "x-error-codes": [
           "IDENTITY_UNAVAILABLE",
+          "PERMISSION_DENIED",
           "TOKEN_EXPIRED",
           "UNAUTHENTICATED"
         ],
-        "x-permission": "signed_in",
+        "x-permission": "account:read",
         "x-plan-feature": "none"
       }
     },
@@ -1359,6 +1370,16 @@
               }
             },
             "description": "The access token is missing, not valid or expired"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The user's role or plan does not allow this"
           },
           "409": {
             "content": {
@@ -1398,11 +1419,12 @@
         "x-error-codes": [
           "CONSENT_OUTDATED",
           "IDENTITY_UNAVAILABLE",
+          "PERMISSION_DENIED",
           "TOKEN_EXPIRED",
           "UNAUTHENTICATED",
           "VALIDATION_FAILED"
         ],
-        "x-permission": "signed_in",
+        "x-permission": "account:write",
         "x-plan-feature": "none"
       }
     }

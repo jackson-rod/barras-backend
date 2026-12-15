@@ -3,6 +3,7 @@
 use thiserror::Error;
 use time::OffsetDateTime;
 
+use crate::access::Permission;
 use crate::entitlements::Entitlements;
 use crate::error::{AppError, ErrorKind};
 use crate::id::UserId;
@@ -10,15 +11,23 @@ use crate::id::UserId;
 #[cfg(any(test, feature = "testing"))]
 pub use fixed::FixedTokens;
 
-/// A role a user holds. Barras has one, so every user is a trader (design §2); BAR-17 adds the
-/// others, with the permissions each grants.
+/// A role a user holds. Barras has one, Trader, so every user is a trader (design §1); a new
+/// role, and the permissions it grants, comes only through a decision.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Role {
     Trader,
 }
 
 impl Role {
-    const ALL: [Self; 1] = [Self::Trader];
+    pub const ALL: &'static [Self] = &[Self::Trader];
+
+    /// The permissions the role grants, each named: a permission added to the catalog is
+    /// granted to no role until its stage names it here.
+    pub const fn permissions(self) -> &'static [Permission] {
+        match self {
+            Self::Trader => &[Permission::AccountRead, Permission::AccountWrite],
+        }
+    }
 
     /// The stable code of the role, as `barras.roles` and the access token hold it. It is
     /// public API, like an error code.
@@ -30,7 +39,7 @@ impl Role {
 
     /// The role whose code is `code`, or `None` for a code no role has.
     pub fn from_code(code: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|role| role.code() == code)
+        Self::ALL.iter().copied().find(|role| role.code() == code)
     }
 }
 
@@ -327,5 +336,29 @@ mod tests {
         for code in ["", "TRADER", "admin", "trader "] {
             assert_eq!(Role::from_code(code), None, "{code:?}");
         }
+    }
+
+    /// The roles of design §1. The `match` has no wildcard arm, so a new role does not compile
+    /// until it has its row here; list it in `Role::ALL` as well.
+    fn expected_code(role: Role) -> &'static str {
+        match role {
+            Role::Trader => "trader",
+        }
+    }
+
+    #[test]
+    fn all_lists_each_role_once_with_its_code() {
+        assert_eq!(Role::ALL, [Role::Trader]);
+        for role in Role::ALL {
+            assert_eq!(role.code(), expected_code(*role));
+        }
+    }
+
+    #[test]
+    fn a_trader_is_granted_reading_and_writing_their_account() {
+        assert_eq!(
+            Role::Trader.permissions(),
+            [Permission::AccountRead, Permission::AccountWrite]
+        );
     }
 }

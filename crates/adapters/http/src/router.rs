@@ -3,8 +3,9 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use axum::middleware::from_fn;
-use barras_kernel::{AppError, AuthError, Feature};
+use axum::middleware::from_fn_with_state;
+use barras_kernel::{AccessError, AppError, AuthError, Feature, Permission, Principal, authorize};
+use time::OffsetDateTime;
 use utoipa::openapi::extensions::ExtensionsBuilder;
 use utoipa::openapi::path::Paths;
 use utoipa::openapi::schema::Schema;
@@ -13,17 +14,17 @@ use utoipa_axum::router::{OpenApiRouter, UtoipaMethodRouter};
 
 use crate::auth;
 use crate::openapi::{
-    X_ERROR_CODES, X_PERMISSION, X_PLAN_FEATURE, document_refused_token, error_envelope_schemas,
-    operations, operations_mut, operations_of,
+    X_ERROR_CODES, X_PERMISSION, X_PLAN_FEATURE, document_refused_access, document_refused_token,
+    error_envelope_schemas, operations, operations_mut, operations_of,
 };
 
-/// What a route needs from the caller: a permission and a plan feature, each optional. The
-/// document states them from this value, and the bearer guard reads the same value. Today the
-/// guard checks the token alone, all that [`signed_in`](Self::signed_in) asks: the first route
-/// that needs a permission or a plan feature brings the guard's check of it.
+/// What a route needs from the caller: nothing, or a permission and, optionally, a plan
+/// feature. A plan belongs to a signed-in user, so no access needs a feature without a
+/// permission. The document states them from this value, and the bearer guard checks the same
+/// value: first the token, then the permission, then the feature.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Access {
-    permission: Option<&'static str>,
+    permission: Option<Permission>,
     feature: Option<Feature>,
 }
 
@@ -36,38 +37,66 @@ impl Access {
         }
     }
 
-    /// Only a caller with an accepted access token may call the route: `x-permission` is
-    /// `signed_in`, and the route needs no plan feature.
-    pub const fn signed_in() -> Self {
+    /// Only a caller whose access token is accepted and whose role grants `permission` may call
+    /// the route.
+    pub const fn to(permission: Permission) -> Self {
         Self {
-            permission: Some("signed_in"),
+            permission: Some(permission),
             feature: None,
         }
     }
 
-    /// Whether the route needs an accepted access token: every access but the public one does.
-    fn needs_token(self) -> bool {
-        self != Self::public()
+    /// As [`to`](Self::to), and the caller's plan, as it stands at the time of the request,
+    /// must include `feature`.
+    pub const fn to_with_feature(permission: Permission, feature: Feature) -> Self {
+        Self {
+            permission: Some(permission),
+            feature: Some(feature),
+        }
     }
 
-    /// The error codes the route can return: its own, and those of a refused token when it
-    /// needs one, sorted, each once.
+    /// Whether the route needs an accepted access token: every access that names a permission.
+    fn needs_token(self) -> bool {
+        self.permission.is_some()
+    }
+
+    /// The error codes the route can return: its own; with a permission, those of a refused
+    /// token and of a role that does not grant it; with a feature, that of a plan without it.
+    /// Sorted, each once.
     fn error_codes(self, own: &[&'static str]) -> Vec<&'static str> {
-        let refused = [AuthError::Invalid.code(), AuthError::Expired.code()];
-        let refused = if self.needs_token() {
-            &refused[..]
-        } else {
-            &[]
-        };
-        let mut codes: Vec<&'static str> = own.iter().chain(refused).copied().collect();
+        let mut codes = own.to_vec();
+        if self.needs_token() {
+            codes.extend([
+                AuthError::Invalid.code(),
+                AuthError::Expired.code(),
+                AccessError::PermissionDenied.code(),
+            ]);
+        }
+        if self.feature.is_some() {
+            codes.push(AccessError::PlanRequired.code());
+        }
         codes.sort_unstable();
         codes.dedup();
         codes
     }
 
-    /// `x-permission`: the permission, or `public`.
+    /// Whether `principal`, whose token is accepted, may call the route at `now`: a public
+    /// access asks nothing more; any other asks the role for the permission, then the plan in
+    /// force at `now` for the feature.
+    pub(crate) fn permits(
+        self,
+        principal: &Principal,
+        now: OffsetDateTime,
+    ) -> Result<(), AccessError> {
+        match self.permission {
+            Some(permission) => authorize(principal, permission, self.feature, now),
+            None => Ok(()),
+        }
+    }
+
+    /// `x-permission`: the code of the permission, or `public`.
     fn permission_code(self) -> &'static str {
-        self.permission.unwrap_or("public")
+        self.permission.map_or("public", Permission::code)
     }
 
     /// `x-plan-feature`: the code of the feature, or `none`.
@@ -99,18 +128,20 @@ pub struct ApiRouter<S = ()> {
 /// The schema components of a document, by name.
 type Schemas = BTreeMap<String, RefOr<Schema>>;
 
-/// `route` behind the bearer guard, each of its operations documenting the guard's 401.
+/// `route` behind the bearer guard, which checks `access`, the value the document states, each
+/// of its operations documenting the guard's 401 and 403.
 fn guarded<S: Clone + Send + Sync + 'static>(
     route: UtoipaMethodRouter<S>,
+    access: Access,
 ) -> UtoipaMethodRouter<S> {
     let (mut schemas, mut paths, method_router) = route;
     schemas.extend(error_envelope_schemas());
-    paths
-        .paths
-        .values_mut()
-        .flat_map(operations_mut)
-        .for_each(document_refused_token);
-    (schemas, paths, method_router.layer(from_fn(auth::guard)))
+    for operation in paths.paths.values_mut().flat_map(operations_mut) {
+        document_refused_token(operation);
+        document_refused_access(operation);
+    }
+    let guard = from_fn_with_state(access, auth::guard);
+    (schemas, paths, method_router.layer(guard))
 }
 
 impl<S: Clone + Send + Sync + 'static> ApiRouter<S> {
@@ -131,10 +162,12 @@ impl<S: Clone + Send + Sync + 'static> ApiRouter<S> {
     /// and `x-error-codes`: `error_codes`, the codes of its own the route can return, sorted,
     /// each once. These replace any key of the same name the handler declared itself.
     ///
-    /// A route whose access is not public sits behind the bearer guard, which answers 401 before
-    /// the handler runs unless the request carries an accepted access token. Its codes then
-    /// include `UNAUTHENTICATED` and `TOKEN_EXPIRED`, and each of its operations that does not
-    /// document a 401 gets the guard's.
+    /// A route whose access is not public sits behind the bearer guard, which answers before
+    /// the handler runs, its body unread: 401 unless the request carries an accepted access
+    /// token, then 403 unless the token's role grants the permission and its plan, at the same
+    /// time, includes the feature. Its codes then include `UNAUTHENTICATED`, `TOKEN_EXPIRED`
+    /// and `PERMISSION_DENIED`, and `PLAN_REQUIRED` with a feature; each of its operations that
+    /// does not document a 401 or a 403 gets the guard's.
     ///
     /// A route the document cannot describe is not added; a problem is recorded instead. That
     /// is a route that names other than exactly one path (utoipa-axum serves each handler of a
@@ -149,7 +182,7 @@ impl<S: Clone + Send + Sync + 'static> ApiRouter<S> {
         error_codes: &'static [&'static str],
     ) -> Self {
         let route = if access.needs_token() {
-            guarded(route)
+            guarded(route, access)
         } else {
             route
         };
@@ -306,6 +339,7 @@ mod tests {
     use axum::extract::State;
     use axum::http::Request;
     use axum::routing::{MethodRouter, get};
+    use barras_kernel::{Entitlements, Plan, Role, UserId};
     use serde::Serialize;
     use serde_json::{Value, json};
     use tower::ServiceExt;
@@ -511,30 +545,10 @@ mod tests {
     }
 
     #[test]
-    fn a_permission_and_a_plan_feature_are_written_as_their_codes() {
-        let access = Access {
-            permission: Some("goals.write"),
-            feature: Some(Feature::FullHistory),
-        };
-        let router: ApiRouter = ApiRouter::new().route(routes!(read_fixture), access, &[]);
-
-        let document = document_of(router);
-
-        assert_eq!(
-            metadata(operation(&document, "/fixtures", HttpMethod::Get)),
-            json!({
-                "x-permission": "goals.write",
-                "x-plan-feature": "FULL_HISTORY",
-                "x-error-codes": ["TOKEN_EXPIRED", "UNAUTHENTICATED"],
-            })
-        );
-    }
-
-    #[test]
-    fn a_signed_in_route_writes_signed_in_and_adds_the_codes_of_a_refused_token_to_its_own() {
+    fn a_route_to_a_permission_writes_its_code_and_adds_the_codes_of_the_guard_to_its_own() {
         let router: ApiRouter = ApiRouter::new().route(
             routes!(read_fixture),
-            Access::signed_in(),
+            Access::to(Permission::AccountRead),
             &["UNAUTHENTICATED", "FIXTURE_GONE"],
         );
 
@@ -543,11 +557,130 @@ mod tests {
         assert_eq!(
             metadata(operation(&document, "/fixtures", HttpMethod::Get)),
             json!({
-                "x-permission": "signed_in",
+                "x-permission": "account:read",
                 "x-plan-feature": "none",
-                "x-error-codes": ["FIXTURE_GONE", "TOKEN_EXPIRED", "UNAUTHENTICATED"],
+                "x-error-codes": [
+                    "FIXTURE_GONE", "PERMISSION_DENIED", "TOKEN_EXPIRED", "UNAUTHENTICATED",
+                ],
             })
         );
+    }
+
+    #[test]
+    fn a_route_to_a_permission_with_a_feature_also_writes_the_feature_and_plan_required() {
+        let access = Access::to_with_feature(Permission::AccountWrite, Feature::FullHistory);
+        let router: ApiRouter = ApiRouter::new().route(routes!(read_fixture), access, &[]);
+
+        let document = document_of(router);
+
+        assert_eq!(
+            metadata(operation(&document, "/fixtures", HttpMethod::Get)),
+            json!({
+                "x-permission": "account:write",
+                "x-plan-feature": "FULL_HISTORY",
+                "x-error-codes": [
+                    "PERMISSION_DENIED", "PLAN_REQUIRED", "TOKEN_EXPIRED", "UNAUTHENTICATED",
+                ],
+            })
+        );
+    }
+
+    /// Read the vault, whose 403 says something of its own.
+    #[utoipa::path(
+        get,
+        path = "/vault",
+        tag = "fixtures",
+        responses(
+            (status = 200, description = "The vault", body = SuccessEnvelope<Fixture>),
+            (status = 403, description = "Not yours", body = ErrorEnvelope),
+        ),
+    )]
+    async fn read_vault() -> ApiResult<Fixture> {
+        Ok(ApiSuccess::ok("Vault read", Fixture { name: "vault" }))
+    }
+
+    /// The description of each error response of `operation`, by status.
+    fn error_responses(operation: &Operation) -> Value {
+        let responses = operation.responses.responses.iter();
+        let errors = responses.filter(|(status, _)| status.starts_with('4'));
+        let described = errors.map(|(status, response)| match response {
+            RefOr::T(response) => (status.clone(), json!(response.description)),
+            RefOr::Ref(_) => (status.clone(), Value::Null),
+        });
+        Value::Object(described.collect())
+    }
+
+    #[test]
+    fn a_guarded_route_documents_the_guards_401_and_403_unless_it_documents_its_own() {
+        let router: ApiRouter = ApiRouter::new()
+            .route(
+                routes!(read_fixture),
+                Access::to(Permission::AccountRead),
+                &[],
+            )
+            .route(
+                routes!(read_vault),
+                Access::to(Permission::AccountRead),
+                &[],
+            );
+
+        let document = document_of(router);
+
+        assert_eq!(
+            error_responses(operation(&document, "/fixtures", HttpMethod::Get)),
+            json!({
+                "401": "The access token is missing, not valid or expired",
+                "403": "The user's role or plan does not allow this",
+                "404": "No fixture",
+            })
+        );
+        assert_eq!(
+            error_responses(operation(&document, "/vault", HttpMethod::Get)),
+            json!({
+                "401": "The access token is missing, not valid or expired",
+                "403": "Not yours",
+            })
+        );
+    }
+
+    #[test]
+    fn a_public_route_documents_no_answer_of_the_guard() {
+        let router: ApiRouter =
+            ApiRouter::new().route(routes!(read_fixture), Access::public(), &[]);
+
+        let document = document_of(router);
+
+        assert_eq!(
+            error_responses(operation(&document, "/fixtures", HttpMethod::Get)),
+            json!({ "404": "No fixture" })
+        );
+    }
+
+    /// A trader, whose role grants every permission, on `entitlements`.
+    fn trader_on(entitlements: Entitlements) -> Principal {
+        Principal {
+            user_id: UserId::generate(),
+            role: Role::Trader,
+            entitlements,
+            expires_at: OffsetDateTime::UNIX_EPOCH + time::Duration::days(1),
+        }
+    }
+
+    #[test]
+    fn an_access_permits_what_its_permission_and_its_feature_allow() {
+        let now = OffsetDateTime::UNIX_EPOCH;
+        let lite = trader_on(Entitlements::lite());
+        let pro = trader_on(Entitlements::new(Plan::Pro, None));
+        let to_read = Access::to(Permission::AccountRead);
+        let to_assistant = Access::to_with_feature(Permission::AccountRead, Feature::Assistant);
+
+        assert_eq!(Access::public().permits(&lite, now), Ok(()));
+        assert_eq!(to_read.permits(&lite, now), Ok(()));
+        assert_eq!(
+            to_assistant.permits(&lite, now),
+            Err(AccessError::PlanRequired)
+        );
+        assert_eq!(to_assistant.permits(&pro, now), Ok(()));
     }
 
     fn public_fixtures() -> ApiRouter {
@@ -555,13 +688,14 @@ mod tests {
     }
 
     fn signed_in_widgets() -> ApiRouter {
-        ApiRouter::new().route(routes!(create_widget), Access::signed_in(), &[])
+        let access = Access::to(Permission::AccountWrite);
+        ApiRouter::new().route(routes!(create_widget), access, &[])
     }
 
     #[test]
     fn a_router_needs_authentication_once_any_of_its_routes_is_signed_in() {
         let greetings: ApiRouter<&'static str> =
-            ApiRouter::new().route(routes!(greet), Access::signed_in(), &[]);
+            ApiRouter::new().route(routes!(greet), Access::to(Permission::AccountRead), &[]);
 
         assert!(!public_fixtures().needs_authentication());
         assert!(signed_in_widgets().needs_authentication());

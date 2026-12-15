@@ -1,16 +1,18 @@
 //! The signed-in routes: a route whose `Access` is not public answers 401 with
-//! `WWW-Authenticate: Bearer` to a request that carries no accepted bearer token, before its
-//! handler or any of its extractors runs, and its operation lists the two codes of a refused
-//! token and documents the 401. `SignedIn` hands a handler the principal of the request's
-//! token, on any route.
+//! `WWW-Authenticate: Bearer` to a request that carries no accepted bearer token, then 403 when
+//! the token's plan lacks the route's feature at the same instant, before its handler or any of
+//! its extractors runs. Its operation lists the codes of the guard and documents its 401 and
+//! 403. `SignedIn` hands a handler the principal of the request's token, on any route.
 
-use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 
 use axum::body::Body;
+use axum::extract::State;
 use axum::http::{Request, StatusCode};
 use barras_kernel::{
-    AccessTokenVerifier, AuthError, Entitlements, FixedClock, FixedTokens, Principal, Role, UserId,
+    AccessTokenVerifier, AuthError, Clock, Entitlements, Feature, FixedClock, FixedTokens,
+    Permission, Plan, Principal, Role, UserId,
 };
 use garde::Validate;
 use serde::{Deserialize, Serialize};
@@ -29,12 +31,24 @@ use crate::{
     SuccessEnvelope, ValidatedJson, metadata_problems,
 };
 
-/// The one token the verifier accepts.
+/// The token of a Lite user, whose plan has no feature.
 const TOKEN: &str = "token-of-the-fixture";
+
+/// The token of a Pro user, whose plan ends [`PLAN`] after [`start`].
+const PRO_TOKEN: &str = "pro-token-of-the-fixture";
 
 /// The codes of a refused token.
 const UNAUTHENTICATED: &str = "UNAUTHENTICATED";
 const TOKEN_EXPIRED: &str = "TOKEN_EXPIRED";
+
+/// The code of a role that does not grant the route's permission.
+const PERMISSION_DENIED: &str = "PERMISSION_DENIED";
+
+/// The code of a plan that does not include the route's feature.
+const PLAN_REQUIRED: &str = "PLAN_REQUIRED";
+
+/// The 403 the guard documents.
+const REFUSED_ACCESS: &str = "The user's role or plan does not allow this";
 
 /// What the signed-in routes answer with the user their token belongs to.
 #[derive(Serialize, ToSchema)]
@@ -76,6 +90,29 @@ async fn deposit(ValidatedJson(deposit): ValidatedJson<Deposit>) -> ApiResult<Re
     Ok(ApiSuccess::ok("Deposited", receipt))
 }
 
+/// Forecast what a deposit would earn: a route of a plan feature. Its handler counts its runs,
+/// so that a test sees whether the guard let the request in.
+#[utoipa::path(
+    post,
+    path = "/forecast",
+    tag = "fixtures",
+    request_body = Deposit,
+    responses(
+        (status = 200, description = "Forecast", body = SuccessEnvelope<Receipt>),
+        (status = 422, description = "Not a deposit", body = ErrorEnvelope),
+    ),
+)]
+async fn forecast(
+    State(runs): State<Arc<AtomicUsize>>,
+    ValidatedJson(deposit): ValidatedJson<Deposit>,
+) -> ApiResult<Receipt> {
+    runs.fetch_add(1, Ordering::SeqCst);
+    let receipt = Receipt {
+        amount: deposit.amount,
+    };
+    Ok(ApiSuccess::ok("Forecast", receipt))
+}
+
 /// Read who the token belongs to, on a signed-in route.
 #[utoipa::path(
     get,
@@ -87,8 +124,8 @@ async fn read_owner(SignedIn(principal): SignedIn) -> ApiResult<Owner> {
     owner_of(principal)
 }
 
-/// Read who the token belongs to, on a public route, where `SignedIn` checks the token
-/// itself.
+/// Read who the token belongs to, on a public route, where `SignedIn` has no principal to hand
+/// over. Its 401 and its codes are its own, which the router keeps.
 #[utoipa::path(
     get,
     path = "/whoami",
@@ -128,51 +165,77 @@ fn start() -> OffsetDateTime {
     OffsetDateTime::UNIX_EPOCH + Duration::days(20_000)
 }
 
-/// How long after [`start`] [`TOKEN`] expires.
+/// How long after [`start`] [`TOKEN`] and [`PRO_TOKEN`] expire.
 const LIFETIME: Duration = Duration::minutes(15);
 
-fn routes() -> ApiRouter {
+/// How long after [`start`] the plan of [`PRO_TOKEN`] ends: before its token expires.
+const PLAN: Duration = Duration::minutes(5);
+
+/// The fixture routes; the handler of `/forecast` counts its runs in `runs`.
+fn routes(runs: Arc<AtomicUsize>) -> ApiRouter {
+    let forecast = ApiRouter::<Arc<AtomicUsize>>::new()
+        .route(
+            routes!(forecast),
+            Access::to_with_feature(Permission::AccountRead, Feature::Assistant),
+            &[ApiError::VALIDATION_FAILED],
+        )
+        .with_state(runs);
     ApiRouter::new()
         .route(
             routes!(deposit),
-            Access::signed_in(),
+            Access::to(Permission::AccountWrite),
             &[ApiError::VALIDATION_FAILED],
         )
-        .route(routes!(read_owner), Access::signed_in(), &[])
+        .route(
+            routes!(read_owner),
+            Access::to(Permission::AccountRead),
+            &[],
+        )
         .route(
             routes!(whoami),
             Access::public(),
             &[UNAUTHENTICATED, TOKEN_EXPIRED],
         )
+        .merge(forecast)
 }
 
-/// The app of [`routes`], whose verifier accepts [`TOKEN`] and counts its calls, on a clock
-/// the test moves.
+/// A Trader of `user_id` on `entitlements`, whose token expires [`LIFETIME`] after [`start`].
+fn trader(user_id: UserId, entitlements: Entitlements) -> Principal {
+    Principal {
+        user_id,
+        role: Role::Trader,
+        entitlements,
+        expires_at: start() + LIFETIME,
+    }
+}
+
+/// The app of [`routes`], whose verifier accepts [`TOKEN`] and [`PRO_TOKEN`] and counts its
+/// calls, on a clock the test moves.
 struct Fixture {
     app: HttpApp,
     client: TestClient,
     clock: Arc<FixedClock>,
     calls: Arc<AtomicUsize>,
+    runs: Arc<AtomicUsize>,
     user_id: UserId,
 }
 
 impl Fixture {
     fn new() -> Self {
         let user_id = UserId::generate();
-        let principal = Principal {
-            user_id,
-            role: Role::Trader,
-            entitlements: Entitlements::lite(),
-            expires_at: start() + LIFETIME,
-        };
+        let pro = Entitlements::new(Plan::Pro, Some(start() + PLAN));
+        let tokens = FixedTokens::new()
+            .with(TOKEN, trader(user_id, Entitlements::lite()))
+            .with(PRO_TOKEN, trader(user_id, pro));
         let calls = Arc::new(AtomicUsize::new(0));
         let verifier = Counting {
-            tokens: FixedTokens::new().with(TOKEN, principal),
+            tokens,
             calls: Arc::clone(&calls),
         };
         let clock = Arc::new(FixedClock::new(start()));
+        let runs = Arc::new(AtomicUsize::new(0));
         let app = HttpApp::builder(fixture_metrics())
-            .routes(routes())
+            .routes(routes(Arc::clone(&runs)))
             .authentication(Arc::new(verifier), clock.clone())
             .build()
             .unwrap();
@@ -182,6 +245,7 @@ impl Fixture {
             client,
             clock,
             calls,
+            runs,
             user_id,
         }
     }
@@ -212,16 +276,42 @@ impl Fixture {
     fn calls(&self) -> usize {
         self.calls.load(Ordering::SeqCst)
     }
+
+    /// How many times the handler of `/forecast` ran.
+    fn runs(&self) -> usize {
+        self.runs.load(Ordering::SeqCst)
+    }
 }
 
 fn bearer() -> String {
     format!("Bearer {TOKEN}")
 }
 
+fn pro_bearer() -> String {
+    format!("Bearer {PRO_TOKEN}")
+}
+
+/// A body `/forecast` takes.
+const A_DEPOSIT: &str = r#"{"amount":5}"#;
+
+/// A request to `/forecast` with `body`, sent as JSON.
+fn forecast_of(body: &'static str) -> TestRequest {
+    TestRequest::new("POST", "/api/v1/forecast")
+        .header("content-type", "application/json")
+        .body(body)
+}
+
 /// A 401 envelope with `code`, which tells the client to send a bearer token.
 fn assert_refused(response: &TestResponse, code: &str) {
     assert_error(response, 401, code);
     assert_eq!(response.header("www-authenticate"), Some("Bearer"));
+}
+
+/// A 403 envelope with `code`. A new token would not change the answer, so it carries no
+/// `WWW-Authenticate`.
+fn assert_forbidden(response: &TestResponse, code: &str) {
+    assert_error(response, 403, code);
+    assert_eq!(response.header("www-authenticate"), None);
 }
 
 fn assert_owner(response: &TestResponse, user_id: UserId) {
@@ -328,18 +418,102 @@ async fn signed_in_hands_the_handler_the_principal_the_guard_verified_once() {
 }
 
 #[tokio::test]
-async fn signed_in_checks_the_token_itself_on_a_public_route() {
+async fn signed_in_on_a_public_route_fails_without_reading_the_token() {
     let fixture = Fixture::new();
     let bearer = bearer();
 
-    let without = fixture.whoami(&[]).await;
     let with = fixture.whoami(&[&bearer]).await;
+    let without = fixture.whoami(&[]).await;
+
+    assert_error(&with, 500, ApiError::INTERNAL_ERROR);
+    assert_error(&without, 500, ApiError::INTERNAL_ERROR);
+    assert_eq!(fixture.calls(), 0);
+}
+
+#[tokio::test]
+async fn a_plan_without_the_feature_is_refused_before_the_body_is_read_or_the_handler_runs() {
+    let fixture = Fixture::new();
+    let bearer = bearer();
+
+    let unreadable = fixture.send(forecast_of("not json"), &[&bearer]).await;
+    let readable = fixture.send(forecast_of(A_DEPOSIT), &[&bearer]).await;
+
+    assert_forbidden(&unreadable, PLAN_REQUIRED);
+    assert_forbidden(&readable, PLAN_REQUIRED);
+    assert_eq!(fixture.runs(), 0);
+}
+
+#[tokio::test]
+async fn a_plan_with_the_feature_runs_the_handler_until_the_plan_ends_by_the_clock() {
+    let fixture = Fixture::new();
+    let pro = pro_bearer();
+
+    let before = fixture.send(forecast_of(A_DEPOSIT), &[&pro]).await;
+    fixture.clock.advance(PLAN);
+    let at_its_end = fixture.send(forecast_of(A_DEPOSIT), &[&pro]).await;
+
+    assert_eq!(before.status, 200);
+    assert_eq!(before.json()["data"], json!({ "amount": 5 }));
+    assert_forbidden(&at_its_end, PLAN_REQUIRED);
+    assert_eq!(fixture.runs(), 1);
+}
+
+#[tokio::test]
+async fn a_refused_token_is_answered_401_before_the_plan_is_weighed() {
+    let fixture = Fixture::new();
+    let bearer = bearer();
+
+    let without = fixture.send(forecast_of(A_DEPOSIT), &[]).await;
     fixture.clock.advance(LIFETIME);
-    let expired = fixture.whoami(&[&bearer]).await;
+    let expired = fixture.send(forecast_of(A_DEPOSIT), &[&bearer]).await;
 
     assert_refused(&without, UNAUTHENTICATED);
-    assert_owner(&with, fixture.user_id);
     assert_refused(&expired, TOKEN_EXPIRED);
+    assert_eq!(fixture.runs(), 0);
+}
+
+/// How far [`Stepping`] moves each time it is read.
+const STEP: Duration = Duration::minutes(1);
+
+/// A clock that moves on by [`STEP`] each time it is read.
+struct Stepping {
+    now: Mutex<OffsetDateTime>,
+}
+
+impl Clock for Stepping {
+    fn now(&self) -> OffsetDateTime {
+        let mut now = self.now.lock().unwrap();
+        let read = *now;
+        *now += STEP;
+        read
+    }
+}
+
+#[tokio::test]
+async fn the_guard_judges_the_token_and_the_plan_at_one_reading_of_the_clock() {
+    // The token and the plan both end one step after the start, so a second reading of the
+    // clock would fall on the end of one of them and refuse the request.
+    let principal = Principal {
+        entitlements: Entitlements::new(Plan::Pro, Some(start() + STEP)),
+        expires_at: start() + STEP,
+        ..trader(UserId::generate(), Entitlements::lite())
+    };
+    let clock = Stepping {
+        now: Mutex::new(start()),
+    };
+    let app = HttpApp::builder(fixture_metrics())
+        .routes(routes(Arc::default()))
+        .authentication(
+            Arc::new(FixedTokens::new().with(PRO_TOKEN, principal)),
+            Arc::new(clock),
+        )
+        .build()
+        .unwrap();
+    let request = forecast_of(A_DEPOSIT).header("authorization", &pro_bearer());
+
+    let response = TestClient::new(&app).send(request).await;
+
+    assert_eq!(response.status, 200);
 }
 
 #[tokio::test]
@@ -365,11 +539,12 @@ fn operation_of<'a>(
     document.paths.get_path_operation(path, method).unwrap()
 }
 
-/// The keys `route` writes, and the description of the 401, `null` where one is missing.
+/// The keys `route` writes, and the descriptions of the 401 and the 403, `null` where one is
+/// missing.
 fn access_of(document: &OpenApi, path: &str, method: HttpMethod) -> Value {
     let operation = operation_of(document, path, method);
     let extensions = operation.extensions.as_ref().unwrap();
-    let unauthorized = match operation.responses.responses.get("401") {
+    let description = |status| match operation.responses.responses.get(status) {
         Some(RefOr::T(response)) => json!(response.description),
         _ => Value::Null,
     };
@@ -377,25 +552,55 @@ fn access_of(document: &OpenApi, path: &str, method: HttpMethod) -> Value {
         "x-permission": extensions.get("x-permission"),
         "x-plan-feature": extensions.get("x-plan-feature"),
         "x-error-codes": extensions.get("x-error-codes"),
-        "401": unauthorized,
+        "401": description("401"),
+        "403": description("403"),
     })
 }
 
 #[test]
-fn a_signed_in_route_lists_the_codes_of_a_refused_token_and_documents_the_401() {
+fn a_signed_in_route_lists_the_codes_of_the_guard_and_documents_its_401_and_403() {
     let fixture = Fixture::new();
     let document = fixture.app.openapi();
 
     assert_eq!(
         access_of(document, "/api/v1/vault", HttpMethod::Post),
         json!({
-            "x-permission": "signed_in",
+            "x-permission": "account:write",
             "x-plan-feature": "none",
-            "x-error-codes": [TOKEN_EXPIRED, UNAUTHENTICATED, ApiError::VALIDATION_FAILED],
+            "x-error-codes": [
+                PERMISSION_DENIED,
+                TOKEN_EXPIRED,
+                UNAUTHENTICATED,
+                ApiError::VALIDATION_FAILED,
+            ],
             "401": "The access token is missing, not valid or expired",
+            "403": REFUSED_ACCESS,
         })
     );
     assert_eq!(metadata_problems(document), Vec::<String>::new());
+}
+
+#[test]
+fn a_route_of_a_plan_feature_names_it_and_lists_plan_required() {
+    let fixture = Fixture::new();
+    let document = fixture.app.openapi();
+
+    assert_eq!(
+        access_of(document, "/api/v1/forecast", HttpMethod::Post),
+        json!({
+            "x-permission": "account:read",
+            "x-plan-feature": "ASSISTANT",
+            "x-error-codes": [
+                PERMISSION_DENIED,
+                PLAN_REQUIRED,
+                TOKEN_EXPIRED,
+                UNAUTHENTICATED,
+                ApiError::VALIDATION_FAILED,
+            ],
+            "401": "The access token is missing, not valid or expired",
+            "403": REFUSED_ACCESS,
+        })
+    );
 }
 
 #[test]
@@ -410,16 +615,18 @@ fn a_public_route_keeps_its_own_codes_and_its_own_401() {
             "x-plan-feature": "none",
             "x-error-codes": [TOKEN_EXPIRED, UNAUTHENTICATED],
             "401": "No accepted token",
+            "403": null,
         })
     );
     let live = operation_of(document, "/api/v1/health/live", HttpMethod::Get);
     assert!(!live.responses.responses.contains_key("401"));
+    assert!(!live.responses.responses.contains_key("403"));
 }
 
 #[test]
 fn build_refuses_a_signed_in_route_without_authentication() {
     let refused = HttpApp::builder(fixture_metrics())
-        .routes(routes())
+        .routes(routes(Arc::default()))
         .build()
         .err()
         .unwrap();
@@ -434,7 +641,10 @@ fn build_refuses_a_signed_in_route_without_authentication() {
 /// The status the routes answer `path` with when served as they are, by no app: so with no
 /// authentication at all.
 async fn status_without_an_app(path: &str, authorization: &str) -> StatusCode {
-    let (router, _) = routes().into_router().unwrap().split_for_parts();
+    let (router, _) = routes(Arc::default())
+        .into_router()
+        .unwrap()
+        .split_for_parts();
     let request = Request::get(path)
         .header("authorization", authorization)
         .body(Body::empty())

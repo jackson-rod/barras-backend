@@ -108,8 +108,8 @@ impl HttpAppBuilder {
     }
 
     /// Verifies the access token of a request with `verifier`, at the time `clock` gives: the
-    /// bearer guard of every signed-in route, and `SignedIn` on any route, read it. `build`
-    /// refuses an app with a signed-in route unless this was called.
+    /// bearer guard of every signed-in route reads it. `build` refuses an app with a signed-in
+    /// route unless this was called.
     pub fn authentication(
         mut self,
         verifier: Arc<dyn AccessTokenVerifier>,
@@ -223,7 +223,7 @@ impl HttpAppBuilder {
         };
         #[cfg(any(test, feature = "testing"))]
         let router = router.merge(self.undocumented);
-        // Every route, so that `SignedIn` finds it on a public route too.
+        // On every route: the guard of each signed-in route reads it.
         let router = match self.authenticator {
             Some(authenticator) => router.layer(Extension(authenticator)),
             None => router,

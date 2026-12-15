@@ -3,14 +3,17 @@
 The module `barras-identity`: who a person is to Barras. The consent to the processing of their
 personal data, the email code that signs them up or in, their sessions and refresh tokens, and the
 access tokens that carry their role and plan (ADR-0038, ADR-0039). Apple, Google and the passkeys
-come in BAR-16 and BAR-95; the permissions in BAR-17.
+come in BAR-16 and BAR-95.
 
 ## Routes
 
 The HTTP adapter serves them, in `crates/adapters/http/src/identity/`, as the BAR-14 spec §3.11
 lists them; `openapi.json` holds their bodies and answers. Each handler calls one use case. A
-signed-in route sits behind the bearer guard, which answers 401 `UNAUTHENTICATED` or
-`TOKEN_EXPIRED` before the handler runs; its use case takes the user of the accepted token.
+signed-in route names a permission of the kernel's catalog, its `x-permission`, and sits behind
+the bearer guard, which answers before the handler runs: 401 `UNAUTHENTICATED` or
+`TOKEN_EXPIRED` unless the token is accepted, then 403 `PERMISSION_DENIED` unless the token's role
+grants the permission. Its use case takes the user of the accepted token. No route here needs a
+plan feature.
 
 | Route | Access | Use case | Error codes |
 | --- | --- | --- | --- |
@@ -19,8 +22,8 @@ signed-in route sits behind the bearer guard, which answers 401 `UNAUTHENTICATED
 | `POST /api/v1/auth/email/verify` | public | `VerifyEmailCode` | `CODE_EXPIRED`, `CODE_INVALID`, `CONSENT_OUTDATED`, `IDENTITY_UNAVAILABLE`, `RATE_LIMITED`, `SIGN_IN_UNAVAILABLE`, `VALIDATION_FAILED` |
 | `POST /api/v1/auth/refresh` | public | `RefreshSession` | `IDENTITY_UNAVAILABLE`, `SESSION_ENDED`, `VALIDATION_FAILED` |
 | `POST /api/v1/auth/sign-out` | public | `SignOut` | `IDENTITY_UNAVAILABLE`, `VALIDATION_FAILED` |
-| `GET /api/v1/me` | signed in | `GetMe` | `IDENTITY_UNAVAILABLE`, `TOKEN_EXPIRED`, `UNAUTHENTICATED` |
-| `POST /api/v1/me/consent` | signed in | `AcceptConsent` | `CONSENT_OUTDATED`, `IDENTITY_UNAVAILABLE`, `TOKEN_EXPIRED`, `UNAUTHENTICATED`, `VALIDATION_FAILED` |
+| `GET /api/v1/me` | `account:read` | `GetMe` | `IDENTITY_UNAVAILABLE`, `PERMISSION_DENIED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED` |
+| `POST /api/v1/me/consent` | `account:write` | `AcceptConsent` | `CONSENT_OUTDATED`, `IDENTITY_UNAVAILABLE`, `PERMISSION_DENIED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED`, `VALIDATION_FAILED` |
 
 `barras-api` wires the ports in `apps/api/src/identity.rs`: Postgres, Valkey, the crypto adapter,
 and the email queue of `apps/api/src/mail_queue.rs`, which one worker drains through the mail
@@ -76,6 +79,8 @@ constructor returns its own error, with no code: `EmailAddressError`, `NotACode`
 It owns `roles`, `users`, `user_identities`, `sessions`, `refresh_tokens`, `consent_versions`
 and `user_consents`, which `migrations/20261213141202_create_identity.sql` creates, with the role
 `trader`; `migrations/20261213141203_publish_consent_draft_1.sql` publishes the consent
-`draft-1`. It reads no other module's table. Locally, `seeds/20261213144851_demo_user.sql` adds
-the demo user `demo@barras.test`, a trader who accepted `draft-1` and signs in with an email
+`draft-1`. It also owns `permissions` and `role_permissions`, which
+`migrations/20261214033758_create_permissions.sql` adds: the record of the kernel's `Permission`
+and `Role::permissions`, which no request reads. Identity reads no other module's table. Locally, `seeds/20261213144851_demo_user.sql`
+adds the demo user `demo@barras.test`, a trader who accepted `draft-1` and signs in with an email
 code.

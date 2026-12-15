@@ -142,6 +142,7 @@ With every account-creating request carrying the consent, no sign-up step of its
 - The kernel holds the catalog, beside `Role` (`crates/kernel/src/auth.rs:16`) and `Feature` (`crates/kernel/src/entitlements.rs:32`): a `Permission` enum, named `<resource>:<action>`, and what each role grants, in code. Each stage adds the permissions of its routes.
 - `Access` (`crates/adapters/http/src/router.rs:17-24`) takes a `Permission` in place of its `&'static str`, in BAR-17. BAR-15 adds `Access::signed_in()`, for `GET /api/v1/me`, with the Bearer extractor that checks the token.
 - The guard reads the token alone: the role grants the permission, and the entitlements allow the feature (`crates/kernel/src/entitlements.rs:86`). No request reads the database to authorise (ADR-0010).
+- `SignedIn` hands a handler the principal the guard verified, and answers 500 on a route that is not signed in, without reading the token: a handler that takes the user sits behind the guard (BAR-17 plan R10).
 - `ApiRouter::route` adds the codes that access brings to the route's document: from BAR-15, `UNAUTHENTICATED` and `TOKEN_EXPIRED` at 401 for any access but `public()`; from BAR-17, `PERMISSION_DENIED` at 403 when it names a permission, and `PLAN_REQUIRED` at 403 when it names a feature.
 - A migration writes `barras.permissions` and `barras.role_permissions` from the catalog; an `int_` test fails when the tables and the code differ (ADR-0030: never a seed).
 
@@ -201,7 +202,7 @@ Every route is under `/api/v1`, but the two association files. Every body is a J
 | BAR-95 | `POST /auth/passkeys/sign-in` | public | `SignedIn` | `VALIDATION_FAILED`, `PASSKEY_INVALID`, `SIGN_IN_UNAVAILABLE` |
 | BAR-95 | `GET /.well-known/apple-app-site-association`, `GET /.well-known/assetlinks.json` | public, outside `/api/v1` | the file, no envelope | none |
 
-"The access codes" are those `ApiRouter::route` adds from the route's access (§3.7). BAR-17 gives `GET /me` and `POST /me/consent` the permissions `account:read` and `account:write`, in place of `Access::signed_in()`.
+"The access codes" are those `ApiRouter::route` adds from the route's access (§3.7). BAR-17 gives `GET /me` and `POST /me/consent` the permissions `account:read` and `account:write`, in place of `Access::signed_in()`, which it removes: every access but `public()` names a permission, so each route marked signed in here, BAR-95's included, names one when its stage builds it (BAR-17 plan, R2).
 
 ### 3.12 The identity error codes
 
@@ -308,7 +309,7 @@ By layer (ADR-0017):
   - 429 with `Retry-After`;
   - refresh, reuse and `SESSION_ENDED`;
   - 503 while Valkey is down, while refresh still works;
-  - the guard's 401 and 403 (BAR-17);
+  - the guard's 401. No request to `barras-api` can reach its 403s, since its one role grants every permission and no route names a feature: `PLAN_REQUIRED` is proven through the HTTP adapter's app, on a fixture route, in `crates/adapters/http/src/tests/signed_in.rs`, and `PERMISSION_DENIED` in the kernel's decision, in `crates/kernel/src/access.rs` (BAR-17 plan, R4);
   - the gateway accepting a real token.
 - **Process tests:** the binary refuses the keys of `.env.example` unless `APP_ENV` is `local`, and refuses a malformed key or SMTP URL by the variable's name.
 - **Errors.** Every error is asserted by its `code`. `TestClient`'s guard holds every route to its documented codes (ADR-0028).
