@@ -67,7 +67,7 @@ For any other address, such as an Outlook address on a Google account, `email_ve
 
 **R4. `IDENTITY_UNAVAILABLE` on Apple and Google (§3.11 `:198`).**
 - The sign-in writes to Postgres, so a database that is down answers 503 `IDENTITY_UNAVAILABLE`, as the email code's verify does (`crates/adapters/http/src/identity/routes.rs:55-66`).
-- `POST /auth/nonce` touches Valkey alone, so it keeps §3.11's `RATE_LIMITED` and `SIGN_IN_UNAVAILABLE`. It takes no body, so it has no `VALIDATION_FAILED`.
+- `POST /auth/nonce` stores in Valkey alone, so it keeps §3.11's `RATE_LIMITED` and `SIGN_IN_UNAVAILABLE`. Its draw can fail as the email code's does, `IDENTITY_UNAVAILABLE` from `SecretSource`, so it lists that code too, as `POST /auth/email/code` does (`routes.rs:44-54`). It takes no body, so it has no `VALIDATION_FAILED`.
 
 **R5. `EMAIL_NOT_VERIFIED` only when the subject is unknown (§3.6 `:137`, ADR-0039 `:82`).**
 - The provider's subject finds its user first, whatever the token says of the email.
@@ -400,7 +400,7 @@ Apple answers its set as `application/json;charset=UTF-8` with `no-store`; Googl
   - the errors (`:72-75`).
 - `docs/specs/BAR-14-sign-up-and-sign-in.md`:
   - `:137`, the linking rule (R5, Q1);
-  - `:198`, `IDENTITY_UNAVAILABLE` on Apple and Google (R4).
+  - `:197-198`, `IDENTITY_UNAVAILABLE` on the nonce, Apple and Google (R4).
   - `:132` stays: it leaves the nonce's form to this plan, which R1 fixes.
 - `CLAUDE.md`:
   - `:372`, the linking rule (R5, Q1);
