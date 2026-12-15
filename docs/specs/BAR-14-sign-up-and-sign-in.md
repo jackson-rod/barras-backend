@@ -134,7 +134,8 @@ With every account-creating request carrying the consent, no sign-up step of its
 - The ID token is checked for its signature against the provider's key set, its issuer, its audience (`API_APPLE_AUDIENCES`, `API_GOOGLE_AUDIENCES`), its expiry and the nonce, which the check consumes (ADR-0038). Any failure answers 401 `ID_TOKEN_INVALID`.
 - `barras-api` fetches each key set through the providers adapter, at start and every 6 hours, and at most once a minute when a token names a key it does not hold. The fetch never runs on a request's path. A token that arrives before the key set has loaded answers 503 `SIGN_IN_UNAVAILABLE`.
 - The providers adapter fetches the key sets; the crypto adapter verifies; `apps/api` bridges the two, as it bridges the realtime gateway to Valkey.
-- Linking: the provider's subject finds its user first. Without one, a verified email finds the user with that address and links the identity to it; without one either, a user is created with the consent. A token whose email is not verified answers 403 `EMAIL_NOT_VERIFIED`.
+- Linking: the provider's subject finds its user first, whatever the token says of the email. Without one, an email the provider vouches for finds the user with that address and links the identity to it; without one either, a user is created with the consent. A token whose subject is unknown and whose email the provider does not vouch for answers 403 `EMAIL_NOT_VERIFIED` (BAR-16 plan R5).
+- The provider must call the email verified. Apple's word is taken; Google's counts only for an address that ends in `@gmail.com` or on a token that carries `hd`, a Workspace account: for any other, `email_verified` says only that the address was proven when the account was made (BAR-16 plan Q1).
 - Apple's private relay address is a different address, so it makes a different user. The app says so on the screen (BAR-18).
 
 ### 3.7 Authorisation, BAR-17 (**Call**)
@@ -194,8 +195,8 @@ Every route is under `/api/v1`, but the two association files. Every body is a J
 | BAR-15 | `POST /auth/sign-out` | public | `data: null` | `VALIDATION_FAILED` |
 | BAR-15 | `GET /me` | signed in | `Me` | the access codes |
 | BAR-15 | `POST /me/consent` | signed in | `Me` | `VALIDATION_FAILED`, `CONSENT_OUTDATED`, the access codes |
-| BAR-16 | `POST /auth/nonce` | public | `{ nonce, expiresAt }` | `RATE_LIMITED`, `SIGN_IN_UNAVAILABLE` |
-| BAR-16 | `POST /auth/apple`, `POST /auth/google` | public | `SignedIn` | `VALIDATION_FAILED`, `ID_TOKEN_INVALID`, `EMAIL_NOT_VERIFIED`, `CONSENT_OUTDATED`, `RATE_LIMITED`, `SIGN_IN_UNAVAILABLE` |
+| BAR-16 | `POST /auth/nonce` | public | `{ nonce, expiresAt }` | `RATE_LIMITED`, `SIGN_IN_UNAVAILABLE`, `IDENTITY_UNAVAILABLE` |
+| BAR-16 | `POST /auth/apple`, `POST /auth/google` | public | `SignedIn` | `VALIDATION_FAILED`, `ID_TOKEN_INVALID`, `EMAIL_NOT_VERIFIED`, `CONSENT_OUTDATED`, `RATE_LIMITED`, `SIGN_IN_UNAVAILABLE`, `IDENTITY_UNAVAILABLE` |
 | BAR-95 | `POST /auth/passkeys/registration/options` | signed in | `{ ceremonyId, options }` | `RATE_LIMITED`, `SIGN_IN_UNAVAILABLE`, the access codes |
 | BAR-95 | `POST /auth/passkeys/registration` | signed in | `{ id, createdAt }` | `VALIDATION_FAILED`, `PASSKEY_INVALID`, `PASSKEY_ALREADY_REGISTERED`, `SIGN_IN_UNAVAILABLE`, the access codes |
 | BAR-95 | `POST /auth/passkeys/sign-in/options` | public | `{ ceremonyId, options }` | `RATE_LIMITED`, `SIGN_IN_UNAVAILABLE` |

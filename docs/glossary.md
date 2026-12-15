@@ -10,7 +10,7 @@ The Source column names where each meaning comes from: an ADR, a section of the 
 
 | Term | Meaning | Source |
 | --- | --- | --- |
-| account linking | Joining a sign-in with Apple or Google to the user who already has the same verified email, so that one person stays one user. | [ADR-0038](adr/0038-sign-in-without-passwords.md), [BAR-14 spec §3.6](specs/BAR-14-sign-up-and-sign-in.md) |
+| account linking | Joining a sign-in with Apple or Google whose subject no user has yet to the user who already has its email, when the provider vouches for that email, so that one person stays one user. Google's word that an email is verified counts only for a `gmail.com` address or a Workspace account's. | [ADR-0038](adr/0038-sign-in-without-passwords.md), [BAR-14 spec §3.6](specs/BAR-14-sign-up-and-sign-in.md), [BAR-16 plan R5, Q1](plans/BAR-16-apple-and-google-sign-in.md) |
 | association files | `apple-app-site-association` and `assetlinks.json`, which the app's domain serves under `/.well-known/` so that iOS and Android hand the app the passkeys of that domain. | [ADR-0038](adr/0038-sign-in-without-passwords.md) |
 | Capital (tab) | The tab where the user records investments by class with their movements, expenses and income, and budgets per category. | [design §4](specs/2026-11-15-barras-foundation-design.md) |
 | chatbot | The Pro feature that explains the market, the news and the user's own numbers and never recommends buying or selling; it runs inside `barras-api`, reaches the language model through a port, and keeps its conversations in the `assistant` module. | [ADR-0022](adr/0022-informational-suggestions.md), [ADR-0004](adr/0004-two-deployables-one-workspace.md), [schema: assistant](schema/barras-schema.md) |

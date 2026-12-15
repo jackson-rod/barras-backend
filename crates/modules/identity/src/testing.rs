@@ -614,7 +614,14 @@ impl FakeNonces {
 impl NonceStore for FakeNonces {
     async fn store(&self, nonce: &NonceDigest, lifetime: Duration) -> Result<(), IdentityError> {
         self.outage.check(IdentityError::SignInUnavailable)?;
-        lock(&self.expiries).insert(*nonce, self.clock.now() + lifetime);
+        let now = self.clock.now();
+        let mut expiries = lock(&self.expiries);
+        if expiries.get(nonce).is_some_and(|&expiry| now < expiry) {
+            return Err(IdentityError::SignInUnavailable(
+                "a nonce drawn is held already".into(),
+            ));
+        }
+        expiries.insert(*nonce, now + lifetime);
         Ok(())
     }
 
@@ -965,6 +972,33 @@ mod tests {
         fakes.clock.advance(Duration::SECOND);
         assert!(!fakes.nonces.holds(&nonce));
         assert!(!fakes.nonces.consume(&nonce).await.unwrap());
+    }
+
+    #[tokio::test]
+    async fn a_nonce_held_already_is_refused_and_kept_as_it_was() {
+        let fakes = Fakes::default();
+        let nonce = digest(&fakes);
+        fakes.nonces.store(&nonce, Nonce::LIFETIME).await.unwrap();
+        fakes.clock.advance(Duration::MINUTE);
+
+        let again = fakes.nonces.store(&nonce, Nonce::LIFETIME).await;
+
+        assert_eq!(again.unwrap_err().code(), "SIGN_IN_UNAVAILABLE");
+        fakes.clock.advance(Nonce::LIFETIME - Duration::MINUTE);
+        assert!(!fakes.nonces.holds(&nonce));
+    }
+
+    #[tokio::test]
+    async fn a_nonce_expired_is_kept_again() {
+        let fakes = Fakes::default();
+        let nonce = digest(&fakes);
+        fakes.nonces.store(&nonce, Nonce::LIFETIME).await.unwrap();
+        fakes.clock.advance(Nonce::LIFETIME);
+
+        fakes.nonces.store(&nonce, Nonce::LIFETIME).await.unwrap();
+
+        assert!(fakes.nonces.holds(&nonce));
+        assert!(fakes.nonces.consume(&nonce).await.unwrap());
     }
 
     #[tokio::test]

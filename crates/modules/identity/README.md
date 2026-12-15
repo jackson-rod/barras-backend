@@ -1,14 +1,14 @@
 # identity
 
 The module `barras-identity`: who a person is to Barras. The consent to the processing of their
-personal data, the email code that signs them up or in, their sessions and refresh tokens, and the
-access tokens that carry their role and plan (ADR-0038, ADR-0039). Apple, Google and the passkeys
-come in BAR-16 and BAR-95.
+personal data, the email code or the Apple or Google ID token that signs them up or in, their
+sessions and refresh tokens, and the access tokens that carry their role and plan (ADR-0038,
+ADR-0039; BAR-16). The passkeys come in BAR-95.
 
 ## Routes
 
 The HTTP adapter serves them, in `crates/adapters/http/src/identity/`, as the BAR-14 spec §3.11
-lists them; `openapi.json` holds their bodies and answers. Each handler calls one use case. A
+and the BAR-16 plan (R4) list them; `openapi.json` holds their bodies and answers. Each handler calls one use case. A
 signed-in route names a permission of the kernel's catalog, its `x-permission`, and sits behind
 the bearer guard, which answers before the handler runs: 401 `UNAUTHENTICATED` or
 `TOKEN_EXPIRED` unless the token is accepted, then 403 `PERMISSION_DENIED` unless the token's role
@@ -20,14 +20,18 @@ plan feature.
 | `GET /api/v1/consent` | public | `GetConsent` | `IDENTITY_UNAVAILABLE` |
 | `POST /api/v1/auth/email/code` | public | `RequestEmailCode` | `CONSENT_OUTDATED`, `IDENTITY_UNAVAILABLE`, `RATE_LIMITED`, `SIGN_IN_UNAVAILABLE`, `VALIDATION_FAILED` |
 | `POST /api/v1/auth/email/verify` | public | `VerifyEmailCode` | `CODE_EXPIRED`, `CODE_INVALID`, `CONSENT_OUTDATED`, `IDENTITY_UNAVAILABLE`, `RATE_LIMITED`, `SIGN_IN_UNAVAILABLE`, `VALIDATION_FAILED` |
+| `POST /api/v1/auth/nonce` | public | `IssueNonce` | `IDENTITY_UNAVAILABLE`, `RATE_LIMITED`, `SIGN_IN_UNAVAILABLE` |
+| `POST /api/v1/auth/apple` | public | `SignInWithProvider` | `CONSENT_OUTDATED`, `EMAIL_NOT_VERIFIED`, `IDENTITY_UNAVAILABLE`, `ID_TOKEN_INVALID`, `RATE_LIMITED`, `SIGN_IN_UNAVAILABLE`, `VALIDATION_FAILED` |
+| `POST /api/v1/auth/google` | public | `SignInWithProvider` | `CONSENT_OUTDATED`, `EMAIL_NOT_VERIFIED`, `IDENTITY_UNAVAILABLE`, `ID_TOKEN_INVALID`, `RATE_LIMITED`, `SIGN_IN_UNAVAILABLE`, `VALIDATION_FAILED` |
 | `POST /api/v1/auth/refresh` | public | `RefreshSession` | `IDENTITY_UNAVAILABLE`, `SESSION_ENDED`, `VALIDATION_FAILED` |
 | `POST /api/v1/auth/sign-out` | public | `SignOut` | `IDENTITY_UNAVAILABLE`, `VALIDATION_FAILED` |
 | `GET /api/v1/me` | `account:read` | `GetMe` | `IDENTITY_UNAVAILABLE`, `PERMISSION_DENIED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED` |
 | `POST /api/v1/me/consent` | `account:write` | `AcceptConsent` | `CONSENT_OUTDATED`, `IDENTITY_UNAVAILABLE`, `PERMISSION_DENIED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED`, `VALIDATION_FAILED` |
 
 `barras-api` wires the ports in `apps/api/src/identity.rs`: Postgres, Valkey, the crypto adapter,
-and the email queue of `apps/api/src/mail_queue.rs`, which one worker drains through the mail
-server.
+its `IdTokens` among them, which `apps/api/src/key_sets.rs` loads with Apple's and Google's key
+sets, and the email queue of `apps/api/src/mail_queue.rs`, which one worker drains through the
+mail server.
 
 ## Use cases
 
@@ -48,8 +52,12 @@ server.
   `IssueNonce` drew, under the same limit on the client and the current consent as an email code.
   The token's subject finds its user; an unknown subject links the user who holds the address
   the provider vouches for, or creates one, as `linking::decide` says, and without such an address
-  is `EmailNotVerified`. Every check that can fail comes before the nonce is spent, so an outage or
-  a refused token spends none; the sign-in's write comes after it.
+  is `EmailNotVerified`. The provider must call the address verified: Apple's word is taken, and
+  Google's only for a `gmail.com` address or on a token that names a Workspace domain (`hd`), since
+  any other address may have changed hands since Google verified it (BAR-16 plan R5, Q1). Every check
+  that can fail comes before the nonce is spent, so an outage, a key set not loaded yet or a
+  refused token spends none; the sign-in's write comes after it, so `EmailNotVerified` or Postgres
+  failing there spends the nonce, and the app asks for a new one.
 - `SignOut`: revokes the session of the token given; an unknown token is no error.
 - `VerifyEmailCode`: spends one attempt of the address's code. A right code creates the account on
   the first sign-in, starts a session and answers its tokens. Every read that can fail comes
@@ -68,11 +76,11 @@ server.
 | `CodeMailer` | `reserve`, then `QueuePlace::fill` | Holds a place in the email queue before the code is stored, then queues the code's email in it, which cannot fail; a full queue is `SignInUnavailable` and spends nothing | `barras-api`'s queue, in BAR-15 |
 | `ConsentCatalog` | `current` | The published versions of the consent | the Postgres adapter, `ConsentRepository` |
 | `Digester` | `address`, `code`, `token`, `nonce` | The digests of addresses, codes, refresh tokens and nonces; none can fail, so each answers a plain value | the crypto adapter |
-| `IdTokenVerifier` | `verify` | Checks an Apple or Google ID token against its provider's keys held in memory, its `nonce` claim included, and answers the `ProviderIdentity` it vouches for | the crypto adapter, in BAR-16 |
-| `NonceStore` | `store`, `consume` | The nonces handed out, kept by digests for their lifetime; `consume` spends one once | the Valkey adapter, in BAR-16 |
+| `IdTokenVerifier` | `verify` | Checks an Apple or Google ID token against its provider's keys held in memory, its `nonce` claim included, and answers the `ProviderIdentity` it vouches for; before its provider's set has loaded, `SignInUnavailable` | the crypto adapter, `IdTokens` |
+| `NonceStore` | `store`, `consume` | The nonces handed out, kept by digests for their lifetime; `store` refuses a digest held already and keeps it as it was; `consume` spends one once. A `consume` that reaches Valkey but has no answer within its second is `SignInUnavailable`, and may have spent the nonce: the app asks for a new one | the Valkey adapter, `ValkeyNonces`: `SET NX PX` at `barras:auth:nonce:{hex digest}` to store, `DEL` to consume, no script |
 | `SecretSource` | `code`, `refresh_token`, `nonce` | The operating system's random source | the crypto adapter |
 | `SessionStore` | `rotate`, `end` | The sessions and their chains of refresh tokens; `rotate` is one step that answers the session and its account | the Postgres adapter, `SessionRepository` |
-| `SignInLimits` | `code_request`, `verify`, `sign_in` | The limits of the BAR-14 spec §3.9; past one, `RateLimited` | the Valkey adapter, `ValkeySignInLimits` |
+| `SignInLimits` | `code_request`, `verify`, `sign_in` | The limits of the BAR-14 spec §3.9; past one, `RateLimited`. `sign_in` is the rate limiter's scope `sign_in_peer`, 60 a minute from one client, which the nonce, Apple and Google share | the Valkey adapter, `ValkeySignInLimits` |
 
 The kernel's `AccessTokenVerifier`, which the crypto adapter implements too, checks the access
 tokens this module issues.
@@ -83,7 +91,8 @@ tokens this module issues.
 `SESSION_ENDED`, `ID_TOKEN_INVALID`, `EMAIL_NOT_VERIFIED`, `RATE_LIMITED`, `SIGN_IN_UNAVAILABLE`
 and `IDENTITY_UNAVAILABLE`. A domain type's constructor returns its own error, with no code:
 `EmailAddressError`, `NotACode`, `NotAConsentVersion`, `NotARefreshToken`, `NotANonce` and
-`NotAnIdToken` (ADR-0039).
+`NotAnIdToken` (ADR-0039). `ID_TOKEN_INVALID` answers 401 with `WWW-Authenticate: Bearer`, and
+says nothing of what the token lacked; `EMAIL_NOT_VERIFIED` answers 403 (BAR-16 plan R4).
 
 ## Tables
 

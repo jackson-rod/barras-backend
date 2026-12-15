@@ -5,6 +5,8 @@
 mod accept_consent;
 mod consent;
 mod me;
+mod nonce;
+mod provider_sign_in;
 mod refresh_token;
 mod request_code;
 mod signed_in;
@@ -13,6 +15,8 @@ mod verify_code;
 pub(super) use accept_consent::AcceptConsentBody;
 pub(super) use consent::Consent;
 pub(super) use me::Me;
+pub(super) use nonce::IssuedNonce;
+pub(super) use provider_sign_in::ProviderSignInBody;
 pub(super) use refresh_token::RefreshTokenBody;
 pub(super) use request_code::RequestEmailCodeBody;
 pub(super) use signed_in::SignedIn;
