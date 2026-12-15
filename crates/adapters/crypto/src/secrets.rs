@@ -1,9 +1,11 @@
-//! `RingSecrets`: the random values and the digests of BAR-14 spec §3.2 and §3.5, on ring.
+//! `RingSecrets`: the random values and the digests of BAR-14 spec §3.2 and §3.5 and of BAR-16
+//! plan R1, on ring.
 
 use barras_identity::domain::code::Code;
-use barras_identity::domain::digests::{AddressDigest, CodeDigest, TokenHash};
+use barras_identity::domain::digests::{AddressDigest, CodeDigest, NonceDigest, TokenHash};
 use barras_identity::domain::email_address::EmailAddress;
 use barras_identity::domain::errors::IdentityError;
+use barras_identity::domain::nonce::Nonce;
 use barras_identity::domain::refresh_token::RefreshToken;
 use barras_identity::ports::{Digester, SecretSource};
 use base64::Engine as _;
@@ -36,6 +38,11 @@ impl RingSecrets {
             .map_err(|_| IdentityError::Unavailable("the system's random source failed".into()))?;
         Ok(bytes)
     }
+
+    /// 32 random bytes in base64url without padding: a refresh token's or a nonce's text.
+    fn draw_base64url(&self) -> Result<String, IdentityError> {
+        Ok(URL_SAFE_NO_PAD.encode(self.draw::<32>()?))
+    }
 }
 
 /// The code a draw of 32 bits gives, or `None` for a draw to throw away: 2^32 is not a multiple
@@ -58,8 +65,13 @@ impl SecretSource for RingSecrets {
     }
 
     fn refresh_token(&self) -> Result<RefreshToken, IdentityError> {
-        let text = URL_SAFE_NO_PAD.encode(self.draw::<32>()?);
-        RefreshToken::parse(&text).map_err(|error| IdentityError::Unavailable(error.into()))
+        RefreshToken::parse(&self.draw_base64url()?)
+            .map_err(|error| IdentityError::Unavailable(error.into()))
+    }
+
+    fn nonce(&self) -> Result<Nonce, IdentityError> {
+        Nonce::parse(&self.draw_base64url()?)
+            .map_err(|error| IdentityError::Unavailable(error.into()))
     }
 }
 
@@ -79,5 +91,11 @@ impl Digester for RingSecrets {
 
     fn token(&self, token: &RefreshToken) -> TokenHash {
         TokenHash::from_bytes(sha256(token.as_str().as_bytes()))
+    }
+
+    /// Over the text the app sends, not the bytes it encodes: the app hands the provider the
+    /// hex of the same digest (BAR-16 plan R1).
+    fn nonce(&self, nonce: &Nonce) -> NonceDigest {
+        NonceDigest::from_bytes(sha256(nonce.as_str().as_bytes()))
     }
 }

@@ -1,8 +1,9 @@
 //! `Digester`, which turns what must not be stored in clear into digests.
 
 use crate::domain::code::Code;
-use crate::domain::digests::{AddressDigest, CodeDigest, TokenHash};
+use crate::domain::digests::{AddressDigest, CodeDigest, NonceDigest, TokenHash};
 use crate::domain::email_address::EmailAddress;
+use crate::domain::nonce::Nonce;
 use crate::domain::refresh_token::RefreshToken;
 
 /// The digests of BAR-14 spec §3.2 and §3.5. None can fail, so each answers a plain value, as
@@ -16,4 +17,7 @@ pub trait Digester: Send + Sync {
 
     /// The SHA-256 of a refresh token.
     fn token(&self, token: &RefreshToken) -> TokenHash;
+
+    /// The SHA-256 of a nonce's text (BAR-16 plan R1).
+    fn nonce(&self, nonce: &Nonce) -> NonceDigest;
 }

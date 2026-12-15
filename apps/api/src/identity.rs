@@ -19,9 +19,10 @@ use barras_identity::application::{
 use barras_identity::domain::account::Account;
 use barras_identity::domain::code::{Code, Guesses};
 use barras_identity::domain::consent::{Consent, ConsentVersion};
-use barras_identity::domain::digests::{AddressDigest, CodeDigest, TokenHash};
+use barras_identity::domain::digests::{AddressDigest, CodeDigest, NonceDigest, TokenHash};
 use barras_identity::domain::email_address::EmailAddress;
 use barras_identity::domain::errors::IdentityError;
+use barras_identity::domain::nonce::Nonce;
 use barras_identity::domain::refresh_token::RefreshToken;
 use barras_identity::domain::session::{SessionId, SessionLifetimes};
 use barras_identity::domain::sign_in::IssuedToken;
@@ -256,6 +257,10 @@ impl SignInLimits for Unwired {
     async fn verify(&self, _peer: IpAddr) -> Result<(), IdentityError> {
         Err(sign_in_unavailable())
     }
+
+    async fn sign_in(&self, _peer: IpAddr) -> Result<(), IdentityError> {
+        Err(sign_in_unavailable())
+    }
 }
 
 impl SecretSource for Unwired {
@@ -264,6 +269,10 @@ impl SecretSource for Unwired {
     }
 
     fn refresh_token(&self) -> Result<RefreshToken, IdentityError> {
+        Err(store_unavailable())
+    }
+
+    fn nonce(&self) -> Result<Nonce, IdentityError> {
         Err(store_unavailable())
     }
 }
@@ -279,6 +288,10 @@ impl Digester for Unwired {
 
     fn token(&self, _token: &RefreshToken) -> TokenHash {
         TokenHash::from_bytes([0; 32])
+    }
+
+    fn nonce(&self, _nonce: &Nonce) -> NonceDigest {
+        NonceDigest::from_bytes([0; 32])
     }
 }
 

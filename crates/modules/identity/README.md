@@ -35,6 +35,8 @@ server.
   `ConsentOutdated`, so that the app shows the text it does not have.
 - `GetConsent`: the version published last.
 - `GetMe`: the account an access token names, in one query, `consentCurrent` included.
+- `IssueNonce`: after the client's limit, draws a nonce and keeps its digest for 10 minutes, for
+  a sign-in with Apple or Google to spend once, and answers the nonce with its expiry.
 - `RefreshSession`: rotates the refresh token as `rotation::decide` says, and answers a new access
   token with the account read in the rotation's own step. Any end of the session is
   `SessionEnded`, which says nothing of why.
@@ -59,10 +61,12 @@ server.
 | `CodeChallenges` | `store`, `attempt` | The email codes, one per address, kept by digests; `attempt` counts before it compares, and the right code deletes the challenge; the same step counts an address's wrong guesses of the day, and past 10 answers `Locked` | the Valkey adapter, `ValkeyCodeChallenges` |
 | `CodeMailer` | `reserve`, then `QueuePlace::fill` | Holds a place in the email queue before the code is stored, then queues the code's email in it, which cannot fail; a full queue is `SignInUnavailable` and spends nothing | `barras-api`'s queue, in BAR-15 |
 | `ConsentCatalog` | `current` | The published versions of the consent | the Postgres adapter, `ConsentRepository` |
-| `Digester` | `address`, `code`, `token` | The digests of addresses, codes and refresh tokens; none can fail, so each answers a plain value | the crypto adapter |
-| `SecretSource` | `code`, `refresh_token` | The operating system's random source | the crypto adapter |
+| `Digester` | `address`, `code`, `token`, `nonce` | The digests of addresses, codes, refresh tokens and nonces; none can fail, so each answers a plain value | the crypto adapter |
+| `IdTokenVerifier` | `verify` | Checks an Apple or Google ID token against its provider's keys held in memory, its `nonce` claim included, and answers the `ProviderIdentity` it vouches for | the crypto adapter, in BAR-16 |
+| `NonceStore` | `store`, `consume` | The nonces handed out, kept by digests for their lifetime; `consume` spends one once | the Valkey adapter, in BAR-16 |
+| `SecretSource` | `code`, `refresh_token`, `nonce` | The operating system's random source | the crypto adapter |
 | `SessionStore` | `rotate`, `end` | The sessions and their chains of refresh tokens; `rotate` is one step that answers the session and its account | the Postgres adapter, `SessionRepository` |
-| `SignInLimits` | `code_request`, `verify` | The limits of the BAR-14 spec §3.9; past one, `RateLimited` | the Valkey adapter, `ValkeySignInLimits` |
+| `SignInLimits` | `code_request`, `verify`, `sign_in` | The limits of the BAR-14 spec §3.9; past one, `RateLimited` | the Valkey adapter, `ValkeySignInLimits` |
 
 The kernel's `AccessTokenVerifier`, which the crypto adapter implements too, checks the access
 tokens this module issues.
@@ -70,9 +74,10 @@ tokens this module issues.
 ## Errors
 
 `IdentityError`, in `src/domain/errors.rs`: `CONSENT_OUTDATED`, `CODE_INVALID`, `CODE_EXPIRED`,
-`SESSION_ENDED`, `RATE_LIMITED`, `SIGN_IN_UNAVAILABLE` and `IDENTITY_UNAVAILABLE`. A domain type's
-constructor returns its own error, with no code: `EmailAddressError`, `NotACode`,
-`NotAConsentVersion` and `NotARefreshToken` (ADR-0039).
+`SESSION_ENDED`, `ID_TOKEN_INVALID`, `EMAIL_NOT_VERIFIED`, `RATE_LIMITED`, `SIGN_IN_UNAVAILABLE`
+and `IDENTITY_UNAVAILABLE`. A domain type's constructor returns its own error, with no code:
+`EmailAddressError`, `NotACode`, `NotAConsentVersion`, `NotARefreshToken`, `NotANonce` and
+`NotAnIdToken` (ADR-0039).
 
 ## Tables
 

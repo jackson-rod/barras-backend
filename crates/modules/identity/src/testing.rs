@@ -16,23 +16,28 @@ use thiserror::Error;
 use time::{Duration, OffsetDateTime};
 
 use crate::application::{
-    AcceptConsent, GetConsent, GetMe, RefreshSession, RequestEmailCode, RequestEmailCodeInput,
-    SignOut, VerifyEmailCode, VerifyEmailCodeInput,
+    AcceptConsent, GetConsent, GetMe, IssueNonce, RefreshSession, RequestEmailCode,
+    RequestEmailCodeInput, SignOut, VerifyEmailCode, VerifyEmailCodeInput,
 };
 use crate::domain::account::Account;
 use crate::domain::code::{Code, Guesses};
 use crate::domain::code_email::CodeEmail;
 use crate::domain::consent::{Consent, ConsentVersion};
-use crate::domain::digests::{AddressDigest, CodeDigest, TokenHash};
+use crate::domain::digests::{AddressDigest, CodeDigest, NonceDigest, TokenHash};
 use crate::domain::email_address::EmailAddress;
 use crate::domain::errors::{Cause, IdentityError};
+use crate::domain::id_token::IdToken;
+use crate::domain::nonce::Nonce;
+use crate::domain::provider::Provider;
+use crate::domain::provider_identity::ProviderIdentity;
 use crate::domain::refresh_token::RefreshToken;
 use crate::domain::rotation::{self, PresentedToken, RefreshState, Rotation};
 use crate::domain::session::{Session, SessionId, SessionLifetimes};
 use crate::domain::sign_in::{ACCESS_TOKEN_LIFETIME, IssuedToken, Me, SignedIn};
 use crate::ports::{
     AccessTokenIssuer, AccountStore, Attempt, CodeChallenges, CodeMailer, ConsentCatalog, Digester,
-    QueuePlace, Rotated, SecretSource, SessionStore, SignInLimits, SignedUpOrIn,
+    IdTokenVerifier, NonceStore, QueuePlace, Rotated, SecretSource, SessionStore, SignInLimits,
+    SignedUpOrIn,
 };
 
 /// The client's address of every request the fakes' helpers make.
@@ -402,6 +407,7 @@ pub enum Limit {
     CodeRequestsFrom(IpAddr),
     CodeRequestsFor(AddressDigest),
     VerifiesFrom(IpAddr),
+    SignInsFrom(IpAddr),
 }
 
 /// The limits, which refuse only what they are told to.
@@ -444,9 +450,13 @@ impl SignInLimits for FakeLimits {
     async fn verify(&self, peer: IpAddr) -> Result<(), IdentityError> {
         self.check(&[Limit::VerifiesFrom(peer)])
     }
+
+    async fn sign_in(&self, peer: IpAddr) -> Result<(), IdentityError> {
+        self.check(&[Limit::SignInsFrom(peer)])
+    }
 }
 
-/// The secrets, from a counter: every code and every token differs from the one before.
+/// The secrets, from a counter: every code, token and nonce differs from the one before.
 #[derive(Debug, Default)]
 pub struct FakeSecrets {
     drawn: AtomicU64,
@@ -466,6 +476,10 @@ impl SecretSource for FakeSecrets {
     fn refresh_token(&self) -> Result<RefreshToken, IdentityError> {
         Ok(RefreshToken::parse(&format!("{:043}", self.next()))
             .expect("43 digits are a refresh token"))
+    }
+
+    fn nonce(&self) -> Result<Nonce, IdentityError> {
+        Ok(Nonce::parse(&format!("{:043}", self.next())).expect("43 digits are a nonce"))
     }
 }
 
@@ -499,6 +513,86 @@ impl Digester for FakeDigester {
 
     fn token(&self, token: &RefreshToken) -> TokenHash {
         TokenHash::from_bytes(digest(&[b"token", token.as_str().as_bytes()]))
+    }
+
+    fn nonce(&self, nonce: &Nonce) -> NonceDigest {
+        NonceDigest::from_bytes(digest(&[b"nonce", nonce.as_str().as_bytes()]))
+    }
+}
+
+/// The nonces, each held until the clock reaches its expiry, and spent once.
+#[derive(Debug)]
+pub struct FakeNonces {
+    clock: Arc<FixedClock>,
+    expiries: Mutex<HashMap<NonceDigest, OffsetDateTime>>,
+    pub outage: Outage,
+}
+
+impl FakeNonces {
+    /// Whether `nonce` is held and has not expired.
+    pub fn holds(&self, nonce: &NonceDigest) -> bool {
+        lock(&self.expiries)
+            .get(nonce)
+            .is_some_and(|&expiry| self.clock.now() < expiry)
+    }
+
+    /// How many nonces are held and have not expired.
+    pub fn held(&self) -> usize {
+        let now = self.clock.now();
+        lock(&self.expiries)
+            .values()
+            .filter(|&&expiry| now < expiry)
+            .count()
+    }
+}
+
+#[async_trait]
+impl NonceStore for FakeNonces {
+    async fn store(&self, nonce: &NonceDigest, lifetime: Duration) -> Result<(), IdentityError> {
+        self.outage.check(IdentityError::SignInUnavailable)?;
+        lock(&self.expiries).insert(*nonce, self.clock.now() + lifetime);
+        Ok(())
+    }
+
+    async fn consume(&self, nonce: &NonceDigest) -> Result<bool, IdentityError> {
+        self.outage.check(IdentityError::SignInUnavailable)?;
+        let expiry = lock(&self.expiries).remove(nonce);
+        Ok(expiry.is_some_and(|expiry| self.clock.now() < expiry))
+    }
+}
+
+/// The verifier, which vouches for the identity it is told of, whatever the token, and refuses
+/// every token until then. Its outage is a provider's keys not loaded.
+#[derive(Debug, Default)]
+pub struct FakeVerifier {
+    identity: Mutex<Option<ProviderIdentity>>,
+    pub outage: Outage,
+}
+
+impl FakeVerifier {
+    /// Accepts every token from now on, as `identity`'s.
+    pub fn vouch_for(&self, identity: ProviderIdentity) {
+        *lock(&self.identity) = Some(identity);
+    }
+
+    /// Refuses every token from now on.
+    pub fn refuse(&self) {
+        *lock(&self.identity) = None;
+    }
+}
+
+impl IdTokenVerifier for FakeVerifier {
+    fn verify(
+        &self,
+        _provider: Provider,
+        _token: &IdToken,
+        _nonce: &NonceDigest,
+        _now: OffsetDateTime,
+    ) -> Result<ProviderIdentity, IdentityError> {
+        self.outage.check(IdentityError::SignInUnavailable)?;
+        lock(&self.identity)
+            .clone()
+            .ok_or(IdentityError::IdTokenInvalid)
     }
 }
 
@@ -591,6 +685,8 @@ pub struct Fakes {
     pub digester: Arc<FakeDigester>,
     pub issuer: Arc<FakeIssuer>,
     pub mailer: Arc<FakeMailer>,
+    pub nonces: Arc<FakeNonces>,
+    pub verifier: Arc<FakeVerifier>,
 }
 
 impl Default for Fakes {
@@ -609,6 +705,12 @@ impl Default for Fakes {
                 rows: Mutex::default(),
                 outage: Outage::default(),
             }),
+            nonces: Arc::new(FakeNonces {
+                clock: Arc::clone(&clock),
+                expiries: Mutex::default(),
+                outage: Outage::default(),
+            }),
+            verifier: Arc::default(),
             clock,
             catalog,
             limits: Arc::default(),
@@ -702,11 +804,123 @@ impl Fakes {
         }
     }
 
+    pub fn issue_nonce(&self) -> IssueNonce {
+        IssueNonce {
+            limits: self.limits.clone(),
+            secrets: self.secrets.clone(),
+            digester: self.digester.clone(),
+            nonces: self.nonces.clone(),
+            clock: self.clock.clone(),
+        }
+    }
+
     pub fn accept_consent(&self) -> AcceptConsent {
         AcceptConsent {
             catalog: self.catalog.clone(),
             accounts: self.database.clone(),
             clock: self.clock.clone(),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use barras_kernel::AppError;
+
+    use super::*;
+
+    fn digest(fakes: &Fakes) -> NonceDigest {
+        let nonce = fakes.secrets.nonce().unwrap();
+        fakes.digester.nonce(&nonce)
+    }
+
+    fn ana() -> ProviderIdentity {
+        ProviderIdentity {
+            provider: Provider::Google,
+            subject: "1234567890".to_owned(),
+            email: Some("ana@gmail.com".to_owned()),
+            email_verified: true,
+            hosted_domain: None,
+        }
+    }
+
+    fn verify(fakes: &Fakes) -> Result<ProviderIdentity, IdentityError> {
+        let token = IdToken::parse("eyJ.eyJ.sig").unwrap();
+        fakes
+            .verifier
+            .verify(Provider::Google, &token, &digest(fakes), fakes.clock.now())
+    }
+
+    #[test]
+    fn each_nonce_drawn_differs_and_digests_apart() {
+        let fakes = Fakes::default();
+        let (first, second) = (
+            fakes.secrets.nonce().unwrap(),
+            fakes.secrets.nonce().unwrap(),
+        );
+
+        assert_ne!(first, second);
+        assert_ne!(fakes.digester.nonce(&first), fakes.digester.nonce(&second));
+        assert!(Nonce::parse(first.as_str()).is_ok());
+    }
+
+    #[tokio::test]
+    async fn a_nonce_is_consumed_once() {
+        let fakes = Fakes::default();
+        let nonce = digest(&fakes);
+        fakes.nonces.store(&nonce, Nonce::LIFETIME).await.unwrap();
+
+        assert!(fakes.nonces.holds(&nonce));
+        assert!(fakes.nonces.consume(&nonce).await.unwrap());
+        assert!(!fakes.nonces.consume(&nonce).await.unwrap());
+        assert!(!fakes.nonces.holds(&nonce));
+    }
+
+    #[tokio::test]
+    async fn a_nonce_expires_at_the_end_of_its_lifetime() {
+        let fakes = Fakes::default();
+        let nonce = digest(&fakes);
+        fakes.nonces.store(&nonce, Nonce::LIFETIME).await.unwrap();
+
+        fakes.clock.advance(Nonce::LIFETIME - Duration::SECOND);
+        assert!(fakes.nonces.holds(&nonce));
+        fakes.clock.advance(Duration::SECOND);
+        assert!(!fakes.nonces.holds(&nonce));
+        assert!(!fakes.nonces.consume(&nonce).await.unwrap());
+    }
+
+    #[tokio::test]
+    async fn the_nonces_down_neither_store_nor_consume() {
+        let fakes = Fakes::default();
+        let nonce = digest(&fakes);
+        fakes.nonces.store(&nonce, Nonce::LIFETIME).await.unwrap();
+        fakes.nonces.outage.set(true);
+
+        let stored = fakes.nonces.store(&digest(&fakes), Nonce::LIFETIME).await;
+        let consumed = fakes.nonces.consume(&nonce).await;
+
+        assert_eq!(stored.unwrap_err().code(), "SIGN_IN_UNAVAILABLE");
+        assert_eq!(consumed.unwrap_err().code(), "SIGN_IN_UNAVAILABLE");
+        assert!(fakes.nonces.holds(&nonce));
+    }
+
+    #[test]
+    fn the_verifier_refuses_every_token_until_told_whom_to_vouch_for() {
+        let fakes = Fakes::default();
+
+        assert_eq!(verify(&fakes).unwrap_err().code(), "ID_TOKEN_INVALID");
+        fakes.verifier.vouch_for(ana());
+        assert_eq!(verify(&fakes).unwrap(), ana());
+        fakes.verifier.refuse();
+        assert_eq!(verify(&fakes).unwrap_err().code(), "ID_TOKEN_INVALID");
+    }
+
+    #[test]
+    fn the_verifier_without_its_key_sets_is_unavailable() {
+        let fakes = Fakes::default();
+        fakes.verifier.vouch_for(ana());
+        fakes.verifier.outage.set(true);
+
+        assert_eq!(verify(&fakes).unwrap_err().code(), "SIGN_IN_UNAVAILABLE");
     }
 }

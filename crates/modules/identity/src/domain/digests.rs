@@ -38,6 +38,19 @@ digest!(
     TokenHash
 );
 
+digest!(
+    /// The SHA-256 of a nonce's text, as sent: what the server keeps in place of the nonce, and
+    /// what the provider's token carries, in lower-case hex (BAR-16 plan R1).
+    NonceDigest
+);
+
+impl NonceDigest {
+    /// The digest as the token's `nonce` claim carries it: 64 lower-case hex digits.
+    pub fn to_hex(&self) -> String {
+        self.0.iter().map(|byte| format!("{byte:02x}")).collect()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -48,5 +61,18 @@ mod tests {
         assert_eq!(AddressDigest::from_bytes(bytes).as_bytes(), &bytes);
         assert_eq!(CodeDigest::from_bytes(bytes).as_bytes(), &bytes);
         assert_eq!(TokenHash::from_bytes(bytes).as_bytes(), &bytes);
+        assert_eq!(NonceDigest::from_bytes(bytes).as_bytes(), &bytes);
+    }
+
+    #[test]
+    fn a_nonce_digest_reads_as_lower_case_hex_two_digits_a_byte() {
+        let mut bytes = [0; 32];
+        bytes[..4].copy_from_slice(&[0x00, 0x0a, 0xb7, 0xff]);
+        bytes[31] = 0x01;
+        let hex = NonceDigest::from_bytes(bytes).to_hex();
+        assert_eq!(
+            hex,
+            "000ab7ff00000000000000000000000000000000000000000000000000000001"
+        );
     }
 }

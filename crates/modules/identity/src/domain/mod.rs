@@ -1,12 +1,17 @@
 //! The module's domain: its types, each owning its invariants, and its error.
 
 pub mod account;
+mod base64url;
 pub mod code;
 pub mod code_email;
 pub mod consent;
 pub mod digests;
 pub mod email_address;
 pub mod errors;
+pub mod id_token;
+pub mod nonce;
+pub mod provider;
+pub mod provider_identity;
 pub mod refresh_token;
 pub mod rotation;
 pub mod session;
