@@ -258,7 +258,7 @@ BAR-15 builds `just new-module <name>`, which creates a module crate that passes
 | `crates/kernel` | 15, 17 | `AppError::retry_after()` (15); `Permission` and what each role grants (17) |
 | `crates/modules/identity` | 15, 16, 17, 95 | New. The domain (email, code, consent, session, refresh token), the ports and the use cases of each ticket; its `README.md` |
 | `crates/adapters/postgres` | 15, 16, 17, 95 | The identity repositories and mappers; the migrations of §3.13 |
-| `crates/adapters/redis` | 15, 16, 95 | The challenges (code, nonce, ceremony), each with its Lua script; `RateKey` for a digest |
+| `crates/adapters/redis` | 15, 16, 95 | The challenges (code, ceremony), each with its Lua script; the nonces, one command each and no script (BAR-16 plan R2); `RateKey` for a digest |
 | `crates/adapters/crypto` | 15, 16, 95 | New. Access tokens, random values, HMAC and SHA-256 (15); ID tokens (16); passkeys (95) |
 | `crates/adapters/providers` | 15, 16 | The SMTP mailer and a user agent per binary (15); the key sets of Apple and Google (16) |
 | `crates/adapters/http` | 15, 17, 95 | The Bearer extractor, `Access::signed_in()` and its 401 codes, `Retry-After` from `retry_after()`, the identity routes and DTOs (15); the guard of permissions and features, and its 403 codes (17); the door of the association files (95) |

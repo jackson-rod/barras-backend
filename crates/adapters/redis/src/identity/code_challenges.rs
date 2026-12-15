@@ -173,7 +173,7 @@ fn challenge_of(address: &AddressDigest) -> String {
 
 /// `duration` in whole milliseconds, at least one, since Valkey refuses an expiry of zero and Lua
 /// cannot divide by it, and at most [`MOST_MS`].
-fn ms_of(duration: Duration) -> i64 {
+pub(crate) fn ms_of(duration: Duration) -> i64 {
     let ms = duration.whole_milliseconds().clamp(1, i128::from(MOST_MS));
     i64::try_from(ms).unwrap_or(MOST_MS)
 }
