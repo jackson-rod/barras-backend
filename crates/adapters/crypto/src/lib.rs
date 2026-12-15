@@ -1,8 +1,11 @@
 //! The crypto adapter: the access tokens of BAR-14 spec §3.4, the random values and the digests
-//! of §3.2 and §3.5, on the keys of `API_ACCESS_TOKEN_KEYS` and `API_HMAC_KEY`.
+//! of §3.2 and §3.5, on the keys of `API_ACCESS_TOKEN_KEYS` and `API_HMAC_KEY`; and Apple's and
+//! Google's ID tokens, on the keys each publishes (BAR-16 plan S2).
 //!
 //! - [`AccessTokens`] signs access tokens for the identity module and verifies them for the
 //!   kernel's `AccessTokenVerifier`.
+//! - [`IdTokens`] verifies the providers' ID tokens for the identity module's `IdTokenVerifier`,
+//!   with the key sets loaded into it, and tells [`KeyMissing`] of a key it lacks.
 //! - [`RingSecrets`] draws email codes and refresh tokens from the system's random source, and
 //!   computes the HMACs of addresses and codes and the SHA-256 of refresh tokens.
 //!
@@ -10,10 +13,12 @@
 //! of rustls and rcgen (`deny.toml`).
 
 mod access_tokens;
+mod id_tokens;
 mod keys;
 mod secrets;
 
 pub use access_tokens::AccessTokens;
+pub use id_tokens::{IdTokens, KeyMissing, NoUsableKey, PublishedKey};
 pub use keys::{AccessTokenKeys, HmacKey, KeysProblem};
 pub use secrets::RingSecrets;
 
