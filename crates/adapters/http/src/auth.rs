@@ -1,7 +1,7 @@
 //! The access token of a request: the guard the router puts in front of every route that is
 //! not public, which checks the token, then the route's permission, then its plan feature; and
-//! [`SignedIn`], which hands a handler the principal of an accepted token. The token is read
-//! from `Authorization: Bearer` alone, and never logged, echoed or kept.
+//! [`SignedIn`], which hands the handler of such a route the principal the guard accepted. The
+//! token is read from `Authorization: Bearer` alone, and never logged, echoed or kept.
 
 use std::sync::Arc;
 
@@ -17,7 +17,7 @@ use crate::error::ApiError;
 use crate::router::Access;
 
 /// Verifies the access token of a request at the time its clock gives. The app puts it in every
-/// request's extensions, where the guard and [`SignedIn`] find it.
+/// request's extensions, where the guard finds it.
 #[derive(Clone)]
 pub(crate) struct Authenticator {
     verifier: Arc<dyn AccessTokenVerifier>,
@@ -89,9 +89,9 @@ pub(crate) async fn guard(
     }
 }
 
-/// The principal of the request's access token, for a handler. On a signed-in route it is the
-/// one the guard verified; on any other route the extractor verifies the token itself, and
-/// refuses the request as the guard would.
+/// The principal the guard of a signed-in route verified, for its handler. On any other route
+/// there is none: a handler that takes it there is a mistake of the app, which answers 500
+/// without reading the token, so that no handler gets a user whom no permission let in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SignedIn(pub Principal);
 
@@ -99,11 +99,9 @@ impl<S: Send + Sync> FromRequestParts<S> for SignedIn {
     type Rejection = ApiError;
 
     async fn from_request_parts(parts: &mut Parts, _state: &S) -> Result<Self, ApiError> {
-        if let Some(Verified(principal)) = parts.extensions.get::<Verified>() {
-            return Ok(Self(*principal));
-        }
-        // The route asked for nothing, or its guard would have verified the token: only the
-        // token is checked here.
-        authenticate(&parts.extensions, &parts.headers, Access::public()).map(Self)
+        let Verified(principal) = parts.extensions.get::<Verified>().ok_or_else(|| {
+            ApiError::internal("a handler takes SignedIn on a route that is not signed in".into())
+        })?;
+        Ok(Self(*principal))
     }
 }

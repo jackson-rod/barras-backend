@@ -124,8 +124,8 @@ async fn read_owner(SignedIn(principal): SignedIn) -> ApiResult<Owner> {
     owner_of(principal)
 }
 
-/// Read who the token belongs to, on a public route, where `SignedIn` checks the token
-/// itself.
+/// Read who the token belongs to, on a public route, where `SignedIn` has no principal to hand
+/// over. Its 401 and its codes are its own, which the router keeps.
 #[utoipa::path(
     get,
     path = "/whoami",
@@ -418,18 +418,16 @@ async fn signed_in_hands_the_handler_the_principal_the_guard_verified_once() {
 }
 
 #[tokio::test]
-async fn signed_in_checks_the_token_itself_on_a_public_route() {
+async fn signed_in_on_a_public_route_fails_without_reading_the_token() {
     let fixture = Fixture::new();
     let bearer = bearer();
 
-    let without = fixture.whoami(&[]).await;
     let with = fixture.whoami(&[&bearer]).await;
-    fixture.clock.advance(LIFETIME);
-    let expired = fixture.whoami(&[&bearer]).await;
+    let without = fixture.whoami(&[]).await;
 
-    assert_refused(&without, UNAUTHENTICATED);
-    assert_owner(&with, fixture.user_id);
-    assert_refused(&expired, TOKEN_EXPIRED);
+    assert_error(&with, 500, ApiError::INTERNAL_ERROR);
+    assert_error(&without, 500, ApiError::INTERNAL_ERROR);
+    assert_eq!(fixture.calls(), 0);
 }
 
 #[tokio::test]

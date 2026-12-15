@@ -20,7 +20,7 @@ The access token carries the role and the entitlements already: BAR-15 signs `ro
 
 R1. **One role.** The design keeps one role, Trader ([design §1](../specs/2026-11-15-barras-foundation-design.md), line 21), and the glossary says so (`docs/glossary.md:38`). The comment on `Role` said "BAR-17 adds the others", which is false: BAR-17 adds no role. Task 1 fixes the comment (`crates/kernel/src/auth.rs:14-15`).
 
-R2. **`Access::signed_in()` goes.** ADR-0039 says BAR-17 replaces it with `account:read` and `account:write`. Once `GET /me` and `POST /me/consent` take those, nothing uses it (`crates/adapters/http/src/identity/routes.rs:84`, `:89`), and keeping it would let a route need a token and no permission. So every access but `public()` names a permission, and "every route declares its access" (§7) holds by type for every route the guard serves. One way around it stays: a handler that takes `SignedIn` on a public route verifies the token alone and documents no 401 (settled points). No route does so, and the pull request leaves it to the owner. BAR-95's rows of §3.11 that say "signed in" name a permission when BAR-95 builds them, as §3.7 says each stage does for its routes.
+R2. **`Access::signed_in()` goes.** ADR-0039 says BAR-17 replaces it with `account:read` and `account:write`. Once `GET /me` and `POST /me/consent` take those, nothing uses it (`crates/adapters/http/src/identity/routes.rs:84`, `:89`), and keeping it would let a route need a token and no permission. So every access but `public()` names a permission, and "every route declares its access" (§7) holds by type for every route the guard serves. The one way around it, a handler that takes `SignedIn` on a public route, is closed by R10. BAR-95's rows of §3.11 that say "signed in" name a permission when BAR-95 builds them, as §3.7 says each stage does for its routes.
 
 R3. **A feature comes with a permission.** A plan belongs to a signed-in user, so a public route cannot need a feature. `Access` has three constructors and no way to build a public access with a feature: `public()`, `to(permission)` and `to_with_feature(permission, feature)`.
 
@@ -42,6 +42,8 @@ R8. **Line numbers.** §3.7 cites `crates/adapters/http/src/router.rs:17-24` for
 
 R9. **The spec's amendments.** Task 4 amends two lines of the spec: §3.11 (line 204) says that a signed-in route of a later stage names a permission (R2), and §6 (line 311) says where the guard's 403s are proven (R4).
 
+R10. **`SignedIn` behind the guard alone.** Added after the review, by the owner's decision. `SignedIn` hands over the principal the guard verified, and nothing else: on a route that is not signed in it answers 500 `INTERNAL_ERROR`, a mistake of the app, without reading the token (`crates/adapters/http/src/auth.rs:92-106`). Before, it verified the token there and checked no permission, so a public handler could get a user whom no permission let in, on a route that documents no 401. No route took it so. Task 6 adds a line to §3.7.
+
 ## Settled points
 
 - The permissions are `account:read` and `account:write` (§3.11), named `<resource>:<action>` in lower case.
@@ -52,7 +54,7 @@ R9. **The spec's amendments.** Task 4 amends two lines of the spec: §3.11 (line
 - The migration writes the rows as SQL literals. A stage that adds a permission adds a migration with its rows, and the int test fails until it does.
 - `.sqlx/` does not change: the int test reads the tables with the runtime queries the other int tests use (`crates/adapters/postgres/tests/int_migrate.rs:46`, `int_ingest.rs:102`).
 - `x-permission` is `public` for a public route and the permission's code otherwise; `x-plan-feature` is `none` or the feature's code (`crates/adapters/http/src/router.rs:97-105`).
-- `SignedIn` on a public route verifies the token itself and checks no permission, as today (`crates/adapters/http/src/auth.rs:95-109`): a public route needs none.
+- `SignedIn` hands a handler the principal the guard verified; on a route that is not signed in it answers 500 (R10).
 - The identity module's code does not change: its part in BAR-17 (§4, line 258) is its `README.md`.
 - The realtime door is not a route of `ApiRouter`: its channels go by the token alone (ADR-0033), and BAR-17 does not change it.
 
@@ -181,9 +183,26 @@ The gate of BAR-15's task 25:
 5. The `pr` skill writes the description, and `cargo xtask check-pr` passes on it.
 6. Then the branch is pushed and the card moves to `EN PRUEBA`.
 
+### Task 6: `SignedIn` behind the guard alone (R10)
+
+**Files:**
+- `crates/adapters/http/src/auth.rs:92-106`: `SignedIn` without the guard's principal answers `ApiError::internal`, and the module's and `Authenticator`'s doc comments no longer say it verifies a token.
+- `crates/adapters/http/src/app.rs`: the doc comment of `authentication` and the comment on the authenticator's layer.
+- `crates/adapters/http/src/tests/signed_in.rs`: the public fixture route `whoami`, and its test.
+- `CLAUDE.md:374`, `docs/specs/BAR-14-sign-up-and-sign-in.md` §3.7, and this plan.
+
+**Tests:**
+- `whoami`, a public route whose handler takes `SignedIn`, answers 500 `INTERNAL_ERROR` with an accepted token and without one, and the verifier is never asked. The test failed on the code of task 2, which answered 200.
+- The other tests of the guard keep passing.
+
+**Commit:** `fix(BAR-17): answer 500 when a handler takes SignedIn off a signed-in route`.
+
+The gate: `just verify`, through the pre-push hook; then the card moves back to `EN PRUEBA`.
+
 ## Merge Danger
 
 - **The contract changes.** In `openapi.json`, `GET /me` and `POST /me/consent` change their `x-permission` from `signed_in` to `account:read` and `account:write`. Both document a 403 and list `PERMISSION_DENIED`. No app reads them yet: the frontend's work starts at BAR-7.
 - **A migration.** It is forward-only and creates two tables with their rows. Staging applies it in `deploy-staging`'s migrate task. No request reads either table.
 - **`Access::signed_in()` goes.** A branch that uses it stops compiling. BAR-16 and BAR-95 have not started.
 - **Tokens keep working.** The token's claims do not change, so a token signed before the deploy is still accepted after it.
+- **`SignedIn` off a signed-in route answers 500.** No route takes it so; a branch that does gets 500 in its tests.

@@ -142,6 +142,7 @@ With every account-creating request carrying the consent, no sign-up step of its
 - The kernel holds the catalog, beside `Role` (`crates/kernel/src/auth.rs:16`) and `Feature` (`crates/kernel/src/entitlements.rs:32`): a `Permission` enum, named `<resource>:<action>`, and what each role grants, in code. Each stage adds the permissions of its routes.
 - `Access` (`crates/adapters/http/src/router.rs:17-24`) takes a `Permission` in place of its `&'static str`, in BAR-17. BAR-15 adds `Access::signed_in()`, for `GET /api/v1/me`, with the Bearer extractor that checks the token.
 - The guard reads the token alone: the role grants the permission, and the entitlements allow the feature (`crates/kernel/src/entitlements.rs:86`). No request reads the database to authorise (ADR-0010).
+- `SignedIn` hands a handler the principal the guard verified, and answers 500 on a route that is not signed in, without reading the token: a handler that takes the user sits behind the guard (BAR-17 plan R10).
 - `ApiRouter::route` adds the codes that access brings to the route's document: from BAR-15, `UNAUTHENTICATED` and `TOKEN_EXPIRED` at 401 for any access but `public()`; from BAR-17, `PERMISSION_DENIED` at 403 when it names a permission, and `PLAN_REQUIRED` at 403 when it names a feature.
 - A migration writes `barras.permissions` and `barras.role_permissions` from the catalog; an `int_` test fails when the tables and the code differ (ADR-0030: never a seed).
 
