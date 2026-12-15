@@ -89,8 +89,9 @@ fn example(name: &str) -> String {
 }
 
 /// The binary with the values of `.env.example`, both database URLs at `database` instead of the
-/// local database the file names, Valkey and the mail server at ports where nothing listens
-/// instead of the local ones, and fresh keys instead of the file's, which `staging` refuses.
+/// local database the file names, Valkey, the mail server and the key sets of Apple and Google at
+/// ports where nothing listens instead of the local ones and the providers', and fresh keys
+/// instead of the file's, which `staging` refuses.
 fn with_database(database: &str) -> BinaryCommand {
     let keys = TestKeys::generate();
     with_example_values(BINARY)
@@ -102,6 +103,14 @@ fn with_database(database: &str) -> BinaryCommand {
         .env(
             "API_SMTP_URL",
             format!("smtp://127.0.0.1:{}", closed_port()),
+        )
+        .env(
+            "API_APPLE_KEYS_URL",
+            format!("http://127.0.0.1:{}/keys", closed_port()),
+        )
+        .env(
+            "API_GOOGLE_KEYS_URL",
+            format!("http://127.0.0.1:{}/keys", closed_port()),
         )
 }
 
@@ -207,6 +216,85 @@ fn a_malformed_key_and_a_malformed_mail_server_stop_the_binary_each_named() {
     assert_eq!(named, ["API_ACCESS_TOKEN_KEYS", "API_SMTP_URL"], "{stderr}");
     assert!(!stderr.contains("hunter2"), "{stderr}");
     assert_eq!(text(&output.stdout), "");
+}
+
+#[test]
+fn audiences_and_key_set_urls_that_break_their_rules_stop_the_binary_each_named() {
+    let output = with_database(&unreachable_database())
+        .env("API_APPLE_AUDIENCES", "co.barras.app,")
+        .env("API_GOOGLE_AUDIENCES", format!("{PASSWORD} client"))
+        .env("API_APPLE_KEYS_URL", "http://appleid.apple.com/auth/keys")
+        .env("API_GOOGLE_KEYS_URL", format!("https://{PASSWORD}@/certs"))
+        .run_within(PATIENCE);
+
+    assert_eq!(output.status.code(), Some(1), "{}", describe(&output));
+    let stderr = text(&output.stderr);
+    let named: Vec<&str> = stderr
+        .lines()
+        .map(|line| line.split_once(' ').unwrap().0)
+        .collect();
+    assert_eq!(
+        named,
+        [
+            "API_APPLE_AUDIENCES",
+            "API_GOOGLE_AUDIENCES",
+            "API_APPLE_KEYS_URL",
+            "API_GOOGLE_KEYS_URL"
+        ],
+        "{stderr}"
+    );
+    assert!(!stderr.contains("hunter2"), "{stderr}");
+    assert!(!stderr.contains("appleid"), "{stderr}");
+    assert_eq!(text(&output.stdout), "");
+}
+
+#[test]
+fn key_sets_that_cannot_be_fetched_leave_the_binary_serving_and_are_logged_once_each() {
+    let serving = serve(&unreachable_database(), &[("APP_ENV", "staging")]);
+    for provider in ["apple", "google"] {
+        let provider = format!(r#""provider":"{provider}""#);
+        let logged = serving.binary.wait_for_line(
+            |line| line.contains("a key set was not fetched") && line.contains(&provider),
+            PATIENCE,
+        );
+        assert!(logged.is_some(), "no failed fetch logged with {provider}");
+    }
+
+    let live = get(serving.public, "/api/v1/health/live");
+    let output = serving.binary.terminate(PATIENCE);
+
+    assert_eq!(live.status, 200);
+    assert_eq!(output.status.code(), Some(0), "{}", describe(&output));
+    let lines = json_lines(&output.stdout);
+    assert_eq!(lines[0]["fields"]["message"], "listening");
+    let failures: Vec<&Value> = lines
+        .iter()
+        .filter(|line| line["fields"]["message"] == "a key set was not fetched")
+        .collect();
+    let providers: Vec<&Value> = failures
+        .iter()
+        .map(|line| &line["fields"]["provider"])
+        .collect();
+    assert_eq!(providers.len(), 2, "{failures:?}");
+    assert!(providers.contains(&&Value::from("apple")), "{failures:?}");
+    assert!(providers.contains(&&Value::from("google")), "{failures:?}");
+    for failure in failures {
+        assert_eq!(failure["level"], "WARN", "{failure}");
+        // The provider and the stable code alone: never the URL, which the log never shows.
+        assert_eq!(
+            failure["fields"],
+            serde_json::json!({
+                "message": "a key set was not fetched",
+                "provider": failure["fields"]["provider"],
+                "code": "PROVIDER_UNAVAILABLE",
+            }),
+        );
+    }
+    assert!(
+        !text(&output.stdout).contains("/keys"),
+        "{}",
+        describe(&output)
+    );
 }
 
 #[test]

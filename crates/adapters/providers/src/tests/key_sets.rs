@@ -12,7 +12,8 @@ use url::Url;
 
 use super::attempts;
 use crate::{
-    BuildError, ClientSettings, JsonWebKey, KeySetSource, ProviderMetrics, PublishedKeys, UserAgent,
+    BuildError, ClientSettings, JsonWebKey, KeySetSource, KeySetUrl, KeySetUrlError,
+    ProviderMetrics, PublishedKeys, UserAgent,
 };
 
 /// One provider's key set, as the tests reach it.
@@ -255,6 +256,54 @@ fn an_http_url_on_another_host_is_refused_when_the_source_is_built() {
             "{url}: {built:?}"
         );
     }
+}
+
+#[test]
+fn a_key_set_url_is_https_or_http_on_a_loopback_host() {
+    for text in [
+        "https://appleid.apple.com/auth/keys",
+        "https://www.googleapis.com/oauth2/v3/certs",
+        "http://127.0.0.1:9/keys",
+        "http://localhost:9/keys",
+        "http://[::1]:9/keys",
+    ] {
+        let url = KeySetUrl::parse(text).unwrap();
+
+        assert_eq!(url.url().as_str(), text);
+    }
+}
+
+#[test]
+fn a_key_set_url_of_another_shape_is_refused_by_a_sentence_that_quotes_none_of_it() {
+    for (text, refused, sentence) in [
+        ("", KeySetUrlError::NotAUrl, "it is not a URL"),
+        ("s3cr3t", KeySetUrlError::NotAUrl, "it is not a URL"),
+        (
+            "http://appleid.apple.com/s3cr3t",
+            KeySetUrlError::NotHttps,
+            "it is not https, nor http on a loopback host",
+        ),
+        (
+            "ftp://127.0.0.1/s3cr3t",
+            KeySetUrlError::NotHttps,
+            "it is not https, nor http on a loopback host",
+        ),
+    ] {
+        let error = KeySetUrl::parse(text).err();
+
+        assert_eq!(error, Some(refused), "{text}");
+        assert_eq!(refused.to_string(), sentence);
+    }
+}
+
+#[test]
+fn a_key_set_url_shows_its_host_alone() {
+    let url = KeySetUrl::parse("https://user:s3cr3t@www.googleapis.com/k3y?token=s3cr3t").unwrap();
+
+    assert_eq!(
+        format!("{url:?}"),
+        r#"KeySetUrl { host: "www.googleapis.com", .. }"#
+    );
 }
 
 #[test]

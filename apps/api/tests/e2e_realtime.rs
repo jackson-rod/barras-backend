@@ -398,8 +398,8 @@ async fn with_no_proxy_upgrades_forwarded_for_other_addresses_share_their_peer_s
     node.stop().await;
 }
 
-/// The binary with the values of `.env.example`, Valkey at `valkey`, both databases and the mail
-/// server at ports where nothing listens, `keys`, `proxy_hops` proxies in front, its logs in
+/// The binary with the values of `.env.example`, Valkey at `valkey`, both databases, the mail
+/// server and the key sets of Apple and Google at ports where nothing listens, `keys`, `proxy_hops` proxies in front, its logs in
 /// JSON and any free port for both addresses, once it logs where it listens; with its gateway's
 /// `ws://` URL. No test reaches the local services the file names.
 fn start_binary(valkey: &str, proxy_hops: u8, keys: &TestKeys) -> (RunningBinary, String) {
@@ -418,6 +418,14 @@ fn start_binary(valkey: &str, proxy_hops: u8, keys: &TestKeys) -> (RunningBinary
         .env(
             "API_SMTP_URL",
             format!("smtp://127.0.0.1:{}", closed_port()),
+        )
+        .env(
+            "API_APPLE_KEYS_URL",
+            format!("http://127.0.0.1:{}/keys", closed_port()),
+        )
+        .env(
+            "API_GOOGLE_KEYS_URL",
+            format!("http://127.0.0.1:{}/keys", closed_port()),
         )
         .env("API_BIND_ADDR", "127.0.0.1:0")
         .env("API_INTERNAL_BIND_ADDR", "127.0.0.1:0")

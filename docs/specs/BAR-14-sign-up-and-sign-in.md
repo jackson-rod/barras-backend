@@ -281,6 +281,8 @@ Every variable is required, has no default in code, and is listed in `.env.examp
 | `API_EMAIL_FROM` | 15 | no | The sender's address; locally `no-reply@barras.test` |
 | `API_APPLE_AUDIENCES` | 16 | no | The app's identifiers that Apple's tokens name |
 | `API_GOOGLE_AUDIENCES` | 16 | no | The client ids that Google's tokens name |
+| `API_APPLE_KEYS_URL` | 16 | no | Where Apple publishes its key set, `https://appleid.apple.com/auth/keys` (BAR-16 plan, R3) |
+| `API_GOOGLE_KEYS_URL` | 16 | no | Where Google publishes its key set, `https://www.googleapis.com/oauth2/v3/certs` (BAR-16 plan, R3) |
 | `API_PASSKEY_RP_ID` | 95 | no | The relying party: the root domain |
 | `API_PASSKEY_ORIGINS` | 95 | no | The origins the apps send |
 | `API_APPLE_APP_IDS` | 95 | no | The team and bundle ids of Apple's association file |

@@ -8,7 +8,7 @@ use std::num::NonZeroU32;
 use barras_adapter_crypto::{AccessTokenKeys, HmacKey};
 use barras_adapter_http::ProxyHops;
 use barras_adapter_postgres::DatabaseUrl;
-use barras_adapter_providers::SmtpUrl;
+use barras_adapter_providers::{KeySetUrl, SmtpUrl};
 use barras_adapter_redis::ValkeyUrl;
 use barras_bootstrap::{AppEnv, ConfigError, Environment, FromEnvValue, LogLevel, Secret};
 use barras_identity::domain::email_address::EmailAddress;
@@ -26,6 +26,10 @@ const API_ACCESS_TOKEN_KEYS: &str = "API_ACCESS_TOKEN_KEYS";
 const API_HMAC_KEY: &str = "API_HMAC_KEY";
 const API_SMTP_URL: &str = "API_SMTP_URL";
 const API_EMAIL_FROM: &str = "API_EMAIL_FROM";
+const API_APPLE_AUDIENCES: &str = "API_APPLE_AUDIENCES";
+const API_GOOGLE_AUDIENCES: &str = "API_GOOGLE_AUDIENCES";
+const API_APPLE_KEYS_URL: &str = "API_APPLE_KEYS_URL";
+const API_GOOGLE_KEYS_URL: &str = "API_GOOGLE_KEYS_URL";
 
 /// The SHA-256 of the public key of `.env.example`'s `API_ACCESS_TOKEN_KEYS`: that key is public,
 /// so outside `local` it is refused (BAR-14 spec §3.4). A test keeps the two in step.
@@ -77,6 +81,14 @@ pub struct ApiConfig {
     pub smtp_url: Secret<SmtpUrlValue>,
     /// The address the email codes are sent from.
     pub email_from: EmailFromValue,
+    /// The app's identifiers that Apple's ID tokens name as their audience (BAR-14 spec §5).
+    pub apple_audiences: AudiencesValue,
+    /// The client ids that Google's ID tokens name as their audience.
+    pub google_audiences: AudiencesValue,
+    /// Where Apple publishes the keys that sign its ID tokens (BAR-16 plan R3).
+    pub apple_keys_url: KeySetUrlValue,
+    /// Where Google publishes the keys that sign its ID tokens.
+    pub google_keys_url: KeySetUrlValue,
 }
 
 impl ApiConfig {
@@ -95,6 +107,10 @@ impl ApiConfig {
         API_HMAC_KEY,
         API_SMTP_URL,
         API_EMAIL_FROM,
+        API_APPLE_AUDIENCES,
+        API_GOOGLE_AUDIENCES,
+        API_APPLE_KEYS_URL,
+        API_GOOGLE_KEYS_URL,
     ];
 
     /// The configuration `env` holds, or every variable that is missing or not valid, at once.
@@ -132,6 +148,10 @@ impl ApiConfig {
         );
         let smtp_url = env.required(API_SMTP_URL);
         let email_from = env.required(API_EMAIL_FROM);
+        let apple_audiences = env.required(API_APPLE_AUDIENCES);
+        let google_audiences = env.required(API_GOOGLE_AUDIENCES);
+        let apple_keys_url = env.required(API_APPLE_KEYS_URL);
+        let google_keys_url = env.required(API_GOOGLE_KEYS_URL);
         let config = (|| {
             Some(Self {
                 env: app_env?,
@@ -147,6 +167,10 @@ impl ApiConfig {
                 hmac_key: hmac_key?,
                 smtp_url: smtp_url?,
                 email_from: email_from?,
+                apple_audiences: apple_audiences?,
+                google_audiences: google_audiences?,
+                apple_keys_url: apple_keys_url?,
+                google_keys_url: google_keys_url?,
             })
         })();
         env.finish(config)
@@ -360,6 +384,58 @@ impl FromEnvValue for EmailFromValue {
     }
 }
 
+/// The audiences one provider's ID tokens may name: one or more values separated by commas, each 1
+/// to 255 characters of `A-Z a-z 0-9 . _ -`, which an app's bundle id and an OAuth client id are.
+/// The characters are those of `.env.example`'s rule, so that a list travels through it whole.
+#[derive(Debug)]
+pub struct AudiencesValue(Vec<String>);
+
+impl AudiencesValue {
+    /// The audiences, in the order given.
+    pub fn get(&self) -> &[String] {
+        &self.0
+    }
+}
+
+impl FromEnvValue for AudiencesValue {
+    const EXPECTED: &'static str = "one or more values separated by commas, each 1 to 255 \
+                                    characters of A-Z a-z 0-9 . _ -";
+
+    fn from_env_value(raw: &str) -> Option<Self> {
+        raw.split(',')
+            .map(|audience| is_audience(audience).then(|| audience.to_owned()))
+            .collect::<Option<_>>()
+            .map(Self)
+    }
+}
+
+fn is_audience(text: &str) -> bool {
+    (1..=255).contains(&text.len())
+        && text
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-'))
+}
+
+/// Where a provider publishes the keys of its ID tokens, read from a variable as the providers
+/// adapter's rule accepts it (ADR-0035). It is no secret, and shows its host alone all the same.
+#[derive(Debug)]
+pub struct KeySetUrlValue(KeySetUrl);
+
+impl KeySetUrlValue {
+    /// The URL, for the adapter.
+    pub fn get(&self) -> &KeySetUrl {
+        &self.0
+    }
+}
+
+impl FromEnvValue for KeySetUrlValue {
+    const EXPECTED: &'static str = "an https:// URL, or an http:// one on a loopback host";
+
+    fn from_env_value(raw: &str) -> Option<Self> {
+        KeySetUrl::parse(raw).ok().map(Self)
+    }
+}
+
 /// The number of proxies in front of the public port, read from a variable, as the HTTP adapter's
 /// rule accepts it. The rule is the adapter's and the trait the start-up crate's, so a type of the
 /// binary joins the two.
@@ -452,6 +528,13 @@ mod tests {
             ("API_HMAC_KEY", keys.hmac_key.as_str()),
             ("API_SMTP_URL", smtp.as_str()),
             ("API_EMAIL_FROM", "No-Reply@Barras.example"),
+            ("API_APPLE_AUDIENCES", "co.barras.app,co.barras.web"),
+            ("API_GOOGLE_AUDIENCES", "123-ios.apps.googleusercontent.com"),
+            ("API_APPLE_KEYS_URL", "https://appleid.apple.com/auth/keys"),
+            (
+                "API_GOOGLE_KEYS_URL",
+                "https://www.googleapis.com/oauth2/v3/certs",
+            ),
         ];
         valid
             .iter()
@@ -474,6 +557,22 @@ mod tests {
             config.email_from.get(),
             &EmailAddress::parse("no-reply@barras.example").unwrap()
         );
+        assert_eq!(
+            config.apple_audiences.get(),
+            ["co.barras.app", "co.barras.web"]
+        );
+        assert_eq!(
+            config.google_audiences.get(),
+            ["123-ios.apps.googleusercontent.com"]
+        );
+        assert_eq!(
+            config.apple_keys_url.get().url().as_str(),
+            "https://appleid.apple.com/auth/keys"
+        );
+        assert_eq!(
+            config.google_keys_url.get().url().as_str(),
+            "https://www.googleapis.com/oauth2/v3/certs"
+        );
     }
 
     #[test]
@@ -492,6 +591,7 @@ mod tests {
         assert!(!shown.contains("smtp.example"), "{shown}");
         assert!(!shown.contains("127.0.0.1:5433"), "{shown}");
         assert!(!shown.contains("valkey.example"), "{shown}");
+        assert!(!shown.contains("/auth/keys"), "{shown}");
     }
 
     #[test]
@@ -521,6 +621,10 @@ mod tests {
                 "API_HMAC_KEY",
                 "API_SMTP_URL",
                 "API_EMAIL_FROM",
+                "API_APPLE_AUDIENCES",
+                "API_GOOGLE_AUDIENCES",
+                "API_APPLE_KEYS_URL",
+                "API_GOOGLE_KEYS_URL",
             ]
         );
     }
@@ -688,6 +792,86 @@ mod tests {
                 "API_EMAIL_FROM is not valid: expected an email address of visible ASCII \
                  characters, with one @ and a dot in its domain",
                 "{refused}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_audience_list_that_breaks_its_rule_is_named() {
+        let too_long = "a".repeat(256);
+        for name in ["API_APPLE_AUDIENCES", "API_GOOGLE_AUDIENCES"] {
+            for refused in [
+                ",",
+                "co.barras.app,",
+                ",co.barras.app",
+                "co.barras.app,,co.barras.web",
+                "co.barras.app, co.barras.web",
+                "co barras app",
+                "co.barras.app;co.barras.web",
+                "co.barras.app/web",
+                "co.barras.café",
+                too_long.as_str(),
+            ] {
+                let error = ApiConfig::from_env(environment(&[(name, refused)])).unwrap_err();
+
+                assert_eq!(
+                    error.to_string(),
+                    format!(
+                        "{name} is not valid: expected one or more values separated by commas, \
+                         each 1 to 255 characters of A-Z a-z 0-9 . _ -"
+                    ),
+                    "{refused}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn an_audience_list_is_its_values_in_their_order() {
+        let longest = "a".repeat(255);
+        for (accepted, values) in [
+            ("co.barras.app", vec!["co.barras.app"]),
+            (
+                "123-ios.apps.googleusercontent.com,Web_Client-2.x",
+                vec!["123-ios.apps.googleusercontent.com", "Web_Client-2.x"],
+            ),
+            ("b,a,b", vec!["b", "a", "b"]),
+            (longest.as_str(), vec![longest.as_str()]),
+        ] {
+            let audiences = AudiencesValue::from_env_value(accepted).unwrap();
+
+            assert_eq!(audiences.get(), values, "{accepted}");
+        }
+    }
+
+    #[test]
+    fn a_key_set_url_that_breaks_the_providers_rule_is_named() {
+        for name in ["API_APPLE_KEYS_URL", "API_GOOGLE_KEYS_URL"] {
+            for refused in [
+                "http://appleid.apple.com/auth/keys",
+                "ftp://127.0.0.1/keys",
+                "appleid.apple.com/auth/keys",
+            ] {
+                let error = ApiConfig::from_env(environment(&[(name, refused)])).unwrap_err();
+
+                assert_eq!(
+                    error.to_string(),
+                    format!(
+                        "{name} is not valid: expected an https:// URL, or an http:// one on a \
+                         loopback host"
+                    ),
+                    "{refused}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_key_set_url_on_a_loopback_host_may_be_http() {
+        for accepted in ["http://127.0.0.1:9/keys", "http://localhost:9/keys"] {
+            assert!(
+                KeySetUrlValue::from_env_value(accepted).is_some(),
+                "{accepted}"
             );
         }
     }

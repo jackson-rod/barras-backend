@@ -64,7 +64,7 @@ struct Serving {
 
 /// Starts the binary with the values of `.env.example`, both databases at `database`, Valkey at
 /// `valkey`, the certificates of `roots` alone as the system's roots, fresh keys, the mail server
-/// at a port where nothing listens, its logs in JSON and any free port for both addresses, and
+/// and the key sets of Apple and Google at ports where nothing listens, its logs in JSON and any free port for both addresses, and
 /// waits until it logs where it listens.
 fn serve(database: &str, valkey: &str, roots: &Path) -> Serving {
     let keys = TestKeys::generate();
@@ -79,6 +79,14 @@ fn serve(database: &str, valkey: &str, roots: &Path) -> Serving {
         .env(
             "API_SMTP_URL",
             format!("smtp://127.0.0.1:{}", closed_port()),
+        )
+        .env(
+            "API_APPLE_KEYS_URL",
+            format!("http://127.0.0.1:{}/keys", closed_port()),
+        )
+        .env(
+            "API_GOOGLE_KEYS_URL",
+            format!("http://127.0.0.1:{}/keys", closed_port()),
         )
         .env("API_BIND_ADDR", ANY_PORT)
         .env("API_INTERNAL_BIND_ADDR", ANY_PORT)

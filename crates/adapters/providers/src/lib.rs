@@ -26,9 +26,10 @@
 //!   each within the send's deadline of its [`SmtpSettings`], after a reply 4xx, a session that
 //!   ended early or a deadline passed; a reply 5xx is `PROVIDER_REJECTED` at once.
 //! - [`KeySetSource`] reads the key set that signs Apple's or Google's ID tokens, as the provider
-//!   `apple_keys` or `google_keys`, from the set's whole URL: [`PublishedKeys`], every key as
-//!   published, its members as [`JsonWebKey`]. Which keys a token may be verified with is the
-//!   crypto adapter's decision, not this one's.
+//!   `apple_keys` or `google_keys`, from the set's whole URL, which [`KeySetUrl`] reads by the
+//!   rule of every provider's URL: [`PublishedKeys`], every key as published, its members as
+//!   [`JsonWebKey`]. Which keys a token may be verified with is the crypto adapter's decision, not
+//!   this one's.
 //!
 //! Behind the `testing` feature, [`sample::SampleProvider`] reads one JSON document: the template's
 //! shape, for the tests of the crates that run a provider.
@@ -46,7 +47,7 @@ mod smtp;
 pub use attribution::Attribution;
 pub use client::{BuildError, ClientSettings, NotAUserAgent, ProviderClient, UserAgent};
 pub use error::{Cause, ProviderError};
-pub use key_sets::{JsonWebKey, KeySetSource, PublishedKeys};
+pub use key_sets::{JsonWebKey, KeySetSource, KeySetUrl, KeySetUrlError, PublishedKeys};
 pub use metrics::ProviderMetrics;
 pub use smtp::{
     NotAnAddress, OutgoingEmail, SmtpBuildError, SmtpMailer, SmtpSettings, SmtpUrl, SmtpUrlError,

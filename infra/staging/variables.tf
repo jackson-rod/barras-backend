@@ -49,3 +49,23 @@ variable "email_from" {
     error_message = "The address has no space and one @, before a lower-case DNS name with at least two labels."
   }
 }
+
+variable "apple_audiences" {
+  description = "API_APPLE_AUDIENCES: the audiences an Apple ID token may name, the app's bundle id, separated by commas"
+  type        = string
+
+  validation {
+    condition     = can(regex("^[A-Za-z0-9._-]{1,255}(,[A-Za-z0-9._-]{1,255})*$", var.apple_audiences))
+    error_message = "One or more values separated by commas, each 1 to 255 characters of A-Z a-z 0-9 . _ -."
+  }
+}
+
+variable "google_audiences" {
+  description = "API_GOOGLE_AUDIENCES: the audiences a Google ID token may name, the app's OAuth client ids, separated by commas"
+  type        = string
+
+  validation {
+    condition     = can(regex("^[A-Za-z0-9._-]{1,255}(,[A-Za-z0-9._-]{1,255})*$", var.google_audiences))
+    error_message = "One or more values separated by commas, each 1 to 255 characters of A-Z a-z 0-9 . _ -."
+  }
+}

@@ -25,7 +25,7 @@ use barras_kernel::FixedClock;
 use barras_testkit::process::{
     address_in, describe, is_listening, text as printed, with_example_values,
 };
-use barras_testkit::{MailpitContainer, PostgresContainer, ValkeyContainer};
+use barras_testkit::{MailpitContainer, PostgresContainer, ValkeyContainer, closed_port};
 use serde_json::{Value, json};
 use time::{Duration, OffsetDateTime};
 
@@ -393,6 +393,14 @@ async fn the_binary_mails_a_code_that_signs_the_address_in_and_logs_neither() {
         .env("API_ACCESS_TOKEN_KEYS", &keys.access_token_keys)
         .env("API_HMAC_KEY", &keys.hmac_key)
         .env("API_SMTP_URL", mailpit.smtp_url())
+        .env(
+            "API_APPLE_KEYS_URL",
+            format!("http://127.0.0.1:{}/keys", closed_port()),
+        )
+        .env(
+            "API_GOOGLE_KEYS_URL",
+            format!("http://127.0.0.1:{}/keys", closed_port()),
+        )
         .env("API_BIND_ADDR", "127.0.0.1:0")
         .env("API_INTERNAL_BIND_ADDR", "127.0.0.1:0")
         .spawn();
