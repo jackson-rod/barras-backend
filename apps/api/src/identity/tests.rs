@@ -3,6 +3,7 @@ use std::net::Ipv4Addr;
 use barras_identity::application::{
     AcceptConsentInput, RequestEmailCodeInput, VerifyEmailCodeInput,
 };
+use barras_identity::domain::provider::Provider;
 use barras_kernel::AppError;
 
 use super::*;
@@ -108,6 +109,22 @@ async fn offline_each_port_refuses_by_its_kind_of_failure() {
     let stores = [
         unwired
             .sign_up_or_in(&email(), &consent(), TokenHash::from_bytes([0; 32]), now)
+            .await
+            .map(drop)
+            .unwrap_err(),
+        unwired
+            .sign_in_with_provider(
+                &ProviderIdentity {
+                    provider: Provider::Apple,
+                    subject: "001.a".to_owned(),
+                    email: None,
+                    email_verified: false,
+                    hosted_domain: None,
+                },
+                &consent(),
+                TokenHash::from_bytes([0; 32]),
+                now,
+            )
             .await
             .map(drop)
             .unwrap_err(),

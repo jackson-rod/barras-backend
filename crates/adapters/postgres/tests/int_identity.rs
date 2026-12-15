@@ -1,8 +1,9 @@
 //! What identity keeps in Postgres, against a real one in a container of each test's own: the
-//! consent published last, a sign-up or sign-in with its first session, an account and its
-//! consent, and the rotation of refresh tokens, with its grace, its reuse and its ends; each step
-//! whole, under two callers at once too; every failure the one code of an outage; and the use
-//! cases run over the repositories, from a code sent to a session signed out.
+//! consent published last, a sign-up or sign-in with its first session, by an email code or by a
+//! provider's identity, linked or created; an account and its consent, and the rotation of refresh
+//! tokens, with its grace, its reuse and its ends; each step whole, under two callers at once too;
+//! every failure the one code of an outage; and the use cases run over the repositories, from a
+//! code sent to a session signed out.
 #![allow(clippy::unwrap_used, clippy::expect_used)] // an integration test: a step that fails must fail the test
 
 use std::num::NonZeroU32;
@@ -19,8 +20,11 @@ use barras_identity::application::{
 use barras_identity::domain::consent::ConsentVersion;
 use barras_identity::domain::digests::TokenHash;
 use barras_identity::domain::email_address::EmailAddress;
+use barras_identity::domain::errors::IdentityError;
+use barras_identity::domain::provider::Provider;
+use barras_identity::domain::provider_identity::ProviderIdentity;
 use barras_identity::domain::session::SessionLifetimes;
-use barras_identity::ports::{AccountStore, ConsentCatalog, SessionStore};
+use barras_identity::ports::{AccountStore, ConsentCatalog, SessionStore, SignedUpOrIn};
 use barras_identity::testing::{Fakes, PEER};
 use barras_kernel::{AppError, Role, UserId};
 use barras_testkit::{PostgresContainer, closed_port};
@@ -45,6 +49,30 @@ fn email(text: &str) -> EmailAddress {
 
 fn version(text: &str) -> ConsentVersion {
     ConsentVersion::parse(text).unwrap()
+}
+
+/// A provider's identity whose address, when it has one, the provider calls verified.
+fn verified(provider: Provider, subject: &str, address: Option<&str>) -> ProviderIdentity {
+    ProviderIdentity {
+        provider,
+        subject: subject.to_owned(),
+        email: address.map(str::to_owned),
+        email_verified: address.is_some(),
+        hosted_domain: None,
+    }
+}
+
+fn apple(subject: &str, address: Option<&str>) -> ProviderIdentity {
+    verified(Provider::Apple, subject, address)
+}
+
+fn google(subject: &str, address: Option<&str>) -> ProviderIdentity {
+    verified(Provider::Google, subject, address)
+}
+
+/// A row of `barras.user_identities` as `identities_of` reads it.
+fn held_by(provider: &str, user: UserId, address: &str) -> (String, Uuid, String) {
+    (provider.to_owned(), user.as_uuid(), address.to_owned())
 }
 
 /// A Postgres of the test's own with every migration applied, and identity's repositories on it.
@@ -84,6 +112,51 @@ impl Identity {
         .execute(&mut self.connect().await)
         .await
         .unwrap();
+    }
+
+    /// How many users, identities, acceptances and sessions there are, in that order.
+    async fn rows(&self) -> [i64; 4] {
+        [
+            self.count("SELECT count(*) FROM barras.users").await,
+            self.count("SELECT count(*) FROM barras.user_identities")
+                .await,
+            self.count("SELECT count(*) FROM barras.user_consents")
+                .await,
+            self.count("SELECT count(*) FROM barras.sessions").await,
+        ]
+    }
+
+    /// The provider, the user and the address of each identity of `subject`, by provider.
+    async fn identities_of(&self, subject: &str) -> Vec<(String, Uuid, String)> {
+        sqlx::query_as(
+            "SELECT provider, user_id, email FROM barras.user_identities \
+             WHERE subject = $1 ORDER BY provider",
+        )
+        .bind(subject)
+        .fetch_all(&mut self.connect().await)
+        .await
+        .unwrap()
+    }
+
+    /// Returns once a statement of the database waits on a lock another transaction holds.
+    async fn wait_for_a_lock(&self) {
+        let mut connection = self.connect().await;
+        for polls in 0.. {
+            let waiting: i64 = sqlx::query_scalar(
+                "SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock'",
+            )
+            .fetch_one(&mut connection)
+            .await
+            .unwrap();
+            if waiting > 0 {
+                return;
+            }
+            assert!(
+                polls < 1_000,
+                "no statement waited on a lock within 10 seconds"
+            );
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
     }
 
     async fn count(&self, sql: &'static str) -> i64 {
@@ -145,6 +218,18 @@ impl Identity {
             .await
             .unwrap();
         (signed.account.id, signed.session.as_uuid())
+    }
+
+    /// Signs `person` up or in at `now` with draft-1, starting a session with `first`.
+    async fn sign_in_with(
+        &self,
+        person: &ProviderIdentity,
+        first: TokenHash,
+        now: OffsetDateTime,
+    ) -> Result<SignedUpOrIn, IdentityError> {
+        self.accounts
+            .sign_in_with_provider(person, &version("draft-1"), first, now)
+            .await
     }
 }
 
@@ -323,6 +408,218 @@ async fn two_first_sign_ins_at_once_make_one_account_and_two_sessions() {
         identity.count("SELECT count(*) FROM barras.sessions").await,
         2
     );
+}
+
+#[tokio::test]
+async fn a_subject_s_first_sign_in_creates_the_account_and_a_later_one_signs_it_in() {
+    let identity = Identity::start().await;
+
+    let first = identity
+        .sign_in_with(&apple("001.a", Some("ana@example.com")), token(1), at(0))
+        .await
+        .unwrap();
+    // Apple names the address in its first token alone.
+    let second = identity
+        .sign_in_with(&apple("001.a", None), token(2), at(60))
+        .await
+        .unwrap();
+
+    assert!(first.new_user);
+    assert!(!second.new_user);
+    assert_eq!(second.account, first.account);
+    assert_eq!(first.account.email, email("ana@example.com"));
+    assert_eq!(first.account.role, Role::Trader);
+    assert!(first.account.consent_current);
+    assert_eq!(first.account.created_at, at(0));
+    assert_ne!(second.session, first.session);
+    // The provider's identity alone: no code was sent to the address.
+    assert_eq!(identity.rows().await, [1, 1, 1, 2]);
+    assert_eq!(
+        identity.identities_of("001.a").await,
+        [held_by("apple", first.account.id, "ana@example.com")]
+    );
+}
+
+#[tokio::test]
+async fn a_user_of_an_email_code_gains_an_apple_identity_and_stays_one_user() {
+    let identity = Identity::start().await;
+    let (user, _) = identity.sign_in("ana@example.com", token(1), at(0)).await;
+
+    let linked = identity
+        .sign_in_with(&apple("001.a", Some("ana@example.com")), token(2), at(60))
+        .await
+        .unwrap();
+    let by_subject = identity
+        .sign_in_with(&apple("001.a", None), token(3), at(120))
+        .await
+        .unwrap();
+
+    assert!(!linked.new_user);
+    assert_eq!(linked.account.id, user);
+    assert_eq!(by_subject.account.id, user);
+    assert_eq!(identity.rows().await, [1, 2, 1, 3]);
+    assert_eq!(
+        identity.identities_of("001.a").await,
+        [held_by("apple", user, "ana@example.com")]
+    );
+}
+
+#[tokio::test]
+async fn two_first_sign_ins_of_one_subject_at_once_make_one_user() {
+    let identity = Identity::start().await;
+    let ana = apple("001.a", Some("ana@example.com"));
+
+    let (first, second) = tokio::join!(
+        identity.sign_in_with(&ana, token(1), at(0)),
+        identity.sign_in_with(&ana, token(2), at(0)),
+    );
+    let (first, second) = (first.unwrap(), second.unwrap());
+
+    assert_eq!(first.account.id, second.account.id);
+    assert!(first.new_user ^ second.new_user);
+    assert_eq!(identity.rows().await, [1, 1, 1, 2]);
+}
+
+#[tokio::test]
+async fn first_sign_ins_of_apple_and_google_at_once_with_one_address_make_one_user() {
+    let identity = Identity::start().await;
+    let (ana_by_apple, ana_by_google) = (
+        apple("001.a", Some("ana@gmail.com")),
+        google("1234567890", Some("ana@gmail.com")),
+    );
+
+    let (by_apple, by_google) = tokio::join!(
+        identity.sign_in_with(&ana_by_apple, token(1), at(0)),
+        identity.sign_in_with(&ana_by_google, token(2), at(0)),
+    );
+    let (by_apple, by_google) = (by_apple.unwrap(), by_google.unwrap());
+
+    assert_eq!(by_apple.account.id, by_google.account.id);
+    assert!(by_apple.new_user ^ by_google.new_user);
+    assert_eq!(identity.rows().await, [1, 2, 1, 2]);
+}
+
+#[tokio::test]
+async fn an_unknown_subject_without_a_linkable_address_is_refused_and_writes_nothing() {
+    let identity = Identity::start().await;
+    let refused = [
+        // Google is not authoritative for an address outside gmail.com and a Workspace.
+        google("1234567890", Some("ana@example.com")),
+        ProviderIdentity {
+            email_verified: false,
+            ..apple("001.a", Some("ana@example.com"))
+        },
+        apple("001.a", None),
+    ];
+
+    for person in &refused {
+        let error = identity
+            .sign_in_with(person, token(1), at(0))
+            .await
+            .unwrap_err();
+        assert_eq!(error.code(), "EMAIL_NOT_VERIFIED");
+    }
+    assert_eq!(identity.rows().await, [0, 0, 0, 0]);
+
+    // A user who holds the address changes nothing: the provider does not vouch for it.
+    identity.sign_in("ana@example.com", token(2), at(60)).await;
+    for person in &refused {
+        let error = identity
+            .sign_in_with(person, token(3), at(120))
+            .await
+            .unwrap_err();
+        assert_eq!(error.code(), "EMAIL_NOT_VERIFIED");
+    }
+    assert_eq!(identity.rows().await, [1, 1, 1, 1]);
+}
+
+#[tokio::test]
+async fn an_apple_relay_address_makes_a_user_of_its_own() {
+    let identity = Identity::start().await;
+    let (user, _) = identity.sign_in("ana@example.com", token(1), at(0)).await;
+    let relay = "x7k2abcd@privaterelay.appleid.com";
+
+    let relayed = identity
+        .sign_in_with(&apple("001.a", Some(relay)), token(2), at(60))
+        .await
+        .unwrap();
+
+    assert!(relayed.new_user);
+    assert_ne!(relayed.account.id, user);
+    assert_eq!(relayed.account.email, email(relay));
+    assert_eq!(identity.count("SELECT count(*) FROM barras.users").await, 2);
+}
+
+#[tokio::test]
+async fn an_identity_keeps_its_provider_s_name_and_one_subject_of_two_providers_is_two_users() {
+    let identity = Identity::start().await;
+    let subject = "000111";
+
+    let by_apple = identity
+        .sign_in_with(&apple(subject, Some("ana@example.com")), token(1), at(0))
+        .await
+        .unwrap();
+    let by_google = identity
+        .sign_in_with(&google(subject, Some("bea@gmail.com")), token(2), at(0))
+        .await
+        .unwrap();
+    let again_by_apple = identity
+        .sign_in_with(&apple(subject, None), token(3), at(60))
+        .await
+        .unwrap();
+    let again_by_google = identity
+        .sign_in_with(&google(subject, None), token(4), at(60))
+        .await
+        .unwrap();
+
+    assert_ne!(by_apple.account.id, by_google.account.id);
+    assert_eq!(again_by_apple.account.id, by_apple.account.id);
+    assert_eq!(again_by_google.account.id, by_google.account.id);
+    assert_eq!(
+        identity.identities_of(subject).await,
+        [
+            held_by(
+                Provider::Apple.as_str(),
+                by_apple.account.id,
+                "ana@example.com"
+            ),
+            held_by(
+                Provider::Google.as_str(),
+                by_google.account.id,
+                "bea@gmail.com"
+            ),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn a_first_sign_in_whose_subject_another_links_first_leaves_no_user_of_its_own() {
+    let identity = Identity::start().await;
+    let (user, _) = identity.sign_in("ana@example.com", token(1), at(0)).await;
+    let mut other = identity.connect().await;
+    let mut linking = other.begin().await.unwrap();
+    sqlx::query(
+        "INSERT INTO barras.user_identities (provider, subject, user_id, email, created_at) \
+         VALUES ('apple', '001.a', $1, 'ana@example.com', now())",
+    )
+    .bind(user.as_uuid())
+    .execute(&mut *linking)
+    .await
+    .unwrap();
+
+    let bea = apple("001.a", Some("bea@example.com"));
+
+    // The sign-in cannot see the link yet, so it creates a user of the address it was given,
+    // and waits on the identity's row until the link commits.
+    let (signed, ()) = tokio::join!(identity.sign_in_with(&bea, token(2), at(60)), async {
+        identity.wait_for_a_lock().await;
+        linking.commit().await.unwrap();
+    },);
+    let signed = signed.unwrap();
+
+    assert_eq!(signed.account.id, user);
+    assert!(!signed.new_user);
+    assert_eq!(identity.count("SELECT count(*) FROM barras.users").await, 1);
 }
 
 #[tokio::test]
@@ -647,9 +944,12 @@ async fn a_database_out_of_reach_is_an_outage_for_every_step() {
     let consent = version("draft-1");
     let user = UserId::generate();
 
-    let (current, signed, me, accepted, rotated, ended) = tokio::join!(
+    let ana = apple("001.a", Some("ana@example.com"));
+
+    let (current, signed, by_provider, me, accepted, rotated, ended) = tokio::join!(
         consents.current(),
         accounts.sign_up_or_in(&address, &consent, token(1), at(0)),
+        accounts.sign_in_with_provider(&ana, &consent, token(1), at(0)),
         accounts.me(user),
         accounts.accept(user, &consent, at(0)),
         sessions.rotate(token(1), token(2), at(0), LIFETIMES),
@@ -659,12 +959,13 @@ async fn a_database_out_of_reach_is_an_outage_for_every_step() {
     let codes = [
         current.unwrap_err().code(),
         signed.unwrap_err().code(),
+        by_provider.unwrap_err().code(),
         me.unwrap_err().code(),
         accepted.unwrap_err().code(),
         rotated.unwrap_err().code(),
         ended.unwrap_err().code(),
     ];
-    assert_eq!(codes, ["IDENTITY_UNAVAILABLE"; 6]);
+    assert_eq!(codes, ["IDENTITY_UNAVAILABLE"; 7]);
 }
 
 #[tokio::test]

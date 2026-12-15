@@ -9,6 +9,7 @@ pub mod digests;
 pub mod email_address;
 pub mod errors;
 pub mod id_token;
+pub mod linking;
 pub mod nonce;
 pub mod provider;
 pub mod provider_identity;

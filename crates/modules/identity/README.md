@@ -44,6 +44,12 @@ server.
   its email. It holds the email's place in the queue first, so a full queue spends nothing: the code
   before still works, and the request is not counted. It never reads the accounts, so its answer
   says nothing of whether the address has one.
+- `SignInWithProvider`: signs a person up or in with an Apple or Google ID token and the nonce
+  `IssueNonce` drew, under the same limit on the client and the current consent as an email code.
+  The token's subject finds its user; an unknown subject links the user who holds the address
+  the provider vouches for, or creates one, as `linking::decide` says, and without such an address
+  is `EmailNotVerified`. Every check that can fail comes before the nonce is spent, so an outage or
+  a refused token spends none; the sign-in's write comes after it.
 - `SignOut`: revokes the session of the token given; an unknown token is no error.
 - `VerifyEmailCode`: spends one attempt of the address's code. A right code creates the account on
   the first sign-in, starts a session and answers its tokens. Every read that can fail comes
@@ -57,7 +63,7 @@ server.
 | Port | Methods | What it is | Implemented by |
 | --- | --- | --- | --- |
 | `AccessTokenIssuer` | `issue` | Signs an access token for 15 minutes | the crypto adapter |
-| `AccountStore` | `sign_up_or_in`, `me`, `accept` | The accounts; `sign_up_or_in` creates the account when none exists and starts its session, in one step | the Postgres adapter, `AccountRepository` |
+| `AccountStore` | `sign_up_or_in`, `sign_in_with_provider`, `me`, `accept` | The accounts and the identities they sign in with; `sign_up_or_in` creates the account when none exists and starts its session, in one step; `sign_in_with_provider` finds, links or creates the user of a provider's identity as `linking::decide` says and starts its session, in one step | the Postgres adapter, `AccountRepository` |
 | `CodeChallenges` | `store`, `attempt` | The email codes, one per address, kept by digests; `attempt` counts before it compares, and the right code deletes the challenge; the same step counts an address's wrong guesses of the day, and past 10 answers `Locked` | the Valkey adapter, `ValkeyCodeChallenges` |
 | `CodeMailer` | `reserve`, then `QueuePlace::fill` | Holds a place in the email queue before the code is stored, then queues the code's email in it, which cannot fail; a full queue is `SignInUnavailable` and spends nothing | `barras-api`'s queue, in BAR-15 |
 | `ConsentCatalog` | `current` | The published versions of the consent | the Postgres adapter, `ConsentRepository` |

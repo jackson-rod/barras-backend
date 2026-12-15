@@ -23,6 +23,7 @@ use barras_identity::domain::digests::{AddressDigest, CodeDigest, NonceDigest, T
 use barras_identity::domain::email_address::EmailAddress;
 use barras_identity::domain::errors::IdentityError;
 use barras_identity::domain::nonce::Nonce;
+use barras_identity::domain::provider_identity::ProviderIdentity;
 use barras_identity::domain::refresh_token::RefreshToken;
 use barras_identity::domain::session::{SessionId, SessionLifetimes};
 use barras_identity::domain::sign_in::IssuedToken;
@@ -184,6 +185,16 @@ impl AccountStore for Unwired {
     async fn sign_up_or_in(
         &self,
         _email: &EmailAddress,
+        _consent: &ConsentVersion,
+        _token: TokenHash,
+        _now: OffsetDateTime,
+    ) -> Result<SignedUpOrIn, IdentityError> {
+        Err(store_unavailable())
+    }
+
+    async fn sign_in_with_provider(
+        &self,
+        _identity: &ProviderIdentity,
         _consent: &ConsentVersion,
         _token: TokenHash,
         _now: OffsetDateTime,

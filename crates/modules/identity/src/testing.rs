@@ -17,7 +17,7 @@ use time::{Duration, OffsetDateTime};
 
 use crate::application::{
     AcceptConsent, GetConsent, GetMe, IssueNonce, RefreshSession, RequestEmailCode,
-    RequestEmailCodeInput, SignOut, VerifyEmailCode, VerifyEmailCodeInput,
+    RequestEmailCodeInput, SignInWithProvider, SignOut, VerifyEmailCode, VerifyEmailCodeInput,
 };
 use crate::domain::account::Account;
 use crate::domain::code::{Code, Guesses};
@@ -27,6 +27,7 @@ use crate::domain::digests::{AddressDigest, CodeDigest, NonceDigest, TokenHash};
 use crate::domain::email_address::EmailAddress;
 use crate::domain::errors::{Cause, IdentityError};
 use crate::domain::id_token::IdToken;
+use crate::domain::linking::{self, Linking};
 use crate::domain::nonce::Nonce;
 use crate::domain::provider::Provider;
 use crate::domain::provider_identity::ProviderIdentity;
@@ -137,11 +138,38 @@ enum TokenRow {
 #[derive(Debug, Default)]
 struct Rows {
     accounts: HashMap<UserId, AccountRow>,
+    /// The user of each provider's subject.
+    identities: HashMap<(Provider, String), UserId>,
     sessions: HashMap<SessionId, Session>,
     tokens: HashMap<TokenHash, (SessionId, TokenRow)>,
 }
 
 impl Rows {
+    fn user_of(&self, email: &EmailAddress) -> Option<UserId> {
+        self.accounts
+            .iter()
+            .find(|(_, row)| row.email == *email)
+            .map(|(id, _)| *id)
+    }
+
+    fn create(
+        &mut self,
+        email: EmailAddress,
+        consent: &ConsentVersion,
+        now: OffsetDateTime,
+    ) -> UserId {
+        let id = UserId::generate();
+        self.accounts.insert(
+            id,
+            AccountRow {
+                email,
+                consent: consent.clone(),
+                created_at: now,
+            },
+        );
+        id
+    }
+
     fn start(&mut self, user: UserId, token: TokenHash, now: OffsetDateTime) -> SessionId {
         let id = SessionId::generate();
         let session = Session {
@@ -176,9 +204,10 @@ impl Rows {
     }
 }
 
-/// The accounts, the sessions and their chains of refresh tokens, in one store as they are in
-/// Postgres: each step holds the one lock, as the real one is one transaction, and an outage
-/// fails them all. `consent_current` is read against the catalog, as the SQL reads it.
+/// The accounts, their providers' identities, the sessions and their chains of refresh tokens, in
+/// one store as they are in Postgres: each step holds the one lock, as the real one is one
+/// transaction, and an outage fails them all. A sign-in with a provider decides with
+/// `linking::decide`, as the real one does. `consent_current` is read against the catalog, as the SQL reads it.
 #[derive(Debug)]
 pub struct FakeDatabase {
     catalog: Arc<FakeCatalog>,
@@ -201,6 +230,26 @@ impl FakeDatabase {
             created_at: row.created_at,
         })
     }
+
+    /// The end of a sign-in's step: the user's acceptance of `consent`, and a session.
+    fn signed(
+        &self,
+        rows: &mut Rows,
+        (id, new_user): (UserId, bool),
+        consent: &ConsentVersion,
+        token: TokenHash,
+        now: OffsetDateTime,
+    ) -> Result<SignedUpOrIn, IdentityError> {
+        if let Some(row) = rows.accounts.get_mut(&id) {
+            row.consent = consent.clone();
+        }
+        let session = rows.start(id, token, now);
+        Ok(SignedUpOrIn {
+            account: self.account(rows, id)?,
+            new_user,
+            session,
+        })
+    }
 }
 
 #[async_trait]
@@ -214,24 +263,39 @@ impl AccountStore for FakeDatabase {
     ) -> Result<SignedUpOrIn, IdentityError> {
         self.outage.check(IdentityError::Unavailable)?;
         let mut rows = lock(&self.rows);
-        let found = rows
-            .accounts
-            .iter()
-            .find(|(_, row)| row.email == *email)
-            .map(|(id, _)| *id);
-        let id = found.unwrap_or_else(UserId::generate);
-        let row = rows.accounts.entry(id).or_insert_with(|| AccountRow {
-            email: email.clone(),
-            consent: consent.clone(),
-            created_at: now,
-        });
-        row.consent = consent.clone();
-        let session = rows.start(id, token, now);
-        Ok(SignedUpOrIn {
-            account: self.account(&rows, id)?,
-            new_user: found.is_none(),
-            session,
-        })
+        let user = match rows.user_of(email) {
+            Some(found) => (found, false),
+            None => (rows.create(email.clone(), consent, now), true),
+        };
+        self.signed(&mut rows, user, consent, token, now)
+    }
+
+    async fn sign_in_with_provider(
+        &self,
+        identity: &ProviderIdentity,
+        consent: &ConsentVersion,
+        token: TokenHash,
+        now: OffsetDateTime,
+    ) -> Result<SignedUpOrIn, IdentityError> {
+        self.outage.check(IdentityError::Unavailable)?;
+        let mut rows = lock(&self.rows);
+        let key = (identity.provider, identity.subject.clone());
+        let email = identity.linkable_email();
+        let by_email = email.as_ref().and_then(|email| rows.user_of(email));
+        let user = match linking::decide(rows.identities.get(&key).copied(), email, by_email) {
+            Linking::SignIn(user) => (user, false),
+            Linking::Link(user, _) => {
+                rows.identities.insert(key, user);
+                (user, false)
+            }
+            Linking::Create(email) => {
+                let user = rows.create(email, consent, now);
+                rows.identities.insert(key, user);
+                (user, true)
+            }
+            Linking::Refuse => return Err(IdentityError::EmailNotVerified),
+        };
+        self.signed(&mut rows, user, consent, token, now)
     }
 
     async fn me(&self, user: UserId) -> Result<Account, IdentityError> {
@@ -810,6 +874,20 @@ impl Fakes {
             secrets: self.secrets.clone(),
             digester: self.digester.clone(),
             nonces: self.nonces.clone(),
+            clock: self.clock.clone(),
+        }
+    }
+
+    pub fn sign_in_with_provider(&self) -> SignInWithProvider {
+        SignInWithProvider {
+            limits: self.limits.clone(),
+            catalog: self.catalog.clone(),
+            secrets: self.secrets.clone(),
+            digester: self.digester.clone(),
+            verifier: self.verifier.clone(),
+            nonces: self.nonces.clone(),
+            accounts: self.database.clone(),
+            issuer: self.issuer.clone(),
             clock: self.clock.clone(),
         }
     }

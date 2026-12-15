@@ -9,6 +9,7 @@ use crate::domain::consent::ConsentVersion;
 use crate::domain::digests::TokenHash;
 use crate::domain::email_address::EmailAddress;
 use crate::domain::errors::IdentityError;
+use crate::domain::provider_identity::ProviderIdentity;
 use crate::domain::session::SessionId;
 
 /// What a sign-in's one step answers.
@@ -21,7 +22,7 @@ pub struct SignedUpOrIn {
     pub session: SessionId,
 }
 
-/// The accounts. Every user a session or an access token names has one: no account is deleted
+/// The accounts and the identities they sign in with. Every user a session or an access token names has one: no account is deleted
 /// in this stage, so the store answers a missing one as `Unavailable`.
 #[async_trait]
 pub trait AccountStore: Send + Sync {
@@ -31,6 +32,20 @@ pub trait AccountStore: Send + Sync {
     async fn sign_up_or_in(
         &self,
         email: &EmailAddress,
+        consent: &ConsentVersion,
+        token: TokenHash,
+        now: OffsetDateTime,
+    ) -> Result<SignedUpOrIn, IdentityError>;
+
+    /// In one step that either happens whole or not at all (BAR-16 plan R5): finds the user of
+    /// the identity's provider and subject, or links the identity to the user of its linkable
+    /// address, or creates both, as `linking::decide` says; records the acceptance of `consent`
+    /// unless it is the account's latest already; and starts a session whose first refresh token
+    /// is `token`. An unknown subject without a linkable address is `EmailNotVerified`, and
+    /// writes nothing.
+    async fn sign_in_with_provider(
+        &self,
+        identity: &ProviderIdentity,
         consent: &ConsentVersion,
         token: TokenHash,
         now: OffsetDateTime,
