@@ -1,0 +1,13 @@
+{
+  "origin": "Written by hand for the key sets on 2026-12-15: a 503, then the set captured from https://www.googleapis.com/oauth2/v3/certs on 2026-12-15.",
+  "exchanges": [
+    {
+      "request": { "method": "GET", "path": "/oauth2/v3/certs" },
+      "response": { "status": 503 }
+    },
+    {
+      "request": { "method": "GET", "path": "/oauth2/v3/certs" },
+      "response": { "status": 200, "headers": { "content-type": "application/json; charset=UTF-8" }, "body": "keys.json" }
+    }
+  ]
+}

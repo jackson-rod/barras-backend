@@ -1,0 +1,9 @@
+{
+  "origin": "Written by hand for the key sets on 2026-12-15, in the shape of Apple's set: keys of kinds Apple does not publish, and keys that lack members, beside RSA ones. No value is a real key.",
+  "exchanges": [
+    {
+      "request": { "method": "GET", "path": "/auth/keys" },
+      "response": { "status": 200, "headers": { "content-type": "application/json;charset=UTF-8" }, "body": "mixed_keys.json" }
+    }
+  ]
+}

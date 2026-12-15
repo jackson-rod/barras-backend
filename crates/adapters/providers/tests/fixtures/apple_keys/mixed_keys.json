@@ -1,0 +1,12 @@
+{
+  "keys": [
+    { "kty": "RSA", "kid": "rs256-key", "use": "sig", "alg": "RS256", "n": "rs256-modulus", "e": "AQAB" },
+    { "kty": "OKP", "kid": "ed448-key", "use": "sig", "alg": "EdDSA", "crv": "Ed448", "x": "ed448-public" },
+    { "kty": "EC", "kid": "p521-key", "use": "sig", "alg": "ES512", "crv": "P-521", "x": "p521-x", "y": "p521-y" },
+    { "kty": "RSA", "kid": "rs512-key", "use": "sig", "alg": "RS512", "n": "rs512-modulus", "e": "AQAB" },
+    { "kty": "RSA", "kid": "encryption-key", "use": "enc", "alg": "RSA-OAEP-256", "n": "encryption-modulus", "e": "AQAB" },
+    { "kty": "QUANTUM", "kid": "unknown-kind", "use": "sig" },
+    { "kty": "RSA", "n": "anonymous-modulus", "e": "AQAB" },
+    { "kty": "RSA", "kid": "bare-key", "n": "bare-modulus", "e": "AQAB", "key_ops": ["verify"], "x5c": ["certificate"], "ext": true }
+  ]
+}

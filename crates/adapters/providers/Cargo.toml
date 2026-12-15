@@ -25,7 +25,7 @@ reqwest.workspace = true
 # system's root certificates.
 rustls.workspace = true
 rustls-platform-verifier.workspace = true
-# The documents the providers read, in JSON; `derive` for the sample's.
+# The documents the providers read, in JSON; `derive` for the sample's and the key sets'.
 serde = { workspace = true, features = ["derive"] }
 serde_json.workspace = true
 # The errors' fixed sentences.

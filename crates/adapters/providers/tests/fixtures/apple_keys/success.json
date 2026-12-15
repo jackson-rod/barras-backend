@@ -1,0 +1,9 @@
+{
+  "origin": "Captured from https://appleid.apple.com/auth/keys on 2026-12-15.",
+  "exchanges": [
+    {
+      "request": { "method": "GET", "path": "/auth/keys" },
+      "response": { "status": 200, "headers": { "content-type": "application/json;charset=UTF-8" }, "body": "keys.json" }
+    }
+  ]
+}

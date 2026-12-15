@@ -4,6 +4,7 @@
 
 use prometheus::{Encoder as _, Registry, TextEncoder};
 
+mod key_sets;
 mod sample;
 mod smtp;
 

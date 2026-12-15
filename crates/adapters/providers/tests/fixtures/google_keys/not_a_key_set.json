@@ -1,0 +1,17 @@
+{
+  "origin": "Written by hand for the key sets on 2026-12-15: JSON documents that are not a key set, in the order the test asks for them.",
+  "exchanges": [
+    {
+      "request": { "method": "GET", "path": "/oauth2/v3/certs" },
+      "response": { "status": 200, "headers": { "content-type": "application/json; charset=UTF-8" }, "body": "lone_key.json" }
+    },
+    {
+      "request": { "method": "GET", "path": "/oauth2/v3/certs" },
+      "response": { "status": 200, "headers": { "content-type": "application/json; charset=UTF-8" }, "body": "keys_not_a_list.json" }
+    },
+    {
+      "request": { "method": "GET", "path": "/oauth2/v3/certs" },
+      "response": { "status": 200, "headers": { "content-type": "application/json; charset=UTF-8" }, "body": "kid_not_a_string.json" }
+    }
+  ]
+}
