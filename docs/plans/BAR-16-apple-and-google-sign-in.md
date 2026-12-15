@@ -317,7 +317,7 @@ Apple answers its set as `application/json;charset=UTF-8` with `no-store`; Googl
   - `spawn` and `stop` work as `MailWorker`'s do (`apps/api/src/mail_queue.rs:97`, `:107`). A fetch that `stop` cancels logs nothing, so the log still ends with `shutting down` and `stopped`, as `e2e_process.rs:380` and `e2e_realtime.rs:539` assert.
 - `apps/api/src/lib.rs`:
   - `run` (`:173`) builds the two sources and `IdTokens`, from the audiences and the URLs;
-  - `listen` (`:239`) spawns the refresher right after it logs `listening` (`:254`), and stops it once `serve` returns, after the drain.
+  - `listen` (`:239`) spawns the refresher right after it logs `listening` (`:254`), and stops it at the signal, before it logs `shutting down`: a fetch and its retries can outlast the drain, and would log after that line. The sets loaded stay for the requests in flight. A refresher dropped without `stop`, as when a server fails first, ends its tasks too.
   - So a binary that cannot bind fetches nothing, and `listening` stays the first line of the log, which `e2e_process.rs:379` asserts. Its first fetch fails within a second on a closed port, and could otherwise come first.
   - `IdTokens` reaches the routes in task 7.
 - `apps/api/Cargo.toml:59`: the dev-dependency on tokio gains `test-util`, for the paused clock. tokio is left out of hakari's traversal already (`.config/hakari.toml:69-71`), so the generated crate does not change.
