@@ -132,17 +132,25 @@ impl PasskeyStore for PasskeyRepository {
         let user = passkey.user.as_uuid();
         let mut transaction = self.pool.begin().await.map_err(database)?;
         // The record changes only when the library changed it; its last use, at every sign-in.
-        sqlx::query!(
+        // Only while the row is still the user's and holds the record the sign-in verified
+        // against: a sign-in that read it before another moved its counter would move it back,
+        // and one whose passkey was removed would start a session nobody holds a key for.
+        let replaced = sqlx::query!(
             "UPDATE barras.passkeys \
              SET record = coalesce($2::text::jsonb, record), last_used_at = $3 \
-             WHERE id = $1",
+             WHERE id = $1 AND user_id = $4 AND record = $5::text::jsonb",
             passkey.id.as_uuid(),
             record.map(PasskeyRecord::as_str),
             now,
+            user,
+            passkey.record.as_str(),
         )
         .execute(&mut *transaction)
         .await
         .map_err(database)?;
+        if replaced.rows_affected() != 1 {
+            return Err(IdentityError::PasskeyInvalid);
+        }
         // No consent is recorded: a passkey sign-in asks for none, and the account says whether
         // the one it accepted is current (BAR-95 plan R6).
         let session = start_session(&mut transaction, user, token, now).await?;

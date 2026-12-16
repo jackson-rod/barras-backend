@@ -415,8 +415,9 @@ impl PasskeyStore for FakeDatabase {
         let held = rows
             .passkeys
             .values_mut()
-            .find(|held| held.id == passkey.id);
-        if let (Some(held), Some(record)) = (held, record) {
+            .find(|held| *held == passkey)
+            .ok_or(IdentityError::PasskeyInvalid)?;
+        if let Some(record) = record {
             held.record = record.clone();
         }
         let session = rows.start(passkey.user, token, now);

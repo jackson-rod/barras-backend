@@ -41,6 +41,11 @@ pub trait PasskeyStore: Send + Sync {
     /// passkey's record with `record` when there is one, starts a session of its user whose first
     /// refresh token is `token`, and reads their account. It records no acceptance of the
     /// consent, so it answers `new_user` false and the account's consent as it stands.
+    ///
+    /// It refuses `IdentityError::PasskeyInvalid`, and does nothing, unless the store still holds
+    /// `passkey` as it was read: for its user and with its record. So a sign-in that read it
+    /// before another moved its counter never moves it back, and a passkey removed since starts
+    /// no session.
     async fn sign_in(
         &self,
         passkey: &StoredPasskey,

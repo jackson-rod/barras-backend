@@ -1,0 +1,18 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE barras.passkeys SET record = coalesce($2::text::jsonb, record), last_used_at = $3 WHERE id = $1 AND user_id = $4 AND record = $5::text::jsonb",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Timestamptz",
+        "Uuid",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "c49839e6f72730d76667f402ecf322305b41a83eff3d6f1bfdcd622f74544d3c"
+}

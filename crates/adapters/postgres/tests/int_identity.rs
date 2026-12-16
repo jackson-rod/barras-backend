@@ -1295,6 +1295,67 @@ async fn a_passkey_sign_in_records_no_consent_and_starts_a_session_that_refreshe
 }
 
 #[tokio::test]
+async fn a_sign_in_whose_passkey_changed_since_it_was_read_starts_no_session() {
+    let identity = Identity::start().await;
+    let (ana, _) = identity.sign_in("ana@example.com", token(1), at(0)).await;
+    let stale = identity.register(ana, &passkey(1), at(60)).await;
+    identity
+        .passkeys
+        .sign_in(&stale, Some(&record(1)), token(2), at(120))
+        .await
+        .unwrap();
+
+    // Two sign-ins read the passkey at once and the first moved its counter: the second would
+    // move it back, whether it changes the record or not.
+    for changed in [Some(record(2)), None] {
+        let refused = identity
+            .passkeys
+            .sign_in(&stale, changed.as_ref(), token(3), at(180))
+            .await
+            .unwrap_err();
+        assert_eq!(refused.code(), "PASSKEY_INVALID");
+    }
+
+    assert_eq!(identity.rows().await, [1, 1, 1, 2]);
+    let held = identity.passkeys.find(&credential(1)).await.unwrap();
+    assert_eq!(held.map(|stored| stored.record), Some(record(1)));
+    assert_eq!(
+        identity.passkey_times(stale.id).await,
+        (at(60), Some(at(120)))
+    );
+}
+
+#[tokio::test]
+async fn a_sign_in_whose_passkey_its_user_no_longer_holds_starts_no_session() {
+    let identity = Identity::start().await;
+    let (ana, _) = identity.sign_in("ana@example.com", token(1), at(0)).await;
+    let (bea, _) = identity.sign_in("bea@example.com", token(2), at(0)).await;
+    let stored = identity.register(ana, &passkey(1), at(60)).await;
+    let refuse = async |passkey: &StoredPasskey| {
+        let refused = identity
+            .passkeys
+            .sign_in(passkey, Some(&record(1)), token(3), at(120))
+            .await
+            .unwrap_err();
+        assert_eq!(refused.code(), "PASSKEY_INVALID");
+    };
+
+    refuse(&StoredPasskey {
+        user: bea,
+        ..stored.clone()
+    })
+    .await;
+    assert_eq!(identity.passkey_times(stored.id).await, (at(60), None));
+    sqlx::query("DELETE FROM barras.passkeys")
+        .execute(&mut identity.connect().await)
+        .await
+        .unwrap();
+    refuse(&stored).await;
+
+    assert_eq!(identity.rows().await, [2, 2, 2, 2]);
+}
+
+#[tokio::test]
 async fn the_use_cases_sign_up_refresh_accept_and_sign_out_over_postgres() {
     let identity = Identity::start().await;
     let fakes = Fakes::default();
