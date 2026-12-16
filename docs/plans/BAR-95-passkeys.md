@@ -24,7 +24,7 @@ BAR-95 adds one migration, the table `barras.passkeys`. It adds no permission: t
 - **One task at a time, test first.** Each task's tests are written and seen to fail before its code (`ub-mode`). Errors are asserted by `code`, never by message (ADR-0017).
 - **Every commit compiles and passes the hooks:** `cargo check --workspace --all-targets` passes after it, and so does `just lint`, which fails on a workspace dependency that no member takes and on a dependency that no code uses. So a dependency enters in the task whose code uses it, and a port gains a method only in a task that gives every implementor that method.
 - **Docs move with the code.** The pull request fixes every line that it makes false in `CLAUDE.md`, the glossary, the schema, identity's `README.md`, ADR-0039 and the BAR-14 spec. Each task names its lines. ADR-0038, `Accepted`, stays as written: production's relying party is the root domain it names (`:23`), and staging's own host (Q3) is recorded in ADR-0041.
-- **One new ADR**, ADR-0041, `Status: Proposed`, with its row in the index: the library, its pinned version, its licence exception and what it may store (task 3).
+- **One new ADR**, ADR-0041, `Status: Proposed`, with its row in the index: the library, its pinned version, its licence exception and what it may store (Task 4).
 - **The card** went to `EN PROCESO` when this plan started, and goes to `EN PRUEBA` when the branch is pushed (ADR-0025).
 
 ## Decisions

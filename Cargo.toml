@@ -139,6 +139,11 @@ url = "2.5.9"
 utoipa = { version = "6.0.0", default-features = false }
 utoipa-axum = "0.3.0"
 uuid = "1.29.2"
+# Passkeys, in the crypto adapter alone (ADR-0041): pinned to the exact version whose stored
+# record the committed one in its tests is, so that an update is a decision, read against it.
+# `conditional-ui` brings the discoverable sign-in; `danger-allow-state-serialisation` lets a
+# ceremony's state be kept in Valkey between its two requests.
+webauthn-rs = { version = "=0.6.3", default-features = false, features = ["conditional-ui", "danger-allow-state-serialisation"] }
 # The server of the providers' contract tests, in the testkit alone (BAR-6 spec §3.3): it answers
 # from a recording on 127.0.0.1, and fails a test on a request it was not given.
 wiremock = "0.6.5"

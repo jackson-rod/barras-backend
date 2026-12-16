@@ -1,7 +1,8 @@
 //! Test support, behind the `testing` feature: fresh keys for the tests of the crates that wire
 //! the adapter, never `.env.example`'s (BAR-15 plan, R12); tokens signed with any header and
 //! claims, as a forger or a careless issuer would write them; and the fixed RSA key that signs
-//! the tests' ID tokens, as Apple's and Google's keys sign theirs (BAR-16 plan S5).
+//! the tests' ID tokens, as Apple's and Google's keys sign theirs (BAR-16 plan S5); and
+//! [`SoftAuthenticator`], a passkey's authenticator in software (BAR-95 plan S5).
 
 #![allow(clippy::expect_used)] // test support: a key that cannot be drawn or signed with ends the test
 
@@ -12,6 +13,10 @@ use jsonwebtoken::{Algorithm, EncodingKey};
 use ring::rand::{SecureRandom as _, SystemRandom};
 
 use crate::PublishedKey;
+
+mod soft_authenticator;
+
+pub use soft_authenticator::SoftAuthenticator;
 
 // The PKCS#8 v1 prefix of an Ed25519 private key (RFC 8410 §7): the 32 bytes of the key follow.
 const PKCS8_V1_PREFIX: [u8; 16] = [

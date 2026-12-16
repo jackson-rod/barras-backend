@@ -4,4 +4,5 @@
 mod access_tokens;
 mod id_tokens;
 mod keys;
+mod passkeys;
 mod secrets;

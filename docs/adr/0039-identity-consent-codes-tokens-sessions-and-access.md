@@ -61,7 +61,7 @@ Date: 2026-12-13
   - turns jsonwebtoken's time checks off, with a leeway of 0, and compares `exp` with the caller's `now`: `now >= exp` is `AuthError::Expired`;
   - answers every other failure `AuthError::Invalid`, never a message of jsonwebtoken's, which can quote the value it refused.
 - A new adapter, `crates/adapters/crypto` (`barras-adapter-crypto`), owns the tokens and the secrets: it issues access tokens for identity's `AccessTokenIssuer`, verifies them as the kernel's `AccessTokenVerifier`, for the HTTP routes and the realtime gateway alike, draws codes and refresh tokens for `SecretSource`, and computes the digests of `Digester`. BAR-16 adds the ID tokens' checks, and BAR-95 the passkeys'.
-- `cargo deny` bans `jsonwebtoken` outside that crate, and `ring` outside it and rustls's and rcgen's crates; BAR-95 adds its WebAuthn library.
+- `cargo deny` bans `jsonwebtoken` outside that crate, and `ring` outside it and rustls's and rcgen's crates; BAR-95 adds its WebAuthn library, webauthn-rs (ADR-0041).
 
 ### Sessions and refresh tokens
 
