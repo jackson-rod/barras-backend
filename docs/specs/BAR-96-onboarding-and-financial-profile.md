@@ -1,10 +1,10 @@
 # BAR-96: Onboarding and financial profile
 
-Date: 2026-12-16. Status: draft, for the owner's review.
+Date: 2026-12-16. Status: approved by the owner on 2026-12-16. The owner answered §9 Q5, the phone, and Q7, the greeting, and confirmed stock interest in the profile and a route per setting; Q1 to Q4 and Q6 stand as recommended, since the owner merged the spec and asked to go on (§9).
 
 Ticket: BAR-96 (O-03), <https://trello.com/c/LpaV3KJW>. The spec of stage 2 of the [work plan](../backlog/work-plan.md), Onboarding and financial profile. It governs the contract of BAR-19 (O-01); BAR-20 (O-02), the app's screens, follows it once the stage's designs are ready. Design: [foundation design](2026-11-15-barras-foundation-design.md) §3, §4 and §8; [schema](../schema/barras-schema.md); ADR-0003, ADR-0005, ADR-0007, ADR-0008, ADR-0010, ADR-0022, ADR-0030; the owner's wireframe v4, steps 1 to 7 of the financial profile, its summary, its tours and its menu.
 
-**Call** marks a decision of this spec that the owner did not confirm one by one: approving the spec accepts them.
+**Call** marks a decision of this spec that the owner did not confirm one by one: approving the spec accepted them.
 
 ## 1. Intent
 
@@ -15,7 +15,7 @@ This spec settles:
 - what each of the seven steps keeps, and what a skip means;
 - the fixed codes of every list, which later stages adopt;
 - the tables, `user_settings`, `financial_profiles` and `currencies`;
-- where the name goes, since the user's row belongs to identity;
+- where the name and the phone go, since the user's row belongs to identity;
 - the routes, their permissions and their error codes;
 - what the profile never holds: a risk the server infers.
 
@@ -35,7 +35,7 @@ In scope, all in BAR-19 (O-01):
 - the seven steps, saved one at a time, and the completion;
 - the lists the steps offer, served by the server;
 - the settings: display currency, language, and the tours seen;
-- the name on the user, and `name` in `Me`;
+- the name and the optional phone on the user, and both in `Me`;
 - the permissions `settings:read` and `settings:write`;
 - the demo user's settings and profile in `seeds/`.
 
@@ -47,7 +47,7 @@ Out of scope:
 - Notification preferences and device tokens (P-04, BAR-31), the menu's theme (P-05, BAR-97), and the period of Home's change (BAR-22, BAR-97) (§3.12).
 - The time zone (§3.9).
 - Converting money between currencies, the bolívar included (H-01, BAR-21).
-- Editing the name, a photo and the account from Perfil (P-01, BAR-28), and deleting the account with its settings and profile.
+- Editing the name, the phone, a photo and the account from Perfil (P-01, BAR-28), and deleting the account with its settings and profile.
 - The catalogs of banks and exchanges with their logos and countries (H-03, BAR-23), of instruments (T-02, BAR-33) and of expense categories (C-02, BAR-44): each adopts the codes of §3.6.
 
 ## 3. Decisions
@@ -58,7 +58,7 @@ The steps follow the wireframe's order. Each is saved on its own, as the person 
 
 | # | Step | What it keeps | Where |
 | --- | --- | --- | --- |
-| 1 | `name` | The name the app greets the person by | `barras.users.name` (identity) |
+| 1 | `name` | The name the app greets the person by, and their phone if they give it | `barras.users.name` and `barras.users.phone` (identity) |
 | 2 | `preferences` | The display currency; the cryptos they hold; their interest in stocks | `user_settings.display_currency`; `financial_profiles` |
 | 3 | `institutions` | The banks, digital banks and wallets, and exchanges and brokers they use | `financial_profiles` |
 | 4 | `income` | Their net monthly income, and optionally the gross, in one currency | `financial_profiles` |
@@ -66,7 +66,7 @@ The steps follow the wireframe's order. Each is saved on its own, as the person 
 | 6 | `budget_plan` | The plan that splits their income into spending, saving and investing | `financial_profiles` |
 | 7 | `goals` | What they want from Barras, in their order: the first is the summary's «Tu primera meta» | `financial_profiles` |
 
-- The phone, which the wireframe offers on step 1 as optional, is not kept: nothing in Barras uses it yet (§9 Q5).
+- The phone, which the wireframe offers on step 1 as optional, is kept, as the owner answered (§9 Q5): optional, never verified, and never a way to sign in or recover an account (§3.4).
 - The language is not asked: the app follows the phone's (§3.7).
 - The risk the answers imply is neither asked nor inferred (§3.10).
 
@@ -91,23 +91,26 @@ The steps follow the wireframe's order. Each is saved on its own, as the person 
 - After it, the app shows the summary, «Listo, {nombre}», with the first goal when there is one, then Home.
 - The Pro trial the design offers at this point waits for the billing stage (`docs/backlog/work-plan.md:94`); the app keeps its place (BAR-20).
 
-### 3.4 The name belongs to identity (**Call**; ADR-0003)
+### 3.4 The name and the phone belong to identity (**Call**; ADR-0003)
 
-- The person's row belongs to identity, which owns `barras.users` (`migrations/20261213141202_create_identity.sql:12-23`), and Perfil will edit the name there (P-01). So the name is a column of `barras.users`, not of a settings table.
-- Step 1 is still a route of the onboarding, so that the app saves every step the same way. The `settings` module declares a port, `AccountNames`, whose one method sets a user's name; the composition root of `barras-api` bridges it to a new identity use case, `SetName`. This is the bridge ADR-0003 names for a module that needs another.
-- The name is written first, then the progress. Each is its own transaction: if the second fails, the request fails and the name stays; saving step 1 again writes the same name and moves the progress. No step needs the two at once.
+- The person's row belongs to identity, which owns `barras.users` (`migrations/20261213141202_create_identity.sql:12-23`), and Perfil will edit the name and the phone there (P-01). So each is a column of `barras.users`, not of a settings table.
+- Step 1 is still a route of the onboarding, so that the app saves every step the same way. The `settings` module declares a port, `AccountDetails`, whose one method sets a user's name and phone together; the composition root of `barras-api` bridges it to a new identity use case, `SetAccountDetails`, which writes both in one statement. This is the bridge ADR-0003 names for a module that needs another.
+- The name and the phone are written first, then the progress. Each write is its own transaction: if the second fails, the request fails and the name and the phone stay; saving step 1 again writes the same answer and moves the progress. No step needs the two at once.
 - `PersonName` is a type of the kernel, since both modules hold it: identity keeps it and settings passes it on. Its rules:
   - leading and trailing white space is removed;
   - then 1 to 50 characters (Unicode scalar values);
   - no control character (`char::is_control`), so no line break.
 - It is the name the app greets by, not a legal name: nothing checks it, and nothing but the app shows it.
-- `Me` gains `name`, `null` until step 1 is saved. `Me` is the answer of `GET /api/v1/me` (`crates/adapters/http/src/identity/routes.rs:516-519`) and the account of every sign-in (`crates/adapters/http/src/identity/dto/me.rs:70`), so the app knows the name from its first answer.
+- `PhoneNumber` is a type of the kernel too, for the same reason. Its rule is the shape of E.164: `+`, then 7 to 15 digits, the first not 0, as `+573001234567`; nothing else, so no space or dash. The app sends it in that shape from its country picker. Nothing checks it against a country's numbering plan, which would need a new crate.
+- The phone is optional, and the send-whole rule of §3.2 holds: step 1 without it, or with `null`, clears it. It is not unique, and nothing verifies it.
+- It is never a way to sign in or recover an account, which go through the email and the passkeys (ADR-0038). Nothing in Barras calls it, texts it or sends it to another system; it is never logged, and no error message quotes it.
+- `Me` gains `name`, `null` until step 1 is saved, and `phone`, `null` unless given. `Me` is the answer of `GET /api/v1/me` (`crates/adapters/http/src/identity/routes.rs:516-519`) and the account of every sign-in (`crates/adapters/http/src/identity/dto/me.rs:70`), so the app knows both from its first answer, and sends the phone back when step 1 is saved again.
 
 ### 3.5 The answers
 
 Every body is a JSON object, as every request body is (`CLAUDE.md`, Contract with the app). A field that is absent or `null` was not answered, so a skip's body is `{}`.
 
-Step 1, `name`: `{ "name": "…" }`, required (§3.4).
+Step 1, `name`: `{ "name": "…", "phone": "…" }`, the name required, the phone optional (§3.4).
 
 Step 2, `preferences`: `{ displayCurrency, cryptos, stockInterest }`.
 
@@ -274,7 +277,7 @@ Every route is signed in. The access codes are those `ApiRouter::route` adds: `U
   - `Settings` is `{ displayCurrency, language, toursSeen, onboarding }`, the last an `OnboardingProgress`. After sign-in the app needs one read to choose between the onboarding and Home.
   - `POST /api/v1/settings/tours-seen` takes `{ tour }`, so that an unknown tour answers 422 with its field, as every unknown code does.
 - **`GET /api/v1/options` reads no database.** Its catalogs are in code, the currency list included (§3.8), so it answers the same to every person. It is signed in because only a signed-in person needs it.
-- **Step 1's answer is the name in `Me`**, which the app holds from its sign-in: `barras.users` belongs to identity, so no settings query reads it (§3.4).
+- **Step 1's answer is the name and the phone in `Me`**, which the app holds from its sign-in: `barras.users` belongs to identity, so no settings query reads it (§3.4).
 - **Reads take one query each.** `GET /api/v1/onboarding` reads `user_settings` and `financial_profiles` in one query, and `GET /api/v1/settings` reads `user_settings` alone (ADR-0014).
 
 ### 3.14 The error codes
@@ -290,7 +293,7 @@ The `settings` module's, besides the HTTP adapter's (`VALIDATION_FAILED`) and th
 
 ### 3.15 The tables (ADR-0007, ADR-0008)
 
-- **`barras.users`** gains `name text NULL`, with a CHECK of 1 to 50 characters. The domain type holds the other rules (§3.4).
+- **`barras.users`** gains `name text NULL`, with a CHECK of 1 to 50 characters, and `phone text NULL`, with a CHECK of the E.164 shape, not unique. The domain types hold the other rules (§3.4).
 - **`barras.currencies`**:
   - `code text PRIMARY KEY`, with a CHECK of three upper-case letters;
   - `position smallint NOT NULL UNIQUE`, the order of the list;
@@ -321,7 +324,7 @@ The `settings` module's, besides the HTTP adapter's (`VALIDATION_FAILED`) and th
   1. the kernel's types;
   2. the migrations;
   3. the module;
-  4. identity's `SetName`;
+  4. identity's `SetAccountDetails`;
   5. the adapters;
   6. the routes;
   7. the seeds.
@@ -333,14 +336,14 @@ Every change is BAR-19's.
 
 | Crate | Change |
 | --- | --- |
-| `crates/kernel` | `PersonName` (§3.4); the currencies `EUR` and `VES` (§3.8); `settings:read` and `settings:write`, granted to `trader` (§3.11) |
-| `crates/modules/settings` | New, from `just new-module settings`. The catalogs of §3.6, the steps' answers and their rules, the progress, the settings; the ports `OnboardingStore`, `SettingsStore` and `AccountNames`; one use case per route; `SettingsError`; its `README.md` |
-| `crates/modules/identity` | The use case `SetName`; `name` in `Me` (`crates/modules/identity/src/domain/sign_in.rs:32`) and in the repository's read of an account; its `README.md` |
-| `crates/adapters/postgres` | The migrations of §3.11 and §3.15; the settings repositories and their mappers; `barras.users.name` in identity's repository |
-| `crates/adapters/http` | `crates/adapters/http/src/settings/`, with `routes.rs` and a DTO per action (§3.13); `name` in the `Me` DTO (`crates/adapters/http/src/identity/dto/me.rs:10-35`) |
-| `apps/api` | The bridge from `AccountNames` to `SetName`, and the wiring of the settings use cases beside identity's (`apps/api/src/identity.rs:52`, `:89`), offline ones included |
-| `seeds/` | The demo user's name, settings and whole profile, written only where the seed writes the user (§3.15) |
-| `openapi.json` | The routes of §3.13 and `name` in `Me`, from `just openapi` |
+| `crates/kernel` | `PersonName` and `PhoneNumber` (§3.4); the currencies `EUR` and `VES` (§3.8); `settings:read` and `settings:write`, granted to `trader` (§3.11) |
+| `crates/modules/settings` | New, from `just new-module settings`. The catalogs of §3.6, the steps' answers and their rules, the progress, the settings; the ports `OnboardingStore`, `SettingsStore` and `AccountDetails`; one use case per route; `SettingsError`; its `README.md` |
+| `crates/modules/identity` | The use case `SetAccountDetails`; `name` and `phone` in `Me` (`crates/modules/identity/src/domain/sign_in.rs:32`) and in the repository's read of an account; its `README.md` |
+| `crates/adapters/postgres` | The migrations of §3.11 and §3.15; the settings repositories and their mappers; `barras.users.name` and `phone` in identity's repository |
+| `crates/adapters/http` | `crates/adapters/http/src/settings/`, with `routes.rs` and a DTO per action (§3.13); `name` and `phone` in the `Me` DTO (`crates/adapters/http/src/identity/dto/me.rs:10-35`) |
+| `apps/api` | The bridge from `AccountDetails` to `SetAccountDetails`, and the wiring of the settings use cases beside identity's (`apps/api/src/identity.rs:52`, `:89`), offline ones included |
+| `seeds/` | The demo user's name, phone, settings and whole profile, written only where the seed writes the user (§3.15) |
+| `openapi.json` | The routes of §3.13, and `name` and `phone` in `Me`, from `just openapi` |
 | `.sqlx/` | The new queries, from `just db-prepare` |
 
 ## 5. Configuration
@@ -364,8 +367,9 @@ By layer (ADR-0017):
   - A read with no row answers a new person's settings, the default currency in force.
   - A tour marked twice is kept once.
   - A store that fails answers `SETTINGS_UNAVAILABLE`.
-  - The name's port failing leaves the progress where it was.
-- **Identity:** `SetName` with a fake repository; `Me` carries the name.
+  - The account's port failing leaves the progress where it was.
+  - `PhoneNumber`: 7 and 15 digits, 6 and 16 refused, a leading 0 refused, a space or a dash refused.
+- **Identity:** `SetAccountDetails` with a fake repository, a phone left out clearing the one kept; `Me` carries the name and the phone.
 - **Mappers.** A round trip in both directions for `user_settings` and `financial_profiles`, every `null` included.
 - **`int_` tests, against a Postgres container:**
   - the repositories: each step's write, the progress kept at its highest when an earlier step is saved last, two saves of one step at once;
@@ -375,7 +379,7 @@ By layer (ADR-0017):
   - deleting a user deletes their settings and profile;
   - the seeds: the demo user keeps a profile, and a demo user who signed up before the seeds ran keeps theirs, as `crates/adapters/postgres/tests/int_identity.rs:352` holds for the account.
 - **`e2e_` tests, through `TestClient`:**
-  - the whole flow, from step 1 to the completion, then `GET /api/v1/onboarding`, `GET /api/v1/settings` and `GET /api/v1/me` with the name;
+  - the whole flow, from step 1 to the completion, then `GET /api/v1/onboarding`, `GET /api/v1/settings` and `GET /api/v1/me` with the name and the phone;
   - every route without a token, 401;
   - every field rule, 422 with its path in `error.fields`;
   - a body with `risk`, or with a misspelt field, refused with 400 `MALFORMED_REQUEST`, the stored answer unchanged (§3.10);
@@ -387,7 +391,7 @@ By layer (ADR-0017):
 
 ## 7. Done when
 
-- A person signed in through the app's routes saves the seven steps, skips any but the name, completes onboarding and reads back each answer, their settings and their name in `Me`.
+- A person signed in through the app's routes saves the seven steps, skips any but the name, completes onboarding and reads back each answer, their settings, and their name and phone in `Me`.
 - The demo user lands with a completed onboarding after `just db-reset`.
 - No column, field or code holds a risk.
 - The code follows ADR-0042, or a change of it is in the same pull request.
@@ -399,7 +403,7 @@ By layer (ADR-0017):
 In this pull request, with the spec:
 
 - **ADR-0042, Fixed codes for the lists a person picks from**, `Proposed`: §3.6. It is the one pattern of this stage that later stages share, so it is an ADR, not a line of a spec.
-- `docs/schema/barras-schema.md`: the columns of §3.15, `barras.users.name`, and the settings section without the time zone and the notification preferences, which wait for their stages (§3.9, §3.12).
+- `docs/schema/barras-schema.md`: the columns of §3.15, `barras.users.name` and `barras.users.phone`, and the settings section without the time zone and the notification preferences, which wait for their stages (§3.9, §3.12).
 - `docs/glossary.md`:
   - financial profile, onboarding, onboarding draft, display currency and the `settings` module, as §3 settles them;
   - new terms: fixed code, onboarding progress, first-visit tour.
@@ -412,29 +416,31 @@ In this pull request, with the spec:
 
 With BAR-19:
 
-- `CLAUDE.md`: the fixed codes, the settings module's routes and permissions, and `Me`'s name.
+- `CLAUDE.md`: the fixed codes, the settings module's routes and permissions, and `Me`'s name and phone.
 - The `settings` module's `README.md`, and identity's.
 
 ## 9. Questions for the owner
 
 Product choices only; the rest is decided above. Each has a recommendation, which the spec already follows.
 
+The owner answered on 2026-12-16: Q5, the phone is kept, against the recommendation; Q7, the greeting does not say a gender, as recommended. The owner did not answer Q1 to Q4 and Q6 one by one, merged the spec and asked to go on, so each stands as recommended; a code of Q6 can still change until BAR-19 merges, and only retires after. The owner also confirmed that the interest in stocks belongs to the profile (§3.5) and that each setting has its own route (§3.7).
+
 1. **The currency list.** The wireframe offers COP, USD, EUR and VES everywhere; the design lists GBP, MXN and BRL too (design line 109). Each currency on the list is a rate that H-01 must find a source for. Recommended: the wireframe's four.
 2. **The default display currency.** The wireframe says USD, which the person sees until they choose. Barras is for people in Colombia, who earn in pesos. Recommended: USD, as the wireframe says, since step 2 asks for it first and most people choose.
 3. **Which steps can be skipped.** The BAR-20 card says every step but the name; the wireframe marks only steps 2 and 3 as optional. The server accepts either. Recommended: every step but the name, so that no one leaves at a question they do not want to answer.
 4. **One goal or several.** The wireframe v4 takes several, in order. Recommended: 1 to 4, in order, as v4 does; the first is the summary's «Tu primera meta».
-5. **The phone on step 1.** The wireframe offers it as optional, and Perfil edits it. Nothing in Barras uses it: sign-in and recovery go through the email and the passkeys (ADR-0038). Recommended: not kept. A phone kept later would be unverified, and never a way to sign in or recover an account.
+5. **The phone on step 1.** The wireframe offers it as optional, and Perfil edits it. Nothing in Barras uses it: sign-in and recovery go through the email and the passkeys (ADR-0038). Recommended: not kept. A phone kept later would be unverified, and never a way to sign in or recover an account. **Answered: kept**, optional, on step 1 and in Perfil, unverified and never a way to sign in or recover an account (§3.4).
 6. **What each list holds.** The institutions, the cryptos, the expense kinds and the goals of §3.6. A code is never renamed, so this is the cheap moment to change them. One institution `other` stands for any the list lacks, bank, wallet or exchange; an `other` per group would say which. Recommended: the lists of §3.6, with one `other`.
-7. **The greeting.** «Bienvenido, {nombre}» says the person's gender, which Barras does not ask. Recommended: a form that does not, such as «Hola, {nombre}» or «Te damos la bienvenida, {nombre}». It is the app's text (BAR-20); the server keeps no gender.
+7. **The greeting.** «Bienvenido, {nombre}» says the person's gender, which Barras does not ask. Recommended: a form that does not, such as «Hola, {nombre}» or «Te damos la bienvenida, {nombre}». It is the app's text (BAR-20); the server keeps no gender. **Answered: a form that says no gender**, its words chosen with BAR-20.
 
 ## 10. Left to the plan
 
 - The DTOs' names, and `#[schema(as = …)]` where a name meets another module's.
 - The ports' exact methods, and whether one repository serves both tables.
-- The migrations' order and names: the permissions, the currencies, `users.name`, then the two tables.
+- The migrations' order and names: the permissions, the currencies, `users.name` and `users.phone`, then the two tables.
 - How `GET /api/v1/onboarding` reads both tables in its one query.
 - The seed's values, written only where the seed writes the demo user (`crates/adapters/postgres/tests/int_identity.rs:352`).
-- The `SettingsError` variants behind each code, and the errors of identity's `SetName`.
+- The `SettingsError` variants behind each code, and the errors of identity's `SetAccountDetails`.
 
 ## 11. Risks
 
@@ -442,6 +448,7 @@ Product choices only; the rest is decided above. Each has a recommendation, whic
 - **Two writes for step 1.** The name and the progress are separate transactions (§3.4). If the second fails, the name stays and the progress does not move; the request answers 503 and saving the step again repairs it.
 - **Two phones at once.** Two saves of one step: the last one wins, as with any edit. The progress keeps the highest step, whatever the order.
 - **USD before rates.** A person who chooses USD or VES sees their amounts in their own currency until H-01 brings the rates (§3.8).
+- **The phone is personal data**, and no feature uses it yet. It is never logged, quoted in an error, sent to another system or used to sign in (§3.4); the legal text of L-01 (BAR-60) must name it and why Barras keeps it.
 - **Personal data.** Income and expenses are personal data under Ley 1581 de 2012. The consent the person gives at sign-up, `draft-1`, covers what they record in the app (`migrations/20261213141203_publish_consent_draft_1.sql:10-11`); the legal text of L-01 (BAR-60) must name the financial profile. Deleting the account deletes the profile (§3.15).
 - **The wireframe's risk note.** A later stage may read the wireframe and infer a risk. §3.10 forbids it until L-01 says otherwise, no table has a place for it, and the DTOs refuse the field.
 - **An app without a code's words.** An older app hides a code it does not know, so the person may not see a new expense kind until they update. Institutions show their name.
