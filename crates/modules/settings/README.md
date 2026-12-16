@@ -12,11 +12,46 @@ None yet: Tasks 7 and 8 of the BAR-19 plan add them.
 
 ## Use cases
 
-- `GetExample`: the example of `just new-module`; Task 4 of the BAR-19 plan replaces it.
+Each holds its ports as public fields and has one `execute`. Every failure of a store or of the
+account is `SETTINGS_UNAVAILABLE`.
+
+- `GetOnboarding`: the progress and the answers of steps 2 to 7, `None` where not answered; step
+  2's display currency as stored.
+- `SaveName`: step 1. Keeps the name and the phone number through `AccountDetails`, then moves the
+  progress to step 1 with `OnboardingStore::mark_named`: two steps, each whole. When the first
+  fails, the second never runs; when the second fails, the name stays kept, and saving the step
+  again moves the progress.
+- `SaveStep`: steps 2 to 7, one use case for the six, whose input is the step's `StepAnswer`. The
+  answer replaces the one saved before, an answer of `None`s clears it, and step 2 sets or clears
+  the display currency. Before step 1, `ONBOARDING_NAME_REQUIRED`, and nothing is written. After
+  the finish a save changes the answer alone.
+- `CompleteOnboarding`: finishes onboarding at the time of the kernel's `Clock`; before step 1,
+  `ONBOARDING_NAME_REQUIRED`; a second finish answers the time of the first.
+- `GetSettings`: the display currency, the language, the tours seen and the progress;
+  `Settings::new_person()` for a person who has saved none.
+- `SetDisplayCurrency` and `SetLanguage`: set or clear the setting, and answer the settings.
+- `MarkTourSeen`: adds a tour to those seen, after the others, and keeps a tour seen already once.
+- `ListOptions`: the catalogs and the currencies, each in its order, without the retired codes,
+  and the default display currency. It takes no port and cannot fail.
 
 ## Ports
 
-- `ExampleSource`: the example of `just new-module`; Task 4 of the BAR-19 plan replaces it.
+- `OnboardingStore`: `read`, the onboarding, in one query; `save_step`, in one step under a lock
+  on the progress, moves it with `progress::advance`, then writes the answer and, for step 2, the
+  display currency; `mark_named`, the progress at step 1 unless it is past it; `complete`, in one
+  step under the same lock, with `progress::complete`.
+- `SettingsStore`: `read`, in one query; `set_display_currency` and `set_language`, each one
+  upsert that answers the settings; `mark_tour_seen`, one upsert that appends the tour unless the
+  list holds it. It shares its row with `OnboardingStore`: step 2's display currency is the
+  setting, and the progress is the one the settings answer.
+- `AccountDetails`: `set`, the name and the phone number, which identity keeps; the composition
+  root bridges it to identity's `SetAccountDetails`, and turns any identity error into
+  `SETTINGS_UNAVAILABLE`.
+
+The fakes of the three, in memory and each able to fail, are in `src/testing.rs`, behind the
+`testing` feature: `FakeStore`, the two stores on one row per person, which moves the progress
+with `advance` and `complete` as the adapter will; `FakeAccountDetails`; and `Fakes`, which
+builds the use cases on them.
 
 ## Domain
 
@@ -37,6 +72,8 @@ None yet: Tasks 7 and 8 of the BAR-19 plan add them.
   keeps the first time.
 - `Settings`: the display currency, the language, the tours seen in the order marked, and the
   progress.
+- `Onboarding`: the progress and the answers to steps 2 to 7, `Onboarding::new_person()` before
+  any.
 
 ## Errors
 

@@ -12,6 +12,7 @@ pub mod income;
 pub mod institution;
 pub mod institution_group;
 pub mod language;
+pub mod onboarding;
 pub mod picks;
 pub mod plan_choice;
 pub mod progress;
