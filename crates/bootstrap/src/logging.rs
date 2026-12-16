@@ -6,7 +6,7 @@ use std::fmt;
 
 use tracing::Subscriber;
 use tracing_subscriber::Layer;
-use tracing_subscriber::filter::LevelFilter;
+use tracing_subscriber::filter::{LevelFilter, Targets};
 use tracing_subscriber::fmt::MakeWriter;
 use tracing_subscriber::layer::SubscriberExt;
 use tracing_subscriber::util::{SubscriberInitExt, TryInitError};
@@ -22,7 +22,7 @@ pub fn init_logging(env: AppEnv, level: LogLevel) -> Result<(), LoggingError> {
 }
 
 /// The subscriber [`init_logging`] installs, writing to `writer`. An event below `level` is
-/// not written.
+/// not written, nor an event or a span of the passkeys library at any level.
 ///
 /// `Local` gives readable lines without colours. Any other environment gives one JSON
 /// object per line, with exactly these keys: `timestamp` (RFC 3339, UTC), `level`,
@@ -49,7 +49,27 @@ where
     };
     tracing_subscriber::registry()
         .with(format)
-        .with(level_filter(level))
+        .with(log_filter(level))
+}
+
+/// The targets of the passkeys library, webauthn-rs, whose events and spans are never
+/// written: an authenticator data its parser refuses is logged with the bytes the parser had
+/// left, a part of the request's body, and at `debug` and `trace` it formats a ceremony's
+/// state and the platform's answer, none of which the logs may hold (ADR-0015, ADR-0041). A
+/// target matches every target that begins with it. `webauthn-rs-proto` logs nothing.
+const SILENCED_TARGETS: [&str; 4] = [
+    "webauthn_rs",
+    "webauthn_rs_core",
+    "webauthn_attestation_ca",
+    "crypto_glue",
+];
+
+/// `level` and up, but nothing from [`SILENCED_TARGETS`]. One filter for both, so the
+/// subscriber still hints `level` and every callsite below it is skipped where it stands.
+fn log_filter(level: LogLevel) -> Targets {
+    Targets::new()
+        .with_default(level_filter(level))
+        .with_targets(SILENCED_TARGETS.map(|target| (target, LevelFilter::OFF)))
 }
 
 fn level_filter(level: LogLevel) -> LevelFilter {
@@ -87,7 +107,7 @@ mod tests {
 
     use serde::Deserialize;
     use serde_json::{Map, Value};
-    use tracing::{debug, error, info, info_span, trace, warn};
+    use tracing::{debug, error, error_span, info, info_span, trace, warn};
 
     use super::*;
 
@@ -296,6 +316,56 @@ mod tests {
             let levels: Vec<String> = lines.iter().map(|line| parse(line).level).collect();
             assert_eq!(levels, written, "{level:?}");
         }
+    }
+
+    /// An event at each end of the scale from every module the passkeys library logs from,
+    /// under the module path it names as its target.
+    fn the_passkey_library_logs() {
+        error!(target: "webauthn_rs", "webauthn_rs error");
+        trace!(target: "webauthn_rs", "webauthn_rs trace");
+        error!(target: "webauthn_rs_core::internals", "webauthn_rs_core error");
+        trace!(target: "webauthn_rs_core::internals", "webauthn_rs_core trace");
+        error!(target: "webauthn_attestation_ca", "webauthn_attestation_ca error");
+        trace!(target: "webauthn_attestation_ca", "webauthn_attestation_ca trace");
+        error!(target: "crypto_glue::x509::chain", "crypto_glue error");
+        trace!(target: "crypto_glue::x509::chain", "crypto_glue trace");
+    }
+
+    #[test]
+    fn no_event_of_the_passkey_library_is_written_at_any_level_in_either_format() {
+        for env in [AppEnv::Local, AppEnv::Staging] {
+            for level in [LogLevel::Trace, LogLevel::Info, LogLevel::Error] {
+                let lines = lines_logged(env, level, || {
+                    the_passkey_library_logs();
+                    error!("ours");
+                });
+
+                assert_eq!(lines.len(), 1, "{env:?} {level:?}: {lines:?}");
+                assert!(lines[0].contains("ours"), "{env:?} {level:?}: {lines:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_span_of_the_passkey_library_is_not_written() {
+        for env in [AppEnv::Local, AppEnv::Staging] {
+            let lines = lines_logged(env, LogLevel::Trace, || {
+                error_span!(target: "webauthn_rs_core::core", "ceremony", state = "the-state")
+                    .in_scope(|| error!("ours"));
+            });
+
+            assert_eq!(lines.len(), 1, "{env:?}: {lines:?}");
+            assert!(lines[0].contains("ours"), "{env:?}: {lines:?}");
+            assert!(!lines[0].contains("ceremony"), "{env:?}: {lines:?}");
+            assert!(!lines[0].contains("the-state"), "{env:?}: {lines:?}");
+        }
+    }
+
+    #[test]
+    fn the_subscriber_hints_its_level_so_that_callsites_below_it_are_skipped() {
+        let subscriber = build_subscriber(AppEnv::Staging, LogLevel::Info, io::sink);
+
+        assert_eq!(subscriber.max_level_hint(), Some(LevelFilter::INFO));
     }
 
     #[test]
