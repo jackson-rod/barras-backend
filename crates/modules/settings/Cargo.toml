@@ -1,0 +1,20 @@
+[package]
+name = "barras-settings"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+async-trait.workspace = true
+barras-kernel.workspace = true
+rust_decimal.workspace = true
+thiserror.workspace = true
+time.workspace = true
+workspace-hack.workspace = true
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["macros", "rt"] }
+
+[lints]
+workspace = true
