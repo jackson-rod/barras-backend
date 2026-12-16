@@ -10,7 +10,8 @@
 //! lock that lets one instance at a time run a job ([`JobLocks`]). And it holds the repositories
 //! that implement the modules' persistence ports: identity's consents ([`ConsentRepository`]),
 //! accounts ([`AccountRepository`]), sessions ([`SessionRepository`]) and passkeys
-//! ([`PasskeyRepository`]); and settings' settings ([`SettingsRepository`]).
+//! ([`PasskeyRepository`]); and settings' settings ([`SettingsRepository`]) and onboarding
+//! ([`OnboardingRepository`]).
 //!
 //! Its SQL is checked at compile time against the metadata committed in `.sqlx/`, which `just
 //! db-prepare` rewrites and `just db-check` holds to the queries and the migrations.
@@ -42,7 +43,7 @@ pub use migrate::{AppliedMigration, MigrateError, MigrationFailure, migrate, mig
 pub use pools::Pools;
 pub use reset::{Reset, ResetError, reset};
 pub use seed::{AppliedSeed, ErrorPosition, SeedError, SeedFailure, seed};
-pub use settings::SettingsRepository;
+pub use settings::{OnboardingRepository, SettingsRepository};
 pub use unavailable::DatabaseUnavailable;
 
 // Taken for its features, not code; named so that cargo never reports it as an unused dependency.

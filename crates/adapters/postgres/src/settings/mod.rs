@@ -1,10 +1,12 @@
-//! The settings module's persistence: a person's settings, in `barras.user_settings`, behind the
-//! port the module declares for them. It takes the primary pool: a person reads their settings
-//! right after writing them, and a replica's lag would show the old ones (BAR-19 plan S9).
+//! The settings module's persistence: a person's settings, in `barras.user_settings`, and their
+//! onboarding, its progress there and its answers in `barras.financial_profiles`, behind the ports
+//! the module declares for them. Each takes the primary pool: a person reads their settings and
+//! answers right after writing them, and a replica's lag would show the old ones (BAR-19 plan S9).
 //!
 //! Every failure answers `SettingsError::Unavailable`, whose cause is a sentence of a fixed set
 //! ([`StoreError`]): never sqlx's text, a value read or a value bound.
 
+mod onboarding_repository;
 mod settings_repository;
 
 use std::fmt;
@@ -13,6 +15,7 @@ use barras_settings::domain::errors::SettingsError;
 
 use crate::DatabaseUnavailable;
 
+pub use onboarding_repository::OnboardingRepository;
 pub use settings_repository::SettingsRepository;
 
 /// Why a settings table could not answer: the cause of `SettingsError::Unavailable`.

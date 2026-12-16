@@ -1,0 +1,18 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO barras.financial_profiles\n                     (user_id, income_currency, net_income, gross_income, created_at, updated_at)\n                 VALUES ($1, $2, $3, $4, $5, $5)\n                 ON CONFLICT (user_id) DO UPDATE\n                 SET income_currency = excluded.income_currency,\n                     net_income = excluded.net_income, gross_income = excluded.gross_income,\n                     updated_at = excluded.updated_at",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Numeric",
+        "Numeric",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "a2819e0788d810b073f51a5a09161a1a591ab7dafe67051c565aa3ebad3adacb"
+}

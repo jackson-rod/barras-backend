@@ -89,4 +89,16 @@ with no code, naming the rule broken and never the input: `CodeError`, `NotListe
 
 ## Tables
 
-It owns none and reads none yet: Tasks 5 and 6 of the BAR-19 plan add them.
+It owns three ([schema](../../../docs/schema/barras-schema.md#settings)). The Postgres adapter's
+`SettingsRepository` and `OnboardingRepository` reach the first two, on the primary pool.
+
+- `barras.user_settings`: one row per person, made by their first write: the display currency,
+  the language, onboarding's progress and the tours seen.
+- `barras.financial_profiles`: one row per person, made by their first save of a step from 2 to
+  7: what they declared in those steps. Each CHECK holds the whole rule of the domain type it
+  stores, so that every row the table takes reads.
+- `barras.currencies`: the currencies a person may pick, which a migration writes and the
+  currencies of the two tables reference; no query reads it, and `int_settings` keeps it equal to
+  `CURRENCIES`.
+
+Each row of a person goes with their account (`ON DELETE CASCADE`).
