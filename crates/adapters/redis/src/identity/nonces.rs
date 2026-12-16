@@ -76,13 +76,14 @@ fn nonce_key(nonce: &NonceDigest) -> String {
     format!("{NONCE_PREFIX}{}", nonce.to_hex())
 }
 
-/// What `SET … NX` answered, read: `OK` when it kept the nonce, nil when the key was there.
-fn kept(answer: Value) -> Result<bool, ValkeyError> {
+/// What `SET … NX` answered, read: `OK` when it kept the value, nil when the key was there. The
+/// ceremonies' store reads it too.
+pub(crate) fn kept(answer: Value) -> Result<bool, ValkeyError> {
     match answer {
         Value::Okay => Ok(true),
         Value::Nil => Ok(false),
         _ => Err(ValkeyError::unreadable(
-            "the nonce's store answered neither OK nor nil",
+            "a store that keeps no key twice answered neither OK nor nil",
         )),
     }
 }
