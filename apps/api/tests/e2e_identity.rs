@@ -1131,6 +1131,63 @@ async fn a_ceremony_finishes_once_and_only_at_the_route_that_started_it() {
     assert_error(&sign_in_at_registration, 401, "PASSKEY_INVALID");
 }
 
+// Another user's token finishing a registration's ceremony: the ceremony names the user who
+// started it, so it is refused, and spent, so its own user cannot finish it either.
+#[tokio::test]
+async fn a_registration_finishes_only_for_the_user_who_started_it() {
+    let identity = Identity::start().await;
+    let ana = identity.sign_in(EMAIL).await;
+    let bea = identity.sign_in("bea@barras.test").await;
+    let authenticator = SoftAuthenticator::new(RELYING_PARTY);
+    let (ceremony, options) = identity
+        .registration_options(text(&ana, "accessToken"))
+        .await;
+    let body = registration_body(&ceremony, &authenticator.register(&options, ORIGIN));
+
+    let by_bea = identity
+        .post_signed_in(REGISTRATION, text(&bea, "accessToken"), &body)
+        .await;
+    let by_ana = identity
+        .post_signed_in(REGISTRATION, text(&ana, "accessToken"), &body)
+        .await;
+
+    assert_error(&by_bea, 401, "PASSKEY_INVALID");
+    assert_error(&by_ana, 401, "PASSKEY_INVALID");
+    assert_eq!(identity.count("barras.passkeys"), "0");
+}
+
+// One user's passkey answered with another's id as its user handle, which the signature does not
+// cover: the server holds the handle to the passkey's user, so no session starts for the other,
+// and the passkey still signs in its own user.
+#[tokio::test]
+async fn a_passkey_signs_in_the_user_who_holds_it_alone() {
+    let identity = Identity::start().await;
+    let ana = identity.sign_in(EMAIL).await;
+    let bea = identity.sign_in("bea@barras.test").await;
+    let authenticator = SoftAuthenticator::new(RELYING_PARTY);
+    let registered = identity
+        .register(text(&ana, "accessToken"), &authenticator)
+        .await;
+    assert_eq!(registered.status, 200, "{}", registered.json());
+    let sessions = |data: &Value| {
+        let user = user_of(data).as_uuid();
+        identity.count(&format!("barras.sessions WHERE user_id = '{user}'"))
+    };
+
+    let as_bea = identity
+        .sign_in_with_passkey(&authenticator, user_of(&bea), 1)
+        .await;
+    let as_ana = identity
+        .sign_in_with_passkey(&authenticator, user_of(&ana), 1)
+        .await;
+
+    assert_error(&as_bea, 401, "PASSKEY_INVALID");
+    assert_eq!(sessions(&bea), "1");
+    assert_eq!(as_ana.status, 200, "{}", as_ana.json());
+    assert_eq!(as_ana.json()["data"]["user"], ana["user"]);
+    assert_eq!(sessions(&ana), "2");
+}
+
 #[tokio::test]
 async fn a_credential_registered_already_answers_409() {
     let identity = Identity::start().await;
