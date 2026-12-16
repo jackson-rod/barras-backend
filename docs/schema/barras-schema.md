@@ -19,7 +19,7 @@ The roles a user can hold, by name; the row `trader`, which every user holds (BA
 
 ### users
 
-The people who sign up: the id, the email in its canonical form (unique), the role and the time of sign-up (BAR-15); the name the app greets them by, of 1 to 50 characters, empty until onboarding's first step (BAR-19; [BAR-96 spec](../specs/BAR-96-onboarding-and-financial-profile.md) §3.4).
+The people who sign up: the id, the email in its canonical form (unique), the role and the time of sign-up (BAR-15); the name the app greets them by, of 1 to 50 characters, empty until onboarding's first step, and their phone number if they give it, in the shape of E.164, neither unique nor verified, and never a way to sign in (BAR-19; [BAR-96 spec](../specs/BAR-96-onboarding-and-financial-profile.md) §3.4).
 
 ### user_identities
 
