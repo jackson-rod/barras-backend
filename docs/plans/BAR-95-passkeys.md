@@ -139,7 +139,7 @@ So BAR-13 must route the path, or proxy it, to the API, which answers 200 itself
 - The credential id is also a column of its own, unique, for the lookup and R4.
 - The user handle is the user's id, which the library requires as a UUID (S1). The options name the user by their email, which the phone shows beside the passkey.
 - The card names a device name for each passkey; the spec does not. The plan follows the spec. Perfil, which lists the passkeys, can add one.
-- Two sign-ins at once with one passkey can both pass with the same counter. iCloud Keychain and Google Password Manager keep the counter at 0, so the counter guards hardware keys alone. Accepted.
+- Two sign-ins at once with one synced passkey can both pass: iCloud Keychain and Google Password Manager keep the counter at 0, so the counter guards hardware keys alone. Accepted. Where the counter moves, the sign-in writes its record only while the row still holds the record it read, so of two sign-ins at once the second is refused `PASSKEY_INVALID` and the counter never goes back (the audit's L2).
 
 ## Settled points
 
@@ -487,8 +487,11 @@ The tasks follow the decisions Q1–Q3.
 | The app's side: the options handed to iOS's `ASAuthorization` and Android's Credential Manager as they are, and a sign-in and a registration on a real iPhone and a real Android phone | BAR-18, the app's sign-in |
 | The app's answer to `RECENT_SIGN_IN_REQUIRED`: a sign-in again, then the registration once more (Q2) | BAR-18, the app's sign-in |
 | A session revoked within its first 10 minutes still registers until its access token expires, as that token still passes every signed-in route (Q2) | Accepted |
-| The list of a user's passkeys, its removal, the email "a passkey was added", and a device name for each (Q2, R11) | The Perfil stage (stage 4, spec BAR-97), before launch |
-| Two sign-ins at once with one passkey can both pass with the same counter (R11) | Accepted; reopened only if a hardware key is offered |
+| The list of a user's passkeys, its removal, the email "a passkey was added", and a device name for each (Q2, R11; the email is also the audit's I3: a token stolen within 10 minutes of a sign-in can add a passkey that lasts) | The Perfil stage (stage 4, spec BAR-97), before launch |
+| Two sign-ins at once with one synced passkey can both pass, its counter at 0 (R11) | Accepted; reopened only if a hardware key is offered |
+| A counter that goes back, the sign of a cloned authenticator, answers `PASSKEY_INVALID` and leaves no trace: the library's events are dropped from the logs, and no log or metric of ours names it. Refresh-token reuse, which revokes its session, is as silent. Which security events the logs and the metrics keep is one decision for them all, an ADR, and its remedy, removing the passkey and its sessions, needs the removal route (the audit's L3) | The Perfil stage (stage 4, spec BAR-97), with the passkeys' list and removal |
+| Each options call of a passkey sign-in, like each nonce, stores a key in Valkey for minutes, limited per client alone, an IPv6 address by its /64: a client that holds a wide IPv6 range can grow Valkey's memory, and a full Valkey stops the sign-ins and the limits. A coarser limit or a cap for all, and an alarm on Valkey's memory, are measured and set for both routes at once, with an ADR (the audit's L4) | The Launch stage, BAR-61's load test |
+| The binary fields of a passkey's answer are capped by the 1 MiB body alone. The library parses them only with a live ceremony, a registration's only for a signed-in user. A maximum for each would add refusals to R5's contract, so each is set from the sizes the real platforms send, which no test here measures (the audit's I2) | BAR-18, the app's sign-in, as a change to R5 in the spec |
 
 ## Merge Danger
 
