@@ -16,8 +16,9 @@ use thiserror::Error;
 use time::{Duration, OffsetDateTime};
 
 use crate::application::{
-    AcceptConsent, GetConsent, GetMe, IssueNonce, RefreshSession, RequestEmailCode,
-    RequestEmailCodeInput, SignInWithProvider, SignOut, VerifyEmailCode, VerifyEmailCodeInput,
+    AcceptConsent, GetConsent, GetMe, IssueNonce, RefreshSession, RegisterPasskey,
+    RequestEmailCode, RequestEmailCodeInput, SignInWithPasskey, SignInWithProvider, SignOut,
+    StartPasskeyRegistration, StartPasskeySignIn, VerifyEmailCode, VerifyEmailCodeInput,
 };
 use crate::domain::account::Account;
 use crate::domain::ceremony::{Ceremony, CeremonyId, PasskeyState};
@@ -48,6 +49,14 @@ use crate::ports::{
 
 /// The client's address of every request the fakes' helpers make.
 pub const PEER: IpAddr = IpAddr::V4(Ipv4Addr::LOCALHOST);
+
+/// Takes one port of the fakes down, as a case of a test that goes over the outages.
+pub type TakeDown = fn(&Fakes);
+
+/// The credential id of 16 bytes of `byte`.
+pub fn credential(byte: u8) -> CredentialId {
+    CredentialId::new(vec![byte; 16]).expect("16 bytes are a credential id")
+}
 
 /// The consent the catalog publishes first.
 pub const FIRST_CONSENT: &str = "v1";
@@ -225,6 +234,15 @@ pub struct FakeDatabase {
 }
 
 impl FakeDatabase {
+    /// How many sessions `user` has started, revoked or not.
+    pub fn sessions_of(&self, user: UserId) -> usize {
+        lock(&self.rows)
+            .sessions
+            .values()
+            .filter(|session| session.user == user)
+            .count()
+    }
+
     fn passkeys_up(&self) -> Result<(), IdentityError> {
         self.outage.check(IdentityError::Unavailable)?;
         self.passkey_outage.check(IdentityError::Unavailable)
@@ -744,6 +762,26 @@ pub struct FakeCeremonies {
     pub outage: Outage,
 }
 
+impl FakeCeremonies {
+    /// The ceremony held under `id`, unless it has expired; looking spends nothing.
+    pub fn holding(&self, id: &CeremonyId) -> Option<Ceremony> {
+        let now = self.clock.now();
+        lock(&self.held)
+            .get(id)
+            .filter(|&&(_, expiry)| now < expiry)
+            .map(|(ceremony, _)| ceremony.clone())
+    }
+
+    /// How many ceremonies are held and have not expired.
+    pub fn held(&self) -> usize {
+        let now = self.clock.now();
+        lock(&self.held)
+            .values()
+            .filter(|&&(_, expiry)| now < expiry)
+            .count()
+    }
+}
+
 #[async_trait]
 impl CeremonyStore for FakeCeremonies {
     async fn store(
@@ -775,11 +813,14 @@ impl CeremonyStore for FakeCeremonies {
 /// The passkey library, which answers options and states of its own, and accepts every answer
 /// until it is told to refuse them: a registration's as the passkey of the credential it names, a
 /// sign-in's as changing the record to the one it is told of, none until then. Its outage is a
-/// state or a record it cannot read.
+/// state or a record it cannot read. It keeps what the latest registration's start was given, and
+/// the record the latest sign-in's answer was checked against.
 #[derive(Debug, Default)]
 pub struct FakePasskeys {
     refusing: AtomicBool,
     changed_record: Mutex<Option<PasskeyRecord>>,
+    registration_started: Mutex<Option<(UserId, EmailAddress, Vec<CredentialId>)>>,
+    checked_against: Mutex<Option<PasskeyRecord>>,
     pub outage: Outage,
 }
 
@@ -792,6 +833,17 @@ impl FakePasskeys {
     /// Answers every sign-in from now on as changing the passkey's record to `record`.
     pub fn change_record_to(&self, record: PasskeyRecord) {
         *lock(&self.changed_record) = Some(record);
+    }
+
+    /// The user, the name shown and the credentials excluded that the latest registration's start
+    /// was given.
+    pub fn registration_started_for(&self) -> Option<(UserId, EmailAddress, Vec<CredentialId>)> {
+        lock(&self.registration_started).clone()
+    }
+
+    /// The record the latest sign-in's answer was checked against.
+    pub fn checked_against(&self) -> Option<PasskeyRecord> {
+        lock(&self.checked_against).clone()
     }
 
     fn check(&self) -> Result<(), IdentityError> {
@@ -814,11 +866,12 @@ fn started(kind: &str) -> (PasskeyOptions, PasskeyState) {
 impl PasskeyVerifier for FakePasskeys {
     fn start_registration(
         &self,
-        _user: UserId,
-        _email: &EmailAddress,
-        _exclude: &[CredentialId],
+        user: UserId,
+        email: &EmailAddress,
+        exclude: &[CredentialId],
     ) -> Result<(PasskeyOptions, PasskeyState), IdentityError> {
         self.outage.check(IdentityError::Unavailable)?;
+        *lock(&self.registration_started) = Some((user, email.clone(), exclude.to_vec()));
         Ok(started("registration"))
     }
 
@@ -844,8 +897,9 @@ impl PasskeyVerifier for FakePasskeys {
         &self,
         _answer: &SignInAnswer,
         _state: &PasskeyState,
-        _record: &PasskeyRecord,
+        record: &PasskeyRecord,
     ) -> Result<Option<PasskeyRecord>, IdentityError> {
+        *lock(&self.checked_against) = Some(record.clone());
         self.check()?;
         Ok(lock(&self.changed_record).clone())
     }
@@ -1059,6 +1113,37 @@ impl Fakes {
             .await
     }
 
+    /// Stores a passkey of `credential(byte)` for `user`, as a registration before would have.
+    pub async fn hold_passkey(&self, user: UserId, byte: u8) -> CredentialId {
+        let passkey = NewPasskey {
+            credential_id: credential(byte),
+            record: PasskeyRecord::new(format!("the record {byte}")).expect("not empty"),
+        };
+        self.database
+            .register(user, &passkey, self.clock.now())
+            .await
+            .expect("a passkey under the limit is registered");
+        passkey.credential_id
+    }
+
+    /// Takes down every port that can be down, so that a use case that calls any answers its code.
+    pub fn take_every_port_down(&self) {
+        for outage in [
+            &self.catalog.outage,
+            &self.database.outage,
+            &self.challenges.outage,
+            &self.limits.outage,
+            &self.secrets.outage,
+            &self.nonces.outage,
+            &self.verifier.outage,
+            &self.ceremonies.outage,
+            &self.passkeys.outage,
+            &self.mailer.outage,
+        ] {
+            outage.set(true);
+        }
+    }
+
     pub fn get_consent(&self) -> GetConsent {
         GetConsent {
             catalog: self.catalog.clone(),
@@ -1134,6 +1219,47 @@ impl Fakes {
             accounts: self.database.clone(),
             issuer: self.issuer.clone(),
             clock: self.clock.clone(),
+        }
+    }
+
+    pub fn register_passkey(&self) -> RegisterPasskey {
+        RegisterPasskey {
+            ceremonies: self.ceremonies.clone(),
+            passkeys: self.database.clone(),
+            verifier: self.passkeys.clone(),
+            clock: self.clock.clone(),
+        }
+    }
+
+    pub fn sign_in_with_passkey(&self) -> SignInWithPasskey {
+        SignInWithPasskey {
+            secrets: self.secrets.clone(),
+            digester: self.digester.clone(),
+            ceremonies: self.ceremonies.clone(),
+            passkeys: self.database.clone(),
+            verifier: self.passkeys.clone(),
+            issuer: self.issuer.clone(),
+            clock: self.clock.clone(),
+        }
+    }
+
+    pub fn start_passkey_registration(&self) -> StartPasskeyRegistration {
+        StartPasskeyRegistration {
+            limits: self.limits.clone(),
+            passkeys: self.database.clone(),
+            secrets: self.secrets.clone(),
+            verifier: self.passkeys.clone(),
+            ceremonies: self.ceremonies.clone(),
+            clock: self.clock.clone(),
+        }
+    }
+
+    pub fn start_passkey_sign_in(&self) -> StartPasskeySignIn {
+        StartPasskeySignIn {
+            limits: self.limits.clone(),
+            secrets: self.secrets.clone(),
+            verifier: self.passkeys.clone(),
+            ceremonies: self.ceremonies.clone(),
         }
     }
 
@@ -1280,10 +1406,6 @@ mod tests {
             kind,
             state: PasskeyState::new("the state".to_owned()).unwrap(),
         }
-    }
-
-    fn credential(byte: u8) -> CredentialId {
-        CredentialId::new(vec![byte; 16]).unwrap()
     }
 
     fn record(text: &str) -> PasskeyRecord {

@@ -3,7 +3,8 @@
 The module `barras-identity`: who a person is to Barras. The consent to the processing of their
 personal data, the email code or the Apple or Google ID token that signs them up or in, their
 sessions and refresh tokens, and the access tokens that carry their role and plan (ADR-0038,
-ADR-0039; BAR-16). The passkeys come in BAR-95.
+ADR-0039; BAR-16). A signed-in person registers up to 5 passkeys, each within 10 minutes of a
+sign-in, and signs in with any of them, a ceremony of 5 minutes each time (BAR-95).
 
 ## Routes
 
@@ -45,10 +46,23 @@ mail server.
   token with the account read in the rotation's own step. The token carries the session's start,
   never the refresh's time, so a refresh makes no sign-in recent. Any end of the session is
   `SessionEnded`, which says nothing of why.
+- `RegisterPasskey`: finishes a registration. A sign-in older than 10 minutes is
+  `RecentSignInRequired` before any port. Then the ceremony is spent whatever follows, so an
+  answer is checked once: none, a sign-in's or another user's is `PasskeyInvalid`. A credential
+  held already, by anyone, is `PasskeyAlreadyRegistered` before the library reads the answer; one
+  the library refuses is `PasskeyInvalid`. The store holds the passkey in one step that refuses
+  again a credential held already and a sixth passkey, which another registration can reach
+  meanwhile (BAR-95 plan R2, R4).
 - `RequestEmailCode`: stores a new code for the address, which replaces any before it, and queues
   its email. It holds the email's place in the queue first, so a full queue spends nothing: the code
   before still works, and the request is not counted. It never reads the accounts, so its answer
   says nothing of whether the address has one.
+- `SignInWithPasskey`: finishes a sign-in. It draws the refresh token first, so a failure to draw
+  spends no ceremony; then spends the ceremony, which must be a sign-in's. A credential no one
+  holds, a user handle that is not its holder's, or an answer the library refuses against the
+  stored record is `PasskeyInvalid` and starts no session. One step stores the record the library
+  changed, if any, and starts the session; it records no consent, so it answers `newUser` false
+  and `consentCurrent` as the account stands (BAR-95 plan R2, R6).
 - `SignInWithProvider`: signs a person up or in with an Apple or Google ID token and the nonce
   `IssueNonce` drew, under the same limit on the client and the current consent as an email code.
   The token's subject finds its user; an unknown subject links the user who holds the address
@@ -60,6 +74,12 @@ mail server.
   refused token spends none; the sign-in's write comes after it, so `EmailNotVerified` or Postgres
   failing there spends the nonce, and the app asks for a new one.
 - `SignOut`: revokes the session of the token given; an unknown token is no error.
+- `StartPasskeyRegistration`: the options of a new passkey. A sign-in older than 10 minutes is
+  `RecentSignInRequired` before any port; then the client's limit, and a user who holds 5 passkeys
+  is `PasskeyLimitReached`. The library names the user by their email and excludes the passkeys
+  they hold, and the ceremony, bound to the user, is kept for 5 minutes.
+- `StartPasskeySignIn`: the options of a sign-in, after the client's limit; they name no user,
+  whom the passkey that answers names. The ceremony is kept for 5 minutes.
 - `VerifyEmailCode`: spends one attempt of the address's code. A right code creates the account on
   the first sign-in, starts a session and answers its tokens. Every read that can fail comes
   before the attempt, so an outage spends none. The sign-in's write comes after it: Postgres
@@ -84,7 +104,7 @@ mail server.
 | `PasskeyVerifier` | `start_registration`, `finish_registration`, `start_sign_in`, `finish_sign_in` | The passkey library, synchronous: it makes the options and the state, and checks an answer against them; an answer that fails is `PasskeyInvalid`, a state or a record it cannot read `Unavailable` | none yet: the fake of `testing`; the crypto adapter in BAR-95 |
 | `SecretSource` | `code`, `refresh_token`, `nonce`, `ceremony` | The operating system's random source | the crypto adapter |
 | `SessionStore` | `rotate`, `end` | The sessions and their chains of refresh tokens; `rotate` is one step that answers the session, its start and its account | the Postgres adapter, `SessionRepository` |
-| `SignInLimits` | `code_request`, `verify`, `sign_in` | The limits of the BAR-14 spec §3.9; past one, `RateLimited`. `sign_in` is the rate limiter's scope `sign_in_peer`, 60 a minute from one client, which the nonce, Apple and Google share | the Valkey adapter, `ValkeySignInLimits` |
+| `SignInLimits` | `code_request`, `verify`, `sign_in` | The limits of the BAR-14 spec §3.9; past one, `RateLimited`. `sign_in` is the rate limiter's scope `sign_in_peer`, 60 a minute from one client, which the nonce, Apple, Google and the options of both passkey ceremonies share | the Valkey adapter, `ValkeySignInLimits` |
 
 The kernel's `AccessTokenVerifier`, which the crypto adapter implements too, checks the access
 tokens this module issues.
