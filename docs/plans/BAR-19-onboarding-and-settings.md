@@ -296,7 +296,7 @@ The order is §3.16's (`:321-331`), each migration with the code that uses it (R
 - `Income`: the net at 0 is refused, the gross below the net is refused, the gross equal to the net passes.
 - `PlanChoice`:
   - each fixed plan alone passes and stores its split, and with a split it is refused;
-  - a split without a plan is refused;
+  - a split without a plan cannot be built, since `PlanChoice::new` takes a `BudgetPlan`: Task 7 tests it, keyed to `plan` (S10);
   - `custom` with a share missing, off by 5, or over 60 is refused;
   - `custom` with a sum of 95 is refused, and 60/25/15 passes.
 - `advance`:
