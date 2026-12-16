@@ -4,10 +4,17 @@
 
 ALTER TABLE barras.users
     ADD COLUMN name text NULL
-        -- The domain keeps a name trimmed, 1 to 50 characters and free of control characters
-        -- (`PersonName::parse`); the table holds its length, counted in characters as the domain
-        -- counts them, so that a write that skips the domain cannot store one the app cannot show.
-        CHECK (char_length(name) BETWEEN 1 AND 50),
+        -- The whole rule of `PersonName::parse`, so that a write that skips the domain cannot
+        -- store a name that every sign-in of its person would then fail to read: 1 to 50
+        -- characters, counted as the domain counts them; no control character (Unicode's Cc,
+        -- `char::is_control`); and no white space at either end, the set `str::trim` removes less
+        -- the controls, so a name of spaces alone is refused too.
+        CHECK (
+            char_length(name) BETWEEN 1 AND 50
+            AND name !~ '[\x01-\x1F\x7F-\x9F]'
+            AND name !~ '^[ \u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000]'
+            AND name !~ '[ \u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000]$'
+        ),
     ADD COLUMN phone text NULL
         -- The shape of E.164 that `PhoneNumber::parse` keeps: `+`, then 7 to 15 ASCII digits, the
         -- first not 0. Not unique: two people may share a phone, and it identifies no account.

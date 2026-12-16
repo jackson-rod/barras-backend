@@ -822,6 +822,26 @@ async fn the_table_refuses_a_name_or_a_phone_number_its_type_would_refuse() {
             "users_name_check",
         ),
         (
+            "UPDATE barras.users SET name = $1 WHERE id = $2",
+            "Ana\nMaría",
+            "users_name_check",
+        ),
+        (
+            "UPDATE barras.users SET name = $1 WHERE id = $2",
+            "   ",
+            "users_name_check",
+        ),
+        (
+            "UPDATE barras.users SET name = $1 WHERE id = $2",
+            " Ana",
+            "users_name_check",
+        ),
+        (
+            "UPDATE barras.users SET name = $1 WHERE id = $2",
+            "Ana\u{3000}",
+            "users_name_check",
+        ),
+        (
             "UPDATE barras.users SET phone = $1 WHERE id = $2",
             "573001234567",
             "users_phone_check",
@@ -835,8 +855,30 @@ async fn the_table_refuses_a_name_or_a_phone_number_its_type_would_refuse() {
             .unwrap_err();
 
         let refusal = refused.as_database_error().unwrap();
-        assert_eq!(refusal.code().as_deref(), Some("23514"), "{constraint}");
-        assert_eq!(refusal.constraint(), Some(constraint));
+        assert_eq!(refusal.code().as_deref(), Some("23514"), "{value:?}");
+        assert_eq!(refusal.constraint(), Some(constraint), "{value:?}");
+    }
+}
+
+#[tokio::test]
+async fn the_table_takes_every_name_its_type_keeps() {
+    let identity = Identity::start().await;
+    let (user, _) = identity.sign_in("ana@example.com", token(1), at(0)).await;
+    let fifty = "ñ".repeat(50);
+
+    for value in [
+        "A",
+        "Ana María",
+        "José-Luis O'Brien",
+        "李小龙",
+        fifty.as_str(),
+    ] {
+        sqlx::query("UPDATE barras.users SET name = $1 WHERE id = $2")
+            .bind(value)
+            .bind(user.as_uuid())
+            .execute(&mut identity.connect().await)
+            .await
+            .unwrap();
     }
 }
 

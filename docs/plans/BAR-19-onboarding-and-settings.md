@@ -244,7 +244,7 @@ The order is §3.16's (`:321-331`), each migration with the code that uses it (R
 ### Task 2: the name and the phone number in identity
 
 **Files:**
-- `migrations/<timestamp>_add_name_and_phone_to_users.sql`: `name` and `phone`, `text NULL`, each with its CHECK and comment (§3.15, `:296`).
+- `migrations/<timestamp>_add_name_and_phone_to_users.sql`: `name` and `phone`, `text NULL`, each with its CHECK and comment (§3.15, `:296`). The name's CHECK holds the whole rule of `PersonName`, not its length alone: `read_account` serves every sign-in, so a name the table took and the mapper refused would lock its person out with 503s.
 - `crates/modules/identity/src/`:
   - `domain/account.rs` (`:13`) and `domain/sign_in.rs`'s `Me` (`:32`) gain `name: Option<PersonName>` and `phone: Option<PhoneNumber>`;
   - `ports/account_store.rs`: `set_details(user, name, phone)` beside `me` (`:55`);
