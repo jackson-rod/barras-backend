@@ -492,9 +492,10 @@ impl FromEnvValue for RelyingPartyIdValue {
 }
 
 /// Whether `text` is a name by the rule of [`RelyingPartyIdValue`]. A last label that starts with
-/// a letter is no number, so no URL parser reads the name as an IPv4 address.
+/// a letter is no number, so no URL parser reads the name as an IPv4 address. An empty text is
+/// one empty label, which [`is_dns_label`] refuses.
 fn is_dns_name(text: &str) -> bool {
-    (1..=253).contains(&text.len())
+    text.len() <= 253
         && text.split('.').all(is_dns_label)
         && text
             .rsplit('.')
@@ -1232,6 +1233,7 @@ mod tests {
             "https://app@barras.example",
             "https://Barras.example",
             "https://127.0.0.1",
+            "https://",
             "barras.example",
             ",",
             "https://barras.example,",
