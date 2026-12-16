@@ -59,15 +59,21 @@ pub struct NotAPasskeyRecord;
 
 impl PasskeyRecord {
     pub fn new(text: String) -> Result<Self, NotAPasskeyRecord> {
-        if text.is_empty() {
-            Err(NotAPasskeyRecord)
-        } else {
-            Ok(Self(text))
-        }
+        library_text(text, NotAPasskeyRecord).map(Self)
     }
 
     pub fn as_str(&self) -> &str {
         &self.0
+    }
+}
+
+/// A text a passkey library writes, as its record, its options or its state, which is never
+/// empty: `empty` when it is.
+pub(super) fn library_text<E>(text: String, empty: E) -> Result<String, E> {
+    if text.is_empty() {
+        Err(empty)
+    } else {
+        Ok(text)
     }
 }
 
@@ -89,11 +95,7 @@ pub struct NotPasskeyOptions;
 
 impl PasskeyOptions {
     pub fn new(text: String) -> Result<Self, NotPasskeyOptions> {
-        if text.is_empty() {
-            Err(NotPasskeyOptions)
-        } else {
-            Ok(Self(text))
-        }
+        library_text(text, NotPasskeyOptions).map(Self)
     }
 
     pub fn as_str(&self) -> &str {

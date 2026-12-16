@@ -8,6 +8,7 @@ use thiserror::Error;
 use time::Duration;
 
 use super::base64url;
+use super::passkey::library_text;
 
 /// How long a ceremony waits for its answer.
 pub const CEREMONY_LIFETIME: Duration = Duration::minutes(5);
@@ -55,11 +56,7 @@ pub struct NotAPasskeyState;
 
 impl PasskeyState {
     pub fn new(text: String) -> Result<Self, NotAPasskeyState> {
-        if text.is_empty() {
-            Err(NotAPasskeyState)
-        } else {
-            Ok(Self(text))
-        }
+        library_text(text, NotAPasskeyState).map(Self)
     }
 
     pub fn as_str(&self) -> &str {
