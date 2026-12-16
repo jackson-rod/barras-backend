@@ -19,6 +19,7 @@ use barras_identity::application::{
     SignInWithProvider, SignOut, VerifyEmailCode,
 };
 use barras_identity::domain::account::Account;
+use barras_identity::domain::ceremony::CeremonyId;
 use barras_identity::domain::code::{Code, Guesses};
 use barras_identity::domain::consent::{Consent, ConsentVersion};
 use barras_identity::domain::digests::{AddressDigest, CodeDigest, NonceDigest, TokenHash};
@@ -339,6 +340,10 @@ impl SecretSource for Unwired {
     }
 
     fn nonce(&self) -> Result<Nonce, IdentityError> {
+        Err(store_unavailable())
+    }
+
+    fn ceremony(&self) -> Result<CeremonyId, IdentityError> {
         Err(store_unavailable())
     }
 }

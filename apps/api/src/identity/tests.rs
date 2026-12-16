@@ -181,6 +181,7 @@ async fn offline_each_port_refuses_by_its_kind_of_failure() {
         SecretSource::code(&unwired).map(drop).unwrap_err(),
         unwired.refresh_token().map(drop).unwrap_err(),
         SecretSource::nonce(&unwired).map(drop).unwrap_err(),
+        SecretSource::ceremony(&unwired).map(drop).unwrap_err(),
         unwired
             .issue(
                 UserId::generate(),

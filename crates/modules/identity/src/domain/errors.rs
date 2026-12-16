@@ -39,6 +39,17 @@ pub enum IdentityError {
     /// started earlier, or that does not say when.
     #[error("a recent sign-in is required")]
     RecentSignInRequired,
+    /// A passkey's answer that fails: no live ceremony, one of another kind or user, an unknown
+    /// credential, or the verifier's refusal. One answer for every case, so that it tells no
+    /// attacker which.
+    #[error("the passkey is not valid")]
+    PasskeyInvalid,
+    /// A credential id that a user holds already, this one or another.
+    #[error("the passkey is registered already")]
+    PasskeyAlreadyRegistered,
+    /// A user who holds `PASSKEY_LIMIT` passkeys already.
+    #[error("the user holds as many passkeys as allowed")]
+    PasskeyLimitReached,
     /// A limit on the rate refused the request until `retry_after` has passed.
     #[error("too many requests")]
     RateLimited { retry_after: Duration },
@@ -59,6 +70,9 @@ impl IdentityError {
     pub const ID_TOKEN_INVALID: &'static str = "ID_TOKEN_INVALID";
     pub const EMAIL_NOT_VERIFIED: &'static str = "EMAIL_NOT_VERIFIED";
     pub const RECENT_SIGN_IN_REQUIRED: &'static str = "RECENT_SIGN_IN_REQUIRED";
+    pub const PASSKEY_INVALID: &'static str = "PASSKEY_INVALID";
+    pub const PASSKEY_ALREADY_REGISTERED: &'static str = "PASSKEY_ALREADY_REGISTERED";
+    pub const PASSKEY_LIMIT_REACHED: &'static str = "PASSKEY_LIMIT_REACHED";
     pub const RATE_LIMITED: &'static str = "RATE_LIMITED";
     pub const SIGN_IN_UNAVAILABLE: &'static str = "SIGN_IN_UNAVAILABLE";
     pub const UNAVAILABLE: &'static str = "IDENTITY_UNAVAILABLE";
@@ -74,6 +88,9 @@ impl AppError for IdentityError {
             Self::IdTokenInvalid => Self::ID_TOKEN_INVALID,
             Self::EmailNotVerified => Self::EMAIL_NOT_VERIFIED,
             Self::RecentSignInRequired => Self::RECENT_SIGN_IN_REQUIRED,
+            Self::PasskeyInvalid => Self::PASSKEY_INVALID,
+            Self::PasskeyAlreadyRegistered => Self::PASSKEY_ALREADY_REGISTERED,
+            Self::PasskeyLimitReached => Self::PASSKEY_LIMIT_REACHED,
             Self::RateLimited { .. } => Self::RATE_LIMITED,
             Self::SignInUnavailable(_) => Self::SIGN_IN_UNAVAILABLE,
             Self::Unavailable(_) => Self::UNAVAILABLE,
@@ -82,10 +99,14 @@ impl AppError for IdentityError {
 
     fn kind(&self) -> ErrorKind {
         match self {
-            Self::ConsentOutdated => ErrorKind::Conflict,
-            Self::CodeInvalid | Self::CodeExpired | Self::SessionEnded | Self::IdTokenInvalid => {
-                ErrorKind::Unauthenticated
+            Self::ConsentOutdated | Self::PasskeyAlreadyRegistered | Self::PasskeyLimitReached => {
+                ErrorKind::Conflict
             }
+            Self::CodeInvalid
+            | Self::CodeExpired
+            | Self::SessionEnded
+            | Self::IdTokenInvalid
+            | Self::PasskeyInvalid => ErrorKind::Unauthenticated,
             Self::EmailNotVerified | Self::RecentSignInRequired => ErrorKind::Forbidden,
             Self::RateLimited { .. } => ErrorKind::RateLimited,
             Self::SignInUnavailable(_) | Self::Unavailable(_) => ErrorKind::Unavailable,
@@ -104,7 +125,7 @@ impl AppError for IdentityError {
 mod tests {
     use super::*;
 
-    fn every_error() -> [(IdentityError, &'static str, ErrorKind); 10] {
+    fn every_error() -> [(IdentityError, &'static str, ErrorKind); 13] {
         [
             (
                 IdentityError::ConsentOutdated,
@@ -140,6 +161,21 @@ mod tests {
                 IdentityError::RecentSignInRequired,
                 "RECENT_SIGN_IN_REQUIRED",
                 ErrorKind::Forbidden,
+            ),
+            (
+                IdentityError::PasskeyInvalid,
+                "PASSKEY_INVALID",
+                ErrorKind::Unauthenticated,
+            ),
+            (
+                IdentityError::PasskeyAlreadyRegistered,
+                "PASSKEY_ALREADY_REGISTERED",
+                ErrorKind::Conflict,
+            ),
+            (
+                IdentityError::PasskeyLimitReached,
+                "PASSKEY_LIMIT_REACHED",
+                ErrorKind::Conflict,
             ),
             (
                 IdentityError::RateLimited {

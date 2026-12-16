@@ -1,7 +1,7 @@
 //! Fakes of the module's ports, in memory, for its own tests and for the tests of the crates that
 //! wire it. Each keeps to its port's contract as the real adapter will: the sessions decide a
-//! refresh with `rotation::decide`, and the challenges count an attempt before they compare and
-//! an address's wrong guesses in each window.
+//! refresh with `rotation::decide`, the passkeys cap a user's with `passkey::check_limit`, and the
+//! challenges count an attempt before they compare and an address's wrong guesses in each window.
 #![allow(clippy::expect_used)] // test support: the fakes parse fixed values of their own, which cannot fail
 
 use std::collections::HashMap;
@@ -20,6 +20,7 @@ use crate::application::{
     RequestEmailCodeInput, SignInWithProvider, SignOut, VerifyEmailCode, VerifyEmailCodeInput,
 };
 use crate::domain::account::Account;
+use crate::domain::ceremony::{Ceremony, CeremonyId, PasskeyState};
 use crate::domain::code::{Code, Guesses};
 use crate::domain::code_email::CodeEmail;
 use crate::domain::consent::{Consent, ConsentVersion};
@@ -29,6 +30,10 @@ use crate::domain::errors::{Cause, IdentityError};
 use crate::domain::id_token::IdToken;
 use crate::domain::linking::{self, Linking};
 use crate::domain::nonce::Nonce;
+use crate::domain::passkey::{
+    self, CredentialId, NewPasskey, PasskeyId, PasskeyOptions, PasskeyRecord, RegisteredPasskey,
+    RegistrationAnswer, RegistrationContext, SignInAnswer, StoredPasskey,
+};
 use crate::domain::provider::Provider;
 use crate::domain::provider_identity::ProviderIdentity;
 use crate::domain::refresh_token::RefreshToken;
@@ -36,9 +41,9 @@ use crate::domain::rotation::{self, PresentedToken, RefreshState, Rotation};
 use crate::domain::session::{Session, SessionId, SessionLifetimes};
 use crate::domain::sign_in::{ACCESS_TOKEN_LIFETIME, IssuedToken, Me, SignedIn};
 use crate::ports::{
-    AccessTokenIssuer, AccountStore, Attempt, CodeChallenges, CodeMailer, ConsentCatalog, Digester,
-    IdTokenVerifier, NonceStore, QueuePlace, Rotated, SecretSource, SessionStore, SignInLimits,
-    SignedUpOrIn,
+    AccessTokenIssuer, AccountStore, Attempt, CeremonyStore, CodeChallenges, CodeMailer,
+    ConsentCatalog, Digester, IdTokenVerifier, NonceStore, PasskeyStore, PasskeyVerifier,
+    QueuePlace, Rotated, SecretSource, SessionStore, SignInLimits, SignedUpOrIn,
 };
 
 /// The client's address of every request the fakes' helpers make.
@@ -142,6 +147,8 @@ struct Rows {
     identities: HashMap<(Provider, String), UserId>,
     sessions: HashMap<SessionId, Session>,
     tokens: HashMap<TokenHash, (SessionId, TokenRow)>,
+    /// The passkeys, by their credential ids, which no two share.
+    passkeys: HashMap<CredentialId, StoredPasskey>,
 }
 
 impl Rows {
@@ -204,18 +211,25 @@ impl Rows {
     }
 }
 
-/// The accounts, their providers' identities, the sessions and their chains of refresh tokens, in
-/// one store as they are in Postgres: each step holds the one lock, as the real one is one
-/// transaction, and an outage fails them all. A sign-in with a provider decides with
-/// `linking::decide`, as the real one does. `consent_current` is read against the catalog, as the SQL reads it.
+/// The accounts, their providers' identities, the sessions and their chains of refresh tokens, and
+/// the passkeys, in one store as they are in Postgres: each step holds the one lock, as the real
+/// one is one transaction, and an outage fails them all; `passkey_outage` fails the passkeys alone.
+/// A sign-in with a provider decides with `linking::decide`, as the real one does. `consent_current`
+/// is read against the catalog, as the SQL reads it.
 #[derive(Debug)]
 pub struct FakeDatabase {
     catalog: Arc<FakeCatalog>,
     rows: Mutex<Rows>,
     pub outage: Outage,
+    pub passkey_outage: Outage,
 }
 
 impl FakeDatabase {
+    fn passkeys_up(&self) -> Result<(), IdentityError> {
+        self.outage.check(IdentityError::Unavailable)?;
+        self.passkey_outage.check(IdentityError::Unavailable)
+    }
+
     fn account(&self, rows: &Rows, id: UserId) -> Result<Account, IdentityError> {
         let row = rows
             .accounts
@@ -315,6 +329,84 @@ impl AccountStore for FakeDatabase {
             row.consent = consent.clone();
         }
         self.account(&rows, user)
+    }
+}
+
+#[async_trait]
+impl PasskeyStore for FakeDatabase {
+    async fn registration_context(
+        &self,
+        user: UserId,
+    ) -> Result<RegistrationContext, IdentityError> {
+        self.passkeys_up()?;
+        let rows = lock(&self.rows);
+        Ok(RegistrationContext {
+            email: self.account(&rows, user)?.email,
+            credentials: rows
+                .passkeys
+                .iter()
+                .filter(|(_, stored)| stored.user == user)
+                .map(|(credential, _)| credential.clone())
+                .collect(),
+        })
+    }
+
+    async fn find(
+        &self,
+        credential: &CredentialId,
+    ) -> Result<Option<StoredPasskey>, IdentityError> {
+        self.passkeys_up()?;
+        Ok(lock(&self.rows).passkeys.get(credential).cloned())
+    }
+
+    async fn register(
+        &self,
+        user: UserId,
+        passkey: &NewPasskey,
+        now: OffsetDateTime,
+    ) -> Result<RegisteredPasskey, IdentityError> {
+        self.passkeys_up()?;
+        let mut rows = lock(&self.rows);
+        let held = rows.passkeys.values().filter(|stored| stored.user == user);
+        passkey::check_limit(held.count())?;
+        if rows.passkeys.contains_key(&passkey.credential_id) {
+            return Err(IdentityError::PasskeyAlreadyRegistered);
+        }
+        let id = PasskeyId::generate();
+        let stored = StoredPasskey {
+            id,
+            user,
+            record: passkey.record.clone(),
+        };
+        rows.passkeys.insert(passkey.credential_id.clone(), stored);
+        Ok(RegisteredPasskey {
+            id,
+            created_at: now,
+        })
+    }
+
+    async fn sign_in(
+        &self,
+        passkey: &StoredPasskey,
+        record: Option<&PasskeyRecord>,
+        token: TokenHash,
+        now: OffsetDateTime,
+    ) -> Result<SignedUpOrIn, IdentityError> {
+        self.passkeys_up()?;
+        let mut rows = lock(&self.rows);
+        let held = rows
+            .passkeys
+            .values_mut()
+            .find(|held| held.id == passkey.id);
+        if let (Some(held), Some(record)) = (held, record) {
+            held.record = record.clone();
+        }
+        let session = rows.start(passkey.user, token, now);
+        Ok(SignedUpOrIn {
+            account: self.account(&rows, passkey.user)?,
+            new_user: false,
+            session,
+        })
     }
 }
 
@@ -552,6 +644,11 @@ impl SecretSource for FakeSecrets {
     fn nonce(&self) -> Result<Nonce, IdentityError> {
         Ok(Nonce::parse(&format!("{:043}", self.next()?)).expect("43 digits are a nonce"))
     }
+
+    fn ceremony(&self) -> Result<CeremonyId, IdentityError> {
+        Ok(CeremonyId::parse(&format!("{:043}", self.next()?))
+            .expect("43 digits are a ceremony id"))
+    }
 }
 
 /// The digests, from SipHash: stable within a build, and not a secret's.
@@ -636,6 +733,121 @@ impl NonceStore for FakeNonces {
         self.outage.check(IdentityError::SignInUnavailable)?;
         let expiry = lock(&self.expiries).remove(nonce);
         Ok(expiry.is_some_and(|expiry| self.clock.now() < expiry))
+    }
+}
+
+/// The ceremonies, each held until the clock reaches its expiry, and taken once.
+#[derive(Debug)]
+pub struct FakeCeremonies {
+    clock: Arc<FixedClock>,
+    held: Mutex<HashMap<CeremonyId, (Ceremony, OffsetDateTime)>>,
+    pub outage: Outage,
+}
+
+#[async_trait]
+impl CeremonyStore for FakeCeremonies {
+    async fn store(
+        &self,
+        id: &CeremonyId,
+        ceremony: &Ceremony,
+        lifetime: Duration,
+    ) -> Result<(), IdentityError> {
+        self.outage.check(IdentityError::SignInUnavailable)?;
+        let now = self.clock.now();
+        let mut held = lock(&self.held);
+        if held.get(id).is_some_and(|&(_, expiry)| now < expiry) {
+            return Err(IdentityError::SignInUnavailable(
+                "a ceremony id drawn is held already".into(),
+            ));
+        }
+        held.insert(id.clone(), (ceremony.clone(), now + lifetime));
+        Ok(())
+    }
+
+    async fn take(&self, id: &CeremonyId) -> Result<Option<Ceremony>, IdentityError> {
+        self.outage.check(IdentityError::SignInUnavailable)?;
+        let taken = lock(&self.held).remove(id);
+        let now = self.clock.now();
+        Ok(taken.and_then(|(ceremony, expiry)| (now < expiry).then_some(ceremony)))
+    }
+}
+
+/// The passkey library, which answers options and states of its own, and accepts every answer
+/// until it is told to refuse them: a registration's as the passkey of the credential it names, a
+/// sign-in's as changing the record to the one it is told of, none until then. Its outage is a
+/// state or a record it cannot read.
+#[derive(Debug, Default)]
+pub struct FakePasskeys {
+    refusing: AtomicBool,
+    changed_record: Mutex<Option<PasskeyRecord>>,
+    pub outage: Outage,
+}
+
+impl FakePasskeys {
+    /// Refuses every answer from now on.
+    pub fn refuse(&self) {
+        self.refusing.store(true, Ordering::SeqCst);
+    }
+
+    /// Answers every sign-in from now on as changing the passkey's record to `record`.
+    pub fn change_record_to(&self, record: PasskeyRecord) {
+        *lock(&self.changed_record) = Some(record);
+    }
+
+    fn check(&self) -> Result<(), IdentityError> {
+        self.outage.check(IdentityError::Unavailable)?;
+        if self.refusing.load(Ordering::SeqCst) {
+            Err(IdentityError::PasskeyInvalid)
+        } else {
+            Ok(())
+        }
+    }
+}
+
+fn started(kind: &str) -> (PasskeyOptions, PasskeyState) {
+    (
+        PasskeyOptions::new(format!("{kind} options")).expect("a fake's options are not empty"),
+        PasskeyState::new(format!("{kind} state")).expect("a fake's state is not empty"),
+    )
+}
+
+impl PasskeyVerifier for FakePasskeys {
+    fn start_registration(
+        &self,
+        _user: UserId,
+        _email: &EmailAddress,
+        _exclude: &[CredentialId],
+    ) -> Result<(PasskeyOptions, PasskeyState), IdentityError> {
+        self.outage.check(IdentityError::Unavailable)?;
+        Ok(started("registration"))
+    }
+
+    fn finish_registration(
+        &self,
+        answer: &RegistrationAnswer,
+        _state: &PasskeyState,
+    ) -> Result<NewPasskey, IdentityError> {
+        self.check()?;
+        let record = format!("the record of {:?}", answer.credential_id.as_bytes());
+        Ok(NewPasskey {
+            credential_id: answer.credential_id.clone(),
+            record: PasskeyRecord::new(record).expect("a fake's record is not empty"),
+        })
+    }
+
+    fn start_sign_in(&self) -> Result<(PasskeyOptions, PasskeyState), IdentityError> {
+        self.outage.check(IdentityError::Unavailable)?;
+        Ok(started("sign-in"))
+    }
+
+    fn finish_sign_in(
+        &self,
+        _answer: &SignInAnswer,
+        _state: &PasskeyState,
+        _record: &PasskeyRecord,
+    ) -> Result<Option<PasskeyRecord>, IdentityError> {
+        self.check()?;
+        Ok(lock(&self.changed_record).clone())
     }
 }
 
@@ -775,6 +987,8 @@ pub struct Fakes {
     pub mailer: Arc<FakeMailer>,
     pub nonces: Arc<FakeNonces>,
     pub verifier: Arc<FakeVerifier>,
+    pub ceremonies: Arc<FakeCeremonies>,
+    pub passkeys: Arc<FakePasskeys>,
 }
 
 impl Default for Fakes {
@@ -787,6 +1001,7 @@ impl Default for Fakes {
                 catalog: Arc::clone(&catalog),
                 rows: Mutex::default(),
                 outage: Outage::default(),
+                passkey_outage: Outage::default(),
             }),
             challenges: Arc::new(FakeChallenges {
                 clock: Arc::clone(&clock),
@@ -798,7 +1013,13 @@ impl Default for Fakes {
                 expiries: Mutex::default(),
                 outage: Outage::default(),
             }),
+            ceremonies: Arc::new(FakeCeremonies {
+                clock: Arc::clone(&clock),
+                held: Mutex::default(),
+                outage: Outage::default(),
+            }),
             verifier: Arc::default(),
+            passkeys: Arc::default(),
             clock,
             catalog,
             limits: Arc::default(),
@@ -930,6 +1151,7 @@ mod tests {
     use barras_kernel::AppError;
 
     use super::*;
+    use crate::domain::ceremony::{CEREMONY_LIFETIME, CeremonyKind};
 
     fn digest(fakes: &Fakes) -> NonceDigest {
         let nonce = fakes.secrets.nonce().unwrap();
@@ -1051,5 +1273,432 @@ mod tests {
         fakes.verifier.outage.set(true);
 
         assert_eq!(verify(&fakes).unwrap_err().code(), "SIGN_IN_UNAVAILABLE");
+    }
+
+    fn ceremony(kind: CeremonyKind) -> Ceremony {
+        Ceremony {
+            kind,
+            state: PasskeyState::new("the state".to_owned()).unwrap(),
+        }
+    }
+
+    fn credential(byte: u8) -> CredentialId {
+        CredentialId::new(vec![byte; 16]).unwrap()
+    }
+
+    fn record(text: &str) -> PasskeyRecord {
+        PasskeyRecord::new(text.to_owned()).unwrap()
+    }
+
+    fn new_passkey(byte: u8) -> NewPasskey {
+        NewPasskey {
+            credential_id: credential(byte),
+            record: record("the record"),
+        }
+    }
+
+    fn registration_answer() -> RegistrationAnswer {
+        RegistrationAnswer {
+            credential_id: credential(7),
+            client_data: vec![1],
+            attestation_object: vec![2],
+        }
+    }
+
+    fn sign_in_answer() -> SignInAnswer {
+        SignInAnswer {
+            credential_id: credential(7),
+            client_data: vec![1],
+            authenticator_data: vec![2],
+            signature: vec![3],
+            user_handle: UserId::generate(),
+        }
+    }
+
+    async fn user(fakes: &Fakes, address: &str) -> UserId {
+        let address = EmailAddress::parse(address).unwrap();
+        fakes.sign_in(&address).await.unwrap().user.id
+    }
+
+    #[test]
+    fn each_ceremony_id_drawn_differs() {
+        let fakes = Fakes::default();
+        let (first, second) = (
+            fakes.secrets.ceremony().unwrap(),
+            fakes.secrets.ceremony().unwrap(),
+        );
+
+        assert_ne!(first, second);
+        assert!(CeremonyId::parse(first.as_str()).is_ok());
+    }
+
+    #[tokio::test]
+    async fn a_ceremony_is_taken_once() {
+        let fakes = Fakes::default();
+        let id = fakes.secrets.ceremony().unwrap();
+        let held = ceremony(CeremonyKind::SignIn);
+        fakes
+            .ceremonies
+            .store(&id, &held, CEREMONY_LIFETIME)
+            .await
+            .unwrap();
+
+        assert_eq!(fakes.ceremonies.take(&id).await.unwrap(), Some(held));
+        assert_eq!(fakes.ceremonies.take(&id).await.unwrap(), None);
+    }
+
+    #[tokio::test]
+    async fn a_ceremony_expires_at_the_end_of_its_lifetime() {
+        let fakes = Fakes::default();
+        let (live, expired) = (
+            fakes.secrets.ceremony().unwrap(),
+            fakes.secrets.ceremony().unwrap(),
+        );
+        let held = ceremony(CeremonyKind::SignIn);
+        for id in [&live, &expired] {
+            fakes
+                .ceremonies
+                .store(id, &held, CEREMONY_LIFETIME)
+                .await
+                .unwrap();
+        }
+
+        fakes.clock.advance(CEREMONY_LIFETIME - Duration::SECOND);
+        assert_eq!(fakes.ceremonies.take(&live).await.unwrap(), Some(held));
+        fakes.clock.advance(Duration::SECOND);
+        assert_eq!(fakes.ceremonies.take(&expired).await.unwrap(), None);
+    }
+
+    #[tokio::test]
+    async fn a_ceremony_id_held_already_is_refused_and_kept_as_it_was() {
+        let fakes = Fakes::default();
+        let id = fakes.secrets.ceremony().unwrap();
+        let first = ceremony(CeremonyKind::SignIn);
+        fakes
+            .ceremonies
+            .store(&id, &first, CEREMONY_LIFETIME)
+            .await
+            .unwrap();
+
+        let again = fakes
+            .ceremonies
+            .store(
+                &id,
+                &ceremony(CeremonyKind::Registration(UserId::generate())),
+                CEREMONY_LIFETIME,
+            )
+            .await;
+
+        assert_eq!(again.unwrap_err().code(), "SIGN_IN_UNAVAILABLE");
+        assert_eq!(fakes.ceremonies.take(&id).await.unwrap(), Some(first));
+    }
+
+    #[tokio::test]
+    async fn a_ceremony_id_expired_is_kept_again() {
+        let fakes = Fakes::default();
+        let id = fakes.secrets.ceremony().unwrap();
+        let second = ceremony(CeremonyKind::Registration(UserId::generate()));
+        fakes
+            .ceremonies
+            .store(&id, &ceremony(CeremonyKind::SignIn), CEREMONY_LIFETIME)
+            .await
+            .unwrap();
+        fakes.clock.advance(CEREMONY_LIFETIME);
+
+        fakes
+            .ceremonies
+            .store(&id, &second, CEREMONY_LIFETIME)
+            .await
+            .unwrap();
+
+        assert_eq!(fakes.ceremonies.take(&id).await.unwrap(), Some(second));
+    }
+
+    #[tokio::test]
+    async fn the_ceremonies_down_neither_store_nor_take() {
+        let fakes = Fakes::default();
+        let id = fakes.secrets.ceremony().unwrap();
+        let held = ceremony(CeremonyKind::SignIn);
+        fakes
+            .ceremonies
+            .store(&id, &held, CEREMONY_LIFETIME)
+            .await
+            .unwrap();
+        fakes.ceremonies.outage.set(true);
+
+        let other = fakes.secrets.ceremony().unwrap();
+        let stored = fakes
+            .ceremonies
+            .store(&other, &held, CEREMONY_LIFETIME)
+            .await;
+        let taken = fakes.ceremonies.take(&id).await;
+
+        assert_eq!(stored.unwrap_err().code(), "SIGN_IN_UNAVAILABLE");
+        assert_eq!(taken.unwrap_err().code(), "SIGN_IN_UNAVAILABLE");
+        fakes.ceremonies.outage.set(false);
+        assert_eq!(fakes.ceremonies.take(&id).await.unwrap(), Some(held));
+    }
+
+    #[test]
+    fn the_passkey_library_accepts_every_answer_until_told_to_refuse() {
+        let fakes = Fakes::default();
+        let ana = EmailAddress::parse("ana@example.com").unwrap();
+        let (options, state) = fakes
+            .passkeys
+            .start_registration(UserId::generate(), &ana, &[credential(1)])
+            .unwrap();
+        let (sign_in_options, _) = fakes.passkeys.start_sign_in().unwrap();
+        let registered = fakes
+            .passkeys
+            .finish_registration(&registration_answer(), &state)
+            .unwrap();
+        let finish = || {
+            fakes
+                .passkeys
+                .finish_sign_in(&sign_in_answer(), &state, &registered.record)
+        };
+
+        assert_ne!(options, sign_in_options);
+        assert_eq!(registered.credential_id, credential(7));
+        assert_eq!(finish().unwrap(), None);
+        fakes.passkeys.change_record_to(record("the next record"));
+        assert_eq!(finish().unwrap(), Some(record("the next record")));
+        fakes.passkeys.refuse();
+        let refused = fakes
+            .passkeys
+            .finish_registration(&registration_answer(), &state);
+        assert_eq!(refused.unwrap_err().code(), "PASSKEY_INVALID");
+        assert_eq!(finish().unwrap_err().code(), "PASSKEY_INVALID");
+    }
+
+    #[test]
+    fn the_passkey_library_that_cannot_read_is_unavailable() {
+        let fakes = Fakes::default();
+        let ana = EmailAddress::parse("ana@example.com").unwrap();
+        let state = PasskeyState::new("the state".to_owned()).unwrap();
+        fakes.passkeys.outage.set(true);
+
+        let failures = [
+            fakes
+                .passkeys
+                .start_registration(UserId::generate(), &ana, &[])
+                .map(drop)
+                .unwrap_err(),
+            fakes
+                .passkeys
+                .finish_registration(&registration_answer(), &state)
+                .map(drop)
+                .unwrap_err(),
+            fakes.passkeys.start_sign_in().map(drop).unwrap_err(),
+            fakes
+                .passkeys
+                .finish_sign_in(&sign_in_answer(), &state, &record("the record"))
+                .map(drop)
+                .unwrap_err(),
+        ];
+
+        for failure in failures {
+            assert_eq!(failure.code(), "IDENTITY_UNAVAILABLE");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_passkey_registered_is_found_and_listed_for_its_user() {
+        let fakes = Fakes::default();
+        let ana = user(&fakes, "ana@example.com").await;
+        let before = fakes.database.registration_context(ana).await.unwrap();
+
+        let registered = fakes
+            .database
+            .register(ana, &new_passkey(1), fakes.clock.now())
+            .await
+            .unwrap();
+
+        assert_eq!(before.email.as_str(), "ana@example.com");
+        assert!(before.credentials.is_empty());
+        assert_eq!(registered.created_at, fakes.clock.now());
+        let found = fakes.database.find(&credential(1)).await.unwrap();
+        let expected = StoredPasskey {
+            id: registered.id,
+            user: ana,
+            record: record("the record"),
+        };
+        assert_eq!(found, Some(expected));
+        let after = fakes.database.registration_context(ana).await.unwrap();
+        assert_eq!(after.credentials, vec![credential(1)]);
+        assert_eq!(fakes.database.find(&credential(2)).await.unwrap(), None);
+    }
+
+    #[tokio::test]
+    async fn a_credential_id_registered_already_is_refused_for_every_user() {
+        let fakes = Fakes::default();
+        let (ana, bea) = (
+            user(&fakes, "ana@example.com").await,
+            user(&fakes, "bea@example.com").await,
+        );
+        let now = fakes.clock.now();
+        fakes
+            .database
+            .register(ana, &new_passkey(1), now)
+            .await
+            .unwrap();
+
+        let again = fakes.database.register(ana, &new_passkey(1), now).await;
+        let by_another = fakes.database.register(bea, &new_passkey(1), now).await;
+
+        assert_eq!(again.unwrap_err().code(), "PASSKEY_ALREADY_REGISTERED");
+        assert_eq!(by_another.unwrap_err().code(), "PASSKEY_ALREADY_REGISTERED");
+        let found = fakes.database.find(&credential(1)).await.unwrap().unwrap();
+        assert_eq!(found.user, ana);
+        let context = fakes.database.registration_context(bea).await.unwrap();
+        assert!(context.credentials.is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_user_holds_at_most_the_limit_of_passkeys() {
+        let fakes = Fakes::default();
+        let (ana, bea) = (
+            user(&fakes, "ana@example.com").await,
+            user(&fakes, "bea@example.com").await,
+        );
+        let now = fakes.clock.now();
+        for byte in 1..=5 {
+            fakes
+                .database
+                .register(ana, &new_passkey(byte), now)
+                .await
+                .unwrap();
+        }
+
+        let sixth = fakes.database.register(ana, &new_passkey(6), now).await;
+
+        assert_eq!(sixth.unwrap_err().code(), "PASSKEY_LIMIT_REACHED");
+        assert_eq!(fakes.database.find(&credential(6)).await.unwrap(), None);
+        fakes
+            .database
+            .register(bea, &new_passkey(6), now)
+            .await
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_passkey_signs_in_without_recording_consent() {
+        let fakes = Fakes::default();
+        let ana = user(&fakes, "ana@example.com").await;
+        fakes
+            .database
+            .register(ana, &new_passkey(1), fakes.clock.now())
+            .await
+            .unwrap();
+        let held = fakes.database.find(&credential(1)).await.unwrap().unwrap();
+        fakes.catalog.publish("v2", fakes.clock.now());
+        let token = TokenHash::from_bytes([9; 32]);
+
+        let signed = fakes
+            .database
+            .sign_in(&held, None, token, fakes.clock.now())
+            .await
+            .unwrap();
+
+        assert!(!signed.new_user);
+        assert_eq!(signed.account.id, ana);
+        assert_eq!(signed.account.consent_version.as_str(), FIRST_CONSENT);
+        assert!(!signed.account.consent_current);
+        let rotated = fakes
+            .database
+            .rotate(
+                token,
+                TokenHash::from_bytes([10; 32]),
+                fakes.clock.now(),
+                SessionLifetimes::STANDARD,
+            )
+            .await
+            .unwrap();
+        assert_eq!(rotated.map(|rotated| rotated.session), Some(signed.session));
+        let unchanged = fakes.database.find(&credential(1)).await.unwrap();
+        assert_eq!(
+            unchanged.map(|stored| stored.record),
+            Some(record("the record"))
+        );
+    }
+
+    #[tokio::test]
+    async fn a_passkey_sign_in_replaces_the_record_it_is_given() {
+        let fakes = Fakes::default();
+        let ana = user(&fakes, "ana@example.com").await;
+        fakes
+            .database
+            .register(ana, &new_passkey(1), fakes.clock.now())
+            .await
+            .unwrap();
+        let held = fakes.database.find(&credential(1)).await.unwrap().unwrap();
+
+        fakes
+            .database
+            .sign_in(
+                &held,
+                Some(&record("the next record")),
+                TokenHash::from_bytes([9; 32]),
+                fakes.clock.now(),
+            )
+            .await
+            .unwrap();
+
+        let changed = fakes.database.find(&credential(1)).await.unwrap();
+        assert_eq!(
+            changed.map(|stored| stored.record),
+            Some(record("the next record"))
+        );
+    }
+
+    #[tokio::test]
+    async fn the_passkeys_down_answer_identity_unavailable() {
+        let fakes = Fakes::default();
+        let ana = user(&fakes, "ana@example.com").await;
+        let now = fakes.clock.now();
+        fakes
+            .database
+            .register(ana, &new_passkey(1), now)
+            .await
+            .unwrap();
+        let held = fakes.database.find(&credential(1)).await.unwrap().unwrap();
+        fakes.database.passkey_outage.set(true);
+
+        let token = TokenHash::from_bytes([9; 32]);
+        let failures = [
+            fakes
+                .database
+                .registration_context(ana)
+                .await
+                .map(drop)
+                .unwrap_err(),
+            fakes
+                .database
+                .find(&credential(1))
+                .await
+                .map(drop)
+                .unwrap_err(),
+            fakes
+                .database
+                .register(ana, &new_passkey(2), now)
+                .await
+                .map(drop)
+                .unwrap_err(),
+            fakes
+                .database
+                .sign_in(&held, None, token, now)
+                .await
+                .map(drop)
+                .unwrap_err(),
+        ];
+
+        for failure in failures {
+            assert_eq!(failure.code(), "IDENTITY_UNAVAILABLE");
+        }
+        assert!(fakes.database.me(ana).await.is_ok());
+        fakes.database.passkey_outage.set(false);
+        fakes.database.outage.set(true);
+        let found = fakes.database.find(&credential(1)).await;
+        assert_eq!(found.unwrap_err().code(), "IDENTITY_UNAVAILABLE");
     }
 }
