@@ -50,6 +50,7 @@ impl Fixture {
             role: Role::Trader,
             entitlements: Entitlements::lite(),
             expires_at: fakes.clock.now() + time::Duration::minutes(15),
+            signed_in_at: None,
         };
         let fixture = Self::with_tokens(fakes, FixedTokens::new().with(TOKEN, principal));
         (fixture, signed_in)

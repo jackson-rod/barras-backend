@@ -206,6 +206,7 @@ fn trader(user_id: UserId, entitlements: Entitlements) -> Principal {
         role: Role::Trader,
         entitlements,
         expires_at: start() + LIFETIME,
+        signed_in_at: None,
     }
 }
 
@@ -496,6 +497,7 @@ async fn the_guard_judges_the_token_and_the_plan_at_one_reading_of_the_clock() {
     let principal = Principal {
         entitlements: Entitlements::new(Plan::Pro, Some(start() + STEP)),
         expires_at: start() + STEP,
+        signed_in_at: None,
         ..trader(UserId::generate(), Entitlements::lite())
     };
     let clock = Stepping {

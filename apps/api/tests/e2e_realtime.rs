@@ -83,6 +83,7 @@ impl Node {
             role: Role::Trader,
             entitlements: Entitlements::lite(),
             expires_at: OffsetDateTime::now_utc() + time::Duration::hours(1),
+            signed_in_at: None,
         };
         let dependencies = Dependencies {
             verifier: Arc::new(FixedTokens::new().with(TOKEN, principal)),
@@ -457,13 +458,15 @@ async fn the_binary_lets_in_a_token_signed_with_its_keys() {
     let keys = TestKeys::generate();
     let (binary, url) = start_binary(container.url(), 0, &keys);
     let tokens = AccessTokens::new(AccessTokenKeys::parse(&keys.access_token_keys).unwrap());
+    let now = OffsetDateTime::now_utc();
     let issued = tokens
         .issue(
             UserId::generate(),
             SessionId::generate(),
             Role::Trader,
             Entitlements::lite(),
-            OffsetDateTime::now_utc(),
+            now,
+            now,
         )
         .unwrap();
 

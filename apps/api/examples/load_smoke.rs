@@ -191,6 +191,7 @@ fn tokens(users: usize) -> FixedTokens {
             role: Role::Trader,
             entitlements: Entitlements::lite(),
             expires_at,
+            signed_in_at: None,
         };
         tokens.with(token_of(index), principal)
     })

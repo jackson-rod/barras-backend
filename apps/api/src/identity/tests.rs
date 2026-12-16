@@ -188,6 +188,7 @@ async fn offline_each_port_refuses_by_its_kind_of_failure() {
                 Role::Trader,
                 Entitlements::lite(),
                 now,
+                now,
             )
             .map(drop)
             .unwrap_err(),

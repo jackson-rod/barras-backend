@@ -104,7 +104,7 @@ With every account-creating request carrying the consent, no sign-up step of its
 
 ### 3.4 The access token (**Call**; ADR-0038 sets its 15 minutes)
 
-- A JWT signed with Ed25519 (`EdDSA`), header `typ: at+jwt` and the signing key's `kid`. Its claims: `sub` (the user id), `sid` (the session id), `role`, `plan`, `plan_exp` when the plan expires, `iat`, `exp`, and `iss` and `aud`, constants in code that name no domain.
+- A JWT signed with Ed25519 (`EdDSA`), header `typ: at+jwt` and the signing key's `kid`. Its claims: `sub` (the user id), `sid` (the session id), `role`, `plan`, `plan_exp` when the plan expires, `auth_time` (the time its session started, which every refresh keeps; BAR-95 plan, Q2), `iat`, `exp`, and `iss` and `aud`, constants in code that name no domain.
 - It lives 15 minutes. The app treats it, and the refresh token, as opaque: it reads the user, the plan and the expiry from the answers, never from a token.
 - `API_ACCESS_TOKEN_KEYS` is a `Secret` list, separated by commas, of `<kid>:<base64 of the PKCS#8 DER of an Ed25519 key>`. The first key signs; every key verifies. A rotation takes three deploys: add the new key second; move it first; after 15 minutes, remove the old one.
 - jsonwebtoken 12 with its `rust_crypto` backend and no default feature. jsonwebtoken dropped its ring backend in 10.0, and 9.3.1, the last on ring, has CVE-2026-25537, fixed in 10.3.0. The probe of 2026-12-13 built it clean, and ran EdDSA and ES256 round trips from DER keys. The spike of the same day verified RS256 from a key's `n` and `e`, as Apple's and Google's key sets give them, and refused a wrong audience, a wrong issuer, an expired token, a changed payload, another key, `HS256` and `none`.

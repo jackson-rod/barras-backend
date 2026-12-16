@@ -79,9 +79,14 @@ impl VerifyEmailCode {
             )
             .await?;
         let user = signed.account.me();
-        let access_token =
-            self.issuer
-                .issue(user.id, signed.session, user.role, user.entitlements, now)?;
+        let access_token = self.issuer.issue(
+            user.id,
+            signed.session,
+            user.role,
+            user.entitlements,
+            now,
+            now,
+        )?;
         Ok(SignedIn {
             access_token,
             refresh_token,

@@ -35,6 +35,10 @@ pub enum IdentityError {
     /// cannot read, or one the provider does not vouch for.
     #[error("the provider does not say the email is verified")]
     EmailNotVerified,
+    /// A step that asks for a sign-in at most `RECENT_SIGN_IN` old, from a token whose session
+    /// started earlier, or that does not say when.
+    #[error("a recent sign-in is required")]
+    RecentSignInRequired,
     /// A limit on the rate refused the request until `retry_after` has passed.
     #[error("too many requests")]
     RateLimited { retry_after: Duration },
@@ -54,6 +58,7 @@ impl IdentityError {
     pub const SESSION_ENDED: &'static str = "SESSION_ENDED";
     pub const ID_TOKEN_INVALID: &'static str = "ID_TOKEN_INVALID";
     pub const EMAIL_NOT_VERIFIED: &'static str = "EMAIL_NOT_VERIFIED";
+    pub const RECENT_SIGN_IN_REQUIRED: &'static str = "RECENT_SIGN_IN_REQUIRED";
     pub const RATE_LIMITED: &'static str = "RATE_LIMITED";
     pub const SIGN_IN_UNAVAILABLE: &'static str = "SIGN_IN_UNAVAILABLE";
     pub const UNAVAILABLE: &'static str = "IDENTITY_UNAVAILABLE";
@@ -68,6 +73,7 @@ impl AppError for IdentityError {
             Self::SessionEnded => Self::SESSION_ENDED,
             Self::IdTokenInvalid => Self::ID_TOKEN_INVALID,
             Self::EmailNotVerified => Self::EMAIL_NOT_VERIFIED,
+            Self::RecentSignInRequired => Self::RECENT_SIGN_IN_REQUIRED,
             Self::RateLimited { .. } => Self::RATE_LIMITED,
             Self::SignInUnavailable(_) => Self::SIGN_IN_UNAVAILABLE,
             Self::Unavailable(_) => Self::UNAVAILABLE,
@@ -80,7 +86,7 @@ impl AppError for IdentityError {
             Self::CodeInvalid | Self::CodeExpired | Self::SessionEnded | Self::IdTokenInvalid => {
                 ErrorKind::Unauthenticated
             }
-            Self::EmailNotVerified => ErrorKind::Forbidden,
+            Self::EmailNotVerified | Self::RecentSignInRequired => ErrorKind::Forbidden,
             Self::RateLimited { .. } => ErrorKind::RateLimited,
             Self::SignInUnavailable(_) | Self::Unavailable(_) => ErrorKind::Unavailable,
         }
@@ -98,7 +104,7 @@ impl AppError for IdentityError {
 mod tests {
     use super::*;
 
-    fn every_error() -> [(IdentityError, &'static str, ErrorKind); 9] {
+    fn every_error() -> [(IdentityError, &'static str, ErrorKind); 10] {
         [
             (
                 IdentityError::ConsentOutdated,
@@ -128,6 +134,11 @@ mod tests {
             (
                 IdentityError::EmailNotVerified,
                 "EMAIL_NOT_VERIFIED",
+                ErrorKind::Forbidden,
+            ),
+            (
+                IdentityError::RecentSignInRequired,
+                "RECENT_SIGN_IN_REQUIRED",
                 ErrorKind::Forbidden,
             ),
             (

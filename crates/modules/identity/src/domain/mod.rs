@@ -13,6 +13,7 @@ pub mod linking;
 pub mod nonce;
 pub mod provider;
 pub mod provider_identity;
+pub mod recent_sign_in;
 pub mod refresh_token;
 pub mod rotation;
 pub mod session;

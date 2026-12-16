@@ -113,6 +113,7 @@ mod tests {
             role: Role::Trader,
             entitlements,
             expires_at: now() + Duration::minutes(15),
+            signed_in_at: None,
         }
     }
 

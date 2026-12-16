@@ -368,6 +368,7 @@ impl AccessTokenIssuer for Unwired {
         _session: SessionId,
         _role: Role,
         _entitlements: Entitlements,
+        _signed_in_at: OffsetDateTime,
         _now: OffsetDateTime,
     ) -> Result<IssuedToken, IdentityError> {
         Err(store_unavailable())

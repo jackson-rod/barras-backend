@@ -42,7 +42,8 @@ mail server.
 - `IssueNonce`: after the client's limit, draws a nonce and keeps its digest for 10 minutes, for
   a sign-in with Apple or Google to spend once, and answers the nonce with its expiry.
 - `RefreshSession`: rotates the refresh token as `rotation::decide` says, and answers a new access
-  token with the account read in the rotation's own step. Any end of the session is
+  token with the account read in the rotation's own step. The token carries the session's start,
+  never the refresh's time, so a refresh makes no sign-in recent. Any end of the session is
   `SessionEnded`, which says nothing of why.
 - `RequestEmailCode`: stores a new code for the address, which replaces any before it, and queues
   its email. It holds the email's place in the queue first, so a full queue spends nothing: the code
@@ -70,7 +71,7 @@ mail server.
 
 | Port | Methods | What it is | Implemented by |
 | --- | --- | --- | --- |
-| `AccessTokenIssuer` | `issue` | Signs an access token for 15 minutes | the crypto adapter |
+| `AccessTokenIssuer` | `issue` | Signs an access token for 15 minutes, carrying the time its session started | the crypto adapter |
 | `AccountStore` | `sign_up_or_in`, `sign_in_with_provider`, `me`, `accept` | The accounts and the identities they sign in with; `sign_up_or_in` creates the account when none exists and starts its session, in one step; `sign_in_with_provider` finds, links or creates the user of a provider's identity as `linking::decide` says and starts its session, in one step | the Postgres adapter, `AccountRepository` |
 | `CodeChallenges` | `store`, `attempt` | The email codes, one per address, kept by digests; `attempt` counts before it compares, and the right code deletes the challenge; the same step counts an address's wrong guesses of the day, and past 10 answers `Locked` | the Valkey adapter, `ValkeyCodeChallenges` |
 | `CodeMailer` | `reserve`, then `QueuePlace::fill` | Holds a place in the email queue before the code is stored, then queues the code's email in it, which cannot fail; a full queue is `SignInUnavailable` and spends nothing | `barras-api`'s queue, in BAR-15 |
@@ -79,7 +80,7 @@ mail server.
 | `IdTokenVerifier` | `verify` | Checks an Apple or Google ID token against its provider's keys held in memory, its `nonce` claim included, and answers the `ProviderIdentity` it vouches for; before its provider's set has loaded, `SignInUnavailable` | the crypto adapter, `IdTokens` |
 | `NonceStore` | `store`, `consume` | The nonces handed out, kept by digests for their lifetime; `store` refuses a digest held already and keeps it as it was; `consume` spends one once. A `consume` that reaches Valkey but has no answer within its second is `SignInUnavailable`, and may have spent the nonce: the app asks for a new one | the Valkey adapter, `ValkeyNonces`: `SET NX PX` at `barras:auth:nonce:{hex digest}` to store, `DEL` to consume, no script |
 | `SecretSource` | `code`, `refresh_token`, `nonce` | The operating system's random source | the crypto adapter |
-| `SessionStore` | `rotate`, `end` | The sessions and their chains of refresh tokens; `rotate` is one step that answers the session and its account | the Postgres adapter, `SessionRepository` |
+| `SessionStore` | `rotate`, `end` | The sessions and their chains of refresh tokens; `rotate` is one step that answers the session, its start and its account | the Postgres adapter, `SessionRepository` |
 | `SignInLimits` | `code_request`, `verify`, `sign_in` | The limits of the BAR-14 spec §3.9; past one, `RateLimited`. `sign_in` is the rate limiter's scope `sign_in_peer`, 60 a minute from one client, which the nonce, Apple and Google share | the Valkey adapter, `ValkeySignInLimits` |
 
 The kernel's `AccessTokenVerifier`, which the crypto adapter implements too, checks the access
@@ -88,8 +89,8 @@ tokens this module issues.
 ## Errors
 
 `IdentityError`, in `src/domain/errors.rs`: `CONSENT_OUTDATED`, `CODE_INVALID`, `CODE_EXPIRED`,
-`SESSION_ENDED`, `ID_TOKEN_INVALID`, `EMAIL_NOT_VERIFIED`, `RATE_LIMITED`, `SIGN_IN_UNAVAILABLE`
-and `IDENTITY_UNAVAILABLE`. A domain type's constructor returns its own error, with no code:
+`SESSION_ENDED`, `ID_TOKEN_INVALID`, `EMAIL_NOT_VERIFIED`, `RECENT_SIGN_IN_REQUIRED`, `RATE_LIMITED`,
+`SIGN_IN_UNAVAILABLE` and `IDENTITY_UNAVAILABLE`. A domain type's constructor returns its own error, with no code:
 `EmailAddressError`, `NotACode`, `NotAConsentVersion`, `NotARefreshToken`, `NotANonce` and
 `NotAnIdToken` (ADR-0039). `ID_TOKEN_INVALID` answers 401 with `WWW-Authenticate: Bearer`, and
 says nothing of what the token lacked; `EMAIL_NOT_VERIFIED` answers 403 (BAR-16 plan R4).

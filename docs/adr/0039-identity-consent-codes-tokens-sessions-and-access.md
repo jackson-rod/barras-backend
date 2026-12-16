@@ -50,7 +50,7 @@ Date: 2026-12-13
 
 ### The access token
 
-- A JWT signed with Ed25519 (`EdDSA`), header `typ: at+jwt` and the signing key's `kid`. Its claims: `sub` (the user id), `sid` (the session id), `role` (the kernel's role code, `trader`), `plan` (the kernel's plan code, `LITE` or `PRO`), `plan_exp` when the plan expires, `iat`, `exp`, `iss` (`barras-api`) and `aud` (`barras-app`). Issuer and audience name no domain.
+- A JWT signed with Ed25519 (`EdDSA`), header `typ: at+jwt` and the signing key's `kid`. Its claims: `sub` (the user id), `sid` (the session id), `role` (the kernel's role code, `trader`), `plan` (the kernel's plan code, `LITE` or `PRO`), `plan_exp` when the plan expires, `auth_time` (the time its session started, which every refresh keeps; BAR-95 plan, Q2), `iat`, `exp`, `iss` (`barras-api`) and `aud` (`barras-app`). Issuer and audience name no domain.
 - It lives 15 minutes. The app treats it, and the refresh token, as opaque: it reads the user, the plan and the expiry from the answers, never from a token.
 - `API_ACCESS_TOKEN_KEYS` is a `Secret` list, separated by commas, of `<kid>:<standard base64 of the PKCS#8 DER of an Ed25519 key>`, v1 or v2, each `kid` 1 to 64 characters of `A-Z a-z 0-9 . _ -`. The first key signs; every key verifies. A rotation takes three deploys: add the new key second; move it first; after 15 minutes, remove the old one.
 - A key is read by ring, which gives its public key; each key must sign a probe token that its public key verifies, or the binary refuses to boot, naming the variable.

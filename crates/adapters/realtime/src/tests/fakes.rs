@@ -81,6 +81,7 @@ fn principal(user_id: UserId, expires_at: OffsetDateTime) -> Principal {
         role: Role::Trader,
         entitlements: Entitlements::lite(),
         expires_at,
+        signed_in_at: None,
     }
 }
 

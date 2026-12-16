@@ -364,6 +364,7 @@ impl SessionStore for FakeDatabase {
             .and_modify(|session| session.last_used_at = now);
         Ok(Some(Rotated {
             session: id,
+            created_at: state.session.created_at,
             account: self.account(&rows, state.session.user)?,
         }))
     }
@@ -673,7 +674,8 @@ impl IdTokenVerifier for FakeVerifier {
     }
 }
 
-/// The issuer, whose token names its user, the user's role and plan, and its session, in clear.
+/// The issuer, whose token names its user, the user's role and plan, its session and the time
+/// of its sign-in, in clear.
 #[derive(Debug, Default)]
 pub struct FakeIssuer;
 
@@ -683,6 +685,12 @@ impl FakeIssuer {
         token
             .token
             .starts_with(&Self::subject(user.id, user.role, &user.entitlements))
+    }
+
+    /// The sign-in time `token` was issued with, to the nanosecond.
+    pub fn signed_in_at(token: &IssuedToken) -> OffsetDateTime {
+        let (_, nanos) = token.token.rsplit_once('/').expect("a fake token");
+        OffsetDateTime::from_unix_timestamp_nanos(nanos.parse().expect("a number")).expect("a time")
     }
 
     fn subject(user: UserId, role: Role, entitlements: &Entitlements) -> String {
@@ -697,10 +705,13 @@ impl AccessTokenIssuer for FakeIssuer {
         session: SessionId,
         role: Role,
         entitlements: Entitlements,
+        signed_in_at: OffsetDateTime,
         now: OffsetDateTime,
     ) -> Result<IssuedToken, IdentityError> {
+        let subject = Self::subject(user, role, &entitlements);
+        let signed_in_at = signed_in_at.unix_timestamp_nanos();
         Ok(IssuedToken {
-            token: format!("{}{session}", Self::subject(user, role, &entitlements)),
+            token: format!("{subject}{session}/{signed_in_at}"),
             expires_at: now + ACCESS_TOKEN_LIFETIME,
         })
     }

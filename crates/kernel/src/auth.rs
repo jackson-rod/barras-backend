@@ -52,6 +52,9 @@ pub struct Principal {
     pub entitlements: Entitlements,
     /// The instant the token is no longer accepted.
     pub expires_at: OffsetDateTime,
+    /// When the token's session started: its sign-in, which every refresh keeps. `None` for a
+    /// token issued before the token carried it, which counts as an old sign-in.
+    pub signed_in_at: Option<OffsetDateTime>,
 }
 
 /// Why a token was refused. Neither message quotes the token: an error's text reaches the
@@ -159,6 +162,7 @@ mod tests {
             role: Role::Trader,
             entitlements: Entitlements::new(Plan::Pro, None),
             expires_at: expiry(),
+            signed_in_at: Some(expiry() - Duration::minutes(15)),
         }
     }
 
@@ -168,6 +172,7 @@ mod tests {
             role: Role::Trader,
             entitlements: Entitlements::lite(),
             expires_at: expiry() + Duration::minutes(10),
+            signed_in_at: None,
         }
     }
 

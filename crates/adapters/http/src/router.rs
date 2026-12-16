@@ -663,6 +663,7 @@ mod tests {
             role: Role::Trader,
             entitlements,
             expires_at: OffsetDateTime::UNIX_EPOCH + time::Duration::days(1),
+            signed_in_at: None,
         }
     }
 

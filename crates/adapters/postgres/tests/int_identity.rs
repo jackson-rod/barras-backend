@@ -727,6 +727,9 @@ async fn a_live_token_rotates_and_its_successor_rotates_in_turn() {
     assert_eq!(first.session.as_uuid(), session);
     assert_eq!(first.account.id, user);
     assert_eq!(second.session.as_uuid(), session);
+    // Each rotation carries the session's start, its sign-in, never its own time.
+    assert_eq!(first.created_at, at(0));
+    assert_eq!(second.created_at, at(0));
     assert_eq!(
         identity.token_row(token(1)).await,
         (Some(at(60)), Some(token(2).as_bytes().to_vec()))
