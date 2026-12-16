@@ -1,10 +1,14 @@
 use std::net::Ipv4Addr;
 
 use barras_identity::application::{
-    AcceptConsentInput, RequestEmailCodeInput, SignInWithProviderInput, VerifyEmailCodeInput,
+    AcceptConsentInput, RegisterPasskeyInput, RequestEmailCodeInput, SignInWithPasskeyInput,
+    SignInWithProviderInput, StartPasskeyRegistrationInput, VerifyEmailCodeInput,
 };
+use barras_identity::domain::ceremony::CeremonyKind;
 use barras_identity::domain::id_token::IdToken;
+use barras_identity::domain::passkey::PasskeyId;
 use barras_identity::domain::provider::Provider;
+use barras_identity::testing::credential;
 use barras_kernel::AppError;
 
 use super::*;
@@ -21,6 +25,36 @@ fn consent() -> ConsentVersion {
 
 fn refresh_token() -> RefreshToken {
     RefreshToken::parse(&"a".repeat(43)).unwrap()
+}
+
+fn ceremony_id() -> CeremonyId {
+    CeremonyId::parse(&"c".repeat(43)).unwrap()
+}
+
+fn state() -> PasskeyState {
+    PasskeyState::new("{}".to_owned()).unwrap()
+}
+
+fn record() -> PasskeyRecord {
+    PasskeyRecord::new("{}".to_owned()).unwrap()
+}
+
+fn sign_in_answer(user: UserId) -> SignInAnswer {
+    SignInAnswer {
+        credential_id: credential(1),
+        client_data: vec![1],
+        authenticator_data: vec![1],
+        signature: vec![1],
+        user_handle: user,
+    }
+}
+
+fn registration_answer() -> RegistrationAnswer {
+    RegistrationAnswer {
+        credential_id: credential(1),
+        client_data: vec![1],
+        attestation_object: vec![1],
+    }
 }
 
 fn offline() -> IdentityUseCases {
@@ -104,6 +138,120 @@ async fn offline_no_nonce_is_issued_nor_spent() {
 }
 
 #[tokio::test]
+async fn offline_no_passkey_ceremony_starts_or_finishes() {
+    let use_cases = offline();
+    let user = UserId::generate();
+    let now = Some(OffsetDateTime::now_utc());
+
+    let start_registration = use_cases
+        .start_passkey_registration
+        .execute(StartPasskeyRegistrationInput {
+            user,
+            signed_in_at: now,
+            peer: PEER,
+        })
+        .await
+        .map(drop);
+    let register = use_cases
+        .register_passkey
+        .execute(RegisterPasskeyInput {
+            user,
+            signed_in_at: now,
+            ceremony_id: ceremony_id(),
+            answer: registration_answer(),
+        })
+        .await
+        .map(drop);
+    let start_sign_in = use_cases
+        .start_passkey_sign_in
+        .execute(PEER)
+        .await
+        .map(drop);
+    let sign_in = use_cases
+        .sign_in_with_passkey
+        .execute(SignInWithPasskeyInput {
+            ceremony_id: ceremony_id(),
+            answer: sign_in_answer(user),
+        })
+        .await
+        .map(drop);
+
+    // The limits, then the ceremonies, refuse first, as Valkey down would; a sign-in's finish
+    // draws its refresh token before it takes the ceremony (BAR-95 plan R2).
+    assert_eq!(
+        start_registration.unwrap_err().code(),
+        "SIGN_IN_UNAVAILABLE"
+    );
+    assert_eq!(register.unwrap_err().code(), "SIGN_IN_UNAVAILABLE");
+    assert_eq!(start_sign_in.unwrap_err().code(), "SIGN_IN_UNAVAILABLE");
+    assert_eq!(sign_in.unwrap_err().code(), "IDENTITY_UNAVAILABLE");
+}
+
+#[tokio::test]
+async fn offline_each_passkey_port_refuses_by_its_kind_of_failure() {
+    let unwired = Unwired;
+    let user = UserId::generate();
+    let now = OffsetDateTime::UNIX_EPOCH;
+    let ceremony = Ceremony {
+        kind: CeremonyKind::SignIn,
+        state: state(),
+    };
+    let new = NewPasskey {
+        credential_id: credential(1),
+        record: record(),
+    };
+    let stored = StoredPasskey {
+        id: PasskeyId::generate(),
+        user,
+        record: record(),
+    };
+
+    let sign_in = [
+        CeremonyStore::store(&unwired, &ceremony_id(), &ceremony, Duration::MINUTE)
+            .await
+            .unwrap_err(),
+        unwired.take(&ceremony_id()).await.map(drop).unwrap_err(),
+    ];
+    let stores = [
+        unwired
+            .registration_context(user)
+            .await
+            .map(drop)
+            .unwrap_err(),
+        unwired.find(&credential(1)).await.map(drop).unwrap_err(),
+        unwired
+            .register(user, &new, now)
+            .await
+            .map(drop)
+            .unwrap_err(),
+        PasskeyStore::sign_in(&unwired, &stored, None, TokenHash::from_bytes([0; 32]), now)
+            .await
+            .map(drop)
+            .unwrap_err(),
+        unwired
+            .start_registration(user, &email(), &[])
+            .map(drop)
+            .unwrap_err(),
+        unwired
+            .finish_registration(&registration_answer(), &state())
+            .map(drop)
+            .unwrap_err(),
+        unwired.start_sign_in().map(drop).unwrap_err(),
+        unwired
+            .finish_sign_in(&sign_in_answer(user), &state(), &record())
+            .map(drop)
+            .unwrap_err(),
+    ];
+
+    for error in sign_in {
+        assert_eq!(error.code(), "SIGN_IN_UNAVAILABLE");
+    }
+    for error in stores {
+        assert_eq!(error.code(), "IDENTITY_UNAVAILABLE");
+    }
+}
+
+#[tokio::test]
 async fn offline_each_port_refuses_by_its_kind_of_failure() {
     let unwired = Unwired;
     let digest = AddressDigest::from_bytes([0; 32]);
@@ -126,7 +274,7 @@ async fn offline_each_port_refuses_by_its_kind_of_failure() {
             .unwrap_err(),
         unwired.code_request(PEER, &digest).await.unwrap_err(),
         SignInLimits::verify(&unwired, PEER).await.unwrap_err(),
-        unwired.sign_in(PEER).await.unwrap_err(),
+        SignInLimits::sign_in(&unwired, PEER).await.unwrap_err(),
         unwired.reserve().map(drop).unwrap_err(),
         NonceStore::store(&unwired, &nonce, Duration::MINUTE)
             .await
@@ -181,12 +329,14 @@ async fn offline_each_port_refuses_by_its_kind_of_failure() {
         SecretSource::code(&unwired).map(drop).unwrap_err(),
         unwired.refresh_token().map(drop).unwrap_err(),
         SecretSource::nonce(&unwired).map(drop).unwrap_err(),
+        SecretSource::ceremony(&unwired).map(drop).unwrap_err(),
         unwired
             .issue(
                 UserId::generate(),
                 SessionId::generate(),
                 Role::Trader,
                 Entitlements::lite(),
+                now,
                 now,
             )
             .map(drop)

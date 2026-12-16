@@ -6,13 +6,14 @@ rust-version.workspace = true
 publish.workspace = true
 
 [dependencies]
-# The identity module's ports for the email codes and the sign-in limits.
+# The identity module's ports for the email codes, the nonces, the passkeys' ceremonies and the
+# sign-in limits.
 async-trait.workspace = true
 barras-identity.workspace = true
-# A user's id names the user's stream.
+# A user's id names the user's stream, and a registration's user.
 barras-kernel.workspace = true
 redis.workspace = true
-# An event's data, as JSON.
+# An event's data, and a passkey's ceremony, as JSON.
 serde_json.workspace = true
 thiserror.workspace = true
 # An event's time.

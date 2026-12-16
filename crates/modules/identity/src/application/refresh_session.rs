@@ -37,9 +37,14 @@ impl RefreshSession {
             .await?
             .ok_or(IdentityError::SessionEnded)?;
         let user = rotated.account.me();
-        let access_token =
-            self.issuer
-                .issue(user.id, rotated.session, user.role, user.entitlements, now)?;
+        let access_token = self.issuer.issue(
+            user.id,
+            rotated.session,
+            user.role,
+            user.entitlements,
+            rotated.created_at,
+            now,
+        )?;
         Ok(SignedIn {
             access_token,
             refresh_token,
@@ -92,6 +97,26 @@ mod tests {
             fakes.clock.now() + ACCESS_TOKEN_LIFETIME
         );
         assert!(refresh(&fakes, &second.refresh_token).await.is_ok());
+    }
+
+    #[tokio::test]
+    async fn every_refresh_carries_the_start_of_the_session_not_its_own_time() {
+        let fakes = Fakes::default();
+        let signed_in_at = fakes.clock.now();
+        let first = signed_in(&fakes).await;
+        fakes.clock.advance(Duration::minutes(20));
+        let second = refresh(&fakes, &first.refresh_token).await.unwrap();
+        fakes.clock.advance(Duration::minutes(20));
+
+        let third = refresh(&fakes, &second.refresh_token).await.unwrap();
+
+        assert_eq!(FakeIssuer::signed_in_at(&first.access_token), signed_in_at);
+        assert_eq!(FakeIssuer::signed_in_at(&second.access_token), signed_in_at);
+        assert_eq!(FakeIssuer::signed_in_at(&third.access_token), signed_in_at);
+        assert_eq!(
+            third.access_token.expires_at,
+            fakes.clock.now() + ACCESS_TOKEN_LIFETIME
+        );
     }
 
     #[tokio::test]

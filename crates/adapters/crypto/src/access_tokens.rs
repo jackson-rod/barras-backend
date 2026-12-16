@@ -36,6 +36,11 @@ struct Claims {
     /// When the plan ends, if it does: Lite never does.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     plan_exp: Option<i64>,
+    /// When the token's session started, OpenID Connect's name for the time of the sign-in.
+    /// Written on every token; read as optional and left out of the required claims, so that a
+    /// token issued before it existed verifies as an old sign-in.
+    #[serde(default)]
+    auth_time: Option<i64>,
     iat: i64,
     exp: i64,
     iss: String,
@@ -76,6 +81,7 @@ impl AccessTokenIssuer for AccessTokens {
         session: SessionId,
         role: Role,
         entitlements: Entitlements,
+        signed_in_at: OffsetDateTime,
         now: OffsetDateTime,
     ) -> Result<IssuedToken, IdentityError> {
         // In whole seconds, as the token carries them, so that `expires_at` is the token's `exp`.
@@ -91,6 +97,7 @@ impl AccessTokenIssuer for AccessTokens {
             plan_exp: entitlements
                 .expires_at()
                 .map(OffsetDateTime::unix_timestamp),
+            auth_time: Some(signed_in_at.unix_timestamp()),
             iat,
             exp,
             iss: ISSUER.to_owned(),
@@ -118,17 +125,24 @@ impl AccessTokenVerifier for AccessTokens {
         if now >= expires_at {
             return Err(AuthError::Expired);
         }
-        let plan_end = claims.plan_exp.map(timestamp).transpose()?;
-        Ok(Principal {
-            user_id: UserId::parse(&claims.sub).map_err(|_| AuthError::Invalid)?,
-            role: Role::from_code(&claims.role).ok_or(AuthError::Invalid)?,
-            entitlements: Entitlements::new(
-                Plan::from_code(&claims.plan).ok_or(AuthError::Invalid)?,
-                plan_end,
-            ),
-            expires_at,
-        })
+        principal(&claims, expires_at)
     }
+}
+
+/// The principal an unexpired token's claims name, or `Invalid` when one of them is not a value
+/// of its kind.
+fn principal(claims: &Claims, expires_at: OffsetDateTime) -> Result<Principal, AuthError> {
+    let plan_end = claims.plan_exp.map(timestamp).transpose()?;
+    Ok(Principal {
+        user_id: UserId::parse(&claims.sub).map_err(|_| AuthError::Invalid)?,
+        role: Role::from_code(&claims.role).ok_or(AuthError::Invalid)?,
+        entitlements: Entitlements::new(
+            Plan::from_code(&claims.plan).ok_or(AuthError::Invalid)?,
+            plan_end,
+        ),
+        expires_at,
+        signed_in_at: claims.auth_time.map(timestamp).transpose()?,
+    })
 }
 
 fn timestamp(seconds: i64) -> Result<OffsetDateTime, AuthError> {

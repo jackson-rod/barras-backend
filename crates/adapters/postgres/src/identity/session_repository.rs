@@ -58,6 +58,7 @@ impl SessionStore for SessionRepository {
         let rotated = match rotation {
             Rotation::Rotate | Rotation::RotateAgain => Some(Rotated {
                 session,
+                created_at: state.session.created_at,
                 account: used(&mut transaction, &state.session, now).await?,
             }),
             // A refusal wrote nothing, so its commit only releases the lock.

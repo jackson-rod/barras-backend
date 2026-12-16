@@ -1,8 +1,9 @@
-//! Identity's ports as `barras-api` wires them (BAR-14 spec §3; BAR-16 plan): Postgres keeps the
-//! accounts, the sessions and the consent; Valkey the email codes' challenges, the nonces and the
-//! sign-in limits; the crypto adapter draws the codes, the refresh tokens and the nonces, digests
-//! them, signs the access tokens and verifies Apple's and Google's ID tokens; the email queue
-//! takes the codes' emails.
+//! Identity's ports as `barras-api` wires them (BAR-14 spec §3; BAR-16 plan; BAR-95 plan): Postgres
+//! keeps the accounts, the sessions, the consent and the passkeys; Valkey the email codes'
+//! challenges, the nonces, the passkeys' ceremonies and the sign-in limits; the crypto adapter
+//! draws the codes, the refresh tokens, the nonces and the ceremonies' ids, digests them, signs
+//! the access tokens, verifies Apple's and Google's ID tokens and verifies the passkeys; the email
+//! queue takes the codes' emails.
 
 use std::error::Error;
 use std::fmt;
@@ -10,15 +11,19 @@ use std::net::IpAddr;
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use barras_adapter_crypto::{AccessTokens, HmacKey, IdTokens, RingSecrets};
+use barras_adapter_crypto::{AccessTokens, HmacKey, IdTokens, Passkeys, RelyingParty, RingSecrets};
 use barras_adapter_http::IdentityUseCases;
-use barras_adapter_postgres::{AccountRepository, ConsentRepository, Pools, SessionRepository};
+use barras_adapter_postgres::{
+    AccountRepository, ConsentRepository, PasskeyRepository, Pools, SessionRepository,
+};
 use barras_adapter_redis::{InvalidScope, Valkey, ValkeySignInLimits};
 use barras_identity::application::{
-    AcceptConsent, GetConsent, GetMe, IssueNonce, RefreshSession, RequestEmailCode,
-    SignInWithProvider, SignOut, VerifyEmailCode,
+    AcceptConsent, GetConsent, GetMe, IssueNonce, RefreshSession, RegisterPasskey,
+    RequestEmailCode, SignInWithPasskey, SignInWithProvider, SignOut, StartPasskeyRegistration,
+    StartPasskeySignIn, VerifyEmailCode,
 };
 use barras_identity::domain::account::Account;
+use barras_identity::domain::ceremony::{Ceremony, CeremonyId, PasskeyState};
 use barras_identity::domain::code::{Code, Guesses};
 use barras_identity::domain::consent::{Consent, ConsentVersion};
 use barras_identity::domain::digests::{AddressDigest, CodeDigest, NonceDigest, TokenHash};
@@ -26,15 +31,19 @@ use barras_identity::domain::email_address::EmailAddress;
 use barras_identity::domain::errors::IdentityError;
 use barras_identity::domain::id_token::IdToken;
 use barras_identity::domain::nonce::Nonce;
+use barras_identity::domain::passkey::{
+    CredentialId, NewPasskey, PasskeyOptions, PasskeyRecord, RegisteredPasskey, RegistrationAnswer,
+    RegistrationContext, SignInAnswer, StoredPasskey,
+};
 use barras_identity::domain::provider::Provider;
 use barras_identity::domain::provider_identity::ProviderIdentity;
 use barras_identity::domain::refresh_token::RefreshToken;
 use barras_identity::domain::session::{SessionId, SessionLifetimes};
 use barras_identity::domain::sign_in::IssuedToken;
 use barras_identity::ports::{
-    AccessTokenIssuer, AccountStore, Attempt, CodeChallenges, CodeMailer, ConsentCatalog, Digester,
-    IdTokenVerifier, NonceStore, QueuePlace, Rotated, SecretSource, SessionStore, SignInLimits,
-    SignedUpOrIn,
+    AccessTokenIssuer, AccountStore, Attempt, CeremonyStore, CodeChallenges, CodeMailer,
+    ConsentCatalog, Digester, IdTokenVerifier, NonceStore, PasskeyStore, PasskeyVerifier,
+    QueuePlace, Rotated, SecretSource, SessionStore, SignInLimits, SignedUpOrIn,
 };
 use barras_kernel::{Clock, Entitlements, Role, SystemClock, UserId};
 use time::{Duration, OffsetDateTime};
@@ -52,13 +61,26 @@ pub struct IdentityPorts {
     issuer: Arc<dyn AccessTokenIssuer>,
     id_tokens: Arc<dyn IdTokenVerifier>,
     mailer: Arc<dyn CodeMailer>,
+    ceremonies: Arc<dyn CeremonyStore>,
+    passkeys: Arc<dyn PasskeyStore>,
+    passkey_verifier: Arc<dyn PasskeyVerifier>,
     clock: Arc<dyn Clock>,
 }
 
+/// What identity's ports of the crypto adapter are built on.
+pub struct IdentityCrypto {
+    /// Signs the access tokens: the same keys verify the app's.
+    pub tokens: Arc<AccessTokens>,
+    /// Verifies Apple's and Google's ID tokens, whose key sets the refresher loads.
+    pub id_tokens: Arc<IdTokens>,
+    /// The key of the digests of the addresses, the codes, the refresh tokens and the nonces.
+    pub hmac_key: HmacKey,
+    /// The relying party whose passkeys are verified.
+    pub relying_party: RelyingParty,
+}
+
 impl IdentityPorts {
-    /// The ports on `pools` and `valkey`, signing with `tokens`, the same that verify the app's
-    /// access tokens, verifying Apple's and Google's ID tokens with `id_tokens`, whose key sets
-    /// the refresher loads, digesting under `hmac_key`, queueing the codes' emails on `mailer`, at
+    /// The ports on `pools`, `valkey` and `crypto`, queueing the codes' emails on `mailer`, at
     /// the time `clock` gives. Nothing connects until a port is used.
     ///
     /// # Errors
@@ -67,13 +89,11 @@ impl IdentityPorts {
     pub fn wire(
         pools: &Pools,
         valkey: &Valkey,
-        tokens: Arc<AccessTokens>,
-        id_tokens: Arc<IdTokens>,
-        hmac_key: HmacKey,
+        crypto: IdentityCrypto,
         mailer: Arc<dyn CodeMailer>,
         clock: Arc<dyn Clock>,
     ) -> Result<Self, InvalidScope> {
-        let secrets = Arc::new(RingSecrets::new(hmac_key));
+        let secrets = Arc::new(RingSecrets::new(crypto.hmac_key));
         Ok(Self {
             catalog: Arc::new(ConsentRepository::new(pools)),
             accounts: Arc::new(AccountRepository::new(pools)),
@@ -83,15 +103,19 @@ impl IdentityPorts {
             limits: Arc::new(ValkeySignInLimits::new(valkey)?),
             secrets: Arc::clone(&secrets) as Arc<dyn SecretSource>,
             digester: secrets,
-            issuer: tokens,
-            id_tokens,
+            issuer: crypto.tokens,
+            id_tokens: crypto.id_tokens,
             mailer,
+            ceremonies: Arc::new(valkey.ceremonies()),
+            passkeys: Arc::new(PasskeyRepository::new(pools)),
+            passkey_verifier: Arc::new(Passkeys::new(crypto.relying_party)),
             clock,
         })
     }
 
     /// Ports that answer unavailable, for an app that serves nothing, as the one that writes the
-    /// OpenAPI document (BAR-15 plan, R15): no store, no key, no key set and no queue.
+    /// OpenAPI document (BAR-15 plan, R15): no store, no key, no key set, no queue and no relying
+    /// party.
     pub fn offline() -> Self {
         let unwired = Arc::new(Unwired);
         Self {
@@ -105,7 +129,10 @@ impl IdentityPorts {
             digester: Arc::clone(&unwired) as Arc<dyn Digester>,
             issuer: Arc::clone(&unwired) as Arc<dyn AccessTokenIssuer>,
             id_tokens: Arc::clone(&unwired) as Arc<dyn IdTokenVerifier>,
-            mailer: unwired,
+            mailer: Arc::clone(&unwired) as Arc<dyn CodeMailer>,
+            ceremonies: Arc::clone(&unwired) as Arc<dyn CeremonyStore>,
+            passkeys: Arc::clone(&unwired) as Arc<dyn PasskeyStore>,
+            passkey_verifier: unwired,
             clock: Arc::new(SystemClock),
         }
     }
@@ -162,13 +189,42 @@ impl IdentityPorts {
                 clock: Arc::clone(&self.clock),
             },
             sign_in_with_provider: SignInWithProvider {
-                limits: self.limits,
+                limits: Arc::clone(&self.limits),
                 catalog: Arc::clone(&self.catalog),
-                secrets: self.secrets,
-                digester: self.digester,
+                secrets: Arc::clone(&self.secrets),
+                digester: Arc::clone(&self.digester),
                 verifier: self.id_tokens,
                 nonces: self.nonces,
                 accounts: Arc::clone(&self.accounts),
+                issuer: Arc::clone(&self.issuer),
+                clock: Arc::clone(&self.clock),
+            },
+            start_passkey_registration: StartPasskeyRegistration {
+                limits: Arc::clone(&self.limits),
+                passkeys: Arc::clone(&self.passkeys),
+                secrets: Arc::clone(&self.secrets),
+                verifier: Arc::clone(&self.passkey_verifier),
+                ceremonies: Arc::clone(&self.ceremonies),
+                clock: Arc::clone(&self.clock),
+            },
+            register_passkey: RegisterPasskey {
+                ceremonies: Arc::clone(&self.ceremonies),
+                passkeys: Arc::clone(&self.passkeys),
+                verifier: Arc::clone(&self.passkey_verifier),
+                clock: Arc::clone(&self.clock),
+            },
+            start_passkey_sign_in: StartPasskeySignIn {
+                limits: self.limits,
+                secrets: Arc::clone(&self.secrets),
+                verifier: Arc::clone(&self.passkey_verifier),
+                ceremonies: Arc::clone(&self.ceremonies),
+            },
+            sign_in_with_passkey: SignInWithPasskey {
+                secrets: self.secrets,
+                digester: self.digester,
+                ceremonies: self.ceremonies,
+                passkeys: self.passkeys,
+                verifier: self.passkey_verifier,
                 issuer: self.issuer,
                 clock: Arc::clone(&self.clock),
             },
@@ -182,9 +238,9 @@ impl IdentityPorts {
 }
 
 /// Every port of an app that serves nothing. The stores answer `IDENTITY_UNAVAILABLE`, as
-/// Postgres down would; the challenges, the nonces, the limits and the queue
-/// `SIGN_IN_UNAVAILABLE`, as Valkey down or a full queue would, and the ID tokens too, as a key
-/// set not loaded yet would. Its digests are never kept: each use case that digests then calls
+/// Postgres down would, and the passkeys' verifier too, as one without a relying party; the
+/// challenges, the nonces, the ceremonies, the limits and the queue `SIGN_IN_UNAVAILABLE`, as
+/// Valkey down or a full queue would, and the ID tokens too, as a key set not loaded yet would. Its digests are never kept: each use case that digests then calls
 /// a port that refuses.
 #[derive(Debug)]
 struct Unwired;
@@ -317,6 +373,90 @@ impl NonceStore for Unwired {
     }
 }
 
+#[async_trait]
+impl CeremonyStore for Unwired {
+    async fn store(
+        &self,
+        _id: &CeremonyId,
+        _ceremony: &Ceremony,
+        _lifetime: Duration,
+    ) -> Result<(), IdentityError> {
+        Err(sign_in_unavailable())
+    }
+
+    async fn take(&self, _id: &CeremonyId) -> Result<Option<Ceremony>, IdentityError> {
+        Err(sign_in_unavailable())
+    }
+}
+
+#[async_trait]
+impl PasskeyStore for Unwired {
+    async fn registration_context(
+        &self,
+        _user: UserId,
+    ) -> Result<RegistrationContext, IdentityError> {
+        Err(store_unavailable())
+    }
+
+    async fn find(
+        &self,
+        _credential: &CredentialId,
+    ) -> Result<Option<StoredPasskey>, IdentityError> {
+        Err(store_unavailable())
+    }
+
+    async fn register(
+        &self,
+        _user: UserId,
+        _passkey: &NewPasskey,
+        _now: OffsetDateTime,
+    ) -> Result<RegisteredPasskey, IdentityError> {
+        Err(store_unavailable())
+    }
+
+    async fn sign_in(
+        &self,
+        _passkey: &StoredPasskey,
+        _record: Option<&PasskeyRecord>,
+        _token: TokenHash,
+        _now: OffsetDateTime,
+    ) -> Result<SignedUpOrIn, IdentityError> {
+        Err(store_unavailable())
+    }
+}
+
+impl PasskeyVerifier for Unwired {
+    fn start_registration(
+        &self,
+        _user: UserId,
+        _email: &EmailAddress,
+        _exclude: &[CredentialId],
+    ) -> Result<(PasskeyOptions, PasskeyState), IdentityError> {
+        Err(store_unavailable())
+    }
+
+    fn finish_registration(
+        &self,
+        _answer: &RegistrationAnswer,
+        _state: &PasskeyState,
+    ) -> Result<NewPasskey, IdentityError> {
+        Err(store_unavailable())
+    }
+
+    fn start_sign_in(&self) -> Result<(PasskeyOptions, PasskeyState), IdentityError> {
+        Err(store_unavailable())
+    }
+
+    fn finish_sign_in(
+        &self,
+        _answer: &SignInAnswer,
+        _state: &PasskeyState,
+        _record: &PasskeyRecord,
+    ) -> Result<Option<PasskeyRecord>, IdentityError> {
+        Err(store_unavailable())
+    }
+}
+
 impl IdTokenVerifier for Unwired {
     fn verify(
         &self,
@@ -339,6 +479,10 @@ impl SecretSource for Unwired {
     }
 
     fn nonce(&self) -> Result<Nonce, IdentityError> {
+        Err(store_unavailable())
+    }
+
+    fn ceremony(&self) -> Result<CeremonyId, IdentityError> {
         Err(store_unavailable())
     }
 }
@@ -368,6 +512,7 @@ impl AccessTokenIssuer for Unwired {
         _session: SessionId,
         _role: Role,
         _entitlements: Entitlements,
+        _signed_in_at: OffsetDateTime,
         _now: OffsetDateTime,
     ) -> Result<IssuedToken, IdentityError> {
         Err(store_unavailable())

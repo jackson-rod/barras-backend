@@ -1,6 +1,7 @@
 //! `RingSecrets`: the random values and the digests of BAR-14 spec §3.2 and §3.5 and of BAR-16
 //! plan R1, on ring.
 
+use barras_identity::domain::ceremony::CeremonyId;
 use barras_identity::domain::code::Code;
 use barras_identity::domain::digests::{AddressDigest, CodeDigest, NonceDigest, TokenHash};
 use barras_identity::domain::email_address::EmailAddress;
@@ -71,6 +72,11 @@ impl SecretSource for RingSecrets {
 
     fn nonce(&self) -> Result<Nonce, IdentityError> {
         Nonce::parse(&self.draw_base64url()?)
+            .map_err(|error| IdentityError::Unavailable(error.into()))
+    }
+
+    fn ceremony(&self) -> Result<CeremonyId, IdentityError> {
+        CeremonyId::parse(&self.draw_base64url()?)
             .map_err(|error| IdentityError::Unavailable(error.into()))
     }
 }

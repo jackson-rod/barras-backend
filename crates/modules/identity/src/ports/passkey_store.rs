@@ -1,0 +1,56 @@
+//! `PasskeyStore`, where the passkeys live, and where a passkey's sign-in starts its session.
+
+use async_trait::async_trait;
+use barras_kernel::UserId;
+use time::OffsetDateTime;
+
+use crate::domain::digests::TokenHash;
+use crate::domain::errors::IdentityError;
+use crate::domain::passkey::{
+    CredentialId, NewPasskey, PasskeyRecord, RegisteredPasskey, RegistrationContext, StoredPasskey,
+};
+use crate::ports::SignedUpOrIn;
+
+/// The passkeys and the users who hold them. Down, each method answers
+/// `IdentityError::Unavailable`.
+#[async_trait]
+pub trait PasskeyStore: Send + Sync {
+    /// The email of `user` and the credentials they hold, for a registration's options. A user it
+    /// does not hold is `IdentityError::Unavailable`, as `AccountStore` answers one.
+    async fn registration_context(
+        &self,
+        user: UserId,
+    ) -> Result<RegistrationContext, IdentityError>;
+
+    /// The passkey of `credential`, whoever holds it.
+    async fn find(&self, credential: &CredentialId)
+    -> Result<Option<StoredPasskey>, IdentityError>;
+
+    /// In one step that either happens whole or not at all (BAR-95 plan R2, Q1): holds `passkey`
+    /// for `user` unless `passkey::check_limit` refuses the passkeys the user holds,
+    /// `IdentityError::PasskeyLimitReached`, or any user holds its credential id,
+    /// `IdentityError::PasskeyAlreadyRegistered`.
+    async fn register(
+        &self,
+        user: UserId,
+        passkey: &NewPasskey,
+        now: OffsetDateTime,
+    ) -> Result<RegisteredPasskey, IdentityError>;
+
+    /// In one step that either happens whole or not at all (BAR-95 plan R2, R6): replaces the
+    /// passkey's record with `record` when there is one, starts a session of its user whose first
+    /// refresh token is `token`, and reads their account. It records no acceptance of the
+    /// consent, so it answers `new_user` false and the account's consent as it stands.
+    ///
+    /// It refuses `IdentityError::PasskeyInvalid`, and does nothing, unless the store still holds
+    /// `passkey` as it was read: for its user and with its record. So a sign-in that read it
+    /// before another moved its counter never moves it back, and a passkey removed since starts
+    /// no session.
+    async fn sign_in(
+        &self,
+        passkey: &StoredPasskey,
+        record: Option<&PasskeyRecord>,
+        token: TokenHash,
+        now: OffsetDateTime,
+    ) -> Result<SignedUpOrIn, IdentityError>;
+}

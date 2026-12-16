@@ -1,6 +1,7 @@
 //! The crypto adapter: the access tokens of BAR-14 spec §3.4, the random values and the digests
 //! of §3.2 and §3.5, on the keys of `API_ACCESS_TOKEN_KEYS` and `API_HMAC_KEY`; and Apple's and
-//! Google's ID tokens, on the keys each publishes (BAR-16 plan S2).
+//! Google's ID tokens, on the keys each publishes (BAR-16 plan S2); and passkeys, on webauthn-rs
+//! (ADR-0041).
 //!
 //! - [`AccessTokens`] signs access tokens for the identity module and verifies them for the
 //!   kernel's `AccessTokenVerifier`.
@@ -8,18 +9,22 @@
 //!   with the key sets loaded into it, and tells [`KeyMissing`] of a key it lacks.
 //! - [`RingSecrets`] draws email codes and refresh tokens from the system's random source, and
 //!   computes the HMACs of addresses and codes and the SHA-256 of refresh tokens.
+//! - [`Passkeys`] writes a passkey ceremony's options and state and verifies the platform's answer
+//!   for the identity module's `PasskeyVerifier`, for the [`RelyingParty`] it is built with.
 //!
-//! jsonwebtoken and ring are banned outside this crate, besides ring's use as the crypto provider
-//! of rustls and rcgen (`deny.toml`).
+//! jsonwebtoken, ring and webauthn-rs are banned outside this crate, besides ring's use as the
+//! crypto provider of rustls and rcgen (`deny.toml`).
 
 mod access_tokens;
 mod id_tokens;
 mod keys;
+mod passkeys;
 mod secrets;
 
 pub use access_tokens::AccessTokens;
 pub use id_tokens::{IdTokens, KeyMissing, NoUsableKey, PublishedKey};
 pub use keys::{AccessTokenKeys, HmacKey, KeysProblem};
+pub use passkeys::{Passkeys, RelyingParty, RelyingPartyError};
 pub use secrets::RingSecrets;
 
 #[cfg(any(test, feature = "testing"))]

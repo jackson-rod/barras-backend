@@ -18,6 +18,15 @@ fn now() -> OffsetDateTime {
     OffsetDateTime::from_unix_timestamp_nanos(1_797_000_000_123_456_789).expect("a time")
 }
 
+// The start of the token's session, some minutes before `now`, with nanoseconds of its own.
+fn signed_in_at() -> OffsetDateTime {
+    OffsetDateTime::from_unix_timestamp_nanos(1_796_999_580_987_654_321).expect("a time")
+}
+
+fn whole_second(time: OffsetDateTime) -> OffsetDateTime {
+    time.replace_nanosecond(0).expect("a time")
+}
+
 fn tokens(keys: &TestKeys) -> AccessTokens {
     AccessTokens::new(AccessTokenKeys::parse(&keys.access_token_keys).expect("keys"))
 }
@@ -29,6 +38,7 @@ fn issue(tokens: &AccessTokens, user: UserId, entitlements: Entitlements) -> Iss
             SessionId::generate(),
             Role::Trader,
             entitlements,
+            signed_in_at(),
             now(),
         )
         .expect("a token")
@@ -45,6 +55,7 @@ fn claims() -> Value {
         "sid": SessionId::generate().to_string(),
         "role": "trader",
         "plan": "LITE",
+        "auth_time": signed_in_at().unix_timestamp(),
         "iat": iat,
         "exp": iat + 900,
         "iss": ISSUER,
@@ -82,19 +93,32 @@ fn a_token_verifies_as_the_principal_it_was_issued_for() {
 
     let issued = issue(&tokens, user, entitlements);
 
-    let whole_second = now().replace_nanosecond(0).expect("a time");
-    assert_eq!(issued.expires_at, whole_second + ACCESS_TOKEN_LIFETIME);
+    assert_eq!(
+        issued.expires_at,
+        whole_second(now()) + ACCESS_TOKEN_LIFETIME
+    );
     let principal = tokens.verify(&issued.token, now());
-    let plan_end = plan_end.replace_nanosecond(0).expect("a time");
     assert_eq!(
         principal,
         Ok(Principal {
             user_id: user,
             role: Role::Trader,
-            entitlements: Entitlements::new(Plan::Pro, Some(plan_end)),
+            entitlements: Entitlements::new(Plan::Pro, Some(whole_second(plan_end))),
             expires_at: issued.expires_at,
+            signed_in_at: Some(whole_second(signed_in_at())),
         }),
     );
+}
+
+#[test]
+fn a_token_without_the_sign_in_time_verifies_as_an_old_sign_in() {
+    let keys = TestKeys::generate();
+
+    // A token issued before the claim existed, signed by the same key.
+    let token = keys.sign_claims(&header(), &without(claims(), "auth_time"));
+
+    let principal = verdict(&keys, &token).map(|principal| principal.signed_in_at);
+    assert_eq!(principal, Ok(None));
 }
 
 #[test]
@@ -110,6 +134,7 @@ fn a_token_carries_the_header_and_the_claims_of_the_spec() {
             session,
             Role::Trader,
             Entitlements::new(Plan::Pro, Some(plan_end)),
+            signed_in_at(),
             now(),
         )
         .expect("a token");
@@ -128,6 +153,7 @@ fn a_token_carries_the_header_and_the_claims_of_the_spec() {
             "role": "trader",
             "plan": "PRO",
             "plan_exp": plan_end.unix_timestamp(),
+            "auth_time": signed_in_at().unix_timestamp(),
             "iat": iat,
             "exp": iat + 900,
             "iss": ISSUER,
@@ -192,6 +218,8 @@ fn a_token_lacking_a_claim_or_holding_one_of_the_wrong_type_is_invalid() {
     }
     cases.push(with(claims(), "exp", json!("1797000900")));
     cases.push(with(claims(), "plan_exp", json!("1797000900")));
+    cases.push(with(claims(), "auth_time", json!(true)));
+    cases.push(with(claims(), "auth_time", json!("1796999580")));
 
     for claims in cases {
         let token = keys.sign_claims(&header(), &claims);
@@ -209,6 +237,7 @@ fn a_token_whose_claims_name_nothing_known_is_invalid() {
         with(claims(), "plan", json!("lite")),
         with(claims(), "plan", json!("GOLD")),
         with(claims(), "plan_exp", json!(i64::MAX)),
+        with(claims(), "auth_time", json!(i64::MAX)),
         with(claims(), "exp", json!(i64::MAX)),
     ] {
         let token = keys.sign_claims(&header(), &claims);
@@ -313,6 +342,7 @@ fn a_token_whose_expiry_would_pass_the_last_time_is_not_issued() {
         SessionId::generate(),
         Role::Trader,
         Entitlements::lite(),
+        last,
         last,
     );
 

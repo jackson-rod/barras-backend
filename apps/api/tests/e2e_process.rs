@@ -29,7 +29,7 @@ use barras_testkit::process::{
     text, with_example_values,
 };
 use barras_testkit::{PostgresContainer, ValkeyContainer, closed_port, env_file, repository_file};
-use serde_json::Value;
+use serde_json::{Value, json};
 
 const BINARY: &str = env!("CARGO_BIN_EXE_barras-api");
 
@@ -249,6 +249,55 @@ fn audiences_and_key_set_urls_that_break_their_rules_stop_the_binary_each_named(
 }
 
 #[test]
+fn passkey_settings_that_break_their_rules_stop_the_binary_each_named() {
+    let output = with_database(&unreachable_database())
+        .env("API_PASSKEY_RP_ID", format!("https://{PASSWORD}.example"))
+        .env(
+            "API_PASSKEY_ORIGINS",
+            format!("http://{PASSWORD}.localhost"),
+        )
+        .env("API_ANDROID_APPS", format!("co.barras.app@{PASSWORD}"))
+        .env("API_APPLE_APP_IDS", format!("{PASSWORD}.co.barras.app"))
+        .run_within(PATIENCE);
+
+    assert_eq!(output.status.code(), Some(1), "{}", describe(&output));
+    let stderr = text(&output.stderr);
+    let named: Vec<&str> = stderr
+        .lines()
+        .map(|line| line.split_once(' ').unwrap().0)
+        .collect();
+    assert_eq!(
+        named,
+        [
+            "API_PASSKEY_RP_ID",
+            "API_PASSKEY_ORIGINS",
+            "API_ANDROID_APPS",
+            "API_APPLE_APP_IDS"
+        ],
+        "{stderr}"
+    );
+    assert!(!stderr.contains("hunter2"), "{stderr}");
+    assert_eq!(text(&output.stdout), "");
+}
+
+#[test]
+fn an_origin_outside_the_relying_party_stops_the_binary_naming_the_origins() {
+    let output = with_database(&unreachable_database())
+        .env("API_PASSKEY_ORIGINS", format!("https://{PASSWORD}.example"))
+        .run_within(PATIENCE);
+
+    assert_eq!(output.status.code(), Some(1), "{}", describe(&output));
+    let stderr = text(&output.stderr);
+    let named: Vec<&str> = stderr
+        .lines()
+        .map(|line| line.split_once(' ').unwrap().0)
+        .collect();
+    assert_eq!(named, ["API_PASSKEY_ORIGINS"], "{stderr}");
+    assert!(!stderr.contains("hunter2"), "{stderr}");
+    assert_eq!(text(&output.stdout), "");
+}
+
+#[test]
 fn key_sets_that_cannot_be_fetched_leave_the_binary_serving_and_are_logged_once_each() {
     let serving = serve(&unreachable_database(), &[("APP_ENV", "staging")]);
     for provider in ["apple", "google"] {
@@ -398,6 +447,41 @@ async fn with_the_database_and_valkey_up_the_binary_is_ready_and_its_internal_po
     // The pools closed both connections before the binary exited. A connection that the end of
     // the process cut instead would count as abandoned (spec §4.2).
     assert_eq!(abandoned, "0");
+}
+
+#[test]
+fn the_association_files_name_the_apps_of_the_environment() {
+    let serving = serve(&unreachable_database(), &[]);
+
+    let apple = get(serving.public, "/.well-known/apple-app-site-association");
+    let android = get(serving.public, "/.well-known/assetlinks.json");
+    let output = serving.binary.terminate(PATIENCE);
+
+    assert_eq!(output.status.code(), Some(0), "{}", describe(&output));
+    for file in [&apple, &android] {
+        assert_eq!(file.status, 200);
+        assert_eq!(file.header("content-type"), Some("application/json"));
+    }
+    assert_eq!(
+        apple.json(),
+        json!({ "webcredentials": { "apps": [example("API_APPLE_APP_IDS")] } })
+    );
+    let android_app = example("API_ANDROID_APPS");
+    let (package, fingerprint) = android_app.split_once('@').unwrap();
+    assert_eq!(
+        android.json(),
+        json!([{
+            "relation": [
+                "delegate_permission/common.handle_all_urls",
+                "delegate_permission/common.get_login_creds",
+            ],
+            "target": {
+                "namespace": "android_app",
+                "package_name": package,
+                "sha256_cert_fingerprints": [fingerprint.to_uppercase()],
+            },
+        }])
+    );
 }
 
 #[test]

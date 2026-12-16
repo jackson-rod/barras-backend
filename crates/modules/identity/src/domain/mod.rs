@@ -2,6 +2,7 @@
 
 pub mod account;
 mod base64url;
+pub mod ceremony;
 pub mod code;
 pub mod code_email;
 pub mod consent;
@@ -11,8 +12,10 @@ pub mod errors;
 pub mod id_token;
 pub mod linking;
 pub mod nonce;
+pub mod passkey;
 pub mod provider;
 pub mod provider_identity;
+pub mod recent_sign_in;
 pub mod refresh_token;
 pub mod rotation;
 pub mod session;

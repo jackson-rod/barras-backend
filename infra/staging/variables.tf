@@ -69,3 +69,28 @@ variable "google_audiences" {
     error_message = "One or more values separated by commas, each 1 to 255 characters of A-Z a-z 0-9 . _ -."
   }
 }
+
+variable "apple_app_ids" {
+  description = "API_APPLE_APP_IDS: the iOS apps that may use the passkeys, <team id>.<bundle id>, separated by commas"
+  type        = string
+
+  validation {
+    condition     = can(regex("^[A-Z0-9]{10}\\.[A-Za-z0-9.-]{1,155}(,[A-Z0-9]{10}\\.[A-Za-z0-9.-]{1,155})*$", var.apple_app_ids))
+    error_message = "One or more <team id>.<bundle id> separated by commas, the team id 10 characters of A-Z 0-9 and the bundle id 1 to 155 characters of A-Z a-z 0-9 . -."
+  }
+}
+
+variable "android_apps" {
+  description = "API_ANDROID_APPS: the Android apps that may use the passkeys, <package>@<SHA-256 of the signing certificate>, separated by commas"
+  type        = string
+
+  validation {
+    # Each app on its own, so that the package's length is counted without the fingerprint.
+    condition = alltrue([
+      for app in split(",", var.android_apps) :
+      can(regex("^[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z][A-Za-z0-9_]*)+@[0-9A-Fa-f]{2}(:[0-9A-Fa-f]{2}){31}$", app))
+      && length(split("@", app)[0]) <= 255
+    ])
+    error_message = "One or more <package>@<fingerprint> separated by commas, the package two or more segments joined by ., each a letter then letters, digits or _, at most 255 characters, and the fingerprint 32 pairs of hex digits joined by :."
+  }
+}

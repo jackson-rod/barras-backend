@@ -50,7 +50,7 @@ Date: 2026-12-13
 
 ### The access token
 
-- A JWT signed with Ed25519 (`EdDSA`), header `typ: at+jwt` and the signing key's `kid`. Its claims: `sub` (the user id), `sid` (the session id), `role` (the kernel's role code, `trader`), `plan` (the kernel's plan code, `LITE` or `PRO`), `plan_exp` when the plan expires, `iat`, `exp`, `iss` (`barras-api`) and `aud` (`barras-app`). Issuer and audience name no domain.
+- A JWT signed with Ed25519 (`EdDSA`), header `typ: at+jwt` and the signing key's `kid`. Its claims: `sub` (the user id), `sid` (the session id), `role` (the kernel's role code, `trader`), `plan` (the kernel's plan code, `LITE` or `PRO`), `plan_exp` when the plan expires, `auth_time` (the time its session started, which every refresh keeps; BAR-95 plan, Q2), `iat`, `exp`, `iss` (`barras-api`) and `aud` (`barras-app`). Issuer and audience name no domain.
 - It lives 15 minutes. The app treats it, and the refresh token, as opaque: it reads the user, the plan and the expiry from the answers, never from a token.
 - `API_ACCESS_TOKEN_KEYS` is a `Secret` list, separated by commas, of `<kid>:<standard base64 of the PKCS#8 DER of an Ed25519 key>`, v1 or v2, each `kid` 1 to 64 characters of `A-Z a-z 0-9 . _ -`. The first key signs; every key verifies. A rotation takes three deploys: add the new key second; move it first; after 15 minutes, remove the old one.
 - A key is read by ring, which gives its public key; each key must sign a probe token that its public key verifies, or the binary refuses to boot, naming the variable.
@@ -61,7 +61,7 @@ Date: 2026-12-13
   - turns jsonwebtoken's time checks off, with a leeway of 0, and compares `exp` with the caller's `now`: `now >= exp` is `AuthError::Expired`;
   - answers every other failure `AuthError::Invalid`, never a message of jsonwebtoken's, which can quote the value it refused.
 - A new adapter, `crates/adapters/crypto` (`barras-adapter-crypto`), owns the tokens and the secrets: it issues access tokens for identity's `AccessTokenIssuer`, verifies them as the kernel's `AccessTokenVerifier`, for the HTTP routes and the realtime gateway alike, draws codes and refresh tokens for `SecretSource`, and computes the digests of `Digester`. BAR-16 adds the ID tokens' checks, and BAR-95 the passkeys'.
-- `cargo deny` bans `jsonwebtoken` outside that crate, and `ring` outside it and rustls's and rcgen's crates; BAR-95 adds its WebAuthn library.
+- `cargo deny` bans `jsonwebtoken` outside that crate, and `ring` outside it and rustls's and rcgen's crates; BAR-95 adds its WebAuthn library, webauthn-rs (ADR-0041).
 
 ### Sessions and refresh tokens
 
@@ -120,6 +120,8 @@ Date: 2026-12-13
 | `EMAIL_NOT_VERIFIED` | 403 | The provider does not say the email is verified |
 | `PASSKEY_INVALID` | 401 | A passkey answer that fails, or a ceremony that expired or was used |
 | `PASSKEY_ALREADY_REGISTERED` | 409 | The credential is registered already |
+| `PASSKEY_LIMIT_REACHED` | 409 | The user holds 5 passkeys already, the most one may hold (BAR-95 plan Q1) |
+| `RECENT_SIGN_IN_REQUIRED` | 403 | A passkey's registration from a session that started more than 10 minutes ago: the person signs in again first (BAR-95 plan Q2) |
 | `RATE_LIMITED` | 429 | A limit above; `Retry-After` says when to try again |
 | `SIGN_IN_UNAVAILABLE` | 503 | Valkey cannot be reached, the email queue is full, or the key set has not loaded |
 | `IDENTITY_UNAVAILABLE` | 503 | Postgres cannot be reached, or a token could not be signed; any identity route can answer it |

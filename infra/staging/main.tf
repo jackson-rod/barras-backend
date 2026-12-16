@@ -98,6 +98,11 @@ module "api" {
     # Where Apple and Google publish the keys of their ID tokens, the same in every environment.
     API_APPLE_KEYS_URL  = "https://appleid.apple.com/auth/keys"
     API_GOOGLE_KEYS_URL = "https://www.googleapis.com/oauth2/v3/certs"
+    # Staging's passkeys are bound to the API's own host, which serves the association files (BAR-95 plan Q3).
+    API_PASSKEY_RP_ID   = var.api_host
+    API_PASSKEY_ORIGINS = "https://${var.api_host}"
+    API_ANDROID_APPS    = var.android_apps
+    API_APPLE_APP_IDS   = var.apple_app_ids
   }
 
   secrets = {

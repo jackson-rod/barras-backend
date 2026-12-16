@@ -1,4 +1,4 @@
-//! The identity routes (BAR-14 spec §3.11), over identity's use cases on its fakes: each answers
+//! The identity routes (BAR-14 spec §3.11; BAR-95 plan R2, R5), over identity's use cases on its fakes: each answers
 //! its shape in camelCase, each of its codes at its status, a body that breaks a domain type's
 //! rule as a field of `VALIDATION_FAILED`, and its operation lists its codes.
 
@@ -10,8 +10,10 @@ use barras_identity::domain::provider::Provider;
 use barras_identity::domain::provider_identity::ProviderIdentity;
 use barras_identity::domain::rotation::GRACE;
 use barras_identity::domain::sign_in::SignedIn;
-use barras_identity::testing::{Fakes, Limit, PEER};
-use barras_kernel::{Clock, Entitlements, FixedTokens, Principal, Role};
+use barras_identity::testing::{Fakes, Limit, PEER, credential};
+use barras_kernel::{Clock, Entitlements, FixedTokens, Principal, Role, UserId};
+use base64::Engine as _;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use serde_json::{Value, json};
 use time::OffsetDateTime;
 use utoipa::openapi::OpenApi;
@@ -29,6 +31,11 @@ const ADDRESS: &str = "ana@example.com";
 /// The instant of the fakes' clock, as the routes write it.
 const EPOCH: &str = "1970-01-01T00:00:00.000Z";
 
+const REGISTRATION_OPTIONS: &str = "/api/v1/auth/passkeys/registration/options";
+const REGISTRATION: &str = "/api/v1/auth/passkeys/registration";
+const SIGN_IN_OPTIONS: &str = "/api/v1/auth/passkeys/sign-in/options";
+const PASSKEY_SIGN_IN: &str = "/api/v1/auth/passkeys/sign-in";
+
 /// The app of the identity routes over the fakes, and the fakes, which a test steers.
 struct Fixture {
     fakes: Fakes,
@@ -41,8 +48,21 @@ impl Fixture {
         Self::with_tokens(Fakes::default(), FixedTokens::new())
     }
 
-    /// A fixture whose `TOKEN` belongs to a user who has signed in, and what the sign-in gave.
+    /// A fixture whose `TOKEN` belongs to a user who has signed in, and what the sign-in gave. The
+    /// token names no time of sign-in, so it registers no passkey.
     async fn signed_in() -> (Self, SignedIn) {
+        Self::signed_in_with(|_| None).await
+    }
+
+    /// The same, with a token whose session started at the clock's time: recent enough to register
+    /// a passkey.
+    async fn signed_in_now() -> (Self, SignedIn) {
+        Self::signed_in_with(Some).await
+    }
+
+    async fn signed_in_with(
+        signed_in_at: fn(OffsetDateTime) -> Option<OffsetDateTime>,
+    ) -> (Self, SignedIn) {
         let fakes = Fakes::default();
         let signed_in = fakes.sign_in(&address()).await.unwrap();
         let principal = Principal {
@@ -50,6 +70,7 @@ impl Fixture {
             role: Role::Trader,
             entitlements: Entitlements::lite(),
             expires_at: fakes.clock.now() + time::Duration::minutes(15),
+            signed_in_at: signed_in_at(fakes.clock.now()),
         };
         let fixture = Self::with_tokens(fakes, FixedTokens::new().with(TOKEN, principal));
         (fixture, signed_in)
@@ -80,6 +101,33 @@ impl Fixture {
                     .json(&body),
             )
             .await
+    }
+
+    /// A POST with no body, as the options routes take.
+    async fn post_nothing(&self, path: &str) -> TestResponse {
+        self.client.send(TestRequest::new("POST", path)).await
+    }
+
+    async fn post_nothing_signed_in(&self, path: &str) -> TestResponse {
+        self.client
+            .send(
+                TestRequest::new("POST", path).header("authorization", &format!("Bearer {TOKEN}")),
+            )
+            .await
+    }
+
+    /// The id of a ceremony started at `path`, signed in or not as the route asks.
+    async fn ceremony_started(&self, path: &str) -> String {
+        let started = if path == REGISTRATION_OPTIONS {
+            self.post_nothing_signed_in(path).await
+        } else {
+            self.post_nothing(path).await
+        };
+        assert_eq!(started.status, 200, "{path}");
+        started.json()["data"]["ceremonyId"]
+            .as_str()
+            .unwrap()
+            .to_owned()
     }
 
     async fn get_signed_in(&self, path: &str) -> TestResponse {
@@ -136,6 +184,10 @@ fn use_cases(fakes: &Fakes) -> IdentityUseCases {
         issue_nonce: fakes.issue_nonce(),
         sign_in_with_provider: fakes.sign_in_with_provider(),
         accept_consent: fakes.accept_consent(),
+        start_passkey_registration: fakes.start_passkey_registration(),
+        register_passkey: fakes.register_passkey(),
+        start_passkey_sign_in: fakes.start_passkey_sign_in(),
+        sign_in_with_passkey: fakes.sign_in_with_passkey(),
     }
 }
 
@@ -973,6 +1025,59 @@ fn every_route_lists_its_codes_and_documents_their_statuses() {
             provider_codes,
             provider_statuses,
         ),
+        (
+            REGISTRATION_OPTIONS,
+            HttpMethod::Post,
+            json!([
+                "IDENTITY_UNAVAILABLE",
+                "PASSKEY_LIMIT_REACHED",
+                "PERMISSION_DENIED",
+                "RATE_LIMITED",
+                "RECENT_SIGN_IN_REQUIRED",
+                "SIGN_IN_UNAVAILABLE",
+                "TOKEN_EXPIRED",
+                "UNAUTHENTICATED"
+            ]),
+            json!(["200", "401", "403", "409", "429", "503"]),
+        ),
+        (
+            REGISTRATION,
+            HttpMethod::Post,
+            json!([
+                "IDENTITY_UNAVAILABLE",
+                "PASSKEY_ALREADY_REGISTERED",
+                "PASSKEY_INVALID",
+                "PASSKEY_LIMIT_REACHED",
+                "PERMISSION_DENIED",
+                "RECENT_SIGN_IN_REQUIRED",
+                "SIGN_IN_UNAVAILABLE",
+                "TOKEN_EXPIRED",
+                "UNAUTHENTICATED",
+                "VALIDATION_FAILED"
+            ]),
+            json!(["200", "401", "403", "409", "422", "503"]),
+        ),
+        (
+            SIGN_IN_OPTIONS,
+            HttpMethod::Post,
+            json!([
+                "IDENTITY_UNAVAILABLE",
+                "RATE_LIMITED",
+                "SIGN_IN_UNAVAILABLE"
+            ]),
+            json!(["200", "429", "503"]),
+        ),
+        (
+            PASSKEY_SIGN_IN,
+            HttpMethod::Post,
+            json!([
+                "IDENTITY_UNAVAILABLE",
+                "PASSKEY_INVALID",
+                "SIGN_IN_UNAVAILABLE",
+                "VALIDATION_FAILED"
+            ]),
+            json!(["200", "401", "422", "503"]),
+        ),
     ];
 
     for (path, method, codes, statuses) in expected {
@@ -990,7 +1095,271 @@ fn the_answers_are_registered_under_the_names_of_the_spec() {
     let fixture = Fixture::new();
     let schemas = &fixture.app.openapi().components.as_ref().unwrap().schemas;
 
-    for name in ["Consent", "IssuedNonce", "Me", "SignedIn"] {
+    for name in [
+        "CeremonyStarted",
+        "Consent",
+        "IssuedNonce",
+        "Me",
+        "PasskeyRegistered",
+        "SignedIn",
+    ] {
         assert!(schemas.contains_key(name), "{name}");
     }
+}
+
+/// Bytes as WebAuthn's JSON writes them.
+fn base64url(bytes: &[u8]) -> String {
+    URL_SAFE_NO_PAD.encode(bytes)
+}
+
+/// A registration's answer to `ceremony` that every rule accepts, for the credential `credential(byte)`.
+fn registration_body(ceremony: &str, byte: u8) -> Value {
+    let id = base64url(credential(byte).as_bytes());
+    json!({
+        "ceremonyId": ceremony,
+        "credential": {
+            "id": id,
+            "rawId": id,
+            "type": "public-key",
+            "response": {
+                "clientDataJSON": base64url(b"client data"),
+                "attestationObject": base64url(b"attestation"),
+            },
+        },
+    })
+}
+
+/// A sign-in's answer to `ceremony` that every rule accepts, by the credential `credential(byte)`
+/// of `user`.
+fn sign_in_body(ceremony: &str, byte: u8, user: UserId) -> Value {
+    let id = base64url(credential(byte).as_bytes());
+    json!({
+        "ceremonyId": ceremony,
+        "credential": {
+            "id": id,
+            "rawId": id,
+            "type": "public-key",
+            "response": {
+                "clientDataJSON": base64url(b"client data"),
+                "authenticatorData": base64url(b"authenticator data"),
+                "signature": base64url(b"signature"),
+                "userHandle": base64url(user.as_uuid().as_bytes()),
+            },
+        },
+    })
+}
+
+#[tokio::test]
+async fn a_registration_hands_on_its_options_as_an_object_and_registers_the_answer() {
+    let (fixture, _) = Fixture::signed_in_now().await;
+
+    let started = fixture.post_nothing_signed_in(REGISTRATION_OPTIONS).await;
+
+    assert_eq!(started.status, 200);
+    let data = started.json()["data"].clone();
+    assert_eq!(data["options"], json!({ "ceremony": "registration" }));
+    let ceremony = data["ceremonyId"].as_str().unwrap();
+    assert_eq!(ceremony.len(), 43);
+
+    let registered = fixture
+        .post_signed_in(REGISTRATION, registration_body(ceremony, 1))
+        .await;
+
+    assert_eq!(registered.status, 200);
+    let data = registered.json()["data"].clone();
+    assert_eq!(data["id"].as_str().unwrap().len(), 36);
+    assert_eq!(data["createdAt"], EPOCH);
+    assert_eq!(fixture.fakes.ceremonies.held(), 0);
+}
+
+#[tokio::test]
+async fn a_passkey_signs_in_the_user_it_was_registered_for() {
+    let (fixture, signed_in) = Fixture::signed_in().await;
+    let user = signed_in.user.id;
+    fixture.fakes.hold_passkey(user, 1).await;
+
+    let started = fixture.post_nothing(SIGN_IN_OPTIONS).await;
+
+    assert_eq!(started.status, 200);
+    let data = started.json()["data"].clone();
+    assert_eq!(data["options"], json!({ "ceremony": "sign-in" }));
+    let ceremony = data["ceremonyId"].as_str().unwrap();
+
+    let response = fixture
+        .post(PASSKEY_SIGN_IN, sign_in_body(ceremony, 1, user))
+        .await;
+
+    assert_eq!(response.status, 200);
+    let data = response.json()["data"].clone();
+    assert_eq!(data["user"]["id"], user.to_string());
+    assert_eq!(data["newUser"], false);
+    assert_eq!(data["refreshToken"].as_str().unwrap().len(), 43);
+}
+
+#[tokio::test]
+async fn a_token_without_a_recent_sign_in_registers_no_passkey() {
+    let (fixture, _) = Fixture::signed_in().await;
+
+    let options = fixture.post_nothing_signed_in(REGISTRATION_OPTIONS).await;
+    let registration = fixture
+        .post_signed_in(REGISTRATION, registration_body(&"c".repeat(43), 1))
+        .await;
+
+    assert_error(&options, 403, "RECENT_SIGN_IN_REQUIRED");
+    assert_error(&registration, 403, "RECENT_SIGN_IN_REQUIRED");
+}
+
+#[tokio::test]
+async fn every_field_of_a_registration_that_breaks_its_rule_is_a_field_of_the_422() {
+    let (fixture, _) = Fixture::signed_in_now().await;
+    let ceremony = fixture.ceremony_started(REGISTRATION_OPTIONS).await;
+
+    let broken = fixture
+        .post_signed_in(
+            REGISTRATION,
+            json!({
+                "ceremonyId": "c".repeat(42),
+                "credential": {
+                    "id": "AQI",
+                    "rawId": "AQI=",
+                    "type": "Public-Key",
+                    "response": { "clientDataJSON": "", "attestationObject": "AQ+/" },
+                },
+            }),
+        )
+        .await;
+    let mut other_id = registration_body(&ceremony, 1);
+    other_id["credential"]["id"] = json!(base64url(credential(2).as_bytes()));
+    let not_the_same = fixture.post_signed_in(REGISTRATION, other_id).await;
+
+    assert_fields(
+        &broken,
+        &json!({
+            "ceremonyId": ["is not valid"],
+            "credential.rawId": ["is not valid"],
+            "credential.type": ["is not valid"],
+            "credential.response.clientDataJSON": ["is not valid"],
+            "credential.response.attestationObject": ["is not valid"],
+        }),
+    );
+    assert_fields(&not_the_same, &json!({ "credential.id": ["is not valid"] }));
+    assert_eq!(fixture.fakes.ceremonies.held(), 1);
+}
+
+#[tokio::test]
+async fn every_field_of_a_passkey_sign_in_that_breaks_its_rule_is_a_field_of_the_422() {
+    let fixture = Fixture::new();
+    let user = UserId::generate();
+    let mut broken = sign_in_body(&"c".repeat(44), 1, user);
+    broken["credential"]["response"]["signature"] = json!("");
+    broken["credential"]["response"]["authenticatorData"] = json!("AQI=");
+    broken["credential"]["response"]["userHandle"] = json!(base64url(&[1; 15]));
+    let mut no_handle = sign_in_body(&"c".repeat(43), 1, user);
+    no_handle["credential"]["response"]
+        .as_object_mut()
+        .unwrap()
+        .remove("userHandle");
+
+    let broken = fixture.post(PASSKEY_SIGN_IN, broken).await;
+    let no_handle = fixture.post(PASSKEY_SIGN_IN, no_handle).await;
+
+    assert_fields(
+        &broken,
+        &json!({
+            "ceremonyId": ["is not valid"],
+            "credential.response.authenticatorData": ["is not valid"],
+            "credential.response.signature": ["is not valid"],
+            "credential.response.userHandle": ["is not valid"],
+        }),
+    );
+    assert_fields(
+        &no_handle,
+        &json!({ "credential.response.userHandle": ["is required"] }),
+    );
+}
+
+#[tokio::test]
+async fn an_answer_to_no_live_ceremony_answers_401_passkey_invalid() {
+    let (fixture, signed_in) = Fixture::signed_in_now().await;
+    let nobody_started = "c".repeat(43);
+
+    let registration = fixture
+        .post_signed_in(REGISTRATION, registration_body(&nobody_started, 1))
+        .await;
+    let sign_in = fixture
+        .post(
+            PASSKEY_SIGN_IN,
+            sign_in_body(&nobody_started, 1, signed_in.user.id),
+        )
+        .await;
+
+    assert_error(&registration, 401, "PASSKEY_INVALID");
+    assert_error(&sign_in, 401, "PASSKEY_INVALID");
+}
+
+#[tokio::test]
+async fn a_credential_registered_already_answers_409() {
+    let (fixture, signed_in) = Fixture::signed_in_now().await;
+    fixture.fakes.hold_passkey(signed_in.user.id, 1).await;
+    let ceremony = fixture.ceremony_started(REGISTRATION_OPTIONS).await;
+
+    let response = fixture
+        .post_signed_in(REGISTRATION, registration_body(&ceremony, 1))
+        .await;
+
+    assert_error(&response, 409, "PASSKEY_ALREADY_REGISTERED");
+}
+
+#[tokio::test]
+async fn a_user_who_holds_5_passkeys_starts_no_registration() {
+    let (fixture, signed_in) = Fixture::signed_in_now().await;
+    for byte in 1..=5 {
+        fixture.fakes.hold_passkey(signed_in.user.id, byte).await;
+    }
+
+    let response = fixture.post_nothing_signed_in(REGISTRATION_OPTIONS).await;
+
+    assert_error(&response, 409, "PASSKEY_LIMIT_REACHED");
+    assert_eq!(fixture.fakes.ceremonies.held(), 0);
+}
+
+#[tokio::test]
+async fn the_options_over_the_limit_answer_429_with_retry_after() {
+    let (fixture, _) = Fixture::signed_in_now().await;
+    fixture
+        .fakes
+        .limits
+        .refuse(Limit::SignInsFrom(PEER), Duration::from_secs(42));
+
+    for response in [
+        fixture.post_nothing_signed_in(REGISTRATION_OPTIONS).await,
+        fixture.post_nothing(SIGN_IN_OPTIONS).await,
+    ] {
+        assert_error(&response, 429, "RATE_LIMITED");
+        assert_eq!(response.header("retry-after"), Some("42"));
+    }
+    assert_eq!(fixture.fakes.ceremonies.held(), 0);
+}
+
+#[tokio::test]
+async fn the_passkey_routes_answer_503_while_their_stores_are_down() {
+    let (fixture, signed_in) = Fixture::signed_in_now().await;
+    let ceremony = fixture.ceremony_started(SIGN_IN_OPTIONS).await;
+    fixture.fakes.database.passkey_outage.set(true);
+    let passkeys_down = fixture.post_nothing_signed_in(REGISTRATION_OPTIONS).await;
+    fixture.fakes.database.passkey_outage.set(false);
+    fixture.fakes.secrets.outage.set(true);
+    let secrets_down = fixture
+        .post(
+            PASSKEY_SIGN_IN,
+            sign_in_body(&ceremony, 1, signed_in.user.id),
+        )
+        .await;
+    fixture.fakes.secrets.outage.set(false);
+    fixture.fakes.ceremonies.outage.set(true);
+    let ceremonies_down = fixture.post_nothing(SIGN_IN_OPTIONS).await;
+
+    assert_error(&passkeys_down, 503, "IDENTITY_UNAVAILABLE");
+    assert_error(&secrets_down, 503, "IDENTITY_UNAVAILABLE");
+    assert_error(&ceremonies_down, 503, "SIGN_IN_UNAVAILABLE");
 }

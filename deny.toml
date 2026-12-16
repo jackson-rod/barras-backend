@@ -71,6 +71,30 @@ allow = ["CDLA-Permissive-2.0"]
 crate = "quoted_printable"
 allow = ["0BSD"]
 
+# The Mozilla Public License 2.0, a file-level copyleft that asks for the source of the files we
+# change and nothing of our own code, for the passkey library alone: its five crates. The owner's
+# answer to question 3 of the BAR-95 spec, on the condition that the rest of the tree it brings be
+# clean, which it is (ADR-0041). Any other crate under it is still refused, and reviewed for itself.
+[[licenses.exceptions]]
+crate = "webauthn-rs"
+allow = ["MPL-2.0"]
+
+[[licenses.exceptions]]
+crate = "webauthn-rs-core"
+allow = ["MPL-2.0"]
+
+[[licenses.exceptions]]
+crate = "webauthn-rs-proto"
+allow = ["MPL-2.0"]
+
+[[licenses.exceptions]]
+crate = "webauthn-attestation-ca"
+allow = ["MPL-2.0"]
+
+[[licenses.exceptions]]
+crate = "crypto-glue"
+allow = ["MPL-2.0"]
+
 # Our own crates are unpublished and carry no licence field.
 [licenses.private]
 ignore = true
@@ -154,6 +178,14 @@ deny = [
     # authority of the testkit. Any other use of it, random values, digests or keys, lives in the
     # crypto adapter (BAR-15 plan, D1).
     { crate = "ring", wrappers = ["barras-adapter-crypto", "rcgen", "rustls", "rustls-webpki"], reason = "random values, digests and keys live in the crypto adapter; rustls and rcgen take it as their crypto provider" },
+    # Passkeys live in the crypto adapter (ADR-0041). Each crate of the library is banned with its
+    # direct parents as its wrappers, so that no crate reaches its core, its types or its
+    # cryptography past the ban on `webauthn-rs`.
+    { crate = "webauthn-rs", wrappers = ["barras-adapter-crypto"], reason = "passkeys are verified in the crypto adapter" },
+    { crate = "webauthn-rs-core", wrappers = ["webauthn-rs"], reason = "the core of the passkey library: passkeys are verified in the crypto adapter" },
+    { crate = "webauthn-rs-proto", wrappers = ["webauthn-rs-core"], reason = "the types of the passkey library: passkeys are verified in the crypto adapter" },
+    { crate = "webauthn-attestation-ca", wrappers = ["webauthn-rs-core"], reason = "the attestation roots of the passkey library: passkeys are verified in the crypto adapter" },
+    { crate = "crypto-glue", wrappers = ["webauthn-rs-core", "webauthn-attestation-ca"], reason = "the cryptography of the passkey library: passkeys are verified in the crypto adapter" },
     # Alternatives to the crates the ADRs chose. No crate may use them, not even
     # an adapter: each would be a second way to do what one adapter already owns.
     { crate = "actix-web", reason = "a second web framework: HTTP is axum, in the HTTP adapter (ADR-0004)" },

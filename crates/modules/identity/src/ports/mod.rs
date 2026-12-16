@@ -2,24 +2,30 @@
 
 mod access_token_issuer;
 mod account_store;
+mod ceremony_store;
 mod code_challenges;
 mod code_mailer;
 mod consent_catalog;
 mod digester;
 mod id_token_verifier;
 mod nonce_store;
+mod passkey_store;
+mod passkey_verifier;
 mod secret_source;
 mod session_store;
 mod sign_in_limits;
 
 pub use access_token_issuer::AccessTokenIssuer;
 pub use account_store::{AccountStore, SignedUpOrIn};
+pub use ceremony_store::CeremonyStore;
 pub use code_challenges::{Attempt, CodeChallenges};
 pub use code_mailer::{CodeMailer, QueuePlace};
 pub use consent_catalog::ConsentCatalog;
 pub use digester::Digester;
 pub use id_token_verifier::IdTokenVerifier;
 pub use nonce_store::NonceStore;
+pub use passkey_store::PasskeyStore;
+pub use passkey_verifier::PasskeyVerifier;
 pub use secret_source::SecretSource;
 pub use session_store::{Rotated, SessionStore};
 pub use sign_in_limits::SignInLimits;

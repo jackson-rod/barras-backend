@@ -24,8 +24,8 @@ use std::time::Duration;
 
 use barras_adapter_crypto::{AccessTokens, IdTokens};
 use barras_adapter_http::{
-    BuildError, Criticality, HealthProbe, HttpApp, HttpAppBuilder, Listener, Metrics, MetricsError,
-    ProxyHops, ServeError, ServiceInfo, bind, identity_routes, serve_api,
+    AssociationFiles, BuildError, Criticality, HealthProbe, HttpApp, HttpAppBuilder, Listener,
+    Metrics, MetricsError, ProxyHops, ServeError, ServiceInfo, bind, identity_routes, serve_api,
 };
 use barras_adapter_postgres::Pools;
 use barras_adapter_providers::{
@@ -44,7 +44,7 @@ use crate::realtime::Realtime;
 pub use config::{
     ApiConfig, DatabaseUrlValue, LocalDatabaseConfig, MigrateConfig, ProxyHopsValue, ValkeyUrlValue,
 };
-pub use identity::IdentityPorts;
+pub use identity::{IdentityCrypto, IdentityPorts};
 
 /// The binary as it names itself in its metrics, on its internal port and to Postgres.
 const SERVICE: ServiceInfo = ServiceInfo {
@@ -59,8 +59,8 @@ const CLOSE_LIMIT: Duration = Duration::from_secs(10);
 
 /// What the wiring takes from outside the app: the registry its metrics go to, a probe for each
 /// dependency it reports on, who access tokens belong to, identity's ports, the Valkey the
-/// realtime gateway runs on, the proxies in front of it, and, for the load smoke alone, a limit on
-/// connections of its own.
+/// realtime gateway runs on, the proxies in front of it, the passkeys' association files, and, for
+/// the load smoke alone, a limit on connections of its own.
 pub struct Dependencies {
     pub metrics: Metrics,
     pub probes: Vec<HealthProbe>,
@@ -81,12 +81,16 @@ pub struct Dependencies {
     /// The proxies in front of the public port, whose `X-Forwarded-For` gives the client's
     /// address, by which the limit on upgrades counts (BAR-12 spec §3.5).
     pub proxy_hops: ProxyHops,
+    /// The association files of the passkeys, which name the apps that may use them: in the
+    /// binary, those of `API_APPLE_APP_IDS` and `API_ANDROID_APPS` (BAR-95 plan R8).
+    pub association_files: AssociationFiles,
 }
 
 impl Dependencies {
     /// What the wiring needs when nothing is served, as for the OpenAPI document: metrics of its
     /// own, no probe, a verifier that refuses every token, identity's ports answering unavailable,
-    /// no Valkey, so no runtime either, the limit on connections the wiring builds, and no proxy.
+    /// no Valkey, so no runtime either, the limit on connections the wiring builds, no proxy, and
+    /// association files that name no app.
     pub fn offline() -> Result<Self, MetricsError> {
         Ok(Self {
             metrics: Metrics::new(SERVICE)?,
@@ -96,6 +100,7 @@ impl Dependencies {
             valkey: None,
             connect_limiter: None,
             proxy_hops: ProxyHops::NONE,
+            association_files: AssociationFiles::none(),
         })
     }
 }
@@ -118,8 +123,8 @@ impl App {
 }
 
 /// The one function that wires the application: the routes of the public API, identity's among
-/// them, the realtime gateway beside them on its ports, the probes of its dependencies, and the
-/// internal app, which shares the probes and the metrics, the gateway's among them.
+/// them, the realtime gateway and the association files beside them on its ports, the probes of
+/// its dependencies, and the internal app, which shares the probes and the metrics, the gateway's among them.
 pub fn build_app(dependencies: Dependencies) -> Result<App, RunError> {
     let Dependencies {
         metrics,
@@ -129,6 +134,7 @@ pub fn build_app(dependencies: Dependencies) -> Result<App, RunError> {
         valkey,
         connect_limiter,
         proxy_hops,
+        association_files,
     } = dependencies;
     let clock = identity.clock();
     let Realtime { mut ports, feed } = match &valkey {
@@ -154,6 +160,7 @@ pub fn build_app(dependencies: Dependencies) -> Result<App, RunError> {
             barras_adapter_realtime::schemas(),
             realtime::description(),
         )
+        .association_files(association_files)
         .build()
         .map_err(RunError::App)?;
     Ok(App {
@@ -206,12 +213,16 @@ pub async fn run(config: ApiConfig) -> Result<(), RunError> {
         Arc::clone(&nudges) as _,
     ));
     let (mailer, waiting) = mail_queue::queue();
+    let crypto = IdentityCrypto {
+        tokens: Arc::clone(&tokens),
+        id_tokens: Arc::clone(&id_tokens),
+        hmac_key: config.hmac_key.into_exposed().into_inner(),
+        relying_party: config.relying_party,
+    };
     let identity = IdentityPorts::wire(
         &pools,
         &valkey,
-        Arc::clone(&tokens),
-        Arc::clone(&id_tokens),
-        config.hmac_key.into_exposed().into_inner(),
+        crypto,
         Arc::new(mailer),
         Arc::new(SystemClock),
     )
@@ -257,6 +268,15 @@ pub async fn run(config: ApiConfig) -> Result<(), RunError> {
         valkey: Some(valkey),
         connect_limiter: None,
         proxy_hops: config.proxy_hops.get(),
+        // Written once, at start, from the apps that may use the passkeys (BAR-95 plan R8).
+        association_files: AssociationFiles::new(
+            config.apple_app_ids.get().iter().map(String::as_str),
+            config
+                .android_apps
+                .get()
+                .iter()
+                .map(|app| (app.package(), app.fingerprint())),
+        ),
     };
     // Once nothing else can fail at start, so that a failure leaves no task behind.
     let worker = MailWorker::spawn(waiting, Arc::new(smtp));
@@ -481,7 +501,7 @@ mod tests {
     use barras_adapter_realtime::{ConnectDecision, PortError};
     use barras_adapter_redis::ValkeyUrl;
     use barras_testkit::{ConnectError, WebSocketClient, closed_port};
-    use serde_json::Value;
+    use serde_json::{Value, json};
 
     use super::*;
 
@@ -616,6 +636,10 @@ mod tests {
             "/api/v1/auth/sign-out",
             "/api/v1/me",
             "/api/v1/me/consent",
+            "/api/v1/auth/passkeys/registration/options",
+            "/api/v1/auth/passkeys/registration",
+            "/api/v1/auth/passkeys/sign-in/options",
+            "/api/v1/auth/passkeys/sign-in",
         ] {
             assert!(
                 document["paths"][path].is_object(),
@@ -632,6 +656,47 @@ mod tests {
 
         assert_eq!(consent.status, 503);
         assert_eq!(consent.json()["error"]["code"], "IDENTITY_UNAVAILABLE");
+    }
+
+    #[tokio::test]
+    async fn offline_the_association_files_name_no_app() {
+        let app = build_app(Dependencies::offline().unwrap()).unwrap();
+        let client = TestClient::new(app.http());
+
+        let apple = client.get("/.well-known/apple-app-site-association").await;
+        let android = client.get("/.well-known/assetlinks.json").await;
+
+        assert_eq!(apple.status, 200);
+        assert_eq!(apple.json(), json!({ "webcredentials": { "apps": [] } }));
+        assert_eq!(android.status, 200);
+        assert_eq!(android.json(), json!([]));
+    }
+
+    #[tokio::test]
+    async fn the_association_files_name_the_apps_the_dependencies_hand_in() {
+        let dependencies = Dependencies {
+            association_files: AssociationFiles::new(
+                ["ABCDE12345.co.barras.app"],
+                [("co.barras.app", [0x6d; 32])],
+            ),
+            ..Dependencies::offline().unwrap()
+        };
+        let app = build_app(dependencies).unwrap();
+        let client = TestClient::new(app.http());
+
+        let apple = client.get(AssociationFiles::APPLE_PATH).await;
+        let android = client.get(AssociationFiles::ANDROID_PATH).await;
+
+        assert_eq!(
+            apple.json()["webcredentials"]["apps"],
+            json!(["ABCDE12345.co.barras.app"])
+        );
+        let target = &android.json()[0]["target"];
+        assert_eq!(target["package_name"], "co.barras.app");
+        assert_eq!(
+            target["sha256_cert_fingerprints"],
+            json!([vec!["6D"; 32].join(":")])
+        );
     }
 
     #[tokio::test]

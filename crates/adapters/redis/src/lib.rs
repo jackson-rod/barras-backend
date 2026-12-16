@@ -34,8 +34,8 @@
 //! adapter never logs, displays or returns: its types that hold one have no `Debug` that shows
 //! it.
 //!
-//! Three stores implement the identity module's ports themselves (BAR-14 spec §3.2, §3.9; BAR-16
-//! plan R2):
+//! Four stores implement the identity module's ports themselves (BAR-14 spec §3.2, §3.9; BAR-16
+//! plan R2; BAR-95 plan R1):
 //!
 //! - [`ValkeyCodeChallenges`]: each address's live email code, as its digest, with the attempts it
 //!   has had and the consent version it was asked under, at `barras:auth:code:{address digest}`,
@@ -44,6 +44,9 @@
 //! - [`ValkeyNonces`]: the nonces of the sign-ins with Apple and Google, each kept by its digest at
 //!   `barras:auth:nonce:{nonce digest}` for its lifetime, stored with `SET … NX PX` and spent with
 //!   `DEL`, one command each.
+//! - [`ValkeyCeremonies`]: the passkeys' ceremonies, each kept by its id at
+//!   `barras:auth:ceremony:{ceremony id}` for its lifetime, as JSON, stored with `SET … NX PX` and
+//!   taken with `GETDEL`, one command each.
 //! - [`ValkeySignInLimits`]: the limits on asking for a code and on guessing one, scopes of the
 //!   [`RateLimiter`] keyed by the client's address or by an email address's digest.
 //!
@@ -68,7 +71,7 @@ pub use event_log::{
     Replay, ReplayStart, ResyncReason, StoredEvent, UserEvent,
 };
 pub use fanout::{Fanout, FanoutEvent, Tick, Trend};
-pub use identity::{ValkeyCodeChallenges, ValkeyNonces, ValkeySignInLimits};
+pub use identity::{ValkeyCeremonies, ValkeyCodeChallenges, ValkeyNonces, ValkeySignInLimits};
 pub use latest_values::LatestValues;
 pub use rate_limiter::{InvalidScope, Limit, RateDecision, RateKey, RateLimiter};
 pub use valkey_url::{UrlProblem, ValkeyUrl};

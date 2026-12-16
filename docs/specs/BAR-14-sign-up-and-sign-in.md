@@ -104,7 +104,7 @@ With every account-creating request carrying the consent, no sign-up step of its
 
 ### 3.4 The access token (**Call**; ADR-0038 sets its 15 minutes)
 
-- A JWT signed with Ed25519 (`EdDSA`), header `typ: at+jwt` and the signing key's `kid`. Its claims: `sub` (the user id), `sid` (the session id), `role`, `plan`, `plan_exp` when the plan expires, `iat`, `exp`, and `iss` and `aud`, constants in code that name no domain.
+- A JWT signed with Ed25519 (`EdDSA`), header `typ: at+jwt` and the signing key's `kid`. Its claims: `sub` (the user id), `sid` (the session id), `role`, `plan`, `plan_exp` when the plan expires, `auth_time` (the time its session started, which every refresh keeps; BAR-95 plan, Q2), `iat`, `exp`, and `iss` and `aud`, constants in code that name no domain.
 - It lives 15 minutes. The app treats it, and the refresh token, as opaque: it reads the user, the plan and the expiry from the answers, never from a token.
 - `API_ACCESS_TOKEN_KEYS` is a `Secret` list, separated by commas, of `<kid>:<base64 of the PKCS#8 DER of an Ed25519 key>`. The first key signs; every key verifies. A rotation takes three deploys: add the new key second; move it first; after 15 minutes, remove the old one.
 - jsonwebtoken 12 with its `rust_crypto` backend and no default feature. jsonwebtoken dropped its ring backend in 10.0, and 9.3.1, the last on ring, has CVE-2026-25537, fixed in 10.3.0. The probe of 2026-12-13 built it clean, and ran EdDSA and ES256 round trips from DER keys. The spike of the same day verified RS256 from a key's `n` and `e`, as Apple's and Google's key sets give them, and refused a wrong audience, a wrong issuer, an expired token, a changed payload, another key, `HS256` and `none`.
@@ -155,9 +155,9 @@ With every account-creating request carrying the consent, no sign-up step of its
 - The options answer a ceremony id and WebAuthn's options. The state of the ceremony is kept in Valkey under that id for 5 minutes and taken once, success or failure.
 - `barras.passkeys` keeps each passkey: its user, the credential id, the public key and the counter in the library's record, and its times. Never a biometric (ADR-0038).
 - Recovery is the email code, then a new passkey.
-- The library: webauthn-rs 0.6.3, with no OpenSSL in its tree. It needs the MPL-2.0 exception for five crates, not four: webauthn-rs, webauthn-rs-core, webauthn-rs-proto, webauthn-attestation-ca and crypto-glue, which comes from another repository of the same author (owner question 3). It also brings second majors of base64 (0.21) and thiserror (1.0). Of the others, webauthn_rp carries three advisories with no fix in the majors it takes; passkey-auth is clean, but its first release was 2026-05-13, and three of its versions came out in three days of November. BAR-95's spike checks the tree again before its plan.
-- The relying party is the root domain of the app (ADR-0038), which `API_PASSKEY_RP_ID` names; `API_PASSKEY_ORIGINS` lists the origins the apps send.
-- The association files, `/.well-known/apple-app-site-association` and `/.well-known/assetlinks.json`, are served by `barras-api` through a door of its own, outside `/api/v1`, built in code from `API_APPLE_APP_IDS` and `API_ANDROID_APPS`. A JSON value cannot sit in `.env`, whose rule allows no brace or quote. The root domain must route `/.well-known/` to the API (owner question 6).
+- The library: webauthn-rs 0.6.3, with no OpenSSL in its tree. It needs the MPL-2.0 exception for five crates, not four: webauthn-rs, webauthn-rs-core, webauthn-rs-proto, webauthn-attestation-ca and crypto-glue, which comes from another repository of the same author (owner question 3). It also brings second majors of base64 (0.21), nom, rand_chacha, sha1, synstructure, and thiserror with thiserror-impl (1.0), none with an advisory and none bringing OpenSSL (BAR-95 plan R10). Of the others, webauthn_rp carries three advisories with no fix in the majors it takes; passkey-auth is clean, but its first release was 2026-05-13, and three of its versions came out in three days of November. BAR-95's spike checks the tree again before its plan.
+- The relying party is the root domain of the app (ADR-0038), which `API_PASSKEY_RP_ID` names; `API_PASSKEY_ORIGINS` lists the `https://` origins the apps send, and the Android origins come from `API_ANDROID_APPS` (BAR-95 plan R7).
+- The association files, `/.well-known/apple-app-site-association` and `/.well-known/assetlinks.json`, are served by `barras-api` through a door of its own, outside `/api/v1`, built in code from `API_APPLE_APP_IDS` and `API_ANDROID_APPS`. A JSON value cannot sit in `.env`, whose rule allows no brace or quote. The root domain must route `/.well-known/` to the API, or proxy it there, and the API answers 200 itself: never a redirect, which Apple's fetch and Android's verifier both refuse (owner question 6; BAR-95 plan R9).
 
 ### 3.9 Rate limits (**Call**)
 
@@ -197,10 +197,10 @@ Every route is under `/api/v1`, but the two association files. Every body is a J
 | BAR-15 | `POST /me/consent` | signed in | `Me` | `VALIDATION_FAILED`, `CONSENT_OUTDATED`, the access codes |
 | BAR-16 | `POST /auth/nonce` | public | `{ nonce, expiresAt }` | `RATE_LIMITED`, `SIGN_IN_UNAVAILABLE`, `IDENTITY_UNAVAILABLE` |
 | BAR-16 | `POST /auth/apple`, `POST /auth/google` | public | `SignedIn` | `VALIDATION_FAILED`, `ID_TOKEN_INVALID`, `EMAIL_NOT_VERIFIED`, `CONSENT_OUTDATED`, `RATE_LIMITED`, `SIGN_IN_UNAVAILABLE`, `IDENTITY_UNAVAILABLE` |
-| BAR-95 | `POST /auth/passkeys/registration/options` | signed in | `{ ceremonyId, options }` | `RATE_LIMITED`, `SIGN_IN_UNAVAILABLE`, the access codes |
-| BAR-95 | `POST /auth/passkeys/registration` | signed in | `{ id, createdAt }` | `VALIDATION_FAILED`, `PASSKEY_INVALID`, `PASSKEY_ALREADY_REGISTERED`, `SIGN_IN_UNAVAILABLE`, the access codes |
-| BAR-95 | `POST /auth/passkeys/sign-in/options` | public | `{ ceremonyId, options }` | `RATE_LIMITED`, `SIGN_IN_UNAVAILABLE` |
-| BAR-95 | `POST /auth/passkeys/sign-in` | public | `SignedIn` | `VALIDATION_FAILED`, `PASSKEY_INVALID`, `SIGN_IN_UNAVAILABLE` |
+| BAR-95 | `POST /auth/passkeys/registration/options` | signed in | `{ ceremonyId, options }` | `RECENT_SIGN_IN_REQUIRED`, `PASSKEY_LIMIT_REACHED`, `RATE_LIMITED`, `SIGN_IN_UNAVAILABLE`, `IDENTITY_UNAVAILABLE`, the access codes |
+| BAR-95 | `POST /auth/passkeys/registration` | signed in | `{ id, createdAt }` | `VALIDATION_FAILED`, `RECENT_SIGN_IN_REQUIRED`, `PASSKEY_INVALID`, `PASSKEY_ALREADY_REGISTERED`, `PASSKEY_LIMIT_REACHED`, `SIGN_IN_UNAVAILABLE`, `IDENTITY_UNAVAILABLE`, the access codes |
+| BAR-95 | `POST /auth/passkeys/sign-in/options` | public | `{ ceremonyId, options }` | `RATE_LIMITED`, `SIGN_IN_UNAVAILABLE`, `IDENTITY_UNAVAILABLE` |
+| BAR-95 | `POST /auth/passkeys/sign-in` | public | `SignedIn` | `VALIDATION_FAILED`, `PASSKEY_INVALID`, `SIGN_IN_UNAVAILABLE`, `IDENTITY_UNAVAILABLE` |
 | BAR-95 | `GET /.well-known/apple-app-site-association`, `GET /.well-known/assetlinks.json` | public, outside `/api/v1` | the file, no envelope | none |
 
 "The access codes" are those `ApiRouter::route` adds from the route's access (§3.7). BAR-17 gives `GET /me` and `POST /me/consent` the permissions `account:read` and `account:write`, in place of `Access::signed_in()`, which it removes: every access but `public()` names a permission, so each route marked signed in here, BAR-95's included, names one when its stage builds it (BAR-17 plan, R2).
@@ -217,6 +217,8 @@ Every route is under `/api/v1`, but the two association files. Every body is a J
 | `EMAIL_NOT_VERIFIED` | 403 | The provider does not say the email is verified |
 | `PASSKEY_INVALID` | 401 | A passkey answer that fails, or a ceremony that expired or was used |
 | `PASSKEY_ALREADY_REGISTERED` | 409 | The credential is registered already |
+| `PASSKEY_LIMIT_REACHED` | 409 | The user holds 5 passkeys already, the most one may hold (BAR-95 plan Q1) |
+| `RECENT_SIGN_IN_REQUIRED` | 403 | A passkey's registration from a session that started more than 10 minutes ago: the person signs in again first (BAR-95 plan Q2) |
 | `RATE_LIMITED` | 429 | A limit of §3.9; `Retry-After` says when to try again |
 | `SIGN_IN_UNAVAILABLE` | 503 | Valkey cannot be reached, the email queue is full, or the key set has not loaded |
 | `IDENTITY_UNAVAILABLE` | 503 | Postgres cannot be reached; any identity route can answer it (BAR-15 plan, R2) |
@@ -259,7 +261,7 @@ BAR-15 builds `just new-module <name>`, which creates a module crate that passes
 | `crates/kernel` | 15, 17 | `AppError::retry_after()` (15); `Permission` and what each role grants (17) |
 | `crates/modules/identity` | 15, 16, 17, 95 | New. The domain (email, code, consent, session, refresh token), the ports and the use cases of each ticket; its `README.md` |
 | `crates/adapters/postgres` | 15, 16, 17, 95 | The identity repositories and mappers; the migrations of §3.13 |
-| `crates/adapters/redis` | 15, 16, 95 | The challenges (code, ceremony), each with its Lua script; the nonces, one command each and no script (BAR-16 plan R2); `RateKey` for a digest |
+| `crates/adapters/redis` | 15, 16, 95 | The code's challenge, with its Lua script; the nonces, one command each and no script (BAR-16 plan R2); the passkeys' ceremonies, stored with `SET NX PX` and taken with `GETDEL`, one command each and no script (BAR-95 plan R1); `RateKey` for a digest |
 | `crates/adapters/crypto` | 15, 16, 95 | New. Access tokens, random values, HMAC and SHA-256 (15); ID tokens (16); passkeys (95) |
 | `crates/adapters/providers` | 15, 16 | The SMTP mailer and a user agent per binary (15); the key sets of Apple and Google (16) |
 | `crates/adapters/http` | 15, 17, 95 | The Bearer extractor, `Access::signed_in()` and its 401 codes, `Retry-After` from `retry_after()`, the identity routes and DTOs (15); the guard of permissions and features, and its 403 codes (17); the door of the association files (95) |
@@ -355,7 +357,7 @@ The owner answered on 2026-12-13: each recommendation below is accepted.
 3. **The MPL-2.0 exception for crypto-glue**, the fifth crate of webauthn-rs, from another repository of the same author (§3.8). Recommended: yes, for the five crates alone, recorded in ADR-0041.
 4. **0BSD for quoted_printable alone**, which lettre's message builder brings. 0BSD is more permissive than MIT. Recommended: yes, so that the message's headers and encoding come from a library. The other choice, writing each message by hand and sending it with lettre's `send_raw`, also worked in the spike, with no exception and five crates fewer.
 5. **Spanish text in this repository**: the email's and the consent's, the only texts the backend shows a person. Recommended: yes, as an exception that ADR-0039 records to the rule that everything here is in English (ADR-0018).
-6. **The domain of the passkeys.** The relying party is the root domain, and the API lives on a subdomain. Recommended: `barras-api` serves the two association files, and the root domain points `/.well-known/` to it; a website, if one comes, forwards that path. This can wait for BAR-95, as long as BAR-13 keeps it in mind.
+6. **The domain of the passkeys.** The relying party is the root domain, and the API lives on a subdomain. Recommended: `barras-api` serves the two association files, and the root domain routes `/.well-known/` to it, or proxies it there; a website, if one comes, proxies that path. Never a redirect: Apple fetches the files with no redirect, and Android's verifier refuses a 301 or a 302 (BAR-95 plan R9). This can wait for BAR-95, as long as BAR-13 keeps it in mind.
 
 ## 10. Left to the plan
 

@@ -1,23 +1,27 @@
 //! The identity module's stores against a real Valkey, in a container of each test's own: the
 //! email codes' challenges, weighed, counted and spent one guess at a time however many arrive
-//! at once; the limits on asking for a code and on guessing one, on Valkey's clock; and the
-//! nonces, each spent once however many sign-ins race for it (BAR-14 spec §3.2, §3.9, §3.10;
-//! BAR-15 plan, task 10; BAR-16 plan, task 3).
+//! at once; the limits on asking for a code and on guessing one, on Valkey's clock; the nonces,
+//! each spent once however many sign-ins race for it; and the passkeys' ceremonies, each taken
+//! once however many finishes race for it (BAR-14 spec §3.2, §3.9, §3.10; BAR-15 plan, task 10;
+//! BAR-16 plan, task 3; BAR-95 plan, task 6).
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)] // an integration test: a step that fails must fail the test
 
 use std::net::IpAddr;
 use std::time::{Duration as StdDuration, Instant};
 
 use barras_adapter_redis::{
-    Valkey, ValkeyCodeChallenges, ValkeyNonces, ValkeySignInLimits, ValkeyUrl,
+    Valkey, ValkeyCeremonies, ValkeyCodeChallenges, ValkeyNonces, ValkeySignInLimits, ValkeyUrl,
+};
+use barras_identity::domain::ceremony::{
+    CEREMONY_LIFETIME, Ceremony, CeremonyId, CeremonyKind, PasskeyState,
 };
 use barras_identity::domain::code::{Code, Guesses};
 use barras_identity::domain::consent::ConsentVersion;
 use barras_identity::domain::digests::{AddressDigest, CodeDigest, NonceDigest};
 use barras_identity::domain::errors::IdentityError;
 use barras_identity::domain::nonce::Nonce;
-use barras_identity::ports::{Attempt, CodeChallenges, NonceStore, SignInLimits};
-use barras_kernel::AppError;
+use barras_identity::ports::{Attempt, CeremonyStore, CodeChallenges, NonceStore, SignInLimits};
+use barras_kernel::{AppError, UserId};
 use barras_testkit::{ValkeyContainer, closed_port};
 use time::Duration;
 use tokio::task::JoinSet;
@@ -577,6 +581,200 @@ async fn a_paused_valkey_answers_sign_in_unavailable_within_a_second() {
     container.unpause().await;
 
     for error in [stored.unwrap_err(), consumed.unwrap_err()] {
+        assert_eq!(error.code(), "SIGN_IN_UNAVAILABLE");
+        assert!(std::error::Error::source(&error).is_some());
+    }
+    assert!(elapsed < SECOND_AND_MARGIN, "{elapsed:?}");
+}
+
+fn ceremony_id(letter: char) -> CeremonyId {
+    CeremonyId::parse(&letter.to_string().repeat(43)).unwrap()
+}
+
+fn ceremony_key(letter: char) -> String {
+    format!("barras:auth:ceremony:{}", letter.to_string().repeat(43))
+}
+
+fn ceremony(kind: CeremonyKind, state: &str) -> Ceremony {
+    Ceremony {
+        kind,
+        state: PasskeyState::new(state.to_owned()).unwrap(),
+    }
+}
+
+fn sign_in() -> Ceremony {
+    ceremony(CeremonyKind::SignIn, r#"{"challenge":"sign-in"}"#)
+}
+
+/// `count` takes of `id`, sent at once.
+async fn takes_at_once(
+    ceremonies: &ValkeyCeremonies,
+    id: CeremonyId,
+    count: usize,
+) -> Vec<Option<Ceremony>> {
+    let mut takes = JoinSet::new();
+    for _ in 0..count {
+        let (ceremonies, id) = (ceremonies.clone(), id.clone());
+        takes.spawn(async move { ceremonies.take(&id).await.unwrap() });
+    }
+    takes.join_all().await
+}
+
+#[tokio::test]
+async fn a_stored_ceremony_of_either_kind_is_taken_once() {
+    let container = ValkeyContainer::start().await;
+    let ceremonies = client(&container).ceremonies();
+    let registration = ceremony(
+        CeremonyKind::Registration(UserId::generate()),
+        r#"{"challenge":"registration"}"#,
+    );
+    let (registering, signing_in) = (ceremony_id('r'), ceremony_id('s'));
+    ceremonies
+        .store(&registering, &registration, CEREMONY_LIFETIME)
+        .await
+        .unwrap();
+    ceremonies
+        .store(&signing_in, &sign_in(), CEREMONY_LIFETIME)
+        .await
+        .unwrap();
+
+    assert_eq!(
+        ceremonies.take(&registering).await.unwrap(),
+        Some(registration)
+    );
+    assert_eq!(ceremonies.take(&signing_in).await.unwrap(), Some(sign_in()));
+    assert_eq!(ceremonies.take(&registering).await.unwrap(), None);
+    assert_eq!(ceremonies.take(&signing_in).await.unwrap(), None);
+    assert_eq!(container.cli(&["KEYS", "*"]), "");
+}
+
+#[tokio::test]
+async fn a_ceremony_is_kept_by_its_id_for_five_minutes() {
+    let container = ValkeyContainer::start().await;
+    let ceremonies = client(&container).ceremonies();
+
+    ceremonies
+        .store(&ceremony_id('c'), &sign_in(), CEREMONY_LIFETIME)
+        .await
+        .unwrap();
+
+    let key = ceremony_key('c');
+    assert_eq!(container.cli(&["KEYS", "*"]), key);
+    let ttl: u64 = container.cli(&["PTTL", &key]).parse().unwrap();
+    assert!(ttl > 290_000 && ttl <= 300_000, "{ttl}");
+}
+
+#[tokio::test]
+async fn a_ceremony_past_its_lifetime_is_not_taken() {
+    let container = ValkeyContainer::start().await;
+    let ceremonies = client(&container).ceremonies();
+    ceremonies
+        .store(&ceremony_id('e'), &sign_in(), Duration::milliseconds(100))
+        .await
+        .unwrap();
+    ceremonies
+        .store(&ceremony_id('l'), &sign_in(), CEREMONY_LIFETIME)
+        .await
+        .unwrap();
+
+    tokio::time::sleep(StdDuration::from_millis(200)).await;
+
+    assert_eq!(ceremonies.take(&ceremony_id('e')).await.unwrap(), None);
+    assert_eq!(
+        ceremonies.take(&ceremony_id('l')).await.unwrap(),
+        Some(sign_in())
+    );
+}
+
+#[tokio::test]
+async fn a_ceremony_taken_twenty_times_at_once_is_taken_once() {
+    let container = ValkeyContainer::start().await;
+    let ceremonies = client(&container).ceremonies();
+    ceremonies
+        .store(&ceremony_id('c'), &sign_in(), CEREMONY_LIFETIME)
+        .await
+        .unwrap();
+
+    let taken = takes_at_once(&ceremonies, ceremony_id('c'), 20).await;
+
+    assert_eq!(taken.iter().flatten().count(), 1, "{taken:?}");
+}
+
+#[tokio::test]
+async fn a_ceremony_id_held_already_is_refused_and_the_first_ceremony_stays() {
+    // Two draws of 32 random bytes that meet within five minutes mean the random source failed.
+    let container = ValkeyContainer::start().await;
+    let ceremonies = client(&container).ceremonies();
+    let other = ceremony(
+        CeremonyKind::Registration(UserId::generate()),
+        r#"{"challenge":"other"}"#,
+    );
+    ceremonies
+        .store(&ceremony_id('c'), &sign_in(), CEREMONY_LIFETIME)
+        .await
+        .unwrap();
+
+    let error = ceremonies
+        .store(&ceremony_id('c'), &other, Duration::hours(1))
+        .await
+        .unwrap_err();
+
+    assert_eq!(error.code(), "SIGN_IN_UNAVAILABLE");
+    assert!(std::error::Error::source(&error).is_some());
+    let ttl: u64 = container
+        .cli(&["PTTL", &ceremony_key('c')])
+        .parse()
+        .unwrap();
+    assert!(ttl <= 300_000, "{ttl}");
+    assert_eq!(
+        ceremonies.take(&ceremony_id('c')).await.unwrap(),
+        Some(sign_in())
+    );
+}
+
+#[tokio::test]
+async fn a_value_that_is_not_a_ceremony_answers_sign_in_unavailable_and_is_spent() {
+    let container = ValkeyContainer::start().await;
+    let ceremonies = client(&container).ceremonies();
+
+    // Each value carries a mark that no sentence of the adapter holds, so that a quote shows.
+    for (letter, value) in [
+        ('j', "plain-text-zq"),
+        ('k', r#"{"kind":"login-zq","state":"held-zq"}"#),
+    ] {
+        container.cli(&["SET", &ceremony_key(letter), value]);
+
+        let error = ceremonies.take(&ceremony_id(letter)).await.unwrap_err();
+
+        assert_eq!(error.code(), "SIGN_IN_UNAVAILABLE");
+        let source = std::error::Error::source(&error).unwrap();
+        let told = format!("{error} {source} {source:?}");
+        assert!(!told.contains("zq"), "{told}");
+    }
+    assert_eq!(container.cli(&["KEYS", "*"]), "");
+}
+
+#[tokio::test]
+async fn a_paused_valkey_answers_sign_in_unavailable_to_a_ceremony_within_a_second() {
+    let container = ValkeyContainer::start().await;
+    let ceremonies = client(&container).ceremonies();
+    let (held, new, ceremony) = (ceremony_id('h'), ceremony_id('n'), sign_in());
+    // The client connects on its first command, so the pause freezes a connection that is up.
+    ceremonies
+        .store(&held, &ceremony, CEREMONY_LIFETIME)
+        .await
+        .unwrap();
+
+    container.pause().await;
+    let started = Instant::now();
+    let (stored, taken) = tokio::join!(
+        ceremonies.store(&new, &ceremony, CEREMONY_LIFETIME),
+        ceremonies.take(&held),
+    );
+    let elapsed = started.elapsed();
+    container.unpause().await;
+
+    for error in [stored.unwrap_err(), taken.unwrap_err()] {
         assert_eq!(error.code(), "SIGN_IN_UNAVAILABLE");
         assert!(std::error::Error::source(&error).is_some());
     }

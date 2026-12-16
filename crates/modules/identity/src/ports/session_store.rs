@@ -8,10 +8,13 @@ use crate::domain::digests::TokenHash;
 use crate::domain::errors::IdentityError;
 use crate::domain::session::{SessionId, SessionLifetimes};
 
-/// A rotation that went through: the session it kept alive, and its account as it stands.
+/// A rotation that went through: the session it kept alive, when it started, and its account as
+/// it stands.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Rotated {
     pub session: SessionId,
+    /// The session's start, its sign-in, which no rotation moves.
+    pub created_at: OffsetDateTime,
     pub account: Account,
 }
 

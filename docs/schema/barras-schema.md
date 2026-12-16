@@ -51,7 +51,7 @@ The permissions each role grants, as `Role::permissions` names them: the role an
 
 ### passkeys
 
-Each passkey: its user, the credential id, the public key and its counter, and its times. Never a biometric (ADR-0038) (BAR-95).
+Each passkey: the id; its user, who is also its user handle; the credential id, from 1 to 1023 bytes, unique, by which a sign-in finds it; the record the passkey library keeps of it, its public key and its counter among them, as a JSON object in `jsonb`; the time of its registration, and of its latest sign-in, null until the first. A user holds at most 5. Never a biometric (ADR-0038) (BAR-95).
 
 ## settings
 

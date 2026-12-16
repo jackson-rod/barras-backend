@@ -5,7 +5,7 @@
 use std::net::SocketAddr;
 use std::num::NonZeroU32;
 
-use barras_adapter_crypto::{AccessTokenKeys, HmacKey};
+use barras_adapter_crypto::{AccessTokenKeys, HmacKey, RelyingParty, RelyingPartyError};
 use barras_adapter_http::ProxyHops;
 use barras_adapter_postgres::DatabaseUrl;
 use barras_adapter_providers::{KeySetUrl, SmtpUrl};
@@ -30,6 +30,10 @@ const API_APPLE_AUDIENCES: &str = "API_APPLE_AUDIENCES";
 const API_GOOGLE_AUDIENCES: &str = "API_GOOGLE_AUDIENCES";
 const API_APPLE_KEYS_URL: &str = "API_APPLE_KEYS_URL";
 const API_GOOGLE_KEYS_URL: &str = "API_GOOGLE_KEYS_URL";
+const API_PASSKEY_RP_ID: &str = "API_PASSKEY_RP_ID";
+const API_PASSKEY_ORIGINS: &str = "API_PASSKEY_ORIGINS";
+const API_ANDROID_APPS: &str = "API_ANDROID_APPS";
+const API_APPLE_APP_IDS: &str = "API_APPLE_APP_IDS";
 
 /// The SHA-256 of the public key of `.env.example`'s `API_ACCESS_TOKEN_KEYS`: that key is public,
 /// so outside `local` it is refused (BAR-14 spec §3.4). A test keeps the two in step.
@@ -89,6 +93,13 @@ pub struct ApiConfig {
     pub apple_keys_url: KeySetUrlValue,
     /// Where Google publishes the keys that sign its ID tokens.
     pub google_keys_url: KeySetUrlValue,
+    /// The relying party of the passkeys: its id, the origins the apps send, and an Android origin
+    /// for each of `android_apps` (BAR-95 plan R7).
+    pub relying_party: RelyingParty,
+    /// The Android apps that may use the passkeys, which `assetlinks.json` names.
+    pub android_apps: AndroidAppsValue,
+    /// The iOS apps that may use the passkeys, which `apple-app-site-association` names.
+    pub apple_app_ids: AppleAppIdsValue,
 }
 
 impl ApiConfig {
@@ -111,6 +122,10 @@ impl ApiConfig {
         API_GOOGLE_AUDIENCES,
         API_APPLE_KEYS_URL,
         API_GOOGLE_KEYS_URL,
+        API_PASSKEY_RP_ID,
+        API_PASSKEY_ORIGINS,
+        API_ANDROID_APPS,
+        API_APPLE_APP_IDS,
     ];
 
     /// The configuration `env` holds, or every variable that is missing or not valid, at once.
@@ -152,6 +167,17 @@ impl ApiConfig {
         let google_audiences = env.required(API_GOOGLE_AUDIENCES);
         let apple_keys_url = env.required(API_APPLE_KEYS_URL);
         let google_keys_url = env.required(API_GOOGLE_KEYS_URL);
+        let relying_party_id = env.required(API_PASSKEY_RP_ID);
+        let passkey_origins = env.required(API_PASSKEY_ORIGINS);
+        let android_apps = env.required(API_ANDROID_APPS);
+        // Built before the next read, so that a refusal follows the names it refuses.
+        let relying_party = relying_party(
+            &mut env,
+            relying_party_id,
+            passkey_origins,
+            android_apps.as_ref(),
+        );
+        let apple_app_ids = env.required(API_APPLE_APP_IDS);
         let config = (|| {
             Some(Self {
                 env: app_env?,
@@ -171,6 +197,9 @@ impl ApiConfig {
                 google_audiences: google_audiences?,
                 apple_keys_url: apple_keys_url?,
                 google_keys_url: google_keys_url?,
+                relying_party: relying_party?,
+                android_apps: android_apps?,
+                apple_app_ids: apple_app_ids?,
             })
         })();
         env.finish(config)
@@ -194,6 +223,36 @@ fn refuse_the_example<T>(
         return None;
     }
     Some(value)
+}
+
+/// The relying party the passkeys' library builds from its id, its origins and the Android apps'
+/// fingerprints. When the library refuses it, the variable it names is recorded as not valid
+/// (BAR-95 plan R7). While one of the three is missing or not valid, it is named already.
+fn relying_party(
+    env: &mut Environment,
+    id: Option<RelyingPartyIdValue>,
+    origins: Option<PasskeyOriginsValue>,
+    android_apps: Option<&AndroidAppsValue>,
+) -> Option<RelyingParty> {
+    let (id, origins, android_apps) = (id?, origins?, android_apps?);
+    let fingerprints: Vec<[u8; 32]> = android_apps.0.iter().map(|app| app.fingerprint).collect();
+    match RelyingParty::new(&id.0, &origins.0, &fingerprints) {
+        Ok(relying_party) => Some(relying_party),
+        Err(error) => {
+            let (name, expected) = refused_under(error);
+            env.refuse(name, expected);
+            None
+        }
+    }
+}
+
+/// The variable a refusal of the library names: an origin outside the relying party is the
+/// origins', any other refusal the relying party's own.
+fn refused_under(error: RelyingPartyError) -> (&'static str, &'static str) {
+    match error {
+        RelyingPartyError::Origin => (API_PASSKEY_ORIGINS, PasskeyOriginsValue::EXPECTED),
+        RelyingPartyError::Id => (API_PASSKEY_RP_ID, RelyingPartyIdValue::EXPECTED),
+    }
 }
 
 /// What `barras-api migrate` reads: the primary database alone, so that a deploy step needs no
@@ -416,6 +475,182 @@ fn is_audience(text: &str) -> bool {
             .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-'))
 }
 
+/// The relying party's id, the domain every passkey is bound to: a lower-case DNS name, never an IP
+/// address, which the library would take as a name (BAR-95 plan R7).
+#[derive(Debug)]
+pub struct RelyingPartyIdValue(String);
+
+impl FromEnvValue for RelyingPartyIdValue {
+    const EXPECTED: &'static str = "a lower-case DNS name of 1 to 253 characters, without a scheme \
+                                    or a port: labels of 1 to 63 characters of a-z 0-9 -, neither \
+                                    starting nor ending with -, the last starting with a letter, \
+                                    so that it is no IP address";
+
+    fn from_env_value(raw: &str) -> Option<Self> {
+        is_dns_name(raw).then(|| Self(raw.to_owned()))
+    }
+}
+
+/// Whether `text` is a name by the rule of [`RelyingPartyIdValue`]. A last label that starts with
+/// a letter is no number, so no URL parser reads the name as an IPv4 address. An empty text is
+/// one empty label, which [`is_dns_label`] refuses.
+fn is_dns_name(text: &str) -> bool {
+    text.len() <= 253
+        && text.split('.').all(is_dns_label)
+        && text
+            .rsplit('.')
+            .next()
+            .is_some_and(|last| last.starts_with(|first: char| first.is_ascii_lowercase()))
+}
+
+fn is_dns_label(label: &str) -> bool {
+    (1..=63).contains(&label.len())
+        && !label.starts_with('-')
+        && !label.ends_with('-')
+        && label
+            .bytes()
+            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
+}
+
+/// The `https://` origins the apps send, in the order given. The Android apps' origins are not
+/// among them: they come from [`AndroidAppsValue`] (BAR-95 plan R7).
+#[derive(Debug)]
+pub struct PasskeyOriginsValue(Vec<String>);
+
+impl FromEnvValue for PasskeyOriginsValue {
+    const EXPECTED: &'static str = "one or more https://<host> separated by commas, each host \
+                                    API_PASSKEY_RP_ID or a name under it, by the same rule, \
+                                    without a port, a path, a query string or a fragment";
+
+    fn from_env_value(raw: &str) -> Option<Self> {
+        raw.split(',')
+            .map(|origin| {
+                let host = origin.strip_prefix("https://")?;
+                is_dns_name(host).then(|| origin.to_owned())
+            })
+            .collect::<Option<_>>()
+            .map(Self)
+    }
+}
+
+/// The iOS apps that may use the passkeys, each `<team id>.<bundle id>`, in the order given.
+#[derive(Debug)]
+pub struct AppleAppIdsValue(Vec<String>);
+
+impl AppleAppIdsValue {
+    /// The app ids, in the order given.
+    pub fn get(&self) -> &[String] {
+        &self.0
+    }
+}
+
+impl FromEnvValue for AppleAppIdsValue {
+    const EXPECTED: &'static str = "one or more <team id>.<bundle id> separated by commas, the \
+                                    team id 10 characters of A-Z 0-9 and the bundle id 1 to 155 \
+                                    characters of A-Z a-z 0-9 . -";
+
+    fn from_env_value(raw: &str) -> Option<Self> {
+        raw.split(',')
+            .map(|app_id| is_apple_app_id(app_id).then(|| app_id.to_owned()))
+            .collect::<Option<_>>()
+            .map(Self)
+    }
+}
+
+fn is_apple_app_id(text: &str) -> bool {
+    text.split_once('.').is_some_and(|(team, bundle)| {
+        team.len() == 10
+            && team
+                .bytes()
+                .all(|byte| byte.is_ascii_uppercase() || byte.is_ascii_digit())
+            && (1..=155).contains(&bundle.len())
+            && bundle
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'-'))
+    })
+}
+
+/// The Android apps that may use the passkeys, in the order given. A package signed by two
+/// certificates is listed twice.
+#[derive(Debug)]
+pub struct AndroidAppsValue(Vec<AndroidApp>);
+
+impl AndroidAppsValue {
+    /// The apps, in the order given.
+    pub fn get(&self) -> &[AndroidApp] {
+        &self.0
+    }
+}
+
+impl FromEnvValue for AndroidAppsValue {
+    const EXPECTED: &'static str = "one or more <package>@<fingerprint> separated by commas, the \
+                                    package two or more segments joined by ., each a letter then \
+                                    letters, digits or _, at most 255 characters, and the \
+                                    fingerprint the SHA-256 of its signing certificate, 32 pairs \
+                                    of hex digits joined by :";
+
+    fn from_env_value(raw: &str) -> Option<Self> {
+        raw.split(',')
+            .map(AndroidApp::parse)
+            .collect::<Option<_>>()
+            .map(Self)
+    }
+}
+
+/// An Android app: its package, and the SHA-256 of the certificate that signs it.
+#[derive(Debug)]
+pub struct AndroidApp {
+    package: String,
+    fingerprint: [u8; 32],
+}
+
+impl AndroidApp {
+    /// `<package>@<fingerprint>`, or `None`.
+    fn parse(text: &str) -> Option<Self> {
+        let (package, fingerprint) = text.split_once('@')?;
+        Some(Self {
+            package: is_android_package(package).then(|| package.to_owned())?,
+            fingerprint: parse_fingerprint(fingerprint)?,
+        })
+    }
+
+    /// The package, as given.
+    pub fn package(&self) -> &str {
+        &self.package
+    }
+
+    /// The SHA-256 of the signing certificate.
+    pub fn fingerprint(&self) -> [u8; 32] {
+        self.fingerprint
+    }
+}
+
+fn is_android_package(text: &str) -> bool {
+    text.len() <= 255 && text.split('.').count() >= 2 && text.split('.').all(is_package_segment)
+}
+
+fn is_package_segment(segment: &str) -> bool {
+    let mut bytes = segment.bytes();
+    bytes
+        .next()
+        .is_some_and(|first| first.is_ascii_alphabetic())
+        && bytes.all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
+}
+
+/// 32 pairs of hex digits joined by `:`, in either case, as the bytes they stand for.
+fn parse_fingerprint(text: &str) -> Option<[u8; 32]> {
+    let bytes: Vec<u8> = text.split(':').map(parse_hex_pair).collect::<Option<_>>()?;
+    bytes.try_into().ok()
+}
+
+fn parse_hex_pair(pair: &str) -> Option<u8> {
+    // Hex digits alone: from_str_radix takes a leading `+` too.
+    if pair.len() != 2 || !pair.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return None;
+    }
+    u8::from_str_radix(pair, 16).ok()
+}
+
 /// Where a provider publishes the keys of its ID tokens, read from a variable as the providers
 /// adapter's rule accepts it (ADR-0035). It is no secret, and shows its host alone all the same.
 #[derive(Debug)]
@@ -473,6 +708,20 @@ mod tests {
     /// What the tests keep secret; no output may show it.
     const PASSWORD: &str = "hunter2-secret";
 
+    /// A signing certificate's SHA-256 whose every byte is its index, in either case.
+    const FINGERPRINT: &str = "00:01:02:03:04:05:06:07:08:09:0a:0b:0c:0d:0e:0f:\
+                               10:11:12:13:14:15:16:17:18:19:1A:1B:1C:1D:1E:1F";
+
+    /// The bytes of [`FINGERPRINT`].
+    fn fingerprint() -> [u8; 32] {
+        std::array::from_fn(|index| u8::try_from(index).unwrap())
+    }
+
+    /// A fingerprint of `pairs` pairs of `pair`, joined by `:`.
+    fn fingerprint_of(pair: &str, pairs: usize) -> String {
+        vec![pair; pairs].join(":")
+    }
+
     fn summary(error: &ConfigError) -> Vec<(&'static str, ProblemKind)> {
         error
             .problems()
@@ -514,6 +763,7 @@ mod tests {
         let valkey = valkey_url("valkey.example:6379");
         let keys = TestKeys::generate();
         let smtp = format!("smtps://barras:{PASSWORD}@smtp.example");
+        let android_app = format!("co.barras.app@{FINGERPRINT}");
         let valid = [
             ("APP_ENV", "staging"),
             ("LOG_LEVEL", "warn"),
@@ -535,6 +785,13 @@ mod tests {
                 "API_GOOGLE_KEYS_URL",
                 "https://www.googleapis.com/oauth2/v3/certs",
             ),
+            ("API_PASSKEY_RP_ID", "barras.example"),
+            (
+                "API_PASSKEY_ORIGINS",
+                "https://barras.example,https://app.barras.example",
+            ),
+            ("API_ANDROID_APPS", android_app.as_str()),
+            ("API_APPLE_APP_IDS", "ABCDE12345.co.barras.app"),
         ];
         valid
             .iter()
@@ -573,6 +830,23 @@ mod tests {
             config.google_keys_url.get().url().as_str(),
             "https://www.googleapis.com/oauth2/v3/certs"
         );
+        assert_eq!(
+            format!("{:?}", config.relying_party),
+            r#"RelyingParty { id: "barras.example", .. }"#
+        );
+        assert_eq!(
+            android_apps(&config.android_apps),
+            [("co.barras.app", fingerprint())]
+        );
+        assert_eq!(config.apple_app_ids.get(), ["ABCDE12345.co.barras.app"]);
+    }
+
+    /// Each app's package and fingerprint, in their order.
+    fn android_apps(apps: &AndroidAppsValue) -> Vec<(&str, [u8; 32])> {
+        apps.get()
+            .iter()
+            .map(|app| (app.package(), app.fingerprint()))
+            .collect()
     }
 
     #[test]
@@ -625,6 +899,10 @@ mod tests {
                 "API_GOOGLE_AUDIENCES",
                 "API_APPLE_KEYS_URL",
                 "API_GOOGLE_KEYS_URL",
+                "API_PASSKEY_RP_ID",
+                "API_PASSKEY_ORIGINS",
+                "API_ANDROID_APPS",
+                "API_APPLE_APP_IDS",
             ]
         );
     }
@@ -873,6 +1151,250 @@ mod tests {
                 KeySetUrlValue::from_env_value(accepted).is_some(),
                 "{accepted}"
             );
+        }
+    }
+
+    const RP_ID_REFUSED: &str = "API_PASSKEY_RP_ID is not valid: expected a lower-case DNS name \
+                                 of 1 to 253 characters, without a scheme or a port: labels of 1 \
+                                 to 63 characters of a-z 0-9 -, neither starting nor ending with \
+                                 -, the last starting with a letter, so that it is no IP address";
+
+    const ORIGINS_REFUSED: &str = "API_PASSKEY_ORIGINS is not valid: expected one or more \
+                                   https://<host> separated by commas, each host API_PASSKEY_RP_ID \
+                                   or a name under it, by the same rule, without a port, a path, a \
+                                   query string or a fragment";
+
+    #[test]
+    fn a_relying_party_that_breaks_its_rule_is_named() {
+        let long_label = format!("{}.example", "a".repeat(64));
+        let long_name = format!("{}examples", "a.".repeat(123));
+        for refused in [
+            "https://barras.example",
+            "barras.example:443",
+            "Barras.example",
+            "-barras.example",
+            "barras-.example",
+            "barras.example-",
+            "127.0.0.1",
+            "barras.0x7f",
+            "[::1]",
+            "barras..example",
+            ".barras.example",
+            "barras.example.",
+            "barras_app.example",
+            "barras.café",
+            long_label.as_str(),
+            long_name.as_str(),
+        ] {
+            let error =
+                ApiConfig::from_env(environment(&[("API_PASSKEY_RP_ID", refused)])).unwrap_err();
+
+            assert_eq!(error.to_string(), RP_ID_REFUSED, "{refused}");
+        }
+    }
+
+    #[test]
+    fn a_relying_party_is_a_dns_name_localhost_among_them() {
+        let longest_label = format!("{}.example", "a".repeat(63));
+        let longest_name = format!("{}example", "a.".repeat(123));
+        for accepted in [
+            "localhost",
+            "barras.example",
+            "api.staging.barras.example",
+            "a-1.2b.example",
+            "xn--bcher-kva.example",
+            longest_label.as_str(),
+            longest_name.as_str(),
+        ] {
+            let origin = format!("https://{accepted}");
+            let env = environment(&[
+                ("API_PASSKEY_RP_ID", accepted),
+                ("API_PASSKEY_ORIGINS", &origin),
+            ]);
+
+            let config = ApiConfig::from_env(env).unwrap();
+
+            assert_eq!(
+                format!("{:?}", config.relying_party),
+                format!("RelyingParty {{ id: {accepted:?}, .. }}")
+            );
+        }
+    }
+
+    #[test]
+    fn an_origin_list_that_breaks_its_rule_is_named() {
+        for refused in [
+            "http://barras.example",
+            "https://barras.example:443",
+            "https://barras.example/",
+            "https://barras.example/sign-in",
+            "https://barras.example?app=ios",
+            "https://barras.example#app",
+            "https://app@barras.example",
+            "https://Barras.example",
+            "https://127.0.0.1",
+            "https://",
+            "barras.example",
+            ",",
+            "https://barras.example,",
+            "https://barras.example, https://app.barras.example",
+        ] {
+            let error =
+                ApiConfig::from_env(environment(&[("API_PASSKEY_ORIGINS", refused)])).unwrap_err();
+
+            assert_eq!(error.to_string(), ORIGINS_REFUSED, "{refused}");
+        }
+    }
+
+    #[test]
+    fn an_origin_outside_the_relying_party_is_named_under_the_origins() {
+        for refused in [
+            "https://other.example",
+            "https://notbarras.example",
+            "https://example",
+            "https://barras.example.other",
+            "https://barras.example,https://other.example",
+        ] {
+            let error =
+                ApiConfig::from_env(environment(&[("API_PASSKEY_ORIGINS", refused)])).unwrap_err();
+
+            assert_eq!(error.to_string(), ORIGINS_REFUSED, "{refused}");
+        }
+    }
+
+    #[test]
+    fn each_refusal_of_the_library_is_named_under_its_variable() {
+        assert_eq!(
+            refused_under(RelyingPartyError::Origin),
+            (API_PASSKEY_ORIGINS, PasskeyOriginsValue::EXPECTED)
+        );
+        assert_eq!(
+            refused_under(RelyingPartyError::Id),
+            (API_PASSKEY_RP_ID, RelyingPartyIdValue::EXPECTED)
+        );
+    }
+
+    #[test]
+    fn an_apple_app_list_that_breaks_its_rule_is_named() {
+        let long_bundle = format!("ABCDE12345.{}", "a".repeat(156));
+        for refused in [
+            "ABCDE1234.co.barras.app",
+            "ABCDE123456.co.barras.app",
+            "abcde12345.co.barras.app",
+            "ABCDE12345",
+            "ABCDE12345.",
+            "ABCDE12345.co_barras.app",
+            "ABCDE12345.co.barras.app,",
+            "ABCDE12345.co.barras.app, ABCDE12345.co.barras.web",
+            long_bundle.as_str(),
+        ] {
+            let error =
+                ApiConfig::from_env(environment(&[("API_APPLE_APP_IDS", refused)])).unwrap_err();
+
+            assert_eq!(
+                error.to_string(),
+                "API_APPLE_APP_IDS is not valid: expected one or more <team id>.<bundle id> \
+                 separated by commas, the team id 10 characters of A-Z 0-9 and the bundle id 1 to \
+                 155 characters of A-Z a-z 0-9 . -",
+                "{refused}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_apple_app_list_is_its_ids_in_their_order() {
+        let longest = format!("ABCDE12345.{}", "a".repeat(155));
+        let placeholder = example("API_APPLE_APP_IDS");
+        for (accepted, ids) in [
+            (placeholder.as_str(), vec![placeholder.as_str()]),
+            ("0000000000.placeholder", vec!["0000000000.placeholder"]),
+            (
+                "ABCDE12345.co.barras.app,0123456789.Co.Barras-Web",
+                vec!["ABCDE12345.co.barras.app", "0123456789.Co.Barras-Web"],
+            ),
+            (longest.as_str(), vec![longest.as_str()]),
+        ] {
+            let env = environment(&[("API_APPLE_APP_IDS", accepted)]);
+
+            let config = ApiConfig::from_env(env).unwrap();
+
+            assert_eq!(config.apple_app_ids.get(), ids, "{accepted}");
+        }
+    }
+
+    #[test]
+    fn an_android_app_list_that_breaks_its_rule_is_named() {
+        let long_package = format!("co.{}@{FINGERPRINT}", "a".repeat(253));
+        let refused_fingerprints = [
+            fingerprint_of("00", 31),
+            fingerprint_of("00", 33),
+            format!("{}:GG", fingerprint_of("00", 31)),
+            format!("{}:+A", fingerprint_of("00", 31)),
+            format!("{}:0", fingerprint_of("00", 31)),
+            format!("{}:", fingerprint_of("00", 32)),
+            "00".repeat(32),
+        ];
+        let refused_apps = refused_fingerprints
+            .iter()
+            .map(|refused| format!("co.barras.app@{refused}"))
+            .chain([
+                format!("barras@{FINGERPRINT}"),
+                format!("co.1barras@{FINGERPRINT}"),
+                format!("co._barras@{FINGERPRINT}"),
+                format!("co..barras@{FINGERPRINT}"),
+                format!("co.barras-app@{FINGERPRINT}"),
+                format!("co.barrás@{FINGERPRINT}"),
+                "co.barras.app".to_owned(),
+                format!("co.barras.app@{FINGERPRINT},"),
+                long_package,
+            ]);
+        for refused in refused_apps {
+            let error =
+                ApiConfig::from_env(environment(&[("API_ANDROID_APPS", &refused)])).unwrap_err();
+
+            assert_eq!(
+                error.to_string(),
+                "API_ANDROID_APPS is not valid: expected one or more <package>@<fingerprint> \
+                 separated by commas, the package two or more segments joined by ., each a letter \
+                 then letters, digits or _, at most 255 characters, and the fingerprint the \
+                 SHA-256 of its signing certificate, 32 pairs of hex digits joined by :",
+                "{refused}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_android_app_list_is_its_apps_in_their_order() {
+        let zeros = fingerprint_of("00", 32);
+        let ones = fingerprint_of("Ff", 32);
+        let longest = format!("co.{}", "a".repeat(252));
+        for (accepted, apps) in [
+            (
+                example("API_ANDROID_APPS"),
+                vec![("co.barras.app", [0; 32])],
+            ),
+            (
+                format!("placeholder.app@{zeros}"),
+                vec![("placeholder.app", [0; 32])],
+            ),
+            (
+                format!("co.barras.app@{FINGERPRINT},co.barras.app@{ones},Co.B_2.x9@{zeros}"),
+                vec![
+                    ("co.barras.app", fingerprint()),
+                    ("co.barras.app", [0xff; 32]),
+                    ("Co.B_2.x9", [0; 32]),
+                ],
+            ),
+            (
+                format!("{longest}@{zeros}"),
+                vec![(longest.as_str(), [0; 32])],
+            ),
+        ] {
+            let env = environment(&[("API_ANDROID_APPS", &accepted)]);
+
+            let config = ApiConfig::from_env(env).unwrap();
+
+            assert_eq!(android_apps(&config.android_apps), apps, "{accepted}");
         }
     }
 

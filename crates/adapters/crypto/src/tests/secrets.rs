@@ -1,6 +1,7 @@
 use std::collections::HashSet;
 use std::fmt::Write as _;
 
+use barras_identity::domain::ceremony::CeremonyId;
 use barras_identity::domain::code::Code;
 use barras_identity::domain::digests::AddressDigest;
 use barras_identity::domain::email_address::EmailAddress;
@@ -111,6 +112,26 @@ fn a_nonce_is_32_random_bytes_in_base64url_and_nonces_differ() {
         nonces
             .iter()
             .all(|nonce| nonce.len() == 43 && Nonce::parse(nonce).is_ok())
+    );
+}
+
+#[test]
+fn a_ceremony_id_is_32_random_bytes_in_base64url_and_ids_differ() {
+    let secrets = secrets();
+
+    let ids = (0..64)
+        .map(|_| {
+            SecretSource::ceremony(&secrets)
+                .expect("a ceremony id")
+                .as_str()
+                .to_owned()
+        })
+        .collect::<HashSet<_>>();
+
+    assert_eq!(ids.len(), 64);
+    assert!(
+        ids.iter()
+            .all(|id| id.len() == 43 && CeremonyId::parse(id).is_ok())
     );
 }
 
