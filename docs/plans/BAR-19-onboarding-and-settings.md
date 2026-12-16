@@ -461,7 +461,7 @@ The order is §3.16's (`:321-331`), each migration with the code that uses it (R
 | The amounts in the display currency, and the rates of USD, EUR and VES | H-01 |
 | The legal text names the phone number and the financial profile, and why Barras keeps them (§11) | L-01, BAR-60 |
 | The app's screens of the onboarding, the settings and the tours, and their words for each code | The app's ticket of stage 2 |
-| The cryptos picked at step 2 become the person's first favourites in Mercados, copied once; from then on the favourites change in Mercados alone, from the whole catalog, and neither list rewrites the other; `other` names no instrument, so it adds none (owner, 2026-12-16) | T-05, BAR-36, on the instruments of T-02, BAR-33 (§3.6, `:171`) |
+| Mercados shows what is trending, the same for everyone; the favourites are only what the person starred, for quick access, trending or not. The cryptos picked at step 2 stay in the profile and fill no favourite by themselves. While the favourites are empty, the app shows two groups, each asset with its star: the cryptos the person handles, and popular assets, one list for everyone ranked by a measured figure (traded volume at the sources, later the most starred in Barras), never called recommended nor picked by hand (ADR-0022) (owner, 2026-12-16) | T-05, BAR-36, on the instruments of T-02, BAR-33 (§3.6, `:171`) |
 
 ## Merge Danger
 
