@@ -53,6 +53,8 @@ The card's "done when" holds as written: the e2e tests save a step, resume, comp
 
 **R7. The field rules are tested in the HTTP adapter.** §6 lists "every field rule, 422 with its path" with the `e2e_` tests (`:384`). Each rule needs only the DTO and a use case, so its tests go where identity's are, `crates/adapters/http/src/tests/identity.rs`, through `TestClient` on the module's fakes, with no container. The `e2e_` tests of `barras-api` keep the flow against Postgres, one 422 per route, and a body with `risk` answered 400 with the stored answer unchanged (`:385`), so the real app proves that the rules are wired.
 
+**R8. The table refuses a repeated code too.** §3.15 leaves a repeated code in a list to the domain (`:317`). But `OnboardingStore::read` serves every onboarding screen, and its mapper reads each list through `Picks`, which refuses a repeat: a row the table took with one would answer 503 to its person for good, as a name the table took and `PersonName` refused would have locked its person out of every sign-in. So each CHECK of `financial_profiles` holds the whole rule of its domain type: a list of one dimension, each code at most once, so no NULL element either; and a fixed plan's split is that plan's own, since the mapper answers the plan's split whatever the row holds. A fixed plan's split that changes then needs a migration, as a catalog's code does (ADR-0042). The domain still refuses a repeat first, naming its index (Task 6).
+
 ## Settled points
 
 The points §10 leaves to the plan (`:436-443`), and the others the code needs.
