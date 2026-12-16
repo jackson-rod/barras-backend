@@ -125,19 +125,24 @@ impl AccessTokenVerifier for AccessTokens {
         if now >= expires_at {
             return Err(AuthError::Expired);
         }
-        let plan_end = claims.plan_exp.map(timestamp).transpose()?;
-        let signed_in_at = claims.auth_time.map(timestamp).transpose()?;
-        Ok(Principal {
-            user_id: UserId::parse(&claims.sub).map_err(|_| AuthError::Invalid)?,
-            role: Role::from_code(&claims.role).ok_or(AuthError::Invalid)?,
-            entitlements: Entitlements::new(
-                Plan::from_code(&claims.plan).ok_or(AuthError::Invalid)?,
-                plan_end,
-            ),
-            expires_at,
-            signed_in_at,
-        })
+        principal(&claims, expires_at)
     }
+}
+
+/// The principal an unexpired token's claims name, or `Invalid` when one of them is not a value
+/// of its kind.
+fn principal(claims: &Claims, expires_at: OffsetDateTime) -> Result<Principal, AuthError> {
+    let plan_end = claims.plan_exp.map(timestamp).transpose()?;
+    Ok(Principal {
+        user_id: UserId::parse(&claims.sub).map_err(|_| AuthError::Invalid)?,
+        role: Role::from_code(&claims.role).ok_or(AuthError::Invalid)?,
+        entitlements: Entitlements::new(
+            Plan::from_code(&claims.plan).ok_or(AuthError::Invalid)?,
+            plan_end,
+        ),
+        expires_at,
+        signed_in_at: claims.auth_time.map(timestamp).transpose()?,
+    })
 }
 
 fn timestamp(seconds: i64) -> Result<OffsetDateTime, AuthError> {
