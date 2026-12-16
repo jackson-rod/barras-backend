@@ -31,7 +31,7 @@ The table is there already. `migrations/20261213141202_create_identity.sql` crea
 
 Google's guide to verifying its ID tokens says that Google is authoritative for an address only in two cases:
 - the address ends in `@gmail.com`;
-- `email_verified` is true and the token carries `hd`, a Workspace account.
+- `email_verified` is true and the token carries `hd`, a Workspace account. An empty `hd` names no domain, so it counts as none.
 
 For any other address, such as an Outlook address on a Google account, `email_verified` says only that the address was proven once, when the account was made. Someone who held the address then, and has lost it since, still gets tokens that say verified.
 - With such a token, they would be linked to the user who holds that address today, and would read that person's data.
@@ -123,7 +123,7 @@ Apple answers its set as `application/json;charset=UTF-8` with `no-store`; Googl
   - jsonwebtoken would read the system's clock, so its own check is off (`validate_exp = false`), as for the access tokens (`crates/adapters/crypto/src/access_tokens.rs:49-56`, `:118`);
   - the adapter refuses a token once more than 60 s have passed since its `exp`, at the time the use case read (R6);
   - this is the rule the spike saw jsonwebtoken apply: 59 s past passed and 61 s past was refused.
-- Required claims: `exp`, `iss`, `aud`, `sub`. The `nonce` claim is compared by the crypto adapter itself (ADR-0039 `:80`), and a token without one is refused.
+- Required claims: `exp`, `iss`, `aud`, `sub`. The `nonce` claim is compared by the crypto adapter itself (ADR-0039 `:80`), and a token without one is refused. An empty `sub` is refused too: it would name no one, and every such token would share it.
 
 **S3. The issuers and the key sets' URLs.**
 
@@ -293,7 +293,7 @@ Apple answers its set as `application/json;charset=UTF-8` with `no-store`; Googl
 **Tests:** in `src/tests/id_tokens.rs`:
 - a token signed with the test key passes;
 - at 60 s past its `exp` a token passes, and at 61 s it is `ID_TOKEN_INVALID`, judged at the time handed in and not the system's;
-- each claim wrong in turn is `ID_TOKEN_INVALID`: issuer, audience, nonce, a missing `sub`, a missing `nonce`;
+- each claim wrong in turn is `ID_TOKEN_INVALID`: issuer, audience, nonce, a missing or empty `sub`, a missing `nonce`;
 - a token whose `alg` is HS256, `none` or ES256 is `ID_TOKEN_INVALID`;
 - an unknown `kid` is `ID_TOKEN_INVALID` and calls `KeyMissing` once;
 - an empty ring is `SIGN_IN_UNAVAILABLE`;
