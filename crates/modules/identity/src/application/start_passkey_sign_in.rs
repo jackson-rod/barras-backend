@@ -53,7 +53,7 @@ mod tests {
 
         let started = fakes.start_passkey_sign_in().execute(PEER).await.unwrap();
 
-        assert_eq!(started.options.as_str(), "sign-in options");
+        assert_eq!(started.options.as_str(), r#"{"ceremony":"sign-in"}"#);
         let held = fakes.ceremonies.holding(&started.ceremony_id).unwrap();
         assert_eq!(held.kind, CeremonyKind::SignIn);
         assert_eq!(held.state.as_str(), "sign-in state");

@@ -108,7 +108,7 @@ mod tests {
 
         let started = start(&fakes, signed_in_ten_minutes_ago).await.unwrap();
 
-        assert_eq!(started.options.as_str(), "registration options");
+        assert_eq!(started.options.as_str(), r#"{"ceremony":"registration"}"#);
         let held = fakes.ceremonies.holding(&started.ceremony_id).unwrap();
         assert_eq!(held.kind, CeremonyKind::Registration(ana));
         assert_eq!(held.state.as_str(), "registration state");

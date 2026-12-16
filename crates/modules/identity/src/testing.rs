@@ -856,9 +856,11 @@ impl FakePasskeys {
     }
 }
 
+// The options are JSON, as the verifier's are, so that a route can hand them on as an object.
 fn started(kind: &str) -> (PasskeyOptions, PasskeyState) {
     (
-        PasskeyOptions::new(format!("{kind} options")).expect("a fake's options are not empty"),
+        PasskeyOptions::new(format!(r#"{{"ceremony":"{kind}"}}"#))
+            .expect("a fake's options are not empty"),
         PasskeyState::new(format!("{kind} state")).expect("a fake's state is not empty"),
     )
 }

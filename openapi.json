@@ -14,6 +14,72 @@
         ],
         "type": "object"
       },
+      "AssertionResponse": {
+        "description": "The W3C's `AuthenticatorAssertionResponseJSON`. Its `userHandle`, optional there, is required\nhere: sign-in finds the passkey by its credential and checks it against the user it names.",
+        "properties": {
+          "authenticatorData": {
+            "pattern": "^[A-Za-z0-9_-]+$",
+            "type": "string"
+          },
+          "clientDataJSON": {
+            "pattern": "^[A-Za-z0-9_-]+$",
+            "type": "string"
+          },
+          "signature": {
+            "pattern": "^[A-Za-z0-9_-]+$",
+            "type": "string"
+          },
+          "userHandle": {
+            "description": "The 16 bytes of the user's id.",
+            "pattern": "^[A-Za-z0-9_-]{22}$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "clientDataJSON",
+          "authenticatorData",
+          "signature",
+          "userHandle"
+        ],
+        "type": "object"
+      },
+      "AttestationResponse": {
+        "description": "The W3C's `AuthenticatorAttestationResponseJSON`, of which the server reads two members, each\nnot empty.",
+        "properties": {
+          "attestationObject": {
+            "pattern": "^[A-Za-z0-9_-]+$",
+            "type": "string"
+          },
+          "clientDataJSON": {
+            "pattern": "^[A-Za-z0-9_-]+$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "clientDataJSON",
+          "attestationObject"
+        ],
+        "type": "object"
+      },
+      "CeremonyStarted": {
+        "description": "A passkey's ceremony started: the id its answer names, and the options to hand the platform.",
+        "properties": {
+          "ceremonyId": {
+            "description": "Sent back with the answer, within 5 minutes.",
+            "pattern": "^[A-Za-z0-9_-]{43}$",
+            "type": "string"
+          },
+          "options": {
+            "description": "The `publicKey` member of WebAuthn's options: the W3C's\n`PublicKeyCredentialCreationOptionsJSON` to register a passkey,\n`PublicKeyCredentialRequestOptionsJSON` to sign in with one. Every binary value is in\nbase64url without padding.",
+            "type": "object"
+          }
+        },
+        "required": [
+          "ceremonyId",
+          "options"
+        ],
+        "type": "object"
+      },
       "ClientFrame": {
         "description": "A frame a client sends, keyed on `type`. A member a frame does not know is ignored, so that\nan app newer than the server still talks to it.",
         "oneOf": [
@@ -311,6 +377,42 @@
       "NoData": {
         "type": "null"
       },
+      "PasskeyRegistered": {
+        "description": "The passkey registered: its id, and when.",
+        "properties": {
+          "createdAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "createdAt"
+        ],
+        "type": "object"
+      },
+      "PasskeySignInBody": {
+        "description": "A sign-in's ceremony, and the credential that signed its challenge.",
+        "properties": {
+          "ceremonyId": {
+            "description": "The `ceremonyId` that the sign-in's options gave.",
+            "pattern": "^[A-Za-z0-9_-]{43}$",
+            "type": "string"
+          },
+          "credential": {
+            "$ref": "#/components/schemas/SignInCredential"
+          }
+        },
+        "required": [
+          "ceremonyId",
+          "credential"
+        ],
+        "type": "object"
+      },
       "ProviderSignInBody": {
         "description": "The ID token the provider gave the app, the nonce its `nonce` claim was made from, and the\nversion of the consent the person accepted.",
         "properties": {
@@ -438,6 +540,53 @@
         ],
         "type": "object"
       },
+      "RegisterPasskeyBody": {
+        "description": "A registration's ceremony, and the credential the platform made for it.",
+        "properties": {
+          "ceremonyId": {
+            "description": "The `ceremonyId` that the registration's options gave.",
+            "pattern": "^[A-Za-z0-9_-]{43}$",
+            "type": "string"
+          },
+          "credential": {
+            "$ref": "#/components/schemas/RegistrationCredential"
+          }
+        },
+        "required": [
+          "ceremonyId",
+          "credential"
+        ],
+        "type": "object"
+      },
+      "RegistrationCredential": {
+        "description": "The W3C's `RegistrationResponseJSON`: every binary value in base64url without padding.",
+        "properties": {
+          "id": {
+            "description": "The same bytes as `rawId`.",
+            "pattern": "^[A-Za-z0-9_-]+$",
+            "type": "string"
+          },
+          "rawId": {
+            "description": "The credential's id, 1 to 1023 bytes.",
+            "pattern": "^[A-Za-z0-9_-]+$",
+            "type": "string"
+          },
+          "response": {
+            "$ref": "#/components/schemas/AttestationResponse"
+          },
+          "type": {
+            "pattern": "^public-key$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "rawId",
+          "type",
+          "response"
+        ],
+        "type": "object"
+      },
       "RequestEmailCodeBody": {
         "description": "An address to send a code to, and the version of the consent the person accepted.",
         "properties": {
@@ -494,6 +643,35 @@
         ],
         "type": "string"
       },
+      "SignInCredential": {
+        "description": "The W3C's `AuthenticationResponseJSON`: every binary value in base64url without padding.",
+        "properties": {
+          "id": {
+            "description": "The same bytes as `rawId`.",
+            "pattern": "^[A-Za-z0-9_-]+$",
+            "type": "string"
+          },
+          "rawId": {
+            "description": "The credential's id, 1 to 1023 bytes.",
+            "pattern": "^[A-Za-z0-9_-]+$",
+            "type": "string"
+          },
+          "response": {
+            "$ref": "#/components/schemas/AssertionResponse"
+          },
+          "type": {
+            "pattern": "^public-key$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "rawId",
+          "type",
+          "response"
+        ],
+        "type": "object"
+      },
       "SignedIn": {
         "description": "A session's tokens, and the user they belong to.",
         "properties": {
@@ -524,6 +702,48 @@
           "refreshToken",
           "newUser",
           "user"
+        ],
+        "type": "object"
+      },
+      "SuccessEnvelope_CeremonyStarted": {
+        "description": "The body of every successful response. `success` is always true and `code` is always the\nHTTP status of the response.",
+        "properties": {
+          "code": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "data": {
+            "description": "A passkey's ceremony started: the id its answer names, and the options to hand the platform.",
+            "properties": {
+              "ceremonyId": {
+                "description": "Sent back with the answer, within 5 minutes.",
+                "pattern": "^[A-Za-z0-9_-]{43}$",
+                "type": "string"
+              },
+              "options": {
+                "description": "The `publicKey` member of WebAuthn's options: the W3C's\n`PublicKeyCredentialCreationOptionsJSON` to register a passkey,\n`PublicKeyCredentialRequestOptionsJSON` to sign in with one. Every binary value is in\nbase64url without padding.",
+                "type": "object"
+              }
+            },
+            "required": [
+              "ceremonyId",
+              "options"
+            ],
+            "type": "object"
+          },
+          "message": {
+            "type": "string"
+          },
+          "success": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "success",
+          "message",
+          "data",
+          "code"
         ],
         "type": "object"
       },
@@ -747,6 +967,47 @@
           },
           "data": {
             "type": "null"
+          },
+          "message": {
+            "type": "string"
+          },
+          "success": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "success",
+          "message",
+          "data",
+          "code"
+        ],
+        "type": "object"
+      },
+      "SuccessEnvelope_PasskeyRegistered": {
+        "description": "The body of every successful response. `success` is always true and `code` is always the\nHTTP status of the response.",
+        "properties": {
+          "code": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "data": {
+            "description": "The passkey registered: its id, and when.",
+            "properties": {
+              "createdAt": {
+                "format": "date-time",
+                "type": "string"
+              },
+              "id": {
+                "format": "uuid",
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "createdAt"
+            ],
+            "type": "object"
           },
           "message": {
             "type": "string"
@@ -1379,6 +1640,305 @@
           }
         },
         "summary": "Gives a nonce for one sign-in with Apple or Google.",
+        "tags": [
+          "identity"
+        ],
+        "x-error-codes": [
+          "IDENTITY_UNAVAILABLE",
+          "RATE_LIMITED",
+          "SIGN_IN_UNAVAILABLE"
+        ],
+        "x-permission": "public",
+        "x-plan-feature": "none"
+      }
+    },
+    "/api/v1/auth/passkeys/registration": {
+      "post": {
+        "description": "The ceremony is spent whatever the answer, and must be the signed-in user's. The session must\nhave started within the last 10 minutes.",
+        "operationId": "register_passkey",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RegisterPasskeyBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuccessEnvelope_PasskeyRegistered"
+                }
+              }
+            },
+            "description": "The passkey registered"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`PASSKEY_INVALID`: no live ceremony of the user, or an answer the server refuses; `UNAUTHENTICATED` or `TOKEN_EXPIRED`: the access token is missing, not valid or expired"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`RECENT_SIGN_IN_REQUIRED`: the session started more than 10 minutes ago; `PERMISSION_DENIED`: the user's role does not allow this"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`PASSKEY_ALREADY_REGISTERED`: the credential is registered already; `PASSKEY_LIMIT_REACHED`: the user holds 5 passkeys"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`VALIDATION_FAILED`: a field is missing or not valid"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`SIGN_IN_UNAVAILABLE` or `IDENTITY_UNAVAILABLE`: try again later"
+          }
+        },
+        "summary": "Registers the passkey the platform made for a registration's ceremony.",
+        "tags": [
+          "identity"
+        ],
+        "x-error-codes": [
+          "IDENTITY_UNAVAILABLE",
+          "PASSKEY_ALREADY_REGISTERED",
+          "PASSKEY_INVALID",
+          "PASSKEY_LIMIT_REACHED",
+          "PERMISSION_DENIED",
+          "RECENT_SIGN_IN_REQUIRED",
+          "SIGN_IN_UNAVAILABLE",
+          "TOKEN_EXPIRED",
+          "UNAUTHENTICATED",
+          "VALIDATION_FAILED"
+        ],
+        "x-permission": "account:write",
+        "x-plan-feature": "none"
+      }
+    },
+    "/api/v1/auth/passkeys/registration/options": {
+      "post": {
+        "description": "The session must have started within the last 10 minutes, so that a stolen access token alone\nadds no passkey. The options exclude the user's passkeys; the answer is due within 5 minutes.\nA user holds at most 5 passkeys.",
+        "operationId": "start_passkey_registration",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuccessEnvelope_CeremonyStarted"
+                }
+              }
+            },
+            "description": "The ceremony started"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The access token is missing, not valid or expired"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`RECENT_SIGN_IN_REQUIRED`: the session started more than 10 minutes ago; `PERMISSION_DENIED`: the user's role does not allow this"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`PASSKEY_LIMIT_REACHED`: the user holds 5 passkeys"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`RATE_LIMITED`: too many tries; `Retry-After` says when to try again"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`SIGN_IN_UNAVAILABLE` or `IDENTITY_UNAVAILABLE`: try again later"
+          }
+        },
+        "summary": "Starts the registration of a passkey for the signed-in user.",
+        "tags": [
+          "identity"
+        ],
+        "x-error-codes": [
+          "IDENTITY_UNAVAILABLE",
+          "PASSKEY_LIMIT_REACHED",
+          "PERMISSION_DENIED",
+          "RATE_LIMITED",
+          "RECENT_SIGN_IN_REQUIRED",
+          "SIGN_IN_UNAVAILABLE",
+          "TOKEN_EXPIRED",
+          "UNAUTHENTICATED"
+        ],
+        "x-permission": "account:write",
+        "x-plan-feature": "none"
+      }
+    },
+    "/api/v1/auth/passkeys/sign-in": {
+      "post": {
+        "description": "The ceremony is spent whatever the answer. A passkey signs in to the account it was registered\nfor, which exists already: no consent is recorded, and `newUser` is false.",
+        "operationId": "sign_in_with_passkey",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PasskeySignInBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuccessEnvelope_SignedIn"
+                }
+              }
+            },
+            "description": "Signed in"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`PASSKEY_INVALID`: no live ceremony, no such passkey, or an answer the server refuses"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`VALIDATION_FAILED`: a field is missing or not valid"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`SIGN_IN_UNAVAILABLE` or `IDENTITY_UNAVAILABLE`: try again later"
+          }
+        },
+        "summary": "Signs in with a passkey.",
+        "tags": [
+          "identity"
+        ],
+        "x-error-codes": [
+          "IDENTITY_UNAVAILABLE",
+          "PASSKEY_INVALID",
+          "SIGN_IN_UNAVAILABLE",
+          "VALIDATION_FAILED"
+        ],
+        "x-permission": "public",
+        "x-plan-feature": "none"
+      }
+    },
+    "/api/v1/auth/passkeys/sign-in/options": {
+      "post": {
+        "description": "The options name no user: the platform offers the passkeys it holds for the app's domain. The\nanswer is due within 5 minutes.",
+        "operationId": "start_passkey_sign_in",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuccessEnvelope_CeremonyStarted"
+                }
+              }
+            },
+            "description": "The ceremony started"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`RATE_LIMITED`: too many tries; `Retry-After` says when to try again"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`SIGN_IN_UNAVAILABLE` or `IDENTITY_UNAVAILABLE`: try again later"
+          }
+        },
+        "summary": "Starts a sign-in with a passkey.",
         "tags": [
           "identity"
         ],

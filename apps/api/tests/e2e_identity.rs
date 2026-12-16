@@ -1,11 +1,12 @@
-//! The identity routes of `barras-api` (BAR-15 plan, task 22; BAR-16 plan, task 7), in-process
-//! through `TestClient`, on the app `build_app` wires, with identity's ports wired as the binary
-//! wires them: each test with a Postgres and a Valkey container of its own, every migration
-//! applied, and keys of its own. Identity's fake queue of emails stands in for the mail server,
-//! and the test reads each code from it as the email's reader would. Apple's and Google's key sets
-//! are loaded with the test key of `TestKeys`, which signs the providers' ID tokens. The test's
-//! clock starts at the real time, so that the tokens signed by its keys pass the verifiers, and
-//! moves only when a test moves it.
+//! The identity routes of `barras-api` (BAR-15 plan, task 22; BAR-16 plan, task 7; BAR-95 plan,
+//! task 8), in-process through `TestClient`, on the app `build_app` wires, with identity's ports
+//! wired as the binary wires them: each test with a Postgres and a Valkey container of its own,
+//! every migration applied, and keys of its own. Identity's fake queue of emails stands in for the
+//! mail server, and the test reads each code from it as the email's reader would. Apple's and
+//! Google's key sets are loaded with the test key of `TestKeys`, which signs the providers' ID
+//! tokens. The passkeys' relying party is `localhost`, for which the crypto adapter's
+//! `SoftAuthenticator` answers as a platform would. The test's clock starts at the real time, so
+//! that the tokens signed by its keys pass the verifiers, and moves only when a test moves it.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)] // integration test crate: every item is test code
 
 use std::io::{Read, Write};
@@ -14,27 +15,33 @@ use std::num::NonZeroU32;
 use std::sync::Arc;
 use std::time::{Duration as Wait, Instant};
 
-use barras_adapter_crypto::testing::TestKeys;
+use barras_adapter_crypto::testing::{SoftAuthenticator, TestKeys};
 use barras_adapter_crypto::{
-    AccessTokenKeys, AccessTokens, HmacKey, IdTokens, KeyMissing, PublishedKey, RingSecrets,
+    AccessTokenKeys, AccessTokens, HmacKey, IdTokens, KeyMissing, PublishedKey, RelyingParty,
+    RingSecrets,
 };
 use barras_adapter_http::testing::{TestClient, TestRequest, TestResponse, fetch};
 use barras_adapter_postgres::{DatabaseUrl, Pools, migrate};
 use barras_adapter_redis::{Valkey, ValkeyUrl};
-use barras_api::{Dependencies, IdentityPorts, build_app};
+use barras_api::{Dependencies, IdentityCrypto, IdentityPorts, build_app};
 use barras_identity::domain::email_address::EmailAddress;
 use barras_identity::domain::nonce::Nonce;
+use barras_identity::domain::passkey::{
+    CredentialId, PasskeyOptions, RegistrationAnswer, SignInAnswer,
+};
 use barras_identity::domain::provider::Provider;
 use barras_identity::domain::session::SessionId;
 use barras_identity::ports::Digester;
 use barras_identity::testing::FakeMailer;
-use barras_kernel::{Clock, FixedClock};
+use barras_kernel::{Clock, Entitlements, FixedClock, FixedTokens, Principal, Role, UserId};
 use barras_testkit::process::{
     address_in, describe, is_listening, text as printed, with_example_values,
 };
 use barras_testkit::{
     MailpitContainer, PostgresContainer, RecordedSource, SeedFolder, ValkeyContainer, closed_port,
 };
+use base64::Engine as _;
+use base64::engine::general_purpose::{URL_SAFE, URL_SAFE_NO_PAD};
 use serde_json::{Value, json};
 use time::{Duration, OffsetDateTime};
 
@@ -56,6 +63,16 @@ const GOOGLE_AUDIENCE: &str = "123-ios.apps.googleusercontent.com";
 
 /// The subject of Ana's ID tokens, at either provider.
 const SUBJECT: &str = "001234.ana";
+
+/// The passkeys' relying party, and the origin of the client that answers its ceremonies.
+const RELYING_PARTY: &str = "localhost";
+const ORIGIN: &str = "https://localhost";
+
+/// The passkey routes, under `/api/v1`.
+const REGISTRATION_OPTIONS: &str = "/auth/passkeys/registration/options";
+const REGISTRATION: &str = "/auth/passkeys/registration";
+const SIGN_IN_OPTIONS: &str = "/auth/passkeys/sign-in/options";
+const PASSKEY_SIGN_IN: &str = "/auth/passkeys/sign-in";
 
 /// Publishes draft-2 a day after draft-1, as a migration would.
 const PUBLISH_DRAFT_2: &str = "INSERT INTO barras.consent_versions \
@@ -122,12 +139,16 @@ impl Identity {
         }
         let mailer = Arc::new(FakeMailer::default());
         let clock = Arc::new(FixedClock::new(OffsetDateTime::now_utc()));
+        let crypto = IdentityCrypto {
+            tokens: Arc::clone(&tokens),
+            id_tokens,
+            hmac_key: HmacKey::parse(&keys.hmac_key).unwrap(),
+            relying_party: RelyingParty::new(RELYING_PARTY, &[ORIGIN.to_owned()], &[]).unwrap(),
+        };
         let identity = IdentityPorts::wire(
             &pools,
             &valkey_client,
-            Arc::clone(&tokens),
-            id_tokens,
-            HmacKey::parse(&keys.hmac_key).unwrap(),
+            crypto,
             Arc::clone(&mailer) as _,
             Arc::clone(&clock) as _,
         )
@@ -164,6 +185,55 @@ impl Identity {
             .header("authorization", &format!("Bearer {access_token}"))
             .json(body);
         self.client.send(request).await
+    }
+
+    /// A POST with no body, as a ceremony's start is sent, with `access_token` when given.
+    async fn post_nothing(&self, path: &str, access_token: Option<&str>) -> TestResponse {
+        let request = TestRequest::new("POST", &format!("/api/v1{path}"));
+        let request = match access_token {
+            Some(token) => request.header("authorization", &format!("Bearer {token}")),
+            None => request,
+        };
+        self.client.send(request).await
+    }
+
+    /// Starts a registration for the user of `access_token`: its ceremony's id and its options.
+    async fn registration_options(&self, access_token: &str) -> (String, PasskeyOptions) {
+        let started = self
+            .post_nothing(REGISTRATION_OPTIONS, Some(access_token))
+            .await;
+        ceremony(&started)
+    }
+
+    /// Registers `authenticator`'s passkey for the user of `access_token`, a ceremony of its own.
+    async fn register(
+        &self,
+        access_token: &str,
+        authenticator: &SoftAuthenticator,
+    ) -> TestResponse {
+        let (ceremony, options) = self.registration_options(access_token).await;
+        let answer = authenticator.register(&options, ORIGIN);
+        let body = registration_body(&ceremony, &answer);
+        self.post_signed_in(REGISTRATION, access_token, &body).await
+    }
+
+    /// Starts a sign-in with a passkey: its ceremony's id and its options.
+    async fn sign_in_options(&self) -> (String, PasskeyOptions) {
+        ceremony(&self.post_nothing(SIGN_IN_OPTIONS, None).await)
+    }
+
+    /// Signs `user` in with `authenticator`'s passkey, a ceremony of its own, its counter at
+    /// `counter`.
+    async fn sign_in_with_passkey(
+        &self,
+        authenticator: &SoftAuthenticator,
+        user: UserId,
+        counter: u32,
+    ) -> TestResponse {
+        let (ceremony, options) = self.sign_in_options().await;
+        let answer = authenticator.sign_in(&options, ORIGIN, user, counter);
+        self.post(PASSKEY_SIGN_IN, &sign_in_body(&ceremony, &answer))
+            .await
     }
 
     async fn request_code(&self, email: &str) -> TestResponse {
@@ -290,6 +360,96 @@ fn assert_error(response: &TestResponse, status: u16, code: &str) {
         (status, Some(code)),
         "{}",
         response.json()
+    );
+}
+
+/// The id of the user whom a sign-in's `data` names.
+fn user_of(data: &Value) -> UserId {
+    UserId::parse(text(&data["user"], "id")).unwrap()
+}
+
+/// The id and the options of the ceremony whose start answered `started`, which must be a 200.
+fn ceremony(started: &TestResponse) -> (String, PasskeyOptions) {
+    assert_eq!(started.status, 200, "{}", started.json());
+    let data = started.json()["data"].clone();
+    let options = PasskeyOptions::new(data["options"].to_string()).unwrap();
+    (text(&data, "ceremonyId").to_owned(), options)
+}
+
+fn base64url(bytes: &[u8]) -> String {
+    URL_SAFE_NO_PAD.encode(bytes)
+}
+
+/// The body in which a platform hands over `answer` to `ceremony`, its binary values in
+/// base64url, with the members a platform adds that the server does not read and accepts
+/// (BAR-95 plan R5).
+fn registration_body(ceremony: &str, answer: &RegistrationAnswer) -> Value {
+    let id = base64url(answer.credential_id.as_bytes());
+    json!({
+        "ceremonyId": ceremony,
+        "credential": {
+            "id": id,
+            "rawId": id,
+            "type": "public-key",
+            "authenticatorAttachment": "platform",
+            "clientExtensionResults": { "credProps": { "rk": true } },
+            "response": {
+                "clientDataJSON": base64url(&answer.client_data),
+                "attestationObject": base64url(&answer.attestation_object),
+                "transports": ["internal", "hybrid"],
+            },
+        },
+    })
+}
+
+/// The same for a sign-in's `answer`.
+fn sign_in_body(ceremony: &str, answer: &SignInAnswer) -> Value {
+    let id = base64url(answer.credential_id.as_bytes());
+    json!({
+        "ceremonyId": ceremony,
+        "credential": {
+            "id": id,
+            "rawId": id,
+            "type": "public-key",
+            "authenticatorAttachment": "platform",
+            "clientExtensionResults": {},
+            "response": {
+                "clientDataJSON": base64url(&answer.client_data),
+                "authenticatorData": base64url(&answer.authenticator_data),
+                "signature": base64url(&answer.signature),
+                "userHandle": base64url(answer.user_handle.as_uuid().as_bytes()),
+            },
+        },
+    })
+}
+
+/// `body` with the member at the JSON pointer `pointer` set to `value`, or removed without one.
+fn changed(body: &Value, pointer: &str, value: Option<Value>) -> Value {
+    let mut changed = body.clone();
+    match value {
+        Some(value) => *changed.pointer_mut(pointer).unwrap() = value,
+        None => {
+            let (parent, name) = pointer.rsplit_once('/').unwrap();
+            changed
+                .pointer_mut(parent)
+                .unwrap()
+                .as_object_mut()
+                .unwrap()
+                .remove(name)
+                .unwrap();
+        }
+    }
+    changed
+}
+
+/// Fails unless `response` is a 422 `VALIDATION_FAILED` whose one field is `field`, with
+/// `message`.
+fn assert_field(response: &TestResponse, field: &str, message: &str) {
+    assert_error(response, 422, "VALIDATION_FAILED");
+    assert_eq!(
+        response.json()["error"]["fields"],
+        json!({ field: [message] }),
+        "{field}"
     );
 }
 
@@ -718,6 +878,424 @@ async fn a_token_signed_with_the_key_but_without_a_subject_or_a_numeric_expiry_i
     for refused in &answers[1..] {
         assert_error(refused, 401, "UNAUTHENTICATED");
     }
+}
+
+// The bodies carry the members a platform adds and the server does not read, such as
+// `clientExtensionResults` and `response.transports`: every answer of a passkey below is accepted
+// with them (BAR-95 plan R5).
+#[tokio::test]
+async fn a_passkey_registered_after_a_sign_in_signs_its_user_in_with_tokens_that_read_and_refresh()
+{
+    let identity = Identity::start().await;
+    let signed_in = identity.sign_in(EMAIL).await;
+    let user = user_of(&signed_in);
+    let authenticator = SoftAuthenticator::new(RELYING_PARTY);
+
+    let registered = identity
+        .register(text(&signed_in, "accessToken"), &authenticator)
+        .await;
+    let passkey = identity.sign_in_with_passkey(&authenticator, user, 1).await;
+    let data = passkey.json()["data"].clone();
+    let me = identity
+        .get_signed_in("/me", text(&data, "accessToken"))
+        .await;
+    let refreshed = identity.refresh(text(&data, "refreshToken")).await;
+
+    assert_eq!(registered.status, 200, "{}", registered.json());
+    let passkey_id = text(&registered.json()["data"], "id").to_owned();
+    assert_eq!(
+        identity.count(&format!(
+            "barras.passkeys WHERE id = '{passkey_id}' AND user_id = '{}'",
+            user.as_uuid()
+        )),
+        "1"
+    );
+    let now = identity.clock.now();
+    let second = format!(
+        "{:04}-{:02}-{:02}T{:02}:{:02}:{:02}.",
+        now.year(),
+        u8::from(now.month()),
+        now.day(),
+        now.hour(),
+        now.minute(),
+        now.second()
+    );
+    let created_at = text(&registered.json()["data"], "createdAt").to_owned();
+    assert!(created_at.starts_with(&second), "{created_at} at {now}");
+    assert_eq!(passkey.status, 200, "{}", passkey.json());
+    assert_eq!(data["newUser"], false);
+    assert_eq!(data["user"], signed_in["user"]);
+    assert_eq!(me.status, 200, "{}", me.json());
+    assert_eq!(me.json()["data"], signed_in["user"]);
+    assert_eq!(refreshed.status, 200, "{}", refreshed.json());
+    assert_eq!(refreshed.json()["data"]["user"], signed_in["user"]);
+}
+
+#[tokio::test]
+async fn the_registration_routes_without_a_token_answer_unauthenticated() {
+    let identity = Identity::start().await;
+    let authenticator = SoftAuthenticator::new(RELYING_PARTY);
+    let (ceremony, options) = identity.sign_in_options().await;
+    let body = registration_body(&ceremony, &authenticator.register(&options, ORIGIN));
+
+    let options = identity.post_nothing(REGISTRATION_OPTIONS, None).await;
+    let registration = identity.post(REGISTRATION, &body).await;
+
+    assert_error(&options, 401, "UNAUTHENTICATED");
+    assert_error(&registration, 401, "UNAUTHENTICATED");
+}
+
+// Each body breaks one rule of R5 and is refused before its ceremony is taken, so the body that
+// breaks none finishes the same ceremony afterwards.
+#[tokio::test]
+async fn each_rule_a_registration_breaks_is_its_field_and_spends_nothing() {
+    let identity = Identity::start().await;
+    let signed_in = identity.sign_in(EMAIL).await;
+    let access_token = text(&signed_in, "accessToken");
+    let authenticator = SoftAuthenticator::new(RELYING_PARTY);
+    let (ceremony, options) = identity.registration_options(access_token).await;
+    let body = registration_body(&ceremony, &authenticator.register(&options, ORIGIN));
+    let credential_id = authenticator.credential_id();
+    let breaks = [
+        (
+            "/credential/rawId",
+            Some(json!(URL_SAFE.encode(credential_id.as_bytes()))),
+            "credential.rawId",
+            "is not valid",
+        ),
+        // One byte whose last character carries bits that are not zero: not canonical.
+        (
+            "/credential/response/clientDataJSON",
+            Some(json!("AR")),
+            "credential.response.clientDataJSON",
+            "is not valid",
+        ),
+        (
+            "/credential/rawId",
+            Some(json!(base64url(&[7; 1024]))),
+            "credential.rawId",
+            "is not valid",
+        ),
+        (
+            "/credential/id",
+            Some(json!(base64url(&[7; 16]))),
+            "credential.id",
+            "is not valid",
+        ),
+        (
+            "/credential/type",
+            Some(json!("Public-Key")),
+            "credential.type",
+            "is not valid",
+        ),
+        (
+            "/credential/response/attestationObject",
+            Some(json!("")),
+            "credential.response.attestationObject",
+            "is not valid",
+        ),
+        (
+            "/credential/response/attestationObject",
+            None,
+            "credential.response.attestationObject",
+            "is required",
+        ),
+        (
+            "/ceremonyId",
+            Some(json!(&ceremony[1..])),
+            "ceremonyId",
+            "is not valid",
+        ),
+    ];
+
+    for (pointer, value, field, message) in breaks {
+        let broken = changed(&body, pointer, value);
+        let answer = identity
+            .post_signed_in(REGISTRATION, access_token, &broken)
+            .await;
+
+        assert_field(&answer, field, message);
+    }
+    let untouched = identity
+        .post_signed_in(REGISTRATION, access_token, &body)
+        .await;
+    assert_eq!(untouched.status, 200, "{}", untouched.json());
+}
+
+#[tokio::test]
+async fn each_rule_a_passkey_sign_in_breaks_is_its_field_and_spends_nothing() {
+    let identity = Identity::start().await;
+    let signed_in = identity.sign_in(EMAIL).await;
+    let user = user_of(&signed_in);
+    let authenticator = SoftAuthenticator::new(RELYING_PARTY);
+    let registered = identity
+        .register(text(&signed_in, "accessToken"), &authenticator)
+        .await;
+    assert_eq!(registered.status, 200, "{}", registered.json());
+    let (ceremony, options) = identity.sign_in_options().await;
+    let answer = authenticator.sign_in(&options, ORIGIN, user, 1);
+    let body = sign_in_body(&ceremony, &answer);
+    let breaks = [
+        (
+            "/credential/response/userHandle",
+            None,
+            "credential.response.userHandle",
+            "is required",
+        ),
+        (
+            "/credential/response/userHandle",
+            Some(json!(base64url(&[1; 15]))),
+            "credential.response.userHandle",
+            "is not valid",
+        ),
+        (
+            "/credential/response/userHandle",
+            Some(json!(base64url(&[1; 17]))),
+            "credential.response.userHandle",
+            "is not valid",
+        ),
+        (
+            "/credential/response/authenticatorData",
+            Some(json!(URL_SAFE.encode(&answer.authenticator_data))),
+            "credential.response.authenticatorData",
+            "is not valid",
+        ),
+        (
+            "/credential/response/signature",
+            Some(json!("")),
+            "credential.response.signature",
+            "is not valid",
+        ),
+        (
+            "/credential/type",
+            Some(json!("password")),
+            "credential.type",
+            "is not valid",
+        ),
+    ];
+
+    for (pointer, value, field, message) in breaks {
+        let answer = identity
+            .post(PASSKEY_SIGN_IN, &changed(&body, pointer, value))
+            .await;
+
+        assert_field(&answer, field, message);
+    }
+    let untouched = identity.post(PASSKEY_SIGN_IN, &body).await;
+    assert_eq!(untouched.status, 200, "{}", untouched.json());
+    assert_eq!(untouched.json()["data"]["newUser"], false);
+}
+
+#[tokio::test]
+async fn a_ceremony_finishes_once_and_only_at_the_route_that_started_it() {
+    let identity = Identity::start().await;
+    let signed_in = identity.sign_in(EMAIL).await;
+    let access_token = text(&signed_in, "accessToken");
+    let user = user_of(&signed_in);
+    let authenticator = SoftAuthenticator::new(RELYING_PARTY);
+
+    let (ceremony, options) = identity.registration_options(access_token).await;
+    let registration = registration_body(&ceremony, &authenticator.register(&options, ORIGIN));
+    let registered = identity
+        .post_signed_in(REGISTRATION, access_token, &registration)
+        .await;
+    let registered_again = identity
+        .post_signed_in(REGISTRATION, access_token, &registration)
+        .await;
+    let (ceremony, options) = identity.sign_in_options().await;
+    let sign_in = sign_in_body(&ceremony, &authenticator.sign_in(&options, ORIGIN, user, 1));
+    let passkey = identity.post(PASSKEY_SIGN_IN, &sign_in).await;
+    let passkey_again = identity.post(PASSKEY_SIGN_IN, &sign_in).await;
+    let (ceremony, options) = identity.registration_options(access_token).await;
+    let registration_at_sign_in = identity
+        .post(
+            PASSKEY_SIGN_IN,
+            &sign_in_body(&ceremony, &authenticator.sign_in(&options, ORIGIN, user, 2)),
+        )
+        .await;
+    let (ceremony, options) = identity.sign_in_options().await;
+    let another = SoftAuthenticator::new(RELYING_PARTY);
+    let sign_in_at_registration = identity
+        .post_signed_in(
+            REGISTRATION,
+            access_token,
+            &registration_body(&ceremony, &another.register(&options, ORIGIN)),
+        )
+        .await;
+
+    assert_eq!(registered.status, 200, "{}", registered.json());
+    assert_error(&registered_again, 401, "PASSKEY_INVALID");
+    assert_eq!(passkey.status, 200, "{}", passkey.json());
+    assert_error(&passkey_again, 401, "PASSKEY_INVALID");
+    assert_error(&registration_at_sign_in, 401, "PASSKEY_INVALID");
+    assert_error(&sign_in_at_registration, 401, "PASSKEY_INVALID");
+}
+
+#[tokio::test]
+async fn a_credential_registered_already_answers_409() {
+    let identity = Identity::start().await;
+    let signed_in = identity.sign_in(EMAIL).await;
+    let access_token = text(&signed_in, "accessToken");
+    let authenticator = SoftAuthenticator::new(RELYING_PARTY);
+
+    let registered = identity.register(access_token, &authenticator).await;
+    let again = identity.register(access_token, &authenticator).await;
+
+    assert_eq!(registered.status, 200, "{}", registered.json());
+    assert_error(&again, 409, "PASSKEY_ALREADY_REGISTERED");
+    assert_eq!(identity.count("barras.passkeys"), "1");
+}
+
+#[tokio::test]
+async fn a_user_with_five_passkeys_cannot_start_a_sixth() {
+    let identity = Identity::start().await;
+    let signed_in = identity.sign_in(EMAIL).await;
+    let access_token = text(&signed_in, "accessToken");
+    for _ in 0..5 {
+        let registered = identity
+            .register(access_token, &SoftAuthenticator::new(RELYING_PARTY))
+            .await;
+        assert_eq!(registered.status, 200, "{}", registered.json());
+    }
+
+    let sixth = identity
+        .post_nothing(REGISTRATION_OPTIONS, Some(access_token))
+        .await;
+
+    assert_error(&sixth, 409, "PASSKEY_LIMIT_REACHED");
+}
+
+#[tokio::test]
+async fn a_sign_in_older_than_ten_minutes_cannot_register_a_passkey() {
+    let identity = Identity::start().await;
+    let signed_in = identity.sign_in(EMAIL).await;
+    let access_token = text(&signed_in, "accessToken");
+    let authenticator = SoftAuthenticator::new(RELYING_PARTY);
+    let (ceremony, options) = identity.registration_options(access_token).await;
+    let body = registration_body(&ceremony, &authenticator.register(&options, ORIGIN));
+    identity.clock.advance(Duration::minutes(11));
+
+    let options = identity
+        .post_nothing(REGISTRATION_OPTIONS, Some(access_token))
+        .await;
+    let registration = identity
+        .post_signed_in(REGISTRATION, access_token, &body)
+        .await;
+
+    assert_error(&options, 403, "RECENT_SIGN_IN_REQUIRED");
+    assert_error(&registration, 403, "RECENT_SIGN_IN_REQUIRED");
+    assert_eq!(identity.count("barras.passkeys"), "0");
+}
+
+// The nonce and the two starts of a ceremony share the client's limit, `sign_in_peer`. It counts
+// fixed minutes on Valkey's clock, so the requests may straddle the end of one: shared, two
+// minutes let 120 through at most, where three limits of their own would let 180 in one.
+#[tokio::test]
+async fn the_passkey_options_count_against_the_limit_of_the_nonce() {
+    let identity = Identity::start().await;
+    let signed_in = identity.sign_in(EMAIL).await;
+    let access_token = text(&signed_in, "accessToken");
+
+    let mut issued = 0;
+    let refused = loop {
+        let answer = match issued % 3 {
+            0 => identity.request_nonce().await,
+            1 => identity.post_nothing(SIGN_IN_OPTIONS, None).await,
+            _ => {
+                identity
+                    .post_nothing(REGISTRATION_OPTIONS, Some(access_token))
+                    .await
+            }
+        };
+        if answer.status != 200 {
+            break answer;
+        }
+        issued += 1;
+        assert!(issued <= 120, "the three routes did not share a limit");
+    };
+
+    assert_error(&refused, 429, "RATE_LIMITED");
+    assert!(issued >= 60, "refused after {issued}");
+    let retry_after: u64 = refused.header("retry-after").unwrap().parse().unwrap();
+    assert!((1..=60).contains(&retry_after), "{retry_after}");
+    // Each of the three is refused now: a route with a limit of its own, or none, would answer.
+    // Within the last second of the minute the window may end between two of them.
+    if retry_after >= 2 {
+        let nonce = identity.request_nonce().await;
+        let sign_in = identity.post_nothing(SIGN_IN_OPTIONS, None).await;
+        let registration = identity
+            .post_nothing(REGISTRATION_OPTIONS, Some(access_token))
+            .await;
+        for answer in [&nonce, &sign_in, &registration] {
+            assert_error(answer, 429, "RATE_LIMITED");
+        }
+    }
+}
+
+// Identity's offline ports answer as Postgres and Valkey down would (BAR-95 plan R3): the
+// ceremonies live in Valkey, and a sign-in's finish draws its refresh token from the secrets
+// first. The token's sign-in is the clock's now, so a registration passes its recent sign-in.
+#[tokio::test]
+async fn while_identity_is_offline_the_passkey_routes_answer_503() {
+    const TOKEN: &str = "a token the offline app accepts";
+    let user = UserId::generate();
+    let now = OffsetDateTime::now_utc();
+    let principal = Principal {
+        user_id: user,
+        role: Role::Trader,
+        entitlements: Entitlements::lite(),
+        expires_at: now + Duration::hours(1),
+        signed_in_at: Some(now),
+    };
+    let dependencies = Dependencies {
+        verifier: Arc::new(FixedTokens::new().with(TOKEN, principal)),
+        ..Dependencies::offline().unwrap()
+    };
+    let client = TestClient::new(build_app(dependencies).unwrap().http());
+    let credential_id = CredentialId::new(vec![1; 16]).unwrap();
+    let registration = RegistrationAnswer {
+        credential_id: credential_id.clone(),
+        client_data: b"client data".to_vec(),
+        attestation_object: b"attestation".to_vec(),
+    };
+    let sign_in = SignInAnswer {
+        credential_id,
+        client_data: b"client data".to_vec(),
+        authenticator_data: b"authenticator data".to_vec(),
+        signature: b"signature".to_vec(),
+        user_handle: user,
+    };
+    let ceremony = "c".repeat(43);
+    let send = |path: &str, body: Option<Value>, signed_in: bool| {
+        let mut request = TestRequest::new("POST", &format!("/api/v1{path}"));
+        if let Some(body) = body {
+            request = request.json(&body);
+        }
+        if signed_in {
+            request = request.header("authorization", &format!("Bearer {TOKEN}"));
+        }
+        client.send(request)
+    };
+
+    let registration_options = send(REGISTRATION_OPTIONS, None, true).await;
+    let registration = send(
+        REGISTRATION,
+        Some(registration_body(&ceremony, &registration)),
+        true,
+    )
+    .await;
+    let sign_in_options = send(SIGN_IN_OPTIONS, None, false).await;
+    let sign_in = send(
+        PASSKEY_SIGN_IN,
+        Some(sign_in_body(&ceremony, &sign_in)),
+        false,
+    )
+    .await;
+
+    assert_error(&registration_options, 503, "SIGN_IN_UNAVAILABLE");
+    assert_error(&registration, 503, "SIGN_IN_UNAVAILABLE");
+    assert_error(&sign_in_options, 503, "SIGN_IN_UNAVAILABLE");
+    assert_error(&sign_in, 503, "IDENTITY_UNAVAILABLE");
 }
 
 // The one test of the binary's own wiring of identity: its keys, its queue of emails and the

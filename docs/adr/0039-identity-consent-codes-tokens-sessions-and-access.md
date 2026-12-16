@@ -120,6 +120,8 @@ Date: 2026-12-13
 | `EMAIL_NOT_VERIFIED` | 403 | The provider does not say the email is verified |
 | `PASSKEY_INVALID` | 401 | A passkey answer that fails, or a ceremony that expired or was used |
 | `PASSKEY_ALREADY_REGISTERED` | 409 | The credential is registered already |
+| `PASSKEY_LIMIT_REACHED` | 409 | The user holds 5 passkeys already, the most one may hold (BAR-95 plan Q1) |
+| `RECENT_SIGN_IN_REQUIRED` | 403 | A passkey's registration from a session that started more than 10 minutes ago: the person signs in again first (BAR-95 plan Q2) |
 | `RATE_LIMITED` | 429 | A limit above; `Retry-After` says when to try again |
 | `SIGN_IN_UNAVAILABLE` | 503 | Valkey cannot be reached, the email queue is full, or the key set has not loaded |
 | `IDENTITY_UNAVAILABLE` | 503 | Postgres cannot be reached, or a token could not be signed; any identity route can answer it |

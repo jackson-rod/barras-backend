@@ -8,8 +8,9 @@ sign-in, and signs in with any of them, a ceremony of 5 minutes each time (BAR-9
 
 ## Routes
 
-The HTTP adapter serves them, in `crates/adapters/http/src/identity/`, as the BAR-14 spec §3.11
-and the BAR-16 plan (R4) list them; `openapi.json` holds their bodies and answers. Each handler calls one use case. A
+The HTTP adapter serves them, in `crates/adapters/http/src/identity/`, as the BAR-14 spec §3.11,
+the BAR-16 plan (R4) and the BAR-95 plan (R3, R5) list them; `openapi.json` holds their bodies and
+answers. Each handler calls one use case. A
 signed-in route names a permission of the kernel's catalog, its `x-permission`, and sits behind
 the bearer guard, which answers before the handler runs: 401 `UNAUTHENTICATED` or
 `TOKEN_EXPIRED` unless the token is accepted, then 403 `PERMISSION_DENIED` unless the token's role
@@ -28,11 +29,22 @@ plan feature.
 | `POST /api/v1/auth/sign-out` | public | `SignOut` | `IDENTITY_UNAVAILABLE`, `VALIDATION_FAILED` |
 | `GET /api/v1/me` | `account:read` | `GetMe` | `IDENTITY_UNAVAILABLE`, `PERMISSION_DENIED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED` |
 | `POST /api/v1/me/consent` | `account:write` | `AcceptConsent` | `CONSENT_OUTDATED`, `IDENTITY_UNAVAILABLE`, `PERMISSION_DENIED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED`, `VALIDATION_FAILED` |
+| `POST /api/v1/auth/passkeys/registration/options` | `account:write` | `StartPasskeyRegistration` | `IDENTITY_UNAVAILABLE`, `PASSKEY_LIMIT_REACHED`, `PERMISSION_DENIED`, `RATE_LIMITED`, `RECENT_SIGN_IN_REQUIRED`, `SIGN_IN_UNAVAILABLE`, `TOKEN_EXPIRED`, `UNAUTHENTICATED` |
+| `POST /api/v1/auth/passkeys/registration` | `account:write` | `RegisterPasskey` | `IDENTITY_UNAVAILABLE`, `PASSKEY_ALREADY_REGISTERED`, `PASSKEY_INVALID`, `PASSKEY_LIMIT_REACHED`, `PERMISSION_DENIED`, `RECENT_SIGN_IN_REQUIRED`, `SIGN_IN_UNAVAILABLE`, `TOKEN_EXPIRED`, `UNAUTHENTICATED`, `VALIDATION_FAILED` |
+| `POST /api/v1/auth/passkeys/sign-in/options` | public | `StartPasskeySignIn` | `IDENTITY_UNAVAILABLE`, `RATE_LIMITED`, `SIGN_IN_UNAVAILABLE` |
+| `POST /api/v1/auth/passkeys/sign-in` | public | `SignInWithPasskey` | `IDENTITY_UNAVAILABLE`, `PASSKEY_INVALID`, `SIGN_IN_UNAVAILABLE`, `VALIDATION_FAILED` |
+
+A ceremony's start answers `{ ceremonyId, options }`, its options the `publicKey` member of
+WebAuthn's, as an object. Its answer comes back as the platform's JSON, every binary value in
+base64url without padding; the HTTP adapter decodes each into identity's types before the use
+case runs, so a body that breaks a rule is `VALIDATION_FAILED` and spends no ceremony, and a
+member it does not read is accepted (BAR-95 plan R5). Registration's two routes document their
+own 403, which names `RECENT_SIGN_IN_REQUIRED` and the guard's `PERMISSION_DENIED`.
 
 `barras-api` wires the ports in `apps/api/src/identity.rs`: Postgres, Valkey, the crypto adapter,
 its `IdTokens` among them, which `apps/api/src/key_sets.rs` loads with Apple's and Google's key
-sets, and the email queue of `apps/api/src/mail_queue.rs`, which one worker drains through the
-mail server.
+sets, and its `Passkeys`, on the relying party of the configuration, and the email queue of
+`apps/api/src/mail_queue.rs`, which one worker drains through the mail server.
 
 ## Use cases
 

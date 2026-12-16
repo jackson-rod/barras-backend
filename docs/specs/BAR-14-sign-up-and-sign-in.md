@@ -197,10 +197,10 @@ Every route is under `/api/v1`, but the two association files. Every body is a J
 | BAR-15 | `POST /me/consent` | signed in | `Me` | `VALIDATION_FAILED`, `CONSENT_OUTDATED`, the access codes |
 | BAR-16 | `POST /auth/nonce` | public | `{ nonce, expiresAt }` | `RATE_LIMITED`, `SIGN_IN_UNAVAILABLE`, `IDENTITY_UNAVAILABLE` |
 | BAR-16 | `POST /auth/apple`, `POST /auth/google` | public | `SignedIn` | `VALIDATION_FAILED`, `ID_TOKEN_INVALID`, `EMAIL_NOT_VERIFIED`, `CONSENT_OUTDATED`, `RATE_LIMITED`, `SIGN_IN_UNAVAILABLE`, `IDENTITY_UNAVAILABLE` |
-| BAR-95 | `POST /auth/passkeys/registration/options` | signed in | `{ ceremonyId, options }` | `RATE_LIMITED`, `SIGN_IN_UNAVAILABLE`, the access codes |
-| BAR-95 | `POST /auth/passkeys/registration` | signed in | `{ id, createdAt }` | `VALIDATION_FAILED`, `PASSKEY_INVALID`, `PASSKEY_ALREADY_REGISTERED`, `SIGN_IN_UNAVAILABLE`, the access codes |
-| BAR-95 | `POST /auth/passkeys/sign-in/options` | public | `{ ceremonyId, options }` | `RATE_LIMITED`, `SIGN_IN_UNAVAILABLE` |
-| BAR-95 | `POST /auth/passkeys/sign-in` | public | `SignedIn` | `VALIDATION_FAILED`, `PASSKEY_INVALID`, `SIGN_IN_UNAVAILABLE` |
+| BAR-95 | `POST /auth/passkeys/registration/options` | signed in | `{ ceremonyId, options }` | `RECENT_SIGN_IN_REQUIRED`, `PASSKEY_LIMIT_REACHED`, `RATE_LIMITED`, `SIGN_IN_UNAVAILABLE`, `IDENTITY_UNAVAILABLE`, the access codes |
+| BAR-95 | `POST /auth/passkeys/registration` | signed in | `{ id, createdAt }` | `VALIDATION_FAILED`, `RECENT_SIGN_IN_REQUIRED`, `PASSKEY_INVALID`, `PASSKEY_ALREADY_REGISTERED`, `PASSKEY_LIMIT_REACHED`, `SIGN_IN_UNAVAILABLE`, `IDENTITY_UNAVAILABLE`, the access codes |
+| BAR-95 | `POST /auth/passkeys/sign-in/options` | public | `{ ceremonyId, options }` | `RATE_LIMITED`, `SIGN_IN_UNAVAILABLE`, `IDENTITY_UNAVAILABLE` |
+| BAR-95 | `POST /auth/passkeys/sign-in` | public | `SignedIn` | `VALIDATION_FAILED`, `PASSKEY_INVALID`, `SIGN_IN_UNAVAILABLE`, `IDENTITY_UNAVAILABLE` |
 | BAR-95 | `GET /.well-known/apple-app-site-association`, `GET /.well-known/assetlinks.json` | public, outside `/api/v1` | the file, no envelope | none |
 
 "The access codes" are those `ApiRouter::route` adds from the route's access (§3.7). BAR-17 gives `GET /me` and `POST /me/consent` the permissions `account:read` and `account:write`, in place of `Access::signed_in()`, which it removes: every access but `public()` names a permission, so each route marked signed in here, BAR-95's included, names one when its stage builds it (BAR-17 plan, R2).
@@ -217,6 +217,8 @@ Every route is under `/api/v1`, but the two association files. Every body is a J
 | `EMAIL_NOT_VERIFIED` | 403 | The provider does not say the email is verified |
 | `PASSKEY_INVALID` | 401 | A passkey answer that fails, or a ceremony that expired or was used |
 | `PASSKEY_ALREADY_REGISTERED` | 409 | The credential is registered already |
+| `PASSKEY_LIMIT_REACHED` | 409 | The user holds 5 passkeys already, the most one may hold (BAR-95 plan Q1) |
+| `RECENT_SIGN_IN_REQUIRED` | 403 | A passkey's registration from a session that started more than 10 minutes ago: the person signs in again first (BAR-95 plan Q2) |
 | `RATE_LIMITED` | 429 | A limit of §3.9; `Retry-After` says when to try again |
 | `SIGN_IN_UNAVAILABLE` | 503 | Valkey cannot be reached, the email queue is full, or the key set has not loaded |
 | `IDENTITY_UNAVAILABLE` | 503 | Postgres cannot be reached; any identity route can answer it (BAR-15 plan, R2) |

@@ -1,5 +1,5 @@
-//! The identity routes (BAR-14 spec §3.11; BAR-16 plan R4). Each handler reads its body, calls one
-//! use case and writes its answer. A route lists the codes its use case can return; on top of them,
+//! The identity routes (BAR-14 spec §3.11; BAR-16 plan R4; BAR-95 plan R2). Each handler reads its
+//! body, calls one use case and writes its answer. A route lists the codes its use case can return; on top of them,
 //! every route can answer `IDENTITY_UNAVAILABLE` when its store is down.
 
 use std::net::SocketAddr;
@@ -7,8 +7,9 @@ use std::sync::Arc;
 
 use axum::extract::{ConnectInfo, State};
 use barras_identity::application::{
-    AcceptConsent, GetConsent, GetMe, IssueNonce, RefreshSession, RequestEmailCode,
-    SignInWithProvider, SignOut, VerifyEmailCode,
+    AcceptConsent, GetConsent, GetMe, IssueNonce, RefreshSession, RegisterPasskey,
+    RequestEmailCode, SignInWithPasskey, SignInWithProvider, SignOut, StartPasskeyRegistration,
+    StartPasskeyRegistrationInput, StartPasskeySignIn, VerifyEmailCode,
 };
 use barras_identity::domain::errors::IdentityError as E;
 use barras_identity::domain::provider::Provider;
@@ -16,7 +17,8 @@ use barras_kernel::Permission;
 use utoipa_axum::routes;
 
 use super::dto::{
-    AcceptConsentBody, Consent, IssuedNonce, Me, ProviderSignInBody, RefreshTokenBody,
+    AcceptConsentBody, CeremonyStarted, Consent, IssuedNonce, Me, PasskeyRegistered,
+    PasskeySignInBody, ProviderSignInBody, RefreshTokenBody, RegisterPasskeyBody,
     RequestEmailCodeBody, SignedIn, VerifyEmailCodeBody,
 };
 // The principal of a signed-in route, named apart from the answer of a sign-in.
@@ -37,6 +39,10 @@ pub struct IdentityUseCases {
     pub issue_nonce: IssueNonce,
     pub sign_in_with_provider: SignInWithProvider,
     pub accept_consent: AcceptConsent,
+    pub start_passkey_registration: StartPasskeyRegistration,
+    pub register_passkey: RegisterPasskey,
+    pub start_passkey_sign_in: StartPasskeySignIn,
+    pub sign_in_with_passkey: SignInWithPasskey,
 }
 
 type UseCases = State<Arc<IdentityUseCases>>;
@@ -111,6 +117,45 @@ pub fn identity_routes(use_cases: IdentityUseCases) -> ApiRouter {
             routes!(sign_in_with_google),
             Access::public(),
             PROVIDER_SIGN_IN_CODES,
+        )
+        .route(
+            routes!(start_passkey_registration),
+            Access::to(Permission::AccountWrite),
+            &[
+                E::RECENT_SIGN_IN_REQUIRED,
+                E::PASSKEY_LIMIT_REACHED,
+                E::RATE_LIMITED,
+                E::SIGN_IN_UNAVAILABLE,
+                E::UNAVAILABLE,
+            ],
+        )
+        .route(
+            routes!(register_passkey),
+            Access::to(Permission::AccountWrite),
+            &[
+                ApiError::VALIDATION_FAILED,
+                E::RECENT_SIGN_IN_REQUIRED,
+                E::PASSKEY_INVALID,
+                E::PASSKEY_ALREADY_REGISTERED,
+                E::PASSKEY_LIMIT_REACHED,
+                E::SIGN_IN_UNAVAILABLE,
+                E::UNAVAILABLE,
+            ],
+        )
+        .route(
+            routes!(start_passkey_sign_in),
+            Access::public(),
+            &[E::RATE_LIMITED, E::SIGN_IN_UNAVAILABLE, E::UNAVAILABLE],
+        )
+        .route(
+            routes!(sign_in_with_passkey),
+            Access::public(),
+            &[
+                ApiError::VALIDATION_FAILED,
+                E::PASSKEY_INVALID,
+                E::SIGN_IN_UNAVAILABLE,
+                E::UNAVAILABLE,
+            ],
         )
         .with_state(Arc::new(use_cases))
 }
@@ -508,4 +553,170 @@ async fn accept_consent(
         .execute(body.into_input(principal.user_id)?)
         .await?;
     Ok(ApiSuccess::ok("Consent accepted", me.into()))
+}
+
+/// Starts the registration of a passkey for the signed-in user.
+///
+/// The session must have started within the last 10 minutes, so that a stolen access token alone
+/// adds no passkey. The options exclude the user's passkeys; the answer is due within 5 minutes.
+/// A user holds at most 5 passkeys.
+#[utoipa::path(
+    post,
+    path = "/auth/passkeys/registration/options",
+    tag = "identity",
+    responses(
+        (status = 200, description = "The ceremony started", body = SuccessEnvelope<CeremonyStarted>),
+        (
+            status = 403,
+            description = "`RECENT_SIGN_IN_REQUIRED`: the session started more than 10 minutes ago; `PERMISSION_DENIED`: the user's role does not allow this",
+            body = ErrorEnvelope,
+        ),
+        (
+            status = 409,
+            description = "`PASSKEY_LIMIT_REACHED`: the user holds 5 passkeys",
+            body = ErrorEnvelope,
+        ),
+        (
+            status = 429,
+            description = "`RATE_LIMITED`: too many tries; `Retry-After` says when to try again",
+            body = ErrorEnvelope,
+        ),
+        (
+            status = 503,
+            description = "`SIGN_IN_UNAVAILABLE` or `IDENTITY_UNAVAILABLE`: try again later",
+            body = ErrorEnvelope,
+        ),
+    ),
+)]
+async fn start_passkey_registration(
+    State(use_cases): UseCases,
+    ConnectInfo(client): ConnectInfo<SocketAddr>,
+    Bearer(principal): Bearer,
+) -> ApiResult<CeremonyStarted> {
+    let started = use_cases
+        .start_passkey_registration
+        .execute(StartPasskeyRegistrationInput {
+            user: principal.user_id,
+            signed_in_at: principal.signed_in_at,
+            peer: client.ip(),
+        })
+        .await?;
+    Ok(ApiSuccess::ok("Ceremony started", started.try_into()?))
+}
+
+/// Registers the passkey the platform made for a registration's ceremony.
+///
+/// The ceremony is spent whatever the answer, and must be the signed-in user's. The session must
+/// have started within the last 10 minutes.
+#[utoipa::path(
+    post,
+    path = "/auth/passkeys/registration",
+    tag = "identity",
+    request_body = RegisterPasskeyBody,
+    responses(
+        (status = 200, description = "The passkey registered", body = SuccessEnvelope<PasskeyRegistered>),
+        (
+            status = 401,
+            description = "`PASSKEY_INVALID`: no live ceremony of the user, or an answer the server refuses; `UNAUTHENTICATED` or `TOKEN_EXPIRED`: the access token is missing, not valid or expired",
+            body = ErrorEnvelope,
+        ),
+        (
+            status = 403,
+            description = "`RECENT_SIGN_IN_REQUIRED`: the session started more than 10 minutes ago; `PERMISSION_DENIED`: the user's role does not allow this",
+            body = ErrorEnvelope,
+        ),
+        (
+            status = 409,
+            description = "`PASSKEY_ALREADY_REGISTERED`: the credential is registered already; `PASSKEY_LIMIT_REACHED`: the user holds 5 passkeys",
+            body = ErrorEnvelope,
+        ),
+        (
+            status = 422,
+            description = "`VALIDATION_FAILED`: a field is missing or not valid",
+            body = ErrorEnvelope,
+        ),
+        (
+            status = 503,
+            description = "`SIGN_IN_UNAVAILABLE` or `IDENTITY_UNAVAILABLE`: try again later",
+            body = ErrorEnvelope,
+        ),
+    ),
+)]
+async fn register_passkey(
+    State(use_cases): UseCases,
+    Bearer(principal): Bearer,
+    ValidatedJson(body): ValidatedJson<RegisterPasskeyBody>,
+) -> ApiResult<PasskeyRegistered> {
+    let input = body.into_input(principal.user_id, principal.signed_in_at)?;
+    let registered = use_cases.register_passkey.execute(input).await?;
+    Ok(ApiSuccess::ok("Passkey registered", registered.into()))
+}
+
+/// Starts a sign-in with a passkey.
+///
+/// The options name no user: the platform offers the passkeys it holds for the app's domain. The
+/// answer is due within 5 minutes.
+#[utoipa::path(
+    post,
+    path = "/auth/passkeys/sign-in/options",
+    tag = "identity",
+    responses(
+        (status = 200, description = "The ceremony started", body = SuccessEnvelope<CeremonyStarted>),
+        (
+            status = 429,
+            description = "`RATE_LIMITED`: too many tries; `Retry-After` says when to try again",
+            body = ErrorEnvelope,
+        ),
+        (
+            status = 503,
+            description = "`SIGN_IN_UNAVAILABLE` or `IDENTITY_UNAVAILABLE`: try again later",
+            body = ErrorEnvelope,
+        ),
+    ),
+)]
+async fn start_passkey_sign_in(
+    State(use_cases): UseCases,
+    ConnectInfo(client): ConnectInfo<SocketAddr>,
+) -> ApiResult<CeremonyStarted> {
+    let started = use_cases.start_passkey_sign_in.execute(client.ip()).await?;
+    Ok(ApiSuccess::ok("Ceremony started", started.try_into()?))
+}
+
+/// Signs in with a passkey.
+///
+/// The ceremony is spent whatever the answer. A passkey signs in to the account it was registered
+/// for, which exists already: no consent is recorded, and `newUser` is false.
+#[utoipa::path(
+    post,
+    path = "/auth/passkeys/sign-in",
+    tag = "identity",
+    request_body = PasskeySignInBody,
+    responses(
+        (status = 200, description = "Signed in", body = SuccessEnvelope<SignedIn>),
+        (
+            status = 401,
+            description = "`PASSKEY_INVALID`: no live ceremony, no such passkey, or an answer the server refuses",
+            body = ErrorEnvelope,
+        ),
+        (
+            status = 422,
+            description = "`VALIDATION_FAILED`: a field is missing or not valid",
+            body = ErrorEnvelope,
+        ),
+        (
+            status = 503,
+            description = "`SIGN_IN_UNAVAILABLE` or `IDENTITY_UNAVAILABLE`: try again later",
+            body = ErrorEnvelope,
+        ),
+    ),
+)]
+async fn sign_in_with_passkey(
+    State(use_cases): UseCases,
+    ValidatedJson(body): ValidatedJson<PasskeySignInBody>,
+) -> ApiResult<SignedIn> {
+    let signed_in = use_cases
+        .sign_in_with_passkey
+        .execute(body.into_input()?)
+        .await?;
+    Ok(ApiSuccess::ok("Signed in", signed_in.into()))
 }

@@ -44,7 +44,7 @@ use crate::realtime::Realtime;
 pub use config::{
     ApiConfig, DatabaseUrlValue, LocalDatabaseConfig, MigrateConfig, ProxyHopsValue, ValkeyUrlValue,
 };
-pub use identity::IdentityPorts;
+pub use identity::{IdentityCrypto, IdentityPorts};
 
 /// The binary as it names itself in its metrics, on its internal port and to Postgres.
 const SERVICE: ServiceInfo = ServiceInfo {
@@ -206,12 +206,16 @@ pub async fn run(config: ApiConfig) -> Result<(), RunError> {
         Arc::clone(&nudges) as _,
     ));
     let (mailer, waiting) = mail_queue::queue();
+    let crypto = IdentityCrypto {
+        tokens: Arc::clone(&tokens),
+        id_tokens: Arc::clone(&id_tokens),
+        hmac_key: config.hmac_key.into_exposed().into_inner(),
+        relying_party: config.relying_party,
+    };
     let identity = IdentityPorts::wire(
         &pools,
         &valkey,
-        Arc::clone(&tokens),
-        Arc::clone(&id_tokens),
-        config.hmac_key.into_exposed().into_inner(),
+        crypto,
         Arc::new(mailer),
         Arc::new(SystemClock),
     )
@@ -616,6 +620,10 @@ mod tests {
             "/api/v1/auth/sign-out",
             "/api/v1/me",
             "/api/v1/me/consent",
+            "/api/v1/auth/passkeys/registration/options",
+            "/api/v1/auth/passkeys/registration",
+            "/api/v1/auth/passkeys/sign-in/options",
+            "/api/v1/auth/passkeys/sign-in",
         ] {
             assert!(
                 document["paths"][path].is_object(),
