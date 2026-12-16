@@ -27,12 +27,12 @@ pub(crate) struct CeremonyStarted {
 impl TryFrom<passkey::CeremonyStarted> for CeremonyStarted {
     type Error = ApiError;
 
-    /// Options that are not a JSON object are a fault of the app, never of the caller: 500.
+    /// Options that are not a JSON object are a fault of the app, never of the caller: 500. Its
+    /// detail is a fixed sentence: serde_json's can quote the value it refused, and the options
+    /// hold the challenge and, to register, the user's address.
     fn try_from(started: passkey::CeremonyStarted) -> Result<Self, ApiError> {
-        let options = serde_json::from_str(started.options.as_str()).map_err(|error| {
-            ApiError::internal(format!(
-                "the passkey options are not a JSON object: {error}"
-            ))
+        let options = serde_json::from_str(started.options.as_str()).map_err(|_| {
+            ApiError::internal("the passkey options are not a JSON object".to_owned())
         })?;
         Ok(Self {
             ceremony_id: started.ceremony_id.as_str().to_owned(),
