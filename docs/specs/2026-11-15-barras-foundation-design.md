@@ -78,7 +78,7 @@ Barras is a mobile app for people in Colombia who invest. It shows their money a
 
 ```
 (auth)        Welcome · Data consent · Sign up · Email code · Passkey offer · Sign in
-(onboarding)  Financial profile steps · summary · first preferences (currency, language)
+(onboarding)  Financial profile steps · summary · first preferences (currency, language); BAR-96: the name first, the language follows the phone
 (tabs)        Home · Tendencias · Capital · Metas · Perfil
               Menú (preferences, currency, notifications, language) opens from the header
 ```
@@ -86,7 +86,7 @@ Barras is a mobile app for people in Colombia who invest. It shows their money a
 The stage plan the owner approved changes two lines of this map: onboarding builds the declared financial profile and ends with its summary, settled by the onboarding spec (O-03), and Perfil and the Menú become one side menu that the user's photo opens, settled by the profile and menu spec (P-05). This map first named 4 to 5 explanation slides (BAR-102).
 
 - **Sign-up and sign-in** have no password: the consent to the processing of personal data first, before any of it is kept or used, then Apple, Google or a code sent by email, and the offer of a passkey, which signs the user in from then on. The email code recovers an account. This design first named a password, its verification and its reset (ADR-0038).
-- **Onboarding** also leaves a short first-visit guide in each section, so the user is accompanied the first time they open Tendencias, Capital and Metas.
+- **Onboarding** also leaves a short first-visit guide in each section, so the user is accompanied the first time they open Tendencias, Capital and Metas. The BAR-96 spec changes this line: the tours are those of its §3.6, and the server keeps which ones each person has seen.
 - **Home:** total capital with currency switch; its percentage change over 24 hours, 7 days or 30 days; a breakdown by class (crypto, stocks, bank) and by investment, each with its own change; latest investment activity. Total capital is the sum of the user's account balances and the current value of their investments.
 - **Tendencias:** instrument list with live price and change; instrument detail with bars chart, its latest news and a favourite toggle; suggestions; news feed; official figures (TRM, DANE, bank rates); chatbot (Pro).
 - **Capital:** investments by class, register an investment and its movements, register an expense or income, budgets per category. Scanning a receipt into an expense draft comes last.
@@ -106,7 +106,7 @@ Visual design is not part of this document. The owner supplies it; F-09 tracks i
 - **Switch to Lite:** the app opens the store's subscription screen; Lite starts when the paid period ends.
 - **Change of capital:** the current value compared with the daily snapshot at the start of the chosen period.
 - **Pro trial:** offered at the end of onboarding. Its length (starting proposal: 7 days) and its mechanism (a store introductory offer or a trial granted by the server) are decided in the billing spec.
-- **Display currencies (seed list):** COP, USD, EUR, GBP, MXN, BRL and VES, the bolívar at the official rate of Venezuela's central bank (BCV), never the parallel rate. The display currency the user chose comes first on Home; its default is left to the onboarding spec (O-03). H-01 finds a source that publishes the BCV rate, ADR-0020's or another, and records a new one in an ADR (BAR-102).
+- **Display currencies (seed list):** COP, USD, EUR, GBP, MXN, BRL and VES, the bolívar at the official rate of Venezuela's central bank (BCV), never the parallel rate. The display currency the user chose comes first on Home; its default is left to the onboarding spec (O-03). H-01 finds a source that publishes the BCV rate, ADR-0020's or another, and records a new one in an ADR (BAR-102). The BAR-96 spec changes this line: the list is the table of a migration, never a seed, its contents settled by its §9 Q1, and the default is USD (§3.7, §3.8).
 
 ### Plans
 
@@ -410,7 +410,7 @@ A starting point, built from the owner's table list. Each module's spec refines 
 | Module | Tables |
 | --- | --- |
 | identity | `users`, `user_identities` (Apple, Google, email, passkeys; never a password, ADR-0038), `sessions` (hashed refresh tokens), `email_challenges`, `roles`, `permissions`, `role_permissions` |
-| settings | `user_settings` (display currency, language, time zone, notification preferences, onboarding completed), `currencies`, `device_tokens` |
+| settings | `user_settings` (display currency, language, time zone, notification preferences, onboarding completed), `currencies`, `device_tokens`; changed by the BAR-96 spec §3.15: no time zone or notification preferences yet, the tours seen and onboarding's progress, and `financial_profiles` |
 | billing | `plans`, `subscriptions`, `subscription_events` (store events, idempotent) |
 | capital | `banks`, `exchanges`, `accounts` (where money is held), `categories`, `transactions` (income and expense), `investments`, `investment_movements`, `capital_snapshots` (one row per user per day, total and per class, written by a daily job), `receipts` |
 | budgets | `budgets` (per category and period; spending is computed from `transactions`) |
@@ -421,7 +421,7 @@ A starting point, built from the owner's table list. Each module's spec refines 
 | assistant | `assistant_conversations`, `assistant_messages` |
 | operations | `ingest_runs` |
 
-Seeds: the role `trader` and the permission catalog; the plans; the currency list; Bancolombia, Davivienda and Nu; Binance, Buda and the Colombian stock exchange; a demo user for local development.
+Seeds: the role `trader` and the permission catalog; the plans; the currency list; Bancolombia, Davivienda and Nu; Binance, Buda and the Colombian stock exchange; a demo user for local development. The BAR-96 spec changes this line: the role, the permission catalog and the currency list come from migrations, never seeds (ADR-0030), and the banks and exchanges wait for H-03.
 
 ## 9. Working rules (both repositories)
 
