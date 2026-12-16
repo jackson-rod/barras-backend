@@ -230,25 +230,11 @@ impl HttpAppBuilder {
                 "a second realtime gateway, at {path}: the app serves one"
             ));
         }
-        let mut association_files = self.association_files.into_iter();
-        let files = association_files.next();
-        for _ in association_files {
-            problems.push("a second set of association files: the app serves one".to_owned());
-        }
+        let files = one_set_of_files(self.association_files, &mut problems);
         if !problems.is_empty() {
             return Err(BuildError { problems });
         }
-        // Before the middleware wraps the router, so that every layer applies to it as it does
-        // to the documented routes. As the GET service of its path, so that GET and HEAD alone
-        // reach it.
-        let router = match door {
-            Some((path, route)) => router.route(&path, get_service(route)),
-            None => router,
-        };
-        let router = match files {
-            Some(files) => router.merge(files.router()),
-            None => router,
-        };
+        let router = with_doors(router, door, files);
         #[cfg(any(test, feature = "testing"))]
         let router = router.merge(self.undocumented);
         // On every route: the guard of each signed-in route reads it.
@@ -262,6 +248,38 @@ impl HttpAppBuilder {
             document,
             internal,
         })
+    }
+}
+
+/// The association files the app serves, the first given, and a problem for each set given after
+/// it.
+fn one_set_of_files(
+    files: Vec<AssociationFiles>,
+    problems: &mut Vec<String>,
+) -> Option<AssociationFiles> {
+    let mut files = files.into_iter();
+    let first = files.next();
+    problems
+        .extend(files.map(|_| "a second set of association files: the app serves one".to_owned()));
+    first
+}
+
+/// `router` with the realtime gateway's route and the association files beside its documented
+/// routes. Before the middleware wraps the router, so that every layer applies to them as it does
+/// to the documented routes. The gateway as the GET service of its path, so that GET and HEAD
+/// alone reach it.
+fn with_doors(
+    router: Router,
+    door: Option<(String, MethodRouter)>,
+    files: Option<AssociationFiles>,
+) -> Router {
+    let router = match door {
+        Some((path, route)) => router.route(&path, get_service(route)),
+        None => router,
+    };
+    match files {
+        Some(files) => router.merge(files.router()),
+        None => router,
     }
 }
 

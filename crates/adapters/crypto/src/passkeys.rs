@@ -63,22 +63,18 @@ impl RelyingParty {
     ) -> Result<Self, RelyingPartyError> {
         let origins = origins
             .iter()
-            .map(|origin| Url::parse(origin).map_err(|_| RelyingPartyError::Origin))
+            .map(|origin| web_origin(id, origin))
+            .collect::<Result<Vec<_>, _>>()?;
+        let android = android_apps
+            .iter()
+            .map(android_origin)
             .collect::<Result<Vec<_>, _>>()?;
         let (first, others) = origins.split_first().ok_or(RelyingPartyError::Origin)?;
-        // The builder checks the origin it starts from against the id, and an origin appended
-        // not at all: so each origin starts a builder of its own, to be checked.
-        for origin in others {
-            WebauthnBuilder::new(id, origin).map_err(|_| RelyingPartyError::Origin)?;
-        }
         let mut builder = WebauthnBuilder::new(id, first)
             .map_err(|_| RelyingPartyError::Origin)?
             .rp_name(NAME);
-        for origin in others {
+        for origin in others.iter().chain(&android) {
             builder = builder.append_allowed_origin(origin);
-        }
-        for app in android_apps {
-            builder = builder.append_allowed_origin(&android_origin(app)?);
         }
         let webauthn = builder.build().map_err(|_| RelyingPartyError::Id)?;
         Ok(Self {
@@ -94,6 +90,15 @@ impl fmt::Debug for RelyingParty {
             .field("id", &self.id)
             .finish_non_exhaustive()
     }
+}
+
+// A web origin, checked against the relying party's id. The builder checks the origin it starts
+// from, and an origin appended not at all: so each origin starts a builder of its own, to be
+// checked.
+fn web_origin(id: &str, origin: &str) -> Result<Url, RelyingPartyError> {
+    let origin = Url::parse(origin).map_err(|_| RelyingPartyError::Origin)?;
+    WebauthnBuilder::new(id, &origin).map_err(|_| RelyingPartyError::Origin)?;
+    Ok(origin)
 }
 
 // An Android app's origin, as its platform writes it in the client data: the SHA-256 of its
