@@ -335,7 +335,7 @@ The tasks follow the decisions Q1–Q3.
 - The options: `residentKey` `required`, `requireResidentKey` true, `userVerification` `required`, no `mediation`, the excluded credentials listed, and the user's id as the handle.
 - `finish_sign_in` answers a record when the counter moved, and none when it did not.
 - The committed record still reads, and a sign-in signed by its key verifies against it.
-- `RelyingParty::new` refuses an origin outside the relying party as `Origin`, and builds with an Android origin for each fingerprint. The formats of the variables are config's (task 6).
+- `RelyingParty::new` refuses an origin outside the relying party as `Origin`, and builds with an Android origin for each fingerprint. The formats of the variables are config's (Task 7).
 
 **Commit:** `feat(BAR-95): verify passkeys with webauthn-rs`.
 
@@ -391,7 +391,7 @@ The tasks follow the decisions Q1–Q3.
 - `apps/api/src/config.rs`:
   - the four constants beside `API_GOOGLE_KEYS_URL` (`:32`), in the list (`:113`), read beside the others (`:154`);
   - `PasskeyOriginsValue`, `AppleAppIdsValue` and `AndroidAppsValue`, each a `FromEnvValue` with R7's rules, as `AudiencesValue` is (`:391`);
-  - `ApiConfig` (`:55`) gains `relying_party`, built by the crypto adapter's `RelyingParty::new` from the relying party, the origins and the Android apps' fingerprints, and refused through `Environment::refuse` as R7 says; and `apple_app_ids` and `android_apps`, for the files of task 8.
+  - `ApiConfig` (`:55`) gains `relying_party`, built by the crypto adapter's `RelyingParty::new` from the relying party, the origins and the Android apps' fingerprints, and refused through `Environment::refuse` as R7 says; and `apple_app_ids` and `android_apps`, for the files of Task 9.
 - `.env.example`: `API_PASSKEY_RP_ID=localhost`, `API_PASSKEY_ORIGINS=https://localhost`, and an app id and an Android app of placeholders, beside `API_APPLE_AUDIENCES` (`:35`).
 - The process tests hand the binary the four variables: `apps/api/tests/e2e_identity.rs` (`:748`, `:817`), `e2e_process.rs` (`:112`, `:242`), `e2e_realtime.rs` (`:427`) and `e2e_tls.rs` (`:88`).
 - `infra/staging/variables.tf`: `apple_app_ids` and `android_apps`, required, each with a `validation` of R7's format, after `google_audiences` (`:63`).

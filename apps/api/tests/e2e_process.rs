@@ -249,6 +249,55 @@ fn audiences_and_key_set_urls_that_break_their_rules_stop_the_binary_each_named(
 }
 
 #[test]
+fn passkey_settings_that_break_their_rules_stop_the_binary_each_named() {
+    let output = with_database(&unreachable_database())
+        .env("API_PASSKEY_RP_ID", format!("https://{PASSWORD}.example"))
+        .env(
+            "API_PASSKEY_ORIGINS",
+            format!("http://{PASSWORD}.localhost"),
+        )
+        .env("API_ANDROID_APPS", format!("co.barras.app@{PASSWORD}"))
+        .env("API_APPLE_APP_IDS", format!("{PASSWORD}.co.barras.app"))
+        .run_within(PATIENCE);
+
+    assert_eq!(output.status.code(), Some(1), "{}", describe(&output));
+    let stderr = text(&output.stderr);
+    let named: Vec<&str> = stderr
+        .lines()
+        .map(|line| line.split_once(' ').unwrap().0)
+        .collect();
+    assert_eq!(
+        named,
+        [
+            "API_PASSKEY_RP_ID",
+            "API_PASSKEY_ORIGINS",
+            "API_ANDROID_APPS",
+            "API_APPLE_APP_IDS"
+        ],
+        "{stderr}"
+    );
+    assert!(!stderr.contains("hunter2"), "{stderr}");
+    assert_eq!(text(&output.stdout), "");
+}
+
+#[test]
+fn an_origin_outside_the_relying_party_stops_the_binary_naming_the_origins() {
+    let output = with_database(&unreachable_database())
+        .env("API_PASSKEY_ORIGINS", format!("https://{PASSWORD}.example"))
+        .run_within(PATIENCE);
+
+    assert_eq!(output.status.code(), Some(1), "{}", describe(&output));
+    let stderr = text(&output.stderr);
+    let named: Vec<&str> = stderr
+        .lines()
+        .map(|line| line.split_once(' ').unwrap().0)
+        .collect();
+    assert_eq!(named, ["API_PASSKEY_ORIGINS"], "{stderr}");
+    assert!(!stderr.contains("hunter2"), "{stderr}");
+    assert_eq!(text(&output.stdout), "");
+}
+
+#[test]
 fn key_sets_that_cannot_be_fetched_leave_the_binary_serving_and_are_logged_once_each() {
     let serving = serve(&unreachable_database(), &[("APP_ENV", "staging")]);
     for provider in ["apple", "google"] {

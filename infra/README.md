@@ -73,6 +73,8 @@ export TF_VAR_image_tag="$(git rev-parse HEAD)"
 export TF_VAR_email_from=no-reply@<domain>
 export TF_VAR_apple_audiences=<bundle-id>
 export TF_VAR_google_audiences=<ios-client-id>,<android-client-id>
+export TF_VAR_apple_app_ids=0000000000.placeholder
+export TF_VAR_android_apps=placeholder.app@00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00
 read -rs TF_VAR_smtp_url && export TF_VAR_smtp_url
 tofu -chdir=infra/staging init -backend-config="bucket=$bucket"
 tofu -chdir=infra/staging apply -target=module.ecr -target=module.alb.aws_acm_certificate.api
@@ -82,6 +84,7 @@ OpenTofu warns that a targeted apply is partial; that is expected. Every root va
 
 - `TF_VAR_email_from` is the address the email codes come from, `API_EMAIL_FROM`.
 - `TF_VAR_apple_audiences` is `API_APPLE_AUDIENCES`, the audiences an Apple ID token may name: the app's bundle id. `TF_VAR_google_audiences` is `API_GOOGLE_AUDIENCES`, those a Google ID token may name: the app's OAuth client ids, one for iOS and one for Android, from the Google Cloud console. Each is one or more values separated by commas. Where Apple and Google publish the keys of their ID tokens, `API_APPLE_KEYS_URL` and `API_GOOGLE_KEYS_URL`, is the same in every environment, so `main.tf` names both.
+- `TF_VAR_apple_app_ids` is `API_APPLE_APP_IDS`, the iOS apps that may use the passkeys, each `<team id>.<bundle id>`; `TF_VAR_android_apps` is `API_ANDROID_APPS`, the Android apps, each `<package>@<fingerprint>`, the SHA-256 of the certificate that signs the app, 32 pairs of hex digits joined by `:`, a package signed by two certificates listed twice. Each is one or more values separated by commas. Until the apps exist, the placeholders above serve: no app can use a passkey then, and the API still starts. Once they do, the team id comes from the Apple Developer account and the fingerprint from the Play Console's app signing page. Staging's relying party is its own host, so `main.tf` sets `API_PASSKEY_RP_ID` to `TF_VAR_api_host` and `API_PASSKEY_ORIGINS` to `https://` on it.
 - `TF_VAR_smtp_url` is `API_SMTP_URL`: Mailtrap's testing inbox, as `smtp://<user>:<password>@<host>:587`, with the host, the user and the password of its SMTP settings, the last two percent-encoded. `read -rs` takes it without echoing it or keeping it in the shell's history. It is `smtp://`, on which the binary requires STARTTLS: Mailtrap's inbox speaks STARTTLS on every port, 465 included, so `smtps://`, TLS from the first byte, fails there.
 - OpenTofu generates the signing key of the access tokens and the HMAC key into Secrets Manager, and keeps them in the encrypted state, as it does the database passwords.
 
@@ -154,7 +157,7 @@ curl --silent "https://$TF_VAR_api_host/api/v1/health"
 
 Once both tasks are up, readiness answers 200, with `ok` as its `data.status`.
 
-From here on, every apply of `staging/` sets the five variables of step 3 that stay the same from one apply to the next, `TF_VAR_api_host`, `TF_VAR_email_from`, `TF_VAR_apple_audiences`, `TF_VAR_google_audiences` and `TF_VAR_smtp_url`, the last again with `read -rs` in a new shell, and two more:
+From here on, every apply of `staging/` sets the seven variables of step 3 that stay the same from one apply to the next, `TF_VAR_api_host`, `TF_VAR_email_from`, `TF_VAR_apple_audiences`, `TF_VAR_google_audiences`, `TF_VAR_apple_app_ids`, `TF_VAR_android_apps` and `TF_VAR_smtp_url`, the last again with `read -rs` in a new shell, and two more:
 
 - `TF_VAR_desired_tasks=1`. The default, 0, scales both services to zero, which is also how to stop staging's Fargate cost while it is unused.
 - `TF_VAR_image_tag`: the commit staging runs, whose images are in ECR.
