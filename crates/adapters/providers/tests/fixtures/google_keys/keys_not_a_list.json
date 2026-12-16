@@ -1,0 +1,1 @@
+{"keys": {"kty": "RSA", "kid": "lone-key", "use": "sig", "alg": "RS256", "n": "lone-modulus", "e": "AQAB"}}

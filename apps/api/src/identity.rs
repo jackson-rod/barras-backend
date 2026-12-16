@@ -1,7 +1,8 @@
-//! Identity's ports as `barras-api` wires them (BAR-14 spec §3): Postgres keeps the accounts, the
-//! sessions and the consent; Valkey the email codes' challenges and the sign-in limits; the crypto
-//! adapter draws the codes and the refresh tokens, digests them and signs the access tokens; the
-//! email queue takes the codes' emails.
+//! Identity's ports as `barras-api` wires them (BAR-14 spec §3; BAR-16 plan): Postgres keeps the
+//! accounts, the sessions and the consent; Valkey the email codes' challenges, the nonces and the
+//! sign-in limits; the crypto adapter draws the codes, the refresh tokens and the nonces, digests
+//! them, signs the access tokens and verifies Apple's and Google's ID tokens; the email queue
+//! takes the codes' emails.
 
 use std::error::Error;
 use std::fmt;
@@ -9,25 +10,31 @@ use std::net::IpAddr;
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use barras_adapter_crypto::{AccessTokens, HmacKey, RingSecrets};
+use barras_adapter_crypto::{AccessTokens, HmacKey, IdTokens, RingSecrets};
 use barras_adapter_http::IdentityUseCases;
 use barras_adapter_postgres::{AccountRepository, ConsentRepository, Pools, SessionRepository};
 use barras_adapter_redis::{InvalidScope, Valkey, ValkeySignInLimits};
 use barras_identity::application::{
-    AcceptConsent, GetConsent, GetMe, RefreshSession, RequestEmailCode, SignOut, VerifyEmailCode,
+    AcceptConsent, GetConsent, GetMe, IssueNonce, RefreshSession, RequestEmailCode,
+    SignInWithProvider, SignOut, VerifyEmailCode,
 };
 use barras_identity::domain::account::Account;
 use barras_identity::domain::code::{Code, Guesses};
 use barras_identity::domain::consent::{Consent, ConsentVersion};
-use barras_identity::domain::digests::{AddressDigest, CodeDigest, TokenHash};
+use barras_identity::domain::digests::{AddressDigest, CodeDigest, NonceDigest, TokenHash};
 use barras_identity::domain::email_address::EmailAddress;
 use barras_identity::domain::errors::IdentityError;
+use barras_identity::domain::id_token::IdToken;
+use barras_identity::domain::nonce::Nonce;
+use barras_identity::domain::provider::Provider;
+use barras_identity::domain::provider_identity::ProviderIdentity;
 use barras_identity::domain::refresh_token::RefreshToken;
 use barras_identity::domain::session::{SessionId, SessionLifetimes};
 use barras_identity::domain::sign_in::IssuedToken;
 use barras_identity::ports::{
     AccessTokenIssuer, AccountStore, Attempt, CodeChallenges, CodeMailer, ConsentCatalog, Digester,
-    QueuePlace, Rotated, SecretSource, SessionStore, SignInLimits, SignedUpOrIn,
+    IdTokenVerifier, NonceStore, QueuePlace, Rotated, SecretSource, SessionStore, SignInLimits,
+    SignedUpOrIn,
 };
 use barras_kernel::{Clock, Entitlements, Role, SystemClock, UserId};
 use time::{Duration, OffsetDateTime};
@@ -38,18 +45,21 @@ pub struct IdentityPorts {
     accounts: Arc<dyn AccountStore>,
     sessions: Arc<dyn SessionStore>,
     challenges: Arc<dyn CodeChallenges>,
+    nonces: Arc<dyn NonceStore>,
     limits: Arc<dyn SignInLimits>,
     secrets: Arc<dyn SecretSource>,
     digester: Arc<dyn Digester>,
     issuer: Arc<dyn AccessTokenIssuer>,
+    id_tokens: Arc<dyn IdTokenVerifier>,
     mailer: Arc<dyn CodeMailer>,
     clock: Arc<dyn Clock>,
 }
 
 impl IdentityPorts {
     /// The ports on `pools` and `valkey`, signing with `tokens`, the same that verify the app's
-    /// access tokens, digesting under `hmac_key`, queueing the codes' emails on `mailer`, at the
-    /// time `clock` gives. Nothing connects until a port is used.
+    /// access tokens, verifying Apple's and Google's ID tokens with `id_tokens`, whose key sets
+    /// the refresher loads, digesting under `hmac_key`, queueing the codes' emails on `mailer`, at
+    /// the time `clock` gives. Nothing connects until a port is used.
     ///
     /// # Errors
     ///
@@ -58,6 +68,7 @@ impl IdentityPorts {
         pools: &Pools,
         valkey: &Valkey,
         tokens: Arc<AccessTokens>,
+        id_tokens: Arc<IdTokens>,
         hmac_key: HmacKey,
         mailer: Arc<dyn CodeMailer>,
         clock: Arc<dyn Clock>,
@@ -68,17 +79,19 @@ impl IdentityPorts {
             accounts: Arc::new(AccountRepository::new(pools)),
             sessions: Arc::new(SessionRepository::new(pools)),
             challenges: Arc::new(valkey.code_challenges()),
+            nonces: Arc::new(valkey.nonces()),
             limits: Arc::new(ValkeySignInLimits::new(valkey)?),
             secrets: Arc::clone(&secrets) as Arc<dyn SecretSource>,
             digester: secrets,
             issuer: tokens,
+            id_tokens,
             mailer,
             clock,
         })
     }
 
     /// Ports that answer unavailable, for an app that serves nothing, as the one that writes the
-    /// OpenAPI document (BAR-15 plan, R15): no store, no key and no queue.
+    /// OpenAPI document (BAR-15 plan, R15): no store, no key, no key set and no queue.
     pub fn offline() -> Self {
         let unwired = Arc::new(Unwired);
         Self {
@@ -86,10 +99,12 @@ impl IdentityPorts {
             accounts: Arc::clone(&unwired) as Arc<dyn AccountStore>,
             sessions: Arc::clone(&unwired) as Arc<dyn SessionStore>,
             challenges: Arc::clone(&unwired) as Arc<dyn CodeChallenges>,
+            nonces: Arc::clone(&unwired) as Arc<dyn NonceStore>,
             limits: Arc::clone(&unwired) as Arc<dyn SignInLimits>,
             secrets: Arc::clone(&unwired) as Arc<dyn SecretSource>,
             digester: Arc::clone(&unwired) as Arc<dyn Digester>,
             issuer: Arc::clone(&unwired) as Arc<dyn AccessTokenIssuer>,
+            id_tokens: Arc::clone(&unwired) as Arc<dyn IdTokenVerifier>,
             mailer: unwired,
             clock: Arc::new(SystemClock),
         }
@@ -115,7 +130,7 @@ impl IdentityPorts {
                 mailer: self.mailer,
             },
             verify_email_code: VerifyEmailCode {
-                limits: self.limits,
+                limits: Arc::clone(&self.limits),
                 catalog: Arc::clone(&self.catalog),
                 secrets: Arc::clone(&self.secrets),
                 digester: Arc::clone(&self.digester),
@@ -125,19 +140,37 @@ impl IdentityPorts {
                 clock: Arc::clone(&self.clock),
             },
             refresh_session: RefreshSession {
-                secrets: self.secrets,
+                secrets: Arc::clone(&self.secrets),
                 digester: Arc::clone(&self.digester),
                 sessions: Arc::clone(&self.sessions),
-                issuer: self.issuer,
+                issuer: Arc::clone(&self.issuer),
                 clock: Arc::clone(&self.clock),
             },
             sign_out: SignOut {
-                digester: self.digester,
+                digester: Arc::clone(&self.digester),
                 sessions: self.sessions,
                 clock: Arc::clone(&self.clock),
             },
             get_me: GetMe {
                 accounts: Arc::clone(&self.accounts),
+            },
+            issue_nonce: IssueNonce {
+                limits: Arc::clone(&self.limits),
+                secrets: Arc::clone(&self.secrets),
+                digester: Arc::clone(&self.digester),
+                nonces: Arc::clone(&self.nonces),
+                clock: Arc::clone(&self.clock),
+            },
+            sign_in_with_provider: SignInWithProvider {
+                limits: self.limits,
+                catalog: Arc::clone(&self.catalog),
+                secrets: self.secrets,
+                digester: self.digester,
+                verifier: self.id_tokens,
+                nonces: self.nonces,
+                accounts: Arc::clone(&self.accounts),
+                issuer: self.issuer,
+                clock: Arc::clone(&self.clock),
             },
             accept_consent: AcceptConsent {
                 catalog: self.catalog,
@@ -149,8 +182,9 @@ impl IdentityPorts {
 }
 
 /// Every port of an app that serves nothing. The stores answer `IDENTITY_UNAVAILABLE`, as
-/// Postgres down would; the challenges, the limits and the queue `SIGN_IN_UNAVAILABLE`, as Valkey
-/// down or a full queue would. Its digests are never kept: each use case that digests then calls
+/// Postgres down would; the challenges, the nonces, the limits and the queue
+/// `SIGN_IN_UNAVAILABLE`, as Valkey down or a full queue would, and the ID tokens too, as a key
+/// set not loaded yet would. Its digests are never kept: each use case that digests then calls
 /// a port that refuses.
 #[derive(Debug)]
 struct Unwired;
@@ -183,6 +217,16 @@ impl AccountStore for Unwired {
     async fn sign_up_or_in(
         &self,
         _email: &EmailAddress,
+        _consent: &ConsentVersion,
+        _token: TokenHash,
+        _now: OffsetDateTime,
+    ) -> Result<SignedUpOrIn, IdentityError> {
+        Err(store_unavailable())
+    }
+
+    async fn sign_in_with_provider(
+        &self,
+        _identity: &ProviderIdentity,
         _consent: &ConsentVersion,
         _token: TokenHash,
         _now: OffsetDateTime,
@@ -256,6 +300,33 @@ impl SignInLimits for Unwired {
     async fn verify(&self, _peer: IpAddr) -> Result<(), IdentityError> {
         Err(sign_in_unavailable())
     }
+
+    async fn sign_in(&self, _peer: IpAddr) -> Result<(), IdentityError> {
+        Err(sign_in_unavailable())
+    }
+}
+
+#[async_trait]
+impl NonceStore for Unwired {
+    async fn store(&self, _nonce: &NonceDigest, _lifetime: Duration) -> Result<(), IdentityError> {
+        Err(sign_in_unavailable())
+    }
+
+    async fn consume(&self, _nonce: &NonceDigest) -> Result<bool, IdentityError> {
+        Err(sign_in_unavailable())
+    }
+}
+
+impl IdTokenVerifier for Unwired {
+    fn verify(
+        &self,
+        _provider: Provider,
+        _token: &IdToken,
+        _nonce: &NonceDigest,
+        _now: OffsetDateTime,
+    ) -> Result<ProviderIdentity, IdentityError> {
+        Err(sign_in_unavailable())
+    }
 }
 
 impl SecretSource for Unwired {
@@ -264,6 +335,10 @@ impl SecretSource for Unwired {
     }
 
     fn refresh_token(&self) -> Result<RefreshToken, IdentityError> {
+        Err(store_unavailable())
+    }
+
+    fn nonce(&self) -> Result<Nonce, IdentityError> {
         Err(store_unavailable())
     }
 }
@@ -279,6 +354,10 @@ impl Digester for Unwired {
 
     fn token(&self, _token: &RefreshToken) -> TokenHash {
         TokenHash::from_bytes([0; 32])
+    }
+
+    fn nonce(&self, _nonce: &Nonce) -> NonceDigest {
+        NonceDigest::from_bytes([0; 32])
     }
 }
 

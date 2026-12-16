@@ -4,8 +4,7 @@ use std::fmt;
 
 use thiserror::Error;
 
-/// The length of 32 bytes in base64url without padding.
-const LENGTH: usize = 43;
+use super::base64url;
 
 /// A refresh token as the app holds it: 32 random bytes in base64url without padding, 43
 /// characters. The server keeps its hash alone. `Debug` hides it, so that no log shows one.
@@ -19,8 +18,7 @@ pub struct NotARefreshToken;
 
 impl RefreshToken {
     pub fn parse(text: &str) -> Result<Self, NotARefreshToken> {
-        let base64url = |byte: u8| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_';
-        if text.len() == LENGTH && text.bytes().all(base64url) {
+        if base64url::is_32_bytes(text) {
             Ok(Self(text.to_owned()))
         } else {
             Err(NotARefreshToken)

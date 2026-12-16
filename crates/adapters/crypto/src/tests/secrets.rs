@@ -4,6 +4,7 @@ use std::fmt::Write as _;
 use barras_identity::domain::code::Code;
 use barras_identity::domain::digests::AddressDigest;
 use barras_identity::domain::email_address::EmailAddress;
+use barras_identity::domain::nonce::Nonce;
 use barras_identity::domain::refresh_token::RefreshToken;
 use barras_identity::ports::{Digester, SecretSource};
 
@@ -93,6 +94,27 @@ fn a_refresh_token_is_32_random_bytes_in_base64url_and_tokens_differ() {
 }
 
 #[test]
+fn a_nonce_is_32_random_bytes_in_base64url_and_nonces_differ() {
+    let secrets = secrets();
+
+    let nonces = (0..64)
+        .map(|_| {
+            SecretSource::nonce(&secrets)
+                .expect("a nonce")
+                .as_str()
+                .to_owned()
+        })
+        .collect::<HashSet<_>>();
+
+    assert_eq!(nonces.len(), 64);
+    assert!(
+        nonces
+            .iter()
+            .all(|nonce| nonce.len() == 43 && Nonce::parse(nonce).is_ok())
+    );
+}
+
+#[test]
 fn an_address_digest_is_the_hmac_of_the_canonical_address() {
     let digest = secrets().address(&address("Ana@Example.com"));
 
@@ -138,4 +160,18 @@ fn another_key_gives_other_digests() {
     let address = address("ana@example.com");
 
     assert_ne!(other.address(&address), secrets().address(&address));
+}
+
+#[test]
+fn a_nonce_digest_is_the_sha256_of_the_nonces_text() {
+    let nonce = Nonce::parse("AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA").expect("a nonce");
+
+    let digest = Digester::nonce(&secrets(), &nonce);
+
+    // printf '%s' AQIDBA…HyA | shasum -a 256: the digest of the text the app sends back, not of
+    // the 32 bytes it encodes (BAR-16 plan R1).
+    assert_eq!(
+        digest.to_hex(),
+        "eb9f16800c9029ffca85695763d23c3ace71011cf40e9354acd810205e250f87"
+    );
 }

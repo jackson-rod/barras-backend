@@ -1,8 +1,10 @@
 use std::net::Ipv4Addr;
 
 use barras_identity::application::{
-    AcceptConsentInput, RequestEmailCodeInput, VerifyEmailCodeInput,
+    AcceptConsentInput, RequestEmailCodeInput, SignInWithProviderInput, VerifyEmailCodeInput,
 };
+use barras_identity::domain::id_token::IdToken;
+use barras_identity::domain::provider::Provider;
 use barras_kernel::AppError;
 
 use super::*;
@@ -81,32 +83,84 @@ async fn offline_a_code_is_neither_sent_nor_weighed() {
 }
 
 #[tokio::test]
+async fn offline_no_nonce_is_issued_nor_spent() {
+    let use_cases = offline();
+
+    let issue = use_cases.issue_nonce.execute(PEER).await;
+    let sign_in = use_cases
+        .sign_in_with_provider
+        .execute(SignInWithProviderInput {
+            provider: Provider::Google,
+            id_token: IdToken::parse("eyJ.eyJ.sig").unwrap(),
+            nonce: Nonce::parse(&"a".repeat(43)).unwrap(),
+            consent: consent(),
+            peer: PEER,
+        })
+        .await;
+
+    // The limit is counted first, so Valkey's refuses first.
+    assert_eq!(issue.unwrap_err().code(), "SIGN_IN_UNAVAILABLE");
+    assert_eq!(sign_in.unwrap_err().code(), "SIGN_IN_UNAVAILABLE");
+}
+
+#[tokio::test]
 async fn offline_each_port_refuses_by_its_kind_of_failure() {
     let unwired = Unwired;
     let digest = AddressDigest::from_bytes([0; 32]);
     let now = OffsetDateTime::UNIX_EPOCH;
 
+    let nonce = NonceDigest::from_bytes([0; 32]);
     let sign_in = [
-        unwired
-            .store(
-                digest,
-                CodeDigest::from_bytes([0; 32]),
-                consent(),
-                Duration::MINUTE,
-            )
-            .await
-            .unwrap_err(),
+        CodeChallenges::store(
+            &unwired,
+            digest,
+            CodeDigest::from_bytes([0; 32]),
+            consent(),
+            Duration::MINUTE,
+        )
+        .await
+        .unwrap_err(),
         unwired
             .attempt(digest, CodeDigest::from_bytes([0; 32]), Code::GUESSES)
             .await
             .unwrap_err(),
         unwired.code_request(PEER, &digest).await.unwrap_err(),
-        unwired.verify(PEER).await.unwrap_err(),
+        SignInLimits::verify(&unwired, PEER).await.unwrap_err(),
+        unwired.sign_in(PEER).await.unwrap_err(),
         unwired.reserve().map(drop).unwrap_err(),
+        NonceStore::store(&unwired, &nonce, Duration::MINUTE)
+            .await
+            .unwrap_err(),
+        unwired.consume(&nonce).await.unwrap_err(),
+        IdTokenVerifier::verify(
+            &unwired,
+            Provider::Apple,
+            &IdToken::parse("eyJ.eyJ.sig").unwrap(),
+            &nonce,
+            now,
+        )
+        .map(drop)
+        .unwrap_err(),
     ];
     let stores = [
         unwired
             .sign_up_or_in(&email(), &consent(), TokenHash::from_bytes([0; 32]), now)
+            .await
+            .map(drop)
+            .unwrap_err(),
+        unwired
+            .sign_in_with_provider(
+                &ProviderIdentity {
+                    provider: Provider::Apple,
+                    subject: "001.a".to_owned(),
+                    email: None,
+                    email_verified: false,
+                    hosted_domain: None,
+                },
+                &consent(),
+                TokenHash::from_bytes([0; 32]),
+                now,
+            )
             .await
             .map(drop)
             .unwrap_err(),
@@ -126,6 +180,7 @@ async fn offline_each_port_refuses_by_its_kind_of_failure() {
             .unwrap_err(),
         SecretSource::code(&unwired).map(drop).unwrap_err(),
         unwired.refresh_token().map(drop).unwrap_err(),
+        SecretSource::nonce(&unwired).map(drop).unwrap_err(),
         unwired
             .issue(
                 UserId::generate(),

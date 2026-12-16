@@ -1,5 +1,6 @@
-//! The limits on asking for an email code and on guessing one: scopes of the rate limiter, each
-//! counted in its own windows on Valkey's clock (BAR-14 spec §3.9).
+//! The limits on asking for an email code, on guessing one, and on asking for a nonce or signing
+//! in with Apple or Google: scopes of the rate limiter, each counted in its own windows on
+//! Valkey's clock (BAR-14 spec §3.9).
 
 use std::net::IpAddr;
 use std::num::NonZeroU32;
@@ -24,7 +25,12 @@ const CODE_EMAIL_DAY: (&str, Limit) = ("code_email_day", limit(10, DAY));
 /// The guesses one client's address makes: 120 an hour.
 const VERIFY_PEER: (&str, Limit) = ("verify_peer", limit(120, HOUR));
 
-const HOUR: u32 = 60 * 60;
+/// The nonces asked for and the sign-ins with Apple or Google from one client's address: 60 a
+/// minute.
+const SIGN_IN_PEER: (&str, Limit) = ("sign_in_peer", limit(60, MINUTE));
+
+const MINUTE: u32 = 60;
+const HOUR: u32 = 60 * MINUTE;
 const DAY: u32 = 24 * HOUR;
 
 /// A limit of `requests` in `seconds`. Each is counted from one, so that a limit of zero, a
@@ -43,11 +49,12 @@ pub struct ValkeySignInLimits {
     code_email_hour: RateLimiter,
     code_email_day: RateLimiter,
     verify_peer: RateLimiter,
+    sign_in_peer: RateLimiter,
 }
 
 impl ValkeySignInLimits {
-    /// The four limits of the email codes, on `valkey`'s connection. Nothing connects until a
-    /// limit is checked.
+    /// The four limits of the email codes and the one of the sign-ins with a provider, on
+    /// `valkey`'s connection. Nothing connects until a limit is checked.
     pub fn new(valkey: &Valkey) -> Result<Self, InvalidScope> {
         let on = |(scope, limit): (&'static str, Limit)| valkey.rate_limiter(scope, limit);
         Ok(Self {
@@ -55,6 +62,7 @@ impl ValkeySignInLimits {
             code_email_hour: on(CODE_EMAIL_HOUR)?,
             code_email_day: on(CODE_EMAIL_DAY)?,
             verify_peer: on(VERIFY_PEER)?,
+            sign_in_peer: on(SIGN_IN_PEER)?,
         })
     }
 }
@@ -79,6 +87,10 @@ impl SignInLimits for ValkeySignInLimits {
     async fn verify(&self, peer: IpAddr) -> Result<(), IdentityError> {
         allowed(&self.verify_peer, &RateKey::peer(peer)).await
     }
+
+    async fn sign_in(&self, peer: IpAddr) -> Result<(), IdentityError> {
+        allowed(&self.sign_in_peer, &RateKey::peer(peer)).await
+    }
 }
 
 /// Counts a request against `limiter`'s window of `key`, and answers whether it was allowed.
@@ -97,8 +109,14 @@ mod tests {
 
     #[test]
     fn the_limits_are_those_of_the_spec() {
-        let table = [CODE_EMAIL_HOUR, CODE_EMAIL_DAY, CODE_PEER, VERIFY_PEER]
-            .map(|(scope, limit)| (scope, limit.requests.get(), limit.seconds.get()));
+        let table = [
+            CODE_EMAIL_HOUR,
+            CODE_EMAIL_DAY,
+            CODE_PEER,
+            VERIFY_PEER,
+            SIGN_IN_PEER,
+        ]
+        .map(|(scope, limit)| (scope, limit.requests.get(), limit.seconds.get()));
 
         assert_eq!(
             table,
@@ -107,6 +125,7 @@ mod tests {
                 ("code_email_day", 10, 86_400),
                 ("code_peer", 60, 3600),
                 ("verify_peer", 120, 3600),
+                ("sign_in_peer", 60, 60),
             ]
         );
     }

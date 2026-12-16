@@ -91,8 +91,13 @@ module "api" {
     API_INTERNAL_BIND_ADDR = "0.0.0.0:9080"
     API_DATABASE_POOL_SIZE = "10"
     # The load balancer alone reaches the tasks, and appends to X-Forwarded-For (spec §3.5).
-    API_PROXY_HOPS = "1"
-    API_EMAIL_FROM = var.email_from
+    API_PROXY_HOPS       = "1"
+    API_EMAIL_FROM       = var.email_from
+    API_APPLE_AUDIENCES  = var.apple_audiences
+    API_GOOGLE_AUDIENCES = var.google_audiences
+    # Where Apple and Google publish the keys of their ID tokens, the same in every environment.
+    API_APPLE_KEYS_URL  = "https://appleid.apple.com/auth/keys"
+    API_GOOGLE_KEYS_URL = "https://www.googleapis.com/oauth2/v3/certs"
   }
 
   secrets = {

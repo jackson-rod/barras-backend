@@ -134,7 +134,8 @@ With every account-creating request carrying the consent, no sign-up step of its
 - The ID token is checked for its signature against the provider's key set, its issuer, its audience (`API_APPLE_AUDIENCES`, `API_GOOGLE_AUDIENCES`), its expiry and the nonce, which the check consumes (ADR-0038). Any failure answers 401 `ID_TOKEN_INVALID`.
 - `barras-api` fetches each key set through the providers adapter, at start and every 6 hours, and at most once a minute when a token names a key it does not hold. The fetch never runs on a request's path. A token that arrives before the key set has loaded answers 503 `SIGN_IN_UNAVAILABLE`.
 - The providers adapter fetches the key sets; the crypto adapter verifies; `apps/api` bridges the two, as it bridges the realtime gateway to Valkey.
-- Linking: the provider's subject finds its user first. Without one, a verified email finds the user with that address and links the identity to it; without one either, a user is created with the consent. A token whose email is not verified answers 403 `EMAIL_NOT_VERIFIED`.
+- Linking: the provider's subject finds its user first, whatever the token says of the email. Without one, an email the provider vouches for finds the user with that address and links the identity to it; without one either, a user is created with the consent. A token whose subject is unknown and whose email the provider does not vouch for answers 403 `EMAIL_NOT_VERIFIED` (BAR-16 plan R5).
+- The provider must call the email verified. Apple's word is taken; Google's counts only for an address that ends in `@gmail.com` or on a token that carries `hd`, a Workspace account: for any other, `email_verified` says only that the address was proven when the account was made (BAR-16 plan Q1).
 - Apple's private relay address is a different address, so it makes a different user. The app says so on the screen (BAR-18).
 
 ### 3.7 Authorisation, BAR-17 (**Call**)
@@ -194,8 +195,8 @@ Every route is under `/api/v1`, but the two association files. Every body is a J
 | BAR-15 | `POST /auth/sign-out` | public | `data: null` | `VALIDATION_FAILED` |
 | BAR-15 | `GET /me` | signed in | `Me` | the access codes |
 | BAR-15 | `POST /me/consent` | signed in | `Me` | `VALIDATION_FAILED`, `CONSENT_OUTDATED`, the access codes |
-| BAR-16 | `POST /auth/nonce` | public | `{ nonce, expiresAt }` | `RATE_LIMITED`, `SIGN_IN_UNAVAILABLE` |
-| BAR-16 | `POST /auth/apple`, `POST /auth/google` | public | `SignedIn` | `VALIDATION_FAILED`, `ID_TOKEN_INVALID`, `EMAIL_NOT_VERIFIED`, `CONSENT_OUTDATED`, `RATE_LIMITED`, `SIGN_IN_UNAVAILABLE` |
+| BAR-16 | `POST /auth/nonce` | public | `{ nonce, expiresAt }` | `RATE_LIMITED`, `SIGN_IN_UNAVAILABLE`, `IDENTITY_UNAVAILABLE` |
+| BAR-16 | `POST /auth/apple`, `POST /auth/google` | public | `SignedIn` | `VALIDATION_FAILED`, `ID_TOKEN_INVALID`, `EMAIL_NOT_VERIFIED`, `CONSENT_OUTDATED`, `RATE_LIMITED`, `SIGN_IN_UNAVAILABLE`, `IDENTITY_UNAVAILABLE` |
 | BAR-95 | `POST /auth/passkeys/registration/options` | signed in | `{ ceremonyId, options }` | `RATE_LIMITED`, `SIGN_IN_UNAVAILABLE`, the access codes |
 | BAR-95 | `POST /auth/passkeys/registration` | signed in | `{ id, createdAt }` | `VALIDATION_FAILED`, `PASSKEY_INVALID`, `PASSKEY_ALREADY_REGISTERED`, `SIGN_IN_UNAVAILABLE`, the access codes |
 | BAR-95 | `POST /auth/passkeys/sign-in/options` | public | `{ ceremonyId, options }` | `RATE_LIMITED`, `SIGN_IN_UNAVAILABLE` |
@@ -258,7 +259,7 @@ BAR-15 builds `just new-module <name>`, which creates a module crate that passes
 | `crates/kernel` | 15, 17 | `AppError::retry_after()` (15); `Permission` and what each role grants (17) |
 | `crates/modules/identity` | 15, 16, 17, 95 | New. The domain (email, code, consent, session, refresh token), the ports and the use cases of each ticket; its `README.md` |
 | `crates/adapters/postgres` | 15, 16, 17, 95 | The identity repositories and mappers; the migrations of §3.13 |
-| `crates/adapters/redis` | 15, 16, 95 | The challenges (code, nonce, ceremony), each with its Lua script; `RateKey` for a digest |
+| `crates/adapters/redis` | 15, 16, 95 | The challenges (code, ceremony), each with its Lua script; the nonces, one command each and no script (BAR-16 plan R2); `RateKey` for a digest |
 | `crates/adapters/crypto` | 15, 16, 95 | New. Access tokens, random values, HMAC and SHA-256 (15); ID tokens (16); passkeys (95) |
 | `crates/adapters/providers` | 15, 16 | The SMTP mailer and a user agent per binary (15); the key sets of Apple and Google (16) |
 | `crates/adapters/http` | 15, 17, 95 | The Bearer extractor, `Access::signed_in()` and its 401 codes, `Retry-After` from `retry_after()`, the identity routes and DTOs (15); the guard of permissions and features, and its 403 codes (17); the door of the association files (95) |
@@ -281,6 +282,8 @@ Every variable is required, has no default in code, and is listed in `.env.examp
 | `API_EMAIL_FROM` | 15 | no | The sender's address; locally `no-reply@barras.test` |
 | `API_APPLE_AUDIENCES` | 16 | no | The app's identifiers that Apple's tokens name |
 | `API_GOOGLE_AUDIENCES` | 16 | no | The client ids that Google's tokens name |
+| `API_APPLE_KEYS_URL` | 16 | no | Where Apple publishes its key set, `https://appleid.apple.com/auth/keys` (BAR-16 plan, R3) |
+| `API_GOOGLE_KEYS_URL` | 16 | no | Where Google publishes its key set, `https://www.googleapis.com/oauth2/v3/certs` (BAR-16 plan, R3) |
 | `API_PASSKEY_RP_ID` | 95 | no | The relying party: the root domain |
 | `API_PASSKEY_ORIGINS` | 95 | no | The origins the apps send |
 | `API_APPLE_APP_IDS` | 95 | no | The team and bundle ids of Apple's association file |

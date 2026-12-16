@@ -231,6 +231,24 @@
         ],
         "type": "object"
       },
+      "IssuedNonce": {
+        "description": "A nonce for one sign-in with Apple or Google, and when it stops being accepted. The app hands\nthe provider the lower-case hex SHA-256 of `nonce`, and sends `nonce` itself with the token.",
+        "properties": {
+          "expiresAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "nonce": {
+            "pattern": "^[A-Za-z0-9_-]{43}$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "nonce",
+          "expiresAt"
+        ],
+        "type": "object"
+      },
       "Me": {
         "description": "The signed-in user: who they are, what they may use, and the consent they accepted.",
         "properties": {
@@ -292,6 +310,31 @@
       },
       "NoData": {
         "type": "null"
+      },
+      "ProviderSignInBody": {
+        "description": "The ID token the provider gave the app, the nonce its `nonce` claim was made from, and the\nversion of the consent the person accepted.",
+        "properties": {
+          "consentVersion": {
+            "pattern": "^[a-z0-9.-]{1,32}$",
+            "type": "string"
+          },
+          "idToken": {
+            "maxLength": 8192,
+            "minLength": 1,
+            "type": "string"
+          },
+          "nonce": {
+            "description": "As `POST /auth/nonce` answered it; the token's `nonce` claim is its lower-case hex SHA-256.",
+            "pattern": "^[A-Za-z0-9_-]{43}$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "idToken",
+          "nonce",
+          "consentVersion"
+        ],
+        "type": "object"
       },
       "ReadyEvent": {
         "description": "An `auth` frame's token was accepted: after the first frame, the connection is on its user's\nchannel, `user:{id}`; after a later one, of the same user, its expiry moved.",
@@ -553,6 +596,47 @@
             },
             "required": [
               "status"
+            ],
+            "type": "object"
+          },
+          "message": {
+            "type": "string"
+          },
+          "success": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "success",
+          "message",
+          "data",
+          "code"
+        ],
+        "type": "object"
+      },
+      "SuccessEnvelope_IssuedNonce": {
+        "description": "The body of every successful response. `success` is always true and `code` is always the\nHTTP status of the response.",
+        "properties": {
+          "code": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "data": {
+            "description": "A nonce for one sign-in with Apple or Google, and when it stops being accepted. The app hands\nthe provider the lower-case hex SHA-256 of `nonce`, and sends `nonce` itself with the token.",
+            "properties": {
+              "expiresAt": {
+                "format": "date-time",
+                "type": "string"
+              },
+              "nonce": {
+                "pattern": "^[A-Za-z0-9_-]{43}$",
+                "type": "string"
+              }
+            },
+            "required": [
+              "nonce",
+              "expiresAt"
             ],
             "type": "object"
           },
@@ -878,6 +962,109 @@
   },
   "openapi": "3.1.0",
   "paths": {
+    "/api/v1/auth/apple": {
+      "post": {
+        "description": "The token's subject signs its user in. A subject Barras does not know yet links the user who\nholds the address Apple vouches for, or signs a new user up under the consent accepted.",
+        "operationId": "sign_in_with_apple",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProviderSignInBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuccessEnvelope_SignedIn"
+                }
+              }
+            },
+            "description": "Signed in"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`ID_TOKEN_INVALID`: the token fails a check, or its nonce is not live"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`EMAIL_NOT_VERIFIED`: a new subject whose address Apple does not vouch for"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`CONSENT_OUTDATED`: the version accepted is not the current one"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`VALIDATION_FAILED`: a field is missing or not valid"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`RATE_LIMITED`: too many sign-ins tried; `Retry-After` says when to try again"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`SIGN_IN_UNAVAILABLE`, Apple's keys not loaded yet included, or `IDENTITY_UNAVAILABLE`: try again later"
+          }
+        },
+        "summary": "Signs in with an ID token from Apple.",
+        "tags": [
+          "identity"
+        ],
+        "x-error-codes": [
+          "CONSENT_OUTDATED",
+          "EMAIL_NOT_VERIFIED",
+          "IDENTITY_UNAVAILABLE",
+          "ID_TOKEN_INVALID",
+          "RATE_LIMITED",
+          "SIGN_IN_UNAVAILABLE",
+          "VALIDATION_FAILED"
+        ],
+        "x-permission": "public",
+        "x-plan-feature": "none"
+      }
+    },
     "/api/v1/auth/email/code": {
       "post": {
         "description": "The code signs the person in, and signs them up when the address has no account yet. The\nanswer is the same whether or not the address has an account.",
@@ -1047,6 +1234,158 @@
           "RATE_LIMITED",
           "SIGN_IN_UNAVAILABLE",
           "VALIDATION_FAILED"
+        ],
+        "x-permission": "public",
+        "x-plan-feature": "none"
+      }
+    },
+    "/api/v1/auth/google": {
+      "post": {
+        "description": "The token's subject signs its user in. A subject Barras does not know yet links the user who\nholds the address Google vouches for, or signs a new user up under the consent accepted.\nGoogle's word that an address is verified counts only for an `@gmail.com` address or a\nWorkspace account's.",
+        "operationId": "sign_in_with_google",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProviderSignInBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuccessEnvelope_SignedIn"
+                }
+              }
+            },
+            "description": "Signed in"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`ID_TOKEN_INVALID`: the token fails a check, or its nonce is not live"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`EMAIL_NOT_VERIFIED`: a new subject whose address Google does not vouch for"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`CONSENT_OUTDATED`: the version accepted is not the current one"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`VALIDATION_FAILED`: a field is missing or not valid"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`RATE_LIMITED`: too many sign-ins tried; `Retry-After` says when to try again"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`SIGN_IN_UNAVAILABLE`, Google's keys not loaded yet included, or `IDENTITY_UNAVAILABLE`: try again later"
+          }
+        },
+        "summary": "Signs in with an ID token from Google.",
+        "tags": [
+          "identity"
+        ],
+        "x-error-codes": [
+          "CONSENT_OUTDATED",
+          "EMAIL_NOT_VERIFIED",
+          "IDENTITY_UNAVAILABLE",
+          "ID_TOKEN_INVALID",
+          "RATE_LIMITED",
+          "SIGN_IN_UNAVAILABLE",
+          "VALIDATION_FAILED"
+        ],
+        "x-permission": "public",
+        "x-plan-feature": "none"
+      }
+    },
+    "/api/v1/auth/nonce": {
+      "post": {
+        "description": "The app hands the provider the lower-case hex SHA-256 of the nonce, and sends the nonce\nitself with the ID token the provider gives back. A nonce signs in once, within 10 minutes.",
+        "operationId": "issue_nonce",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuccessEnvelope_IssuedNonce"
+                }
+              }
+            },
+            "description": "A nonce, and when it expires"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`RATE_LIMITED`: too many sign-ins tried; `Retry-After` says when to try again"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`SIGN_IN_UNAVAILABLE` or `IDENTITY_UNAVAILABLE`: try again later"
+          }
+        },
+        "summary": "Gives a nonce for one sign-in with Apple or Google.",
+        "tags": [
+          "identity"
+        ],
+        "x-error-codes": [
+          "IDENTITY_UNAVAILABLE",
+          "RATE_LIMITED",
+          "SIGN_IN_UNAVAILABLE"
         ],
         "x-permission": "public",
         "x-plan-feature": "none"

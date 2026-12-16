@@ -10,6 +10,7 @@ pub mod cli;
 mod config;
 mod database_commands;
 mod identity;
+mod key_sets;
 mod mail_queue;
 mod realtime;
 
@@ -21,19 +22,22 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
-use barras_adapter_crypto::AccessTokens;
+use barras_adapter_crypto::{AccessTokens, IdTokens};
 use barras_adapter_http::{
     BuildError, Criticality, HealthProbe, HttpApp, HttpAppBuilder, Listener, Metrics, MetricsError,
     ProxyHops, ServeError, ServiceInfo, bind, identity_routes, serve_api,
 };
 use barras_adapter_postgres::Pools;
-use barras_adapter_providers::{ProviderMetrics, SmtpMailer, SmtpSettings};
+use barras_adapter_providers::{
+    ClientSettings, KeySetSource, ProviderMetrics, SmtpMailer, SmtpSettings, UserAgent,
+};
 use barras_adapter_realtime::{ConnectLimiter, EventFeed, Gateway};
 use barras_adapter_redis::{Valkey, ValkeyError};
 use barras_bootstrap::{LoggingError, ShutdownSignal, init_logging, install_panic_hook};
 use barras_kernel::{AccessTokenVerifier, RefuseEveryToken, SystemClock};
 use tokio::sync::oneshot;
 
+use crate::key_sets::{KeySetRefresher, KeySets, Nudges};
 use crate::mail_queue::MailWorker;
 use crate::realtime::Realtime;
 
@@ -167,8 +171,9 @@ pub fn openapi_json() -> Result<String, RunError> {
     app.http.openapi_json().map_err(RunError::Document)
 }
 
-/// Starts the logs, then serves the public API, the realtime gateway and the internal port until
-/// SIGTERM or Ctrl-C, and returns once the requests in flight are answered, the websockets closed,
+/// Starts the logs, then serves the public API, the realtime gateway and the internal port, and
+/// keeps Apple's and Google's key sets loaded, until SIGTERM or Ctrl-C. Then it stops fetching the
+/// key sets at once, and returns once the requests in flight are answered, the websockets closed,
 /// the email worker stopped and the database pools closed.
 pub async fn run(config: ApiConfig) -> Result<(), RunError> {
     init_logging(config.env, config.log_level).map_err(RunError::Logs)?;
@@ -192,11 +197,20 @@ pub async fn run(config: ApiConfig) -> Result<(), RunError> {
     let tokens = Arc::new(AccessTokens::new(
         config.access_token_keys.into_exposed().into_inner(),
     ));
+    // Empty until the refresher loads each provider's set, which it starts once the binary
+    // listens: until then a provider's ID token answers that sign-in is unavailable (R7).
+    let nudges = Arc::new(Nudges::default());
+    let id_tokens = Arc::new(IdTokens::new(
+        config.apple_audiences.get(),
+        config.google_audiences.get(),
+        Arc::clone(&nudges) as _,
+    ));
     let (mailer, waiting) = mail_queue::queue();
     let identity = IdentityPorts::wire(
         &pools,
         &valkey,
         Arc::clone(&tokens),
+        Arc::clone(&id_tokens),
         config.hmac_key.into_exposed().into_inner(),
         Arc::new(mailer),
         Arc::new(SystemClock),
@@ -204,6 +218,8 @@ pub async fn run(config: ApiConfig) -> Result<(), RunError> {
     .map_err(|error| RunError::Identity(Box::new(error)))?;
     let provider_metrics = ProviderMetrics::register(metrics.registry())
         .map_err(|error| RunError::Mail(Box::new(error)))?;
+    let user_agent = UserAgent::new(SERVICE.name, SERVICE.version)
+        .map_err(|error| RunError::KeySets(Box::new(error)))?;
     let smtp = SmtpMailer::new(
         config.smtp_url.expose().get(),
         config.email_from.get().as_str(),
@@ -211,6 +227,28 @@ pub async fn run(config: ApiConfig) -> Result<(), RunError> {
         &provider_metrics,
     )
     .map_err(|error| RunError::Mail(Box::new(error)))?;
+    let key_sets = KeySets {
+        id_tokens,
+        nudges,
+        apple: Arc::new(
+            KeySetSource::apple(
+                config.apple_keys_url.get().url(),
+                &user_agent,
+                ClientSettings::default(),
+                &provider_metrics,
+            )
+            .map_err(|error| RunError::KeySets(Box::new(error)))?,
+        ),
+        google: Arc::new(
+            KeySetSource::google(
+                config.google_keys_url.get().url(),
+                &user_agent,
+                ClientSettings::default(),
+                &provider_metrics,
+            )
+            .map_err(|error| RunError::KeySets(Box::new(error)))?,
+        ),
+    };
     let dependencies = Dependencies {
         metrics,
         probes,
@@ -222,7 +260,13 @@ pub async fn run(config: ApiConfig) -> Result<(), RunError> {
     };
     // Once nothing else can fail at start, so that a failure leaves no task behind.
     let worker = MailWorker::spawn(waiting, Arc::new(smtp));
-    let served = listen(dependencies, config.bind_addr, config.internal_bind_addr).await;
+    let served = listen(
+        dependencies,
+        key_sets,
+        config.bind_addr,
+        config.internal_bind_addr,
+    )
+    .await;
     // After the drain, so that no request queues an email the worker no longer takes; what is
     // still queued is lost, and its person asks for a new code (BAR-14 spec §3.3).
     worker.stop().await;
@@ -235,9 +279,11 @@ pub async fn run(config: ApiConfig) -> Result<(), RunError> {
 }
 
 /// Wires the app that `dependencies` give, binds the two addresses and serves it there until
-/// SIGTERM or Ctrl-C, as [`serve`] does.
+/// SIGTERM or Ctrl-C, as [`serve`] does, the key sets refreshed from the time it listens to the
+/// signal.
 async fn listen(
     dependencies: Dependencies,
+    key_sets: KeySets,
     bind_addr: SocketAddr,
     internal_bind_addr: SocketAddr,
 ) -> Result<(), RunError> {
@@ -252,8 +298,15 @@ async fn listen(
     let public_addr = public.local_addr().map_err(RunError::Serve)?;
     let internal_addr = internal.local_addr().map_err(RunError::Serve)?;
     tracing::info!(%public_addr, %internal_addr, "listening");
+    // Once bound, so that a binary that cannot listen fetches nothing, and `listening` stays the
+    // first line of the log.
+    let refresher = KeySetRefresher::spawn(key_sets);
     let shutdown = async move {
         signal.recv().await;
+        // Before the line, and waited for: a fetch and its retries can outlast the drain, and
+        // would log after it. The sets loaded stay, for the requests in flight. A server that
+        // fails first drops the refresher, which ends its tasks as well.
+        refresher.stop().await;
         tracing::info!("shutting down");
     };
     serve(app, public, internal, shutdown).await
@@ -367,6 +420,8 @@ pub enum RunError {
     Identity(Box<dyn Error + Send + Sync>),
     /// The client of the mail server could not be built, or its metrics made.
     Mail(Box<dyn Error + Send + Sync>),
+    /// The clients of Apple's and Google's key sets could not be built.
+    KeySets(Box<dyn Error + Send + Sync>),
     /// A route the OpenAPI document cannot describe.
     App(BuildError),
     /// The OpenAPI document could not be written as JSON.
@@ -386,6 +441,7 @@ impl fmt::Display for RunError {
             Self::Gateway(_) => f.write_str("the realtime gateway could not be wired"),
             Self::Identity(_) => f.write_str("identity could not be wired"),
             Self::Mail(_) => f.write_str("the mail server's client could not be built"),
+            Self::KeySets(_) => f.write_str("the key sets' clients could not be built"),
             Self::App(error) => error.fmt(f),
             Self::Document(_) => f.write_str("the OpenAPI document could not be written as JSON"),
             Self::Signal(_) => f.write_str("SIGTERM and SIGINT could not be listened for"),
@@ -402,9 +458,10 @@ impl Error for RunError {
             Self::Logs(error) => error.source(),
             Self::Metrics(error) => error.source(),
             Self::Valkey(error) => Some(error),
-            Self::Gateway(error) | Self::Identity(error) | Self::Mail(error) => {
-                Some(error.as_ref())
-            }
+            Self::Gateway(error)
+            | Self::Identity(error)
+            | Self::Mail(error)
+            | Self::KeySets(error) => Some(error.as_ref()),
             Self::App(error) => error.source(),
             Self::Document(error) => Some(error),
             Self::Signal(error) => Some(error),
@@ -552,6 +609,9 @@ mod tests {
             "/api/v1/consent",
             "/api/v1/auth/email/code",
             "/api/v1/auth/email/verify",
+            "/api/v1/auth/nonce",
+            "/api/v1/auth/apple",
+            "/api/v1/auth/google",
             "/api/v1/auth/refresh",
             "/api/v1/auth/sign-out",
             "/api/v1/me",
@@ -656,6 +716,7 @@ mod tests {
         let gateway = RunError::Gateway("the registry holds the metrics already".into());
         let identity = RunError::Identity("a scope is 1 to 32 letters".into());
         let mail = RunError::Mail("the sender is not an email address".into());
+        let key_sets = RunError::KeySets("the system's roots could not be read".into());
 
         assert_eq!(
             signal.to_string(),
@@ -690,6 +751,14 @@ mod tests {
             mail.source().unwrap().to_string(),
             "the sender is not an email address"
         );
+        assert_eq!(
+            key_sets.to_string(),
+            "the key sets' clients could not be built"
+        );
+        assert_eq!(
+            key_sets.source().unwrap().to_string(),
+            "the system's roots could not be read"
+        );
     }
 
     #[test]
@@ -705,5 +774,70 @@ mod tests {
 
         assert_eq!(failure.to_string(), text);
         assert_eq!(failure.source().unwrap().to_string(), cause);
+    }
+
+    /// What the tests of the app's tasks share: letting the other tasks run, and reading what
+    /// they log.
+    pub(crate) mod support {
+        use std::future::Future;
+        use std::io::{self, Write};
+        use std::sync::{Arc, Mutex, PoisonError};
+
+        use serde_json::Value;
+        use tracing_subscriber::fmt::MakeWriter;
+
+        /// Lets every task of the current-thread runtime run until it waits.
+        pub(crate) async fn settle() {
+            for _ in 0..100 {
+                tokio::task::yield_now().await;
+            }
+        }
+
+        #[derive(Clone, Default)]
+        struct Capture(Arc<Mutex<Vec<u8>>>);
+
+        impl Write for Capture {
+            fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+                self.0
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .extend_from_slice(bytes);
+                Ok(bytes.len())
+            }
+
+            fn flush(&mut self) -> io::Result<()> {
+                Ok(())
+            }
+        }
+
+        impl<'writer> MakeWriter<'writer> for Capture {
+            type Writer = Self;
+
+            fn make_writer(&'writer self) -> Self::Writer {
+                self.clone()
+            }
+        }
+
+        /// What `future` gives, and the raw text and the parsed lines logged meanwhile in JSON. The
+        /// subscriber is the default of this thread alone, which on the current-thread runtime is
+        /// where the tasks it spawns run too.
+        pub(crate) async fn logged<T>(future: impl Future<Output = T>) -> (T, String, Vec<Value>) {
+            let capture = Capture::default();
+            let output = {
+                let _default = tracing::subscriber::set_default(
+                    tracing_subscriber::fmt()
+                        .json()
+                        .with_writer(capture.clone())
+                        .finish(),
+                );
+                future.await
+            };
+            let text = String::from_utf8(capture.0.lock().unwrap().clone()).unwrap();
+            let lines = text
+                .lines()
+                .map(|line| serde_json::from_str(line).unwrap())
+                .collect();
+            (output, text, lines)
+        }
     }
 }

@@ -56,8 +56,11 @@ barras-testkit.workspace = true
 # The load smoke's open-files limit: each of its 10,000 sockets takes a file, in the smoke and in
 # its node (`examples/load_smoke.rs`).
 rlimit.workspace = true
-tokio = { workspace = true, features = ["macros", "rt", "sync", "time"] }
-# The email queue's logs, read in its tests, which must name a failure's code and never an address.
+# `test-util` for the paused clock, on which the key sets' refresher waits out its hours in an
+# instant.
+tokio = { workspace = true, features = ["macros", "rt", "sync", "test-util", "time"] }
+# The logs of the email queue and of the key sets' refresher, read in their tests, which must name
+# a failure's code and never an address or a URL.
 tracing-subscriber = { workspace = true, features = ["fmt", "json"] }
 
 [lints]

@@ -1,18 +1,22 @@
 //! The identity module's stores against a real Valkey, in a container of each test's own: the
 //! email codes' challenges, weighed, counted and spent one guess at a time however many arrive
-//! at once, and the limits on asking for a code and on guessing one, on Valkey's clock
-//! (BAR-14 spec §3.2, §3.9, §3.10; BAR-15 plan, task 10).
+//! at once; the limits on asking for a code and on guessing one, on Valkey's clock; and the
+//! nonces, each spent once however many sign-ins race for it (BAR-14 spec §3.2, §3.9, §3.10;
+//! BAR-15 plan, task 10; BAR-16 plan, task 3).
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)] // an integration test: a step that fails must fail the test
 
 use std::net::IpAddr;
-use std::time::Duration as StdDuration;
+use std::time::{Duration as StdDuration, Instant};
 
-use barras_adapter_redis::{Valkey, ValkeyCodeChallenges, ValkeySignInLimits, ValkeyUrl};
+use barras_adapter_redis::{
+    Valkey, ValkeyCodeChallenges, ValkeyNonces, ValkeySignInLimits, ValkeyUrl,
+};
 use barras_identity::domain::code::{Code, Guesses};
 use barras_identity::domain::consent::ConsentVersion;
-use barras_identity::domain::digests::{AddressDigest, CodeDigest};
+use barras_identity::domain::digests::{AddressDigest, CodeDigest, NonceDigest};
 use barras_identity::domain::errors::IdentityError;
-use barras_identity::ports::{Attempt, CodeChallenges, SignInLimits};
+use barras_identity::domain::nonce::Nonce;
+use barras_identity::ports::{Attempt, CodeChallenges, NonceStore, SignInLimits};
 use barras_kernel::AppError;
 use barras_testkit::{ValkeyContainer, closed_port};
 use time::Duration;
@@ -20,6 +24,10 @@ use tokio::task::JoinSet;
 
 const DAY_MS: u64 = 24 * 60 * 60 * 1000;
 const HOUR: StdDuration = StdDuration::from_secs(60 * 60);
+
+/// Every command gives up after a second; a test allows the margin a busy machine needs on top, a
+/// second, which still fails a call that waited twice the limit.
+const SECOND_AND_MARGIN: StdDuration = StdDuration::from_secs(2);
 
 fn client(container: &ValkeyContainer) -> Valkey {
     Valkey::new(&ValkeyUrl::parse(container.url()).unwrap()).unwrap()
@@ -35,6 +43,24 @@ fn code(byte: u8) -> CodeDigest {
 
 fn hex(byte: u8) -> String {
     format!("{byte:02x}").repeat(32)
+}
+
+fn nonce(byte: u8) -> NonceDigest {
+    NonceDigest::from_bytes([byte; 32])
+}
+
+fn nonce_key(byte: u8) -> String {
+    format!("barras:auth:nonce:{}", hex(byte))
+}
+
+/// `count` consumes of `nonce`, sent at once.
+async fn consumes_at_once(nonces: &ValkeyNonces, nonce: NonceDigest, count: usize) -> Vec<bool> {
+    let mut consumes = JoinSet::new();
+    for _ in 0..count {
+        let nonces = nonces.clone();
+        consumes.spawn(async move { nonces.consume(&nonce).await.unwrap() });
+    }
+    consumes.join_all().await
 }
 
 fn consent() -> ConsentVersion {
@@ -459,4 +485,100 @@ async fn every_call_answers_sign_in_unavailable_while_valkey_cannot_be_reached()
         assert_eq!(error.code(), "SIGN_IN_UNAVAILABLE");
         assert!(std::error::Error::source(&error).is_some());
     }
+}
+
+#[tokio::test]
+async fn a_stored_nonce_is_consumed_once() {
+    let container = ValkeyContainer::start().await;
+    let nonces = client(&container).nonces();
+    nonces.store(&nonce(0x4e), Nonce::LIFETIME).await.unwrap();
+
+    assert!(nonces.consume(&nonce(0x4e)).await.unwrap());
+    assert!(!nonces.consume(&nonce(0x4e)).await.unwrap());
+    assert_eq!(container.cli(&["KEYS", "*"]), "");
+}
+
+#[tokio::test]
+async fn a_nonce_is_kept_by_its_digest_for_ten_minutes() {
+    let container = ValkeyContainer::start().await;
+    let nonces = client(&container).nonces();
+
+    nonces.store(&nonce(0x4e), Nonce::LIFETIME).await.unwrap();
+
+    let key = nonce_key(0x4e);
+    assert_eq!(container.cli(&["KEYS", "*"]), key);
+    let ttl: u64 = container.cli(&["PTTL", &key]).parse().unwrap();
+    assert!(ttl > 590_000 && ttl <= 600_000, "{ttl}");
+}
+
+#[tokio::test]
+async fn a_nonce_past_its_lifetime_is_not_consumed() {
+    let container = ValkeyContainer::start().await;
+    let nonces = client(&container).nonces();
+    nonces
+        .store(&nonce(0x4e), Duration::milliseconds(100))
+        .await
+        .unwrap();
+    nonces.store(&nonce(0x4f), Nonce::LIFETIME).await.unwrap();
+
+    tokio::time::sleep(StdDuration::from_millis(200)).await;
+
+    assert!(!nonces.consume(&nonce(0x4e)).await.unwrap());
+    assert!(nonces.consume(&nonce(0x4f)).await.unwrap());
+}
+
+#[tokio::test]
+async fn a_nonce_consumed_twenty_times_at_once_is_consumed_once() {
+    let container = ValkeyContainer::start().await;
+    let nonces = client(&container).nonces();
+    nonces.store(&nonce(0x4e), Nonce::LIFETIME).await.unwrap();
+
+    let consumed = consumes_at_once(&nonces, nonce(0x4e), 20).await;
+
+    assert_eq!(
+        consumed.iter().filter(|&&spent| spent).count(),
+        1,
+        "{consumed:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_nonce_held_already_is_not_stored_again_nor_kept_longer() {
+    // Two draws of 32 random bytes that meet within ten minutes mean the random source failed;
+    // answering the nonce again would promise it past the expiry it keeps.
+    let container = ValkeyContainer::start().await;
+    let nonces = client(&container).nonces();
+    nonces.store(&nonce(0x4e), Nonce::LIFETIME).await.unwrap();
+
+    let error = nonces
+        .store(&nonce(0x4e), Duration::hours(1))
+        .await
+        .unwrap_err();
+
+    assert_eq!(error.code(), "SIGN_IN_UNAVAILABLE");
+    assert!(std::error::Error::source(&error).is_some());
+    let ttl: u64 = container.cli(&["PTTL", &nonce_key(0x4e)]).parse().unwrap();
+    assert!(ttl <= 600_000, "{ttl}");
+}
+
+#[tokio::test]
+async fn a_paused_valkey_answers_sign_in_unavailable_within_a_second() {
+    let container = ValkeyContainer::start().await;
+    let nonces = client(&container).nonces();
+    let (held, new) = (nonce(0x4e), nonce(0x4f));
+    // The client connects on its first command, so the pause freezes a connection that is up.
+    nonces.store(&held, Nonce::LIFETIME).await.unwrap();
+
+    container.pause().await;
+    let started = Instant::now();
+    let (stored, consumed) =
+        tokio::join!(nonces.store(&new, Nonce::LIFETIME), nonces.consume(&held),);
+    let elapsed = started.elapsed();
+    container.unpause().await;
+
+    for error in [stored.unwrap_err(), consumed.unwrap_err()] {
+        assert_eq!(error.code(), "SIGN_IN_UNAVAILABLE");
+        assert!(std::error::Error::source(&error).is_some());
+    }
+    assert!(elapsed < SECOND_AND_MARGIN, "{elapsed:?}");
 }

@@ -79,6 +79,7 @@ With the values of `.env.example`, `barras-api` listens on two addresses:
 - `just db-up` starts it beside Postgres and Valkey; `just db-down` stops it. While it is down, `barras-api` still serves, and a code request is answered but its email is not sent: the log says `a code email was not sent`.
 - To sign in locally as the demo user: `GET /api/v1/consent` gives the consent's `version`; `POST /api/v1/auth/email/code` with `{"email":"demo@barras.test","consentVersion":…}` sends the code; read it in Mailpit's web UI; `POST /api/v1/auth/email/verify` with `{"email":"demo@barras.test","code":…}` answers the session, whose `accessToken` goes in `Authorization: Bearer …` for `GET /api/v1/me`.
 - A `.env` from before email code sign-in: add `API_ACCESS_TOKEN_KEYS`, `API_HMAC_KEY`, `API_SMTP_URL` and `API_EMAIL_FROM` of `.env.example` to it. Without them `barras-api` refuses to start, naming each. The keys of `.env.example` are public: they serve `APP_ENV=local` alone, and `barras-api` refuses them in any other.
+- A `.env` from before Apple and Google sign-in: add `API_APPLE_AUDIENCES`, `API_GOOGLE_AUDIENCES`, `API_APPLE_KEYS_URL` and `API_GOOGLE_KEYS_URL` of `.env.example` to it. Locally too, `barras-api` fetches Apple's and Google's key sets from those URLs; without the network it still serves, and the log says `a key set was not fetched`.
 
 ## Everyday commands
 

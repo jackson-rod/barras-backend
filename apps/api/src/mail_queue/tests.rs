@@ -1,6 +1,4 @@
-use std::future::Future;
-use std::io::{self, Write};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
@@ -9,14 +7,13 @@ use barras_identity::domain::code_email::CodeEmail;
 use barras_identity::domain::email_address::EmailAddress;
 use barras_identity::ports::CodeMailer;
 use barras_kernel::AppError;
-use serde_json::Value;
 use tokio::sync::Semaphore;
 use tokio::sync::mpsc::error::TryRecvError;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use tokio::time::timeout;
-use tracing_subscriber::fmt::MakeWriter;
 
 use super::{DeliverCodeEmail, MailWorker, QueuedCodeMailer, queue};
+use crate::tests::support::{logged, settle};
 
 const PATIENCE: Duration = Duration::from_secs(5);
 const CODE: &str = "246810";
@@ -94,60 +91,6 @@ fn email(address: &str) -> CodeEmail {
         EmailAddress::parse(address).unwrap(),
         &Code::parse(CODE).unwrap(),
     )
-}
-
-/// Lets every task of the current-thread runtime run until it waits.
-async fn settle() {
-    for _ in 0..100 {
-        tokio::task::yield_now().await;
-    }
-}
-
-#[derive(Clone, Default)]
-struct Capture(Arc<Mutex<Vec<u8>>>);
-
-impl Write for Capture {
-    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-        self.0
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .extend_from_slice(bytes);
-        Ok(bytes.len())
-    }
-
-    fn flush(&mut self) -> io::Result<()> {
-        Ok(())
-    }
-}
-
-impl<'writer> MakeWriter<'writer> for Capture {
-    type Writer = Self;
-
-    fn make_writer(&'writer self) -> Self::Writer {
-        self.clone()
-    }
-}
-
-/// What `future` gives, and the raw text and the parsed lines logged meanwhile in JSON. The
-/// subscriber is the default of this thread alone, which on the current-thread runtime is where
-/// the worker and its sends run too.
-async fn logged<T>(future: impl Future<Output = T>) -> (T, String, Vec<Value>) {
-    let capture = Capture::default();
-    let output = {
-        let _default = tracing::subscriber::set_default(
-            tracing_subscriber::fmt()
-                .json()
-                .with_writer(capture.clone())
-                .finish(),
-        );
-        future.await
-    };
-    let text = String::from_utf8(capture.0.lock().unwrap().clone()).unwrap();
-    let lines = text
-        .lines()
-        .map(|line| serde_json::from_str(line).unwrap())
-        .collect();
-    (output, text, lines)
 }
 
 #[tokio::test]

@@ -7,9 +7,11 @@ use barras_identity::domain::consent::ConsentVersion;
 use barras_identity::domain::digests::TokenHash;
 use barras_identity::domain::email_address::EmailAddress;
 use barras_identity::domain::errors::IdentityError;
+use barras_identity::domain::linking::{self, Linking};
+use barras_identity::domain::provider_identity::ProviderIdentity;
 use barras_identity::ports::{AccountStore, SignedUpOrIn};
 use barras_kernel::{Role, UserId};
-use sqlx::{PgConnection, PgPool};
+use sqlx::{PgConnection, PgPool, Postgres, Transaction};
 use time::OffsetDateTime;
 use uuid::Uuid;
 
@@ -46,15 +48,20 @@ impl AccountStore for AccountRepository {
         let mut transaction = self.pool.begin().await.map_err(database)?;
         let consent = published(&mut transaction, consent).await?;
         let (user, new_user) = email_user(&mut transaction, email, now).await?;
-        record_acceptance(&mut transaction, user, consent, now).await?;
-        let session = start_session(&mut transaction, user, token, now).await?;
-        let account = read_account(&mut transaction, user).await?;
-        transaction.commit().await.map_err(database)?;
-        Ok(SignedUpOrIn {
-            account,
-            new_user,
-            session,
-        })
+        open_session(transaction, user, new_user, consent, token, now).await
+    }
+
+    async fn sign_in_with_provider(
+        &self,
+        identity: &ProviderIdentity,
+        consent: &ConsentVersion,
+        token: TokenHash,
+        now: OffsetDateTime,
+    ) -> Result<SignedUpOrIn, IdentityError> {
+        let mut transaction = self.pool.begin().await.map_err(database)?;
+        let consent = published(&mut transaction, consent).await?;
+        let (user, new_user) = provider_user(&mut transaction, identity, now).await?;
+        open_session(transaction, user, new_user, consent, token, now).await
     }
 
     async fn me(&self, user: UserId) -> Result<Account, IdentityError> {
@@ -77,9 +84,169 @@ impl AccountStore for AccountRepository {
     }
 }
 
+/// Records that `user` accepted `consent`, starts their session with `token` at `now`, and commits:
+/// how every sign-in ends, once it knows its user.
+async fn open_session(
+    mut transaction: Transaction<'_, Postgres>,
+    user: Uuid,
+    new_user: bool,
+    consent: Uuid,
+    token: TokenHash,
+    now: OffsetDateTime,
+) -> Result<SignedUpOrIn, IdentityError> {
+    record_acceptance(&mut transaction, user, consent, now).await?;
+    let session = start_session(&mut transaction, user, token, now).await?;
+    let account = read_account(&mut transaction, user).await?;
+    transaction.commit().await.map_err(database)?;
+    Ok(SignedUpOrIn {
+        account,
+        new_user,
+        session,
+    })
+}
+
 /// The id of the user `email` names, made at `now` when there is none, with its email identity;
 /// and whether this call made it.
 async fn email_user(
+    connection: &mut PgConnection,
+    email: &EmailAddress,
+    now: OffsetDateTime,
+) -> Result<(Uuid, bool), IdentityError> {
+    let (user, new_user) = address_user_or_new(connection, email, now).await?;
+    sqlx::query!(
+        "INSERT INTO barras.user_identities (provider, subject, user_id, email, created_at) \
+         VALUES ('email', $1, $2, $1, $3) ON CONFLICT (provider, subject) DO NOTHING",
+        email.as_str(),
+        user,
+        now,
+    )
+    .execute(&mut *connection)
+    .await
+    .map_err(database)?;
+    Ok((user, new_user))
+}
+
+/// The id of the user of `identity`, found by its subject, linked by the address it vouches for,
+/// or made at `now`, as `linking::decide` says; and whether this call made it.
+async fn provider_user(
+    connection: &mut PgConnection,
+    identity: &ProviderIdentity,
+    now: OffsetDateTime,
+) -> Result<(Uuid, bool), IdentityError> {
+    let by_subject = subject_user(connection, identity).await?;
+    let email = identity.linkable_email();
+    // The address is read only when it can count: a known subject signs its user in whatever
+    // address the token names.
+    let by_email = match (by_subject, &email) {
+        (None, Some(email)) => address_user(connection, email).await?,
+        _ => None,
+    };
+    match linking::decide(by_subject, email, by_email) {
+        Linking::SignIn(user) => Ok((user.as_uuid(), false)),
+        Linking::Link(user, email) => {
+            let linked = link(connection, identity, user.as_uuid(), &email, now).await?;
+            Ok((linked, false))
+        }
+        Linking::Create(email) => created_user(connection, identity, &email, now).await,
+        Linking::Refuse => Err(IdentityError::EmailNotVerified),
+    }
+}
+
+/// The user who holds `email`, made at `now` when there is none, with `identity` linked to it;
+/// and whether this call made it. The user linked is another when a sign-in of the same subject
+/// linked it first.
+async fn created_user(
+    connection: &mut PgConnection,
+    identity: &ProviderIdentity,
+    email: &EmailAddress,
+    now: OffsetDateTime,
+) -> Result<(Uuid, bool), IdentityError> {
+    let (user, new_user) = address_user_or_new(connection, email, now).await?;
+    let linked = link(connection, identity, user, email, now).await?;
+    if linked == user {
+        return Ok((user, new_user));
+    }
+    // Another sign-in linked the subject first, and its user wins. The user this one made holds
+    // nothing else yet, and would hold the address alone.
+    if new_user {
+        sqlx::query!("DELETE FROM barras.users WHERE id = $1", user)
+            .execute(&mut *connection)
+            .await
+            .map_err(database)?;
+    }
+    Ok((linked, false))
+}
+
+/// The user of `identity`'s provider and subject, if it has one.
+async fn subject_user(
+    connection: &mut PgConnection,
+    identity: &ProviderIdentity,
+) -> Result<Option<UserId>, IdentityError> {
+    let user = sqlx::query_scalar!(
+        "SELECT user_id FROM barras.user_identities WHERE provider = $1 AND subject = $2",
+        identity.provider.as_str(),
+        identity.subject,
+    )
+    .fetch_optional(&mut *connection)
+    .await
+    .map_err(database)?;
+    Ok(user.map(UserId::from_uuid))
+}
+
+/// Links `identity` to `user` at `now`, with the address it vouches for; and answers the user it
+/// is linked to, which is another when a sign-in of the same subject linked it first.
+async fn link(
+    connection: &mut PgConnection,
+    identity: &ProviderIdentity,
+    user: Uuid,
+    email: &EmailAddress,
+    now: OffsetDateTime,
+) -> Result<Uuid, IdentityError> {
+    // A first sign-in of the same subject that committed while this one waited on its row
+    // leaves nothing to insert; the select that follows is a new statement, so it sees it.
+    let inserted = sqlx::query_scalar!(
+        "INSERT INTO barras.user_identities (provider, subject, user_id, email, created_at) \
+         VALUES ($1, $2, $3, $4, $5) ON CONFLICT (provider, subject) DO NOTHING RETURNING user_id",
+        identity.provider.as_str(),
+        identity.subject,
+        user,
+        email.as_str(),
+        now,
+    )
+    .fetch_optional(&mut *connection)
+    .await
+    .map_err(database)?;
+    match inserted {
+        Some(user) => Ok(user),
+        None => sqlx::query_scalar!(
+            "SELECT user_id FROM barras.user_identities WHERE provider = $1 AND subject = $2",
+            identity.provider.as_str(),
+            identity.subject,
+        )
+        .fetch_one(&mut *connection)
+        .await
+        .map_err(database),
+    }
+}
+
+/// The id of the user who holds `email`, if one does.
+async fn address_user(
+    connection: &mut PgConnection,
+    email: &EmailAddress,
+) -> Result<Option<UserId>, IdentityError> {
+    let user = sqlx::query_scalar!(
+        "SELECT id FROM barras.users WHERE email = $1",
+        email.as_str()
+    )
+    .fetch_optional(&mut *connection)
+    .await
+    .map_err(database)?;
+    Ok(user.map(UserId::from_uuid))
+}
+
+/// The id of the user who holds `email`, made at `now` when there is none; and whether this call
+/// made it.
+async fn address_user_or_new(
     connection: &mut PgConnection,
     email: &EmailAddress,
     now: OffsetDateTime,
@@ -108,16 +275,6 @@ async fn email_user(
         .await
         .map_err(database)?,
     };
-    sqlx::query!(
-        "INSERT INTO barras.user_identities (provider, subject, user_id, email, created_at) \
-         VALUES ('email', $1, $2, $1, $3) ON CONFLICT (provider, subject) DO NOTHING",
-        email.as_str(),
-        user,
-        now,
-    )
-    .execute(&mut *connection)
-    .await
-    .map_err(database)?;
     Ok((user, new_user))
 }
 

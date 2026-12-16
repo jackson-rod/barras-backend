@@ -20,4 +20,7 @@ pub trait SignInLimits: Send + Sync {
 
     /// A verify of an email code, by the client's address.
     async fn verify(&self, peer: IpAddr) -> Result<(), IdentityError>;
+
+    /// A request for a nonce, or a sign-in with Apple or Google, by the client's address.
+    async fn sign_in(&self, peer: IpAddr) -> Result<(), IdentityError>;
 }

@@ -1,21 +1,23 @@
-//! The identity routes (BAR-14 spec §3.11). Each handler reads its body, calls one use case and
-//! writes its answer. A route lists the codes its use case can return; on top of them, every
-//! route can answer `IDENTITY_UNAVAILABLE` when its store is down.
+//! The identity routes (BAR-14 spec §3.11; BAR-16 plan R4). Each handler reads its body, calls one
+//! use case and writes its answer. A route lists the codes its use case can return; on top of them,
+//! every route can answer `IDENTITY_UNAVAILABLE` when its store is down.
 
 use std::net::SocketAddr;
 use std::sync::Arc;
 
 use axum::extract::{ConnectInfo, State};
 use barras_identity::application::{
-    AcceptConsent, GetConsent, GetMe, RefreshSession, RequestEmailCode, SignOut, VerifyEmailCode,
+    AcceptConsent, GetConsent, GetMe, IssueNonce, RefreshSession, RequestEmailCode,
+    SignInWithProvider, SignOut, VerifyEmailCode,
 };
 use barras_identity::domain::errors::IdentityError as E;
+use barras_identity::domain::provider::Provider;
 use barras_kernel::Permission;
 use utoipa_axum::routes;
 
 use super::dto::{
-    AcceptConsentBody, Consent, Me, RefreshTokenBody, RequestEmailCodeBody, SignedIn,
-    VerifyEmailCodeBody,
+    AcceptConsentBody, Consent, IssuedNonce, Me, ProviderSignInBody, RefreshTokenBody,
+    RequestEmailCodeBody, SignedIn, VerifyEmailCodeBody,
 };
 // The principal of a signed-in route, named apart from the answer of a sign-in.
 use crate::auth::SignedIn as Bearer;
@@ -32,6 +34,8 @@ pub struct IdentityUseCases {
     pub refresh_session: RefreshSession,
     pub sign_out: SignOut,
     pub get_me: GetMe,
+    pub issue_nonce: IssueNonce,
+    pub sign_in_with_provider: SignInWithProvider,
     pub accept_consent: AcceptConsent,
 }
 
@@ -93,8 +97,36 @@ pub fn identity_routes(use_cases: IdentityUseCases) -> ApiRouter {
                 E::UNAVAILABLE,
             ],
         )
+        .route(
+            routes!(issue_nonce),
+            Access::public(),
+            &[E::RATE_LIMITED, E::SIGN_IN_UNAVAILABLE, E::UNAVAILABLE],
+        )
+        .route(
+            routes!(sign_in_with_apple),
+            Access::public(),
+            PROVIDER_SIGN_IN_CODES,
+        )
+        .route(
+            routes!(sign_in_with_google),
+            Access::public(),
+            PROVIDER_SIGN_IN_CODES,
+        )
         .with_state(Arc::new(use_cases))
 }
+
+/// The codes of a sign-in with Apple or Google: its body, its token, the address the token
+/// vouches for, the consent, the limit, Valkey or the key set not loaded, and Postgres (BAR-14
+/// spec §3.11; BAR-16 plan R4).
+const PROVIDER_SIGN_IN_CODES: &[&str] = &[
+    ApiError::VALIDATION_FAILED,
+    E::ID_TOKEN_INVALID,
+    E::EMAIL_NOT_VERIFIED,
+    E::CONSENT_OUTDATED,
+    E::RATE_LIMITED,
+    E::SIGN_IN_UNAVAILABLE,
+    E::UNAVAILABLE,
+];
 
 /// The current version of the consent to the processing of personal data.
 ///
@@ -205,6 +237,152 @@ async fn verify_email_code(
 ) -> ApiResult<SignedIn> {
     let input = body.into_input(client.ip())?;
     let signed_in = use_cases.verify_email_code.execute(input).await?;
+    Ok(ApiSuccess::ok("Signed in", signed_in.into()))
+}
+
+/// Gives a nonce for one sign-in with Apple or Google.
+///
+/// The app hands the provider the lower-case hex SHA-256 of the nonce, and sends the nonce
+/// itself with the ID token the provider gives back. A nonce signs in once, within 10 minutes.
+#[utoipa::path(
+    post,
+    path = "/auth/nonce",
+    tag = "identity",
+    responses(
+        (status = 200, description = "A nonce, and when it expires", body = SuccessEnvelope<IssuedNonce>),
+        (
+            status = 429,
+            description = "`RATE_LIMITED`: too many sign-ins tried; `Retry-After` says when to try again",
+            body = ErrorEnvelope,
+        ),
+        (
+            status = 503,
+            description = "`SIGN_IN_UNAVAILABLE` or `IDENTITY_UNAVAILABLE`: try again later",
+            body = ErrorEnvelope,
+        ),
+    ),
+)]
+async fn issue_nonce(
+    State(use_cases): UseCases,
+    ConnectInfo(client): ConnectInfo<SocketAddr>,
+) -> ApiResult<IssuedNonce> {
+    let issued = use_cases.issue_nonce.execute(client.ip()).await?;
+    Ok(ApiSuccess::ok("Nonce issued", issued.into()))
+}
+
+/// Signs in with an ID token from Apple.
+///
+/// The token's subject signs its user in. A subject Barras does not know yet links the user who
+/// holds the address Apple vouches for, or signs a new user up under the consent accepted.
+#[utoipa::path(
+    post,
+    path = "/auth/apple",
+    tag = "identity",
+    request_body = ProviderSignInBody,
+    responses(
+        (status = 200, description = "Signed in", body = SuccessEnvelope<SignedIn>),
+        (
+            status = 401,
+            description = "`ID_TOKEN_INVALID`: the token fails a check, or its nonce is not live",
+            body = ErrorEnvelope,
+        ),
+        (
+            status = 403,
+            description = "`EMAIL_NOT_VERIFIED`: a new subject whose address Apple does not vouch for",
+            body = ErrorEnvelope,
+        ),
+        (
+            status = 409,
+            description = "`CONSENT_OUTDATED`: the version accepted is not the current one",
+            body = ErrorEnvelope,
+        ),
+        (
+            status = 422,
+            description = "`VALIDATION_FAILED`: a field is missing or not valid",
+            body = ErrorEnvelope,
+        ),
+        (
+            status = 429,
+            description = "`RATE_LIMITED`: too many sign-ins tried; `Retry-After` says when to try again",
+            body = ErrorEnvelope,
+        ),
+        (
+            status = 503,
+            description = "`SIGN_IN_UNAVAILABLE`, Apple's keys not loaded yet included, or `IDENTITY_UNAVAILABLE`: try again later",
+            body = ErrorEnvelope,
+        ),
+    ),
+)]
+async fn sign_in_with_apple(
+    State(use_cases): UseCases,
+    ConnectInfo(client): ConnectInfo<SocketAddr>,
+    ValidatedJson(body): ValidatedJson<ProviderSignInBody>,
+) -> ApiResult<SignedIn> {
+    sign_in_with(&use_cases, Provider::Apple, client, body).await
+}
+
+/// Signs in with an ID token from Google.
+///
+/// The token's subject signs its user in. A subject Barras does not know yet links the user who
+/// holds the address Google vouches for, or signs a new user up under the consent accepted.
+/// Google's word that an address is verified counts only for an `@gmail.com` address or a
+/// Workspace account's.
+#[utoipa::path(
+    post,
+    path = "/auth/google",
+    tag = "identity",
+    request_body = ProviderSignInBody,
+    responses(
+        (status = 200, description = "Signed in", body = SuccessEnvelope<SignedIn>),
+        (
+            status = 401,
+            description = "`ID_TOKEN_INVALID`: the token fails a check, or its nonce is not live",
+            body = ErrorEnvelope,
+        ),
+        (
+            status = 403,
+            description = "`EMAIL_NOT_VERIFIED`: a new subject whose address Google does not vouch for",
+            body = ErrorEnvelope,
+        ),
+        (
+            status = 409,
+            description = "`CONSENT_OUTDATED`: the version accepted is not the current one",
+            body = ErrorEnvelope,
+        ),
+        (
+            status = 422,
+            description = "`VALIDATION_FAILED`: a field is missing or not valid",
+            body = ErrorEnvelope,
+        ),
+        (
+            status = 429,
+            description = "`RATE_LIMITED`: too many sign-ins tried; `Retry-After` says when to try again",
+            body = ErrorEnvelope,
+        ),
+        (
+            status = 503,
+            description = "`SIGN_IN_UNAVAILABLE`, Google's keys not loaded yet included, or `IDENTITY_UNAVAILABLE`: try again later",
+            body = ErrorEnvelope,
+        ),
+    ),
+)]
+async fn sign_in_with_google(
+    State(use_cases): UseCases,
+    ConnectInfo(client): ConnectInfo<SocketAddr>,
+    ValidatedJson(body): ValidatedJson<ProviderSignInBody>,
+) -> ApiResult<SignedIn> {
+    sign_in_with(&use_cases, Provider::Google, client, body).await
+}
+
+/// The one body of the two providers' handlers, which differ in their documents alone.
+async fn sign_in_with(
+    use_cases: &IdentityUseCases,
+    provider: Provider,
+    client: SocketAddr,
+    body: ProviderSignInBody,
+) -> ApiResult<SignedIn> {
+    let input = body.into_input(provider, client.ip())?;
+    let signed_in = use_cases.sign_in_with_provider.execute(input).await?;
     Ok(ApiSuccess::ok("Signed in", signed_in.into()))
 }
 

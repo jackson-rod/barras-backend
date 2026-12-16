@@ -6,6 +6,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use barras_identity::domain::email_address::EmailAddress;
+use barras_identity::domain::provider::Provider;
+use barras_identity::domain::provider_identity::ProviderIdentity;
 use barras_identity::domain::rotation::GRACE;
 use barras_identity::domain::sign_in::SignedIn;
 use barras_identity::testing::{Fakes, Limit, PEER};
@@ -104,6 +106,23 @@ impl Fixture {
     fn now(&self) -> OffsetDateTime {
         self.fakes.clock.now()
     }
+
+    /// A nonce issued through the use case, as the app would hold it.
+    async fn issued_nonce(&self) -> String {
+        let issued = self.fakes.issue_nonce().execute(PEER).await.unwrap();
+        issued.nonce.as_str().to_owned()
+    }
+
+    /// Signs in at `path` with an ID token the verifier vouches for as it is told, a nonce issued
+    /// for it, and `consent`.
+    async fn sign_in_with(&self, path: &str, consent: &str) -> TestResponse {
+        let nonce = self.issued_nonce().await;
+        self.post(
+            path,
+            json!({ "idToken": "eyJ.eyJ.sig", "nonce": nonce, "consentVersion": consent }),
+        )
+        .await
+    }
 }
 
 fn use_cases(fakes: &Fakes) -> IdentityUseCases {
@@ -114,6 +133,8 @@ fn use_cases(fakes: &Fakes) -> IdentityUseCases {
         refresh_session: fakes.refresh_session(),
         sign_out: fakes.sign_out(),
         get_me: fakes.get_me(),
+        issue_nonce: fakes.issue_nonce(),
+        sign_in_with_provider: fakes.sign_in_with_provider(),
         accept_consent: fakes.accept_consent(),
     }
 }
@@ -130,6 +151,17 @@ fn other_than(code: &str) -> &'static str {
 fn assert_fields(response: &TestResponse, fields: &Value) {
     assert_error(response, 422, "VALIDATION_FAILED");
     assert_eq!(response.json()["error"]["fields"], *fields);
+}
+
+/// Ana as `provider` vouches for her, under `ADDRESS`, verified or not.
+fn ana_on(provider: Provider, email_verified: bool) -> ProviderIdentity {
+    ProviderIdentity {
+        provider,
+        subject: "000123.ana".to_owned(),
+        email: Some(ADDRESS.to_owned()),
+        email_verified,
+        hosted_domain: Some("example.com".to_owned()),
+    }
 }
 
 /// The `Me` of the user `signed_in` gave, as the routes write it.
@@ -595,6 +627,235 @@ fn operation<'a>(document: &'a OpenApi, path: &str, method: HttpMethod) -> &'a O
     document.paths.get_path_operation(path, method).unwrap()
 }
 
+#[tokio::test]
+async fn a_nonce_answers_its_value_and_expiry_and_is_kept() {
+    let fixture = Fixture::new();
+
+    let response = fixture
+        .client
+        .send(TestRequest::new("POST", "/api/v1/auth/nonce"))
+        .await;
+
+    assert_eq!(response.status, 200);
+    let data = response.json()["data"].clone();
+    assert_eq!(data["nonce"].as_str().unwrap().len(), 43);
+    assert_eq!(data["expiresAt"], "1970-01-01T00:10:00.000Z");
+    assert_eq!(fixture.fakes.nonces.held(), 1);
+}
+
+#[tokio::test]
+async fn a_nonce_over_the_limit_answers_429_with_retry_after() {
+    let fixture = Fixture::new();
+    fixture
+        .fakes
+        .limits
+        .refuse(Limit::SignInsFrom(PEER), Duration::from_secs(42));
+
+    let response = fixture
+        .client
+        .send(TestRequest::new("POST", "/api/v1/auth/nonce"))
+        .await;
+
+    assert_error(&response, 429, "RATE_LIMITED");
+    assert_eq!(response.header("retry-after"), Some("42"));
+    assert_eq!(fixture.fakes.nonces.held(), 0);
+}
+
+#[tokio::test]
+async fn a_nonce_answers_503_while_the_nonces_are_down() {
+    let fixture = Fixture::new();
+    fixture.fakes.nonces.outage.set(true);
+
+    let response = fixture
+        .client
+        .send(TestRequest::new("POST", "/api/v1/auth/nonce"))
+        .await;
+
+    assert_error(&response, 503, "SIGN_IN_UNAVAILABLE");
+}
+
+#[tokio::test]
+async fn an_apple_token_signs_a_new_user_up_and_spends_its_nonce() {
+    let fixture = Fixture::new();
+    fixture
+        .fakes
+        .verifier
+        .vouch_for(ana_on(Provider::Apple, true));
+
+    let response = fixture.sign_in_with("/api/v1/auth/apple", "v1").await;
+
+    assert_eq!(response.status, 200);
+    let data = response.json()["data"].clone();
+    let user_id = data["user"]["id"].as_str().unwrap();
+    assert!(
+        data["accessToken"]
+            .as_str()
+            .unwrap()
+            .starts_with(&format!("{user_id}/trader/LITE/"))
+    );
+    assert_eq!(data["refreshToken"].as_str().unwrap().len(), 43);
+    assert_eq!(data["newUser"], true);
+    assert_eq!(data["user"]["email"], ADDRESS);
+    assert_eq!(data["user"]["consentVersion"], "v1");
+    assert_eq!(fixture.fakes.nonces.held(), 0);
+}
+
+#[tokio::test]
+async fn a_google_token_signs_in_the_user_its_address_holds() {
+    let (fixture, signed_in) = Fixture::signed_in().await;
+    fixture
+        .fakes
+        .verifier
+        .vouch_for(ana_on(Provider::Google, true));
+
+    let response = fixture.sign_in_with("/api/v1/auth/google", "v1").await;
+
+    assert_eq!(response.status, 200);
+    let data = response.json()["data"].clone();
+    assert_eq!(data["newUser"], false);
+    assert_eq!(data["user"]["id"], signed_in.user.id.to_string());
+}
+
+#[tokio::test]
+async fn a_token_the_verifier_refuses_answers_401_with_the_bearer_challenge() {
+    let fixture = Fixture::new();
+
+    let response = fixture.sign_in_with("/api/v1/auth/apple", "v1").await;
+
+    assert_error(&response, 401, "ID_TOKEN_INVALID");
+    assert_eq!(response.header("www-authenticate"), Some("Bearer"));
+    assert_eq!(fixture.fakes.nonces.held(), 1);
+}
+
+#[tokio::test]
+async fn a_nonce_never_issued_answers_401() {
+    let fixture = Fixture::new();
+    fixture
+        .fakes
+        .verifier
+        .vouch_for(ana_on(Provider::Google, true));
+
+    let response = fixture
+        .post(
+            "/api/v1/auth/google",
+            json!({ "idToken": "eyJ.eyJ.sig", "nonce": "0".repeat(43), "consentVersion": "v1" }),
+        )
+        .await;
+
+    assert_error(&response, 401, "ID_TOKEN_INVALID");
+}
+
+#[tokio::test]
+async fn an_address_not_verified_answers_403() {
+    let fixture = Fixture::new();
+    fixture
+        .fakes
+        .verifier
+        .vouch_for(ana_on(Provider::Apple, false));
+
+    let response = fixture.sign_in_with("/api/v1/auth/apple", "v1").await;
+
+    assert_error(&response, 403, "EMAIL_NOT_VERIFIED");
+}
+
+#[tokio::test]
+async fn a_provider_sign_in_under_an_old_consent_answers_409() {
+    let fixture = Fixture::new();
+    fixture
+        .fakes
+        .verifier
+        .vouch_for(ana_on(Provider::Apple, true));
+    fixture.fakes.catalog.publish("v2", fixture.now());
+
+    let response = fixture.sign_in_with("/api/v1/auth/apple", "v1").await;
+
+    assert_error(&response, 409, "CONSENT_OUTDATED");
+    assert_eq!(fixture.fakes.nonces.held(), 1);
+}
+
+#[tokio::test]
+async fn every_field_of_a_provider_sign_in_that_breaks_its_rule_is_a_field_of_the_422() {
+    let fixture = Fixture::new();
+
+    for path in ["/api/v1/auth/apple", "/api/v1/auth/google"] {
+        let response = fixture
+            .post(
+                path,
+                json!({ "idToken": "", "nonce": "a".repeat(42), "consentVersion": "V 1" }),
+            )
+            .await;
+
+        assert_fields(
+            &response,
+            &json!({
+                "consentVersion": ["is not valid"],
+                "idToken": ["is not valid"],
+                "nonce": ["is not valid"],
+            }),
+        );
+    }
+    let too_long = fixture
+        .post(
+            "/api/v1/auth/apple",
+            json!({ "idToken": "a".repeat(8_193), "nonce": "0".repeat(43), "consentVersion": "v1" }),
+        )
+        .await;
+    assert_fields(&too_long, &json!({ "idToken": ["is not valid"] }));
+}
+
+#[tokio::test]
+async fn a_provider_sign_in_over_the_limit_answers_429_with_retry_after() {
+    let fixture = Fixture::new();
+    fixture
+        .fakes
+        .verifier
+        .vouch_for(ana_on(Provider::Apple, true));
+    let nonce = fixture.issued_nonce().await;
+    fixture
+        .fakes
+        .limits
+        .refuse(Limit::SignInsFrom(PEER), Duration::from_secs(42));
+
+    let response = fixture
+        .post(
+            "/api/v1/auth/apple",
+            json!({ "idToken": "eyJ.eyJ.sig", "nonce": nonce, "consentVersion": "v1" }),
+        )
+        .await;
+
+    assert_error(&response, 429, "RATE_LIMITED");
+    assert_eq!(response.header("retry-after"), Some("42"));
+}
+
+#[tokio::test]
+async fn a_provider_sign_in_answers_503_until_the_keys_have_loaded() {
+    let fixture = Fixture::new();
+    fixture
+        .fakes
+        .verifier
+        .vouch_for(ana_on(Provider::Google, true));
+    fixture.fakes.verifier.outage.set(true);
+
+    let response = fixture.sign_in_with("/api/v1/auth/google", "v1").await;
+
+    assert_error(&response, 503, "SIGN_IN_UNAVAILABLE");
+    assert_eq!(fixture.fakes.nonces.held(), 1);
+}
+
+#[tokio::test]
+async fn a_provider_sign_in_answers_503_while_the_accounts_are_down() {
+    let fixture = Fixture::new();
+    fixture
+        .fakes
+        .verifier
+        .vouch_for(ana_on(Provider::Google, true));
+    fixture.fakes.database.outage.set(true);
+
+    let response = fixture.sign_in_with("/api/v1/auth/google", "v1").await;
+
+    assert_error(&response, 503, "IDENTITY_UNAVAILABLE");
+}
+
 /// The codes an operation lists, in order, and the statuses it documents.
 fn codes_and_statuses(document: &OpenApi, path: &str, method: HttpMethod) -> Value {
     let operation = operation(document, path, method);
@@ -611,6 +872,16 @@ fn codes_and_statuses(document: &OpenApi, path: &str, method: HttpMethod) -> Val
 fn every_route_lists_its_codes_and_documents_their_statuses() {
     let fixture = Fixture::new();
     let document = fixture.app.openapi();
+    let provider_codes = json!([
+        "CONSENT_OUTDATED",
+        "EMAIL_NOT_VERIFIED",
+        "IDENTITY_UNAVAILABLE",
+        "ID_TOKEN_INVALID",
+        "RATE_LIMITED",
+        "SIGN_IN_UNAVAILABLE",
+        "VALIDATION_FAILED"
+    ]);
+    let provider_statuses = json!(["200", "401", "403", "409", "422", "429", "503"]);
     let expected = [
         (
             "/api/v1/consent",
@@ -680,6 +951,28 @@ fn every_route_lists_its_codes_and_documents_their_statuses() {
             ]),
             json!(["200", "401", "403", "409", "422", "503"]),
         ),
+        (
+            "/api/v1/auth/nonce",
+            HttpMethod::Post,
+            json!([
+                "IDENTITY_UNAVAILABLE",
+                "RATE_LIMITED",
+                "SIGN_IN_UNAVAILABLE"
+            ]),
+            json!(["200", "429", "503"]),
+        ),
+        (
+            "/api/v1/auth/apple",
+            HttpMethod::Post,
+            provider_codes.clone(),
+            provider_statuses.clone(),
+        ),
+        (
+            "/api/v1/auth/google",
+            HttpMethod::Post,
+            provider_codes,
+            provider_statuses,
+        ),
     ];
 
     for (path, method, codes, statuses) in expected {
@@ -697,7 +990,7 @@ fn the_answers_are_registered_under_the_names_of_the_spec() {
     let fixture = Fixture::new();
     let schemas = &fixture.app.openapi().components.as_ref().unwrap().schemas;
 
-    for name in ["Consent", "Me", "SignedIn"] {
+    for name in ["Consent", "IssuedNonce", "Me", "SignedIn"] {
         assert!(schemas.contains_key(name), "{name}");
     }
 }
