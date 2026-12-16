@@ -19,7 +19,7 @@ The roles a user can hold, by name; the row `trader`, which every user holds (BA
 
 ### users
 
-The people who sign up: the id, the email in its canonical form (unique), the role and the time of sign-up (BAR-15).
+The people who sign up: the id, the email in its canonical form (unique), the role and the time of sign-up (BAR-15); the name the app greets them by, of 1 to 50 characters, empty until onboarding's first step (BAR-19; [BAR-96 spec](../specs/BAR-96-onboarding-and-financial-profile.md) §3.4).
 
 ### user_identities
 
@@ -55,13 +55,19 @@ Each passkey: the id; its user, who is also its user handle; the credential id, 
 
 ## settings
 
+The [BAR-96 spec](../specs/BAR-96-onboarding-and-financial-profile.md) §3.15 settles these tables, but `device_tokens`; BAR-19's migrations give the columns' types. Each list of fixed codes is a CHECK on its column ([ADR-0042](../adr/0042-fixed-codes-for-the-lists-a-person-picks-from.md), Proposed). Each row of a user goes with the user (`ON DELETE CASCADE`).
+
 ### user_settings
 
-Display currency, language, time zone, notification preferences and whether onboarding is completed. Columns are defined in this module's spec.
+One row per user, made by their first write: the display currency, empty until they choose, which the currency list holds; the language, `es`, `en`, or empty to follow the phone; onboarding's progress, the highest step saved from 0 to 7, and the time it was completed; the first-visit tours seen, as codes; the times it was made and changed. The time zone waits for the first stage that groups by a person's date, and the notification preferences for P-04 (BAR-96 spec §3.9, §3.12).
+
+### financial_profiles
+
+One row per user: what they declared in onboarding's steps 2 to 7, each empty until answered. The cryptos they hold, their interest in stocks and the institutions they use, as codes; their net and gross monthly income, with its currency; the kinds of their fixed expenses and their monthly total, with its currency; their budget plan and its split, three whole percentages that sum 100; their goals, as codes in their order; the times it was made and changed. No risk (BAR-96 spec §3.10).
 
 ### currencies
 
-The currency list. Columns are defined in this module's spec.
+The currencies Barras offers: the ISO 4217 code and the position in the list, written by a migration and kept equal to the list in code (BAR-96 spec §3.8).
 
 ### device_tokens
 
