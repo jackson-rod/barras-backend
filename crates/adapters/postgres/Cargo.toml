@@ -10,6 +10,8 @@ async-trait.workspace = true
 # The identity module's persistence ports, which its repositories implement.
 barras-identity.workspace = true
 barras-kernel.workspace = true
+# The settings module's persistence ports, which its repositories implement.
+barras-settings.workspace = true
 log.workspace = true
 # `time` and `uuid` map `timestamptz` and `uuid` columns, as `ingest_runs` has.
 sqlx = { workspace = true, features = ["time", "uuid"] }

@@ -59,7 +59,7 @@ The [BAR-96 spec](../specs/BAR-96-onboarding-and-financial-profile.md) §3.15 se
 
 ### user_settings
 
-One row per user, made by their first write: the display currency, empty until they choose, which the currency list holds; the language, `es`, `en`, or empty to follow the phone; onboarding's progress, the highest step saved from 0 to 7, and the time it was completed; the first-visit tours seen, as codes; the times it was made and changed. The time zone waits for the first stage that groups by a person's date, and the notification preferences for P-04 (BAR-96 spec §3.9, §3.12).
+One row per user, made by their first write: the display currency, empty until they choose, which the currency list holds; the language, `es`, `en`, or empty to follow the phone; onboarding's progress, the highest step saved from 0 to 7, and the time it was completed, never before step 1, the name; the first-visit tours seen, as codes in the order first seen, each once; the times it was made and changed. The time zone waits for the first stage that groups by a person's date, and the notification preferences for P-04 (BAR-19; BAR-96 spec §3.9, §3.12).
 
 ### financial_profiles
 
@@ -67,7 +67,7 @@ One row per user: what they declared in onboarding's steps 2 to 7, each empty un
 
 ### currencies
 
-The currencies Barras offers: the ISO 4217 code and the position in the list, written by a migration and kept equal to the list in code (BAR-96 spec §3.8).
+The currencies Barras offers: the ISO 4217 code, three upper-case letters, and the position in the list, from 1, unique. A migration writes COP, USD, EUR and VES, in that order, and `int_settings` keeps the table equal to `CURRENCIES`, the list in code (BAR-19; BAR-96 spec §3.8).
 
 ### device_tokens
 

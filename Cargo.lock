@@ -402,6 +402,7 @@ dependencies = [
  "async-trait",
  "barras-identity",
  "barras-kernel",
+ "barras-settings",
  "barras-testkit",
  "log",
  "serde_json",
