@@ -1,6 +1,7 @@
-//! The public application: the documented routes under `/api/v1`, and the realtime gateway's
-//! route beside them, wrapped in the middleware every answer goes through, and the OpenAPI
-//! document built from the same routes; with it, the internal app of the same binary.
+//! The public application: the documented routes under `/api/v1`, and beside them the realtime
+//! gateway's route and the association files of the passkeys, wrapped in the middleware every
+//! answer goes through, and the OpenAPI document built from the same routes; with it, the
+//! internal app of the same binary.
 
 use std::error::Error;
 use std::fmt;
@@ -13,6 +14,7 @@ use utoipa::openapi::schema::Schema;
 use utoipa::openapi::{OpenApi, RefOr};
 use utoipa_axum::router::OpenApiRouter;
 
+use crate::association::AssociationFiles;
 use crate::auth::Authenticator;
 use crate::health::{HealthChecks, HealthProbe, health_routes};
 use crate::internal::InternalApp;
@@ -49,6 +51,7 @@ impl HttpApp {
             routes: ApiRouter::new(),
             probes: Vec::new(),
             gateways: Vec::new(),
+            association_files: Vec::new(),
             authenticator: None,
             #[cfg(any(test, feature = "testing"))]
             undocumented: Router::new(),
@@ -76,8 +79,9 @@ impl HttpApp {
 }
 
 /// Gathers the routes of the app. Only [`ApiRouter`] adds an operation to the document, so
-/// every route is an operation but the realtime gateway's, whose 101 no operation can describe:
-/// `x-realtime` describes it. The two health routes are always there.
+/// every route is an operation but two doors': the realtime gateway's, whose 101 no operation can
+/// describe, which `x-realtime` describes; and the association files', which the app never asks
+/// for. The two health routes are always there.
 pub struct HttpAppBuilder {
     metrics: Metrics,
     proxy_hops: ProxyHops,
@@ -85,6 +89,8 @@ pub struct HttpAppBuilder {
     probes: Vec<HealthProbe>,
     /// Each time the realtime gateway was given: `build` refuses more than one.
     gateways: Vec<Gateway>,
+    /// Each time the association files were given: `build` refuses more than one.
+    association_files: Vec<AssociationFiles>,
     authenticator: Option<Authenticator>,
     #[cfg(any(test, feature = "testing"))]
     undocumented: Router,
@@ -156,6 +162,19 @@ impl HttpAppBuilder {
         self
     }
 
+    /// Serves the association files of the passkeys, Apple's at
+    /// [`AssociationFiles::APPLE_PATH`] and Android's at [`AssociationFiles::ANDROID_PATH`], at
+    /// the root rather than under `/api/v1`, with the middleware of every route: GET and HEAD
+    /// alone reach them, each a 200 as JSON with the file as its body and no envelope, and any
+    /// other method gets the router's 405. Neither is an operation of the document: the app never
+    /// asks for them; Apple's and Android's verifiers do (BAR-95 plan R8).
+    ///
+    /// `build` refuses a second call.
+    pub fn association_files(mut self, files: AssociationFiles) -> Self {
+        self.association_files.push(files);
+        self
+    }
+
     /// Serves `route` at `path` under `/api/v1`, with the middleware of every route, and
     /// leaves it out of the document: the bad case the test client's route guard exists for.
     #[cfg(any(test, feature = "testing"))]
@@ -168,8 +187,8 @@ impl HttpAppBuilder {
 
     /// The app, or every problem `ApiRouter` recorded about a route the document cannot
     /// describe: an app that would serve such a route is not built. Once the routes have none,
-    /// a signed-in route in an app without authentication, and the problems of the realtime
-    /// gateway.
+    /// a signed-in route in an app without authentication, the problems of the realtime
+    /// gateway, and association files given twice.
     pub fn build(self) -> Result<HttpApp, BuildError> {
         // One value for both ports, so that the public readiness route and the internal health
         // route share each run of the probes.
@@ -211,6 +230,11 @@ impl HttpAppBuilder {
                 "a second realtime gateway, at {path}: the app serves one"
             ));
         }
+        let mut association_files = self.association_files.into_iter();
+        let files = association_files.next();
+        for _ in association_files {
+            problems.push("a second set of association files: the app serves one".to_owned());
+        }
         if !problems.is_empty() {
             return Err(BuildError { problems });
         }
@@ -219,6 +243,10 @@ impl HttpAppBuilder {
         // reach it.
         let router = match door {
             Some((path, route)) => router.route(&path, get_service(route)),
+            None => router,
+        };
+        let router = match files {
+            Some(files) => router.merge(files.router()),
             None => router,
         };
         #[cfg(any(test, feature = "testing"))]

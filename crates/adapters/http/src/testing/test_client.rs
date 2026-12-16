@@ -16,6 +16,7 @@ use utoipa::openapi::OpenApi;
 use utoipa::openapi::extensions::Extensions;
 
 use crate::app::HttpApp;
+use crate::association::AssociationFiles;
 use crate::error::ApiError;
 use crate::extract::{camel_case, is_json};
 use crate::internal::InternalApp;
@@ -46,10 +47,11 @@ const COMMON_ANSWERS: [(&str, u16); 9] = [
 const IN_PROCESS_PEER: SocketAddr = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 0);
 
 /// Sends requests to an app in-process, through the whole stack of middleware, and fails the
-/// test when a route the OpenAPI document does not have served one, the realtime gateway's route
-/// aside: so any test that reaches a route registered around `ApiRouter::route` fails, naming
-/// it. Each request is handed the loopback address as its peer's, as the server hands each its
-/// peer's, so that a handler that reads it answers as it would on a socket.
+/// test when a route the OpenAPI document does not have served one, the two doors aside, the
+/// realtime gateway's route and the association files': so any test that reaches a route
+/// registered around `ApiRouter::route` fails, naming it. Each request is handed the loopback
+/// address as its peer's, as the server hands each its peer's, so that a handler that reads it
+/// answers as it would on a socket.
 ///
 /// It also fails the test when a route the document has answers an error envelope whose
 /// `error.code` neither the operation's `x-error-codes` nor the document's
@@ -59,7 +61,9 @@ const IN_PROCESS_PEER: SocketAddr = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHO
 /// app an answer it must handle. The realtime route, which no operation describes, passes the
 /// route guard by GET and HEAD alone, the methods that reach it, and may answer an error
 /// envelope only with a code that the `errorCodes` of `x-realtime` lists, or with a common code
-/// at its own status: `x-realtime` documents no status.
+/// at its own status: `x-realtime` documents no status. The association files pass it by GET
+/// and HEAD alone too, and may answer an error envelope only with a common code at its own
+/// status: they have no code of their own.
 ///
 /// And it fails the test when a validation failure has a key in `error.fields` with a name
 /// that holds `_`, a Rust name where every JSON name is camelCase (spec §4.2), or, answered to
@@ -119,6 +123,14 @@ struct Documented {
     realtime: Option<RealtimeRoute>,
 }
 
+/// A route that no operation describes, which GET and HEAD alone reach.
+enum Door<'a> {
+    /// The realtime gateway's, described by `x-realtime`.
+    Realtime(&'a RealtimeRoute),
+    /// One of the two association files of the passkeys, served at a path of the adapter's.
+    AssociationFile,
+}
+
 /// What `x-realtime` says of the realtime gateway's route.
 struct RealtimeRoute {
     path: String,
@@ -159,15 +171,12 @@ impl Documented {
         }
     }
 
-    /// Holds `response` to what the document says of the route that `served` the request: the
-    /// realtime route, by GET or HEAD, or the operation of that method and path.
+    /// Holds `response` to what the document says of the route that `served` the request: a
+    /// door, by GET or HEAD, or the operation of that method and path.
     fn hold(&self, served: &MatchedRoute, response: &TestResponse) {
-        let reaches_the_realtime_route =
-            served.method == Method::GET || served.method == Method::HEAD;
-        match &self.realtime {
-            Some(realtime) if realtime.path == served.template && reaches_the_realtime_route => {
-                self.hold_the_realtime_error(served, realtime, response);
-            }
+        let reaches_a_door = served.method == Method::GET || served.method == Method::HEAD;
+        match self.door_at(&served.template) {
+            Some(door) if reaches_a_door => self.hold_the_door_error(served, &door, response),
             _ => {
                 let operation = self.operation(served);
                 self.hold_the_error(served, operation, response);
@@ -175,14 +184,19 @@ impl Documented {
         }
     }
 
+    /// The door served at `template`, if any.
+    fn door_at(&self, template: &str) -> Option<Door<'_>> {
+        if [AssociationFiles::APPLE_PATH, AssociationFiles::ANDROID_PATH].contains(&template) {
+            return Some(Door::AssociationFile);
+        }
+        let realtime = self.realtime.as_ref()?;
+        (realtime.path == template).then_some(Door::Realtime(realtime))
+    }
+
     /// When `response` is an error envelope, its code is a common one at the status the
-    /// adapter gives it, or one that `x-realtime` lists for the realtime route, at any status.
-    fn hold_the_realtime_error(
-        &self,
-        served: &MatchedRoute,
-        realtime: &RealtimeRoute,
-        response: &TestResponse,
-    ) {
+    /// adapter gives it, or one that `x-realtime` lists for the realtime route, at any status:
+    /// no door documents a status, and an association file has no code of its own.
+    fn hold_the_door_error(&self, served: &MatchedRoute, door: &Door<'_>, response: &TestResponse) {
         let Some(code) = response.error_code() else {
             return;
         };
@@ -190,17 +204,28 @@ impl Documented {
         let status = response.status;
         if self.common_codes.contains(&code) {
             if !COMMON_ANSWERS.contains(&(code.as_str(), status)) {
+                let why = match door {
+                    Door::Realtime(_) => format!("which {X_REALTIME} cannot document"),
+                    Door::AssociationFile => "which no document describes".to_owned(),
+                };
                 panic!(
                     "{route} answered {status} {code}, a common code at another status than its \
-                     own, which {X_REALTIME} cannot document"
+                     own, {why}"
                 );
             }
-        } else if !realtime.codes.contains(&code) {
-            panic!(
+            return;
+        }
+        match door {
+            Door::Realtime(realtime) if !realtime.codes.contains(&code) => panic!(
                 "{route} answered {status} {code}, a code that neither the errorCodes of \
                  {X_REALTIME} nor {X_COMMON_ERROR_CODES} lists: give it to the realtime \
                  description among the codes of the upgrade"
-            );
+            ),
+            Door::Realtime(_) => {}
+            Door::AssociationFile => panic!(
+                "{route} answered {status} {code}, a code that {X_COMMON_ERROR_CODES} does not \
+                 list: an association file answers no code of its own"
+            ),
         }
     }
 
@@ -538,6 +563,86 @@ mod tests {
     )]
     fn the_realtime_route_serving_another_method_fails_the_route_guard() {
         realtime_alone().hold(&served_by(Method::POST), &refusal(429, "FIXTURE_LIMITED"));
+    }
+
+    /// What the document of an app with no route says.
+    fn nothing_documented() -> Documented {
+        Documented {
+            operations: BTreeMap::new(),
+            common_codes: keys(COMMON_ERROR_CODES),
+            realtime: None,
+        }
+    }
+
+    /// The association file at `path`, serving a request of `method`.
+    fn file_served_by(method: Method, path: &str) -> MatchedRoute {
+        MatchedRoute {
+            method,
+            template: path.to_owned(),
+        }
+    }
+
+    #[test]
+    fn the_association_files_pass_the_route_guard_by_get_and_head() {
+        let documented = nothing_documented();
+        let file = TestResponse::new(
+            axum::http::Response::builder()
+                .status(200)
+                .body(())
+                .unwrap()
+                .into_parts()
+                .0,
+            Bytes::from_static(b"[]"),
+        );
+
+        for path in [AssociationFiles::APPLE_PATH, AssociationFiles::ANDROID_PATH] {
+            for method in [Method::GET, Method::HEAD] {
+                documented.hold(&file_served_by(method.clone(), path), &file);
+                documented.hold(
+                    &file_served_by(method, path),
+                    &refusal(503, ApiError::REQUEST_TIMEOUT),
+                );
+            }
+        }
+    }
+
+    // Only GET and HEAD reach the files, so another method served there is a route the document
+    // lacks.
+    #[test]
+    #[should_panic(
+        expected = "POST /.well-known/assetlinks.json served the request, and the OpenAPI \
+                    document has no such operation"
+    )]
+    fn an_association_file_serving_another_method_fails_the_route_guard() {
+        nothing_documented().hold(
+            &file_served_by(Method::POST, AssociationFiles::ANDROID_PATH),
+            &refusal(503, ApiError::REQUEST_TIMEOUT),
+        );
+    }
+
+    #[test]
+    #[should_panic(
+        expected = "GET /.well-known/assetlinks.json answered 429 RATE_LIMITED, a code that \
+                    x-common-error-codes does not list: an association file answers no code of \
+                    its own"
+    )]
+    fn an_association_file_answering_a_code_of_its_own_fails_the_test() {
+        nothing_documented().hold(
+            &file_served_by(Method::GET, AssociationFiles::ANDROID_PATH),
+            &refusal(429, ApiError::RATE_LIMITED),
+        );
+    }
+
+    #[test]
+    #[should_panic(
+        expected = "GET /.well-known/apple-app-site-association answered 500 REQUEST_TIMEOUT, a \
+                    common code at another status than its own"
+    )]
+    fn an_association_file_answering_a_common_code_at_another_status_fails_the_test() {
+        nothing_documented().hold(
+            &file_served_by(Method::GET, AssociationFiles::APPLE_PATH),
+            &refusal(500, ApiError::REQUEST_TIMEOUT),
+        );
     }
 
     #[test]

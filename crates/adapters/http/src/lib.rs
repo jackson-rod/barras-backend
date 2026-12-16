@@ -128,11 +128,39 @@
 //!     .unwrap();
 //! # assert_eq!(metadata_problems(app.openapi()), Vec::<String>::new());
 //! ```
+//!
+//! # Serving the association files
+//!
+//! The passkeys' association files are the one other door: `barras-api` writes them once at
+//! start, with [`AssociationFiles::new`], from the iOS apps and the Android apps that may use the
+//! domain's passkeys, and hands them to the app with [`HttpAppBuilder::association_files`].
+//! Apple's is served at [`AssociationFiles::APPLE_PATH`] and Android's at
+//! [`AssociationFiles::ANDROID_PATH`], at the root of the domain rather than under `/api/v1`,
+//! through the middleware of every route: GET and HEAD alone reach them, each a 200 as JSON with
+//! the file as its body, no envelope and never a redirect. Neither is in the document, since the
+//! app never asks for them.
+//!
+//! ```
+//! use barras_adapter_http::{AssociationFiles, HttpApp};
+//!
+//! // The SHA-256 of the certificate that signs the Android app.
+//! let fingerprint = [0x6d; 32];
+//! let files = AssociationFiles::new(
+//!     ["ABCDE12345.com.example.app"],
+//!     [("com.example.app", fingerprint)],
+//! );
+//! # use barras_adapter_http::{Metrics, ServiceInfo, metadata_problems};
+//! # let metrics = Metrics::new(ServiceInfo { name: "barras-api", version: "0.1.0" }).unwrap();
+//! let app = HttpApp::builder(metrics).association_files(files).build().unwrap();
+//! # assert_eq!(metadata_problems(app.openapi()), Vec::<String>::new());
+//! # assert!(!app.openapi().paths.paths.contains_key(AssociationFiles::APPLE_PATH));
+//! ```
 
 // Taken for its features, not code; named so that cargo never reports it as an unused dependency.
 use workspace_hack as _;
 
 mod app;
+mod association;
 mod auth;
 mod envelope;
 mod error;
@@ -153,6 +181,7 @@ mod tests;
 mod timestamp;
 
 pub use app::{BuildError, HttpApp, HttpAppBuilder, ServiceInfo};
+pub use association::AssociationFiles;
 pub use auth::SignedIn;
 pub use envelope::{ApiResult, ApiSuccess, ErrorEnvelope, NoData, SuccessEnvelope};
 pub use error::{ApiError, FieldErrors};
