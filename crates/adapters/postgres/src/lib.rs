@@ -9,7 +9,8 @@
 //! the record of each run of a job, in `barras.ingest_runs` ([`IngestRuns`]), and the advisory
 //! lock that lets one instance at a time run a job ([`JobLocks`]). And it holds the repositories
 //! that implement the modules' persistence ports: identity's consents ([`ConsentRepository`]),
-//! accounts ([`AccountRepository`]) and sessions ([`SessionRepository`]).
+//! accounts ([`AccountRepository`]), sessions ([`SessionRepository`]) and passkeys
+//! ([`PasskeyRepository`]).
 //!
 //! Its SQL is checked at compile time against the metadata committed in `.sqlx/`, which `just
 //! db-prepare` rewrites and `just db-check` holds to the queries and the migrations.
@@ -31,7 +32,7 @@ mod unavailable;
 
 pub use database_url::{DatabaseUrl, UrlProblem};
 pub use guard::NotLocal;
-pub use identity::{AccountRepository, ConsentRepository, SessionRepository};
+pub use identity::{AccountRepository, ConsentRepository, PasskeyRepository, SessionRepository};
 pub use ingest::{
     IngestRun, IngestRuns, IngestRunsError, JobLock, JobLockError, JobLocks, Keepalives, NewRun,
     RunEnd, RunState,

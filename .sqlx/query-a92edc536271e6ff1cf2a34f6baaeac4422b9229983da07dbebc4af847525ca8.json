@@ -1,0 +1,35 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT email,\n                      ARRAY(SELECT credential_id FROM barras.passkeys WHERE user_id = $1)\n                          AS \"credentials!\"\n               FROM barras.users WHERE id = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "email",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "users",
+            "name": "email"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "credentials!",
+        "type_info": "ByteaArray",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      null
+    ]
+  },
+  "hash": "a92edc536271e6ff1cf2a34f6baaeac4422b9229983da07dbebc4af847525ca8"
+}

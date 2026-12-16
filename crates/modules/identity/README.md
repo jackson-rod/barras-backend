@@ -100,7 +100,7 @@ mail server.
 | `Digester` | `address`, `code`, `token`, `nonce` | The digests of addresses, codes, refresh tokens and nonces; none can fail, so each answers a plain value | the crypto adapter |
 | `IdTokenVerifier` | `verify` | Checks an Apple or Google ID token against its provider's keys held in memory, its `nonce` claim included, and answers the `ProviderIdentity` it vouches for; before its provider's set has loaded, `SignInUnavailable` | the crypto adapter, `IdTokens` |
 | `NonceStore` | `store`, `consume` | The nonces handed out, kept by digests for their lifetime; `store` refuses a digest held already and keeps it as it was; `consume` spends one once. A `consume` that reaches Valkey but has no answer within its second is `SignInUnavailable`, and may have spent the nonce: the app asks for a new one | the Valkey adapter, `ValkeyNonces`: `SET NX PX` at `barras:auth:nonce:{hex digest}` to store, `DEL` to consume, no script |
-| `PasskeyStore` | `registration_context`, `find`, `register`, `sign_in` | The passkeys, by their credential ids, which no two share. `register` is one step that refuses a credential id held already, `PasskeyAlreadyRegistered`, and a sixth passkey of one user as `passkey::check_limit` decides, `PasskeyLimitReached`; `sign_in` is one step that replaces the record when the library changed it, starts a session and reads the account, recording no consent (BAR-95 plan R2, R6) | none yet: the fake of `testing`; the Postgres adapter in BAR-95 |
+| `PasskeyStore` | `registration_context`, `find`, `register`, `sign_in` | The passkeys, by their credential ids, which no two share. `register` is one step that refuses a credential id held already, `PasskeyAlreadyRegistered`, and a sixth passkey of one user as `passkey::check_limit` decides, `PasskeyLimitReached`; `sign_in` is one step that replaces the record when the library changed it, starts a session and reads the account, recording no consent (BAR-95 plan R2, R6) | the Postgres adapter, `PasskeyRepository` |
 | `PasskeyVerifier` | `start_registration`, `finish_registration`, `start_sign_in`, `finish_sign_in` | The passkey library, synchronous: it makes the options and the state, and checks an answer against them; an answer that fails is `PasskeyInvalid`, a state or a record it cannot read `Unavailable` | none yet: the fake of `testing`; the crypto adapter in BAR-95 |
 | `SecretSource` | `code`, `refresh_token`, `nonce`, `ceremony` | The operating system's random source | the crypto adapter |
 | `SessionStore` | `rotate`, `end` | The sessions and their chains of refresh tokens; `rotate` is one step that answers the session, its start and its account | the Postgres adapter, `SessionRepository` |
@@ -128,6 +128,7 @@ and `user_consents`, which `migrations/20261213141202_create_identity.sql` creat
 `trader`; `migrations/20261213141203_publish_consent_draft_1.sql` publishes the consent
 `draft-1`. It also owns `permissions` and `role_permissions`, which
 `migrations/20261214033758_create_permissions.sql` adds: the record of the kernel's `Permission`
-and `Role::permissions`, which no request reads. Identity reads no other module's table. Locally, `seeds/20261213144851_demo_user.sql`
+and `Role::permissions`, which no request reads; and `passkeys`, which
+`migrations/20261216041150_create_passkeys.sql` adds. Identity reads no other module's table. Locally, `seeds/20261213144851_demo_user.sql`
 adds the demo user `demo@barras.test`, a trader who accepted `draft-1` and signs in with an email
 code.
