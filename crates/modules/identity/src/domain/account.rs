@@ -1,6 +1,6 @@
 //! `Account`, what the store keeps of a user, and the `Me` it makes.
 
-use barras_kernel::{Entitlements, Role, UserId};
+use barras_kernel::{Entitlements, PersonName, PhoneNumber, Role, UserId};
 use time::OffsetDateTime;
 
 use super::consent::ConsentVersion;
@@ -17,6 +17,10 @@ pub struct Account {
     pub consent_version: ConsentVersion,
     pub consent_current: bool,
     pub created_at: OffsetDateTime,
+    /// Empty until the person saves onboarding's first step (BAR-96 spec §3.4).
+    pub name: Option<PersonName>,
+    /// Empty unless the person gave one with their name.
+    pub phone: Option<PhoneNumber>,
 }
 
 impl Account {
@@ -31,6 +35,8 @@ impl Account {
             consent_version: self.consent_version,
             consent_current: self.consent_current,
             created_at: self.created_at,
+            name: self.name,
+            phone: self.phone,
         }
     }
 }
@@ -48,6 +54,8 @@ mod tests {
             consent_version: ConsentVersion::parse("draft-1").unwrap(),
             consent_current: false,
             created_at: OffsetDateTime::UNIX_EPOCH,
+            name: Some(PersonName::parse("Ana").unwrap()),
+            phone: Some(PhoneNumber::parse("+573001234567").unwrap()),
         };
 
         let me = account.clone().me();
@@ -59,5 +67,7 @@ mod tests {
         assert_eq!(me.consent_version, account.consent_version);
         assert!(!me.consent_current);
         assert_eq!(me.created_at, account.created_at);
+        assert_eq!(me.name, account.name);
+        assert_eq!(me.phone, account.phone);
     }
 }

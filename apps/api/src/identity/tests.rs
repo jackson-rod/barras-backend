@@ -326,6 +326,10 @@ async fn offline_each_port_refuses_by_its_kind_of_failure() {
             .end(TokenHash::from_bytes([0; 32]), now)
             .await
             .unwrap_err(),
+        unwired
+            .set_details(UserId::generate(), &PersonName::parse("Ana").unwrap(), None)
+            .await
+            .unwrap_err(),
         SecretSource::code(&unwired).map(drop).unwrap_err(),
         unwired.refresh_token().map(drop).unwrap_err(),
         SecretSource::nonce(&unwired).map(drop).unwrap_err(),

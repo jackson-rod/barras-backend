@@ -45,7 +45,7 @@ use barras_identity::ports::{
     ConsentCatalog, Digester, IdTokenVerifier, NonceStore, PasskeyStore, PasskeyVerifier,
     QueuePlace, Rotated, SecretSource, SessionStore, SignInLimits, SignedUpOrIn,
 };
-use barras_kernel::{Clock, Entitlements, Role, SystemClock, UserId};
+use barras_kernel::{Clock, Entitlements, PersonName, PhoneNumber, Role, SystemClock, UserId};
 use time::{Duration, OffsetDateTime};
 
 /// Every port identity's use cases take, and the clock they read.
@@ -291,6 +291,15 @@ impl AccountStore for Unwired {
     }
 
     async fn me(&self, _user: UserId) -> Result<Account, IdentityError> {
+        Err(store_unavailable())
+    }
+
+    async fn set_details(
+        &self,
+        _user: UserId,
+        _name: &PersonName,
+        _phone: Option<&PhoneNumber>,
+    ) -> Result<(), IdentityError> {
         Err(store_unavailable())
     }
 

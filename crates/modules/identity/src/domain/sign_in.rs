@@ -2,7 +2,7 @@
 
 use std::fmt;
 
-use barras_kernel::{Entitlements, Role, UserId};
+use barras_kernel::{Entitlements, PersonName, PhoneNumber, Role, UserId};
 use time::{Duration, OffsetDateTime};
 
 use super::consent::ConsentVersion;
@@ -39,6 +39,10 @@ pub struct Me {
     /// Whether that version is the current one.
     pub consent_current: bool,
     pub created_at: OffsetDateTime,
+    /// Empty until the person saves onboarding's first step (BAR-96 spec §3.4).
+    pub name: Option<PersonName>,
+    /// Empty unless the person gave one with their name.
+    pub phone: Option<PhoneNumber>,
 }
 
 /// What a sign-in, a sign-up or a refresh answers.
@@ -57,6 +61,8 @@ mod tests {
 
     const ACCESS: &str = "eyJhbGciOiJFZERTQSJ9.e30.c2lnbmF0dXJl";
     const REFRESH: &str = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJ0189-_Q";
+    const NAME: &str = "Ana María";
+    const PHONE: &str = "+573001234567";
 
     fn signed_in() -> SignedIn {
         let at = OffsetDateTime::from_unix_timestamp(1_800_000_000).unwrap();
@@ -75,17 +81,20 @@ mod tests {
                 consent_version: ConsentVersion::parse("draft-1").unwrap(),
                 consent_current: true,
                 created_at: at,
+                name: Some(PersonName::parse(NAME).unwrap()),
+                phone: Some(PhoneNumber::parse(PHONE).unwrap()),
             },
         }
     }
 
     #[test]
-    fn debug_shows_neither_token() {
+    fn debug_shows_neither_token_nor_the_person_s_details() {
         let shown = format!("{:?}", signed_in());
         assert!(
             !shown.contains(ACCESS) && !shown.contains(REFRESH),
             "{shown}"
         );
+        assert!(!shown.contains(NAME) && !shown.contains(PHONE), "{shown}");
         assert!(shown.contains("expires_at"));
     }
 }

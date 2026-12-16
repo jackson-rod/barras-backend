@@ -8,7 +8,7 @@ use utoipa::ToSchema;
 use crate::timestamp::Timestamp;
 
 /// The signed-in user: who they are, what they may use, and the consent they accepted.
-// No `Debug`: it holds the email address.
+// No `Debug`: it holds the email address, the name and the phone number.
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Me {
@@ -32,6 +32,12 @@ pub(crate) struct Me {
     consent_current: bool,
     #[schema(value_type = String, format = DateTime)]
     created_at: Timestamp,
+    /// The name the app greets the user by; `null` until onboarding's first step is saved.
+    #[schema(min_length = 1, max_length = 50)]
+    name: Option<String>,
+    /// The user's phone number, in the shape of E.164; `null` unless they gave one.
+    #[schema(pattern = r"^\+[1-9][0-9]{6,14}$")]
+    phone: Option<String>,
 }
 
 /// The user's role.
@@ -77,6 +83,8 @@ impl From<sign_in::Me> for Me {
             consent_version: me.consent_version.as_str().to_owned(),
             consent_current: me.consent_current,
             created_at: me.created_at.into(),
+            name: me.name.map(|name| name.as_str().to_owned()),
+            phone: me.phone.map(|phone| phone.as_str().to_owned()),
         }
     }
 }

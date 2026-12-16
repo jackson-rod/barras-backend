@@ -69,6 +69,9 @@ sets, and its `Passkeys`, on the relying party of the configuration, and the ema
   its email. It holds the email's place in the queue first, so a full queue spends nothing: the code
   before still works, and the request is not counted. It never reads the accounts, so its answer
   says nothing of whether the address has one.
+- `SetAccountDetails`: keeps the name a person gives in onboarding's first step and, if they give
+  one, their phone number, in one step; a call without the phone number clears the one kept, and a
+  user without an account is `Unavailable` (BAR-96 spec §3.4).
 - `SignInWithPasskey`: finishes a sign-in. It draws the refresh token first, so a failure to draw
   spends no ceremony; then spends the ceremony, which must be a sign-in's. A credential no one
   holds, a user handle that is not its holder's, or an answer the library refuses against the
@@ -104,7 +107,7 @@ sets, and its `Passkeys`, on the relying party of the configuration, and the ema
 | Port | Methods | What it is | Implemented by |
 | --- | --- | --- | --- |
 | `AccessTokenIssuer` | `issue` | Signs an access token for 15 minutes, carrying the time its session started | the crypto adapter |
-| `AccountStore` | `sign_up_or_in`, `sign_in_with_provider`, `me`, `accept` | The accounts and the identities they sign in with; `sign_up_or_in` creates the account when none exists and starts its session, in one step; `sign_in_with_provider` finds, links or creates the user of a provider's identity as `linking::decide` says and starts its session, in one step | the Postgres adapter, `AccountRepository` |
+| `AccountStore` | `sign_up_or_in`, `sign_in_with_provider`, `me`, `set_details`, `accept` | The accounts and the identities they sign in with; `sign_up_or_in` creates the account when none exists and starts its session, in one step; `sign_in_with_provider` finds, links or creates the user of a provider's identity as `linking::decide` says and starts its session, in one step; `set_details` sets the name and the phone number together, in one statement | the Postgres adapter, `AccountRepository` |
 | `CeremonyStore` | `store`, `take` | A passkey's ceremonies, its kind and the library's state, kept by their ids for 5 minutes (`CEREMONY_LIFETIME`); `store` refuses an id held already and keeps it as it was; `take` spends one once, and one that answers too late leaves it spent. Down, `SignInUnavailable` (BAR-95 plan R1) | none yet: the fake of `testing`; the Valkey adapter in BAR-95 |
 | `CodeChallenges` | `store`, `attempt` | The email codes, one per address, kept by digests; `attempt` counts before it compares, and the right code deletes the challenge; the same step counts an address's wrong guesses of the day, and past 10 answers `Locked` | the Valkey adapter, `ValkeyCodeChallenges` |
 | `CodeMailer` | `reserve`, then `QueuePlace::fill` | Holds a place in the email queue before the code is stored, then queues the code's email in it, which cannot fail; a full queue is `SignInUnavailable` and spends nothing | `barras-api`'s queue, in BAR-15 |
@@ -141,6 +144,7 @@ and `user_consents`, which `migrations/20261213141202_create_identity.sql` creat
 `draft-1`. It also owns `permissions` and `role_permissions`, which
 `migrations/20261214033758_create_permissions.sql` adds: the record of the kernel's `Permission`
 and `Role::permissions`, which no request reads; and `passkeys`, which
-`migrations/20261216041150_create_passkeys.sql` adds. Identity reads no other module's table. Locally, `seeds/20261213144851_demo_user.sql`
+`migrations/20261216041150_create_passkeys.sql` adds; `users` gains `name` and `phone`, both
+nullable, from `migrations/20261216221810_add_name_and_phone_to_users.sql`. Identity reads no other module's table. Locally, `seeds/20261213144851_demo_user.sql`
 adds the demo user `demo@barras.test`, a trader who accepted `draft-1` and signs in with an email
 code.
