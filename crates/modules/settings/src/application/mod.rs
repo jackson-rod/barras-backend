@@ -25,7 +25,7 @@ pub use set_language::{SetLanguage, SetLanguageInput};
 pub(crate) mod tests {
     use std::fmt::Debug;
 
-    use barras_kernel::{AppError, UserId};
+    use barras_kernel::{AppError, Clock, UserId};
 
     use crate::domain::errors::SettingsError;
     use crate::ports::OnboardingStore;
@@ -34,7 +34,11 @@ pub(crate) mod tests {
     /// A person whose name is saved, so that every step is open to them.
     pub(crate) async fn named(fakes: &Fakes) -> UserId {
         let user = UserId::generate();
-        fakes.store.mark_named(user).await.unwrap();
+        fakes
+            .store
+            .mark_named(user, fakes.clock.now())
+            .await
+            .unwrap();
         user
     }
 

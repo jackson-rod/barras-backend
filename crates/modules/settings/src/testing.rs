@@ -1,7 +1,8 @@
 //! Fakes of the module's ports, in memory, for its own tests and for the tests of the crates that
 //! wire it. Each keeps to its port's contract as the Postgres adapter will: onboarding and the
 //! settings share one row per person, a step moves the progress with `progress::advance` before it
-//! writes anything, and a finish moves it with `progress::complete`.
+//! writes anything, a finish moves it with `progress::complete`, and a row keeps the time of the
+//! write that made it and of the last that changed it.
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -59,14 +60,19 @@ struct Row {
     onboarding: Onboarding,
     language: Option<Language>,
     tours_seen: Vec<Tour>,
+    times: Times,
 }
 
 impl Row {
-    fn new_person() -> Self {
+    fn new_person(now: OffsetDateTime) -> Self {
         Self {
             onboarding: Onboarding::new_person(),
             language: None,
             tours_seen: Vec::new(),
+            times: Times {
+                created_at: now,
+                updated_at: now,
+            },
         }
     }
 
@@ -94,6 +100,22 @@ impl Row {
     }
 }
 
+/// When a person's row was made and when it last changed, as the table's `created_at` and
+/// `updated_at`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Times {
+    pub created_at: OffsetDateTime,
+    pub updated_at: OffsetDateTime,
+}
+
+/// The person's row for a write at `now`: made then when they have none, and changed then either
+/// way.
+fn written(rows: &mut HashMap<UserId, Row>, user: UserId, now: OffsetDateTime) -> &mut Row {
+    let row = rows.entry(user).or_insert_with(|| Row::new_person(now));
+    row.times.updated_at = now;
+    row
+}
+
 /// The progress at the step `advance` answered, as the adapter writes it and reads it back.
 fn moved(progress: Progress, last_step: u8) -> Result<Progress, SettingsError> {
     Progress::new(last_step, progress.completed_at())
@@ -112,6 +134,12 @@ impl FakeStore {
     pub fn holds(&self, user: UserId) -> bool {
         lock(&self.rows).contains_key(&user)
     }
+
+    /// When the person's row was made and last changed, at the times its writes were given;
+    /// `None` while they have none.
+    pub fn times(&self, user: UserId) -> Option<Times> {
+        lock(&self.rows).get(&user).map(|row| row.times)
+    }
 }
 
 fn progress_of(rows: &HashMap<UserId, Row>, user: UserId) -> Progress {
@@ -129,7 +157,12 @@ impl OnboardingStore for FakeStore {
             .map_or_else(Onboarding::new_person, |row| row.onboarding.clone()))
     }
 
-    async fn save_step(&self, user: UserId, answer: StepAnswer) -> Result<Progress, SettingsError> {
+    async fn save_step(
+        &self,
+        user: UserId,
+        answer: StepAnswer,
+        now: OffsetDateTime,
+    ) -> Result<Progress, SettingsError> {
         self.outage.check()?;
         let mut rows = lock(&self.rows);
         let current = progress_of(&rows, user);
@@ -137,21 +170,22 @@ impl OnboardingStore for FakeStore {
             current,
             progress::advance(current.last_step(), answer.step())?,
         )?;
-        let row = rows.entry(user).or_insert_with(Row::new_person);
+        let row = written(&mut rows, user, now);
         row.answer(answer);
         row.onboarding.progress = progress;
         Ok(progress)
     }
 
-    async fn mark_named(&self, user: UserId) -> Result<Progress, SettingsError> {
+    async fn mark_named(
+        &self,
+        user: UserId,
+        now: OffsetDateTime,
+    ) -> Result<Progress, SettingsError> {
         self.outage.check()?;
         let mut rows = lock(&self.rows);
         let current = progress_of(&rows, user);
         let progress = moved(current, progress::advance(current.last_step(), Step::Name)?)?;
-        rows.entry(user)
-            .or_insert_with(Row::new_person)
-            .onboarding
-            .progress = progress;
+        written(&mut rows, user, now).onboarding.progress = progress;
         Ok(progress)
     }
 
@@ -159,10 +193,7 @@ impl OnboardingStore for FakeStore {
         self.outage.check()?;
         let mut rows = lock(&self.rows);
         let progress = progress::complete(progress_of(&rows, user), now)?;
-        rows.entry(user)
-            .or_insert_with(Row::new_person)
-            .onboarding
-            .progress = progress;
+        written(&mut rows, user, now).onboarding.progress = progress;
         Ok(progress)
     }
 }
@@ -181,10 +212,11 @@ impl SettingsStore for FakeStore {
         &self,
         user: UserId,
         currency: Option<Currency>,
+        now: OffsetDateTime,
     ) -> Result<Settings, SettingsError> {
         self.outage.check()?;
         let mut rows = lock(&self.rows);
-        let row = rows.entry(user).or_insert_with(Row::new_person);
+        let row = written(&mut rows, user, now);
         row.onboarding.preferences.display_currency = currency;
         Ok(row.settings())
     }
@@ -193,20 +225,29 @@ impl SettingsStore for FakeStore {
         &self,
         user: UserId,
         language: Option<Language>,
+        now: OffsetDateTime,
     ) -> Result<Settings, SettingsError> {
         self.outage.check()?;
         let mut rows = lock(&self.rows);
-        let row = rows.entry(user).or_insert_with(Row::new_person);
+        let row = written(&mut rows, user, now);
         row.language = language;
         Ok(row.settings())
     }
 
-    async fn mark_tour_seen(&self, user: UserId, tour: Tour) -> Result<(), SettingsError> {
+    async fn mark_tour_seen(
+        &self,
+        user: UserId,
+        tour: Tour,
+        now: OffsetDateTime,
+    ) -> Result<(), SettingsError> {
         self.outage.check()?;
         let mut rows = lock(&self.rows);
-        let tours_seen = &mut rows.entry(user).or_insert_with(Row::new_person).tours_seen;
-        if !tours_seen.contains(&tour) {
-            tours_seen.push(tour);
+        // A tour held already changes nothing, the time of the last change included.
+        let held = rows
+            .get(&user)
+            .is_some_and(|row| row.tours_seen.contains(&tour));
+        if !held {
+            written(&mut rows, user, now).tours_seen.push(tour);
         }
         Ok(())
     }
@@ -269,12 +310,14 @@ impl Fakes {
         SaveName {
             accounts: self.accounts.clone(),
             onboarding: self.store.clone(),
+            clock: self.clock.clone(),
         }
     }
 
     pub fn save_step(&self) -> SaveStep {
         SaveStep {
             onboarding: self.store.clone(),
+            clock: self.clock.clone(),
         }
     }
 
@@ -294,18 +337,21 @@ impl Fakes {
     pub fn set_display_currency(&self) -> SetDisplayCurrency {
         SetDisplayCurrency {
             settings: self.store.clone(),
+            clock: self.clock.clone(),
         }
     }
 
     pub fn set_language(&self) -> SetLanguage {
         SetLanguage {
             settings: self.store.clone(),
+            clock: self.clock.clone(),
         }
     }
 
     pub fn mark_tour_seen(&self) -> MarkTourSeen {
         MarkTourSeen {
             settings: self.store.clone(),
+            clock: self.clock.clone(),
         }
     }
 }

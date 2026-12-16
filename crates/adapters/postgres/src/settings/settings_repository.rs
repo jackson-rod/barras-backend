@@ -1,6 +1,7 @@
 //! `SettingsStore` on `barras.user_settings`, on the primary pool. Each method is one statement:
-//! a write is an upsert, since a person's first write makes their row. No method takes a time, so
-//! the times a row was made and changed are the database's, `now()`.
+//! a write is an upsert, since a person's first write makes their row. A write binds the time it is
+//! handed, the kernel's `Clock` read by the use case, never the database's `now()`: the insert sets
+//! `created_at` and `updated_at` to it, and the conflict moves `updated_at` alone.
 
 use async_trait::async_trait;
 use barras_kernel::{Currency, UserId};
@@ -56,18 +57,20 @@ impl SettingsStore for SettingsRepository {
         &self,
         user: UserId,
         currency: Option<Currency>,
+        now: OffsetDateTime,
     ) -> Result<Settings, SettingsError> {
         // `None` writes null, which clears the currency kept.
         let row = sqlx::query_as!(
             SettingsRow,
             "INSERT INTO barras.user_settings AS s (user_id, display_currency, created_at, updated_at)
-             VALUES ($1, $2, now(), now())
+             VALUES ($1, $2, $3, $3)
              ON CONFLICT (user_id) DO UPDATE
              SET display_currency = excluded.display_currency, updated_at = excluded.updated_at
              RETURNING s.display_currency, s.language, s.onboarding_last_step,
                        s.onboarding_completed_at, s.tours_seen",
             user.as_uuid(),
             currency.as_ref().map(Currency::as_str),
+            now,
         )
         .fetch_one(&self.pool)
         .await
@@ -79,18 +82,20 @@ impl SettingsStore for SettingsRepository {
         &self,
         user: UserId,
         language: Option<Language>,
+        now: OffsetDateTime,
     ) -> Result<Settings, SettingsError> {
         // `None` writes null, which leaves the app to follow the phone's language.
         let row = sqlx::query_as!(
             SettingsRow,
             "INSERT INTO barras.user_settings AS s (user_id, language, created_at, updated_at)
-             VALUES ($1, $2, now(), now())
+             VALUES ($1, $2, $3, $3)
              ON CONFLICT (user_id) DO UPDATE
              SET language = excluded.language, updated_at = excluded.updated_at
              RETURNING s.display_currency, s.language, s.onboarding_last_step,
                        s.onboarding_completed_at, s.tours_seen",
             user.as_uuid(),
             language.map(Language::code),
+            now,
         )
         .fetch_one(&self.pool)
         .await
@@ -98,18 +103,24 @@ impl SettingsStore for SettingsRepository {
         Settings::try_from(row)
     }
 
-    async fn mark_tour_seen(&self, user: UserId, tour: Tour) -> Result<(), SettingsError> {
+    async fn mark_tour_seen(
+        &self,
+        user: UserId,
+        tour: Tour,
+        now: OffsetDateTime,
+    ) -> Result<(), SettingsError> {
         // The test of the list sits in the update's WHERE, so a tour held already changes
         // nothing; and since the update reads the row as it stands once a concurrent mark has
         // committed, two marks of one tour at once keep it once.
         sqlx::query!(
             "INSERT INTO barras.user_settings AS s (user_id, tours_seen, created_at, updated_at)
-             VALUES ($1, ARRAY[$2::text], now(), now())
+             VALUES ($1, ARRAY[$2::text], $3, $3)
              ON CONFLICT (user_id) DO UPDATE
              SET tours_seen = array_append(s.tours_seen, $2::text), updated_at = excluded.updated_at
              WHERE NOT ($2::text = ANY (s.tours_seen))",
             user.as_uuid(),
             tour.code(),
+            now,
         )
         .execute(&self.pool)
         .await

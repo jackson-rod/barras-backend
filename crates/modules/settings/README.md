@@ -13,7 +13,8 @@ None yet: Tasks 7 and 8 of the BAR-19 plan add them.
 ## Use cases
 
 Each holds its ports as public fields and has one `execute`. Every failure of a store or of the
-account is `SETTINGS_UNAVAILABLE`.
+account is `SETTINGS_UNAVAILABLE`. Each one that writes also holds the kernel's `Clock`, reads it
+once and hands the time to the store.
 
 - `GetOnboarding`: the progress and the answers of steps 2 to 7, `None` where not answered; step
   2's display currency as stored.
@@ -44,14 +45,18 @@ account is `SETTINGS_UNAVAILABLE`.
   upsert that answers the settings; `mark_tour_seen`, one upsert that appends the tour unless the
   list holds it. It shares its row with `OnboardingStore`: step 2's display currency is the
   setting, and the progress is the one the settings answer.
+- Every write of the two stores takes `now`, the time of its use case's `Clock`: a person's first
+  write makes their row at it, and a write that changes the row records it as the last change. A
+  tour marked again changes nothing, its time included.
 - `AccountDetails`: `set`, the name and the phone number, which identity keeps; the composition
   root bridges it to identity's `SetAccountDetails`, and turns any identity error into
   `SETTINGS_UNAVAILABLE`.
 
 The fakes of the three, in memory and each able to fail, are in `src/testing.rs`, behind the
 `testing` feature: `FakeStore`, the two stores on one row per person, which moves the progress
-with `advance` and `complete` as the adapter will; `FakeAccountDetails`; and `Fakes`, which
-builds the use cases on them.
+with `advance` and `complete` as the adapter will and keeps the times its writes were given,
+which `times` answers; `FakeAccountDetails`; and `Fakes`, which builds the use cases on them and
+on a `FixedClock` at the Unix epoch.
 
 ## Domain
 

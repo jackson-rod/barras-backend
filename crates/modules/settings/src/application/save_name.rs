@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use barras_kernel::{PersonName, PhoneNumber, UserId};
+use barras_kernel::{Clock, PersonName, PhoneNumber, UserId};
 
 use crate::domain::errors::SettingsError;
 use crate::domain::progress::Progress;
@@ -22,6 +22,7 @@ pub struct SaveNameInput {
 pub struct SaveName {
     pub accounts: Arc<dyn AccountDetails>,
     pub onboarding: Arc<dyn OnboardingStore>,
+    pub clock: Arc<dyn Clock>,
 }
 
 impl SaveName {
@@ -29,20 +30,23 @@ impl SaveName {
         self.accounts
             .set(input.user, input.name, input.phone)
             .await?;
-        self.onboarding.mark_named(input.user).await
+        self.onboarding
+            .mark_named(input.user, self.clock.now())
+            .await
     }
 }
 
 #[cfg(test)]
 mod tests {
     use barras_kernel::AppError;
+    use time::Duration;
 
     use super::*;
 
     use crate::application::SaveStepInput;
     use crate::application::tests::assert_unavailable;
     use crate::domain::step::StepAnswer;
-    use crate::testing::Fakes;
+    use crate::testing::{Fakes, Times};
 
     fn input(user: UserId) -> SaveNameInput {
         SaveNameInput {
@@ -83,6 +87,24 @@ mod tests {
 
         assert_eq!(progress.last_step(), 7);
         assert_eq!(fakes.accounts.of(user), Some((input(user).name, None)));
+    }
+
+    #[tokio::test]
+    async fn writes_the_progress_at_the_clocks_time() {
+        let fakes = Fakes::default();
+        let user = UserId::generate();
+        fakes.clock.advance(Duration::minutes(1));
+        let made = fakes.clock.now();
+        fakes.save_name().execute(input(user)).await.unwrap();
+        fakes.clock.advance(Duration::minutes(2));
+
+        fakes.save_name().execute(input(user)).await.unwrap();
+
+        let times = Times {
+            created_at: made,
+            updated_at: fakes.clock.now(),
+        };
+        assert_eq!(fakes.store.times(user), Some(times));
     }
 
     #[tokio::test]

@@ -1,7 +1,8 @@
 //! What settings keeps in Postgres, against a real one in a container of each test's own: the
 //! currencies, equal to the list in code; a person's settings, read before any write, written one
-//! setting at a time, and the tours they have seen, each held once; the CHECKs, equal to the
-//! catalogs in code; the row gone with its account; and every failure the one code of an outage.
+//! setting at a time at the times given, and the tours they have seen, each held once; the CHECKs,
+//! equal to the catalogs in code; the row gone with its account; and every failure the one code of
+//! an outage.
 #![allow(clippy::unwrap_used, clippy::expect_used)] // an integration test: a step that fails must fail the test
 
 use std::num::NonZeroU32;
@@ -16,6 +17,7 @@ use barras_settings::domain::tour::Tour;
 use barras_settings::ports::SettingsStore;
 use barras_testkit::{PostgresContainer, closed_port};
 use sqlx::{Connection, PgConnection};
+use time::{Duration, OffsetDateTime};
 use uuid::Uuid;
 
 struct Stored {
@@ -67,6 +69,15 @@ impl Stored {
         .unwrap();
     }
 
+    /// When the person's row was made and last changed.
+    async fn times(&self, user: UserId) -> (OffsetDateTime, OffsetDateTime) {
+        sqlx::query_as("SELECT created_at, updated_at FROM barras.user_settings WHERE user_id = $1")
+            .bind(user.as_uuid())
+            .fetch_one(&mut self.connect().await)
+            .await
+            .unwrap()
+    }
+
     /// Runs `statement` with `value` and `user`; answers the SQLSTATE and the constraint of its
     /// refusal, or `None` when it passed.
     async fn write<V>(
@@ -90,6 +101,11 @@ impl Stored {
             refusal.constraint().unwrap().to_owned(),
         ))
     }
+}
+
+/// A time `minutes` after a fixed one, in whole seconds, which Postgres keeps exactly.
+fn at(minutes: i64) -> OffsetDateTime {
+    OffsetDateTime::from_unix_timestamp(1_800_000_000).unwrap() + Duration::minutes(minutes)
 }
 
 fn refused_by(constraint: &str) -> Option<(String, String)> {
@@ -127,7 +143,7 @@ async fn each_setting_written_leaves_the_other_as_it_was() {
 
     let with_language = stored
         .settings
-        .set_language(user, Some(Language::En))
+        .set_language(user, Some(Language::En), at(0))
         .await
         .unwrap();
     assert_eq!(
@@ -139,13 +155,13 @@ async fn each_setting_written_leaves_the_other_as_it_was() {
     );
     stored
         .settings
-        .mark_tour_seen(user, Tour::News)
+        .mark_tour_seen(user, Tour::News, at(0))
         .await
         .unwrap();
 
     let with_both = stored
         .settings
-        .set_display_currency(user, Some(Currency::EUR))
+        .set_display_currency(user, Some(Currency::EUR), at(0))
         .await
         .unwrap();
     let expected = Settings {
@@ -157,7 +173,11 @@ async fn each_setting_written_leaves_the_other_as_it_was() {
     assert_eq!(with_both, expected);
     assert_eq!(stored.settings.read(user).await.unwrap(), expected);
 
-    let without_language = stored.settings.set_language(user, None).await.unwrap();
+    let without_language = stored
+        .settings
+        .set_language(user, None, at(0))
+        .await
+        .unwrap();
     assert_eq!(
         without_language,
         Settings {
@@ -167,7 +187,7 @@ async fn each_setting_written_leaves_the_other_as_it_was() {
     );
     let without_currency = stored
         .settings
-        .set_display_currency(user, None)
+        .set_display_currency(user, None, at(0))
         .await
         .unwrap();
     assert_eq!(
@@ -187,12 +207,12 @@ async fn a_person_s_first_write_makes_their_row_with_nothing_else_set() {
 
     let currency = stored
         .settings
-        .set_display_currency(by_currency, Some(Currency::COP))
+        .set_display_currency(by_currency, Some(Currency::COP), at(0))
         .await
         .unwrap();
     stored
         .settings
-        .mark_tour_seen(by_tour, Tour::Home)
+        .mark_tour_seen(by_tour, Tour::Home, at(0))
         .await
         .unwrap();
 
@@ -213,12 +233,67 @@ async fn a_person_s_first_write_makes_their_row_with_nothing_else_set() {
 }
 
 #[tokio::test]
+async fn a_first_write_stores_both_times_given_and_a_later_one_moves_the_last_change_alone() {
+    let stored = Stored::start().await;
+    let (by_currency, by_language, by_tour) = (
+        stored.user(1).await,
+        stored.user(2).await,
+        stored.user(3).await,
+    );
+    let settings = &stored.settings;
+
+    // Each upsert is its own statement, so each is pinned on its insert and on its conflict.
+    settings
+        .set_display_currency(by_currency, Some(Currency::COP), at(0))
+        .await
+        .unwrap();
+    settings
+        .set_language(by_language, Some(Language::Es), at(1))
+        .await
+        .unwrap();
+    settings
+        .mark_tour_seen(by_tour, Tour::Home, at(2))
+        .await
+        .unwrap();
+    assert_eq!(stored.times(by_currency).await, (at(0), at(0)));
+    assert_eq!(stored.times(by_language).await, (at(1), at(1)));
+    assert_eq!(stored.times(by_tour).await, (at(2), at(2)));
+
+    settings
+        .set_display_currency(by_currency, None, at(10))
+        .await
+        .unwrap();
+    settings
+        .set_language(by_language, None, at(11))
+        .await
+        .unwrap();
+    settings
+        .mark_tour_seen(by_tour, Tour::News, at(12))
+        .await
+        .unwrap();
+    assert_eq!(stored.times(by_currency).await, (at(0), at(10)));
+    assert_eq!(stored.times(by_language).await, (at(1), at(11)));
+    assert_eq!(stored.times(by_tour).await, (at(2), at(12)));
+
+    // A tour held already changes nothing, the time of the last change included.
+    settings
+        .mark_tour_seen(by_tour, Tour::Home, at(20))
+        .await
+        .unwrap();
+    assert_eq!(stored.times(by_tour).await, (at(2), at(12)));
+}
+
+#[tokio::test]
 async fn a_tour_marked_twice_is_kept_once_in_the_order_first_marked() {
     let stored = Stored::start().await;
     let user = stored.user(1).await;
 
     for tour in [Tour::Markets, Tour::Home, Tour::Markets] {
-        stored.settings.mark_tour_seen(user, tour).await.unwrap();
+        stored
+            .settings
+            .mark_tour_seen(user, tour, at(0))
+            .await
+            .unwrap();
     }
 
     let settings = stored.settings.read(user).await.unwrap();
@@ -233,8 +308,8 @@ async fn a_tour_marked_by_two_callers_at_once_is_kept_once() {
 
     for user in [fresh, existing] {
         let (first, second) = tokio::join!(
-            stored.settings.mark_tour_seen(user, Tour::Goals),
-            stored.settings.mark_tour_seen(user, Tour::Goals),
+            stored.settings.mark_tour_seen(user, Tour::Goals, at(0)),
+            stored.settings.mark_tour_seen(user, Tour::Goals, at(0)),
         );
         first.unwrap();
         second.unwrap();
@@ -290,6 +365,24 @@ async fn every_code_of_tour_passes_its_check_and_one_outside_it_is_refused() {
             stored.write(statement, codes, user).await,
             refused_by("user_settings_tours_seen_check"),
             "{outside:?}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_tour_list_holding_a_null_is_refused() {
+    let stored = Stored::start().await;
+    let user = stored.user(1).await;
+    stored.row(user).await;
+    let statement = "UPDATE barras.user_settings SET tours_seen = $1 WHERE user_id = $2";
+
+    // The mapper reads the list as `Vec<String>`, so a null in it would make every read of the
+    // person's settings fail.
+    for codes in [vec![None], vec![Some("home".to_owned()), None]] {
+        assert_eq!(
+            stored.write(statement, codes.clone(), user).await,
+            refused_by("user_settings_tours_seen_check"),
+            "{codes:?}"
         );
     }
 }
@@ -367,7 +460,7 @@ async fn deleting_the_account_deletes_its_settings() {
     let user = stored.user(1).await;
     stored
         .settings
-        .set_language(user, Some(Language::Es))
+        .set_language(user, Some(Language::Es), at(0))
         .await
         .unwrap();
 
@@ -404,7 +497,7 @@ async fn a_row_its_types_refuse_answers_an_outage() {
     let read = stored.settings.read(user).await.unwrap_err();
     let language = stored
         .settings
-        .set_language(user, Some(Language::Es))
+        .set_language(user, Some(Language::Es), at(0))
         .await
         .unwrap_err();
 
@@ -435,9 +528,9 @@ async fn a_database_out_of_reach_is_an_outage_for_every_method() {
 
     let (read, currency, language, tour) = tokio::join!(
         settings.read(user),
-        settings.set_display_currency(user, Some(Currency::USD)),
-        settings.set_language(user, Some(Language::En)),
-        settings.mark_tour_seen(user, Tour::Home),
+        settings.set_display_currency(user, Some(Currency::USD), at(0)),
+        settings.set_language(user, Some(Language::En), at(0)),
+        settings.mark_tour_seen(user, Tour::Home, at(0)),
     );
 
     let codes = [

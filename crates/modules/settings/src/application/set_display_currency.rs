@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use barras_kernel::{Currency, UserId};
+use barras_kernel::{Clock, Currency, UserId};
 
 use crate::domain::errors::SettingsError;
 use crate::domain::settings::Settings;
@@ -19,22 +19,25 @@ pub struct SetDisplayCurrencyInput {
 /// the settings.
 pub struct SetDisplayCurrency {
     pub settings: Arc<dyn SettingsStore>,
+    pub clock: Arc<dyn Clock>,
 }
 
 impl SetDisplayCurrency {
     pub async fn execute(&self, input: SetDisplayCurrencyInput) -> Result<Settings, SettingsError> {
         self.settings
-            .set_display_currency(input.user, input.currency)
+            .set_display_currency(input.user, input.currency, self.clock.now())
             .await
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use time::Duration;
+
     use super::*;
 
     use crate::application::tests::assert_unavailable;
-    use crate::testing::Fakes;
+    use crate::testing::{Fakes, Times};
 
     async fn set(fakes: &Fakes, user: UserId, currency: Option<Currency>) -> Settings {
         let input = SetDisplayCurrencyInput { user, currency };
@@ -54,6 +57,24 @@ mod tests {
         let settings = set(&fakes, user, None).await;
         assert_eq!(settings.display_currency, None);
         assert_eq!(settings.display_currency_in_force(), Currency::USD);
+    }
+
+    #[tokio::test]
+    async fn writes_at_the_clocks_time() {
+        let fakes = Fakes::default();
+        let user = UserId::generate();
+        fakes.clock.advance(Duration::minutes(1));
+        let made = fakes.clock.now();
+        set(&fakes, user, Some(Currency::COP)).await;
+        fakes.clock.advance(Duration::minutes(2));
+
+        set(&fakes, user, None).await;
+
+        let times = Times {
+            created_at: made,
+            updated_at: fakes.clock.now(),
+        };
+        assert_eq!(fakes.store.times(user), Some(times));
     }
 
     #[tokio::test]

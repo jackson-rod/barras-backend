@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use barras_kernel::UserId;
+use barras_kernel::{Clock, UserId};
 
 use crate::domain::errors::SettingsError;
 use crate::domain::progress::Progress;
@@ -21,18 +21,22 @@ pub struct SaveStepInput {
 /// step before the name. After the finish a save changes the answer alone.
 pub struct SaveStep {
     pub onboarding: Arc<dyn OnboardingStore>,
+    pub clock: Arc<dyn Clock>,
 }
 
 impl SaveStep {
     pub async fn execute(&self, input: SaveStepInput) -> Result<Progress, SettingsError> {
-        self.onboarding.save_step(input.user, input.answer).await
+        self.onboarding
+            .save_step(input.user, input.answer, self.clock.now())
+            .await
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use barras_kernel::{AppError, Clock, Currency};
+    use barras_kernel::{AppError, Currency};
     use rust_decimal::Decimal;
+    use time::Duration;
 
     use super::*;
 
@@ -49,7 +53,7 @@ mod tests {
     use crate::domain::plan_choice::PlanChoice;
     use crate::domain::step::Preferences;
     use crate::domain::stock_interest::StockInterest;
-    use crate::testing::Fakes;
+    use crate::testing::{Fakes, Times};
 
     fn preferences(currency: Option<Currency>) -> Preferences {
         Preferences {
@@ -248,6 +252,23 @@ mod tests {
 
         assert_eq!(progress.last_step(), 4);
         assert_eq!(progress.completed_at(), Some(fakes.clock.now()));
+    }
+
+    #[tokio::test]
+    async fn writes_at_the_clocks_time() {
+        let fakes = Fakes::default();
+        fakes.clock.advance(Duration::minutes(1));
+        let user = named(&fakes).await;
+        let made = fakes.clock.now();
+        fakes.clock.advance(Duration::minutes(2));
+
+        save(&fakes, user, StepAnswer::Goals(None)).await.unwrap();
+
+        let times = Times {
+            created_at: made,
+            updated_at: fakes.clock.now(),
+        };
+        assert_eq!(fakes.store.times(user), Some(times));
     }
 
     #[tokio::test]

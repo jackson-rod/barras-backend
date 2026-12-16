@@ -102,23 +102,23 @@ The points §10 leaves to the plan (`:436-443`), and the others the code needs.
 - `display_currency_in_force()` answers USD while the currency is `None` (§3.7, `:197-198`).
 - `tours_seen` keeps the order in which the tours were marked.
 
-**S7. The ports and the use cases.** Each port method is one statement or one transaction.
+**S7. The ports and the use cases.** Each port method is one statement or one transaction. Every write takes `now`, the time its use case read from the kernel's `Clock`, and binds it: a person's first write sets `created_at` and `updated_at` to it, and a later write moves `updated_at` alone. No SQL reads the database's `now()`, as identity's repositories read none.
 
 | Port | Method | What it does |
 | --- | --- | --- |
 | `OnboardingStore` | `read(user) -> Onboarding` | the progress, the display currency as stored and the answers of steps 2 to 7, in one query |
-| | `save_step(user, StepAnswer) -> Progress` | one transaction: `SELECT … FOR UPDATE` of the progress, `progress::advance`, the answer's columns, the display currency for step 2, and the progress |
-| | `mark_named(user) -> Progress` | one upsert that sets the progress to `GREATEST(onboarding_last_step, 1)` |
+| | `save_step(user, StepAnswer, now) -> Progress` | one transaction: `SELECT … FOR UPDATE` of the progress, `progress::advance`, the answer's columns, the display currency for step 2, and the progress |
+| | `mark_named(user, now) -> Progress` | one upsert that sets the progress to `GREATEST(onboarding_last_step, 1)` |
 | | `complete(user, now) -> Progress` | one transaction: `SELECT … FOR UPDATE`, `progress::complete`, the update |
 | `SettingsStore` | `read(user) -> Settings` | one query; no row answers `Settings::new_person()` |
-| | `set_display_currency(user, Option<Currency>) -> Settings` | one upsert, `RETURNING` the row |
-| | `set_language(user, Option<Language>) -> Settings` | the same |
-| | `mark_tour_seen(user, Tour)` | one upsert that appends the tour unless the list holds it |
+| | `set_display_currency(user, Option<Currency>, now) -> Settings` | one upsert, `RETURNING` the row |
+| | `set_language(user, Option<Language>, now) -> Settings` | the same |
+| | `mark_tour_seen(user, Tour, now)` | one upsert that appends the tour unless the list holds it, which then changes nothing, `updated_at` included |
 | `AccountDetails` | `set(user, PersonName, Option<PhoneNumber>)` | the bridge to identity's `SetAccountDetails` |
 
 - **The use cases**, one per route but the six steps after the name (R4): `GetOnboarding`, `SaveName`, `SaveStep`, `CompleteOnboarding`, `GetSettings`, `SetDisplayCurrency`, `SetLanguage`, `MarkTourSeen` and `ListOptions`.
 - `SaveName` calls `AccountDetails::set`, then `OnboardingStore::mark_named`: two transactions, as §3.4 says (`:98`). When the first fails, it never calls the second.
-- `CompleteOnboarding` reads its time from the kernel's `Clock`.
+- Every use case that writes, `SaveName`, `SaveStep`, `CompleteOnboarding`, `SetDisplayCurrency`, `SetLanguage` and `MarkTourSeen`, reads its time from the kernel's `Clock`, once, and hands it to the store.
 - `ListOptions` takes no port: it answers the catalogs.
 
 **S8. The errors.** `SettingsError` has two variants:

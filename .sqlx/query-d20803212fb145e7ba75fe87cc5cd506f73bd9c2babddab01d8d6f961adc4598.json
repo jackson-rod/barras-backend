@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "INSERT INTO barras.user_settings AS s (user_id, display_currency, created_at, updated_at)\n             VALUES ($1, $2, now(), now())\n             ON CONFLICT (user_id) DO UPDATE\n             SET display_currency = excluded.display_currency, updated_at = excluded.updated_at\n             RETURNING s.display_currency, s.language, s.onboarding_last_step,\n                       s.onboarding_completed_at, s.tours_seen",
+  "query": "INSERT INTO barras.user_settings AS s (user_id, language, created_at, updated_at)\n             VALUES ($1, $2, $3, $3)\n             ON CONFLICT (user_id) DO UPDATE\n             SET language = excluded.language, updated_at = excluded.updated_at\n             RETURNING s.display_currency, s.language, s.onboarding_last_step,\n                       s.onboarding_completed_at, s.tours_seen",
   "describe": {
     "columns": [
       {
@@ -62,7 +62,8 @@
     "parameters": {
       "Left": [
         "Uuid",
-        "Text"
+        "Text",
+        "Timestamptz"
       ]
     },
     "nullable": [
@@ -73,5 +74,5 @@
       false
     ]
   },
-  "hash": "fabbe5e325edf77cdf6f86442218fcdd1a29796f973e9664e2f452026e80508e"
+  "hash": "d20803212fb145e7ba75fe87cc5cd506f73bd9c2babddab01d8d6f961adc4598"
 }
