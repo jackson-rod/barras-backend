@@ -28,8 +28,9 @@ impl ProviderIdentity {
     /// The address by which the token may link to a user or create one, or `None` when the
     /// provider does not vouch for it (BAR-16 plan R5, Q1). The provider must say it is
     /// verified, and identity must read it. Google is authoritative only for a `gmail.com`
-    /// address or a Workspace account's, so any other address it calls verified may have
-    /// changed hands since; Apple gives no way to tell, so its word is taken.
+    /// address or a Workspace account's, which a token tells by a non-empty `hd`, so any other
+    /// address it calls verified may have changed hands since; Apple gives no way to tell, so
+    /// its word is taken.
     pub fn linkable_email(&self) -> Option<EmailAddress> {
         if !self.email_verified {
             return None;
@@ -37,7 +38,12 @@ impl ProviderIdentity {
         let address = EmailAddress::parse(self.email.as_deref()?).ok()?;
         let vouched = match self.provider {
             Provider::Apple => true,
-            Provider::Google => self.hosted_domain.is_some() || is_gmail(&address),
+            Provider::Google => {
+                self.hosted_domain
+                    .as_deref()
+                    .is_some_and(|domain| !domain.is_empty())
+                    || is_gmail(&address)
+            }
         };
         vouched.then_some(address)
     }
@@ -149,6 +155,15 @@ mod tests {
             let identity = identity(Provider::Google, Some(email), true);
             assert_eq!(linkable(&identity), None, "{email}");
         }
+    }
+
+    #[test]
+    fn an_empty_hd_is_no_workspace() {
+        let identity = ProviderIdentity {
+            hosted_domain: Some(String::new()),
+            ..workspace("ana@outlook.com", true)
+        };
+        assert_eq!(linkable(&identity), None);
     }
 
     #[test]

@@ -276,6 +276,7 @@ fn a_claim_wrong_in_turn_is_invalid() {
             json!(URL_SAFE_NO_PAD.encode([0xab; 32])),
         ),
         with(apple.clone(), "sub", json!(1234)),
+        with(apple.clone(), "sub", json!("")),
         with(apple.clone(), "exp", json!("1000000600")),
         with(apple.clone(), "exp", json!(1_000_000_600.5)),
         with(apple.clone(), "email", json!(true)),

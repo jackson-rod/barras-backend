@@ -241,8 +241,8 @@ impl Claims {
         let expires_at = OffsetDateTime::from_unix_timestamp(self.exp)
             .map_err(|_| IdentityError::IdTokenInvalid)?;
         // A difference rather than `expires_at + LEEWAY`, which would overflow at the end of the
-        // calendar.
-        if now - expires_at > LEEWAY || self.nonce != nonce.to_hex() {
+        // calendar. An empty subject would name no one, and every such token would share it.
+        if now - expires_at > LEEWAY || self.nonce != nonce.to_hex() || self.sub.is_empty() {
             return Err(IdentityError::IdTokenInvalid);
         }
         Ok(ProviderIdentity {

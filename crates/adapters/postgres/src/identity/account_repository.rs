@@ -147,24 +147,34 @@ async fn provider_user(
             let linked = link(connection, identity, user.as_uuid(), &email, now).await?;
             Ok((linked, false))
         }
-        Linking::Create(email) => {
-            let (user, new_user) = address_user_or_new(connection, &email, now).await?;
-            let linked = link(connection, identity, user, &email, now).await?;
-            if linked == user {
-                return Ok((user, new_user));
-            }
-            // Another sign-in linked the subject first, and its user wins. The user this one
-            // made holds nothing else yet, and would hold the address alone.
-            if new_user {
-                sqlx::query!("DELETE FROM barras.users WHERE id = $1", user)
-                    .execute(&mut *connection)
-                    .await
-                    .map_err(database)?;
-            }
-            Ok((linked, false))
-        }
+        Linking::Create(email) => created_user(connection, identity, &email, now).await,
         Linking::Refuse => Err(IdentityError::EmailNotVerified),
     }
+}
+
+/// The user who holds `email`, made at `now` when there is none, with `identity` linked to it;
+/// and whether this call made it. The user linked is another when a sign-in of the same subject
+/// linked it first.
+async fn created_user(
+    connection: &mut PgConnection,
+    identity: &ProviderIdentity,
+    email: &EmailAddress,
+    now: OffsetDateTime,
+) -> Result<(Uuid, bool), IdentityError> {
+    let (user, new_user) = address_user_or_new(connection, email, now).await?;
+    let linked = link(connection, identity, user, email, now).await?;
+    if linked == user {
+        return Ok((user, new_user));
+    }
+    // Another sign-in linked the subject first, and its user wins. The user this one made holds
+    // nothing else yet, and would hold the address alone.
+    if new_user {
+        sqlx::query!("DELETE FROM barras.users WHERE id = $1", user)
+            .execute(&mut *connection)
+            .await
+            .map_err(database)?;
+    }
+    Ok((linked, false))
 }
 
 /// The user of `identity`'s provider and subject, if it has one.

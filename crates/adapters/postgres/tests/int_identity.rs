@@ -623,6 +623,40 @@ async fn a_first_sign_in_whose_subject_another_links_first_leaves_no_user_of_its
 }
 
 #[tokio::test]
+async fn a_first_sign_in_whose_address_another_takes_first_links_that_user() {
+    let identity = Identity::start().await;
+    let held = UserId::generate();
+    let mut other = identity.connect().await;
+    let mut signing_up = other.begin().await.unwrap();
+    sqlx::query(
+        "INSERT INTO barras.users (id, email, role, created_at) \
+         VALUES ($1, 'ana@example.com', 'trader', now())",
+    )
+    .bind(held.as_uuid())
+    .execute(&mut *signing_up)
+    .await
+    .unwrap();
+
+    let ana = apple("001.a", Some("ana@example.com"));
+
+    // The sign-in cannot see the user yet, so it tries to make one of the address, and waits on
+    // the address's row until the other sign-up commits.
+    let (signed, ()) = tokio::join!(identity.sign_in_with(&ana, token(1), at(0)), async {
+        identity.wait_for_a_lock().await;
+        signing_up.commit().await.unwrap();
+    },);
+    let signed = signed.unwrap();
+
+    assert_eq!(signed.account.id, held);
+    assert!(!signed.new_user);
+    assert_eq!(identity.rows().await, [1, 1, 1, 1]);
+    assert_eq!(
+        identity.identities_of("001.a").await,
+        [held_by("apple", held, "ana@example.com")]
+    );
+}
+
+#[tokio::test]
 async fn an_account_tells_whether_it_accepted_the_consent_published_last() {
     let identity = Identity::start().await;
     let (user, _) = identity.sign_in("ana@example.com", token(1), at(0)).await;

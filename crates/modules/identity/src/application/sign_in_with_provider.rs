@@ -320,6 +320,26 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_failed_draw_reads_no_token_and_spends_no_nonce() {
+        let fakes = Fakes::default();
+        fakes.verifier.vouch_for(apple(Some("ana@example.com")));
+        let nonce = nonce(&fakes).await;
+        fakes.secrets.outage.set(true);
+        // Down too, so that a token read before the draw would answer its own code.
+        fakes.verifier.outage.set(true);
+
+        assert_eq!(
+            code_of(sign_in(&fakes, &nonce).await),
+            "IDENTITY_UNAVAILABLE"
+        );
+        assert!(held(&fakes, &nonce));
+
+        fakes.secrets.outage.set(false);
+        fakes.verifier.outage.set(false);
+        assert!(sign_in(&fakes, &nonce).await.unwrap().new_user);
+    }
+
+    #[tokio::test]
     async fn a_refused_token_spends_no_nonce() {
         let fakes = Fakes::default();
         let nonce = nonce(&fakes).await;

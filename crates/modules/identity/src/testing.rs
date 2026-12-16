@@ -520,30 +520,36 @@ impl SignInLimits for FakeLimits {
     }
 }
 
-/// The secrets, from a counter: every code, token and nonce differs from the one before.
+/// The secrets, from a counter: every code, token and nonce differs from the one before. An
+/// outage fails every draw with `Unavailable`, as the system's random source failing does.
 #[derive(Debug, Default)]
 pub struct FakeSecrets {
     drawn: AtomicU64,
+    pub outage: Outage,
 }
 
 impl FakeSecrets {
-    fn next(&self) -> u64 {
-        self.drawn.fetch_add(1, Ordering::SeqCst)
+    fn next(&self) -> Result<u64, IdentityError> {
+        self.outage.check(IdentityError::Unavailable)?;
+        Ok(self.drawn.fetch_add(1, Ordering::SeqCst))
     }
 }
 
 impl SecretSource for FakeSecrets {
     fn code(&self) -> Result<Code, IdentityError> {
-        Ok(Code::parse(&format!("{:06}", self.next() % 1_000_000)).expect("six digits are a code"))
+        Ok(
+            Code::parse(&format!("{:06}", self.next()? % 1_000_000))
+                .expect("six digits are a code"),
+        )
     }
 
     fn refresh_token(&self) -> Result<RefreshToken, IdentityError> {
-        Ok(RefreshToken::parse(&format!("{:043}", self.next()))
+        Ok(RefreshToken::parse(&format!("{:043}", self.next()?))
             .expect("43 digits are a refresh token"))
     }
 
     fn nonce(&self) -> Result<Nonce, IdentityError> {
-        Ok(Nonce::parse(&format!("{:043}", self.next())).expect("43 digits are a nonce"))
+        Ok(Nonce::parse(&format!("{:043}", self.next()?)).expect("43 digits are a nonce"))
     }
 }
 
