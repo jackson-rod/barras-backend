@@ -47,7 +47,7 @@ The card's "done when" holds as written: the e2e tests save a step, resume, comp
 
 **R4. The six steps after the name share one use case.** §4 says "one use case per route" (`:340`). The routes of steps 2 to 7 do one thing with six answers: refuse before the name, then save the answer and the progress in one port call. Six copies of it would be six copies of one rule. So they share `SaveStep`, whose input is the step's answer, and each of the other eight routes has its own use case (S7).
 
-**R5. The kernel reads an amount without its currency.** Steps 4 and 5 send an amount and its currency as separate fields, and a 422 names every field that breaks a rule at once. `Money::parse` reads the two together (`crates/kernel/src/money.rs:38-44`), and the check of the wire form is private (`:108`). So the kernel gains `Money::parse_amount(&str) -> Result<Decimal, KernelError>`, the first half of `parse`, which `parse` then calls. An amount in the wrong form is named even when the currency is missing or not on the list.
+**R5. The kernel reads an amount without its currency.** Steps 4 and 5 send an amount and its currency as separate fields, and a 422 names every field that breaks a rule at once. `Money::parse` reads the two together (`crates/kernel/src/money.rs:38-44`), and the check of the wire form is private (`:108`). So the kernel gains `Money::parse_amount(&str) -> Result<Decimal, KernelError>`, which reads the wire form and answers the amount at two places, a zero without its sign, as `Money::parse(..).amount()` does; `parse` then calls it. An amount in the wrong form is named even when the currency is missing or not on the list.
 
 **R6. A retired code is tested on a catalog of the tests.** §6 asks each catalog to show that "a retired code reads but is refused on a save" (`:359`). No code of this stage is retired, so no catalog of the product can show it. The rule lives once, in the generic `read` and `choose` of the fixed codes (S3), and its test runs them on a catalog that exists only under `#[cfg(test)]`, with one retired code. Each product catalog's own test holds that every code reads back as itself and one outside it is refused.
 
@@ -461,6 +461,7 @@ The order is §3.16's (`:321-331`), each migration with the code that uses it (R
 | The amounts in the display currency, and the rates of USD, EUR and VES | H-01 |
 | The legal text names the phone number and the financial profile, and why Barras keeps them (§11) | L-01, BAR-60 |
 | The app's screens of the onboarding, the settings and the tours, and their words for each code | The app's ticket of stage 2 |
+| The cryptos picked at step 2 become the person's first favourites in Mercados, copied once; from then on the favourites change in Mercados alone, from the whole catalog, and neither list rewrites the other; `other` names no instrument, so it adds none (owner, 2026-12-16) | T-05, BAR-36, on the instruments of T-02, BAR-33 (§3.6, `:171`) |
 
 ## Merge Danger
 
