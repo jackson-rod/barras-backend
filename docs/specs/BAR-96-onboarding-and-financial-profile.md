@@ -73,6 +73,7 @@ The steps follow the wireframe's order. Each is saved on its own, as the person 
 ### 3.2 A step saved, a step skipped (**Call**)
 
 - Each step has its own route, `PUT /api/v1/onboarding/<step>` (§3.13), whose body holds the step's whole answer. Saving a step again replaces its answer: the person can go back.
+- A save sends every field of its step: a field left out clears its answer. So the app sends a field the person did not change as `GET /api/v1/onboarding` answered it; on step 2 that keeps a display currency the menu set.
 - A field that is absent or `null` was not answered. A list that is empty was answered with none: «No tengo cripto» is `cryptos: []`. So the server keeps the difference between "skipped" and "none", which Home and Capital need when they fill the first accounts and the first budget.
 - A skip is a save with no field answered, the body `{}`. It moves the progress forward like any save, and it clears an answer the step had.
 - Every step but the name can be skipped, as the BAR-20 card asks. The wireframe marks only steps 2 and 3 as optional; which steps the app lets the person skip is the app's choice, and the server accepts either (§9 Q3).
@@ -114,7 +115,7 @@ Step 2, `preferences`: `{ displayCurrency, cryptos, stockInterest }`.
 - `cryptos`: a list of crypto codes; `[]` is «No tengo cripto».
 - `stockInterest`: `already_invest`, `interested` or `not_now`.
 
-Step 3, `institutions`: `{ institutions }`, a list of institution codes. The wireframe's three groups are one list, since each code knows its kind.
+Step 3, `institutions`: `{ institutions }`, a list of institution codes. The wireframe's three groups are one list, since each code knows its kind; one `other` stands for any institution the list lacks.
 
 Step 4, `income`: `{ currency, net, gross }`.
 
@@ -224,7 +225,8 @@ The tours follow the wireframe's: Home, Mercados, Cifras oficiales, Noticias, Ca
 - The owner decided that no risk profile is asked, computed or stored before the legal review of L-01 (BAR-60).
 - The wireframe v4 notes that the risk is inferred from the plan, the stocks, the cryptos, the goals and the budget, and "only stored". This spec supersedes that note: nothing infers it, and nothing stores it.
 - No table has a column for it, and no answer has a field for it.
-- No DTO has a field for it. A field a DTO does not name is ignored, as by every route's DTO today: none opts into `#[serde(deny_unknown_fields)]` (`crates/adapters/http/src/extract/validated_json.rs:49-51`). So a `risk` an app sends is never read, and nothing can store it.
+- No DTO has a field for it, and every DTO of this stage refuses a field it does not name, with `#[serde(deny_unknown_fields)]`, which no route's DTO takes today. Each body is a flat object, so such a field answers 400 `MALFORMED_REQUEST` (`crates/adapters/http/src/extract/validated_json.rs:49-51`). So an app that sends a `risk` is refused.
+- The rule has a second reason: a field left out clears its answer (§3.2), so a misspelt field would clear an answer and answer 200. It costs no app: the server is deployed before any app that sends a new field.
 - The profile serves budgets, goals and explanations, never a suggestion to buy or sell (`docs/backlog/work-plan.md:99`). Changing that needs L-01's review and a new ADR.
 
 ### 3.11 Permissions (BAR-17 plan)
@@ -355,7 +357,8 @@ By layer (ADR-0017):
   - Each step's rules: a code twice, the gross under the net, an amount of zero, a split with a plan that has one, a custom split off by 5 or over 60, one goal and five goals.
   - The progress moves only forward.
 - **Use cases, with fake ports.**
-  - Each step saves and replaces, and a skip clears.
+  - Each step saves and replaces, and a skip, `{}`, clears.
+  - Step 2 saved with the display currency as read keeps the menu's choice; saved without it, clears it.
   - Before step 1 every other step and the completion answer `ONBOARDING_NAME_REQUIRED`, and nothing is written.
   - The completion answers the same time twice.
   - A read with no row answers a new person's settings, the default currency in force.
@@ -375,8 +378,9 @@ By layer (ADR-0017):
   - the whole flow, from step 1 to the completion, then `GET /api/v1/onboarding`, `GET /api/v1/settings` and `GET /api/v1/me` with the name;
   - every route without a token, 401;
   - every field rule, 422 with its path in `error.fields`;
-  - a body with `risk`: the step saves, and no read answers it (§3.10);
+  - a body with `risk`, or with a misspelt field, refused with 400 `MALFORMED_REQUEST`, the stored answer unchanged (§3.10);
   - a step before the name, 409;
+  - each setting's write leaves the other setting as it was;
   - the store down, 503;
   - `GET /api/v1/options` answers every catalog in its order, without a database.
 - `metadata_problems` and `just openapi-check` hold the document.
@@ -439,7 +443,7 @@ Product choices only; the rest is decided above. Each has a recommendation, whic
 - **Two phones at once.** Two saves of one step: the last one wins, as with any edit. The progress keeps the highest step, whatever the order.
 - **USD before rates.** A person who chooses USD or VES sees their amounts in their own currency until H-01 brings the rates (§3.8).
 - **Personal data.** Income and expenses are personal data under Ley 1581 de 2012. The consent the person gives at sign-up, `draft-1`, covers what they record in the app (`migrations/20261213141203_publish_consent_draft_1.sql:10-11`); the legal text of L-01 (BAR-60) must name the financial profile. Deleting the account deletes the profile (§3.15).
-- **The wireframe's risk note.** A later stage may read the wireframe and infer a risk. §3.10 forbids it until L-01 says otherwise, and no table or DTO has a place for it.
+- **The wireframe's risk note.** A later stage may read the wireframe and infer a risk. §3.10 forbids it until L-01 says otherwise, no table has a place for it, and the DTOs refuse the field.
 - **An app without a code's words.** An older app hides a code it does not know, so the person may not see a new expense kind until they update. Institutions show their name.
 
 ## Sources
