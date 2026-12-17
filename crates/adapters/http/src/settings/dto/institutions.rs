@@ -17,6 +17,7 @@ use crate::error::ApiError;
 pub(crate) struct OnboardingInstitutions {
     /// Codes of `institutions` in `GET /api/v1/options`, none twice.
     #[garde(skip)]
+    #[schema(max_items = 15)]
     institutions: Option<Vec<String>>,
 }
 

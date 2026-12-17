@@ -494,6 +494,7 @@
             "items": {
               "type": "string"
             },
+            "maxItems": 11,
             "type": [
               "array",
               "null"
@@ -569,6 +570,7 @@
             "items": {
               "type": "string"
             },
+            "maxItems": 15,
             "type": [
               "array",
               "null"
@@ -609,6 +611,7 @@
             "items": {
               "type": "string"
             },
+            "maxItems": 6,
             "type": [
               "array",
               "null"

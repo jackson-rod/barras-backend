@@ -19,6 +19,7 @@ pub(crate) struct OnboardingFixedExpenses {
     /// Codes of `expenseKinds` in `GET /api/v1/options`, none twice; empty when the person
     /// names none.
     #[garde(skip)]
+    #[schema(max_items = 11)]
     kinds: Option<Vec<String>>,
     /// A code of `currencies` in `GET /api/v1/options`.
     #[garde(skip)]

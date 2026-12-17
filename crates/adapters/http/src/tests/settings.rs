@@ -7,6 +7,11 @@ use std::sync::Arc;
 
 use barras_kernel::{Clock, Entitlements, FixedTokens, Principal, Role, UserId};
 use barras_settings::application::ListOptions;
+use barras_settings::domain::crypto::Crypto;
+use barras_settings::domain::expense_kind::ExpenseKind;
+use barras_settings::domain::fixed_code::FixedCode;
+use barras_settings::domain::institution::Institution;
+use barras_settings::domain::picks::Goals;
 use barras_settings::testing::Fakes;
 use serde_json::{Value, json};
 use utoipa::openapi::OpenApi;
@@ -651,6 +656,14 @@ async fn a_budget_plan_keys_each_rule_at_its_shares() {
 async fn goals_take_one_to_four() {
     let fixture = Fixture::named().await;
 
+    let four = fixture
+        .put(
+            "/api/v1/onboarding/goals",
+            json!({ "goals": ["control_spending", "save_for_goal", "grow_money", "get_out_of_debt"] }),
+        )
+        .await;
+
+    assert_eq!(four.status, 200);
     for goals in [
         json!([]),
         json!([
@@ -665,6 +678,53 @@ async fn goals_take_one_to_four() {
             .put("/api/v1/onboarding/goals", json!({ "goals": goals }))
             .await;
         assert_fields(&response, &json!({ "goals": [IS_NOT_VALID] }));
+    }
+}
+
+#[tokio::test]
+async fn too_many_goals_are_refused_before_an_unknown_one() {
+    let fixture = Fixture::named().await;
+
+    let response = fixture
+        .put(
+            "/api/v1/onboarding/goals",
+            json!({ "goals": ["control_spending", "save_for_goal", "grow_money", "get_out_of_debt", "get_rich"] }),
+        )
+        .await;
+
+    assert_fields(&response, &json!({ "goals": [IS_NOT_VALID] }));
+}
+
+// A body of 1 MiB holds about 200,000 empty strings: one key each would answer megabytes.
+#[tokio::test]
+async fn a_list_longer_than_its_catalog_names_the_list_alone() {
+    let fixture = Fixture::named().await;
+    let long = json!(vec![""; 10_000]);
+
+    for (path, body, key) in [
+        (
+            "/api/v1/onboarding/preferences",
+            json!({ "cryptos": long }),
+            "cryptos",
+        ),
+        (
+            "/api/v1/onboarding/institutions",
+            json!({ "institutions": long }),
+            "institutions",
+        ),
+        (
+            "/api/v1/onboarding/fixed-expenses",
+            json!({ "kinds": long, "currency": "COP", "monthlyTotal": "1" }),
+            "kinds",
+        ),
+        (
+            "/api/v1/onboarding/goals",
+            json!({ "goals": long }),
+            "goals",
+        ),
+    ] {
+        let response = fixture.put(path, body).await;
+        assert_fields(&response, &json!({ key: [IS_NOT_VALID] }));
     }
 }
 
@@ -1039,5 +1099,30 @@ fn the_schemas_keep_the_names_of_the_spec_and_the_plan() {
         "OptionBudgetPlan",
     ] {
         assert!(schemas.contains_key(name), "{name}");
+    }
+}
+
+// `max_items` takes a literal alone, so this test holds each to its catalog.
+#[test]
+fn each_list_s_schema_bounds_its_items_as_its_body_does() {
+    let fixture = Fixture::new();
+    let document = serde_json::to_value(fixture.app.openapi()).unwrap();
+    let schemas = &document["components"]["schemas"];
+
+    for (schema, field, most) in [
+        ("OnboardingPreferences", "cryptos", Crypto::ALL.len()),
+        (
+            "OnboardingInstitutions",
+            "institutions",
+            Institution::ALL.len(),
+        ),
+        ("OnboardingFixedExpenses", "kinds", ExpenseKind::ALL.len()),
+        ("OnboardingGoals", "goals", Goals::MAX),
+    ] {
+        assert_eq!(
+            schemas[schema]["properties"][field]["maxItems"],
+            json!(most),
+            "{schema}.{field}"
+        );
     }
 }

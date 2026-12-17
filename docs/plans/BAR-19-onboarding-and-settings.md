@@ -146,6 +146,7 @@ Identity's `SetAccountDetails` answers identity's `Unavailable`, `IDENTITY_UNAVA
   | --- | --- |
   | A code outside its catalog, or retired | its field, or `cryptos[i]` for a list item |
   | A code twice in a list | the later one, `cryptos[i]` |
+  | A list longer than its catalog, retired codes included | the list alone, `cryptos`, before its items |
   | An amount in the wrong form, or not above 0 | its field |
   | Step 4: the currency or the net missing once any field is answered (R3) | `currency`, `net` |
   | Step 4: the gross under the net | `gross` |
@@ -154,8 +155,10 @@ Identity's `SetAccountDetails` answers identity's `Unavailable`, `IDENTITY_UNAVA
   | Step 6: shares sent without a plan | `plan` |
   | Step 6: a share missing from `custom`, or off the steps of 5 | that share |
   | Step 6: a sum other than 100 | the three shares |
-  | Step 7: no goal, or more than 4 | `goals` |
+  | Step 7: no goal, or more than 4 | `goals`, before its items, so it beats an unknown code and a repeat |
   | Step 1: the name missing or broken, the phone number broken | `name`, `phone` |
+
+- **A list's length is read before its items.** A list longer than its catalog repeats a code or holds one outside it, so it is refused at its own key: one key per item would let a body of 1 MiB, about 200,000 empty strings, answer megabytes. Each list's schema carries `maxItems`, its catalog's length, or `Goals::MAX` for the goals; a test holds each to it.
 
 - **The messages** are `IS_REQUIRED` for a missing field, `IS_NOT_ACCEPTED` for a code outside its catalog or the currency list, and `IS_NOT_VALID` for any other rule (`crates/adapters/http/src/extract/mod.rs:43-51`). Every key names a member sent, or a field missing from the object sent, which `TestClient`'s guard requires.
 

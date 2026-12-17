@@ -108,8 +108,15 @@ impl Refusals {
         self.read(key, positive.ok_or(()), IS_NOT_VALID)
     }
 
-    /// Each code of a list from `T`'s catalog, each refused at its item; `None` once any is.
+    /// Each code of a list from `T`'s catalog, each refused at its item; `None` once any is. A
+    /// list longer than the catalog, retired codes included, repeats a code or holds one outside
+    /// it, so it is refused at `key` before any item is read: one key, never one per item, which
+    /// a body of 1 MiB would turn into an answer of megabytes.
     pub(super) fn items<T: FixedCode>(&mut self, key: &str, codes: &[String]) -> Option<Vec<T>> {
+        if codes.len() > T::ALL.len() {
+            self.refuse(key, IS_NOT_VALID);
+            return None;
+        }
         let items: Vec<Option<T>> = codes
             .iter()
             .enumerate()
@@ -240,6 +247,34 @@ mod tests {
                 ("cryptos[0]", [IS_NOT_ACCEPTED.to_owned()].as_slice()),
                 ("cryptos[2]", [IS_NOT_ACCEPTED.to_owned()].as_slice()),
             ]
+        );
+    }
+
+    #[test]
+    fn a_list_longer_than_its_catalog_is_refused_at_its_key_before_its_items() {
+        let mut refusals = Refusals::default();
+
+        let read = refusals.items::<Fruit>("fruits", &["", "", ""].map(str::to_owned));
+
+        assert_eq!(read, None);
+        assert_eq!(
+            keys(&refusals),
+            [("fruits", [IS_NOT_VALID.to_owned()].as_slice())]
+        );
+    }
+
+    // `Fruit` offers one code of two, so a list of two reads its items only when the bound
+    // counts the retired code too.
+    #[test]
+    fn a_list_as_long_as_its_catalog_with_its_retired_codes_reads_each_item() {
+        let mut refusals = Refusals::default();
+
+        let read = refusals.items::<Fruit>("fruits", &["apple", "pear"].map(str::to_owned));
+
+        assert_eq!(read, None);
+        assert_eq!(
+            keys(&refusals),
+            [("fruits[1]", [IS_NOT_ACCEPTED.to_owned()].as_slice())]
         );
     }
 }

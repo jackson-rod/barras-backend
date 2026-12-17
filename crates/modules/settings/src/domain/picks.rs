@@ -46,9 +46,12 @@ pub enum GoalsError {
 }
 
 impl Goals {
+    /// The most goals a person picks.
+    pub const MAX: usize = 4;
+
     pub fn new(goals: Vec<Goal>) -> Result<Self, GoalsError> {
         // The count first: five goals of four are a repeat too, and the app shows the count.
-        if !(1..=4).contains(&goals.len()) {
+        if !(1..=Self::MAX).contains(&goals.len()) {
             return Err(GoalsError::Count);
         }
         Picks::new(goals)

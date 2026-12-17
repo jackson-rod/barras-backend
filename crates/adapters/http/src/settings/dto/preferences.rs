@@ -22,6 +22,7 @@ pub(crate) struct OnboardingPreferences {
     display_currency: Option<String>,
     /// Codes of `cryptos` in `GET /api/v1/options`, none twice.
     #[garde(skip)]
+    #[schema(max_items = 6)]
     cryptos: Option<Vec<String>>,
     /// A code of `stockInterests` in `GET /api/v1/options`.
     #[garde(skip)]
