@@ -417,8 +417,8 @@ In this pull request, with the spec:
 - **ADR-0042**, still `Proposed`: one line in its Decision, that a catalog two modules validate lives in the kernel (§3.3).
 - `docs/schema/barras-schema.md`: the capital section as §3.20 has it, without `banks` and `exchanges`, and `barras.fx_rates`.
 - `docs/glossary.md`:
-  - account, bank, capital, capital snapshot, change of capital, class, exchange, investment, currency and TRM, as §3 settles them;
-  - new terms: rate in force, unconverted, movement, price update, baseline day.
+  - account, bank, capital, capital snapshot, change of capital, class, currency, display currency, exchange, investment and TRM, as §3 settles them;
+  - new terms: baseline day, holding, institution, movement, price update, rate in force, unconverted.
 - The foundation design, each line marked as changed by this spec:
   - line 90: the change compares with the snapshot of the day n days before today, per class and in total; an investment's is the change of its unit price (§3.10);
   - line 105: the banks and exchanges are the kernel's institution codes, not catalogs (§3.3);
