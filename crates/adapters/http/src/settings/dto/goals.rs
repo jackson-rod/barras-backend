@@ -27,9 +27,10 @@ impl OnboardingGoals {
         let Some(sent) = self.goals else {
             return Ok(StepAnswer::Goals(None));
         };
-        // The count before the items: it beats an unknown code and a repeat, as it does in
-        // `Goals::new`, and bounds the list before any item is read.
-        if !(1..=Goals::MAX).contains(&sent.len()) {
+        // Too many before the items: the count beats an unknown code and a repeat, as it does in
+        // `Goals::new`, and bounds the list before any item is read. An empty list has no item,
+        // so `Goals::new` answers its count the same way.
+        if sent.len() > Goals::MAX {
             return Err(refused(GoalsError::Count));
         }
         let mut refusals = Refusals::default();
@@ -41,7 +42,7 @@ impl OnboardingGoals {
 }
 
 /// The key a rule of the goals names: the list for how many, the later item for a repeat. The
-/// body checks the count itself, so `Goals::new` answers only a repeat here.
+/// body refuses too many itself; `Goals::new` answers an empty list and a repeat.
 fn refused(error: GoalsError) -> ApiError {
     let key = match error {
         GoalsError::Count => "goals".to_owned(),
