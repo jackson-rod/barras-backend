@@ -9,7 +9,6 @@
 use async_trait::async_trait;
 use barras_kernel::{Currency, UserId};
 use barras_settings::domain::budget_plan::BudgetPlan;
-use barras_settings::domain::currencies;
 use barras_settings::domain::errors::SettingsError;
 use barras_settings::domain::fixed_code::{self, FixedCode};
 use barras_settings::domain::fixed_expenses::FixedExpenses;
@@ -388,24 +387,9 @@ impl TryFrom<OnboardingRow> for Onboarding {
             onboarding_last_step: row.onboarding_last_step.unwrap_or(0),
             onboarding_completed_at: row.onboarding_completed_at,
         })?;
-        let display_currency = row
-            .display_currency
-            .as_deref()
-            .map(currencies::listed)
-            .transpose()
-            .map_err(|_| unreadable(SETTINGS))?;
         Ok(Self {
             progress,
-            preferences: Preferences {
-                display_currency,
-                cryptos: picks(row.cryptos)?,
-                stock_interest: row
-                    .stock_interest
-                    .as_deref()
-                    .map(fixed_code::read::<StockInterest>)
-                    .transpose()
-                    .map_err(|_| unreadable(PROFILES))?,
-            },
+            preferences: preferences(row.display_currency, row.cryptos, row.stock_interest)?,
             institutions: picks(row.institutions)?,
             income: income(row.income_currency, row.net_income, row.gross_income)?,
             fixed_expenses: fixed_expenses(
@@ -421,10 +405,7 @@ impl TryFrom<OnboardingRow> for Onboarding {
                     row.investing_percent,
                 ],
             )?,
-            goals: row
-                .goals
-                .map(|codes| Goals::new(items(&codes)?).map_err(|_| unreadable(PROFILES)))
-                .transpose()?,
+            goals: goals(row.goals)?,
         })
     }
 }
@@ -509,33 +490,61 @@ fn picks<T: FixedCode + PartialEq>(
         .transpose()
 }
 
+fn goals(codes: Option<Vec<String>>) -> Result<Option<Goals>, StoreError> {
+    codes
+        .map(|codes| Goals::new(items(&codes)?).map_err(|_| unreadable(PROFILES)))
+        .transpose()
+}
+
+/// A stored currency, read by its shape alone, never against the list a person picks from: so one
+/// the table lists and the list lacks, as a currency dropped from the list leaves, still reads.
+fn currency(code: &str, table: &'static str) -> Result<Currency, StoreError> {
+    Currency::new(code).map_err(|_| unreadable(table))
+}
+
+/// Step 2's answers; the display currency is the one of them that `barras.user_settings` holds.
+fn preferences(
+    display_currency: Option<String>,
+    cryptos: Option<Vec<String>>,
+    stock_interest: Option<String>,
+) -> Result<Preferences, StoreError> {
+    Ok(Preferences {
+        display_currency: display_currency
+            .as_deref()
+            .map(|code| currency(code, SETTINGS))
+            .transpose()?,
+        cryptos: picks(cryptos)?,
+        stock_interest: stock_interest
+            .as_deref()
+            .map(fixed_code::read::<StockInterest>)
+            .transpose()
+            .map_err(|_| unreadable(PROFILES))?,
+    })
+}
+
 fn income(
-    currency: Option<String>,
+    currency_code: Option<String>,
     net: Option<Decimal>,
     gross: Option<Decimal>,
 ) -> Result<Option<Income>, StoreError> {
-    match (currency, net, gross) {
+    match (currency_code, net, gross) {
         (None, None, None) => Ok(None),
-        (Some(currency), Some(net), gross) => {
-            let currency = currencies::listed(&currency).map_err(|_| unreadable(PROFILES))?;
-            Income::new(currency, net, gross)
-                .map(Some)
-                .map_err(|_| unreadable(PROFILES))
-        }
+        (Some(code), Some(net), gross) => Income::new(currency(&code, PROFILES)?, net, gross)
+            .map(Some)
+            .map_err(|_| unreadable(PROFILES)),
         _ => Err(unreadable(PROFILES)),
     }
 }
 
 fn fixed_expenses(
     kinds: Option<Vec<String>>,
-    currency: Option<String>,
+    currency_code: Option<String>,
     total: Option<Decimal>,
 ) -> Result<Option<FixedExpenses>, StoreError> {
-    match (picks(kinds)?, currency, total) {
+    match (picks(kinds)?, currency_code, total) {
         (None, None, None) => Ok(None),
-        (Some(kinds), Some(currency), Some(total)) => {
-            let currency = currencies::listed(&currency).map_err(|_| unreadable(PROFILES))?;
-            FixedExpenses::new(kinds, currency, total)
+        (Some(kinds), Some(code), Some(total)) => {
+            FixedExpenses::new(kinds, currency(&code, PROFILES)?, total)
                 .map(Some)
                 .map_err(|_| unreadable(PROFILES))
         }
@@ -801,9 +810,27 @@ mod tests {
     }
 
     #[test]
+    fn a_stored_currency_the_list_lacks_reads() {
+        let gbp = Currency::new("GBP").unwrap();
+        let mut row = OnboardingRow::from(every_answer());
+        row.display_currency = Some("GBP".to_owned());
+        row.income_currency = Some("GBP".to_owned());
+        row.fixed_expenses_currency = Some("GBP".to_owned());
+
+        let read = Onboarding::try_from(row).unwrap();
+
+        let currencies = (
+            read.preferences.display_currency,
+            read.income.map(Income::currency),
+            read.fixed_expenses.as_ref().map(FixedExpenses::currency),
+        );
+        assert_eq!(currencies, (Some(gbp), Some(gbp), Some(gbp)));
+    }
+
+    #[test]
     fn a_row_with_a_value_its_type_refuses_is_unreadable_and_names_its_table() {
         let settings: [fn(&mut OnboardingRow); 4] = [
-            |row| row.display_currency = Some("GBP".to_owned()),
+            |row| row.display_currency = Some("usd".to_owned()),
             |row| row.onboarding_last_step = Some(8),
             |row| row.onboarding_last_step = Some(-1),
             // Finished before the name.
@@ -815,7 +842,7 @@ mod tests {
             |row| row.stock_interest = Some("maybe".to_owned()),
             |row| row.institutions = texts(&["Nu"]),
             |row| row.income_currency = None,
-            |row| row.income_currency = Some("GBP".to_owned()),
+            |row| row.income_currency = Some("cop".to_owned()),
             |row| row.net_income = None,
             |row| row.net_income = Some(Decimal::ZERO),
             |row| row.gross_income = Some(Decimal::ONE),
@@ -823,7 +850,7 @@ mod tests {
             |row| row.fixed_expense_kinds = texts(&["housing", "housing"]),
             |row| row.fixed_expense_kinds = texts(&["rent"]),
             |row| row.fixed_expenses_currency = None,
-            |row| row.fixed_expenses_currency = Some("GBP".to_owned()),
+            |row| row.fixed_expenses_currency = Some("COPS".to_owned()),
             |row| row.fixed_expenses_total = None,
             |row| row.fixed_expenses_total = Some(Decimal::ZERO),
             |row| row.budget_plan = Some("fancy".to_owned()),

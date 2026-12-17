@@ -79,7 +79,7 @@ The points §10 leaves to the plan (`:436-443`), and the others the code needs.
   - `Crypto::ticker()`;
   - `Institution::group()` and `Institution::name()`, `None` for `other`;
   - `BudgetPlan::split()`, `None` for `custom`.
-- The currency list is `CURRENCIES`, COP, USD, EUR and VES in that order, with `DEFAULT_DISPLAY_CURRENCY`, USD, and `listed(&str) -> Result<Currency, NotListed>`. Its codes are ISO 4217's, not fixed codes, so it is a list, not a `FixedCode`.
+- The currency list is `CURRENCIES`, COP, USD, EUR and VES in that order, with `DEFAULT_DISPLAY_CURRENCY`, USD, and `listed(&str) -> Result<Currency, NotListed>`. Its codes are ISO 4217's, not fixed codes, so it is a list, not a `FixedCode`. The list only chooses: a save and the options take it, while a stored currency reads with the kernel's `Currency::new`, by its shape alone, so one the table lists and the list lacks still reads, as R8 asks of every stored value.
 
 **S4. The answers in the domain.** Each step's answer is a type whose fields are `Option`, `None` where not answered. A value that is there has passed its rules.
 - `Picks<T>` is a list of codes without repeats. `Picks::new(Vec<T>)` refuses `Repeated { index }`, the later of the two, so that the key names a position and never a value.

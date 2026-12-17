@@ -5,7 +5,6 @@
 
 use async_trait::async_trait;
 use barras_kernel::{Currency, UserId};
-use barras_settings::domain::currencies;
 use barras_settings::domain::errors::SettingsError;
 use barras_settings::domain::fixed_code::{self, FixedCode};
 use barras_settings::domain::language::Language;
@@ -162,12 +161,14 @@ impl TryFrom<SettingsRow> for Settings {
     fn try_from(row: SettingsRow) -> Result<Self, Self::Error> {
         let unreadable = || StoreError::Unreadable { table: TABLE };
         let last_step = u8::try_from(row.onboarding_last_step).map_err(|_| unreadable())?;
-        // A code is read as a stored answer is, so a retired one still reads.
+        // A code is read as a stored answer is, so a retired one still reads; and a currency by
+        // its shape alone, never against the list a person picks from, so one the table lists
+        // and the list lacks still reads.
         Ok(Self {
             display_currency: row
                 .display_currency
                 .as_deref()
-                .map(currencies::listed)
+                .map(Currency::new)
                 .transpose()
                 .map_err(|_| unreadable())?,
             language: row
@@ -265,9 +266,21 @@ mod tests {
     }
 
     #[test]
+    fn a_stored_currency_the_list_lacks_reads() {
+        let row = SettingsRow {
+            display_currency: Some("GBP".to_owned()),
+            ..SettingsRow::from(Settings::new_person())
+        };
+        let settings = Settings::try_from(row).unwrap();
+        assert_eq!(
+            settings.display_currency,
+            Some(Currency::new("GBP").unwrap())
+        );
+    }
+
+    #[test]
     fn a_row_with_a_value_its_type_refuses_is_unreadable() {
-        let broken: [fn(&mut SettingsRow); 9] = [
-            |row| row.display_currency = Some("GBP".to_owned()),
+        let broken: [fn(&mut SettingsRow); 8] = [
             |row| row.display_currency = Some("eur".to_owned()),
             |row| row.language = Some("fr".to_owned()),
             |row| row.tours_seen = vec!["home".to_owned(), "shop".to_owned()],

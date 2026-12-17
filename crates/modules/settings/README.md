@@ -94,9 +94,10 @@ on a `FixedClock` at the Unix epoch.
   letter. `read` takes any code of a catalog, a retired one included, as a stored answer is read;
   `choose` refuses a retired one too, as a save does; `offered` lists those not retired, in the
   catalog's order. No code is retired yet.
-- `CURRENCIES`, COP, USD, EUR and VES, the currencies a person may show their money in, read with
-  `listed`; `DEFAULT_DISPLAY_CURRENCY`, USD, is shown until the person picks one. Their codes are
-  ISO 4217's, so they are a list, not a catalog.
+- `CURRENCIES`, COP, USD, EUR and VES, the currencies a person may show their money in, chosen
+  with `listed`; `DEFAULT_DISPLAY_CURRENCY`, USD, is shown until the person picks one. Their codes
+  are ISO 4217's, so they are a list, not a catalog. The list only chooses: a stored currency reads
+  with the kernel's `Currency::new`, so one the list lacks still reads.
 - The answers to steps 2 to 7, `StepAnswer`: `Picks`, codes without repeats; `Goals`, one to
   four; `Income`, `FixedExpenses` and `PlanChoice`, whose split is a fixed plan's own or the
   person's, in shares of 5 from 0 to 60 that add up to 100. `PlanChoice::new` holds a save to a

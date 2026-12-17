@@ -154,6 +154,21 @@ impl Stored {
         assert_eq!(waiting, sessions, "the sessions waiting for a lock");
     }
 
+    /// Lists `gbp`, a code no currency has, in `barras.currencies`, which takes it only once the
+    /// CHECK that keeps a code to `Currency::new`'s shape is gone: so that a row can hold a
+    /// currency its type refuses.
+    async fn list_a_code_no_currency_has(&self) {
+        let mut connection = self.connect().await;
+        sqlx::query("ALTER TABLE barras.currencies DROP CONSTRAINT currencies_code_check")
+            .execute(&mut connection)
+            .await
+            .unwrap();
+        sqlx::query("INSERT INTO barras.currencies (code, position) VALUES ('gbp', 5)")
+            .execute(&mut connection)
+            .await
+            .unwrap();
+    }
+
     /// Asserts that a write passed and that the person's rows still read, as every row the tables
     /// take must: a row its mapper refuses would answer 503 to that person for good.
     async fn passed(&self, written: Option<(String, String)>, user: UserId, what: &str) {
@@ -602,11 +617,13 @@ async fn deleting_the_account_deletes_its_settings() {
 }
 
 #[tokio::test]
-async fn a_row_its_types_refuse_answers_an_outage() {
+async fn a_stored_currency_the_table_lists_and_the_code_does_not_reads() {
     let stored = Stored::start().await;
     let user = stored.user(1).await;
     stored.row(user).await;
-    // A currency the table lists and the code does not, as a migration ahead of its code would.
+    stored.profile(user).await;
+    // As a migration that lists a currency before the code that offers it is rolled out, or a
+    // currency later dropped from the code's list, leaves it.
     let mut connection = stored.connect().await;
     sqlx::query("INSERT INTO barras.currencies (code, position) VALUES ('GBP', 5)")
         .execute(&mut connection)
@@ -615,6 +632,41 @@ async fn a_row_its_types_refuse_answers_an_outage() {
     sqlx::query("UPDATE barras.user_settings SET display_currency = 'GBP' WHERE user_id = $1")
         .bind(user.as_uuid())
         .execute(&mut connection)
+        .await
+        .unwrap();
+    sqlx::query(
+        "UPDATE barras.financial_profiles SET income_currency = 'GBP', net_income = 5 \
+         WHERE user_id = $1",
+    )
+    .bind(user.as_uuid())
+    .execute(&mut connection)
+    .await
+    .unwrap();
+
+    let read = stored.settings.read(user).await.unwrap();
+    let written = stored
+        .settings
+        .set_language(user, Some(Language::Es), at(0))
+        .await
+        .unwrap();
+    let onboarding = stored.onboarding.read(user).await.unwrap();
+
+    let gbp = Some(Currency::new("GBP").unwrap());
+    assert_eq!(read.display_currency, gbp);
+    assert_eq!(written.display_currency, gbp);
+    assert_eq!(onboarding.preferences.display_currency, gbp);
+    assert_eq!(onboarding.income.map(Income::currency), gbp);
+}
+
+#[tokio::test]
+async fn a_row_its_types_refuse_answers_an_outage() {
+    let stored = Stored::start().await;
+    let user = stored.user(1).await;
+    stored.row(user).await;
+    stored.list_a_code_no_currency_has().await;
+    sqlx::query("UPDATE barras.user_settings SET display_currency = 'gbp' WHERE user_id = $1")
+        .bind(user.as_uuid())
+        .execute(&mut stored.connect().await)
         .await
         .unwrap();
 
@@ -1362,19 +1414,14 @@ async fn a_profile_its_types_refuse_answers_an_outage_that_names_its_table() {
     let stored = Stored::start().await;
     let user = stored.user(1).await;
     stored.onboarding.mark_named(user, at(0)).await.unwrap();
-    // A currency the table lists and the code does not, as a migration ahead of its code would.
-    let mut connection = stored.connect().await;
-    sqlx::query("INSERT INTO barras.currencies (code, position) VALUES ('GBP', 5)")
-        .execute(&mut connection)
-        .await
-        .unwrap();
+    stored.list_a_code_no_currency_has().await;
     stored.profile(user).await;
     sqlx::query(
-        "UPDATE barras.financial_profiles SET income_currency = 'GBP', net_income = 5 \
+        "UPDATE barras.financial_profiles SET income_currency = 'gbp', net_income = 5 \
          WHERE user_id = $1",
     )
     .bind(user.as_uuid())
-    .execute(&mut connection)
+    .execute(&mut stored.connect().await)
     .await
     .unwrap();
 
