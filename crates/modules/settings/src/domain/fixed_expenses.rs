@@ -1,6 +1,8 @@
 //! `FixedExpenses`: what a person spends every month, onboarding's step 5 (BAR-96 spec §3.5;
 //! BAR-19 plan S4).
 
+use std::fmt;
+
 use barras_kernel::Currency;
 use rust_decimal::Decimal;
 use thiserror::Error;
@@ -8,8 +10,9 @@ use thiserror::Error;
 use super::expense_kind::ExpenseKind;
 use super::picks::Picks;
 
-/// A person's fixed monthly expenses: their kinds and their total.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// A person's fixed monthly expenses: their kinds and their total. `Debug` hides the total: an
+/// amount a person states is personal data, which no log carries.
+#[derive(Clone, PartialEq, Eq)]
 pub struct FixedExpenses {
     kinds: Picks<ExpenseKind>,
     currency: Currency,
@@ -51,6 +54,16 @@ impl FixedExpenses {
     }
 }
 
+impl fmt::Debug for FixedExpenses {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "FixedExpenses {{ kinds: {:?}, currency: {:?}, total: ****** }}",
+            self.kinds, self.currency
+        )
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -79,5 +92,21 @@ mod tests {
             (expenses.currency(), expenses.total()),
             (Currency::EUR, total)
         );
+    }
+
+    #[test]
+    fn debug_shows_the_kinds_and_the_currency_and_hides_the_total() {
+        let expenses =
+            FixedExpenses::new(kinds(), Currency::COP, Decimal::new(123_456_789, 2)).unwrap();
+
+        let shown = format!("{expenses:?}");
+
+        assert!(!shown.contains(|c: char| c.is_ascii_digit()), "{shown}");
+        assert!(shown.contains(r#"currency: Currency("COP")"#), "{shown}");
+        assert!(
+            shown.contains("Housing") && shown.contains("Debt"),
+            "{shown}"
+        );
+        assert!(shown.contains("total: ******"), "{shown}");
     }
 }
