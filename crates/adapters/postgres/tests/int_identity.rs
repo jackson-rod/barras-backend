@@ -859,6 +859,21 @@ async fn the_table_refuses_a_name_or_a_phone_number_its_type_would_refuse() {
             "users_name_check",
         ),
         (
+            "UPDATE barras.users SET name = $1 WHERE id = $2",
+            "Ana\u{2028}María",
+            "users_name_check",
+        ),
+        (
+            "UPDATE barras.users SET name = $1 WHERE id = $2",
+            "Ana\u{202E}María",
+            "users_name_check",
+        ),
+        (
+            "UPDATE barras.users SET name = $1 WHERE id = $2",
+            "Ana\u{2066}María",
+            "users_name_check",
+        ),
+        (
             "UPDATE barras.users SET phone = $1 WHERE id = $2",
             "573001234567",
             "users_phone_check",
@@ -888,6 +903,7 @@ async fn the_table_takes_every_name_its_type_keeps() {
         "Ana María",
         "José-Luis O'Brien",
         "李小龙",
+        "Ana 👩\u{200D}💻",
         fifty.as_str(),
     ] {
         sqlx::query("UPDATE barras.users SET name = $1 WHERE id = $2")

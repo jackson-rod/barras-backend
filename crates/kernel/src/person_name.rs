@@ -8,8 +8,8 @@ use thiserror::Error;
 const MAX_LENGTH: usize = 50;
 
 /// The name a person gives in onboarding's first step: trimmed, 1 to 50 characters, none a
-/// control character. It is the name the app greets by, not a legal name, so nothing else is
-/// checked. `Debug` hides it: a name is personal data, which no log carries.
+/// forbidden character (`is_forbidden`). It is the name the app greets by, not a legal name, so
+/// nothing else is checked. `Debug` hides it: a name is personal data, which no log carries.
 #[derive(Clone, PartialEq, Eq, Hash)]
 pub struct PersonName(String);
 
@@ -20,9 +20,19 @@ pub enum PersonNameError {
     Empty,
     #[error("a name has at most 50 characters")]
     TooLong,
-    /// A line break, a tab or another control character inside the name.
-    #[error("a name holds no control character")]
-    ControlCharacter,
+    /// A control character, such as a line break or a tab, a line or paragraph separator, or a
+    /// bidirectional control inside the name.
+    #[error("a name holds no control character, line separator or bidirectional control")]
+    ForbiddenCharacter,
+}
+
+/// Whether a name may not hold `c`. A control character or a line or paragraph separator, U+2028
+/// and U+2029, which `char::is_control` misses, would break the name across lines; a
+/// bidirectional embedding, override or isolate, U+202A to U+202E and U+2066 to U+2069, would show
+/// the name, and the text around it, reordered on another screen. The zero-width joiner and
+/// non-joiner, U+200D and U+200C, stay: Persian and Indic names and emoji need them.
+fn is_forbidden(c: char) -> bool {
+    c.is_control() || matches!(c, '\u{2028}'..='\u{202E}' | '\u{2066}'..='\u{2069}')
 }
 
 impl PersonName {
@@ -35,8 +45,8 @@ impl PersonName {
         if text.chars().count() > MAX_LENGTH {
             return Err(PersonNameError::TooLong);
         }
-        if text.chars().any(char::is_control) {
-            return Err(PersonNameError::ControlCharacter);
+        if text.chars().any(is_forbidden) {
+            return Err(PersonNameError::ForbiddenCharacter);
         }
         Ok(Self(text.to_owned()))
     }
@@ -113,9 +123,32 @@ mod tests {
         ] {
             assert_eq!(
                 refusal(text),
-                Some(PersonNameError::ControlCharacter),
+                Some(PersonNameError::ForbiddenCharacter),
                 "{text:?}"
             );
+        }
+    }
+
+    #[test]
+    fn a_line_separator_or_a_bidirectional_control_inside_the_name_is_refused() {
+        for forbidden in [
+            '\u{2028}', '\u{2029}', '\u{202A}', '\u{202C}', '\u{202E}', '\u{2066}', '\u{2067}',
+            '\u{2069}',
+        ] {
+            let text = format!("Ana{forbidden}María");
+            assert_eq!(
+                refusal(&text),
+                Some(PersonNameError::ForbiddenCharacter),
+                "{text:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_zero_width_joiner_and_non_joiner_are_kept() {
+        // Persian and Indic names need the non-joiner, and an emoji family the joiner.
+        for text in ["\u{645}\u{6CC}\u{200C}\u{646}\u{627}", "Ana 👩\u{200D}💻"] {
+            assert_eq!(PersonName::parse(text).unwrap().as_str(), text, "{text:?}");
         }
     }
 

@@ -7,11 +7,15 @@ ALTER TABLE barras.users
         -- The whole rule of `PersonName::parse`, so that a write that skips the domain cannot
         -- store a name that every sign-in of its person would then fail to read: 1 to 50
         -- characters, counted as the domain counts them; no control character (Unicode's Cc,
-        -- `char::is_control`); and no white space at either end, the set `str::trim` removes less
-        -- the controls, so a name of spaces alone is refused too.
+        -- `char::is_control`); no line or paragraph separator, U+2028 and U+2029, which
+        -- `is_control` misses, and no bidirectional embedding, override or isolate, U+202A to
+        -- U+202E and U+2066 to U+2069, which would show the name reordered on another screen,
+        -- while the zero-width joiner and non-joiner stay; and no white space at either end, the
+        -- set `str::trim` removes less the controls, so a name of spaces alone is refused too.
         CHECK (
             char_length(name) BETWEEN 1 AND 50
             AND name !~ '[\x01-\x1F\x7F-\x9F]'
+            AND name !~ '[ -‮⁦-⁩]'
             AND name !~ '^[ \u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000]'
             AND name !~ '[ \u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000]$'
         ),

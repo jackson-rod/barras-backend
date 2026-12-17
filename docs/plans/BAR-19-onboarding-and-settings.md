@@ -55,12 +55,14 @@ The card's "done when" holds as written: the e2e tests save a step, resume, comp
 
 **R8. The table refuses a repeated code too.** §3.15 leaves a repeated code in a list to the domain (`:317`). But `OnboardingStore::read` serves every onboarding screen, and its mapper reads each list through `Picks`, which refuses a repeat: a row the table took with one would answer 503 to its person for good, as a name the table took and `PersonName` refused would have locked its person out of every sign-in. So each CHECK of `financial_profiles` holds the whole rule of its domain type: a list of one dimension, each code at most once, so no NULL element either; and the mapper reads a stored split as stored, whatever the plan (spec `:148`), so the split's CHECK holds the general split rule alone, and every row it takes reads. The domain still refuses a repeat first, naming its index (Task 6).
 
+**R9. A name refuses the characters that break or reorder it.** §3.4 refuses a control character, `char::is_control`, "so no line break" (`:102`). But `is_control` misses the line and paragraph separators, U+2028 and U+2029, which break a line all the same, and the bidirectional embeddings, overrides and isolates, U+202A to U+202E and U+2066 to U+2069, which would show the name, and the text around it, reordered on every other screen that shows it. So `PersonName::parse` refuses those too, as `PersonNameError::ForbiddenCharacter`, the name of the variant that `ControlCharacter` was, and the name's CHECK holds the same rule, so that the table still holds the whole rule its type keeps (R8). The zero-width joiner and non-joiner, U+200D and U+200C, stay: Persian and Indic names and emoji need them.
+
 ## Settled points
 
 The points §10 leaves to the plan (`:436-443`), and the others the code needs.
 
 **S1. The kernel's two types**, each in a file of its own beside `currency.rs`, on the model of identity's `EmailAddress` (`crates/modules/identity/src/domain/email_address.rs`): a newtype with a private field, `parse(&str)`, `as_str()`, and an error of its own with no code that names the rule broken, never the input.
-- `PersonName::parse` trims, then refuses `PersonNameError::Empty`, `TooLong` (over 50 scalar values) and `ControlCharacter`.
+- `PersonName::parse` trims, then refuses `PersonNameError::Empty`, `TooLong` (over 50 scalar values) and `ForbiddenCharacter`: a control character, a line or paragraph separator, or a bidirectional control (R9).
 - `PhoneNumber::parse` trims nothing and refuses `PhoneNumberError::Form`: anything but `+`, then 7 to 15 ASCII digits, the first not 0.
 - Both have a `Debug` that prints `******`, as `EmailAddress` does, so that neither reaches a log through a struct that derives `Debug` (§3.4, `:106`).
 
@@ -236,7 +238,7 @@ The order is §3.16's (`:321-331`), each migration with the code that uses it (R
 - `PersonName`:
   - 1 and 50 characters pass, 51 is refused;
   - a name of spaces alone is `Empty`;
-  - a line break or a tab inside is refused;
+  - a line break or a tab inside is refused, and so are U+2028, U+2029 and the bidirectional controls, while U+200C and U+200D pass (R9);
   - an emoji counts as its scalar values;
   - `Debug` shows no letter of the name.
 - `PhoneNumber`: 7 and 15 digits pass; 6 and 16 digits, a leading 0, no `+`, a space and a dash are refused; `Debug` shows no digit.
