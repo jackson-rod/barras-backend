@@ -16,6 +16,7 @@ use crate::extract::IS_NOT_VALID;
 #[derive(Deserialize, Validate, ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct OnboardingName {
+    /// 1 to 50 characters, counted once the white space at both ends is trimmed.
     #[garde(skip)]
     #[schema(min_length = 1, max_length = 50)]
     name: String,

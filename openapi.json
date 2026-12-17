@@ -584,6 +584,7 @@
         "description": "The name the app greets the person by, and their phone number, which `null` or leaving it\nout clears.",
         "properties": {
           "name": {
+            "description": "1 to 50 characters, counted once the white space at both ends is trimmed.",
             "maxLength": 50,
             "minLength": 1,
             "type": "string"
