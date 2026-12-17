@@ -67,8 +67,9 @@ once and hands the time to the store.
 
 - `OnboardingStore`: `read`, the onboarding, in one query; `save_step`, in one step under a lock
   on the progress, moves it with `progress::advance`, then writes the answer and, for step 2, the
-  display currency; `mark_named`, the progress at step 1 unless it is past it; `complete`, in one
-  step under the same lock, with `progress::complete`.
+  display currency; `mark_named`, in one step that makes the person's row when they have none,
+  then moves the progress under the same lock with `progress::advance`, to step 1 unless it is
+  past it; `complete`, in one step under the same lock, with `progress::complete`.
 - `SettingsStore`: `read`, in one query; `set_display_currency` and `set_language`, each one
   upsert that answers the settings; `mark_tour_seen`, one upsert that appends the tour unless the
   list holds it. It shares its row with `OnboardingStore`: step 2's display currency is the

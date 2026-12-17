@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "INSERT INTO barras.user_settings AS s\n                 (user_id, onboarding_last_step, created_at, updated_at)\n             VALUES ($1, 1, $2, $2)\n             ON CONFLICT (user_id) DO UPDATE\n             SET onboarding_last_step = GREATEST(s.onboarding_last_step, 1),\n                 updated_at = excluded.updated_at\n             RETURNING s.onboarding_last_step, s.onboarding_completed_at",
+  "query": "UPDATE barras.user_settings SET onboarding_last_step = $2, updated_at = $3\n         WHERE user_id = $1\n         RETURNING onboarding_last_step, onboarding_completed_at",
   "describe": {
     "columns": [
       {
@@ -29,6 +29,7 @@
     "parameters": {
       "Left": [
         "Uuid",
+        "Int2",
         "Timestamptz"
       ]
     },
@@ -37,5 +38,5 @@
       true
     ]
   },
-  "hash": "b8b806ab93de67c6aa65b1a5e9a666b0675393eb25e6364a12342fcd4815f0cb"
+  "hash": "64d8b179de55bc3dbea7d648a427424effcbf893804cbf9b5be2d7cbc340a7a7"
 }

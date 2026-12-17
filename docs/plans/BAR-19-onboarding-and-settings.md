@@ -112,7 +112,7 @@ The points §10 leaves to the plan (`:436-443`), and the others the code needs.
 | --- | --- | --- |
 | `OnboardingStore` | `read(user) -> Onboarding` | the progress, the display currency as stored and the answers of steps 2 to 7, in one query |
 | | `save_step(user, StepAnswer, now) -> Progress` | one transaction: `SELECT … FOR UPDATE` of the progress, `progress::advance`, the answer's columns, the display currency for step 2, and the progress |
-| | `mark_named(user, now) -> Progress` | one upsert that sets the progress to `GREATEST(onboarding_last_step, 1)` |
+| | `mark_named(user, now) -> Progress` | one transaction: the row, inserted when the person has none, `SELECT … FOR UPDATE`, `progress::advance` with `Step::Name`, the update |
 | | `complete(user, now) -> Progress` | one transaction: `SELECT … FOR UPDATE`, `progress::complete`, the update |
 | `SettingsStore` | `read(user) -> Settings` | one query; no row answers `Settings::new_person()` |
 | | `set_display_currency(user, Option<Currency>, now) -> Settings` | one upsert, `RETURNING` the row |

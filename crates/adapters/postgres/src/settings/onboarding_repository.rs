@@ -1,8 +1,9 @@
 //! `OnboardingStore` on `barras.user_settings`, which holds the progress and the display currency,
 //! and `barras.financial_profiles`, which holds the answers of steps 2 to 7, on the primary pool.
-//! A read is one query. A step, and the finish, is one transaction: it locks the person's progress,
-//! decides under the lock with `progress::advance` or `progress::complete`, and writes, so that two
-//! saves at once keep both answers and the higher step. A write binds the time it is handed, the
+//! A read is one query. A step, the name and the finish are each one transaction: each locks the
+//! person's progress, the name once it has made the person's row, decides under the lock with
+//! `progress::advance` or `progress::complete`, and writes, so that two saves at once keep both
+//! answers and the higher step. A write binds the time it is handed, the
 //! kernel's `Clock` read by the use case, never the database's `now()`: an insert sets `created_at`
 //! and `updated_at` to it, and every write moves `updated_at`, even when the progress stays put.
 
@@ -17,7 +18,7 @@ use barras_settings::domain::onboarding::Onboarding;
 use barras_settings::domain::picks::{Goals, Picks};
 use barras_settings::domain::plan_choice::PlanChoice;
 use barras_settings::domain::progress::{self, Progress};
-use barras_settings::domain::step::{Preferences, StepAnswer};
+use barras_settings::domain::step::{Preferences, Step, StepAnswer};
 use barras_settings::domain::stock_interest::StockInterest;
 use barras_settings::ports::OnboardingStore;
 use rust_decimal::Decimal;
@@ -90,18 +91,7 @@ impl OnboardingStore for OnboardingRepository {
         let held = locked_progress(&mut transaction, user).await?;
         // A step before the name is refused here, and the dropped transaction has written nothing.
         let last_step = progress::advance(held.last_step(), answer.step())?;
-        let progress = sqlx::query_as!(
-            ProgressRow,
-            "UPDATE barras.user_settings SET onboarding_last_step = $2, updated_at = $3
-             WHERE user_id = $1
-             RETURNING onboarding_last_step, onboarding_completed_at",
-            user.as_uuid(),
-            i16::from(last_step),
-            now,
-        )
-        .fetch_one(&mut *transaction)
-        .await
-        .map_err(database)?;
+        let progress = set_last_step(&mut transaction, user, last_step, now).await?;
         write_answer(&mut transaction, user, &answer, now).await?;
         transaction.commit().await.map_err(database)?;
         Progress::try_from(progress).map_err(SettingsError::from)
@@ -112,22 +102,23 @@ impl OnboardingStore for OnboardingRepository {
         user: UserId,
         now: OffsetDateTime,
     ) -> Result<Progress, SettingsError> {
-        // Naming moves no one back: a person who renames themselves keeps their place.
-        let progress = sqlx::query_as!(
-            ProgressRow,
-            "INSERT INTO barras.user_settings AS s
-                 (user_id, onboarding_last_step, created_at, updated_at)
-             VALUES ($1, 1, $2, $2)
-             ON CONFLICT (user_id) DO UPDATE
-             SET onboarding_last_step = GREATEST(s.onboarding_last_step, 1),
-                 updated_at = excluded.updated_at
-             RETURNING s.onboarding_last_step, s.onboarding_completed_at",
+        let mut transaction = self.pool.begin().await.map_err(database)?;
+        // The name makes the person's row, not started, so that the lock has a row to hold.
+        sqlx::query!(
+            "INSERT INTO barras.user_settings (user_id, created_at, updated_at)
+             VALUES ($1, $2, $2)
+             ON CONFLICT (user_id) DO NOTHING",
             user.as_uuid(),
             now,
         )
-        .fetch_one(&self.pool)
+        .execute(&mut *transaction)
         .await
         .map_err(database)?;
+        let held = locked_progress(&mut transaction, user).await?;
+        // Naming moves no one back: a person who renames themselves keeps their place.
+        let last_step = progress::advance(held.last_step(), Step::Name)?;
+        let progress = set_last_step(&mut transaction, user, last_step, now).await?;
+        transaction.commit().await.map_err(database)?;
         Progress::try_from(progress).map_err(SettingsError::from)
     }
 
@@ -155,8 +146,8 @@ impl OnboardingStore for OnboardingRepository {
 }
 
 /// The person's progress, read under their row's lock, which every write of their onboarding
-/// takes first; not started when they have no row, which nothing then locks, since every write
-/// but the name's waits for a row the name makes.
+/// takes before it decides; not started when they have no row, which nothing then locks: the name
+/// makes the row before it takes the lock, and every other write waits for that row.
 async fn locked_progress(
     connection: &mut PgConnection,
     user: UserId,
@@ -174,6 +165,28 @@ async fn locked_progress(
     .map_err(database)?;
     row.map_or(Ok(Progress::not_started()), Progress::try_from)
         .map_err(SettingsError::from)
+}
+
+/// Moves the person's last step to the one decided under the lock; every write moves
+/// `updated_at`, even when the step stays put.
+async fn set_last_step(
+    connection: &mut PgConnection,
+    user: UserId,
+    last_step: u8,
+    now: OffsetDateTime,
+) -> Result<ProgressRow, SettingsError> {
+    sqlx::query_as!(
+        ProgressRow,
+        "UPDATE barras.user_settings SET onboarding_last_step = $2, updated_at = $3
+         WHERE user_id = $1
+         RETURNING onboarding_last_step, onboarding_completed_at",
+        user.as_uuid(),
+        i16::from(last_step),
+        now,
+    )
+    .fetch_one(&mut *connection)
+    .await
+    .map_err(database)
 }
 
 /// Puts the answer in place of its step's columns, `None` writing nulls, and makes the person's
