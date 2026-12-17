@@ -11,7 +11,7 @@ The initial schema, in the Postgres schema `barras`. It is a starting point, bui
 
 ## identity
 
-The [BAR-14 spec](../specs/BAR-14-sign-up-and-sign-in.md) §3.13 settles these tables; each ticket's migration gives the columns' types. The email codes, the nonces and the passkey ceremonies live in Valkey, not here. Locally, a seed adds the demo user `demo@barras.test`, a trader who accepted `draft-1`.
+The [BAR-14 spec](../specs/BAR-14-sign-up-and-sign-in.md) §3.13 settles these tables; each ticket's migration gives the columns' types. The email codes, the nonces and the passkey ceremonies live in Valkey, not here. Locally, a seed adds the demo user `demo@barras.test`, a trader who accepted `draft-1`, with a name, a phone number, settings and a completed onboarding (BAR-19).
 
 ### roles
 

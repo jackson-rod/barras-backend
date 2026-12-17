@@ -8,7 +8,35 @@ the first-visit tours seen.
 
 ## Routes
 
-None yet: Tasks 7 and 8 of the BAR-19 plan add them.
+The HTTP adapter serves them, in `crates/adapters/http/src/settings/`, as the BAR-96 spec §3.13
+lists them; `openapi.json` holds their bodies and answers. Each handler calls one use case, with
+the user of the accepted token. Every route is signed in: it names a permission of the kernel's
+catalog, `settings:read` to read and `settings:write` to write, and sits behind the bearer guard,
+which answers 401 `UNAUTHENTICATED` or `TOKEN_EXPIRED` unless the token is accepted, then 403
+`PERMISSION_DENIED` unless the token's role grants the permission. No route here needs a plan
+feature.
+
+| Route | Access | Use case | Error codes |
+| --- | --- | --- | --- |
+| `GET /api/v1/onboarding` | `settings:read` | `GetOnboarding` | `PERMISSION_DENIED`, `SETTINGS_UNAVAILABLE`, `TOKEN_EXPIRED`, `UNAUTHENTICATED` |
+| `PUT /api/v1/onboarding/name` | `settings:write` | `SaveName` | `PERMISSION_DENIED`, `SETTINGS_UNAVAILABLE`, `TOKEN_EXPIRED`, `UNAUTHENTICATED`, `VALIDATION_FAILED` |
+| `PUT /api/v1/onboarding/preferences` | `settings:write` | `SaveStep` | `ONBOARDING_NAME_REQUIRED`, `PERMISSION_DENIED`, `SETTINGS_UNAVAILABLE`, `TOKEN_EXPIRED`, `UNAUTHENTICATED`, `VALIDATION_FAILED` |
+| `PUT /api/v1/onboarding/institutions` | `settings:write` | `SaveStep` | `ONBOARDING_NAME_REQUIRED`, `PERMISSION_DENIED`, `SETTINGS_UNAVAILABLE`, `TOKEN_EXPIRED`, `UNAUTHENTICATED`, `VALIDATION_FAILED` |
+| `PUT /api/v1/onboarding/income` | `settings:write` | `SaveStep` | `ONBOARDING_NAME_REQUIRED`, `PERMISSION_DENIED`, `SETTINGS_UNAVAILABLE`, `TOKEN_EXPIRED`, `UNAUTHENTICATED`, `VALIDATION_FAILED` |
+| `PUT /api/v1/onboarding/fixed-expenses` | `settings:write` | `SaveStep` | `ONBOARDING_NAME_REQUIRED`, `PERMISSION_DENIED`, `SETTINGS_UNAVAILABLE`, `TOKEN_EXPIRED`, `UNAUTHENTICATED`, `VALIDATION_FAILED` |
+| `PUT /api/v1/onboarding/budget-plan` | `settings:write` | `SaveStep` | `ONBOARDING_NAME_REQUIRED`, `PERMISSION_DENIED`, `SETTINGS_UNAVAILABLE`, `TOKEN_EXPIRED`, `UNAUTHENTICATED`, `VALIDATION_FAILED` |
+| `PUT /api/v1/onboarding/goals` | `settings:write` | `SaveStep` | `ONBOARDING_NAME_REQUIRED`, `PERMISSION_DENIED`, `SETTINGS_UNAVAILABLE`, `TOKEN_EXPIRED`, `UNAUTHENTICATED`, `VALIDATION_FAILED` |
+| `POST /api/v1/onboarding/complete` | `settings:write` | `CompleteOnboarding` | `ONBOARDING_NAME_REQUIRED`, `PERMISSION_DENIED`, `SETTINGS_UNAVAILABLE`, `TOKEN_EXPIRED`, `UNAUTHENTICATED` |
+| `GET /api/v1/settings` | `settings:read` | `GetSettings` | `PERMISSION_DENIED`, `SETTINGS_UNAVAILABLE`, `TOKEN_EXPIRED`, `UNAUTHENTICATED` |
+| `PUT /api/v1/settings/display-currency` | `settings:write` | `SetDisplayCurrency` | `PERMISSION_DENIED`, `SETTINGS_UNAVAILABLE`, `TOKEN_EXPIRED`, `UNAUTHENTICATED`, `VALIDATION_FAILED` |
+| `PUT /api/v1/settings/language` | `settings:write` | `SetLanguage` | `PERMISSION_DENIED`, `SETTINGS_UNAVAILABLE`, `TOKEN_EXPIRED`, `UNAUTHENTICATED`, `VALIDATION_FAILED` |
+| `POST /api/v1/settings/tours-seen` | `settings:write` | `MarkTourSeen` | `PERMISSION_DENIED`, `SETTINGS_UNAVAILABLE`, `TOKEN_EXPIRED`, `UNAUTHENTICATED`, `VALIDATION_FAILED` |
+| `GET /api/v1/options` | `settings:read` | `ListOptions` | `PERMISSION_DENIED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED` |
+
+`barras-api` wires the ports in `apps/api/src/settings.rs`: the Postgres adapter's two
+repositories, and `AccountDetails` bridged to identity's `SetAccountDetails`. Its `offline()`
+answers `SETTINGS_UNAVAILABLE` on every route but `GET /api/v1/options`, which reads no store
+(BAR-19 plan S13).
 
 ## Use cases
 
@@ -54,7 +82,7 @@ once and hands the time to the store.
 
 The fakes of the three, in memory and each able to fail, are in `src/testing.rs`, behind the
 `testing` feature: `FakeStore`, the two stores on one row per person, which moves the progress
-with `advance` and `complete` as the adapter will and keeps the times its writes were given,
+with `advance` and `complete` as the adapter does and keeps the times its writes were given,
 which `times` answers; `FakeAccountDetails`; and `Fakes`, which builds the use cases on them and
 on a `FixedClock` at the Unix epoch.
 
@@ -104,3 +132,5 @@ It owns three ([schema](../../../docs/schema/barras-schema.md#settings)). The Po
   `CURRENCIES`.
 
 Each row of a person goes with their account (`ON DELETE CASCADE`).
+Locally, `seeds/20261213144851_demo_user.sql` gives the demo user a row in each of the first
+two: COP shown, and onboarding completed with every step answered (BAR-19 plan S14).

@@ -376,6 +376,23 @@ async fn the_seeds_keep_a_demo_user_who_signed_up_before_they_ran() {
         1,
         "the seed adds no acceptance to the one the sign-up made"
     );
+    let kept = identity.accounts.me(first.account.id).await.unwrap();
+    assert_eq!(
+        (kept.name, kept.phone),
+        (None, None),
+        "the seed names its own id alone, which this account does not hold"
+    );
+    assert_eq!(
+        identity
+            .count(
+                "SELECT (SELECT count(*) FROM barras.users) \
+                      + (SELECT count(*) FROM barras.user_settings) \
+                      + (SELECT count(*) FROM barras.financial_profiles)"
+            )
+            .await,
+        1,
+        "the account keeps no settings and no profile, and the seed makes no second user"
+    );
 }
 
 #[tokio::test]
