@@ -1,6 +1,6 @@
 # ADR-0041: Passkeys on webauthn-rs
 
-Status: Proposed
+Status: Accepted
 Date: 2026-12-15
 
 ## Context
