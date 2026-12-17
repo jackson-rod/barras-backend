@@ -394,6 +394,429 @@
       "NoData": {
         "type": "null"
       },
+      "Onboarding": {
+        "description": "The onboarding as saved: each step's part in the shape of its body, every field `null` that\nthe person skipped or has not reached, so that the app resumes at the step after\n`progress.lastStep` and can send back what it read. The name and the phone number are not\nhere: the account holds them.",
+        "properties": {
+          "budgetPlan": {
+            "$ref": "#/components/schemas/OnboardingBudgetPlan"
+          },
+          "fixedExpenses": {
+            "$ref": "#/components/schemas/OnboardingFixedExpenses"
+          },
+          "goals": {
+            "$ref": "#/components/schemas/OnboardingGoals"
+          },
+          "income": {
+            "$ref": "#/components/schemas/OnboardingIncome"
+          },
+          "institutions": {
+            "$ref": "#/components/schemas/OnboardingInstitutions"
+          },
+          "preferences": {
+            "$ref": "#/components/schemas/OnboardingPreferences"
+          },
+          "progress": {
+            "$ref": "#/components/schemas/OnboardingProgress"
+          }
+        },
+        "required": [
+          "progress",
+          "preferences",
+          "institutions",
+          "income",
+          "fixedExpenses",
+          "budgetPlan",
+          "goals"
+        ],
+        "type": "object"
+      },
+      "OnboardingBudgetPlan": {
+        "additionalProperties": false,
+        "description": "The plan a person picked. A fixed plan takes no shares, its split is the one `budgetPlans`\nof `GET /api/v1/options` gives; `custom` takes all three, each a multiple of 5 from 0 to 60,\nadding up to 100. Every field `null` or left out skips the step.",
+        "properties": {
+          "investing": {
+            "description": "The percentage for investing; only with `custom`.",
+            "format": "int32",
+            "maximum": 60,
+            "minimum": 0,
+            "multipleOf": 5,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "plan": {
+            "description": "A code of `budgetPlans` in `GET /api/v1/options`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "saving": {
+            "description": "The percentage for saving; only with `custom`.",
+            "format": "int32",
+            "maximum": 60,
+            "minimum": 0,
+            "multipleOf": 5,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "spending": {
+            "description": "The percentage for spending; only with `custom`.",
+            "format": "int32",
+            "maximum": 60,
+            "minimum": 0,
+            "multipleOf": 5,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "OnboardingFixedExpenses": {
+        "additionalProperties": false,
+        "description": "What a person pays every month whatever happens, and its total. Every field `null` or left\nout skips the step; once any is sent, all three are required.",
+        "properties": {
+          "currency": {
+            "description": "A code of `currencies` in `GET /api/v1/options`.",
+            "pattern": "^[A-Z]{3}$",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "kinds": {
+            "description": "Codes of `expenseKinds` in `GET /api/v1/options`, none twice; empty when the person\nnames none.",
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "monthlyTotal": {
+            "description": "The total a month, above zero, as a decimal string with at most two places.",
+            "pattern": "^[0-9]{1,18}(\\.[0-9]{1,2})?$",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "OnboardingGoals": {
+        "additionalProperties": false,
+        "description": "The goals a person works towards, 1 to 4 and none twice; `null` or left out when they\nskipped the step.",
+        "properties": {
+          "goals": {
+            "description": "Codes of `goals` in `GET /api/v1/options`.",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 4,
+            "minItems": 1,
+            "type": [
+              "array",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "OnboardingIncome": {
+        "additionalProperties": false,
+        "description": "A person's monthly income: the net, and the gross when they give it. Every field `null` or\nleft out skips the step; once any is sent, the currency and the net are required.",
+        "properties": {
+          "currency": {
+            "description": "A code of `currencies` in `GET /api/v1/options`.",
+            "pattern": "^[A-Z]{3}$",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "gross": {
+            "description": "The gross income a month, at least the net, in the same form.",
+            "pattern": "^[0-9]{1,18}(\\.[0-9]{1,2})?$",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "net": {
+            "description": "The net income a month, above zero, as a decimal string with at most two places.",
+            "pattern": "^[0-9]{1,18}(\\.[0-9]{1,2})?$",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "OnboardingInstitutions": {
+        "additionalProperties": false,
+        "description": "The banks, wallets and brokers a person uses; an empty list when they use none, `null` or\nleft out when they skipped the step.",
+        "properties": {
+          "institutions": {
+            "description": "Codes of `institutions` in `GET /api/v1/options`, none twice.",
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "OnboardingName": {
+        "additionalProperties": false,
+        "description": "The name the app greets the person by, and their phone number, which `null` or leaving it\nout clears.",
+        "properties": {
+          "name": {
+            "maxLength": 50,
+            "minLength": 1,
+            "type": "string"
+          },
+          "phone": {
+            "description": "In E.164: `+`, the country code and the number.",
+            "pattern": "^\\+[1-9][0-9]{6,14}$",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "OnboardingPreferences": {
+        "additionalProperties": false,
+        "description": "The currency the app shows amounts in, the cryptocurrencies the person follows and their\ninterest in stocks; each `null` or left out when the person skipped it.",
+        "properties": {
+          "cryptos": {
+            "description": "Codes of `cryptos` in `GET /api/v1/options`, none twice.",
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "displayCurrency": {
+            "description": "A code of `currencies` in `GET /api/v1/options`.",
+            "pattern": "^[A-Z]{3}$",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "stockInterest": {
+            "description": "A code of `stockInterests` in `GET /api/v1/options`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "OnboardingProgress": {
+        "description": "The last step a person saved, and when they completed the onboarding.",
+        "properties": {
+          "completedAt": {
+            "description": "When the person completed the onboarding; `null` until then.",
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "lastStep": {
+            "description": "The last step saved, from 0, none yet, to 7; the app resumes at the next.",
+            "format": "int32",
+            "maximum": 7,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "lastStep"
+        ],
+        "type": "object"
+      },
+      "OptionBudgetPlan": {
+        "description": "A budget plan, with its split; `custom`'s is the person's own, so its shares are `null`.",
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "investing": {
+            "format": "int32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "saving": {
+            "format": "int32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "spending": {
+            "format": "int32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "code"
+        ],
+        "type": "object"
+      },
+      "OptionCrypto": {
+        "description": "A cryptocurrency a person may follow.",
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "ticker": {
+            "description": "Its ticker, as `BTC`; `null` for `other`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "code"
+        ],
+        "type": "object"
+      },
+      "OptionInstitution": {
+        "description": "A bank, wallet or broker a person may use.",
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "group": {
+            "description": "Its group: `bank`, `neobank_or_wallet`, `exchange_or_broker` or `other`.",
+            "type": "string"
+          },
+          "name": {
+            "description": "Its name, which the app shows as it is; `null` for `other`, which the app names in its\nown languages.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "code",
+          "group"
+        ],
+        "type": "object"
+      },
+      "Options": {
+        "description": "The codes a person may pick now, in the order the app shows them; the app holds the text\nof each in its own languages. A code retired since is not here, though a person who picked\nit before keeps it.",
+        "properties": {
+          "budgetPlans": {
+            "items": {
+              "$ref": "#/components/schemas/OptionBudgetPlan"
+            },
+            "type": "array"
+          },
+          "cryptos": {
+            "items": {
+              "$ref": "#/components/schemas/OptionCrypto"
+            },
+            "type": "array"
+          },
+          "currencies": {
+            "description": "The currencies a person may show amounts in and give their income and expenses in.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "defaultDisplayCurrency": {
+            "description": "The currency the app shows amounts in when the person chose none.",
+            "type": "string"
+          },
+          "expenseKinds": {
+            "description": "The kinds of fixed monthly expenses.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "goals": {
+            "description": "The financial goals.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "institutions": {
+            "items": {
+              "$ref": "#/components/schemas/OptionInstitution"
+            },
+            "type": "array"
+          },
+          "languages": {
+            "description": "The languages the app speaks.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "stockInterests": {
+            "description": "How interested a person is in stocks.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "tours": {
+            "description": "The tours of the app.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "currencies",
+          "defaultDisplayCurrency",
+          "cryptos",
+          "stockInterests",
+          "institutions",
+          "expenseKinds",
+          "budgetPlans",
+          "goals",
+          "languages",
+          "tours"
+        ],
+        "type": "object"
+      },
       "PasskeyRegistered": {
         "description": "The passkey registered: its id, and when.",
         "properties": {
@@ -659,6 +1082,82 @@
           "resync"
         ],
         "type": "string"
+      },
+      "Settings": {
+        "description": "A person's settings as they apply now, and how far their onboarding went, so that the app\nknows on start whether to show it.",
+        "properties": {
+          "displayCurrency": {
+            "description": "The currency the app shows amounts in: the person's, or USD when they chose none.",
+            "pattern": "^[A-Z]{3}$",
+            "type": "string"
+          },
+          "language": {
+            "description": "A code of `languages` in `GET /api/v1/options`; `null` follows the phone's language.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "onboarding": {
+            "$ref": "#/components/schemas/OnboardingProgress"
+          },
+          "toursSeen": {
+            "description": "The codes of `tours` in `GET /api/v1/options` the person has seen.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "displayCurrency",
+          "toursSeen",
+          "onboarding"
+        ],
+        "type": "object"
+      },
+      "SettingsDisplayCurrency": {
+        "additionalProperties": false,
+        "description": "The currency the app shows amounts in; `null` or left out goes back to USD.",
+        "properties": {
+          "displayCurrency": {
+            "description": "A code of `currencies` in `GET /api/v1/options`.",
+            "pattern": "^[A-Z]{3}$",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "SettingsLanguage": {
+        "additionalProperties": false,
+        "description": "The language the app speaks; `null` or left out follows the phone's language.",
+        "properties": {
+          "language": {
+            "description": "A code of `languages` in `GET /api/v1/options`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "SettingsTourSeen": {
+        "additionalProperties": false,
+        "description": "A tour of the app the person has seen, so that it is not shown again.",
+        "properties": {
+          "tour": {
+            "description": "A code of `tours` in `GET /api/v1/options`.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "tour"
+        ],
+        "type": "object"
       },
       "SignInCredential": {
         "description": "The W3C's `AuthenticationResponseJSON`: every binary value in base64url without padding.",
@@ -1017,6 +1516,217 @@
         ],
         "type": "object"
       },
+      "SuccessEnvelope_Onboarding": {
+        "description": "The body of every successful response. `success` is always true and `code` is always the\nHTTP status of the response.",
+        "properties": {
+          "code": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "data": {
+            "description": "The onboarding as saved: each step's part in the shape of its body, every field `null` that\nthe person skipped or has not reached, so that the app resumes at the step after\n`progress.lastStep` and can send back what it read. The name and the phone number are not\nhere: the account holds them.",
+            "properties": {
+              "budgetPlan": {
+                "$ref": "#/components/schemas/OnboardingBudgetPlan"
+              },
+              "fixedExpenses": {
+                "$ref": "#/components/schemas/OnboardingFixedExpenses"
+              },
+              "goals": {
+                "$ref": "#/components/schemas/OnboardingGoals"
+              },
+              "income": {
+                "$ref": "#/components/schemas/OnboardingIncome"
+              },
+              "institutions": {
+                "$ref": "#/components/schemas/OnboardingInstitutions"
+              },
+              "preferences": {
+                "$ref": "#/components/schemas/OnboardingPreferences"
+              },
+              "progress": {
+                "$ref": "#/components/schemas/OnboardingProgress"
+              }
+            },
+            "required": [
+              "progress",
+              "preferences",
+              "institutions",
+              "income",
+              "fixedExpenses",
+              "budgetPlan",
+              "goals"
+            ],
+            "type": "object"
+          },
+          "message": {
+            "type": "string"
+          },
+          "success": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "success",
+          "message",
+          "data",
+          "code"
+        ],
+        "type": "object"
+      },
+      "SuccessEnvelope_OnboardingProgress": {
+        "description": "The body of every successful response. `success` is always true and `code` is always the\nHTTP status of the response.",
+        "properties": {
+          "code": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "data": {
+            "description": "The last step a person saved, and when they completed the onboarding.",
+            "properties": {
+              "completedAt": {
+                "description": "When the person completed the onboarding; `null` until then.",
+                "format": "date-time",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "lastStep": {
+                "description": "The last step saved, from 0, none yet, to 7; the app resumes at the next.",
+                "format": "int32",
+                "maximum": 7,
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "lastStep"
+            ],
+            "type": "object"
+          },
+          "message": {
+            "type": "string"
+          },
+          "success": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "success",
+          "message",
+          "data",
+          "code"
+        ],
+        "type": "object"
+      },
+      "SuccessEnvelope_Options": {
+        "description": "The body of every successful response. `success` is always true and `code` is always the\nHTTP status of the response.",
+        "properties": {
+          "code": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "data": {
+            "description": "The codes a person may pick now, in the order the app shows them; the app holds the text\nof each in its own languages. A code retired since is not here, though a person who picked\nit before keeps it.",
+            "properties": {
+              "budgetPlans": {
+                "items": {
+                  "$ref": "#/components/schemas/OptionBudgetPlan"
+                },
+                "type": "array"
+              },
+              "cryptos": {
+                "items": {
+                  "$ref": "#/components/schemas/OptionCrypto"
+                },
+                "type": "array"
+              },
+              "currencies": {
+                "description": "The currencies a person may show amounts in and give their income and expenses in.",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "defaultDisplayCurrency": {
+                "description": "The currency the app shows amounts in when the person chose none.",
+                "type": "string"
+              },
+              "expenseKinds": {
+                "description": "The kinds of fixed monthly expenses.",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "goals": {
+                "description": "The financial goals.",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "institutions": {
+                "items": {
+                  "$ref": "#/components/schemas/OptionInstitution"
+                },
+                "type": "array"
+              },
+              "languages": {
+                "description": "The languages the app speaks.",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "stockInterests": {
+                "description": "How interested a person is in stocks.",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "tours": {
+                "description": "The tours of the app.",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "currencies",
+              "defaultDisplayCurrency",
+              "cryptos",
+              "stockInterests",
+              "institutions",
+              "expenseKinds",
+              "budgetPlans",
+              "goals",
+              "languages",
+              "tours"
+            ],
+            "type": "object"
+          },
+          "message": {
+            "type": "string"
+          },
+          "success": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "success",
+          "message",
+          "data",
+          "code"
+        ],
+        "type": "object"
+      },
       "SuccessEnvelope_PasskeyRegistered": {
         "description": "The body of every successful response. `success` is always true and `code` is always the\nHTTP status of the response.",
         "properties": {
@@ -1040,6 +1750,62 @@
             "required": [
               "id",
               "createdAt"
+            ],
+            "type": "object"
+          },
+          "message": {
+            "type": "string"
+          },
+          "success": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "success",
+          "message",
+          "data",
+          "code"
+        ],
+        "type": "object"
+      },
+      "SuccessEnvelope_Settings": {
+        "description": "The body of every successful response. `success` is always true and `code` is always the\nHTTP status of the response.",
+        "properties": {
+          "code": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "data": {
+            "description": "A person's settings as they apply now, and how far their onboarding went, so that the app\nknows on start whether to show it.",
+            "properties": {
+              "displayCurrency": {
+                "description": "The currency the app shows amounts in: the person's, or USD when they chose none.",
+                "pattern": "^[A-Z]{3}$",
+                "type": "string"
+              },
+              "language": {
+                "description": "A code of `languages` in `GET /api/v1/options`; `null` follows the phone's language.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "onboarding": {
+                "$ref": "#/components/schemas/OnboardingProgress"
+              },
+              "toursSeen": {
+                "description": "The codes of `tours` in `GET /api/v1/options` the person has seen.",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "displayCurrency",
+              "toursSeen",
+              "onboarding"
             ],
             "type": "object"
           },
@@ -2358,6 +3124,1112 @@
           "VALIDATION_FAILED"
         ],
         "x-permission": "account:write",
+        "x-plan-feature": "none"
+      }
+    },
+    "/api/v1/onboarding": {
+      "get": {
+        "operationId": "get_onboarding",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuccessEnvelope_Onboarding"
+                }
+              }
+            },
+            "description": "The onboarding as saved"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The access token is missing, not valid or expired"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The user's role or plan does not allow this"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`SETTINGS_UNAVAILABLE`: try again later"
+          }
+        },
+        "summary": "The signed-in person's onboarding, as far as they went.",
+        "tags": [
+          "settings"
+        ],
+        "x-error-codes": [
+          "PERMISSION_DENIED",
+          "SETTINGS_UNAVAILABLE",
+          "TOKEN_EXPIRED",
+          "UNAUTHENTICATED"
+        ],
+        "x-permission": "settings:read",
+        "x-plan-feature": "none"
+      }
+    },
+    "/api/v1/onboarding/budget-plan": {
+      "put": {
+        "operationId": "save_budget_plan",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OnboardingBudgetPlan"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuccessEnvelope_OnboardingProgress"
+                }
+              }
+            },
+            "description": "The progress, at step 6 or past it"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The access token is missing, not valid or expired"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The user's role or plan does not allow this"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`ONBOARDING_NAME_REQUIRED`: the name is not saved yet"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`VALIDATION_FAILED`: the plan is missing or not offered, or the shares break its rules"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`SETTINGS_UNAVAILABLE`: try again later"
+          }
+        },
+        "summary": "Saves onboarding's sixth step: the budget plan.",
+        "tags": [
+          "settings"
+        ],
+        "x-error-codes": [
+          "ONBOARDING_NAME_REQUIRED",
+          "PERMISSION_DENIED",
+          "SETTINGS_UNAVAILABLE",
+          "TOKEN_EXPIRED",
+          "UNAUTHENTICATED",
+          "VALIDATION_FAILED"
+        ],
+        "x-permission": "settings:write",
+        "x-plan-feature": "none"
+      }
+    },
+    "/api/v1/onboarding/complete": {
+      "post": {
+        "description": "Completing it again keeps the time of the first completion.",
+        "operationId": "complete_onboarding",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuccessEnvelope_OnboardingProgress"
+                }
+              }
+            },
+            "description": "The progress, with its completion"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The access token is missing, not valid or expired"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The user's role or plan does not allow this"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`ONBOARDING_NAME_REQUIRED`: the name is not saved yet"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`SETTINGS_UNAVAILABLE`: try again later"
+          }
+        },
+        "summary": "Completes the onboarding, whichever steps the person skipped.",
+        "tags": [
+          "settings"
+        ],
+        "x-error-codes": [
+          "ONBOARDING_NAME_REQUIRED",
+          "PERMISSION_DENIED",
+          "SETTINGS_UNAVAILABLE",
+          "TOKEN_EXPIRED",
+          "UNAUTHENTICATED"
+        ],
+        "x-permission": "settings:write",
+        "x-plan-feature": "none"
+      }
+    },
+    "/api/v1/onboarding/fixed-expenses": {
+      "put": {
+        "operationId": "save_fixed_expenses",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OnboardingFixedExpenses"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuccessEnvelope_OnboardingProgress"
+                }
+              }
+            },
+            "description": "The progress, at step 5 or past it"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The access token is missing, not valid or expired"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The user's role or plan does not allow this"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`ONBOARDING_NAME_REQUIRED`: the name is not saved yet"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`VALIDATION_FAILED`: a field is missing, a code is not offered or picked twice, or the total is not valid"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`SETTINGS_UNAVAILABLE`: try again later"
+          }
+        },
+        "summary": "Saves onboarding's fifth step: the fixed monthly expenses.",
+        "tags": [
+          "settings"
+        ],
+        "x-error-codes": [
+          "ONBOARDING_NAME_REQUIRED",
+          "PERMISSION_DENIED",
+          "SETTINGS_UNAVAILABLE",
+          "TOKEN_EXPIRED",
+          "UNAUTHENTICATED",
+          "VALIDATION_FAILED"
+        ],
+        "x-permission": "settings:write",
+        "x-plan-feature": "none"
+      }
+    },
+    "/api/v1/onboarding/goals": {
+      "put": {
+        "operationId": "save_goals",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OnboardingGoals"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuccessEnvelope_OnboardingProgress"
+                }
+              }
+            },
+            "description": "The progress, at step 7"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The access token is missing, not valid or expired"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The user's role or plan does not allow this"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`ONBOARDING_NAME_REQUIRED`: the name is not saved yet"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`VALIDATION_FAILED`: a goal is not offered or picked twice, or there are not 1 to 4"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`SETTINGS_UNAVAILABLE`: try again later"
+          }
+        },
+        "summary": "Saves onboarding's seventh step: the financial goals.",
+        "tags": [
+          "settings"
+        ],
+        "x-error-codes": [
+          "ONBOARDING_NAME_REQUIRED",
+          "PERMISSION_DENIED",
+          "SETTINGS_UNAVAILABLE",
+          "TOKEN_EXPIRED",
+          "UNAUTHENTICATED",
+          "VALIDATION_FAILED"
+        ],
+        "x-permission": "settings:write",
+        "x-plan-feature": "none"
+      }
+    },
+    "/api/v1/onboarding/income": {
+      "put": {
+        "operationId": "save_income",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OnboardingIncome"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuccessEnvelope_OnboardingProgress"
+                }
+              }
+            },
+            "description": "The progress, at step 4 or past it"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The access token is missing, not valid or expired"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The user's role or plan does not allow this"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`ONBOARDING_NAME_REQUIRED`: the name is not saved yet"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`VALIDATION_FAILED`: a field is missing, the currency is not offered, or an amount is not valid"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`SETTINGS_UNAVAILABLE`: try again later"
+          }
+        },
+        "summary": "Saves onboarding's fourth step: the monthly income.",
+        "tags": [
+          "settings"
+        ],
+        "x-error-codes": [
+          "ONBOARDING_NAME_REQUIRED",
+          "PERMISSION_DENIED",
+          "SETTINGS_UNAVAILABLE",
+          "TOKEN_EXPIRED",
+          "UNAUTHENTICATED",
+          "VALIDATION_FAILED"
+        ],
+        "x-permission": "settings:write",
+        "x-plan-feature": "none"
+      }
+    },
+    "/api/v1/onboarding/institutions": {
+      "put": {
+        "operationId": "save_institutions",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OnboardingInstitutions"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuccessEnvelope_OnboardingProgress"
+                }
+              }
+            },
+            "description": "The progress, at step 3 or past it"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The access token is missing, not valid or expired"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The user's role or plan does not allow this"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`ONBOARDING_NAME_REQUIRED`: the name is not saved yet"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`VALIDATION_FAILED`: an institution is not offered, or is picked twice"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`SETTINGS_UNAVAILABLE`: try again later"
+          }
+        },
+        "summary": "Saves onboarding's third step: the institutions the person uses.",
+        "tags": [
+          "settings"
+        ],
+        "x-error-codes": [
+          "ONBOARDING_NAME_REQUIRED",
+          "PERMISSION_DENIED",
+          "SETTINGS_UNAVAILABLE",
+          "TOKEN_EXPIRED",
+          "UNAUTHENTICATED",
+          "VALIDATION_FAILED"
+        ],
+        "x-permission": "settings:write",
+        "x-plan-feature": "none"
+      }
+    },
+    "/api/v1/onboarding/name": {
+      "put": {
+        "description": "The account holds them, so `GET /api/v1/me` reads them back. The only step that cannot be\nskipped: every other step waits for it.",
+        "operationId": "save_name",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OnboardingName"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuccessEnvelope_OnboardingProgress"
+                }
+              }
+            },
+            "description": "The progress, at step 1 or past it"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The access token is missing, not valid or expired"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The user's role or plan does not allow this"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`VALIDATION_FAILED`: the name is missing or not valid, or the phone number is not valid"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`SETTINGS_UNAVAILABLE`: try again later"
+          }
+        },
+        "summary": "Saves onboarding's first step: the name and the phone number.",
+        "tags": [
+          "settings"
+        ],
+        "x-error-codes": [
+          "PERMISSION_DENIED",
+          "SETTINGS_UNAVAILABLE",
+          "TOKEN_EXPIRED",
+          "UNAUTHENTICATED",
+          "VALIDATION_FAILED"
+        ],
+        "x-permission": "settings:write",
+        "x-plan-feature": "none"
+      }
+    },
+    "/api/v1/onboarding/preferences": {
+      "put": {
+        "operationId": "save_preferences",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OnboardingPreferences"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuccessEnvelope_OnboardingProgress"
+                }
+              }
+            },
+            "description": "The progress, at step 2 or past it"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The access token is missing, not valid or expired"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The user's role or plan does not allow this"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`ONBOARDING_NAME_REQUIRED`: the name is not saved yet"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`VALIDATION_FAILED`: a code is not offered, or a crypto is picked twice"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`SETTINGS_UNAVAILABLE`: try again later"
+          }
+        },
+        "summary": "Saves onboarding's second step: the display currency and the interests.",
+        "tags": [
+          "settings"
+        ],
+        "x-error-codes": [
+          "ONBOARDING_NAME_REQUIRED",
+          "PERMISSION_DENIED",
+          "SETTINGS_UNAVAILABLE",
+          "TOKEN_EXPIRED",
+          "UNAUTHENTICATED",
+          "VALIDATION_FAILED"
+        ],
+        "x-permission": "settings:write",
+        "x-plan-feature": "none"
+      }
+    },
+    "/api/v1/options": {
+      "get": {
+        "description": "It comes from the code, so it reads no database and cannot be unavailable.",
+        "operationId": "list_options",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuccessEnvelope_Options"
+                }
+              }
+            },
+            "description": "The catalogs"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The access token is missing, not valid or expired"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The user's role or plan does not allow this"
+          }
+        },
+        "summary": "Every catalog the onboarding and the settings offer.",
+        "tags": [
+          "settings"
+        ],
+        "x-error-codes": [
+          "PERMISSION_DENIED",
+          "TOKEN_EXPIRED",
+          "UNAUTHENTICATED"
+        ],
+        "x-permission": "settings:read",
+        "x-plan-feature": "none"
+      }
+    },
+    "/api/v1/settings": {
+      "get": {
+        "operationId": "get_settings",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuccessEnvelope_Settings"
+                }
+              }
+            },
+            "description": "The settings as they apply now"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The access token is missing, not valid or expired"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The user's role or plan does not allow this"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`SETTINGS_UNAVAILABLE`: try again later"
+          }
+        },
+        "summary": "The signed-in person's settings.",
+        "tags": [
+          "settings"
+        ],
+        "x-error-codes": [
+          "PERMISSION_DENIED",
+          "SETTINGS_UNAVAILABLE",
+          "TOKEN_EXPIRED",
+          "UNAUTHENTICATED"
+        ],
+        "x-permission": "settings:read",
+        "x-plan-feature": "none"
+      }
+    },
+    "/api/v1/settings/display-currency": {
+      "put": {
+        "operationId": "set_display_currency",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SettingsDisplayCurrency"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuccessEnvelope_Settings"
+                }
+              }
+            },
+            "description": "The settings, with the currency set"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The access token is missing, not valid or expired"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The user's role or plan does not allow this"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`VALIDATION_FAILED`: the currency is not offered"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`SETTINGS_UNAVAILABLE`: try again later"
+          }
+        },
+        "summary": "Sets the currency the app shows amounts in.",
+        "tags": [
+          "settings"
+        ],
+        "x-error-codes": [
+          "PERMISSION_DENIED",
+          "SETTINGS_UNAVAILABLE",
+          "TOKEN_EXPIRED",
+          "UNAUTHENTICATED",
+          "VALIDATION_FAILED"
+        ],
+        "x-permission": "settings:write",
+        "x-plan-feature": "none"
+      }
+    },
+    "/api/v1/settings/language": {
+      "put": {
+        "operationId": "set_language",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SettingsLanguage"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuccessEnvelope_Settings"
+                }
+              }
+            },
+            "description": "The settings, with the language set"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The access token is missing, not valid or expired"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The user's role or plan does not allow this"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`VALIDATION_FAILED`: the language is not offered"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`SETTINGS_UNAVAILABLE`: try again later"
+          }
+        },
+        "summary": "Sets the language the app speaks.",
+        "tags": [
+          "settings"
+        ],
+        "x-error-codes": [
+          "PERMISSION_DENIED",
+          "SETTINGS_UNAVAILABLE",
+          "TOKEN_EXPIRED",
+          "UNAUTHENTICATED",
+          "VALIDATION_FAILED"
+        ],
+        "x-permission": "settings:write",
+        "x-plan-feature": "none"
+      }
+    },
+    "/api/v1/settings/tours-seen": {
+      "post": {
+        "description": "Recording one again changes nothing.",
+        "operationId": "mark_tour_seen",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SettingsTourSeen"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuccessEnvelope_NoData"
+                }
+              }
+            },
+            "description": "The tour is recorded"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The access token is missing, not valid or expired"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The user's role or plan does not allow this"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`VALIDATION_FAILED`: the tour is missing or not offered"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`SETTINGS_UNAVAILABLE`: try again later"
+          }
+        },
+        "summary": "Records a tour of the app the person has seen.",
+        "tags": [
+          "settings"
+        ],
+        "x-error-codes": [
+          "PERMISSION_DENIED",
+          "SETTINGS_UNAVAILABLE",
+          "TOKEN_EXPIRED",
+          "UNAUTHENTICATED",
+          "VALIDATION_FAILED"
+        ],
+        "x-permission": "settings:write",
         "x-plan-feature": "none"
       }
     }

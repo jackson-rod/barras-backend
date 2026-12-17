@@ -19,8 +19,8 @@ use barras_adapter_postgres::{
 use barras_adapter_redis::{InvalidScope, Valkey, ValkeySignInLimits};
 use barras_identity::application::{
     AcceptConsent, GetConsent, GetMe, IssueNonce, RefreshSession, RegisterPasskey,
-    RequestEmailCode, SignInWithPasskey, SignInWithProvider, SignOut, StartPasskeyRegistration,
-    StartPasskeySignIn, VerifyEmailCode,
+    RequestEmailCode, SetAccountDetails, SignInWithPasskey, SignInWithProvider, SignOut,
+    StartPasskeyRegistration, StartPasskeySignIn, VerifyEmailCode,
 };
 use barras_identity::domain::account::Account;
 use barras_identity::domain::ceremony::{Ceremony, CeremonyId, PasskeyState};
@@ -140,6 +140,15 @@ impl IdentityPorts {
     /// The clock of the use cases, by which the app checks an access token's expiry too.
     pub(crate) fn clock(&self) -> Arc<dyn Clock> {
         Arc::clone(&self.clock)
+    }
+
+    /// The use case that keeps a person's name and phone number on their account, on these ports'
+    /// accounts: settings' bridge calls it when the onboarding saves the name (BAR-19 plan S8, S13).
+    /// Taken before `use_cases` consumes the ports.
+    pub fn set_account_details(&self) -> SetAccountDetails {
+        SetAccountDetails {
+            accounts: Arc::clone(&self.accounts),
+        }
     }
 
     /// The use cases of the identity routes, on these ports.
