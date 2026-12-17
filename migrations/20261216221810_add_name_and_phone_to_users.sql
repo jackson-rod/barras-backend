@@ -15,7 +15,7 @@ ALTER TABLE barras.users
         CHECK (
             char_length(name) BETWEEN 1 AND 50
             AND name !~ '[\x01-\x1F\x7F-\x9F]'
-            AND name !~ '[ -‮⁦-⁩]'
+            AND name !~ '[\u2028-\u202E\u2066-\u2069]'
             AND name !~ '^[ \u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000]'
             AND name !~ '[ \u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000]$'
         ),
