@@ -5,13 +5,16 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use barras_identity::application::SetAccountDetailsInput;
 use barras_identity::domain::email_address::EmailAddress;
 use barras_identity::domain::provider::Provider;
 use barras_identity::domain::provider_identity::ProviderIdentity;
 use barras_identity::domain::rotation::GRACE;
 use barras_identity::domain::sign_in::SignedIn;
 use barras_identity::testing::{Fakes, Limit, PEER, credential};
-use barras_kernel::{Clock, Entitlements, FixedTokens, Principal, Role, UserId};
+use barras_kernel::{
+    Clock, Entitlements, FixedTokens, PersonName, PhoneNumber, Principal, Role, UserId,
+};
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use serde_json::{Value, json};
@@ -227,6 +230,8 @@ fn me_of(signed_in: &SignedIn, consent: &str, consent_current: bool) -> Value {
         "consentVersion": consent,
         "consentCurrent": consent_current,
         "createdAt": EPOCH,
+        "name": null,
+        "phone": null,
     })
 }
 
@@ -378,6 +383,8 @@ async fn the_code_mailed_signs_a_new_user_up() {
             "consentVersion": "v1",
             "consentCurrent": true,
             "createdAt": EPOCH,
+            "name": null,
+            "phone": null,
         })
     );
 }
@@ -611,6 +618,29 @@ async fn me_answers_the_signed_in_user() {
 
     assert_eq!(response.status, 200);
     assert_eq!(response.json()["data"], me_of(&signed_in, "v1", true));
+}
+
+#[tokio::test]
+async fn me_answers_the_name_and_the_phone_number_once_they_are_set() {
+    let (fixture, signed_in) = Fixture::signed_in().await;
+    fixture
+        .fakes
+        .set_account_details()
+        .execute(SetAccountDetailsInput {
+            user: signed_in.user.id,
+            name: PersonName::parse("Ana María").unwrap(),
+            phone: Some(PhoneNumber::parse("+573001234567").unwrap()),
+        })
+        .await
+        .unwrap();
+
+    let response = fixture.get_signed_in("/api/v1/me").await;
+
+    assert_eq!(response.status, 200);
+    let mut expected = me_of(&signed_in, "v1", true);
+    expected["name"] = json!("Ana María");
+    expected["phone"] = json!("+573001234567");
+    assert_eq!(response.json()["data"], expected);
 }
 
 #[tokio::test]

@@ -5,6 +5,7 @@ members = [
   "crates/kernel",
   "crates/bootstrap",
   "crates/modules/identity",
+  "crates/modules/settings",
   "crates/adapters/postgres", "crates/adapters/http", "crates/adapters/realtime",
   "crates/adapters/redis", "crates/adapters/providers", "crates/adapters/jobs",
   "crates/adapters/crypto",
@@ -21,6 +22,7 @@ default-members = [
   "crates/kernel",
   "crates/bootstrap",
   "crates/modules/identity",
+  "crates/modules/settings",
   "crates/adapters/postgres", "crates/adapters/http", "crates/adapters/realtime",
   "crates/adapters/redis", "crates/adapters/providers", "crates/adapters/jobs",
   "crates/adapters/crypto",
@@ -47,6 +49,7 @@ barras-adapter-redis = { path = "crates/adapters/redis" }
 barras-bootstrap = { path = "crates/bootstrap" }
 barras-identity = { path = "crates/modules/identity" }
 barras-kernel = { path = "crates/kernel" }
+barras-settings = { path = "crates/modules/settings" }
 barras-testkit = { path = "crates/testkit" }
 # Standard base64, at the version sqlx and axum take: the keys of `API_ACCESS_TOKEN_KEYS` and
 # `API_HMAC_KEY`, and the refresh tokens in base64url.

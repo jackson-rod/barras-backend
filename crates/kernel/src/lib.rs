@@ -12,6 +12,8 @@ mod error;
 mod id;
 mod money;
 mod page;
+mod person_name;
+mod phone_number;
 
 pub use access::{AccessError, Permission, authorize};
 #[cfg(any(test, feature = "testing"))]
@@ -26,6 +28,8 @@ pub use error::{AppError, ErrorKind, KernelError};
 pub use id::UserId;
 pub use money::Money;
 pub use page::{Cursor, Page, PageLimit, PageRequest};
+pub use person_name::{PersonName, PersonNameError};
+pub use phone_number::{PhoneNumber, PhoneNumberError};
 
 /// What `define_id!` expands to in another crate. Not part of the public API.
 #[doc(hidden)]

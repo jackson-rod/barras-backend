@@ -1,0 +1,138 @@
+# settings
+
+The module `barras-settings`: a person's onboarding and the settings of the menu (BAR-96 spec
+§3.5 to §3.7; BAR-19 plan). Onboarding is seven steps: the name and the phone number, which
+identity keeps, then the preferences, the institutions, the income, the fixed expenses, the budget
+plan and the goals, each answered or skipped. The menu sets the display currency, the language and
+the first-visit tours seen.
+
+## Routes
+
+The HTTP adapter serves them, in `crates/adapters/http/src/settings/`, as the BAR-96 spec §3.13
+lists them; `openapi.json` holds their bodies and answers. Each handler calls one use case, with
+the user of the accepted token. Every route is signed in: it names a permission of the kernel's
+catalog, `settings:read` to read and `settings:write` to write, and sits behind the bearer guard,
+which answers 401 `UNAUTHENTICATED` or `TOKEN_EXPIRED` unless the token is accepted, then 403
+`PERMISSION_DENIED` unless the token's role grants the permission. No route here needs a plan
+feature.
+
+| Route | Access | Use case | Error codes |
+| --- | --- | --- | --- |
+| `GET /api/v1/onboarding` | `settings:read` | `GetOnboarding` | `PERMISSION_DENIED`, `SETTINGS_UNAVAILABLE`, `TOKEN_EXPIRED`, `UNAUTHENTICATED` |
+| `PUT /api/v1/onboarding/name` | `settings:write` | `SaveName` | `PERMISSION_DENIED`, `SETTINGS_UNAVAILABLE`, `TOKEN_EXPIRED`, `UNAUTHENTICATED`, `VALIDATION_FAILED` |
+| `PUT /api/v1/onboarding/preferences` | `settings:write` | `SaveStep` | `ONBOARDING_NAME_REQUIRED`, `PERMISSION_DENIED`, `SETTINGS_UNAVAILABLE`, `TOKEN_EXPIRED`, `UNAUTHENTICATED`, `VALIDATION_FAILED` |
+| `PUT /api/v1/onboarding/institutions` | `settings:write` | `SaveStep` | `ONBOARDING_NAME_REQUIRED`, `PERMISSION_DENIED`, `SETTINGS_UNAVAILABLE`, `TOKEN_EXPIRED`, `UNAUTHENTICATED`, `VALIDATION_FAILED` |
+| `PUT /api/v1/onboarding/income` | `settings:write` | `SaveStep` | `ONBOARDING_NAME_REQUIRED`, `PERMISSION_DENIED`, `SETTINGS_UNAVAILABLE`, `TOKEN_EXPIRED`, `UNAUTHENTICATED`, `VALIDATION_FAILED` |
+| `PUT /api/v1/onboarding/fixed-expenses` | `settings:write` | `SaveStep` | `ONBOARDING_NAME_REQUIRED`, `PERMISSION_DENIED`, `SETTINGS_UNAVAILABLE`, `TOKEN_EXPIRED`, `UNAUTHENTICATED`, `VALIDATION_FAILED` |
+| `PUT /api/v1/onboarding/budget-plan` | `settings:write` | `SaveStep` | `ONBOARDING_NAME_REQUIRED`, `PERMISSION_DENIED`, `SETTINGS_UNAVAILABLE`, `TOKEN_EXPIRED`, `UNAUTHENTICATED`, `VALIDATION_FAILED` |
+| `PUT /api/v1/onboarding/goals` | `settings:write` | `SaveStep` | `ONBOARDING_NAME_REQUIRED`, `PERMISSION_DENIED`, `SETTINGS_UNAVAILABLE`, `TOKEN_EXPIRED`, `UNAUTHENTICATED`, `VALIDATION_FAILED` |
+| `POST /api/v1/onboarding/complete` | `settings:write` | `CompleteOnboarding` | `ONBOARDING_NAME_REQUIRED`, `PERMISSION_DENIED`, `SETTINGS_UNAVAILABLE`, `TOKEN_EXPIRED`, `UNAUTHENTICATED` |
+| `GET /api/v1/settings` | `settings:read` | `GetSettings` | `PERMISSION_DENIED`, `SETTINGS_UNAVAILABLE`, `TOKEN_EXPIRED`, `UNAUTHENTICATED` |
+| `PUT /api/v1/settings/display-currency` | `settings:write` | `SetDisplayCurrency` | `PERMISSION_DENIED`, `SETTINGS_UNAVAILABLE`, `TOKEN_EXPIRED`, `UNAUTHENTICATED`, `VALIDATION_FAILED` |
+| `PUT /api/v1/settings/language` | `settings:write` | `SetLanguage` | `PERMISSION_DENIED`, `SETTINGS_UNAVAILABLE`, `TOKEN_EXPIRED`, `UNAUTHENTICATED`, `VALIDATION_FAILED` |
+| `POST /api/v1/settings/tours-seen` | `settings:write` | `MarkTourSeen` | `PERMISSION_DENIED`, `SETTINGS_UNAVAILABLE`, `TOKEN_EXPIRED`, `UNAUTHENTICATED`, `VALIDATION_FAILED` |
+| `GET /api/v1/options` | `settings:read` | `ListOptions` | `PERMISSION_DENIED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED` |
+
+`barras-api` wires the ports in `apps/api/src/settings.rs`: the Postgres adapter's two
+repositories, and `AccountDetails` bridged to identity's `SetAccountDetails`. Its `offline()`
+answers `SETTINGS_UNAVAILABLE` on every route but `GET /api/v1/options`, which reads no store
+(BAR-19 plan S13).
+
+## Use cases
+
+Each holds its ports as public fields and has one `execute`. Every failure of a store or of the
+account is `SETTINGS_UNAVAILABLE`. Each one that writes also holds the kernel's `Clock`, reads it
+once and hands the time to the store.
+
+- `GetOnboarding`: the progress and the answers of steps 2 to 7, `None` where not answered; step
+  2's display currency as stored.
+- `SaveName`: step 1. Keeps the name and the phone number through `AccountDetails`, then moves the
+  progress to step 1 with `OnboardingStore::mark_named`: two steps, each whole. When the first
+  fails, the second never runs; when the second fails, the name stays kept, and saving the step
+  again moves the progress.
+- `SaveStep`: steps 2 to 7, one use case for the six, whose input is the step's `StepAnswer`. The
+  answer replaces the one saved before, an answer of `None`s clears it, and step 2 sets or clears
+  the display currency. Before step 1, `ONBOARDING_NAME_REQUIRED`, and nothing is written. After
+  the finish a save changes the answer alone.
+- `CompleteOnboarding`: finishes onboarding at the time of the kernel's `Clock`; before step 1,
+  `ONBOARDING_NAME_REQUIRED`; a second finish answers the time of the first.
+- `GetSettings`: the display currency, the language, the tours seen and the progress;
+  `Settings::new_person()` for a person who has saved none.
+- `SetDisplayCurrency` and `SetLanguage`: set or clear the setting, and answer the settings.
+- `MarkTourSeen`: adds a tour to those seen, after the others, and keeps a tour seen already once.
+- `ListOptions`: the catalogs and the currencies, each in its order, without the retired codes,
+  and the default display currency. It takes no port and cannot fail.
+
+## Ports
+
+- `OnboardingStore`: `read`, the onboarding, in one query; `save_step`, in one step under a lock
+  on the progress, moves it with `progress::advance`, then writes the answer and, for step 2, the
+  display currency; `mark_named`, in one step that makes the person's row when they have none,
+  then moves the progress under the same lock with `progress::advance`, to step 1 unless it is
+  past it; `complete`, in one step under the same lock, with `progress::complete`.
+- `SettingsStore`: `read`, in one query; `set_display_currency` and `set_language`, each one
+  upsert that answers the settings; `mark_tour_seen`, one upsert that appends the tour unless the
+  list holds it. It shares its row with `OnboardingStore`: step 2's display currency is the
+  setting, and the progress is the one the settings answer.
+- Every write of the two stores takes `now`, the time of its use case's `Clock`: a person's first
+  write makes their row at it, and a write that changes the row records it as the last change. A
+  tour marked again changes nothing, its time included.
+- `AccountDetails`: `set`, the name and the phone number, which identity keeps; the composition
+  root bridges it to identity's `SetAccountDetails`, and turns any identity error into
+  `SETTINGS_UNAVAILABLE`.
+
+The fakes of the three, in memory and each able to fail, are in `src/testing.rs`, behind the
+`testing` feature: `FakeStore`, the two stores on one row per person, which moves the progress
+with `advance` and `complete` as the adapter does and keeps the times its writes were given,
+which `times` answers; `FakeAccountDetails`; and `Fakes`, which builds the use cases on them and
+on a `FixedClock` at the Unix epoch.
+
+## Domain
+
+- The catalogs of fixed codes, each an enum that implements `FixedCode` (ADR-0042): `Crypto`,
+  `StockInterest`, `Institution`, `InstitutionGroup`, `ExpenseKind`, `BudgetPlan`, `Goal`,
+  `Language` and `Tour`. A code is public API, 1 to 32 characters of `a-z 0-9 _`, the first a
+  letter. `read` takes any code of a catalog, a retired one included, as a stored answer is read;
+  `choose` refuses a retired one too, as a save does; `offered` lists those not retired, in the
+  catalog's order. No code is retired yet.
+- `CURRENCIES`, COP, USD, EUR and VES, the currencies a person may show their money in, chosen
+  with `listed`; `DEFAULT_DISPLAY_CURRENCY`, USD, is shown until the person picks one. Their codes
+  are ISO 4217's, so they are a list, not a catalog. The list only chooses: a stored currency reads
+  with the kernel's `Currency::new`, so one the list lacks still reads.
+- The answers to steps 2 to 7, `StepAnswer`: `Picks`, codes without repeats; `Goals`, one to
+  four; `Income`, `FixedExpenses` and `PlanChoice`, whose split is a fixed plan's own or the
+  person's, in shares of 5 from 0 to 60 that add up to 100. `PlanChoice::new` holds a save to a
+  fixed plan's split of today; `PlanChoice::read` reads a stored choice with the split it was
+  stored with, whatever the plan, so a later change of a plan's split rewrites no answer.
+- `Progress`, the highest step saved and the time onboarding was finished, which `advance` and
+  `complete` move: every step waits for the name, the step never moves back, and a second finish
+  keeps the first time.
+- `Settings`: the display currency, the language, the tours seen in the order marked, and the
+  progress.
+- `Onboarding`: the progress and the answers to steps 2 to 7, `Onboarding::new_person()` before
+  any.
+
+## Errors
+
+`SettingsError`, in `src/domain/errors.rs`: `ONBOARDING_NAME_REQUIRED`, a step or the finish before
+the name is saved, and `SETTINGS_UNAVAILABLE`. A domain type's constructor returns its own error,
+with no code, naming the rule broken and never the input: `CodeError`, `NotListed`, `PicksError`,
+`GoalsError`, `IncomeError`, `FixedExpensesError`, `PlanChoiceError` and `ProgressError`.
+
+## Tables
+
+It owns three ([schema](../../../docs/schema/barras-schema.md#settings)). The Postgres adapter's
+`SettingsRepository` and `OnboardingRepository` reach the first two, on the primary pool.
+
+- `barras.user_settings`: one row per person, made by their first write: the display currency,
+  the language, onboarding's progress and the tours seen.
+- `barras.financial_profiles`: one row per person, made by their first save of a step from 2 to
+  7: what they declared in those steps. Each CHECK holds the whole rule of the domain type it
+  stores, so that every row the table takes reads.
+- `barras.currencies`: the currencies a person may pick, which a migration writes and the
+  currencies of the two tables reference; no query reads it, and `int_settings` keeps it equal to
+  `CURRENCIES`.
+
+Each row of a person goes with their account (`ON DELETE CASCADE`).
+Locally, `seeds/20261213144851_demo_user.sql` gives the demo user a row in each of the first
+two: COP shown, and onboarding completed with every step answered (BAR-19 plan S14).

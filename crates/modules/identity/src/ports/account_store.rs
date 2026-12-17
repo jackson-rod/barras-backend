@@ -1,7 +1,7 @@
 //! `AccountStore`, where accounts live, and where a sign-in starts its session.
 
 use async_trait::async_trait;
-use barras_kernel::UserId;
+use barras_kernel::{PersonName, PhoneNumber, UserId};
 use time::OffsetDateTime;
 
 use crate::domain::account::Account;
@@ -53,6 +53,15 @@ pub trait AccountStore: Send + Sync {
 
     /// The user's account.
     async fn me(&self, user: UserId) -> Result<Account, IdentityError>;
+
+    /// Sets the user's name and phone number together, in one statement; `None` clears the phone
+    /// number kept (BAR-96 spec §3.4).
+    async fn set_details(
+        &self,
+        user: UserId,
+        name: &PersonName,
+        phone: Option<&PhoneNumber>,
+    ) -> Result<(), IdentityError>;
 
     /// Records the user's acceptance of `consent`, unless it is their latest already, and answers
     /// the account.

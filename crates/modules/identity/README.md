@@ -51,7 +51,8 @@ sets, and its `Passkeys`, on the relying party of the configuration, and the ema
 - `AcceptConsent`: records the user's acceptance of the current version alone; an older one is
   `ConsentOutdated`, so that the app shows the text it does not have.
 - `GetConsent`: the version published last.
-- `GetMe`: the account an access token names, in one query, `consentCurrent` included.
+- `GetMe`: the account an access token names, in one query, `consentCurrent` included, with
+  `name` and `phone`, each `null` until given (BAR-96 spec §3.4).
 - `IssueNonce`: after the client's limit, draws a nonce and keeps its digest for 10 minutes, for
   a sign-in with Apple or Google to spend once, and answers the nonce with its expiry.
 - `RefreshSession`: rotates the refresh token as `rotation::decide` says, and answers a new access
@@ -69,6 +70,9 @@ sets, and its `Passkeys`, on the relying party of the configuration, and the ema
   its email. It holds the email's place in the queue first, so a full queue spends nothing: the code
   before still works, and the request is not counted. It never reads the accounts, so its answer
   says nothing of whether the address has one.
+- `SetAccountDetails`: keeps the name a person gives in onboarding's first step and, if they give
+  one, their phone number, in one step; a call without the phone number clears the one kept, and a
+  user without an account is `Unavailable` (BAR-96 spec §3.4).
 - `SignInWithPasskey`: finishes a sign-in. It draws the refresh token first, so a failure to draw
   spends no ceremony; then spends the ceremony, which must be a sign-in's. A credential no one
   holds, a user handle that is not its holder's, or an answer the library refuses against the
@@ -104,16 +108,16 @@ sets, and its `Passkeys`, on the relying party of the configuration, and the ema
 | Port | Methods | What it is | Implemented by |
 | --- | --- | --- | --- |
 | `AccessTokenIssuer` | `issue` | Signs an access token for 15 minutes, carrying the time its session started | the crypto adapter |
-| `AccountStore` | `sign_up_or_in`, `sign_in_with_provider`, `me`, `accept` | The accounts and the identities they sign in with; `sign_up_or_in` creates the account when none exists and starts its session, in one step; `sign_in_with_provider` finds, links or creates the user of a provider's identity as `linking::decide` says and starts its session, in one step | the Postgres adapter, `AccountRepository` |
-| `CeremonyStore` | `store`, `take` | A passkey's ceremonies, its kind and the library's state, kept by their ids for 5 minutes (`CEREMONY_LIFETIME`); `store` refuses an id held already and keeps it as it was; `take` spends one once, and one that answers too late leaves it spent. Down, `SignInUnavailable` (BAR-95 plan R1) | none yet: the fake of `testing`; the Valkey adapter in BAR-95 |
+| `AccountStore` | `sign_up_or_in`, `sign_in_with_provider`, `me`, `set_details`, `accept` | The accounts and the identities they sign in with; `sign_up_or_in` creates the account when none exists and starts its session, in one step; `sign_in_with_provider` finds, links or creates the user of a provider's identity as `linking::decide` says and starts its session, in one step; `set_details` sets the name and the phone number together, in one statement | the Postgres adapter, `AccountRepository` |
+| `CeremonyStore` | `store`, `take` | A passkey's ceremonies, its kind and the library's state, kept by their ids for 5 minutes (`CEREMONY_LIFETIME`); `store` refuses an id held already and keeps it as it was; `take` spends one once, and one that answers too late leaves it spent. Down, `SignInUnavailable` (BAR-95 plan R1) | the Valkey adapter, `ValkeyCeremonies` |
 | `CodeChallenges` | `store`, `attempt` | The email codes, one per address, kept by digests; `attempt` counts before it compares, and the right code deletes the challenge; the same step counts an address's wrong guesses of the day, and past 10 answers `Locked` | the Valkey adapter, `ValkeyCodeChallenges` |
-| `CodeMailer` | `reserve`, then `QueuePlace::fill` | Holds a place in the email queue before the code is stored, then queues the code's email in it, which cannot fail; a full queue is `SignInUnavailable` and spends nothing | `barras-api`'s queue, in BAR-15 |
+| `CodeMailer` | `reserve`, then `QueuePlace::fill` | Holds a place in the email queue before the code is stored, then queues the code's email in it, which cannot fail; a full queue is `SignInUnavailable` and spends nothing | `barras-api`'s queue, `QueuedCodeMailer` |
 | `ConsentCatalog` | `current` | The published versions of the consent | the Postgres adapter, `ConsentRepository` |
 | `Digester` | `address`, `code`, `token`, `nonce` | The digests of addresses, codes, refresh tokens and nonces; none can fail, so each answers a plain value | the crypto adapter |
 | `IdTokenVerifier` | `verify` | Checks an Apple or Google ID token against its provider's keys held in memory, its `nonce` claim included, and answers the `ProviderIdentity` it vouches for; before its provider's set has loaded, `SignInUnavailable` | the crypto adapter, `IdTokens` |
 | `NonceStore` | `store`, `consume` | The nonces handed out, kept by digests for their lifetime; `store` refuses a digest held already and keeps it as it was; `consume` spends one once. A `consume` that reaches Valkey but has no answer within its second is `SignInUnavailable`, and may have spent the nonce: the app asks for a new one | the Valkey adapter, `ValkeyNonces`: `SET NX PX` at `barras:auth:nonce:{hex digest}` to store, `DEL` to consume, no script |
 | `PasskeyStore` | `registration_context`, `find`, `register`, `sign_in` | The passkeys, by their credential ids, which no two share. `register` is one step that refuses a credential id held already, `PasskeyAlreadyRegistered`, and a sixth passkey of one user as `passkey::check_limit` decides, `PasskeyLimitReached`; `sign_in` is one step that replaces the record when the library changed it, starts a session and reads the account, recording no consent, and refuses `PasskeyInvalid` unless the passkey is still held as it was read, for its user and with its record, so that two sign-ins at once never move its counter back (BAR-95 plan R2, R6) | the Postgres adapter, `PasskeyRepository` |
-| `PasskeyVerifier` | `start_registration`, `finish_registration`, `start_sign_in`, `finish_sign_in` | The passkey library, synchronous: it makes the options and the state, and checks an answer against them; an answer that fails is `PasskeyInvalid`, a state or a record it cannot read `Unavailable` | none yet: the fake of `testing`; the crypto adapter in BAR-95 |
+| `PasskeyVerifier` | `start_registration`, `finish_registration`, `start_sign_in`, `finish_sign_in` | The passkey library, synchronous: it makes the options and the state, and checks an answer against them; an answer that fails is `PasskeyInvalid`, a state or a record it cannot read `Unavailable` | the crypto adapter, `Passkeys` |
 | `SecretSource` | `code`, `refresh_token`, `nonce`, `ceremony` | The operating system's random source | the crypto adapter |
 | `SessionStore` | `rotate`, `end` | The sessions and their chains of refresh tokens; `rotate` is one step that answers the session, its start and its account | the Postgres adapter, `SessionRepository` |
 | `SignInLimits` | `code_request`, `verify`, `sign_in` | The limits of the BAR-14 spec §3.9; past one, `RateLimited`. `sign_in` is the rate limiter's scope `sign_in_peer`, 60 a minute from one client, which the nonce, Apple, Google and the options of both passkey ceremonies share | the Valkey adapter, `ValkeySignInLimits` |
@@ -140,7 +144,11 @@ and `user_consents`, which `migrations/20261213141202_create_identity.sql` creat
 `trader`; `migrations/20261213141203_publish_consent_draft_1.sql` publishes the consent
 `draft-1`. It also owns `permissions` and `role_permissions`, which
 `migrations/20261214033758_create_permissions.sql` adds: the record of the kernel's `Permission`
-and `Role::permissions`, which no request reads; and `passkeys`, which
-`migrations/20261216041150_create_passkeys.sql` adds. Identity reads no other module's table. Locally, `seeds/20261213144851_demo_user.sql`
-adds the demo user `demo@barras.test`, a trader who accepted `draft-1` and signs in with an email
-code.
+and `Role::permissions`, which no request reads, and to which
+`migrations/20261216221029_grant_settings_permissions.sql` adds `settings:read` and
+`settings:write`, granted to `trader`; and `passkeys`, which
+`migrations/20261216041150_create_passkeys.sql` adds. `users` gains `name` and `phone`, both
+nullable, from `migrations/20261216221810_add_name_and_phone_to_users.sql`. Identity reads no
+other module's table. Locally, `seeds/20261213144851_demo_user.sql` adds the demo user
+`demo@barras.test`, a trader named `Demo`, with the phone number `+12025550143`, who accepted
+`draft-1` and signs in with an email code (BAR-19 plan S14).

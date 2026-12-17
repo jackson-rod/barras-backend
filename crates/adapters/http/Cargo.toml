@@ -10,11 +10,13 @@ publish.workspace = true
 axum = { workspace = true, features = ["http1", "matched-path", "tokio"] }
 barras-identity.workspace = true
 barras-kernel.workspace = true
+# The onboarding and settings routes call its use cases (BAR-19 plan S11).
+barras-settings.workspace = true
 # A passkey's answer, whose binary values WebAuthn's JSON writes in base64url, decoded at the
 # boundary into identity's bytes (BAR-95 plan R5).
 base64.workspace = true
 form_urlencoded = { workspace = true, features = ["alloc"] }
-# The request bodies of the identity routes derive their rules.
+# The request bodies of the identity and settings routes derive their rules.
 garde = { workspace = true, features = ["derive"] }
 # `Frame` and `SizeHint`, which axum does not re-export, for the request body that the timeout
 # layer watches.
@@ -22,11 +24,13 @@ http-body.workspace = true
 # The client of `testing::fetch`.
 hyper-util = { workspace = true, optional = true, features = ["client-legacy", "http1", "tokio"] }
 prometheus.workspace = true
+# The amounts of the onboarding's answers, which the settings domain holds as `Decimal`.
+rust_decimal.workspace = true
 serde = { workspace = true, features = ["derive"] }
 serde_json.workspace = true
 serde_path_to_error.workspace = true
 serde_urlencoded.workspace = true
-# The instants of the identity routes' answers, written in RFC 3339.
+# The instants of the identity and settings routes' answers, written in RFC 3339.
 time = { workspace = true, features = ["formatting"] }
 # The listeners, the shutdown of both servers, and the probes run at once with a time limit.
 tokio = { workspace = true, features = ["macros", "net", "rt", "sync", "time"] }
@@ -47,6 +51,8 @@ testing = ["dep:hyper-util"]
 barras-identity = { workspace = true, features = ["testing"] }
 # `FixedTokens` and `FixedClock`, which the tests of the signed-in routes verify tokens with.
 barras-kernel = { workspace = true, features = ["testing"] }
+# The fakes of settings' ports, which the tests of its routes run the use cases on.
+barras-settings = { workspace = true, features = ["testing"] }
 # The fixtures check addresses with garde's own rule.
 garde = { workspace = true, features = ["derive", "email"] }
 http-body-util.workspace = true

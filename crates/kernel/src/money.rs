@@ -33,14 +33,22 @@ impl Money {
         Ok(Self::normalised(amount, currency))
     }
 
-    /// Reads the wire form: an optional `-`, 1 to 18 digits, then optionally `.` and 1 or
-    /// 2 digits.
+    /// Reads the wire form of `parse_amount`, then the currency.
     pub fn parse(amount: &str, currency: &str) -> Result<Self, KernelError> {
+        Self::new(Self::parse_amount(amount)?, Currency::new(currency)?)
+    }
+
+    /// Reads the wire form of an amount alone: an optional `-`, 1 to 18 digits, then optionally
+    /// `.` and 1 or 2 digits. It keeps the amount at two places, as `parse` does. A request that
+    /// sends the amount and its currency as two fields reads each on its own, so that it can name
+    /// both when both are wrong.
+    pub fn parse_amount(amount: &str) -> Result<Decimal, KernelError> {
         if !is_wire_form(amount) {
             return Err(KernelError::InvalidAmount);
         }
         let amount = Decimal::from_str_exact(amount).map_err(|_| KernelError::InvalidAmount)?;
-        Self::new(amount, Currency::new(currency)?)
+        // The wire form has at most 18 integer digits, so the amount fits.
+        Ok(at_two_places(amount))
     }
 
     pub fn zero(currency: Currency) -> Self {
@@ -89,18 +97,26 @@ impl Money {
     }
 
     /// For an amount already known to fit.
-    fn normalised(mut amount: Decimal, currency: Currency) -> Self {
-        amount.rescale(DECIMAL_PLACES);
-        // `Decimal` keeps the sign of a zero, and "-0.00" must never reach the wire.
-        if amount.is_zero() {
-            amount.set_sign_positive(true);
+    fn normalised(amount: Decimal, currency: Currency) -> Self {
+        Self {
+            amount: at_two_places(amount),
+            currency,
         }
-        Self { amount, currency }
     }
 }
 
 fn fits(amount: Decimal) -> bool {
     amount.abs() < Decimal::from(LIMIT)
+}
+
+/// For an amount already known to fit.
+fn at_two_places(mut amount: Decimal) -> Decimal {
+    amount.rescale(DECIMAL_PLACES);
+    // `Decimal` keeps the sign of a zero, and "-0.00" must never reach the wire.
+    if amount.is_zero() {
+        amount.set_sign_positive(true);
+    }
+    amount
 }
 
 // `Decimal`'s own parser also reads a leading `+`, underscores and any number of digits,
@@ -127,24 +143,59 @@ mod tests {
 
     const LARGEST: &str = "999999999999999999.99";
 
+    /// Each text in the wire form, and the amount it is kept as.
+    const WIRE_FORMS: [(&str, &str); 12] = [
+        ("0", "0.00"),
+        ("-0", "0.00"),
+        ("-0.00", "0.00"),
+        ("7", "7.00"),
+        ("007", "7.00"),
+        ("1234.5", "1234.50"),
+        ("1234.56", "1234.56"),
+        ("-1234.56", "-1234.56"),
+        ("0.01", "0.01"),
+        ("-0.5", "-0.50"),
+        (LARGEST, LARGEST),
+        ("-999999999999999999.99", "-999999999999999999.99"),
+    ];
+
+    const NOT_WIRE_FORMS: [&str; 26] = [
+        "",
+        "-",
+        "+1",
+        " 1",
+        "1 ",
+        "1e3",
+        "1E3",
+        "1.5e2",
+        "1.",
+        ".5",
+        "-.5",
+        "1.234",
+        "1.2.3",
+        "1.-5",
+        "1,5",
+        "--1",
+        "1-",
+        "1_000",
+        "١٢٣",
+        "NaN",
+        "abc",
+        "0x10",
+        "1234567890123456789",
+        "1234567890123456789.00",
+        // 19 digits whose value is in range: the count is the rule, not the size.
+        "0123456789012345678",
+        "0000000000000000000",
+    ];
+
     fn cop(amount: &str) -> Money {
         Money::parse(amount, "COP").unwrap()
     }
 
     #[test]
     fn parse_reads_the_wire_form_and_keeps_two_places() {
-        for (text, printed) in [
-            ("0", "0.00"),
-            ("7", "7.00"),
-            ("007", "7.00"),
-            ("1234.5", "1234.50"),
-            ("1234.56", "1234.56"),
-            ("-1234.56", "-1234.56"),
-            ("0.01", "0.01"),
-            ("-0.5", "-0.50"),
-            (LARGEST, LARGEST),
-            ("-999999999999999999.99", "-999999999999999999.99"),
-        ] {
+        for (text, printed) in WIRE_FORMS {
             let money = Money::parse(text, "USD").unwrap();
             assert_eq!(money.amount().to_string(), printed, "{text:?}");
             assert_eq!(money.amount().scale(), 2, "{text:?}");
@@ -154,35 +205,7 @@ mod tests {
 
     #[test]
     fn parse_refuses_what_is_not_the_wire_form() {
-        for text in [
-            "",
-            "-",
-            "+1",
-            " 1",
-            "1 ",
-            "1e3",
-            "1E3",
-            "1.5e2",
-            "1.",
-            ".5",
-            "-.5",
-            "1.234",
-            "1.2.3",
-            "1.-5",
-            "1,5",
-            "--1",
-            "1-",
-            "1_000",
-            "١٢٣",
-            "NaN",
-            "abc",
-            "0x10",
-            "1234567890123456789",
-            "1234567890123456789.00",
-            // 19 digits whose value is in range: the count is the rule, not the size.
-            "0123456789012345678",
-            "0000000000000000000",
-        ] {
+        for text in NOT_WIRE_FORMS {
             let error = Money::parse(text, "COP").unwrap_err();
             assert_eq!(error.code(), "INVALID_AMOUNT", "{text:?}");
         }
@@ -192,6 +215,29 @@ mod tests {
     fn parse_refuses_a_currency_that_is_not_one() {
         let error = Money::parse("1.00", "cop").unwrap_err();
         assert_eq!(error.code(), "INVALID_CURRENCY");
+    }
+
+    #[test]
+    fn parse_names_the_amount_before_the_currency() {
+        let error = Money::parse("1.234", "cop").unwrap_err();
+        assert_eq!(error.code(), "INVALID_AMOUNT");
+    }
+
+    #[test]
+    fn parse_amount_reads_the_wire_form_at_two_places_as_parse_does() {
+        for (text, printed) in WIRE_FORMS {
+            let amount = Money::parse_amount(text).unwrap();
+            assert_eq!(amount.to_string(), printed, "{text:?}");
+            assert_eq!(amount, Money::parse(text, "VES").unwrap().amount());
+        }
+    }
+
+    #[test]
+    fn parse_amount_refuses_what_parse_refuses() {
+        for text in NOT_WIRE_FORMS {
+            let error = Money::parse_amount(text).unwrap_err();
+            assert_eq!(error.code(), "INVALID_AMOUNT", "{text:?}");
+        }
     }
 
     #[test]

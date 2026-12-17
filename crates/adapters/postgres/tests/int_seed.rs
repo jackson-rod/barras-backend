@@ -1,19 +1,44 @@
 //! `seed` against a real Postgres, in a container of each test's own: the order of the files,
 //! one transaction for the run, a failing file, a second run, the ways a file can end the
 //! transaction, a file that leaves the connection waiting, the server that answers, and folders
-//! with nothing to apply.
+//! with nothing to apply; and the repository's own seeds, read back through the repositories:
+//! the demo user's name, phone number, settings and completed onboarding, given too to a demo
+//! user seeded before BAR-19, and a second run that changes nothing.
 #![allow(clippy::unwrap_used, clippy::expect_used)] // an integration test: a step that fails must fail the test
 
 use std::fs;
 use std::io;
+use std::num::NonZeroU32;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use barras_adapter_postgres::{
-    AppliedSeed, DatabaseUnavailable, DatabaseUrl, ErrorPosition, NotLocal, SeedError, SeedFailure,
-    seed,
+    AccountRepository, AppliedSeed, DatabaseUnavailable, DatabaseUrl, ErrorPosition, NotLocal,
+    OnboardingRepository, Pools, SeedError, SeedFailure, SettingsRepository, migrate, seed,
 };
+use barras_identity::domain::account::Account;
+use barras_identity::ports::AccountStore;
+use barras_kernel::{Currency, PersonName, PhoneNumber, UserId};
+use barras_settings::domain::budget_plan::BudgetPlan;
+use barras_settings::domain::crypto::Crypto;
+use barras_settings::domain::expense_kind::ExpenseKind;
+use barras_settings::domain::fixed_expenses::FixedExpenses;
+use barras_settings::domain::goal::Goal;
+use barras_settings::domain::income::Income;
+use barras_settings::domain::institution::Institution;
+use barras_settings::domain::onboarding::Onboarding;
+use barras_settings::domain::picks::{Goals, Picks};
+use barras_settings::domain::plan_choice::PlanChoice;
+use barras_settings::domain::progress::Progress;
+use barras_settings::domain::settings::Settings;
+use barras_settings::domain::step::Preferences;
+use barras_settings::domain::stock_interest::StockInterest;
+use barras_settings::ports::{OnboardingStore, SettingsStore};
 use barras_testkit::{LoopbackRelay, PostgresContainer, SeedFolder, closed_port};
+use rust_decimal::Decimal;
 use sqlx::{Connection, PgConnection};
+use time::OffsetDateTime;
+use uuid::Uuid;
 
 /// What a test keeps secret; no error may show it.
 const PASSWORD: &str = "hunter2-secret";
@@ -664,4 +689,165 @@ async fn a_refused_password_is_named_by_its_sqlstate_alone() {
         "cannot seed the database: the server refused it with SQLSTATE 28P01"
     );
     assert!(!format!("{error:?}").contains(PASSWORD));
+}
+
+/// The demo user's id, which the seed of `seeds/` writes.
+const DEMO: &str = "01a26cb3-0000-7000-8000-00000000de30";
+
+/// The seeds of the repository, which `just db-seed` applies.
+fn repository_seeds() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../seeds")
+}
+
+/// What the demo user's account, settings and onboarding hold, read through the repositories.
+struct Demo {
+    accounts: AccountRepository,
+    settings: SettingsRepository,
+    onboarding: OnboardingRepository,
+}
+
+impl Demo {
+    async fn migrated(container: &PostgresContainer) -> Self {
+        let url = url_of(container);
+        migrate(&url).await.unwrap();
+        let pools = Pools::new("barras-api", &url, &url, NonZeroU32::new(2).unwrap());
+        Self {
+            accounts: AccountRepository::new(&pools),
+            settings: SettingsRepository::new(&pools),
+            onboarding: OnboardingRepository::new(&pools),
+        }
+    }
+
+    fn user() -> UserId {
+        UserId::from_uuid(Uuid::parse_str(DEMO).unwrap())
+    }
+
+    async fn read(&self) -> (Account, Settings, Onboarding) {
+        (
+            self.accounts.me(Self::user()).await.unwrap(),
+            self.settings.read(Self::user()).await.unwrap(),
+            self.onboarding.read(Self::user()).await.unwrap(),
+        )
+    }
+}
+
+/// The time the seed says the demo user completed the onboarding: 2026-12-16 12:00 UTC.
+fn completed_at() -> OffsetDateTime {
+    OffsetDateTime::from_unix_timestamp(1_797_422_400).unwrap()
+}
+
+fn demo_settings() -> Settings {
+    Settings {
+        display_currency: Some(Currency::COP),
+        language: None,
+        tours_seen: vec![],
+        progress: Progress::new(7, Some(completed_at())).unwrap(),
+    }
+}
+
+fn demo_onboarding() -> Onboarding {
+    Onboarding {
+        progress: Progress::new(7, Some(completed_at())).unwrap(),
+        preferences: Preferences {
+            display_currency: Some(Currency::COP),
+            cryptos: Some(Picks::new(vec![Crypto::Btc, Crypto::Eth]).unwrap()),
+            stock_interest: Some(StockInterest::Interested),
+        },
+        institutions: Some(
+            Picks::new(vec![
+                Institution::Bancolombia,
+                Institution::Nequi,
+                Institution::Binance,
+            ])
+            .unwrap(),
+        ),
+        income: Some(
+            Income::new(
+                Currency::COP,
+                Decimal::new(450_000_000, 2),
+                Some(Decimal::new(520_000_000, 2)),
+            )
+            .unwrap(),
+        ),
+        fixed_expenses: Some(
+            FixedExpenses::new(
+                Picks::new(vec![
+                    ExpenseKind::Housing,
+                    ExpenseKind::Utilities,
+                    ExpenseKind::Transport,
+                ])
+                .unwrap(),
+                Currency::COP,
+                Decimal::new(210_000_000, 2),
+            )
+            .unwrap(),
+        ),
+        budget_plan: Some(PlanChoice::new(BudgetPlan::Balanced, None, None, None).unwrap()),
+        goals: Some(Goals::new(vec![Goal::SaveForGoal, Goal::GrowMoney]).unwrap()),
+    }
+}
+
+fn assert_named(account: &Account) {
+    assert_eq!(account.name, Some(PersonName::parse("Demo").unwrap()));
+    assert_eq!(
+        account.phone,
+        Some(PhoneNumber::parse("+12025550143").unwrap())
+    );
+}
+
+/// Every row the seed writes or changes, as text, to tell that a run changed none.
+async fn demo_rows(container: &PostgresContainer) -> String {
+    sqlx::query_scalar(
+        "SELECT concat_ws(' | ',
+             (SELECT json_agg(u)::text FROM barras.users u),
+             (SELECT json_agg(i)::text FROM barras.user_identities i),
+             (SELECT json_agg(c)::text FROM barras.user_consents c),
+             (SELECT json_agg(s)::text FROM barras.user_settings s),
+             (SELECT json_agg(f)::text FROM barras.financial_profiles f))",
+    )
+    .fetch_one(&mut connect(container).await)
+    .await
+    .unwrap()
+}
+
+#[tokio::test]
+async fn the_seeds_give_the_demo_user_a_name_a_phone_number_settings_and_a_completed_onboarding() {
+    let container = PostgresContainer::start().await;
+    let demo = Demo::migrated(&container).await;
+
+    seed(&url_of(&container), &repository_seeds())
+        .await
+        .unwrap();
+
+    let (account, settings, onboarding) = demo.read().await;
+    assert_named(&account);
+    assert_eq!(settings, demo_settings());
+    assert_eq!(onboarding, demo_onboarding());
+}
+
+#[tokio::test]
+async fn a_demo_user_seeded_before_bar_19_gets_its_name_and_a_second_run_changes_nothing() {
+    let container = PostgresContainer::start().await;
+    let demo = Demo::migrated(&container).await;
+    // The row the seed wrote before BAR-19 gave users a name and a phone number.
+    execute(
+        &container,
+        "INSERT INTO barras.users (id, email, role, created_at)
+         VALUES ('01a26cb3-0000-7000-8000-00000000de30', 'demo@barras.test', 'trader', now())",
+    )
+    .await;
+
+    seed(&url_of(&container), &repository_seeds())
+        .await
+        .unwrap();
+    let rows = demo_rows(&container).await;
+    seed(&url_of(&container), &repository_seeds())
+        .await
+        .unwrap();
+
+    let (account, settings, onboarding) = demo.read().await;
+    assert_named(&account);
+    assert_eq!(settings, demo_settings());
+    assert_eq!(onboarding, demo_onboarding());
+    assert_eq!(demo_rows(&container).await, rows);
 }

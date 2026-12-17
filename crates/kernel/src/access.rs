@@ -14,10 +14,19 @@ pub enum Permission {
     AccountRead,
     /// Changing the user's own account.
     AccountWrite,
+    /// Reading the user's own onboarding and settings.
+    SettingsRead,
+    /// Changing the user's own onboarding and settings.
+    SettingsWrite,
 }
 
 impl Permission {
-    pub const ALL: &'static [Self] = &[Self::AccountRead, Self::AccountWrite];
+    pub const ALL: &'static [Self] = &[
+        Self::AccountRead,
+        Self::AccountWrite,
+        Self::SettingsRead,
+        Self::SettingsWrite,
+    ];
 
     /// The stable code of the permission, `<resource>:<action>` in lower case. It is public
     /// API, like an error code.
@@ -25,6 +34,8 @@ impl Permission {
         match self {
             Self::AccountRead => "account:read",
             Self::AccountWrite => "account:write",
+            Self::SettingsRead => "settings:read",
+            Self::SettingsWrite => "settings:write",
         }
     }
 }
@@ -123,6 +134,8 @@ mod tests {
         match permission {
             Permission::AccountRead => "account:read",
             Permission::AccountWrite => "account:write",
+            Permission::SettingsRead => "settings:read",
+            Permission::SettingsWrite => "settings:write",
         }
     }
 
@@ -130,7 +143,12 @@ mod tests {
     fn the_catalog_lists_each_permission_once_with_its_code() {
         assert_eq!(
             Permission::ALL,
-            [Permission::AccountRead, Permission::AccountWrite]
+            [
+                Permission::AccountRead,
+                Permission::AccountWrite,
+                Permission::SettingsRead,
+                Permission::SettingsWrite,
+            ]
         );
         for permission in Permission::ALL {
             assert_eq!(permission.code(), expected_code(*permission));

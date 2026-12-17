@@ -1,0 +1,58 @@
+//! `Settings`: a person's display currency, language, tours seen and onboarding progress
+//! (BAR-96 spec §3.7; BAR-19 plan S6).
+
+use barras_kernel::Currency;
+
+use super::currencies::DEFAULT_DISPLAY_CURRENCY;
+use super::language::Language;
+use super::progress::Progress;
+use super::tour::Tour;
+
+/// A person's settings, `None` where they have set nothing.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Settings {
+    pub display_currency: Option<Currency>,
+    pub language: Option<Language>,
+    /// In the order the tours were marked seen.
+    pub tours_seen: Vec<Tour>,
+    pub progress: Progress,
+}
+
+impl Settings {
+    /// The settings of a person who has saved none, which a read with no row answers.
+    pub fn new_person() -> Self {
+        Self {
+            display_currency: None,
+            language: None,
+            tours_seen: Vec::new(),
+            progress: Progress::not_started(),
+        }
+    }
+
+    /// The currency the app shows money in: the person's, or USD until they pick one.
+    pub fn display_currency_in_force(&self) -> Currency {
+        self.display_currency.unwrap_or(DEFAULT_DISPLAY_CURRENCY)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_new_person_has_set_nothing() {
+        let settings = Settings::new_person();
+        assert_eq!(settings.display_currency, None);
+        assert_eq!(settings.language, None);
+        assert!(settings.tours_seen.is_empty());
+        assert_eq!(settings.progress, Progress::not_started());
+    }
+
+    #[test]
+    fn the_currency_in_force_is_usd_until_one_is_set() {
+        let mut settings = Settings::new_person();
+        assert_eq!(settings.display_currency_in_force(), Currency::USD);
+        settings.display_currency = Some(Currency::COP);
+        assert_eq!(settings.display_currency_in_force(), Currency::COP);
+    }
+}

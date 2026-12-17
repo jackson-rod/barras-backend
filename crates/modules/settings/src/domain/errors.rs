@@ -1,0 +1,80 @@
+//! `SettingsError`: one variant per failure case of the module, each with a stable code.
+
+use std::error::Error as StdError;
+
+use barras_kernel::{AppError, ErrorKind};
+use thiserror::Error;
+
+/// What lay behind a failure of a store or of another module, for the logs alone.
+pub type Cause = Box<dyn StdError + Send + Sync + 'static>;
+
+/// A failure of the settings module. Its `Display` is the message for developers, which the
+/// client receives verbatim for every kind but `Internal` and `Unavailable`: it never quotes
+/// what the caller sent, nor the cause of a failure.
+#[derive(Debug, Error)]
+pub enum SettingsError {
+    /// A step after the first, or the completion, before the person has saved their name.
+    #[error("the name must be saved before this step")]
+    NameRequired,
+    /// Postgres did not answer, or the identity use case behind the name was unavailable.
+    #[error("the settings store is unavailable")]
+    Unavailable(#[source] Cause),
+}
+
+// The codes as constants too, for the routes that list them.
+impl SettingsError {
+    pub const NAME_REQUIRED: &'static str = "ONBOARDING_NAME_REQUIRED";
+    pub const UNAVAILABLE: &'static str = "SETTINGS_UNAVAILABLE";
+}
+
+impl AppError for SettingsError {
+    fn code(&self) -> &'static str {
+        match self {
+            Self::NameRequired => Self::NAME_REQUIRED,
+            Self::Unavailable(_) => Self::UNAVAILABLE,
+        }
+    }
+
+    fn kind(&self) -> ErrorKind {
+        match self {
+            Self::NameRequired => ErrorKind::Conflict,
+            Self::Unavailable(_) => ErrorKind::Unavailable,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn every_error() -> [(SettingsError, &'static str, ErrorKind); 2] {
+        [
+            (
+                SettingsError::NameRequired,
+                "ONBOARDING_NAME_REQUIRED",
+                ErrorKind::Conflict,
+            ),
+            (
+                SettingsError::Unavailable("postgres did not answer".into()),
+                "SETTINGS_UNAVAILABLE",
+                ErrorKind::Unavailable,
+            ),
+        ]
+    }
+
+    #[test]
+    fn each_error_has_its_code_its_kind_and_a_message() {
+        for (error, code, kind) in every_error() {
+            assert_eq!((error.code(), error.kind()), (code, kind));
+            assert!(!error.to_string().is_empty(), "{code} has no message");
+        }
+    }
+
+    #[test]
+    fn a_failure_keeps_its_cause_as_its_source_and_out_of_its_message() {
+        let error = SettingsError::Unavailable("postgres did not answer".into());
+        assert!(!error.to_string().contains("did not answer"));
+        let source = error.source().map(ToString::to_string);
+        assert!(source.is_some_and(|text| text.ends_with("did not answer")));
+    }
+}

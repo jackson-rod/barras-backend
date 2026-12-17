@@ -15,6 +15,7 @@ mod realtime;
 mod request_log;
 mod route_guard;
 mod server;
+mod settings;
 mod signed_in;
 mod stack;
 mod support;

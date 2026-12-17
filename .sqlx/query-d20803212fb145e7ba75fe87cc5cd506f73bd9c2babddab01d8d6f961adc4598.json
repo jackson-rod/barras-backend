@@ -1,0 +1,78 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO barras.user_settings AS s (user_id, language, created_at, updated_at)\n             VALUES ($1, $2, $3, $3)\n             ON CONFLICT (user_id) DO UPDATE\n             SET language = excluded.language, updated_at = excluded.updated_at\n             RETURNING s.display_currency, s.language, s.onboarding_last_step,\n                       s.onboarding_completed_at, s.tours_seen",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "display_currency",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "user_settings",
+            "name": "display_currency"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "language",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "user_settings",
+            "name": "language"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "onboarding_last_step",
+        "type_info": "Int2",
+        "origin": {
+          "Table": {
+            "table": "user_settings",
+            "name": "onboarding_last_step"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "onboarding_completed_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "user_settings",
+            "name": "onboarding_completed_at"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "tours_seen",
+        "type_info": "TextArray",
+        "origin": {
+          "Table": {
+            "table": "user_settings",
+            "name": "tours_seen"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Timestamptz"
+      ]
+    },
+    "nullable": [
+      true,
+      true,
+      false,
+      true,
+      false
+    ]
+  },
+  "hash": "d20803212fb145e7ba75fe87cc5cd506f73bd9c2babddab01d8d6f961adc4598"
+}

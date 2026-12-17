@@ -11,7 +11,7 @@ The initial schema, in the Postgres schema `barras`. It is a starting point, bui
 
 ## identity
 
-The [BAR-14 spec](../specs/BAR-14-sign-up-and-sign-in.md) §3.13 settles these tables; each ticket's migration gives the columns' types. The email codes, the nonces and the passkey ceremonies live in Valkey, not here. Locally, a seed adds the demo user `demo@barras.test`, a trader who accepted `draft-1`.
+The [BAR-14 spec](../specs/BAR-14-sign-up-and-sign-in.md) §3.13 settles these tables; each ticket's migration gives the columns' types. The email codes, the nonces and the passkey ceremonies live in Valkey, not here. Locally, a seed adds the demo user `demo@barras.test`, a trader who accepted `draft-1`, with a name, a phone number, settings and a completed onboarding (BAR-19).
 
 ### roles
 
@@ -19,7 +19,7 @@ The roles a user can hold, by name; the row `trader`, which every user holds (BA
 
 ### users
 
-The people who sign up: the id, the email in its canonical form (unique), the role and the time of sign-up (BAR-15); the name the app greets them by, of 1 to 50 characters, empty until onboarding's first step, and their phone number if they give it, in the shape of E.164, neither unique nor verified, and never a way to sign in (BAR-19; [BAR-96 spec](../specs/BAR-96-onboarding-and-financial-profile.md) §3.4).
+The people who sign up: the id, the email in its canonical form (unique), the role and the time of sign-up (BAR-15); the name the app greets them by, of 1 to 50 characters with no control character, line separator or bidirectional control, empty until onboarding's first step, and their phone number if they give it, in the shape of E.164, neither unique nor verified, and never a way to sign in (BAR-19; [BAR-96 spec](../specs/BAR-96-onboarding-and-financial-profile.md) §3.4).
 
 ### user_identities
 
@@ -59,15 +59,15 @@ The [BAR-96 spec](../specs/BAR-96-onboarding-and-financial-profile.md) §3.15 se
 
 ### user_settings
 
-One row per user, made by their first write: the display currency, empty until they choose, which the currency list holds; the language, `es`, `en`, or empty to follow the phone; onboarding's progress, the highest step saved from 0 to 7, and the time it was completed; the first-visit tours seen, as codes; the times it was made and changed. The time zone waits for the first stage that groups by a person's date, and the notification preferences for P-04 (BAR-96 spec §3.9, §3.12).
+One row per user, made by their first write: the display currency, empty until they choose, which the currency list holds; the language, `es`, `en`, or empty to follow the phone; onboarding's progress, the highest step saved from 0 to 7, and the time it was completed, never before step 1, the name; the first-visit tours seen, as codes in the order first seen, each once; the times it was made and changed. The time zone waits for the first stage that groups by a person's date, and the notification preferences for P-04 (BAR-19; BAR-96 spec §3.9, §3.12).
 
 ### financial_profiles
 
-One row per user: what they declared in onboarding's steps 2 to 7, each empty until answered. The cryptos they hold, their interest in stocks and the institutions they use, as codes; their net and gross monthly income, with its currency; the kinds of their fixed expenses and their monthly total, with its currency; their budget plan and its split, three whole percentages that sum 100; their goals, as codes in their order; the times it was made and changed. No risk (BAR-96 spec §3.10).
+One row per user, made by their first save of a step from 2 to 7: what they declared in onboarding's steps 2 to 7, each empty until answered, and emptied again by an empty answer. The cryptos they hold, their interest in stocks and the institutions they use, as codes; their net and gross monthly income, with its currency; the kinds of their fixed expenses and their monthly total, with its currency; their budget plan and its split, three whole percentages; their goals, as codes in their order; the times it was made and changed. No risk (BAR-96 spec §3.10). Each CHECK holds the whole rule of the domain type it stores, so that every row the table takes reads: a list of codes holds each code once, as a list of one dimension from index 1, with no empty element, and the goals hold 1 to 4; the income is its currency and a net above zero, with a gross, when given, at least the net; the fixed expenses are their kinds, which may be none, their currency and a total above zero; the plan comes with its split, each share a multiple of 5 from 0 to 60, the three summing 100, whatever the plan, since a fixed plan's split is kept as it stood when chosen, which a later change of the plan's does not rewrite; and both currencies are on the currency list (BAR-19).
 
 ### currencies
 
-The currencies Barras offers: the ISO 4217 code and the position in the list, written by a migration and kept equal to the list in code (BAR-96 spec §3.8).
+The currencies Barras offers: the ISO 4217 code, three upper-case letters, and the position in the list, from 1, unique. A migration writes COP, USD, EUR and VES, in that order, and `int_settings` keeps the table equal to `CURRENCIES`, the list in code (BAR-19; BAR-96 spec §3.8).
 
 ### device_tokens
 

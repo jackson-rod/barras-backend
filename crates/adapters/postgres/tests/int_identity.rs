@@ -33,7 +33,7 @@ use barras_identity::ports::{
     AccountStore, ConsentCatalog, PasskeyStore, SessionStore, SignedUpOrIn,
 };
 use barras_identity::testing::{Fakes, PEER};
-use barras_kernel::{AppError, Role, UserId};
+use barras_kernel::{AppError, PersonName, PhoneNumber, Role, UserId};
 use barras_testkit::{PostgresContainer, closed_port};
 use sqlx::{Connection, PgConnection};
 use time::{Duration, OffsetDateTime};
@@ -375,6 +375,23 @@ async fn the_seeds_keep_a_demo_user_who_signed_up_before_they_ran() {
             .await,
         1,
         "the seed adds no acceptance to the one the sign-up made"
+    );
+    let kept = identity.accounts.me(first.account.id).await.unwrap();
+    assert_eq!(
+        (kept.name, kept.phone),
+        (None, None),
+        "the seed names its own id alone, which this account does not hold"
+    );
+    assert_eq!(
+        identity
+            .count(
+                "SELECT (SELECT count(*) FROM barras.users) \
+                      + (SELECT count(*) FROM barras.user_settings) \
+                      + (SELECT count(*) FROM barras.financial_profiles)"
+            )
+            .await,
+        1,
+        "the account keeps no settings and no profile, and the seed makes no second user"
     );
 }
 
@@ -771,6 +788,134 @@ async fn an_account_that_does_not_exist_or_a_consent_never_published_is_an_outag
 }
 
 #[tokio::test]
+async fn the_name_and_the_phone_number_set_are_what_the_account_answers() {
+    let identity = Identity::start().await;
+    let (user, _) = identity.sign_in("ana@example.com", token(1), at(0)).await;
+    let fresh = identity.accounts.me(user).await.unwrap();
+    assert_eq!((fresh.name, fresh.phone), (None, None));
+
+    let name = PersonName::parse("Ana María").unwrap();
+    let phone = PhoneNumber::parse("+573001234567").unwrap();
+    identity
+        .accounts
+        .set_details(user, &name, Some(&phone))
+        .await
+        .unwrap();
+    let set = identity.accounts.me(user).await.unwrap();
+    assert_eq!((set.name, set.phone), (Some(name.clone()), Some(phone)));
+
+    identity
+        .accounts
+        .set_details(user, &name, None)
+        .await
+        .unwrap();
+    let cleared = identity.accounts.me(user).await.unwrap();
+    assert_eq!((cleared.name, cleared.phone), (Some(name), None));
+}
+
+#[tokio::test]
+async fn the_details_of_a_user_the_table_lacks_are_an_outage() {
+    let identity = Identity::start().await;
+
+    let missing = identity
+        .accounts
+        .set_details(UserId::generate(), &PersonName::parse("Ana").unwrap(), None)
+        .await
+        .unwrap_err();
+
+    assert_eq!(missing.code(), "IDENTITY_UNAVAILABLE");
+}
+
+#[tokio::test]
+async fn the_table_refuses_a_name_or_a_phone_number_its_type_would_refuse() {
+    let identity = Identity::start().await;
+    let (user, _) = identity.sign_in("ana@example.com", token(1), at(0)).await;
+    let too_long = "a".repeat(51);
+
+    for (statement, value, constraint) in [
+        (
+            "UPDATE barras.users SET name = $1 WHERE id = $2",
+            too_long.as_str(),
+            "users_name_check",
+        ),
+        (
+            "UPDATE barras.users SET name = $1 WHERE id = $2",
+            "Ana\nMaría",
+            "users_name_check",
+        ),
+        (
+            "UPDATE barras.users SET name = $1 WHERE id = $2",
+            "   ",
+            "users_name_check",
+        ),
+        (
+            "UPDATE barras.users SET name = $1 WHERE id = $2",
+            " Ana",
+            "users_name_check",
+        ),
+        (
+            "UPDATE barras.users SET name = $1 WHERE id = $2",
+            "Ana\u{3000}",
+            "users_name_check",
+        ),
+        (
+            "UPDATE barras.users SET name = $1 WHERE id = $2",
+            "Ana\u{2028}María",
+            "users_name_check",
+        ),
+        (
+            "UPDATE barras.users SET name = $1 WHERE id = $2",
+            "Ana\u{202E}María",
+            "users_name_check",
+        ),
+        (
+            "UPDATE barras.users SET name = $1 WHERE id = $2",
+            "Ana\u{2066}María",
+            "users_name_check",
+        ),
+        (
+            "UPDATE barras.users SET phone = $1 WHERE id = $2",
+            "573001234567",
+            "users_phone_check",
+        ),
+    ] {
+        let refused = sqlx::query(statement)
+            .bind(value)
+            .bind(user.as_uuid())
+            .execute(&mut identity.connect().await)
+            .await
+            .unwrap_err();
+
+        let refusal = refused.as_database_error().unwrap();
+        assert_eq!(refusal.code().as_deref(), Some("23514"), "{value:?}");
+        assert_eq!(refusal.constraint(), Some(constraint), "{value:?}");
+    }
+}
+
+#[tokio::test]
+async fn the_table_takes_every_name_its_type_keeps() {
+    let identity = Identity::start().await;
+    let (user, _) = identity.sign_in("ana@example.com", token(1), at(0)).await;
+    let fifty = "ñ".repeat(50);
+
+    for value in [
+        "A",
+        "Ana María",
+        "José-Luis O'Brien",
+        "李小龙",
+        "Ana 👩\u{200D}💻",
+        fifty.as_str(),
+    ] {
+        sqlx::query("UPDATE barras.users SET name = $1 WHERE id = $2")
+            .bind(value)
+            .bind(user.as_uuid())
+            .execute(&mut identity.connect().await)
+            .await
+            .unwrap();
+    }
+}
+
+#[tokio::test]
 async fn a_live_token_rotates_and_its_successor_rotates_in_turn() {
     let identity = Identity::start().await;
     let (user, session) = identity.sign_in("ana@example.com", token(1), at(0)).await;
@@ -1054,11 +1199,14 @@ async fn a_database_out_of_reach_is_an_outage_for_every_step() {
     };
     let new = passkey(1);
 
-    let (current, signed, by_provider, me, accepted, rotated, ended) = tokio::join!(
+    let name = PersonName::parse("Ana").unwrap();
+
+    let (current, signed, by_provider, me, details, accepted, rotated, ended) = tokio::join!(
         consents.current(),
         accounts.sign_up_or_in(&address, &consent, token(1), at(0)),
         accounts.sign_in_with_provider(&ana, &consent, token(1), at(0)),
         accounts.me(user),
+        accounts.set_details(user, &name, None),
         accounts.accept(user, &consent, at(0)),
         sessions.rotate(token(1), token(2), at(0), LIFETIMES),
         sessions.end(token(1), at(0)),
@@ -1075,6 +1223,7 @@ async fn a_database_out_of_reach_is_an_outage_for_every_step() {
         signed.unwrap_err().code(),
         by_provider.unwrap_err().code(),
         me.unwrap_err().code(),
+        details.unwrap_err().code(),
         accepted.unwrap_err().code(),
         rotated.unwrap_err().code(),
         ended.unwrap_err().code(),
@@ -1083,7 +1232,7 @@ async fn a_database_out_of_reach_is_an_outage_for_every_step() {
         registered.unwrap_err().code(),
         by_passkey.unwrap_err().code(),
     ];
-    assert_eq!(codes, ["IDENTITY_UNAVAILABLE"; 11]);
+    assert_eq!(codes, ["IDENTITY_UNAVAILABLE"; 12]);
 }
 
 #[tokio::test]

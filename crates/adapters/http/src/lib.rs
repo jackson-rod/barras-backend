@@ -174,6 +174,7 @@ mod openapi;
 mod realtime;
 mod router;
 mod server;
+mod settings;
 #[cfg(any(test, feature = "testing"))]
 pub mod testing;
 #[cfg(test)]
@@ -198,3 +199,4 @@ pub use openapi::{COMMON_ERROR_CODES, canonical_json, metadata_problems};
 pub use realtime::{CloseCode, RealtimeChannel, RealtimeDescription};
 pub use router::{Access, ApiRouter};
 pub use server::{Listener, ServeError, bind, serve_api, serve_internal};
+pub use settings::{SettingsUseCases, settings_routes};

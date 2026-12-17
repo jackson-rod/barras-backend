@@ -25,7 +25,12 @@ impl Role {
     /// granted to no role until its stage names it here.
     pub const fn permissions(self) -> &'static [Permission] {
         match self {
-            Self::Trader => &[Permission::AccountRead, Permission::AccountWrite],
+            Self::Trader => &[
+                Permission::AccountRead,
+                Permission::AccountWrite,
+                Permission::SettingsRead,
+                Permission::SettingsWrite,
+            ],
         }
     }
 
@@ -360,10 +365,15 @@ mod tests {
     }
 
     #[test]
-    fn a_trader_is_granted_reading_and_writing_their_account() {
+    fn a_trader_is_granted_reading_and_writing_their_account_and_their_settings() {
         assert_eq!(
             Role::Trader.permissions(),
-            [Permission::AccountRead, Permission::AccountWrite]
+            [
+                Permission::AccountRead,
+                Permission::AccountWrite,
+                Permission::SettingsRead,
+                Permission::SettingsWrite,
+            ]
         );
     }
 }

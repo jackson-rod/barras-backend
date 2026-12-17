@@ -12,6 +12,8 @@ pub struct Currency([u8; 3]);
 impl Currency {
     pub const COP: Self = Self(*b"COP");
     pub const USD: Self = Self(*b"USD");
+    pub const EUR: Self = Self(*b"EUR");
+    pub const VES: Self = Self(*b"VES");
 
     pub fn new(code: &str) -> Result<Self, KernelError> {
         match code.as_bytes() {
@@ -92,6 +94,8 @@ mod tests {
     fn the_constants_are_the_currencies_they_name() {
         assert_eq!(Currency::COP, Currency::new("COP").unwrap());
         assert_eq!(Currency::USD, Currency::new("USD").unwrap());
+        assert_eq!(Currency::EUR, Currency::new("EUR").unwrap());
+        assert_eq!(Currency::VES, Currency::new("VES").unwrap());
         assert_ne!(Currency::COP, Currency::USD);
     }
 

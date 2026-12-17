@@ -11,14 +11,15 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use async_trait::async_trait;
-use barras_kernel::{Clock, Entitlements, FixedClock, Role, UserId};
+use barras_kernel::{Clock, Entitlements, FixedClock, PersonName, PhoneNumber, Role, UserId};
 use thiserror::Error;
 use time::{Duration, OffsetDateTime};
 
 use crate::application::{
     AcceptConsent, GetConsent, GetMe, IssueNonce, RefreshSession, RegisterPasskey,
-    RequestEmailCode, RequestEmailCodeInput, SignInWithPasskey, SignInWithProvider, SignOut,
-    StartPasskeyRegistration, StartPasskeySignIn, VerifyEmailCode, VerifyEmailCodeInput,
+    RequestEmailCode, RequestEmailCodeInput, SetAccountDetails, SignInWithPasskey,
+    SignInWithProvider, SignOut, StartPasskeyRegistration, StartPasskeySignIn, VerifyEmailCode,
+    VerifyEmailCodeInput,
 };
 use crate::domain::account::Account;
 use crate::domain::ceremony::{Ceremony, CeremonyId, PasskeyState};
@@ -140,6 +141,8 @@ struct AccountRow {
     email: EmailAddress,
     consent: ConsentVersion,
     created_at: OffsetDateTime,
+    name: Option<PersonName>,
+    phone: Option<PhoneNumber>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -181,6 +184,8 @@ impl Rows {
                 email,
                 consent: consent.clone(),
                 created_at: now,
+                name: None,
+                phone: None,
             },
         );
         id
@@ -260,6 +265,8 @@ impl FakeDatabase {
             consent_version: row.consent.clone(),
             consent_current: row.consent == self.catalog.version(),
             created_at: row.created_at,
+            name: row.name.clone(),
+            phone: row.phone.clone(),
         })
     }
 
@@ -333,6 +340,23 @@ impl AccountStore for FakeDatabase {
     async fn me(&self, user: UserId) -> Result<Account, IdentityError> {
         self.outage.check(IdentityError::Unavailable)?;
         self.account(&lock(&self.rows), user)
+    }
+
+    async fn set_details(
+        &self,
+        user: UserId,
+        name: &PersonName,
+        phone: Option<&PhoneNumber>,
+    ) -> Result<(), IdentityError> {
+        self.outage.check(IdentityError::Unavailable)?;
+        let mut rows = lock(&self.rows);
+        let row = rows
+            .accounts
+            .get_mut(&user)
+            .ok_or_else(|| IdentityError::Unavailable(down()))?;
+        row.name = Some(name.clone());
+        row.phone = phone.cloned();
+        Ok(())
     }
 
     async fn accept(
@@ -1271,6 +1295,12 @@ impl Fakes {
             catalog: self.catalog.clone(),
             accounts: self.database.clone(),
             clock: self.clock.clone(),
+        }
+    }
+
+    pub fn set_account_details(&self) -> SetAccountDetails {
+        SetAccountDetails {
+            accounts: self.database.clone(),
         }
     }
 }

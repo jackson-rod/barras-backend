@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO barras.financial_profiles (user_id, goals, created_at, updated_at)\n                 VALUES ($1, $2, $3, $3)\n                 ON CONFLICT (user_id) DO UPDATE\n                 SET goals = excluded.goals, updated_at = excluded.updated_at",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "TextArray",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "a05224e2c8ff0f811cd32e1b3122a25e8202d8a351f3f58764cf14382daf0d7f"
+}

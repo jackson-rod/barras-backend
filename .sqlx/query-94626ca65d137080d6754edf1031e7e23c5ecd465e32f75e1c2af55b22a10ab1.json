@@ -1,0 +1,220 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT s.display_currency AS \"display_currency?\",\n                      s.onboarding_last_step AS \"onboarding_last_step?\",\n                      s.onboarding_completed_at AS \"onboarding_completed_at?\",\n                      p.cryptos AS \"cryptos?\",\n                      p.stock_interest AS \"stock_interest?\",\n                      p.institutions AS \"institutions?\",\n                      p.income_currency AS \"income_currency?\",\n                      p.net_income AS \"net_income?\",\n                      p.gross_income AS \"gross_income?\",\n                      p.fixed_expense_kinds AS \"fixed_expense_kinds?\",\n                      p.fixed_expenses_currency AS \"fixed_expenses_currency?\",\n                      p.fixed_expenses_total AS \"fixed_expenses_total?\",\n                      p.budget_plan AS \"budget_plan?\",\n                      p.spending_percent AS \"spending_percent?\",\n                      p.saving_percent AS \"saving_percent?\",\n                      p.investing_percent AS \"investing_percent?\",\n                      p.goals AS \"goals?\"\n               FROM (SELECT $1::uuid AS user_id) AS me\n               LEFT JOIN barras.user_settings AS s ON s.user_id = me.user_id\n               LEFT JOIN barras.financial_profiles AS p ON p.user_id = me.user_id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "display_currency?",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "user_settings",
+            "name": "display_currency"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "onboarding_last_step?",
+        "type_info": "Int2",
+        "origin": {
+          "Table": {
+            "table": "user_settings",
+            "name": "onboarding_last_step"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "onboarding_completed_at?",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "user_settings",
+            "name": "onboarding_completed_at"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "cryptos?",
+        "type_info": "TextArray",
+        "origin": {
+          "Table": {
+            "table": "financial_profiles",
+            "name": "cryptos"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "stock_interest?",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "financial_profiles",
+            "name": "stock_interest"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "institutions?",
+        "type_info": "TextArray",
+        "origin": {
+          "Table": {
+            "table": "financial_profiles",
+            "name": "institutions"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "income_currency?",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "financial_profiles",
+            "name": "income_currency"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "net_income?",
+        "type_info": "Numeric",
+        "origin": {
+          "Table": {
+            "table": "financial_profiles",
+            "name": "net_income"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "gross_income?",
+        "type_info": "Numeric",
+        "origin": {
+          "Table": {
+            "table": "financial_profiles",
+            "name": "gross_income"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "fixed_expense_kinds?",
+        "type_info": "TextArray",
+        "origin": {
+          "Table": {
+            "table": "financial_profiles",
+            "name": "fixed_expense_kinds"
+          }
+        }
+      },
+      {
+        "ordinal": 10,
+        "name": "fixed_expenses_currency?",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "financial_profiles",
+            "name": "fixed_expenses_currency"
+          }
+        }
+      },
+      {
+        "ordinal": 11,
+        "name": "fixed_expenses_total?",
+        "type_info": "Numeric",
+        "origin": {
+          "Table": {
+            "table": "financial_profiles",
+            "name": "fixed_expenses_total"
+          }
+        }
+      },
+      {
+        "ordinal": 12,
+        "name": "budget_plan?",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "financial_profiles",
+            "name": "budget_plan"
+          }
+        }
+      },
+      {
+        "ordinal": 13,
+        "name": "spending_percent?",
+        "type_info": "Int2",
+        "origin": {
+          "Table": {
+            "table": "financial_profiles",
+            "name": "spending_percent"
+          }
+        }
+      },
+      {
+        "ordinal": 14,
+        "name": "saving_percent?",
+        "type_info": "Int2",
+        "origin": {
+          "Table": {
+            "table": "financial_profiles",
+            "name": "saving_percent"
+          }
+        }
+      },
+      {
+        "ordinal": 15,
+        "name": "investing_percent?",
+        "type_info": "Int2",
+        "origin": {
+          "Table": {
+            "table": "financial_profiles",
+            "name": "investing_percent"
+          }
+        }
+      },
+      {
+        "ordinal": 16,
+        "name": "goals?",
+        "type_info": "TextArray",
+        "origin": {
+          "Table": {
+            "table": "financial_profiles",
+            "name": "goals"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true
+    ]
+  },
+  "hash": "94626ca65d137080d6754edf1031e7e23c5ecd465e32f75e1c2af55b22a10ab1"
+}

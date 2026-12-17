@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT u.id, u.email, u.role, u.created_at,\n                  accepted.name AS \"consent_version!\",\n                  (accepted.id = latest.id) AS \"consent_current!\"\n           FROM barras.users u\n           CROSS JOIN LATERAL (\n               SELECT cv.id, cv.name\n               FROM barras.user_consents uc\n               JOIN barras.consent_versions cv ON cv.id = uc.consent_version_id\n               WHERE uc.user_id = u.id AND cv.kind = $2\n               ORDER BY cv.published_at DESC\n               LIMIT 1\n           ) accepted\n           CROSS JOIN LATERAL (\n               SELECT id FROM barras.consent_versions\n               WHERE kind = $2\n               ORDER BY published_at DESC\n               LIMIT 1\n           ) latest\n           WHERE u.id = $1",
+  "query": "SELECT u.id, u.email, u.role, u.created_at, u.name, u.phone,\n                  accepted.name AS \"consent_version!\",\n                  (accepted.id = latest.id) AS \"consent_current!\"\n           FROM barras.users u\n           CROSS JOIN LATERAL (\n               SELECT cv.id, cv.name\n               FROM barras.user_consents uc\n               JOIN barras.consent_versions cv ON cv.id = uc.consent_version_id\n               WHERE uc.user_id = u.id AND cv.kind = $2\n               ORDER BY cv.published_at DESC\n               LIMIT 1\n           ) accepted\n           CROSS JOIN LATERAL (\n               SELECT id FROM barras.consent_versions\n               WHERE kind = $2\n               ORDER BY published_at DESC\n               LIMIT 1\n           ) latest\n           WHERE u.id = $1",
   "describe": {
     "columns": [
       {
@@ -49,6 +49,28 @@
       },
       {
         "ordinal": 4,
+        "name": "name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "users",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "phone",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "users",
+            "name": "phone"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
         "name": "consent_version!",
         "type_info": "Text",
         "origin": {
@@ -59,7 +81,7 @@
         }
       },
       {
-        "ordinal": 5,
+        "ordinal": 7,
         "name": "consent_current!",
         "type_info": "Bool",
         "origin": "Expression"
@@ -76,9 +98,11 @@
       false,
       false,
       false,
+      true,
+      true,
       false,
       null
     ]
   },
-  "hash": "027cabe76381074036deabcfb007b8575c92ac1e80f39f5a030c68fbd5d07863"
+  "hash": "3b5f4b1c696afa9690023be11285c8247319cfd8ac83cb7084fc21634100087e"
 }

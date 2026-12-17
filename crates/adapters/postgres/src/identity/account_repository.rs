@@ -10,7 +10,7 @@ use barras_identity::domain::errors::IdentityError;
 use barras_identity::domain::linking::{self, Linking};
 use barras_identity::domain::provider_identity::ProviderIdentity;
 use barras_identity::ports::{AccountStore, SignedUpOrIn};
-use barras_kernel::{Role, UserId};
+use barras_kernel::{PersonName, PhoneNumber, Role, UserId};
 use sqlx::{PgConnection, PgPool, Postgres, Transaction};
 use time::OffsetDateTime;
 use uuid::Uuid;
@@ -67,6 +67,29 @@ impl AccountStore for AccountRepository {
     async fn me(&self, user: UserId) -> Result<Account, IdentityError> {
         let mut connection = self.pool.acquire().await.map_err(database)?;
         read_account(&mut connection, user.as_uuid()).await
+    }
+
+    async fn set_details(
+        &self,
+        user: UserId,
+        name: &PersonName,
+        phone: Option<&PhoneNumber>,
+    ) -> Result<(), IdentityError> {
+        // One statement, so that the name and the phone number are never seen half set; `None`
+        // writes null, which clears the phone number kept.
+        let updated = sqlx::query!(
+            "UPDATE barras.users SET name = $2, phone = $3 WHERE id = $1",
+            user.as_uuid(),
+            name.as_str(),
+            phone.map(PhoneNumber::as_str),
+        )
+        .execute(&self.pool)
+        .await
+        .map_err(database)?;
+        if updated.rows_affected() == 0 {
+            return Err(StoreError::NoAccount.into());
+        }
+        Ok(())
     }
 
     async fn accept(
@@ -323,7 +346,7 @@ pub(super) async fn read_account(
 ) -> Result<Account, IdentityError> {
     let row = sqlx::query_as!(
         AccountRow,
-        r#"SELECT u.id, u.email, u.role, u.created_at,
+        r#"SELECT u.id, u.email, u.role, u.created_at, u.name, u.phone,
                   accepted.name AS "consent_version!",
                   (accepted.id = latest.id) AS "consent_current!"
            FROM barras.users u
@@ -352,12 +375,14 @@ pub(super) async fn read_account(
 }
 
 /// A row of `barras.users`, with the consent columns its read adds. It has no `Debug`, which
-/// would print the address that `EmailAddress` hides.
+/// would print the address, the name and the phone number that their types hide.
 struct AccountRow {
     id: Uuid,
     email: String,
     role: String,
     created_at: OffsetDateTime,
+    name: Option<String>,
+    phone: Option<String>,
     consent_version: String,
     consent_current: bool,
 }
@@ -369,6 +394,8 @@ impl From<Account> for AccountRow {
             email: account.email.as_str().to_owned(),
             role: account.role.code().to_owned(),
             created_at: account.created_at,
+            name: account.name.map(|name| name.as_str().to_owned()),
+            phone: account.phone.map(|phone| phone.as_str().to_owned()),
             consent_version: account.consent_version.as_str().to_owned(),
             consent_current: account.consent_current,
         }
@@ -388,6 +415,16 @@ impl TryFrom<AccountRow> for Account {
                 .map_err(|_| unreadable())?,
             consent_current: row.consent_current,
             created_at: row.created_at,
+            name: row
+                .name
+                .map(|name| PersonName::parse(&name))
+                .transpose()
+                .map_err(|_| unreadable())?,
+            phone: row
+                .phone
+                .map(|phone| PhoneNumber::parse(&phone))
+                .transpose()
+                .map_err(|_| unreadable())?,
         })
     }
 }
@@ -406,6 +443,8 @@ mod tests {
             consent_version: ConsentVersion::parse("draft-1").unwrap(),
             consent_current: true,
             created_at: OffsetDateTime::from_unix_timestamp(1_800_000_000).unwrap(),
+            name: Some(PersonName::parse("Ana María").unwrap()),
+            phone: Some(PhoneNumber::parse("+573001234567").unwrap()),
         }
     }
 
@@ -414,15 +453,32 @@ mod tests {
         let row = AccountRow::from(account());
         assert_eq!(row.role, "trader");
         assert_eq!(row.email, "ana@example.com");
+        assert_eq!(row.name.as_deref(), Some("Ana María"));
+        assert_eq!(row.phone.as_deref(), Some("+573001234567"));
         assert_eq!(Account::try_from(row).unwrap(), account());
     }
 
     #[test]
+    fn an_account_without_a_name_or_a_phone_number_round_trips_through_its_row() {
+        let account = Account {
+            name: None,
+            phone: None,
+            ..account()
+        };
+        let row = AccountRow::from(account.clone());
+        assert_eq!((row.name.as_deref(), row.phone.as_deref()), (None, None));
+        assert_eq!(Account::try_from(row).unwrap(), account);
+    }
+
+    #[test]
     fn a_row_with_a_value_its_type_refuses_is_unreadable() {
-        let broken: [fn(&mut AccountRow); 3] = [
+        let broken: [fn(&mut AccountRow); 6] = [
             |row| row.email = "not an address".to_owned(),
             |row| row.role = "owner".to_owned(),
             |row| row.consent_version = "Draft 1".to_owned(),
+            |row| row.name = Some("a".repeat(51)),
+            |row| row.name = Some("Ana\nMaría".to_owned()),
+            |row| row.phone = Some("573001234567".to_owned()),
         ];
         for breaks in broken {
             let mut row = AccountRow::from(account());

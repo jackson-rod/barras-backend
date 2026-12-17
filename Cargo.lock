@@ -356,6 +356,7 @@ dependencies = [
  "axum",
  "barras-identity",
  "barras-kernel",
+ "barras-settings",
  "base64 0.22.1",
  "form_urlencoded",
  "garde",
@@ -364,6 +365,7 @@ dependencies = [
  "hyper",
  "hyper-util",
  "prometheus",
+ "rust_decimal",
  "serde",
  "serde_json",
  "serde_path_to_error",
@@ -402,8 +404,10 @@ dependencies = [
  "async-trait",
  "barras-identity",
  "barras-kernel",
+ "barras-settings",
  "barras-testkit",
  "log",
+ "rust_decimal",
  "serde_json",
  "sqlx",
  "time",
@@ -491,6 +495,7 @@ dependencies = [
  "barras-bootstrap",
  "barras-identity",
  "barras-kernel",
+ "barras-settings",
  "barras-testkit",
  "base64 0.22.1",
  "rlimit",
@@ -556,6 +561,19 @@ dependencies = [
  "thiserror 2.0.21",
  "time",
  "uuid",
+ "workspace-hack",
+]
+
+[[package]]
+name = "barras-settings"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "barras-kernel",
+ "rust_decimal",
+ "thiserror 2.0.21",
+ "time",
+ "tokio",
  "workspace-hack",
 ]
 
@@ -3917,6 +3935,7 @@ dependencies = [
  "log",
  "memchr",
  "percent-encoding",
+ "rust_decimal",
  "rustls",
  "rustls-native-certs",
  "serde",
@@ -3989,6 +4008,7 @@ dependencies = [
  "generic-array",
  "log",
  "percent-encoding",
+ "rust_decimal",
  "serde",
  "sha1 0.11.0",
  "sha2 0.11.1",
@@ -4023,6 +4043,7 @@ dependencies = [
  "md-5",
  "memchr",
  "rand 0.10.4",
+ "rust_decimal",
  "serde",
  "serde_json",
  "sha2 0.11.1",
@@ -5224,6 +5245,7 @@ dependencies = [
  "proc-macro2",
  "quote",
  "rand 0.10.4",
+ "rust_decimal",
  "rustls",
  "rustls-webpki",
  "security-framework-sys",
