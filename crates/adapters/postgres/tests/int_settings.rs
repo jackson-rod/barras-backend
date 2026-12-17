@@ -1218,7 +1218,7 @@ async fn fixed_expenses_need_their_kinds_their_currency_and_a_total_above_zero()
 }
 
 #[tokio::test]
-async fn a_plan_needs_its_split_in_steps_of_5_from_0_to_60_summing_to_100_a_fixed_one_its_own() {
+async fn a_plan_needs_its_split_in_steps_of_5_from_0_to_60_summing_to_100() {
     let stored = Stored::start().await;
     let user = stored.user(1).await;
     stored.profile(user).await;
@@ -1265,13 +1265,6 @@ async fn a_plan_needs_its_split_in_steps_of_5_from_0_to_60_summing_to_100_a_fixe
          saving_percent = NULL, investing_percent = NULL WHERE user_id = $1",
         "UPDATE barras.financial_profiles SET budget_plan = NULL, spending_percent = 60, \
          saving_percent = 25, investing_percent = 15 WHERE user_id = $1",
-        // A fixed plan with a split other than its own, another plan's or a custom one.
-        "UPDATE barras.financial_profiles SET budget_plan = 'saver', spending_percent = 60, \
-         saving_percent = 25, investing_percent = 15 WHERE user_id = $1",
-        "UPDATE barras.financial_profiles SET budget_plan = 'balanced', spending_percent = 55, \
-         saving_percent = 15, investing_percent = 30 WHERE user_id = $1",
-        "UPDATE barras.financial_profiles SET budget_plan = 'investor', spending_percent = 50, \
-         saving_percent = 20, investing_percent = 30 WHERE user_id = $1",
     ];
     for statement in mismatched {
         assert_eq!(
@@ -1279,6 +1272,38 @@ async fn a_plan_needs_its_split_in_steps_of_5_from_0_to_60_summing_to_100_a_fixe
             refused_by("financial_profiles_split_check"),
             "{statement}"
         );
+    }
+}
+
+#[tokio::test]
+async fn a_fixed_plan_stored_with_a_split_other_than_its_own_of_today_reads_back_as_stored() {
+    let stored = Stored::start().await;
+    let user = stored.user(1).await;
+    stored.onboarding.mark_named(user, at(0)).await.unwrap();
+    stored.profile(user).await;
+    let statement = "UPDATE barras.financial_profiles SET budget_plan = $1[1], \
+                     spending_percent = $1[2]::smallint, saving_percent = $1[3]::smallint, \
+                     investing_percent = $1[4]::smallint WHERE user_id = $2";
+
+    // As rows saved before each plan's split changed hold them: another plan's split, or one
+    // that no plan has.
+    for (plan, spending, saving, investing) in [
+        (BudgetPlan::Saver, 60, 25, 15),
+        (BudgetPlan::Balanced, 55, 15, 30),
+        (BudgetPlan::Investor, 50, 20, 30),
+    ] {
+        let shares = [spending, saving, investing].map(|share: u8| share.to_string());
+        let row = [vec![plan.code().to_owned()], shares.to_vec()].concat();
+        assert_eq!(stored.write(statement, row, user).await, None);
+
+        let read = stored.onboarding.read(user).await.unwrap().budget_plan;
+        let split = Split {
+            spending,
+            saving,
+            investing,
+        };
+        let read = read.map(|choice| (choice.plan(), choice.split()));
+        assert_eq!(read, Some((plan, split)), "{}", plan.code());
     }
 }
 

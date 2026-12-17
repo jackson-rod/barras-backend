@@ -86,7 +86,7 @@ fn refused(error: PlanChoiceError) -> ApiError {
 
 impl From<Option<PlanChoice>> for OnboardingBudgetPlan {
     fn from(choice: Option<PlanChoice>) -> Self {
-        // A fixed plan's split is the plan's own, so it travels without one: the app can send
+        // A fixed plan travels without its split, as a save sends it, so that the app can send
         // back what it read.
         let split = choice
             .filter(|choice| choice.plan().split().is_none())

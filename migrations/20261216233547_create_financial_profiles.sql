@@ -82,8 +82,8 @@ CREATE TABLE barras.financial_profiles (
     fixed_expenses_currency text NULL REFERENCES barras.currencies (code),
     fixed_expenses_total numeric(20, 2) NULL,
     -- Step 6: the budget plan, a code of `BudgetPlan`, and its split, whole percentages. A fixed
-    -- plan's own split is stored with it, so that the four come together and SQL that reads the
-    -- split needs no list of the plans.
+    -- plan's own split is stored with it, as it stood when the person chose it, so that the four
+    -- come together and SQL that reads the split needs no list of the plans.
     budget_plan text NULL CHECK (budget_plan IN ('balanced', 'saver', 'investor', 'custom')),
     spending_percent smallint NULL,
     saving_percent smallint NULL,
@@ -121,9 +121,10 @@ CREATE TABLE barras.financial_profiles (
             AND fixed_expenses_total IS NOT NULL AND fixed_expenses_total > 0
         )
     ),
-    -- `PlanChoice::new`: no plan at all, or a plan with its three shares, each a multiple of 5 from
-    -- 0 to 60, that add up to 100, a fixed plan's those of `BudgetPlan::split`. Named, since it
-    -- spans four columns.
+    -- `PlanChoice::read`: no plan at all, or a plan with its three shares, each a multiple of 5 from
+    -- 0 to 60, that add up to 100, whatever the plan. A fixed plan's split is kept as it stood when
+    -- the person chose it, and outlives a later change of the plan's, so it is not tied to the
+    -- plan's split of today. Named, since it spans four columns.
     CONSTRAINT financial_profiles_split_check CHECK (
         (
             budget_plan IS NULL AND spending_percent IS NULL AND saving_percent IS NULL
@@ -136,12 +137,6 @@ CREATE TABLE barras.financial_profiles (
             AND saving_percent BETWEEN 0 AND 60 AND saving_percent % 5 = 0
             AND investing_percent BETWEEN 0 AND 60 AND investing_percent % 5 = 0
             AND spending_percent + saving_percent + investing_percent = 100
-            AND (
-                budget_plan = 'custom'
-                OR (budget_plan, spending_percent, saving_percent, investing_percent) IN (
-                    ('balanced', 60, 25, 15), ('saver', 55, 35, 10), ('investor', 55, 15, 30)
-                )
-            )
         )
     )
 );

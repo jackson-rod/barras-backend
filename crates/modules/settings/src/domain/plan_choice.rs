@@ -40,8 +40,8 @@ pub enum PlanChoiceError {
     NotWhole,
 }
 
-/// A plan a person picked, with its split: a fixed plan's own, or the person's for `custom`,
-/// so that the database holds the four together.
+/// A plan a person picked, with its split: the person's for `custom`, and for a fixed plan the
+/// plan's own as it stood when they saved it, so that the database holds the four together.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PlanChoice {
     plan: BudgetPlan,
@@ -67,6 +67,19 @@ impl PlanChoice {
             }
             None => custom_split(shares)?,
         };
+        Ok(Self { plan, split })
+    }
+
+    /// Reads a stored choice with the split it was stored with, whatever the plan, held to the
+    /// split rule alone: only a save is held to a fixed plan's split of today, so a later change
+    /// of a plan's split does not rewrite what the person chose (BAR-96 spec §3.5).
+    pub fn read(
+        plan: BudgetPlan,
+        spending: Option<u8>,
+        saving: Option<u8>,
+        investing: Option<u8>,
+    ) -> Result<Self, PlanChoiceError> {
+        let split = custom_split([spending, saving, investing])?;
         Ok(Self { plan, split })
     }
 
@@ -186,6 +199,61 @@ mod tests {
         };
         assert_eq!((choice.plan(), choice.split()), (BudgetPlan::Custom, split));
         assert!(custom(60, 40, 0).is_ok(), "0 is a step");
+    }
+
+    #[test]
+    fn a_stored_fixed_plan_reads_with_the_split_it_was_stored_with_not_the_plan_s_of_today() {
+        let choice = PlanChoice::read(BudgetPlan::Saver, Some(60), Some(25), Some(15)).unwrap();
+        let stored = Split {
+            spending: 60,
+            saving: 25,
+            investing: 15,
+        };
+        assert_eq!((choice.plan(), choice.split()), (BudgetPlan::Saver, stored));
+    }
+
+    #[test]
+    fn a_stored_choice_with_a_plan_s_own_split_reads_as_its_save() {
+        for plan in [
+            BudgetPlan::Balanced,
+            BudgetPlan::Saver,
+            BudgetPlan::Investor,
+        ] {
+            let split = plan.split().unwrap();
+            let shares = (
+                Some(split.spending),
+                Some(split.saving),
+                Some(split.investing),
+            );
+            let read = PlanChoice::read(plan, shares.0, shares.1, shares.2);
+            assert_eq!(read, PlanChoice::new(plan, None, None, None));
+        }
+        let custom = PlanChoice::read(BudgetPlan::Custom, Some(60), Some(40), Some(0));
+        assert_eq!(
+            custom,
+            PlanChoice::new(BudgetPlan::Custom, Some(60), Some(40), Some(0))
+        );
+    }
+
+    #[test]
+    fn a_stored_choice_is_held_to_the_split_rule_whatever_its_plan() {
+        let spending = Shares {
+            spending: true,
+            saving: false,
+            investing: false,
+        };
+        assert_eq!(
+            PlanChoice::read(BudgetPlan::Balanced, None, Some(50), Some(50)),
+            Err(PlanChoiceError::ShareMissing(spending))
+        );
+        assert_eq!(
+            PlanChoice::read(BudgetPlan::Saver, Some(65), Some(25), Some(10)),
+            Err(PlanChoiceError::NotAStep(spending))
+        );
+        assert_eq!(
+            PlanChoice::read(BudgetPlan::Investor, Some(55), Some(15), Some(35)),
+            Err(PlanChoiceError::NotWhole)
+        );
     }
 
     #[test]

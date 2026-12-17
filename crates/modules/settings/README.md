@@ -71,7 +71,9 @@ on a `FixedClock` at the Unix epoch.
   ISO 4217's, so they are a list, not a catalog.
 - The answers to steps 2 to 7, `StepAnswer`: `Picks`, codes without repeats; `Goals`, one to
   four; `Income`, `FixedExpenses` and `PlanChoice`, whose split is a fixed plan's own or the
-  person's, in shares of 5 from 0 to 60 that add up to 100.
+  person's, in shares of 5 from 0 to 60 that add up to 100. `PlanChoice::new` holds a save to a
+  fixed plan's split of today; `PlanChoice::read` reads a stored choice with the split it was
+  stored with, whatever the plan, so a later change of a plan's split rewrites no answer.
 - `Progress`, the highest step saved and the time onboarding was finished, which `advance` and
   `complete` move: every step waits for the name, the step never moves back, and a second finish
   keeps the first time.

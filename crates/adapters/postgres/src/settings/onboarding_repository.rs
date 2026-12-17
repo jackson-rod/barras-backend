@@ -543,8 +543,8 @@ fn fixed_expenses(
     }
 }
 
-/// A fixed plan reads as the plan alone, as a save sends it: `PlanChoice` takes no split with
-/// one, so the split stored beside it, the plan's own when it was saved, is not read back.
+/// A plan reads back with the split stored beside it, whatever the plan: a fixed plan's is the
+/// plan's own when it was saved, which a later change of the plan's split does not rewrite.
 fn plan_choice(
     plan: Option<&str>,
     [spending, saving, investing]: [Option<i16>; 3],
@@ -564,16 +564,15 @@ fn plan_choice(
             .transpose()
             .map_err(|_| unreadable(PROFILES))
     };
-    let choice = match plan.split() {
-        Some(_) => PlanChoice::new(plan, None, None, None),
-        None => PlanChoice::new(plan, share(spending)?, share(saving)?, share(investing)?),
-    };
-    choice.map(Some).map_err(|_| unreadable(PROFILES))
+    PlanChoice::read(plan, share(spending)?, share(saving)?, share(investing)?)
+        .map(Some)
+        .map_err(|_| unreadable(PROFILES))
 }
 
 #[cfg(test)]
 mod tests {
     use barras_kernel::AppError;
+    use barras_settings::domain::budget_plan::Split;
     use barras_settings::domain::crypto::Crypto;
     use barras_settings::domain::expense_kind::ExpenseKind;
     use barras_settings::domain::goal::Goal;
@@ -771,7 +770,7 @@ mod tests {
     }
 
     #[test]
-    fn a_fixed_plan_is_stored_with_its_split_and_reads_as_its_own_whatever_split_its_row_holds() {
+    fn a_fixed_plan_is_stored_with_its_split_and_reads_back_with_the_split_its_row_holds() {
         let saver = PlanChoice::new(BudgetPlan::Saver, None, None, None).unwrap();
         let mut row = OnboardingRow::from(Onboarding {
             budget_plan: Some(saver),
@@ -784,10 +783,17 @@ mod tests {
         );
         assert_eq!(split, (Some(55), Some(35), Some(10)));
 
+        // As a row saved before the plan's split changed holds it.
         row.spending_percent = Some(60);
         row.saving_percent = Some(25);
         row.investing_percent = Some(15);
-        assert_eq!(Onboarding::try_from(row).unwrap().budget_plan, Some(saver));
+        let read = Onboarding::try_from(row).unwrap().budget_plan.unwrap();
+        let stored = Split {
+            spending: 60,
+            saving: 25,
+            investing: 15,
+        };
+        assert_eq!((read.plan(), read.split()), (BudgetPlan::Saver, stored));
     }
 
     fn texts(codes: &[&str]) -> Option<Vec<String>> {
