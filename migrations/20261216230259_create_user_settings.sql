@@ -16,10 +16,19 @@ CREATE TABLE barras.user_settings (
     -- When the person finished onboarding; null until then.
     onboarding_completed_at timestamptz NULL,
     -- The first-visit tours seen, in the order they were marked: the codes of `Tour` (ADR-0042),
-    -- for the reason `language` gives. A tour is held once, which the repository's write keeps,
-    -- not this.
+    -- for the reason `language` gives; `<@` also refuses a null in the list. It is one-dimensional
+    -- from index 1, or empty, whose dimensions are null, since the mapper reads that list alone,
+    -- and a row the table takes must read: one that did not would answer 503 to its person's
+    -- every read of their settings. A tour is held once, which the repository's write keeps, not
+    -- this: the mapper reads a repeat as it reads any list.
     tours_seen text[] NOT NULL DEFAULT '{}'
-        CHECK (tours_seen <@ ARRAY['home', 'markets', 'indicators', 'news', 'capital', 'goals']),
+        CHECK (
+            tours_seen <@ ARRAY['home', 'markets', 'indicators', 'news', 'capital', 'goals']
+            AND (
+                array_ndims(tours_seen) IS NULL
+                OR (array_ndims(tours_seen) = 1 AND array_lower(tours_seen, 1) = 1)
+            )
+        ),
     created_at timestamptz NOT NULL,
     updated_at timestamptz NOT NULL,
     -- Every step waits for the name, step 1, and so does the finish (`Progress::new`). Named,

@@ -484,6 +484,34 @@ async fn a_tour_list_holding_a_null_is_refused() {
 }
 
 #[tokio::test]
+async fn a_tour_list_of_another_shape_is_refused() {
+    let stored = Stored::start().await;
+    let user = stored.user(1).await;
+    stored.row(user).await;
+    // The value is the list as Postgres writes it, so that a shape no bound list takes can be
+    // written: two dimensions, or a first index other than 1. The mapper reads a list of one
+    // dimension from index 1 alone.
+    let statement =
+        "UPDATE barras.user_settings SET tours_seen = $1::text::text[] WHERE user_id = $2";
+
+    for list in [
+        "{{home},{markets}}",
+        "{{home,markets}}",
+        "[0:0]={home}",
+        "[2:3]={home,markets}",
+    ] {
+        assert_eq!(
+            stored.write(statement, list, user).await,
+            refused_by("user_settings_tours_seen_check"),
+            "{list}"
+        );
+    }
+    for list in ["{}", "{home,markets}"] {
+        assert_eq!(stored.write(statement, list, user).await, None, "{list}");
+    }
+}
+
+#[tokio::test]
 async fn a_display_currency_off_the_list_and_a_code_not_iso_s_are_refused() {
     let stored = Stored::start().await;
     let user = stored.user(1).await;
