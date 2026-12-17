@@ -89,17 +89,11 @@ Store events, handled idempotently. Columns are defined in this module's spec.
 
 ## capital
 
-### banks
-
-The catalog of banks. Columns are defined in this module's spec.
-
-### exchanges
-
-The catalog of exchanges. Columns are defined in this module's spec.
+The [BAR-22 spec](../specs/BAR-22-home.md) §3.20 settles these tables, but `categories`, `transactions` and `receipts`, which wait for the Capital stage. Each list of fixed codes is a CHECK on its column ([ADR-0042](../adr/0042-fixed-codes-for-the-lists-a-person-picks-from.md)); every amount is in its own currency ([ADR-0043](../adr/0043-valuation-conversion-and-rounding-of-money.md)). No table holds banks, exchanges or classes: their codes are the kernel's and capital's. Every row goes with its user.
 
 ### accounts
 
-Where money is held. Columns are defined in this module's spec.
+Where a person holds money: its name, its kind (`bank`, `exchange`, `broker` or `cash`), its institution, empty for `cash` alone, its currency, fixed, and its balance, which the person sets, of 0 or more. Archived when its balance is 0, and then read by no route.
 
 ### categories
 
@@ -111,15 +105,15 @@ Income and expense records. Columns are defined in this module's spec.
 
 ### investments
 
-The user's investments. Columns are defined in this module's spec.
+A person's investment: its name, its class (`crypto`, `stocks` or `bank`), its institution, its currency, fixed, and the three figures its movements give it, recomputed with each: the quantity, the last price, and the value, the quantity times the last price, rounded to the cent. Archived when its quantity is 0.
 
 ### investment_movements
 
-The movements of each investment. Columns are defined in this module's spec.
+The dated events of an investment: a buy, a sale, a price update, a dividend, a deposit, a withdrawal or interest, each with the quantity, the unit price or the amount its kind carries, which a CHECK holds. Never edited; one recorded by mistake is deleted.
 
 ### capital_snapshots
 
-One row per user per day, with the total and per class, written by a daily job. Columns are defined in this module's spec.
+A person's capital at the end of a Bogotá day: one row per class and currency they held, with the sum in that currency, written the next night by the job `capital_snapshots`. Kept; a missed day is never rebuilt.
 
 ### receipts
 
@@ -205,7 +199,7 @@ Observations of each series. Columns are defined in this module's spec.
 
 ### fx_rates
 
-Currency rates. Columns are defined in this module's spec.
+The pesos one unit of a currency other than COP is worth on a Bogotá day, with up to 6 decimals, and the source that gave it, one row per currency and day, written by the jobs `fx_trm` and `fx_pairs`. The rate in force on a day is the latest at or before it ([BAR-22 spec](../specs/BAR-22-home.md) §3.6, §3.20).
 
 ### bank_rates
 

@@ -87,7 +87,7 @@ The stage plan the owner approved changes two lines of this map: onboarding buil
 
 - **Sign-up and sign-in** have no password: the consent to the processing of personal data first, before any of it is kept or used, then Apple, Google or a code sent by email, and the offer of a passkey, which signs the user in from then on. The email code recovers an account. This design first named a password, its verification and its reset (ADR-0038).
 - **Onboarding** also leaves a short first-visit guide in each section, so the user is accompanied the first time they open Tendencias, Capital and Metas. The BAR-96 spec changes this line: the tours are those of its §3.6, and the server keeps which ones each person has seen.
-- **Home:** total capital with currency switch; its percentage change over 24 hours, 7 days or 30 days; a breakdown by class (crypto, stocks, bank) and by investment, each with its own change; latest investment activity. Total capital is the sum of the user's account balances and the current value of their investments.
+- **Home:** total capital with currency switch; its percentage change over 24 hours, 7 days or 30 days; a breakdown by class (crypto, stocks, bank) and by investment, each with its own change; latest investment activity. Total capital is the sum of the user's account balances and the current value of their investments. The BAR-22 spec changes this line: each period compares with the snapshot of the day n days before today, per class and in total; an investment's change is the change of its unit price; every account counts in the bank class (§3.10, §9 Q4).
 - **Tendencias:** instrument list with live price and change; instrument detail with bars chart, its latest news and a favourite toggle; suggestions; news feed; official figures (TRM, DANE, bank rates); chatbot (Pro).
 - **Capital:** investments by class, register an investment and its movements, register an expense or income, budgets per category. Scanning a receipt into an expense draft comes last.
 - **Metas:** create, contribute from an account, progress and time, close, achieved list.
@@ -102,11 +102,11 @@ Visual design is not part of this document. The owner supplies it; F-09 tracks i
 - **Chatbot (Pro):** explains the market, the news and the user's own numbers. It never recommends buying or selling.
 - **History (Pro):** Lite sees the last 7 days of bars; Pro sees the full history, plus trend history.
 - **Custom stock tracker (Pro):** user-made watchlists with price alerts by push notification.
-- **Banks and exchanges:** catalogs. The user picks one to say where money or an investment is held. Barras also shows the published CDT and savings rates of Bancolombia, Davivienda and Nu.
+- **Banks and exchanges:** catalogs. The user picks one to say where money or an investment is held. Barras also shows the published CDT and savings rates of Bancolombia, Davivienda and Nu. The BAR-22 spec changes this line: the banks and exchanges are the kernel's institution codes, not catalogs in tables (§3.3).
 - **Switch to Lite:** the app opens the store's subscription screen; Lite starts when the paid period ends.
-- **Change of capital:** the current value compared with the daily snapshot at the start of the chosen period.
+- **Change of capital:** the current value compared with the daily snapshot at the start of the chosen period. The BAR-22 spec changes this line: the snapshot compared is that of the day n days before today, and the change is `null` without one (§3.10).
 - **Pro trial:** offered at the end of onboarding. Its length (starting proposal: 7 days) and its mechanism (a store introductory offer or a trial granted by the server) are decided in the billing spec.
-- **Display currencies (seed list):** COP, USD, EUR, GBP, MXN, BRL and VES, the bolívar at the official rate of Venezuela's central bank (BCV), never the parallel rate. The display currency the user chose comes first on Home; its default is left to the onboarding spec (O-03). H-01 finds a source that publishes the BCV rate, ADR-0020's or another, and records a new one in an ADR (BAR-102). The BAR-96 spec changes this line: the list is the table of a migration, never a seed, its contents settled by its §9 Q1, and the default is USD (§3.7, §3.8).
+- **Display currencies (seed list):** COP, USD, EUR, GBP, MXN, BRL and VES, the bolívar at the official rate of Venezuela's central bank (BCV), never the parallel rate. The display currency the user chose comes first on Home; its default is left to the onboarding spec (O-03). H-01 finds a source that publishes the BCV rate, ADR-0020's or another, and records a new one in an ADR (BAR-102). The BAR-96 spec changes this line: the list is the table of a migration, never a seed, its contents settled by its §9 Q1, and the default is USD (§3.7, §3.8). The BAR-22 spec changes this line: BAR-21's spike decides the bolívar's source, not BAR-102, and VES stays unconverted until one is confirmed (§3.6, §9 Q8).
 
 ### Plans
 
@@ -412,7 +412,7 @@ A starting point, built from the owner's table list. Each module's spec refines 
 | identity | `users`, `user_identities` (Apple, Google, email, passkeys; never a password, ADR-0038), `sessions` (hashed refresh tokens), `email_challenges`, `roles`, `permissions`, `role_permissions` |
 | settings | `user_settings` (display currency, language, time zone, notification preferences, onboarding completed), `currencies`, `device_tokens`; changed by the BAR-96 spec §3.15: no time zone or notification preferences yet, the tours seen and onboarding's progress, and `financial_profiles` |
 | billing | `plans`, `subscriptions`, `subscription_events` (store events, idempotent) |
-| capital | `banks`, `exchanges`, `accounts` (where money is held), `categories`, `transactions` (income and expense), `investments`, `investment_movements`, `capital_snapshots` (one row per user per day, total and per class, written by a daily job), `receipts` |
+| capital | `banks`, `exchanges`, `accounts` (where money is held), `categories`, `transactions` (income and expense), `investments`, `investment_movements`, `capital_snapshots` (one row per user per day, total and per class, written by a daily job), `receipts`. The BAR-22 spec changes this row: no `banks` or `exchanges`, and a snapshot is a row per class and currency (§3.9, §3.20) |
 | budgets | `budgets` (per category and period; spending is computed from `transactions`) |
 | goals | `goals`, `goal_contributions` (each linked to the account that holds the money) |
 | markets | `instruments`, `instrument_aliases`, `market_bars` (partitioned by month), `quotes_latest`, `trends`, `trend_history`, `favorites`, `watchlists`, `watchlist_items` |
@@ -421,7 +421,7 @@ A starting point, built from the owner's table list. Each module's spec refines 
 | assistant | `assistant_conversations`, `assistant_messages` |
 | operations | `ingest_runs` |
 
-Seeds: the role `trader` and the permission catalog; the plans; the currency list; Bancolombia, Davivienda and Nu; Binance, Buda and the Colombian stock exchange; a demo user for local development. The BAR-96 spec changes this line: the role, the permission catalog and the currency list come from migrations, never seeds (ADR-0030), and the banks and exchanges wait for H-03.
+Seeds: the role `trader` and the permission catalog; the plans; the currency list; Bancolombia, Davivienda and Nu; Binance, Buda and the Colombian stock exchange; a demo user for local development. The BAR-96 spec changes this line: the role, the permission catalog and the currency list come from migrations, never seeds (ADR-0030), and the banks and exchanges wait for H-03. The BAR-22 spec changes it again: the banks and exchanges are the kernel's institution codes, never a seed or a table (§3.3).
 
 ## 9. Working rules (both repositories)
 
@@ -515,12 +515,12 @@ Repository tags: BE backend, FE frontend, DOC docs, DS design, OWN the owner.
 | O-01 | Onboarding | BE | User settings and currencies: preferences and onboarding state |
 | O-02 | Onboarding | FE | Onboarding slides, first preferences, first-visit guides per section |
 | H-01 | Home | BE | TRM and currency-rate ingestion; currency conversion |
-| H-02 | Home | DOC | Capital spec: accounts, investments, valuation, snapshots and the dashboard read model |
-| H-03 | Home | BE | Banks, exchanges and accounts |
+| H-02 | Home | DOC | Capital spec: accounts, investments, valuation, snapshots and the dashboard read model. The BAR-22 spec changes this row: it is the Home stage's spec, and the Capital stage has its own |
+| H-03 | Home | BE | Banks, exchanges and accounts. The BAR-22 spec changes this row: the banks and exchanges are institution codes, not catalogs (§3.3) |
 | H-04 | Home | BE | Investments and movements by class; valuation |
 | H-05 | Home | BE | Daily capital snapshots |
 | H-06 | Home | BE | Dashboard read model and its performance test |
-| H-07 | Home | FE | Home: capital card with currency switch, change, breakdown, latest activity, live updates |
+| H-07 | Home | FE | Home: capital card with currency switch, change, breakdown, latest activity, live updates. The BAR-22 spec changes this row: the live updates wait (§3.16) |
 | P-01 | Profile and menu | BE | Profile, sessions, password change, account deletion |
 | P-02 | Profile and menu | FE | Perfil: personalisation, plan, settings, security and privacy |
 | P-03 | Profile and menu | FE | Menú: preferences, currency, notifications, language |
