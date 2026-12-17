@@ -973,6 +973,45 @@ async fn two_saves_at_once_of_different_steps_both_land_and_the_progress_is_the_
 }
 
 #[tokio::test]
+async fn two_saves_at_once_of_one_step_both_land_and_one_answer_is_kept_whole() {
+    let stored = Stored::start().await;
+    let user = stored.user(1).await;
+    stored.onboarding.mark_named(user, at(0)).await.unwrap();
+    let [_, _, first, ..] = answers();
+    // Every field differs from the first's, so that a mix of the two would show.
+    let second = StepAnswer::Income(Some(
+        Income::new(Currency::USD, cents(150_000), Some(cents(210_000))).unwrap(),
+    ));
+
+    // The test holds the person's row, so that both saves wait for it, each on a connection of
+    // its own, and are under way at once. It lets go once both wait.
+    let mut holder = stored.connect().await;
+    let mut held = holder.begin().await.unwrap();
+    sqlx::query("SELECT 1 FROM barras.user_settings WHERE user_id = $1 FOR UPDATE")
+        .bind(user.as_uuid())
+        .execute(&mut *held)
+        .await
+        .unwrap();
+    let release = async {
+        stored.waiting_for_a_lock(2).await;
+        held.commit().await.unwrap();
+    };
+
+    let (one, other, ()) = tokio::join!(
+        stored.onboarding.save_step(user, first.clone(), at(1)),
+        stored.onboarding.save_step(user, second.clone(), at(1)),
+        release,
+    );
+
+    let four = Progress::new(4, None).unwrap();
+    assert_eq!((one.unwrap(), other.unwrap()), (four, four));
+    let read = stored.onboarding.read(user).await.unwrap();
+    // Either may take the lock first; the later's answer is the one kept.
+    let kept = [answered(4, &[first]), answered(4, &[second])];
+    assert!(kept.contains(&read), "the income is one answer whole");
+}
+
+#[tokio::test]
 async fn naming_makes_the_row_at_the_time_given_and_moves_no_one_back() {
     let stored = Stored::start().await;
     let user = stored.user(1).await;
