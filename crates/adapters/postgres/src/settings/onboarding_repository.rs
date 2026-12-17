@@ -818,6 +818,21 @@ mod tests {
         assert_eq!((read.plan(), read.split()), (BudgetPlan::Saver, stored));
     }
 
+    #[test]
+    fn no_plan_with_one_share_stored_is_unreadable() {
+        for shares in [
+            [Some(40), None, None],
+            [None, Some(40), None],
+            [None, None, Some(40)],
+        ] {
+            let read = plan_choice(None, shares);
+            assert!(
+                matches!(read, Err(StoreError::Unreadable { table: PROFILES })),
+                "{shares:?}"
+            );
+        }
+    }
+
     fn texts(codes: &[&str]) -> Option<Vec<String>> {
         Some(codes.iter().map(|code| (*code).to_owned()).collect())
     }

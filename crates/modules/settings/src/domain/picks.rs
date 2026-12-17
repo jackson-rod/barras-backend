@@ -19,7 +19,10 @@ pub enum PicksError {
 impl<T: PartialEq> Picks<T> {
     pub fn new(picks: Vec<T>) -> Result<Self, PicksError> {
         // Quadratic, but a list without repeats is no longer than its catalog.
-        let repeated = (1..picks.len()).find(|&index| picks[..index].contains(&picks[index]));
+        let repeated = picks
+            .iter()
+            .enumerate()
+            .position(|(index, pick)| picks[..index].contains(pick));
         match repeated {
             Some(index) => Err(PicksError::Repeated { index }),
             None => Ok(Self(picks)),

@@ -156,6 +156,38 @@ mod tests {
         );
     }
 
+    /// Each share alone, in the order spending, saving, investing.
+    const EACH_SHARE_ALONE: [Shares; 3] = [
+        Shares {
+            spending: true,
+            saving: false,
+            investing: false,
+        },
+        Shares {
+            spending: false,
+            saving: true,
+            investing: false,
+        },
+        Shares {
+            spending: false,
+            saving: false,
+            investing: true,
+        },
+    ];
+
+    #[test]
+    fn a_fixed_plan_with_one_share_names_that_share() {
+        let sent = [
+            (Some(10), None, None),
+            (None, Some(10), None),
+            (None, None, Some(10)),
+        ];
+        for ((spending, saving, investing), share) in sent.into_iter().zip(EACH_SHARE_ALONE) {
+            let choice = PlanChoice::new(BudgetPlan::Balanced, spending, saving, investing);
+            assert_eq!(choice, Err(PlanChoiceError::SplitWithFixedPlan(share)));
+        }
+    }
+
     #[test]
     fn a_custom_plan_names_each_share_it_lacks() {
         let choice = PlanChoice::new(BudgetPlan::Custom, Some(60), None, None);
@@ -174,13 +206,13 @@ mod tests {
     }
 
     #[test]
-    fn a_share_over_60_is_refused() {
-        let spending = Shares {
-            spending: true,
-            saving: false,
-            investing: false,
-        };
-        assert_eq!(custom(65, 20, 15), Err(PlanChoiceError::NotAStep(spending)));
+    fn a_share_over_60_alone_is_refused_and_named() {
+        // Each adds up to 100, so that only the steps refuse it.
+        let splits = [(65, 20, 15), (15, 65, 20), (20, 15, 65)];
+        for ((spending, saving, investing), share) in splits.into_iter().zip(EACH_SHARE_ALONE) {
+            let choice = custom(spending, saving, investing);
+            assert_eq!(choice, Err(PlanChoiceError::NotAStep(share)));
+        }
     }
 
     #[test]
