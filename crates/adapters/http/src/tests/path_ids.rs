@@ -1,7 +1,10 @@
 //! `PathIds` (BAR-22 spec §3.15; BAR-23 plan R2, S6): a path's ids are read in the one spelling
-//! every id prints, and any other segment, or a count other than the handler's, answers the
-//! common 404 that a path naming nothing answers.
+//! every id prints, and any other segment answers the common 404 that a path naming nothing
+//! answers; a count other than the handler's, a mistake of the app, answers 500.
 
+use axum::extract::FromRequestParts;
+use axum::http::Request;
+use axum::response::IntoResponse;
 use serde::Serialize;
 use utoipa::ToSchema;
 use utoipa_axum::routes;
@@ -91,8 +94,19 @@ async fn a_segment_in_another_spelling_or_no_id_names_no_route() {
 }
 
 #[tokio::test]
-async fn a_path_with_another_count_of_ids_names_no_route() {
+async fn a_route_template_with_another_count_of_ids_is_a_mistake_of_the_app() {
     let response = client().get(&format!("/api/v1/singles/{FIRST}")).await;
 
-    assert_error(&response, 404, "ROUTE_NOT_FOUND");
+    assert_error(&response, 500, "INTERNAL_ERROR");
+}
+
+#[tokio::test]
+async fn a_request_no_route_matched_is_a_mistake_of_the_app() {
+    let (mut parts, ()) = Request::new(()).into_parts();
+
+    let rejection = PathIds::<1>::from_request_parts(&mut parts, &())
+        .await
+        .unwrap_err();
+
+    assert_eq!(rejection.into_response().status(), 500);
 }

@@ -299,6 +299,8 @@ async fn a_name_and_a_balance_are_judged_by_their_rules() {
         ("name", json!("   ")),
         ("balance", json!("1.001")),
         ("balance", json!("-0.01")),
+        ("balance", json!("-0")),
+        ("balance", json!("-0.00")),
         ("balance", json!("1e3")),
         ("balance", json!("")),
     ] {
