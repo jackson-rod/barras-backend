@@ -68,7 +68,7 @@ The Source column names where each meaning comes from: an ADR, a section of the 
 
 | Term | Meaning | Source |
 | --- | --- | --- |
-| account | Where the user holds money, of the kind bank, exchange, broker or cash, at an institution, in one currency, with a balance the user sets by hand; balances count toward capital in the class bank, and a goal's contributions come from an account. | [design §2, §4, §8](specs/2026-11-15-barras-foundation-design.md), [BAR-22 spec](specs/BAR-22-home.md) §3.4, [schema: capital](schema/barras-schema.md) |
+| account | Where the user holds money, of the kind bank, exchange, broker or cash, at an institution, in one currency, with a balance the user sets by hand, and archived, out of every list and total, only once that balance is 0; balances count toward capital in the class bank, and a goal's contributions come from an account. | [design §2, §4, §8](specs/2026-11-15-barras-foundation-design.md), [BAR-22 spec](specs/BAR-22-home.md) §3.4, [schema: capital](schema/barras-schema.md) |
 | bank | An institution of the group of banks, such as Bancolombia or Davivienda: a fixed code of the kernel's institution list, not a table. Also an account's kind and an investment's class. | [BAR-96 spec §3.6](specs/BAR-96-onboarding-and-financial-profile.md), [BAR-22 spec](specs/BAR-22-home.md) §3.3 |
 | baseline day | The day whose snapshot a change compares with: the day n days before today, for the period of n days. | [BAR-22 spec](specs/BAR-22-home.md) §3.10 |
 | budget | A budget for one category and one period: the user creates it and follows its progress, and its spending is computed from the income and expense records. | [design §4, §11](specs/2026-11-15-barras-foundation-design.md), [schema: budgets](schema/barras-schema.md) |
