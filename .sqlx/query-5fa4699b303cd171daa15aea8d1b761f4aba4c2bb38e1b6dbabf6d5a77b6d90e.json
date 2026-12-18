@@ -1,0 +1,65 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT currency, valid_on, cop_per_unit, source\n             FROM barras.fx_rates\n             WHERE currency = $1 AND valid_on = $2",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "currency",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "fx_rates",
+            "name": "currency"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "valid_on",
+        "type_info": "Date",
+        "origin": {
+          "Table": {
+            "table": "fx_rates",
+            "name": "valid_on"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "cop_per_unit",
+        "type_info": "Numeric",
+        "origin": {
+          "Table": {
+            "table": "fx_rates",
+            "name": "cop_per_unit"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "source",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "fx_rates",
+            "name": "source"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Date"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "5fa4699b303cd171daa15aea8d1b761f4aba4c2bb38e1b6dbabf6d5a77b6d90e"
+}

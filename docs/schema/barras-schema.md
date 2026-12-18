@@ -199,7 +199,7 @@ Observations of each series. Columns are defined in this module's spec.
 
 ### fx_rates
 
-The pesos one unit of a currency other than COP is worth on a Bogotá day, with up to 6 decimals, and the source that gave it, one row per currency and day, written by the jobs `fx_trm` and `fx_pairs`. The rate in force on a day is the latest at or before it ([BAR-22 spec](../specs/BAR-22-home.md) §3.6, §3.20).
+The pesos one unit of a currency other than COP is worth on a Bogotá day, with up to 6 decimals, and the source that gave it, one row per currency and day, written by the jobs `fx_trm` and `fx_pairs`. The rate in force on a day is the latest at or before it ([BAR-22 spec](../specs/BAR-22-home.md) §3.6, §3.20). Its columns: the currency, one the currency list holds, never COP; the day it is valid on; the pesos of one unit, above zero, in `numeric(20,6)`; the source, `datos_gov_co` or `open_er_api`; and the time it was fetched. The currency and the day are its key, which a job's upsert is keyed by and which also finds the rate in force, one step back from the day (BAR-21).
 
 ### bank_rates
 

@@ -11,14 +11,16 @@ async-trait.workspace = true
 barras-capital.workspace = true
 # The identity module's persistence ports, which its repositories implement.
 barras-identity.workspace = true
+# The indicators module's persistence port, which its repository implements.
+barras-indicators.workspace = true
 barras-kernel.workspace = true
 # The settings module's persistence ports, which its repositories implement.
 barras-settings.workspace = true
 log.workspace = true
-# The money of `financial_profiles`, `numeric` in Postgres (ADR-0008).
+# The money of `financial_profiles` and the rates of `fx_rates`, `numeric` in Postgres (ADR-0008).
 rust_decimal.workspace = true
-# `time` and `uuid` map `timestamptz` and `uuid` columns, as `ingest_runs` has; `rust_decimal`
-# maps `numeric` ones.
+# `time` and `uuid` map `timestamptz` and `uuid` columns, as `ingest_runs` has, and `time` the
+# `date` ones of `fx_rates`; `rust_decimal` maps `numeric` ones.
 sqlx = { workspace = true, features = ["rust_decimal", "time", "uuid"] }
 time.workspace = true
 # The client's own limit on the waits for the server on the connection of a job's lock.

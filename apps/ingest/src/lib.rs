@@ -3,8 +3,9 @@
 //! so the tests reach the same code as the binary.
 //!
 //! The jobs run on the runner of `barras-adapter-jobs`, whose ports are bridged to the Postgres
-//! adapter's locks and runs. The binary runs one job of its own, which prunes the old runs, and
-//! none of a source yet (BAR-6 spec §3.5); a test hands in its own through [`Dependencies`].
+//! adapter's locks and runs. The binary runs one job of its own, which prunes the old runs (BAR-6
+//! spec §3.5), and the jobs of the rates, `fx_trm` and `fx_pairs` (BAR-21 plan S9), which [`run`]
+//! hands in through [`Dependencies`], as a test hands in its own.
 
 // Taken for its features, not code; named so that cargo never reports it as an unused dependency.
 use workspace_hack as _;
@@ -12,6 +13,7 @@ use workspace_hack as _;
 pub mod cli;
 mod config;
 mod pruning;
+pub mod rates;
 mod runner;
 
 use std::error::Error;
@@ -27,13 +29,15 @@ use barras_adapter_http::{
     ServiceInfo, bind, serve_internal,
 };
 use barras_adapter_jobs::{Job, Runner, RunnerError};
-use barras_adapter_postgres::{IngestRuns, Pools};
+use barras_adapter_postgres::{IngestRuns, Pools, RateRepository};
+use barras_adapter_providers::{ProviderMetrics, UserAgent};
 use barras_bootstrap::{LoggingError, ShutdownSignal, init_logging, install_panic_hook};
+use barras_kernel::SystemClock;
 use tokio_util::sync::CancellationToken;
 
 use crate::pruning::PruneIngestRuns;
 
-pub use config::{DatabaseUrlValue, IngestConfig};
+pub use config::{DatabaseUrlValue, IngestConfig, SourceUrlValue};
 
 /// The binary as it names itself in its metrics, on its internal port and to Postgres.
 const SERVICE: ServiceInfo = ServiceInfo {
@@ -62,13 +66,14 @@ pub struct Dependencies {
     /// The pool of the jobs' database, built without connecting, so that the binary serves while
     /// Postgres is down, its readiness answering 503 (BAR-6 spec §4.5).
     pub pools: Pools,
-    /// The jobs the runner runs besides the one that prunes the old runs: none in the binary until
-    /// the first source's (spec §3.5). A test hands in its own.
+    /// The jobs the runner runs besides the one that prunes the old runs: in the binary, those of
+    /// the rates, which [`run`] wires; a test hands in its own.
     pub jobs: Vec<Arc<dyn Job>>,
 }
 
 impl Dependencies {
-    /// What the binary hands the wiring: metrics of its own, the jobs' database, and no job.
+    /// Metrics of their own, the jobs' database, and no job yet: the binary adds the rates' to
+    /// [`Dependencies::jobs`], a test its own.
     pub fn new(pools: Pools) -> Result<Self, MetricsError> {
         Ok(Self {
             metrics: Metrics::new(SERVICE)?,
@@ -128,7 +133,9 @@ pub async fn run(config: IngestConfig) -> Result<(), RunError> {
         database_url,
         config.database_pool_size,
     );
-    let dependencies = Dependencies::new(pools.clone()).map_err(RunError::Metrics)?;
+    let mut dependencies = Dependencies::new(pools.clone()).map_err(RunError::Metrics)?;
+    dependencies.jobs =
+        rates_jobs(&config, &pools, &dependencies.metrics).map_err(RunError::Providers)?;
     let served = listen(dependencies, config.internal_bind_addr).await;
     // Whatever ended the serving, so that Postgres sees each connection end rather than the
     // process vanish from under it.
@@ -144,6 +151,26 @@ pub async fn run(config: IngestConfig) -> Result<(), RunError> {
     served?;
     tracing::info!("stopped");
     Ok(())
+}
+
+/// The jobs of the rates, on the system's clock and the rates' repository on the pools (BAR-21
+/// plan S9). Their providers' metrics are registered here, once, in the app's registry, which
+/// refuses a second registration.
+fn rates_jobs(
+    config: &IngestConfig,
+    pools: &Pools,
+    metrics: &Metrics,
+) -> Result<Vec<Arc<dyn Job>>, Box<dyn Error + Send + Sync>> {
+    let provider_metrics = ProviderMetrics::register(metrics.registry())?;
+    let user_agent = UserAgent::new(SERVICE.name, SERVICE.version)?;
+    Ok(rates::jobs(
+        config.trm_url.get(),
+        config.fx_pairs_url.get(),
+        &user_agent,
+        &provider_metrics,
+        Arc::new(RateRepository::new(pools)),
+        Arc::new(SystemClock),
+    )?)
 }
 
 /// Wires the app that `dependencies` give, binds the internal address and serves it there until
@@ -242,6 +269,8 @@ pub enum RunError {
     /// The logs could not start, so the failure is in no log.
     Logs(LoggingError),
     Metrics(MetricsError),
+    /// The clients of the rates' sources could not be built, or their metrics registered.
+    Providers(Box<dyn Error + Send + Sync>),
     /// The jobs handed to the runner could not be run: a fault of the wiring.
     Runner(RunnerError),
     /// SIGTERM and SIGINT could not be listened for.
@@ -255,6 +284,7 @@ impl fmt::Display for RunError {
         match self {
             Self::Logs(error) => error.fmt(f),
             Self::Metrics(error) => error.fmt(f),
+            Self::Providers(_) => f.write_str("the rates' providers could not be built"),
             Self::Runner(error) => error.fmt(f),
             Self::Signal(_) => f.write_str("SIGTERM and SIGINT could not be listened for"),
             Self::Serve(error) => error.fmt(f),
@@ -269,6 +299,7 @@ impl Error for RunError {
         match self {
             Self::Logs(error) => error.source(),
             Self::Metrics(error) => error.source(),
+            Self::Providers(error) => Some(error.as_ref()),
             Self::Runner(error) => error.source(),
             Self::Signal(error) => Some(error),
             Self::Serve(error) => error.source(),
@@ -417,6 +448,16 @@ mod tests {
         assert_eq!(
             with_sources(&signal),
             "SIGTERM and SIGINT could not be listened for: connection reset"
+        );
+    }
+
+    #[test]
+    fn providers_that_cannot_be_built_name_the_step_and_keep_the_cause() {
+        let providers = RunError::Providers("the metrics are registered already".into());
+
+        assert_eq!(
+            with_sources(&providers),
+            "the rates' providers could not be built: the metrics are registered already"
         );
     }
 

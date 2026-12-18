@@ -43,10 +43,11 @@ mod runner;
 mod schedule;
 mod scheduled;
 
+pub use barras_kernel::BOGOTA;
 pub use job::{Feed, Job, JobError, RetryPolicy, STANDARD_DEADLINE};
 pub use ports::{HeldLock, JobLock, NewRun, PortError, RunEnd, RunLog};
 pub use runner::{Ports, Runner, RunnerError, RunnerHandle};
-pub use schedule::{BOGOTA, Schedule};
+pub use schedule::Schedule;
 
 // Taken for its features, not code; named so that cargo never reports it as an unused dependency.
 use workspace_hack as _;

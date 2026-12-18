@@ -1,0 +1,13 @@
+{
+  "origin": "Written by hand for the TRM on 2026-12-18: a 503, then the rows captured from https://www.datos.gov.co/resource/32sa-8pi3.json, asked for its 30 latest rows, on 2026-12-18.",
+  "exchanges": [
+    {
+      "request": { "method": "GET", "path": "/resource/32sa-8pi3.json", "query": "%24order=vigenciadesde+DESC&%24limit=30" },
+      "response": { "status": 503 }
+    },
+    {
+      "request": { "method": "GET", "path": "/resource/32sa-8pi3.json", "query": "%24order=vigenciadesde+DESC&%24limit=30" },
+      "response": { "status": 200, "headers": { "content-type": "application/json;charset=utf-8" }, "body": "rows.json" }
+    }
+  ]
+}

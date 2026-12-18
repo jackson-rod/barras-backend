@@ -405,6 +405,7 @@ dependencies = [
  "async-trait",
  "barras-capital",
  "barras-identity",
+ "barras-indicators",
  "barras-kernel",
  "barras-settings",
  "barras-testkit",
@@ -425,17 +426,21 @@ dependencies = [
 name = "barras-adapter-providers"
 version = "0.1.0"
 dependencies = [
+ "barras-indicators",
+ "barras-kernel",
  "barras-testkit",
  "httpdate",
  "lettre",
  "percent-encoding",
  "prometheus",
  "reqwest",
+ "rust_decimal",
  "rustls",
  "rustls-platform-verifier",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
+ "time",
  "tokio",
  "tracing",
  "url",
@@ -547,6 +552,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "barras-indicators"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "barras-kernel",
+ "rust_decimal",
+ "thiserror 2.0.21",
+ "time",
+ "tokio",
+ "workspace-hack",
+]
+
+[[package]]
 name = "barras-ingest"
 version = "0.1.0"
 dependencies = [
@@ -556,6 +574,7 @@ dependencies = [
  "barras-adapter-postgres",
  "barras-adapter-providers",
  "barras-bootstrap",
+ "barras-indicators",
  "barras-kernel",
  "barras-testkit",
  "serde_json",
@@ -563,6 +582,7 @@ dependencies = [
  "tokio",
  "tokio-util",
  "tracing",
+ "tracing-subscriber",
  "url",
  "uuid",
  "workspace-hack",

@@ -1,0 +1,21 @@
+{
+  "origin": "Written by hand for the TRM on 2026-12-18: the first two rows captured, the second broken by one member, in the order the test asks for them.",
+  "exchanges": [
+    {
+      "request": { "method": "GET", "path": "/resource/32sa-8pi3.json", "query": "%24order=vigenciadesde+DESC&%24limit=30" },
+      "response": { "status": 200, "headers": { "content-type": "application/json;charset=utf-8" }, "body": "another_unit.json" }
+    },
+    {
+      "request": { "method": "GET", "path": "/resource/32sa-8pi3.json", "query": "%24order=vigenciadesde+DESC&%24limit=30" },
+      "response": { "status": 200, "headers": { "content-type": "application/json;charset=utf-8" }, "body": "first_day_at_noon.json" }
+    },
+    {
+      "request": { "method": "GET", "path": "/resource/32sa-8pi3.json", "query": "%24order=vigenciadesde+DESC&%24limit=30" },
+      "response": { "status": 200, "headers": { "content-type": "application/json;charset=utf-8" }, "body": "last_day_at_noon.json" }
+    },
+    {
+      "request": { "method": "GET", "path": "/resource/32sa-8pi3.json", "query": "%24order=vigenciadesde+DESC&%24limit=30" },
+      "response": { "status": 200, "headers": { "content-type": "application/json;charset=utf-8" }, "body": "value_not_a_decimal.json" }
+    }
+  ]
+}

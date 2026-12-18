@@ -135,6 +135,9 @@ module "ingest" {
     LOG_LEVEL                 = "info"
     INGEST_INTERNAL_BIND_ADDR = "0.0.0.0:9081"
     INGEST_DATABASE_POOL_SIZE = "4"
+    # Where the TRM and the dollar's pairs are published, the same in every environment (BAR-21 plan R8).
+    INGEST_TRM_URL      = "https://www.datos.gov.co/resource/32sa-8pi3.json"
+    INGEST_FX_PAIRS_URL = "https://open.er-api.com/v6/latest/USD"
   }
 
   secrets = {

@@ -1,0 +1,17 @@
+{
+  "origin": "Written by hand for the rates' jobs on 2026-12-18: the dollar's pairs answering 503 to each of the client's three tries.",
+  "exchanges": [
+    {
+      "request": { "method": "GET", "path": "/v6/latest/USD" },
+      "response": { "status": 503 }
+    },
+    {
+      "request": { "method": "GET", "path": "/v6/latest/USD" },
+      "response": { "status": 503 }
+    },
+    {
+      "request": { "method": "GET", "path": "/v6/latest/USD" },
+      "response": { "status": 503 }
+    }
+  ]
+}

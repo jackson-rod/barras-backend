@@ -12,7 +12,7 @@ async-trait.workspace = true
 barras-kernel.workspace = true
 # The runner's metrics, in the registry the composition root hands in.
 prometheus.workspace = true
-# The slots of the schedules; `macros` for Bogotá's fixed offset.
+# The slots of the schedules; `macros` for the dates and times its tests write.
 time = { workspace = true, features = ["macros"] }
 # A task per job and per run, the waits for the slots, and the grace of the shutdown.
 tokio = { workspace = true, features = ["macros", "rt", "time"] }
