@@ -10,7 +10,7 @@ The spec says what BAR-21 builds:
 - the jobs `fx_trm` and `fx_pairs` of `barras-ingest` (§3.6, `:119`; §4, `:351`), and their sources' variables (§5, `:359-366`), in `.env.example` and `infra/staging/main.tf` (§4, `:355`);
 - the tests of §6 and the docs of §8 that fall to it (`:434-435`).
 
-ADR-0043 (`docs/adr/0043-valuation-conversion-and-rounding-of-money.md`, Proposed) holds the decisions: the rates go through the peso (`:17`), belong to indicators (`:18`), ADR-0013's jobs grow by two (`:25`), and a TRM that fails to arrive keeps the earlier one in force for every currency (`:32`). This plan says how: the files, the types, the order, the tests. "Refinements of the spec" says where the code or the spike made a statement of the spec incomplete, or where the plan reads it one way of two.
+ADR-0043 (`docs/adr/0043-valuation-conversion-and-rounding-of-money.md`, Accepted) holds the decisions: the rates go through the peso (`:17`), belong to indicators (`:18`), ADR-0013's jobs grow by two (`:25`), and a TRM that fails to arrive keeps the earlier one in force for every currency (`:32`). This plan says how: the files, the types, the order, the tests. "Refinements of the spec" says where the code or the spike made a statement of the spec incomplete, or where the plan reads it one way of two.
 
 BAR-21 adds one migration, `barras.fx_rates`, and two variables, `INGEST_TRM_URL` and `INGEST_FX_PAIRS_URL`. It adds no crate from crates.io: the providers adapter takes `barras-kernel`, `barras-indicators`, `rust_decimal` and `time`, which the workspace declares already.
 
@@ -37,7 +37,7 @@ The throwaway spike of §3.6 (`:118`) fetched each source on 2026-12-17 and 2026
 | 2026-10-16 | 880.1159 |
 | 2026-12-18 | 940.7704 |
 
-So VES comes from `open_er_api`, a relay of the BCV's rate, not from the BCV itself: no third variable, `INGEST_VES_URL`, and no scraping of the BCV's page (§5, `:366`). The relay can drop a currency: it suspended the Iranian rial in 2026-03. A VES that stops arriving leaves its last rate in force, and a person whose display currency has no rate sees their bolívares unconverted (§9 Q8, `:448`).
+So VES comes from `open_er_api`, a relay of the BCV's rate, not from the BCV itself: no third variable, `INGEST_VES_URL`, and no scraping of the BCV's page (§5, `:366`). The relay can drop a currency: it suspended the Iranian rial in 2026-03. A VES that stops arriving leaves its last rate in force, and a person whose display currency has no rate sees their bolívares unconverted (§9 Q8, `:450`).
 
 **The decimals.** A JSON number read as its text, through serde_json's `RawValue`, then `Decimal::from_str_exact`, or `Decimal::from_scientific` for one with an exponent, never passes through a float (ADR-0008): `0.93337`, `1e-5`, `1.5E3` and `-0.0` read exactly, and a number of more digits than `Decimal` holds is refused. With the TRM of 2026-12-18, `3459.43 ÷ 0.93337 = 3706.386535` pesos per euro and `3459.43 ÷ 940.7704 = 3.677231` pesos per bolívar.
 
