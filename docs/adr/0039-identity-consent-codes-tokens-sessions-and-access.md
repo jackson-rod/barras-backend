@@ -1,6 +1,6 @@
 # ADR-0039: Identity: the consent, the email code, the tokens, the sessions and the access
 
-Status: Proposed
+Status: Accepted
 Date: 2026-12-13
 
 ## Context
