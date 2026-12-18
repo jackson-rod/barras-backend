@@ -220,7 +220,7 @@ An account of another person, or archived, is `ACCOUNT_NOT_FOUND` (§3.15, `:257
 
 | What | Why not now | Where |
 | --- | --- | --- |
-| Indicators' `RATED` and `CROSSED` derived from the kernel's `CURRENCIES` | BAR-21's plan R10 waits for this move, and BAR-21 has no pull request yet | When BAR-21 merges, `develop` comes into this branch by a merge, its conflict in `crates/kernel/src/lib.rs` resolved, and the derivation is one commit here; merged after this branch, BAR-24 does it |
+| Indicators' `RATED` and `CROSSED` derived from the kernel's `CURRENCIES` | BAR-21's plan R10 waits for this move | Done here: BAR-21 merged first, `develop` came into this branch by a merge, and the derivation is one commit after it |
 | The demo user's investments, movements, snapshots and rates | Their tables come with investments and snapshots (§3.20, `:326`) | BAR-24, BAR-25 |
 | The class of an account in the dashboard | `AssetClass` comes with investments (`:100`) | BAR-24, BAR-26 |
 | Unarchiving and deleting an account | The Capital stage (§3.4, `:96`) | Capital stage |

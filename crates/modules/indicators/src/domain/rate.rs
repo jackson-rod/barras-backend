@@ -2,16 +2,34 @@
 //! (BAR-22 spec §3.6; BAR-21 plan S2, R10).
 
 use barras_kernel::Currency;
+use barras_kernel::currencies::CURRENCIES;
 use rust_decimal::Decimal;
 use thiserror::Error;
 use time::Date;
 
-/// The currencies Barras keeps a rate of. COP is worth 1 and has none. Indicators' own list
-/// until BAR-23 moves the currencies to the kernel, when it derives from theirs (R10).
-pub const RATED: &[Currency] = &[Currency::USD, Currency::EUR, Currency::VES];
+/// The currencies Barras keeps a rate of: each a person may pick, the kernel's `CURRENCIES`, but
+/// COP, which is worth 1 and has none (R10). That list names COP first, as the build checks.
+pub const RATED: &[Currency] = after_the_first(&CURRENCIES);
+const _: () = assert!(
+    matches!(CURRENCIES.first(), Some(&Currency::COP)),
+    "RATED leaves out the first of CURRENCIES, which must be COP"
+);
 
 /// The rated currencies crossed through the TRM: every one but USD, which is the TRM (R5).
-pub const CROSSED: &[Currency] = &[Currency::EUR, Currency::VES];
+/// `RATED` names USD first, as the build checks.
+pub const CROSSED: &[Currency] = after_the_first(RATED);
+const _: () = assert!(
+    matches!(RATED.first(), Some(&Currency::USD)),
+    "CROSSED leaves out the first of RATED, which must be USD"
+);
+
+/// A list without its first currency; an empty one stays empty.
+const fn after_the_first(list: &[Currency]) -> &[Currency] {
+    match list.split_first() {
+        Some((_, rest)) => rest,
+        None => &[],
+    }
+}
 
 /// The first value `numeric(20,6)` cannot hold: `10^14`.
 const LIMIT: i64 = 100_000_000_000_000;
@@ -179,13 +197,30 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn the_crossed_currencies_are_the_rated_ones_but_usd() {
+    fn the_rated_currencies_are_those_a_person_may_pick_but_cop() {
+        let rated: Vec<Currency> = CURRENCIES
+            .into_iter()
+            .filter(|currency| *currency != Currency::COP)
+            .collect();
+        assert_eq!(rated, RATED);
         assert_eq!(RATED, [Currency::USD, Currency::EUR, Currency::VES]);
+    }
+
+    #[test]
+    fn the_crossed_currencies_are_the_rated_ones_but_usd() {
         let crossed: Vec<Currency> = RATED
             .iter()
             .copied()
             .filter(|currency| *currency != Currency::USD)
             .collect();
         assert_eq!(crossed, CROSSED);
+        assert_eq!(CROSSED, [Currency::EUR, Currency::VES]);
+    }
+
+    #[test]
+    fn a_list_after_its_first_drops_that_one_and_an_empty_one_stays_empty() {
+        assert_eq!(after_the_first(&CURRENCIES), &CURRENCIES[1..]);
+        assert_eq!(after_the_first(&[Currency::USD]), &[] as &[Currency]);
+        assert_eq!(after_the_first(&[]), &[] as &[Currency]);
     }
 }

@@ -53,7 +53,9 @@ answers `in_force` with `in_force::pick`, records each `upsert`, and fails every
 - `rate`: `CopPerUnit`, the pesos of one unit, above 0, below 10^14, with at most 6 decimals once
   its trailing zeros are dropped; `RateSource`, `datos_gov_co` or `open_er_api`, read back from its
   code; `Rate`, a currency's `CopPerUnit` on a day and its source; `RATED`, the currencies with a
-  rate, USD, EUR and VES; `CROSSED`, those crossed through the TRM, EUR and VES.
+  rate, each of the kernel's `CURRENCIES` but COP: USD, EUR and VES; `CROSSED`, those crossed
+  through the TRM, each rated one but USD: EUR and VES. Both are taken from the lists before them,
+  whose first entries the build checks are COP and USD.
 - `trm`: `TrmPeriod`, a value and the days it covers; `days` expands the periods to one dollar rate
   per day, in day order, and leaves out a period that is reversed, covers more than `MAX_DAYS`, 10,
   has a day more than `MAX_DAYS_BACK`, 90, before the run's Bogotá day or more than `MAX_DAYS`
