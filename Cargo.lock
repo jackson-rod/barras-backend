@@ -532,6 +532,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "barras-indicators"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "barras-kernel",
+ "rust_decimal",
+ "thiserror 2.0.21",
+ "time",
+ "tokio",
+ "workspace-hack",
+]
+
+[[package]]
 name = "barras-ingest"
 version = "0.1.0"
 dependencies = [
