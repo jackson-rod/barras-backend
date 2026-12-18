@@ -1,13 +1,16 @@
 //! The module's use cases: one struct each, with one `execute`. Each holds its ports as public
 //! fields, so that the composition root builds it with a struct literal.
 
+mod check_trm_of_the_day;
 mod get_rates_in_force;
 mod store_crossed_rates;
 mod store_trm;
 
+pub use check_trm_of_the_day::CheckTrmOfTheDay;
 pub use get_rates_in_force::{GetRatesInForce, GetRatesInForceInput, GetRatesInForceOutput};
 pub use store_crossed_rates::{
-    PAIRS_MAX_AGE, StoreCrossedRates, StoreCrossedRatesInput, StoreCrossedRatesOutput,
+    PAIRS_MAX_AGE, PAIRS_MAX_AHEAD, StoreCrossedRates, StoreCrossedRatesInput,
+    StoreCrossedRatesOutput,
 };
 pub use store_trm::{StoreTrm, StoreTrmInput, StoreTrmOutput};
 

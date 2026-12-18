@@ -15,6 +15,10 @@ use crate::ports::RateStore;
 /// older than a day and a half is one the source has stopped updating (R6).
 pub const PAIRS_MAX_AGE: Duration = Duration::hours(36);
 
+/// The most a pairs' document may be dated after the run: a margin for the clocks of the source
+/// and of the run, past which the date is a mistake of the source.
+pub const PAIRS_MAX_AHEAD: Duration = Duration::minutes(5);
+
 /// The pairs' document: the time it was last updated, and the units of each currency a dollar
 /// buys.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -31,7 +35,8 @@ pub struct StoreCrossedRatesOutput {
 }
 
 /// Writes the rate of each currency of `CROSSED` on the run's Bogotá day, crossed with that
-/// day's TRM. A stale document, or a day without its TRM, writes nothing.
+/// day's TRM. A stale document, one dated ahead of the run, or a day without its TRM, writes
+/// nothing.
 pub struct StoreCrossedRates {
     pub rates: Arc<dyn RateStore>,
     pub clock: Arc<dyn Clock>,
@@ -45,6 +50,9 @@ impl StoreCrossedRates {
         let now = self.clock.now();
         if now - input.updated_at > PAIRS_MAX_AGE {
             return Err(IndicatorsError::PairsStale);
+        }
+        if input.updated_at - now > PAIRS_MAX_AHEAD {
+            return Err(IndicatorsError::PairsDatedAhead);
         }
         let run_day = bogota_date(now);
         // Only the TRM of the run's day: an older one would price the day at a rate it never had.
@@ -64,7 +72,7 @@ impl StoreCrossedRates {
 #[cfg(test)]
 mod tests {
     use async_trait::async_trait;
-    use barras_kernel::Currency;
+    use barras_kernel::{AppError, Currency};
     use time::Date;
     use time::macros::{date, datetime};
 
@@ -161,6 +169,23 @@ mod tests {
 
         fakes.store.hold(&[usd(date!(2026 - 12 - 18), "3459.43")]);
         let output = store(&fakes, RUN - PAIRS_MAX_AGE, the_spikes_pairs())
+            .await
+            .unwrap();
+        assert_eq!(output.rates.len(), 2);
+    }
+
+    #[tokio::test]
+    async fn a_document_dated_5_minutes_ahead_is_taken_and_one_a_second_later_is_refused() {
+        let fakes = fakes_at(RUN);
+
+        // No TRM is held yet: the date is judged before the store is read.
+        let ahead = RUN + PAIRS_MAX_AHEAD + Duration::SECOND;
+        let error = store(&fakes, ahead, the_spikes_pairs()).await.unwrap_err();
+        assert_eq!(error.code(), IndicatorsError::PAIRS_DATED_AHEAD);
+        assert_eq!(fakes.store.upserts(), []);
+
+        fakes.store.hold(&[usd(date!(2026 - 12 - 18), "3459.43")]);
+        let output = store(&fakes, RUN + PAIRS_MAX_AHEAD, the_spikes_pairs())
             .await
             .unwrap();
         assert_eq!(output.rates.len(), 2);

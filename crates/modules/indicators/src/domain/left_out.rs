@@ -9,6 +9,9 @@ pub enum LeftOut {
     PeriodReversed,
     /// A TRM period of more than `trm::MAX_DAYS` days.
     PeriodTooLong,
+    /// A TRM period with a day more than `trm::MAX_DAYS_BACK` days before the run's day, or more
+    /// than `trm::MAX_DAYS` after it.
+    PeriodOutOfRange,
     /// A value that is not a `CopPerUnit`: for a pair, a units per dollar of 0 or less, or a
     /// cross that rounds to 0 or reaches `10^14`.
     RateNotValid,
@@ -23,6 +26,7 @@ impl LeftOut {
         match self {
             Self::PeriodReversed => "PERIOD_REVERSED",
             Self::PeriodTooLong => "PERIOD_TOO_LONG",
+            Self::PeriodOutOfRange => "PERIOD_OUT_OF_RANGE",
             Self::RateNotValid => "RATE_NOT_VALID",
             Self::DaysInConflict => "DAYS_IN_CONFLICT",
             Self::PairMissing => "PAIR_MISSING",
@@ -39,6 +43,7 @@ mod tests {
         let codes = [
             LeftOut::PeriodReversed,
             LeftOut::PeriodTooLong,
+            LeftOut::PeriodOutOfRange,
             LeftOut::RateNotValid,
             LeftOut::DaysInConflict,
             LeftOut::PairMissing,
@@ -49,6 +54,7 @@ mod tests {
             [
                 "PERIOD_REVERSED",
                 "PERIOD_TOO_LONG",
+                "PERIOD_OUT_OF_RANGE",
                 "RATE_NOT_VALID",
                 "DAYS_IN_CONFLICT",
                 "PAIR_MISSING",

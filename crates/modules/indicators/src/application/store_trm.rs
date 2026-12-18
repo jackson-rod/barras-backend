@@ -22,7 +22,8 @@ pub struct StoreTrmOutput {
 }
 
 /// Writes the dollar's rate of every day a valid period covers, so that one run repairs a day an
-/// earlier run missed. Without a valid period over the run's Bogotá day it writes nothing.
+/// earlier run missed. Without a valid period over the run's Bogotá day it writes nothing, and
+/// answers the periods left out inside its error.
 pub struct StoreTrm {
     pub rates: Arc<dyn RateStore>,
     pub clock: Arc<dyn Clock>,
@@ -32,9 +33,9 @@ impl StoreTrm {
     pub async fn execute(&self, input: StoreTrmInput) -> Result<StoreTrmOutput, IndicatorsError> {
         let now = self.clock.now();
         let run_day = bogota_date(now);
-        let TrmDays { rates, left_out } = trm::days(&input.periods);
+        let TrmDays { rates, left_out } = trm::days(&input.periods, run_day);
         if !rates.iter().any(|rate| rate.valid_on == run_day) {
-            return Err(IndicatorsError::TrmNotPublished);
+            return Err(IndicatorsError::TrmNotPublished { left_out });
         }
         self.rates.upsert(&rates, now).await?;
         Ok(StoreTrmOutput {
@@ -46,6 +47,7 @@ impl StoreTrm {
 
 #[cfg(test)]
 mod tests {
+    use barras_kernel::AppError;
     use time::OffsetDateTime;
     use time::macros::{date, datetime};
 
@@ -129,8 +131,38 @@ mod tests {
 
         let error = store(&fakes, periods).await.unwrap_err();
 
-        assert!(matches!(error, IndicatorsError::TrmNotPublished));
+        assert_eq!(error.code(), IndicatorsError::TRM_NOT_PUBLISHED);
         assert_eq!(fakes.store.upserts(), []);
+    }
+
+    #[tokio::test]
+    async fn trm_not_published_carries_the_periods_left_out() {
+        // The run's day has a period, and it is left out: the job logs it before it fails.
+        let fakes = fakes_at(datetime!(2026-12-18 11:00 UTC));
+        let periods = vec![
+            period(date!(2026 - 12 - 18), date!(2026 - 12 - 18), "0"),
+            period(date!(2026 - 12 - 17), date!(2026 - 12 - 16), "3461.02"),
+        ];
+
+        let error = store(&fakes, periods).await.unwrap_err();
+
+        assert_eq!(error.code(), IndicatorsError::TRM_NOT_PUBLISHED);
+        let IndicatorsError::TrmNotPublished { left_out } = error else {
+            panic!("the code is TRM_NOT_PUBLISHED");
+        };
+        assert_eq!(
+            left_out,
+            [
+                LeftOutPeriod {
+                    first_day: date!(2026 - 12 - 18),
+                    reason: LeftOut::RateNotValid,
+                },
+                LeftOutPeriod {
+                    first_day: date!(2026 - 12 - 17),
+                    reason: LeftOut::PeriodReversed,
+                },
+            ]
+        );
     }
 
     #[tokio::test]
@@ -141,7 +173,7 @@ mod tests {
         let the_utc_day = period(date!(2026 - 12 - 18), date!(2026 - 12 - 18), "3459.43");
 
         let error = store(&fakes, vec![the_utc_day]).await.unwrap_err();
-        assert!(matches!(error, IndicatorsError::TrmNotPublished));
+        assert_eq!(error.code(), IndicatorsError::TRM_NOT_PUBLISHED);
 
         let output = store(&fakes, vec![the_day_before]).await.unwrap();
         assert_eq!(output.days_written, 1);

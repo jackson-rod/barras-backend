@@ -10,7 +10,7 @@ use barras_kernel::{Currency, FixedClock};
 use thiserror::Error;
 use time::{Date, OffsetDateTime};
 
-use crate::application::{GetRatesInForce, StoreCrossedRates, StoreTrm};
+use crate::application::{CheckTrmOfTheDay, GetRatesInForce, StoreCrossedRates, StoreTrm};
 use crate::domain::errors::IndicatorsError;
 use crate::domain::in_force::{self, RateInForce};
 use crate::domain::rate::Rate;
@@ -141,6 +141,13 @@ impl Fakes {
 
     pub fn store_crossed_rates(&self) -> StoreCrossedRates {
         StoreCrossedRates {
+            rates: self.store.clone(),
+            clock: self.clock.clone(),
+        }
+    }
+
+    pub fn check_trm_of_the_day(&self) -> CheckTrmOfTheDay {
+        CheckTrmOfTheDay {
             rates: self.store.clone(),
             clock: self.clock.clone(),
         }
