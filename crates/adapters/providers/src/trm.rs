@@ -31,6 +31,11 @@ pub const ATTRIBUTION: Attribution = Attribution {
     link: "https://www.datos.gov.co/d/32sa-8pi3",
 };
 
+/// The rows the provider asks for, the latest, newest first: a month of periods, whatever the job
+/// missed. It reads no more: a source that ignores `$limit` is refused, so that its rows never
+/// flood the job's warnings.
+const ROWS: usize = 30;
+
 /// A day as the dataset writes it, which must be at midnight: `2026-12-18T00:00:00.000`.
 const DAY: &[BorrowedFormatItem<'_>] = format_description!("[year]-[month]-[day]T00:00:00.000");
 
@@ -50,12 +55,12 @@ impl TrmProvider {
         metrics: &ProviderMetrics,
     ) -> Result<Self, BuildError> {
         let mut rows = source.url().clone();
-        // The 30 latest rows, newest first: a month of periods, whatever the job missed. The query
-        // is the provider's alone, so one the URL carries is dropped, never sent beside it.
+        // The query is the provider's alone, so one the URL carries is dropped, never sent beside
+        // it.
         rows.set_query(None);
         rows.query_pairs_mut()
             .append_pair("$order", "vigenciadesde DESC")
-            .append_pair("$limit", "30");
+            .append_pair("$limit", &ROWS.to_string());
         Ok(Self {
             client: ProviderClient::new(NAME, user_agent, settings, metrics)?,
             rows,
@@ -67,12 +72,12 @@ impl TrmProvider {
         ATTRIBUTION
     }
 
-    /// Reads the latest periods, newest first. A row in pesos whose days are at midnight and whose
-    /// value is an exact decimal is a period; any other makes the document
-    /// `PROVIDER_UNEXPECTED_RESPONSE`.
+    /// Reads the latest periods, newest first, at most `ROWS`. A row in pesos whose days are at
+    /// midnight and whose value is an exact decimal is a period; any other, or more rows than
+    /// `ROWS`, makes the document `PROVIDER_UNEXPECTED_RESPONSE`.
     pub async fn fetch(&self) -> Result<Vec<TrmPeriod>, ProviderError> {
-        let rows: Vec<TrmRow> = self.client.get_json(&self.rows).await?;
-        Ok(rows.into_iter().map(|TrmRow(period)| period).collect())
+        let TrmRows(periods) = self.client.get_json(&self.rows).await?;
+        Ok(periods)
     }
 }
 
@@ -99,6 +104,31 @@ struct PublishedRow {
 #[derive(Deserialize)]
 #[serde(try_from = "PublishedRow")]
 struct TrmRow(TrmPeriod);
+
+/// The rows of a document read into their periods, at most `ROWS`. A document of more is refused
+/// in the decode, inside the attempt, once its every row is read: with no place in the body.
+#[derive(Deserialize)]
+#[serde(try_from = "Vec<TrmRow>")]
+struct TrmRows(Vec<TrmPeriod>);
+
+/// A document of more rows than the provider asks for. serde_json keeps no place for it, and never
+/// this sentence.
+#[derive(Debug, Error)]
+#[error("more rows than the provider asks for")]
+struct TooManyRows;
+
+impl TryFrom<Vec<TrmRow>> for TrmRows {
+    type Error = TooManyRows;
+
+    fn try_from(rows: Vec<TrmRow>) -> Result<Self, Self::Error> {
+        if rows.len() > ROWS {
+            return Err(TooManyRows);
+        }
+        Ok(Self(
+            rows.into_iter().map(|TrmRow(period)| period).collect(),
+        ))
+    }
+}
 
 /// A row that is not a period of the TRM. serde_json keeps where it is, never this sentence.
 #[derive(Debug, Error)]

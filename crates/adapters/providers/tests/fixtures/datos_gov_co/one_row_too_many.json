@@ -1,0 +1,9 @@
+{
+  "origin": "Written by hand for the TRM on 2026-12-18 from the capture of rows.json: its 30 rows and one more, the period before its last, as a source that ignores `$limit` would send them.",
+  "exchanges": [
+    {
+      "request": { "method": "GET", "path": "/resource/32sa-8pi3.json", "query": "%24order=vigenciadesde+DESC&%24limit=30" },
+      "response": { "status": 200, "headers": { "content-type": "application/json;charset=utf-8" }, "body": "one_row_too_many_rows.json" }
+    }
+  ]
+}

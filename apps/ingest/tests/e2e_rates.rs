@@ -159,6 +159,22 @@ async fn fx_trm_with_no_period_over_its_day_fails_writing_nothing() {
 }
 
 #[tokio::test]
+async fn fx_trm_whose_days_period_is_left_out_fails_writing_nothing_and_says_so() {
+    let rates = Rates::start().await;
+    let source = source(WRITTEN, "datos_gov_co/a_period_reversed.json").await;
+
+    // The day of the reversed period, which the period of the 18th does not cover.
+    let job = rates.job("fx_trm", &source, datetime!(2026-12-17 11:00 UTC));
+    let (run, lines) = logged(job.run(CancellationToken::new())).await;
+
+    assert_eq!(run.unwrap_err().code(), "TRM_NOT_PUBLISHED");
+    assert_eq!(rates.rows(), "");
+    let warning = warning(&lines, "a TRM period was left out");
+    assert_eq!(warning["code"], "PERIOD_REVERSED");
+    assert_eq!(warning["first_day"], "2026-12-17");
+}
+
+#[tokio::test]
 async fn fx_trm_whose_source_answers_5xx_fails_writing_nothing() {
     let rates = Rates::start().await;
     let source = source(WRITTEN, "datos_gov_co/unavailable.json").await;
@@ -188,10 +204,11 @@ async fn fx_pairs_writes_each_currency_of_the_day_crossed_with_the_trm() {
 }
 
 #[tokio::test]
-async fn fx_pairs_without_the_days_trm_fails_writing_nothing() {
+async fn fx_pairs_without_the_days_trm_fails_writing_nothing_and_asking_nothing() {
     let rates = Rates::start().await;
     rates.seed_trm("2026-12-17");
-    let source = source(CAPTURED, "open_er_api/success.json").await;
+    // A recording with no exchange: a request would fail the test when the source is dropped.
+    let source = source(WRITTEN, "open_er_api/no_exchange.json").await;
 
     let job = rates.job("fx_pairs", &source, PAIRS_TIME);
 

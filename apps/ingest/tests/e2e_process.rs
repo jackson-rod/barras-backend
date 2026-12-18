@@ -85,7 +85,8 @@ fn unreachable_database() -> String {
 
 /// The binary with the values of `.env.example`, its database at `database` instead of the local
 /// one the file names, and the sources of its rates at closed ports instead of the internet: a run
-/// of `fx_trm` or `fx_pairs` fails there, and is tried again.
+/// of `fx_trm` fails there, and so does one of `fx_pairs` that finds the day's TRM, and each is
+/// tried again.
 fn with_database(database: &str) -> BinaryCommand {
     with_example_values(BINARY)
         .env("INGEST_DATABASE_URL", database)
@@ -239,8 +240,8 @@ async fn with_the_database_up_the_binary_is_ready_and_prunes_the_runs_past_90_da
         })
         .collect();
     assert_eq!(reported, [(&json!("postgres"), &json!(true), &json!("up"))]);
-    // The rates' jobs run at start too, and fail at their closed ports, as often as they are
-    // tried: their runs are left out.
+    // The rates' jobs run at start too, and fail, `fx_trm` at its closed port and `fx_pairs`
+    // without the day's TRM, as often as they are tried: their runs are left out.
     let jobs = container.psql(
         "SELECT job FROM barras.ingest_runs WHERE job IN ('sample', 'prune_ingest_runs') \
          ORDER BY started_at",
@@ -517,7 +518,8 @@ async fn the_rates_jobs_fail_with_their_sources_unreachable_and_leave_the_rates_
     seed_rates(&container, "VES", &[yesterday], "3.677251", "open_er_api");
     let before = rates(&container);
     // Both sources at closed ports, as `serve` leaves them: no request reaches a recording, so the
-    // test may run across a slot.
+    // test may run across a slot. `fx_pairs` meets no TRM of the day, only yesterday's, so it fails
+    // before it sends any request.
     let serving = serve(container.url(), &[("APP_ENV", "staging")]);
 
     // A failed try is tried again, so each job may have failed more than once.
@@ -536,7 +538,7 @@ async fn the_rates_jobs_fail_with_their_sources_unreachable_and_leave_the_rates_
             "SELECT DISTINCT job, error_code FROM barras.ingest_runs \
              WHERE job IN ('fx_trm', 'fx_pairs') AND outcome = 'failed' ORDER BY job"
         ),
-        "fx_pairs|PROVIDER_UNAVAILABLE\nfx_trm|PROVIDER_UNAVAILABLE"
+        "fx_pairs|TRM_MISSING\nfx_trm|PROVIDER_UNAVAILABLE"
     );
     assert_eq!(rates(&container), before);
 }

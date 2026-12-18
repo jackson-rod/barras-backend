@@ -135,6 +135,22 @@ async fn refuses_a_row_of_another_unit_a_day_not_at_midnight_and_a_value_not_a_d
     );
 }
 
+#[tokio::test]
+async fn refuses_more_rows_than_it_asks_for_and_does_not_ask_again() {
+    // The 30 rows of `success` and one more, each a period it reads, as a source that ignores
+    // `$limit` would send them.
+    let source = recorded("one_row_too_many").await;
+    let registry = Registry::new();
+
+    let error = provider_of(&source, &registry).fetch().await.unwrap_err();
+
+    assert_eq!(error.code(), "PROVIDER_UNEXPECTED_RESPONSE");
+    assert_eq!(
+        attempts(&registry, "datos_gov_co"),
+        ["unexpected_response 1"]
+    );
+}
+
 #[test]
 fn its_debug_names_the_sources_host_alone() {
     let registry = Registry::new();

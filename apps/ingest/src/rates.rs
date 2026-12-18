@@ -12,9 +12,11 @@ use barras_adapter_providers::{
     UserAgent,
 };
 use barras_indicators::application::{
-    StoreCrossedRates, StoreCrossedRatesInput, StoreTrm, StoreTrmInput,
+    CheckTrmOfTheDay, StoreCrossedRates, StoreCrossedRatesInput, StoreTrm, StoreTrmInput,
 };
+use barras_indicators::domain::errors::IndicatorsError;
 use barras_indicators::domain::rate::CROSSED;
+use barras_indicators::domain::trm::LeftOutPeriod;
 use barras_indicators::ports::RateStore;
 use barras_kernel::{AppError, Clock};
 use time::macros::time;
@@ -45,6 +47,10 @@ pub fn jobs(
             ClientSettings::default(),
             metrics,
         )?,
+        check: CheckTrmOfTheDay {
+            rates: Arc::clone(&rates),
+            clock: Arc::clone(&clock),
+        },
         store: StoreCrossedRates { rates, clock },
     };
     Ok(vec![Arc::new(fx_trm), Arc::new(fx_pairs)])
@@ -67,8 +73,9 @@ impl Job for FxTrm {
         Schedule::Daily(time!(06:00))
     }
 
-    /// One fetch, its tries bounded by the client's timeouts, and one upsert: the runner aborts a
-    /// run 2 seconds after cancelling it, and the upsert's transaction rolls back with it.
+    /// One fetch, its tries bounded by the client's timeouts, and one upsert, one statement, atomic
+    /// and idempotent: the runner aborts a run 2 seconds after cancelling it, which leaves the
+    /// upsert whole or undone. A period left out is told whether the run stores or fails.
     async fn run(&self, _cancel: CancellationToken) -> Result<(), JobError> {
         let periods = self
             .provider
@@ -79,16 +86,26 @@ impl Job for FxTrm {
             .store
             .execute(StoreTrmInput { periods })
             .await
+            .inspect_err(|error| {
+                if let IndicatorsError::TrmNotPublished { left_out } = error {
+                    warn_left_out(left_out);
+                }
+            })
             .map_err(|error| JobError::with_source(error.code(), error))?;
-        for period in &stored.left_out {
-            tracing::warn!(
-                first_day = %period.first_day,
-                code = period.reason.code(),
-                "a TRM period was left out"
-            );
-        }
+        warn_left_out(&stored.left_out);
         tracing::info!(days = stored.days_written, "the TRM was stored");
         Ok(())
+    }
+}
+
+/// Logs a warning for each period of the TRM left out, with its first day and its code.
+fn warn_left_out(left_out: &[LeftOutPeriod]) {
+    for period in left_out {
+        tracing::warn!(
+            first_day = %period.first_day,
+            code = period.reason.code(),
+            "a TRM period was left out"
+        );
     }
 }
 
@@ -96,6 +113,7 @@ impl Job for FxTrm {
 /// in Bogotá, after `fx_trm` (BAR-21 plan R3).
 struct FxPairs {
     provider: UsdPairsProvider,
+    check: CheckTrmOfTheDay,
     store: StoreCrossedRates,
 }
 
@@ -109,8 +127,13 @@ impl Job for FxPairs {
         Schedule::Daily(time!(06:30))
     }
 
-    /// As `fx_trm`'s: one fetch and one upsert.
+    /// The day's TRM read first, so that a day without it costs the pairs' source no request; then,
+    /// as `fx_trm`'s, one fetch and one upsert.
     async fn run(&self, _cancel: CancellationToken) -> Result<(), JobError> {
+        self.check
+            .execute()
+            .await
+            .map_err(|error| JobError::with_source(error.code(), error))?;
         let document = self
             .provider
             .fetch(CROSSED)

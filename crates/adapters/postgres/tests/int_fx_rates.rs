@@ -1,15 +1,16 @@
 //! What indicators keeps in Postgres, against a real one in a container of each test's own: the
 //! rates, written twice harmlessly and replaced on conflict, every source and the extremes of a
 //! rate read back; the row of a day and no other; the rate in force on each day, as
-//! `in_force::pick` answers it; the table's refusals; the pool each method takes; and every
-//! failure the one code of an outage.
+//! `in_force::pick` answers it; the table's refusals; every currency indicators rates listed among
+//! the currencies the table takes; the pool each method takes; and every failure the one code of
+//! an outage.
 #![allow(clippy::unwrap_used, clippy::expect_used)] // an integration test: a step that fails must fail the test
 
 use std::num::NonZeroU32;
 
 use barras_adapter_postgres::{DatabaseUrl, Pools, RateRepository, migrate};
 use barras_indicators::domain::in_force::{self, RateInForce};
-use barras_indicators::domain::rate::{CopPerUnit, Rate, RateSource};
+use barras_indicators::domain::rate::{CopPerUnit, RATED, Rate, RateSource};
 use barras_indicators::ports::RateStore;
 use barras_kernel::{AppError, Currency};
 use barras_testkit::{PostgresContainer, closed_port};
@@ -359,4 +360,23 @@ async fn writing_no_rate_runs_no_statement() {
     let rates = RateRepository::new(&pools(&url, &url));
 
     rates.upsert(&[], at(0)).await.unwrap();
+}
+
+#[tokio::test]
+async fn every_rated_currency_is_one_the_table_takes() {
+    let stored = Stored::start().await;
+
+    // A rate's currency must be a row of `barras.currencies`, so a currency rated but not listed
+    // there would fail every upsert of its job.
+    let listed: Vec<String> = sqlx::query_scalar("SELECT code FROM barras.currencies")
+        .fetch_all(&mut stored.connect().await)
+        .await
+        .unwrap();
+
+    let missing: Vec<&str> = RATED
+        .iter()
+        .map(Currency::as_str)
+        .filter(|code| !listed.iter().any(|listed| listed == code))
+        .collect();
+    assert_eq!(missing, Vec::<&str>::new());
 }
