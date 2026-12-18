@@ -2,18 +2,21 @@
 //! to start without its configuration, naming each variable and never a value; it serves its
 //! internal port on the address it is given, reports its database there as the critical probe
 //! `postgres` without ever showing a credential, prunes the runs past their 90 days once it
-//! starts (BAR-6 spec §4.2, §4.5), logs JSON outside `local`, the event of a run that succeeded
-//! among it (BAR-12 spec §3.14), and stops with status 0 on SIGTERM, its database connections
-//! closed. Neither a closed standard error nor a worker count for tokio in the environment turns
-//! a run into a panic. `.env.example` holds a configuration it accepts.
+//! starts (BAR-6 spec §4.2, §4.5), runs the jobs of the rates at start, storing the day's rates
+//! from their sources or recording why it could not (BAR-21 plan S12), logs JSON outside
+//! `local`, the event of a run that succeeded among it (BAR-12 spec §3.14), and stops with status
+//! 0 on SIGTERM, its database connections closed. Neither a closed standard error nor a worker
+//! count for tokio in the environment turns a run into a panic. `.env.example` holds a
+//! configuration it accepts.
 //!
 //! The address the binary binds is `127.0.0.1:0`: the system picks a free port, so no other
 //! process can take it first, and the test reads the port from the `listening` line. A binary
 //! that was started is always ended within a deadline, by `terminate` or `run_within`, never
 //! dropped: a drop kills it, and a killed binary writes no coverage profile.
 //!
-//! No test reaches the local database that `.env.example` names: a binary that serves gets a
-//! container of its test's own, or a port where nothing listens.
+//! No test reaches the local database or the sources of the rates that `.env.example` names: a
+//! binary that serves gets a container of its test's own, or a port where nothing listens, for its
+//! database, and a port where nothing listens, or a recording its test writes, for each source.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)] // integration test crate: every item is test code
 
 use std::net::{Ipv4Addr, SocketAddr, TcpListener};
@@ -21,15 +24,21 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use barras_adapter_http::testing::{TestResponse, fetch};
+use barras_adapter_jobs::Schedule;
 use barras_adapter_postgres::{DatabaseUrl, migrate};
 use barras_bootstrap::{AppEnv, Environment, LogLevel};
 use barras_ingest::IngestConfig;
+use barras_kernel::bogota_date;
 use barras_testkit::process::{
     BinaryCommand, RunningBinary, address_in, closed_pipe, describe, is_listening, json_lines,
     text, with_example_values,
 };
-use barras_testkit::{PostgresContainer, closed_port, env_file, repository_file};
+use barras_testkit::{
+    PostgresContainer, RecordedSource, SeedFolder, closed_port, env_file, repository_file,
+};
 use serde_json::{Value, json};
+use time::macros::time;
+use time::{Date, OffsetDateTime};
 
 const BINARY: &str = env!("CARGO_BIN_EXE_barras-ingest");
 
@@ -75,18 +84,36 @@ fn unreachable_database() -> String {
 }
 
 /// The binary with the values of `.env.example`, its database at `database` instead of the local
-/// one the file names.
+/// one the file names, and the sources of its rates at closed ports instead of the internet: a run
+/// of `fx_trm` or `fx_pairs` fails there, and is tried again.
 fn with_database(database: &str) -> BinaryCommand {
-    with_example_values(BINARY).env("INGEST_DATABASE_URL", database)
+    with_example_values(BINARY)
+        .env("INGEST_DATABASE_URL", database)
+        .env(
+            "INGEST_TRM_URL",
+            format!("http://127.0.0.1:{}/resource/32sa-8pi3.json", closed_port()),
+        )
+        .env(
+            "INGEST_FX_PAIRS_URL",
+            format!("http://127.0.0.1:{}/v6/latest/USD", closed_port()),
+        )
+}
+
+/// Whether `done` says so within the test's patience.
+fn within_patience(done: impl Fn() -> bool) -> bool {
+    let deadline = Instant::now() + PATIENCE;
+    while !done() {
+        if Instant::now() >= deadline {
+            return false;
+        }
+        thread::sleep(Duration::from_millis(50));
+    }
+    true
 }
 
 /// Waits until `done` says so, within the test's patience.
 fn wait_until(what: &str, done: impl Fn() -> bool) {
-    let deadline = Instant::now() + PATIENCE;
-    while !done() {
-        assert!(Instant::now() < deadline, "{what} after {PATIENCE:?}");
-        thread::sleep(Duration::from_millis(50));
-    }
+    assert!(within_patience(done), "{what} after {PATIENCE:?}");
 }
 
 /// A binary that listens on its internal address.
@@ -212,7 +239,12 @@ async fn with_the_database_up_the_binary_is_ready_and_prunes_the_runs_past_90_da
         })
         .collect();
     assert_eq!(reported, [(&json!("postgres"), &json!(true), &json!("up"))]);
-    let jobs = container.psql("SELECT job FROM barras.ingest_runs ORDER BY started_at");
+    // The rates' jobs run at start too, and fail at their closed ports, as often as they are
+    // tried: their runs are left out.
+    let jobs = container.psql(
+        "SELECT job FROM barras.ingest_runs WHERE job IN ('sample', 'prune_ingest_runs') \
+         ORDER BY started_at",
+    );
     assert_eq!(jobs, "sample\nprune_ingest_runs");
     // Its slot is the latest at 03:00 in Bogotá, 08:00 in UTC.
     let pruning = container.psql(
@@ -266,6 +298,247 @@ async fn a_run_that_succeeds_logs_its_job_slot_attempt_and_seconds_as_json() {
     let seconds = fields["seconds"].as_f64();
     assert!(seconds.is_some_and(|seconds| seconds >= 0.0), "{success}");
     assert_eq!(output.status.code(), Some(0), "{}", describe(&output));
+}
+
+/// The TRM the rates' recordings carry, and the dollar's rate the tests seed.
+const TRM: &str = "3459.43";
+
+/// The schedules of `fx_trm`, each day at 06:00 in Bogotá, and `fx_pairs`, at 06:30, as the unit
+/// test of `rates.rs` pins them.
+const RATES_SCHEDULES: [Schedule; 2] =
+    [Schedule::Daily(time!(06:00)), Schedule::Daily(time!(06:30))];
+
+/// The longest a binary runs before a test that passes tells it to stop: a patience to log where
+/// it listens, then one for what the test waits for.
+const LIFETIME: Duration = Duration::from_secs(2 * PATIENCE.as_secs());
+
+/// Waits until every slot of the rates' jobs that comes within a binary's lifetime has passed.
+/// Each job runs its latest slot once at start; a slot reached while the binary runs would run it
+/// again, and ask its recording an exchange it has spent (BAR-21 plan S12).
+fn wait_past_the_rates_slots_to_come() {
+    let now = OffsetDateTime::now_utc();
+    let last_to_come = RATES_SCHEDULES
+        .into_iter()
+        .filter_map(|schedule| schedule.next_after(now))
+        .map(|slot| (slot - now).unsigned_abs())
+        .filter(|until| *until <= LIFETIME)
+        .max();
+    if let Some(until) = last_to_come {
+        // A second past it, so that the binary's clock reads the slot as its latest at start.
+        thread::sleep(until + Duration::from_secs(1));
+    }
+}
+
+/// The day before `at` in Bogotá, its day and the day after.
+fn days_around(at: OffsetDateTime) -> [Date; 3] {
+    let today = bogota_date(at);
+    [
+        today.previous_day().unwrap(),
+        today,
+        today.next_day().unwrap(),
+    ]
+}
+
+/// A source of both rates, recorded for the days around `now` in the shapes of the captured
+/// recordings of the providers: the TRM, one period from the day before to the day after, and
+/// the dollar's pairs, dated `now`. Each is one exchange, which the one run its job makes at start
+/// spends: a request made again fails the test when the source is dropped.
+async fn rates_source(now: OffsetDateTime) -> RecordedSource {
+    let [yesterday, _, tomorrow] = days_around(now);
+    let answer = |content_type: &str, body: &str| json!({ "status": 200, "headers": { "content-type": content_type }, "body": body });
+    let recording = json!({
+        "origin": "Written by the test for the day it runs on (BAR-21 plan S12).",
+        "exchanges": [
+            {
+                "request": {
+                    "method": "GET",
+                    "path": "/resource/32sa-8pi3.json",
+                    "query": "%24order=vigenciadesde+DESC&%24limit=30"
+                },
+                "response": answer("application/json;charset=utf-8", "trm.json")
+            },
+            {
+                "request": { "method": "GET", "path": "/v6/latest/USD" },
+                "response": answer("application/json", "pairs.json")
+            }
+        ]
+    });
+    let trm = json!([{
+        "valor": TRM,
+        "unidad": "COP",
+        "vigenciadesde": format!("{yesterday}T00:00:00.000"),
+        "vigenciahasta": format!("{tomorrow}T00:00:00.000")
+    }]);
+    let pairs = json!({
+        "result": "success",
+        "provider": "https://www.exchangerate-api.com",
+        "documentation": "https://www.exchangerate-api.com/docs/free",
+        "terms_of_use": "https://www.exchangerate-api.com/terms",
+        "time_last_update_unix": now.unix_timestamp(),
+        "time_eol_unix": 0,
+        "base_code": "USD",
+        "rates": { "USD": 1, "COP": 3457.213285, "EUR": 0.93337, "VES": 940.7704 }
+    });
+    let folder = SeedFolder::new(env!("CARGO_TARGET_TMPDIR"), "rates_source")
+        .with("recording.json", recording.to_string())
+        .with("trm.json", trm.to_string())
+        .with("pairs.json", pairs.to_string());
+    // The source reads every file as it starts, so the folder can go after.
+    RecordedSource::start(folder.path().join("recording.json")).await
+}
+
+/// Stores the rate of `currency` on each of `days`, fetched at the start of 2000: a row that a
+/// job writes again shows a time of its own.
+fn seed_rates(
+    container: &PostgresContainer,
+    currency: &str,
+    days: &[Date],
+    cop_per_unit: &str,
+    source: &str,
+) {
+    let rows: Vec<String> = days
+        .iter()
+        .map(|day| {
+            format!("('{currency}', '{day}', {cop_per_unit}, '{source}', '2000-01-01T00:00:00Z')")
+        })
+        .collect();
+    container.psql(&format!(
+        "INSERT INTO barras.fx_rates (currency, valid_on, cop_per_unit, source, fetched_at) \
+         VALUES {}",
+        rows.join(", ")
+    ));
+}
+
+/// Every row of `barras.fx_rates`, one a line: its currency, its day, its rate, its source and
+/// when it was fetched.
+fn rates(container: &PostgresContainer) -> String {
+    container.psql(
+        "SELECT currency, valid_on, cop_per_unit, source, fetched_at FROM barras.fx_rates \
+         ORDER BY currency, valid_on",
+    )
+}
+
+/// Every run of the rates' jobs, one a line: its job, its attempt, its outcome and its code.
+fn rates_runs(container: &PostgresContainer) -> String {
+    container.psql(
+        "SELECT job, attempt, outcome, error_code FROM barras.ingest_runs \
+         WHERE job IN ('fx_trm', 'fx_pairs') ORDER BY started_at",
+    )
+}
+
+/// The rates' jobs with a run of `outcome`, one a line.
+fn rates_jobs_with(container: &PostgresContainer, outcome: &str) -> String {
+    container.psql(&format!(
+        "SELECT DISTINCT job FROM barras.ingest_runs \
+         WHERE job IN ('fx_trm', 'fx_pairs') AND outcome = '{outcome}' ORDER BY job"
+    ))
+}
+
+// The binary reads the system's clock, so its sources are recorded for the day the test runs on
+// (BAR-21 plan S12). A runtime of the test's own, which the container must be dropped in.
+#[tokio::test]
+async fn the_rates_jobs_store_the_days_rates_from_sources_recorded_for_the_day() {
+    let container = PostgresContainer::start().await;
+    migrate(&DatabaseUrl::parse(container.url()).unwrap())
+        .await
+        .unwrap();
+    let start = OffsetDateTime::now_utc();
+    let source = rates_source(start).await;
+    let days = days_around(start);
+    // The TRM of the recording on each day it covers, so that `fx_pairs` finds the dollar's rate on
+    // its day whichever job runs first, the next day's too when it runs after midnight in Bogotá.
+    seed_rates(&container, "USD", &days, TRM, "datos_gov_co");
+    let trm_url = format!("{}/resource/32sa-8pi3.json", source.url());
+    let pairs_url = format!("{}/v6/latest/USD", source.url());
+    wait_past_the_rates_slots_to_come();
+    let serving = serve(
+        container.url(),
+        &[
+            ("APP_ENV", "staging"),
+            ("INGEST_TRM_URL", &trm_url),
+            ("INGEST_FX_PAIRS_URL", &pairs_url),
+        ],
+    );
+
+    let succeeded =
+        within_patience(|| rates_jobs_with(&container, "succeeded") == "fx_pairs\nfx_trm");
+    let output = serving.binary.terminate(PATIENCE);
+    let end = bogota_date(OffsetDateTime::now_utc());
+
+    assert!(
+        succeeded,
+        "the rates' jobs did not both succeed: {}\n{}",
+        rates_runs(&container),
+        describe(&output)
+    );
+    assert_eq!(output.status.code(), Some(0), "{}", describe(&output));
+    // `fx_trm` wrote again each day of the period, at its own time.
+    let dollar: Vec<String> = days
+        .iter()
+        .map(|day| format!("{day}|3459.430000|datos_gov_co|t"))
+        .collect();
+    assert_eq!(
+        container.psql(
+            "SELECT valid_on, cop_per_unit, source, fetched_at > '2000-01-01T00:00:00Z' \
+             FROM barras.fx_rates WHERE currency = 'USD' ORDER BY valid_on"
+        ),
+        dollar.join("\n")
+    );
+    // `fx_pairs` crossed the euro and the bolívar on its day: the test's, or the next one when it
+    // ran after midnight in Bogotá. Their figures are the in-process tests'.
+    let [_, today, _] = days;
+    assert_eq!(
+        container.psql(&format!(
+            "SELECT currency, source, valid_on BETWEEN '{today}' AND '{end}' \
+             FROM barras.fx_rates WHERE currency <> 'USD' ORDER BY currency"
+        )),
+        "EUR|open_er_api|t\nVES|open_er_api|t"
+    );
+    // The source is dropped as the test ends, the binary stopped: had a job asked for its exchange
+    // twice, or not at all, the test fails there.
+}
+
+// A runtime of the test's own, which the container must be dropped in.
+#[tokio::test]
+async fn the_rates_jobs_fail_with_their_sources_unreachable_and_leave_the_rates_as_they_were() {
+    let container = PostgresContainer::start().await;
+    migrate(&DatabaseUrl::parse(container.url()).unwrap())
+        .await
+        .unwrap();
+    let [yesterday, _, _] = days_around(OffsetDateTime::now_utc());
+    seed_rates(&container, "USD", &[yesterday], TRM, "datos_gov_co");
+    seed_rates(
+        &container,
+        "EUR",
+        &[yesterday],
+        "3706.390600",
+        "open_er_api",
+    );
+    seed_rates(&container, "VES", &[yesterday], "3.677251", "open_er_api");
+    let before = rates(&container);
+    // Both sources at closed ports, as `serve` leaves them: no request reaches a recording, so the
+    // test may run across a slot.
+    let serving = serve(container.url(), &[("APP_ENV", "staging")]);
+
+    // A failed try is tried again, so each job may have failed more than once.
+    let failed = within_patience(|| rates_jobs_with(&container, "failed") == "fx_pairs\nfx_trm");
+    let output = serving.binary.terminate(PATIENCE);
+
+    assert!(
+        failed,
+        "the rates' jobs did not both fail: {}\n{}",
+        rates_runs(&container),
+        describe(&output)
+    );
+    assert_eq!(output.status.code(), Some(0), "{}", describe(&output));
+    assert_eq!(
+        container.psql(
+            "SELECT DISTINCT job, error_code FROM barras.ingest_runs \
+             WHERE job IN ('fx_trm', 'fx_pairs') AND outcome = 'failed' ORDER BY job"
+        ),
+        "fx_pairs|PROVIDER_UNAVAILABLE\nfx_trm|PROVIDER_UNAVAILABLE"
+    );
+    assert_eq!(rates(&container), before);
 }
 
 #[test]

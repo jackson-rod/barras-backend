@@ -120,8 +120,10 @@ async fn a_job_handed_in_runs_under_its_lock_and_the_shutdown_cancels_its_run_be
     let stopping = Instant::now();
     let served = timeout(PATIENCE, serving).await.unwrap().unwrap();
     let took = stopping.elapsed();
+    // Only this test's jobs: the binary's others, such as the rates', are no business of the runner's.
     let runs = container.psql(
-        "SELECT job, attempt, outcome, error_code IS NULL FROM barras.ingest_runs ORDER BY job",
+        "SELECT job, attempt, outcome, error_code IS NULL FROM barras.ingest_runs \
+         WHERE job IN ('prune_ingest_runs', 'until_cancelled') ORDER BY job",
     );
     let lock_once_stopped = other_locks.try_lock(JOB).await.unwrap();
 

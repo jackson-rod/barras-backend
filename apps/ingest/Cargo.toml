@@ -15,8 +15,12 @@ barras-adapter-jobs.workspace = true
 # The rule of a database URL, which `INGEST_DATABASE_URL` follows; the pool, the jobs' locks and
 # the record of their runs.
 barras-adapter-postgres.workspace = true
+# The clients of the rates' sources, the TRM's and the dollar's pairs, and the rule of their URLs.
+barras-adapter-providers.workspace = true
 barras-bootstrap.workspace = true
-# The system clock the runner reads the time through.
+# The use cases that store the rates, which the rates' jobs call.
+barras-indicators.workspace = true
+# The system clock the runner and the rates' use cases read the time through.
 barras-kernel.workspace = true
 # The times of a run in the bridges; `macros` for the time of day the pruning job runs at.
 time = { workspace = true, features = ["macros"] }
@@ -35,12 +39,16 @@ workspace-hack.workspace = true
 barras-adapter-http = { workspace = true, features = ["testing"] }
 # The sample provider, which the sample job of the tests runs; `testing` is on only here.
 barras-adapter-providers = { workspace = true, features = ["testing"] }
+# `FixedClock`, the time the rates' jobs run at in the tests; `testing` is on only here.
+barras-kernel = { workspace = true, features = ["testing"] }
 barras-testkit.workspace = true
 # What the binary answers on its internal port, compared as JSON.
 serde_json.workspace = true
 # The runtime a process test runs `fetch` on, the tests that start a container on theirs, the
 # channels a test's job reports on, and the limits a test waits within.
 tokio = { workspace = true, features = ["macros", "rt", "sync", "time"] }
+# The warnings of the rates' jobs, read back as JSON in a test.
+tracing-subscriber = { workspace = true, features = ["fmt", "json"] }
 # The base URL of the recorded source the sample provider reads.
 url.workspace = true
 
