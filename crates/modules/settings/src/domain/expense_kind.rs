@@ -1,7 +1,7 @@
 //! `ExpenseKind`: the kinds of a person's fixed expenses, onboarding's step 5 (BAR-96 spec
 //! §3.6).
 
-use super::fixed_code::FixedCode;
+use barras_kernel::fixed_code::FixedCode;
 
 /// A kind of fixed expense. Later, a person's budget categories start from these codes
 /// (C-02).
@@ -54,8 +54,9 @@ impl FixedCode for ExpenseKind {
 
 #[cfg(test)]
 mod tests {
+    use barras_kernel::fixed_code::assert_catalog;
+
     use super::*;
-    use crate::domain::fixed_code::tests::assert_catalog;
 
     #[test]
     fn its_codes_are_these_in_this_order() {

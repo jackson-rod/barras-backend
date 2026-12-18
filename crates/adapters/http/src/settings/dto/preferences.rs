@@ -1,7 +1,7 @@
 //! `OnboardingPreferences`: onboarding's second step, the display currency and the interests.
 
+use barras_kernel::fixed_code::FixedCode;
 use barras_settings::domain::crypto::Crypto;
-use barras_settings::domain::fixed_code::FixedCode;
 use barras_settings::domain::step::{Preferences, StepAnswer};
 use barras_settings::domain::stock_interest::StockInterest;
 use garde::Validate;

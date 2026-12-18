@@ -8,10 +8,10 @@
 //! and `updated_at` to it, and every write moves `updated_at`, even when the progress stays put.
 
 use async_trait::async_trait;
+use barras_kernel::fixed_code::{self, FixedCode};
 use barras_kernel::{Currency, UserId};
 use barras_settings::domain::budget_plan::BudgetPlan;
 use barras_settings::domain::errors::SettingsError;
-use barras_settings::domain::fixed_code::{self, FixedCode};
 use barras_settings::domain::fixed_expenses::FixedExpenses;
 use barras_settings::domain::income::Income;
 use barras_settings::domain::onboarding::Onboarding;
@@ -593,12 +593,11 @@ fn plan_choice(
 
 #[cfg(test)]
 mod tests {
-    use barras_kernel::AppError;
+    use barras_kernel::{AppError, Institution};
     use barras_settings::domain::budget_plan::Split;
     use barras_settings::domain::crypto::Crypto;
     use barras_settings::domain::expense_kind::ExpenseKind;
     use barras_settings::domain::goal::Goal;
-    use barras_settings::domain::institution::Institution;
 
     use super::*;
 

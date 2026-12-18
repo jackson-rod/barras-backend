@@ -1,7 +1,7 @@
 //! `BudgetPlan`: the plan that splits a person's income, onboarding's step 6 (BAR-96 spec
 //! §3.5, §3.6).
 
-use super::fixed_code::FixedCode;
+use barras_kernel::fixed_code::FixedCode;
 
 /// A plan that splits a person's income. The three fixed plans carry their split; `Custom`
 /// takes the person's.
@@ -53,8 +53,9 @@ impl FixedCode for BudgetPlan {
 
 #[cfg(test)]
 mod tests {
+    use barras_kernel::fixed_code::assert_catalog;
+
     use super::*;
-    use crate::domain::fixed_code::tests::assert_catalog;
 
     #[test]
     fn its_codes_are_these_in_this_order() {

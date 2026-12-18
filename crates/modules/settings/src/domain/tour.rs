@@ -1,6 +1,6 @@
 //! `Tour`: the first-visit tours a person has seen (BAR-96 spec §3.6, §3.7).
 
-use super::fixed_code::FixedCode;
+use barras_kernel::fixed_code::FixedCode;
 
 /// A first-visit tour, one per section of the app, in the wireframe's order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -37,8 +37,9 @@ impl FixedCode for Tour {
 
 #[cfg(test)]
 mod tests {
+    use barras_kernel::fixed_code::assert_catalog;
+
     use super::*;
-    use crate::domain::fixed_code::tests::assert_catalog;
 
     #[test]
     fn its_codes_are_these_in_this_order() {

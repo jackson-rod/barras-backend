@@ -34,9 +34,9 @@ pub(super) use progress::OnboardingProgress;
 pub(super) use settings::Settings;
 pub(super) use tour_seen::SettingsTourSeen;
 
+use barras_kernel::currencies;
+use barras_kernel::fixed_code::{self, FixedCode};
 use barras_kernel::{Currency, Money};
-use barras_settings::domain::currencies;
-use barras_settings::domain::fixed_code::{self, FixedCode};
 use barras_settings::domain::picks::{Picks, PicksError};
 use rust_decimal::Decimal;
 

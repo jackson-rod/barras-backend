@@ -18,14 +18,13 @@ use barras_adapter_postgres::{
 };
 use barras_identity::domain::account::Account;
 use barras_identity::ports::AccountStore;
-use barras_kernel::{Currency, PersonName, PhoneNumber, UserId};
+use barras_kernel::{Currency, Institution, PersonName, PhoneNumber, UserId};
 use barras_settings::domain::budget_plan::BudgetPlan;
 use barras_settings::domain::crypto::Crypto;
 use barras_settings::domain::expense_kind::ExpenseKind;
 use barras_settings::domain::fixed_expenses::FixedExpenses;
 use barras_settings::domain::goal::Goal;
 use barras_settings::domain::income::Income;
-use barras_settings::domain::institution::Institution;
 use barras_settings::domain::onboarding::Onboarding;
 use barras_settings::domain::picks::{Goals, Picks};
 use barras_settings::domain::plan_choice::PlanChoice;

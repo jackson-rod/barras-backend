@@ -2,6 +2,9 @@
 
 use thiserror::Error;
 
+#[cfg(any(test, feature = "testing"))]
+pub use check::assert_catalog;
+
 /// A catalog of fixed codes: an enum whose items the app shows in the order of `ALL`. A code
 /// is public API: it is never renamed, never given to another item and never deleted. An item
 /// Barras stops offering is retired, and stays in `ALL` so that an answer that holds it reads.
@@ -55,16 +58,16 @@ pub fn offered<T: FixedCode>() -> Vec<T> {
         .collect()
 }
 
-#[cfg(test)]
-pub(crate) mod tests {
+#[cfg(any(test, feature = "testing"))]
+mod check {
     use std::fmt::Debug;
 
-    use super::*;
+    use super::{CodeError, FixedCode, choose, offered, read};
 
     /// Holds a product catalog to the codes its test writes out, in order: so a code renamed
     /// or moved fails the test. Each code reads back as its item, none is retired, and
     /// `outside` is refused.
-    pub(crate) fn assert_catalog<T: FixedCode + PartialEq + Debug>(codes: &[&str], outside: &str) {
+    pub fn assert_catalog<T: FixedCode + PartialEq + Debug>(codes: &[&str], outside: &str) {
         let written: Vec<&str> = T::ALL.iter().map(|item| item.code()).collect();
         assert_eq!(written, codes);
         for &item in T::ALL {
@@ -77,7 +80,7 @@ pub(crate) mod tests {
     }
 
     // The rule of ADR-0042, written once here so that every catalog's test holds it.
-    fn is_a_code(code: &str) -> bool {
+    pub(super) fn is_a_code(code: &str) -> bool {
         let mut characters = code.chars();
         characters
             .next()
@@ -85,6 +88,12 @@ pub(crate) mod tests {
             && code.len() <= 32
             && characters.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
     }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::check::is_a_code;
+    use super::*;
 
     /// A catalog of the tests alone, since no product catalog retires a code yet (BAR-19
     /// plan R6).

@@ -1,7 +1,7 @@
 //! `OnboardingBudgetPlan`: onboarding's sixth step, how a person splits their money.
 
+use barras_kernel::fixed_code::FixedCode;
 use barras_settings::domain::budget_plan::BudgetPlan;
-use barras_settings::domain::fixed_code::FixedCode;
 use barras_settings::domain::plan_choice::{PlanChoice, PlanChoiceError, Shares};
 use barras_settings::domain::step::StepAnswer;
 use garde::Validate;

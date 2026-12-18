@@ -1,12 +1,11 @@
 //! `Step` and `StepAnswer`: onboarding's seven steps and the answers to steps 2 to 7 (BAR-96
 //! spec §3.5; BAR-19 plan S4).
 
-use barras_kernel::Currency;
+use barras_kernel::{Currency, Institution};
 
 use super::crypto::Crypto;
 use super::fixed_expenses::FixedExpenses;
 use super::income::Income;
-use super::institution::Institution;
 use super::picks::{Goals, Picks};
 use super::plan_choice::PlanChoice;
 use super::stock_interest::StockInterest;

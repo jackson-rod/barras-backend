@@ -67,7 +67,7 @@ One row per user, made by their first save of a step from 2 to 7: what they decl
 
 ### currencies
 
-The currencies Barras offers: the ISO 4217 code, three upper-case letters, and the position in the list, from 1, unique. A migration writes COP, USD, EUR and VES, in that order, and `int_settings` keeps the table equal to `CURRENCIES`, the list in code (BAR-19; BAR-96 spec §3.8).
+The currencies Barras offers: the ISO 4217 code, three upper-case letters, and the position in the list, from 1, unique. A migration writes COP, USD, EUR and VES, in that order, and `int_settings` keeps the table equal to the kernel's `CURRENCIES`, the list in code (BAR-19; BAR-96 spec §3.8).
 
 ### device_tokens
 

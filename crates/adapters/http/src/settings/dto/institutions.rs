@@ -1,6 +1,6 @@
 //! `OnboardingInstitutions`: onboarding's third step, the institutions a person uses.
 
-use barras_settings::domain::institution::Institution;
+use barras_kernel::Institution;
 use barras_settings::domain::picks::Picks;
 use barras_settings::domain::step::StepAnswer;
 use garde::Validate;

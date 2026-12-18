@@ -1,6 +1,6 @@
 //! `Goal`: what a person wants from Barras, onboarding's step 7 (BAR-96 spec §3.6).
 
-use super::fixed_code::FixedCode;
+use barras_kernel::fixed_code::FixedCode;
 
 /// What a person wants from Barras.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -31,8 +31,9 @@ impl FixedCode for Goal {
 
 #[cfg(test)]
 mod tests {
+    use barras_kernel::fixed_code::assert_catalog;
+
     use super::*;
-    use crate::domain::fixed_code::tests::assert_catalog;
 
     #[test]
     fn its_codes_are_these_in_this_order() {

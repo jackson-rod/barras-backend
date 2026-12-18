@@ -1,7 +1,7 @@
 //! `InstitutionGroup`: the kinds of institution onboarding's step 3 groups its list by
 //! (BAR-96 spec §3.6).
 
-use super::fixed_code::FixedCode;
+use crate::fixed_code::FixedCode;
 
 /// The kind of an institution. `Other` is the group of the one institution that stands for
 /// any the list lacks, whatever its kind.
@@ -34,7 +34,7 @@ impl FixedCode for InstitutionGroup {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::domain::fixed_code::tests::assert_catalog;
+    use crate::fixed_code::assert_catalog;
 
     #[test]
     fn its_codes_are_these_in_this_order() {

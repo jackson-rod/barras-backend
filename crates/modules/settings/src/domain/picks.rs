@@ -69,9 +69,10 @@ impl Goals {
 
 #[cfg(test)]
 mod tests {
+    use barras_kernel::fixed_code::FixedCode;
+
     use super::*;
     use crate::domain::crypto::Crypto;
-    use crate::domain::fixed_code::FixedCode;
 
     #[test]
     fn a_repeat_names_the_later_index() {

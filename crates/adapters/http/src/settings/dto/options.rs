@@ -1,10 +1,10 @@
 //! `Options`: every catalog the onboarding and the settings offer, from the module's code.
 
+use barras_kernel::Institution;
+use barras_kernel::fixed_code::FixedCode;
 use barras_settings::application;
 use barras_settings::domain::budget_plan::BudgetPlan;
 use barras_settings::domain::crypto::Crypto;
-use barras_settings::domain::fixed_code::FixedCode;
-use barras_settings::domain::institution::Institution;
 use serde::Serialize;
 use utoipa::ToSchema;
 

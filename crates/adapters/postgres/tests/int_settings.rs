@@ -12,16 +12,15 @@ use std::num::NonZeroU32;
 use barras_adapter_postgres::{
     DatabaseUrl, OnboardingRepository, Pools, SettingsRepository, migrate,
 };
-use barras_kernel::{AppError, Currency, UserId};
+use barras_kernel::currencies::CURRENCIES;
+use barras_kernel::fixed_code::FixedCode;
+use barras_kernel::{AppError, Currency, Institution, UserId};
 use barras_settings::domain::budget_plan::{BudgetPlan, Split};
 use barras_settings::domain::crypto::Crypto;
-use barras_settings::domain::currencies::CURRENCIES;
 use barras_settings::domain::expense_kind::ExpenseKind;
-use barras_settings::domain::fixed_code::FixedCode;
 use barras_settings::domain::fixed_expenses::FixedExpenses;
 use barras_settings::domain::goal::Goal;
 use barras_settings::domain::income::Income;
-use barras_settings::domain::institution::Institution;
 use barras_settings::domain::language::Language;
 use barras_settings::domain::onboarding::Onboarding;
 use barras_settings::domain::picks::{Goals, Picks};

@@ -1,6 +1,6 @@
 //! `Crypto`: the cryptos a person holds, onboarding's step 2 (BAR-96 spec §3.6).
 
-use super::fixed_code::FixedCode;
+use barras_kernel::fixed_code::FixedCode;
 
 /// A crypto a person holds. `Other` stands for any crypto the list lacks.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -52,8 +52,9 @@ impl FixedCode for Crypto {
 
 #[cfg(test)]
 mod tests {
+    use barras_kernel::fixed_code::assert_catalog;
+
     use super::*;
-    use crate::domain::fixed_code::tests::assert_catalog;
 
     #[test]
     fn its_codes_are_these_in_this_order() {
