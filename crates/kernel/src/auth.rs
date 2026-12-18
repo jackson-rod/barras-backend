@@ -30,6 +30,8 @@ impl Role {
                 Permission::AccountWrite,
                 Permission::SettingsRead,
                 Permission::SettingsWrite,
+                Permission::CapitalRead,
+                Permission::CapitalWrite,
             ],
         }
     }
@@ -365,7 +367,7 @@ mod tests {
     }
 
     #[test]
-    fn a_trader_is_granted_reading_and_writing_their_account_and_their_settings() {
+    fn a_trader_is_granted_reading_and_writing_their_account_their_settings_and_their_capital() {
         assert_eq!(
             Role::Trader.permissions(),
             [
@@ -373,6 +375,8 @@ mod tests {
                 Permission::AccountWrite,
                 Permission::SettingsRead,
                 Permission::SettingsWrite,
+                Permission::CapitalRead,
+                Permission::CapitalWrite,
             ]
         );
     }
