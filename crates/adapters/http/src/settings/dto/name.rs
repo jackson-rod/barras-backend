@@ -6,9 +6,9 @@ use garde::Validate;
 use serde::Deserialize;
 use utoipa::ToSchema;
 
-use super::Refusals;
 use crate::error::ApiError;
 use crate::extract::IS_NOT_VALID;
+use crate::refusals::Refusals;
 
 /// The name the app greets the person by, and their phone number, which `null` or leaving it
 /// out clears.

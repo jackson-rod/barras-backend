@@ -8,8 +8,9 @@ use garde::Validate;
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
-use super::{Refusals, codes, currency_code};
+use super::{codes, currency_code};
 use crate::error::ApiError;
+use crate::refusals::Refusals;
 
 /// The currency the app shows amounts in, the cryptocurrencies the person follows and their
 /// interest in stocks; each `null` or left out when the person skipped it.

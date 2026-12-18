@@ -7,8 +7,8 @@ use garde::Validate;
 use serde::Deserialize;
 use utoipa::ToSchema;
 
-use super::Refusals;
 use crate::error::ApiError;
+use crate::refusals::Refusals;
 
 /// A tour of the app the person has seen, so that it is not shown again.
 #[derive(Deserialize, Validate, ToSchema)]

@@ -7,8 +7,8 @@ use garde::Validate;
 use serde::Deserialize;
 use utoipa::ToSchema;
 
-use super::Refusals;
 use crate::error::ApiError;
+use crate::refusals::Refusals;
 
 /// The language the app speaks; `null` or left out follows the phone's language.
 #[derive(Deserialize, Validate, ToSchema)]

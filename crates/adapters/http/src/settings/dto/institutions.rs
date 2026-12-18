@@ -7,8 +7,9 @@ use garde::Validate;
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
-use super::{Refusals, codes};
+use super::codes;
 use crate::error::ApiError;
+use crate::refusals::Refusals;
 
 /// The banks, wallets and brokers a person uses; an empty list when they use none, `null` or
 /// left out when they skipped the step.
