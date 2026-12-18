@@ -1,6 +1,6 @@
 # ADR-0043: Valuation, conversion and rounding of money
 
-Status: Proposed
+Status: Accepted
 Date: 2026-12-17
 
 ## Context
