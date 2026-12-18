@@ -49,6 +49,7 @@ barras-adapter-providers = { path = "crates/adapters/providers" }
 barras-adapter-realtime = { path = "crates/adapters/realtime" }
 barras-adapter-redis = { path = "crates/adapters/redis" }
 barras-bootstrap = { path = "crates/bootstrap" }
+barras-capital = { path = "crates/modules/capital" }
 barras-identity = { path = "crates/modules/identity" }
 barras-kernel = { path = "crates/kernel" }
 barras-settings = { path = "crates/modules/settings" }

@@ -240,10 +240,11 @@ async fn reset_rebuilds_the_database_with_only_the_migrations_and_the_seeds() {
     // The seed's table, and the migrations', sqlx's history among them.
     assert_eq!(
         container.psql(tables),
-        "barras.consent_versions,barras.currencies,barras.demo,barras.financial_profiles,\
-         barras.ingest_runs,barras.passkeys,barras.permissions,barras.refresh_tokens,\
-         barras.role_permissions,barras.roles,barras.sessions,barras.user_consents,\
-         barras.user_identities,barras.user_settings,barras.users,public._sqlx_migrations"
+        "barras.accounts,barras.consent_versions,barras.currencies,barras.demo,\
+         barras.financial_profiles,barras.ingest_runs,barras.passkeys,barras.permissions,\
+         barras.refresh_tokens,barras.role_permissions,barras.roles,barras.sessions,\
+         barras.user_consents,barras.user_identities,barras.user_settings,barras.users,\
+         public._sqlx_migrations"
     );
     assert_eq!(container.psql("SELECT count(*) FROM barras.demo"), "2");
 }

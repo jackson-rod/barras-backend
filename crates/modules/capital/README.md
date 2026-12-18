@@ -49,7 +49,7 @@ hands the time to the store.
 ## Ports
 
 - `AccountStore`: `list`, in one query; `create`, `update` and `archive`, each one step that the
-  Postgres adapter will run in one transaction and that decides inside it with a function of the
+  Postgres adapter runs in one transaction and that decides inside it with a function of the
   domain (ADR-0039): `create` counts the person's active accounts under a lock of the person's and
   decides with `limits::may_add`; `update` reads the active account and applies the change with
   `Account::changed`, which judges the institution with `AccountKind::fits` on the stored kind;
@@ -59,7 +59,7 @@ hands the time to the store.
 
 The fake, in memory and able to fail, is in `src/testing.rs`, behind the `testing` feature:
 `FakeAccountStore`, which keeps every person's accounts, archived ones included, and decides with
-the domain's functions as the adapter will; its `Outage`; and `Fakes`, which builds the use cases
+the domain's functions as the adapter does; its `Outage`; and `Fakes`, which builds the use cases
 on it and on a `FixedClock` at the Unix epoch.
 
 ## Domain
@@ -89,6 +89,6 @@ constructor returns its own error, with no code, naming the rule broken and neve
 
 ## Tables
 
-It will own one, `barras.accounts`, which the Postgres adapter will reach on the primary pool:
+It owns one, `barras.accounts`, which the Postgres adapter reaches on the primary pool:
 one row per account, archived ones included, each with its person, going with their account. It
 reads no table of another module.
