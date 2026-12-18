@@ -1,6 +1,6 @@
 # BAR-22: Home
 
-Date: 2026-12-17. Status: proposed, waiting for the owner's approval and the answers of §9.
+Date: 2026-12-17. Status: approved by the owner on 2026-12-17, with every recommendation of §9.
 
 Ticket: BAR-22 (H-02), <https://trello.com/c/eNqGJY7e>. The spec of stage 3 of the [work plan](../backlog/work-plan.md), Home. It governs the contract of BAR-21 (H-01), BAR-23 (H-03), BAR-24 (H-04), BAR-25 (H-05) and BAR-26 (H-06); BAR-27 (H-07), the app's screens, follows it once the stage's designs are ready. Design: [foundation design](2026-11-15-barras-foundation-design.md) §4, §6.9, §6.11, §6.12 and §8; [schema](../schema/barras-schema.md); [BAR-96 spec](BAR-96-onboarding-and-financial-profile.md); ADR-0003, ADR-0007, ADR-0008, ADR-0010, ADR-0013, ADR-0014, ADR-0020, ADR-0042; the owner's wireframe v4, Home, its tour, the + sheet, Capital and Preferencias.
 
@@ -115,7 +115,7 @@ The cards of BAR-23 to BAR-27 date from the board's first day, 2026-11-15; BAR-2
 - **Its sources**, those of ADR-0020 (`docs/adr/0020-market-data-sources.md:17`):
   - USD is the TRM, from datos.gov.co, dataset `32sa-8pi3`, the rate certified for each day, stored on every day it is in force (a weekend's TRM, published once, covers each of its days).
   - EUR is crossed through the TRM: `cop_per_unit(EUR) = TRM × (USD per EUR)`, the second from `open.er-api.com`'s rates against USD of that day (**Call**). The cross keeps USD and EUR consistent with each other and with the official peso.
-  - VES is the official rate of the Banco Central de Venezuela (BCV), never a parallel one (BAR-96 spec §3.8, lines 208-217), crossed through the TRM the same way. Whether `open.er-api.com` gives the BCV's rate is not verified; ADR-0020 names no other source (`docs/adr/0020-market-data-sources.md:17-18`), and the foundation design points to BAR-102, a card that no longer stands for it (design line 109). So BAR-21 starts with a throwaway spike that fetches each source, saves a sample, and confirms the BCV rate's origin; §9 Q8 asks what Home does until a VES source is confirmed.
+  - VES is the official rate of the Banco Central de Venezuela (BCV), never a parallel one (BAR-96 spec §3.8, lines 208-217), crossed through the TRM the same way. Whether `open.er-api.com` gives the BCV's rate is not verified; ADR-0020 names no other source (`docs/adr/0020-market-data-sources.md:17-18`), and the foundation design points to BAR-102, a card that no longer stands for it (design line 109). So BAR-21 starts with a throwaway spike that fetches each source, saves a sample, and confirms the BCV rate's origin; until a VES source is confirmed, VES stays a display currency, its holdings shown apart as unconverted (§9 Q8).
 - **The jobs.** Two jobs of `barras-ingest`, under the runner of `barras-adapter-jobs` (`crates/adapters/jobs/src/job.rs:21-42`): `fx_trm`, daily at 06:00, and `fx_pairs`, daily at 06:10, Bogotá time (**Call**; the plan may move them). Each fetches through a provider of the template, writes with an upsert keyed by currency and day (`job.rs:17-19`), and on a failure writes nothing, so the last rate stays in force (the BAR-21 card's done-when). A failure is recorded in `ingest_runs` and retried as `RetryPolicy::STANDARD` says.
 - **The rate in force** for a currency on day D is the row of the latest day at or before D. So a day the source skipped, or a job that failed, falls back to the rate before it. How old that rate is, the metric `ingest_job_last_success_timestamp_seconds` of each job shows (§11).
 - **The port.** Capital declares `ExchangeRates`: given some days, it answers, for each day and each offered currency that has one, the rate in force, with the `Attribution` of the sources behind them. The composition root of `barras-api` bridges it to indicators' use case `GetRatesInForce`, call for call, as ADR-0003 says and as the module anatomy's own example names (`docs/standards/module-anatomy.md:55`). The rates enter capital as values: no capital query reads `barras.fx_rates`, and no indicators query reads a table of capital's. BAR-21's port is this one.
@@ -240,7 +240,7 @@ The cards of BAR-23 to BAR-27 date from the board's first day, 2026-11-15; BAR-2
   - the change over the chosen period, with the meaning of §3.10: how much more or less they have, money added included, valued at the prices they entered;
   - the latest movements they recorded.
 - What it may not promise: that Barras reads bank or exchange statements, or follows payments from a wallet, which no stage has planned yet; market prices, which come with Trends (`docs/backlog/work-plan.md:91`); or a return on their investments, which the change is not.
-- The wireframe's tour says «cuánto ganaste o perdiste en las últimas 24 horas». Read literally, it promises a gain over a rolling 24 hours, which §3.10 does not measure; §9 Q2 asks for the words.
+- The wireframe's tour says «cuánto ganaste o perdiste en las últimas 24 horas». Read literally, it promises a gain over a rolling 24 hours, which §3.10 does not measure; the owner chose the words of §9 Q2: «cuánto cambió tu capital desde el cierre de ayer», «en 7 días», «en 30 días».
 
 ### 3.14 The writes
 
@@ -413,7 +413,7 @@ By layer (ADR-0017):
 
 In this pull request, with the spec:
 
-- **ADR-0043, Valuation, conversion and rounding of money**, `Proposed`: §3.6, §3.8 and §3.9. Every amount stored in its own currency; one conversion, through the peso, on the rate in force of its own day; one rounding, half away from zero, once; the stored value of an investment; the snapshots per class and currency; the jobs `fx_trm`, `fx_pairs` and `capital_snapshots`, which join ADR-0013's list; the euro and the other pairs crossed through the TRM. Later stages value, convert and compare money the same way, so it is an ADR, not a line of a spec.
+- **ADR-0043, Valuation, conversion and rounding of money**, `Accepted` on 2026-12-17: §3.6, §3.8 and §3.9. Every amount stored in its own currency; one conversion, through the peso, on the rate in force of its own day; one rounding, half away from zero, once; the stored value of an investment; the snapshots per class and currency; the jobs `fx_trm`, `fx_pairs` and `capital_snapshots`, which join ADR-0013's list; the euro and the other pairs crossed through the TRM. Later stages value, convert and compare money the same way, so it is an ADR, not a line of a spec.
 - **ADR-0042**, still `Proposed`: one line in its Decision, that a catalog two modules validate lives in the kernel (§3.3).
 - `docs/schema/barras-schema.md`: the capital section as §3.20 has it, without `banks` and `exchanges`, and `barras.fx_rates`.
 - `docs/glossary.md`:
@@ -435,6 +435,8 @@ With BAR-21, BAR-23, BAR-24, BAR-25 and BAR-26, each its own part:
 - The `capital` and `indicators` `README.md` files, and settings', for the moved catalogs.
 
 ## 9. Questions for the owner
+
+The owner answered on 2026-12-17: each recommendation below is accepted.
 
 Product choices only; the rest is decided above. Each has a recommendation, which the spec already follows.
 
