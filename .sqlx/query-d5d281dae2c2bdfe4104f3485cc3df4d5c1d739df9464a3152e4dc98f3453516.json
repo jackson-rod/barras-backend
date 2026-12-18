@@ -1,0 +1,18 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO barras.fx_rates (currency, valid_on, cop_per_unit, source, fetched_at)\n             SELECT given.currency, given.valid_on, given.cop_per_unit, given.source,\n                    $5::timestamptz\n             FROM UNNEST($1::text[], $2::date[], $3::numeric[], $4::text[])\n                  AS given (currency, valid_on, cop_per_unit, source)\n             ON CONFLICT (currency, valid_on) DO UPDATE\n             SET cop_per_unit = excluded.cop_per_unit,\n                 source = excluded.source,\n                 fetched_at = excluded.fetched_at",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "TextArray",
+        "DateArray",
+        "NumericArray",
+        "TextArray",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "d5d281dae2c2bdfe4104f3485cc3df4d5c1d739df9464a3152e4dc98f3453516"
+}

@@ -10,8 +10,8 @@
 //! lock that lets one instance at a time run a job ([`JobLocks`]). And it holds the repositories
 //! that implement the modules' persistence ports: identity's consents ([`ConsentRepository`]),
 //! accounts ([`AccountRepository`]), sessions ([`SessionRepository`]) and passkeys
-//! ([`PasskeyRepository`]); and settings' settings ([`SettingsRepository`]) and onboarding
-//! ([`OnboardingRepository`]).
+//! ([`PasskeyRepository`]); settings' settings ([`SettingsRepository`]) and onboarding
+//! ([`OnboardingRepository`]); and indicators' rates ([`RateRepository`]).
 //!
 //! Its SQL is checked at compile time against the metadata committed in `.sqlx/`, which `just
 //! db-prepare` rewrites and `just db-check` holds to the queries and the migrations.
@@ -24,6 +24,7 @@
 mod database_url;
 mod guard;
 mod identity;
+mod indicators;
 mod ingest;
 mod migrate;
 mod pools;
@@ -35,6 +36,7 @@ mod unavailable;
 pub use database_url::{DatabaseUrl, UrlProblem};
 pub use guard::NotLocal;
 pub use identity::{AccountRepository, ConsentRepository, PasskeyRepository, SessionRepository};
+pub use indicators::RateRepository;
 pub use ingest::{
     IngestRun, IngestRuns, IngestRunsError, JobLock, JobLockError, JobLocks, Keepalives, NewRun,
     RunEnd, RunState,

@@ -1,0 +1,72 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT given_day.day AS \"day!\",\n                      latest.currency AS \"currency!\",\n                      latest.valid_on AS \"valid_on!\",\n                      latest.cop_per_unit AS \"cop_per_unit!\",\n                      latest.source AS \"source!\"\n               FROM UNNEST($1::date[]) WITH ORDINALITY AS given_day (day, day_order)\n               CROSS JOIN UNNEST($2::text[]) WITH ORDINALITY\n                    AS given_currency (currency, currency_order)\n               CROSS JOIN LATERAL (\n                   SELECT rate.currency, rate.valid_on, rate.cop_per_unit, rate.source\n                   FROM barras.fx_rates AS rate\n                   WHERE rate.currency = given_currency.currency\n                     AND rate.valid_on <= given_day.day\n                   ORDER BY rate.valid_on DESC\n                   LIMIT 1\n               ) AS latest\n               ORDER BY given_day.day_order, given_currency.currency_order",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "day!",
+        "type_info": "Date",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "currency!",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "fx_rates",
+            "name": "currency"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "valid_on!",
+        "type_info": "Date",
+        "origin": {
+          "Table": {
+            "table": "fx_rates",
+            "name": "valid_on"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "cop_per_unit!",
+        "type_info": "Numeric",
+        "origin": {
+          "Table": {
+            "table": "fx_rates",
+            "name": "cop_per_unit"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "source!",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "fx_rates",
+            "name": "source"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "DateArray",
+        "TextArray"
+      ]
+    },
+    "nullable": [
+      null,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "0a4b5361fb19ac3fd6b7460e439e849cb1df142ddc98a332da77e7f07eac8340"
+}

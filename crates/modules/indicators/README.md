@@ -75,4 +75,6 @@ answers `in_force` with `in_force::pick`, records each `upsert`, and fails every
 ## Tables
 
 It owns `barras.fx_rates`: one row per currency and day, the pesos of one unit, its source and the
-time it was fetched. Its migration and the Postgres adapter's `RateStore` come with the next task.
+time it was fetched. The migration `create_fx_rates` makes it, and the Postgres adapter's
+`RateRepository` implements `RateStore` on it: the writes and a day's row on the primary pool, the
+rates in force on the read pool.

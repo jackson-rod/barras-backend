@@ -50,10 +50,11 @@ async fn tables(url: &str) -> Vec<String> {
 
 /// The tables every migration leaves, sqlx's history among them, as `tables` lists them: a new
 /// migration that creates a table adds it here and to `SEEDED`.
-const MIGRATED: [&str; 15] = [
+const MIGRATED: [&str; 16] = [
     "barras.consent_versions",
     "barras.currencies",
     "barras.financial_profiles",
+    "barras.fx_rates",
     "barras.ingest_runs",
     "barras.passkeys",
     "barras.permissions",
@@ -69,11 +70,12 @@ const MIGRATED: [&str; 15] = [
 ];
 
 /// The tables of `MIGRATED` and the demo seed's.
-const SEEDED: [&str; 16] = [
+const SEEDED: [&str; 17] = [
     "barras.consent_versions",
     "barras.currencies",
     "barras.demo",
     "barras.financial_profiles",
+    "barras.fx_rates",
     "barras.ingest_runs",
     "barras.passkeys",
     "barras.permissions",

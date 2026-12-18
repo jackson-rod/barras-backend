@@ -50,6 +50,7 @@ barras-adapter-realtime = { path = "crates/adapters/realtime" }
 barras-adapter-redis = { path = "crates/adapters/redis" }
 barras-bootstrap = { path = "crates/bootstrap" }
 barras-identity = { path = "crates/modules/identity" }
+barras-indicators = { path = "crates/modules/indicators" }
 barras-kernel = { path = "crates/kernel" }
 barras-settings = { path = "crates/modules/settings" }
 barras-testkit = { path = "crates/testkit" }
