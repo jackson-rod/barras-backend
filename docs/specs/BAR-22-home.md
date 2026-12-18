@@ -1,6 +1,6 @@
 # BAR-22: Home
 
-Date: 2026-12-17. Status: proposed, waiting for the owner's approval and the answers of §9.
+Date: 2026-12-17. Status: approved by the owner on 2026-12-17, with every recommendation of §9.
 
 Ticket: BAR-22 (H-02), <https://trello.com/c/eNqGJY7e>. The spec of stage 3 of the [work plan](../backlog/work-plan.md), Home. It governs the contract of BAR-21 (H-01), BAR-23 (H-03), BAR-24 (H-04), BAR-25 (H-05) and BAR-26 (H-06); BAR-27 (H-07), the app's screens, follows it once the stage's designs are ready. Design: [foundation design](2026-11-15-barras-foundation-design.md) §4, §6.9, §6.11, §6.12 and §8; [schema](../schema/barras-schema.md); [BAR-96 spec](BAR-96-onboarding-and-financial-profile.md); ADR-0003, ADR-0007, ADR-0008, ADR-0010, ADR-0013, ADR-0014, ADR-0020, ADR-0042; the owner's wireframe v4, Home, its tour, the + sheet, Capital and Preferencias.
 
@@ -240,7 +240,7 @@ The cards of BAR-23 to BAR-27 date from the board's first day, 2026-11-15; BAR-2
   - the change over the chosen period, with the meaning of §3.10: how much more or less they have, money added included, valued at the prices they entered;
   - the latest movements they recorded.
 - What it may not promise: that Barras reads bank or exchange statements, or follows payments from a wallet, which no stage has planned yet; market prices, which come with Trends (`docs/backlog/work-plan.md:91`); or a return on their investments, which the change is not.
-- The wireframe's tour says «cuánto ganaste o perdiste en las últimas 24 horas». Read literally, it promises a gain over a rolling 24 hours, which §3.10 does not measure; §9 Q2 asks for the words.
+- The wireframe's tour says «cuánto ganaste o perdiste en las últimas 24 horas». Read literally, it promises a gain over a rolling 24 hours, which §3.10 does not measure; the owner chose the words of §9 Q2: «cuánto cambió tu capital desde el cierre de ayer», «en 7 días», «en 30 días».
 
 ### 3.14 The writes
 
@@ -413,7 +413,7 @@ By layer (ADR-0017):
 
 In this pull request, with the spec:
 
-- **ADR-0043, Valuation, conversion and rounding of money**, `Proposed`: §3.6, §3.8 and §3.9. Every amount stored in its own currency; one conversion, through the peso, on the rate in force of its own day; one rounding, half away from zero, once; the stored value of an investment; the snapshots per class and currency; the jobs `fx_trm`, `fx_pairs` and `capital_snapshots`, which join ADR-0013's list; the euro and the other pairs crossed through the TRM. Later stages value, convert and compare money the same way, so it is an ADR, not a line of a spec.
+- **ADR-0043, Valuation, conversion and rounding of money**, `Accepted` on 2026-12-17: §3.6, §3.8 and §3.9. Every amount stored in its own currency; one conversion, through the peso, on the rate in force of its own day; one rounding, half away from zero, once; the stored value of an investment; the snapshots per class and currency; the jobs `fx_trm`, `fx_pairs` and `capital_snapshots`, which join ADR-0013's list; the euro and the other pairs crossed through the TRM. Later stages value, convert and compare money the same way, so it is an ADR, not a line of a spec.
 - **ADR-0042**, still `Proposed`: one line in its Decision, that a catalog two modules validate lives in the kernel (§3.3).
 - `docs/schema/barras-schema.md`: the capital section as §3.20 has it, without `banks` and `exchanges`, and `barras.fx_rates`.
 - `docs/glossary.md`:
@@ -435,6 +435,8 @@ With BAR-21, BAR-23, BAR-24, BAR-25 and BAR-26, each its own part:
 - The `capital` and `indicators` `README.md` files, and settings', for the moved catalogs.
 
 ## 9. Questions for the owner
+
+The owner answered on 2026-12-17: each recommendation below is accepted.
 
 Product choices only; the rest is decided above. Each has a recommendation, which the spec already follows.
 
