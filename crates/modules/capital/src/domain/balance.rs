@@ -1,5 +1,7 @@
 //! `Balance`: the money an account holds, as the person sets it (BAR-22 spec §3.4).
 
+use std::fmt;
+
 use barras_kernel::Money;
 use rust_decimal::Decimal;
 use thiserror::Error;
@@ -7,8 +9,16 @@ use thiserror::Error;
 /// An account's balance: an amount of 0 or more, at two places, sized by `Money`'s rule as the
 /// column `numeric(20,2)`. Its currency is the account's, kept beside it, since a change of the
 /// balance never changes the currency.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Balance(Decimal);
+
+/// A person's money is personal data, as settings' income is: a log or a panic that formats an
+/// account, or a use case's input, shows the balance hidden.
+impl fmt::Debug for Balance {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("Balance(******)")
+    }
+}
 
 /// Why an amount is not a balance. It names the rule broken, never the amount.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
@@ -83,5 +93,11 @@ mod tests {
         let largest = ten_to_the_18 - Decimal::new(1, 2);
         assert_eq!(Balance::new(largest).unwrap().amount(), largest);
         assert_eq!(Balance::new(ten_to_the_18), Err(BalanceError::NotAnAmount));
+    }
+
+    #[test]
+    fn its_debug_hides_the_amount() {
+        let balance = Balance::new(Decimal::new(325_000_000, 2)).unwrap();
+        assert_eq!(format!("{balance:?}"), "Balance(******)");
     }
 }

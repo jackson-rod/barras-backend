@@ -74,7 +74,7 @@ on it and on a `FixedClock` at the Unix epoch.
   `PersonName` at another length (BAR-23 plan R3). Its `Debug` shows `******`.
 - `Balance`: an amount of 0 or more, by the rule of the kernel's `Money`: at most 2 decimal places
   and 18 integer digits, so it fits `numeric(20,2)`, kept at two places. Its currency is the
-  account's, which never changes.
+  account's, which never changes. Its `Debug` shows `******`, as settings' income does.
 - `limits`: `ACCOUNT_LIMIT`, 50 active accounts a person; `may_add`, which refuses the 51st with
   `ACCOUNT_LIMIT_REACHED`; `may_archive`, which refuses a balance other than 0 with
   `ACCOUNT_NOT_EMPTY`.

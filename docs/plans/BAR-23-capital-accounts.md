@@ -53,7 +53,7 @@ It adds two migrations, one permission grant and one table, and one crate of our
 - `account.rs`: `AccountId`, by `define_id!`; `Account`, its id, name, kind, institution (`None` for `cash`), currency, balance, and the times it was created and last changed.
 - `account_kind.rs`: `AccountKind`, a `FixedCode` of `bank`, `exchange`, `broker` and `cash`, and `fits(institution: Option<Institution>) -> bool`, the rule of R1. All four count in Home's class `bank` (§3.4, `:87`); `AssetClass` comes with investments (`:100`), so BAR-23 records no class.
 - `account_name.rs`: `AccountName`, 1 to 64 characters by R3, its `Debug` `******` (§3.4, `:89`).
-- `balance.rs`: `Balance`, a `Money` amount of 0 or more at two places, which fits `numeric(20,2)`, built by a constructor that returns `Result` (§3.4, `:93`).
+- `balance.rs`: `Balance`, a `Money` amount of 0 or more at two places, which fits `numeric(20,2)`, built by a constructor that returns `Result` (§3.4, `:93`). Its `Debug` shows `******`, as settings' `Income` does (added at the security audit).
 - `limits.rs`: `ACCOUNT_LIMIT = 50` and `may_add(active: usize) -> Result<(), CapitalError>`; `may_archive(balance)`, which refuses a balance other than 0 with `ACCOUNT_NOT_EMPTY` (§3.4, `:95-96`).
 - `errors.rs`: `CapitalError`, with `Unavailable(#[source] Cause)` as settings has it (`crates/modules/settings/src/domain/errors.rs:9`, `:20-21`):
 
