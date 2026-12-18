@@ -128,7 +128,7 @@ apps/
   ingest/               binary barras-ingest: composition root only
 crates/
   kernel/               shared kernel: AppError, ErrorKind, Money, Currency, ids, Page and Cursor,
-                        Entitlements, the permission catalog, Clock port
+                        Entitlements, the permission catalog, Clock port, the Bogotá day
   bootstrap/            the start-up the binaries share: configuration, logs, panic hook, runtime,
                         shutdown signal, failures told on standard error
   modules/<module>/     one crate per bounded context: domain, ports and use cases
