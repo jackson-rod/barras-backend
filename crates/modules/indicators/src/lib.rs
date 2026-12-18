@@ -6,3 +6,6 @@ use workspace_hack as _;
 pub mod application;
 pub mod domain;
 pub mod ports;
+
+#[cfg(any(test, feature = "testing"))]
+pub mod testing;

@@ -13,14 +13,34 @@ None: the rates reach the app through the screens that convert money, such as Ho
 
 ## Use cases
 
-The port and the use cases come in the next commit. Until then the generator's example stands, so
-that `src/application/` and `src/ports/` hold a file:
+Each holds its ports as public fields and has one `execute`. Every failure of the store is
+`INDICATORS_UNAVAILABLE`. The two that write also hold the kernel's `Clock`, read it once, for the
+run's Bogotá day and the `fetched_at` they hand the store, and write nothing when they fail.
 
-- `GetExample`: the example; removed with the next commit.
+- `StoreTrm`: takes the TRM's periods, writes the dollar's rate of every day the valid ones cover,
+  in one `upsert`, and answers how many days it wrote, with the periods left out. Without a valid
+  period over the run's day, `TRM_NOT_PUBLISHED`.
+- `StoreCrossedRates`: takes the pairs' document, the time it was updated and the units a dollar
+  buys of each currency. A document more than `PAIRS_MAX_AGE`, 36 hours, before the run is
+  `PAIRS_STALE`, judged before the store is read; a run's day without its own dollar rate is
+  `TRM_MISSING`, though an older one exists. It writes each currency of `CROSSED` that crosses, in
+  one `upsert`, and answers those with the currencies left out; when every one is left out it
+  calls no `upsert` and succeeds.
+- `GetRatesInForce`: takes some days, counts each once, and answers the rate in force of each
+  currency of `RATED` on each, in one call of the store; a currency with no rate at or before a
+  day is absent for that day, so the caller leaves its money unconverted. Each rate carries its
+  `RateSource`, which the caller maps to its attribution.
+
+`testing`, behind the feature of that name, holds `FakeRateStore`, the store in memory, which
+answers `in_force` with `in_force::pick`, records each `upsert`, and fails every call while its
+`outage` is set; and `Fakes`, which builds the three use cases on it and a `FixedClock`.
 
 ## Ports
 
-- `ExampleSource`: the example; removed with the next commit.
+- `RateStore`: `upsert`, the rates in one statement keyed by currency and day, a row held already
+  taking the new value, source and `fetched_at`, so a run done twice is harmless; `rate_on`, a
+  currency's row of that exact day, or none; `in_force`, the rate in force of each currency on
+  each day, in one statement, as `in_force::pick` gives it.
 
 ## Domain
 
@@ -54,4 +74,5 @@ that `src/application/` and `src/ports/` hold a file:
 
 ## Tables
 
-None yet: `barras.fx_rates`, which it will own, comes with the port's adapter.
+It owns `barras.fx_rates`: one row per currency and day, the pesos of one unit, its source and the
+time it was fetched. Its migration and the Postgres adapter's `RateStore` come with the next task.
