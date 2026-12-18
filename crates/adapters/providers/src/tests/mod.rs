@@ -7,6 +7,8 @@ use prometheus::{Encoder as _, Registry, TextEncoder};
 mod key_sets;
 mod sample;
 mod smtp;
+mod trm;
+mod usd_pairs;
 
 /// Each outcome under which the attempts of `provider` were counted in `registry`, with its count,
 /// as `<outcome> <count>`.

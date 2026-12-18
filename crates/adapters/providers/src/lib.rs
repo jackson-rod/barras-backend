@@ -30,6 +30,14 @@
 //!   rule of every provider's URL: [`PublishedKeys`], every key as published, its members as
 //!   [`JsonWebKey`]. Which keys a token may be verified with is the crypto adapter's decision, not
 //!   this one's.
+//! - [`TrmProvider`] reads the 30 latest periods of the TRM, as the provider `datos_gov_co`, from
+//!   the dataset of datos.gov.co at its [`SourceUrl`]: each row the indicators module's
+//!   `TrmPeriod`, in pesos, its days at midnight and its value an exact decimal, or the document
+//!   is refused.
+//! - [`UsdPairsProvider`] reads the latest rates of the dollar, as the provider `open_er_api`, from
+//!   the document of ExchangeRate-API at its [`SourceUrl`]: [`UsdRates`], the document's time and
+//!   the units per dollar of each currency asked for that it carries, each read from its text into
+//!   a decimal, never through a float.
 //!
 //! Behind the `testing` feature, [`sample::SampleProvider`] reads one JSON document: the template's
 //! shape, for the tests of the crates that run a provider.
@@ -44,6 +52,8 @@ mod retry;
 pub mod sample;
 mod smtp;
 mod source_url;
+mod trm;
+mod usd_pairs;
 
 pub use attribution::Attribution;
 pub use client::{BuildError, ClientSettings, NotAUserAgent, ProviderClient, UserAgent};
@@ -54,6 +64,8 @@ pub use smtp::{
     NotAnAddress, OutgoingEmail, SmtpBuildError, SmtpMailer, SmtpSettings, SmtpUrl, SmtpUrlError,
 };
 pub use source_url::{SourceUrl, SourceUrlError};
+pub use trm::TrmProvider;
+pub use usd_pairs::{UsdPairsProvider, UsdRates};
 
 // Taken for its features, not code; named so that cargo never reports it as an unused dependency.
 use workspace_hack as _;

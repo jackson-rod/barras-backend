@@ -1,0 +1,21 @@
+{
+  "origin": "Written by hand for the dollar's pairs on 2026-12-18: the members captured, with four of the rates, each body broken by one member, in the order the test asks for them.",
+  "exchanges": [
+    {
+      "request": { "method": "GET", "path": "/v6/latest/USD" },
+      "response": { "status": 200, "headers": { "content-type": "application/json" }, "body": "result_error.json" }
+    },
+    {
+      "request": { "method": "GET", "path": "/v6/latest/USD" },
+      "response": { "status": 200, "headers": { "content-type": "application/json" }, "body": "base_not_usd.json" }
+    },
+    {
+      "request": { "method": "GET", "path": "/v6/latest/USD" },
+      "response": { "status": 200, "headers": { "content-type": "application/json" }, "body": "time_not_whole.json" }
+    },
+    {
+      "request": { "method": "GET", "path": "/v6/latest/USD" },
+      "response": { "status": 200, "headers": { "content-type": "application/json" }, "body": "rate_as_a_string.json" }
+    }
+  ]
+}

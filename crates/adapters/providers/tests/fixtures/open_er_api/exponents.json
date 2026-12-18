@@ -1,0 +1,9 @@
+{
+  "origin": "Written by hand for the dollar's pairs on 2026-12-18: the members captured, with four of the rates, the peso's and the euro's written with an exponent.",
+  "exchanges": [
+    {
+      "request": { "method": "GET", "path": "/v6/latest/USD" },
+      "response": { "status": 200, "headers": { "content-type": "application/json" }, "body": "rates_with_exponents.json" }
+    }
+  ]
+}

@@ -424,17 +424,21 @@ dependencies = [
 name = "barras-adapter-providers"
 version = "0.1.0"
 dependencies = [
+ "barras-indicators",
+ "barras-kernel",
  "barras-testkit",
  "httpdate",
  "lettre",
  "percent-encoding",
  "prometheus",
  "reqwest",
+ "rust_decimal",
  "rustls",
  "rustls-platform-verifier",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
+ "time",
  "tokio",
  "tracing",
  "url",
