@@ -7,9 +7,8 @@ once its balance is 0.
 
 ## Routes
 
-The HTTP adapter will serve them, as the BAR-22 spec §3.18 lists them, with
-`INSTITUTION_NOT_ALLOWED` on the update (BAR-23 plan R1); `openapi.json` will hold their bodies and
-answers. Each handler calls one use case, with the user of the accepted token. Every route is
+The HTTP adapter serves them, as the BAR-22 spec §3.18 lists them, with `INSTITUTION_NOT_ALLOWED`
+on the update (BAR-23 plan R1); `openapi.json` holds their bodies and answers. Each handler calls one use case, with the user of the accepted token. Every route is
 signed in: it names a permission of the kernel's catalog, `capital:read` to read and
 `capital:write` to write, and sits behind the bearer guard, which answers 401 `UNAUTHENTICATED` or
 `TOKEN_EXPIRED` unless the token is accepted, then 403 `PERMISSION_DENIED` unless the token's role
@@ -92,3 +91,6 @@ constructor returns its own error, with no code, naming the rule broken and neve
 It owns one, `barras.accounts`, which the Postgres adapter reaches on the primary pool:
 one row per account, archived ones included, each with its person, going with their account. It
 reads no table of another module.
+
+Locally, `seeds/20261218071731_demo_accounts.sql` gives the demo user three accounts: a bank
+account in COP, an exchange's balance in USD and cash in COP (BAR-22 spec §3.20).

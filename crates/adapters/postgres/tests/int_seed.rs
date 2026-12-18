@@ -13,9 +13,15 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use barras_adapter_postgres::{
-    AccountRepository, AppliedSeed, DatabaseUnavailable, DatabaseUrl, ErrorPosition, NotLocal,
-    OnboardingRepository, Pools, SeedError, SeedFailure, SettingsRepository, migrate, seed,
+    AccountRepository, AppliedSeed, CapitalAccountRepository, DatabaseUnavailable, DatabaseUrl,
+    ErrorPosition, NotLocal, OnboardingRepository, Pools, SeedError, SeedFailure,
+    SettingsRepository, migrate, seed,
 };
+use barras_capital::domain::account::{Account as CapitalAccount, AccountId};
+use barras_capital::domain::account_kind::AccountKind;
+use barras_capital::domain::account_name::AccountName;
+use barras_capital::domain::balance::Balance;
+use barras_capital::ports::AccountStore as _;
 use barras_identity::domain::account::Account;
 use barras_identity::ports::AccountStore;
 use barras_kernel::{Currency, Institution, PersonName, PhoneNumber, UserId};
@@ -698,11 +704,13 @@ fn repository_seeds() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../seeds")
 }
 
-/// What the demo user's account, settings and onboarding hold, read through the repositories.
+/// What the demo user's account, settings, onboarding and money accounts hold, read through the
+/// repositories.
 struct Demo {
     accounts: AccountRepository,
     settings: SettingsRepository,
     onboarding: OnboardingRepository,
+    capital: CapitalAccountRepository,
 }
 
 impl Demo {
@@ -714,6 +722,7 @@ impl Demo {
             accounts: AccountRepository::new(&pools),
             settings: SettingsRepository::new(&pools),
             onboarding: OnboardingRepository::new(&pools),
+            capital: CapitalAccountRepository::new(&pools),
         }
     }
 
@@ -721,17 +730,19 @@ impl Demo {
         UserId::from_uuid(Uuid::parse_str(DEMO).unwrap())
     }
 
-    async fn read(&self) -> (Account, Settings, Onboarding) {
+    async fn read(&self) -> (Account, Settings, Onboarding, Vec<CapitalAccount>) {
         (
             self.accounts.me(Self::user()).await.unwrap(),
             self.settings.read(Self::user()).await.unwrap(),
             self.onboarding.read(Self::user()).await.unwrap(),
+            self.capital.list(Self::user()).await.unwrap(),
         )
     }
 }
 
-/// The time the seed says the demo user completed the onboarding: 2026-12-16 12:00 UTC.
-fn completed_at() -> OffsetDateTime {
+/// The seeds' fixed time, 2026-12-16 12:00 UTC: when the demo user completed the onboarding and
+/// opened its accounts.
+fn seeded_at() -> OffsetDateTime {
     OffsetDateTime::from_unix_timestamp(1_797_422_400).unwrap()
 }
 
@@ -740,13 +751,13 @@ fn demo_settings() -> Settings {
         display_currency: Some(Currency::COP),
         language: None,
         tours_seen: vec![],
-        progress: Progress::new(7, Some(completed_at())).unwrap(),
+        progress: Progress::new(7, Some(seeded_at())).unwrap(),
     }
 }
 
 fn demo_onboarding() -> Onboarding {
     Onboarding {
-        progress: Progress::new(7, Some(completed_at())).unwrap(),
+        progress: Progress::new(7, Some(seeded_at())).unwrap(),
         preferences: Preferences {
             display_currency: Some(Currency::COP),
             cryptos: Some(Picks::new(vec![Crypto::Btc, Crypto::Eth]).unwrap()),
@@ -786,6 +797,51 @@ fn demo_onboarding() -> Onboarding {
     }
 }
 
+/// The demo user's accounts, in the order the list gives: their one time, then their ids.
+fn demo_accounts() -> Vec<CapitalAccount> {
+    let account = |id: &str,
+                   name: &str,
+                   kind: AccountKind,
+                   institution: Option<Institution>,
+                   currency: Currency,
+                   balance: Decimal| CapitalAccount {
+        id: AccountId::from_uuid(Uuid::parse_str(id).unwrap()),
+        name: AccountName::parse(name).unwrap(),
+        kind,
+        institution,
+        currency,
+        balance: Balance::new(balance).unwrap(),
+        created_at: seeded_at(),
+        updated_at: seeded_at(),
+    };
+    vec![
+        account(
+            "01a26cb3-0000-7000-8000-0000000ac001",
+            "Savings",
+            AccountKind::Bank,
+            Some(Institution::Bancolombia),
+            Currency::COP,
+            Decimal::new(325_000_000, 2),
+        ),
+        account(
+            "01a26cb3-0000-7000-8000-0000000ac002",
+            "Trading",
+            AccountKind::Exchange,
+            Some(Institution::Binance),
+            Currency::USD,
+            Decimal::new(120_050, 2),
+        ),
+        account(
+            "01a26cb3-0000-7000-8000-0000000ac003",
+            "Wallet",
+            AccountKind::Cash,
+            None,
+            Currency::COP,
+            Decimal::new(18_000_000, 2),
+        ),
+    ]
+}
+
 fn assert_named(account: &Account) {
     assert_eq!(account.name, Some(PersonName::parse("Demo").unwrap()));
     assert_eq!(
@@ -802,7 +858,8 @@ async fn demo_rows(container: &PostgresContainer) -> String {
              (SELECT json_agg(i)::text FROM barras.user_identities i),
              (SELECT json_agg(c)::text FROM barras.user_consents c),
              (SELECT json_agg(s)::text FROM barras.user_settings s),
-             (SELECT json_agg(f)::text FROM barras.financial_profiles f))",
+             (SELECT json_agg(f)::text FROM barras.financial_profiles f),
+             (SELECT json_agg(a)::text FROM barras.accounts a))",
     )
     .fetch_one(&mut connect(container).await)
     .await
@@ -810,7 +867,7 @@ async fn demo_rows(container: &PostgresContainer) -> String {
 }
 
 #[tokio::test]
-async fn the_seeds_give_the_demo_user_a_name_a_phone_number_settings_and_a_completed_onboarding() {
+async fn the_seeds_give_the_demo_user_a_name_a_phone_number_settings_an_onboarding_and_accounts() {
     let container = PostgresContainer::start().await;
     let demo = Demo::migrated(&container).await;
 
@@ -818,10 +875,11 @@ async fn the_seeds_give_the_demo_user_a_name_a_phone_number_settings_and_a_compl
         .await
         .unwrap();
 
-    let (account, settings, onboarding) = demo.read().await;
+    let (account, settings, onboarding, accounts) = demo.read().await;
     assert_named(&account);
     assert_eq!(settings, demo_settings());
     assert_eq!(onboarding, demo_onboarding());
+    assert_eq!(accounts, demo_accounts());
 }
 
 #[tokio::test]
@@ -844,9 +902,10 @@ async fn a_demo_user_seeded_before_bar_19_gets_its_name_and_a_second_run_changes
         .await
         .unwrap();
 
-    let (account, settings, onboarding) = demo.read().await;
+    let (account, settings, onboarding, accounts) = demo.read().await;
     assert_named(&account);
     assert_eq!(settings, demo_settings());
     assert_eq!(onboarding, demo_onboarding());
+    assert_eq!(accounts, demo_accounts());
     assert_eq!(demo_rows(&container).await, rows);
 }
