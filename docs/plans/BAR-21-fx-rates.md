@@ -12,7 +12,7 @@ The spec says what BAR-21 builds:
 
 ADR-0043 (`docs/adr/0043-valuation-conversion-and-rounding-of-money.md`, Proposed) holds the decisions: the rates go through the peso (`:17`), belong to indicators (`:18`), ADR-0013's jobs grow by two (`:25`), and a TRM that fails to arrive keeps the earlier one in force for every currency (`:32`). This plan says how: the files, the types, the order, the tests. "Refinements of the spec" says where the code or the spike made a statement of the spec incomplete, or where the plan reads it one way of two.
 
-BAR-21 adds one migration, `barras.fx_rates`, and two variables, `INGEST_TRM_URL` and `INGEST_FX_PAIRS_URL`. It adds no crate from crates.io: the providers adapter takes `barras-kernel`, `rust_decimal` and `time`, which the workspace declares already.
+BAR-21 adds one migration, `barras.fx_rates`, and two variables, `INGEST_TRM_URL` and `INGEST_FX_PAIRS_URL`. It adds no crate from crates.io: the providers adapter takes `barras-kernel`, `barras-indicators`, `rust_decimal` and `time`, which the workspace declares already.
 
 ## The spike
 
@@ -73,7 +73,7 @@ So VES comes from `open_er_api`, a relay of the BCV's rate, not from the BCV its
 
 A day that two periods give the same value is written once. The run fails, `TRM_NOT_PUBLISHED`, and writes nothing, only when no period left covers the run's Bogotá day.
 
-**R8. The variables are the documents' URLs, and the providers write the query.** `.env`'s rule refuses `$`, `&` and `?` (CLAUDE.md), so neither variable can carry a query: `INGEST_TRM_URL` is `https://www.datos.gov.co/resource/32sa-8pi3.json`, to which the provider adds `$order=vigenciadesde DESC&$limit=30`, and `INGEST_FX_PAIRS_URL` is `https://open.er-api.com/v6/latest/USD`, asked as it is.
+**R8. The variables are the documents' URLs, and the providers write the query.** `.env`'s rule refuses `$`, `&` and `?` (CLAUDE.md), so neither variable can carry a query: `INGEST_TRM_URL` is `https://www.datos.gov.co/resource/32sa-8pi3.json`, to which the provider adds `$order=vigenciadesde DESC&$limit=30`, in place of any query the URL carries, and `INGEST_FX_PAIRS_URL` is `https://open.er-api.com/v6/latest/USD`, asked as it is.
 
 **R9. One type for a source's URL.** The rule that a provider's URL keeps (`https`, or `http` on a loopback host) has one type today, `KeySetUrl` (`crates/adapters/providers/src/key_sets.rs:44-80`), which `barras-api` reads its two key-set variables into. The two new variables follow the same rule (§5, `:361`). So `KeySetUrl` becomes `SourceUrl`, and `KeySetUrlError` becomes `SourceUrlError`, used by the key sets and by both new sources, so that the rule lives in one type. The rename is mechanical; no behaviour changes.
 
@@ -147,13 +147,13 @@ Each CHECK carries the comment that says why (ADR-0007). The primary key serves 
 - A row that does not map back, such as a source the code does not know, is `INDICATORS_UNAVAILABLE` too, as settings' repository does.
 
 **S8. The providers**, from the template of `crates/adapters/providers/src/sample.rs`, each with its `NAME`, its `ATTRIBUTION`, a constructor that takes the `SourceUrl`, the user agent, `ClientSettings` and the metrics, and a `fetch()`:
-- `TrmProvider`, `datos_gov_co`. Its attribution is the Superintendencia Financiera de Colombia, under CC BY-SA 4.0, linked to the dataset's page. It reads the rows into `TrmRow`, its first and last days and its value.
+- `TrmProvider`, `datos_gov_co`. Its attribution is the Superintendencia Financiera de Colombia, under CC BY-SA 4.0, linked to the dataset's page. It reads each row through `TrmRow`, its first and last days and its value, into a `TrmPeriod`.
   - A row whose `unidad` is not `COP`, whose dates are not at midnight, or whose `valor` is not an exact decimal, makes the document `PROVIDER_UNEXPECTED_RESPONSE`.
   - A value that is a decimal but not a rate is the use case's to refuse (R7).
 - `UsdPairsProvider`, `open_er_api`. Its attribution is "Rates By Exchange Rate API", linked to <https://www.exchangerate-api.com>. It answers `UsdRates`: the document's time and the units per dollar of each currency asked for that it carries.
   - A `result` other than `success`, a `base_code` other than `USD`, a time that is not a whole number of seconds, or a rate asked for that is not a JSON number, makes the document `PROVIDER_UNEXPECTED_RESPONSE`.
   - The rates are read through `RawValue` into `Decimal`, the asked ones alone (above, "The decimals").
-- The providers adapter takes `barras-kernel`, for `Currency`; `rust_decimal`; `time`; and serde_json's `raw_value` feature.
+- The providers adapter takes `barras-kernel`, for `Currency`; `barras-indicators`, for `TrmPeriod` and `UnitsPerDollar`; `rust_decimal`; `time`; and serde_json's `raw_value` feature.
 
 **S9. The jobs**, in `apps/ingest/src/rates.rs`, beside `pruning.rs`, its template (`apps/ingest/src/pruning.rs:1-52`):
 - `FxTrm` is `fx_trm`, `Daily(06:00)`. It fetches through `TrmProvider`, calls `StoreTrm`, and logs each period left out at `warn`, `a TRM period was left out`, with its first day and its code.
