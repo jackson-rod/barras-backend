@@ -8,7 +8,6 @@
 use std::fmt;
 
 use serde::Deserialize;
-use thiserror::Error;
 use url::Url;
 
 use crate::client::is_allowed_origin;
@@ -40,49 +39,6 @@ const GOOGLE: Publisher = Publisher {
         link: "https://developers.google.com/identity/openid-connect/openid-connect",
     },
 };
-
-/// The URL of a key set, whole: an `https` URL, or an `http` one on a loopback host, as a recorded
-/// source's, the rule of every provider's URL (ADR-0035). The configuration reads it at start, so
-/// that a URL the source would refuse stops the binary, named. It shows its host alone.
-#[derive(Clone)]
-pub struct KeySetUrl(Url);
-
-/// Why a text is not the URL of a key set. The sentence never quotes the text.
-#[derive(Debug, Error, Clone, Copy, PartialEq, Eq)]
-pub enum KeySetUrlError {
-    /// Not a URL.
-    #[error("it is not a URL")]
-    NotAUrl,
-    /// A URL that is not `https`, nor `http` on a loopback host.
-    #[error("it is not https, nor http on a loopback host")]
-    NotHttps,
-}
-
-impl KeySetUrl {
-    /// Reads `text` as the URL of a key set.
-    pub fn parse(text: &str) -> Result<Self, KeySetUrlError> {
-        let url = Url::parse(text).map_err(|_| KeySetUrlError::NotAUrl)?;
-        if is_allowed_origin(&url) {
-            Ok(Self(url))
-        } else {
-            Err(KeySetUrlError::NotHttps)
-        }
-    }
-
-    /// The URL, as [`KeySetSource::apple`] and [`KeySetSource::google`] take it.
-    pub fn url(&self) -> &Url {
-        &self.0
-    }
-}
-
-/// Names the host alone: a URL's user, path and query can hold a key.
-impl fmt::Debug for KeySetUrl {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("KeySetUrl")
-            .field("host", &self.0.host_str().unwrap_or_default())
-            .finish_non_exhaustive()
-    }
-}
 
 /// A provider that reads one key set, Apple's or Google's, from its URL.
 pub struct KeySetSource {

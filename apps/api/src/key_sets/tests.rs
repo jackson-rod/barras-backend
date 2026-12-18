@@ -6,7 +6,7 @@ use barras_adapter_crypto::testing::TestKeys;
 use barras_adapter_crypto::{IdTokens, PublishedKey};
 use barras_adapter_http::Metrics;
 use barras_adapter_providers::{
-    ClientSettings, JsonWebKey, KeySetSource, KeySetUrl, ProviderMetrics, UserAgent,
+    ClientSettings, JsonWebKey, KeySetSource, ProviderMetrics, SourceUrl, UserAgent,
 };
 use barras_identity::domain::digests::NonceDigest;
 use barras_identity::domain::id_token::IdToken;
@@ -444,7 +444,7 @@ async fn the_binary_s_source_answers_every_key_of_its_set_as_published() {
     let recorded = RecordedSource::start(format!("{APPLE_FIXTURES}/success.json")).await;
     let metrics = Metrics::new(SERVICE).unwrap();
     let source = KeySetSource::apple(
-        KeySetUrl::parse(&format!("{}/auth/keys", recorded.url()))
+        SourceUrl::parse(&format!("{}/auth/keys", recorded.url()))
             .unwrap()
             .url(),
         &UserAgent::new(SERVICE.name, SERVICE.version).unwrap(),
