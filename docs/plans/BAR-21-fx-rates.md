@@ -48,14 +48,14 @@ So VES comes from `open_er_api`, a relay of the BCV's rate, not from the BCV its
 - **Every commit compiles and passes the hooks:** `cargo check --workspace --all-targets` passes after it, and so does `just lint`, which fails on a workspace dependency that no member takes. So `barras-indicators` enters `[workspace.dependencies]` in the task whose crate first takes it, followed by `just hakari`; a port gains a method only in a task that gives every implementor that method; a query's `.sqlx/` file is committed with it (`just db-prepare`); and every file under `src/domain/` and `src/application/` holds its `#[cfg(test)]` from its first commit (`check-structure`).
 - **The migration enters with the repository that reads it and the test that holds it.**
 - **Docs move with the code.** Each task names the lines it makes false or adds: `CLAUDE.md`, the new `indicators` `README.md`, `docs/schema/barras-schema.md` and `docs/glossary.md`. The glossary's `TRM`, `rate in force` and `unconverted` (`docs/glossary.md:60-65`) and the schema's `fx_rates` (`docs/schema/barras-schema.md:200-202`) came with the spec.
-- **No new ADR.** ADR-0043 holds the decisions.
+- **No new ADR.** ADR-0043 holds the decisions, and ADR-0020 names open.er-api.com for every pair but the TRM (`docs/adr/0020-market-data-sources.md:17`).
 - **The card** went to `EN PROCESO` when the spike started, and goes to `EN PRUEBA` when the branch is pushed (ADR-0025).
 
 ## Refinements of the spec
 
 **R1. The Bogotá day moves to the kernel in BAR-21, not BAR-23.** §4 gives `BOGOTA` and `bogota_date` to BAR-23 (`:342`, `:348`). Indicators' use cases need the Bogotá day of an instant, and a module cannot take the jobs adapter, where `BOGOTA` lives (`crates/adapters/jobs/src/schedule.rs:10`). So both enter `crates/kernel/src/clock.rs` here, and the jobs adapter re-exports the kernel's (`crates/adapters/jobs/src/lib.rs:49`), so that `barras_adapter_jobs::BOGOTA` still names it. BAR-23 still moves the catalogs.
 
-**R2. The bolívar comes from open.er-api.com.** The spike found that its VES rate is the BCV's official rate, relayed (above). So the spec's third source (§3.6, `:118`; §3.20, `:319`) is none: VES is a pair of `fx_pairs`, its `source` is `open_er_api`, and there is no `INGEST_VES_URL` (§5, `:366`). Home converts VES while the relay carries it; a VES that stops arriving keeps its last rate in force, and a person with no VES rate sees their bolívares unconverted (§9 Q8).
+**R2. The bolívar comes from open.er-api.com.** The spike found that its VES rate is the BCV's official rate, relayed (above). So the spec's third source (§3.6, `:118`; §3.20, `:319`) is none: VES is a pair of `fx_pairs`, its `source` is `open_er_api`, and there is no `INGEST_VES_URL` (§5, `:366`). Home converts VES while the relay carries it; a VES that stops arriving keeps its last rate in force, and a person with no VES rate sees their bolívares unconverted (§9 Q8). ADR-0020 names open.er-api.com for the pairs other than the TRM (`:17`), and no ADR names the BCV, so R2 changes no decision: it drops a source the spec had expected.
 
 **R3. `fx_pairs` runs at 06:30, not 06:10.** The spec lets the plan move the times (`:119`). `fx_pairs` crosses through the TRM of its day, and `fx_trm`, at 06:00, retries as `RetryPolicy::STANDARD` says (`crates/adapters/jobs/src/job.rs:62-69`): its waits add up to 15 minutes at most before its fifth try. At 06:30, `fx_pairs` comes after the last of them.
 
@@ -78,6 +78,8 @@ A day that two periods give the same value is written once. The run fails, `TRM_
 **R9. One type for a source's URL.** The rule that a provider's URL keeps (`https`, or `http` on a loopback host) has one type today, `KeySetUrl` (`crates/adapters/providers/src/key_sets.rs:44-80`), which `barras-api` reads its two key-set variables into. The two new variables follow the same rule (§5, `:361`). So `KeySetUrl` becomes `SourceUrl`, and `KeySetUrlError` becomes `SourceUrlError`, used by the key sets and by both new sources, so that the rule lives in one type. The rename is mechanical; no behaviour changes.
 
 **R10. The rated currencies are indicators' own list until BAR-23.** Indicators has `RATED`, `[USD, EUR, VES]`, and `CROSSED`, `[EUR, VES]`. `GetRatesInForce` answers the currencies of `RATED`, which it hands to the store, so no indicators query reads `barras.currencies`. BAR-23 moves `CURRENCIES` to the kernel (§3.3), and both lists then derive from it.
+
+**R11. `GetRatesInForce` answers each rate's source, not its attribution.** The spec has it answer "the Attribution of the sources behind them" (§3.6, `:121`). An `Attribution` is the providers adapter's (`crates/adapters/providers/src/attribution.rs:6-12`), which no module may take. So each rate in force carries its `RateSource`, and BAR-26's bridge in `barras-api`, which may take both, maps each source to the attributions behind it.
 
 ## Settled points
 
@@ -163,11 +165,12 @@ Each CHECK carries the comment that says why (ADR-0007). The primary key serves 
 - `.env.example` holds the real URLs (R8), as §5 asks (`:363`). So `just dev-ingest` fetches the real sources.
 - `infra/staging/main.tf` writes both into the environment of `barras-ingest` (`:125-150`). Its tasks reach the internet already (`infra/modules/network/main.tf:177`; `infra/modules/ecs_service/main.tf:95`).
 
-**S11. The process tests stay off the internet.** Every binary that `apps/ingest/tests/e2e_process.rs` starts takes the values of `.env.example`, whose URLs are now the real sources. So the helper behind `with_database` (`:79-81`) sets both URLs to a closed port, as `unreachable_database` does for the database (`:70`), and every start goes through it. With a real database, both jobs now run at start and fail there, so the assertion that reads every run (`:215-216`) reads only `sample` and `prune_ingest_runs`.
+**S11. The process tests stay off the internet.** Every binary that `apps/ingest/tests/e2e_process.rs` starts takes the values of `.env.example`, whose URLs are now the real sources. So the helper behind `with_database` (`:79-81`) sets both URLs to a closed port, as `unreachable_database` does for the database (`:70`). Every start that serves goes through it; the others stop before they serve, on a configuration or a command line refused (`:123`, `:140`, `:386`, `:404`, `:426`). With a real database, both jobs now run at start and fail there, so the assertion that reads every run (`:215-216`) reads only `sample` and `prune_ingest_runs`.
 
 **S12. Where each behaviour is tested.** The binary reads the system's clock, and the runner runs each daily job once at start (CLAUDE.md, the jobs).
-- So the process tests (Task 5) write their recordings when they run, with the day's row and the time of the run, and seed the day's USD row with the recording's value, so that `fx_pairs` finds the same TRM whichever job runs first.
-- A test that starts within a minute of 11:00 or 11:30 UTC, the slots, waits until the slot has passed, so that the scheduled run never asks a recording twice.
+- So the process tests (Task 6) write their recordings when they run: a TRM period from yesterday to tomorrow, and the pairs dated at the start of the test. They seed USD's rows of those three days with the recording's value, so that `fx_pairs` finds the same TRM whichever job runs first, and a run that crosses Bogotá's midnight, 05:00 UTC, still finds its day.
+- A test that would run across 11:00 or 11:30 UTC, the slots, first waits for the slot to pass, at most the half-minute the test runs, so that the scheduled run never asks a recording a second time.
+- A start that kept a real source's URL would reach the internet from CI without failing a test. So the helper of S11 sets both URLs for every serving start, and the tests that run the jobs replace them with their recordings.
 - What depends on a date (`TRM_NOT_PUBLISHED`, `PAIRS_STALE`, the cross's figures, a currency left out) is tested on the jobs themselves, in process, with a `FixedClock` and the spike's recordings: each test calls the job's `run` once, so no retry of the runner meets a recording.
 
 ## Tasks
@@ -180,6 +183,7 @@ The order goes from the kernel to the binary, each layer on the one before it. E
 - `crates/kernel/src/clock.rs`: `BOGOTA` and `bogota_date(at)`. For an instant whose Bogotá form falls outside `time`'s calendar, `bogota_date` answers the instant's own date, so it never panics. Both are exported from `lib.rs` (`:23-24`). The kernel's `time` takes its `macros` feature.
 - `crates/adapters/jobs/src/schedule.rs:10` and `lib.rs:49`: the kernel's `BOGOTA`, re-exported (R1).
 - `CLAUDE.md`: the kernel's line of the layout names the Bogotá day.
+- `crates/workspace-hack/`, `Cargo.lock`: `just hakari`, since the kernel's `time` takes a feature.
 
 **Tests:**
 - `bogota_date` of 04:59:59 UTC is the day before, and of 05:00:00 UTC the same day.
@@ -255,6 +259,7 @@ The order goes from the kernel to the binary, each layer on the one before it. E
 
 **Files:**
 - `crates/adapters/providers/src/trm.rs` and `usd_pairs.rs` (S8), exported from `lib.rs`.
+- `crates/adapters/providers/Cargo.toml`: `barras-kernel`, `rust_decimal`, `time` and serde_json's `raw_value`; then `just hakari`.
 - `crates/adapters/providers/tests/fixtures/datos_gov_co/` and `open_er_api/`: the spike's captures, each recording with its `origin`, the source's URL and the date of the capture.
 - `crates/adapters/providers/src/tests/trm.rs` and `usd_pairs.rs`.
 
