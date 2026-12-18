@@ -21,6 +21,8 @@ barras-adapter-realtime.workspace = true
 # ports are bridged to.
 barras-adapter-redis.workspace = true
 barras-bootstrap.workspace = true
+# The accounts' use cases and ports, which the composition root wires (BAR-23 plan S9).
+barras-capital.workspace = true
 # The sign-in's use cases and ports, which the composition root wires (ADR-0003).
 barras-identity.workspace = true
 # The verifier that refuses every token, the system clock, and a user's id in the bridges.
@@ -30,8 +32,8 @@ barras-kernel.workspace = true
 barras-settings.workspace = true
 # The error of the canonical OpenAPI JSON, which `RunError` keeps as its source.
 serde_json.workspace = true
-# The times identity's and settings' ports take, which their offline stand-ins name; the tests'
-# tokens and events take them too.
+# The times identity's, settings' and capital's ports take, which their offline stand-ins name; the
+# tests' tokens and events take them too.
 time.workspace = true
 # The realtime feed's task, and the gateway's close beside the HTTP drain, within its limit.
 tokio = { workspace = true, features = ["macros", "rt", "sync", "time"] }
