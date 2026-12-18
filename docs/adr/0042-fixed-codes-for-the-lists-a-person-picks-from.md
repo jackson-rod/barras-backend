@@ -17,6 +17,7 @@ Date: 2026-12-16
   - It is public API, as an error code is (ADR-0006): it is never renamed and never given to another item.
   - An item Barras stops offering is retired. The lists stop offering it and a new save refuses it, but it stays in the catalog, so that an answer that holds it still reads. A code is never deleted.
 - **The catalog lives in code.** It is an enum of the module that owns the list, in the order the app shows it. The boundary validates every code against it.
+  - A catalog that two modules validate, such as the institutions that settings and capital both take, lives in the kernel, since no module depends on another (ADR-0003; BAR-22 spec §3.3).
 - **The database guards it too.** A column holds the code as `text`, or a list of codes as `text[]`, with a CHECK that names the codes and a comment that says why. Adding a code changes the enum and adds a migration that widens the CHECK. An `int_` test writes every code of each catalog, and one outside it.
 - **The words belong to the app.** The app shows its own words for each code, in each language, and hides a code it has no words for. The server serves only what no language changes: an institution's proper name, a crypto's ticker.
 - **The lists are served from code.** A signed-in route answers every catalog in its order, with no database read.
