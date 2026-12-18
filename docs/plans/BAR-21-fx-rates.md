@@ -63,15 +63,16 @@ So VES comes from `open_er_api`, a relay of the BCV's rate, not from the BCV its
 
 **R5. The cross divides by the units per dollar.** The source gives units of each currency per dollar, so `cop_per_unit = TRM ÷ units per USD`. That is the spec's `TRM × (USD per EUR)` (`:117`) without rounding the inverse first. The division is `checked_div`, then rounded once to 6 decimals, half away from zero, the strategy of §3.8 (`:151`), as indicators' `round_rate`. It rounds a rate, not money: `round_money` (BAR-24) rounds to 2 decimals, and the methods its clippy rule refuses, `Decimal::round_dp` and `Decimal::round` (`:151`), are not the one `round_rate` calls, `round_dp_with_strategy`.
 
-**R6. The day of a crossed rate.** The pairs' document is dated by its `time_last_update_unix`. The crossed rate is stored on the Bogotá day of the run, crossed with that day's TRM. A document dated more than 36 hours before the run fails it, `PAIRS_STALE`, and writes nothing. The source updates at about 00:02 UTC, 19:02 of the day before in Bogotá, so at 06:30 its document is about 11.5 hours old: 36 hours allows one missed update, never two.
+**R6. The day of a crossed rate.** The pairs' document is dated by its `time_last_update_unix`. The crossed rate is stored on the Bogotá day of the run, crossed with that day's TRM. A document dated more than 36 hours before the run fails it, `PAIRS_STALE`, and writes nothing. The source updates at about 00:02 UTC, 19:02 of the day before in Bogotá, so at 06:30 its document is about 11.5 hours old: 36 hours allows one missed update, never two. A document dated more than 5 minutes after the run fails it too, `PAIRS_DATED_AHEAD`: a clock gone wrong at the source must not pass the age check.
 
-**R7. The TRM's days.** `fx_trm` reads the latest 30 rows, about six weeks, and writes every day they cover. So one run repairs a day that an earlier run missed, and takes in a correction the source made. A period is left out when:
+**R7. The TRM's days.** `fx_trm` reads the latest 30 rows, about seven weeks, and writes every day they cover. So one run repairs a day that an earlier run missed, and takes in a correction the source made. A period is left out when:
 - it ends before it starts;
 - it covers more than 10 days;
 - its value is not a rate;
+- a day of it falls more than 90 days before the run's Bogotá day or more than 10 after it, so that a broken source rewrites neither history nor the future: the 30 latest rows span about seven weeks, holidays included;
 - a day of it has another value in another period.
 
-A day that two periods give the same value is written once. The run fails, `TRM_NOT_PUBLISHED`, and writes nothing, only when no period left covers the run's Bogotá day.
+A day that two periods give the same value is written once. The run fails, `TRM_NOT_PUBLISHED`, and writes nothing, only when no period left covers the run's Bogotá day; the error carries the periods left out, so that the job logs them before it fails. `fx_pairs` checks for the day's TRM before it asks for the pairs, so that a day without it costs the pairs' source, which allows one request a day, nothing but the retries of a failed request.
 
 **R8. The variables are the documents' URLs, and the providers write the query.** `.env`'s rule refuses `$`, `&` and `?` (CLAUDE.md), so neither variable can carry a query: `INGEST_TRM_URL` is `https://www.datos.gov.co/resource/32sa-8pi3.json`, to which the provider adds `$order=vigenciadesde DESC&$limit=30`, in place of any query the URL carries, and `INGEST_FX_PAIRS_URL` is `https://open.er-api.com/v6/latest/USD`, asked as it is.
 
@@ -101,6 +102,7 @@ A day that two periods give the same value is written once. The run fails, `TRM_
 | --- | --- |
 | `PERIOD_REVERSED` | a TRM period that ends before it starts |
 | `PERIOD_TOO_LONG` | a TRM period of more than 10 days |
+| `PERIOD_OUT_OF_RANGE` | a TRM period with a day more than 90 days before the run's Bogotá day or more than 10 after it (R7) |
 | `RATE_NOT_VALID` | a value that is not a `CopPerUnit`; for a pair, a units per dollar of 0 or less, or a cross that rounds to 0 or reaches `10^14` |
 | `DAYS_IN_CONFLICT` | a TRM period with a day that another period gives another value |
 | `PAIR_MISSING` | a currency of `CROSSED` absent from the pairs' document |
@@ -113,15 +115,17 @@ A day that two periods give the same value is written once. The run fails, `TRM_
 | `TRM_NOT_PUBLISHED` | no valid TRM period covers the run's Bogotá day |
 | `TRM_MISSING` | `fx_pairs` found no USD row for its day (ADR-0043, `:32`) |
 | `PAIRS_STALE` | the pairs' document is more than 36 hours old (R6) |
+| `PAIRS_DATED_AHEAD` | the pairs' document is dated more than 5 minutes after the run (R6) |
 
 **S4. The port**, `src/ports/rate_store.rs`, `RateStore`:
 - `upsert(&[Rate], fetched_at)` writes the rates in one statement, keyed by currency and day.
 - `rate_on(currency, day)` reads the row of that exact day, or none.
 - `in_force(days, currencies)` reads, in one statement, the rate in force of each currency on each day.
 
-**S5. The use cases**, each one struct with one `execute`, its own input and output types. Each holds `Arc<dyn RateStore>`; the first two also hold `Arc<dyn Clock>`.
-- `StoreTrm` takes the periods. It reads the clock once, for the Bogotá day and `fetched_at`. It writes the valid days and answers how many, with the periods left out (R7).
-- `StoreCrossedRates` takes the document's time and the units per dollar of each currency. It checks the age (R6), reads the USD row of its Bogotá day, crosses each currency (R5), writes those that cross, and answers them with those left out (R4). With nothing to write, it calls no `upsert`.
+**S5. The use cases**, each one struct with one `execute`, its own input and output types. Each holds `Arc<dyn RateStore>`; all but `GetRatesInForce` also hold `Arc<dyn Clock>`.
+- `StoreTrm` takes the periods. It reads the clock once, for the Bogotá day and `fetched_at`. It writes the valid days and answers how many, with the periods left out (R7). Without a valid period over its day it answers `TRM_NOT_PUBLISHED` with the periods left out.
+- `CheckTrmOfTheDay` takes nothing. It reads the clock once and answers `TRM_MISSING` without the USD row of its Bogotá day, so that `fx_pairs` asks the pairs' source for nothing on such a day (R7).
+- `StoreCrossedRates` takes the document's time and the units per dollar of each currency. It checks the age and that the document is not dated ahead (R6), reads the USD row of its Bogotá day, crosses each currency (R5), writes those that cross, and answers them with those left out (R4). With nothing to write, it calls no `upsert`.
 - `GetRatesInForce` takes some days, each counted once, and answers `in_force` of `RATED` on them. A currency with no row at or before a day is absent for that day, so the caller leaves it unconverted.
 
 **S6. The table**, by `just db-migrate create_fx_rates`:
@@ -150,14 +154,15 @@ Each CHECK carries the comment that says why (ADR-0007). The primary key serves 
 - `TrmProvider`, `datos_gov_co`. Its attribution is the Superintendencia Financiera de Colombia, under CC BY-SA 4.0, linked to the dataset's page. It reads each row through `TrmRow`, its first and last days and its value, into a `TrmPeriod`.
   - A row whose `unidad` is not `COP`, whose dates are not at midnight, or whose `valor` is not an exact decimal, makes the document `PROVIDER_UNEXPECTED_RESPONSE`.
   - A value that is a decimal but not a rate is the use case's to refuse (R7).
+  - More than 30 rows, a source that ignored `$limit`, makes the document `PROVIDER_UNEXPECTED_RESPONSE`, so that the job's warnings stay bounded.
 - `UsdPairsProvider`, `open_er_api`. Its attribution is "Rates By Exchange Rate API", linked to <https://www.exchangerate-api.com>. It answers `UsdRates`: the document's time and the units per dollar of each currency asked for that it carries.
   - A `result` other than `success`, a `base_code` other than `USD`, a time that is not a whole number of seconds, or a rate asked for that is not a JSON number, makes the document `PROVIDER_UNEXPECTED_RESPONSE`.
   - The rates are read through `RawValue` into `Decimal`, the asked ones alone (above, "The decimals").
 - The providers adapter takes `barras-kernel`, for `Currency`; `barras-indicators`, for `TrmPeriod` and `UnitsPerDollar`; `rust_decimal`; `time`; and serde_json's `raw_value` feature.
 
 **S9. The jobs**, in `apps/ingest/src/rates.rs`, beside `pruning.rs`, its template (`apps/ingest/src/pruning.rs:1-52`):
-- `FxTrm` is `fx_trm`, `Daily(06:00)`. It fetches through `TrmProvider`, calls `StoreTrm`, and logs each period left out at `warn`, `a TRM period was left out`, with its first day and its code.
-- `FxPairs` is `fx_pairs`, `Daily(06:30)` (R3). It fetches through `UsdPairsProvider` the currencies of `CROSSED`, calls `StoreCrossedRates`, and logs each currency left out at `warn`, `a rate was left out`, with the currency and its code.
+- `FxTrm` is `fx_trm`, `Daily(06:00)`. It fetches through `TrmProvider`, calls `StoreTrm`, and logs each period left out at `warn`, `a TRM period was left out`, with its first day and its code, on `TRM_NOT_PUBLISHED` too.
+- `FxPairs` is `fx_pairs`, `Daily(06:30)` (R3). It calls `CheckTrmOfTheDay`, then fetches through `UsdPairsProvider` the currencies of `CROSSED`, calls `StoreCrossedRates`, and logs each currency left out at `warn`, `a rate was left out`, with the currency and its code.
 - Both use `RetryPolicy::STANDARD` and the standard deadline. A failure is `JobError::with_source(code, error)`, with the code of the `ProviderError` or the `IndicatorsError`, so `ingest_runs` records it (`crates/adapters/jobs/src/job.rs:115-135`).
 - `rates::jobs(…)` builds both from the URLs, the user agent, the metrics' registry, the store and a clock. `run` wires them with `SystemClock` and `RateRepository` on the primary pool, and pushes them into `Dependencies::jobs` (`apps/ingest/src/lib.rs:60-79`, `:118-145`), so that `build_app` stays as it is. The tests call the same function.
 
@@ -224,13 +229,16 @@ The order goes from the kernel to the binary, each layer on the one before it. E
 - `in_force::pick`: the row of the day; the latest before a gap; none before the first row; each currency on its own.
 - `StoreTrm`, with a `FixedClock` and the fake:
   - writes every valid day, the run's included, and answers what it left out;
-  - with no period over the run's day it answers `TRM_NOT_PUBLISHED` and writes nothing;
+  - with no period over the run's day it answers `TRM_NOT_PUBLISHED` and writes nothing; a period over that day left out is carried in the error;
+- `trm::days`: the days 90 before the run's day and 10 after it are kept; a period that straddles either edge is `PERIOD_OUT_OF_RANGE`, and is in conflict with none.
   - the day is Bogotá's: at 04:30 UTC the run's day is the day before.
 - `StoreCrossedRates`:
   - crosses with the USD row of its day and writes EUR and VES;
   - a document 36 hours old is taken, and one a second older is `PAIRS_STALE`;
+  - a document dated 5 minutes ahead is taken, and one a second later is `PAIRS_DATED_AHEAD`;
   - no USD row of its day is `TRM_MISSING`, though an older one exists;
   - with every currency left out it writes nothing and succeeds.
+- `CheckTrmOfTheDay`: the USD row of its Bogotá day is enough; without it, though other rows exist, `TRM_MISSING`.
 - `GetRatesInForce`: a day asked twice is answered once; a currency without a row is absent.
 - Every use case answers `INDICATORS_UNAVAILABLE` when each store call it makes fails (§6).
 
@@ -268,6 +276,7 @@ The order goes from the kernel to the binary, each layer on the one before it. E
 - the query as sent, `%24order=vigenciadesde+DESC&%24limit=30`;
 - the pairs, EUR and VES read exactly, and a currency asked for that the document lacks, answered absent;
 - a 5xx, then a success;
+- 31 rows, `PROVIDER_UNEXPECTED_RESPONSE`;
 - a body that is not the document: another `unidad`, a time of day in a date, a `valor` that is not a decimal, a `result` of `error`, a `base_code` other than `USD`, and a rate asked for given as a string, each `PROVIDER_UNEXPECTED_RESPONSE`;
 - each provider's `Debug` names its host alone.
 
@@ -286,14 +295,14 @@ The order goes from the kernel to the binary, each layer on the one before it. E
 - In process, against a Postgres container, the spike's recordings and a `FixedClock`:
   - `fx_trm` writes every day of the 30 rows;
   - `fx_pairs` writes EUR and VES of the day with the spike's figures;
-  - `fx_pairs` without the day's USD row fails `TRM_MISSING`, writing nothing;
+  - `fx_pairs` without the day's USD row fails `TRM_MISSING`, writing nothing and asking its source for nothing;
   - with the document dated two days before, it fails `PAIRS_STALE`;
   - with VES absent, it writes EUR, keeps VES's earlier row, and logs `a rate was left out` with `PAIR_MISSING`;
-  - `fx_trm` with no period over the clock's day fails `TRM_NOT_PUBLISHED`;
+  - `fx_trm` with no period over the clock's day fails `TRM_NOT_PUBLISHED`; with the period over that day left out, it logs it first;
   - each source answering 5xx fails its job with `PROVIDER_UNAVAILABLE`, writing nothing.
 - The binary, against a Postgres container:
   - with recordings written for the day, it records a succeeded run of each job and holds the day's rates;
-  - with both URLs at a closed port and yesterday's rows seeded, it records a failed run of each job and the rows are as they were.
+  - with both URLs at a closed port and yesterday's rows seeded, it records a failed run of each job, `fx_trm` with `PROVIDER_UNAVAILABLE` and `fx_pairs` with `TRM_MISSING`, and the rows are as they were.
 - The configuration: each variable missing, `http` on a host that is not a loopback, and not a URL, each named; `.env.example` both ways, as the existing test checks (`e2e_process.rs:435-465`).
 
 **Commit:** `feat(BAR-21): run the fx_trm and fx_pairs jobs`.
