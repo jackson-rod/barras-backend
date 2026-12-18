@@ -127,20 +127,29 @@ impl ProviderClient {
     /// template allows. A URL that is not `https`, nor `http` on a loopback host, is refused
     /// before any attempt.
     pub async fn get_json<T: DeserializeOwned>(&self, url: &Url) -> Result<T, ProviderError> {
+        self.get(url, json::<T>).await
+    }
+
+    /// Gets `url` and reads its body with `decode`, making the attempts the template allows. A
+    /// body `decode` refuses counts as an unexpected response, inside the attempt, as one
+    /// `get_json` cannot read does. A URL that is not `https`, nor `http` on a loopback host, is
+    /// refused before any attempt.
+    pub(crate) async fn get<T>(
+        &self,
+        url: &Url,
+        decode: impl Fn(&[u8]) -> Result<T, Cause>,
+    ) -> Result<T, ProviderError> {
         if !is_allowed_origin(url) {
             return Err(ProviderError::InsecureOrigin);
         }
-        retrying(self.provider, &RandomJitter, || {
-            self.attempt(url, json::<T>)
-        })
-        .await
+        retrying(self.provider, &RandomJitter, || self.attempt(url, &decode)).await
     }
 
     /// One attempt: the exchange, counted and timed.
     async fn attempt<T>(
         &self,
         url: &Url,
-        decode: fn(&[u8]) -> Result<T, Cause>,
+        decode: &impl Fn(&[u8]) -> Result<T, Cause>,
     ) -> Result<T, ProviderError> {
         self.series.time(self.exchange(url, decode)).await
     }
@@ -148,7 +157,7 @@ impl ProviderClient {
     async fn exchange<T>(
         &self,
         url: &Url,
-        decode: fn(&[u8]) -> Result<T, Cause>,
+        decode: &impl Fn(&[u8]) -> Result<T, Cause>,
     ) -> Result<T, ProviderError> {
         let response = self
             .http
@@ -277,7 +286,7 @@ pub(crate) fn is_loopback(host: Host<&str>) -> bool {
 
 /// Reads `body` as a JSON document of the type `T`. A failure keeps where in the body it happened,
 /// never what the body holds, which serde_json's message quotes.
-fn json<T: DeserializeOwned>(body: &[u8]) -> Result<T, Cause> {
+pub(crate) fn json<T: DeserializeOwned>(body: &[u8]) -> Result<T, Cause> {
     serde_json::from_slice(body).map_err(|error| {
         let (line, column) = (error.line(), error.column());
         Cause::new(match error.classify() {

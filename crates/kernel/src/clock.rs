@@ -1,9 +1,22 @@
-//! The port for the current time.
+//! The port for the current time, and the day in Bogotá that an instant falls on.
 
-use time::OffsetDateTime;
+use time::macros::offset;
+use time::{Date, OffsetDateTime, UtcOffset};
 
 #[cfg(any(test, feature = "testing"))]
 pub use fixed::FixedClock;
+
+/// Bogotá's offset from UTC, in which Barras reads its days and its schedules. Colombia keeps no
+/// daylight saving time, so a fixed offset is exact, and no time-zone database is needed.
+pub const BOGOTA: UtcOffset = offset!(-5);
+
+/// The day an instant belongs to for a person in Colombia: the clock is in UTC, whose date turns
+/// five hours before theirs.
+pub fn bogota_date(at: OffsetDateTime) -> Date {
+    // Only an instant within a day of either end of the calendar has no Bogotá form. Its own date
+    // is kept: `to_offset` would panic on it.
+    at.checked_to_offset(BOGOTA).unwrap_or(at).date()
+}
 
 /// The port every use case reads the time through, so that a test decides what time it is.
 pub trait Clock: Send + Sync {
@@ -81,7 +94,8 @@ mod fixed {
 mod tests {
     use std::sync::Arc;
 
-    use time::{Duration, PrimitiveDateTime, UtcOffset};
+    use time::macros::{date, datetime, offset};
+    use time::{Date, Duration, PrimitiveDateTime, UtcOffset};
 
     use super::*;
 
@@ -89,8 +103,37 @@ mod tests {
         OffsetDateTime::from_unix_timestamp(1_800_000_000).unwrap()
     }
 
-    fn bogota() -> UtcOffset {
-        UtcOffset::from_hms(-5, 0, 0).unwrap()
+    #[test]
+    fn the_bogota_day_ends_at_five_in_the_morning_utc() {
+        assert_eq!(
+            bogota_date(datetime!(2026-12-17 04:59:59 UTC)),
+            date!(2026 - 12 - 16)
+        );
+        assert_eq!(
+            bogota_date(datetime!(2026-12-17 05:00:00 UTC)),
+            date!(2026 - 12 - 17)
+        );
+    }
+
+    #[test]
+    fn the_bogota_day_is_the_instants_whatever_offset_it_was_given_in() {
+        assert_eq!(
+            bogota_date(datetime!(2026-12-17 01:00 +02:00)),
+            date!(2026 - 12 - 16)
+        );
+    }
+
+    #[test]
+    fn an_instant_whose_bogota_form_is_before_the_calendar_answers_its_own_date() {
+        assert_eq!(bogota_date(PrimitiveDateTime::MIN.assume_utc()), Date::MIN);
+    }
+
+    #[test]
+    fn an_instant_whose_bogota_form_is_past_the_calendar_answers_its_own_date() {
+        // West of Bogotá, so that its Bogotá form is later: the last instant in UTC is still
+        // within the calendar there.
+        let last_west_of_bogota = PrimitiveDateTime::MAX.assume_offset(offset!(-6));
+        assert_eq!(bogota_date(last_west_of_bogota), Date::MAX);
     }
 
     #[test]
@@ -111,7 +154,7 @@ mod tests {
 
     #[test]
     fn a_fixed_clock_tells_the_time_in_utc_whatever_offset_it_was_given() {
-        let evening_in_bogota = instant().to_offset(bogota()).replace_hour(21).unwrap();
+        let evening_in_bogota = instant().to_offset(BOGOTA).replace_hour(21).unwrap();
         let clock = FixedClock::new(evening_in_bogota);
 
         let now = clock.now();
@@ -125,7 +168,7 @@ mod tests {
     fn a_fixed_clock_stays_in_utc_when_it_is_set_and_advanced() {
         let clock = FixedClock::new(instant());
 
-        clock.set(instant().to_offset(bogota()));
+        clock.set(instant().to_offset(BOGOTA));
         assert_eq!(clock.now().offset(), UtcOffset::UTC);
         assert_eq!(clock.now(), instant());
 
@@ -136,7 +179,7 @@ mod tests {
 
     #[test]
     fn an_instant_too_late_to_have_a_utc_form_is_kept_as_given() {
-        let last_in_bogota = PrimitiveDateTime::MAX.assume_offset(bogota());
+        let last_in_bogota = PrimitiveDateTime::MAX.assume_offset(BOGOTA);
         let clock = FixedClock::new(last_in_bogota);
         assert_eq!(clock.now(), last_in_bogota);
         clock.set(last_in_bogota);

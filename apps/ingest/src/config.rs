@@ -4,6 +4,7 @@ use std::net::SocketAddr;
 use std::num::NonZeroU32;
 
 use barras_adapter_postgres::DatabaseUrl;
+use barras_adapter_providers::SourceUrl;
 use barras_bootstrap::{AppEnv, ConfigError, Environment, FromEnvValue, LogLevel, Secret};
 
 const APP_ENV: &str = "APP_ENV";
@@ -11,6 +12,8 @@ const LOG_LEVEL: &str = "LOG_LEVEL";
 const INGEST_INTERNAL_BIND_ADDR: &str = "INGEST_INTERNAL_BIND_ADDR";
 const INGEST_DATABASE_URL: &str = "INGEST_DATABASE_URL";
 const INGEST_DATABASE_POOL_SIZE: &str = "INGEST_DATABASE_POOL_SIZE";
+const INGEST_TRM_URL: &str = "INGEST_TRM_URL";
+const INGEST_FX_PAIRS_URL: &str = "INGEST_FX_PAIRS_URL";
 
 /// Every setting of the binary. Each one is required: a default in code would be a second
 /// place where the configuration lives. Its `Debug` shows no URL, since it holds a password.
@@ -26,6 +29,10 @@ pub struct IngestConfig {
     /// The most connections its pool opens, for the runs' records and the readiness probe: the
     /// lock of a job that runs keeps a connection of its own, out of the pool.
     pub database_pool_size: NonZeroU32,
+    /// The dataset of the TRM on datos.gov.co, which `fx_trm` reads (BAR-21 plan R8).
+    pub trm_url: SourceUrlValue,
+    /// The latest rates of the dollar on open.er-api.com, which `fx_pairs` reads.
+    pub fx_pairs_url: SourceUrlValue,
 }
 
 impl IngestConfig {
@@ -36,6 +43,8 @@ impl IngestConfig {
         INGEST_INTERNAL_BIND_ADDR,
         INGEST_DATABASE_URL,
         INGEST_DATABASE_POOL_SIZE,
+        INGEST_TRM_URL,
+        INGEST_FX_PAIRS_URL,
     ];
 
     /// The configuration `env` holds, or every variable that is missing or not valid, at once.
@@ -45,6 +54,8 @@ impl IngestConfig {
         let internal_bind_addr = env.required(INGEST_INTERNAL_BIND_ADDR);
         let database_url = env.required(INGEST_DATABASE_URL);
         let database_pool_size = env.required(INGEST_DATABASE_POOL_SIZE);
+        let trm_url = env.required(INGEST_TRM_URL);
+        let fx_pairs_url = env.required(INGEST_FX_PAIRS_URL);
         let config = (|| {
             Some(Self {
                 env: app_env?,
@@ -52,6 +63,8 @@ impl IngestConfig {
                 internal_bind_addr: internal_bind_addr?,
                 database_url: database_url?,
                 database_pool_size: database_pool_size?,
+                trm_url: trm_url?,
+                fx_pairs_url: fx_pairs_url?,
             })
         })();
         env.finish(config)
@@ -90,6 +103,27 @@ impl FromEnvValue for DatabaseUrlValue {
     }
 }
 
+/// The URL a provider's source is read from, read from a variable as the providers adapter's rule
+/// accepts it (ADR-0035), under the same rule as `barras-api`'s: no app depends on another, so each
+/// has its own. It is no secret, and shows its host alone all the same.
+#[derive(Debug)]
+pub struct SourceUrlValue(SourceUrl);
+
+impl SourceUrlValue {
+    /// The URL, for the adapter.
+    pub fn get(&self) -> &SourceUrl {
+        &self.0
+    }
+}
+
+impl FromEnvValue for SourceUrlValue {
+    const EXPECTED: &'static str = "an https:// URL, or an http:// one on a loopback host";
+
+    fn from_env_value(raw: &str) -> Option<Self> {
+        SourceUrl::parse(raw).ok().map(Self)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use barras_bootstrap::ProblemKind;
@@ -124,6 +158,14 @@ mod tests {
             ("INGEST_INTERNAL_BIND_ADDR", "[::1]:9081"),
             ("INGEST_DATABASE_URL", database.as_str()),
             ("INGEST_DATABASE_POOL_SIZE", "6"),
+            (
+                "INGEST_TRM_URL",
+                "https://www.datos.gov.co/resource/32sa-8pi3.json",
+            ),
+            (
+                "INGEST_FX_PAIRS_URL",
+                "https://open.er-api.com/v6/latest/USD",
+            ),
         ];
         let pairs: Vec<(&str, String)> = valid
             .iter()
@@ -134,13 +176,21 @@ mod tests {
     }
 
     #[test]
-    fn the_five_variables_are_read_into_their_types() {
+    fn the_seven_variables_are_read_into_their_types() {
         let config = IngestConfig::from_env(environment(&[])).unwrap();
 
         assert_eq!(config.env, AppEnv::Production);
         assert_eq!(config.log_level, LogLevel::Debug);
         assert_eq!(config.internal_bind_addr, address("[::1]:9081"));
         assert_eq!(config.database_pool_size.get(), 6);
+        assert_eq!(
+            config.trm_url.get().url().as_str(),
+            "https://www.datos.gov.co/resource/32sa-8pi3.json"
+        );
+        assert_eq!(
+            config.fx_pairs_url.get().url().as_str(),
+            "https://open.er-api.com/v6/latest/USD"
+        );
     }
 
     #[test]
@@ -173,6 +223,8 @@ mod tests {
                 "INGEST_INTERNAL_BIND_ADDR",
                 "INGEST_DATABASE_URL",
                 "INGEST_DATABASE_POOL_SIZE",
+                "INGEST_TRM_URL",
+                "INGEST_FX_PAIRS_URL",
             ]
         );
     }
@@ -270,6 +322,41 @@ mod tests {
             let size_read = config.ok().map(|config| config.database_pool_size.get());
 
             assert_eq!(size_read, read, "{size}");
+        }
+    }
+
+    #[test]
+    fn a_source_url_that_breaks_the_providers_rule_is_named() {
+        for name in ["INGEST_TRM_URL", "INGEST_FX_PAIRS_URL"] {
+            for refused in [
+                "http://open.er-api.com/v6/latest/USD",
+                "ftp://127.0.0.1/v6/latest/USD",
+                "open.er-api.com/v6/latest/USD",
+            ] {
+                let error = IngestConfig::from_env(environment(&[(name, refused)])).unwrap_err();
+
+                assert_eq!(
+                    error.to_string(),
+                    format!(
+                        "{name} is not valid: expected an https:// URL, or an http:// one on a \
+                         loopback host"
+                    ),
+                    "{refused}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_source_url_on_a_loopback_host_may_be_http() {
+        for accepted in [
+            "http://127.0.0.1:9/v6/latest/USD",
+            "http://localhost:9/v6/latest/USD",
+        ] {
+            assert!(
+                SourceUrlValue::from_env_value(accepted).is_some(),
+                "{accepted}"
+            );
         }
     }
 }

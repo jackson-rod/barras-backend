@@ -83,6 +83,10 @@ pub(crate) enum Kind {
     NotJson { line: usize, column: usize },
     /// JSON, but not the document expected, from this line and column.
     NotTheDocument { line: usize, column: usize },
+    /// JSON, but a value the caller asked for is not an exact decimal: not a number, or one of
+    /// more digits than a decimal holds. Its place is not kept, since the caller reads it after
+    /// the document.
+    NotAnExactDecimal,
     /// A body that ends before the document does.
     CutShort,
     /// An SMTP session that ended before the server took the message, with no reply to say why:
@@ -111,6 +115,9 @@ impl fmt::Display for Cause {
             Kind::NotTheDocument { line, column } => write!(
                 f,
                 "the body is not the document expected, from line {line}, column {column}"
+            ),
+            Kind::NotAnExactDecimal => f.write_str(
+                "the body is not the document expected: a value asked for is not an exact decimal",
             ),
             Kind::CutShort => f.write_str("the body ends before the document does"),
             Kind::SessionEnded => {
@@ -335,6 +342,7 @@ mod tests {
             Kind::TooLarge(1024),
             Kind::NotJson { line: 1, column: 2 },
             Kind::NotTheDocument { line: 3, column: 4 },
+            Kind::NotAnExactDecimal,
             Kind::CutShort,
         ]
         .map(|kind| Cause::new(kind).to_string());
@@ -350,6 +358,7 @@ mod tests {
                 "the body is longer than 1024 bytes",
                 "the body is not JSON, from line 1, column 2",
                 "the body is not the document expected, from line 3, column 4",
+                "the body is not the document expected: a value asked for is not an exact decimal",
                 "the body ends before the document does",
             ]
         );

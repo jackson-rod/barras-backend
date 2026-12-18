@@ -8,7 +8,7 @@ use std::num::NonZeroU32;
 use barras_adapter_crypto::{AccessTokenKeys, HmacKey, RelyingParty, RelyingPartyError};
 use barras_adapter_http::ProxyHops;
 use barras_adapter_postgres::DatabaseUrl;
-use barras_adapter_providers::{KeySetUrl, SmtpUrl};
+use barras_adapter_providers::{SmtpUrl, SourceUrl};
 use barras_adapter_redis::ValkeyUrl;
 use barras_bootstrap::{AppEnv, ConfigError, Environment, FromEnvValue, LogLevel, Secret};
 use barras_identity::domain::email_address::EmailAddress;
@@ -90,9 +90,9 @@ pub struct ApiConfig {
     /// The client ids that Google's ID tokens name as their audience.
     pub google_audiences: AudiencesValue,
     /// Where Apple publishes the keys that sign its ID tokens (BAR-16 plan R3).
-    pub apple_keys_url: KeySetUrlValue,
+    pub apple_keys_url: SourceUrlValue,
     /// Where Google publishes the keys that sign its ID tokens.
-    pub google_keys_url: KeySetUrlValue,
+    pub google_keys_url: SourceUrlValue,
     /// The relying party of the passkeys: its id, the origins the apps send, and an Android origin
     /// for each of `android_apps` (BAR-95 plan R7).
     pub relying_party: RelyingParty,
@@ -651,23 +651,24 @@ fn parse_hex_pair(pair: &str) -> Option<u8> {
     u8::from_str_radix(pair, 16).ok()
 }
 
-/// Where a provider publishes the keys of its ID tokens, read from a variable as the providers
-/// adapter's rule accepts it (ADR-0035). It is no secret, and shows its host alone all the same.
+/// The URL a provider's source is read from, as the keys of Apple's or Google's ID tokens, read from
+/// a variable as the providers adapter's rule accepts it (ADR-0035). It is no secret, and shows its
+/// host alone all the same.
 #[derive(Debug)]
-pub struct KeySetUrlValue(KeySetUrl);
+pub struct SourceUrlValue(SourceUrl);
 
-impl KeySetUrlValue {
+impl SourceUrlValue {
     /// The URL, for the adapter.
-    pub fn get(&self) -> &KeySetUrl {
+    pub fn get(&self) -> &SourceUrl {
         &self.0
     }
 }
 
-impl FromEnvValue for KeySetUrlValue {
+impl FromEnvValue for SourceUrlValue {
     const EXPECTED: &'static str = "an https:// URL, or an http:// one on a loopback host";
 
     fn from_env_value(raw: &str) -> Option<Self> {
-        KeySetUrl::parse(raw).ok().map(Self)
+        SourceUrl::parse(raw).ok().map(Self)
     }
 }
 
@@ -1148,7 +1149,7 @@ mod tests {
     fn a_key_set_url_on_a_loopback_host_may_be_http() {
         for accepted in ["http://127.0.0.1:9/keys", "http://localhost:9/keys"] {
             assert!(
-                KeySetUrlValue::from_env_value(accepted).is_some(),
+                SourceUrlValue::from_env_value(accepted).is_some(),
                 "{accepted}"
             );
         }

@@ -1,0 +1,9 @@
+{
+  "origin": "Written by hand for the rates' jobs on 2026-12-18: the members captured from https://open.er-api.com/v6/latest/USD, with three of the rates and no bolivar's.",
+  "exchanges": [
+    {
+      "request": { "method": "GET", "path": "/v6/latest/USD" },
+      "response": { "status": 200, "headers": { "content-type": "application/json" }, "body": "without_ves_document.json" }
+    }
+  ]
+}

@@ -11,6 +11,10 @@ publish.workspace = true
 testing = []
 
 [dependencies]
+# The rates the providers of the TRM and of the dollar's pairs answer, in the module's own types.
+barras-indicators.workspace = true
+# The currencies of the dollar's pairs.
+barras-kernel.workspace = true
 # The dates a `Retry-After` may carry instead of seconds.
 httpdate.workspace = true
 # The SMTP client of the mailer: the message, its envelope and the transport.
@@ -21,15 +25,20 @@ percent-encoding.workspace = true
 prometheus.workspace = true
 # The HTTP client of every provider.
 reqwest.workspace = true
+# The rates, read exactly from the text of their documents, never through a float.
+rust_decimal.workspace = true
 # The TLS configuration the client is handed: `ring` as its crypto provider, and the operating
 # system's root certificates.
 rustls.workspace = true
 rustls-platform-verifier.workspace = true
-# The documents the providers read, in JSON; `derive` for the sample's and the key sets'.
+# The documents the providers read, in JSON; `derive` for the documents; `raw_value` for the
+# pairs' rates, kept as their text until they are read into a decimal.
 serde = { workspace = true, features = ["derive"] }
-serde_json.workspace = true
+serde_json = { workspace = true, features = ["raw_value"] }
 # The errors' fixed sentences.
 thiserror.workspace = true
+# The TRM's days, parsed from their text by a format checked at compile time; the pairs' time.
+time = { workspace = true, features = ["macros", "parsing"] }
 # The waits between the attempts at a request.
 tokio = { workspace = true, features = ["time"] }
 # An attempt that failed and is made again.

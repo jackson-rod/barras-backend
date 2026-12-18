@@ -2,12 +2,8 @@
 
 use std::time::Duration;
 
-use time::macros::offset;
+use barras_kernel::BOGOTA;
 use time::{Date, Month, OffsetDateTime, Time, UtcOffset};
-
-/// Bogotá's offset from UTC, in which the calendar schedules are read. Colombia keeps no daylight
-/// saving time, so a fixed offset is exact, and no time-zone database is needed (spec §3.2).
-pub const BOGOTA: UtcOffset = offset!(-5);
 
 /// Where the grid of [`Schedule::Every`] starts: midnight of 1 January 1970 in Bogotá, in
 /// nanoseconds since the Unix epoch.

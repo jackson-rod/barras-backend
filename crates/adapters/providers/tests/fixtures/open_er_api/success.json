@@ -1,0 +1,9 @@
+{
+  "origin": "Captured from https://open.er-api.com/v6/latest/USD on 2026-12-18.",
+  "exchanges": [
+    {
+      "request": { "method": "GET", "path": "/v6/latest/USD" },
+      "response": { "status": 200, "headers": { "content-type": "application/json" }, "body": "latest.json" }
+    }
+  ]
+}
