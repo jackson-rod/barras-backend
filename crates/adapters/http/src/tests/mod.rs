@@ -6,11 +6,13 @@
 //! itself, which `check-arch` refuses as an adapter depending on an adapter.
 
 mod association;
+mod capital;
 mod code_guard;
 mod field_guard;
 mod health;
 mod http_metrics;
 mod identity;
+mod path_ids;
 mod realtime;
 mod request_log;
 mod route_guard;
