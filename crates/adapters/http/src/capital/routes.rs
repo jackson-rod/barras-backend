@@ -1,34 +1,49 @@
-//! The routes of accounts (BAR-22 spec §3.14, §3.15, §3.18; BAR-23 plan S8).
+//! The routes of capital: accounts, investments and their movements (BAR-22 spec §3.14, §3.15,
+//! §3.18; BAR-23 plan S8; BAR-24 plan S9, S11).
 
 use std::sync::Arc;
 
 use axum::extract::State;
 use barras_capital::application::{
-    ArchiveAccount, ArchiveAccountInput, CreateAccount, ListAccounts, UpdateAccount,
+    ArchiveAccount, ArchiveAccountInput, ArchiveInvestment, ArchiveInvestmentInput, CreateAccount,
+    CreateInvestment, DeleteMovement, DeleteMovementInput, ListAccounts, ListInvestments,
+    ListMovements, RecordMovement, UpdateAccount, UpdateInvestment,
 };
 use barras_capital::domain::account::AccountId;
 use barras_capital::domain::errors::CapitalError as E;
+use barras_capital::domain::investment::InvestmentId;
+use barras_capital::domain::movement::MovementId;
 use barras_kernel::Permission;
 use utoipa_axum::routes;
 
-use super::dto::{Account, AccountUpdate, Accounts, NewAccount};
+use super::dto::{
+    Account, AccountUpdate, Accounts, Investment, InvestmentUpdate, Investments, MovementPage,
+    MovementRecorded, Movements, NewAccount, NewInvestment, NewMovement,
+};
 use crate::auth::SignedIn as Bearer;
 use crate::envelope::{ApiResult, ApiSuccess, ErrorEnvelope, NoData, SuccessEnvelope};
 use crate::error::ApiError;
-use crate::extract::{PathIds, ValidatedJson};
+use crate::extract::{PathIds, ValidatedJson, ValidatedQuery};
 use crate::router::{Access, ApiRouter};
 
-/// The use cases the routes of accounts call, which the composition root builds.
+/// The use cases the routes of capital call, which the composition root builds.
 pub struct CapitalUseCases {
     pub list_accounts: ListAccounts,
     pub create_account: CreateAccount,
     pub update_account: UpdateAccount,
     pub archive_account: ArchiveAccount,
+    pub list_investments: ListInvestments,
+    pub create_investment: CreateInvestment,
+    pub update_investment: UpdateInvestment,
+    pub archive_investment: ArchiveInvestment,
+    pub record_movement: RecordMovement,
+    pub delete_movement: DeleteMovement,
+    pub list_movements: ListMovements,
 }
 
 type UseCases = State<Arc<CapitalUseCases>>;
 
-/// The routes of accounts, over `use_cases`.
+/// The routes of capital, over `use_cases`.
 pub fn capital_routes(use_cases: CapitalUseCases) -> ApiRouter {
     let read = || Access::to(Permission::CapitalRead);
     let write = || Access::to(Permission::CapitalWrite);
@@ -57,6 +72,68 @@ pub fn capital_routes(use_cases: CapitalUseCases) -> ApiRouter {
             routes!(archive_account),
             write(),
             &[E::ACCOUNT_NOT_FOUND, E::ACCOUNT_NOT_EMPTY, E::UNAVAILABLE],
+        )
+        .route(routes!(list_investments), read(), &[E::UNAVAILABLE])
+        .route(
+            routes!(create_investment),
+            write(),
+            &[
+                ApiError::VALIDATION_FAILED,
+                E::INVESTMENT_LIMIT_REACHED,
+                E::UNAVAILABLE,
+            ],
+        )
+        .route(
+            routes!(update_investment),
+            write(),
+            &[
+                ApiError::VALIDATION_FAILED,
+                E::INVESTMENT_NOT_FOUND,
+                E::UNAVAILABLE,
+            ],
+        )
+        .route(
+            routes!(archive_investment),
+            write(),
+            &[
+                E::INVESTMENT_NOT_FOUND,
+                E::INVESTMENT_NOT_EMPTY,
+                E::UNAVAILABLE,
+            ],
+        )
+        .route(
+            routes!(list_movements),
+            read(),
+            &[
+                ApiError::VALIDATION_FAILED,
+                E::INVESTMENT_NOT_FOUND,
+                E::UNAVAILABLE,
+            ],
+        )
+        .route(
+            routes!(record_movement),
+            write(),
+            &[
+                ApiError::VALIDATION_FAILED,
+                E::MOVEMENT_KIND_NOT_ALLOWED,
+                E::MOVEMENT_DATE_NOT_VALID,
+                E::INVESTMENT_NOT_FOUND,
+                E::HOLDING_WOULD_BE_NEGATIVE,
+                E::HOLDING_OUT_OF_RANGE,
+                E::MOVEMENT_LIMIT_REACHED,
+                E::UNAVAILABLE,
+            ],
+        )
+        .route(
+            routes!(delete_movement),
+            write(),
+            &[
+                E::INVESTMENT_NOT_FOUND,
+                E::MOVEMENT_NOT_FOUND,
+                E::HOLDING_WOULD_BE_NEGATIVE,
+                E::HOLDING_OUT_OF_RANGE,
+                E::UNAVAILABLE,
+            ],
         )
         .with_state(Arc::new(use_cases))
 }
@@ -198,4 +275,323 @@ async fn archive_account(
     };
     use_cases.archive_account.execute(input).await?;
     Ok(ApiSuccess::ok("Account archived", NoData))
+}
+
+/// The signed-in person's investments that are not archived.
+#[utoipa::path(
+    get,
+    path = "/investments",
+    tag = "capital",
+    responses(
+        (
+            status = 200,
+            description = "The investments, oldest first",
+            body = SuccessEnvelope<Investments>,
+        ),
+        (
+            status = 503,
+            description = "`CAPITAL_UNAVAILABLE`: try again later",
+            body = ErrorEnvelope,
+        ),
+    ),
+)]
+async fn list_investments(
+    State(use_cases): UseCases,
+    Bearer(principal): Bearer,
+) -> ApiResult<Investments> {
+    let investments = use_cases
+        .list_investments
+        .execute(principal.user_id)
+        .await?;
+    Ok(ApiSuccess::ok("Investments read", investments.into()))
+}
+
+/// Opens an investment, which holds nothing yet.
+///
+/// Its movements say what it holds. A person holds at most 50 investments that are not archived.
+#[utoipa::path(
+    post,
+    path = "/investments",
+    tag = "capital",
+    request_body = NewInvestment,
+    responses(
+        (status = 201, description = "The investment opened", body = SuccessEnvelope<Investment>),
+        (
+            status = 409,
+            description = "`INVESTMENT_LIMIT_REACHED`: the person holds 50 investments already",
+            body = ErrorEnvelope,
+        ),
+        (
+            status = 422,
+            description = "`VALIDATION_FAILED`: a field is missing or breaks its rule",
+            body = ErrorEnvelope,
+        ),
+        (
+            status = 503,
+            description = "`CAPITAL_UNAVAILABLE`: try again later",
+            body = ErrorEnvelope,
+        ),
+    ),
+)]
+async fn create_investment(
+    State(use_cases): UseCases,
+    Bearer(principal): Bearer,
+    ValidatedJson(body): ValidatedJson<NewInvestment>,
+) -> ApiResult<Investment> {
+    let input = body.into_input(principal.user_id)?;
+    let investment = use_cases.create_investment.execute(input).await?;
+    Ok(ApiSuccess::created("Investment opened", investment.into()))
+}
+
+/// Changes an investment's name and institution.
+///
+/// Its class and its currency never change, and its figures follow from its movements alone.
+#[utoipa::path(
+    put,
+    path = "/investments/{id}",
+    tag = "capital",
+    params(("id" = String, Path, format = "uuid", description = "The investment's id")),
+    request_body = InvestmentUpdate,
+    responses(
+        (
+            status = 200,
+            description = "The investment as changed",
+            body = SuccessEnvelope<Investment>,
+        ),
+        (
+            status = 404,
+            description = "`INVESTMENT_NOT_FOUND`: the person has no investment of that id that \
+                           is not archived",
+            body = ErrorEnvelope,
+        ),
+        (
+            status = 422,
+            description = "`VALIDATION_FAILED`: a field is missing or breaks its rule",
+            body = ErrorEnvelope,
+        ),
+        (
+            status = 503,
+            description = "`CAPITAL_UNAVAILABLE`: try again later",
+            body = ErrorEnvelope,
+        ),
+    ),
+)]
+async fn update_investment(
+    State(use_cases): UseCases,
+    Bearer(principal): Bearer,
+    PathIds([id]): PathIds<1>,
+    ValidatedJson(body): ValidatedJson<InvestmentUpdate>,
+) -> ApiResult<Investment> {
+    let input = body.into_input(principal.user_id, InvestmentId::from_uuid(id))?;
+    let investment = use_cases.update_investment.execute(input).await?;
+    Ok(ApiSuccess::ok("Investment changed", investment.into()))
+}
+
+/// Archives an investment that holds nothing.
+///
+/// It is no longer listed, changed or given movements, and its movements are kept.
+#[utoipa::path(
+    post,
+    path = "/investments/{id}/archive",
+    tag = "capital",
+    params(("id" = String, Path, format = "uuid", description = "The investment's id")),
+    responses(
+        (
+            status = 200,
+            description = "The investment is archived",
+            body = SuccessEnvelope<NoData>,
+        ),
+        (
+            status = 404,
+            description = "`INVESTMENT_NOT_FOUND`: the person has no investment of that id that \
+                           is not archived",
+            body = ErrorEnvelope,
+        ),
+        (
+            status = 409,
+            description = "`INVESTMENT_NOT_EMPTY`: the investment still holds something",
+            body = ErrorEnvelope,
+        ),
+        (
+            status = 503,
+            description = "`CAPITAL_UNAVAILABLE`: try again later",
+            body = ErrorEnvelope,
+        ),
+    ),
+)]
+async fn archive_investment(
+    State(use_cases): UseCases,
+    Bearer(principal): Bearer,
+    PathIds([id]): PathIds<1>,
+) -> ApiResult<NoData> {
+    let input = ArchiveInvestmentInput {
+        user: principal.user_id,
+        id: InvestmentId::from_uuid(id),
+    };
+    use_cases.archive_investment.execute(input).await?;
+    Ok(ApiSuccess::ok("Investment archived", NoData))
+}
+
+/// A page of an investment's movements, newest first.
+///
+/// The movements of one instant come in the order they were recorded, the latest first.
+#[utoipa::path(
+    get,
+    path = "/investments/{id}/movements",
+    tag = "capital",
+    params(
+        ("id" = String, Path, format = "uuid", description = "The investment's id"),
+        (
+            "limit" = Option<u32>,
+            Query,
+            minimum = 1,
+            maximum = 50,
+            description = "How many movements at most, 20 when left out",
+        ),
+        (
+            "after" = Option<String>,
+            Query,
+            description = "The `next` of the page before, as it was given; the newest movements \
+                           when left out",
+        ),
+    ),
+    responses(
+        (status = 200, description = "The page", body = SuccessEnvelope<Movements>),
+        (
+            status = 404,
+            description = "`INVESTMENT_NOT_FOUND`: the person has no investment of that id that \
+                           is not archived",
+            body = ErrorEnvelope,
+        ),
+        (
+            status = 422,
+            description = "`VALIDATION_FAILED`: `limit` is not 1 to 50, or `after` is not the \
+                           `next` of a page",
+            body = ErrorEnvelope,
+        ),
+        (
+            status = 503,
+            description = "`CAPITAL_UNAVAILABLE`: try again later",
+            body = ErrorEnvelope,
+        ),
+    ),
+)]
+async fn list_movements(
+    State(use_cases): UseCases,
+    Bearer(principal): Bearer,
+    PathIds([id]): PathIds<1>,
+    ValidatedQuery(page): ValidatedQuery<MovementPage>,
+) -> ApiResult<Movements> {
+    let input = page.into_input(principal.user_id, InvestmentId::from_uuid(id))?;
+    let movements = use_cases.list_movements.execute(input).await?;
+    Ok(ApiSuccess::ok("Movements read", movements.into()))
+}
+
+/// Records a movement of an investment.
+///
+/// The investment's figures follow from all its movements in the order of their dates, so one
+/// dated in the past counts where its date puts it. An investment holds at most 5,000 movements.
+#[utoipa::path(
+    post,
+    path = "/investments/{id}/movements",
+    tag = "capital",
+    params(("id" = String, Path, format = "uuid", description = "The investment's id")),
+    request_body = NewMovement,
+    responses(
+        (
+            status = 201,
+            description = "The movement recorded, and its investment",
+            body = SuccessEnvelope<MovementRecorded>,
+        ),
+        (
+            status = 404,
+            description = "`INVESTMENT_NOT_FOUND`: the person has no investment of that id that \
+                           is not archived",
+            body = ErrorEnvelope,
+        ),
+        (
+            status = 409,
+            description = "`HOLDING_WOULD_BE_NEGATIVE`: at some date the investment would hold \
+                           less than nothing; `HOLDING_OUT_OF_RANGE`: what it would hold or be \
+                           worth is larger than its figures can say; `MOVEMENT_LIMIT_REACHED`: \
+                           the investment holds 5,000 movements already",
+            body = ErrorEnvelope,
+        ),
+        (
+            status = 422,
+            description = "`VALIDATION_FAILED`: a field is missing, breaks its rule or is a \
+                           figure the kind does not carry; `MOVEMENT_KIND_NOT_ALLOWED`: the \
+                           investment's class does not take the kind; \
+                           `MOVEMENT_DATE_NOT_VALID`: the date is in the future or before 1900",
+            body = ErrorEnvelope,
+        ),
+        (
+            status = 503,
+            description = "`CAPITAL_UNAVAILABLE`: try again later",
+            body = ErrorEnvelope,
+        ),
+    ),
+)]
+async fn record_movement(
+    State(use_cases): UseCases,
+    Bearer(principal): Bearer,
+    PathIds([id]): PathIds<1>,
+    ValidatedJson(body): ValidatedJson<NewMovement>,
+) -> ApiResult<MovementRecorded> {
+    let input = body.into_input(principal.user_id, InvestmentId::from_uuid(id))?;
+    let recorded = use_cases.record_movement.execute(input).await?;
+    Ok(ApiSuccess::created("Movement recorded", recorded.into()))
+}
+
+/// Deletes a movement of an investment.
+///
+/// The investment's figures follow from the movements left.
+#[utoipa::path(
+    delete,
+    path = "/investments/{id}/movements/{movementId}",
+    tag = "capital",
+    params(
+        ("id" = String, Path, format = "uuid", description = "The investment's id"),
+        ("movementId" = String, Path, format = "uuid", description = "The movement's id"),
+    ),
+    responses(
+        (
+            status = 200,
+            description = "The investment without the movement",
+            body = SuccessEnvelope<Investment>,
+        ),
+        (
+            status = 404,
+            description = "`INVESTMENT_NOT_FOUND`: the person has no investment of that id that \
+                           is not archived; `MOVEMENT_NOT_FOUND`: the investment has no movement \
+                           of that id",
+            body = ErrorEnvelope,
+        ),
+        (
+            status = 409,
+            description = "`HOLDING_WOULD_BE_NEGATIVE`: without the movement, at some date the \
+                           investment would hold less than nothing; `HOLDING_OUT_OF_RANGE`: \
+                           without it, what the investment holds or is worth would be larger \
+                           than its figures can say",
+            body = ErrorEnvelope,
+        ),
+        (
+            status = 503,
+            description = "`CAPITAL_UNAVAILABLE`: try again later",
+            body = ErrorEnvelope,
+        ),
+    ),
+)]
+async fn delete_movement(
+    State(use_cases): UseCases,
+    Bearer(principal): Bearer,
+    PathIds([id, movement_id]): PathIds<2>,
+) -> ApiResult<Investment> {
+    let input = DeleteMovementInput {
+        user: principal.user_id,
+        investment: InvestmentId::from_uuid(id),
+        movement: MovementId::from_uuid(movement_id),
+    };
+    let investment = use_cases.delete_movement.execute(input).await?;
+    Ok(ApiSuccess::ok("Movement deleted", investment.into()))
 }

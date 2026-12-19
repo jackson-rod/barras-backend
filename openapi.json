@@ -384,6 +384,97 @@
         ],
         "type": "object"
       },
+      "Investment": {
+        "description": "One of the signed-in person's investments. Its figures follow from its movements.",
+        "properties": {
+          "class": {
+            "description": "What it is: `crypto`, `stocks` or `bank`, a product of a bank. It never changes.",
+            "type": "string"
+          },
+          "currency": {
+            "description": "The currency of its prices and its value. It never changes.",
+            "pattern": "^[A-Z]{3}$",
+            "type": "string"
+          },
+          "id": {
+            "description": "The id by which the investment is changed and archived, and its movements are reached.",
+            "format": "uuid",
+            "type": "string"
+          },
+          "institution": {
+            "description": "A code of `institutions` in `GET /api/v1/options`: where it is held.",
+            "type": "string"
+          },
+          "lastPrice": {
+            "description": "The unit price of its latest movement that carries one, 0 or more; of a `bank`, 1.\n`null` while it has no such movement.",
+            "pattern": "^[0-9]{1,18}(\\.[0-9]{1,18})?$",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "description": "The name the person gave it.",
+            "type": "string"
+          },
+          "quantity": {
+            "description": "How much of the thing is held, 0 or more; of a `bank`, its balance.",
+            "pattern": "^[0-9]{1,18}(\\.[0-9]{1,18})?$",
+            "type": "string"
+          },
+          "value": {
+            "description": "The quantity at the last price, 0 or more, as a decimal string with two places. `0.00`\nwhile there is no last price.",
+            "pattern": "^[0-9]{1,18}\\.[0-9]{2}$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "class",
+          "institution",
+          "currency",
+          "quantity",
+          "value"
+        ],
+        "type": "object"
+      },
+      "InvestmentUpdate": {
+        "additionalProperties": false,
+        "description": "What a person may change of an investment by hand, the whole of it. Its figures change by its\nmovements alone.",
+        "properties": {
+          "institution": {
+            "description": "A code of `institutions` in `GET /api/v1/options`: where it is held. Any goes with any\nclass.",
+            "type": "string"
+          },
+          "name": {
+            "description": "1 to 64 characters, counted once the white space at both ends is trimmed.",
+            "maxLength": 64,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "institution"
+        ],
+        "type": "object"
+      },
+      "Investments": {
+        "description": "The signed-in person's investments that are not archived, oldest first.",
+        "properties": {
+          "investments": {
+            "items": {
+              "$ref": "#/components/schemas/Investment"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "investments"
+        ],
+        "type": "object"
+      },
       "IssuedNonce": {
         "description": "A nonce for one sign-in with Apple or Google, and when it stops being accepted. The app hands\nthe provider the lower-case hex SHA-256 of `nonce`, and sends `nonce` itself with the token.",
         "properties": {
@@ -478,6 +569,93 @@
         ],
         "type": "object"
       },
+      "Movement": {
+        "description": "A movement of an investment. Its kind says which figures it carries: `buy` and `sell` a\nquantity and a unit price, `price_update` a unit price, and any other an amount. The figures\nit does not carry are `null`.",
+        "properties": {
+          "amount": {
+            "description": "The money moved, above zero, as a decimal string with two places.",
+            "pattern": "^[0-9]{1,18}\\.[0-9]{2}$",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "description": "The id by which the movement is deleted.",
+            "format": "uuid",
+            "type": "string"
+          },
+          "kind": {
+            "description": "`buy`, `sell`, `price_update`, `dividend`, `deposit`, `withdrawal` or `interest`.",
+            "type": "string"
+          },
+          "occurredAt": {
+            "description": "When it happened, in UTC, to the millisecond.",
+            "format": "date-time",
+            "type": "string"
+          },
+          "quantity": {
+            "description": "How much was bought or sold, above zero.",
+            "pattern": "^[0-9]{1,18}(\\.[0-9]{1,18})?$",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "unitPrice": {
+            "description": "The price of one unit, 0 or more.",
+            "pattern": "^[0-9]{1,18}(\\.[0-9]{1,18})?$",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "occurredAt"
+        ],
+        "type": "object"
+      },
+      "MovementRecorded": {
+        "description": "The movement recorded, as the list now gives it, and its investment with the figures that\nfollow.",
+        "properties": {
+          "investment": {
+            "$ref": "#/components/schemas/Investment"
+          },
+          "movement": {
+            "$ref": "#/components/schemas/Movement"
+          }
+        },
+        "required": [
+          "movement",
+          "investment"
+        ],
+        "type": "object"
+      },
+      "Movements": {
+        "description": "A page of an investment's movements, newest first.",
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/Movement"
+            },
+            "type": "array"
+          },
+          "next": {
+            "description": "What `after` takes to read the next page; `null` on the last.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
       "NewAccount": {
         "additionalProperties": false,
         "description": "A new account: its name, where its money is kept, its currency and the money it holds.",
@@ -515,6 +693,82 @@
           "kind",
           "currency",
           "balance"
+        ],
+        "type": "object"
+      },
+      "NewInvestment": {
+        "additionalProperties": false,
+        "description": "A new investment, which holds nothing until a movement says so.",
+        "properties": {
+          "class": {
+            "description": "What it is: `crypto`, `stocks` or `bank`, a product of a bank. It decides the kinds of\nmovement it takes.",
+            "type": "string"
+          },
+          "currency": {
+            "description": "A code of `currencies` in `GET /api/v1/options`: that of its prices and its value.",
+            "pattern": "^[A-Z]{3}$",
+            "type": "string"
+          },
+          "institution": {
+            "description": "A code of `institutions` in `GET /api/v1/options`: where it is held. Any goes with any\nclass.",
+            "type": "string"
+          },
+          "name": {
+            "description": "1 to 64 characters, counted once the white space at both ends is trimmed.",
+            "maxLength": 64,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "class",
+          "institution",
+          "currency"
+        ],
+        "type": "object"
+      },
+      "NewMovement": {
+        "additionalProperties": false,
+        "description": "A movement to record. Its kind says which figures it carries, each of them required: `buy`\nand `sell` a quantity and a unit price, `price_update` a unit price, and any other an amount.\nA figure its kind does not carry is `null` or left out.",
+        "properties": {
+          "amount": {
+            "description": "The money moved, in the investment's currency: above zero, as a decimal string with at\nmost two places.",
+            "pattern": "^[0-9]{1,18}(\\.[0-9]{1,2})?$",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "kind": {
+            "description": "`buy`, `sell` or `price_update` for `crypto`; those and `dividend` for `stocks`;\n`deposit`, `withdrawal` or `interest` for `bank`.",
+            "type": "string"
+          },
+          "occurredAt": {
+            "description": "When it happened, in RFC 3339 with its offset, from 1900 to now.",
+            "format": "date-time",
+            "type": "string"
+          },
+          "quantity": {
+            "description": "How much was bought or sold: above zero, as a decimal string of at most 28 significant\ndigits.",
+            "pattern": "^[0-9]{1,18}(\\.[0-9]{1,18})?$",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "unitPrice": {
+            "description": "The price of one unit, in the investment's currency: 0 or more, as a decimal string of at\nmost 28 significant digits.",
+            "pattern": "^[0-9]{1,18}(\\.[0-9]{1,18})?$",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "kind",
+          "occurredAt"
         ],
         "type": "object"
       },
@@ -1585,6 +1839,122 @@
         ],
         "type": "object"
       },
+      "SuccessEnvelope_Investment": {
+        "description": "The body of every successful response. `success` is always true and `code` is always the\nHTTP status of the response.",
+        "properties": {
+          "code": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "data": {
+            "description": "One of the signed-in person's investments. Its figures follow from its movements.",
+            "properties": {
+              "class": {
+                "description": "What it is: `crypto`, `stocks` or `bank`, a product of a bank. It never changes.",
+                "type": "string"
+              },
+              "currency": {
+                "description": "The currency of its prices and its value. It never changes.",
+                "pattern": "^[A-Z]{3}$",
+                "type": "string"
+              },
+              "id": {
+                "description": "The id by which the investment is changed and archived, and its movements are reached.",
+                "format": "uuid",
+                "type": "string"
+              },
+              "institution": {
+                "description": "A code of `institutions` in `GET /api/v1/options`: where it is held.",
+                "type": "string"
+              },
+              "lastPrice": {
+                "description": "The unit price of its latest movement that carries one, 0 or more; of a `bank`, 1.\n`null` while it has no such movement.",
+                "pattern": "^[0-9]{1,18}(\\.[0-9]{1,18})?$",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "name": {
+                "description": "The name the person gave it.",
+                "type": "string"
+              },
+              "quantity": {
+                "description": "How much of the thing is held, 0 or more; of a `bank`, its balance.",
+                "pattern": "^[0-9]{1,18}(\\.[0-9]{1,18})?$",
+                "type": "string"
+              },
+              "value": {
+                "description": "The quantity at the last price, 0 or more, as a decimal string with two places. `0.00`\nwhile there is no last price.",
+                "pattern": "^[0-9]{1,18}\\.[0-9]{2}$",
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "name",
+              "class",
+              "institution",
+              "currency",
+              "quantity",
+              "value"
+            ],
+            "type": "object"
+          },
+          "message": {
+            "type": "string"
+          },
+          "success": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "success",
+          "message",
+          "data",
+          "code"
+        ],
+        "type": "object"
+      },
+      "SuccessEnvelope_Investments": {
+        "description": "The body of every successful response. `success` is always true and `code` is always the\nHTTP status of the response.",
+        "properties": {
+          "code": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "data": {
+            "description": "The signed-in person's investments that are not archived, oldest first.",
+            "properties": {
+              "investments": {
+                "items": {
+                  "$ref": "#/components/schemas/Investment"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "investments"
+            ],
+            "type": "object"
+          },
+          "message": {
+            "type": "string"
+          },
+          "success": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "success",
+          "message",
+          "data",
+          "code"
+        ],
+        "type": "object"
+      },
       "SuccessEnvelope_IssuedNonce": {
         "description": "The body of every successful response. `success` is always true and `code` is always the\nHTTP status of the response.",
         "properties": {
@@ -1707,6 +2077,90 @@
               "consentVersion",
               "consentCurrent",
               "createdAt"
+            ],
+            "type": "object"
+          },
+          "message": {
+            "type": "string"
+          },
+          "success": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "success",
+          "message",
+          "data",
+          "code"
+        ],
+        "type": "object"
+      },
+      "SuccessEnvelope_MovementRecorded": {
+        "description": "The body of every successful response. `success` is always true and `code` is always the\nHTTP status of the response.",
+        "properties": {
+          "code": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "data": {
+            "description": "The movement recorded, as the list now gives it, and its investment with the figures that\nfollow.",
+            "properties": {
+              "investment": {
+                "$ref": "#/components/schemas/Investment"
+              },
+              "movement": {
+                "$ref": "#/components/schemas/Movement"
+              }
+            },
+            "required": [
+              "movement",
+              "investment"
+            ],
+            "type": "object"
+          },
+          "message": {
+            "type": "string"
+          },
+          "success": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "success",
+          "message",
+          "data",
+          "code"
+        ],
+        "type": "object"
+      },
+      "SuccessEnvelope_Movements": {
+        "description": "The body of every successful response. `success` is always true and `code` is always the\nHTTP status of the response.",
+        "properties": {
+          "code": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "data": {
+            "description": "A page of an investment's movements, newest first.",
+            "properties": {
+              "items": {
+                "items": {
+                  "$ref": "#/components/schemas/Movement"
+                },
+                "type": "array"
+              },
+              "next": {
+                "description": "What `after` takes to read the next page; `null` on the last.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "items"
             ],
             "type": "object"
           },
@@ -3557,6 +4011,691 @@
         ],
         "x-error-codes": [],
         "x-permission": "public",
+        "x-plan-feature": "none"
+      }
+    },
+    "/api/v1/investments": {
+      "get": {
+        "operationId": "list_investments",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuccessEnvelope_Investments"
+                }
+              }
+            },
+            "description": "The investments, oldest first"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The access token is missing, not valid or expired"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The user's role or plan does not allow this"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`CAPITAL_UNAVAILABLE`: try again later"
+          }
+        },
+        "summary": "The signed-in person's investments that are not archived.",
+        "tags": [
+          "capital"
+        ],
+        "x-error-codes": [
+          "CAPITAL_UNAVAILABLE",
+          "PERMISSION_DENIED",
+          "TOKEN_EXPIRED",
+          "UNAUTHENTICATED"
+        ],
+        "x-permission": "capital:read",
+        "x-plan-feature": "none"
+      },
+      "post": {
+        "description": "Its movements say what it holds. A person holds at most 50 investments that are not archived.",
+        "operationId": "create_investment",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewInvestment"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuccessEnvelope_Investment"
+                }
+              }
+            },
+            "description": "The investment opened"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The access token is missing, not valid or expired"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The user's role or plan does not allow this"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`INVESTMENT_LIMIT_REACHED`: the person holds 50 investments already"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`VALIDATION_FAILED`: a field is missing or breaks its rule"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`CAPITAL_UNAVAILABLE`: try again later"
+          }
+        },
+        "summary": "Opens an investment, which holds nothing yet.",
+        "tags": [
+          "capital"
+        ],
+        "x-error-codes": [
+          "CAPITAL_UNAVAILABLE",
+          "INVESTMENT_LIMIT_REACHED",
+          "PERMISSION_DENIED",
+          "TOKEN_EXPIRED",
+          "UNAUTHENTICATED",
+          "VALIDATION_FAILED"
+        ],
+        "x-permission": "capital:write",
+        "x-plan-feature": "none"
+      }
+    },
+    "/api/v1/investments/{id}": {
+      "put": {
+        "description": "Its class and its currency never change, and its figures follow from its movements alone.",
+        "operationId": "update_investment",
+        "parameters": [
+          {
+            "description": "The investment's id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InvestmentUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuccessEnvelope_Investment"
+                }
+              }
+            },
+            "description": "The investment as changed"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The access token is missing, not valid or expired"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The user's role or plan does not allow this"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`INVESTMENT_NOT_FOUND`: the person has no investment of that id that is not archived"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`VALIDATION_FAILED`: a field is missing or breaks its rule"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`CAPITAL_UNAVAILABLE`: try again later"
+          }
+        },
+        "summary": "Changes an investment's name and institution.",
+        "tags": [
+          "capital"
+        ],
+        "x-error-codes": [
+          "CAPITAL_UNAVAILABLE",
+          "INVESTMENT_NOT_FOUND",
+          "PERMISSION_DENIED",
+          "TOKEN_EXPIRED",
+          "UNAUTHENTICATED",
+          "VALIDATION_FAILED"
+        ],
+        "x-permission": "capital:write",
+        "x-plan-feature": "none"
+      }
+    },
+    "/api/v1/investments/{id}/archive": {
+      "post": {
+        "description": "It is no longer listed, changed or given movements, and its movements are kept.",
+        "operationId": "archive_investment",
+        "parameters": [
+          {
+            "description": "The investment's id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuccessEnvelope_NoData"
+                }
+              }
+            },
+            "description": "The investment is archived"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The access token is missing, not valid or expired"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The user's role or plan does not allow this"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`INVESTMENT_NOT_FOUND`: the person has no investment of that id that is not archived"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`INVESTMENT_NOT_EMPTY`: the investment still holds something"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`CAPITAL_UNAVAILABLE`: try again later"
+          }
+        },
+        "summary": "Archives an investment that holds nothing.",
+        "tags": [
+          "capital"
+        ],
+        "x-error-codes": [
+          "CAPITAL_UNAVAILABLE",
+          "INVESTMENT_NOT_EMPTY",
+          "INVESTMENT_NOT_FOUND",
+          "PERMISSION_DENIED",
+          "TOKEN_EXPIRED",
+          "UNAUTHENTICATED"
+        ],
+        "x-permission": "capital:write",
+        "x-plan-feature": "none"
+      }
+    },
+    "/api/v1/investments/{id}/movements": {
+      "get": {
+        "description": "The movements of one instant come in the order they were recorded, the latest first.",
+        "operationId": "list_movements",
+        "parameters": [
+          {
+            "description": "The investment's id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "How many movements at most, 20 when left out",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "format": "int32",
+              "maximum": 50,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "The `next` of the page before, as it was given; the newest movements when left out",
+            "in": "query",
+            "name": "after",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuccessEnvelope_Movements"
+                }
+              }
+            },
+            "description": "The page"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The access token is missing, not valid or expired"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The user's role or plan does not allow this"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`INVESTMENT_NOT_FOUND`: the person has no investment of that id that is not archived"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`VALIDATION_FAILED`: `limit` is not 1 to 50, or `after` is not the `next` of a page"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`CAPITAL_UNAVAILABLE`: try again later"
+          }
+        },
+        "summary": "A page of an investment's movements, newest first.",
+        "tags": [
+          "capital"
+        ],
+        "x-error-codes": [
+          "CAPITAL_UNAVAILABLE",
+          "INVESTMENT_NOT_FOUND",
+          "PERMISSION_DENIED",
+          "TOKEN_EXPIRED",
+          "UNAUTHENTICATED",
+          "VALIDATION_FAILED"
+        ],
+        "x-permission": "capital:read",
+        "x-plan-feature": "none"
+      },
+      "post": {
+        "description": "The investment's figures follow from all its movements in the order of their dates, so one\ndated in the past counts where its date puts it. An investment holds at most 5,000 movements.",
+        "operationId": "record_movement",
+        "parameters": [
+          {
+            "description": "The investment's id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewMovement"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuccessEnvelope_MovementRecorded"
+                }
+              }
+            },
+            "description": "The movement recorded, and its investment"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The access token is missing, not valid or expired"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The user's role or plan does not allow this"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`INVESTMENT_NOT_FOUND`: the person has no investment of that id that is not archived"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`HOLDING_WOULD_BE_NEGATIVE`: at some date the investment would hold less than nothing; `HOLDING_OUT_OF_RANGE`: what it would hold or be worth is larger than its figures can say; `MOVEMENT_LIMIT_REACHED`: the investment holds 5,000 movements already"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`VALIDATION_FAILED`: a field is missing, breaks its rule or is a figure the kind does not carry; `MOVEMENT_KIND_NOT_ALLOWED`: the investment's class does not take the kind; `MOVEMENT_DATE_NOT_VALID`: the date is in the future or before 1900"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`CAPITAL_UNAVAILABLE`: try again later"
+          }
+        },
+        "summary": "Records a movement of an investment.",
+        "tags": [
+          "capital"
+        ],
+        "x-error-codes": [
+          "CAPITAL_UNAVAILABLE",
+          "HOLDING_OUT_OF_RANGE",
+          "HOLDING_WOULD_BE_NEGATIVE",
+          "INVESTMENT_NOT_FOUND",
+          "MOVEMENT_DATE_NOT_VALID",
+          "MOVEMENT_KIND_NOT_ALLOWED",
+          "MOVEMENT_LIMIT_REACHED",
+          "PERMISSION_DENIED",
+          "TOKEN_EXPIRED",
+          "UNAUTHENTICATED",
+          "VALIDATION_FAILED"
+        ],
+        "x-permission": "capital:write",
+        "x-plan-feature": "none"
+      }
+    },
+    "/api/v1/investments/{id}/movements/{movementId}": {
+      "delete": {
+        "description": "The investment's figures follow from the movements left.",
+        "operationId": "delete_movement",
+        "parameters": [
+          {
+            "description": "The investment's id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The movement's id",
+            "in": "path",
+            "name": "movementId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuccessEnvelope_Investment"
+                }
+              }
+            },
+            "description": "The investment without the movement"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The access token is missing, not valid or expired"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The user's role or plan does not allow this"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`INVESTMENT_NOT_FOUND`: the person has no investment of that id that is not archived; `MOVEMENT_NOT_FOUND`: the investment has no movement of that id"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`HOLDING_WOULD_BE_NEGATIVE`: without the movement, at some date the investment would hold less than nothing; `HOLDING_OUT_OF_RANGE`: without it, what the investment holds or is worth would be larger than its figures can say"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`CAPITAL_UNAVAILABLE`: try again later"
+          }
+        },
+        "summary": "Deletes a movement of an investment.",
+        "tags": [
+          "capital"
+        ],
+        "x-error-codes": [
+          "CAPITAL_UNAVAILABLE",
+          "HOLDING_OUT_OF_RANGE",
+          "HOLDING_WOULD_BE_NEGATIVE",
+          "INVESTMENT_NOT_FOUND",
+          "MOVEMENT_NOT_FOUND",
+          "PERMISSION_DENIED",
+          "TOKEN_EXPIRED",
+          "UNAUTHENTICATED"
+        ],
+        "x-permission": "capital:write",
         "x-plan-feature": "none"
       }
     },

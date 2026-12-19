@@ -6,16 +6,18 @@ cash, a currency and a balance the person keeps by hand. An account is archived,
 once its balance is 0.
 
 It also holds their investments and the movements of each, from which an investment's figures come
-(BAR-22 spec §3.5, §3.7; BAR-24 plan). Their use cases are here; no route reaches them yet.
+(BAR-22 spec §3.5, §3.7; BAR-24 plan).
 
 ## Routes
 
 The HTTP adapter serves them, as the BAR-22 spec §3.18 lists them, with `INSTITUTION_NOT_ALLOWED`
-on the update (BAR-23 plan R1); `openapi.json` holds their bodies and answers. Each handler calls one use case, with the user of the accepted token. Every route is
-signed in: it names a permission of the kernel's catalog, `capital:read` to read and
-`capital:write` to write, and sits behind the bearer guard, which answers 401 `UNAUTHENTICATED` or
-`TOKEN_EXPIRED` unless the token is accepted, then 403 `PERMISSION_DENIED` unless the token's role
-grants the permission. No route here needs a plan feature.
+on an account's update (BAR-23 plan R1), and `HOLDING_OUT_OF_RANGE` and `MOVEMENT_LIMIT_REACHED` on
+the movements (BAR-24 plan R1, R3); `openapi.json` holds their bodies and answers. Each handler
+calls one use case, with the user of the accepted token. Every route is signed in: it names a
+permission of the kernel's catalog, `capital:read` to read and `capital:write` to write, and sits
+behind the bearer guard, which answers 401 `UNAUTHENTICATED` or `TOKEN_EXPIRED` unless the token is
+accepted, then 403 `PERMISSION_DENIED` unless the token's role grants the permission. No route here
+needs a plan feature.
 
 | Route | Access | Use case | Error codes |
 | --- | --- | --- | --- |
@@ -23,11 +25,28 @@ grants the permission. No route here needs a plan feature.
 | `POST /api/v1/accounts` | `capital:write` | `CreateAccount` | `ACCOUNT_LIMIT_REACHED`, `CAPITAL_UNAVAILABLE`, `PERMISSION_DENIED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED`, `VALIDATION_FAILED` |
 | `PUT /api/v1/accounts/{id}` | `capital:write` | `UpdateAccount` | `ACCOUNT_NOT_FOUND`, `CAPITAL_UNAVAILABLE`, `INSTITUTION_NOT_ALLOWED`, `PERMISSION_DENIED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED`, `VALIDATION_FAILED` |
 | `POST /api/v1/accounts/{id}/archive` | `capital:write` | `ArchiveAccount` | `ACCOUNT_NOT_EMPTY`, `ACCOUNT_NOT_FOUND`, `CAPITAL_UNAVAILABLE`, `PERMISSION_DENIED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED` |
+| `GET /api/v1/investments` | `capital:read` | `ListInvestments` | `CAPITAL_UNAVAILABLE`, `PERMISSION_DENIED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED` |
+| `POST /api/v1/investments` | `capital:write` | `CreateInvestment` | `CAPITAL_UNAVAILABLE`, `INVESTMENT_LIMIT_REACHED`, `PERMISSION_DENIED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED`, `VALIDATION_FAILED` |
+| `PUT /api/v1/investments/{id}` | `capital:write` | `UpdateInvestment` | `CAPITAL_UNAVAILABLE`, `INVESTMENT_NOT_FOUND`, `PERMISSION_DENIED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED`, `VALIDATION_FAILED` |
+| `POST /api/v1/investments/{id}/archive` | `capital:write` | `ArchiveInvestment` | `CAPITAL_UNAVAILABLE`, `INVESTMENT_NOT_EMPTY`, `INVESTMENT_NOT_FOUND`, `PERMISSION_DENIED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED` |
+| `GET /api/v1/investments/{id}/movements` | `capital:read` | `ListMovements` | `CAPITAL_UNAVAILABLE`, `INVESTMENT_NOT_FOUND`, `PERMISSION_DENIED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED`, `VALIDATION_FAILED` |
+| `POST /api/v1/investments/{id}/movements` | `capital:write` | `RecordMovement` | `CAPITAL_UNAVAILABLE`, `HOLDING_OUT_OF_RANGE`, `HOLDING_WOULD_BE_NEGATIVE`, `INVESTMENT_NOT_FOUND`, `MOVEMENT_DATE_NOT_VALID`, `MOVEMENT_KIND_NOT_ALLOWED`, `MOVEMENT_LIMIT_REACHED`, `PERMISSION_DENIED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED`, `VALIDATION_FAILED` |
+| `DELETE /api/v1/investments/{id}/movements/{movementId}` | `capital:write` | `DeleteMovement` | `CAPITAL_UNAVAILABLE`, `HOLDING_OUT_OF_RANGE`, `HOLDING_WOULD_BE_NEGATIVE`, `INVESTMENT_NOT_FOUND`, `MOVEMENT_NOT_FOUND`, `PERMISSION_DENIED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED` |
 
 A create carries its kind, so the boundary judges the institution against it with
 `AccountKind::fits`, and a wrong pair is the field `institution` of `VALIDATION_FAILED`. An update
 carries no kind: only the stored account knows it, so the store judges the institution with the
 same function and answers `INSTITUTION_NOT_ALLOWED`.
+
+A movement's kind decides the figures it carries (BAR-24 plan S9): `quantity` and `unitPrice` for a
+`buy` or a `sell`, `unitPrice` for a `price_update`, `amount` for every other. One that is missing,
+or sent and not the kind's, is a field of `VALIDATION_FAILED`. Without a kind, or with one the list
+lacks, `kind` is the field refused and each figure sent is judged by its form alone, since which
+ones belong is unknown. Only the stored investment knows its class, so the store judges the kind
+against it, with `MOVEMENT_KIND_NOT_ALLOWED`.
+
+`occurredAt` is answered to the millisecond, as every date of the API is, while the store and the
+cursor of a page keep the microsecond: two movements of one millisecond keep their order.
 
 ## Use cases
 

@@ -1,8 +1,16 @@
-use barras_capital::application::{ArchiveAccountInput, CreateAccountInput, UpdateAccountInput};
+use barras_capital::application::{
+    ArchiveAccountInput, ArchiveInvestmentInput, CreateAccountInput, CreateInvestmentInput,
+    DeleteMovementInput, ListMovementsInput, RecordMovementInput, UpdateAccountInput,
+    UpdateInvestmentInput,
+};
 use barras_capital::domain::account_kind::AccountKind;
+use barras_capital::domain::asset_class::AssetClass;
 use barras_capital::domain::balance::Balance;
+use barras_capital::domain::movement::{MovementFigures, NewMovement};
+use barras_capital::domain::movement_kind::MovementKind;
 use barras_capital::domain::name::Name;
-use barras_kernel::{AppError, Currency, Money};
+use barras_capital::domain::quantity::UnitPrice;
+use barras_kernel::{AppError, Currency, Institution, Money, PageLimit};
 
 use super::*;
 
@@ -19,9 +27,9 @@ fn assert_unavailable<T: fmt::Debug>(answer: Result<T, CapitalError>) {
     assert_eq!(answer.unwrap_err().code(), CapitalError::UNAVAILABLE);
 }
 
-// Each use case reaches a different method of the store, so each method answers unavailable.
+// Each use case reaches a different method of its store, so each method answers unavailable.
 #[tokio::test]
-async fn every_offline_use_case_answers_unavailable() {
+async fn every_offline_use_case_of_accounts_answers_unavailable() {
     let use_cases = CapitalPorts::offline().use_cases();
     let user = UserId::generate();
     let id = AccountId::generate();
@@ -56,6 +64,88 @@ async fn every_offline_use_case_answers_unavailable() {
         use_cases
             .archive_account
             .execute(ArchiveAccountInput { user, id })
+            .await,
+    );
+}
+
+#[tokio::test]
+async fn every_offline_use_case_of_investments_answers_unavailable() {
+    let use_cases = CapitalPorts::offline().use_cases();
+    let user = UserId::generate();
+    let id = InvestmentId::generate();
+
+    assert_unavailable(use_cases.list_investments.execute(user).await);
+    assert_unavailable(
+        use_cases
+            .create_investment
+            .execute(CreateInvestmentInput {
+                user,
+                name: name(),
+                class: AssetClass::Crypto,
+                institution: Institution::Binance,
+                currency: Currency::USD,
+            })
+            .await,
+    );
+    assert_unavailable(
+        use_cases
+            .update_investment
+            .execute(UpdateInvestmentInput {
+                user,
+                id,
+                name: name(),
+                institution: Institution::Binance,
+            })
+            .await,
+    );
+    assert_unavailable(
+        use_cases
+            .archive_investment
+            .execute(ArchiveInvestmentInput { user, id })
+            .await,
+    );
+}
+
+#[tokio::test]
+async fn every_offline_use_case_of_movements_answers_unavailable() {
+    let use_cases = CapitalPorts::offline().use_cases();
+    let user = UserId::generate();
+    let investment = InvestmentId::generate();
+    let figures = MovementFigures::Price {
+        unit_price: UnitPrice::ONE,
+    };
+    let an_hour_ago = OffsetDateTime::now_utc() - time::Duration::HOUR;
+
+    assert_unavailable(
+        use_cases
+            .record_movement
+            .execute(RecordMovementInput {
+                user,
+                investment,
+                movement: NewMovement::new(MovementKind::PriceUpdate, an_hour_ago, figures)
+                    .unwrap(),
+            })
+            .await,
+    );
+    assert_unavailable(
+        use_cases
+            .delete_movement
+            .execute(DeleteMovementInput {
+                user,
+                investment,
+                movement: MovementId::generate(),
+            })
+            .await,
+    );
+    assert_unavailable(
+        use_cases
+            .list_movements
+            .execute(ListMovementsInput {
+                user,
+                investment,
+                limit: PageLimit::DEFAULT,
+                after: None,
+            })
             .await,
     );
 }

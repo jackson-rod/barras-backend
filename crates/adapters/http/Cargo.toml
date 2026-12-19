@@ -8,7 +8,7 @@ publish.workspace = true
 [dependencies]
 # `tokio` and `http1` for `axum::serve`.
 axum = { workspace = true, features = ["http1", "matched-path", "tokio"] }
-# The routes of accounts call its use cases (BAR-23 plan S8).
+# The routes of accounts and of investments call its use cases (BAR-23 plan S8, BAR-24 plan S11).
 barras-capital.workspace = true
 barras-identity.workspace = true
 barras-kernel.workspace = true
@@ -26,14 +26,15 @@ http-body.workspace = true
 # The client of `testing::fetch`.
 hyper-util = { workspace = true, optional = true, features = ["client-legacy", "http1", "tokio"] }
 prometheus.workspace = true
-# The amounts of the onboarding's answers, which the settings domain holds as `Decimal`.
+# The amounts of the onboarding's answers and of a movement, which the domains of settings and
+# capital hold as `Decimal`.
 rust_decimal.workspace = true
 serde = { workspace = true, features = ["derive"] }
 serde_json.workspace = true
 serde_path_to_error.workspace = true
 serde_urlencoded.workspace = true
-# The instants of the identity and settings routes' answers, written in RFC 3339.
-time = { workspace = true, features = ["formatting"] }
+# The instants of the routes' answers, written in RFC 3339, and a movement's, read in it.
+time = { workspace = true, features = ["formatting", "parsing"] }
 # The listeners, the shutdown of both servers, and the probes run at once with a time limit.
 tokio = { workspace = true, features = ["macros", "net", "rt", "sync", "time"] }
 tower = { workspace = true, features = ["util"] }
@@ -65,6 +66,8 @@ http-body-util.workspace = true
 # and `server`, declared here rather than left to axum.
 hyper = { workspace = true, features = ["http1", "server"] }
 hyper-util = { workspace = true, features = ["client-legacy", "http1", "tokio"] }
+# The tests hold a figure's documented pattern against what its reader accepts.
+regex.workspace = true
 # `test-util` pauses the clock, so that a probe's time limit is tested without waiting;
 # `io-util` reads and writes the sockets of the upgrade route's tests.
 tokio = { workspace = true, features = ["io-util", "macros", "rt", "test-util"] }
