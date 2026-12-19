@@ -203,3 +203,6 @@ another module:
 
 Locally, `seeds/20261218071731_demo_accounts.sql` gives the demo user three accounts: a bank
 account in COP, an exchange's balance in USD and cash in COP (BAR-22 spec §3.20).
+`seeds/20261219171850_demo_investments.sql` gives it three investments with their movements: a
+crypto in USD, a stock in COP and a CDT in COP. Their stored figures are written by hand, and
+`int_seed` of the Postgres adapter compares them with `holding::replay`.

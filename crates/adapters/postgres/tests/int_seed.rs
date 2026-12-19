@@ -2,8 +2,9 @@
 //! one transaction for the run, a failing file, a second run, the ways a file can end the
 //! transaction, a file that leaves the connection waiting, the server that answers, and folders
 //! with nothing to apply; and the repository's own seeds, read back through the repositories:
-//! the demo user's name, phone number, settings and completed onboarding, given too to a demo
-//! user seeded before BAR-19, and a second run that changes nothing.
+//! the demo user's name, phone number, settings, completed onboarding and accounts, given too to
+//! a demo user seeded before BAR-19, and a second run that changes nothing; and its investments,
+//! whose stored figures are those their movements give.
 #![allow(clippy::unwrap_used, clippy::expect_used)] // an integration test: a step that fails must fail the test
 
 use std::fs;
@@ -13,18 +14,23 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use barras_adapter_postgres::{
-    AccountRepository, AppliedSeed, CapitalAccountRepository, DatabaseUnavailable, DatabaseUrl,
-    ErrorPosition, NotLocal, OnboardingRepository, Pools, SeedError, SeedFailure,
-    SettingsRepository, migrate, seed,
+    AccountRepository, AppliedSeed, CapitalAccountRepository, CapitalInvestmentRepository,
+    DatabaseUnavailable, DatabaseUrl, ErrorPosition, NotLocal, OnboardingRepository, Pools,
+    SeedError, SeedFailure, SettingsRepository, migrate, seed,
 };
 use barras_capital::domain::account::{Account as CapitalAccount, AccountId};
 use barras_capital::domain::account_kind::AccountKind;
+use barras_capital::domain::asset_class::AssetClass;
 use barras_capital::domain::balance::Balance;
+use barras_capital::domain::holding::{Figures, replay};
+use barras_capital::domain::investment::Investment;
+use barras_capital::domain::movement::Movement;
+use barras_capital::domain::movement_kind::MovementKind;
 use barras_capital::domain::name::Name;
-use barras_capital::ports::AccountStore as _;
+use barras_capital::ports::{AccountStore as _, InvestmentStore as _};
 use barras_identity::domain::account::Account;
 use barras_identity::ports::AccountStore;
-use barras_kernel::{Currency, Institution, PersonName, PhoneNumber, UserId};
+use barras_kernel::{Currency, Institution, PageLimit, PersonName, PhoneNumber, UserId};
 use barras_settings::domain::budget_plan::BudgetPlan;
 use barras_settings::domain::crypto::Crypto;
 use barras_settings::domain::expense_kind::ExpenseKind;
@@ -704,13 +710,14 @@ fn repository_seeds() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../seeds")
 }
 
-/// What the demo user's account, settings, onboarding and money accounts hold, read through the
-/// repositories.
+/// What the demo user's account, settings, onboarding, money accounts and investments hold, read
+/// through the repositories.
 struct Demo {
     accounts: AccountRepository,
     settings: SettingsRepository,
     onboarding: OnboardingRepository,
     capital: CapitalAccountRepository,
+    investments: CapitalInvestmentRepository,
 }
 
 impl Demo {
@@ -723,6 +730,7 @@ impl Demo {
             settings: SettingsRepository::new(&pools),
             onboarding: OnboardingRepository::new(&pools),
             capital: CapitalAccountRepository::new(&pools),
+            investments: CapitalInvestmentRepository::new(&pools),
         }
     }
 
@@ -738,10 +746,26 @@ impl Demo {
             self.capital.list(Self::user()).await.unwrap(),
         )
     }
+
+    /// Each investment, in the order the list gives, with all its movements, newest first.
+    async fn investments(&self) -> Vec<(Investment, Vec<Movement>)> {
+        let limit = PageLimit::new(PageLimit::MAX).unwrap();
+        let mut read = Vec::new();
+        for investment in self.investments.list(Self::user()).await.unwrap() {
+            let page = self
+                .investments
+                .movements(Self::user(), investment.id, limit, None)
+                .await
+                .unwrap();
+            assert_eq!(page.next, None, "{}", investment.name.as_str());
+            read.push((investment, page.items));
+        }
+        read
+    }
 }
 
-/// The seeds' fixed time, 2026-12-16 12:00 UTC: when the demo user completed the onboarding and
-/// opened its accounts.
+/// The seeds' fixed time, 2026-12-16 12:00 UTC: when the demo user completed the onboarding,
+/// opened its accounts and recorded its investments.
 fn seeded_at() -> OffsetDateTime {
     OffsetDateTime::from_unix_timestamp(1_797_422_400).unwrap()
 }
@@ -842,6 +866,34 @@ fn demo_accounts() -> Vec<CapitalAccount> {
     ]
 }
 
+/// The figures that the database keeps for each investment are those its movements give.
+fn assert_replayed(investments: &[(Investment, Vec<Movement>)]) {
+    for (investment, movements) in investments {
+        let stored = Figures {
+            quantity: investment.quantity,
+            last_price: investment.last_price,
+            value: investment.value,
+        };
+        let replayed = replay(investment.class, movements).unwrap();
+        assert_eq!(
+            plain(stored),
+            plain(replayed),
+            "{}: stored, then replayed",
+            investment.name.as_str()
+        );
+    }
+}
+
+/// The quantity, the last price and the value as numbers, since the `Debug` of their types hides
+/// them and a wrong figure in a seed must be told: the demo user's are made up.
+fn plain(figures: Figures) -> (Decimal, Option<Decimal>, Decimal) {
+    (
+        figures.quantity.decimal(),
+        figures.last_price.map(|price| price.decimal()),
+        figures.value.amount(),
+    )
+}
+
 fn assert_named(account: &Account) {
     assert_eq!(account.name, Some(PersonName::parse("Demo").unwrap()));
     assert_eq!(
@@ -859,7 +911,9 @@ async fn demo_rows(container: &PostgresContainer) -> String {
              (SELECT json_agg(c)::text FROM barras.user_consents c),
              (SELECT json_agg(s)::text FROM barras.user_settings s),
              (SELECT json_agg(f)::text FROM barras.financial_profiles f),
-             (SELECT json_agg(a)::text FROM barras.accounts a))",
+             (SELECT json_agg(a)::text FROM barras.accounts a),
+             (SELECT json_agg(v)::text FROM barras.investments v),
+             (SELECT json_agg(m)::text FROM barras.investment_movements m))",
     )
     .fetch_one(&mut connect(container).await)
     .await
@@ -908,4 +962,96 @@ async fn a_demo_user_seeded_before_bar_19_gets_its_name_and_a_second_run_changes
     assert_eq!(onboarding, demo_onboarding());
     assert_eq!(accounts, demo_accounts());
     assert_eq!(demo_rows(&container).await, rows);
+}
+
+#[tokio::test]
+async fn each_seeded_investment_stores_the_figures_its_movements_give() {
+    let container = PostgresContainer::start().await;
+    let demo = Demo::migrated(&container).await;
+
+    seed(&url_of(&container), &repository_seeds())
+        .await
+        .unwrap();
+
+    let investments = demo.investments().await;
+    let described: Vec<_> = investments
+        .iter()
+        .map(|(investment, movements)| {
+            let oldest_first: Vec<_> = movements.iter().rev().map(Movement::kind).collect();
+            (
+                investment.class,
+                investment.institution,
+                investment.currency,
+                oldest_first,
+            )
+        })
+        .collect();
+    assert_eq!(
+        described,
+        [
+            (
+                AssetClass::Crypto,
+                Institution::Binance,
+                Currency::USD,
+                vec![
+                    MovementKind::Buy,
+                    MovementKind::Buy,
+                    MovementKind::Sell,
+                    MovementKind::PriceUpdate,
+                ],
+            ),
+            (
+                AssetClass::Stocks,
+                Institution::Trii,
+                Currency::COP,
+                vec![MovementKind::Buy, MovementKind::Buy, MovementKind::Dividend],
+            ),
+            (
+                AssetClass::Bank,
+                Institution::Bancolombia,
+                Currency::COP,
+                vec![MovementKind::Deposit, MovementKind::Interest],
+            ),
+        ]
+    );
+    assert_replayed(&investments);
+
+    // The ids sort as the dates do, and no movement is later than the time it was recorded at,
+    // which the use case would refuse.
+    let mut dated: Vec<_> = investments
+        .iter()
+        .flat_map(|(_, movements)| movements)
+        .map(|movement| (movement.occurred_at(), movement.id()))
+        .collect();
+    dated.sort_unstable();
+    assert!(
+        dated.is_sorted_by(|one, next| one.0 < next.0 && one.1 < next.1),
+        "{dated:?}"
+    );
+    assert!(dated.iter().all(|(at, _)| *at <= seeded_at()), "{dated:?}");
+}
+
+/// A person who deletes a seeded movement keeps it deleted: were it added back alone, the
+/// investment's stored figures would no longer be those of its movements.
+#[tokio::test]
+async fn a_seeded_movement_deleted_since_stays_deleted_on_a_second_run() {
+    let container = PostgresContainer::start().await;
+    let demo = Demo::migrated(&container).await;
+    seed(&url_of(&container), &repository_seeds())
+        .await
+        .unwrap();
+    for (investment, movements) in demo.investments().await {
+        demo.investments
+            .delete(Demo::user(), investment.id, movements[0].id(), seeded_at())
+            .await
+            .unwrap();
+    }
+    let rows = demo_rows(&container).await;
+
+    seed(&url_of(&container), &repository_seeds())
+        .await
+        .unwrap();
+
+    assert_eq!(demo_rows(&container).await, rows);
+    assert_replayed(&demo.investments().await);
 }
