@@ -145,7 +145,7 @@ impl AccountStore for FakeAccountStore {
 }
 
 /// An investment with its person, its movements and when it was archived, as the tables
-/// `investments` and `movements` keep them.
+/// `investments` and `investment_movements` keep them.
 #[derive(Debug)]
 struct InvestmentRow {
     user: UserId,

@@ -625,11 +625,13 @@ async fn every_kind_is_recorded_and_the_next_list_and_page_read_the_answer() {
         }
         // Emptied by hand, since neither class gives a way to leave the list while it holds
         // something.
-        sqlx::query("UPDATE barras.investments SET archived_at = now() WHERE id = $1")
-            .bind(opened.id.as_uuid())
-            .execute(&mut stored.connect().await)
-            .await
-            .unwrap();
+        sqlx::query(
+            "UPDATE barras.investments SET quantity = 0, archived_at = now() WHERE id = $1",
+        )
+        .bind(opened.id.as_uuid())
+        .execute(&mut stored.connect().await)
+        .await
+        .unwrap();
     }
 }
 
@@ -849,6 +851,56 @@ async fn two_sales_of_the_whole_holding_at_once_never_both_pass() {
     assert_same_investment(&sold[0].as_ref().unwrap().investment, &read);
     assert_eq!(figures(&read), expected("0", Some("10"), "0.00"));
     assert_eq!(movements.len(), 2);
+}
+
+/// Whichever comes first, the other then reads what it left: a buy already sold is not deleted,
+/// and one already deleted is not sold.
+#[tokio::test]
+async fn a_sale_and_the_deletion_of_its_buy_at_once_never_both_pass() {
+    let stored = Stored::start().await;
+    let store = &stored.investments;
+
+    let user = stored.user(1).await;
+    let held = stored.holding(user, "2").await;
+    let bought = stored.read(user).await.1[0].id();
+    let mut holder = stored.row_locked(held.id).await;
+    let (sold, refused, ()) = tokio::join!(
+        store.record(user, held.id, sell(1, "2"), at(1)),
+        async {
+            stored.waiting_for_a_lock(1).await;
+            store.delete(user, held.id, bought, at(1)).await
+        },
+        async {
+            stored.waiting_for_a_lock(2).await;
+            sqlx::raw_sql("COMMIT").execute(&mut holder).await.unwrap();
+        },
+    );
+    assert_eq!(refused.unwrap_err().code(), "HOLDING_WOULD_BE_NEGATIVE");
+    let (read, movements) = stored.read(user).await;
+    assert_same_investment(&sold.unwrap().investment, &read);
+    assert_eq!(figures(&read), expected("0", Some("10"), "0.00"));
+    assert_eq!(movements.len(), 2);
+
+    let user = stored.user(2).await;
+    let held = stored.holding(user, "2").await;
+    let bought = stored.read(user).await.1[0].id();
+    let mut holder = stored.row_locked(held.id).await;
+    let (deleted, refused, ()) = tokio::join!(
+        store.delete(user, held.id, bought, at(1)),
+        async {
+            stored.waiting_for_a_lock(1).await;
+            store.record(user, held.id, sell(1, "2"), at(1)).await
+        },
+        async {
+            stored.waiting_for_a_lock(2).await;
+            sqlx::raw_sql("COMMIT").execute(&mut holder).await.unwrap();
+        },
+    );
+    assert_eq!(refused.unwrap_err().code(), "HOLDING_WOULD_BE_NEGATIVE");
+    let (read, movements) = stored.read(user).await;
+    assert_same_investment(&deleted.unwrap(), &read);
+    assert_eq!(figures(&read), expected("0", None, "0.00"));
+    assert!(movements.is_empty());
 }
 
 /// Whichever comes first, the other then reads what it left: an archived investment takes no
@@ -1196,7 +1248,28 @@ async fn a_movement_s_checks_hold_the_bounds_of_its_figures() {
         ),
         (
             MovementColumns {
+                amount: Some("NaN"),
+                ..cash
+            },
+            "investment_movements_amount_check",
+        ),
+        (
+            MovementColumns {
                 occurred_at: "1899-12-31 23:59:59.999999-05",
+                ..buy
+            },
+            "investment_movements_occurred_at_check",
+        ),
+        (
+            MovementColumns {
+                occurred_at: "10000-01-01 00:00:00+00",
+                ..buy
+            },
+            "investment_movements_occurred_at_check",
+        ),
+        (
+            MovementColumns {
+                occurred_at: "infinity",
                 ..buy
             },
             "investment_movements_occurred_at_check",
@@ -1217,6 +1290,10 @@ async fn a_movement_s_checks_hold_the_bounds_of_its_figures() {
             occurred_at: "1900-01-01 00:00:00-05",
             ..buy
         },
+        MovementColumns {
+            occurred_at: "9999-12-31 23:59:59.999999+00",
+            ..buy
+        },
     ] {
         assert_eq!(
             stored.insert_movement(user, &opened, columns).await,
@@ -1226,7 +1303,7 @@ async fn a_movement_s_checks_hold_the_bounds_of_its_figures() {
         );
     }
     let page = stored.page(user, opened.id, 50, None).await.unwrap();
-    assert_eq!(page.items.len(), 3);
+    assert_eq!(page.items.len(), 4);
 }
 
 #[tokio::test]
@@ -1292,6 +1369,13 @@ async fn an_investment_s_checks_hold_its_class_its_currency_and_its_figures() {
             },
             "investments_value_check",
         ),
+        (
+            InvestmentColumns {
+                value: "NaN",
+                ..InvestmentColumns::default()
+            },
+            "investments_value_check",
+        ),
     ] {
         assert_eq!(
             stored.insert_investment(user, columns).await,
@@ -1305,6 +1389,41 @@ async fn an_investment_s_checks_hold_its_class_its_currency_and_its_figures() {
     assert_eq!(
         stored.insert_investment(user, off_the_list).await,
         Some(("23503".to_owned(), "investments_currency_fkey".to_owned()))
+    );
+}
+
+#[tokio::test]
+async fn a_write_that_skips_the_repository_never_archives_what_is_still_held() {
+    let stored = Stored::start().await;
+    let user = stored.user(1).await;
+    let held = stored.holding(user, "1").await;
+
+    let archived = sqlx::query("UPDATE barras.investments SET archived_at = now() WHERE id = $1")
+        .bind(held.id.as_uuid())
+        .execute(&mut stored.connect().await)
+        .await;
+
+    assert_eq!(
+        refusal(archived.unwrap_err()),
+        refused_by("investments_archived_holds_nothing_check")
+    );
+}
+
+#[tokio::test]
+async fn a_movement_is_never_of_another_person_than_its_investment_s() {
+    let stored = Stored::start().await;
+    let user = stored.user(1).await;
+    let other = stored.user(2).await;
+    let opened = stored.open(user, AssetClass::Crypto).await;
+
+    assert_eq!(
+        stored
+            .insert_movement(other, &opened, MovementColumns::default())
+            .await,
+        Some((
+            "23503".to_owned(),
+            "investment_movements_investment_id_user_id_fkey".to_owned()
+        ))
     );
 }
 

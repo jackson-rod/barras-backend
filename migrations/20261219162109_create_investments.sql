@@ -55,11 +55,19 @@ CREATE TABLE barras.investments (
             last_price < 1e18
             AND last_price * power(10::numeric, min_scale(last_price)) < 1e28
         ),
-    -- Money, at two places (ADR-0008): the rule of `Value::new`.
-    value numeric(20, 2) NOT NULL CHECK (value >= 0),
+    -- Money, at two places (ADR-0008): the rule of `Value::new`. The column holds no number of 10^18
+    -- or more anyway; the bound refuses `NaN`, which Postgres takes as larger than every number and
+    -- no `Decimal` holds.
+    value numeric(20, 2) NOT NULL CHECK (value >= 0 AND value < 1e18),
     archived_at timestamptz NULL,
     created_at timestamptz NOT NULL,
-    updated_at timestamptz NOT NULL
+    updated_at timestamptz NOT NULL,
+    -- The rule of `limits::may_archive_investment`: no route reads an archived investment, so what
+    -- it held would be lost to its person.
+    CONSTRAINT investments_archived_holds_nothing_check
+        CHECK (archived_at IS NULL OR quantity = 0),
+    -- What a movement's key references. `id` is unique alone.
+    UNIQUE (id, user_id)
 );
 
 -- The list reads a person's active investments oldest first, then by id, and a create counts them
@@ -70,11 +78,10 @@ CREATE INDEX investments_user_id_active_idx ON barras.investments (user_id, crea
 
 CREATE TABLE barras.investment_movements (
     id uuid PRIMARY KEY,
-    -- A movement is a part of its investment's history, and goes with it.
-    investment_id uuid NOT NULL REFERENCES barras.investments (id) ON DELETE CASCADE,
+    investment_id uuid NOT NULL,
     -- Its investment's person, kept beside it so that a person's latest activity across all their
     -- investments reads one index.
-    user_id uuid NOT NULL REFERENCES barras.users (id) ON DELETE CASCADE,
+    user_id uuid NOT NULL,
     -- The codes of `MovementKind`, as a CHECK for the same reason as `investments.class`.
     kind text NOT NULL
         CHECK (
@@ -83,8 +90,13 @@ CREATE TABLE barras.investment_movements (
             )
         ),
     -- When it happened, as the person says. No earlier than 1900 in Bogotá, the rule of capital's
-    -- `movement_date` (BAR-24 plan R2); that it is not in the future only the clock can judge.
-    occurred_at timestamptz NOT NULL CHECK (occurred_at >= '1900-01-01 00:00:00-05'),
+    -- `movement_date` (BAR-24 plan R2); that it is not in the future only the clock can judge. The
+    -- year 9999 is the last an `OffsetDateTime` holds: a later one, or `infinity`, would fail every
+    -- read of its investment's movements.
+    occurred_at timestamptz NOT NULL
+        CHECK (
+            occurred_at >= '1900-01-01 00:00:00-05' AND occurred_at < '10000-01-01 00:00:00+00'
+        ),
     -- The bounds of `Quantity` and `UnitPrice`, for the reason `investments.quantity` gives.
     quantity numeric(38, 18) NULL
         CHECK (quantity > 0)
@@ -98,8 +110,8 @@ CREATE TABLE barras.investment_movements (
             unit_price < 1e18
             AND unit_price * power(10::numeric, min_scale(unit_price)) < 1e28
         ),
-    -- Money, at two places (ADR-0008): the rule of `Amount::new`.
-    amount numeric(20, 2) NULL CHECK (amount > 0),
+    -- Money, at two places (ADR-0008): the rule of `Amount::new`, bounded as `investments.value` is.
+    amount numeric(20, 2) NULL CHECK (amount > 0 AND amount < 1e18),
     created_at timestamptz NOT NULL,
     -- The figures each kind carries, the shapes of `MovementFigures`, no more and no less: a trade
     -- its quantity and its unit price, a price update its unit price, and the kinds of cash their
@@ -109,7 +121,13 @@ CREATE TABLE barras.investment_movements (
             (quantity IS NOT NULL) = (kind IN ('buy', 'sell'))
             AND (unit_price IS NOT NULL) = (kind IN ('buy', 'sell', 'price_update'))
             AND (amount IS NOT NULL) = (kind IN ('dividend', 'deposit', 'withdrawal', 'interest'))
-        )
+        ),
+    -- A movement is a part of its investment's history, and goes with it. The key is the pair, so
+    -- that a movement is never of another person than its investment's. A person's movements go with
+    -- their investments: a `user_id` that referenced `barras.users` too would only add a scan of
+    -- this whole table to a person's deletion, since the index on `user_id` below is partial.
+    FOREIGN KEY (investment_id, user_id)
+        REFERENCES barras.investments (id, user_id) ON DELETE CASCADE
 );
 
 -- The page of an investment's movements reads this index backwards, newest first, from the
