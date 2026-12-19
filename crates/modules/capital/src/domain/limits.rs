@@ -1,12 +1,21 @@
-//! The limits on a person's accounts (BAR-22 spec §3.4), each decided by a pure function that the
-//! store calls inside its step, so that two requests at once cannot both pass it (ADR-0039).
+//! The limits on a person's accounts and investments (BAR-22 spec §3.4, §3.5) and on the
+//! movements of one (BAR-24 plan R3), each decided by a pure function that the store calls inside
+//! its step, so that two requests at once cannot both pass it (ADR-0039).
 
 use crate::domain::balance::Balance;
 use crate::domain::errors::CapitalError;
+use crate::domain::quantity::HeldQuantity;
 
 /// The most active accounts a person holds. So the list has no cursor: it never passes the 50
 /// items of a page (ADR-0007).
 pub const ACCOUNT_LIMIT: usize = 50;
+
+/// The most active investments a person holds, for the reason of `ACCOUNT_LIMIT`.
+pub const INVESTMENT_LIMIT: usize = 50;
+
+/// The most movements an investment has, of every kind: each new one replays them all in one
+/// request, so their number bounds its time.
+pub const MOVEMENT_LIMIT: usize = 5_000;
 
 /// Whether a person who holds `active` active accounts may add one.
 pub fn may_add(active: usize) -> Result<(), CapitalError> {
@@ -24,6 +33,34 @@ pub fn may_archive(balance: Balance) -> Result<(), CapitalError> {
         Ok(())
     } else {
         Err(CapitalError::AccountNotEmpty)
+    }
+}
+
+/// Whether a person who holds `active` active investments may add one.
+pub fn may_add_investment(active: usize) -> Result<(), CapitalError> {
+    if active < INVESTMENT_LIMIT {
+        Ok(())
+    } else {
+        Err(CapitalError::InvestmentLimitReached)
+    }
+}
+
+/// Whether an investment with `recorded` movements may take another.
+pub fn may_add_movement(recorded: usize) -> Result<(), CapitalError> {
+    if recorded < MOVEMENT_LIMIT {
+        Ok(())
+    } else {
+        Err(CapitalError::MovementLimitReached)
+    }
+}
+
+/// Whether an investment that holds `quantity` may be archived: only one that holds nothing, for
+/// the reason of `may_archive`.
+pub fn may_archive_investment(quantity: HeldQuantity) -> Result<(), CapitalError> {
+    if quantity.is_zero() {
+        Ok(())
+    } else {
+        Err(CapitalError::InvestmentNotEmpty)
     }
 }
 
@@ -48,6 +85,32 @@ mod tests {
         assert_eq!(
             may_archive(cent).unwrap_err().code(),
             CapitalError::ACCOUNT_NOT_EMPTY
+        );
+    }
+
+    #[test]
+    fn a_person_with_49_investments_may_add_one_and_with_50_or_51_may_not() {
+        assert!(may_add_investment(49).is_ok());
+        for active in [50, 51] {
+            let refused = may_add_investment(active).unwrap_err();
+            assert_eq!(refused.code(), CapitalError::INVESTMENT_LIMIT_REACHED);
+        }
+    }
+
+    #[test]
+    fn an_investment_with_4999_movements_takes_another_and_with_5000_does_not() {
+        assert!(may_add_movement(4_999).is_ok());
+        let refused = may_add_movement(5_000).unwrap_err();
+        assert_eq!(refused.code(), CapitalError::MOVEMENT_LIMIT_REACHED);
+    }
+
+    #[test]
+    fn only_an_investment_with_a_quantity_of_0_may_be_archived() {
+        assert!(may_archive_investment(HeldQuantity::ZERO).is_ok());
+        let least = HeldQuantity::new(Decimal::new(1, 18)).unwrap();
+        assert_eq!(
+            may_archive_investment(least).unwrap_err().code(),
+            CapitalError::INVESTMENT_NOT_EMPTY
         );
     }
 }

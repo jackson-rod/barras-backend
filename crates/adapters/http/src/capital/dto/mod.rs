@@ -1,26 +1,39 @@
-//! The bodies of the routes of accounts and of their answers (BAR-23 plan S7). A body reads each
-//! field as it travels and checks it by hand through `Refusals`, so that one `VALIDATION_FAILED`
-//! names every field at once, the rule between a new account's kind and its institution
-//! included. No garde rule holds them.
+//! The bodies of the routes of capital and of their answers (BAR-23 plan S7, BAR-24 plan S9). A
+//! body reads each field as it travels and checks it by hand through `Refusals`, so that one
+//! `VALIDATION_FAILED` names every field at once, the rules between two fields included: a new
+//! account's kind and its institution, a new movement's kind and its figures. No garde rule
+//! holds them.
 
 mod account;
 mod account_update;
+mod investment;
+mod investment_update;
+mod movement;
+mod movement_page;
 mod new_account;
+mod new_investment;
+mod new_movement;
 
-use barras_capital::domain::account_name::AccountName;
 use barras_capital::domain::balance::Balance;
+use barras_capital::domain::name::Name;
 use barras_kernel::{Institution, Money};
 
 pub(super) use account::{Account, Accounts};
 pub(super) use account_update::AccountUpdate;
+pub(super) use investment::{Investment, Investments};
+pub(super) use investment_update::InvestmentUpdate;
+pub(super) use movement::{MovementRecorded, Movements};
+pub(super) use movement_page::MovementPage;
 pub(super) use new_account::NewAccount;
+pub(super) use new_investment::NewInvestment;
+pub(super) use new_movement::NewMovement;
 
 use crate::extract::IS_NOT_VALID;
 use crate::refusals::Refusals;
 
 /// The name a person wrote, by its rule.
-fn name(refusals: &mut Refusals, name: &str) -> Option<AccountName> {
-    refusals.read("name", AccountName::parse(name), IS_NOT_VALID)
+fn name(refusals: &mut Refusals, name: &str) -> Option<Name> {
+    refusals.read("name", Name::parse(name), IS_NOT_VALID)
 }
 
 /// An institution of the catalog, or none when the field is `null` or left out.

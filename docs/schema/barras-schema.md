@@ -109,7 +109,7 @@ A person's investment: its name, its class (`crypto`, `stocks` or `bank`), its i
 
 ### investment_movements
 
-The dated events of an investment: a buy, a sale, a price update, a dividend, a deposit, a withdrawal or interest, each with the quantity, the unit price or the amount its kind carries, which a CHECK holds. Never edited; one recorded by mistake is deleted.
+The dated events of an investment: a buy, a sale, a price update, a dividend, a deposit, a withdrawal or interest, each with the quantity, the unit price or the amount its kind carries, which a CHECK holds. Its person is its investment's, which its key holds. Never edited; one recorded by mistake is deleted.
 
 ### capital_snapshots
 
@@ -237,6 +237,6 @@ Every column but `finished_at` and `error_code` is `NOT NULL`. The index `ingest
 
 ## Reference data and seeds
 
-Seeds are local development data, such as the demo user: SQL files in `seeds/` that `just db-seed` and `just db-reset` apply to the local database alone, and that never reach production ([ADR-0030](../adr/0030-database-foundation.md)). The repository holds none until BAR-15 adds the demo user.
+Seeds are local development data, such as the demo user: SQL files in `seeds/` that `just db-seed` and `just db-reset` apply to the local database alone, and that never reach production ([ADR-0030](../adr/0030-database-foundation.md)). They hold the demo user, with their settings, their accounts and their investments.
 
 Reference data that every environment needs never goes in a seed: it comes in a migration or from its module's code. That is the role `trader` and the permission catalog; the plans; the currency list; Bancolombia, Davivienda and Nu; Binance, Buda and the Colombian stock exchange.

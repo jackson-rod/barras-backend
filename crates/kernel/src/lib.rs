@@ -33,7 +33,7 @@ pub use error::{AppError, ErrorKind, KernelError};
 pub use id::{UserId, parse_canonical as parse_uuid};
 pub use institution::Institution;
 pub use institution_group::InstitutionGroup;
-pub use money::Money;
+pub use money::{Money, round_money};
 pub use page::{Cursor, Page, PageLimit, PageRequest};
 pub use person_name::{PersonName, PersonNameError};
 pub use phone_number::{PhoneNumber, PhoneNumberError};

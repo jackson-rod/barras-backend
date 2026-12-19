@@ -366,6 +366,7 @@ dependencies = [
  "hyper",
  "hyper-util",
  "prometheus",
+ "regex",
  "rust_decimal",
  "serde",
  "serde_json",

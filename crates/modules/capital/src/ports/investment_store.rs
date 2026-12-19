@@ -1,0 +1,101 @@
+//! `InvestmentStore`: where a person's investments and the movements of each are kept.
+
+use async_trait::async_trait;
+use barras_kernel::{Page, PageLimit, UserId};
+use time::OffsetDateTime;
+
+use crate::domain::errors::CapitalError;
+use crate::domain::investment::{Investment, InvestmentChange, InvestmentId, NewInvestment};
+use crate::domain::movement::{Movement, MovementId};
+use crate::domain::movement_key::MovementKey;
+
+/// A person's investments and their movements. Each write is one step, as
+/// [`AccountStore`](crate::ports::AccountStore)'s are: the Postgres adapter runs it in one
+/// transaction and decides inside it with the domain's function (ADR-0039), and a write that is
+/// refused changes nothing. The write happens at `at`, which becomes the investment's last-changed
+/// time.
+///
+/// `update`, `archive`, `record` and `delete` take the lock of the investment's row before they
+/// read anything they decide on, its movements included, and hold it until they commit. So two of
+/// them on one investment run one after the other, each on what the other left: two sales never
+/// both spend one holding, and a deposit never lands in an investment being archived.
+///
+/// An investment of another person or an archived one is not found, as one that does not exist: no
+/// answer tells the three apart, and no id reaches another person's data.
+#[async_trait]
+pub trait InvestmentStore: Send + Sync {
+    /// The person's active investments, oldest first, then by id.
+    async fn list(&self, user: UserId) -> Result<Vec<Investment>, CapitalError>;
+
+    /// Opens the investment for the person, unless their active ones have reached the limit
+    /// (`limits::may_add_investment`). Two creates of one person at once never pass it together.
+    async fn create(
+        &self,
+        user: UserId,
+        new: NewInvestment,
+        at: OffsetDateTime,
+    ) -> Result<Investment, CapitalError>;
+
+    /// Applies the change to the person's active investment (`Investment::changed`).
+    async fn update(
+        &self,
+        user: UserId,
+        id: InvestmentId,
+        change: InvestmentChange,
+        at: OffsetDateTime,
+    ) -> Result<Investment, CapitalError>;
+
+    /// Archives the person's active investment, once it holds nothing
+    /// (`limits::may_archive_investment`).
+    async fn archive(
+        &self,
+        user: UserId,
+        id: InvestmentId,
+        at: OffsetDateTime,
+    ) -> Result<(), CapitalError>;
+
+    /// Adds `movement` to the person's active investment, and stores the figures that all its
+    /// movements then give it. It decides in this order: the investment is found, its movements
+    /// leave room for one more (`limits::may_add_movement`), and `holding::replay` takes them all,
+    /// this one included.
+    ///
+    /// The movement's own instant is when it happened; `at` is when it is recorded.
+    async fn record(
+        &self,
+        user: UserId,
+        id: InvestmentId,
+        movement: Movement,
+        at: OffsetDateTime,
+    ) -> Result<Recorded, CapitalError>;
+
+    /// Deletes a movement of the person's active investment, stores the figures that the rest give
+    /// it, and answers the investment after it. It decides in this order: the investment is found,
+    /// the movement is one of its own, else `MovementNotFound`, and `holding::replay` takes the
+    /// rest.
+    async fn delete(
+        &self,
+        user: UserId,
+        id: InvestmentId,
+        movement: MovementId,
+        at: OffsetDateTime,
+    ) -> Result<Investment, CapitalError>;
+
+    /// A page of the movements of the person's active investment, newest first in the order of
+    /// [`MovementKey`], from the first one past `after`, or from the newest. `after` is a position:
+    /// the movement it was taken from may be gone. One statement reads the investment and one
+    /// movement more than `limit`, and `movement_key::page_of` makes the page of them.
+    async fn movements(
+        &self,
+        user: UserId,
+        id: InvestmentId,
+        limit: PageLimit,
+        after: Option<MovementKey>,
+    ) -> Result<Page<Movement>, CapitalError>;
+}
+
+/// A movement as it was stored, and its investment after it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Recorded {
+    pub movement: Movement,
+    pub investment: Investment,
+}

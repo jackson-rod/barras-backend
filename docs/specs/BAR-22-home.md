@@ -136,7 +136,7 @@ The cards of BAR-23 to BAR-27 date from the board's first day, 2026-11-15; BAR-2
 | `interest` | `bank` | an amount over 0 | adds it | 1 |
 
 - A kind outside its classes answers 422 `MOVEMENT_KIND_NOT_ALLOWED` (**Call**: the BAR-24 card lists the six kinds of money without saying which class takes which). A bank product counts in its currency: its unit is one peso, one dollar, so its price is 1 and its quantity is its balance, which interest grows. A dividend is paid out, so it changes no value: it shows in the latest activity alone. `price_update`, which the card does not name, is how a person tells Barras a price before market prices exist (`docs/backlog/work-plan.md:91`).
-- **Its date.** `occurred_at`, an instant the person gives, as the + sheet's «fecha y hora» (wireframe v4): never after the request's time and never before 1900-01-01, else 422 `MOVEMENT_DATE_NOT_VALID`. Its day is `bogota_date(occurred_at)`.
+- **Its date.** `occurred_at`, an instant the person gives, as the + sheet's «fecha y hora» (wireframe v4): never after the request's time and never before 1900-01-01, else 422 `MOVEMENT_DATE_NOT_VALID`; one at most 5 minutes after it, from a phone whose clock runs ahead, is recorded as the request's time (the owner, 2026-12-19; BAR-24 plan R2). Its day is `bogota_date(occurred_at)`.
 - **No negative holding** (the BAR-24 card's done-when). The quantity, read in the order of the movements' dates, never goes below 0 at any point. A sale over what is held at its date, a back-dated sale, or deleting an earlier buy that would leave a later sale uncovered, each answers 409 `HOLDING_WOULD_BE_NEGATIVE` and changes nothing. Two movements at the same instant are ordered by id, UUID v7.
 - **What the investment stores.** Its quantity, its last price, the unit price of the latest movement that carries one by date, and its value, `quantity × last price` rounded to 2 decimals (§3.8). The use case recomputes all three from every movement of the investment, each time a movement is recorded or deleted, and the Postgres adapter writes them with the movement in one transaction, locking the investment's row (`SELECT … FOR UPDATE`), so that two writes at once never both pass the holding check (CLAUDE.md, Ports and wiring). The decision is a pure function of the domain, `holding::replay`, which the fakes call too.
 - **Why stored, not computed on read** (**Call**). The dashboard and the snapshot job read the same stored value, so they cannot disagree, and the rounding happens in one place, in Rust. When T-02 values an investment at a market quote, the value moves without a write, and that stage revisits it.
@@ -285,8 +285,8 @@ Every route is signed in. The access codes are those `ApiRouter::route` adds: `U
 | `PUT /api/v1/investments/{id}` | `capital:write` | `Investment` | `VALIDATION_FAILED`, `INVESTMENT_NOT_FOUND`, `CAPITAL_UNAVAILABLE` |
 | `POST /api/v1/investments/{id}/archive` | `capital:write` | `NoData` | `INVESTMENT_NOT_FOUND`, `INVESTMENT_NOT_EMPTY`, `CAPITAL_UNAVAILABLE` |
 | `GET /api/v1/investments/{id}/movements` | `capital:read` | `Page<Movement>` | `VALIDATION_FAILED`, `INVESTMENT_NOT_FOUND`, `CAPITAL_UNAVAILABLE` |
-| `POST /api/v1/investments/{id}/movements` | `capital:write` | `MovementRecorded`, 201 | `VALIDATION_FAILED`, `INVESTMENT_NOT_FOUND`, `MOVEMENT_KIND_NOT_ALLOWED`, `MOVEMENT_DATE_NOT_VALID`, `HOLDING_WOULD_BE_NEGATIVE`, `CAPITAL_UNAVAILABLE` |
-| `DELETE /api/v1/investments/{id}/movements/{movementId}` | `capital:write` | `Investment` | `INVESTMENT_NOT_FOUND`, `MOVEMENT_NOT_FOUND`, `HOLDING_WOULD_BE_NEGATIVE`, `CAPITAL_UNAVAILABLE` |
+| `POST /api/v1/investments/{id}/movements` | `capital:write` | `MovementRecorded`, 201 | `VALIDATION_FAILED`, `INVESTMENT_NOT_FOUND`, `MOVEMENT_KIND_NOT_ALLOWED`, `MOVEMENT_DATE_NOT_VALID`, `HOLDING_WOULD_BE_NEGATIVE`, `HOLDING_OUT_OF_RANGE`, `MOVEMENT_LIMIT_REACHED`, `CAPITAL_UNAVAILABLE` |
+| `DELETE /api/v1/investments/{id}/movements/{movementId}` | `capital:write` | `Investment` | `INVESTMENT_NOT_FOUND`, `MOVEMENT_NOT_FOUND`, `HOLDING_WOULD_BE_NEGATIVE`, `HOLDING_OUT_OF_RANGE`, `CAPITAL_UNAVAILABLE` |
 
 - Updates take `PUT` with every field a person may change, as BAR-96's routes do (BAR-96 spec §3.13); archiving is an action, so it is a `POST`.
 - An archived account or investment answers its `*_NOT_FOUND` on every route, the list of movements included; its movements still show in the dashboard's latest activity (§3.11).
@@ -306,9 +306,9 @@ Every route is signed in. The access codes are those `ApiRouter::route` adds: `U
 | `INVESTMENT_NOT_EMPTY` | 409 | Archiving an investment whose quantity is not 0 |
 | `HOLDING_WOULD_BE_NEGATIVE` | 409 | Recording or deleting a movement would leave the quantity below 0 at some date (§3.7) |
 | `MOVEMENT_KIND_NOT_ALLOWED` | 422 | The kind is not one the investment's class takes (§3.7) |
-| `MOVEMENT_DATE_NOT_VALID` | 422 | The date is after the request's time or before 1900-01-01 |
+| `MOVEMENT_DATE_NOT_VALID` | 422 | The date is more than 5 minutes after the request's time, or before 1900-01-01 |
 
-- Every route that can answer `CAPITAL_UNAVAILABLE` documents its 503, since a route's own code at that status needs it (CLAUDE.md, Contract with the app).
+- BAR-24 adds two codes, both 409: `MOVEMENT_LIMIT_REACHED`, the investment holds 5,000 movements already (the owner asked for a cap on 2026-12-19; BAR-24 plan R3), and `HOLDING_OUT_OF_RANGE`, recording or deleting a movement would take a figure past what its column and `rust_decimal` hold (BAR-24 plan R1). Every route that can answer `CAPITAL_UNAVAILABLE` documents its 503, since a route's own code at that status needs it (CLAUDE.md, Contract with the app).
 - Indicators' own error, `INDICATORS_UNAVAILABLE`, reaches no route this stage: the bridge turns it into `CAPITAL_UNAVAILABLE`, its source kept for the log.
 - The dashboard answers 503 when the rates cannot be read (**Call**). The rates and capital live in the same Postgres, so one rarely fails without the other, and a dashboard in pesos alone would show a different total with no word of why.
 

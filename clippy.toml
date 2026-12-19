@@ -8,4 +8,6 @@ disallowed-methods = [
   { path = "std::env::var_os", reason = "read configuration through the typed Config of the binary" },
   { path = "std::env::vars", reason = "read configuration through the typed Config of the binary" },
   { path = "std::env::vars_os", reason = "read configuration through the typed Config of the binary" },
+  { path = "rust_decimal::Decimal::round_dp", reason = "it rounds a tie to the even digit; money rounds through barras_kernel::round_money" },
+  { path = "rust_decimal::Decimal::round", reason = "it is round_dp(0), a tie to the even digit; money rounds through barras_kernel::round_money" },
 ]

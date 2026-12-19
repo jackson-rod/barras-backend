@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM barras.investment_movements WHERE id = $1 AND investment_id = $2",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "4cc54388474342deec4ecbb9dcc344fff26f07e86c49a9aa0e3ecccef4fc9c10"
+}

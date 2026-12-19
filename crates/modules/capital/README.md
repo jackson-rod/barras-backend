@@ -5,14 +5,19 @@ accounts: a bank, an exchange, a broker or cash, each with a name, an institutio
 cash, a currency and a balance the person keeps by hand. An account is archived, never deleted,
 once its balance is 0.
 
+It also holds their investments and the movements of each, from which an investment's figures come
+(BAR-22 spec §3.5, §3.7; BAR-24 plan).
+
 ## Routes
 
 The HTTP adapter serves them, as the BAR-22 spec §3.18 lists them, with `INSTITUTION_NOT_ALLOWED`
-on the update (BAR-23 plan R1); `openapi.json` holds their bodies and answers. Each handler calls one use case, with the user of the accepted token. Every route is
-signed in: it names a permission of the kernel's catalog, `capital:read` to read and
-`capital:write` to write, and sits behind the bearer guard, which answers 401 `UNAUTHENTICATED` or
-`TOKEN_EXPIRED` unless the token is accepted, then 403 `PERMISSION_DENIED` unless the token's role
-grants the permission. No route here needs a plan feature.
+on an account's update (BAR-23 plan R1), and `HOLDING_OUT_OF_RANGE` and `MOVEMENT_LIMIT_REACHED` on
+the movements (BAR-24 plan R1, R3); `openapi.json` holds their bodies and answers. Each handler
+calls one use case, with the user of the accepted token. Every route is signed in: it names a
+permission of the kernel's catalog, `capital:read` to read and `capital:write` to write, and sits
+behind the bearer guard, which answers 401 `UNAUTHENTICATED` or `TOKEN_EXPIRED` unless the token is
+accepted, then 403 `PERMISSION_DENIED` unless the token's role grants the permission. No route here
+needs a plan feature.
 
 | Route | Access | Use case | Error codes |
 | --- | --- | --- | --- |
@@ -20,11 +25,28 @@ grants the permission. No route here needs a plan feature.
 | `POST /api/v1/accounts` | `capital:write` | `CreateAccount` | `ACCOUNT_LIMIT_REACHED`, `CAPITAL_UNAVAILABLE`, `PERMISSION_DENIED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED`, `VALIDATION_FAILED` |
 | `PUT /api/v1/accounts/{id}` | `capital:write` | `UpdateAccount` | `ACCOUNT_NOT_FOUND`, `CAPITAL_UNAVAILABLE`, `INSTITUTION_NOT_ALLOWED`, `PERMISSION_DENIED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED`, `VALIDATION_FAILED` |
 | `POST /api/v1/accounts/{id}/archive` | `capital:write` | `ArchiveAccount` | `ACCOUNT_NOT_EMPTY`, `ACCOUNT_NOT_FOUND`, `CAPITAL_UNAVAILABLE`, `PERMISSION_DENIED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED` |
+| `GET /api/v1/investments` | `capital:read` | `ListInvestments` | `CAPITAL_UNAVAILABLE`, `PERMISSION_DENIED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED` |
+| `POST /api/v1/investments` | `capital:write` | `CreateInvestment` | `CAPITAL_UNAVAILABLE`, `INVESTMENT_LIMIT_REACHED`, `PERMISSION_DENIED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED`, `VALIDATION_FAILED` |
+| `PUT /api/v1/investments/{id}` | `capital:write` | `UpdateInvestment` | `CAPITAL_UNAVAILABLE`, `INVESTMENT_NOT_FOUND`, `PERMISSION_DENIED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED`, `VALIDATION_FAILED` |
+| `POST /api/v1/investments/{id}/archive` | `capital:write` | `ArchiveInvestment` | `CAPITAL_UNAVAILABLE`, `INVESTMENT_NOT_EMPTY`, `INVESTMENT_NOT_FOUND`, `PERMISSION_DENIED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED` |
+| `GET /api/v1/investments/{id}/movements` | `capital:read` | `ListMovements` | `CAPITAL_UNAVAILABLE`, `INVESTMENT_NOT_FOUND`, `PERMISSION_DENIED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED`, `VALIDATION_FAILED` |
+| `POST /api/v1/investments/{id}/movements` | `capital:write` | `RecordMovement` | `CAPITAL_UNAVAILABLE`, `HOLDING_OUT_OF_RANGE`, `HOLDING_WOULD_BE_NEGATIVE`, `INVESTMENT_NOT_FOUND`, `MOVEMENT_DATE_NOT_VALID`, `MOVEMENT_KIND_NOT_ALLOWED`, `MOVEMENT_LIMIT_REACHED`, `PERMISSION_DENIED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED`, `VALIDATION_FAILED` |
+| `DELETE /api/v1/investments/{id}/movements/{movementId}` | `capital:write` | `DeleteMovement` | `CAPITAL_UNAVAILABLE`, `HOLDING_OUT_OF_RANGE`, `HOLDING_WOULD_BE_NEGATIVE`, `INVESTMENT_NOT_FOUND`, `MOVEMENT_NOT_FOUND`, `PERMISSION_DENIED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED` |
 
 A create carries its kind, so the boundary judges the institution against it with
 `AccountKind::fits`, and a wrong pair is the field `institution` of `VALIDATION_FAILED`. An update
 carries no kind: only the stored account knows it, so the store judges the institution with the
 same function and answers `INSTITUTION_NOT_ALLOWED`.
+
+A movement's kind decides the figures it carries (BAR-24 plan S9): `quantity` and `unitPrice` for a
+`buy` or a `sell`, `unitPrice` for a `price_update`, `amount` for every other. One that is missing,
+or sent and not the kind's, is a field of `VALIDATION_FAILED`. Without a kind, or with one the list
+lacks, `kind` is the field refused and each figure sent is judged by its form alone, since which
+ones belong is unknown. Only the stored investment knows its class, so the store judges the kind
+against it, with `MOVEMENT_KIND_NOT_ALLOWED`.
+
+`occurredAt` is answered to the millisecond, as every date of the API is, while the store and the
+cursor of a page keep the microsecond: two movements of one millisecond keep their order.
 
 ## Use cases
 
@@ -44,6 +66,29 @@ hands the time to the store.
 - `ArchiveAccount`: archives an active account of the person's whose balance is 0, which leaves the
   list and no longer counts against the limit. A balance other than 0 answers `ACCOUNT_NOT_EMPTY`;
   another person's account, an archived one or none, `ACCOUNT_NOT_FOUND`.
+- `ListInvestments`: the person's active investments, oldest first, then by id; at most 50, so with
+  no cursor.
+- `CreateInvestment`: an investment under a new id, a UUID v7, which holds nothing until its first
+  movement. The 51st active investment answers `INVESTMENT_LIMIT_REACHED`; an archived one leaves
+  room for another.
+- `UpdateInvestment`: the name and the institution of an investment; its class, its currency and its
+  figures never change here.
+- `ArchiveInvestment`: archives an investment whose quantity is 0; any other answers
+  `INVESTMENT_NOT_EMPTY`, even when its value is 0.
+- `RecordMovement`: a movement under a new id, a UUID v7, at the instant that
+  `movement_date::recorded_at` gives from the clock's reading, the one that is also the investment's
+  last change; a date it refuses reaches no store. It answers `Recorded`, the stored movement and
+  the investment after it. The 5,001st movement answers `MOVEMENT_LIMIT_REACHED`; one that the
+  replay refuses, the code of `holding::replay`.
+- `DeleteMovement`: deletes a movement, not only the latest, and answers the investment as the rest
+  leave it. When the replay refuses the rest, nothing is deleted and the answer is its code; a
+  movement that is not the investment's answers `MOVEMENT_NOT_FOUND`.
+- `ListMovements`: a page of an investment's movements, newest first, then by id, with the cursor of
+  the next page when there is one.
+
+Every use case that takes an investment's id answers `INVESTMENT_NOT_FOUND` for another person's, an
+archived one or none, before the store judges anything else. So an archived investment's movements
+are out of reach with it.
 
 ## Ports
 
@@ -55,11 +100,19 @@ hands the time to the store.
   `archive` reads it the same way and decides with `limits::may_archive`. Each write takes `at`,
   the time of its use case's `Clock`. An account of another person or an archived one is
   `ACCOUNT_NOT_FOUND`, as one that does not exist.
+- `InvestmentStore`: `list`, in one query; `create`, `update` and `archive`, as `AccountStore`'s;
+  `record` and `delete`, each in one transaction that locks the investment's row before it reads its
+  movements and holds it until it commits, so that two movements of one investment never judge the
+  same past. `record` decides in this order: the active investment of the person, then
+  `limits::may_add_movement`, then `holding::replay`; `delete`, the investment, the movement, then
+  the replay of the rest. Each writes the figures of the replay, and `at` as the investment's last
+  change. `movements` reads a page by keyset, after a `MovementKey`, one movement past the limit,
+  which `movement_key::page_of` turns into the kernel's `Page`.
 
-The fake, in memory and able to fail, is in `src/testing.rs`, behind the `testing` feature:
-`FakeAccountStore`, which keeps every person's accounts, archived ones included, and decides with
-the domain's functions as the adapter does; its `Outage`; and `Fakes`, which builds the use cases
-on it and on a `FixedClock` at the Unix epoch.
+The fakes, in memory and able to fail, are in `src/testing.rs`, behind the `testing` feature:
+`FakeAccountStore` and `FakeInvestmentStore`, which keep every person's rows, archived ones
+included, and decide with the domain's functions as the adapter does; the `Outage` of each; and
+`Fakes`, which builds the use cases on them and on a `FixedClock` at the Unix epoch.
 
 ## Domain
 
@@ -70,27 +123,86 @@ on it and on a `FixedClock` at the Unix epoch.
   `cash`, held to its codes by the kernel's `assert_catalog`. `fits` is the rule of the
   institution: `cash` takes none, every other kind one of the kernel's `Institution`, whatever its
   group.
-- `AccountName`: 1 to 64 characters after trimming, by the kernel's `written_name`, the rule of
-  `PersonName` at another length (BAR-23 plan R3). Its `Debug` shows `******`.
+- `Name`, an account's or an investment's: 1 to 64 characters after trimming, by the kernel's
+  `written_name`, the rule of `PersonName` at another length (BAR-23 plan R3). Its `Debug` shows
+  `******`.
 - `Balance`: an amount of 0 or more, by the rule of the kernel's `Money`: at most 2 decimal places
   and 18 integer digits, so it fits `numeric(20,2)`, kept at two places. Its currency is the
   account's, which never changes. Its `Debug` shows `******`, as settings' income does.
+- `Investment`: its id, `InvestmentId`, its name, class, institution, currency, the quantity, the
+  last price and the value its movements give it, and the times it was created and last changed.
+  `NewInvestment::open` makes one that holds nothing; `Investment::changed` applies an
+  `InvestmentChange`, the name and the institution, the two things that may change. Any institution
+  goes with any class.
+- `AssetClass`, a catalog: `crypto`, `stocks` and `bank`.
+- `MovementKind`, a catalog: `buy`, `sell`, `price_update`, `dividend`, `deposit`, `withdrawal` and
+  `interest`. `takes` says which classes take a kind, and `shape` what it carries: a
+  `MovementShape`, `Trade`, `Price` or `Cash`.
+- `Movement`: its id, `MovementId`, its kind, when it occurred and its `MovementFigures`: a quantity
+  and its unit price, a unit price, or an amount. `NewMovement` is one not recorded yet: `record`
+  makes it a `Movement`, under its id and at the instant it is kept at. Both constructors refuse
+  figures that do not fit the kind.
+- `Quantity`, a movement's, over 0; `UnitPrice`, 0 or more; `HeldQuantity`, an investment's, 0 or
+  more. Each has at most 18 digits before its point, 18 after it and 28 significant digits, so
+  that `Decimal` and `numeric(38,18)` both hold it exactly; one past a bound is refused, never
+  rounded, and zeros after the last decimal are dropped (BAR-24 plan S3). `Quantity::parse` and
+  `UnitPrice::parse` read the wire form. Their `Debug` shows `******`.
+- `Amount`, the money a movement carries, over 0, and `Value`, an investment's, 0 or more: both by
+  the rule of `Balance`, their currency the investment's, their `Debug` hidden.
+- `holding::replay`: the `Figures` that an investment's movements give it, its quantity, its last
+  price and its value, from all of them in order of instant and then of id. A kind the class does
+  not take answers `MOVEMENT_KIND_NOT_ALLOWED`, before any figure. The holding below 0 at any date
+  answers `HOLDING_WOULD_BE_NEGATIVE`; the holding at 10^18 at any date, a final quantity of more
+  than 28 significant digits or a value at 10^18, `HOLDING_OUT_OF_RANGE` (BAR-24 plan R1, S4). The
+  last price is that of the latest movement that carries one, 1 for a bank product's; with none,
+  there is no price and the value is 0.
+- `holding::value`: the exact product of a quantity and a price, rounded once, to the cent, by the
+  kernel's `round_money` (BAR-24 plan S5).
+- `movement_date::recorded_at`: the instant a movement is recorded at, in UTC and cut to the
+  microsecond: the one sent, or the clock's when the one sent is after it by 5 minutes at most. One
+  later than that, or before 1900 in Bogotá, answers `MOVEMENT_DATE_NOT_VALID` (BAR-24 plan R2).
+- `MovementKey`: a movement's instant and id, the order of the replay and of the list. `encode`
+  writes it into the kernel's `Cursor` as `<Unix microseconds>_<movement id>`, and `decode` refuses
+  any other text, an instant before 1900 included (BAR-24 plan S8). `movement_key::page_of` makes a
+  page of the movements read for it, with the cursor of the next when one movement more was read.
 - `limits`: `ACCOUNT_LIMIT`, 50 active accounts a person; `may_add`, which refuses the 51st with
   `ACCOUNT_LIMIT_REACHED`; `may_archive`, which refuses a balance other than 0 with
-  `ACCOUNT_NOT_EMPTY`.
+  `ACCOUNT_NOT_EMPTY`. For the investments, `INVESTMENT_LIMIT`, 50 active ones a person,
+  `may_add_investment` and `may_archive_investment` do the same, with `INVESTMENT_LIMIT_REACHED`
+  and `INVESTMENT_NOT_EMPTY`; `MOVEMENT_LIMIT`, 5,000 movements an investment, of every kind, and
+  `may_add_movement`, which refuses the next with `MOVEMENT_LIMIT_REACHED` (BAR-24 plan R3).
 
 ## Errors
 
-`CapitalError`, in `src/domain/errors.rs`: `ACCOUNT_NOT_FOUND`, `ACCOUNT_LIMIT_REACHED`,
-`ACCOUNT_NOT_EMPTY`, `INSTITUTION_NOT_ALLOWED` and `CAPITAL_UNAVAILABLE`. A domain type's
-constructor returns its own error, with no code, naming the rule broken and never the input:
-`AccountName`'s is the kernel's `WrittenNameError`, `Balance`'s is `BalanceError`.
+`CapitalError`, in `src/domain/errors.rs`:
+
+- the accounts': `ACCOUNT_NOT_FOUND`, `ACCOUNT_LIMIT_REACHED`, `ACCOUNT_NOT_EMPTY` and
+  `INSTITUTION_NOT_ALLOWED`;
+- the investments': `INVESTMENT_NOT_FOUND`, `INVESTMENT_LIMIT_REACHED` and `INVESTMENT_NOT_EMPTY`;
+- the movements': `MOVEMENT_NOT_FOUND`, `MOVEMENT_LIMIT_REACHED`, `MOVEMENT_KIND_NOT_ALLOWED`,
+  `MOVEMENT_DATE_NOT_VALID`, `HOLDING_WOULD_BE_NEGATIVE` and `HOLDING_OUT_OF_RANGE`;
+- the store's: `CAPITAL_UNAVAILABLE`.
+
+A domain type's constructor returns its own error, with no code, naming the rule broken and never
+the input: `Name`'s is the kernel's `WrittenNameError`, `Balance`'s `BalanceError`, `Amount`'s and
+`Value`'s `AmountError`, the quantities' and the unit price's `FigureError`, a movement's
+`MovementError`, and a cursor's `MovementKeyError`.
 
 ## Tables
 
-It owns one, `barras.accounts`, which the Postgres adapter reaches on the primary pool:
-one row per account, archived ones included, each with its person, going with their account. It
-reads no table of another module.
+It owns three, which the Postgres adapter reaches on the primary pool, and reads no table of
+another module:
+
+- `barras.accounts`: one row per account, archived ones included, each with its person, going with
+  their account.
+- `barras.investments`: one row per investment, archived ones included, each with its person, going
+  with their account. Its quantity, last price and value are those its movements give, written in
+  the transaction that records or deletes one (BAR-24 plan S6).
+- `barras.investment_movements`: one row per movement, with the figures of its kind and nulls for
+  the others, going with its investment and its person. An archived investment keeps its own.
 
 Locally, `seeds/20261218071731_demo_accounts.sql` gives the demo user three accounts: a bank
 account in COP, an exchange's balance in USD and cash in COP (BAR-22 spec §3.20).
+`seeds/20261219171850_demo_investments.sql` gives it three investments with their movements: a
+crypto in USD, a stock in COP and a CDT in COP. Their stored figures are written by hand, and
+`int_seed` of the Postgres adapter compares them with `holding::replay`.

@@ -1,21 +1,29 @@
 //! Fakes of the module's ports, in memory, for its own tests and for the tests of the crates that
 //! wire it. Each keeps to its port's contract as the Postgres adapter will: a write decides with
-//! the domain's function inside its step, an account of another person or an archived one is not
-//! found, and the list holds the active accounts alone, oldest first, then by id.
+//! the domain's functions inside its step, in the port's order, and changes nothing when one of
+//! them refuses it; an account or an investment of another person, or an archived one, is not
+//! found; and a list holds the active ones alone, oldest first, then by id.
 
+use std::cmp::Reverse;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use async_trait::async_trait;
-use barras_kernel::{FixedClock, UserId};
+use barras_kernel::{FixedClock, Page, PageLimit, UserId};
 use thiserror::Error;
 use time::OffsetDateTime;
 
-use crate::application::{ArchiveAccount, CreateAccount, ListAccounts, UpdateAccount};
+use crate::application::{
+    ArchiveAccount, ArchiveInvestment, CreateAccount, CreateInvestment, DeleteMovement,
+    ListAccounts, ListInvestments, ListMovements, RecordMovement, UpdateAccount, UpdateInvestment,
+};
 use crate::domain::account::{Account, AccountChange, AccountId, NewAccount};
 use crate::domain::errors::CapitalError;
-use crate::domain::limits;
-use crate::ports::AccountStore;
+use crate::domain::investment::{Investment, InvestmentChange, InvestmentId, NewInvestment};
+use crate::domain::movement::{Movement, MovementId};
+use crate::domain::movement_key::{self, MovementKey};
+use crate::domain::{holding, limits};
+use crate::ports::{AccountStore, InvestmentStore, Recorded};
 
 // A test that panics while it holds a lock leaves the data as it was, which is all a fake needs.
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -46,20 +54,24 @@ impl Outage {
 
 /// An account with its person, and when it was archived, as the table `accounts` keeps it.
 #[derive(Debug)]
-struct Row {
+struct AccountRow {
     user: UserId,
     account: Account,
     archived_at: Option<OffsetDateTime>,
 }
 
-impl Row {
+impl AccountRow {
     fn is_active_of(&self, user: UserId) -> bool {
         self.user == user && self.archived_at.is_none()
     }
 }
 
 /// The person's active account with that id, as a write finds it.
-fn active(rows: &mut [Row], user: UserId, id: AccountId) -> Result<&mut Row, CapitalError> {
+fn active_account(
+    rows: &mut [AccountRow],
+    user: UserId,
+    id: AccountId,
+) -> Result<&mut AccountRow, CapitalError> {
     rows.iter_mut()
         .find(|row| row.is_active_of(user) && row.account.id == id)
         .ok_or(CapitalError::AccountNotFound)
@@ -68,7 +80,7 @@ fn active(rows: &mut [Row], user: UserId, id: AccountId) -> Result<&mut Row, Cap
 /// Every person's accounts, archived ones included.
 #[derive(Debug, Default)]
 pub struct FakeAccountStore {
-    rows: Mutex<Vec<Row>>,
+    rows: Mutex<Vec<AccountRow>>,
     pub outage: Outage,
 }
 
@@ -95,7 +107,7 @@ impl AccountStore for FakeAccountStore {
         let mut rows = lock(&self.rows);
         limits::may_add(rows.iter().filter(|row| row.is_active_of(user)).count())?;
         let account = new.open(at);
-        rows.push(Row {
+        rows.push(AccountRow {
             user,
             account: account.clone(),
             archived_at: None,
@@ -112,7 +124,7 @@ impl AccountStore for FakeAccountStore {
     ) -> Result<Account, CapitalError> {
         self.outage.check()?;
         let mut rows = lock(&self.rows);
-        let row = active(&mut rows, user, id)?;
+        let row = active_account(&mut rows, user, id)?;
         row.account = row.account.clone().changed(change, at)?;
         Ok(row.account.clone())
     }
@@ -125,10 +137,175 @@ impl AccountStore for FakeAccountStore {
     ) -> Result<(), CapitalError> {
         self.outage.check()?;
         let mut rows = lock(&self.rows);
-        let row = active(&mut rows, user, id)?;
+        let row = active_account(&mut rows, user, id)?;
         limits::may_archive(row.account.balance)?;
         row.archived_at = Some(at);
         Ok(())
+    }
+}
+
+/// An investment with its person, its movements and when it was archived, as the tables
+/// `investments` and `investment_movements` keep them.
+#[derive(Debug)]
+struct InvestmentRow {
+    user: UserId,
+    investment: Investment,
+    movements: Vec<Movement>,
+    archived_at: Option<OffsetDateTime>,
+}
+
+impl InvestmentRow {
+    fn is_active_of(&self, user: UserId) -> bool {
+        self.user == user && self.archived_at.is_none()
+    }
+
+    /// Makes `movements` the investment's, with the figures they give it, or changes nothing when
+    /// the replay refuses them.
+    fn hold(
+        &mut self,
+        movements: Vec<Movement>,
+        at: OffsetDateTime,
+    ) -> Result<Investment, CapitalError> {
+        let figures = holding::replay(self.investment.class, &movements)?;
+        self.movements = movements;
+        self.investment.quantity = figures.quantity;
+        self.investment.last_price = figures.last_price;
+        self.investment.value = figures.value;
+        self.investment.updated_at = at;
+        Ok(self.investment.clone())
+    }
+}
+
+/// The person's active investment with that id, as every method but `list` and `create` finds it.
+fn active_investment(
+    rows: &mut [InvestmentRow],
+    user: UserId,
+    id: InvestmentId,
+) -> Result<&mut InvestmentRow, CapitalError> {
+    rows.iter_mut()
+        .find(|row| row.is_active_of(user) && row.investment.id == id)
+        .ok_or(CapitalError::InvestmentNotFound)
+}
+
+/// Every person's investments with their movements, archived ones included.
+#[derive(Debug, Default)]
+pub struct FakeInvestmentStore {
+    rows: Mutex<Vec<InvestmentRow>>,
+    pub outage: Outage,
+}
+
+#[async_trait]
+impl InvestmentStore for FakeInvestmentStore {
+    async fn list(&self, user: UserId) -> Result<Vec<Investment>, CapitalError> {
+        self.outage.check()?;
+        let mut investments: Vec<Investment> = lock(&self.rows)
+            .iter()
+            .filter(|row| row.is_active_of(user))
+            .map(|row| row.investment.clone())
+            .collect();
+        investments.sort_by_key(|investment| (investment.created_at, investment.id));
+        Ok(investments)
+    }
+
+    async fn create(
+        &self,
+        user: UserId,
+        new: NewInvestment,
+        at: OffsetDateTime,
+    ) -> Result<Investment, CapitalError> {
+        self.outage.check()?;
+        let mut rows = lock(&self.rows);
+        limits::may_add_investment(rows.iter().filter(|row| row.is_active_of(user)).count())?;
+        let investment = new.open(at);
+        rows.push(InvestmentRow {
+            user,
+            investment: investment.clone(),
+            movements: Vec::new(),
+            archived_at: None,
+        });
+        Ok(investment)
+    }
+
+    async fn update(
+        &self,
+        user: UserId,
+        id: InvestmentId,
+        change: InvestmentChange,
+        at: OffsetDateTime,
+    ) -> Result<Investment, CapitalError> {
+        self.outage.check()?;
+        let mut rows = lock(&self.rows);
+        let row = active_investment(&mut rows, user, id)?;
+        row.investment = row.investment.clone().changed(change, at);
+        Ok(row.investment.clone())
+    }
+
+    async fn archive(
+        &self,
+        user: UserId,
+        id: InvestmentId,
+        at: OffsetDateTime,
+    ) -> Result<(), CapitalError> {
+        self.outage.check()?;
+        let mut rows = lock(&self.rows);
+        let row = active_investment(&mut rows, user, id)?;
+        limits::may_archive_investment(row.investment.quantity)?;
+        row.archived_at = Some(at);
+        Ok(())
+    }
+
+    async fn record(
+        &self,
+        user: UserId,
+        id: InvestmentId,
+        movement: Movement,
+        at: OffsetDateTime,
+    ) -> Result<Recorded, CapitalError> {
+        self.outage.check()?;
+        let mut rows = lock(&self.rows);
+        let row = active_investment(&mut rows, user, id)?;
+        limits::may_add_movement(row.movements.len())?;
+        let mut movements = row.movements.clone();
+        movements.push(movement);
+        let investment = row.hold(movements, at)?;
+        Ok(Recorded {
+            movement,
+            investment,
+        })
+    }
+
+    async fn delete(
+        &self,
+        user: UserId,
+        id: InvestmentId,
+        movement: MovementId,
+        at: OffsetDateTime,
+    ) -> Result<Investment, CapitalError> {
+        self.outage.check()?;
+        let mut rows = lock(&self.rows);
+        let row = active_investment(&mut rows, user, id)?;
+        let mut rest = row.movements.clone();
+        rest.retain(|kept| kept.id() != movement);
+        if rest.len() == row.movements.len() {
+            return Err(CapitalError::MovementNotFound);
+        }
+        row.hold(rest, at)
+    }
+
+    async fn movements(
+        &self,
+        user: UserId,
+        id: InvestmentId,
+        limit: PageLimit,
+        after: Option<MovementKey>,
+    ) -> Result<Page<Movement>, CapitalError> {
+        self.outage.check()?;
+        let mut rows = lock(&self.rows);
+        let mut read = active_investment(&mut rows, user, id)?.movements.clone();
+        read.retain(|movement| after.is_none_or(|after| MovementKey::of(movement) < after));
+        read.sort_by_key(|movement| Reverse(MovementKey::of(movement)));
+        read.truncate(limit.get() as usize + 1);
+        movement_key::page_of(read, limit)
     }
 }
 
@@ -136,6 +313,7 @@ impl AccountStore for FakeAccountStore {
 pub struct Fakes {
     pub clock: Arc<FixedClock>,
     pub accounts: Arc<FakeAccountStore>,
+    pub investments: Arc<FakeInvestmentStore>,
 }
 
 impl Default for Fakes {
@@ -143,6 +321,7 @@ impl Default for Fakes {
         Self {
             clock: Arc::new(FixedClock::new(OffsetDateTime::UNIX_EPOCH)),
             accounts: Arc::default(),
+            investments: Arc::default(),
         }
     }
 }
@@ -172,6 +351,53 @@ impl Fakes {
         ArchiveAccount {
             accounts: self.accounts.clone(),
             clock: self.clock.clone(),
+        }
+    }
+
+    pub fn list_investments(&self) -> ListInvestments {
+        ListInvestments {
+            investments: self.investments.clone(),
+        }
+    }
+
+    pub fn create_investment(&self) -> CreateInvestment {
+        CreateInvestment {
+            investments: self.investments.clone(),
+            clock: self.clock.clone(),
+        }
+    }
+
+    pub fn update_investment(&self) -> UpdateInvestment {
+        UpdateInvestment {
+            investments: self.investments.clone(),
+            clock: self.clock.clone(),
+        }
+    }
+
+    pub fn archive_investment(&self) -> ArchiveInvestment {
+        ArchiveInvestment {
+            investments: self.investments.clone(),
+            clock: self.clock.clone(),
+        }
+    }
+
+    pub fn record_movement(&self) -> RecordMovement {
+        RecordMovement {
+            investments: self.investments.clone(),
+            clock: self.clock.clone(),
+        }
+    }
+
+    pub fn delete_movement(&self) -> DeleteMovement {
+        DeleteMovement {
+            investments: self.investments.clone(),
+            clock: self.clock.clone(),
+        }
+    }
+
+    pub fn list_movements(&self) -> ListMovements {
+        ListMovements {
+            investments: self.investments.clone(),
         }
     }
 }

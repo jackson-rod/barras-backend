@@ -1,0 +1,135 @@
+//! When a movement may have occurred, and the instant it is recorded at (BAR-24 plan R2).
+
+use barras_kernel::bogota_date;
+use time::{Duration, OffsetDateTime, UtcOffset};
+
+use crate::domain::errors::CapitalError;
+
+/// How far after the server's clock a date may be: a phone's clock runs ahead of it, and a
+/// movement dated "now" would be refused for that alone.
+const FORGIVEN: Duration = Duration::minutes(5);
+
+/// The first year a movement may be dated in, on the Bogotá calendar.
+const FIRST_YEAR: i32 = 1900;
+
+/// The instant to record for a movement the person dates `occurred_at`, when the clock says
+/// `now`: the one sent, or the clock's when the one sent is after it by `FORGIVEN` at most, so
+/// that no movement is ever in the future. Both are cut to the microsecond first, and the instant
+/// is given in UTC, whatever the offset sent: it is what Postgres keeps and gives back, so the
+/// answer to a record is what the list answers later.
+pub fn recorded_at(
+    occurred_at: OffsetDateTime,
+    now: OffsetDateTime,
+) -> Result<OffsetDateTime, CapitalError> {
+    let occurred_at = occurred_at.truncate_to_microsecond();
+    let now = now.truncate_to_microsecond();
+    // Subtracted, never added to the clock: a difference of two instants cannot overflow.
+    if occurred_at - now > FORGIVEN || !is_in_range(occurred_at) {
+        return Err(CapitalError::MovementDateNotValid);
+    }
+    // `to_offset` panics on an instant its offset takes out of the calendar: this one lies between
+    // 1900 and the clock's.
+    Ok(occurred_at.min(now).to_offset(UtcOffset::UTC))
+}
+
+/// Whether `at` falls on 1 January 1900 in Bogotá or later.
+pub(crate) fn is_in_range(at: OffsetDateTime) -> bool {
+    bogota_date(at).year() >= FIRST_YEAR
+}
+
+#[cfg(test)]
+mod tests {
+    use barras_kernel::AppError;
+
+    use super::*;
+
+    /// 2026-12-19 12:00:00.000000 UTC.
+    const NOW: OffsetDateTime = match OffsetDateTime::from_unix_timestamp(1_797_681_600) {
+        Ok(now) => now,
+        Err(_) => OffsetDateTime::UNIX_EPOCH,
+    };
+    const MICROSECOND: Duration = Duration::microseconds(1);
+    const NANOSECOND: Duration = Duration::nanoseconds(1);
+
+    /// Midnight of 1 January 1900 in Bogotá, which is five hours behind UTC.
+    fn first_instant() -> OffsetDateTime {
+        OffsetDateTime::from_unix_timestamp(-2_208_970_800).unwrap()
+    }
+
+    fn recorded(occurred_at: OffsetDateTime) -> OffsetDateTime {
+        recorded_at(occurred_at, NOW).unwrap()
+    }
+
+    fn assert_refused(occurred_at: OffsetDateTime) {
+        let refused = recorded_at(occurred_at, NOW).unwrap_err();
+        assert_eq!(refused.code(), CapitalError::MOVEMENT_DATE_NOT_VALID);
+    }
+
+    #[test]
+    fn the_clock_s_instant_and_any_before_it_are_recorded_as_they_are() {
+        for before in [Duration::ZERO, MICROSECOND, Duration::days(400)] {
+            assert_eq!(recorded(NOW - before), NOW - before);
+        }
+    }
+
+    #[test]
+    fn an_instant_up_to_5_minutes_after_the_clock_is_recorded_as_the_clock_s() {
+        for after in [MICROSECOND, Duration::minutes(5)] {
+            assert_eq!(recorded(NOW + after), NOW);
+        }
+    }
+
+    #[test]
+    fn an_instant_more_than_5_minutes_after_the_clock_is_refused() {
+        assert_refused(NOW + Duration::minutes(5) + MICROSECOND);
+        assert_refused(NOW + Duration::days(1));
+    }
+
+    #[test]
+    fn the_first_instant_of_1900_in_bogota_is_recorded_and_the_one_before_refused() {
+        assert_eq!(recorded(first_instant()), first_instant());
+        assert_refused(first_instant() - MICROSECOND);
+    }
+
+    #[test]
+    fn the_instant_sent_is_cut_to_the_microsecond() {
+        let sent = NOW - Duration::days(1);
+        assert_eq!(recorded(sent + NANOSECOND * 999), sent);
+        assert_eq!(recorded(sent - NANOSECOND), sent - MICROSECOND);
+        // Cut before it is judged: what is left is exactly 5 minutes.
+        assert_eq!(recorded(NOW + Duration::minutes(5) + NANOSECOND * 999), NOW);
+        assert_refused(first_instant() - NANOSECOND);
+    }
+
+    #[test]
+    fn the_clock_s_instant_is_cut_to_the_microsecond() {
+        let now = NOW + NANOSECOND * 999;
+        assert_eq!(recorded_at(now, now).unwrap(), NOW);
+        assert_eq!(recorded_at(now + Duration::minutes(1), now).unwrap(), NOW);
+    }
+
+    #[test]
+    fn the_rule_reads_the_instant_whatever_its_offset() {
+        let bogota = UtcOffset::from_hms(-5, 0, 0).unwrap();
+        assert_eq!(recorded(NOW.to_offset(bogota)), NOW);
+        assert_eq!(recorded(first_instant().to_offset(bogota)), first_instant());
+    }
+
+    #[test]
+    fn the_instant_is_recorded_in_utc_whatever_the_offset_sent() {
+        let bogota = UtcOffset::from_hms(-5, 0, 0).unwrap();
+        // The clock's own instant is the tie in which the one sent could be kept as it came.
+        for sent in [NOW, NOW - Duration::days(1), first_instant()] {
+            let recorded = recorded(sent.to_offset(bogota));
+            assert_eq!((recorded, recorded.offset()), (sent, UtcOffset::UTC));
+        }
+    }
+
+    #[test]
+    fn the_ends_of_what_time_holds_are_refused_without_a_panic() {
+        use time::{Date, Time};
+        for end in [Date::MIN, Date::MAX] {
+            assert_refused(end.with_time(Time::MIDNIGHT).assume_utc());
+        }
+    }
+}

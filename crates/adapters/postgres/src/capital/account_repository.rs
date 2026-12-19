@@ -7,10 +7,10 @@
 use async_trait::async_trait;
 use barras_capital::domain::account::{Account, AccountChange, AccountId, NewAccount};
 use barras_capital::domain::account_kind::AccountKind;
-use barras_capital::domain::account_name::AccountName;
 use barras_capital::domain::balance::Balance;
 use barras_capital::domain::errors::CapitalError;
 use barras_capital::domain::limits;
+use barras_capital::domain::name::Name;
 use barras_capital::ports::AccountStore;
 use barras_kernel::fixed_code::{self, FixedCode};
 use barras_kernel::{Currency, Institution, UserId};
@@ -19,15 +19,15 @@ use sqlx::{PgConnection, PgPool};
 use time::OffsetDateTime;
 use uuid::Uuid;
 
-use super::{StoreError, database};
+use super::{StoreError, database, lock_person};
 use crate::Pools;
 
 /// The table the repository holds, as its unreadable rows name it.
 const TABLE: &str = "accounts";
 
-/// The first key of a person's lock in `pg_advisory_xact_lock(int4, int4)`: `ACCT` in ASCII, so
-/// that it never meets the jobs' `BARR` (`ingest::locks`). sqlx's migration lock takes the one-key
-/// form, whose keys Postgres keeps apart from the two-key form's (BAR-23 plan S4).
+/// The namespace of the lock a create of an account takes: `ACCT` in ASCII, so that it never meets
+/// the jobs' `BARR` (`ingest::locks`). sqlx's migration lock takes the one-key form, whose keys
+/// Postgres keeps apart from the two-key form's (BAR-23 plan S4).
 const NAMESPACE: i32 = 0x4143_4354;
 
 /// The person's accounts, on the primary pool.
@@ -70,14 +70,7 @@ impl AccountStore for CapitalAccountRepository {
         let mut transaction = self.pool.begin().await.map_err(database)?;
         // Two creates of one person at once would each count the accounts before the other's
         // insert, and both pass at 49: under the person's lock the second waits, then counts 50.
-        sqlx::query!(
-            "SELECT pg_advisory_xact_lock($1, $2)",
-            NAMESPACE,
-            person_key(user),
-        )
-        .execute(&mut *transaction)
-        .await
-        .map_err(database)?;
+        lock_person(&mut transaction, NAMESPACE, user).await?;
         let active = sqlx::query_scalar!(
             r#"SELECT count(*) AS "active!" FROM barras.accounts
                WHERE user_id = $1 AND archived_at IS NULL"#,
@@ -192,13 +185,6 @@ async fn locked_account(
     Account::try_from(row.ok_or(CapitalError::AccountNotFound)?)
 }
 
-/// The second key of a person's lock: the last four bytes of their id, big-endian, which are
-/// random in a UUID v7. Two people who share them only wait for each other.
-fn person_key(user: UserId) -> i32 {
-    let [.., a, b, c, d] = *user.as_uuid().as_bytes();
-    i32::from_be_bytes([a, b, c, d])
-}
-
 /// A row of `barras.accounts`, without its person, whom every statement names, and its archive
 /// time, which no account it answers holds.
 struct AccountRow {
@@ -239,7 +225,7 @@ impl TryFrom<AccountRow> for Account {
         // and the list lacks still reads.
         Ok(Self {
             id: AccountId::from_uuid(row.id),
-            name: AccountName::parse(&row.name).map_err(|_| unreadable())?,
+            name: Name::parse(&row.name).map_err(|_| unreadable())?,
             kind: fixed_code::read::<AccountKind>(&row.kind).map_err(|_| unreadable())?,
             institution: row
                 .institution
@@ -268,7 +254,7 @@ mod tests {
     fn account(kind: AccountKind, institution: Option<Institution>) -> Account {
         Account {
             id: AccountId::generate(),
-            name: AccountName::parse("Ahorros").unwrap(),
+            name: Name::parse("Ahorros").unwrap(),
             kind,
             institution,
             currency: Currency::COP,
@@ -343,21 +329,6 @@ mod tests {
                 cause.as_deref(),
                 Some("a row of barras.accounts cannot be read")
             );
-        }
-    }
-
-    #[test]
-    fn the_person_s_key_is_the_last_four_bytes_of_their_id_big_endian() {
-        let keys = [
-            (0x0190_0000_0000_7000_8000_0000_0000_0001, 1),
-            (0x0190_0000_0000_7000_8000_0000_0102_0304, 0x0102_0304),
-            (0x0190_0000_0000_7000_8000_0000_ffff_ffff, -1),
-            (0x0190_0000_0000_7000_8000_0000_8000_0000, i32::MIN),
-            (0x0190_0000_0000_7000_8000_ffff_0000_0000, 0),
-        ];
-        for (id, key) in keys {
-            let user = UserId::from_uuid(Uuid::from_u128(id));
-            assert_eq!(person_key(user), key, "{id:x}");
         }
     }
 }

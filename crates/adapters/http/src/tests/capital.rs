@@ -2,7 +2,12 @@
 //! capital module's use cases on its fakes: each answers its shape in camelCase, a body that
 //! breaks a rule names every field it breaks at once, each of the module's codes answers its
 //! status, each operation lists its codes, and a path's id is logged and counted under its
-//! template alone.
+//! template alone. The routes of investments and of their movements are in `investments` and
+//! `movements`, on the same fixture.
+
+mod investments;
+mod movement_fields;
+mod movements;
 
 use std::sync::Arc;
 
@@ -10,6 +15,8 @@ use barras_capital::domain::limits::ACCOUNT_LIMIT;
 use barras_capital::testing::Fakes;
 use barras_kernel::{Clock, Entitlements, FixedTokens, Principal, Role, UserId};
 use serde_json::{Value, json};
+use time::macros::datetime;
+use time::{Duration, OffsetDateTime};
 use utoipa::openapi::OpenApi;
 use utoipa::openapi::path::HttpMethod;
 
@@ -26,13 +33,17 @@ const OTHER_TOKEN: &str = "token-of-another-person";
 /// An id that names no account.
 const UNKNOWN_ID: &str = "0193a5b8-7c2e-7d4f-8a1b-3c5d7e9f0a1b";
 
+/// The time of the fixture's clock.
+const NOW: OffsetDateTime = datetime!(2026-11-28 17:00 UTC);
+
 const IS_REQUIRED: &str = "is required";
 const IS_NOT_VALID: &str = "is not valid";
 const IS_NOT_ACCEPTED: &str = "is not one of the accepted values";
 
 /// The app of the capital routes over the fakes, the metrics it records into, and the fakes,
-/// which a test steers.
+/// which a test steers, as `user`, its person.
 struct Fixture {
+    user: UserId,
     fakes: Fakes,
     metrics: Metrics,
     app: HttpApp,
@@ -42,15 +53,17 @@ struct Fixture {
 impl Fixture {
     fn new() -> Self {
         let fakes = Fakes::default();
+        fakes.clock.set(NOW);
+        let user = UserId::generate();
         let principal = |user_id| Principal {
             user_id,
             role: Role::Trader,
             entitlements: Entitlements::lite(),
-            expires_at: fakes.clock.now() + time::Duration::minutes(15),
+            expires_at: fakes.clock.now() + Duration::minutes(15),
             signed_in_at: None,
         };
         let tokens = FixedTokens::new()
-            .with(TOKEN, principal(UserId::generate()))
+            .with(TOKEN, principal(user))
             .with(OTHER_TOKEN, principal(UserId::generate()));
         let clock: Arc<dyn Clock> = fakes.clock.clone();
         let metrics = fixture_metrics();
@@ -61,6 +74,7 @@ impl Fixture {
             .unwrap();
         let client = TestClient::new(&app);
         Self {
+            user,
             fakes,
             metrics,
             app,
@@ -115,6 +129,13 @@ fn use_cases(fakes: &Fakes) -> CapitalUseCases {
         create_account: fakes.create_account(),
         update_account: fakes.update_account(),
         archive_account: fakes.archive_account(),
+        list_investments: fakes.list_investments(),
+        create_investment: fakes.create_investment(),
+        update_investment: fakes.update_investment(),
+        archive_investment: fakes.archive_investment(),
+        record_movement: fakes.record_movement(),
+        delete_movement: fakes.delete_movement(),
+        list_movements: fakes.list_movements(),
     }
 }
 
@@ -554,6 +575,102 @@ fn every_route_lists_its_codes_and_documents_their_statuses() {
             ]),
             json!(["200", "401", "403", "404", "409", "503"]),
         ),
+        (
+            "/api/v1/investments",
+            HttpMethod::Get,
+            json!([
+                "CAPITAL_UNAVAILABLE",
+                "PERMISSION_DENIED",
+                "TOKEN_EXPIRED",
+                "UNAUTHENTICATED"
+            ]),
+            json!(["200", "401", "403", "503"]),
+        ),
+        (
+            "/api/v1/investments",
+            HttpMethod::Post,
+            json!([
+                "CAPITAL_UNAVAILABLE",
+                "INVESTMENT_LIMIT_REACHED",
+                "PERMISSION_DENIED",
+                "TOKEN_EXPIRED",
+                "UNAUTHENTICATED",
+                "VALIDATION_FAILED"
+            ]),
+            json!(["201", "401", "403", "409", "422", "503"]),
+        ),
+        (
+            "/api/v1/investments/{id}",
+            HttpMethod::Put,
+            json!([
+                "CAPITAL_UNAVAILABLE",
+                "INVESTMENT_NOT_FOUND",
+                "PERMISSION_DENIED",
+                "TOKEN_EXPIRED",
+                "UNAUTHENTICATED",
+                "VALIDATION_FAILED"
+            ]),
+            json!(["200", "401", "403", "404", "422", "503"]),
+        ),
+        (
+            "/api/v1/investments/{id}/archive",
+            HttpMethod::Post,
+            json!([
+                "CAPITAL_UNAVAILABLE",
+                "INVESTMENT_NOT_EMPTY",
+                "INVESTMENT_NOT_FOUND",
+                "PERMISSION_DENIED",
+                "TOKEN_EXPIRED",
+                "UNAUTHENTICATED"
+            ]),
+            json!(["200", "401", "403", "404", "409", "503"]),
+        ),
+        (
+            "/api/v1/investments/{id}/movements",
+            HttpMethod::Get,
+            json!([
+                "CAPITAL_UNAVAILABLE",
+                "INVESTMENT_NOT_FOUND",
+                "PERMISSION_DENIED",
+                "TOKEN_EXPIRED",
+                "UNAUTHENTICATED",
+                "VALIDATION_FAILED"
+            ]),
+            json!(["200", "401", "403", "404", "422", "503"]),
+        ),
+        (
+            "/api/v1/investments/{id}/movements",
+            HttpMethod::Post,
+            json!([
+                "CAPITAL_UNAVAILABLE",
+                "HOLDING_OUT_OF_RANGE",
+                "HOLDING_WOULD_BE_NEGATIVE",
+                "INVESTMENT_NOT_FOUND",
+                "MOVEMENT_DATE_NOT_VALID",
+                "MOVEMENT_KIND_NOT_ALLOWED",
+                "MOVEMENT_LIMIT_REACHED",
+                "PERMISSION_DENIED",
+                "TOKEN_EXPIRED",
+                "UNAUTHENTICATED",
+                "VALIDATION_FAILED"
+            ]),
+            json!(["201", "401", "403", "404", "409", "422", "503"]),
+        ),
+        (
+            "/api/v1/investments/{id}/movements/{movementId}",
+            HttpMethod::Delete,
+            json!([
+                "CAPITAL_UNAVAILABLE",
+                "HOLDING_OUT_OF_RANGE",
+                "HOLDING_WOULD_BE_NEGATIVE",
+                "INVESTMENT_NOT_FOUND",
+                "MOVEMENT_NOT_FOUND",
+                "PERMISSION_DENIED",
+                "TOKEN_EXPIRED",
+                "UNAUTHENTICATED"
+            ]),
+            json!(["200", "401", "403", "404", "409", "503"]),
+        ),
     ];
 
     for (path, method, codes, statuses) in expected {
@@ -567,22 +684,61 @@ fn every_route_lists_its_codes_and_documents_their_statuses() {
 }
 
 #[test]
-fn the_id_of_a_path_is_documented_as_a_uuid() {
+fn each_id_of_a_path_is_documented_as_a_uuid() {
     let fixture = Fixture::new();
     let document = serde_json::to_value(fixture.app.openapi()).unwrap();
 
-    for (path, method) in [
-        ("/api/v1/accounts/{id}", "put"),
-        ("/api/v1/accounts/{id}/archive", "post"),
+    for (path, method, ids) in [
+        ("/api/v1/accounts/{id}", "put", &["id"][..]),
+        ("/api/v1/accounts/{id}/archive", "post", &["id"]),
+        ("/api/v1/investments/{id}", "put", &["id"]),
+        ("/api/v1/investments/{id}/archive", "post", &["id"]),
+        ("/api/v1/investments/{id}/movements", "get", &["id"]),
+        ("/api/v1/investments/{id}/movements", "post", &["id"]),
+        (
+            "/api/v1/investments/{id}/movements/{movementId}",
+            "delete",
+            &["id", "movementId"],
+        ),
     ] {
-        let parameters = &document["paths"][path][method]["parameters"];
+        let parameters = document["paths"][path][method]["parameters"].as_array();
+        let in_path: Vec<&Value> = parameters
+            .unwrap()
+            .iter()
+            .filter(|parameter| parameter["in"] == "path")
+            .collect();
 
-        assert_eq!(parameters[0]["name"], "id", "{path}");
-        assert_eq!(parameters[0]["in"], "path", "{path}");
-        assert_eq!(
-            parameters[0]["schema"],
-            json!({ "type": "string", "format": "uuid" }),
-            "{path}"
-        );
+        let names: Vec<&Value> = in_path.iter().map(|parameter| &parameter["name"]).collect();
+        assert_eq!(json!(names), json!(ids), "{path}");
+        for parameter in in_path {
+            assert_eq!(
+                parameter["schema"],
+                json!({ "type": "string", "format": "uuid" }),
+                "{path}"
+            );
+        }
     }
+}
+
+#[test]
+fn a_route_that_changes_nothing_needs_the_permission_to_read_and_any_other_to_write() {
+    let fixture = Fixture::new();
+    let document = serde_json::to_value(fixture.app.openapi()).unwrap();
+
+    let mut operations = 0;
+    for (path, methods) in document["paths"].as_object().unwrap() {
+        for (method, operation) in methods.as_object().unwrap() {
+            if operation["tags"] != json!(["capital"]) {
+                continue;
+            }
+            let permission = if method == "get" {
+                "capital:read"
+            } else {
+                "capital:write"
+            };
+            assert_eq!(operation["x-permission"], permission, "{method} {path}");
+            operations += 1;
+        }
+    }
+    assert_eq!(operations, 11);
 }
