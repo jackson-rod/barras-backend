@@ -127,9 +127,9 @@ apps/
   api/                  binary barras-api: composition root only; examples/load_smoke.rs, the load smoke
   ingest/               binary barras-ingest: composition root only
 crates/
-  kernel/               shared kernel: AppError, ErrorKind, Money, Currency, ids, Page and Cursor,
-                        Entitlements, the permission catalog, Clock port, the Bogotá day, the
-                        fixed codes, the institutions and the list of currencies
+  kernel/               shared kernel: AppError, ErrorKind, Money, `round_money`, Currency, ids, Page
+                        and Cursor, Entitlements, the permission catalog, Clock port, the Bogotá
+                        day, the fixed codes, the institutions and the list of currencies
   bootstrap/            the start-up the binaries share: configuration, logs, panic hook, runtime,
                         shutdown signal, failures told on standard error
   modules/<module>/     one crate per bounded context: domain, ports and use cases
@@ -405,6 +405,7 @@ use workspace_hack as _;
 - Seeds are local development data, such as the demo user: SQL files in `seeds/`, named like migrations, no two sharing a version (`check-structure`). `barras-api seed` and `reset` apply them in name order, in one transaction, only when `APP_ENV` is `local` and the database is the local one. A seed never ends that transaction with `COMMIT` or `ROLLBACK`: the run fails naming it, and what it did may stay (ADR-0030).
 - Reference data that every environment needs, such as the role `trader`, the permission catalog, the plans and the currencies, never goes in a seed: it comes in a migration or from its module's code, since seeds never reach production (ADR-0030). The currencies a person may pick are the kernel's `CURRENCIES`, which a migration mirrors in `barras.currencies`, and an `int_` test keeps the two equal; a stored currency reads whatever the table holds, so only a save meets the list. The fixed codes of the lists a person picks from live in their module's code, with no table, or in the kernel's when two modules validate them, as the institutions do (ADR-0042; BAR-19 plan; BAR-22 spec §3.3).
 - Money is `rust_decimal::Decimal` in Rust and `numeric` in Postgres, always with its currency. Fiat uses `numeric(20,2)`; quantities use `numeric(38,18)` (ADR-0008).
+- Money has one rounding: to 2 decimals, half away from zero, as Postgres's `round(numeric, 2)` does. In Rust it goes through the kernel's `round_money` alone; clippy refuses `Decimal::round_dp` and `Decimal::round`, whose ties go to the even digit (BAR-22 spec §3.8; `clippy.toml`).
 - Timestamps are `timestamptz` in UTC. The user's time zone applies only when presenting or grouping, such as a budget's month (ADR-0008).
 - Ids are UUID version 7 (ADR-0008).
 

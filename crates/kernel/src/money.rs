@@ -1,6 +1,6 @@
 //! An amount of money with its currency.
 
-use rust_decimal::Decimal;
+use rust_decimal::{Decimal, RoundingStrategy};
 
 use crate::currency::Currency;
 use crate::error::KernelError;
@@ -15,8 +15,8 @@ const LIMIT: i64 = 10_i64.pow(MAX_INTEGER_DIGITS);
 /// integer digits, always at two decimal places. It may be negative: a loss, a change.
 ///
 /// The amount prints as a plain decimal with two places (`"1234.50"`), which is its wire
-/// form. There is no multiplication, division or conversion here: rounding belongs to
-/// whoever owns the rule.
+/// form. There is no multiplication, division or conversion here, so nothing here rounds:
+/// whoever computes an amount rounds it with `round_money`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Money {
     amount: Decimal,
@@ -126,6 +126,13 @@ fn at_two_places(mut amount: Decimal) -> Decimal {
         amount.set_sign_positive(true);
     }
     amount
+}
+
+/// Rounds an amount to two decimals, half away from zero: the one rounding of money (BAR-22
+/// spec §3.8), the same as Postgres's `round(numeric, 2)`, so that a figure is the same cent
+/// whether Rust or SQL rounds it. An amount with fewer decimals comes back as it is.
+pub fn round_money(value: Decimal) -> Decimal {
+    value.round_dp_with_strategy(DECIMAL_PLACES, RoundingStrategy::MidpointAwayFromZero)
 }
 
 // `Decimal`'s own parser also reads a leading `+`, underscores and any number of digits,
@@ -300,6 +307,28 @@ mod tests {
         for amount in [Decimal::new(1, 3), Decimal::MAX] {
             let error = Money::checked_amount(amount).unwrap_err();
             assert_eq!(error.code(), "INVALID_AMOUNT", "{amount}");
+        }
+    }
+
+    #[test]
+    fn round_money_rounds_to_two_decimals_and_a_tie_away_from_zero() {
+        for (value, rounded) in [
+            // The digit before each tie is even, so that rounding half to even would fail.
+            ("2.345", "2.35"),
+            ("-2.345", "-2.35"),
+            ("0.005", "0.01"),
+            ("-0.005", "-0.01"),
+            ("-0.001", "0.00"),
+            ("2.3449999999", "2.34"),
+            ("-2.3449999999", "-2.34"),
+            ("2.34", "2.34"),
+            ("-2.30", "-2.30"),
+            ("1.2450000000000000000000000000", "1.25"),
+            ("1.2449999999999999999999999999", "1.24"),
+            ("-1.2450000000000000000000000001", "-1.25"),
+        ] {
+            let value = Decimal::from_str_exact(value).unwrap();
+            assert_eq!(round_money(value).to_string(), rounded, "{value}");
         }
     }
 
