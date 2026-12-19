@@ -5,6 +5,9 @@ accounts: a bank, an exchange, a broker or cash, each with a name, an institutio
 cash, a currency and a balance the person keeps by hand. An account is archived, never deleted,
 once its balance is 0.
 
+The domain also holds their investments and the movements of each (BAR-22 spec §3.5, §3.7; BAR-24
+plan), which no use case or route reaches yet.
+
 ## Routes
 
 The HTTP adapter serves them, as the BAR-22 spec §3.18 lists them, with `INSTITUTION_NOT_ALLOWED`
@@ -76,16 +79,48 @@ on it and on a `FixedClock` at the Unix epoch.
 - `Balance`: an amount of 0 or more, by the rule of the kernel's `Money`: at most 2 decimal places
   and 18 integer digits, so it fits `numeric(20,2)`, kept at two places. Its currency is the
   account's, which never changes. Its `Debug` shows `******`, as settings' income does.
+- `Investment`: its id, `InvestmentId`, its name, class, institution, currency, the quantity, the
+  last price and the value its movements give it, and the times it was created and last changed.
+  `NewInvestment::open` makes one that holds nothing; `Investment::changed` applies an
+  `InvestmentChange`, the name and the institution, the two things that may change. Any institution
+  goes with any class.
+- `AssetClass`, a catalog: `crypto`, `stocks` and `bank`.
+- `MovementKind`, a catalog: `buy`, `sell`, `price_update`, `dividend`, `deposit`, `withdrawal` and
+  `interest`. `takes` says which classes take a kind, and `shape` what it carries: a
+  `MovementShape`, `Trade`, `Price` or `Cash`.
+- `Movement`: its id, `MovementId`, its kind, when it occurred and its `MovementFigures`: a quantity
+  and its unit price, a unit price, or an amount. `NewMovement` is one not recorded yet: `record`
+  makes it a `Movement`, under its id and at the instant it is kept at. Both constructors refuse
+  figures that do not fit the kind.
+- `Quantity`, a movement's, over 0; `UnitPrice`, 0 or more; `HeldQuantity`, an investment's, 0 or
+  more. Each has at most 18 digits before its point, 18 after it and 28 significant digits, so
+  that `Decimal` and `numeric(38,18)` both hold it exactly; one past a bound is refused, never
+  rounded, and zeros after the last decimal are dropped (BAR-24 plan S3). `Quantity::parse` and
+  `UnitPrice::parse` read the wire form. Their `Debug` shows `******`.
+- `Amount`, the money a movement carries, over 0, and `Value`, an investment's, 0 or more: both by
+  the rule of `Balance`, their currency the investment's, their `Debug` hidden.
 - `limits`: `ACCOUNT_LIMIT`, 50 active accounts a person; `may_add`, which refuses the 51st with
   `ACCOUNT_LIMIT_REACHED`; `may_archive`, which refuses a balance other than 0 with
-  `ACCOUNT_NOT_EMPTY`.
+  `ACCOUNT_NOT_EMPTY`. For the investments, `INVESTMENT_LIMIT`, 50 active ones a person,
+  `may_add_investment` and `may_archive_investment` do the same, with `INVESTMENT_LIMIT_REACHED`
+  and `INVESTMENT_NOT_EMPTY`; `MOVEMENT_LIMIT`, 5,000 movements an investment, of every kind, and
+  `may_add_movement`, which refuses the next with `MOVEMENT_LIMIT_REACHED` (BAR-24 plan R3).
 
 ## Errors
 
-`CapitalError`, in `src/domain/errors.rs`: `ACCOUNT_NOT_FOUND`, `ACCOUNT_LIMIT_REACHED`,
-`ACCOUNT_NOT_EMPTY`, `INSTITUTION_NOT_ALLOWED` and `CAPITAL_UNAVAILABLE`. A domain type's
-constructor returns its own error, with no code, naming the rule broken and never the input:
-`Name`'s is the kernel's `WrittenNameError`, `Balance`'s is `BalanceError`.
+`CapitalError`, in `src/domain/errors.rs`:
+
+- the accounts': `ACCOUNT_NOT_FOUND`, `ACCOUNT_LIMIT_REACHED`, `ACCOUNT_NOT_EMPTY` and
+  `INSTITUTION_NOT_ALLOWED`;
+- the investments': `INVESTMENT_NOT_FOUND`, `INVESTMENT_LIMIT_REACHED` and `INVESTMENT_NOT_EMPTY`;
+- the movements': `MOVEMENT_NOT_FOUND`, `MOVEMENT_LIMIT_REACHED`, `MOVEMENT_KIND_NOT_ALLOWED`,
+  `MOVEMENT_DATE_NOT_VALID`, `HOLDING_WOULD_BE_NEGATIVE` and `HOLDING_OUT_OF_RANGE`;
+- the store's: `CAPITAL_UNAVAILABLE`.
+
+A domain type's constructor returns its own error, with no code, naming the rule broken and never
+the input: `Name`'s is the kernel's `WrittenNameError`, `Balance`'s `BalanceError`, `Amount`'s and
+`Value`'s `AmountError`, the quantities' and the unit price's `FigureError`, and a movement's
+`MovementError`.
 
 ## Tables
 

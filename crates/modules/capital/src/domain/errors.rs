@@ -25,6 +25,33 @@ pub enum CapitalError {
     /// An institution given to a cash account, or none to an account of another kind.
     #[error("the institution does not fit the account's kind")]
     InstitutionNotAllowed,
+    /// No active investment of the person has that id: none, another person's or an archived one.
+    #[error("the investment was not found")]
+    InvestmentNotFound,
+    /// The person holds `INVESTMENT_LIMIT` active investments already.
+    #[error("the person holds the most active investments allowed")]
+    InvestmentLimitReached,
+    /// An archive of an investment whose quantity is not 0.
+    #[error("an investment is archived only with a quantity of 0")]
+    InvestmentNotEmpty,
+    /// The investment has no movement with that id.
+    #[error("the movement was not found")]
+    MovementNotFound,
+    /// The investment has `MOVEMENT_LIMIT` movements already.
+    #[error("the investment has the most movements it may have")]
+    MovementLimitReached,
+    /// A kind of movement the investment's class does not take.
+    #[error("the investment's class does not take that kind of movement")]
+    MovementKindNotAllowed,
+    /// A date after the server's clock, past what is forgiven, or before 1900.
+    #[error("a movement's date is neither in the future nor before 1900")]
+    MovementDateNotValid,
+    /// At some date, the investment would have given away more than it held.
+    #[error("the investment would hold less than 0 at some date")]
+    HoldingWouldBeNegative,
+    /// A figure of the investment would pass what is stored exactly.
+    #[error("the movement would take the investment's figures out of range")]
+    HoldingOutOfRange,
     /// Postgres did not answer.
     #[error("the capital store is unavailable")]
     Unavailable(#[source] Cause),
@@ -36,6 +63,15 @@ impl CapitalError {
     pub const ACCOUNT_LIMIT_REACHED: &'static str = "ACCOUNT_LIMIT_REACHED";
     pub const ACCOUNT_NOT_EMPTY: &'static str = "ACCOUNT_NOT_EMPTY";
     pub const INSTITUTION_NOT_ALLOWED: &'static str = "INSTITUTION_NOT_ALLOWED";
+    pub const INVESTMENT_NOT_FOUND: &'static str = "INVESTMENT_NOT_FOUND";
+    pub const INVESTMENT_LIMIT_REACHED: &'static str = "INVESTMENT_LIMIT_REACHED";
+    pub const INVESTMENT_NOT_EMPTY: &'static str = "INVESTMENT_NOT_EMPTY";
+    pub const MOVEMENT_NOT_FOUND: &'static str = "MOVEMENT_NOT_FOUND";
+    pub const MOVEMENT_LIMIT_REACHED: &'static str = "MOVEMENT_LIMIT_REACHED";
+    pub const MOVEMENT_KIND_NOT_ALLOWED: &'static str = "MOVEMENT_KIND_NOT_ALLOWED";
+    pub const MOVEMENT_DATE_NOT_VALID: &'static str = "MOVEMENT_DATE_NOT_VALID";
+    pub const HOLDING_WOULD_BE_NEGATIVE: &'static str = "HOLDING_WOULD_BE_NEGATIVE";
+    pub const HOLDING_OUT_OF_RANGE: &'static str = "HOLDING_OUT_OF_RANGE";
     pub const UNAVAILABLE: &'static str = "CAPITAL_UNAVAILABLE";
 }
 
@@ -46,15 +82,34 @@ impl AppError for CapitalError {
             Self::AccountLimitReached => Self::ACCOUNT_LIMIT_REACHED,
             Self::AccountNotEmpty => Self::ACCOUNT_NOT_EMPTY,
             Self::InstitutionNotAllowed => Self::INSTITUTION_NOT_ALLOWED,
+            Self::InvestmentNotFound => Self::INVESTMENT_NOT_FOUND,
+            Self::InvestmentLimitReached => Self::INVESTMENT_LIMIT_REACHED,
+            Self::InvestmentNotEmpty => Self::INVESTMENT_NOT_EMPTY,
+            Self::MovementNotFound => Self::MOVEMENT_NOT_FOUND,
+            Self::MovementLimitReached => Self::MOVEMENT_LIMIT_REACHED,
+            Self::MovementKindNotAllowed => Self::MOVEMENT_KIND_NOT_ALLOWED,
+            Self::MovementDateNotValid => Self::MOVEMENT_DATE_NOT_VALID,
+            Self::HoldingWouldBeNegative => Self::HOLDING_WOULD_BE_NEGATIVE,
+            Self::HoldingOutOfRange => Self::HOLDING_OUT_OF_RANGE,
             Self::Unavailable(_) => Self::UNAVAILABLE,
         }
     }
 
     fn kind(&self) -> ErrorKind {
         match self {
-            Self::AccountNotFound => ErrorKind::NotFound,
-            Self::AccountLimitReached | Self::AccountNotEmpty => ErrorKind::Conflict,
-            Self::InstitutionNotAllowed => ErrorKind::Validation,
+            Self::AccountNotFound | Self::InvestmentNotFound | Self::MovementNotFound => {
+                ErrorKind::NotFound
+            }
+            Self::AccountLimitReached
+            | Self::AccountNotEmpty
+            | Self::InvestmentLimitReached
+            | Self::InvestmentNotEmpty
+            | Self::MovementLimitReached
+            | Self::HoldingWouldBeNegative
+            | Self::HoldingOutOfRange => ErrorKind::Conflict,
+            Self::InstitutionNotAllowed
+            | Self::MovementKindNotAllowed
+            | Self::MovementDateNotValid => ErrorKind::Validation,
             Self::Unavailable(_) => ErrorKind::Unavailable,
         }
     }
@@ -64,7 +119,7 @@ impl AppError for CapitalError {
 mod tests {
     use super::*;
 
-    fn every_error() -> [(CapitalError, &'static str, ErrorKind); 5] {
+    fn every_error() -> [(CapitalError, &'static str, ErrorKind); 14] {
         [
             (
                 CapitalError::AccountNotFound,
@@ -85,6 +140,51 @@ mod tests {
                 CapitalError::InstitutionNotAllowed,
                 "INSTITUTION_NOT_ALLOWED",
                 ErrorKind::Validation,
+            ),
+            (
+                CapitalError::InvestmentNotFound,
+                "INVESTMENT_NOT_FOUND",
+                ErrorKind::NotFound,
+            ),
+            (
+                CapitalError::InvestmentLimitReached,
+                "INVESTMENT_LIMIT_REACHED",
+                ErrorKind::Conflict,
+            ),
+            (
+                CapitalError::InvestmentNotEmpty,
+                "INVESTMENT_NOT_EMPTY",
+                ErrorKind::Conflict,
+            ),
+            (
+                CapitalError::MovementNotFound,
+                "MOVEMENT_NOT_FOUND",
+                ErrorKind::NotFound,
+            ),
+            (
+                CapitalError::MovementLimitReached,
+                "MOVEMENT_LIMIT_REACHED",
+                ErrorKind::Conflict,
+            ),
+            (
+                CapitalError::MovementKindNotAllowed,
+                "MOVEMENT_KIND_NOT_ALLOWED",
+                ErrorKind::Validation,
+            ),
+            (
+                CapitalError::MovementDateNotValid,
+                "MOVEMENT_DATE_NOT_VALID",
+                ErrorKind::Validation,
+            ),
+            (
+                CapitalError::HoldingWouldBeNegative,
+                "HOLDING_WOULD_BE_NEGATIVE",
+                ErrorKind::Conflict,
+            ),
+            (
+                CapitalError::HoldingOutOfRange,
+                "HOLDING_OUT_OF_RANGE",
+                ErrorKind::Conflict,
             ),
             (
                 CapitalError::Unavailable("postgres did not answer".into()),
