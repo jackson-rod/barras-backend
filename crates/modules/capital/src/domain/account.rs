@@ -4,9 +4,9 @@ use barras_kernel::{Currency, Institution, define_id};
 use time::OffsetDateTime;
 
 use crate::domain::account_kind::AccountKind;
-use crate::domain::account_name::AccountName;
 use crate::domain::balance::Balance;
 use crate::domain::errors::CapitalError;
+use crate::domain::name::Name;
 
 define_id!(
     /// Identifies an account.
@@ -17,7 +17,7 @@ define_id!(
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Account {
     pub id: AccountId,
-    pub name: AccountName,
+    pub name: Name,
     pub kind: AccountKind,
     /// `None` for cash alone (`AccountKind::fits`).
     pub institution: Option<Institution>,
@@ -33,7 +33,7 @@ pub struct Account {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NewAccount {
     pub id: AccountId,
-    pub name: AccountName,
+    pub name: Name,
     pub kind: AccountKind,
     pub institution: Option<Institution>,
     pub currency: Currency,
@@ -59,7 +59,7 @@ impl NewAccount {
 /// What a person may change in an account: its kind and its currency are fixed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AccountChange {
-    pub name: AccountName,
+    pub name: Name,
     pub institution: Option<Institution>,
     pub balance: Balance,
 }
@@ -99,7 +99,7 @@ mod tests {
     fn opened(kind: AccountKind, institution: Option<Institution>) -> Account {
         NewAccount {
             id: AccountId::generate(),
-            name: AccountName::parse("Ahorros").unwrap(),
+            name: Name::parse("Ahorros").unwrap(),
             kind,
             institution,
             currency: Currency::COP,
@@ -110,7 +110,7 @@ mod tests {
 
     fn change(institution: Option<Institution>) -> AccountChange {
         AccountChange {
-            name: AccountName::parse("Nómina").unwrap(),
+            name: Name::parse("Nómina").unwrap(),
             institution,
             balance: balance(250),
         }
@@ -121,7 +121,7 @@ mod tests {
         let id = AccountId::generate();
         let account = NewAccount {
             id,
-            name: AccountName::parse("Billetera").unwrap(),
+            name: Name::parse("Billetera").unwrap(),
             kind: AccountKind::Cash,
             institution: None,
             currency: Currency::USD,

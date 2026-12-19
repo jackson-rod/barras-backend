@@ -21,17 +21,17 @@ pub(crate) mod tests {
     use crate::application::CreateAccountInput;
     use crate::domain::account::Account;
     use crate::domain::account_kind::AccountKind;
-    use crate::domain::account_name::AccountName;
     use crate::domain::balance::Balance;
     use crate::domain::errors::CapitalError;
+    use crate::domain::name::Name;
     use crate::testing::Fakes;
 
     pub(crate) fn balance(cents: i64) -> Balance {
         Balance::new(Decimal::new(cents, 2)).unwrap()
     }
 
-    pub(crate) fn name(text: &str) -> AccountName {
-        AccountName::parse(text).unwrap()
+    pub(crate) fn name(text: &str) -> Name {
+        Name::parse(text).unwrap()
     }
 
     /// A savings account at Bancolombia, in pesos, holding `cents`.

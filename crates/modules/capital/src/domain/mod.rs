@@ -2,7 +2,7 @@
 
 pub mod account;
 pub mod account_kind;
-pub mod account_name;
 pub mod balance;
 pub mod errors;
 pub mod limits;
+pub mod name;

@@ -7,8 +7,8 @@ mod account;
 mod account_update;
 mod new_account;
 
-use barras_capital::domain::account_name::AccountName;
 use barras_capital::domain::balance::Balance;
+use barras_capital::domain::name::Name;
 use barras_kernel::{Institution, Money};
 
 pub(super) use account::{Account, Accounts};
@@ -19,8 +19,8 @@ use crate::extract::IS_NOT_VALID;
 use crate::refusals::Refusals;
 
 /// The name a person wrote, by its rule.
-fn name(refusals: &mut Refusals, name: &str) -> Option<AccountName> {
-    refusals.read("name", AccountName::parse(name), IS_NOT_VALID)
+fn name(refusals: &mut Refusals, name: &str) -> Option<Name> {
+    refusals.read("name", Name::parse(name), IS_NOT_VALID)
 }
 
 /// An institution of the catalog, or none when the field is `null` or left out.

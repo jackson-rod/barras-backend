@@ -1,13 +1,13 @@
 use barras_capital::application::{ArchiveAccountInput, CreateAccountInput, UpdateAccountInput};
 use barras_capital::domain::account_kind::AccountKind;
-use barras_capital::domain::account_name::AccountName;
 use barras_capital::domain::balance::Balance;
+use barras_capital::domain::name::Name;
 use barras_kernel::{AppError, Currency, Money};
 
 use super::*;
 
-fn name() -> AccountName {
-    AccountName::parse("Billetera").unwrap()
+fn name() -> Name {
+    Name::parse("Billetera").unwrap()
 }
 
 fn zero() -> Balance {

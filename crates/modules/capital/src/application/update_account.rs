@@ -6,9 +6,9 @@ use std::sync::Arc;
 use barras_kernel::{Clock, Institution, UserId};
 
 use crate::domain::account::{Account, AccountChange, AccountId};
-use crate::domain::account_name::AccountName;
 use crate::domain::balance::Balance;
 use crate::domain::errors::CapitalError;
+use crate::domain::name::Name;
 use crate::ports::AccountStore;
 
 /// The account and what it holds now. Its kind and its currency never change, so the input has
@@ -17,7 +17,7 @@ use crate::ports::AccountStore;
 pub struct UpdateAccountInput {
     pub user: UserId,
     pub id: AccountId,
-    pub name: AccountName,
+    pub name: Name,
     pub institution: Option<Institution>,
     pub balance: Balance,
 }

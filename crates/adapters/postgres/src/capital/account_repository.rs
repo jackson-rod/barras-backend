@@ -7,10 +7,10 @@
 use async_trait::async_trait;
 use barras_capital::domain::account::{Account, AccountChange, AccountId, NewAccount};
 use barras_capital::domain::account_kind::AccountKind;
-use barras_capital::domain::account_name::AccountName;
 use barras_capital::domain::balance::Balance;
 use barras_capital::domain::errors::CapitalError;
 use barras_capital::domain::limits;
+use barras_capital::domain::name::Name;
 use barras_capital::ports::AccountStore;
 use barras_kernel::fixed_code::{self, FixedCode};
 use barras_kernel::{Currency, Institution, UserId};
@@ -239,7 +239,7 @@ impl TryFrom<AccountRow> for Account {
         // and the list lacks still reads.
         Ok(Self {
             id: AccountId::from_uuid(row.id),
-            name: AccountName::parse(&row.name).map_err(|_| unreadable())?,
+            name: Name::parse(&row.name).map_err(|_| unreadable())?,
             kind: fixed_code::read::<AccountKind>(&row.kind).map_err(|_| unreadable())?,
             institution: row
                 .institution
@@ -268,7 +268,7 @@ mod tests {
     fn account(kind: AccountKind, institution: Option<Institution>) -> Account {
         Account {
             id: AccountId::generate(),
-            name: AccountName::parse("Ahorros").unwrap(),
+            name: Name::parse("Ahorros").unwrap(),
             kind,
             institution,
             currency: Currency::COP,

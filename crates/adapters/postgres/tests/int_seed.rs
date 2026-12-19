@@ -19,8 +19,8 @@ use barras_adapter_postgres::{
 };
 use barras_capital::domain::account::{Account as CapitalAccount, AccountId};
 use barras_capital::domain::account_kind::AccountKind;
-use barras_capital::domain::account_name::AccountName;
 use barras_capital::domain::balance::Balance;
+use barras_capital::domain::name::Name;
 use barras_capital::ports::AccountStore as _;
 use barras_identity::domain::account::Account;
 use barras_identity::ports::AccountStore;
@@ -806,7 +806,7 @@ fn demo_accounts() -> Vec<CapitalAccount> {
                    currency: Currency,
                    balance: Decimal| CapitalAccount {
         id: AccountId::from_uuid(Uuid::parse_str(id).unwrap()),
-        name: AccountName::parse(name).unwrap(),
+        name: Name::parse(name).unwrap(),
         kind,
         institution,
         currency,

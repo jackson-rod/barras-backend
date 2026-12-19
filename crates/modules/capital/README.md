@@ -70,8 +70,9 @@ on it and on a `FixedClock` at the Unix epoch.
   `cash`, held to its codes by the kernel's `assert_catalog`. `fits` is the rule of the
   institution: `cash` takes none, every other kind one of the kernel's `Institution`, whatever its
   group.
-- `AccountName`: 1 to 64 characters after trimming, by the kernel's `written_name`, the rule of
-  `PersonName` at another length (BAR-23 plan R3). Its `Debug` shows `******`.
+- `Name`, an account's or an investment's: 1 to 64 characters after trimming, by the kernel's
+  `written_name`, the rule of `PersonName` at another length (BAR-23 plan R3). Its `Debug` shows
+  `******`.
 - `Balance`: an amount of 0 or more, by the rule of the kernel's `Money`: at most 2 decimal places
   and 18 integer digits, so it fits `numeric(20,2)`, kept at two places. Its currency is the
   account's, which never changes. Its `Debug` shows `******`, as settings' income does.
@@ -84,7 +85,7 @@ on it and on a `FixedClock` at the Unix epoch.
 `CapitalError`, in `src/domain/errors.rs`: `ACCOUNT_NOT_FOUND`, `ACCOUNT_LIMIT_REACHED`,
 `ACCOUNT_NOT_EMPTY`, `INSTITUTION_NOT_ALLOWED` and `CAPITAL_UNAVAILABLE`. A domain type's
 constructor returns its own error, with no code, naming the rule broken and never the input:
-`AccountName`'s is the kernel's `WrittenNameError`, `Balance`'s is `BalanceError`.
+`Name`'s is the kernel's `WrittenNameError`, `Balance`'s is `BalanceError`.
 
 ## Tables
 

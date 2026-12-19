@@ -13,8 +13,8 @@ use std::num::NonZeroU32;
 use barras_adapter_postgres::{CapitalAccountRepository, DatabaseUrl, Pools, migrate};
 use barras_capital::domain::account::{Account, AccountChange, AccountId, NewAccount};
 use barras_capital::domain::account_kind::AccountKind;
-use barras_capital::domain::account_name::AccountName;
 use barras_capital::domain::balance::Balance;
+use barras_capital::domain::name::Name;
 use barras_capital::ports::AccountStore;
 use barras_kernel::currencies::CURRENCIES;
 use barras_kernel::fixed_code::FixedCode;
@@ -200,8 +200,8 @@ fn refused_by(constraint: &str) -> Option<(String, String)> {
     Some(("23514".to_owned(), constraint.to_owned()))
 }
 
-fn name(text: &str) -> AccountName {
-    AccountName::parse(text).unwrap()
+fn name(text: &str) -> Name {
+    Name::parse(text).unwrap()
 }
 
 fn balance(cents: i64) -> Balance {
@@ -621,7 +621,7 @@ async fn a_balance_below_zero_is_refused() {
 }
 
 #[tokio::test]
-async fn a_name_passes_its_check_only_by_the_rule_of_account_name() {
+async fn a_name_passes_its_check_only_by_the_rule_of_name() {
     let stored = Stored::start().await;
     let user = stored.user(1).await;
 

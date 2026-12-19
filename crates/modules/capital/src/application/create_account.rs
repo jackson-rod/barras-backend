@@ -6,9 +6,9 @@ use barras_kernel::{Clock, Currency, Institution, UserId};
 
 use crate::domain::account::{Account, AccountId, NewAccount};
 use crate::domain::account_kind::AccountKind;
-use crate::domain::account_name::AccountName;
 use crate::domain::balance::Balance;
 use crate::domain::errors::CapitalError;
+use crate::domain::name::Name;
 use crate::ports::AccountStore;
 
 /// The account to create. Its institution fits its kind, and its currency is one a person may
@@ -16,7 +16,7 @@ use crate::ports::AccountStore;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CreateAccountInput {
     pub user: UserId,
-    pub name: AccountName,
+    pub name: Name,
     pub kind: AccountKind,
     pub institution: Option<Institution>,
     pub currency: Currency,
