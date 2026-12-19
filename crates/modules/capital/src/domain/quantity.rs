@@ -86,6 +86,9 @@ impl Quantity {
 }
 
 impl UnitPrice {
+    /// The price of a unit of money in its own currency.
+    pub const ONE: Self = Self(Decimal::ONE);
+
     /// Reads the wire form, as `Quantity::parse` does.
     pub fn parse(text: &str) -> Result<Self, FigureError> {
         Self::new(read(text)?)
@@ -248,6 +251,11 @@ mod tests {
             assert_eq!(unit_price(zero).unwrap(), "0");
         }
         assert_eq!(HeldQuantity::new(Decimal::ZERO), Ok(HeldQuantity::ZERO));
+    }
+
+    #[test]
+    fn a_unit_of_money_costs_1() {
+        assert_eq!(UnitPrice::parse("1"), Ok(UnitPrice::ONE));
     }
 
     /// What the mapper reads back is held to the same bounds, with no text to count.

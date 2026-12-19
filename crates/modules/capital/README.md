@@ -99,6 +99,21 @@ on it and on a `FixedClock` at the Unix epoch.
   `UnitPrice::parse` read the wire form. Their `Debug` shows `******`.
 - `Amount`, the money a movement carries, over 0, and `Value`, an investment's, 0 or more: both by
   the rule of `Balance`, their currency the investment's, their `Debug` hidden.
+- `holding::replay`: the `Figures` that an investment's movements give it, its quantity, its last
+  price and its value, from all of them in order of instant and then of id. A kind the class does
+  not take answers `MOVEMENT_KIND_NOT_ALLOWED`, before any figure. The holding below 0 at any date
+  answers `HOLDING_WOULD_BE_NEGATIVE`; the holding at 10^18 at any date, a final quantity of more
+  than 28 significant digits or a value at 10^18, `HOLDING_OUT_OF_RANGE` (BAR-24 plan R1, S4). The
+  last price is that of the latest movement that carries one, 1 for a bank product's; with none,
+  there is no price and the value is 0.
+- `holding::value`: the exact product of a quantity and a price, rounded once, to the cent, by the
+  kernel's `round_money` (BAR-24 plan S5).
+- `movement_date::recorded_at`: the instant a movement is recorded at, cut to the microsecond: the
+  one sent, or the clock's when the one sent is after it by 5 minutes at most. One later than that,
+  or before 1900 in Bogotá, answers `MOVEMENT_DATE_NOT_VALID` (BAR-24 plan R2).
+- `MovementKey`: a movement's instant and id, the order of the replay and of the list. `encode`
+  writes it into the kernel's `Cursor` as `<Unix microseconds>_<movement id>`, and `decode` refuses
+  any other text, an instant before 1900 included (BAR-24 plan S8).
 - `limits`: `ACCOUNT_LIMIT`, 50 active accounts a person; `may_add`, which refuses the 51st with
   `ACCOUNT_LIMIT_REACHED`; `may_archive`, which refuses a balance other than 0 with
   `ACCOUNT_NOT_EMPTY`. For the investments, `INVESTMENT_LIMIT`, 50 active ones a person,
@@ -119,8 +134,8 @@ on it and on a `FixedClock` at the Unix epoch.
 
 A domain type's constructor returns its own error, with no code, naming the rule broken and never
 the input: `Name`'s is the kernel's `WrittenNameError`, `Balance`'s `BalanceError`, `Amount`'s and
-`Value`'s `AmountError`, the quantities' and the unit price's `FigureError`, and a movement's
-`MovementError`.
+`Value`'s `AmountError`, the quantities' and the unit price's `FigureError`, a movement's
+`MovementError`, and a cursor's `MovementKeyError`.
 
 ## Tables
 
