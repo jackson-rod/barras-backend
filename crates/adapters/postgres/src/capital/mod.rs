@@ -1,15 +1,16 @@
-//! The capital module's persistence: a person's accounts, in `barras.accounts`, and their
-//! investments with each one's movements, in `barras.investments` and
-//! `barras.investment_movements`, behind the ports the module declares for them. It takes the
-//! primary pool: a person lists what they have right after changing it, and a replica's lag would
-//! show the old figures; and the locks that hold a person to a limit must be taken where the
-//! inserts land (BAR-23 plan S4).
+//! The capital module's persistence: a person's accounts, in `barras.accounts`, their investments
+//! with each one's movements, in `barras.investments` and `barras.investment_movements`, and
+//! everyone's capital at the end of each day, in `barras.capital_snapshots`, behind the ports the
+//! module declares for them. It takes the primary pool: a person lists what they have right after
+//! changing it, and a replica's lag would show the old figures; and the locks that hold a person
+//! to a limit must be taken where the inserts land (BAR-23 plan S4).
 //!
 //! Every failure answers `CapitalError::Unavailable`, whose cause is a sentence of a fixed set
 //! ([`StoreError`]): never sqlx's text, a value read or a value bound.
 
 mod account_repository;
 mod investment_repository;
+mod snapshot_repository;
 
 use std::fmt;
 
@@ -21,6 +22,7 @@ use crate::DatabaseUnavailable;
 
 pub use account_repository::CapitalAccountRepository;
 pub use investment_repository::CapitalInvestmentRepository;
+pub use snapshot_repository::CapitalSnapshotRepository;
 
 /// Why a capital table could not answer: the cause of `CapitalError::Unavailable`.
 #[derive(Debug)]

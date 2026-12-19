@@ -621,6 +621,23 @@ async fn a_balance_below_zero_is_refused() {
 }
 
 #[tokio::test]
+async fn a_balance_that_is_no_number_is_refused() {
+    let stored = Stored::start().await;
+    let user = stored.user(1).await;
+    stored.accounts_of(user, 1).await;
+
+    let written = sqlx::query("UPDATE barras.accounts SET balance = 'NaN' WHERE user_id = $1")
+        .bind(user.as_uuid())
+        .execute(&mut stored.connect().await)
+        .await;
+
+    assert_eq!(
+        refusal(written.unwrap_err()),
+        refused_by("accounts_balance_bounds_check")
+    );
+}
+
+#[tokio::test]
 async fn a_name_passes_its_check_only_by_the_rule_of_name() {
     let stored = Stored::start().await;
     let user = stored.user(1).await;

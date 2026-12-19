@@ -1,0 +1,90 @@
+//! Everyone's capital at the end of a day, in `barras.capital_snapshots` (BAR-22 spec §3.9;
+//! BAR-25 plan S1, S2). One statement takes a batch of people, sums what each holds and writes it,
+//! so that a run of the job asks Postgres once per thousand people, never once per person. It
+//! reads each balance and value as it is stored: no movement is read, no figure is worked out again.
+
+use async_trait::async_trait;
+use barras_capital::domain::errors::CapitalError;
+use barras_capital::ports::{SnapshotBatch, SnapshotStore};
+use barras_kernel::UserId;
+use sqlx::PgPool;
+use time::Date;
+use uuid::Uuid;
+
+use super::database;
+use crate::Pools;
+
+/// Everyone's snapshots, on the primary pool, which holds the latest of what each person has.
+#[derive(Debug, Clone)]
+pub struct CapitalSnapshotRepository {
+    pool: PgPool,
+}
+
+impl CapitalSnapshotRepository {
+    pub fn new(pools: &Pools) -> Self {
+        Self {
+            pool: pools.primary().clone(),
+        }
+    }
+}
+
+#[async_trait]
+impl SnapshotStore for CapitalSnapshotRepository {
+    async fn record(
+        &self,
+        day: Date,
+        after: Option<UserId>,
+    ) -> Result<SnapshotBatch, CapitalError> {
+        // The nil id is below every person's, so the first batch starts after it.
+        let after = after.map_or(Uuid::nil(), |person| person.as_uuid());
+        // `due` is who has no row of the day yet: a person's day is written once, so a class they
+        // open after the first run joins the next day, not half of this one. `judged` is one person
+        // at a time: a sum of 10^18 or more, which `amount` cannot hold, keeps all their sums out,
+        // since a day with one class missing would read as money lost. `ON CONFLICT` is for two runs
+        // at once, which each see the day empty: the second adds nothing.
+        let batch = sqlx::query!(
+            r#"WITH people AS MATERIALIZED (
+                   SELECT id FROM barras.users WHERE id > $1 ORDER BY id LIMIT 1000
+               ), due AS (
+                   SELECT id FROM people
+                   WHERE NOT EXISTS (
+                       SELECT FROM barras.capital_snapshots AS written
+                       WHERE written.user_id = people.id AND written.day = $2
+                   )
+               ), held AS (
+                   SELECT account.user_id, 'bank' AS class, account.currency,
+                          account.balance AS amount
+                   FROM due JOIN barras.accounts AS account ON account.user_id = due.id
+                   WHERE account.archived_at IS NULL
+                   UNION ALL
+                   SELECT investment.user_id, investment.class, investment.currency,
+                          investment.value
+                   FROM due JOIN barras.investments AS investment ON investment.user_id = due.id
+                   WHERE investment.archived_at IS NULL
+               ), sums AS (
+                   SELECT user_id, class, currency, sum(amount) AS amount
+                   FROM held GROUP BY user_id, class, currency
+               ), judged AS (
+                   SELECT *, bool_and(amount < 1e18) OVER (PARTITION BY user_id) AS fits FROM sums
+               ), written AS (
+                   INSERT INTO barras.capital_snapshots (user_id, day, class, currency, amount)
+                   SELECT user_id, $2, class, currency, amount FROM judged WHERE fits
+                   ON CONFLICT DO NOTHING
+                   RETURNING user_id
+               )
+               SELECT (SELECT id FROM people ORDER BY id DESC LIMIT 1) AS last,
+                      (SELECT count(*) FROM written) AS "rows!",
+                      (SELECT count(DISTINCT user_id) FROM judged WHERE NOT fits) AS "left_out!""#,
+            after,
+            day,
+        )
+        .fetch_one(&self.pool)
+        .await
+        .map_err(database)?;
+        Ok(SnapshotBatch {
+            last: batch.last.map(UserId::from_uuid),
+            rows: batch.rows.unsigned_abs(),
+            left_out: batch.left_out.unsigned_abs(),
+        })
+    }
+}
