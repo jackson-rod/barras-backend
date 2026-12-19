@@ -237,6 +237,6 @@ Every column but `finished_at` and `error_code` is `NOT NULL`. The index `ingest
 
 ## Reference data and seeds
 
-Seeds are local development data, such as the demo user: SQL files in `seeds/` that `just db-seed` and `just db-reset` apply to the local database alone, and that never reach production ([ADR-0030](../adr/0030-database-foundation.md)). They hold the demo user, with their settings, their accounts and their investments.
+Seeds are local development data, such as the demo user: SQL files in `seeds/` that `just db-seed` and `just db-reset` apply to the local database alone, and that never reach production ([ADR-0030](../adr/0030-database-foundation.md)). They hold the demo user, with their settings, their accounts and their investments, and, for each of the 35 days before the one they run on, a rate of USD, EUR and VES and the demo user's capital snapshot.
 
 Reference data that every environment needs never goes in a seed: it comes in a migration or from its module's code. That is the role `trader` and the permission catalog; the plans; the currency list; Bancolombia, Davivienda and Nu; Binance, Buda and the Colombian stock exchange.

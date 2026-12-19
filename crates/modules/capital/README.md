@@ -223,3 +223,6 @@ account in COP, an exchange's balance in USD and cash in COP (BAR-22 spec §3.20
 `seeds/20261219171850_demo_investments.sql` gives it three investments with their movements: a
 crypto in USD, a stock in COP and a CDT in COP. Their stored figures are written by hand, and
 `int_seed` of the Postgres adapter compares them with `holding::replay`.
+`seeds/20261219192902_demo_snapshots.sql` gives it a snapshot for each of the 35 days before the
+one the seeds run on, in the classes and currencies it holds, with invented figures;
+`seeds/20261219192901_demo_rates.sql` gives the rates that convert them.

@@ -3,8 +3,9 @@
 //! transaction, a file that leaves the connection waiting, the server that answers, and folders
 //! with nothing to apply; and the repository's own seeds, read back through the repositories:
 //! the demo user's name, phone number, settings, completed onboarding and accounts, given too to
-//! a demo user seeded before BAR-19, and a second run that changes nothing; and its investments,
-//! whose stored figures are those their movements give.
+//! a demo user seeded before BAR-19, and a second run that changes nothing; its investments, whose
+//! stored figures are those their movements give; and its snapshots and their rates, of the days
+//! before the one the seeds run on.
 #![allow(clippy::unwrap_used, clippy::expect_used)] // an integration test: a step that fails must fail the test
 
 use std::fs;
@@ -15,8 +16,8 @@ use std::time::{Duration, Instant};
 
 use barras_adapter_postgres::{
     AccountRepository, AppliedSeed, CapitalAccountRepository, CapitalInvestmentRepository,
-    DatabaseUnavailable, DatabaseUrl, ErrorPosition, NotLocal, OnboardingRepository, Pools,
-    SeedError, SeedFailure, SettingsRepository, migrate, seed,
+    CapitalSnapshotRepository, DatabaseUnavailable, DatabaseUrl, ErrorPosition, NotLocal,
+    OnboardingRepository, Pools, SeedError, SeedFailure, SettingsRepository, migrate, seed,
 };
 use barras_capital::domain::account::{Account as CapitalAccount, AccountId};
 use barras_capital::domain::account_kind::AccountKind;
@@ -27,10 +28,12 @@ use barras_capital::domain::investment::Investment;
 use barras_capital::domain::movement::Movement;
 use barras_capital::domain::movement_kind::MovementKind;
 use barras_capital::domain::name::Name;
-use barras_capital::ports::{AccountStore as _, InvestmentStore as _};
+use barras_capital::ports::{AccountStore as _, InvestmentStore as _, SnapshotStore as _};
 use barras_identity::domain::account::Account;
 use barras_identity::ports::AccountStore;
-use barras_kernel::{Currency, Institution, PageLimit, PersonName, PhoneNumber, UserId};
+use barras_kernel::{
+    Currency, Institution, PageLimit, PersonName, PhoneNumber, UserId, bogota_date,
+};
 use barras_settings::domain::budget_plan::BudgetPlan;
 use barras_settings::domain::crypto::Crypto;
 use barras_settings::domain::expense_kind::ExpenseKind;
@@ -48,7 +51,7 @@ use barras_settings::ports::{OnboardingStore, SettingsStore};
 use barras_testkit::{LoopbackRelay, PostgresContainer, SeedFolder, closed_port};
 use rust_decimal::Decimal;
 use sqlx::{Connection, PgConnection};
-use time::OffsetDateTime;
+use time::{Date, OffsetDateTime};
 use uuid::Uuid;
 
 /// What a test keeps secret; no error may show it.
@@ -1054,4 +1057,193 @@ async fn a_seeded_movement_deleted_since_stays_deleted_on_a_second_run() {
 
     assert_eq!(demo_rows(&container).await, rows);
     assert_replayed(&demo.investments().await);
+}
+
+/// How many days before its own a run of the seeds gives the snapshots and the rates (BAR-25 plan
+/// S7).
+const SEEDED_DAYS: i64 = 35;
+
+/// The day before the machine's, in Bogotá: the last that the seeds write.
+fn yesterday() -> Date {
+    bogota_date(OffsetDateTime::now_utc())
+        .previous_day()
+        .unwrap()
+}
+
+/// The days of `barras.capital_snapshots`, the latest first.
+async fn snapshot_days(container: &PostgresContainer) -> Vec<Date> {
+    sqlx::query_scalar("SELECT DISTINCT day FROM barras.capital_snapshots ORDER BY day DESC")
+        .fetch_all(&mut connect(container).await)
+        .await
+        .unwrap()
+}
+
+/// The classes and currencies of `barras.capital_snapshots` on each of the days from `first` to
+/// `last`: how many days each has a row, and how many figures.
+async fn snapshot_classes(
+    container: &PostgresContainer,
+    first: Date,
+    last: Date,
+) -> Vec<(String, String, i64, i64)> {
+    sqlx::query_as(
+        "SELECT class, currency, count(*), count(DISTINCT amount) FROM barras.capital_snapshots
+         WHERE day BETWEEN $1 AND $2 GROUP BY class, currency ORDER BY class, currency",
+    )
+    .bind(first)
+    .bind(last)
+    .fetch_all(&mut connect(container).await)
+    .await
+    .unwrap()
+}
+
+/// The snapshots and the rates up to `last`, as text, to tell that a later run changed none.
+async fn dated_rows(container: &PostgresContainer, last: Date) -> String {
+    sqlx::query_scalar(
+        "SELECT concat_ws(' | ',
+             (SELECT json_agg(s ORDER BY s.day, s.class, s.currency)::text
+              FROM barras.capital_snapshots s WHERE s.day <= $1),
+             (SELECT json_agg(r ORDER BY r.valid_on, r.currency)::text
+              FROM barras.fx_rates r WHERE r.valid_on <= $1))",
+    )
+    .bind(last)
+    .fetch_one(&mut connect(container).await)
+    .await
+    .unwrap()
+}
+
+#[tokio::test]
+async fn the_seeds_give_the_demo_user_the_days_before_today_in_the_classes_they_hold() {
+    let container = PostgresContainer::start().await;
+    migrate(&url_of(&container)).await.unwrap();
+
+    let before = yesterday();
+    seed(&url_of(&container), &repository_seeds())
+        .await
+        .unwrap();
+    let after = yesterday();
+
+    let days = snapshot_days(&container).await;
+    let last = days[0];
+    assert!((before..=after).contains(&last), "the last day is {last}");
+    let first = last - time::Duration::days(SEEDED_DAYS - 1);
+    let in_a_row: Vec<Date> = (0..SEEDED_DAYS)
+        .map(|back| last - time::Duration::days(back))
+        .collect();
+    assert_eq!(days, in_a_row);
+
+    // What the job itself writes of the demo user's holdings, on a day the seeds left alone.
+    let today = last + time::Duration::days(1);
+    let url = url_of(&container);
+    let pools = Pools::new("barras-ingest", &url, &url, NonZeroU32::new(2).unwrap());
+    let written = CapitalSnapshotRepository::new(&pools)
+        .record(today, None)
+        .await
+        .unwrap();
+    assert_eq!(written.rows, 4);
+    // Each figure moves every day, so that no change in development is 0.
+    let seeded: Vec<(String, String, i64, i64)> = snapshot_classes(&container, today, today)
+        .await
+        .into_iter()
+        .map(|(class, currency, _, _)| (class, currency, SEEDED_DAYS, SEEDED_DAYS))
+        .collect();
+    assert_eq!(snapshot_classes(&container, first, last).await, seeded);
+}
+
+#[tokio::test]
+async fn the_seeds_give_a_rate_of_each_currency_for_every_day_of_the_snapshots() {
+    let container = PostgresContainer::start().await;
+    migrate(&url_of(&container)).await.unwrap();
+
+    seed(&url_of(&container), &repository_seeds())
+        .await
+        .unwrap();
+
+    let days = snapshot_days(&container).await;
+    let rates: Vec<(String, i64, i64, Date, Date)> = sqlx::query_as(
+        "SELECT currency, count(*), count(DISTINCT cop_per_unit), min(valid_on), max(valid_on)
+         FROM barras.fx_rates GROUP BY currency ORDER BY currency",
+    )
+    .fetch_all(&mut connect(&container).await)
+    .await
+    .unwrap();
+    let every_day = |currency: &str| {
+        (
+            currency.to_owned(),
+            SEEDED_DAYS,
+            SEEDED_DAYS,
+            days[days.len() - 1],
+            days[0],
+        )
+    };
+    assert_eq!(
+        rates,
+        [every_day("EUR"), every_day("USD"), every_day("VES")]
+    );
+}
+
+#[tokio::test]
+async fn a_second_run_leaves_the_snapshots_and_the_rates_of_the_first() {
+    let container = PostgresContainer::start().await;
+    migrate(&url_of(&container)).await.unwrap();
+    seed(&url_of(&container), &repository_seeds())
+        .await
+        .unwrap();
+    let last = snapshot_days(&container).await[0];
+    let rows = dated_rows(&container, last).await;
+
+    seed(&url_of(&container), &repository_seeds())
+        .await
+        .unwrap();
+
+    assert_eq!(dated_rows(&container, last).await, rows);
+}
+
+// The day is two before the last the seeds write, so that midnight may pass during the test.
+#[tokio::test]
+async fn a_day_the_job_wrote_and_a_rate_it_stored_are_left_as_they_are() {
+    let container = PostgresContainer::start().await;
+    migrate(&url_of(&container)).await.unwrap();
+    let day = yesterday() - time::Duration::days(2);
+    execute(
+        &container,
+        "INSERT INTO barras.users (id, email, role, created_at)
+         VALUES ('01a26cb3-0000-7000-8000-00000000de30', 'demo@barras.test', 'trader', now())",
+    )
+    .await;
+    sqlx::query(
+        "INSERT INTO barras.capital_snapshots (user_id, day, class, currency, amount)
+         SELECT id, $1, 'bank', 'COP', 7 FROM barras.users",
+    )
+    .bind(day)
+    .execute(&mut connect(&container).await)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO barras.fx_rates (currency, valid_on, cop_per_unit, source, fetched_at)
+         VALUES ('USD', $1, 4000, 'datos_gov_co', now())",
+    )
+    .bind(day)
+    .execute(&mut connect(&container).await)
+    .await
+    .unwrap();
+
+    seed(&url_of(&container), &repository_seeds())
+        .await
+        .unwrap();
+
+    assert_eq!(snapshot_days(&container).await.len() as i64, SEEDED_DAYS);
+    assert_eq!(
+        snapshot_classes(&container, day, day).await,
+        [("bank".to_owned(), "COP".to_owned(), 1, 1)]
+    );
+    let kept: (Decimal, Decimal) = sqlx::query_as(
+        "SELECT amount, cop_per_unit
+         FROM barras.capital_snapshots JOIN barras.fx_rates ON valid_on = day
+         WHERE day = $1 AND fx_rates.currency = 'USD'",
+    )
+    .bind(day)
+    .fetch_one(&mut connect(&container).await)
+    .await
+    .unwrap();
+    assert_eq!(kept, (Decimal::from(7), Decimal::from(4000)));
 }
