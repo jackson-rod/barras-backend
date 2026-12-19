@@ -6,7 +6,8 @@
 -- month later. So two resets on two days differ, and a run on a later day adds the days since.
 -- The figures are invented, near those of mid-December 2026, and each moves a little every day, so
 -- that no change is 0. They carry the codes of the sources that the table's CHECK allows.
--- A rate the jobs stored stays, and the jobs replace a seeded one.
+-- A rate the jobs stored stays. The TRM's job replaces the seeded dollars of the days it reads
+-- again, while the seeded euros and bolívares stay: their job writes the day of its run alone.
 WITH today AS (
     SELECT (now() AT TIME ZONE 'America/Bogota')::date AS day
 )

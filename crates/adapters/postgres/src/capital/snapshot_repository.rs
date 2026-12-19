@@ -41,7 +41,8 @@ impl SnapshotStore for CapitalSnapshotRepository {
         // open after the first run joins the next day, not half of this one. `judged` is one person
         // at a time: a sum of 10^18 or more, which `amount` cannot hold, keeps all their sums out,
         // since a day with one class missing would read as money lost. `ON CONFLICT` is for two runs
-        // at once, which each see the day empty: the second adds nothing.
+        // at once, which the job's lock keeps apart unless its connection is lost: each sees the
+        // day empty, and the second adds at most a class or currency opened between the two.
         let batch = sqlx::query!(
             r#"WITH people AS MATERIALIZED (
                    SELECT id FROM barras.users WHERE id > $1 ORDER BY id LIMIT 1000

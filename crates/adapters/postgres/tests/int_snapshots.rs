@@ -46,20 +46,23 @@ impl Stored {
         PgConnection::connect(self.container.url()).await.unwrap()
     }
 
-    /// The people numbered `1` to `count`, in the order of their ids.
+    /// The people numbered `1` to `count`, in the order of their ids. They are stored the last
+    /// first, so that a walk in the table's order is not one by id.
     async fn people(&self, count: i32) -> Vec<UserId> {
         let ids: Vec<Uuid> = sqlx::query_scalar(
             "INSERT INTO barras.users (id, email, role, created_at) \
              SELECT ('01900000-0000-7000-8000-' || lpad(n::text, 12, '0'))::uuid, \
                     'person' || n || '@example.com', 'trader', now() \
-             FROM generate_series(1, $1) AS n \
+             FROM generate_series($1, 1, -1) AS n \
              RETURNING id",
         )
         .bind(count)
         .fetch_all(&mut self.connect().await)
         .await
         .unwrap();
-        ids.into_iter().map(UserId::from_uuid).collect()
+        let mut people: Vec<UserId> = ids.into_iter().map(UserId::from_uuid).collect();
+        people.sort();
+        people
     }
 
     /// A bank account that holds `balance`, for each of `people`.
@@ -301,14 +304,17 @@ async fn the_people_are_walked_a_thousand_at_a_time_by_id() {
 async fn a_person_whose_sum_fits_no_amount_is_left_out_of_every_class_and_the_others_are_written() {
     const MOST: &str = "999999999999999999.99";
     let stored = Stored::start().await;
-    let [rich, at_the_edge, other] = stored.people(3).await[..] else {
-        panic!("three people");
+    let [rich, a_cent_past, at_the_edge, other] = stored.people(4).await[..] else {
+        panic!("four people");
     };
     stored.account(&[rich], "COP", MOST).await;
     stored.account(&[rich], "COP", MOST).await;
     stored
         .investment(rich, AssetClass::Crypto, "USD", "5")
         .await;
+    // 10^18 to the cent, the first sum that fits no amount.
+    stored.account(&[a_cent_past], "COP", MOST).await;
+    stored.account(&[a_cent_past], "COP", "0.01").await;
     stored.account(&[at_the_edge], "COP", MOST).await;
     stored
         .investment(at_the_edge, AssetClass::Stocks, "COP", MOST)
@@ -317,7 +323,7 @@ async fn a_person_whose_sum_fits_no_amount_is_left_out_of_every_class_and_the_ot
 
     let recorded = stored.record(None).await;
 
-    assert_eq!(recorded, batch(Some(other), 3, 1));
+    assert_eq!(recorded, batch(Some(other), 3, 2));
     assert_eq!(
         stored.rows(DAY).await,
         [

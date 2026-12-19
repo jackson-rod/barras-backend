@@ -51,6 +51,7 @@ use barras_settings::ports::{OnboardingStore, SettingsStore};
 use barras_testkit::{LoopbackRelay, PostgresContainer, SeedFolder, closed_port};
 use rust_decimal::Decimal;
 use sqlx::{Connection, PgConnection};
+use time::macros::date;
 use time::{Date, OffsetDateTime};
 use uuid::Uuid;
 
@@ -1179,6 +1180,43 @@ async fn the_seeds_give_a_rate_of_each_currency_for_every_day_of_the_snapshots()
         rates,
         [every_day("EUR"), every_day("USD"), every_day("VES")]
     );
+}
+
+/// The last day with a snapshot, and the last with a rate.
+async fn last_days(container: &PostgresContainer) -> (Date, Date) {
+    sqlx::query_as(
+        "SELECT (SELECT max(day) FROM barras.capital_snapshots),
+                (SELECT max(valid_on) FROM barras.fx_rates)",
+    )
+    .fetch_one(&mut connect(container).await)
+    .await
+    .unwrap()
+}
+
+/// The repository's seeds, run as if it were `now`: Postgres's own clock cannot be set.
+async fn seed_at(container: &PostgresContainer, now: &str) {
+    let mut folder = seed_folder("at");
+    for entry in fs::read_dir(repository_seeds()).unwrap() {
+        let file = entry.unwrap();
+        let sql = fs::read_to_string(file.path()).unwrap();
+        let at = sql.replace("now()", &format!("'{now}'::timestamptz"));
+        folder = folder.with(file.file_name().to_str().unwrap(), at);
+    }
+    seed(&url_of(container), folder.path()).await.unwrap();
+}
+
+#[tokio::test]
+async fn the_seeds_turn_the_day_at_midnight_in_bogota_not_in_utc() {
+    let container = PostgresContainer::start().await;
+    migrate(&url_of(&container)).await.unwrap();
+
+    seed_at(&container, "2026-12-19 04:59:59+00").await;
+    let before = date!(2026 - 12 - 17);
+    assert_eq!(last_days(&container).await, (before, before));
+
+    seed_at(&container, "2026-12-19 05:00:00+00").await;
+    let after = date!(2026 - 12 - 18);
+    assert_eq!(last_days(&container).await, (after, after));
 }
 
 #[tokio::test]

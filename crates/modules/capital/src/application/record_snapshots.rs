@@ -280,16 +280,26 @@ mod tests {
         }
     }
 
+    // After a failure at the second batch, the next run's first batch writes nothing and the walk
+    // goes on: only a batch with no one ends it.
     #[tokio::test]
-    async fn a_batch_that_fails_ends_the_run_and_keeps_those_before_it() {
+    async fn a_batch_that_fails_ends_the_run_and_the_next_run_writes_the_rest() {
         for (fails_at, written) in [(1, 0), (2, 2)] {
             let fakes = Fakes::default();
-            people(&fakes, 3).await;
+            let people = people(&fakes, 3).await;
             let snapshots = Watched::new(&fakes, fails_at);
 
             assert_unavailable(RecordSnapshots { snapshots }.execute(TODAY).await);
 
             assert_eq!(fakes.snapshots.rows().len(), written);
+
+            fakes.snapshots.outage.set(false);
+            let retried = fakes.record_snapshots().execute(TODAY).await.unwrap();
+
+            assert_eq!(retried.rows, 3 - written as u64);
+            for user in people {
+                assert_eq!(rows_of(&fakes, user), [pesos(100)]);
+            }
         }
     }
 }
