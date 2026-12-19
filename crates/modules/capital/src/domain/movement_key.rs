@@ -1,11 +1,12 @@
 //! `MovementKey`: a movement's place among its investment's, by its instant and then its id
 //! (BAR-24 plan S8).
 
-use barras_kernel::{Cursor, KernelError};
+use barras_kernel::{Cursor, KernelError, Page, PageLimit};
 use thiserror::Error;
 use time::OffsetDateTime;
 
-use crate::domain::movement::MovementId;
+use crate::domain::errors::CapitalError;
+use crate::domain::movement::{Movement, MovementId};
 use crate::domain::movement_date::is_in_range;
 
 /// The nanoseconds in a microsecond.
@@ -32,6 +33,10 @@ impl MovementKey {
             occurred_at: occurred_at.truncate_to_microsecond(),
             id,
         }
+    }
+
+    pub fn of(movement: &Movement) -> Self {
+        Self::new(movement.occurred_at(), movement.id())
     }
 
     pub fn occurred_at(self) -> OffsetDateTime {
@@ -72,11 +77,32 @@ impl MovementKey {
     }
 }
 
+/// The page that `read` makes: an investment's movements from where the page starts, newest first,
+/// one more than `limit` of them when another page follows.
+pub fn page_of(mut read: Vec<Movement>, limit: PageLimit) -> Result<Page<Movement>, CapitalError> {
+    let limit = limit.get() as usize;
+    let goes_on = read.len() > limit;
+    read.truncate(limit);
+    // A key always makes a cursor. Were one ever refused, the page must fail: without its cursor
+    // it would pass for the last, and hide the movements that follow.
+    let next = read
+        .last()
+        .filter(|_| goes_on)
+        .map(|last| MovementKey::of(last).encode())
+        .transpose()
+        .map_err(|error| CapitalError::Unavailable(Box::new(error)))?;
+    Ok(Page { items: read, next })
+}
+
 #[cfg(test)]
 mod tests {
+    use rust_decimal::Decimal;
     use time::Duration;
 
     use super::*;
+    use crate::domain::movement::MovementFigures;
+    use crate::domain::movement_kind::MovementKind;
+    use crate::domain::quantity::UnitPrice;
 
     const ID: &str = "01a28818-3aaf-72c3-88d2-bee735a927e3";
     const LATER_ID: &str = "01a28818-3aaf-72c3-88d2-bee735a927e4";
@@ -156,5 +182,53 @@ mod tests {
             let text = format!("{microseconds}_{ID}");
             assert_eq!(MovementKey::decode(&text), Err(MovementKeyError), "{text}");
         }
+    }
+
+    /// A price at each of `microseconds`.
+    fn movements(microseconds: &[i64]) -> Vec<Movement> {
+        let figures = MovementFigures::Price {
+            unit_price: UnitPrice::new(Decimal::TEN).unwrap(),
+        };
+        microseconds
+            .iter()
+            .map(|&at| {
+                let at = OffsetDateTime::UNIX_EPOCH + Duration::microseconds(at);
+                Movement::new(
+                    MovementId::generate(),
+                    MovementKind::PriceUpdate,
+                    at,
+                    figures,
+                )
+                .unwrap()
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_movement_s_key_is_its_instant_and_its_id() {
+        let movement = movements(&[7])[0];
+        let key = MovementKey::of(&movement);
+        assert_eq!(
+            (key.occurred_at(), key.id()),
+            (movement.occurred_at(), movement.id())
+        );
+    }
+
+    #[test]
+    fn up_to_the_limit_of_movements_are_the_last_page() {
+        let limit = PageLimit::new(2).unwrap();
+        for read in [movements(&[]), movements(&[9]), movements(&[9, 8])] {
+            let page = page_of(read.clone(), limit).unwrap();
+            assert_eq!((page.items, page.next), (read, None));
+        }
+    }
+
+    #[test]
+    fn one_movement_past_the_limit_is_left_to_the_next_page() {
+        let read = movements(&[9, 8, 7]);
+        let page = page_of(read.clone(), PageLimit::new(2).unwrap()).unwrap();
+        assert_eq!(page.items, read[..2]);
+        // The last one on this page: the next starts after it.
+        assert_eq!(page.next, Some(MovementKey::of(&read[1]).encode().unwrap()));
     }
 }

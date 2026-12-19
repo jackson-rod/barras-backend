@@ -5,8 +5,8 @@ accounts: a bank, an exchange, a broker or cash, each with a name, an institutio
 cash, a currency and a balance the person keeps by hand. An account is archived, never deleted,
 once its balance is 0.
 
-The domain also holds their investments and the movements of each (BAR-22 spec §3.5, §3.7; BAR-24
-plan), which no use case or route reaches yet.
+It also holds their investments and the movements of each, from which an investment's figures come
+(BAR-22 spec §3.5, §3.7; BAR-24 plan). Their use cases are here; no route reaches them yet.
 
 ## Routes
 
@@ -47,6 +47,29 @@ hands the time to the store.
 - `ArchiveAccount`: archives an active account of the person's whose balance is 0, which leaves the
   list and no longer counts against the limit. A balance other than 0 answers `ACCOUNT_NOT_EMPTY`;
   another person's account, an archived one or none, `ACCOUNT_NOT_FOUND`.
+- `ListInvestments`: the person's active investments, oldest first, then by id; at most 50, so with
+  no cursor.
+- `CreateInvestment`: an investment under a new id, a UUID v7, which holds nothing until its first
+  movement. The 51st active investment answers `INVESTMENT_LIMIT_REACHED`; an archived one leaves
+  room for another.
+- `UpdateInvestment`: the name and the institution of an investment; its class, its currency and its
+  figures never change here.
+- `ArchiveInvestment`: archives an investment whose quantity is 0; any other answers
+  `INVESTMENT_NOT_EMPTY`, even when its value is 0.
+- `RecordMovement`: a movement under a new id, a UUID v7, at the instant that
+  `movement_date::recorded_at` gives from the clock's reading, the one that is also the investment's
+  last change; a date it refuses reaches no store. It answers `Recorded`, the stored movement and
+  the investment after it. The 5,001st movement answers `MOVEMENT_LIMIT_REACHED`; one that the
+  replay refuses, the code of `holding::replay`.
+- `DeleteMovement`: deletes a movement, not only the latest, and answers the investment as the rest
+  leave it. When the replay refuses the rest, nothing is deleted and the answer is its code; a
+  movement that is not the investment's answers `MOVEMENT_NOT_FOUND`.
+- `ListMovements`: a page of an investment's movements, newest first, then by id, with the cursor of
+  the next page when there is one.
+
+Every use case that takes an investment's id answers `INVESTMENT_NOT_FOUND` for another person's, an
+archived one or none, before the store judges anything else. So an archived investment's movements
+are out of reach with it.
 
 ## Ports
 
@@ -58,11 +81,19 @@ hands the time to the store.
   `archive` reads it the same way and decides with `limits::may_archive`. Each write takes `at`,
   the time of its use case's `Clock`. An account of another person or an archived one is
   `ACCOUNT_NOT_FOUND`, as one that does not exist.
+- `InvestmentStore`: `list`, in one query; `create`, `update` and `archive`, as `AccountStore`'s;
+  `record` and `delete`, each in one transaction that locks the investment's row before it reads its
+  movements and holds it until it commits, so that two movements of one investment never judge the
+  same past. `record` decides in this order: the active investment of the person, then
+  `limits::may_add_movement`, then `holding::replay`; `delete`, the investment, the movement, then
+  the replay of the rest. Each writes the figures of the replay, and `at` as the investment's last
+  change. `movements` reads a page by keyset, after a `MovementKey`, one movement past the limit,
+  which `movement_key::page_of` turns into the kernel's `Page`.
 
-The fake, in memory and able to fail, is in `src/testing.rs`, behind the `testing` feature:
-`FakeAccountStore`, which keeps every person's accounts, archived ones included, and decides with
-the domain's functions as the adapter does; its `Outage`; and `Fakes`, which builds the use cases
-on it and on a `FixedClock` at the Unix epoch.
+The fakes, in memory and able to fail, are in `src/testing.rs`, behind the `testing` feature:
+`FakeAccountStore` and `FakeInvestmentStore`, which keep every person's rows, archived ones
+included, and decide with the domain's functions as the adapter does; the `Outage` of each; and
+`Fakes`, which builds the use cases on them and on a `FixedClock` at the Unix epoch.
 
 ## Domain
 
@@ -108,12 +139,13 @@ on it and on a `FixedClock` at the Unix epoch.
   there is no price and the value is 0.
 - `holding::value`: the exact product of a quantity and a price, rounded once, to the cent, by the
   kernel's `round_money` (BAR-24 plan S5).
-- `movement_date::recorded_at`: the instant a movement is recorded at, cut to the microsecond: the
-  one sent, or the clock's when the one sent is after it by 5 minutes at most. One later than that,
-  or before 1900 in Bogotá, answers `MOVEMENT_DATE_NOT_VALID` (BAR-24 plan R2).
+- `movement_date::recorded_at`: the instant a movement is recorded at, in UTC and cut to the
+  microsecond: the one sent, or the clock's when the one sent is after it by 5 minutes at most. One
+  later than that, or before 1900 in Bogotá, answers `MOVEMENT_DATE_NOT_VALID` (BAR-24 plan R2).
 - `MovementKey`: a movement's instant and id, the order of the replay and of the list. `encode`
   writes it into the kernel's `Cursor` as `<Unix microseconds>_<movement id>`, and `decode` refuses
-  any other text, an instant before 1900 included (BAR-24 plan S8).
+  any other text, an instant before 1900 included (BAR-24 plan S8). `movement_key::page_of` makes a
+  page of the movements read for it, with the cursor of the next when one movement more was read.
 - `limits`: `ACCOUNT_LIMIT`, 50 active accounts a person; `may_add`, which refuses the 51st with
   `ACCOUNT_LIMIT_REACHED`; `may_archive`, which refuses a balance other than 0 with
   `ACCOUNT_NOT_EMPTY`. For the investments, `INVESTMENT_LIMIT`, 50 active ones a person,

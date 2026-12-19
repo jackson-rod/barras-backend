@@ -1,7 +1,7 @@
 //! When a movement may have occurred, and the instant it is recorded at (BAR-24 plan R2).
 
 use barras_kernel::bogota_date;
-use time::{Duration, OffsetDateTime};
+use time::{Duration, OffsetDateTime, UtcOffset};
 
 use crate::domain::errors::CapitalError;
 
@@ -14,8 +14,9 @@ const FIRST_YEAR: i32 = 1900;
 
 /// The instant to record for a movement the person dates `occurred_at`, when the clock says
 /// `now`: the one sent, or the clock's when the one sent is after it by `FORGIVEN` at most, so
-/// that no movement is ever in the future. Both are cut to the microsecond first, which is what
-/// Postgres keeps.
+/// that no movement is ever in the future. Both are cut to the microsecond first, and the instant
+/// is given in UTC, whatever the offset sent: it is what Postgres keeps and gives back, so the
+/// answer to a record is what the list answers later.
 pub fn recorded_at(
     occurred_at: OffsetDateTime,
     now: OffsetDateTime,
@@ -26,7 +27,9 @@ pub fn recorded_at(
     if occurred_at - now > FORGIVEN || !is_in_range(occurred_at) {
         return Err(CapitalError::MovementDateNotValid);
     }
-    Ok(occurred_at.min(now))
+    // `to_offset` panics on an instant its offset takes out of the calendar: this one lies between
+    // 1900 and the clock's.
+    Ok(occurred_at.min(now).to_offset(UtcOffset::UTC))
 }
 
 /// Whether `at` falls on 1 January 1900 in Bogotá or later.
@@ -37,7 +40,6 @@ pub(crate) fn is_in_range(at: OffsetDateTime) -> bool {
 #[cfg(test)]
 mod tests {
     use barras_kernel::AppError;
-    use time::UtcOffset;
 
     use super::*;
 
@@ -111,6 +113,16 @@ mod tests {
         let bogota = UtcOffset::from_hms(-5, 0, 0).unwrap();
         assert_eq!(recorded(NOW.to_offset(bogota)), NOW);
         assert_eq!(recorded(first_instant().to_offset(bogota)), first_instant());
+    }
+
+    #[test]
+    fn the_instant_is_recorded_in_utc_whatever_the_offset_sent() {
+        let bogota = UtcOffset::from_hms(-5, 0, 0).unwrap();
+        // The clock's own instant is the tie in which the one sent could be kept as it came.
+        for sent in [NOW, NOW - Duration::days(1), first_instant()] {
+            let recorded = recorded(sent.to_offset(bogota));
+            assert_eq!((recorded, recorded.offset()), (sent, UtcOffset::UTC));
+        }
     }
 
     #[test]
