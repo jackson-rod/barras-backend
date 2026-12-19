@@ -4,8 +4,9 @@
 //!
 //! The jobs run on the runner of `barras-adapter-jobs`, whose ports are bridged to the Postgres
 //! adapter's locks and runs. The binary runs one job of its own, which prunes the old runs (BAR-6
-//! spec §3.5), and the jobs of the rates, `fx_trm` and `fx_pairs` (BAR-21 plan S9), which [`run`]
-//! hands in through [`Dependencies`], as a test hands in its own.
+//! spec §3.5); the jobs of the rates, `fx_trm` and `fx_pairs` (BAR-21 plan S9), and the one of the
+//! capital snapshots, `capital_snapshots` (BAR-25 plan S6), are those [`run`] hands in through
+//! [`Dependencies`], as a test hands in its own.
 
 // Taken for its features, not code; named so that cargo never reports it as an unused dependency.
 use workspace_hack as _;
@@ -15,6 +16,7 @@ mod config;
 mod pruning;
 pub mod rates;
 mod runner;
+pub mod snapshots;
 
 use std::error::Error;
 use std::fmt;
@@ -29,13 +31,14 @@ use barras_adapter_http::{
     ServiceInfo, bind, serve_internal,
 };
 use barras_adapter_jobs::{Job, Runner, RunnerError};
-use barras_adapter_postgres::{IngestRuns, Pools, RateRepository};
+use barras_adapter_postgres::{CapitalSnapshotRepository, IngestRuns, Pools, RateRepository};
 use barras_adapter_providers::{ProviderMetrics, UserAgent};
 use barras_bootstrap::{LoggingError, ShutdownSignal, init_logging, install_panic_hook};
 use barras_kernel::SystemClock;
 use tokio_util::sync::CancellationToken;
 
 use crate::pruning::PruneIngestRuns;
+use crate::snapshots::CapitalSnapshots;
 
 pub use config::{DatabaseUrlValue, IngestConfig, SourceUrlValue};
 
@@ -67,13 +70,13 @@ pub struct Dependencies {
     /// Postgres is down, its readiness answering 503 (BAR-6 spec §4.5).
     pub pools: Pools,
     /// The jobs the runner runs besides the one that prunes the old runs: in the binary, those of
-    /// the rates, which [`run`] wires; a test hands in its own.
+    /// the rates and the one of the capital snapshots, which [`run`] wires; a test hands in its own.
     pub jobs: Vec<Arc<dyn Job>>,
 }
 
 impl Dependencies {
-    /// Metrics of their own, the jobs' database, and no job yet: the binary adds the rates' to
-    /// [`Dependencies::jobs`], a test its own.
+    /// Metrics of their own, the jobs' database, and no job yet: the binary adds the rates' and the
+    /// capital snapshots' to [`Dependencies::jobs`], a test its own.
     pub fn new(pools: Pools) -> Result<Self, MetricsError> {
         Ok(Self {
             metrics: Metrics::new(SERVICE)?,
@@ -136,6 +139,10 @@ pub async fn run(config: IngestConfig) -> Result<(), RunError> {
     let mut dependencies = Dependencies::new(pools.clone()).map_err(RunError::Metrics)?;
     dependencies.jobs =
         rates_jobs(&config, &pools, &dependencies.metrics).map_err(RunError::Providers)?;
+    dependencies.jobs.push(Arc::new(CapitalSnapshots::new(
+        Arc::new(CapitalSnapshotRepository::new(&pools)),
+        Arc::new(SystemClock),
+    )));
     let served = listen(dependencies, config.internal_bind_addr).await;
     // Whatever ended the serving, so that Postgres sees each connection end rather than the
     // process vanish from under it.

@@ -3,7 +3,8 @@
 //! internal port on the address it is given, reports its database there as the critical probe
 //! `postgres` without ever showing a credential, prunes the runs past their 90 days once it
 //! starts (BAR-6 spec §4.2, §4.5), runs the jobs of the rates at start, storing the day's rates
-//! from their sources or recording why it could not (BAR-21 plan S12), logs JSON outside
+//! from their sources or recording why it could not (BAR-21 plan S12), and the one of the capital
+//! snapshots, writing the day before (BAR-25 plan S6), logs JSON outside
 //! `local`, the event of a run that succeeded among it (BAR-12 spec §3.14), and stops with status
 //! 0 on SIGTERM, its database connections closed. Neither a closed standard error nor a worker
 //! count for tokio in the environment turns a run into a panic. `.env.example` holds a
@@ -260,10 +261,11 @@ async fn with_the_database_up_the_binary_is_ready_and_prunes_the_runs_past_90_da
     assert_eq!(abandoned, "0");
 }
 
-/// Whether `line` is the JSON event of a run that succeeded, whichever job ran.
-fn is_a_run_that_succeeded(line: &str) -> bool {
-    serde_json::from_str::<Value>(line)
-        .is_ok_and(|json| json["fields"]["message"] == "a run succeeded")
+/// Whether `line` is the event of a pruning that succeeded. The other jobs that run at start, the
+/// capital snapshots' among them, log theirs too.
+fn is_a_pruning_that_succeeded(line: &Value) -> bool {
+    let fields = &line["fields"];
+    fields["message"] == "a run succeeded" && fields["job"] == "prune_ingest_runs"
 }
 
 // The evidence of a healthy job that staging's logs hold (BAR-12 spec §3.14, §7). A runtime of
@@ -277,22 +279,26 @@ async fn a_run_that_succeeds_logs_its_job_slot_attempt_and_seconds_as_json() {
     let serving = serve(container.url(), &[("APP_ENV", "staging")]);
 
     // The pruning job catches up with its latest slot at start, and logs once it is recorded.
-    let logged = serving
-        .binary
-        .wait_for_line(is_a_run_that_succeeded, PATIENCE);
+    let logged = serving.binary.wait_for_line(
+        |line| serde_json::from_str(line).is_ok_and(|json| is_a_pruning_that_succeeded(&json)),
+        PATIENCE,
+    );
     let output = serving.binary.terminate(PATIENCE);
 
-    assert!(logged.is_some(), "no run succeeded: {}", describe(&output));
+    assert!(
+        logged.is_some(),
+        "no pruning succeeded: {}",
+        describe(&output)
+    );
     let successes: Vec<Value> = json_lines(&output.stdout)
         .into_iter()
-        .filter(|line| line["fields"]["message"] == "a run succeeded")
+        .filter(is_a_pruning_that_succeeded)
         .collect();
     let [success] = successes.as_slice() else {
-        panic!("not one run succeeded: {}", describe(&output));
+        panic!("not one pruning succeeded: {}", describe(&output));
     };
     assert_eq!(success["level"], "INFO", "{success}");
     let fields = &success["fields"];
-    assert_eq!(fields["job"], "prune_ingest_runs", "{success}");
     assert_eq!(fields["attempt"], 1, "{success}");
     let slot = fields["slot"].as_str().unwrap_or_default();
     assert!(!slot.is_empty(), "{success}");
@@ -541,6 +547,50 @@ async fn the_rates_jobs_fail_with_their_sources_unreachable_and_leave_the_rates_
         "fx_pairs|TRM_MISSING\nfx_trm|PROVIDER_UNAVAILABLE"
     );
     assert_eq!(rates(&container), before);
+}
+
+// The binary reads the system's clock, so the day it writes is the one before the test's, or the
+// next when midnight passes in Bogotá meanwhile. A runtime of the test's own, which the container
+// must be dropped in.
+#[tokio::test]
+async fn the_capital_snapshots_of_the_day_before_are_written_at_start() {
+    let container = PostgresContainer::start().await;
+    migrate(&DatabaseUrl::parse(container.url()).unwrap())
+        .await
+        .unwrap();
+    container.psql(
+        "INSERT INTO barras.users (id, email, role, created_at) \
+         VALUES ('01900000-0000-7000-8000-000000000001', 'person@example.com', 'trader', now()); \
+         INSERT INTO barras.accounts \
+             (id, user_id, name, kind, institution, currency, balance, created_at, updated_at) \
+         SELECT uuidv7(), id, 'Ahorros', 'bank', 'nu', 'COP', 1000.50, now(), now() \
+         FROM barras.users; \
+         INSERT INTO barras.investments \
+             (id, user_id, name, class, institution, currency, quantity, value, \
+              created_at, updated_at) \
+         SELECT uuidv7(), id, 'Bitcoin', 'crypto', 'binance', 'USD', 0, 20, now(), now() \
+         FROM barras.users",
+    );
+    let [first, _, _] = days_around(OffsetDateTime::now_utc());
+    let serving = serve(container.url(), &[("APP_ENV", "staging")]);
+
+    let succeeded = within_patience(|| {
+        container
+            .psql("SELECT DISTINCT outcome FROM barras.ingest_runs WHERE job = 'capital_snapshots'")
+            == "succeeded"
+    });
+    let output = serving.binary.terminate(PATIENCE);
+    let [last, _, _] = days_around(OffsetDateTime::now_utc());
+
+    assert!(succeeded, "no run succeeded: {}", describe(&output));
+    assert_eq!(output.status.code(), Some(0), "{}", describe(&output));
+    assert_eq!(
+        container.psql(&format!(
+            "SELECT class, currency, amount, day BETWEEN '{first}' AND '{last}' \
+             FROM barras.capital_snapshots ORDER BY class"
+        )),
+        "bank|COP|1000.50|t\ncrypto|USD|20.00|t"
+    );
 }
 
 #[test]

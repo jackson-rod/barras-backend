@@ -18,9 +18,12 @@ barras-adapter-postgres.workspace = true
 # The clients of the rates' sources, the TRM's and the dollar's pairs, and the rule of their URLs.
 barras-adapter-providers.workspace = true
 barras-bootstrap.workspace = true
+# The use case that writes the capital snapshots, which their job calls.
+barras-capital.workspace = true
 # The use cases that store the rates, which the rates' jobs call.
 barras-indicators.workspace = true
-# The system clock the runner and the rates' use cases read the time through.
+# The system clock the runner, the rates' use cases and the snapshots' job read the time through,
+# and the day in Bogotá.
 barras-kernel.workspace = true
 # The times of a run in the bridges; `macros` for the time of day the pruning job runs at.
 time = { workspace = true, features = ["macros"] }

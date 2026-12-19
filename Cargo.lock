@@ -576,6 +576,7 @@ dependencies = [
  "barras-adapter-postgres",
  "barras-adapter-providers",
  "barras-bootstrap",
+ "barras-capital",
  "barras-indicators",
  "barras-kernel",
  "barras-testkit",
