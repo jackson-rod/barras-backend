@@ -10,6 +10,7 @@ mod list_accounts;
 mod list_investments;
 mod list_movements;
 mod record_movement;
+mod record_snapshots;
 mod update_account;
 mod update_investment;
 
@@ -22,6 +23,7 @@ pub use list_accounts::ListAccounts;
 pub use list_investments::ListInvestments;
 pub use list_movements::{ListMovements, ListMovementsInput};
 pub use record_movement::{RecordMovement, RecordMovementInput};
+pub use record_snapshots::{RecordSnapshots, RecordedSnapshots};
 pub use update_account::{UpdateAccount, UpdateAccountInput};
 pub use update_investment::{UpdateInvestment, UpdateInvestmentInput};
 

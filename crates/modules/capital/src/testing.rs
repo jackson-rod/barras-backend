@@ -2,28 +2,33 @@
 //! wire it. Each keeps to its port's contract as the Postgres adapter will: a write decides with
 //! the domain's functions inside its step, in the port's order, and changes nothing when one of
 //! them refuses it; an account or an investment of another person, or an archived one, is not
-//! found; and a list holds the active ones alone, oldest first, then by id.
+//! found; a list holds the active ones alone, oldest first, then by id; and a batch of snapshots
+//! reads what the other two hold.
 
 use std::cmp::Reverse;
+use std::collections::BTreeSet;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use async_trait::async_trait;
-use barras_kernel::{FixedClock, Page, PageLimit, UserId};
+use barras_kernel::{Currency, FixedClock, Money, Page, PageLimit, UserId};
+use rust_decimal::Decimal;
 use thiserror::Error;
-use time::OffsetDateTime;
+use time::{Date, OffsetDateTime};
 
 use crate::application::{
     ArchiveAccount, ArchiveInvestment, CreateAccount, CreateInvestment, DeleteMovement,
-    ListAccounts, ListInvestments, ListMovements, RecordMovement, UpdateAccount, UpdateInvestment,
+    ListAccounts, ListInvestments, ListMovements, RecordMovement, RecordSnapshots, UpdateAccount,
+    UpdateInvestment,
 };
 use crate::domain::account::{Account, AccountChange, AccountId, NewAccount};
+use crate::domain::asset_class::AssetClass;
 use crate::domain::errors::CapitalError;
 use crate::domain::investment::{Investment, InvestmentChange, InvestmentId, NewInvestment};
 use crate::domain::movement::{Movement, MovementId};
 use crate::domain::movement_key::{self, MovementKey};
 use crate::domain::{holding, limits};
-use crate::ports::{AccountStore, InvestmentStore, Recorded};
+use crate::ports::{AccountStore, InvestmentStore, Recorded, SnapshotBatch, SnapshotStore};
 
 // A test that panics while it holds a lock leaves the data as it was, which is all a fake needs.
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -309,19 +314,141 @@ impl InvestmentStore for FakeInvestmentStore {
     }
 }
 
+/// How many people the fake records in a batch: so few that a test needs no crowd to fill two.
+const PEOPLE_A_BATCH: usize = 2;
+
+/// A row of the table `capital_snapshots`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SnapshotRow {
+    pub user: UserId,
+    pub day: Date,
+    pub class: AssetClass,
+    pub currency: Currency,
+    pub amount: Decimal,
+}
+
+/// The snapshots of what the other two fakes hold. Its people are those who ever held anything,
+/// what they archived included, since the fakes keep no table of people.
+#[derive(Debug, Default)]
+pub struct FakeSnapshotStore {
+    accounts: Arc<FakeAccountStore>,
+    investments: Arc<FakeInvestmentStore>,
+    rows: Mutex<Vec<SnapshotRow>>,
+    pub outage: Outage,
+}
+
+impl FakeSnapshotStore {
+    pub fn over(accounts: Arc<FakeAccountStore>, investments: Arc<FakeInvestmentStore>) -> Self {
+        Self {
+            accounts,
+            investments,
+            ..Self::default()
+        }
+    }
+
+    /// Every row written so far, in the order it was.
+    pub fn rows(&self) -> Vec<SnapshotRow> {
+        lock(&self.rows).clone()
+    }
+
+    fn people(&self) -> BTreeSet<UserId> {
+        let mut people: BTreeSet<UserId> = lock(&self.accounts.rows)
+            .iter()
+            .map(|row| row.user)
+            .collect();
+        people.extend(lock(&self.investments.rows).iter().map(|row| row.user));
+        people
+    }
+
+    /// The person's rows of `day`, one per class and currency they hold.
+    fn capital_of(&self, user: UserId, day: Date) -> Vec<SnapshotRow> {
+        let mut held: Vec<(AssetClass, Currency, Decimal)> = lock(&self.accounts.rows)
+            .iter()
+            .filter(|row| row.is_active_of(user))
+            .map(|row| &row.account)
+            .map(|account| (AssetClass::Bank, account.currency, account.balance.amount()))
+            .collect();
+        held.extend(
+            lock(&self.investments.rows)
+                .iter()
+                .filter(|row| row.is_active_of(user))
+                .map(|row| &row.investment)
+                .map(|held| (held.class, held.currency, held.value.amount())),
+        );
+        let mut sums: Vec<SnapshotRow> = Vec::new();
+        for (class, currency, amount) in held {
+            match sums
+                .iter_mut()
+                .find(|sum| (sum.class, sum.currency) == (class, currency))
+            {
+                Some(sum) => sum.amount += amount,
+                None => sums.push(SnapshotRow {
+                    user,
+                    day,
+                    class,
+                    currency,
+                    amount,
+                }),
+            }
+        }
+        sums
+    }
+}
+
+#[async_trait]
+impl SnapshotStore for FakeSnapshotStore {
+    async fn record(
+        &self,
+        day: Date,
+        after: Option<UserId>,
+    ) -> Result<SnapshotBatch, CapitalError> {
+        self.outage.check()?;
+        let mut people: Vec<UserId> = self.people().into_iter().collect();
+        people.retain(|person| after.is_none_or(|after| *person > after));
+        people.truncate(PEOPLE_A_BATCH);
+        let mut batch = SnapshotBatch {
+            last: people.last().copied(),
+            rows: 0,
+            left_out: 0,
+        };
+        let mut rows = lock(&self.rows);
+        for user in people {
+            if rows.iter().any(|row| row.user == user && row.day == day) {
+                continue;
+            }
+            let capital = self.capital_of(user, day);
+            if capital
+                .iter()
+                .any(|row| Money::checked_amount(row.amount).is_err())
+            {
+                batch.left_out += 1;
+                continue;
+            }
+            batch.rows += capital.len() as u64;
+            rows.extend(capital);
+        }
+        Ok(batch)
+    }
+}
+
 /// Every fake, at the Unix epoch, and the module's use cases built on them.
 pub struct Fakes {
     pub clock: Arc<FixedClock>,
     pub accounts: Arc<FakeAccountStore>,
     pub investments: Arc<FakeInvestmentStore>,
+    pub snapshots: Arc<FakeSnapshotStore>,
 }
 
 impl Default for Fakes {
     fn default() -> Self {
+        let accounts = Arc::<FakeAccountStore>::default();
+        let investments = Arc::<FakeInvestmentStore>::default();
+        let snapshots = FakeSnapshotStore::over(accounts.clone(), investments.clone());
         Self {
             clock: Arc::new(FixedClock::new(OffsetDateTime::UNIX_EPOCH)),
-            accounts: Arc::default(),
-            investments: Arc::default(),
+            accounts,
+            investments,
+            snapshots: Arc::new(snapshots),
         }
     }
 }
@@ -398,6 +525,12 @@ impl Fakes {
     pub fn list_movements(&self) -> ListMovements {
         ListMovements {
             investments: self.investments.clone(),
+        }
+    }
+
+    pub fn record_snapshots(&self) -> RecordSnapshots {
+        RecordSnapshots {
+            snapshots: self.snapshots.clone(),
         }
     }
 }

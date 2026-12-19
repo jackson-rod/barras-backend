@@ -6,7 +6,8 @@ cash, a currency and a balance the person keeps by hand. An account is archived,
 once its balance is 0.
 
 It also holds their investments and the movements of each, from which an investment's figures come
-(BAR-22 spec §3.5, §3.7; BAR-24 plan).
+(BAR-22 spec §3.5, §3.7; BAR-24 plan), and records everyone's capital at the end of each day
+(BAR-22 spec §3.9; BAR-25 plan).
 
 ## Routes
 
@@ -51,8 +52,8 @@ cursor of a page keep the microsecond: two movements of one millisecond keep the
 ## Use cases
 
 Each holds its ports as public fields and has one `execute`. Every failure of the store is
-`CAPITAL_UNAVAILABLE`. Each one that writes also holds the kernel's `Clock`, reads it once and
-hands the time to the store.
+`CAPITAL_UNAVAILABLE`. Each one that writes for a person also holds the kernel's `Clock`, reads it
+once and hands the time to the store.
 
 - `ListAccounts`: the person's active accounts, oldest first, then by id; at most 50, so with no
   cursor.
@@ -86,6 +87,12 @@ hands the time to the store.
 - `ListMovements`: a page of an investment's movements, newest first, then by id, with the cursor of
   the next page when there is one.
 
+- `RecordSnapshots`: the capital everyone holds now, as that of the day before the one it is given,
+  the run's in Bogotá. No route calls it: `barras-ingest` does, as its job `capital_snapshots`,
+  just after midnight. It walks the people batch by batch until one has no one, and answers the
+  day, the rows written and the people left out. A batch that fails ends the run and keeps those
+  before it; a second run of the same day adds only the people without a row (BAR-25 plan S3, S5).
+
 Every use case that takes an investment's id answers `INVESTMENT_NOT_FOUND` for another person's, an
 archived one or none, before the store judges anything else. So an archived investment's movements
 are out of reach with it.
@@ -108,11 +115,18 @@ are out of reach with it.
   the replay of the rest. Each writes the figures of the replay, and `at` as the investment's last
   change. `movements` reads a page by keyset, after a `MovementKey`, one movement past the limit,
   which `movement_key::page_of` turns into the kernel's `Page`.
+- `SnapshotStore`: `record`, one batch of people by id in one step, after the last person of the
+  batch before: a row per class and currency each holds, account balances counting in `bank`,
+  archived accounts and investments left out. It reads the stored balances and values as they are.
+  A person who has a row that day gains none, and one whose sum in any class fits no amount, at
+  10^18, is left out whole and counted (BAR-25 plan R1, R2). It answers `SnapshotBatch`, whose
+  `last` is `None` when no one was left.
 
 The fakes, in memory and able to fail, are in `src/testing.rs`, behind the `testing` feature:
 `FakeAccountStore` and `FakeInvestmentStore`, which keep every person's rows, archived ones
-included, and decide with the domain's functions as the adapter does; the `Outage` of each; and
-`Fakes`, which builds the use cases on them and on a `FixedClock` at the Unix epoch.
+included, and decide with the domain's functions as the adapter does; `FakeSnapshotStore`, over
+what the other two hold, two people a batch; the `Outage` of each; and `Fakes`, which builds the
+use cases on them and on a `FixedClock` at the Unix epoch.
 
 ## Domain
 
