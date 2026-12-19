@@ -1,9 +1,10 @@
 //! `Onboarding`: a person's progress and their answers to steps 2 to 7, as the onboarding screen
 //! reads them (BAR-96 spec §3.4, §3.5; BAR-19 plan S7).
 
+use barras_kernel::Institution;
+
 use super::fixed_expenses::FixedExpenses;
 use super::income::Income;
-use super::institution::Institution;
 use super::picks::{Goals, Picks};
 use super::plan_choice::PlanChoice;
 use super::progress::Progress;

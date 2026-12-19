@@ -7,9 +7,10 @@ use garde::Validate;
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
-use super::{Refusals, codes, currency_code};
+use super::{codes, currency_code};
 use crate::error::ApiError;
 use crate::extract::IS_NOT_VALID;
+use crate::refusals::Refusals;
 
 /// What a person pays every month whatever happens, and its total. Every field `null` or left
 /// out skips the step; once any is sent, all three are required.

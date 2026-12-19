@@ -7,9 +7,10 @@ use garde::Validate;
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
-use super::{Refusals, codes};
+use super::codes;
 use crate::error::ApiError;
 use crate::extract::IS_NOT_VALID;
+use crate::refusals::Refusals;
 
 /// The goals a person works towards, 1 to 4 and none twice; `null` or left out when they
 /// skipped the step.

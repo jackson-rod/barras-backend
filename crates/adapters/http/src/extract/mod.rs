@@ -26,6 +26,7 @@
 //!   inside the map would come back keyed by the caller's text. A list of objects, each with
 //!   its key as a field, takes its place.
 
+mod path_ids;
 mod validated_json;
 mod validated_query;
 
@@ -34,6 +35,7 @@ use serde_path_to_error::{Path, Segment};
 
 use crate::error::{ApiError, FieldErrors};
 
+pub use path_ids::PathIds;
 pub use validated_json::ValidatedJson;
 #[cfg(any(test, feature = "testing"))]
 pub(crate) use validated_json::is_json;

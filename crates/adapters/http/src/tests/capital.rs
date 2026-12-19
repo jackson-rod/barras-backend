@@ -1,0 +1,588 @@
+//! The routes of accounts (BAR-22 spec §3.14, §3.15, §3.18; BAR-23 plan R1, S6-S8), over the
+//! capital module's use cases on its fakes: each answers its shape in camelCase, a body that
+//! breaks a rule names every field it breaks at once, each of the module's codes answers its
+//! status, each operation lists its codes, and a path's id is logged and counted under its
+//! template alone.
+
+use std::sync::Arc;
+
+use barras_capital::domain::limits::ACCOUNT_LIMIT;
+use barras_capital::testing::Fakes;
+use barras_kernel::{Clock, Entitlements, FixedTokens, Principal, Role, UserId};
+use serde_json::{Value, json};
+use utoipa::openapi::OpenApi;
+use utoipa::openapi::path::HttpMethod;
+
+use super::support::{assert_error, fixture_metrics, send_logged_json};
+use crate::testing::{TestClient, TestRequest, TestResponse};
+use crate::{CapitalUseCases, HttpApp, Metrics, capital_routes, metadata_problems};
+
+/// The token of the fixture's person.
+const TOKEN: &str = "token-of-the-fixture";
+
+/// The token of another person, whose accounts the fixture's person never reaches.
+const OTHER_TOKEN: &str = "token-of-another-person";
+
+/// An id that names no account.
+const UNKNOWN_ID: &str = "0193a5b8-7c2e-7d4f-8a1b-3c5d7e9f0a1b";
+
+const IS_REQUIRED: &str = "is required";
+const IS_NOT_VALID: &str = "is not valid";
+const IS_NOT_ACCEPTED: &str = "is not one of the accepted values";
+
+/// The app of the capital routes over the fakes, the metrics it records into, and the fakes,
+/// which a test steers.
+struct Fixture {
+    fakes: Fakes,
+    metrics: Metrics,
+    app: HttpApp,
+    client: TestClient,
+}
+
+impl Fixture {
+    fn new() -> Self {
+        let fakes = Fakes::default();
+        let principal = |user_id| Principal {
+            user_id,
+            role: Role::Trader,
+            entitlements: Entitlements::lite(),
+            expires_at: fakes.clock.now() + time::Duration::minutes(15),
+            signed_in_at: None,
+        };
+        let tokens = FixedTokens::new()
+            .with(TOKEN, principal(UserId::generate()))
+            .with(OTHER_TOKEN, principal(UserId::generate()));
+        let clock: Arc<dyn Clock> = fakes.clock.clone();
+        let metrics = fixture_metrics();
+        let app = HttpApp::builder(metrics.clone())
+            .routes(capital_routes(use_cases(&fakes)))
+            .authentication(Arc::new(tokens), clock)
+            .build()
+            .unwrap();
+        let client = TestClient::new(&app);
+        Self {
+            fakes,
+            metrics,
+            app,
+            client,
+        }
+    }
+
+    fn request(method: &str, path: &str, token: &str, body: Option<Value>) -> TestRequest {
+        let request =
+            TestRequest::new(method, path).header("authorization", &format!("Bearer {token}"));
+        match body {
+            Some(body) => request.json(&body),
+            None => request,
+        }
+    }
+
+    async fn send(&self, method: &str, path: &str, body: Option<Value>) -> TestResponse {
+        self.client
+            .send(Self::request(method, path, TOKEN, body))
+            .await
+    }
+
+    async fn list(&self) -> TestResponse {
+        self.send("GET", "/api/v1/accounts", None).await
+    }
+
+    async fn create(&self, body: Value) -> TestResponse {
+        self.send("POST", "/api/v1/accounts", Some(body)).await
+    }
+
+    async fn update(&self, id: &str, body: Value) -> TestResponse {
+        self.send("PUT", &format!("/api/v1/accounts/{id}"), Some(body))
+            .await
+    }
+
+    async fn archive(&self, id: &str) -> TestResponse {
+        self.send("POST", &format!("/api/v1/accounts/{id}/archive"), None)
+            .await
+    }
+
+    /// Creates the account `body` describes, and answers its id.
+    async fn created(&self, body: Value) -> String {
+        let response = self.create(body).await;
+        assert_eq!(response.status, 201, "{}", response.json());
+        response.json()["data"]["id"].as_str().unwrap().to_owned()
+    }
+}
+
+fn use_cases(fakes: &Fakes) -> CapitalUseCases {
+    CapitalUseCases {
+        list_accounts: fakes.list_accounts(),
+        create_account: fakes.create_account(),
+        update_account: fakes.update_account(),
+        archive_account: fakes.archive_account(),
+    }
+}
+
+fn bank() -> Value {
+    json!({
+        "name": "Ahorros",
+        "kind": "bank",
+        "institution": "bancolombia",
+        "currency": "COP",
+        "balance": "1500000"
+    })
+}
+
+fn cash() -> Value {
+    json!({ "name": "Billetera", "kind": "cash", "institution": null, "currency": "USD", "balance": "0" })
+}
+
+/// `body` with `field` set to `value`.
+fn with(mut body: Value, field: &str, value: Value) -> Value {
+    body[field] = value;
+    body
+}
+
+fn assert_fields(response: &TestResponse, fields: &Value) {
+    assert_error(response, 422, "VALIDATION_FAILED");
+    assert_eq!(response.json()["error"]["fields"], *fields);
+}
+
+#[tokio::test]
+async fn a_create_answers_201_with_the_account_and_its_balance_as_a_string() {
+    let fixture = Fixture::new();
+
+    let response = fixture.create(bank()).await;
+
+    assert_eq!(response.status, 201);
+    let body = response.json();
+    assert_eq!(body["code"], 201);
+    let id = body["data"]["id"].as_str().unwrap();
+    assert_eq!(barras_kernel::parse_uuid(id).unwrap().get_version_num(), 7);
+    assert_eq!(
+        body["data"],
+        json!({
+            "id": id,
+            "name": "Ahorros",
+            "kind": "bank",
+            "institution": "bancolombia",
+            "currency": "COP",
+            "balance": "1500000.00"
+        })
+    );
+}
+
+#[tokio::test]
+async fn a_cash_account_answers_its_institution_as_null() {
+    let fixture = Fixture::new();
+
+    let response = fixture
+        .create(json!({ "name": "Billetera", "kind": "cash", "currency": "USD", "balance": "0" }))
+        .await;
+
+    assert_eq!(response.status, 201);
+    let data = &response.json()["data"];
+    assert_eq!(data["institution"], Value::Null);
+    assert!(data.as_object().unwrap().contains_key("institution"));
+    assert_eq!(data["balance"], "0.00");
+}
+
+#[tokio::test]
+async fn the_list_answers_the_active_accounts_of_the_person_alone() {
+    let fixture = Fixture::new();
+    let kept = fixture.created(bank()).await;
+    let archived = fixture.created(cash()).await;
+    assert_eq!(fixture.archive(&archived).await.status, 200);
+    let others = Fixture::request("POST", "/api/v1/accounts", OTHER_TOKEN, Some(bank()));
+    assert_eq!(fixture.client.send(others).await.status, 201);
+
+    let response = fixture.list().await;
+
+    assert_eq!(response.status, 200);
+    assert_eq!(
+        response.json()["data"],
+        json!({ "accounts": [{
+            "id": kept,
+            "name": "Ahorros",
+            "kind": "bank",
+            "institution": "bancolombia",
+            "currency": "COP",
+            "balance": "1500000.00"
+        }] })
+    );
+}
+
+#[tokio::test]
+async fn an_update_answers_the_account_with_its_kind_and_currency_kept() {
+    let fixture = Fixture::new();
+    let id = fixture.created(bank()).await;
+
+    let response = fixture
+        .update(
+            &id,
+            json!({ "name": "  Nómina ", "institution": "davivienda", "balance": "0.5" }),
+        )
+        .await;
+
+    assert_eq!(response.status, 200);
+    assert_eq!(
+        response.json()["data"],
+        json!({
+            "id": id,
+            "name": "Nómina",
+            "kind": "bank",
+            "institution": "davivienda",
+            "currency": "COP",
+            "balance": "0.50"
+        })
+    );
+}
+
+#[tokio::test]
+async fn an_archive_answers_200_with_no_data() {
+    let fixture = Fixture::new();
+    let id = fixture.created(cash()).await;
+
+    let response = fixture.archive(&id).await;
+
+    assert_eq!(response.status, 200);
+    assert_eq!(response.json()["data"], Value::Null);
+}
+
+#[tokio::test]
+async fn a_bank_without_an_institution_has_it_required_and_cash_with_one_not_valid() {
+    let fixture = Fixture::new();
+    let missing = json!({ "name": "Ahorros", "kind": "bank", "currency": "COP", "balance": "1" });
+    for body in [missing, with(bank(), "institution", Value::Null)] {
+        let response = fixture.create(body).await;
+
+        assert_fields(&response, &json!({ "institution": [IS_REQUIRED] }));
+    }
+
+    let response = fixture
+        .create(with(cash(), "institution", json!("bancolombia")))
+        .await;
+
+    assert_fields(&response, &json!({ "institution": [IS_NOT_VALID] }));
+}
+
+#[tokio::test]
+async fn each_field_of_a_create_that_breaks_its_rule_is_named_at_once() {
+    let fixture = Fixture::new();
+
+    let response = fixture
+        .create(json!({
+            "name": "a".repeat(65),
+            "kind": "savings",
+            "institution": "banco_de_marte",
+            "currency": "XYZ",
+            "balance": "-1.00"
+        }))
+        .await;
+
+    assert_fields(
+        &response,
+        &json!({
+            "balance": [IS_NOT_VALID],
+            "currency": [IS_NOT_ACCEPTED],
+            "institution": [IS_NOT_ACCEPTED],
+            "kind": [IS_NOT_ACCEPTED],
+            "name": [IS_NOT_VALID]
+        }),
+    );
+    let text = String::from_utf8_lossy(response.bytes()).into_owned();
+    for sent in ["savings", "banco_de_marte", "XYZ", "-1.00"] {
+        assert!(!text.contains(sent), "{sent}: {text}");
+    }
+}
+
+#[tokio::test]
+async fn a_name_and_a_balance_are_judged_by_their_rules() {
+    let fixture = Fixture::new();
+    for (field, value) in [
+        ("name", json!("")),
+        ("name", json!("   ")),
+        ("balance", json!("1.001")),
+        ("balance", json!("-0.01")),
+        ("balance", json!("-0")),
+        ("balance", json!("-0.00")),
+        ("balance", json!("1e3")),
+        ("balance", json!("")),
+    ] {
+        let response = fixture.create(with(bank(), field, value)).await;
+
+        assert_fields(&response, &json!({ field: [IS_NOT_VALID] }));
+    }
+    for balance in ["0", "0.00", "999999999999999999.99"] {
+        let response = fixture
+            .create(with(bank(), "balance", json!(balance)))
+            .await;
+
+        assert_eq!(response.status, 201, "{balance}");
+    }
+}
+
+#[tokio::test]
+async fn a_missing_field_is_required_and_an_unknown_one_is_malformed() {
+    let fixture = Fixture::new();
+    for field in ["name", "kind", "currency", "balance"] {
+        let mut body = bank();
+        body.as_object_mut().unwrap().remove(field);
+
+        let response = fixture.create(body).await;
+
+        assert_fields(&response, &json!({ field: [IS_REQUIRED] }));
+    }
+
+    let response = fixture.create(with(bank(), "color", json!("blue"))).await;
+    assert_error(&response, 400, "MALFORMED_REQUEST");
+    let id = fixture.created(bank()).await;
+    let response = fixture
+        .update(
+            &id,
+            json!({ "name": "A", "institution": "bbva", "balance": "1", "kind": "cash" }),
+        )
+        .await;
+    assert_error(&response, 400, "MALFORMED_REQUEST");
+}
+
+#[tokio::test]
+async fn each_field_of_an_update_that_breaks_its_rule_is_named_at_once() {
+    let fixture = Fixture::new();
+    let id = fixture.created(bank()).await;
+
+    let response = fixture
+        .update(
+            &id,
+            json!({ "name": "", "institution": "banco_de_marte", "balance": "1.001" }),
+        )
+        .await;
+
+    assert_fields(
+        &response,
+        &json!({
+            "balance": [IS_NOT_VALID],
+            "institution": [IS_NOT_ACCEPTED],
+            "name": [IS_NOT_VALID]
+        }),
+    );
+}
+
+#[tokio::test]
+async fn an_institution_that_does_not_fit_the_stored_kind_answers_its_own_code() {
+    let fixture = Fixture::new();
+    let bank_id = fixture.created(bank()).await;
+    let cash_id = fixture.created(cash()).await;
+
+    for (id, institution) in [(&cash_id, json!("bancolombia")), (&bank_id, Value::Null)] {
+        let response = fixture
+            .update(
+                id,
+                json!({ "name": "Cuenta", "institution": institution, "balance": "1" }),
+            )
+            .await;
+
+        assert_error(&response, 422, "INSTITUTION_NOT_ALLOWED");
+        assert_eq!(response.json()["error"].get("fields"), None);
+    }
+}
+
+#[tokio::test]
+async fn an_id_that_names_no_account_of_the_person_answers_not_found() {
+    let fixture = Fixture::new();
+    let others = Fixture::request("POST", "/api/v1/accounts", OTHER_TOKEN, Some(cash()));
+    let response = fixture.client.send(others).await;
+    let others_id = response.json()["data"]["id"].as_str().unwrap().to_owned();
+
+    for id in [UNKNOWN_ID, others_id.as_str()] {
+        let update = fixture
+            .update(
+                id,
+                json!({ "name": "Mía", "institution": null, "balance": "0" }),
+            )
+            .await;
+        let archive = fixture.archive(id).await;
+
+        assert_error(&update, 404, "ACCOUNT_NOT_FOUND");
+        assert_error(&archive, 404, "ACCOUNT_NOT_FOUND");
+    }
+}
+
+#[tokio::test]
+async fn an_account_past_the_limit_answers_a_conflict() {
+    let fixture = Fixture::new();
+    for _ in 0..ACCOUNT_LIMIT {
+        fixture.created(cash()).await;
+    }
+
+    let response = fixture.create(cash()).await;
+
+    assert_error(&response, 409, "ACCOUNT_LIMIT_REACHED");
+}
+
+#[tokio::test]
+async fn an_account_with_money_in_it_is_not_archived() {
+    let fixture = Fixture::new();
+    let id = fixture.created(bank()).await;
+
+    let response = fixture.archive(&id).await;
+
+    assert_error(&response, 409, "ACCOUNT_NOT_EMPTY");
+    assert_eq!(
+        fixture.list().await.json()["data"]["accounts"][0]["id"],
+        json!(id)
+    );
+}
+
+#[tokio::test]
+async fn every_route_answers_unavailable_while_the_store_is_down() {
+    let fixture = Fixture::new();
+    fixture.fakes.accounts.outage.set(true);
+    let update = json!({ "name": "Mía", "institution": null, "balance": "0" });
+
+    for response in [
+        fixture.list().await,
+        fixture.create(bank()).await,
+        fixture.update(UNKNOWN_ID, update).await,
+        fixture.archive(UNKNOWN_ID).await,
+    ] {
+        assert_error(&response, 503, "CAPITAL_UNAVAILABLE");
+    }
+}
+
+#[tokio::test]
+async fn a_path_whose_id_is_no_id_answers_route_not_found() {
+    let fixture = Fixture::new();
+    let upper = UNKNOWN_ID.to_uppercase();
+
+    for id in ["not-an-id", upper.as_str()] {
+        let response = fixture.archive(id).await;
+
+        assert_error(&response, 404, "ROUTE_NOT_FOUND");
+    }
+}
+
+#[tokio::test]
+async fn a_request_with_an_id_is_logged_and_counted_under_its_template() {
+    let fixture = Fixture::new();
+    let id = fixture.created(cash()).await;
+    let body = json!({ "name": "Mía", "institution": null, "balance": "0" });
+    let request = Fixture::request("PUT", &format!("/api/v1/accounts/{id}"), TOKEN, Some(body));
+
+    let (response, lines) = send_logged_json(&fixture.client, request).await;
+
+    assert_eq!(response.status, 200);
+    let finished: Vec<&Value> = lines
+        .iter()
+        .filter(|line| line["fields"]["message"] == "request finished")
+        .collect();
+    assert_eq!(finished.len(), 1, "{lines:?}");
+    assert_eq!(finished[0]["spans"][0]["path"], "/api/v1/accounts/{id}");
+    for line in &lines {
+        assert!(!line.to_string().contains(&id), "{line}");
+    }
+    let rendered = fixture.metrics.render().unwrap();
+    assert!(
+        rendered.contains(
+            r#"http_requests_total{method="PUT",path="/api/v1/accounts/{id}",status="200"} 1"#
+        ),
+        "{rendered}"
+    );
+    assert!(!rendered.contains(&id), "{rendered}");
+}
+
+/// The codes an operation lists, in order, its tag, and the statuses it documents.
+fn codes_and_statuses(document: &OpenApi, path: &str, method: HttpMethod) -> Value {
+    let operation = document.paths.get_path_operation(path, method).unwrap();
+    let extensions = operation.extensions.as_ref().unwrap();
+    let statuses: Vec<&String> = operation.responses.responses.keys().collect();
+    json!({
+        "codes": extensions.get("x-error-codes"),
+        "tag": operation.tags,
+        "statuses": statuses,
+    })
+}
+
+#[test]
+fn every_route_lists_its_codes_and_documents_their_statuses() {
+    let fixture = Fixture::new();
+    let document = fixture.app.openapi();
+    let expected = [
+        (
+            "/api/v1/accounts",
+            HttpMethod::Get,
+            json!([
+                "CAPITAL_UNAVAILABLE",
+                "PERMISSION_DENIED",
+                "TOKEN_EXPIRED",
+                "UNAUTHENTICATED"
+            ]),
+            json!(["200", "401", "403", "503"]),
+        ),
+        (
+            "/api/v1/accounts",
+            HttpMethod::Post,
+            json!([
+                "ACCOUNT_LIMIT_REACHED",
+                "CAPITAL_UNAVAILABLE",
+                "PERMISSION_DENIED",
+                "TOKEN_EXPIRED",
+                "UNAUTHENTICATED",
+                "VALIDATION_FAILED"
+            ]),
+            json!(["201", "401", "403", "409", "422", "503"]),
+        ),
+        (
+            "/api/v1/accounts/{id}",
+            HttpMethod::Put,
+            json!([
+                "ACCOUNT_NOT_FOUND",
+                "CAPITAL_UNAVAILABLE",
+                "INSTITUTION_NOT_ALLOWED",
+                "PERMISSION_DENIED",
+                "TOKEN_EXPIRED",
+                "UNAUTHENTICATED",
+                "VALIDATION_FAILED"
+            ]),
+            json!(["200", "401", "403", "404", "422", "503"]),
+        ),
+        (
+            "/api/v1/accounts/{id}/archive",
+            HttpMethod::Post,
+            json!([
+                "ACCOUNT_NOT_EMPTY",
+                "ACCOUNT_NOT_FOUND",
+                "CAPITAL_UNAVAILABLE",
+                "PERMISSION_DENIED",
+                "TOKEN_EXPIRED",
+                "UNAUTHENTICATED"
+            ]),
+            json!(["200", "401", "403", "404", "409", "503"]),
+        ),
+    ];
+
+    for (path, method, codes, statuses) in expected {
+        assert_eq!(
+            codes_and_statuses(document, path, method),
+            json!({ "codes": codes, "tag": ["capital"], "statuses": statuses }),
+            "{path}"
+        );
+    }
+    assert_eq!(metadata_problems(document), Vec::<String>::new());
+}
+
+#[test]
+fn the_id_of_a_path_is_documented_as_a_uuid() {
+    let fixture = Fixture::new();
+    let document = serde_json::to_value(fixture.app.openapi()).unwrap();
+
+    for (path, method) in [
+        ("/api/v1/accounts/{id}", "put"),
+        ("/api/v1/accounts/{id}/archive", "post"),
+    ] {
+        let parameters = &document["paths"][path][method]["parameters"];
+
+        assert_eq!(parameters[0]["name"], "id", "{path}");
+        assert_eq!(parameters[0]["in"], "path", "{path}");
+        assert_eq!(
+            parameters[0]["schema"],
+            json!({ "type": "string", "format": "uuid" }),
+            "{path}"
+        );
+    }
+}

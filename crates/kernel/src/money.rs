@@ -27,10 +27,19 @@ impl Money {
     /// Keeps the amount at two decimal places. An amount with more than two, or with more
     /// than 18 integer digits, is refused, never rounded.
     pub fn new(amount: Decimal, currency: Currency) -> Result<Self, KernelError> {
+        Ok(Self {
+            amount: Self::checked_amount(amount)?,
+            currency,
+        })
+    }
+
+    /// The amount alone, by the rule of `new`: for an amount kept apart from its currency, as an
+    /// account's balance is, whose currency never changes while the balance does.
+    pub fn checked_amount(amount: Decimal) -> Result<Decimal, KernelError> {
         if amount.scale() > DECIMAL_PLACES || !fits(amount) {
             return Err(KernelError::InvalidAmount);
         }
-        Ok(Self::normalised(amount, currency))
+        Ok(at_two_places(amount))
     }
 
     /// Reads the wire form of `parse_amount`, then the currency.
@@ -276,6 +285,22 @@ mod tests {
         }
         let largest = ten_to_the_18 - Decimal::new(1, 2);
         assert_eq!(Money::new(largest, Currency::COP).unwrap(), cop(LARGEST));
+    }
+
+    #[test]
+    fn checked_amount_keeps_the_amount_at_two_places_as_new_does() {
+        for (amount, printed) in [
+            (Decimal::new(15, 1), "1.50"),
+            (Decimal::new(-1234, 2), "-12.34"),
+            (-Decimal::new(0, 2), "0.00"),
+        ] {
+            let kept = Money::checked_amount(amount).unwrap();
+            assert_eq!(kept.to_string(), printed, "{amount}");
+        }
+        for amount in [Decimal::new(1, 3), Decimal::MAX] {
+            let error = Money::checked_amount(amount).unwrap_err();
+            assert_eq!(error.code(), "INVALID_AMOUNT", "{amount}");
+        }
     }
 
     #[test]

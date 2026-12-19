@@ -6,9 +6,10 @@ use garde::Validate;
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
-use super::{Refusals, currency_code};
+use super::currency_code;
 use crate::error::ApiError;
 use crate::extract::IS_NOT_VALID;
+use crate::refusals::Refusals;
 
 /// A person's monthly income: the net, and the gross when they give it. Every field `null` or
 /// left out skips the step; once any is sent, the currency and the net are required.

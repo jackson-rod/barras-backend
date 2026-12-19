@@ -11,7 +11,8 @@
 //! that implement the modules' persistence ports: identity's consents ([`ConsentRepository`]),
 //! accounts ([`AccountRepository`]), sessions ([`SessionRepository`]) and passkeys
 //! ([`PasskeyRepository`]); settings' settings ([`SettingsRepository`]) and onboarding
-//! ([`OnboardingRepository`]); and indicators' rates ([`RateRepository`]).
+//! ([`OnboardingRepository`]); capital's accounts ([`CapitalAccountRepository`]); and indicators'
+//! rates ([`RateRepository`]).
 //!
 //! Its SQL is checked at compile time against the metadata committed in `.sqlx/`, which `just
 //! db-prepare` rewrites and `just db-check` holds to the queries and the migrations.
@@ -21,6 +22,7 @@
 //! prints the password, and every failure it reports before a connection is made is a sentence
 //! of a fixed set ([`DatabaseUnavailable`]), never sqlx's text.
 
+mod capital;
 mod database_url;
 mod guard;
 mod identity;
@@ -33,6 +35,7 @@ mod seed;
 mod settings;
 mod unavailable;
 
+pub use capital::CapitalAccountRepository;
 pub use database_url::{DatabaseUrl, UrlProblem};
 pub use guard::NotLocal;
 pub use identity::{AccountRepository, ConsentRepository, PasskeyRepository, SessionRepository};

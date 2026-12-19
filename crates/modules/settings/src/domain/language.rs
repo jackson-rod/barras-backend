@@ -1,6 +1,6 @@
 //! `Language`: the language a person sets in the menu (BAR-96 spec §3.6, §3.7).
 
-use super::fixed_code::FixedCode;
+use barras_kernel::fixed_code::FixedCode;
 
 /// A language the app speaks. A person who sets none follows the phone's.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -22,8 +22,9 @@ impl FixedCode for Language {
 
 #[cfg(test)]
 mod tests {
+    use barras_kernel::fixed_code::assert_catalog;
+
     use super::*;
-    use crate::domain::fixed_code::tests::assert_catalog;
 
     #[test]
     fn its_codes_are_these_in_this_order() {

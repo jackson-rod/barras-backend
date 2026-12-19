@@ -1,6 +1,6 @@
 //! `Settings`: a person's settings, which each settings write answers.
 
-use barras_settings::domain::fixed_code::FixedCode;
+use barras_kernel::fixed_code::FixedCode;
 use barras_settings::domain::settings;
 use serde::Serialize;
 use utoipa::ToSchema;

@@ -1,0 +1,52 @@
+//! `AccountUpdate`: the body of `PUT /api/v1/accounts/{id}`.
+
+use barras_capital::application::UpdateAccountInput;
+use barras_capital::domain::account::AccountId;
+use barras_kernel::UserId;
+use garde::Validate;
+use serde::Deserialize;
+use utoipa::ToSchema;
+
+use super::{balance, institution, name};
+use crate::error::ApiError;
+use crate::refusals::Refusals;
+
+/// An account's new name, institution and balance. Its kind and its currency never change.
+// No `Debug`: it holds the name a person wrote.
+#[derive(Deserialize, Validate, ToSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct AccountUpdate {
+    /// 1 to 64 characters, counted once the white space at both ends is trimmed.
+    #[garde(skip)]
+    #[schema(min_length = 1, max_length = 64)]
+    name: String,
+    /// A code of `institutions` in `GET /api/v1/options`: required for every kind but cash,
+    /// and `null` or left out for cash.
+    #[garde(skip)]
+    institution: Option<String>,
+    /// 0 or more, as a decimal string with at most two places.
+    #[garde(skip)]
+    #[schema(pattern = r"^[0-9]{1,18}(\.[0-9]{1,2})?$")]
+    balance: String,
+}
+
+impl AccountUpdate {
+    pub(crate) fn into_input(
+        self,
+        user: UserId,
+        id: AccountId,
+    ) -> Result<UpdateAccountInput, ApiError> {
+        let mut refusals = Refusals::default();
+        let name = name(&mut refusals, &self.name);
+        let institution = institution(&mut refusals, self.institution);
+        let balance = balance(&mut refusals, &self.balance);
+        let ((name, institution), balance) = refusals.finish(name.zip(institution).zip(balance))?;
+        Ok(UpdateAccountInput {
+            user,
+            id,
+            name,
+            institution,
+            balance,
+        })
+    }
+}

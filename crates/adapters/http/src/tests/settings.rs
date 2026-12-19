@@ -5,12 +5,11 @@
 
 use std::sync::Arc;
 
-use barras_kernel::{Clock, Entitlements, FixedTokens, Principal, Role, UserId};
+use barras_kernel::fixed_code::FixedCode;
+use barras_kernel::{Clock, Entitlements, FixedTokens, Institution, Principal, Role, UserId};
 use barras_settings::application::ListOptions;
 use barras_settings::domain::crypto::Crypto;
 use barras_settings::domain::expense_kind::ExpenseKind;
-use barras_settings::domain::fixed_code::FixedCode;
-use barras_settings::domain::institution::Institution;
 use barras_settings::domain::picks::Goals;
 use barras_settings::testing::Fakes;
 use serde_json::{Value, json};

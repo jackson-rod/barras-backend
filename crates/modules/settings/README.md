@@ -89,16 +89,19 @@ on a `FixedClock` at the Unix epoch.
 
 ## Domain
 
-- The catalogs of fixed codes, each an enum that implements `FixedCode` (ADR-0042): `Crypto`,
-  `StockInterest`, `Institution`, `InstitutionGroup`, `ExpenseKind`, `BudgetPlan`, `Goal`,
-  `Language` and `Tour`. A code is public API, 1 to 32 characters of `a-z 0-9 _`, the first a
-  letter. `read` takes any code of a catalog, a retired one included, as a stored answer is read;
-  `choose` refuses a retired one too, as a save does; `offered` lists those not retired, in the
-  catalog's order. No code is retired yet.
-- `CURRENCIES`, COP, USD, EUR and VES, the currencies a person may show their money in, chosen
-  with `listed`; `DEFAULT_DISPLAY_CURRENCY`, USD, is shown until the person picks one. Their codes
-  are ISO 4217's, so they are a list, not a catalog. The list only chooses: a stored currency reads
-  with the kernel's `Currency::new`, so one the list lacks still reads.
+- The catalogs of fixed codes, each an enum that implements the kernel's `FixedCode` (ADR-0042):
+  `Crypto`, `StockInterest`, `ExpenseKind`, `BudgetPlan`, `Goal`, `Language` and `Tour`, and the
+  kernel's `Institution` and `InstitutionGroup`, which settings validates. A code is public API, 1
+  to 32 characters of `a-z 0-9 _`, the first a letter. The kernel's `fixed_code` reads them:
+  `read` takes any code of a catalog, a retired one included, as a stored answer is read; `choose`
+  refuses a retired one too, as a save does; `offered` lists those not retired, in the catalog's
+  order. No code is retired yet. Each catalog's test holds it to its codes with the kernel's
+  `assert_catalog`.
+- The kernel's `CURRENCIES`, COP, USD, EUR and VES, the currencies a person may show their money
+  in, chosen with its `listed`, which settings validates; `DEFAULT_DISPLAY_CURRENCY`, settings'
+  own, USD, is shown until the person picks one. Their codes are ISO 4217's, so they are a list,
+  not a catalog. The list only chooses: a stored currency reads with the kernel's `Currency::new`,
+  so one the list lacks still reads.
 - The answers to steps 2 to 7, `StepAnswer`: `Picks`, codes without repeats; `Goals`, one to
   four; `Income`, `FixedExpenses` and `PlanChoice`, whose split is a fixed plan's own or the
   person's, in shares of 5 from 0 to 60 that add up to 100. `PlanChoice::new` holds a save to a
@@ -131,7 +134,7 @@ It owns three ([schema](../../../docs/schema/barras-schema.md#settings)). The Po
   stores, so that every row the table takes reads.
 - `barras.currencies`: the currencies a person may pick, which a migration writes and the
   currencies of the two tables reference; no query reads it, and `int_settings` keeps it equal to
-  `CURRENCIES`.
+  the kernel's `CURRENCIES`.
 
 Each row of a person goes with their account (`ON DELETE CASCADE`).
 Locally, `seeds/20261213144851_demo_user.sql` gives the demo user a row in each of the first

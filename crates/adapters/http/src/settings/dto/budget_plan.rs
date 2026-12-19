@@ -1,16 +1,16 @@
 //! `OnboardingBudgetPlan`: onboarding's sixth step, how a person splits their money.
 
+use barras_kernel::fixed_code::FixedCode;
 use barras_settings::domain::budget_plan::BudgetPlan;
-use barras_settings::domain::fixed_code::FixedCode;
 use barras_settings::domain::plan_choice::{PlanChoice, PlanChoiceError, Shares};
 use barras_settings::domain::step::StepAnswer;
 use garde::Validate;
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
-use super::Refusals;
 use crate::error::ApiError;
 use crate::extract::{IS_NOT_VALID, IS_REQUIRED};
+use crate::refusals::Refusals;
 
 /// The plan a person picked. A fixed plan takes no shares, its split is the one `budgetPlans`
 /// of `GET /api/v1/options` gives; `custom` takes all three, each a multiple of 5 from 0 to 60,

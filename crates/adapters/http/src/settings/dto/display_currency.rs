@@ -6,8 +6,8 @@ use garde::Validate;
 use serde::Deserialize;
 use utoipa::ToSchema;
 
-use super::Refusals;
 use crate::error::ApiError;
+use crate::refusals::Refusals;
 
 /// The currency the app shows amounts in; `null` or left out goes back to USD.
 #[derive(Deserialize, Validate, ToSchema)]

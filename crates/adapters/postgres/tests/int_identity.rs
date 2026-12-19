@@ -387,11 +387,13 @@ async fn the_seeds_keep_a_demo_user_who_signed_up_before_they_ran() {
             .count(
                 "SELECT (SELECT count(*) FROM barras.users) \
                       + (SELECT count(*) FROM barras.user_settings) \
-                      + (SELECT count(*) FROM barras.financial_profiles)"
+                      + (SELECT count(*) FROM barras.financial_profiles) \
+                      + (SELECT count(*) FROM barras.accounts)"
             )
             .await,
         1,
-        "the account keeps no settings and no profile, and the seed makes no second user"
+        "the account keeps no settings, no profile and no money account, and the seed makes no \
+         second user"
     );
 }
 

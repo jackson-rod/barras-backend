@@ -4,9 +4,9 @@
 //! `created_at` and `updated_at` to it, and the conflict moves `updated_at` alone.
 
 use async_trait::async_trait;
+use barras_kernel::fixed_code::{self, FixedCode};
 use barras_kernel::{Currency, UserId};
 use barras_settings::domain::errors::SettingsError;
-use barras_settings::domain::fixed_code::{self, FixedCode};
 use barras_settings::domain::language::Language;
 use barras_settings::domain::progress::Progress;
 use barras_settings::domain::settings::Settings;

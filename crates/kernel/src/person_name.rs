@@ -4,11 +4,13 @@ use std::fmt;
 
 use thiserror::Error;
 
+use crate::written_name::{WrittenNameError, written_name};
+
 /// The most characters a name keeps, counted as Unicode scalar values.
 const MAX_LENGTH: usize = 50;
 
 /// The name a person gives in onboarding's first step: trimmed, 1 to 50 characters, none a
-/// forbidden character (`is_forbidden`). It is the name the app greets by, not a legal name, so
+/// forbidden character (`written_name`). It is the name the app greets by, not a legal name, so
 /// nothing else is checked. `Debug` hides it: a name is personal data, which no log carries.
 #[derive(Clone, PartialEq, Eq, Hash)]
 pub struct PersonName(String);
@@ -26,28 +28,14 @@ pub enum PersonNameError {
     ForbiddenCharacter,
 }
 
-/// Whether a name may not hold `c`. A control character or a line or paragraph separator, U+2028
-/// and U+2029, which `char::is_control` misses, would break the name across lines; a
-/// bidirectional embedding, override or isolate, U+202A to U+202E and U+2066 to U+2069, would show
-/// the name, and the text around it, reordered on another screen. The zero-width joiner and
-/// non-joiner, U+200D and U+200C, stay: Persian and Indic names and emoji need them.
-fn is_forbidden(c: char) -> bool {
-    c.is_control() || matches!(c, '\u{2028}'..='\u{202E}' | '\u{2066}'..='\u{2069}')
-}
-
 impl PersonName {
     /// Reads a name as a person typed it, and keeps it trimmed.
     pub fn parse(text: &str) -> Result<Self, PersonNameError> {
-        let text = text.trim();
-        if text.is_empty() {
-            return Err(PersonNameError::Empty);
-        }
-        if text.chars().count() > MAX_LENGTH {
-            return Err(PersonNameError::TooLong);
-        }
-        if text.chars().any(is_forbidden) {
-            return Err(PersonNameError::ForbiddenCharacter);
-        }
+        let text = written_name(text, MAX_LENGTH).map_err(|error| match error {
+            WrittenNameError::Empty => PersonNameError::Empty,
+            WrittenNameError::TooLong => PersonNameError::TooLong,
+            WrittenNameError::ForbiddenCharacter => PersonNameError::ForbiddenCharacter,
+        })?;
         Ok(Self(text.to_owned()))
     }
 

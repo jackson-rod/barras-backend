@@ -1,15 +1,15 @@
 //! `ListOptions`: every list a person picks from, for onboarding and the menu (BAR-96 spec §3.6,
 //! §3.14; BAR-19 plan S7, S11).
 
-use barras_kernel::Currency;
+use barras_kernel::currencies::CURRENCIES;
+use barras_kernel::fixed_code::offered;
+use barras_kernel::{Currency, Institution};
 
 use crate::domain::budget_plan::BudgetPlan;
 use crate::domain::crypto::Crypto;
-use crate::domain::currencies::{CURRENCIES, DEFAULT_DISPLAY_CURRENCY};
+use crate::domain::currencies::DEFAULT_DISPLAY_CURRENCY;
 use crate::domain::expense_kind::ExpenseKind;
-use crate::domain::fixed_code::offered;
 use crate::domain::goal::Goal;
-use crate::domain::institution::Institution;
 use crate::domain::language::Language;
 use crate::domain::stock_interest::StockInterest;
 use crate::domain::tour::Tour;
@@ -51,9 +51,9 @@ impl ListOptions {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use barras_kernel::fixed_code::FixedCode;
 
-    use crate::domain::fixed_code::FixedCode;
+    use super::*;
 
     fn codes<T: FixedCode>(items: &[T]) -> Vec<&'static str> {
         items.iter().map(|item| item.code()).collect()

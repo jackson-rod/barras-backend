@@ -18,6 +18,10 @@ pub enum Permission {
     SettingsRead,
     /// Changing the user's own onboarding and settings.
     SettingsWrite,
+    /// Reading the user's own capital: accounts, investments and the dashboard.
+    CapitalRead,
+    /// Changing the user's own capital.
+    CapitalWrite,
 }
 
 impl Permission {
@@ -26,6 +30,8 @@ impl Permission {
         Self::AccountWrite,
         Self::SettingsRead,
         Self::SettingsWrite,
+        Self::CapitalRead,
+        Self::CapitalWrite,
     ];
 
     /// The stable code of the permission, `<resource>:<action>` in lower case. It is public
@@ -36,6 +42,8 @@ impl Permission {
             Self::AccountWrite => "account:write",
             Self::SettingsRead => "settings:read",
             Self::SettingsWrite => "settings:write",
+            Self::CapitalRead => "capital:read",
+            Self::CapitalWrite => "capital:write",
         }
     }
 }
@@ -136,6 +144,8 @@ mod tests {
             Permission::AccountWrite => "account:write",
             Permission::SettingsRead => "settings:read",
             Permission::SettingsWrite => "settings:write",
+            Permission::CapitalRead => "capital:read",
+            Permission::CapitalWrite => "capital:write",
         }
     }
 
@@ -148,6 +158,8 @@ mod tests {
                 Permission::AccountWrite,
                 Permission::SettingsRead,
                 Permission::SettingsWrite,
+                Permission::CapitalRead,
+                Permission::CapitalWrite,
             ]
         );
         for permission in Permission::ALL {

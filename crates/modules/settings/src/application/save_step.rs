@@ -34,7 +34,7 @@ impl SaveStep {
 
 #[cfg(test)]
 mod tests {
-    use barras_kernel::{AppError, Currency};
+    use barras_kernel::{AppError, Currency, Institution};
     use rust_decimal::Decimal;
     use time::Duration;
 
@@ -47,7 +47,6 @@ mod tests {
     use crate::domain::fixed_expenses::FixedExpenses;
     use crate::domain::goal::Goal;
     use crate::domain::income::Income;
-    use crate::domain::institution::Institution;
     use crate::domain::onboarding::Onboarding;
     use crate::domain::picks::{Goals, Picks};
     use crate::domain::plan_choice::PlanChoice;

@@ -57,8 +57,10 @@ define_id!(
     UserId
 );
 
-/// The parser behind every id's `parse`. It is public only so that `define_id!` can reach
-/// it from another crate.
+/// Reads a UUID in the one spelling every id prints: 36 characters, hyphenated, lower case.
+/// Every id's `parse` reads with it, through the path `define_id!` reaches from another crate,
+/// and the crate exports it as `parse_uuid` for a reader that has no id's type yet, as a
+/// request path's does.
 pub fn parse_canonical(text: &str) -> Result<Uuid, KernelError> {
     Uuid::try_parse(text)
         .ok()
@@ -129,6 +131,21 @@ mod tests {
             "0193a5b87-c2e-7d4f-8a1b-3c5d7e9f0a1b",
         ] {
             let error = UserId::parse(text).unwrap_err();
+            assert_eq!(error.code(), "INVALID_ID", "{text:?}");
+        }
+    }
+
+    #[test]
+    fn parse_uuid_reads_the_spelling_every_id_prints_and_no_other() {
+        let uuid = crate::parse_uuid(CANONICAL).unwrap();
+        assert_eq!(uuid.to_string(), CANONICAL);
+        for text in [
+            "0193A5B8-7C2E-7D4F-8A1B-3C5D7E9F0A1B",
+            "0193a5b87c2e7d4f8a1b3c5d7e9f0a1b",
+            "{0193a5b8-7c2e-7d4f-8a1b-3c5d7e9f0a1b}",
+            "not-a-uuid",
+        ] {
+            let error = crate::parse_uuid(text).unwrap_err();
             assert_eq!(error.code(), "INVALID_ID", "{text:?}");
         }
     }

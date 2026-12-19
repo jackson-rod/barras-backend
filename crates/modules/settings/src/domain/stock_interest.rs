@@ -1,6 +1,6 @@
 //! `StockInterest`: a person's interest in stocks, onboarding's step 2 (BAR-96 spec §3.6).
 
-use super::fixed_code::FixedCode;
+use barras_kernel::fixed_code::FixedCode;
 
 /// How a person stands towards stocks.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -24,8 +24,9 @@ impl FixedCode for StockInterest {
 
 #[cfg(test)]
 mod tests {
+    use barras_kernel::fixed_code::assert_catalog;
+
     use super::*;
-    use crate::domain::fixed_code::tests::assert_catalog;
 
     #[test]
     fn its_codes_are_these_in_this_order() {

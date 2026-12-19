@@ -6,14 +6,19 @@ use workspace_hack as _;
 mod access;
 mod auth;
 mod clock;
+pub mod currencies;
 mod currency;
 mod entitlements;
 mod error;
+pub mod fixed_code;
 mod id;
+mod institution;
+mod institution_group;
 mod money;
 mod page;
 mod person_name;
 mod phone_number;
+mod written_name;
 
 pub use access::{AccessError, Permission, authorize};
 #[cfg(any(test, feature = "testing"))]
@@ -25,11 +30,14 @@ pub use clock::{BOGOTA, Clock, SystemClock, bogota_date};
 pub use currency::Currency;
 pub use entitlements::{Entitlements, Feature, Plan};
 pub use error::{AppError, ErrorKind, KernelError};
-pub use id::UserId;
+pub use id::{UserId, parse_canonical as parse_uuid};
+pub use institution::Institution;
+pub use institution_group::InstitutionGroup;
 pub use money::Money;
 pub use page::{Cursor, Page, PageLimit, PageRequest};
 pub use person_name::{PersonName, PersonNameError};
 pub use phone_number::{PhoneNumber, PhoneNumberError};
+pub use written_name::{WrittenNameError, written_name};
 
 /// What `define_id!` expands to in another crate. Not part of the public API.
 #[doc(hidden)]

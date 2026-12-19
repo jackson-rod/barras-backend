@@ -1,8 +1,8 @@
 //! `Institution`: the banks, wallets, exchanges and brokers a person uses, onboarding's step 3
 //! (BAR-96 spec §3.6).
 
-use super::fixed_code::FixedCode;
-use super::institution_group::InstitutionGroup;
+use crate::fixed_code::FixedCode;
+use crate::institution_group::InstitutionGroup;
 
 /// An institution a person uses. The wireframe's three groups are one list, since each item
 /// knows its group; `Other` stands for any institution the list lacks.
@@ -109,7 +109,7 @@ impl FixedCode for Institution {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::domain::fixed_code::tests::assert_catalog;
+    use crate::fixed_code::assert_catalog;
 
     #[test]
     fn its_codes_are_these_in_this_order() {
