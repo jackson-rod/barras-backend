@@ -434,7 +434,7 @@ async fn archive_investment(
 
 /// A page of an investment's movements, newest first.
 ///
-/// The movements of one instant come in the order they were recorded, the latest first.
+/// The movements of one instant come in the order of their ids, the highest first.
 #[utoipa::path(
     get,
     path = "/investments/{id}/movements",
@@ -491,6 +491,9 @@ async fn list_movements(
 ///
 /// The investment's figures follow from all its movements in the order of their dates, so one
 /// dated in the past counts where its date puts it. An investment holds at most 5,000 movements.
+///
+/// A movement sent twice is recorded twice: when no answer came, or a 503 did, read the
+/// investment's movements before sending it again.
 #[utoipa::path(
     post,
     path = "/investments/{id}/movements",
@@ -545,7 +548,10 @@ async fn record_movement(
 
 /// Deletes a movement of an investment.
 ///
-/// The investment's figures follow from the movements left.
+/// The investment's figures follow from the movements left. To replace a buy whose units were sold
+/// later, record the right one first, then delete the wrong one: without either, the sale would
+/// leave less than nothing. Movements of one instant count in the order of their ids, so a buy
+/// recorded after a sale, at the sale's own instant, counts after it.
 #[utoipa::path(
     delete,
     path = "/investments/{id}/movements/{movementId}",

@@ -4363,7 +4363,7 @@
     },
     "/api/v1/investments/{id}/movements": {
       "get": {
-        "description": "The movements of one instant come in the order they were recorded, the latest first.",
+        "description": "The movements of one instant come in the order of their ids, the highest first.",
         "operationId": "list_movements",
         "parameters": [
           {
@@ -4476,7 +4476,7 @@
         "x-plan-feature": "none"
       },
       "post": {
-        "description": "The investment's figures follow from all its movements in the order of their dates, so one\ndated in the past counts where its date puts it. An investment holds at most 5,000 movements.",
+        "description": "The investment's figures follow from all its movements in the order of their dates, so one\ndated in the past counts where its date puts it. An investment holds at most 5,000 movements.\n\nA movement sent twice is recorded twice: when no answer came, or a 503 did, read the\ninvestment's movements before sending it again.",
         "operationId": "record_movement",
         "parameters": [
           {
@@ -4595,7 +4595,7 @@
     },
     "/api/v1/investments/{id}/movements/{movementId}": {
       "delete": {
-        "description": "The investment's figures follow from the movements left.",
+        "description": "The investment's figures follow from the movements left. To replace a buy whose units were sold\nlater, record the right one first, then delete the wrong one: without either, the sale would\nleave less than nothing. Movements of one instant count in the order of their ids, so a buy\nrecorded after a sale, at the sale's own instant, counts after it.",
         "operationId": "delete_movement",
         "parameters": [
           {
