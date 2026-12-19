@@ -171,9 +171,16 @@ the input: `Name`'s is the kernel's `WrittenNameError`, `Balance`'s `BalanceErro
 
 ## Tables
 
-It owns one, `barras.accounts`, which the Postgres adapter reaches on the primary pool:
-one row per account, archived ones included, each with its person, going with their account. It
-reads no table of another module.
+It owns three, which the Postgres adapter reaches on the primary pool, and reads no table of
+another module:
+
+- `barras.accounts`: one row per account, archived ones included, each with its person, going with
+  their account.
+- `barras.investments`: one row per investment, archived ones included, each with its person, going
+  with their account. Its quantity, last price and value are those its movements give, written in
+  the transaction that records or deletes one (BAR-24 plan S6).
+- `barras.investment_movements`: one row per movement, with the figures of its kind and nulls for
+  the others, going with its investment and its person. An archived investment keeps its own.
 
 Locally, `seeds/20261218071731_demo_accounts.sql` gives the demo user three accounts: a bank
 account in COP, an exchange's balance in USD and cash in COP (BAR-22 spec §3.20).
