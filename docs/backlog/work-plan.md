@@ -31,6 +31,7 @@ Repository tags: BE backend, FE frontend, DOC docs, DS design, OWN the owner.
 | 106 | F-21 | Foundations | BE | Least privilege for the api and ingest database roles |
 | 107 | F-22 | Foundations | DOC | Record ADR-0039, ADR-0040 and ADR-0041 as accepted |
 | 108 | F-23 | Foundations | BE | A limit per person on the requests of the signed-in routes, reads and writes, with its own spec and ADR, before launch |
+| 109 | F-24 | Foundations | BE | Keep a dropped request from leaving a transaction open on its connection, by sqlx 0.9.1 |
 | 14 | A-01 | Sign up and sign in | DOC | Identity spec |
 | 15 | A-02 | Sign up and sign in | BE | Users, roles and permissions; sign-up and sign-in with an email code; data consent; token refresh; sign-out |
 | 16 | A-03 | Sign up and sign in | BE | Sign in with Apple and Google; account linking |
