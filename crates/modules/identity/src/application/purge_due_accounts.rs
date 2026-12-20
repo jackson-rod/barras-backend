@@ -1,6 +1,7 @@
 //! `PurgeDueAccounts`: the job's run, which warns each deletion a day ahead and deletes those due
 //! (BAR-112 plan S5, S6).
 
+use std::collections::HashSet;
 use std::ops::ControlFlow;
 use std::sync::Arc;
 
@@ -23,6 +24,9 @@ const PAGE: u16 = 50;
 const WARNINGS_TIME: Duration = Duration::minutes(4);
 const DELETIONS_TIME: Duration = Duration::minutes(8);
 
+/// A report keeps the errors of this many failed accounts, the first ones, for the job to log.
+const FAILURES_KEPT: usize = 10;
+
 /// Where a page ends in keyset order, the next page starting after it.
 type Cursor = Option<(OffsetDateTime, UserId)>;
 
@@ -41,8 +45,9 @@ pub struct PurgeDueAccountsInput<'a> {
 }
 
 /// How many accounts each step reached, and how each went. `deleted_unwarned` counts those of
-/// `deleted` that went at the end of their 7 days without a warning.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+/// `deleted` that went at the end of their 7 days without a warning; `not_due` counts those
+/// warned in this run too, which it passes over.
+#[derive(Debug, Default)]
 pub struct PurgeReport {
     pub warned: usize,
     pub not_warned: usize,
@@ -52,6 +57,10 @@ pub struct PurgeReport {
     pub not_due: usize,
     pub failed: usize,
     pub last_emails_failed: usize,
+    /// The errors of the marks and purges counted in `failed`, in their order, the first 10
+    /// (`FAILURES_KEPT`) alone, for the job to log with their sources. A mail's failure is not
+    /// among them: the mailer's bridge logs it.
+    pub failures: Vec<IdentityError>,
 }
 
 impl PurgeDueAccounts {
@@ -65,8 +74,15 @@ impl PurgeDueAccounts {
             clock: &*self.clock,
         };
         let mut report = PurgeReport::default();
-        if self.warn(&run, &mut report).await?.is_continue() {
-            self.delete(&run, &mut report).await?;
+        // Whom this run warned, their mark made or not: none of them goes in the same run, so
+        // that no warning's 24 hours are taken back minutes after it left.
+        let mut warned = HashSet::new();
+        if self
+            .warn(&run, &mut warned, &mut report)
+            .await?
+            .is_continue()
+        {
+            self.delete(&run, &warned, &mut report).await?;
         }
         Ok(report)
     }
@@ -74,6 +90,7 @@ impl PurgeDueAccounts {
     async fn warn(
         &self,
         run: &Run<'_>,
+        warned: &mut HashSet<UserId>,
         report: &mut PurgeReport,
     ) -> Result<ControlFlow<()>, IdentityError> {
         let mut after = None;
@@ -81,7 +98,7 @@ impl PurgeDueAccounts {
             let page = self.deletions.unwarned(after, PAGE).await?;
             for unwarned in &page {
                 match run.next(WARNINGS_TIME) {
-                    Next::Account(now) => self.warn_one(unwarned, now, report).await,
+                    Next::Account(now) => self.warn_one(unwarned, now, warned, report).await,
                     Next::EndStep => return Ok(ControlFlow::Continue(())),
                     Next::EndRun => return Ok(ControlFlow::Break(())),
                 }
@@ -99,6 +116,7 @@ impl PurgeDueAccounts {
         &self,
         unwarned: &UnwarnedDeletion,
         now: OffsetDateTime,
+        warned: &mut HashSet<UserId>,
         report: &mut PurgeReport,
     ) {
         let new_due_at = deletion::warned_due(unwarned.due_at, now);
@@ -107,26 +125,33 @@ impl PurgeDueAccounts {
             report.not_warned += 1;
             return;
         }
-        let warned = Warned {
+        warned.insert(unwarned.user);
+        let mark = Warned {
             user: unwarned.user,
             requested_at: unwarned.requested_at,
             due_at: unwarned.due_at,
             new_due_at,
             at: now,
         };
-        match self.deletions.mark_warned(warned).await {
+        match self.deletions.mark_warned(mark).await {
             Ok(true) => report.warned += 1,
             Ok(false) => report.not_warned += 1,
-            Err(_) => report.failed += 1,
+            Err(error) => report.fail(error),
         }
     }
 
-    async fn delete(&self, run: &Run<'_>, report: &mut PurgeReport) -> Result<(), IdentityError> {
+    async fn delete(
+        &self,
+        run: &Run<'_>,
+        warned: &HashSet<UserId>,
+        report: &mut PurgeReport,
+    ) -> Result<(), IdentityError> {
         let mut after = None;
         loop {
             let page = self.deletions.due(self.clock.now(), after, PAGE).await?;
             for due in &page {
                 match run.next(DELETIONS_TIME) {
+                    Next::Account(_) if warned.contains(&due.user) => report.not_due += 1,
                     Next::Account(now) => self.delete_one(due, now, report).await,
                     Next::EndStep | Next::EndRun => return Ok(()),
                 }
@@ -143,7 +168,7 @@ impl PurgeDueAccounts {
             Ok(Purge::Deleted { address, warned }) => (address, warned),
             Ok(Purge::Passed) => return report.passed += 1,
             Ok(Purge::NotDue) => return report.not_due += 1,
-            Err(_) => return report.failed += 1,
+            Err(error) => return report.fail(error),
         };
         // No await between the purge's answer and this line, so that only a process that stops
         // can lose it (BAR-112 plan S6).
@@ -156,6 +181,15 @@ impl PurgeDueAccounts {
         let email = IdentityEmail::deletion_completed(address);
         if self.mailer.send(email).await.is_err() {
             report.last_emails_failed += 1;
+        }
+    }
+}
+
+impl PurgeReport {
+    fn fail(&mut self, error: IdentityError) {
+        self.failed += 1;
+        if self.failures.len() < FAILURES_KEPT {
+            self.failures.push(error);
         }
     }
 }
@@ -200,6 +234,7 @@ fn next_page<T>(page: &[T], key: impl Fn(&T) -> (OffsetDateTime, UserId)) -> Cur
 #[cfg(test)]
 mod tests {
     use std::collections::HashSet;
+    use std::error::Error;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     use barras_kernel::AppError;
@@ -209,23 +244,74 @@ mod tests {
     use crate::domain::consent::ConsentVersion;
     use crate::domain::deletion::{DeletionTiming, PendingDeletion, UNWARNED_GRACE};
     use crate::domain::email_address::EmailAddress;
-    use crate::testing::{FIRST_CONSENT, Fakes};
+    use crate::testing::{FIRST_CONSENT, FailedWrite, Fakes};
+
+    const UNAVAILABLE: &str = IdentityError::UNAVAILABLE;
 
     fn never() -> bool {
         false
     }
 
-    async fn run(fakes: &Fakes) -> Result<PurgeReport, &'static str> {
+    async fn run(fakes: &Fakes) -> Result<Counted, &'static str> {
         run_until(fakes, &never).await
     }
 
     async fn run_until(
         fakes: &Fakes,
         stopped: &(dyn Fn() -> bool + Sync),
-    ) -> Result<PurgeReport, &'static str> {
+    ) -> Result<Counted, &'static str> {
+        let report = execute(fakes, stopped).await;
+        report.map(Counted::from).map_err(|error| error.code())
+    }
+
+    async fn execute(
+        fakes: &Fakes,
+        stopped: &(dyn Fn() -> bool + Sync),
+    ) -> Result<PurgeReport, IdentityError> {
         let input = PurgeDueAccountsInput { stopped };
-        let report = fakes.purge_due_accounts().execute(input).await;
-        report.map_err(|error| error.code())
+        fakes.purge_due_accounts().execute(input).await
+    }
+
+    /// A report as the tests compare it: `IdentityError` has no `PartialEq`, so each failure is
+    /// its code.
+    #[derive(Debug, Default, PartialEq)]
+    struct Counted {
+        warned: usize,
+        not_warned: usize,
+        deleted: usize,
+        deleted_unwarned: usize,
+        passed: usize,
+        not_due: usize,
+        failed: usize,
+        last_emails_failed: usize,
+        failures: Vec<&'static str>,
+    }
+
+    impl From<PurgeReport> for Counted {
+        fn from(report: PurgeReport) -> Self {
+            let PurgeReport {
+                warned,
+                not_warned,
+                deleted,
+                deleted_unwarned,
+                passed,
+                not_due,
+                failed,
+                last_emails_failed,
+                failures,
+            } = report;
+            Self {
+                warned,
+                not_warned,
+                deleted,
+                deleted_unwarned,
+                passed,
+                not_due,
+                failed,
+                last_emails_failed,
+                failures: failures.iter().map(AppError::code).collect(),
+            }
+        }
     }
 
     fn address(name: &str) -> EmailAddress {
@@ -276,8 +362,8 @@ mod tests {
         deleted.collect()
     }
 
-    fn report(fill: impl FnOnce(&mut PurgeReport)) -> PurgeReport {
-        let mut report = PurgeReport::default();
+    fn report(fill: impl FnOnce(&mut Counted)) -> Counted {
+        let mut report = Counted::default();
         fill(&mut report);
         report
     }
@@ -290,11 +376,7 @@ mod tests {
         let due_at = asked_at + Duration::days(30);
 
         assert_eq!(run(&fakes).await, Ok(report(|r| r.warned = 1)));
-        assert_eq!(
-            run(&fakes).await,
-            Ok(PurgeReport::default()),
-            "the second run"
-        );
+        assert_eq!(run(&fakes).await, Ok(Counted::default()), "the second run");
 
         assert_eq!(fakes.deletion_mailer.sent(), vec![warning("ana", due_at)]);
         let warned = PendingDeletion {
@@ -404,11 +486,12 @@ mod tests {
         let ana = ask(&fakes, "ana", DeletionTiming::In30Days).await;
         fakes.clock.advance(Duration::minutes(1));
         let bea = ask(&fakes, "bea", DeletionTiming::In30Days).await;
-        fakes.database.fail_writes_of(ana);
+        fakes.database.fail_next_write_of(ana);
 
         let counted = report(|r| {
             r.warned = 1;
             r.failed = 1;
+            r.failures = vec![UNAVAILABLE];
         });
         assert_eq!(run(&fakes).await, Ok(counted));
 
@@ -422,11 +505,12 @@ mod tests {
         let ana = ask_warned(&fakes, "ana").await;
         let bea = ask_warned(&fakes, "bea").await;
         fakes.clock.advance(Duration::hours(24));
-        fakes.database.fail_writes_of(ana);
+        fakes.database.fail_next_write_of(ana);
 
         let counted = report(|r| {
             r.deleted = 1;
             r.failed = 1;
+            r.failures = vec![UNAVAILABLE];
         });
         assert_eq!(run(&fakes).await, Ok(counted));
 
@@ -539,11 +623,12 @@ mod tests {
     async fn every_page_of_warnings_is_read_and_each_warned_once_past_a_failure() {
         let fakes = Fakes::default();
         let users = people(&fakes, 51, DeletionTiming::In30Days).await;
-        fakes.database.fail_writes_of(users[0]);
+        fakes.database.fail_next_write_of(users[0]);
 
         let counted = report(|r| {
             r.warned = 50;
             r.failed = 1;
+            r.failures = vec![UNAVAILABLE];
         });
         assert_eq!(run(&fakes).await, Ok(counted));
 
@@ -560,14 +645,64 @@ mod tests {
             fakes.database.warn_deletion(*user, fakes.clock.now());
         }
         fakes.clock.advance(Duration::days(2));
-        fakes.database.fail_writes_of(users[0]);
+        fakes.database.fail_next_write_of(users[0]);
 
         let counted = report(|r| {
             r.deleted = 50;
             r.failed = 1;
+            r.failures = vec![UNAVAILABLE];
         });
         assert_eq!(run(&fakes).await, Ok(counted));
         assert_eq!(deleted(&fakes), users[1..].to_vec());
+    }
+
+    #[tokio::test]
+    async fn a_deletion_warned_in_a_run_is_not_deleted_in_it_even_when_its_mark_fails() {
+        let fakes = Fakes::default();
+        let asked_at = fakes.clock.now();
+        let ana = ask(&fakes, "ana", DeletionTiming::In24Hours).await;
+        let grace_over = asked_at + UNWARNED_GRACE;
+        fakes.clock.set(grace_over);
+        fakes.database.fail_next_write_of(ana);
+
+        let kept = report(|r| {
+            r.not_due = 1;
+            r.failed = 1;
+            r.failures = vec![UNAVAILABLE];
+        });
+        assert_eq!(run(&fakes).await, Ok(kept));
+
+        let promised = grace_over + Duration::hours(24);
+        let sent = fakes.deletion_mailer.sent();
+        assert_eq!(sent, vec![warning("ana", promised)], "no last email");
+        assert_eq!(pending(&fakes, ana).unwrap().warned_at, None);
+        assert_eq!(deleted(&fakes), vec![]);
+    }
+
+    /// The user whose write the fake failed behind `error`.
+    fn failed_user(error: &IdentityError) -> Option<UserId> {
+        let failed = error.source()?.downcast_ref::<FailedWrite>()?;
+        Some(failed.0)
+    }
+
+    #[tokio::test]
+    async fn a_run_keeps_the_first_10_failures_in_their_order_and_counts_them_all() {
+        let fakes = Fakes::default();
+        let users = people(&fakes, 12, DeletionTiming::In24Hours).await;
+        for user in &users {
+            fakes.database.warn_deletion(*user, fakes.clock.now());
+            fakes.database.fail_next_write_of(*user);
+        }
+        fakes.clock.advance(Duration::days(2));
+
+        let report = execute(&fakes, &never).await.unwrap();
+
+        assert_eq!(report.failed, 12);
+        let failed: Vec<Option<UserId>> = report.failures.iter().map(failed_user).collect();
+        let first: Vec<Option<UserId>> = users[..10].iter().copied().map(Some).collect();
+        assert_eq!(failed, first);
+        let codes = Counted::from(report).failures;
+        assert_eq!(codes, vec![UNAVAILABLE; 10]);
     }
 
     #[tokio::test]

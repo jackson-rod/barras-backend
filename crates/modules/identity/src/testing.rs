@@ -365,10 +365,16 @@ impl Rows {
     }
 }
 
+/// The cause of a job's write that a test made fail, which names its user, so that a test tells
+/// which write an error came from.
+#[derive(Debug, Error)]
+#[error("the fake failed a write")]
+pub struct FailedWrite(pub UserId);
+
 /// What a test makes the job meet when it comes to write about a user.
 #[derive(Debug, Default)]
 struct JobScript {
-    /// Users whose writes fail, as a transaction that fails does.
+    /// Users whose next write fails, as a transaction that fails does.
     failing: HashSet<UserId>,
     /// Users someone else holds, whom a purge passes over.
     held: HashSet<UserId>,
@@ -390,8 +396,8 @@ impl JobScript {
             }
             None => {}
         }
-        if self.failing.contains(&user) {
-            return Err(IdentityError::Unavailable(down()));
+        if self.failing.remove(&user) {
+            return Err(IdentityError::Unavailable(Box::new(FailedWrite(user))));
         }
         Ok(())
     }
@@ -430,8 +436,8 @@ pub struct FakeDatabase {
 }
 
 impl FakeDatabase {
-    /// Makes the job's writes about `user` fail, as a transaction that fails does.
-    pub fn fail_writes_of(&self, user: UserId) {
+    /// Makes the job's next write about `user` fail, as a transaction that fails does.
+    pub fn fail_next_write_of(&self, user: UserId) {
         lock(&self.script).failing.insert(user);
     }
 
