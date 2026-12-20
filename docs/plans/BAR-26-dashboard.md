@@ -60,6 +60,15 @@ It adds one route and one schema family to `openapi.json`. `apps/api` takes `bar
 
 The whole transaction: p50 3.2 ms, p95 10.1 ms, p99 12.1 ms, none failed. This is the database alone, on loopback, with pgbench's wait for its schedule included: not the route's time, and with a tenth of the people of the load test. The rates' statement was not in it.
 
+Then at the load test's full size (S8), with the rates' statement added and 60 seconds a run, about 11,900 transactions each, none failed:
+
+| Run | p50 | p95 | p99 | Slowest |
+| --- | --- | --- | --- | --- |
+| Right after the fill | 3.4 ms | 8.3 ms | 43.9 ms | 223 ms |
+| The next one | 3.2 ms | 7.1 ms | 8.4 ms | 25 ms |
+
+Both are far under the 80 ms and 200 ms of the route, so §3.11 stands.
+
 **S2. Four statements, one moment.** The spec allows four (`:228`). Three would join snapshots or activity to the holdings and repeat rows, to save about 0.2 ms, so they stay four. They run in one transaction, opened with sqlx's `Pool::begin_with("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY")`, so a movement recorded meanwhile cannot show in the activity and not in the total.
 
 ```sql
@@ -103,7 +112,7 @@ The first is the list of active accounts, as `CapitalAccountRepository` reads it
 
 **S7. Two futures at once, without a runtime.** A module may not take tokio's runtime nor `futures`. A private function of `get_dashboard.rs`, `both`, polls the two reads with `std::future::poll_fn`, as `crates/bootstrap/src/shutdown.rs:96` does. Both always finish; when both fail, the answer is the store's error.
 
-**S8. The load test's data.** The sizes are the spec's (`:267`): 10,000 people, each with 10 accounts and 20 investments of 50 movements, and 400 days of rates and snapshots. It is written in SQL through the testkit's `PostgresContainer::psql`, with the day as a parameter. Each person has five pairs of class and currency: bank in COP and USD, crypto in USD, stocks in COP and USD. Rows go in by date, not by person, as the jobs and the people write them: one person's rows lie scattered, which is the slow case. Extrapolated from the spike's 1,000 people: 20 million snapshot rows (3.0 GB) and 10 million movements (2.8 GB), so about 6 GB, filled in about 3 minutes on the development machine. Not yet run at that size.
+**S8. The load test's data.** The sizes are the spec's (`:267`): 10,000 people, each with 10 accounts and 20 investments of 50 movements, and 400 days of rates and snapshots. It is written in SQL through the testkit's `PostgresContainer::psql`, with the day as a parameter. Each person has five pairs of class and currency: bank in COP and USD, crypto in USD, stocks in COP and USD. Rows go in by date, not by person, as the jobs and the people write them: one person's rows lie scattered, which is the slow case. Run at that size on the development machine: 20 million snapshot rows (2.3 GB) and 10 million movements (3.1 GB), about 5.5 GB in all, filled in 6 minutes while the machine also compiled.
 
 **S9. The load test's run.**
 
