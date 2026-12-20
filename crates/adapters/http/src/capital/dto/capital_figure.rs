@@ -8,8 +8,8 @@ use barras_kernel::fixed_code::FixedCode;
 use serde::Serialize;
 use utoipa::ToSchema;
 
-/// The person's capital in one currency. Each figure is converted and rounded by itself, so they
-/// may miss their total by a cent.
+/// The person's capital in one currency. The classes add up to the total. Each holding is converted
+/// and rounded by itself, so the holdings of a class may differ from it by some cents.
 // No `Debug`: it holds what a person owns, as each schema of this file does.
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
@@ -27,7 +27,8 @@ pub(crate) struct CapitalFigure {
 }
 
 /// How much a figure changed since the end of an earlier day, with what was bought and sold in
-/// between. A period is `null` when nothing is known of its day.
+/// between. A period is `null` when nothing is known of its day, and when that day has no rate for
+/// this currency or for one that counts in the figure now or counted in it then.
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct CapitalChange {

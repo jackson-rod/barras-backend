@@ -142,7 +142,8 @@ pub fn capital_routes(use_cases: CapitalUseCases) -> ApiRouter {
 
 /// Everything Home shows of the signed-in person's capital, in one request.
 ///
-/// A person who holds nothing gets every figure at `0.00`, every change `null` and empty lists.
+/// A person who has never held anything gets every figure at `0.00`, every change `null` and empty
+/// lists.
 #[utoipa::path(
     get,
     path = "/dashboard",

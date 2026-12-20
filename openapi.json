@@ -212,7 +212,7 @@
         "type": "object"
       },
       "CapitalChange": {
-        "description": "How much a figure changed since the end of an earlier day, with what was bought and sold in\nbetween. A period is `null` when nothing is known of its day.",
+        "description": "How much a figure changed since the end of an earlier day, with what was bought and sold in\nbetween. A period is `null` when nothing is known of its day, and when that day has no rate for\nthis currency or for one that counts in the figure now or counted in it then.",
         "properties": {
           "oneDay": {
             "oneOf": [
@@ -251,7 +251,7 @@
         "type": "object"
       },
       "CapitalFigure": {
-        "description": "The person's capital in one currency. Each figure is converted and rounded by itself, so they\nmay miss their total by a cent.",
+        "description": "The person's capital in one currency. The classes add up to the total. Each holding is converted\nand rounded by itself, so the holdings of a class may differ from it by some cents.",
         "properties": {
           "change": {
             "$ref": "#/components/schemas/CapitalChange"
@@ -4492,7 +4492,7 @@
     },
     "/api/v1/dashboard": {
       "get": {
-        "description": "A person who holds nothing gets every figure at `0.00`, every change `null` and empty lists.",
+        "description": "A person who has never held anything gets every figure at `0.00`, every change `null` and empty\nlists.",
         "operationId": "get_dashboard",
         "responses": {
           "200": {

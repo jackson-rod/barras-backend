@@ -96,9 +96,12 @@ impl DayCapital {
     }
 }
 
-/// The sums whose currency has a rate.
+/// The sums that count: those whose currency has a rate. One of 0, as an empty account's, is worth
+/// 0 at any rate, so it is left out, and the day it is compared with needs no rate for it.
 fn rated(held: &[ClassSum], rates: &DayRates) -> Vec<ClassSum> {
-    let rated = held.iter().filter(|sum| rates.has(sum.currency));
+    let rated = held
+        .iter()
+        .filter(|sum| sum.amount != Figure::ZERO && rates.has(sum.currency));
     rated.copied().collect()
 }
 
@@ -408,6 +411,26 @@ mod tests {
             changes(&today, then),
             [(COP, None), (USD, None), (VES, None)]
         );
+    }
+
+    #[test]
+    fn nothing_held_of_a_currency_needs_no_rate_that_day() {
+        let pesos = sum(AssetClass::Bank, COP, "3.00");
+        let empty = sum(AssetClass::Bank, VES, "0.00");
+        let that_day = || rates(&[(USD, "4000")]);
+        let today = DayCapital::today(&[pesos, empty], rates(&[(VES, "40")]));
+        // Empty now, then, or both days.
+        for held in [&[pesos][..], &[pesos, empty]] {
+            let then = today.baseline(held, that_day());
+            assert_eq!(
+                changes(&today, then),
+                [(COP, some("0.00")), (VES, None)],
+                "{held:?}"
+            );
+        }
+        // A day whose accounts were all empty is known all the same.
+        let then = today.baseline(&[empty], that_day());
+        assert_eq!(changes(&today, then), [(COP, some("3.00")), (VES, None)]);
     }
 
     #[test]

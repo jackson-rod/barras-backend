@@ -307,6 +307,20 @@ async fn each_period_compares_with_its_own_day_at_that_days_rates() {
 }
 
 #[tokio::test]
+async fn the_day_is_bogotas_after_midnight_in_utc() {
+    let fakes = Fakes::default();
+    // Ten at night of `TODAY` in Bogotá.
+    fakes.clock.set(datetime!(2026-12-18 03:00 UTC));
+    let user = UserId::generate();
+    open(&fakes, bank(user, 300)).await;
+    held(&fakes, user, 1, (AssetClass::Bank, COP, "2.00"));
+
+    let home = dashboard(&fakes, user).await;
+    assert_eq!(home.day, TODAY);
+    assert_eq!(totals(&home), [line(COP, "3.00, 1.00 (50.00), -, -")]);
+}
+
+#[tokio::test]
 async fn a_day_without_a_snapshot_has_no_change() {
     let fakes = at_noon();
     let user = UserId::generate();

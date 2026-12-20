@@ -37,7 +37,7 @@ It adds one route and one schema family to `openapi.json`. `apps/api` takes `bar
 
 **R2. An activity's `amount` is `null` when `quantity × unit price` passes 10^18.** A trade is accepted by the value it leaves, so one trade can be out of range while the holding is fine. Failing the request would lock the person out of Home.
 
-**R3. A display currency with no rate on the baseline day has no change that period.** The spec says it of a currency the person holds (`:172`). The currency shown needs a rate too: without it, its figures of that day cannot be computed. Only that currency's change is `null`; the others keep theirs.
+**R3. A display currency with no rate on the baseline day has no change that period.** The spec says it of a currency the person holds (`:172`). The currency shown needs a rate too: without it, its figures of that day cannot be computed. Only that currency's change is `null`; the others keep theirs. A currency held at 0, as an empty account's, needs no rate on either day: 0 is worth 0 at any, so it blanks no change.
 
 **R4. Holdings that tie are ordered by id.** The spec orders by class, then by value in COP (`:224`). Those whose currency has no rate go last in their class, and ties go by id, so that two requests give one order.
 
@@ -248,6 +248,6 @@ The change of each investment's price is not asserted there: the seeded movement
 - **One person can still ask for Home without limit.** *Held by:* the index, which leaves no slow person to build; a limit on reads does not exist yet.
 - **The nightly run does not exist until the default branch holds the workflow** (S10). *Held by:* nothing but the runs by hand until then.
 - **GitHub's machine may be too small or too noisy.** *Held by:* the workflow prints its limits, and a failure is read twice (§3.17, `:269`).
-- **A holding's figures may not add up to its class by a cent.** Each is rounded apart, while a class is rounded once per currency (§3.8). *Held by:* the `README.md` says so, so that the app never adds them up.
+- **The figures of a class's holdings may miss it by some cents.** Each is rounded apart, while a class is rounded once per currency (§3.8). *Held by:* the `README.md` says so, so that the app never adds them up.
 - **Between midnight and 00:05 the 1-day change is `null`**, and so is any change against a day the job missed (§3.9). *Held by:* the spec's own call; BAR-27 shows it as missing, not as 0.
 - **A wrong rate shows as a wrong total.** *Held by:* the checks of BAR-21 when it stores one; the dashboard adds none.
