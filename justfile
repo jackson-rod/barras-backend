@@ -1,7 +1,8 @@
 set shell := ["bash", "-euo", "pipefail", "-c"]
 
 # The driver connects to the address in PGHOSTADDR whatever host its URL names. barras-api and
-# barras-ingest refuse to run with it; sqlx-cli does not, so no recipe gets it (BAR-109 spec §3.4).
+# barras-ingest refuse to run with it; sqlx-cli does not, so no recipe takes it from the shell that
+# calls just, nor does a just that a recipe runs, as db-status does (BAR-109 spec §3.4).
 unexport PGHOSTADDR
 
 default:

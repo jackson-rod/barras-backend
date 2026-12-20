@@ -74,6 +74,6 @@ async fn a_write_dropped_wherever_it_waits_never_takes_the_next_one_with_it() {
             break;
         }
     }
-    // The opening, the write's statement and the `COMMIT` each wait at least once.
-    assert!(waits > 3, "the write finished at wait {waits}");
+    // The opening, the three statements and the `COMMIT` each wait at least once.
+    assert!(waits > 5, "the write finished at wait {waits}");
 }

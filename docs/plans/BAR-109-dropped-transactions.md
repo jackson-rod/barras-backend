@@ -29,7 +29,7 @@ The spec says what and why; this plan says in which order, with which tests, and
 ## Task 4: `PGHOSTADDR` is refused (spec 3.4)
 
 1. Tests first:
-   - `apps/api/tests/e2e_process.rs` and `apps/ingest/tests/e2e_process.rs`: with `PGHOSTADDR` set to an address, the binary exits 1, names each of its database variables and `PGHOSTADDR`, never the address, and logs nothing, so it never listened; with it empty, the binary listens.
+   - `apps/api/tests/e2e_process.rs` and `apps/ingest/tests/e2e_process.rs`: with `PGHOSTADDR` set to an address, the binary exits 1, names each of its database variables and `PGHOSTADDR`, never the address, and logs nothing, so it never listened. In `barras-api`'s alone, with it empty or not an address, the binary listens.
    - `apps/api/tests/e2e_database_commands.rs`: `migrate`, `seed` and `reset` are refused the same way, and a listener at the address the URL names receives no connection.
    - `database_url.rs`: the sentence of the new variant.
 2. `UrlProblem::AddressInEnvironment`, and in `DatabaseUrl::parse` the question to sqlx, through options that hold a fixed host and user (refinement 1).
