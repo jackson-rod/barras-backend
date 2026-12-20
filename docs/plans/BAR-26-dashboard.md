@@ -123,7 +123,7 @@ The first is the list of active accounts, as `CapitalAccountRepository` reads it
 - After that count, it asks once for the largest person, 50 accounts and 50 investments with the longest names, with `Accept-Encoding: gzip`, and fails over 64 KB. An estimate gives 22 to 40 KB.
 - The client is the HTTP adapter's, behind `testing`: an app may not take `hyper`. Today's `fetch` (`crates/adapters/http/src/testing/fetch.rs:21`) sends no header and opens a connection per call. A `HttpClient` beside it takes a `TestRequest` and keeps its connections, and `fetch` becomes a call to it.
 
-**S10. The machine.** The first runs are by hand on the development machine, and their figures go in the pull request. The nightly run is on GitHub's `ubuntu-latest`, which prints its disk and memory first; whether 6 GB of data fit beside a release build is read from its first run. **It will not run until the workflow is on the repository's default branch.** That is `main`, which holds the first commit alone, so the nightly load smoke of BAR-5 has not run either. The kickoff asked the owner to make `develop` the default (`docs/plans/2026-11-15-bar-1-bar-2-foundations-kickoff.md:50`). Until then, the spec's «holds its budget in the nightly load test» (`:407`) rests on the runs by hand. It starts at 06:17 UTC, two hours after the load smoke and clear of 05:00 UTC, Bogotá's midnight.
+**S10. The machine.** The first runs are by hand on the development machine, and their figures go in the pull request. The nightly run is on GitHub's `ubuntu-latest`, which prints its disk and memory first; whether 6 GB of data fit beside a release build is read from its first run. **It will not run until the workflow is on the repository's default branch.** That was `main`, which holds the first commit alone, so the nightly load smoke of BAR-5 had not run either; the owner made `develop` the default on 2026-12-19, as the kickoff asked (`docs/plans/2026-11-15-bar-1-bar-2-foundations-kickoff.md:50`). Until this ticket is merged there, the spec's «holds its budget in the nightly load test» (`:407`) rests on the runs by hand. It starts at 06:17 UTC, two hours after the load smoke and clear of 05:00 UTC, Bogotá's midnight.
 
 **S11. The seeded person's figures are known.** The e2e test seeds a container, reads the last snapshot's day from the table, and only then starts the app, with its fixed clock at noon in Bogotá of the next day, so midnight cannot break it. `App::start` of `e2e_capital` takes the present time today; it gets a variant that takes the time. Computed apart, in Python with exact fractions, from the seeds of BAR-25:
 
@@ -240,14 +240,14 @@ The change of each investment's price is not asserted there: the seeded movement
 | A read replica's lag: a person who saves a movement could see the old total | Both database URLs are the same today, so one pool serves both | Whoever adds the replica |
 | The age of a rate in the payload | The spec leaves it out (§11, `:468`) | A later stage |
 | A cache of the day's rates | Nothing measured asks for it | If the load test misses |
-| A limit on how often a person reads | Every signed-in route needs it, not this one alone; the limit planned so far is on writes | BAR-108, to be widened to reads if the owner agrees |
+| A limit on how often a person reads | Every signed-in route needs it, not this one alone; the limit planned until then was on writes | BAR-108, which the owner widened to reads on 2026-12-19 |
 | The budget on a deployed stage | This test guards the code, not the machine it will run on | L-02 (`docs/backlog/work-plan.md:88`) |
 
 ## Merge Danger
 
 - **The budget is an estimate until Task 6.** The database's part is measured, with a tenth of the people. *Held by:* the measure at full size before any code, and the full run before the branch is pushed.
 - **One person can still ask for Home without limit.** *Held by:* the index, which leaves no slow person to build; a limit on reads does not exist yet.
-- **The nightly run does not exist until the default branch holds the workflow** (S10). *Held by:* nothing but the runs by hand until then.
+- **The nightly run does not exist until `develop`, the default branch, holds the workflow** (S10). *Held by:* nothing but the runs by hand until then.
 - **GitHub's machine may be too small or too noisy.** *Held by:* the workflow prints its limits, and a failure is read twice (§3.17, `:269`).
 - **The figures of a class's holdings may miss it by some cents.** Each is rounded apart, while a class is rounded once per currency (§3.8). *Held by:* the `README.md` says so, so that the app never adds them up.
 - **Between midnight and 00:05 the 1-day change is `null`**, and so is any change against a day the job missed (§3.9). *Held by:* the spec's own call; BAR-27 shows it as missing, not as 0.
