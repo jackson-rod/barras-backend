@@ -13,6 +13,8 @@
 //! - fixtures: the files of the repository ([`repository_file`]), the variables of an env file
 //!   such as `.env.example` ([`env_file`]), a folder of seed files that a test writes
 //!   ([`SeedFolder`]) and a port of this machine where nothing listens ([`closed_port`]);
+//! - a future dropped at one of its waits ([`dropped_at_wait`]), as a request's is when its app
+//!   closes the connection;
 //! - the process helper ([`process`]): a workspace binary started with a clean environment,
 //!   stopped with SIGTERM, and what it printed;
 //! - a websocket client ([`WebSocketClient`]) for the realtime gateway's tests and the load
@@ -31,6 +33,7 @@ mod authority;
 mod closed_port;
 mod compose;
 mod container;
+mod dropped_at_wait;
 mod env_file;
 mod mailpit;
 mod postgres;
@@ -45,6 +48,7 @@ mod websocket;
 
 pub use authority::{ServerCertificate, TestAuthority};
 pub use closed_port::closed_port;
+pub use dropped_at_wait::dropped_at_wait;
 pub use env_file::env_file;
 pub use mailpit::MailpitContainer;
 pub use postgres::{LoopbackRelay, PostgresContainer};

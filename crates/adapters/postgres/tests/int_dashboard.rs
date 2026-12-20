@@ -5,10 +5,7 @@
 //! an outage.
 #![allow(clippy::unwrap_used, clippy::expect_used)] // an integration test: a step that fails must fail the test
 
-use std::future::poll_fn;
 use std::num::NonZeroU32;
-use std::pin::pin;
-use std::task::Poll;
 
 use barras_adapter_postgres::{
     CapitalAccountRepository, CapitalDashboardRepository, CapitalInvestmentRepository, DatabaseUrl,
@@ -31,7 +28,7 @@ use barras_capital::domain::quantity::{Quantity, UnitPrice};
 use barras_capital::ports::{AccountStore, DashboardStore, InvestmentStore};
 use barras_kernel::fixed_code::FixedCode;
 use barras_kernel::{AppError, Currency, Institution, UserId};
-use barras_testkit::{PostgresContainer, closed_port};
+use barras_testkit::{PostgresContainer, closed_port, dropped_at_wait};
 use rust_decimal::Decimal;
 use sqlx::{Connection, PgConnection};
 use time::macros::date;
@@ -213,24 +210,6 @@ fn under_id(n: u128, of: Movement) -> Movement {
         0x0191_0000_0000_7000_8000_0000_0000_0000 + n,
     ));
     Movement::new(id, of.kind(), of.occurred_at(), of.figures()).unwrap()
-}
-
-/// Polls `future` each time it asks to be, and drops it at its `wait`-th wait, the first being 1;
-/// whether it finished before.
-async fn dropped_at_wait(wait: usize, future: impl Future) -> bool {
-    let mut future = pin!(future);
-    let mut waited = 0;
-    poll_fn(|context| {
-        if future.as_mut().poll(context).is_ready() {
-            return Poll::Ready(true);
-        }
-        waited += 1;
-        if waited == wait {
-            return Poll::Ready(false);
-        }
-        Poll::Pending
-    })
-    .await
 }
 
 fn prices(

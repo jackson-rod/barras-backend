@@ -1,13 +1,16 @@
 //! The fixtures that need no container: a folder of seed files that a test writes, a port of this
-//! machine where nothing listens, and a certificate authority of the test's own.
+//! machine where nothing listens, a certificate authority of the test's own, and a future dropped
+//! at one of its waits.
 #![allow(clippy::unwrap_used, clippy::expect_used)] // an integration test: a step that fails must fail the test
 
+use std::cell::Cell;
 use std::fs;
 use std::io;
 use std::net::{Ipv4Addr, TcpStream};
 use std::path::Path;
 
-use barras_testkit::{SeedFolder, TestAuthority, closed_port};
+use barras_testkit::{SeedFolder, TestAuthority, closed_port, dropped_at_wait};
+use tokio::task::yield_now;
 
 const CERTIFICATE: &str = "-----BEGIN CERTIFICATE-----";
 const PRIVATE_KEY: &str = "-----BEGIN PRIVATE KEY-----";
@@ -94,5 +97,26 @@ fn a_server_certificate_comes_with_its_private_key() {
     ] {
         assert!(server.certificate_pem().starts_with(CERTIFICATE));
         assert!(server.key_pem().starts_with(PRIVATE_KEY));
+    }
+}
+
+#[tokio::test]
+async fn a_future_is_dropped_at_the_wait_asked_for_unless_it_finishes_before() {
+    let reached = Cell::new("nothing");
+    let waits_twice = async || {
+        reached.set("the first wait");
+        yield_now().await;
+        reached.set("the second wait");
+        yield_now().await;
+        reached.set("the end");
+    };
+
+    for (wait, finishes, reaches) in [
+        (1, false, "the first wait"),
+        (2, false, "the second wait"),
+        (3, true, "the end"),
+    ] {
+        assert_eq!(dropped_at_wait(wait, waits_twice()).await, finishes);
+        assert_eq!(reached.get(), reaches);
     }
 }
