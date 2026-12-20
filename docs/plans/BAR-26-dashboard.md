@@ -219,7 +219,7 @@ The change of each investment's price is not asserted there: the seeded movement
 - Create: `apps/api/examples/load_dashboard.rs`, `.github/workflows/load-dashboard.yml` (as `load-smoke.yml`: read-only, no secret, the same pinned actions, at 06:17 UTC).
 - Modify: `crates/adapters/http/src/testing/fetch.rs` (`HttpClient`), `justfile`.
 
-**Tests:** `HttpClient` sends its headers and uses one connection for two requests; a silent server still fails at 30 seconds. The example is seen to fail with a wrong key, with a budget of 5 ms and with a payload limit of 1 KB, before it is believed when it passes.
+**Tests:** `HttpClient` sends its headers and uses one connection for two requests; a silent server still fails at 30 seconds. The example is seen to fail with a wrong key, with a database made 100 ms slower and with a payload limit of 1 KB, before it is believed when it passes. A budget of 5 ms, the first idea, is one the node holds with a few people in the database.
 
 **Commit:** `test(BAR-26): hold the dashboard to its budget`
 

@@ -5,5 +5,5 @@
 mod fetch;
 mod test_client;
 
-pub use fetch::fetch;
+pub use fetch::{HttpClient, fetch};
 pub use test_client::{TestClient, TestRequest, TestResponse};
