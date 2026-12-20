@@ -38,14 +38,16 @@ use barras_identity::domain::passkey::{
 use barras_identity::domain::provider::Provider;
 use barras_identity::domain::provider_identity::ProviderIdentity;
 use barras_identity::domain::refresh_token::RefreshToken;
-use barras_identity::domain::session::{SessionId, SessionLifetimes};
+use barras_identity::domain::session::SessionLifetimes;
 use barras_identity::domain::sign_in::IssuedToken;
 use barras_identity::ports::{
     AccessTokenIssuer, AccountStore, Attempt, CeremonyStore, CodeChallenges, CodeMailer,
     ConsentCatalog, Digester, IdTokenVerifier, NonceStore, PasskeyStore, PasskeyVerifier,
     QueuePlace, Rotated, SecretSource, SessionStore, SignInLimits, SignedUpOrIn,
 };
-use barras_kernel::{Clock, Entitlements, PersonName, PhoneNumber, Role, SystemClock, UserId};
+use barras_kernel::{
+    Clock, Entitlements, PersonName, PhoneNumber, Role, SessionId, SystemClock, UserId,
+};
 use time::{Duration, OffsetDateTime};
 
 /// Every port identity's use cases take, and the clock they read.

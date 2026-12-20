@@ -1,8 +1,8 @@
-use barras_identity::domain::session::SessionId;
 use barras_identity::domain::sign_in::{ACCESS_TOKEN_LIFETIME, IssuedToken};
 use barras_identity::ports::AccessTokenIssuer;
 use barras_kernel::{
-    AccessTokenVerifier, AppError as _, AuthError, Entitlements, Plan, Principal, Role, UserId,
+    AccessTokenVerifier, AppError as _, AuthError, Entitlements, Plan, Principal, Role, SessionId,
+    UserId,
 };
 use base64::Engine as _;
 use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
@@ -88,10 +88,19 @@ fn a_token_verifies_as_the_principal_it_was_issued_for() {
     let keys = TestKeys::generate();
     let tokens = tokens(&keys);
     let user = UserId::generate();
+    let session = SessionId::generate();
     let plan_end = now() + Duration::days(7);
-    let entitlements = Entitlements::new(Plan::Pro, Some(plan_end));
 
-    let issued = issue(&tokens, user, entitlements);
+    let issued = tokens
+        .issue(
+            user,
+            session,
+            Role::Trader,
+            Entitlements::new(Plan::Pro, Some(plan_end)),
+            signed_in_at(),
+            now(),
+        )
+        .expect("a token");
 
     assert_eq!(
         issued.expires_at,
@@ -102,6 +111,7 @@ fn a_token_verifies_as_the_principal_it_was_issued_for() {
         principal,
         Ok(Principal {
             user_id: user,
+            session_id: session,
             role: Role::Trader,
             entitlements: Entitlements::new(Plan::Pro, Some(whole_second(plan_end))),
             expires_at: issued.expires_at,
@@ -233,6 +243,13 @@ fn a_token_whose_claims_name_nothing_known_is_invalid() {
 
     for claims in [
         with(claims(), "sub", json!("not-a-user-id")),
+        with(claims(), "sid", json!("not-a-session-id")),
+        // A UUID, but not in the one spelling an id has.
+        with(
+            claims(),
+            "sid",
+            json!("0193A5B8-7C2E-7D4F-8A1B-3C5D7E9F0A1B"),
+        ),
         with(claims(), "role", json!("admin")),
         with(claims(), "plan", json!("lite")),
         with(claims(), "plan", json!("GOLD")),

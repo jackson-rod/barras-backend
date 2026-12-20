@@ -1,7 +1,7 @@
 //! `AccountStore`, where accounts live, and where a sign-in starts its session.
 
 use async_trait::async_trait;
-use barras_kernel::{PersonName, PhoneNumber, UserId};
+use barras_kernel::{PersonName, PhoneNumber, SessionId, UserId};
 use time::OffsetDateTime;
 
 use crate::domain::account::Account;
@@ -10,7 +10,6 @@ use crate::domain::digests::TokenHash;
 use crate::domain::email_address::EmailAddress;
 use crate::domain::errors::IdentityError;
 use crate::domain::provider_identity::ProviderIdentity;
-use crate::domain::session::SessionId;
 
 /// What a sign-in's one step answers.
 #[derive(Debug, Clone, PartialEq, Eq)]

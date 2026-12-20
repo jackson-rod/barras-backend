@@ -69,10 +69,9 @@ pub fn decide(state: &RefreshState, lifetimes: SessionLifetimes, now: OffsetDate
 
 #[cfg(test)]
 mod tests {
-    use barras_kernel::UserId;
+    use barras_kernel::{SessionId, UserId};
 
     use super::*;
-    use crate::domain::session::SessionId;
 
     fn at(seconds: i64) -> OffsetDateTime {
         OffsetDateTime::from_unix_timestamp(1_800_000_000 + seconds).unwrap()

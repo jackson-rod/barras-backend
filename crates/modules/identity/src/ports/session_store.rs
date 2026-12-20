@@ -1,12 +1,13 @@
 //! `SessionStore`, where sessions and their refresh tokens live.
 
 use async_trait::async_trait;
+use barras_kernel::SessionId;
 use time::OffsetDateTime;
 
 use crate::domain::account::Account;
 use crate::domain::digests::TokenHash;
 use crate::domain::errors::IdentityError;
-use crate::domain::session::{SessionId, SessionLifetimes};
+use crate::domain::session::SessionLifetimes;
 
 /// A rotation that went through: the session it kept alive, when it started, and its account as
 /// it stands.

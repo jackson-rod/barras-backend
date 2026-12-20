@@ -6,7 +6,9 @@
 use std::sync::Arc;
 
 use barras_kernel::fixed_code::FixedCode;
-use barras_kernel::{Clock, Entitlements, FixedTokens, Institution, Principal, Role, UserId};
+use barras_kernel::{
+    Clock, Entitlements, FixedTokens, Institution, Principal, Role, SessionId, UserId,
+};
 use barras_settings::application::ListOptions;
 use barras_settings::domain::crypto::Crypto;
 use barras_settings::domain::expense_kind::ExpenseKind;
@@ -75,6 +77,7 @@ impl Fixture {
         let user = UserId::generate();
         let principal = Principal {
             user_id: user,
+            session_id: SessionId::parse("0193a5b8-7c2e-7d4f-8a1b-000000000001").unwrap(),
             role: Role::Trader,
             entitlements: Entitlements::lite(),
             expires_at: fakes.clock.now() + time::Duration::minutes(15),

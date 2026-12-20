@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use async_trait::async_trait;
-use barras_kernel::{Entitlements, FixedClock, FixedTokens, Principal, Role, UserId};
+use barras_kernel::{Entitlements, FixedClock, FixedTokens, Principal, Role, SessionId, UserId};
 use prometheus::{Registry, TextEncoder};
 use thiserror::Error;
 use time::OffsetDateTime;
@@ -30,6 +30,11 @@ pub(crate) const ALICE_LATER: &str = "later-token-of-alice";
 pub(crate) const BOB: &str = "token-of-bob";
 /// A token of Alice that has already expired.
 pub(crate) const ALICE_EXPIRED: &str = "expired-token-of-alice";
+
+/// The session every token of Alice names: a refresh keeps it.
+const ALICE_SESSION: &str = "0193a5b8-7c2e-7d4f-8a1b-000000000001";
+/// The session Bob's token names.
+const BOB_SESSION: &str = "0193a5b8-7c2e-7d4f-8a1b-000000000002";
 
 pub(crate) const ALICE_EXPIRES_IN: Duration = Duration::from_secs(15 * 60);
 pub(crate) const ALICE_LATER_EXPIRES_IN: Duration = Duration::from_secs(30 * 60);
@@ -62,22 +67,29 @@ impl Users {
     /// first token expiring at `alice_expires_in` from [`now`].
     pub(crate) fn verifier(&self, alice_expires_in: Duration) -> FixedTokens {
         FixedTokens::new()
-            .with(ALICE, principal(self.alice, after(alice_expires_in)))
+            .with(
+                ALICE,
+                principal(self.alice, ALICE_SESSION, after(alice_expires_in)),
+            )
             .with(
                 ALICE_LATER,
-                principal(self.alice, after(ALICE_LATER_EXPIRES_IN)),
+                principal(self.alice, ALICE_SESSION, after(ALICE_LATER_EXPIRES_IN)),
             )
-            .with(BOB, principal(self.bob, after(ALICE_LATER_EXPIRES_IN)))
+            .with(
+                BOB,
+                principal(self.bob, BOB_SESSION, after(ALICE_LATER_EXPIRES_IN)),
+            )
             .with(
                 ALICE_EXPIRED,
-                principal(self.alice, now() - time::Duration::SECOND),
+                principal(self.alice, ALICE_SESSION, now() - time::Duration::SECOND),
             )
     }
 }
 
-fn principal(user_id: UserId, expires_at: OffsetDateTime) -> Principal {
+fn principal(user_id: UserId, session: &str, expires_at: OffsetDateTime) -> Principal {
     Principal {
         user_id,
+        session_id: SessionId::parse(session).unwrap(),
         role: Role::Trader,
         entitlements: Entitlements::lite(),
         expires_at,

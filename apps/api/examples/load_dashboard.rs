@@ -47,9 +47,8 @@ use barras_bootstrap::{
     AppEnv, LogLevel, ShutdownSignal, build_runtime, init_logging, install_panic_hook,
     report_failure, report_usage, with_sources,
 };
-use barras_identity::domain::session::SessionId;
 use barras_identity::ports::AccessTokenIssuer;
-use barras_kernel::{Entitlements, Role, SystemClock, UserId, bogota_date};
+use barras_kernel::{Entitlements, Role, SessionId, SystemClock, UserId, bogota_date};
 use barras_testkit::PostgresContainer;
 use barras_testkit::process::{BinaryCommand, RunningBinary, address_in, describe, is_listening};
 use serde_json::Value;

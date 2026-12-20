@@ -30,10 +30,11 @@ use barras_identity::domain::passkey::{
     CredentialId, PasskeyOptions, RegistrationAnswer, SignInAnswer,
 };
 use barras_identity::domain::provider::Provider;
-use barras_identity::domain::session::SessionId;
 use barras_identity::ports::Digester;
 use barras_identity::testing::FakeMailer;
-use barras_kernel::{Clock, Entitlements, FixedClock, FixedTokens, Principal, Role, UserId};
+use barras_kernel::{
+    Clock, Entitlements, FixedClock, FixedTokens, Principal, Role, SessionId, UserId,
+};
 use barras_testkit::process::{
     address_in, describe, is_listening, text as printed, with_example_values,
 };
@@ -1299,6 +1300,7 @@ async fn while_identity_is_offline_the_passkey_routes_answer_503() {
     let now = OffsetDateTime::now_utc();
     let principal = Principal {
         user_id: user,
+        session_id: SessionId::parse("0193a5b8-7c2e-7d4f-8a1b-000000000001").unwrap(),
         role: Role::Trader,
         entitlements: Entitlements::lite(),
         expires_at: now + Duration::hours(1),

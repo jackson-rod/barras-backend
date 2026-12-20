@@ -58,7 +58,7 @@ use barras_bootstrap::{
     AppEnv, LogLevel, ShutdownSignal, build_runtime, init_logging, install_panic_hook,
     report_failure, report_usage, with_sources,
 };
-use barras_kernel::{Entitlements, FixedTokens, Principal, Role, UserId};
+use barras_kernel::{Entitlements, FixedTokens, Principal, Role, SessionId, UserId};
 use barras_testkit::process::{BinaryCommand, RunningBinary, address_in, describe, is_listening};
 use barras_testkit::{Close, ConnectError, Received, ValkeyContainer, WebSocketClient};
 use serde_json::{Value, json};
@@ -164,6 +164,12 @@ fn user_of(index: usize) -> UserId {
         .expect("an index below 2^48 makes a UUID")
 }
 
+/// The session the token of user `index` names.
+fn session_of(index: usize) -> SessionId {
+    SessionId::parse(&format!("00000000-0000-7000-9000-{index:012x}"))
+        .expect("an index below 2^48 makes a UUID")
+}
+
 /// The token of user `index`, which the node's verifier knows.
 fn token_of(index: usize) -> String {
     format!("load-smoke-{index}")
@@ -188,6 +194,7 @@ fn tokens(users: usize) -> FixedTokens {
     (0..users).fold(FixedTokens::new(), |tokens, index| {
         let principal = Principal {
             user_id: user_of(index),
+            session_id: session_of(index),
             role: Role::Trader,
             entitlements: Entitlements::lite(),
             expires_at,

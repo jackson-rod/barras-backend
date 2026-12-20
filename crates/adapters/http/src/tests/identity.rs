@@ -13,7 +13,7 @@ use barras_identity::domain::rotation::GRACE;
 use barras_identity::domain::sign_in::SignedIn;
 use barras_identity::testing::{Fakes, Limit, PEER, credential};
 use barras_kernel::{
-    Clock, Entitlements, FixedTokens, PersonName, PhoneNumber, Principal, Role, UserId,
+    Clock, Entitlements, FixedTokens, PersonName, PhoneNumber, Principal, Role, SessionId, UserId,
 };
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
@@ -70,6 +70,7 @@ impl Fixture {
         let signed_in = fakes.sign_in(&address()).await.unwrap();
         let principal = Principal {
             user_id: signed_in.user.id,
+            session_id: SessionId::parse("0193a5b8-7c2e-7d4f-8a1b-000000000001").unwrap(),
             role: Role::Trader,
             entitlements: Entitlements::lite(),
             expires_at: fakes.clock.now() + time::Duration::minutes(15),

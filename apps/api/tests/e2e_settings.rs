@@ -20,7 +20,7 @@ use barras_api::{Dependencies, IdentityCrypto, IdentityPorts, SettingsPorts, bui
 use barras_identity::domain::email_address::EmailAddress;
 use barras_identity::domain::provider::Provider;
 use barras_identity::testing::FakeMailer;
-use barras_kernel::{Entitlements, FixedClock, FixedTokens, Principal, Role, UserId};
+use barras_kernel::{Entitlements, FixedClock, FixedTokens, Principal, Role, SessionId, UserId};
 use barras_testkit::{PostgresContainer, ValkeyContainer};
 use serde_json::{Value, json};
 use time::{Duration, OffsetDateTime};
@@ -546,6 +546,7 @@ fn offline_app() -> TestClient {
     let now = OffsetDateTime::now_utc();
     let principal = Principal {
         user_id: UserId::generate(),
+        session_id: SessionId::parse("0193a5b8-7c2e-7d4f-8a1b-000000000001").unwrap(),
         role: Role::Trader,
         entitlements: Entitlements::lite(),
         expires_at: now + Duration::minutes(15),

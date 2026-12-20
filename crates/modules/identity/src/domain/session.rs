@@ -1,12 +1,7 @@
 //! `Session`: one sign-in on one device, and how long it lives (BAR-14 spec §3.5).
 
-use barras_kernel::{UserId, define_id};
+use barras_kernel::{SessionId, UserId};
 use time::{Duration, OffsetDateTime};
-
-define_id!(
-    /// Identifies a session.
-    SessionId
-);
 
 /// How long a session lives.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -22,9 +22,8 @@ use barras_adapter_crypto::{AccessTokenKeys, AccessTokens};
 use barras_adapter_http::{ProxyHops, bind};
 use barras_adapter_redis::{EventId, EventLog, Tick, UserEvent, Valkey, ValkeyUrl};
 use barras_api::{Dependencies, RunError, build_app, serve};
-use barras_identity::domain::session::SessionId;
 use barras_identity::ports::AccessTokenIssuer;
-use barras_kernel::{Entitlements, FixedTokens, Principal, Role, UserId};
+use barras_kernel::{Entitlements, FixedTokens, Principal, Role, SessionId, UserId};
 use barras_testkit::process::{
     RunningBinary, address_in, describe, is_listening, json_lines, text, with_example_values,
 };
@@ -80,6 +79,7 @@ impl Node {
     async fn start_behind(valkey: &Valkey, user: UserId, hops: ProxyHops) -> Self {
         let principal = Principal {
             user_id: user,
+            session_id: SessionId::parse("0193a5b8-7c2e-7d4f-8a1b-000000000001").unwrap(),
             role: Role::Trader,
             entitlements: Entitlements::lite(),
             expires_at: OffsetDateTime::now_utc() + time::Duration::hours(1),

@@ -339,7 +339,7 @@ mod tests {
     use axum::extract::State;
     use axum::http::Request;
     use axum::routing::{MethodRouter, get};
-    use barras_kernel::{Entitlements, Plan, Role, UserId};
+    use barras_kernel::{Entitlements, Plan, Role, SessionId, UserId};
     use serde::Serialize;
     use serde_json::{Value, json};
     use tower::ServiceExt;
@@ -660,6 +660,7 @@ mod tests {
     fn trader_on(entitlements: Entitlements) -> Principal {
         Principal {
             user_id: UserId::generate(),
+            session_id: SessionId::parse("0193a5b8-7c2e-7d4f-8a1b-000000000001").unwrap(),
             role: Role::Trader,
             entitlements,
             expires_at: OffsetDateTime::UNIX_EPOCH + time::Duration::days(1),

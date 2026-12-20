@@ -14,7 +14,7 @@ use std::sync::Arc;
 
 use barras_capital::domain::limits::ACCOUNT_LIMIT;
 use barras_capital::testing::Fakes;
-use barras_kernel::{Clock, Entitlements, FixedTokens, Principal, Role, UserId};
+use barras_kernel::{Clock, Entitlements, FixedTokens, Principal, Role, SessionId, UserId};
 use serde_json::{Value, json};
 use time::macros::datetime;
 use time::{Duration, OffsetDateTime};
@@ -30,6 +30,10 @@ const TOKEN: &str = "token-of-the-fixture";
 
 /// The token of another person, whose accounts the fixture's person never reaches.
 const OTHER_TOKEN: &str = "token-of-another-person";
+
+/// The sessions the two tokens name.
+const SESSION: &str = "0193a5b8-7c2e-7d4f-8a1b-000000000001";
+const OTHER_SESSION: &str = "0193a5b8-7c2e-7d4f-8a1b-000000000002";
 
 /// An id that names no account.
 const UNKNOWN_ID: &str = "0193a5b8-7c2e-7d4f-8a1b-3c5d7e9f0a1b";
@@ -56,16 +60,17 @@ impl Fixture {
         let fakes = Fakes::default();
         fakes.clock.set(NOW);
         let user = UserId::generate();
-        let principal = |user_id| Principal {
+        let principal = |user_id, session: &str| Principal {
             user_id,
+            session_id: SessionId::parse(session).unwrap(),
             role: Role::Trader,
             entitlements: Entitlements::lite(),
             expires_at: fakes.clock.now() + Duration::minutes(15),
             signed_in_at: None,
         };
         let tokens = FixedTokens::new()
-            .with(TOKEN, principal(user))
-            .with(OTHER_TOKEN, principal(UserId::generate()));
+            .with(TOKEN, principal(user, SESSION))
+            .with(OTHER_TOKEN, principal(UserId::generate(), OTHER_SESSION));
         let clock: Arc<dyn Clock> = fakes.clock.clone();
         let metrics = fixture_metrics();
         let app = HttpApp::builder(metrics.clone())

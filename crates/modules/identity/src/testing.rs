@@ -11,7 +11,9 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use async_trait::async_trait;
-use barras_kernel::{Clock, Entitlements, FixedClock, PersonName, PhoneNumber, Role, UserId};
+use barras_kernel::{
+    Clock, Entitlements, FixedClock, PersonName, PhoneNumber, Role, SessionId, UserId,
+};
 use thiserror::Error;
 use time::{Duration, OffsetDateTime};
 
@@ -40,7 +42,7 @@ use crate::domain::provider::Provider;
 use crate::domain::provider_identity::ProviderIdentity;
 use crate::domain::refresh_token::RefreshToken;
 use crate::domain::rotation::{self, PresentedToken, RefreshState, Rotation};
-use crate::domain::session::{Session, SessionId, SessionLifetimes};
+use crate::domain::session::{Session, SessionLifetimes};
 use crate::domain::sign_in::{ACCESS_TOKEN_LIFETIME, IssuedToken, Me, SignedIn};
 use crate::ports::{
     AccessTokenIssuer, AccountStore, Attempt, CeremonyStore, CodeChallenges, CodeMailer,
