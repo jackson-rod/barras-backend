@@ -1,0 +1,285 @@
+//! Home of `barras-api` (BAR-26 plan, task 4), in-process through `TestClient`, on the app of
+//! `support`: the route over the read in Postgres, the rates through indicators and the arithmetic
+//! of capital, with nothing faked but the clock and the emails.
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)] // integration test crate: every item is test code
+
+mod support;
+
+use std::fs;
+
+use barras_adapter_http::testing::{TestClient, TestRequest};
+use barras_adapter_postgres::{DatabaseUrl, migrate, seed};
+use barras_api::{Dependencies, build_app};
+use barras_testkit::{PostgresContainer, repository_file};
+use regex::Regex;
+use serde_json::{Value, json};
+use time::{OffsetDateTime, UtcOffset};
+
+use support::{ANA, App, BEA, assert_error};
+
+/// The person of `seeds/`.
+const DEMO: &str = "demo@barras.test";
+
+/// The day in Bogotá at `now`, as the dashboard writes it.
+fn day_of(now: OffsetDateTime) -> String {
+    let bogota = UtcOffset::from_hms(-5, 0, 0).unwrap();
+    now.to_offset(bogota).date().to_string()
+}
+
+/// Fails unless `value` is what `schema` of the document describes: every member it requires and
+/// no other, `null` only where it says so, and each text in its pattern.
+fn assert_fits(document: &Value, schema: &Value, value: &Value, at: &str) {
+    if let Some(name) = schema["$ref"].as_str() {
+        let pointer = name.strip_prefix('#').unwrap();
+        return assert_fits(document, document.pointer(pointer).unwrap(), value, at);
+    }
+    if let Some(options) = schema["oneOf"].as_array() {
+        let null = json!({ "type": "null" });
+        assert!(options.contains(&null), "{at}: only an option is read here");
+        if value.is_null() {
+            return;
+        }
+        let some = options.iter().find(|option| **option != null).unwrap();
+        return assert_fits(document, some, value, at);
+    }
+    if value.is_null() {
+        let types = schema["type"].as_array();
+        let nullable = types.is_some_and(|types| types.contains(&json!("null")));
+        assert!(nullable, "{at} is null");
+        return;
+    }
+    if let Some(members) = schema["properties"].as_object() {
+        let value = value.as_object().unwrap();
+        for name in value.keys() {
+            assert!(members.contains_key(name), "{at}.{name} is in no schema");
+        }
+        for (name, schema) in members {
+            let member = value.get(name);
+            let member = member.unwrap_or_else(|| panic!("{at}.{name} is missing"));
+            assert_fits(document, schema, member, &format!("{at}.{name}"));
+        }
+    }
+    if let Some(items) = value.as_array() {
+        for (index, item) in items.iter().enumerate() {
+            assert_fits(document, &schema["items"], item, &format!("{at}[{index}]"));
+        }
+    }
+    if let Some(pattern) = schema["pattern"].as_str() {
+        let text = value.as_str().unwrap();
+        assert!(Regex::new(pattern).unwrap().is_match(text), "{at}: {text}");
+    }
+}
+
+/// A figure and its changes of the three periods, each an amount and a percent.
+fn measured(figure: &Value, name: &str) -> Vec<String> {
+    let change = &figure["change"];
+    let mut texts = vec![figure[name].as_str().unwrap().to_owned()];
+    for period in ["oneDay", "sevenDays", "thirtyDays"] {
+        let (amount, percent) = (&change[period]["amount"], &change[period]["percent"]);
+        texts.push(format!(
+            "{} {}%",
+            amount.as_str().unwrap(),
+            percent.as_str().unwrap()
+        ));
+    }
+    texts
+}
+
+// Another person holds an account and an investment with a movement, and none of it shows. No job
+// has run, so COP alone has a rate.
+#[tokio::test]
+async fn a_person_who_holds_nothing_sees_zeros_and_nothing_of_anothers() {
+    let app = App::start().await;
+    let ana = app.sign_in(ANA).await;
+    let account = json!({
+        "name": "Ahorros", "kind": "bank", "institution": "nu", "currency": "COP", "balance": "5"
+    });
+    app.post(&ana, "/accounts", account).await;
+    let fund = json!({ "name": "Fondo", "class": "bank", "institution": "nu", "currency": "COP" });
+    let fund = app.post(&ana, "/investments", fund).await;
+    let path = format!("/investments/{}/movements", fund["id"].as_str().unwrap());
+    let deposit =
+        json!({ "kind": "deposit", "occurredAt": "2026-03-01T09:30:00-05:00", "amount": "10" });
+    app.post(&ana, &path, deposit).await;
+
+    let bea = app.sign_in(BEA).await;
+    let data = app.get(&bea, "/dashboard").await;
+
+    let change = json!({ "oneDay": null, "sevenDays": null, "thirtyDays": null });
+    let class = |class| json!({ "class": class, "value": "0.00", "change": change });
+    let none_of = |class| json!({ "class": class, "investments": 0, "accounts": 0 });
+    let nothing = json!({
+        "day": day_of(app.now),
+        "currencies": ["COP"],
+        "unconverted": [],
+        "figures": [{
+            "currency": "COP",
+            "total": "0.00",
+            "change": change,
+            "classes": [class("crypto"), class("stocks"), class("bank")],
+            "holdings": []
+        }],
+        "classes": [none_of("crypto"), none_of("stocks"), none_of("bank")],
+        "holdings": [],
+        "activity": [],
+        "sources": []
+    });
+    assert_eq!(data, nothing);
+    let hers = app.get(&ana, "/dashboard").await;
+    assert_eq!(hers["figures"][0]["total"], "15.00");
+}
+
+/// The app on the seeds, at noon in Bogotá of the day after their last snapshot. The seeds follow
+/// the day they run on, and a fixed time of the day they end at holds whatever the hour is.
+async fn seeded() -> App {
+    let postgres = PostgresContainer::start().await;
+    let url = DatabaseUrl::parse(postgres.url()).unwrap();
+    migrate(&url).await.unwrap();
+    seed(&url, &repository_file("seeds")).await.unwrap();
+    let noon = postgres.psql(
+        "SELECT extract(epoch FROM (max(day) + 1 + time '12:00') AT TIME ZONE 'America/Bogota')::bigint
+         FROM barras.capital_snapshots",
+    );
+    let noon = OffsetDateTime::from_unix_timestamp(noon.parse().unwrap()).unwrap();
+    App::start_on(postgres, noon).await
+}
+
+// The figures were computed apart from this code, with exact fractions, from the rows of the seeds
+// (BAR-26 plan S11).
+#[tokio::test]
+async fn the_seeded_person_sees_their_capital_in_every_currency_with_its_changes() {
+    let app = seeded().await;
+    let token = app.sign_in(DEMO).await;
+
+    let data = app.get(&token, "/dashboard").await;
+
+    assert_eq!(data["day"], json!(day_of(app.now)));
+    assert_eq!(data["currencies"], json!(["COP", "USD", "EUR", "VES"]));
+    let figures = data["figures"].as_array().unwrap();
+    let totals: Vec<_> = figures
+        .iter()
+        .map(|figure| measured(figure, "total"))
+        .collect();
+    let expected = [
+        [
+            "12146688.80",
+            "36161.01 0.30%",
+            "274772.48 2.31%",
+            "1178909.53 10.75%",
+        ],
+        ["3513.36", "10.45 0.30%", "66.61 1.93%", "282.72 8.75%"],
+        ["3278.82", "9.76 0.30%", "64.81 2.02%", "275.92 9.19%"],
+        [
+            "3292453.89",
+            "9801.73 0.30%",
+            "136079.51 4.31%",
+            "575808.51 21.20%",
+        ],
+    ];
+    assert_eq!(totals, expected);
+    let pesos = figures[0]["classes"].as_array().unwrap();
+    let classes: Vec<_> = pesos.iter().map(|class| measured(class, "value")).collect();
+    let expected = [
+        [
+            "1828520.82",
+            "10717.57 0.59%",
+            "81565.73 4.67%",
+            "348704.78 23.56%",
+        ],
+        [
+            "694750.00",
+            "-1750.00 -0.25%",
+            "-12250.00 -1.73%",
+            "-52500.00 -7.03%",
+        ],
+        [
+            "9623417.98",
+            "27193.44 0.28%",
+            "205456.75 2.18%",
+            "882704.75 10.10%",
+        ],
+    ];
+    assert_eq!(classes, expected);
+
+    let document = fs::read_to_string(repository_file("openapi.json")).unwrap();
+    let document: Value = serde_json::from_str(&document).unwrap();
+    let schema = json!({ "$ref": "#/components/schemas/Dashboard" });
+    assert_fits(&document, &schema, &data, "data");
+}
+
+#[tokio::test]
+async fn the_seeded_person_sees_what_they_hold_and_their_latest_activity() {
+    let app = seeded().await;
+    let token = app.sign_in(DEMO).await;
+
+    let data = app.get(&token, "/dashboard").await;
+
+    let held: Vec<Value> = data["holdings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|held| json!([held["name"], held["class"], held["value"], held["quantity"]]))
+        .collect();
+    assert_eq!(
+        json!(held),
+        json!([
+            ["BTC", "crypto", "528.89", "0.006"],
+            ["Ecopetrol", "stocks", "694750.00", "350"],
+            ["Trading", "bank", "1200.50", null],
+            ["Savings", "bank", "3250000.00", null],
+            ["CDT Bancolombia", "bank", "2042953.34", "2042953.34"],
+            ["Wallet", "bank", "180000.00", null]
+        ])
+    );
+    let activity: Vec<Value> = data["activity"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|moved| {
+            json!([
+                moved["name"],
+                moved["kind"],
+                moved["amount"],
+                moved["quantity"]
+            ])
+        })
+        .collect();
+    assert_eq!(
+        json!(activity),
+        json!([
+            ["BTC", "sell", "252.90", "0.003"],
+            ["CDT Bancolombia", "interest", "42953.34", null],
+            ["Ecopetrol", "dividend", "38500.00", null],
+            ["BTC", "buy", "285.00", "0.004"],
+            ["CDT Bancolombia", "deposit", "2000000.00", null],
+            ["Ecopetrol", "buy", "297750.00", "150"],
+            ["BTC", "buy", "342.00", "0.005"],
+            ["Ecopetrol", "buy", "410000.00", "200"]
+        ])
+    );
+    let sources: Vec<&Value> = data["sources"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|owed| &owed["source"])
+        .collect();
+    assert_eq!(
+        sources,
+        [
+            "Superintendencia Financiera de Colombia",
+            "ExchangeRate-API"
+        ]
+    );
+}
+
+#[tokio::test]
+async fn home_asks_for_an_accepted_token() {
+    let dependencies = Dependencies::offline().unwrap();
+    let client = TestClient::new(build_app(dependencies).unwrap().http());
+
+    let response = client
+        .send(TestRequest::new("GET", "/api/v1/dashboard"))
+        .await;
+
+    assert_error(&response, 401, "UNAUTHENTICATED");
+}

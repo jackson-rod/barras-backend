@@ -35,8 +35,8 @@ use super::{StoreError, database, lock_person};
 use crate::Pools;
 
 /// The tables the repository holds, as their unreadable rows name them.
-const INVESTMENTS: &str = "investments";
-const MOVEMENTS: &str = "investment_movements";
+pub(super) const INVESTMENTS: &str = "investments";
+pub(super) const MOVEMENTS: &str = "investment_movements";
 
 /// The namespace of the lock a create of an investment takes: `INVS` in ASCII, so that it never
 /// waits for a create of an account, under `ACCT`, nor meets the jobs' `BARR` (`ingest::locks`).
@@ -377,17 +377,17 @@ async fn store_figures(
 
 /// A row of `barras.investments`, without its person, whom every statement names, and its archive
 /// time, which no investment it answers holds.
-struct InvestmentRow {
-    id: Uuid,
-    name: String,
-    class: String,
-    institution: String,
-    currency: String,
-    quantity: Decimal,
-    last_price: Option<Decimal>,
-    value: Decimal,
-    created_at: OffsetDateTime,
-    updated_at: OffsetDateTime,
+pub(super) struct InvestmentRow {
+    pub(super) id: Uuid,
+    pub(super) name: String,
+    pub(super) class: String,
+    pub(super) institution: String,
+    pub(super) currency: String,
+    pub(super) quantity: Decimal,
+    pub(super) last_price: Option<Decimal>,
+    pub(super) value: Decimal,
+    pub(super) created_at: OffsetDateTime,
+    pub(super) updated_at: OffsetDateTime,
 }
 
 impl From<Investment> for InvestmentRow {
@@ -437,13 +437,13 @@ impl TryFrom<InvestmentRow> for Investment {
 
 /// A row of `barras.investment_movements`, without its investment and its person, whom the
 /// statements name, and the time it was recorded, which no movement shows.
-struct MovementRow {
-    id: Uuid,
-    kind: String,
-    occurred_at: OffsetDateTime,
-    quantity: Option<Decimal>,
-    unit_price: Option<Decimal>,
-    amount: Option<Decimal>,
+pub(super) struct MovementRow {
+    pub(super) id: Uuid,
+    pub(super) kind: String,
+    pub(super) occurred_at: OffsetDateTime,
+    pub(super) quantity: Option<Decimal>,
+    pub(super) unit_price: Option<Decimal>,
+    pub(super) amount: Option<Decimal>,
 }
 
 impl From<Movement> for MovementRow {

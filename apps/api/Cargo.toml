@@ -25,6 +25,8 @@ barras-bootstrap.workspace = true
 barras-capital.workspace = true
 # The sign-in's use cases and ports, which the composition root wires (ADR-0003).
 barras-identity.workspace = true
+# The rates in force, which capital's port of them is bridged to (BAR-26 plan S6).
+barras-indicators.workspace = true
 # The verifier that refuses every token, the system clock, and a user's id in the bridges.
 barras-kernel.workspace = true
 # The onboarding's and the settings' use cases and ports, which the composition root wires, the
@@ -54,12 +56,17 @@ barras-adapter-redis = { workspace = true, features = ["testing"] }
 # Identity's fake clock and mailer, through which a test moves past a session's grace and reads the
 # code it was sent; the feature is on only here, as above.
 barras-identity = { workspace = true, features = ["testing"] }
+# The fake store of the rates, on which the bridge of them is tested; the feature is on only here,
+# as above.
+barras-indicators = { workspace = true, features = ["testing"] }
 # `FixedTokens`, the verifier a test injects so that a session authenticates; the feature is on
 # only here, so no development verifier reaches the binary (BAR-5 spec §3.3).
 barras-kernel = { workspace = true, features = ["testing"] }
 barras-testkit.workspace = true
 # A passkey's answers in base64url, as a platform sends them to the passkey routes.
 base64.workspace = true
+# The patterns of the document, which the figures of Home must fit.
+regex.workspace = true
 # The load smoke's open-files limit: each of its 10,000 sockets takes a file, in the smoke and in
 # its node (`examples/load_smoke.rs`).
 rlimit.workspace = true

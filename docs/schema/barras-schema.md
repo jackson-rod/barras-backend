@@ -109,7 +109,7 @@ A person's investment: its name, its class (`crypto`, `stocks` or `bank`), its i
 
 ### investment_movements
 
-The dated events of an investment: a buy, a sale, a price update, a dividend, a deposit, a withdrawal or interest, each with the quantity, the unit price or the amount its kind carries, which a CHECK holds. Its person is its investment's, which its key holds. Never edited; one recorded by mistake is deleted.
+The dated events of an investment: a buy, a sale, a price update, a dividend, a deposit, a withdrawal or interest, each with the quantity, the unit price or the amount its kind carries, which a CHECK holds. Its person is its investment's, which its key holds. Never edited; one recorded by mistake is deleted. A partial index, `investment_movements_priced_idx`, finds the price an investment had at the end of a past day among the movements that carry a unit price alone.
 
 ### capital_snapshots
 

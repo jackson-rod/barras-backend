@@ -3,12 +3,14 @@
 //! everyone's capital at the end of each day, in `barras.capital_snapshots`, behind the ports the
 //! module declares for them. It takes the primary pool: a person lists what they have right after
 //! changing it, and a replica's lag would show the old figures; and the locks that hold a person
-//! to a limit must be taken where the inserts land (BAR-23 plan S4).
+//! to a limit must be taken where the inserts land (BAR-23 plan S4). Home alone, which puts all of
+//! them together, takes the read pool (BAR-26 plan S2).
 //!
 //! Every failure answers `CapitalError::Unavailable`, whose cause is a sentence of a fixed set
 //! ([`StoreError`]): never sqlx's text, a value read or a value bound.
 
 mod account_repository;
+mod dashboard_repository;
 mod investment_repository;
 mod snapshot_repository;
 
@@ -21,6 +23,7 @@ use sqlx::PgConnection;
 use crate::DatabaseUnavailable;
 
 pub use account_repository::CapitalAccountRepository;
+pub use dashboard_repository::CapitalDashboardRepository;
 pub use investment_repository::CapitalInvestmentRepository;
 pub use snapshot_repository::CapitalSnapshotRepository;
 

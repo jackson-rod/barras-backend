@@ -62,6 +62,17 @@ One `barras-api` node must hold 10,000 websockets, and `just load-smoke` checks 
 - Two runs back to back both pass: the node closes every socket first, so what the closed sockets leave behind (TIME_WAIT) sits on the node's port, and the next run's ports are free.
 - `.github/workflows/load-smoke.yml` runs it every night, at 04:17 UTC, and when started by hand from the repository's Actions tab. GitHub runs a scheduled workflow, and offers to start one by hand, only once its file is on the default branch. A run's log prints the runner's limits, then the summary.
 
+## The load test of Home
+
+`GET /api/v1/dashboard` must answer within its budget, p95 ≤ 80 ms and p99 ≤ 200 ms, with 10,000 people in Postgres and 200 requests a second, and `just load-dashboard` checks that it does ([BAR-22 spec](docs/specs/BAR-22-home.md) §3.17, [ADR-0014](docs/adr/0014-performance-budgets.md)). Like the load smoke, it is in neither `just verify` nor a pull request's CI.
+
+- Run it by hand before you push a change that can alter what Home costs: the queries of `dashboard_repository.rs` or of the rates, the tables and the indexes under them, the use case `GetDashboard`, the bearer guard, the HTTP adapter's stack, the pools, or a version of a crate under them, such as axum, sqlx or tokio.
+- It needs Docker running, with about 6 GB of disk free for its data, and nothing else of the local routine: no `.env`, no `just db-up`. It starts a Postgres container, fills it, and starts a node of its own in a second process: the app of `barras-api`, built as an example, as the load smoke's is. The container, and the data with it, is removed at the end. Stop it with Ctrl-C, which reaches both processes: a `kill` of the first alone leaves the node running.
+- Everyone holds 10 accounts and 20 investments with 50 movements each; one more person stands at every limit, for the size of their answer.
+- It prints a line per check, `ok` or `FAILED` with its figures, then ends with `passed`, or exits 1 saying how many failed. The times are the node's own, read from the histogram of its `/metrics`: the server time that the budget is about.
+- Close what else is working on the machine first: it shares the processors with the test. A miss is read twice before it is believed, and a budget changes only through an ADR.
+- `.github/workflows/load-dashboard.yml` runs it every night, at 06:17 UTC, and when started by hand from the repository's Actions tab, once its file is on the default branch.
+
 ## When a new advisory blocks
 
 `just deny` checks the advisories in every pull request, so an advisory published today fails every pull request, yours included, until someone deals with it (ADR-0030, and the comment of `[advisories]` in `deny.toml`):

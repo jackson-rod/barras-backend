@@ -2,8 +2,10 @@
 //! wire it. Each keeps to its port's contract as the Postgres adapter will: a write decides with
 //! the domain's functions inside its step, in the port's order, and changes nothing when one of
 //! them refuses it; an account or an investment of another person, or an archived one, is not
-//! found; a list holds the active ones alone, oldest first, then by id; and a batch of snapshots
-//! reads what the other two hold.
+//! found; a list holds the active ones alone, oldest first, then by id; a batch of snapshots
+//! reads what the other two hold; and Home reads what all three do.
+
+mod dashboard;
 
 use std::cmp::Reverse;
 use std::collections::BTreeSet;
@@ -18,8 +20,8 @@ use time::{Date, OffsetDateTime};
 
 use crate::application::{
     ArchiveAccount, ArchiveInvestment, CreateAccount, CreateInvestment, DeleteMovement,
-    ListAccounts, ListInvestments, ListMovements, RecordMovement, RecordSnapshots, UpdateAccount,
-    UpdateInvestment,
+    GetDashboard, ListAccounts, ListInvestments, ListMovements, RecordMovement, RecordSnapshots,
+    UpdateAccount, UpdateInvestment,
 };
 use crate::domain::account::{Account, AccountChange, AccountId, NewAccount};
 use crate::domain::asset_class::AssetClass;
@@ -29,6 +31,8 @@ use crate::domain::movement::{Movement, MovementId};
 use crate::domain::movement_key::{self, MovementKey};
 use crate::domain::{holding, limits};
 use crate::ports::{AccountStore, InvestmentStore, Recorded, SnapshotBatch, SnapshotStore};
+
+pub use dashboard::{FakeDashboardStore, FakeExchangeRates};
 
 // A test that panics while it holds a lock leaves the data as it was, which is all a fake needs.
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -351,6 +355,11 @@ impl FakeSnapshotStore {
         lock(&self.rows).clone()
     }
 
+    /// Writes a row as a past day's batch would have.
+    pub fn put(&self, row: SnapshotRow) {
+        lock(&self.rows).push(row);
+    }
+
     fn people(&self) -> BTreeSet<UserId> {
         let mut people: BTreeSet<UserId> = lock(&self.accounts.rows)
             .iter()
@@ -437,6 +446,8 @@ pub struct Fakes {
     pub accounts: Arc<FakeAccountStore>,
     pub investments: Arc<FakeInvestmentStore>,
     pub snapshots: Arc<FakeSnapshotStore>,
+    pub dashboard: Arc<FakeDashboardStore>,
+    pub rates: Arc<FakeExchangeRates>,
 }
 
 impl Default for Fakes {
@@ -444,11 +455,16 @@ impl Default for Fakes {
         let accounts = Arc::<FakeAccountStore>::default();
         let investments = Arc::<FakeInvestmentStore>::default();
         let snapshots = FakeSnapshotStore::over(accounts.clone(), investments.clone());
+        let snapshots = Arc::new(snapshots);
+        let dashboard =
+            FakeDashboardStore::over(accounts.clone(), investments.clone(), snapshots.clone());
         Self {
             clock: Arc::new(FixedClock::new(OffsetDateTime::UNIX_EPOCH)),
             accounts,
             investments,
-            snapshots: Arc::new(snapshots),
+            snapshots,
+            dashboard: Arc::new(dashboard),
+            rates: Arc::default(),
         }
     }
 }
@@ -525,6 +541,14 @@ impl Fakes {
     pub fn list_movements(&self) -> ListMovements {
         ListMovements {
             investments: self.investments.clone(),
+        }
+    }
+
+    pub fn get_dashboard(&self) -> GetDashboard {
+        GetDashboard {
+            store: self.dashboard.clone(),
+            rates: self.rates.clone(),
+            clock: self.clock.clone(),
         }
     }
 

@@ -1,13 +1,13 @@
-//! The routes of capital: accounts, investments and their movements (BAR-22 spec §3.14, §3.15,
-//! §3.18; BAR-23 plan S8; BAR-24 plan S9, S11).
+//! The routes of capital: accounts, investments and their movements, and Home (BAR-22 spec §3.11,
+//! §3.14, §3.15, §3.18; BAR-23 plan S8; BAR-24 plan S9, S11; BAR-26 plan S6).
 
 use std::sync::Arc;
 
 use axum::extract::State;
 use barras_capital::application::{
     ArchiveAccount, ArchiveAccountInput, ArchiveInvestment, ArchiveInvestmentInput, CreateAccount,
-    CreateInvestment, DeleteMovement, DeleteMovementInput, ListAccounts, ListInvestments,
-    ListMovements, RecordMovement, UpdateAccount, UpdateInvestment,
+    CreateInvestment, DeleteMovement, DeleteMovementInput, GetDashboard, ListAccounts,
+    ListInvestments, ListMovements, RecordMovement, UpdateAccount, UpdateInvestment,
 };
 use barras_capital::domain::account::AccountId;
 use barras_capital::domain::errors::CapitalError as E;
@@ -17,8 +17,8 @@ use barras_kernel::Permission;
 use utoipa_axum::routes;
 
 use super::dto::{
-    Account, AccountUpdate, Accounts, Investment, InvestmentUpdate, Investments, MovementPage,
-    MovementRecorded, Movements, NewAccount, NewInvestment, NewMovement,
+    Account, AccountUpdate, Accounts, Dashboard, Investment, InvestmentUpdate, Investments,
+    MovementPage, MovementRecorded, Movements, NewAccount, NewInvestment, NewMovement,
 };
 use crate::auth::SignedIn as Bearer;
 use crate::envelope::{ApiResult, ApiSuccess, ErrorEnvelope, NoData, SuccessEnvelope};
@@ -39,6 +39,7 @@ pub struct CapitalUseCases {
     pub record_movement: RecordMovement,
     pub delete_movement: DeleteMovement,
     pub list_movements: ListMovements,
+    pub get_dashboard: GetDashboard,
 }
 
 type UseCases = State<Arc<CapitalUseCases>>;
@@ -135,7 +136,37 @@ pub fn capital_routes(use_cases: CapitalUseCases) -> ApiRouter {
                 E::UNAVAILABLE,
             ],
         )
+        .route(routes!(get_dashboard), read(), &[E::UNAVAILABLE])
         .with_state(Arc::new(use_cases))
+}
+
+/// Everything Home shows of the signed-in person's capital, in one request.
+///
+/// A person who has never held anything gets every figure at `0.00`, every change `null` and empty
+/// lists.
+#[utoipa::path(
+    get,
+    path = "/dashboard",
+    tag = "capital",
+    responses(
+        (
+            status = 200,
+            description = "The capital of today in every currency with a rate, its changes, the holdings and the latest activity",
+            body = SuccessEnvelope<Dashboard>,
+        ),
+        (
+            status = 503,
+            description = "`CAPITAL_UNAVAILABLE`: try again later",
+            body = ErrorEnvelope,
+        ),
+    ),
+)]
+async fn get_dashboard(
+    State(use_cases): UseCases,
+    Bearer(principal): Bearer,
+) -> ApiResult<Dashboard> {
+    let dashboard = use_cases.get_dashboard.execute(principal.user_id).await?;
+    Ok(ApiSuccess::ok("Dashboard read", dashboard.into()))
 }
 
 /// The signed-in person's accounts that are not archived.

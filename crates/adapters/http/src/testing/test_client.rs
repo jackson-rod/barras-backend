@@ -429,7 +429,7 @@ impl TestRequest {
         serde_json::from_slice(&self.body).ok()
     }
 
-    fn into_http(self) -> Request<Body> {
+    pub(super) fn into_http(self) -> Request<Body> {
         let body = Body::from(self.body);
         let body = if self.streamed {
             // A stream tells nothing of its length, so no layer below can know it in advance.

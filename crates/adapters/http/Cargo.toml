@@ -23,7 +23,7 @@ garde = { workspace = true, features = ["derive"] }
 # `Frame` and `SizeHint`, which axum does not re-export, for the request body that the timeout
 # layer watches.
 http-body.workspace = true
-# The client of `testing::fetch`.
+# The client of `testing::HttpClient`.
 hyper-util = { workspace = true, optional = true, features = ["client-legacy", "http1", "tokio"] }
 prometheus.workspace = true
 # The amounts of the onboarding's answers and of a movement, which the domains of settings and
@@ -46,7 +46,8 @@ uuid = { workspace = true, features = ["v7"] }
 workspace-hack.workspace = true
 
 [features]
-# `TestClient`, its route guard and `fetch`, for the tests of the crates that build an app.
+# `TestClient`, its route guard, `fetch` and `HttpClient`, for the tests of the crates that build an
+# app and the load test of the dashboard.
 testing = ["dep:hyper-util"]
 
 [dev-dependencies]

@@ -76,6 +76,13 @@ impl Value {
     }
 }
 
+/// What a movement moves is worth its amount.
+impl From<Amount> for Value {
+    fn from(amount: Amount) -> Self {
+        Self(amount.0)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

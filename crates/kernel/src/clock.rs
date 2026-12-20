@@ -18,6 +18,15 @@ pub fn bogota_date(at: OffsetDateTime) -> Date {
     at.checked_to_offset(BOGOTA).unwrap_or(at).date()
 }
 
+/// The instant a day starts for a person in Colombia, in UTC. A query takes it, rather than name a
+/// zone: in Postgres, `AT TIME ZONE '-05'` means five hours to the east.
+pub fn bogota_midnight(day: Date) -> OffsetDateTime {
+    // Five hours after midnight in UTC is still the same date, so no day is without one.
+    day.midnight()
+        .assume_offset(BOGOTA)
+        .to_offset(UtcOffset::UTC)
+}
+
 /// The port every use case reads the time through, so that a test decides what time it is.
 pub trait Clock: Send + Sync {
     /// The current instant, in UTC.
@@ -134,6 +143,34 @@ mod tests {
         // within the calendar there.
         let last_west_of_bogota = PrimitiveDateTime::MAX.assume_offset(offset!(-6));
         assert_eq!(bogota_date(last_west_of_bogota), Date::MAX);
+    }
+
+    #[test]
+    fn a_bogota_day_starts_at_five_in_the_morning_utc() {
+        for (day, start) in [
+            (date!(2026 - 12 - 17), datetime!(2026-12-17 05:00 UTC)),
+            (date!(2026 - 12 - 01), datetime!(2026-12-01 05:00 UTC)),
+            (date!(2027 - 01 - 01), datetime!(2027-01-01 05:00 UTC)),
+        ] {
+            let midnight = bogota_midnight(day);
+            assert_eq!(midnight, start);
+            assert_eq!(midnight.offset(), UtcOffset::UTC);
+            assert_eq!(bogota_date(midnight), day);
+            assert_eq!(
+                bogota_date(midnight - Duration::NANOSECOND),
+                day.previous_day().unwrap()
+            );
+        }
+    }
+
+    #[test]
+    fn the_first_and_the_last_day_of_the_calendar_have_a_start() {
+        for day in [Date::MIN, Date::MAX] {
+            assert_eq!(
+                bogota_midnight(day),
+                day.with_hms(5, 0, 0).unwrap().assume_utc()
+            );
+        }
     }
 
     #[test]

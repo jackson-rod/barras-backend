@@ -100,8 +100,8 @@ jobs:
       # ignored the file would pull from Docker Hub with nothing to show it until a
       # pull hit the limit, so the step fails unless dockerd lists the mirror after
       # the restart; it writes each one with a trailing slash. The checks, test and
-      # image jobs of ci.yml, the job of deploy-staging.yml and the job of
-      # load-smoke.yml run this same step: keep the five copies identical.
+      # image jobs of ci.yml and the jobs of deploy-staging.yml, load-dashboard.yml
+      # and load-smoke.yml run this same step: keep the six copies identical.
       - name: Pull Docker Hub images through mirror.gcr.io
         env:
           MIRROR: https://mirror.gcr.io
@@ -252,8 +252,8 @@ jobs:
       # ignored the file would pull from Docker Hub with nothing to show it until a
       # pull hit the limit, so the step fails unless dockerd lists the mirror after
       # the restart; it writes each one with a trailing slash. The checks, test and
-      # image jobs of ci.yml, the job of deploy-staging.yml and the job of
-      # load-smoke.yml run this same step: keep the five copies identical.
+      # image jobs of ci.yml and the jobs of deploy-staging.yml, load-dashboard.yml
+      # and load-smoke.yml run this same step: keep the six copies identical.
       - name: Pull Docker Hub images through mirror.gcr.io
         env:
           MIRROR: https://mirror.gcr.io
@@ -359,8 +359,8 @@ jobs:
       # ignored the file would pull from Docker Hub with nothing to show it until a
       # pull hit the limit, so the step fails unless dockerd lists the mirror after
       # the restart; it writes each one with a trailing slash. The checks, test and
-      # image jobs of ci.yml, the job of deploy-staging.yml and the job of
-      # load-smoke.yml run this same step: keep the five copies identical.
+      # image jobs of ci.yml and the jobs of deploy-staging.yml, load-dashboard.yml
+      # and load-smoke.yml run this same step: keep the six copies identical.
       - name: Pull Docker Hub images through mirror.gcr.io
         env:
           MIRROR: https://mirror.gcr.io

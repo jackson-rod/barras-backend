@@ -101,6 +101,69 @@
         ],
         "type": "object"
       },
+      "Activity": {
+        "description": "A movement of the person's latest activity, and the investment it belongs to.",
+        "properties": {
+          "amount": {
+            "description": "The money moved, 0 or more, as a decimal string with two places: of a `buy` or a `sell`,\nthe quantity at its unit price. `null` when that is 10^18 or more.",
+            "pattern": "^[0-9]{1,18}\\.[0-9]{2}$",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "class": {
+            "description": "The class of the investment: `crypto`, `stocks` or `bank`.",
+            "type": "string"
+          },
+          "currency": {
+            "description": "The currency of the investment, and so of `amount`.",
+            "pattern": "^[A-Z]{3}$",
+            "type": "string"
+          },
+          "id": {
+            "description": "The id of the movement.",
+            "format": "uuid",
+            "type": "string"
+          },
+          "investmentId": {
+            "description": "The id of its investment, which may be archived.",
+            "format": "uuid",
+            "type": "string"
+          },
+          "kind": {
+            "description": "`buy`, `sell`, `dividend`, `deposit`, `withdrawal` or `interest`.",
+            "type": "string"
+          },
+          "name": {
+            "description": "The name of the investment.",
+            "type": "string"
+          },
+          "occurredAt": {
+            "description": "When it happened, in UTC, to the millisecond.",
+            "format": "date-time",
+            "type": "string"
+          },
+          "quantity": {
+            "description": "How much was bought or sold, above zero. `null` for any other kind.",
+            "pattern": "^[0-9]{1,18}(\\.[0-9]{1,18})?$",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "investmentId",
+          "name",
+          "class",
+          "kind",
+          "occurredAt",
+          "currency"
+        ],
+        "type": "object"
+      },
       "AssertionResponse": {
         "description": "The W3C's `AuthenticatorAssertionResponseJSON`. Its `userHandle`, optional there, is required\nhere: sign-in finds the passkey by its credential and checks it against the user it names.",
         "properties": {
@@ -148,6 +211,84 @@
         ],
         "type": "object"
       },
+      "CapitalChange": {
+        "description": "How much a figure changed since the end of an earlier day, with what was bought and sold in\nbetween. A period is `null` when nothing is known of its day, and when that day has no rate for\nthis currency or for one that counts in the figure now or counted in it then.",
+        "properties": {
+          "oneDay": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/PeriodChange",
+                "description": "Since yesterday."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "sevenDays": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/PeriodChange",
+                "description": "Since 7 days ago."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "thirtyDays": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/PeriodChange",
+                "description": "Since 30 days ago."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "CapitalFigure": {
+        "description": "The person's capital in one currency. The classes add up to the total. Each holding is converted\nand rounded by itself, so the holdings of a class may differ from it by some cents.",
+        "properties": {
+          "change": {
+            "$ref": "#/components/schemas/CapitalChange"
+          },
+          "classes": {
+            "description": "The capital of each class: always `crypto`, `stocks` and `bank`, in that order.",
+            "items": {
+              "$ref": "#/components/schemas/ClassFigure"
+            },
+            "type": "array"
+          },
+          "currency": {
+            "pattern": "^[A-Z]{3}$",
+            "type": "string"
+          },
+          "holdings": {
+            "description": "What each holding is worth in this currency, in the order of the dashboard's `holdings`.",
+            "items": {
+              "$ref": "#/components/schemas/HoldingFigure"
+            },
+            "type": "array"
+          },
+          "total": {
+            "description": "All that is held, 0 or more, as a decimal string with two places.",
+            "pattern": "^[0-9]{1,26}\\.[0-9]{2}$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "currency",
+          "total",
+          "change",
+          "classes",
+          "holdings"
+        ],
+        "type": "object"
+      },
       "CeremonyStarted": {
         "description": "A passkey's ceremony started: the id its answer names, and the options to hand the platform.",
         "properties": {
@@ -164,6 +305,54 @@
         "required": [
           "ceremonyId",
           "options"
+        ],
+        "type": "object"
+      },
+      "ClassCount": {
+        "description": "How many holdings a class has.",
+        "properties": {
+          "accounts": {
+            "description": "The active accounts of the class: they all count as `bank`.",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "class": {
+            "description": "`crypto`, `stocks` or `bank`.",
+            "type": "string"
+          },
+          "investments": {
+            "description": "The active investments of the class.",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "class",
+          "investments",
+          "accounts"
+        ],
+        "type": "object"
+      },
+      "ClassFigure": {
+        "description": "The capital of one class.",
+        "properties": {
+          "change": {
+            "$ref": "#/components/schemas/CapitalChange"
+          },
+          "class": {
+            "description": "`crypto`, `stocks` or `bank`, which counts every account.",
+            "type": "string"
+          },
+          "value": {
+            "description": "What is held of it, 0 or more, as a decimal string with two places.",
+            "pattern": "^[0-9]{1,26}\\.[0-9]{2}$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "class",
+          "value",
+          "change"
         ],
         "type": "object"
       },
@@ -264,6 +453,77 @@
           "version",
           "text",
           "publishedAt"
+        ],
+        "type": "object"
+      },
+      "Dashboard": {
+        "description": "Everything Home shows of the signed-in person's capital, in every currency at once: the app\nshows the figures of the display currency, or those of COP when that one has none, and does no\narithmetic with money.",
+        "properties": {
+          "activity": {
+            "description": "The 10 latest movements, newest first, without the price updates. Those of an archived\ninvestment count.",
+            "items": {
+              "$ref": "#/components/schemas/Activity"
+            },
+            "type": "array"
+          },
+          "classes": {
+            "description": "How many holdings each class has: always `crypto`, `stocks` and `bank`, in that order.",
+            "items": {
+              "$ref": "#/components/schemas/ClassCount"
+            },
+            "type": "array"
+          },
+          "currencies": {
+            "description": "The currencies of `figures`, in the same order: the offered ones with a rate today, COP\nalways among them.",
+            "items": {
+              "pattern": "^[A-Z]{3}$",
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "day": {
+            "description": "Today in Bogotá, the day of the figures.",
+            "format": "date",
+            "type": "string"
+          },
+          "figures": {
+            "description": "The capital in each currency of `currencies`.",
+            "items": {
+              "$ref": "#/components/schemas/CapitalFigure"
+            },
+            "type": "array"
+          },
+          "holdings": {
+            "description": "The active accounts and investments: by class, then by value in COP, largest first.",
+            "items": {
+              "$ref": "#/components/schemas/Holding"
+            },
+            "type": "array"
+          },
+          "sources": {
+            "description": "Whom the rates of the figures are owed to, which the screen that shows them must say.",
+            "items": {
+              "$ref": "#/components/schemas/RateAttribution"
+            },
+            "type": "array"
+          },
+          "unconverted": {
+            "description": "What is held in a currency without a rate today, which no figure counts.",
+            "items": {
+              "$ref": "#/components/schemas/UnconvertedSum"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "day",
+          "currencies",
+          "unconverted",
+          "figures",
+          "classes",
+          "holdings",
+          "activity",
+          "sources"
         ],
         "type": "object"
       },
@@ -381,6 +641,95 @@
         },
         "required": [
           "status"
+        ],
+        "type": "object"
+      },
+      "Holding": {
+        "description": "Something the person holds: an account or an investment, in its own currency.",
+        "properties": {
+          "change": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/PriceChange",
+                "description": "`null` for an account, which has no price."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "class": {
+            "description": "`crypto`, `stocks` or `bank`: an account is always `bank`.",
+            "type": "string"
+          },
+          "currency": {
+            "description": "The currency of its value.",
+            "pattern": "^[A-Z]{3}$",
+            "type": "string"
+          },
+          "holding": {
+            "description": "What it is: `account` or `investment`.",
+            "type": "string"
+          },
+          "id": {
+            "description": "The id of the account or of the investment.",
+            "format": "uuid",
+            "type": "string"
+          },
+          "institution": {
+            "description": "A code of `institutions` in `GET /api/v1/options`: where it is held. `null` for cash.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "description": "The name the person gave it.",
+            "type": "string"
+          },
+          "quantity": {
+            "description": "How much of the thing an investment holds, 0 or more; of a `bank`, its balance. `null`\nfor an account.",
+            "pattern": "^[0-9]{1,18}(\\.[0-9]{1,18})?$",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "value": {
+            "description": "An account's balance or an investment's value, 0 or more, as a decimal string with two\nplaces.",
+            "pattern": "^[0-9]{1,18}\\.[0-9]{2}$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "holding",
+          "name",
+          "class",
+          "currency",
+          "value"
+        ],
+        "type": "object"
+      },
+      "HoldingFigure": {
+        "description": "What one holding is worth in the currency of the figures.",
+        "properties": {
+          "id": {
+            "description": "The id of the holding in the dashboard's `holdings`.",
+            "format": "uuid",
+            "type": "string"
+          },
+          "value": {
+            "description": "Its value, 0 or more, as a decimal string with two places. `null` when its own currency\nhas no rate today.",
+            "pattern": "^[0-9]{1,26}\\.[0-9]{2}$",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id"
         ],
         "type": "object"
       },
@@ -1238,6 +1587,58 @@
         ],
         "type": "object"
       },
+      "PeriodChange": {
+        "description": "How much a figure changed in a period.",
+        "properties": {
+          "amount": {
+            "description": "The money it went up by, or down when below zero, as a decimal string with two places.",
+            "pattern": "^-?[0-9]{1,26}\\.[0-9]{2}$",
+            "type": "string"
+          },
+          "percent": {
+            "description": "The same as a percent of what it was, with two places. `null` when it was nothing, and\nwhen the percent is too large to say.",
+            "pattern": "^-?[0-9]{1,26}\\.[0-9]{2}$",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "amount"
+        ],
+        "type": "object"
+      },
+      "PriceChange": {
+        "description": "How much an investment's unit price changed since the end of an earlier day, in its own\ncurrency and as a percent with two places: what was bought or sold never shows in it. A period\nis `null` when the investment had no price by then, or one of 0, and always for a `bank`.",
+        "properties": {
+          "oneDay": {
+            "description": "Since yesterday.",
+            "pattern": "^-?[0-9]{1,26}\\.[0-9]{2}$",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "sevenDays": {
+            "description": "Since 7 days ago.",
+            "pattern": "^-?[0-9]{1,26}\\.[0-9]{2}$",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "thirtyDays": {
+            "description": "Since 30 days ago.",
+            "pattern": "^-?[0-9]{1,26}\\.[0-9]{2}$",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
       "ProviderSignInBody": {
         "description": "The ID token the provider gave the app, the nonce its `nonce` claim was made from, and the\nversion of the consent the person accepted.",
         "properties": {
@@ -1260,6 +1661,30 @@
           "idToken",
           "nonce",
           "consentVersion"
+        ],
+        "type": "object"
+      },
+      "RateAttribution": {
+        "description": "Whom the rates are owed to.",
+        "properties": {
+          "link": {
+            "description": "The page the sentence links to.",
+            "format": "uri",
+            "type": "string"
+          },
+          "source": {
+            "description": "The source, named as it asks to be.",
+            "type": "string"
+          },
+          "text": {
+            "description": "The sentence to show beside the figures.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "source",
+          "text",
+          "link"
         ],
         "type": "object"
       },
@@ -1781,6 +2206,100 @@
               "version",
               "text",
               "publishedAt"
+            ],
+            "type": "object"
+          },
+          "message": {
+            "type": "string"
+          },
+          "success": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "success",
+          "message",
+          "data",
+          "code"
+        ],
+        "type": "object"
+      },
+      "SuccessEnvelope_Dashboard": {
+        "description": "The body of every successful response. `success` is always true and `code` is always the\nHTTP status of the response.",
+        "properties": {
+          "code": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "data": {
+            "description": "Everything Home shows of the signed-in person's capital, in every currency at once: the app\nshows the figures of the display currency, or those of COP when that one has none, and does no\narithmetic with money.",
+            "properties": {
+              "activity": {
+                "description": "The 10 latest movements, newest first, without the price updates. Those of an archived\ninvestment count.",
+                "items": {
+                  "$ref": "#/components/schemas/Activity"
+                },
+                "type": "array"
+              },
+              "classes": {
+                "description": "How many holdings each class has: always `crypto`, `stocks` and `bank`, in that order.",
+                "items": {
+                  "$ref": "#/components/schemas/ClassCount"
+                },
+                "type": "array"
+              },
+              "currencies": {
+                "description": "The currencies of `figures`, in the same order: the offered ones with a rate today, COP\nalways among them.",
+                "items": {
+                  "pattern": "^[A-Z]{3}$",
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "day": {
+                "description": "Today in Bogotá, the day of the figures.",
+                "format": "date",
+                "type": "string"
+              },
+              "figures": {
+                "description": "The capital in each currency of `currencies`.",
+                "items": {
+                  "$ref": "#/components/schemas/CapitalFigure"
+                },
+                "type": "array"
+              },
+              "holdings": {
+                "description": "The active accounts and investments: by class, then by value in COP, largest first.",
+                "items": {
+                  "$ref": "#/components/schemas/Holding"
+                },
+                "type": "array"
+              },
+              "sources": {
+                "description": "Whom the rates of the figures are owed to, which the screen that shows them must say.",
+                "items": {
+                  "$ref": "#/components/schemas/RateAttribution"
+                },
+                "type": "array"
+              },
+              "unconverted": {
+                "description": "What is held in a currency without a rate today, which no figure counts.",
+                "items": {
+                  "$ref": "#/components/schemas/UnconvertedSum"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "day",
+              "currencies",
+              "unconverted",
+              "figures",
+              "classes",
+              "holdings",
+              "activity",
+              "sources"
             ],
             "type": "object"
           },
@@ -2653,6 +3172,25 @@
           "trend"
         ],
         "type": "string"
+      },
+      "UnconvertedSum": {
+        "description": "What is held in a currency without a rate today.",
+        "properties": {
+          "amount": {
+            "description": "The money held in that currency, 0 or more, as a decimal string with two places.",
+            "pattern": "^[0-9]{1,26}\\.[0-9]{2}$",
+            "type": "string"
+          },
+          "currency": {
+            "pattern": "^[A-Z]{3}$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "currency",
+          "amount"
+        ],
+        "type": "object"
       },
       "UserEvent": {
         "description": "An event of the user's own, on `user:{id}`: what changed for the user, sent by a module of the\nserver, which documents the events it sends; the app refetches what it shows. Its `id` is the\none id a client resumes from: sent back as `lastEventId` in an `auth` frame, it replays every\nevent of the user after it. The ids of the gateway's own events resume nothing.",
@@ -3949,6 +4487,66 @@
           "IDENTITY_UNAVAILABLE"
         ],
         "x-permission": "public",
+        "x-plan-feature": "none"
+      }
+    },
+    "/api/v1/dashboard": {
+      "get": {
+        "description": "A person who has never held anything gets every figure at `0.00`, every change `null` and empty\nlists.",
+        "operationId": "get_dashboard",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuccessEnvelope_Dashboard"
+                }
+              }
+            },
+            "description": "The capital of today in every currency with a rate, its changes, the holdings and the latest activity"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The access token is missing, not valid or expired"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The user's role or plan does not allow this"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`CAPITAL_UNAVAILABLE`: try again later"
+          }
+        },
+        "summary": "Everything Home shows of the signed-in person's capital, in one request.",
+        "tags": [
+          "capital"
+        ],
+        "x-error-codes": [
+          "CAPITAL_UNAVAILABLE",
+          "PERMISSION_DENIED",
+          "TOKEN_EXPIRED",
+          "UNAUTHENTICATED"
+        ],
+        "x-permission": "capital:read",
         "x-plan-feature": "none"
       }
     },

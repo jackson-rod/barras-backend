@@ -187,15 +187,15 @@ async fn locked_account(
 
 /// A row of `barras.accounts`, without its person, whom every statement names, and its archive
 /// time, which no account it answers holds.
-struct AccountRow {
-    id: Uuid,
-    name: String,
-    kind: String,
-    institution: Option<String>,
-    currency: String,
-    balance: Decimal,
-    created_at: OffsetDateTime,
-    updated_at: OffsetDateTime,
+pub(super) struct AccountRow {
+    pub(super) id: Uuid,
+    pub(super) name: String,
+    pub(super) kind: String,
+    pub(super) institution: Option<String>,
+    pub(super) currency: String,
+    pub(super) balance: Decimal,
+    pub(super) created_at: OffsetDateTime,
+    pub(super) updated_at: OffsetDateTime,
 }
 
 impl From<Account> for AccountRow {

@@ -664,6 +664,17 @@ _quality-tools +command:
 load-smoke connections="10000":
     cargo run --locked --release -p barras-api --example load_smoke -- "$1"
 
+# The load test of Home (BAR-22 spec §3.17), apps/api/examples/load_dashboard.rs: run by hand and
+# every night on CI, never by verify nor in a pull request's CI. It starts a Postgres container from
+# the testkit, fills it with 10,000 people, which takes about 6 GB of disk and most of the run, and
+# starts a node of barras-api's app beside it; then it sends the dashboard 200 requests a second
+# for a minute and holds what the node measured to the budget of ADR-0014. A release build of an
+# example, as the load smoke's is, with the same features that just build leaves out.
+
+# Holds GET /api/v1/dashboard to its budget, with 10,000 people in Postgres; needs Docker running
+load-dashboard:
+    cargo run --locked --release -p barras-api --example load_dashboard
+
 # What a release build builds: the workspace without barras-testkit and xtask, which only the
 # tests and the repository's checks use. cargo unifies the features of every package it builds,
 # so with the testkit the binaries took testcontainers' features, such as hyper-util's http2 and

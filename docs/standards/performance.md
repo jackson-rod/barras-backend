@@ -24,7 +24,7 @@ Starting budgets. **Call**; the first load test tunes them through an ADR.
 - Nothing builds a multi-megabyte JSON in a request. Exports stream.
 - Release builds use thin LTO and one codegen unit. The allocator is chosen by benchmark.
 - Build speed: many small crates so Cargo compiles in parallel; versions pinned once in the workspace; cargo-hakari to unify features; minimal feature flags; sccache and cargo-chef in CI; cargo-nextest. Cranelift is not used because it needs a nightly toolchain.
-- Hot paths have criterion benchmarks. A nightly load test checks the budgets.
+- Hot paths have criterion benchmarks. A nightly load test checks the budgets: `just load-dashboard` holds the dashboard's, its server time and its compressed body, with 10,000 people in Postgres and 200 requests a second for a minute, on the node's own histogram ([BAR-22 spec](../specs/BAR-22-home.md) §3.17). `just load-smoke` holds the 10,000 connections of one node ([ADR-0033](../adr/0033-realtime-gateway-protocol-and-limits.md)).
 
 ## Sizing for launch
 

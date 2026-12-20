@@ -1,5 +1,6 @@
-//! Capital's ports as `barras-api` wires them (BAR-23 plan S9, BAR-24 plan S11): Postgres keeps a
-//! person's accounts, and their investments with their movements, on the pools.
+//! Capital's ports as `barras-api` wires them (BAR-23 plan S9, BAR-24 plan S11, BAR-26 plan S6):
+//! Postgres keeps a person's accounts, and their investments with their movements, on the pools;
+//! Home reads them all at once there, and the rates through indicators.
 
 use std::error::Error;
 use std::fmt;
@@ -7,46 +8,67 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use barras_adapter_http::CapitalUseCases;
-use barras_adapter_postgres::{CapitalAccountRepository, CapitalInvestmentRepository, Pools};
+use barras_adapter_postgres::{
+    CapitalAccountRepository, CapitalDashboardRepository, CapitalInvestmentRepository, Pools,
+    RateRepository,
+};
 use barras_capital::application::{
     ArchiveAccount, ArchiveInvestment, CreateAccount, CreateInvestment, DeleteMovement,
-    ListAccounts, ListInvestments, ListMovements, RecordMovement, UpdateAccount, UpdateInvestment,
+    GetDashboard, ListAccounts, ListInvestments, ListMovements, RecordMovement, UpdateAccount,
+    UpdateInvestment,
 };
 use barras_capital::domain::account::{Account, AccountChange, AccountId, NewAccount};
+use barras_capital::domain::dashboard::StoredCapital;
 use barras_capital::domain::errors::CapitalError;
+use barras_capital::domain::exchange_rate::ExchangeRate;
 use barras_capital::domain::investment::{
     Investment, InvestmentChange, InvestmentId, NewInvestment,
 };
 use barras_capital::domain::movement::{Movement, MovementId};
 use barras_capital::domain::movement_key::MovementKey;
-use barras_capital::ports::{AccountStore, InvestmentStore, Recorded};
+use barras_capital::domain::periods::Periods;
+use barras_capital::ports::{
+    AccountStore, DashboardStore, ExchangeRates, InvestmentStore, Recorded,
+};
+use barras_indicators::application::GetRatesInForce;
 use barras_kernel::{Clock, Page, PageLimit, SystemClock, UserId};
-use time::OffsetDateTime;
+use time::{Date, OffsetDateTime};
+
+use crate::exchange_rates::RatesInForce;
 
 /// Every port capital's use cases take, and the clock they read.
 pub struct CapitalPorts {
     accounts: Arc<dyn AccountStore>,
     investments: Arc<dyn InvestmentStore>,
+    dashboard: Arc<dyn DashboardStore>,
+    rates: Arc<dyn ExchangeRates>,
     clock: Arc<dyn Clock>,
 }
 
 impl CapitalPorts {
-    /// The stores on `pools`, at the time `clock` gives: identity's own, in the binary. Nothing
-    /// connects until a store is used.
+    /// The stores and the rates on `pools`, at the time `clock` gives: identity's own, in the
+    /// binary. Nothing connects until one is used.
     pub fn wire(pools: &Pools, clock: Arc<dyn Clock>) -> Self {
+        let rates = GetRatesInForce {
+            rates: Arc::new(RateRepository::new(pools)),
+        };
         Self {
             accounts: Arc::new(CapitalAccountRepository::new(pools)),
             investments: Arc::new(CapitalInvestmentRepository::new(pools)),
+            dashboard: Arc::new(CapitalDashboardRepository::new(pools)),
+            rates: Arc::new(RatesInForce(rates)),
             clock,
         }
     }
 
-    /// Stores that answer unavailable, for an app that serves nothing, as the one that writes the
+    /// Ports that answer unavailable, for an app that serves nothing, as the one that writes the
     /// OpenAPI document.
     pub fn offline() -> Self {
         Self {
             accounts: Arc::new(Unwired),
             investments: Arc::new(Unwired),
+            dashboard: Arc::new(Unwired),
+            rates: Arc::new(Unwired),
             clock: Arc::new(SystemClock),
         }
     }
@@ -90,16 +112,21 @@ impl CapitalPorts {
             },
             delete_movement: DeleteMovement {
                 investments: Arc::clone(&self.investments),
-                clock: self.clock,
+                clock: Arc::clone(&self.clock),
             },
             list_movements: ListMovements {
                 investments: self.investments,
+            },
+            get_dashboard: GetDashboard {
+                store: self.dashboard,
+                rates: self.rates,
+                clock: self.clock,
             },
         }
     }
 }
 
-/// Both stores of the offline app, which answers each call unavailable.
+/// Every port of the offline app but the clock: each call answers unavailable.
 #[derive(Debug)]
 struct Unwired;
 
@@ -211,6 +238,24 @@ impl InvestmentStore for Unwired {
         _limit: PageLimit,
         _after: Option<MovementKey>,
     ) -> Result<Page<Movement>, CapitalError> {
+        Err(unavailable())
+    }
+}
+
+#[async_trait]
+impl DashboardStore for Unwired {
+    async fn read(
+        &self,
+        _user: UserId,
+        _baselines: Periods<Date>,
+    ) -> Result<StoredCapital, CapitalError> {
+        Err(unavailable())
+    }
+}
+
+#[async_trait]
+impl ExchangeRates for Unwired {
+    async fn in_force(&self, _days: &[Date]) -> Result<Vec<ExchangeRate>, CapitalError> {
         Err(unavailable())
     }
 }

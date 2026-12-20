@@ -34,10 +34,12 @@ mod pools;
 mod reset;
 mod seed;
 mod settings;
+mod transaction;
 mod unavailable;
 
 pub use capital::{
-    CapitalAccountRepository, CapitalInvestmentRepository, CapitalSnapshotRepository,
+    CapitalAccountRepository, CapitalDashboardRepository, CapitalInvestmentRepository,
+    CapitalSnapshotRepository,
 };
 pub use database_url::{DatabaseUrl, UrlProblem};
 pub use guard::NotLocal;
