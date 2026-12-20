@@ -100,7 +100,7 @@ sqlx 0.9.0 reads the variable `PGHOSTADDR` as a default for the host, which the 
 - `DatabaseUrl::parse` refuses every URL while sqlx takes an address from the environment, with a new `UrlProblem` whose sentence names `PGHOSTADDR` and never its value. Every way to a database goes through it: both binaries, `migrate`, `seed` and `reset`.
 - It asks sqlx, not the environment: it takes sqlx's own defaults, with a fixed, harmless host and user, and looks for `hostaddr` in the URL sqlx writes back. So only `barras-bootstrap` goes on reading the environment (ADR-0016), and the check sees exactly what sqlx would use. A value that is empty or not an address, which sqlx ignores, is ignored here too.
 - The binaries report a refused URL by its variable and what is expected, without the adapter's reason (`apps/api/src/config.rs:330`, `apps/ingest/src/config.rs:102`). So that text gains "and with PGHOSTADDR unset" in both; otherwise a correct URL would be refused with no hint of the cause.
-- The recipes of the `justfile` that let sqlx-cli connect unset `PGHOSTADDR` first, since it has no such check.
+- No recipe of the `justfile` takes `PGHOSTADDR` from the shell, by one `unexport` line for all of them, since sqlx-cli has no such check.
 - Not chosen: ignoring the variable, as 0.9.0 did. sqlx offers no way to do it.
 - Not chosen: a note that no environment of ours sets it, as for `PGSSLCERT`. That one breaks a connection; this one can move it to another database in silence.
 
