@@ -4,7 +4,8 @@ The module `barras-identity`: who a person is to Barras. The consent to the proc
 personal data, the email code or the Apple or Google ID token that signs them up or in, their
 sessions and refresh tokens, and the access tokens that carry their role and plan (ADR-0038,
 ADR-0039; BAR-16). A signed-in person registers up to 5 passkeys, each within 10 minutes of a
-sign-in, and signs in with any of them, a ceremony of 5 minutes each time (BAR-95).
+sign-in, and signs in with any of them, a ceremony of 5 minutes each time (BAR-95). They see their
+sessions and their passkeys, close a session and remove a passkey (ADR-0047).
 
 ## Routes
 
@@ -32,6 +33,8 @@ plan feature.
 | `GET /api/v1/me/sessions` | `account:read` | `ListSessions` | `IDENTITY_UNAVAILABLE`, `PERMISSION_DENIED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED` |
 | `DELETE /api/v1/me/sessions/{sessionId}` | `account:write` | `CloseSession` | `IDENTITY_UNAVAILABLE`, `PERMISSION_DENIED`, `SESSION_ENDED`, `SESSION_NOT_FOUND`, `TOKEN_EXPIRED`, `UNAUTHENTICATED` |
 | `POST /api/v1/me/sessions/end-others` | `account:write` | `CloseOtherSessions` | `IDENTITY_UNAVAILABLE`, `PERMISSION_DENIED`, `SESSION_ENDED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED` |
+| `GET /api/v1/me/passkeys` | `account:read` | `ListPasskeys` | `IDENTITY_UNAVAILABLE`, `PERMISSION_DENIED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED` |
+| `DELETE /api/v1/me/passkeys/{passkeyId}` | `account:write` | `RemovePasskey` | `IDENTITY_UNAVAILABLE`, `PASSKEY_NOT_FOUND`, `PERMISSION_DENIED`, `RECENT_SIGN_IN_REQUIRED`, `SESSION_ENDED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED` |
 | `POST /api/v1/auth/passkeys/registration/options` | `account:write` | `StartPasskeyRegistration` | `IDENTITY_UNAVAILABLE`, `PASSKEY_LIMIT_REACHED`, `PERMISSION_DENIED`, `RATE_LIMITED`, `RECENT_SIGN_IN_REQUIRED`, `SIGN_IN_UNAVAILABLE`, `TOKEN_EXPIRED`, `UNAUTHENTICATED` |
 | `POST /api/v1/auth/passkeys/registration` | `account:write` | `RegisterPasskey` | `IDENTITY_UNAVAILABLE`, `PASSKEY_ALREADY_REGISTERED`, `PASSKEY_INVALID`, `PASSKEY_LIMIT_REACHED`, `PERMISSION_DENIED`, `RECENT_SIGN_IN_REQUIRED`, `SESSION_ENDED`, `SIGN_IN_UNAVAILABLE`, `TOKEN_EXPIRED`, `UNAUTHENTICATED`, `VALIDATION_FAILED` |
 | `POST /api/v1/auth/passkeys/sign-in/options` | public | `StartPasskeySignIn` | `IDENTITY_UNAVAILABLE`, `RATE_LIMITED`, `SIGN_IN_UNAVAILABLE` |
@@ -41,24 +44,26 @@ A ceremony's start answers `{ ceremonyId, options }`, its options the `publicKey
 WebAuthn's, as an object. Its answer comes back as the platform's JSON, every binary value in
 base64url without padding; the HTTP adapter decodes each into identity's types before the use
 case runs, so a body that breaks a rule is `VALIDATION_FAILED` and spends no ceremony, and a
-member it does not read is accepted (BAR-95 plan R5). Registration's two routes document their
-own 403, which names `RECENT_SIGN_IN_REQUIRED` and the guard's `PERMISSION_DENIED`.
+member it does not read is accepted (BAR-95 plan R5). Registration's two routes and the one that
+removes a passkey document their own 403, which names `RECENT_SIGN_IN_REQUIRED` and the guard's
+`PERMISSION_DENIED`.
 
 The body of every sign-in, by email code, Apple, Google or passkey, and the one that ends a passkey's
 registration take `deviceName`, the phone's model, 1 to 64 characters once trimmed: `null` or leaving
 it out gives the session or the passkey no name, and a name that breaks the rule is a field of
 `VALIDATION_FAILED` (BAR-97 spec §3.5, §3.6).
 
-The two routes that close sessions and the one that ends a passkey's registration check that the
-session of the access token is still live, which the guard does not: one that has ended answers 401
-`SESSION_ENDED`, so they document their own 401, which names it and the guard's two codes. The list
-does not check it, so the access token of a closed session still reads it until it expires, within
-15 minutes (ADR-0047).
+The two routes that close sessions, the one that ends a passkey's registration and the one that
+removes a passkey check that the session of the access token is still live, which the guard does
+not: one that has ended answers 401 `SESSION_ENDED`, so they document their own 401, which names it
+and the guard's two codes. The two lists do not check it, so the access token of a closed session
+still reads them until it expires, within 15 minutes (ADR-0047).
 
 `barras-api` wires the ports in `apps/api/src/identity.rs`: Postgres, Valkey, the crypto adapter,
 its `IdTokens` among them, which `apps/api/src/key_sets.rs` loads with Apple's and Google's key
-sets, and its `Passkeys`, on the relying party of the configuration, and the email queue of
-`apps/api/src/mail_queue.rs`, which one worker drains through the mail server.
+sets, and its `Passkeys`, on the relying party of the configuration, the email queue of
+`apps/api/src/mail_queue.rs`, which one worker drains through the mail server, and the trail of the
+deletions, which `apps/api/src/deletion_trail.rs` writes to the logs.
 
 ## Use cases
 
@@ -75,6 +80,8 @@ sets, and its `Passkeys`, on the relying party of the configuration, and the ema
   `name` and `phone`, each `null` until given (BAR-96 spec §3.4).
 - `IssueNonce`: after the client's limit, draws a nonce and keeps its digest for 10 minutes, for
   a sign-in with Apple or Google to spend once, and answers the nonce with its expiry.
+- `ListPasskeys`: the person's passkeys, the oldest first, each with its device's name, its creation
+  and its last use, none until a sign-in with it.
 - `ListSessions`: the person's live sessions, the last used first, at most 50, each with its
   device's name, its start, its last use and whether it is the one that asks.
 - `RefreshSession`: rotates the refresh token as `rotation::decide` says, and answers a new access
@@ -89,6 +96,12 @@ sets, and its `Passkeys`, on the relying party of the configuration, and the ema
   one step that first refuses a session that has ended, `SessionEnded`, then a sixth passkey and
   again a credential held already, which another registration can reach meanwhile (BAR-95 plan R2,
   R4; BAR-28 plan R1).
+- `RemovePasskey`: deletes one passkey of the person. A sign-in older than 10 minutes is
+  `RecentSignInRequired` before any port; then a session that has ended is `SessionEnded`, whatever
+  it names, and an id that is not a passkey of theirs is `PasskeyNotFound`, which says nothing of
+  whether another person holds it. The only passkey may go, and no session ends with it. The trail
+  is told once the store has deleted it, never when the store failed (BAR-97 spec §3.5, §3.11;
+  BAR-28 plan R1).
 - `RequestEmailCode`: stores a new code for the address, which replaces any before it, and queues
   its email. It holds the email's place in the queue first, so a full queue spends nothing: the code
   before still works, and the request is not counted. It never reads the accounts, so its answer
@@ -136,10 +149,11 @@ sets, and its `Passkeys`, on the relying party of the configuration, and the ema
 | `CodeChallenges` | `store`, `attempt` | The email codes, one per address, kept by digests; `attempt` counts before it compares, and the right code deletes the challenge; the same step counts an address's wrong guesses of the day, and past 10 answers `Locked` | the Valkey adapter, `ValkeyCodeChallenges` |
 | `CodeMailer` | `reserve`, then `QueuePlace::fill` | Holds a place in the email queue before the code is stored, then queues the code's email in it, which cannot fail; a full queue is `SignInUnavailable` and spends nothing | `barras-api`'s queue, `QueuedCodeMailer` |
 | `ConsentCatalog` | `current` | The published versions of the consent | the Postgres adapter, `ConsentRepository` |
+| `DeletionTrail` | `record` | What a person deleted, by its ids alone, told after the deletion; it has no answer, so it fails no request | `barras-api`'s `LoggedDeletions`, one `info` line each |
 | `Digester` | `address`, `code`, `token`, `nonce` | The digests of addresses, codes, refresh tokens and nonces; none can fail, so each answers a plain value | the crypto adapter |
 | `IdTokenVerifier` | `verify` | Checks an Apple or Google ID token against its provider's keys held in memory, its `nonce` claim included, and answers the `ProviderIdentity` it vouches for; before its provider's set has loaded, `SignInUnavailable` | the crypto adapter, `IdTokens` |
 | `NonceStore` | `store`, `consume` | The nonces handed out, kept by digests for their lifetime; `store` refuses a digest held already and keeps it as it was; `consume` spends one once. A `consume` that reaches Valkey but has no answer within its second is `SignInUnavailable`, and may have spent the nonce: the app asks for a new one | the Valkey adapter, `ValkeyNonces`: `SET NX PX` at `barras:auth:nonce:{hex digest}` to store, `DEL` to consume, no script |
-| `PasskeyStore` | `registration_context`, `find`, `register`, `sign_in` | The passkeys, by their credential ids, which no two share. `register` is one step that first checks the session that asks, `SessionEnded` when it is not a live one of the person's, then refuses a sixth passkey as `passkey::check_limit` decides, `PasskeyLimitReached`, and a credential id held already, `PasskeyAlreadyRegistered`; it answers the person's address too; `sign_in` is one step that replaces the record when the library changed it, starts a session and reads the account, recording no consent, and refuses `PasskeyInvalid` unless the passkey is still held as it was read, for its user and with its record, so that two sign-ins at once never move its counter back (BAR-95 plan R2, R6; ADR-0047) | the Postgres adapter, `PasskeyRepository` |
+| `PasskeyStore` | `registration_context`, `find`, `held`, `register`, `remove`, `sign_in` | The passkeys, by their credential ids, which no two share. `held` lists a person's, the oldest first, then by id, from the primary. `register` is one step that first checks the session that asks, `SessionEnded` when it is not a live one of the person's, then refuses a sixth passkey as `passkey::check_limit` decides, `PasskeyLimitReached`, and a credential id held already, `PasskeyAlreadyRegistered`; it answers the person's address too; `remove` is one step that checks that session the same way, then deletes the passkey only when it is the person's, `PasskeyNotFound` otherwise; `sign_in` is one step that replaces the record when the library changed it, starts a session and reads the account, recording no consent, and refuses `PasskeyInvalid` unless the passkey is still held as it was read, for its user and with its record, so that two sign-ins at once never move its counter back (BAR-95 plan R2, R6; ADR-0047) | the Postgres adapter, `PasskeyRepository` |
 | `PasskeyVerifier` | `start_registration`, `finish_registration`, `start_sign_in`, `finish_sign_in` | The passkey library, synchronous: it makes the options and the state, and checks an answer against them; an answer that fails is `PasskeyInvalid`, a state or a record it cannot read `Unavailable` | the crypto adapter, `Passkeys` |
 | `SecretSource` | `code`, `refresh_token`, `nonce`, `ceremony` | The operating system's random source | the crypto adapter |
 | `SessionStore` | `rotate`, `end`, `live`, `close`, `close_others` | The sessions and their chains of refresh tokens; `rotate` is one step that answers the session, its start and its account; `live` lists a person's live sessions, at most 50; `close` and `close_others` are each one step that first checks the session that asks, `SessionEnded` when it is not a live one of the person's, then closes one, `SessionNotFound` when it is not live, or every other (ADR-0047) | the Postgres adapter, `SessionRepository` |
@@ -153,7 +167,7 @@ tokens this module issues.
 `IdentityError`, in `src/domain/errors.rs`: `CONSENT_OUTDATED`, `CODE_INVALID`, `CODE_EXPIRED`,
 `SESSION_ENDED`, `SESSION_NOT_FOUND`, `ID_TOKEN_INVALID`, `EMAIL_NOT_VERIFIED`,
 `RECENT_SIGN_IN_REQUIRED`, `PASSKEY_INVALID`, `PASSKEY_ALREADY_REGISTERED`,
-`PASSKEY_LIMIT_REACHED`, `RATE_LIMITED`, `SIGN_IN_UNAVAILABLE` and `IDENTITY_UNAVAILABLE`. A domain type's constructor returns its own error, with no code:
+`PASSKEY_LIMIT_REACHED`, `PASSKEY_NOT_FOUND`, `RATE_LIMITED`, `SIGN_IN_UNAVAILABLE` and `IDENTITY_UNAVAILABLE`. A domain type's constructor returns its own error, with no code:
 `EmailAddressError`, `DeviceNameError`, `NotACode`, `NotAConsentVersion`, `NotARefreshToken`,
 `NotANonce`, `NotAnIdToken`, `NotACeremonyId`, `NotAPasskeyState`, `NotACredentialId`,
 `NotAPasskeyRecord` and `NotPasskeyOptions` (ADR-0039). `PASSKEY_INVALID` is one answer for every answer that fails, so

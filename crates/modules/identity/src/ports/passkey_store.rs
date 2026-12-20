@@ -7,7 +7,8 @@ use time::OffsetDateTime;
 use crate::domain::device_name::DeviceName;
 use crate::domain::errors::IdentityError;
 use crate::domain::passkey::{
-    CredentialId, NewPasskey, PasskeyRecord, Registration, RegistrationContext, StoredPasskey,
+    CredentialId, HeldPasskey, NewPasskey, PasskeyId, PasskeyRecord, Registration,
+    RegistrationContext, StoredPasskey,
 };
 use crate::domain::session::{Asker, NewSession, SessionLifetimes};
 use crate::ports::SignedUpOrIn;
@@ -27,6 +28,9 @@ pub trait PasskeyStore: Send + Sync {
     async fn find(&self, credential: &CredentialId)
     -> Result<Option<StoredPasskey>, IdentityError>;
 
+    /// The passkeys `user` holds, the oldest first, then by id.
+    async fn held(&self, user: UserId) -> Result<Vec<HeldPasskey>, IdentityError>;
+
     /// In one step that either happens whole or not at all (BAR-95 plan R2, Q1; BAR-28 plan R1):
     /// holds `passkey` for the person of `asker`, under `device_name`. It refuses, in this order,
     /// `IdentityError::SessionEnded` unless `asker` is a live session of that person at `now`,
@@ -40,6 +44,18 @@ pub trait PasskeyStore: Send + Sync {
         now: OffsetDateTime,
         lifetimes: SessionLifetimes,
     ) -> Result<Registration, IdentityError>;
+
+    /// In one step that either happens whole or not at all (BAR-28 plan R1): deletes `passkey`,
+    /// which from then on signs nobody in. It refuses, in this order, `IdentityError::SessionEnded`
+    /// unless `asker` is a live session of its person at `now`, and
+    /// `IdentityError::PasskeyNotFound` unless that person holds `passkey`.
+    async fn remove(
+        &self,
+        asker: Asker,
+        passkey: PasskeyId,
+        now: OffsetDateTime,
+        lifetimes: SessionLifetimes,
+    ) -> Result<(), IdentityError>;
 
     /// In one step that either happens whole or not at all (BAR-95 plan R2, R6): replaces the
     /// passkey's record with `record` when there is one, starts `session` for its user, and reads

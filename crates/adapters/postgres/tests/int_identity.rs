@@ -26,8 +26,8 @@ use barras_identity::domain::digests::TokenHash;
 use barras_identity::domain::email_address::EmailAddress;
 use barras_identity::domain::errors::IdentityError;
 use barras_identity::domain::passkey::{
-    CredentialId, NewPasskey, PasskeyId, PasskeyRecord, Registration, RegistrationContext,
-    StoredPasskey,
+    CredentialId, HeldPasskey, NewPasskey, PasskeyId, PasskeyRecord, Registration,
+    RegistrationContext, StoredPasskey,
 };
 use barras_identity::domain::provider::Provider;
 use barras_identity::domain::provider_identity::ProviderIdentity;
@@ -213,6 +213,20 @@ impl Identity {
             .fetch_one(&mut self.connect().await)
             .await
             .unwrap()
+    }
+
+    /// Pools on the test's database whose read replica does not answer.
+    fn pools_without_a_replica(&self) -> Pools {
+        let replica = format!(
+            "postgres://barras:secret@127.0.0.1:{}/barras",
+            closed_port()
+        );
+        Pools::new(
+            "barras-api",
+            &DatabaseUrl::parse(self.container.url()).unwrap(),
+            &DatabaseUrl::parse(&replica).unwrap(),
+            NonZeroU32::new(1).unwrap(),
+        )
     }
 
     /// The passkeys `user` holds.
@@ -1448,16 +1462,7 @@ async fn the_list_shows_the_live_sessions_of_their_person_the_last_used_first() 
 async fn the_list_reads_the_primary() {
     let identity = Identity::start().await;
     let (ana, session) = identity.sign_in("ana@example.com", token(1), at(0)).await;
-    let replica = format!(
-        "postgres://barras:secret@127.0.0.1:{}/barras",
-        closed_port()
-    );
-    let sessions = SessionRepository::new(&Pools::new(
-        "barras-api",
-        &DatabaseUrl::parse(identity.container.url()).unwrap(),
-        &DatabaseUrl::parse(&replica).unwrap(),
-        NonZeroU32::new(1).unwrap(),
-    ));
+    let sessions = SessionRepository::new(&identity.pools_without_a_replica());
 
     let live = sessions.live(ana, at(1), LIFETIMES).await.unwrap();
 
@@ -1859,10 +1864,12 @@ async fn a_database_out_of_reach_is_an_outage_for_every_step() {
         passkeys.sign_in(&stored, None, unnamed(token(1)), at(0)),
     );
 
-    let (live, closed, others) = tokio::join!(
+    let (live, closed, others, held, removed) = tokio::join!(
         sessions.live(user, at(0), LIFETIMES),
         sessions.close(asking, asking.session, at(0), LIFETIMES),
         sessions.close_others(asking, at(0), LIFETIMES),
+        passkeys.held(user),
+        passkeys.remove(asking, stored.id, at(0), LIFETIMES),
     );
 
     let codes = [
@@ -1881,8 +1888,10 @@ async fn a_database_out_of_reach_is_an_outage_for_every_step() {
         live.unwrap_err().code(),
         closed.unwrap_err().code(),
         others.unwrap_err().code(),
+        held.unwrap_err().code(),
+        removed.unwrap_err().code(),
     ];
-    assert_eq!(codes, ["IDENTITY_UNAVAILABLE"; 15]);
+    assert_eq!(codes, ["IDENTITY_UNAVAILABLE"; 17]);
 }
 
 #[tokio::test]
@@ -2037,30 +2046,37 @@ async fn two_registrations_at_four_passkeys_add_one_never_two() {
     assert_eq!(identity.passkeys_of(ana.user).await, 5);
 }
 
-#[tokio::test]
-async fn a_session_that_is_not_a_live_one_of_the_asker_registers_no_passkey() {
-    let identity = Identity::start().await;
-    let (ana, live) = identity.sign_in("ana@example.com", token(1), at(0)).await;
+/// Askers without a live session of their own at `at(0)`, beside `live`, a live asker of
+/// ana@example.com: each session ended in its own way, unknown or another person's.
+async fn askers_without_a_live_session(identity: &Identity, live: Asker) -> [Asker; 8] {
+    let Asker { user: ana, session } = live;
+    let live_session = session.as_uuid();
     let (bob, of_bob) = identity.sign_in("bob@example.com", token(2), at(0)).await;
-    let [signed_out, idle, absolute] = ended_sessions(&identity, "ana@example.com").await;
+    let [signed_out, idle, absolute] = ended_sessions(identity, "ana@example.com").await;
     let (_, closed) = identity.sign_in("ana@example.com", token(3), at(-60)).await;
-    let closed = SessionId::from_uuid(closed);
     let close = identity
         .sessions
-        .close(asker(ana, live), closed, at(0), LIFETIMES);
+        .close(live, SessionId::from_uuid(closed), at(0), LIFETIMES);
     close.await.unwrap();
-
-    for refused in [
-        asker(ana, closed.as_uuid()),
+    [
+        asker(ana, closed),
         asker(ana, signed_out),
         asker(ana, idle),
         asker(ana, absolute),
         asker(ana, Uuid::now_v7()),
         asker(ana, of_bob),
-        asker(bob, live),
+        asker(bob, live_session),
         // Nobody: the person is gone, and their token has not expired yet.
-        asker(UserId::generate(), live),
-    ] {
+        asker(UserId::generate(), live_session),
+    ]
+}
+
+#[tokio::test]
+async fn a_session_that_is_not_a_live_one_of_the_asker_registers_no_passkey() {
+    let identity = Identity::start().await;
+    let ana = identity.asker("ana@example.com", token(1)).await;
+
+    for refused in askers_without_a_live_session(&identity, ana).await {
         let error = identity.try_register(refused, &passkey(1), at(0)).await;
         assert_eq!(error.unwrap_err().code(), "SESSION_ENDED", "{refused:?}");
     }
@@ -2203,6 +2219,129 @@ async fn a_sign_in_whose_passkey_its_user_no_longer_holds_starts_no_session() {
     refuse(&stored).await;
 
     assert_eq!(identity.rows().await, [2, 2, 2, 2]);
+}
+
+#[tokio::test]
+async fn the_passkeys_are_listed_the_oldest_first_then_by_id_with_their_last_use() {
+    let identity = Identity::start().await;
+    let ana = identity.asker("ana@example.com", token(1)).await;
+    let bob = identity.asker("bob@example.com", token(2)).await;
+    let pixel = DeviceName::parse("Pixel 9").unwrap();
+    assert_eq!(identity.passkeys.held(ana.user).await.unwrap(), []);
+    identity.register(bob, &passkey(9), at(0)).await;
+    let mut younger = [
+        identity.register(ana, &passkey(2), at(60)).await,
+        identity.register(ana, &passkey(3), at(60)).await,
+        identity.register(ana, &passkey(4), at(60)).await,
+    ];
+    younger.sort_by_key(|stored| stored.id);
+    let named = identity
+        .passkeys
+        .register(ana, &passkey(1), Some(&pixel), at(30), LIFETIMES)
+        .await
+        .unwrap();
+    identity
+        .passkeys
+        .sign_in(&younger[1], None, unnamed(token(3)), at(120))
+        .await
+        .unwrap();
+
+    let held = identity.passkeys.held(ana.user).await.unwrap();
+
+    let expected = |id, device_name, created_at, last_used_at| HeldPasskey {
+        id,
+        device_name,
+        created_at,
+        last_used_at,
+    };
+    assert_eq!(
+        held,
+        [
+            expected(named.passkey.id, Some(pixel), at(30), None),
+            expected(younger[0].id, None, at(60), None),
+            expected(younger[1].id, None, at(60), Some(at(120))),
+            expected(younger[2].id, None, at(60), None),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn the_passkeys_list_reads_the_primary() {
+    let identity = Identity::start().await;
+    let ana = identity.asker("ana@example.com", token(1)).await;
+    let stored = identity.register(ana, &passkey(1), at(0)).await;
+    let passkeys = PasskeyRepository::new(&identity.pools_without_a_replica());
+
+    let held = passkeys.held(ana.user).await.unwrap();
+
+    assert_eq!(
+        held.iter().map(|held| held.id).collect::<Vec<_>>(),
+        [stored.id]
+    );
+}
+
+#[tokio::test]
+async fn a_removed_passkey_signs_nobody_in_and_its_person_keeps_their_sessions() {
+    let identity = Identity::start().await;
+    let ana = identity.asker("ana@example.com", token(1)).await;
+    let only = identity.register(ana, &passkey(1), at(0)).await;
+    let signed = identity
+        .passkeys
+        .sign_in(&only, None, unnamed(token(2)), at(60));
+    signed.await.unwrap();
+
+    let remove = || identity.passkeys.remove(ana, only.id, at(120), LIFETIMES);
+    assert_eq!(remove().await.map_err(|error| error.code()), Ok(()));
+
+    assert_eq!(identity.passkeys.held(ana.user).await.unwrap(), []);
+    assert_eq!(identity.passkeys.find(&credential(1)).await.unwrap(), None);
+    let refused = identity
+        .passkeys
+        .sign_in(&only, None, unnamed(token(3)), at(120))
+        .await;
+    assert_eq!(refused.unwrap_err().code(), "PASSKEY_INVALID");
+    assert_eq!(remove().await.unwrap_err().code(), "PASSKEY_NOT_FOUND");
+    let live = identity.sessions.live(ana.user, at(120), LIFETIMES).await;
+    assert_eq!(live.unwrap().len(), 2);
+}
+
+#[tokio::test]
+async fn a_passkey_the_asker_does_not_hold_is_not_found_and_stays() {
+    let identity = Identity::start().await;
+    let ana = identity.asker("ana@example.com", token(1)).await;
+    let bob = identity.asker("bob@example.com", token(2)).await;
+    identity.register(ana, &passkey(1), at(0)).await;
+    let of_bob = identity.register(bob, &passkey(2), at(0)).await;
+
+    for unheld in [of_bob.id, PasskeyId::generate()] {
+        let refused = identity
+            .passkeys
+            .remove(ana, unheld, at(60), LIFETIMES)
+            .await;
+        assert_eq!(refused.unwrap_err().code(), "PASSKEY_NOT_FOUND");
+    }
+
+    assert_eq!(identity.passkeys_of(ana.user).await, 1);
+    assert_eq!(identity.passkeys_of(bob.user).await, 1);
+}
+
+#[tokio::test]
+async fn a_session_that_is_not_a_live_one_of_the_asker_removes_no_passkey() {
+    let identity = Identity::start().await;
+    let ana = identity.asker("ana@example.com", token(1)).await;
+    let stored = identity.register(ana, &passkey(1), at(0)).await;
+
+    for refused in askers_without_a_live_session(&identity, ana).await {
+        for target in [stored.id, PasskeyId::generate()] {
+            let error = identity
+                .passkeys
+                .remove(refused, target, at(0), LIFETIMES)
+                .await;
+            assert_eq!(error.unwrap_err().code(), "SESSION_ENDED", "{refused:?}");
+        }
+    }
+
+    assert_eq!(identity.passkeys_of(ana.user).await, 1);
 }
 
 #[tokio::test]

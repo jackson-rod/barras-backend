@@ -77,6 +77,7 @@ const SIGN_IN_OPTIONS: &str = "/auth/passkeys/sign-in/options";
 const PASSKEY_SIGN_IN: &str = "/auth/passkeys/sign-in";
 
 /// The routes of the sessions, under `/api/v1`.
+const PASSKEYS: &str = "/me/passkeys";
 const SESSIONS: &str = "/me/sessions";
 const END_OTHERS: &str = "/me/sessions/end-others";
 
@@ -221,6 +222,21 @@ impl Identity {
         let answer = authenticator.register(&options, ORIGIN);
         let body = registration_body(&ceremony, &answer);
         self.post_signed_in(REGISTRATION, access_token, &body).await
+    }
+
+    /// The passkeys listed to the user of `access_token`.
+    async fn passkeys(&self, access_token: &str) -> Vec<Value> {
+        let listed = self.get_signed_in(PASSKEYS, access_token).await;
+        assert_eq!(listed.status, 200, "{}", listed.json());
+        let passkeys = &listed.json()["data"]["passkeys"];
+        passkeys.as_array().unwrap().clone()
+    }
+
+    /// Removes the passkey `id` names, as the user of `access_token`.
+    async fn remove_passkey(&self, access_token: &str, id: &str) -> TestResponse {
+        let request = TestRequest::new("DELETE", &format!("/api/v1{PASSKEYS}/{id}"))
+            .header("authorization", &format!("Bearer {access_token}"));
+        self.client.send(request).await
     }
 
     /// Starts a sign-in with a passkey: its ceremony's id and its options.
@@ -1335,6 +1351,57 @@ async fn a_passkey_signs_in_the_user_who_holds_it_alone() {
     assert_eq!(as_ana.status, 200, "{}", as_ana.json());
     assert_eq!(as_ana.json()["data"]["user"], ana["user"]);
     assert_eq!(sessions(&ana), "2");
+}
+
+/// The phone may still offer a passkey the server no longer holds: its sign-in is refused as that
+/// of any passkey unknown to the server (BAR-97 spec §3.5).
+#[tokio::test]
+async fn a_passkey_is_listed_with_its_last_use_and_once_removed_signs_no_one_in() {
+    let identity = Identity::start().await;
+    let signed_in = identity.sign_in(EMAIL).await;
+    let access_token = text(&signed_in, "accessToken");
+    let authenticator = SoftAuthenticator::new(RELYING_PARTY);
+    let (ceremony, options) = identity.registration_options(access_token).await;
+    let mut body = registration_body(&ceremony, &authenticator.register(&options, ORIGIN));
+    body["deviceName"] = json!("Pixel 9 Pro");
+    let registered = identity
+        .post_signed_in(REGISTRATION, access_token, &body)
+        .await;
+    assert_eq!(registered.status, 200, "{}", registered.json());
+
+    let unused = identity.passkeys(access_token).await;
+    identity.clock.advance(Duration::MINUTE);
+    let with_it = identity
+        .sign_in_with_passkey(&authenticator, user_of(&signed_in), 1)
+        .await;
+    let used = identity.passkeys(access_token).await;
+    let opened = identity.sessions(access_token).await;
+    let id = text(&used[0], "id");
+    let removed = identity.remove_passkey(access_token, id).await;
+    let left = identity.passkeys(access_token).await;
+    let again = identity.remove_passkey(access_token, id).await;
+    let refused = identity
+        .sign_in_with_passkey(&authenticator, user_of(&signed_in), 2)
+        .await;
+
+    assert_eq!(unused.len(), 1);
+    assert_eq!(unused[0]["deviceName"], "Pixel 9 Pro");
+    assert_eq!(unused[0]["lastUsedAt"], Value::Null);
+    assert_eq!(with_it.status, 200, "{}", with_it.json());
+    // The passkey was last used when the session it opened began.
+    assert_ne!(used[0]["lastUsedAt"], used[0]["createdAt"]);
+    assert_eq!(used[0]["lastUsedAt"], opened[0]["createdAt"]);
+    assert_eq!(removed.status, 200, "{}", removed.json());
+    assert_eq!(removed.json()["data"], Value::Null);
+    assert_eq!(left, [] as [Value; 0]);
+    assert_error(&again, 404, "PASSKEY_NOT_FOUND");
+    assert_error(&refused, 401, "PASSKEY_INVALID");
+    // Removing a passkey ends no session, not even the one it signed in.
+    let of_the_passkey = with_it.json()["data"].clone();
+    let refreshed = identity
+        .refresh(text(&of_the_passkey, "refreshToken"))
+        .await;
+    assert_eq!(refreshed.status, 200, "{}", refreshed.json());
 }
 
 #[tokio::test]

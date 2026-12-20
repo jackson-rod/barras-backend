@@ -1,13 +1,14 @@
 //! `PasskeyStore` on `barras.passkeys`, on the primary pool: a registration reads what it is about
-//! to change, and a sign-in writes a session whose account it reads back.
+//! to change, a sign-in writes a session whose account it reads back, and the list shows at once a
+//! passkey just added or removed.
 
 use async_trait::async_trait;
 use barras_identity::domain::device_name::DeviceName;
 use barras_identity::domain::email_address::EmailAddress;
 use barras_identity::domain::errors::IdentityError;
 use barras_identity::domain::passkey::{
-    self, CredentialId, NewPasskey, PasskeyId, PasskeyRecord, RegisteredPasskey, Registration,
-    RegistrationContext, StoredPasskey,
+    self, CredentialId, HeldPasskey, NewPasskey, PasskeyId, PasskeyRecord, RegisteredPasskey,
+    Registration, RegistrationContext, StoredPasskey,
 };
 use barras_identity::domain::session::{Asker, NewSession, SessionLifetimes};
 use barras_identity::ports::{PasskeyStore, SignedUpOrIn};
@@ -74,6 +75,19 @@ impl PasskeyStore for PasskeyRepository {
         row.map(StoredPasskey::try_from).transpose()
     }
 
+    async fn held(&self, user: UserId) -> Result<Vec<HeldPasskey>, IdentityError> {
+        let rows = sqlx::query_as!(
+            HeldPasskeyRow,
+            "SELECT id, device_name, created_at, last_used_at FROM barras.passkeys \
+             WHERE user_id = $1 ORDER BY created_at, id",
+            user.as_uuid(),
+        )
+        .fetch_all(&self.pool)
+        .await
+        .map_err(database)?;
+        rows.into_iter().map(HeldPasskey::try_from).collect()
+    }
+
     async fn register(
         &self,
         asker: Asker,
@@ -121,6 +135,29 @@ impl PasskeyStore for PasskeyRepository {
             },
             email,
         })
+    }
+
+    async fn remove(
+        &self,
+        asker: Asker,
+        passkey: PasskeyId,
+        now: OffsetDateTime,
+        lifetimes: SessionLifetimes,
+    ) -> Result<(), IdentityError> {
+        let mut transaction = self.pool.begin().await.map_err(database)?;
+        live_asker(&mut transaction, asker, now, lifetimes).await?;
+        let removed = sqlx::query!(
+            "DELETE FROM barras.passkeys WHERE id = $1 AND user_id = $2",
+            passkey.as_uuid(),
+            asker.user.as_uuid(),
+        )
+        .execute(&mut *transaction)
+        .await
+        .map_err(database)?;
+        if removed.rows_affected() == 0 {
+            return Err(IdentityError::PasskeyNotFound);
+        }
+        transaction.commit().await.map_err(database)
     }
 
     async fn sign_in(
@@ -208,6 +245,43 @@ impl TryFrom<PasskeyRow> for StoredPasskey {
     }
 }
 
+/// A row of `barras.passkeys`, as the list of a person's passkeys reads it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct HeldPasskeyRow {
+    id: Uuid,
+    device_name: Option<String>,
+    created_at: OffsetDateTime,
+    last_used_at: Option<OffsetDateTime>,
+}
+
+impl From<HeldPasskey> for HeldPasskeyRow {
+    fn from(passkey: HeldPasskey) -> Self {
+        Self {
+            id: passkey.id.as_uuid(),
+            device_name: passkey.device_name.map(|name| name.as_str().to_owned()),
+            created_at: passkey.created_at,
+            last_used_at: passkey.last_used_at,
+        }
+    }
+}
+
+impl TryFrom<HeldPasskeyRow> for HeldPasskey {
+    type Error = IdentityError;
+
+    fn try_from(row: HeldPasskeyRow) -> Result<Self, Self::Error> {
+        Ok(Self {
+            id: PasskeyId::from_uuid(row.id),
+            device_name: row
+                .device_name
+                .map(|name| DeviceName::parse(&name))
+                .transpose()
+                .map_err(|_| StoreError::Unreadable { table: "passkeys" })?,
+            created_at: row.created_at,
+            last_used_at: row.last_used_at,
+        })
+    }
+}
+
 /// A user's address and the credential ids of their passkeys, as a registration reads them. It
 /// has no `Debug`, which would print the address that `EmailAddress` hides.
 struct ContextRow {
@@ -289,6 +363,40 @@ mod tests {
         row.record = String::new();
         assert_eq!(
             unreadable(StoredPasskey::try_from(row).unwrap_err()).as_deref(),
+            Some("a row of barras.passkeys cannot be read")
+        );
+    }
+
+    fn held() -> HeldPasskey {
+        HeldPasskey {
+            id: stored().id,
+            device_name: Some(DeviceName::parse("Pixel 9").unwrap()),
+            created_at: OffsetDateTime::UNIX_EPOCH,
+            last_used_at: Some(OffsetDateTime::UNIX_EPOCH + time::Duration::HOUR),
+        }
+    }
+
+    #[test]
+    fn a_held_passkey_round_trips_through_its_row() {
+        let without_a_name_or_a_use = HeldPasskey {
+            device_name: None,
+            last_used_at: None,
+            ..held()
+        };
+        for passkey in [held(), without_a_name_or_a_use] {
+            let row = HeldPasskeyRow::from(passkey.clone());
+            assert_eq!(HeldPasskey::try_from(row).unwrap(), passkey);
+        }
+    }
+
+    #[test]
+    fn a_held_passkey_s_row_with_a_name_its_type_refuses_is_unreadable() {
+        let row = HeldPasskeyRow {
+            device_name: Some(String::new()),
+            ..HeldPasskeyRow::from(held())
+        };
+        assert_eq!(
+            unreadable(HeldPasskey::try_from(row).unwrap_err()).as_deref(),
             Some("a row of barras.passkeys cannot be read")
         );
     }

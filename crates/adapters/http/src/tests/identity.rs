@@ -9,6 +9,7 @@ use std::time::Duration;
 use barras_identity::application::SetAccountDetailsInput;
 use barras_identity::domain::device_name::DeviceName;
 use barras_identity::domain::email_address::EmailAddress;
+use barras_identity::domain::passkey::PasskeyId;
 use barras_identity::domain::provider::Provider;
 use barras_identity::domain::provider_identity::ProviderIdentity;
 use barras_identity::domain::rotation::GRACE;
@@ -44,6 +45,9 @@ const SESSIONS: &str = "/api/v1/me/sessions";
 /// The route of one session, as the document names it.
 const SESSION: &str = "/api/v1/me/sessions/{sessionId}";
 const END_OTHERS: &str = "/api/v1/me/sessions/end-others";
+const PASSKEYS: &str = "/api/v1/me/passkeys";
+/// The route of one passkey, as the document names it.
+const PASSKEY: &str = "/api/v1/me/passkeys/{passkeyId}";
 
 /// Every route that signs a person in.
 const SIGN_INS: [&str; 4] = [
@@ -154,14 +158,38 @@ impl Fixture {
             .await
     }
 
-    /// Closes the session `id` names, as the user of `TOKEN`.
-    async fn close_session(&self, id: &str) -> TestResponse {
+    async fn delete_signed_in(&self, path: &str) -> TestResponse {
         self.client
             .send(
-                TestRequest::new("DELETE", &format!("{SESSIONS}/{id}"))
+                TestRequest::new("DELETE", path)
                     .header("authorization", &format!("Bearer {TOKEN}")),
             )
             .await
+    }
+
+    /// Closes the session `id` names, as the user of `TOKEN`.
+    async fn close_session(&self, id: &str) -> TestResponse {
+        self.delete_signed_in(&format!("{SESSIONS}/{id}")).await
+    }
+
+    /// Removes the passkey `id` names, as the user of `TOKEN`.
+    async fn remove_passkey(&self, id: &str) -> TestResponse {
+        self.delete_signed_in(&format!("{PASSKEYS}/{id}")).await
+    }
+
+    /// The passkeys listed to the user of `TOKEN`, in their order.
+    async fn passkeys(&self) -> Vec<Value> {
+        let response = self.get_signed_in(PASSKEYS).await;
+        assert_eq!(response.status, 200);
+        let data = response.json()["data"].clone();
+        data["passkeys"].as_array().unwrap().clone()
+    }
+
+    /// The ids of those passkeys.
+    async fn passkey_ids(&self) -> Vec<String> {
+        let passkeys = self.passkeys().await;
+        let ids = passkeys.iter().map(|passkey| passkey["id"].as_str());
+        ids.map(|id| id.unwrap().to_owned()).collect()
     }
 
     /// The ids of the sessions listed to the user of `TOKEN`, in their order, and whether each is
@@ -252,6 +280,8 @@ fn use_cases(fakes: &Fakes) -> IdentityUseCases {
         list_sessions: fakes.list_sessions(),
         close_session: fakes.close_session(),
         close_other_sessions: fakes.close_other_sessions(),
+        list_passkeys: fakes.list_passkeys(),
+        remove_passkey: fakes.remove_passkey(),
     }
 }
 
@@ -922,8 +952,141 @@ async fn the_routes_of_the_sessions_answer_503_while_the_sessions_are_down() {
     }
 }
 
+#[tokio::test]
+async fn the_passkeys_answer_the_oldest_first_with_their_name_and_their_last_use() {
+    let (fixture, signed_in) = Fixture::signed_in_now().await;
+    let user = signed_in.user.id;
+    let ceremony = fixture.ceremony_started(REGISTRATION_OPTIONS).await;
+    let mut body = registration_body(&ceremony, 1);
+    body["deviceName"] = json!("Pixel 9 Pro");
+    let registered = fixture.post_signed_in(REGISTRATION, body).await;
+    assert_eq!(registered.status, 200);
+    fixture.fakes.clock.advance(time::Duration::MINUTE);
+    let newer = fixture.fakes.hold_passkey(user, 2);
+    fixture.fakes.clock.advance(time::Duration::MINUTE);
+    let ceremony = fixture.ceremony_started(SIGN_IN_OPTIONS).await;
+    let body = sign_in_body(&ceremony, 1, user);
+    assert_eq!(fixture.post(PASSKEY_SIGN_IN, body).await.status, 200);
+
+    let response = fixture.get_signed_in(PASSKEYS).await;
+
+    assert_eq!(response.status, 200);
+    assert_eq!(
+        response.json()["data"],
+        json!({ "passkeys": [
+            {
+                "id": registered.json()["data"]["id"],
+                "deviceName": "Pixel 9 Pro",
+                "createdAt": EPOCH,
+                "lastUsedAt": "1970-01-01T00:02:00.000Z",
+            },
+            {
+                "id": newer.to_string(),
+                "deviceName": null,
+                "createdAt": "1970-01-01T00:01:00.000Z",
+                "lastUsedAt": null,
+            },
+        ] })
+    );
+}
+
+/// The person's only passkey can be removed: they sign in another way (BAR-97 spec §3.5).
+#[tokio::test]
+async fn removing_passkeys_answers_null_down_to_the_last_and_ends_no_session() {
+    let (fixture, signed_in) = Fixture::signed_in_now().await;
+    let [first, last] = [1, 2].map(|byte| fixture.fakes.hold_passkey(signed_in.user.id, byte));
+
+    let response = fixture.remove_passkey(&first.to_string()).await;
+
+    assert_eq!(response.status, 200);
+    assert_eq!(response.json()["data"], Value::Null);
+    assert_eq!(fixture.passkey_ids().await, [last.to_string()]);
+    assert_eq!(fixture.remove_passkey(&last.to_string()).await.status, 200);
+    assert_eq!(fixture.passkeys().await, Vec::<Value>::new());
+    assert_eq!(fixture.listed().await.len(), 1);
+}
+
+#[tokio::test]
+async fn removing_a_passkey_the_user_does_not_hold_answers_404() {
+    let (fixture, signed_in) = Fixture::signed_in_now().await;
+    let removed = fixture.fakes.hold_passkey(signed_in.user.id, 1);
+    let eva = fixture.fakes.asker("eva@example.com").await.user;
+    let of_another = fixture.fakes.hold_passkey(eva, 2);
+    let response = fixture.remove_passkey(&removed.to_string()).await;
+    assert_eq!(response.status, 200);
+
+    for id in [removed, of_another, PasskeyId::generate()] {
+        let response = fixture.remove_passkey(&id.to_string()).await;
+
+        assert_error(&response, 404, "PASSKEY_NOT_FOUND");
+    }
+}
+
+#[tokio::test]
+async fn removing_a_passkey_whose_id_is_not_a_canonical_uuid_answers_404_route_not_found() {
+    let (fixture, signed_in) = Fixture::signed_in_now().await;
+    let held = fixture.fakes.hold_passkey(signed_in.user.id, 1).to_string();
+
+    for id in [held.to_uppercase(), held.replace('-', ""), "x".to_owned()] {
+        let response = fixture.remove_passkey(&id).await;
+
+        assert_error(&response, 404, "ROUTE_NOT_FOUND");
+    }
+    assert_eq!(fixture.passkey_ids().await, [held]);
+}
+
+/// The token alone refuses first, whatever the session and the passkey are (BAR-28 plan R1).
+#[tokio::test]
+async fn a_token_without_a_recent_sign_in_removes_no_passkey() {
+    let (fixture, signed_in) = Fixture::signed_in().await;
+    let held = fixture.fakes.hold_passkey(signed_in.user.id, 1).to_string();
+    let asker = FakeIssuer::asker(&signed_in.access_token);
+
+    let live = fixture.remove_passkey(&held).await;
+    let closed = fixture.close_session(&asker.session.to_string()).await;
+    assert_eq!(closed.status, 200);
+    let ended = fixture.remove_passkey(&held).await;
+
+    assert_error(&live, 403, "RECENT_SIGN_IN_REQUIRED");
+    assert_error(&ended, 403, "RECENT_SIGN_IN_REQUIRED");
+    assert_eq!(fixture.passkey_ids().await, [held]);
+}
+
+/// The session that asks is judged before the passkey: one that has ended learns nothing of it.
+/// Its access token still reads the list (ADR-0047).
+#[tokio::test]
+async fn an_ended_session_removes_no_passkey_and_answers_401_with_the_bearer_challenge() {
+    let (fixture, signed_in) = Fixture::signed_in_now().await;
+    let held = fixture.fakes.hold_passkey(signed_in.user.id, 1).to_string();
+    let asker = FakeIssuer::asker(&signed_in.access_token);
+    let closed = fixture.close_session(&asker.session.to_string()).await;
+    assert_eq!(closed.status, 200);
+
+    for id in [held.clone(), PasskeyId::generate().to_string()] {
+        let response = fixture.remove_passkey(&id).await;
+
+        assert_error(&response, 401, "SESSION_ENDED");
+        assert_eq!(response.header("www-authenticate"), Some("Bearer"));
+    }
+    assert_eq!(fixture.passkey_ids().await, [held]);
+}
+
+#[tokio::test]
+async fn the_passkeys_are_neither_read_nor_removed_while_the_store_is_down() {
+    let (fixture, signed_in) = Fixture::signed_in_now().await;
+    let held = fixture.fakes.hold_passkey(signed_in.user.id, 1).to_string();
+    fixture.fakes.database.outage.set(true);
+
+    for response in [
+        fixture.get_signed_in(PASSKEYS).await,
+        fixture.remove_passkey(&held).await,
+    ] {
+        assert_error(&response, 503, "IDENTITY_UNAVAILABLE");
+    }
+}
+
 #[test]
-fn the_sessions_are_read_and_closed_under_the_account_s_permissions() {
+fn the_sessions_and_the_passkeys_are_managed_under_the_account_s_permissions() {
     let fixture = Fixture::new();
     let document = fixture.app.openapi();
 
@@ -931,6 +1094,8 @@ fn the_sessions_are_read_and_closed_under_the_account_s_permissions() {
         (SESSIONS, HttpMethod::Get, "account:read"),
         (SESSION, HttpMethod::Delete, "account:write"),
         (END_OTHERS, HttpMethod::Post, "account:write"),
+        (PASSKEYS, HttpMethod::Get, "account:read"),
+        (PASSKEY, HttpMethod::Delete, "account:write"),
     ] {
         let extensions = operation(document, path, method).extensions.as_ref();
         assert_eq!(
@@ -1387,6 +1552,31 @@ fn every_route_lists_its_codes_and_documents_their_statuses() {
             ]),
             json!(["200", "401", "403", "503"]),
         ),
+        (
+            PASSKEYS,
+            HttpMethod::Get,
+            json!([
+                "IDENTITY_UNAVAILABLE",
+                "PERMISSION_DENIED",
+                "TOKEN_EXPIRED",
+                "UNAUTHENTICATED"
+            ]),
+            json!(["200", "401", "403", "503"]),
+        ),
+        (
+            PASSKEY,
+            HttpMethod::Delete,
+            json!([
+                "IDENTITY_UNAVAILABLE",
+                "PASSKEY_NOT_FOUND",
+                "PERMISSION_DENIED",
+                "RECENT_SIGN_IN_REQUIRED",
+                "SESSION_ENDED",
+                "TOKEN_EXPIRED",
+                "UNAUTHENTICATED"
+            ]),
+            json!(["200", "401", "403", "404", "503"]),
+        ),
     ];
 
     for (path, method, codes, statuses) in expected {
@@ -1409,7 +1599,9 @@ fn the_answers_are_registered_under_the_names_of_the_spec() {
         "Consent",
         "IssuedNonce",
         "Me",
+        "Passkey",
         "PasskeyRegistered",
+        "Passkeys",
         "Session",
         "Sessions",
         "SessionsEnded",
@@ -1524,12 +1716,11 @@ async fn a_token_without_a_recent_sign_in_registers_no_passkey() {
 #[tokio::test]
 async fn a_registration_keeps_its_device_name_trimmed_and_none_when_it_is_null_or_left_out() {
     let (fixture, _) = Fixture::signed_in_now().await;
-    let pixel = DeviceName::parse("Pixel 9 Pro").unwrap();
 
     for (byte, sent, kept) in [
-        (1, Some(json!(" Pixel 9 Pro ")), Some(pixel)),
-        (2, Some(Value::Null), None),
-        (3, None, None),
+        (1, Some(json!(" Pixel 9 Pro ")), json!("Pixel 9 Pro")),
+        (2, Some(Value::Null), Value::Null),
+        (3, None, Value::Null),
     ] {
         let ceremony = fixture.ceremony_started(REGISTRATION_OPTIONS).await;
         let mut body = registration_body(&ceremony, byte);
@@ -1540,8 +1731,10 @@ async fn a_registration_keeps_its_device_name_trimmed_and_none_when_it_is_null_o
         let response = fixture.post_signed_in(REGISTRATION, body).await;
 
         assert_eq!(response.status, 200);
-        let name = fixture.fakes.database.passkey_name(&credential(byte));
-        assert_eq!(name, Some(kept));
+        let registered = response.json()["data"]["id"].clone();
+        let listed = fixture.passkeys().await;
+        let passkey = listed.iter().find(|passkey| passkey["id"] == registered);
+        assert_eq!(passkey.unwrap()["deviceName"], kept);
     }
 }
 
@@ -1557,8 +1750,7 @@ async fn a_session_closed_after_the_options_registers_no_passkey() {
         .await;
 
     assert_error(&response, 401, "SESSION_ENDED");
-    let name = fixture.fakes.database.passkey_name(&credential(1));
-    assert_eq!(name, None, "a passkey was registered");
+    assert_eq!(fixture.passkeys().await, Vec::<Value>::new());
 }
 
 #[tokio::test]

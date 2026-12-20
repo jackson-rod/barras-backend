@@ -86,7 +86,8 @@ mod tests {
     use super::*;
     use crate::application::StartPasskeyRegistrationInput;
     use crate::domain::passkey::{
-        CredentialId, NewPasskey, PasskeyRecord, Registration, RegistrationContext, StoredPasskey,
+        CredentialId, HeldPasskey, NewPasskey, PasskeyId, PasskeyRecord, Registration,
+        RegistrationContext, StoredPasskey,
     };
     use crate::domain::session::NewSession;
     use crate::ports::SignedUpOrIn;
@@ -184,10 +185,11 @@ mod tests {
                 device_name: name.clone(),
                 ..input(&fakes, ana, &ceremony_id, byte)
             };
-            fakes.register_passkey().execute(named).await.unwrap();
+            let registered = fakes.register_passkey().execute(named).await.unwrap();
 
-            let kept = fakes.database.passkey_name(&credential(byte));
-            assert_eq!(kept, Some(name));
+            let held = fakes.list_passkeys().execute(ana.user).await.unwrap();
+            let kept = held.iter().find(|passkey| passkey.id == registered.id);
+            assert_eq!(kept.unwrap().device_name, name);
         }
     }
 
@@ -379,6 +381,10 @@ mod tests {
             Ok(None)
         }
 
+        async fn held(&self, user: UserId) -> Result<Vec<HeldPasskey>, IdentityError> {
+            self.0.held(user).await
+        }
+
         async fn register(
             &self,
             asker: Asker,
@@ -390,6 +396,16 @@ mod tests {
             self.0
                 .register(asker, passkey, device_name, at, lifetimes)
                 .await
+        }
+
+        async fn remove(
+            &self,
+            asker: Asker,
+            passkey: PasskeyId,
+            at: OffsetDateTime,
+            lifetimes: SessionLifetimes,
+        ) -> Result<(), IdentityError> {
+            self.0.remove(asker, passkey, at, lifetimes).await
         }
 
         async fn sign_in(

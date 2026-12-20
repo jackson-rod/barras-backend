@@ -1551,6 +1551,43 @@
         ],
         "type": "object"
       },
+      "Passkey": {
+        "description": "One of the signed-in person's passkeys.",
+        "properties": {
+          "createdAt": {
+            "description": "When it was registered.",
+            "format": "date-time",
+            "type": "string"
+          },
+          "deviceName": {
+            "description": "The name of the device that registered it; `null` when it gave none.",
+            "maxLength": 64,
+            "minLength": 1,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "description": "The id by which the passkey is removed.",
+            "format": "uuid",
+            "type": "string"
+          },
+          "lastUsedAt": {
+            "description": "When it last signed the person in; `null` until its first use.",
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "createdAt"
+        ],
+        "type": "object"
+      },
       "PasskeyRegistered": {
         "description": "The passkey registered: its id, and when.",
         "properties": {
@@ -1593,6 +1630,21 @@
         "required": [
           "ceremonyId",
           "credential"
+        ],
+        "type": "object"
+      },
+      "Passkeys": {
+        "description": "The passkeys the signed-in person holds, the oldest first, at most 5.",
+        "properties": {
+          "passkeys": {
+            "items": {
+              "$ref": "#/components/schemas/Passkey"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "passkeys"
         ],
         "type": "object"
       },
@@ -3055,6 +3107,44 @@
             "required": [
               "id",
               "createdAt"
+            ],
+            "type": "object"
+          },
+          "message": {
+            "type": "string"
+          },
+          "success": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "success",
+          "message",
+          "data",
+          "code"
+        ],
+        "type": "object"
+      },
+      "SuccessEnvelope_Passkeys": {
+        "description": "The body of every successful response. `success` is always true and `code` is always the\nHTTP status of the response.",
+        "properties": {
+          "code": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "data": {
+            "description": "The passkeys the signed-in person holds, the oldest first, at most 5.",
+            "properties": {
+              "passkeys": {
+                "items": {
+                  "$ref": "#/components/schemas/Passkey"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "passkeys"
             ],
             "type": "object"
           },
@@ -5625,6 +5715,151 @@
           "TOKEN_EXPIRED",
           "UNAUTHENTICATED",
           "VALIDATION_FAILED"
+        ],
+        "x-permission": "account:write",
+        "x-plan-feature": "none"
+      }
+    },
+    "/api/v1/me/passkeys": {
+      "get": {
+        "description": "The oldest first, at most 5.",
+        "operationId": "list_passkeys",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuccessEnvelope_Passkeys"
+                }
+              }
+            },
+            "description": "The person's passkeys"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The access token is missing, not valid or expired"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The user's role or plan does not allow this"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`IDENTITY_UNAVAILABLE`: try again later"
+          }
+        },
+        "summary": "The signed-in person's passkeys.",
+        "tags": [
+          "identity"
+        ],
+        "x-error-codes": [
+          "IDENTITY_UNAVAILABLE",
+          "PERMISSION_DENIED",
+          "TOKEN_EXPIRED",
+          "UNAUTHENTICATED"
+        ],
+        "x-permission": "account:read",
+        "x-plan-feature": "none"
+      }
+    },
+    "/api/v1/me/passkeys/{passkeyId}": {
+      "delete": {
+        "description": "It signs nobody in from then on, and no session ends. The session that asks must have started\nwithin the last 10 minutes, and must not have ended.",
+        "operationId": "remove_passkey",
+        "parameters": [
+          {
+            "description": "The passkey's id",
+            "in": "path",
+            "name": "passkeyId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuccessEnvelope_NoData"
+                }
+              }
+            },
+            "description": "The passkey is removed"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`SESSION_ENDED`: the session that asks has ended; `UNAUTHENTICATED` or `TOKEN_EXPIRED`: the access token is missing, not valid or expired"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`RECENT_SIGN_IN_REQUIRED`: the session started more than 10 minutes ago; `PERMISSION_DENIED`: the user's role does not allow this"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`PASSKEY_NOT_FOUND`: the person holds no passkey of that id"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`IDENTITY_UNAVAILABLE`: try again later"
+          }
+        },
+        "summary": "Removes one of the signed-in person's passkeys, their only one included.",
+        "tags": [
+          "identity"
+        ],
+        "x-error-codes": [
+          "IDENTITY_UNAVAILABLE",
+          "PASSKEY_NOT_FOUND",
+          "PERMISSION_DENIED",
+          "RECENT_SIGN_IN_REQUIRED",
+          "SESSION_ENDED",
+          "TOKEN_EXPIRED",
+          "UNAUTHENTICATED"
         ],
         "x-permission": "account:write",
         "x-plan-feature": "none"

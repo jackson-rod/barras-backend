@@ -1,12 +1,12 @@
 use std::net::Ipv4Addr;
 
 use barras_identity::application::{
-    AcceptConsentInput, RegisterPasskeyInput, RequestEmailCodeInput, SignInWithPasskeyInput,
-    SignInWithProviderInput, StartPasskeyRegistrationInput, VerifyEmailCodeInput,
+    AcceptConsentInput, RegisterPasskeyInput, RemovePasskeyInput, RequestEmailCodeInput,
+    SignInWithPasskeyInput, SignInWithProviderInput, StartPasskeyRegistrationInput,
+    VerifyEmailCodeInput,
 };
 use barras_identity::domain::ceremony::CeremonyKind;
 use barras_identity::domain::id_token::IdToken;
-use barras_identity::domain::passkey::PasskeyId;
 use barras_identity::domain::provider::Provider;
 use barras_identity::testing::{credential, unnamed};
 use barras_kernel::AppError;
@@ -101,6 +101,15 @@ async fn offline_the_stores_answer_that_identity_is_unavailable() {
             .execute(asker)
             .await
             .map(drop),
+        use_cases.list_passkeys.execute(user).await.map(drop),
+        use_cases
+            .remove_passkey
+            .execute(RemovePasskeyInput {
+                asker,
+                signed_in_at: Some(OffsetDateTime::now_utc()),
+                passkey: PasskeyId::generate(),
+            })
+            .await,
     ];
 
     for failure in failures {
@@ -248,6 +257,16 @@ async fn offline_each_passkey_port_refuses_by_its_kind_of_failure() {
             .map(drop)
             .unwrap_err(),
         unwired.find(&credential(1)).await.map(drop).unwrap_err(),
+        unwired.held(user).await.map(drop).unwrap_err(),
+        unwired
+            .remove(
+                asker,
+                PasskeyId::generate(),
+                now,
+                SessionLifetimes::STANDARD,
+            )
+            .await
+            .unwrap_err(),
         unwired
             .register(asker, &new, None, now, SessionLifetimes::STANDARD)
             .await

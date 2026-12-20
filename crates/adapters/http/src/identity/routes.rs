@@ -8,12 +8,13 @@ use std::sync::Arc;
 
 use axum::extract::{ConnectInfo, State};
 use barras_identity::application::{
-    AcceptConsent, CloseOtherSessions, CloseSession, GetConsent, GetMe, IssueNonce, ListSessions,
-    RefreshSession, RegisterPasskey, RequestEmailCode, SignInWithPasskey, SignInWithProvider,
-    SignOut, StartPasskeyRegistration, StartPasskeyRegistrationInput, StartPasskeySignIn,
-    VerifyEmailCode,
+    AcceptConsent, CloseOtherSessions, CloseSession, GetConsent, GetMe, IssueNonce, ListPasskeys,
+    ListSessions, RefreshSession, RegisterPasskey, RemovePasskey, RemovePasskeyInput,
+    RequestEmailCode, SignInWithPasskey, SignInWithProvider, SignOut, StartPasskeyRegistration,
+    StartPasskeyRegistrationInput, StartPasskeySignIn, VerifyEmailCode,
 };
 use barras_identity::domain::errors::IdentityError as E;
+use barras_identity::domain::passkey::PasskeyId;
 use barras_identity::domain::provider::Provider;
 use barras_identity::domain::session::Asker;
 use barras_kernel::{Permission, Principal, SessionId};
@@ -21,7 +22,7 @@ use utoipa_axum::routes;
 
 use super::dto::{
     AcceptConsentBody, CeremonyStarted, Consent, IssuedNonce, Me, PasskeyRegistered,
-    PasskeySignInBody, ProviderSignInBody, RefreshTokenBody, RegisterPasskeyBody,
+    PasskeySignInBody, Passkeys, ProviderSignInBody, RefreshTokenBody, RegisterPasskeyBody,
     RequestEmailCodeBody, Sessions, SessionsEnded, SignedIn, VerifyEmailCodeBody,
 };
 // The principal of a signed-in route, named apart from the answer of a sign-in.
@@ -49,6 +50,8 @@ pub struct IdentityUseCases {
     pub list_sessions: ListSessions,
     pub close_session: CloseSession,
     pub close_other_sessions: CloseOtherSessions,
+    pub list_passkeys: ListPasskeys,
+    pub remove_passkey: RemovePasskey,
 }
 
 type UseCases = State<Arc<IdentityUseCases>>;
@@ -123,6 +126,21 @@ pub fn identity_routes(use_cases: IdentityUseCases) -> ApiRouter {
             routes!(close_other_sessions),
             Access::to(Permission::AccountWrite),
             &[E::SESSION_ENDED, E::UNAVAILABLE],
+        )
+        .route(
+            routes!(list_passkeys),
+            Access::to(Permission::AccountRead),
+            &[E::UNAVAILABLE],
+        )
+        .route(
+            routes!(remove_passkey),
+            Access::to(Permission::AccountWrite),
+            &[
+                E::RECENT_SIGN_IN_REQUIRED,
+                E::SESSION_ENDED,
+                E::PASSKEY_NOT_FOUND,
+                E::UNAVAILABLE,
+            ],
         )
         .route(
             routes!(issue_nonce),
@@ -671,6 +689,77 @@ async fn close_other_sessions(
         .execute(asker(&principal))
         .await?;
     Ok(ApiSuccess::ok("Other sessions closed", ended.into()))
+}
+
+/// The signed-in person's passkeys.
+///
+/// The oldest first, at most 5.
+#[utoipa::path(
+    get,
+    path = "/me/passkeys",
+    tag = "identity",
+    responses(
+        (status = 200, description = "The person's passkeys", body = SuccessEnvelope<Passkeys>),
+        (
+            status = 503,
+            description = "`IDENTITY_UNAVAILABLE`: try again later",
+            body = ErrorEnvelope,
+        ),
+    ),
+)]
+async fn list_passkeys(
+    State(use_cases): UseCases,
+    Bearer(principal): Bearer,
+) -> ApiResult<Passkeys> {
+    let passkeys = use_cases.list_passkeys.execute(principal.user_id).await?;
+    Ok(ApiSuccess::ok("Passkeys read", passkeys.into()))
+}
+
+/// Removes one of the signed-in person's passkeys, their only one included.
+///
+/// It signs nobody in from then on, and no session ends. The session that asks must have started
+/// within the last 10 minutes, and must not have ended.
+#[utoipa::path(
+    delete,
+    path = "/me/passkeys/{passkeyId}",
+    tag = "identity",
+    params(("passkeyId" = String, Path, format = "uuid", description = "The passkey's id")),
+    responses(
+        (status = 200, description = "The passkey is removed", body = SuccessEnvelope<NoData>),
+        (
+            status = 401,
+            description = "`SESSION_ENDED`: the session that asks has ended; `UNAUTHENTICATED` or `TOKEN_EXPIRED`: the access token is missing, not valid or expired",
+            body = ErrorEnvelope,
+        ),
+        (
+            status = 403,
+            description = "`RECENT_SIGN_IN_REQUIRED`: the session started more than 10 minutes ago; `PERMISSION_DENIED`: the user's role does not allow this",
+            body = ErrorEnvelope,
+        ),
+        (
+            status = 404,
+            description = "`PASSKEY_NOT_FOUND`: the person holds no passkey of that id",
+            body = ErrorEnvelope,
+        ),
+        (
+            status = 503,
+            description = "`IDENTITY_UNAVAILABLE`: try again later",
+            body = ErrorEnvelope,
+        ),
+    ),
+)]
+async fn remove_passkey(
+    State(use_cases): UseCases,
+    Bearer(principal): Bearer,
+    PathIds([id]): PathIds<1>,
+) -> ApiResult<NoData> {
+    let input = RemovePasskeyInput {
+        asker: asker(&principal),
+        signed_in_at: principal.signed_in_at,
+        passkey: PasskeyId::from_uuid(id),
+    };
+    use_cases.remove_passkey.execute(input).await?;
+    Ok(ApiSuccess::ok("Passkey removed", NoData))
 }
 
 /// Who asks, as the access token names them: the person and the session it was issued in.

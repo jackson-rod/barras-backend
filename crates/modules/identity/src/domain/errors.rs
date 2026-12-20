@@ -55,6 +55,10 @@ pub enum IdentityError {
     /// A user who holds `PASSKEY_LIMIT` passkeys already.
     #[error("the user holds as many passkeys as allowed")]
     PasskeyLimitReached,
+    /// A passkey the person does not hold: it never existed, was removed already or is another
+    /// person's, so that nobody learns which passkeys others hold.
+    #[error("the person holds no passkey of this id")]
+    PasskeyNotFound,
     /// A limit on the rate refused the request until `retry_after` has passed.
     #[error("too many requests")]
     RateLimited { retry_after: Duration },
@@ -79,6 +83,7 @@ impl IdentityError {
     pub const PASSKEY_INVALID: &'static str = "PASSKEY_INVALID";
     pub const PASSKEY_ALREADY_REGISTERED: &'static str = "PASSKEY_ALREADY_REGISTERED";
     pub const PASSKEY_LIMIT_REACHED: &'static str = "PASSKEY_LIMIT_REACHED";
+    pub const PASSKEY_NOT_FOUND: &'static str = "PASSKEY_NOT_FOUND";
     pub const RATE_LIMITED: &'static str = "RATE_LIMITED";
     pub const SIGN_IN_UNAVAILABLE: &'static str = "SIGN_IN_UNAVAILABLE";
     pub const UNAVAILABLE: &'static str = "IDENTITY_UNAVAILABLE";
@@ -98,6 +103,7 @@ impl AppError for IdentityError {
             Self::PasskeyInvalid => Self::PASSKEY_INVALID,
             Self::PasskeyAlreadyRegistered => Self::PASSKEY_ALREADY_REGISTERED,
             Self::PasskeyLimitReached => Self::PASSKEY_LIMIT_REACHED,
+            Self::PasskeyNotFound => Self::PASSKEY_NOT_FOUND,
             Self::RateLimited { .. } => Self::RATE_LIMITED,
             Self::SignInUnavailable(_) => Self::SIGN_IN_UNAVAILABLE,
             Self::Unavailable(_) => Self::UNAVAILABLE,
@@ -115,7 +121,7 @@ impl AppError for IdentityError {
             | Self::IdTokenInvalid
             | Self::PasskeyInvalid => ErrorKind::Unauthenticated,
             Self::EmailNotVerified | Self::RecentSignInRequired => ErrorKind::Forbidden,
-            Self::SessionNotFound => ErrorKind::NotFound,
+            Self::SessionNotFound | Self::PasskeyNotFound => ErrorKind::NotFound,
             Self::RateLimited { .. } => ErrorKind::RateLimited,
             Self::SignInUnavailable(_) | Self::Unavailable(_) => ErrorKind::Unavailable,
         }
@@ -133,7 +139,7 @@ impl AppError for IdentityError {
 mod tests {
     use super::*;
 
-    fn every_error() -> [(IdentityError, &'static str, ErrorKind); 14] {
+    fn every_error() -> [(IdentityError, &'static str, ErrorKind); 15] {
         [
             (
                 IdentityError::ConsentOutdated,
@@ -189,6 +195,11 @@ mod tests {
                 IdentityError::PasskeyLimitReached,
                 "PASSKEY_LIMIT_REACHED",
                 ErrorKind::Conflict,
+            ),
+            (
+                IdentityError::PasskeyNotFound,
+                "PASSKEY_NOT_FOUND",
+                ErrorKind::NotFound,
             ),
             (
                 IdentityError::RateLimited {

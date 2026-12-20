@@ -3,7 +3,7 @@
 //! challenges, the nonces, the passkeys' ceremonies and the sign-in limits; the crypto adapter
 //! draws the codes, the refresh tokens, the nonces and the ceremonies' ids, digests them, signs
 //! the access tokens, verifies Apple's and Google's ID tokens and verifies the passkeys; the email
-//! queue takes the codes' emails.
+//! queue takes the codes' emails; the log keeps the trail of the deletions.
 
 use std::error::Error;
 use std::fmt;
@@ -18,9 +18,10 @@ use barras_adapter_postgres::{
 };
 use barras_adapter_redis::{InvalidScope, Valkey, ValkeySignInLimits};
 use barras_identity::application::{
-    AcceptConsent, CloseOtherSessions, CloseSession, GetConsent, GetMe, IssueNonce, ListSessions,
-    RefreshSession, RegisterPasskey, RequestEmailCode, SetAccountDetails, SignInWithPasskey,
-    SignInWithProvider, SignOut, StartPasskeyRegistration, StartPasskeySignIn, VerifyEmailCode,
+    AcceptConsent, CloseOtherSessions, CloseSession, GetConsent, GetMe, IssueNonce, ListPasskeys,
+    ListSessions, RefreshSession, RegisterPasskey, RemovePasskey, RequestEmailCode,
+    SetAccountDetails, SignInWithPasskey, SignInWithProvider, SignOut, StartPasskeyRegistration,
+    StartPasskeySignIn, VerifyEmailCode,
 };
 use barras_identity::domain::account::Account;
 use barras_identity::domain::ceremony::{Ceremony, CeremonyId, PasskeyState};
@@ -33,8 +34,8 @@ use barras_identity::domain::errors::IdentityError;
 use barras_identity::domain::id_token::IdToken;
 use barras_identity::domain::nonce::Nonce;
 use barras_identity::domain::passkey::{
-    CredentialId, NewPasskey, PasskeyOptions, PasskeyRecord, Registration, RegistrationAnswer,
-    RegistrationContext, SignInAnswer, StoredPasskey,
+    CredentialId, HeldPasskey, NewPasskey, PasskeyId, PasskeyOptions, PasskeyRecord, Registration,
+    RegistrationAnswer, RegistrationContext, SignInAnswer, StoredPasskey,
 };
 use barras_identity::domain::provider::Provider;
 use barras_identity::domain::provider_identity::ProviderIdentity;
@@ -43,13 +44,15 @@ use barras_identity::domain::session::{Asker, LiveSession, NewSession, SessionLi
 use barras_identity::domain::sign_in::IssuedToken;
 use barras_identity::ports::{
     AccessTokenIssuer, AccountStore, Attempt, CeremonyStore, CodeChallenges, CodeMailer,
-    ConsentCatalog, Digester, IdTokenVerifier, NonceStore, PasskeyStore, PasskeyVerifier,
-    QueuePlace, Rotated, SecretSource, SessionStore, SignInLimits, SignedUpOrIn,
+    ConsentCatalog, DeletionTrail, Digester, IdTokenVerifier, NonceStore, PasskeyStore,
+    PasskeyVerifier, QueuePlace, Rotated, SecretSource, SessionStore, SignInLimits, SignedUpOrIn,
 };
 use barras_kernel::{
     Clock, Entitlements, PersonName, PhoneNumber, Role, SessionId, SystemClock, UserId,
 };
 use time::{Duration, OffsetDateTime};
+
+use crate::deletion_trail::LoggedDeletions;
 
 /// Every port identity's use cases take, and the clock they read.
 pub struct IdentityPorts {
@@ -67,6 +70,7 @@ pub struct IdentityPorts {
     ceremonies: Arc<dyn CeremonyStore>,
     passkeys: Arc<dyn PasskeyStore>,
     passkey_verifier: Arc<dyn PasskeyVerifier>,
+    deletion_trail: Arc<dyn DeletionTrail>,
     clock: Arc<dyn Clock>,
 }
 
@@ -112,6 +116,7 @@ impl IdentityPorts {
             ceremonies: Arc::new(valkey.ceremonies()),
             passkeys: Arc::new(PasskeyRepository::new(pools)),
             passkey_verifier: Arc::new(Passkeys::new(crypto.relying_party)),
+            deletion_trail: Arc::new(LoggedDeletions),
             clock,
         })
     }
@@ -136,6 +141,7 @@ impl IdentityPorts {
             ceremonies: Arc::clone(&unwired) as Arc<dyn CeremonyStore>,
             passkeys: Arc::clone(&unwired) as Arc<dyn PasskeyStore>,
             passkey_verifier: unwired,
+            deletion_trail: Arc::new(LoggedDeletions),
             clock: Arc::new(SystemClock),
         }
     }
@@ -235,6 +241,14 @@ impl IdentityPorts {
                 ceremonies: Arc::clone(&self.ceremonies),
                 passkeys: Arc::clone(&self.passkeys),
                 verifier: Arc::clone(&self.passkey_verifier),
+                clock: Arc::clone(&self.clock),
+            },
+            list_passkeys: ListPasskeys {
+                passkeys: Arc::clone(&self.passkeys),
+            },
+            remove_passkey: RemovePasskey {
+                passkeys: Arc::clone(&self.passkeys),
+                trail: self.deletion_trail,
                 clock: Arc::clone(&self.clock),
             },
             start_passkey_sign_in: StartPasskeySignIn {
@@ -466,6 +480,10 @@ impl PasskeyStore for Unwired {
         Err(store_unavailable())
     }
 
+    async fn held(&self, _user: UserId) -> Result<Vec<HeldPasskey>, IdentityError> {
+        Err(store_unavailable())
+    }
+
     async fn register(
         &self,
         _asker: Asker,
@@ -474,6 +492,16 @@ impl PasskeyStore for Unwired {
         _now: OffsetDateTime,
         _lifetimes: SessionLifetimes,
     ) -> Result<Registration, IdentityError> {
+        Err(store_unavailable())
+    }
+
+    async fn remove(
+        &self,
+        _asker: Asker,
+        _passkey: PasskeyId,
+        _now: OffsetDateTime,
+        _lifetimes: SessionLifetimes,
+    ) -> Result<(), IdentityError> {
         Err(store_unavailable())
     }
 

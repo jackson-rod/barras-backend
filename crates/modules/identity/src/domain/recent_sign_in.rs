@@ -1,5 +1,5 @@
 //! The rule of a recent sign-in (BAR-95 plan, Q2): a step that a stolen access token must not
-//! take, as registering a passkey, asks that the token's session started at most
+//! take, as registering or removing a passkey, asks that the token's session started at most
 //! `RECENT_SIGN_IN` ago. The time is the session's start, which every refresh keeps, so a stolen
 //! refresh token never makes a sign-in recent.
 

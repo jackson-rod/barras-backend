@@ -19,10 +19,10 @@ use thiserror::Error;
 use time::{Duration, OffsetDateTime};
 
 use crate::application::{
-    AcceptConsent, CloseOtherSessions, CloseSession, GetConsent, GetMe, IssueNonce, ListSessions,
-    RefreshSession, RegisterPasskey, RequestEmailCode, RequestEmailCodeInput, SetAccountDetails,
-    SignInWithPasskey, SignInWithProvider, SignOut, StartPasskeyRegistration, StartPasskeySignIn,
-    VerifyEmailCode, VerifyEmailCodeInput,
+    AcceptConsent, CloseOtherSessions, CloseSession, GetConsent, GetMe, IssueNonce, ListPasskeys,
+    ListSessions, RefreshSession, RegisterPasskey, RemovePasskey, RequestEmailCode,
+    RequestEmailCodeInput, SetAccountDetails, SignInWithPasskey, SignInWithProvider, SignOut,
+    StartPasskeyRegistration, StartPasskeySignIn, VerifyEmailCode, VerifyEmailCodeInput,
 };
 use crate::domain::account::Account;
 use crate::domain::ceremony::{Ceremony, CeremonyId, PasskeyState};
@@ -37,8 +37,9 @@ use crate::domain::id_token::IdToken;
 use crate::domain::linking::{self, Linking};
 use crate::domain::nonce::Nonce;
 use crate::domain::passkey::{
-    self, CredentialId, NewPasskey, PasskeyId, PasskeyOptions, PasskeyRecord, RegisteredPasskey,
-    Registration, RegistrationAnswer, RegistrationContext, SignInAnswer, StoredPasskey,
+    self, CredentialId, HeldPasskey, NewPasskey, PasskeyId, PasskeyOptions, PasskeyRecord,
+    RegisteredPasskey, Registration, RegistrationAnswer, RegistrationContext, SignInAnswer,
+    StoredPasskey,
 };
 use crate::domain::provider::Provider;
 use crate::domain::provider_identity::ProviderIdentity;
@@ -50,8 +51,9 @@ use crate::domain::session::{
 use crate::domain::sign_in::{ACCESS_TOKEN_LIFETIME, IssuedToken, Me, SignedIn};
 use crate::ports::{
     AccessTokenIssuer, AccountStore, Attempt, CeremonyStore, CodeChallenges, CodeMailer,
-    ConsentCatalog, Digester, IdTokenVerifier, NonceStore, PasskeyStore, PasskeyVerifier,
-    QueuePlace, Rotated, SecretSource, SessionStore, SignInLimits, SignedUpOrIn,
+    ConsentCatalog, DeletionFact, DeletionTrail, Digester, IdTokenVerifier, NonceStore,
+    PasskeyStore, PasskeyVerifier, QueuePlace, Rotated, SecretSource, SessionStore, SignInLimits,
+    SignedUpOrIn,
 };
 
 /// The client's address of every request the fakes' helpers make.
@@ -170,6 +172,8 @@ enum TokenRow {
 struct PasskeyRow {
     stored: StoredPasskey,
     device_name: Option<DeviceName>,
+    created_at: OffsetDateTime,
+    last_used_at: Option<OffsetDateTime>,
 }
 
 #[derive(Debug, Default)]
@@ -252,6 +256,8 @@ impl Rows {
                 record: passkey.record.clone(),
             },
             device_name: device_name.cloned(),
+            created_at: now,
+            last_used_at: None,
         };
         self.passkeys.insert(passkey.credential_id.clone(), row);
         Ok(RegisteredPasskey {
@@ -343,14 +349,6 @@ impl FakeDatabase {
             .iter()
             .map(|id| rows.device_names.get(id).cloned())
             .collect()
-    }
-
-    /// The device's name of the passkey of `credential`, when one is held.
-    pub fn passkey_name(&self, credential: &CredentialId) -> Option<Option<DeviceName>> {
-        let rows = lock(&self.rows);
-        rows.passkeys
-            .get(credential)
-            .map(|row| row.device_name.clone())
     }
 
     fn passkeys_up(&self) -> Result<(), IdentityError> {
@@ -507,6 +505,24 @@ impl PasskeyStore for FakeDatabase {
         Ok(rows.passkeys.get(credential).map(|row| row.stored.clone()))
     }
 
+    async fn held(&self, user: UserId) -> Result<Vec<HeldPasskey>, IdentityError> {
+        self.passkeys_up()?;
+        let rows = lock(&self.rows);
+        let mut held: Vec<HeldPasskey> = rows
+            .passkeys
+            .values()
+            .filter(|row| row.stored.user == user)
+            .map(|row| HeldPasskey {
+                id: row.stored.id,
+                device_name: row.device_name.clone(),
+                created_at: row.created_at,
+                last_used_at: row.last_used_at,
+            })
+            .collect();
+        held.sort_by_key(|passkey| (passkey.created_at, passkey.id));
+        Ok(held)
+    }
+
     async fn register(
         &self,
         asker: Asker,
@@ -527,6 +543,27 @@ impl PasskeyStore for FakeDatabase {
         })
     }
 
+    async fn remove(
+        &self,
+        asker: Asker,
+        passkey: PasskeyId,
+        now: OffsetDateTime,
+        lifetimes: SessionLifetimes,
+    ) -> Result<(), IdentityError> {
+        self.passkeys_up()?;
+        let mut rows = lock(&self.rows);
+        if !rows.is_live_of(asker.session, asker.user, lifetimes, now) {
+            return Err(IdentityError::SessionEnded);
+        }
+        let held = rows.passkeys.len();
+        rows.passkeys
+            .retain(|_, row| (row.stored.user, row.stored.id) != (asker.user, passkey));
+        if rows.passkeys.len() == held {
+            return Err(IdentityError::PasskeyNotFound);
+        }
+        Ok(())
+    }
+
     async fn sign_in(
         &self,
         passkey: &StoredPasskey,
@@ -544,6 +581,7 @@ impl PasskeyStore for FakeDatabase {
         if let Some(record) = record {
             held.stored.record = record.clone();
         }
+        held.last_used_at = Some(now);
         let session = rows.start(passkey.user, session, now);
         Ok(SignedUpOrIn {
             account: self.account(&rows, passkey.user)?,
@@ -1000,6 +1038,24 @@ impl CeremonyStore for FakeCeremonies {
     }
 }
 
+/// The trail of the deletions: the facts it was told, in their order.
+#[derive(Debug, Default)]
+pub struct FakeTrail {
+    facts: Mutex<Vec<DeletionFact>>,
+}
+
+impl FakeTrail {
+    pub fn facts(&self) -> Vec<DeletionFact> {
+        lock(&self.facts).clone()
+    }
+}
+
+impl DeletionTrail for FakeTrail {
+    fn record(&self, fact: DeletionFact) {
+        lock(&self.facts).push(fact);
+    }
+}
+
 /// The passkey library, which answers options and states of its own, and accepts every answer
 /// until it is told to refuse them: a registration's as the passkey of the credential it names, a
 /// sign-in's as changing the record to the one it is told of, none until then. Its outage is a
@@ -1246,6 +1302,7 @@ pub struct Fakes {
     pub verifier: Arc<FakeVerifier>,
     pub ceremonies: Arc<FakeCeremonies>,
     pub passkeys: Arc<FakePasskeys>,
+    pub trail: Arc<FakeTrail>,
 }
 
 impl Default for Fakes {
@@ -1277,6 +1334,7 @@ impl Default for Fakes {
             }),
             verifier: Arc::default(),
             passkeys: Arc::default(),
+            trail: Arc::default(),
             clock,
             catalog,
             limits: Arc::default(),
@@ -1325,16 +1383,16 @@ impl Fakes {
     }
 
     /// Stores a passkey of `credential(byte)` for `user`, as a registration before would have,
-    /// whatever became of the session that asked for it.
-    pub fn hold_passkey(&self, user: UserId, byte: u8) -> CredentialId {
+    /// whatever became of the session that asked for it, and answers its id.
+    pub fn hold_passkey(&self, user: UserId, byte: u8) -> PasskeyId {
         let passkey = NewPasskey {
             credential_id: credential(byte),
             record: PasskeyRecord::new(format!("the record {byte}")).expect("not empty"),
         };
         lock(&self.database.rows)
             .hold(user, &passkey, None, self.clock.now())
-            .expect("a passkey under the limit is held");
-        passkey.credential_id
+            .expect("a passkey under the limit is held")
+            .id
     }
 
     /// Takes down every port that can be down, so that a use case that calls any answers its code.
@@ -1450,6 +1508,20 @@ impl Fakes {
             nonces: self.nonces.clone(),
             accounts: self.database.clone(),
             issuer: self.issuer.clone(),
+            clock: self.clock.clone(),
+        }
+    }
+
+    pub fn list_passkeys(&self) -> ListPasskeys {
+        ListPasskeys {
+            passkeys: self.database.clone(),
+        }
+    }
+
+    pub fn remove_passkey(&self) -> RemovePasskey {
+        RemovePasskey {
+            passkeys: self.database.clone(),
+            trail: self.trail.clone(),
             clock: self.clock.clone(),
         }
     }
