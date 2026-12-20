@@ -27,7 +27,7 @@ How a user signs in with Apple, Google or an email code: the provider, the provi
 
 ### sessions
 
-One per device that signed in: the user, its start, its last use, and when and why it was revoked. It ends after 30 days without use, or 90 days after it started (BAR-15). The phone's model, when the app gives it ([BAR-97 spec](../specs/BAR-97-menu-and-profile.md) §3.21).
+One per device that signed in: the user, its start, its last use, and when and why it was revoked. It ends after 30 days without use, or 90 days after it started (BAR-15). The reason a session was revoked is `sign_out`; `reuse`, a replaced refresh token presented again; `closed`, by its person from a live session; or `account_deletion`, which the deletion of BAR-112 writes; null while it is not revoked ([BAR-97 spec](../specs/BAR-97-menu-and-profile.md) §3.6, §3.21). The phone's model, when the app gives it (BAR-97 spec §3.21), is kept as the sign-in gave it, and a refresh leaves it. A CHECK holds the whole rule of `DeviceName`, so that a write that skips the domain cannot store a name that would fail every read of its person's list: 1 to 64 characters, no control character, line or paragraph separator or bidirectional control, and no white space at either end (BAR-28 plan S12).
 
 ### refresh_tokens
 
@@ -51,7 +51,7 @@ The permissions each role grants, as `Role::permissions` names them: the role an
 
 ### passkeys
 
-Each passkey: the id; its user, who is also its user handle; the credential id, from 1 to 1023 bytes, unique, by which a sign-in finds it; the record the passkey library keeps of it, its public key and its counter among them, as a JSON object in `jsonb`; the time of its registration, and of its latest sign-in, null until the first. A user holds at most 5. Never a biometric (ADR-0038) (BAR-95). The phone's model, when the app gives it ([BAR-97 spec](../specs/BAR-97-menu-and-profile.md) §3.21).
+Each passkey: the id; its user, who is also its user handle; the credential id, from 1 to 1023 bytes, unique, by which a sign-in finds it; the record the passkey library keeps of it, its public key and its counter among them, as a JSON object in `jsonb`; the time of its registration, and of its latest sign-in, null until the first. A user holds at most 5. Never a biometric (ADR-0038) (BAR-95). The phone's model, when the app gives it ([BAR-97 spec](../specs/BAR-97-menu-and-profile.md) §3.21), never edited, and held to the same CHECK as a session's (BAR-28 plan S12).
 
 ### account_deletions
 
@@ -67,7 +67,7 @@ The [BAR-96 spec](../specs/BAR-96-onboarding-and-financial-profile.md) §3.15 se
 
 ### user_settings
 
-One row per user, made by their first write: the display currency, empty until they choose, which the currency list holds; the language, `es`, `en`, or empty to follow the phone; onboarding's progress, the highest step saved from 0 to 7, and the time it was completed, never before step 1, the name; the first-visit tours seen, as codes in the order first seen, each once; the times it was made and changed. The time zone waits for the first stage that groups by a person's date (BAR-19; BAR-96 spec §3.9, §3.12). Home's period, `one_day`, `seven_days` or `thirty_days`, empty until they choose ([BAR-97 spec](../specs/BAR-97-menu-and-profile.md) §3.21).
+One row per user, made by their first write: the display currency, empty until they choose, which the currency list holds; the language, `es`, `en`, or empty to follow the phone; onboarding's progress, the highest step saved from 0 to 7, and the time it was completed, never before step 1, the name; the first-visit tours seen, as codes in the order first seen, each once; the times it was made and changed. The time zone waits for the first stage that groups by a person's date (BAR-19; BAR-96 spec §3.9, §3.12). Home's period, `one_day`, `seven_days` or `thirty_days`, empty until they choose, which reads as `one_day` ([BAR-97 spec](../specs/BAR-97-menu-and-profile.md) §3.13, §3.21).
 
 ### financial_profiles
 

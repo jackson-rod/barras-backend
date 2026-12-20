@@ -58,8 +58,8 @@ it out gives the session or the passkey no name, and a name that breaks the rule
 The two routes that close sessions, the one that ends a passkey's registration and the one that
 removes a passkey check that the session of the access token is still live, which the guard does
 not: one that has ended answers 401 `SESSION_ENDED`, so they document their own 401, which names it
-and the guard's two codes. The two lists do not check it, so the access token of a closed session
-still reads them until it expires, within 15 minutes (ADR-0047).
+and the guard's two codes. The lists of sessions, passkeys and consents do not check it, so the
+access token of a closed session still reads them until it expires, within 15 minutes (ADR-0047).
 
 An access token may outlive its account by up to 15 minutes. `GET /api/v1/me` and those four
 writes then answer 401 `SESSION_ENDED`, which sends the app to sign in again. Refreshing, accepting
