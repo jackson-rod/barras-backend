@@ -5,7 +5,8 @@ personal data, the email code or the Apple or Google ID token that signs them up
 sessions and refresh tokens, and the access tokens that carry their role and plan (ADR-0038,
 ADR-0039; BAR-16). A signed-in person registers up to 5 passkeys, each within 10 minutes of a
 sign-in, and signs in with any of them, a ceremony of 5 minutes each time (BAR-95). They see their
-sessions and their passkeys, close a session and remove a passkey (ADR-0047).
+sessions and their passkeys, close a session and remove a passkey (ADR-0047), and see the consents
+they gave (BAR-97 spec §3.8).
 
 ## Routes
 
@@ -30,6 +31,7 @@ plan feature.
 | `POST /api/v1/auth/sign-out` | public | `SignOut` | `IDENTITY_UNAVAILABLE`, `VALIDATION_FAILED` |
 | `GET /api/v1/me` | `account:read` | `GetMe` | `IDENTITY_UNAVAILABLE`, `PERMISSION_DENIED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED` |
 | `POST /api/v1/me/consent` | `account:write` | `AcceptConsent` | `CONSENT_OUTDATED`, `IDENTITY_UNAVAILABLE`, `PERMISSION_DENIED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED`, `VALIDATION_FAILED` |
+| `GET /api/v1/me/consents` | `account:read` | `ListConsents` | `IDENTITY_UNAVAILABLE`, `PERMISSION_DENIED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED` |
 | `GET /api/v1/me/sessions` | `account:read` | `ListSessions` | `IDENTITY_UNAVAILABLE`, `PERMISSION_DENIED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED` |
 | `DELETE /api/v1/me/sessions/{sessionId}` | `account:write` | `CloseSession` | `IDENTITY_UNAVAILABLE`, `PERMISSION_DENIED`, `SESSION_ENDED`, `SESSION_NOT_FOUND`, `TOKEN_EXPIRED`, `UNAUTHENTICATED` |
 | `POST /api/v1/me/sessions/end-others` | `account:write` | `CloseOtherSessions` | `IDENTITY_UNAVAILABLE`, `PERMISSION_DENIED`, `SESSION_ENDED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED` |
@@ -80,6 +82,9 @@ deletions, which `apps/api/src/deletion_trail.rs` writes to the logs.
   `name` and `phone`, each `null` until given (BAR-96 spec §3.4).
 - `IssueNonce`: after the client's limit, draws a nonce and keeps its digest for 10 minutes, for
   a sign-in with Apple or Google to spend once, and answers the nonce with its expiry.
+- `ListConsents`: the versions of the consent the person accepted, the last accepted first, each with
+  the text of its own version and whether it is the one a person must accept today, as
+  `consentCurrent` of `GetMe` reads it. No route withdraws a consent (BAR-97 spec §3.8).
 - `ListPasskeys`: the person's passkeys, the oldest first, each with its device's name, its creation
   and its last use, none until a sign-in with it.
 - `ListSessions`: the person's live sessions, the last used first, at most 50, each with its
@@ -148,7 +153,7 @@ deletions, which `apps/api/src/deletion_trail.rs` writes to the logs.
 | Port | Methods | What it is | Implemented by |
 | --- | --- | --- | --- |
 | `AccessTokenIssuer` | `issue` | Signs an access token for 15 minutes, carrying the time its session started | the crypto adapter |
-| `AccountStore` | `sign_up_or_in`, `sign_in_with_provider`, `me`, `set_details`, `accept` | The accounts and the identities they sign in with; `sign_up_or_in` creates the account when none exists and starts its session, in one step; `sign_in_with_provider` finds, links or creates the user of a provider's identity as `linking::decide` says and starts its session, in one step; `set_details` sets the name and the phone number together, in one statement | the Postgres adapter, `AccountRepository` |
+| `AccountStore` | `sign_up_or_in`, `sign_in_with_provider`, `me`, `set_details`, `accept`, `consents` | The accounts and the identities they sign in with; `sign_up_or_in` creates the account when none exists and starts its session, in one step; `sign_in_with_provider` finds, links or creates the user of a provider's identity as `linking::decide` says and starts its session, in one step; `set_details` sets the name and the phone number together, in one statement; `consents` lists the versions a person accepted, in one query from the primary, which marks the current one as `me` does, through the same SQL (BAR-28 plan S4, S11) | the Postgres adapter, `AccountRepository` |
 | `CeremonyStore` | `store`, `take` | A passkey's ceremonies, its kind and the library's state, kept by their ids for 5 minutes (`CEREMONY_LIFETIME`); `store` refuses an id held already and keeps it as it was; `take` spends one once, and one that answers too late leaves it spent. Down, `SignInUnavailable` (BAR-95 plan R1) | the Valkey adapter, `ValkeyCeremonies` |
 | `CodeChallenges` | `store`, `attempt` | The email codes, one per address, kept by digests; `attempt` counts before it compares, and the right code deletes the challenge; the same step counts an address's wrong guesses of the day, and past 10 answers `Locked` | the Valkey adapter, `ValkeyCodeChallenges` |
 | `ConsentCatalog` | `current` | The published versions of the consent | the Postgres adapter, `ConsentRepository` |

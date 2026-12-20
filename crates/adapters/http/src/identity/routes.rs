@@ -8,8 +8,8 @@ use std::sync::Arc;
 
 use axum::extract::{ConnectInfo, State};
 use barras_identity::application::{
-    AcceptConsent, CloseOtherSessions, CloseSession, GetConsent, GetMe, IssueNonce, ListPasskeys,
-    ListSessions, RefreshSession, RegisterPasskey, RemovePasskey, RemovePasskeyInput,
+    AcceptConsent, CloseOtherSessions, CloseSession, GetConsent, GetMe, IssueNonce, ListConsents,
+    ListPasskeys, ListSessions, RefreshSession, RegisterPasskey, RemovePasskey, RemovePasskeyInput,
     RequestEmailCode, SignInWithPasskey, SignInWithProvider, SignOut, StartPasskeyRegistration,
     StartPasskeyRegistrationInput, StartPasskeySignIn, VerifyEmailCode,
 };
@@ -21,9 +21,10 @@ use barras_kernel::{Permission, Principal, SessionId};
 use utoipa_axum::routes;
 
 use super::dto::{
-    AcceptConsentBody, CeremonyStarted, Consent, IssuedNonce, Me, PasskeyRegistered,
-    PasskeySignInBody, Passkeys, ProviderSignInBody, RefreshTokenBody, RegisterPasskeyBody,
-    RequestEmailCodeBody, Sessions, SessionsEnded, SignedIn, VerifyEmailCodeBody,
+    AcceptConsentBody, AcceptedConsents, CeremonyStarted, Consent, IssuedNonce, Me,
+    PasskeyRegistered, PasskeySignInBody, Passkeys, ProviderSignInBody, RefreshTokenBody,
+    RegisterPasskeyBody, RequestEmailCodeBody, Sessions, SessionsEnded, SignedIn,
+    VerifyEmailCodeBody,
 };
 // The principal of a signed-in route, named apart from the answer of a sign-in.
 use crate::auth::SignedIn as Bearer;
@@ -43,6 +44,7 @@ pub struct IdentityUseCases {
     pub issue_nonce: IssueNonce,
     pub sign_in_with_provider: SignInWithProvider,
     pub accept_consent: AcceptConsent,
+    pub list_consents: ListConsents,
     pub start_passkey_registration: StartPasskeyRegistration,
     pub register_passkey: RegisterPasskey,
     pub start_passkey_sign_in: StartPasskeySignIn,
@@ -111,6 +113,11 @@ pub fn identity_routes(use_cases: IdentityUseCases) -> ApiRouter {
                 E::CONSENT_OUTDATED,
                 E::UNAVAILABLE,
             ],
+        )
+        .route(
+            routes!(list_consents),
+            Access::to(Permission::AccountRead),
+            &[E::UNAVAILABLE],
         )
         .route(
             routes!(list_sessions),
@@ -593,6 +600,35 @@ async fn accept_consent(
         .execute(body.into_input(principal.user_id)?)
         .await?;
     Ok(ApiSuccess::ok("Consent accepted", me.into()))
+}
+
+/// The consents the signed-in person gave.
+///
+/// The last accepted first, each with the text of its own version. `current` marks the version a
+/// person must accept today; when none is, `GET /api/v1/me` answers `consentCurrent` false.
+#[utoipa::path(
+    get,
+    path = "/me/consents",
+    tag = "identity",
+    responses(
+        (
+            status = 200,
+            description = "The versions the person accepted",
+            body = SuccessEnvelope<AcceptedConsents>,
+        ),
+        (
+            status = 503,
+            description = "`IDENTITY_UNAVAILABLE`: try again later",
+            body = ErrorEnvelope,
+        ),
+    ),
+)]
+async fn list_consents(
+    State(use_cases): UseCases,
+    Bearer(principal): Bearer,
+) -> ApiResult<AcceptedConsents> {
+    let consents = use_cases.list_consents.execute(principal.user_id).await?;
+    Ok(ApiSuccess::ok("Consents read", consents.into()))
 }
 
 /// The signed-in person's live sessions.

@@ -818,6 +818,55 @@ async fn a_user_accepts_the_consent_published_after_they_signed_up() {
     assert_eq!(after.json()["data"], accepted.json()["data"]);
 }
 
+#[tokio::test]
+async fn the_consents_a_user_gave_keep_the_text_of_each_and_agree_with_me() {
+    let identity = Identity::start().await;
+    let signed_in = identity.sign_in(EMAIL).await;
+    let access_token = text(&signed_in, "accessToken");
+    let draft_1 = identity.client.get("/api/v1/consent").await.json()["data"]["text"].clone();
+    identity.postgres.psql(PUBLISH_DRAFT_2);
+    let consents = |response: &TestResponse| {
+        let data = response.json()["data"].clone();
+        let listed = data["consents"].as_array().cloned().unwrap_or_default();
+        listed
+            .iter()
+            .map(|consent| {
+                let current = consent["current"].clone();
+                (consent["version"].clone(), consent["text"].clone(), current)
+            })
+            .collect::<Vec<_>>()
+    };
+
+    let behind = identity.get_signed_in("/me/consents", access_token).await;
+    identity.clock.advance(Duration::MINUTE);
+    let accepted = identity
+        .post_signed_in(
+            "/me/consent",
+            access_token,
+            &json!({ "consentVersion": "draft-2" }),
+        )
+        .await;
+    let after = identity.get_signed_in("/me/consents", access_token).await;
+    let me = identity.get_signed_in("/me", access_token).await;
+
+    assert_eq!(behind.status, 200, "{}", behind.json());
+    assert_eq!(
+        consents(&behind),
+        [(json!(DRAFT_1), draft_1.clone(), json!(false))],
+        "draft-2 is the current version, which the user has not accepted"
+    );
+    assert_eq!(accepted.status, 200, "{}", accepted.json());
+    assert_eq!(after.status, 200, "{}", after.json());
+    assert_eq!(
+        consents(&after),
+        [
+            (json!("draft-2"), json!("draft two"), json!(true)),
+            (json!(DRAFT_1), draft_1, json!(false)),
+        ]
+    );
+    assert_eq!(me.json()["data"]["consentCurrent"], true);
+}
+
 // Valkey holds the codes and the limits, not the sessions (BAR-14 spec §3.10).
 #[tokio::test]
 async fn while_valkey_is_down_no_code_is_sent_or_weighed_and_a_session_still_refreshes() {

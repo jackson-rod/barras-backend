@@ -19,15 +19,15 @@ use barras_adapter_postgres::{
 };
 use barras_adapter_redis::{InvalidScope, Valkey, ValkeySignInLimits};
 use barras_identity::application::{
-    AcceptConsent, CloseOtherSessions, CloseSession, GetConsent, GetMe, IssueNonce, ListPasskeys,
-    ListSessions, RefreshSession, RegisterPasskey, RemovePasskey, RequestEmailCode,
+    AcceptConsent, CloseOtherSessions, CloseSession, GetConsent, GetMe, IssueNonce, ListConsents,
+    ListPasskeys, ListSessions, RefreshSession, RegisterPasskey, RemovePasskey, RequestEmailCode,
     SetAccountDetails, SignInWithPasskey, SignInWithProvider, SignOut, StartPasskeyRegistration,
     StartPasskeySignIn, VerifyEmailCode,
 };
 use barras_identity::domain::account::Account;
 use barras_identity::domain::ceremony::{Ceremony, CeremonyId, PasskeyState};
 use barras_identity::domain::code::{Code, Guesses};
-use barras_identity::domain::consent::{Consent, ConsentVersion};
+use barras_identity::domain::consent::{AcceptedConsent, Consent, ConsentVersion};
 use barras_identity::domain::device_name::DeviceName;
 use barras_identity::domain::digests::{AddressDigest, CodeDigest, NonceDigest, TokenHash};
 use barras_identity::domain::email_address::EmailAddress;
@@ -220,6 +220,9 @@ impl IdentityPorts {
             get_me: GetMe {
                 accounts: Arc::clone(&self.accounts),
             },
+            list_consents: ListConsents {
+                accounts: Arc::clone(&self.accounts),
+            },
             issue_nonce: IssueNonce {
                 limits: Arc::clone(&self.limits),
                 secrets: Arc::clone(&self.secrets),
@@ -358,6 +361,10 @@ impl AccountStore for Unwired {
         _consent: &ConsentVersion,
         _now: OffsetDateTime,
     ) -> Result<Account, IdentityError> {
+        Err(store_unavailable())
+    }
+
+    async fn consents(&self, _user: UserId) -> Result<Vec<AcceptedConsent>, IdentityError> {
         Err(store_unavailable())
     }
 }

@@ -42,6 +42,16 @@ pub struct Consent {
     pub published_at: OffsetDateTime,
 }
 
+/// A version of the consent a person accepted: the text they read then, when they first accepted
+/// it, and whether it is the version a person must accept today.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AcceptedConsent {
+    pub version: ConsentVersion,
+    pub text: String,
+    pub accepted_at: OffsetDateTime,
+    pub current: bool,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

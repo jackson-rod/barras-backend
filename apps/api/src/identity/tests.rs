@@ -91,6 +91,7 @@ async fn offline_the_stores_answer_that_identity_is_unavailable() {
             .await
             .map(drop),
         use_cases.sign_out.execute(refresh_token()).await,
+        use_cases.list_consents.execute(user).await.map(drop),
         use_cases.list_sessions.execute(asker).await.map(drop),
         use_cases
             .close_session

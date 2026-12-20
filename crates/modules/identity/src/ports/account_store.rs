@@ -5,7 +5,7 @@ use barras_kernel::{PersonName, PhoneNumber, SessionId, UserId};
 use time::OffsetDateTime;
 
 use crate::domain::account::Account;
-use crate::domain::consent::ConsentVersion;
+use crate::domain::consent::{AcceptedConsent, ConsentVersion};
 use crate::domain::email_address::EmailAddress;
 use crate::domain::errors::IdentityError;
 use crate::domain::provider_identity::ProviderIdentity;
@@ -69,4 +69,9 @@ pub trait AccountStore: Send + Sync {
         consent: &ConsentVersion,
         now: OffsetDateTime,
     ) -> Result<Account, IdentityError>;
+
+    /// The versions of the consent the user accepted, each with its own text: the newest
+    /// acceptance first, then by version. One is `current` exactly when the account's
+    /// `consent_current` says so. A user who does not exist has none.
+    async fn consents(&self, user: UserId) -> Result<Vec<AcceptedConsent>, IdentityError>;
 }

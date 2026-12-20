@@ -1,0 +1,60 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT cv.name AS version, cv.text, uc.accepted_at,\n                  (cv.id = latest.id) AS \"current!\"\n           FROM barras.user_consents uc\n           JOIN barras.consent_versions cv ON cv.id = uc.consent_version_id\n           CROSS JOIN (\n               SELECT id FROM barras.consent_versions\n               WHERE kind = $2\n               ORDER BY published_at DESC\n               LIMIT 1\n           ) latest\n           WHERE uc.user_id = $1 AND cv.kind = $2\n           ORDER BY uc.accepted_at DESC, cv.name",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "version",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "consent_versions",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "text",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "consent_versions",
+            "name": "text"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "accepted_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "user_consents",
+            "name": "accepted_at"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "current!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      null
+    ]
+  },
+  "hash": "f374045c7a659bc0d36853249f8154e8a24b5c9fb36d8a6883b16fe2b1e18c62"
+}

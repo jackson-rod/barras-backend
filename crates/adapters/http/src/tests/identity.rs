@@ -41,6 +41,7 @@ const REGISTRATION_OPTIONS: &str = "/api/v1/auth/passkeys/registration/options";
 const REGISTRATION: &str = "/api/v1/auth/passkeys/registration";
 const SIGN_IN_OPTIONS: &str = "/api/v1/auth/passkeys/sign-in/options";
 const PASSKEY_SIGN_IN: &str = "/api/v1/auth/passkeys/sign-in";
+const CONSENTS: &str = "/api/v1/me/consents";
 const SESSIONS: &str = "/api/v1/me/sessions";
 /// The route of one session, as the document names it.
 const SESSION: &str = "/api/v1/me/sessions/{sessionId}";
@@ -273,6 +274,7 @@ fn use_cases(fakes: &Fakes) -> IdentityUseCases {
         issue_nonce: fakes.issue_nonce(),
         sign_in_with_provider: fakes.sign_in_with_provider(),
         accept_consent: fakes.accept_consent(),
+        list_consents: fakes.list_consents(),
         start_passkey_registration: fakes.start_passkey_registration(),
         register_passkey: fakes.register_passkey(),
         start_passkey_sign_in: fakes.start_passkey_sign_in(),
@@ -797,6 +799,58 @@ async fn accepting_a_version_of_the_wrong_shape_is_a_field_of_the_422() {
 }
 
 #[tokio::test]
+async fn the_consents_answer_the_text_of_each_the_last_accepted_first_and_which_is_current() {
+    let (fixture, _) = Fixture::signed_in().await;
+    fixture.fakes.clock.advance(time::Duration::MINUTE);
+    fixture.fakes.catalog.publish("v2", fixture.now());
+    let first = |current| {
+        json!({
+            "version": "v1",
+            "text": "El consentimiento v1.",
+            "acceptedAt": EPOCH,
+            "current": current,
+        })
+    };
+
+    let behind = fixture.get_signed_in(CONSENTS).await;
+    let accepted = fixture
+        .post_signed_in("/api/v1/me/consent", json!({ "consentVersion": "v2" }))
+        .await;
+    let response = fixture.get_signed_in(CONSENTS).await;
+
+    assert_eq!(behind.status, 200);
+    assert_eq!(
+        behind.json()["data"],
+        json!({ "consents": [first(false)] }),
+        "a newer version published leaves none current"
+    );
+    assert_eq!(accepted.status, 200);
+    assert_eq!(response.status, 200);
+    assert_eq!(
+        response.json()["data"],
+        json!({ "consents": [
+            {
+                "version": "v2",
+                "text": "El consentimiento v2.",
+                "acceptedAt": "1970-01-01T00:01:00.000Z",
+                "current": true,
+            },
+            first(false),
+        ] })
+    );
+}
+
+#[tokio::test]
+async fn the_consents_answer_503_while_the_accounts_are_down() {
+    let (fixture, _) = Fixture::signed_in().await;
+    fixture.fakes.database.outage.set(true);
+
+    let response = fixture.get_signed_in(CONSENTS).await;
+
+    assert_error(&response, 503, "IDENTITY_UNAVAILABLE");
+}
+
+#[tokio::test]
 async fn the_sessions_answer_the_last_used_first_and_which_one_asks() {
     let (fixture, signed_in) = Fixture::signed_in().await;
     let asker = FakeIssuer::asker(&signed_in.access_token);
@@ -1086,11 +1140,12 @@ async fn the_passkeys_are_neither_read_nor_removed_while_the_store_is_down() {
 }
 
 #[test]
-fn the_sessions_and_the_passkeys_are_managed_under_the_account_s_permissions() {
+fn the_consents_the_sessions_and_the_passkeys_are_under_the_account_s_permissions() {
     let fixture = Fixture::new();
     let document = fixture.app.openapi();
 
     for (path, method, permission) in [
+        (CONSENTS, HttpMethod::Get, "account:read"),
         (SESSIONS, HttpMethod::Get, "account:read"),
         (SESSION, HttpMethod::Delete, "account:write"),
         (END_OTHERS, HttpMethod::Post, "account:write"),
@@ -1517,6 +1572,17 @@ fn every_route_lists_its_codes_and_documents_their_statuses() {
             json!(["200", "401", "422", "503"]),
         ),
         (
+            CONSENTS,
+            HttpMethod::Get,
+            json!([
+                "IDENTITY_UNAVAILABLE",
+                "PERMISSION_DENIED",
+                "TOKEN_EXPIRED",
+                "UNAUTHENTICATED"
+            ]),
+            json!(["200", "401", "403", "503"]),
+        ),
+        (
             SESSIONS,
             HttpMethod::Get,
             json!([
@@ -1595,6 +1661,8 @@ fn the_answers_are_registered_under_the_names_of_the_spec() {
     let schemas = &fixture.app.openapi().components.as_ref().unwrap().schemas;
 
     for name in [
+        "AcceptedConsent",
+        "AcceptedConsents",
         "CeremonyStarted",
         "Consent",
         "IssuedNonce",

@@ -1,7 +1,7 @@
 //! What identity keeps in Postgres, against a real one in a container of each test's own: the
 //! consent published last, a sign-up or sign-in with its first session, by an email code or by a
-//! provider's identity, linked or created; an account and its consent, and the rotation of refresh
-//! tokens, with its grace, its reuse and its ends; the list of a person's sessions and the closing
+//! provider's identity, linked or created; an account and its consent, the list of the consents a
+//! person gave, and the rotation of refresh tokens, with its grace, its reuse and its ends; the list of a person's sessions and the closing
 //! of them from a live one; the passkeys, registered from a live session up to their limit and
 //! signed in with; each step whole, under two callers at once too; every failure the one code of
 //! an outage; and the use cases run over the repositories, from a code sent to a session signed
@@ -20,7 +20,7 @@ use barras_identity::application::{
     AcceptConsent, AcceptConsentInput, GetMe, RefreshSession, RequestEmailCode,
     RequestEmailCodeInput, SignOut, VerifyEmailCode, VerifyEmailCodeInput,
 };
-use barras_identity::domain::consent::ConsentVersion;
+use barras_identity::domain::consent::{AcceptedConsent, ConsentVersion};
 use barras_identity::domain::device_name::DeviceName;
 use barras_identity::domain::digests::TokenHash;
 use barras_identity::domain::email_address::EmailAddress;
@@ -170,6 +170,38 @@ impl Identity {
         .execute(&mut self.connect().await)
         .await
         .unwrap();
+    }
+
+    /// The consents `user` accepted, each as its version, its text, the second of `at` it was
+    /// accepted at and whether it is the current one, which the account must agree with.
+    async fn consents_of(&self, user: UserId) -> Vec<(String, String, i64, bool)> {
+        let listed = self.accounts.consents(user).await.unwrap();
+        let me = self.accounts.me(user).await.unwrap();
+        let current: Vec<_> = listed.iter().filter(|consent| consent.current).collect();
+        assert_eq!(current.len(), usize::from(me.consent_current));
+        assert!(current.iter().all(|it| it.version == me.consent_version));
+        listed
+            .into_iter()
+            .map(|consent| {
+                let AcceptedConsent {
+                    version,
+                    text,
+                    accepted_at,
+                    current,
+                } = consent;
+                let second = (accepted_at - at(0)).whole_seconds();
+                (version.as_str().to_owned(), text, second, current)
+            })
+            .collect()
+    }
+
+    /// The text `version` was published with.
+    async fn text_of(&self, version: &str) -> String {
+        sqlx::query_scalar("SELECT text FROM barras.consent_versions WHERE name = $1")
+            .bind(version)
+            .fetch_one(&mut self.connect().await)
+            .await
+            .unwrap()
     }
 
     /// How many users, identities, acceptances and sessions there are, in that order.
@@ -843,6 +875,85 @@ async fn an_account_tells_whether_it_accepted_the_consent_published_last() {
     .await
     .unwrap();
     assert_eq!(first_acceptance, at(60));
+}
+
+#[tokio::test]
+async fn the_consents_list_each_version_accepted_with_its_own_text_the_newest_first() {
+    let identity = Identity::start().await;
+    let (ana, _) = identity.sign_in("ana@example.com", token(1), at(0)).await;
+    let first = identity.text_of("draft-1").await;
+    let first = |current| ("draft-1".to_owned(), first.clone(), 0, current);
+    let second = ("draft-2".to_owned(), "draft two".to_owned(), 60, true);
+
+    assert_eq!(identity.consents_of(ana).await, [first(true)]);
+
+    identity.publish_draft_2().await;
+    assert_eq!(identity.consents_of(ana).await, [first(false)]);
+
+    let draft_2 = version("draft-2");
+    for seconds in [60, 120] {
+        let accept = identity.accounts.accept(ana, &draft_2, at(seconds));
+        accept.await.unwrap();
+    }
+    assert_eq!(identity.consents_of(ana).await, [second, first(false)]);
+}
+
+#[tokio::test]
+async fn two_consents_accepted_at_once_go_by_version() {
+    let identity = Identity::start().await;
+    identity.publish_draft_2().await;
+    let ana = identity
+        .accounts
+        .sign_up_or_in(
+            &email("ana@example.com"),
+            &version("draft-2"),
+            unnamed(token(1)),
+            at(0),
+        )
+        .await
+        .unwrap()
+        .account
+        .id;
+    identity
+        .accounts
+        .accept(ana, &version("draft-1"), at(0))
+        .await
+        .unwrap();
+
+    let listed = identity.accounts.consents(ana).await.unwrap();
+
+    assert_eq!(
+        listed
+            .iter()
+            .map(|consent| (consent.version.as_str(), consent.current))
+            .collect::<Vec<_>>(),
+        [("draft-1", false), ("draft-2", true)]
+    );
+}
+
+#[tokio::test]
+async fn the_consents_of_another_person_are_never_listed_and_a_missing_one_has_none() {
+    let identity = Identity::start().await;
+    let (ana, _) = identity.sign_in("ana@example.com", token(1), at(0)).await;
+    let (eva, _) = identity.sign_in("eva@example.com", token(2), at(60)).await;
+    let text = identity.text_of("draft-1").await;
+
+    let of = |second| ("draft-1".to_owned(), text.clone(), second, true);
+    assert_eq!(identity.consents_of(ana).await, [of(0)]);
+    assert_eq!(identity.consents_of(eva).await, [of(60)]);
+    let missing = identity.accounts.consents(UserId::generate()).await;
+    assert_eq!(missing.unwrap(), []);
+}
+
+#[tokio::test]
+async fn the_consents_list_reads_the_primary() {
+    let identity = Identity::start().await;
+    let (ana, _) = identity.sign_in("ana@example.com", token(1), at(0)).await;
+    let accounts = AccountRepository::new(&identity.pools_without_a_replica());
+
+    let listed = accounts.consents(ana).await.unwrap();
+
+    assert_eq!(listed.len(), 1);
 }
 
 #[tokio::test]
@@ -1968,7 +2079,8 @@ async fn a_database_out_of_reach_is_an_outage_for_every_step() {
         passkeys.sign_in(&stored, None, unnamed(token(1)), at(0)),
     );
 
-    let (live, closed, others, held, removed) = tokio::join!(
+    let (given, live, closed, others, held, removed) = tokio::join!(
+        accounts.consents(user),
         sessions.live(user, at(0), LIFETIMES),
         sessions.close(asking, asking.session, at(0), LIFETIMES),
         sessions.close_others(asking, at(0), LIFETIMES),
@@ -1989,13 +2101,14 @@ async fn a_database_out_of_reach_is_an_outage_for_every_step() {
         found.unwrap_err().code(),
         registered.unwrap_err().code(),
         by_passkey.unwrap_err().code(),
+        given.unwrap_err().code(),
         live.unwrap_err().code(),
         closed.unwrap_err().code(),
         others.unwrap_err().code(),
         held.unwrap_err().code(),
         removed.unwrap_err().code(),
     ];
-    assert_eq!(codes, ["IDENTITY_UNAVAILABLE"; 17]);
+    assert_eq!(codes, ["IDENTITY_UNAVAILABLE"; 18]);
 }
 
 #[tokio::test]

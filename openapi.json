@@ -14,6 +14,51 @@
         ],
         "type": "object"
       },
+      "AcceptedConsent": {
+        "description": "A version of the consent that the signed-in person accepted.",
+        "properties": {
+          "acceptedAt": {
+            "description": "When the person accepted it.",
+            "format": "date-time",
+            "type": "string"
+          },
+          "current": {
+            "description": "Whether it is the version a person must accept today.",
+            "type": "boolean"
+          },
+          "text": {
+            "description": "The text of this version, the one the person read before accepting it.",
+            "type": "string"
+          },
+          "version": {
+            "description": "The version's name.",
+            "pattern": "^[a-z0-9.-]{1,32}$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "version",
+          "text",
+          "acceptedAt",
+          "current"
+        ],
+        "type": "object"
+      },
+      "AcceptedConsents": {
+        "description": "The consents the signed-in person gave, the last accepted first.",
+        "properties": {
+          "consents": {
+            "items": {
+              "$ref": "#/components/schemas/AcceptedConsent"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "consents"
+        ],
+        "type": "object"
+      },
       "Account": {
         "description": "One of the signed-in person's accounts.",
         "properties": {
@@ -2177,6 +2222,44 @@
           "refreshToken",
           "newUser",
           "user"
+        ],
+        "type": "object"
+      },
+      "SuccessEnvelope_AcceptedConsents": {
+        "description": "The body of every successful response. `success` is always true and `code` is always the\nHTTP status of the response.",
+        "properties": {
+          "code": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "data": {
+            "description": "The consents the signed-in person gave, the last accepted first.",
+            "properties": {
+              "consents": {
+                "items": {
+                  "$ref": "#/components/schemas/AcceptedConsent"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "consents"
+            ],
+            "type": "object"
+          },
+          "message": {
+            "type": "string"
+          },
+          "success": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "success",
+          "message",
+          "data",
+          "code"
         ],
         "type": "object"
       },
@@ -5717,6 +5800,66 @@
           "VALIDATION_FAILED"
         ],
         "x-permission": "account:write",
+        "x-plan-feature": "none"
+      }
+    },
+    "/api/v1/me/consents": {
+      "get": {
+        "description": "The last accepted first, each with the text of its own version. `current` marks the version a\nperson must accept today; when none is, `GET /api/v1/me` answers `consentCurrent` false.",
+        "operationId": "list_consents",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuccessEnvelope_AcceptedConsents"
+                }
+              }
+            },
+            "description": "The versions the person accepted"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The access token is missing, not valid or expired"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The user's role or plan does not allow this"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`IDENTITY_UNAVAILABLE`: try again later"
+          }
+        },
+        "summary": "The consents the signed-in person gave.",
+        "tags": [
+          "identity"
+        ],
+        "x-error-codes": [
+          "IDENTITY_UNAVAILABLE",
+          "PERMISSION_DENIED",
+          "TOKEN_EXPIRED",
+          "UNAUTHENTICATED"
+        ],
+        "x-permission": "account:read",
         "x-plan-feature": "none"
       }
     },

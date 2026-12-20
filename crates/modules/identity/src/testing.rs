@@ -19,15 +19,15 @@ use thiserror::Error;
 use time::{Duration, OffsetDateTime};
 
 use crate::application::{
-    AcceptConsent, CloseOtherSessions, CloseSession, GetConsent, GetMe, IssueNonce, ListPasskeys,
-    ListSessions, RefreshSession, RegisterPasskey, RemovePasskey, RequestEmailCode,
+    AcceptConsent, CloseOtherSessions, CloseSession, GetConsent, GetMe, IssueNonce, ListConsents,
+    ListPasskeys, ListSessions, RefreshSession, RegisterPasskey, RemovePasskey, RequestEmailCode,
     RequestEmailCodeInput, SetAccountDetails, SignInWithPasskey, SignInWithProvider, SignOut,
     StartPasskeyRegistration, StartPasskeySignIn, VerifyEmailCode, VerifyEmailCodeInput,
 };
 use crate::domain::account::Account;
 use crate::domain::ceremony::{Ceremony, CeremonyId, PasskeyState};
 use crate::domain::code::{Code, Guesses};
-use crate::domain::consent::{Consent, ConsentVersion};
+use crate::domain::consent::{AcceptedConsent, Consent, ConsentVersion};
 use crate::domain::device_name::DeviceName;
 use crate::domain::digests::{AddressDigest, CodeDigest, NonceDigest, TokenHash};
 use crate::domain::email_address::EmailAddress;
@@ -114,25 +114,30 @@ impl Outage {
 /// The catalog, which publishes `FIRST_CONSENT` first.
 #[derive(Debug)]
 pub struct FakeCatalog {
-    current: Mutex<Consent>,
+    /// Every version published, each with its text: the last is the current one.
+    published: Mutex<Vec<Consent>>,
     pub outage: Outage,
 }
 
 impl FakeCatalog {
     fn new(now: OffsetDateTime) -> Self {
         Self {
-            current: Mutex::new(consent(FIRST_CONSENT, now)),
+            published: Mutex::new(vec![consent(FIRST_CONSENT, now)]),
             outage: Outage::default(),
         }
     }
 
     /// Publishes a new version, which becomes the current one.
     pub fn publish(&self, version: &str, now: OffsetDateTime) {
-        *lock(&self.current) = consent(version, now);
+        lock(&self.published).push(consent(version, now));
     }
 
-    fn version(&self) -> ConsentVersion {
-        lock(&self.current).version.clone()
+    fn last(&self) -> Consent {
+        let published = lock(&self.published);
+        published
+            .last()
+            .expect("the catalog publishes its first consent as it is made")
+            .clone()
     }
 }
 
@@ -148,14 +153,13 @@ fn consent(version: &str, published_at: OffsetDateTime) -> Consent {
 impl ConsentCatalog for FakeCatalog {
     async fn current(&self) -> Result<Consent, IdentityError> {
         self.outage.check(IdentityError::Unavailable)?;
-        Ok(lock(&self.current).clone())
+        Ok(self.last())
     }
 }
 
 #[derive(Debug, Clone)]
 struct AccountRow {
     email: EmailAddress,
-    consent: ConsentVersion,
     created_at: OffsetDateTime,
     name: Option<PersonName>,
     phone: Option<PhoneNumber>,
@@ -179,6 +183,8 @@ struct PasskeyRow {
 #[derive(Debug, Default)]
 struct Rows {
     accounts: HashMap<UserId, AccountRow>,
+    /// When each user first accepted each version of the consent.
+    acceptances: HashMap<(UserId, ConsentVersion), OffsetDateTime>,
     /// The user of each provider's subject.
     identities: HashMap<(Provider, String), UserId>,
     sessions: HashMap<SessionId, Session>,
@@ -197,24 +203,28 @@ impl Rows {
             .map(|(id, _)| *id)
     }
 
-    fn create(
-        &mut self,
-        email: EmailAddress,
-        consent: &ConsentVersion,
-        now: OffsetDateTime,
-    ) -> UserId {
+    fn create(&mut self, email: EmailAddress, now: OffsetDateTime) -> UserId {
         let id = UserId::generate();
         self.accounts.insert(
             id,
             AccountRow {
                 email,
-                consent: consent.clone(),
                 created_at: now,
                 name: None,
                 phone: None,
             },
         );
         id
+    }
+
+    /// Records that `user`, when they exist, accepted `consent`. A version accepted already keeps the time of its first
+    /// acceptance, as the real one does.
+    fn accept(&mut self, user: UserId, consent: &ConsentVersion, now: OffsetDateTime) {
+        if self.accounts.contains_key(&user) {
+            self.acceptances
+                .entry((user, consent.clone()))
+                .or_insert(now);
+        }
     }
 
     fn start(&mut self, user: UserId, new: NewSession, now: OffsetDateTime) -> SessionId {
@@ -356,17 +366,38 @@ impl FakeDatabase {
         self.passkey_outage.check(IdentityError::Unavailable)
     }
 
+    /// The consents `user` accepted, in the order they were published.
+    fn accepted(&self, rows: &Rows, user: UserId) -> Vec<AcceptedConsent> {
+        let published = lock(&self.catalog.published);
+        published
+            .iter()
+            .filter_map(|consent| {
+                let accepted_at = *rows.acceptances.get(&(user, consent.version.clone()))?;
+                Some(AcceptedConsent {
+                    version: consent.version.clone(),
+                    text: consent.text.clone(),
+                    accepted_at,
+                    current: Some(consent) == published.last(),
+                })
+            })
+            .collect()
+    }
+
+    /// The account of `id`, which has accepted a consent: one that has not is a damaged row, as
+    /// it is for the real one.
     fn account(&self, rows: &Rows, id: UserId) -> Result<Account, IdentityError> {
-        let row = rows
+        let newest = self.accepted(rows, id).pop();
+        let (row, consent) = rows
             .accounts
             .get(&id)
+            .zip(newest)
             .ok_or_else(|| IdentityError::Unavailable(down()))?;
         Ok(Account {
             id,
             email: row.email.clone(),
             role: Role::Trader,
-            consent_version: row.consent.clone(),
-            consent_current: row.consent == self.catalog.version(),
+            consent_version: consent.version,
+            consent_current: consent.current,
             created_at: row.created_at,
             name: row.name.clone(),
             phone: row.phone.clone(),
@@ -382,9 +413,7 @@ impl FakeDatabase {
         session: NewSession,
         now: OffsetDateTime,
     ) -> Result<SignedUpOrIn, IdentityError> {
-        if let Some(row) = rows.accounts.get_mut(&id) {
-            row.consent = consent.clone();
-        }
+        rows.accept(id, consent, now);
         let session = rows.start(id, session, now);
         Ok(SignedUpOrIn {
             account: self.account(rows, id)?,
@@ -407,7 +436,7 @@ impl AccountStore for FakeDatabase {
         let mut rows = lock(&self.rows);
         let user = match rows.user_of(email) {
             Some(found) => (found, false),
-            None => (rows.create(email.clone(), consent, now), true),
+            None => (rows.create(email.clone(), now), true),
         };
         self.signed(&mut rows, user, consent, session, now)
     }
@@ -431,7 +460,7 @@ impl AccountStore for FakeDatabase {
                 (user, false)
             }
             Linking::Create(email) => {
-                let user = rows.create(email, consent, now);
+                let user = rows.create(email, now);
                 rows.identities.insert(key, user);
                 (user, true)
             }
@@ -466,14 +495,22 @@ impl AccountStore for FakeDatabase {
         &self,
         user: UserId,
         consent: &ConsentVersion,
-        _now: OffsetDateTime,
+        now: OffsetDateTime,
     ) -> Result<Account, IdentityError> {
         self.outage.check(IdentityError::Unavailable)?;
         let mut rows = lock(&self.rows);
-        if let Some(row) = rows.accounts.get_mut(&user) {
-            row.consent = consent.clone();
-        }
+        rows.accept(user, consent, now);
         self.account(&rows, user)
+    }
+
+    async fn consents(&self, user: UserId) -> Result<Vec<AcceptedConsent>, IdentityError> {
+        self.outage.check(IdentityError::Unavailable)?;
+        let mut consents = self.accepted(&lock(&self.rows), user);
+        consents.sort_by(|one, other| {
+            let newest_first = other.accepted_at.cmp(&one.accepted_at);
+            newest_first.then_with(|| one.version.as_str().cmp(other.version.as_str()))
+        });
+        Ok(consents)
     }
 }
 
@@ -1381,7 +1418,7 @@ impl Default for Fakes {
 impl Fakes {
     /// The current consent's version.
     pub fn consent(&self) -> ConsentVersion {
-        self.catalog.version()
+        self.catalog.last().version
     }
 
     /// Signs `address` up or in from `PEER`, with the current consent and the code it is sent.
@@ -1542,6 +1579,12 @@ impl Fakes {
             accounts: self.database.clone(),
             issuer: self.issuer.clone(),
             clock: self.clock.clone(),
+        }
+    }
+
+    pub fn list_consents(&self) -> ListConsents {
+        ListConsents {
+            accounts: self.database.clone(),
         }
     }
 

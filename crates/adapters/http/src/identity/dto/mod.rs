@@ -5,6 +5,7 @@
 mod accept_consent;
 mod ceremony_started;
 mod consent;
+mod consents;
 mod me;
 mod nonce;
 mod passkey_registered;
@@ -23,6 +24,7 @@ mod webauthn;
 pub(super) use accept_consent::AcceptConsentBody;
 pub(super) use ceremony_started::CeremonyStarted;
 pub(super) use consent::Consent;
+pub(super) use consents::AcceptedConsents;
 pub(super) use me::Me;
 pub(super) use nonce::IssuedNonce;
 pub(super) use passkey_registered::PasskeyRegistered;
