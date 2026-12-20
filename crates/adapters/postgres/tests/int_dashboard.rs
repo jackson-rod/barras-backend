@@ -459,20 +459,25 @@ async fn everything_is_read_at_one_moment() {
 
 /// An app that closes its connection, or a request out of time, drops the read wherever it waits.
 /// The connection it held goes back to the pool, where a write takes it next when one pool serves
-/// both roles: here it is the pool's only one.
+/// both roles: here it is the pool's only one. A pool of its own for each wait, so that no read
+/// finds a statement that an earlier one prepared, and each makes the same round trips.
 #[tokio::test]
 async fn a_read_dropped_wherever_it_waits_leaves_its_connection_fit_for_a_write() {
     let stored = Stored::start().await;
     let person = stored.user().await;
-    let url = DatabaseUrl::parse(stored.container.url()).unwrap();
-    let pools = Pools::new("barras-api", &url, &url, NonZeroU32::new(1).unwrap());
-    let dashboard = CapitalDashboardRepository::new(&pools);
-    let accounts = CapitalAccountRepository::new(&pools);
+    // Through the relay, so that no answer is there before the read waits for it.
+    let url = DatabaseUrl::parse(&stored.container.same_thread_url().await).unwrap();
     let mut account = stored.account(person, 0).await;
 
     let mut waits = 0;
     loop {
         waits += 1;
+        let pools = Pools::new("barras-api", &url, &url, NonZeroU32::new(1).unwrap());
+        let dashboard = CapitalDashboardRepository::new(&pools);
+        let accounts = CapitalAccountRepository::new(&pools);
+        // Opens the pool's one connection, so that the waits counted are the read's own.
+        drop(pools.read().acquire().await.unwrap());
+
         let read = dashboard.read(person, Periods::before(TODAY));
         let finished = dropped_at_wait(waits, read).await;
 
@@ -491,8 +496,9 @@ async fn a_read_dropped_wherever_it_waits_leaves_its_connection_fit_for_a_write(
             break;
         }
     }
-    // The opening, the four statements and the `COMMIT` each wait at least once.
-    assert!(waits > 6, "the read finished at wait {waits}");
+    // Eleven round trips, each with a wait at least: the pool's check of the connection, the
+    // `BEGIN`, two for each of the four statements, prepared and then run, and the `COMMIT`.
+    assert!(waits > 11, "the read finished at wait {waits}");
 }
 
 #[tokio::test]

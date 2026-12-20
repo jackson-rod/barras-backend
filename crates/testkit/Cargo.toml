@@ -22,8 +22,8 @@ tempfile.workspace = true
 testcontainers.workspace = true
 # The wait for a Valkey container that starts again, and for a Mailpit container's ports to
 # answer, without blocking the runtime the test's own tasks run on; the websocket client's
-# connection and its deadlines.
-tokio = { workspace = true, features = ["io-util", "net", "time"] }
+# connection and its deadlines; `rt` for the relay on the test's own thread.
+tokio = { workspace = true, features = ["io-util", "net", "rt", "time"] }
 # The websocket client of the tests and the load smoke (BAR-5 spec §4.6): `connect` opens a
 # `ws://` URL over TCP. No TLS: every test serves on loopback.
 tokio-tungstenite = { workspace = true, features = ["connect"] }
@@ -33,8 +33,9 @@ tokio-tungstenite = { workspace = true, features = ["connect"] }
 wiremock.workspace = true
 
 [dev-dependencies]
-# `io-util` for the raw HTTP/1.1 requests that try the recorded source.
-tokio = { workspace = true, features = ["io-util", "macros", "net", "rt", "sync"] }
+# `io-util` for the raw HTTP/1.1 requests that try the recorded source; `rt-multi-thread` for the
+# runtime that the relay on the test's own thread refuses.
+tokio = { workspace = true, features = ["io-util", "macros", "net", "rt", "rt-multi-thread", "sync"] }
 
 [lints]
 workspace = true

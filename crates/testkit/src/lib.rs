@@ -3,13 +3,15 @@
 //!
 //! - containers, for the `int_` and `e2e_` tests, each removed when the test ends:
 //!   [`PostgresContainer`], a throwaway Postgres 18 that one test starts and reads with `psql`
-//!   inside it, and that serves TLS alone with a certificate of the test's own
-//!   [`TestAuthority`]; [`LoopbackRelay`], a port of this machine that leads to one, or to two in turn, as
-//!   a relay to another machine would; and [`ValkeyContainer`], a throwaway Valkey 9 without
-//!   persistence that one test starts, reads with `valkey-cli` inside it, can stop and start
-//!   again on the same port, and can freeze; and [`MailpitContainer`], a throwaway Mailpit that
-//!   keeps every message sent to it over SMTP and shows them through its API, and can require
-//!   STARTTLS. Each comes from the image of its service in `compose.yaml`;
+//!   inside it, that serves TLS alone with a certificate of the test's own [`TestAuthority`], and
+//!   that a test which counts waits reaches through a relay on its own thread
+//!   ([`same_thread_url`](PostgresContainer::same_thread_url)); [`LoopbackRelay`], a port of this
+//!   machine that leads to one, or to two in turn, as a relay to another machine would;
+//!   [`ValkeyContainer`], a throwaway Valkey 9 without persistence that one test starts, reads
+//!   with `valkey-cli` inside it, can stop and start again on the same port, and can freeze; and
+//!   [`MailpitContainer`], a throwaway Mailpit that keeps every message sent to it over SMTP and
+//!   shows them through its API, and can require STARTTLS. Each comes from the image of its
+//!   service in `compose.yaml`;
 //! - fixtures: the files of the repository ([`repository_file`]), the variables of an env file
 //!   such as `.env.example` ([`env_file`]), a folder of seed files that a test writes
 //!   ([`SeedFolder`]) and a port of this machine where nothing listens ([`closed_port`]);
@@ -42,6 +44,7 @@ mod postgres;
 pub mod process;
 mod recorded_source;
 mod repository_file;
+mod same_thread_relay;
 mod seed_folder;
 mod valkey;
 mod websocket;
