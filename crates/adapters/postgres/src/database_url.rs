@@ -35,7 +35,7 @@ pub struct DatabaseUrl {
 impl DatabaseUrl {
     /// The URL `text`, or the first problem it has: its scheme is `postgres` or `postgresql`;
     /// it names its host, port, user, password and database; its host is one host, no list, and
-    /// no IPv6 address in brackets, which sqlx 0.9 cannot connect to (a name such as `localhost`
+    /// no IPv6 address in brackets, which no database of ours needs (a name such as `localhost`
     /// reaches `::1`); it has no query string, or one that holds `sslmode=verify-full` and
     /// `sslrootcert=<absolute path>`, each once, in either order, and nothing else; the
     /// environment gives the driver no address to connect to in place of its host; and the
@@ -155,7 +155,7 @@ pub enum UrlProblem {
     NotPostgres,
     /// It names no host.
     NoHost,
-    /// Its host is an IPv6 address in brackets, which sqlx 0.9 cannot connect to.
+    /// Its host is an IPv6 address in brackets, which no database of ours needs.
     BracketedIpv6,
     /// Its host holds a comma, written or percent-encoded, as a list of hosts does: sqlx reads
     /// the list as one name, and never connects.
@@ -200,7 +200,7 @@ impl fmt::Display for UrlProblem {
             Self::NotPostgres => "does not start with postgres:// or postgresql://",
             Self::NoHost => "names no host",
             Self::BracketedIpv6 => {
-                "names its host by an IPv6 address in brackets, which the driver cannot connect to"
+                "names its host by an IPv6 address in brackets: it must use a name or an IPv4 address"
             }
             Self::CommaInHost => "has a comma in its host: it must name one host, never a list",
             Self::NoPort => "names no port",
@@ -483,8 +483,8 @@ mod tests {
             (UrlProblem::NoHost, "the database URL names no host"),
             (
                 UrlProblem::BracketedIpv6,
-                "the database URL names its host by an IPv6 address in brackets, which the \
-                 driver cannot connect to",
+                "the database URL names its host by an IPv6 address in brackets: it must use a \
+                 name or an IPv4 address",
             ),
             (
                 UrlProblem::CommaInHost,
