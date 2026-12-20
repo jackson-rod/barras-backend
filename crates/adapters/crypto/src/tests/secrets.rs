@@ -1,5 +1,4 @@
 use std::collections::HashSet;
-use std::fmt::Write as _;
 
 use barras_identity::domain::ceremony::CeremonyId;
 use barras_identity::domain::code::Code;
@@ -9,6 +8,7 @@ use barras_identity::domain::nonce::Nonce;
 use barras_identity::domain::refresh_token::RefreshToken;
 use barras_identity::ports::{Digester, SecretSource};
 
+use super::hex;
 use crate::secrets::code_digits;
 use crate::{HmacKey, RingSecrets};
 
@@ -18,13 +18,6 @@ const KEY: &str = "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=";
 
 fn secrets() -> RingSecrets {
     RingSecrets::new(HmacKey::parse(KEY).expect("a key"))
-}
-
-fn hex(bytes: &[u8; 32]) -> String {
-    bytes.iter().fold(String::new(), |mut text, byte| {
-        let _ = write!(text, "{byte:02x}");
-        text
-    })
 }
 
 fn address(text: &str) -> EmailAddress {

@@ -9,6 +9,8 @@
 //!   with the key sets loaded into it, and tells [`KeyMissing`] of a key it lacks.
 //! - [`RingSecrets`] draws email codes and refresh tokens from the system's random source, and
 //!   computes the HMACs of addresses and codes and the SHA-256 of refresh tokens.
+//! - [`RetentionDigests`] digests an address under the key of `API_RETENTION_KEY` for the identity
+//!   module's `RetentionDigester`: what a deleted account's proof of consent is kept under.
 //! - [`Passkeys`] writes a passkey ceremony's options and state and verifies the platform's answer
 //!   for the identity module's `PasskeyVerifier`, for the [`RelyingParty`] it is built with.
 //!
@@ -19,12 +21,14 @@ mod access_tokens;
 mod id_tokens;
 mod keys;
 mod passkeys;
+mod retention;
 mod secrets;
 
 pub use access_tokens::AccessTokens;
 pub use id_tokens::{IdTokens, KeyMissing, NoUsableKey, PublishedKey};
 pub use keys::{AccessTokenKeys, HmacKey, KeysProblem};
 pub use passkeys::{Passkeys, RelyingParty, RelyingPartyError};
+pub use retention::RetentionDigests;
 pub use secrets::RingSecrets;
 
 #[cfg(any(test, feature = "testing"))]
