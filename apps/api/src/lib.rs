@@ -10,6 +10,7 @@ mod capital;
 pub mod cli;
 mod config;
 mod database_commands;
+mod exchange_rates;
 mod identity;
 mod key_sets;
 mod mail_queue;

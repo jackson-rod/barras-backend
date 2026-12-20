@@ -1,11 +1,15 @@
-//! The bodies of the routes of capital and of their answers (BAR-23 plan S7, BAR-24 plan S9). A
-//! body reads each field as it travels and checks it by hand through `Refusals`, so that one
-//! `VALIDATION_FAILED` names every field at once, the rules between two fields included: a new
-//! account's kind and its institution, a new movement's kind and its figures. No garde rule
-//! holds them.
+//! The bodies of the routes of capital and of their answers (BAR-23 plan S7, BAR-24 plan S9,
+//! BAR-26 plan S6). A body reads each field as it travels and checks it by hand through
+//! `Refusals`, so that one `VALIDATION_FAILED` names every field at once, the rules between two
+//! fields included: a new account's kind and its institution, a new movement's kind and its
+//! figures. No garde rule holds them.
 
 mod account;
 mod account_update;
+mod activity;
+mod capital_figure;
+mod dashboard;
+mod dashboard_holding;
 mod investment;
 mod investment_update;
 mod movement;
@@ -20,6 +24,7 @@ use barras_kernel::{Institution, Money};
 
 pub(super) use account::{Account, Accounts};
 pub(super) use account_update::AccountUpdate;
+pub(super) use dashboard::Dashboard;
 pub(super) use investment::{Investment, Investments};
 pub(super) use investment_update::InvestmentUpdate;
 pub(super) use movement::{MovementRecorded, Movements};

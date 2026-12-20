@@ -150,6 +150,19 @@ async fn every_offline_use_case_of_movements_answers_unavailable() {
     );
 }
 
+// Home reads its store and its rates at once, so each is asked by itself too: one that answered
+// would hide behind the other's failure.
+#[tokio::test]
+async fn offline_home_answers_unavailable_from_its_store_and_from_its_rates() {
+    let ports = CapitalPorts::offline();
+    let user = UserId::generate();
+    let today = OffsetDateTime::now_utc().date();
+
+    assert_unavailable(ports.dashboard.read(user, Periods::before(today)).await);
+    assert_unavailable(ports.rates.in_force(&[today]).await);
+    assert_unavailable(ports.use_cases().get_dashboard.execute(user).await);
+}
+
 #[test]
 fn the_offline_failure_says_that_nothing_is_wired() {
     let failure = unavailable();

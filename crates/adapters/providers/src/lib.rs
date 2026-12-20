@@ -15,7 +15,9 @@
 //!   `PROVIDER_UNAVAILABLE`, `PROVIDER_RATE_LIMITED`, `PROVIDER_REJECTED`,
 //!   `PROVIDER_UNEXPECTED_RESPONSE` or `PROVIDER_INSECURE_ORIGIN`. Its sentence quotes no body, no
 //!   query, no header and no URL.
-//! - Each provider declares the [`Attribution`] its source requires.
+//! - Each provider declares the [`Attribution`] its source requires. Those of the rates,
+//!   [`TRM_ATTRIBUTION`] and [`USD_PAIRS_ATTRIBUTION`], are read without a provider too, by the app
+//!   that shows the figures and fetches no rate.
 //! - The metrics live in the registry the composition root hands in ([`ProviderMetrics`]):
 //!   `provider_requests_total`, by provider and outcome, and `provider_request_seconds`, by
 //!   provider. Each attempt counts as a request.
@@ -64,8 +66,8 @@ pub use smtp::{
     NotAnAddress, OutgoingEmail, SmtpBuildError, SmtpMailer, SmtpSettings, SmtpUrl, SmtpUrlError,
 };
 pub use source_url::{SourceUrl, SourceUrlError};
-pub use trm::TrmProvider;
-pub use usd_pairs::{UsdPairsProvider, UsdRates};
+pub use trm::{ATTRIBUTION as TRM_ATTRIBUTION, TrmProvider};
+pub use usd_pairs::{ATTRIBUTION as USD_PAIRS_ATTRIBUTION, UsdPairsProvider, UsdRates};
 
 // Taken for its features, not code; named so that cargo never reports it as an unused dependency.
 use workspace_hack as _;

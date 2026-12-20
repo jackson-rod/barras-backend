@@ -1,35 +1,21 @@
 //! The routes of capital of `barras-api` (BAR-23 plan, task 7; BAR-24 plan, task 7), in-process
-//! through `TestClient`, on the app `build_app` wires, with identity's and capital's ports wired
-//! as the binary wires them: each test with a Postgres and a Valkey container of its own, every
-//! migration applied, and keys of its own. A person signs up with a code sent to their email, which the test reads from
-//! identity's fake queue of emails, as in `e2e_settings`. The test on the offline app needs no
-//! container.
+//! through `TestClient`, on the app of `support`: each test with a Postgres and a Valkey container
+//! of its own, every migration applied, and keys of its own. A person signs up with a code sent to
+//! their email, which the test reads from identity's fake queue of emails, as in `e2e_settings`.
+//! The test on the offline app needs no container. Home has its own file, `e2e_dashboard`.
 #![allow(clippy::unwrap_used, clippy::expect_used)] // integration test crate: every item is test code
 
-use std::num::NonZeroU32;
+mod support;
+
 use std::sync::Arc;
 
-use barras_adapter_crypto::testing::TestKeys;
-use barras_adapter_crypto::{
-    AccessTokenKeys, AccessTokens, HmacKey, IdTokens, KeyMissing, RelyingParty,
-};
-use barras_adapter_http::testing::{TestClient, TestRequest, TestResponse};
-use barras_adapter_postgres::{DatabaseUrl, Pools, migrate};
-use barras_adapter_redis::{Valkey, ValkeyUrl};
-use barras_api::{CapitalPorts, Dependencies, IdentityCrypto, IdentityPorts, build_app};
-use barras_identity::domain::email_address::EmailAddress;
-use barras_identity::domain::provider::Provider;
-use barras_identity::testing::FakeMailer;
-use barras_kernel::{Entitlements, FixedClock, FixedTokens, Principal, Role, UserId};
-use barras_testkit::{PostgresContainer, ValkeyContainer};
+use barras_adapter_http::testing::TestClient;
+use barras_api::{Dependencies, build_app};
+use barras_kernel::{Entitlements, FixedTokens, Principal, Role, UserId};
 use serde_json::{Value, json};
 use time::{Duration, OffsetDateTime};
 
-const ANA: &str = "ana@barras.test";
-const BEA: &str = "bea@barras.test";
-
-/// The version of the consent that every migration publishes.
-const DRAFT_1: &str = "draft-1";
+use support::{ANA, App, BEA, assert_error, signed_in};
 
 /// The most active accounts a person holds (BAR-22 spec §3.4).
 const ACCOUNT_LIMIT: usize = 50;
@@ -37,121 +23,7 @@ const ACCOUNT_LIMIT: usize = 50;
 /// The most active investments a person holds (BAR-22 spec §3.7).
 const INVESTMENT_LIMIT: usize = 50;
 
-/// The app with identity and capital on containers of the test's own.
-struct App {
-    client: TestClient,
-    mailer: Arc<FakeMailer>,
-    /// The time of the app's clock, which stands still.
-    now: OffsetDateTime,
-    _postgres: PostgresContainer,
-    _valkey: ValkeyContainer,
-}
-
-/// A refresher that is never there: no test signs in with Apple or Google.
-struct NoRefresher;
-
-impl KeyMissing for NoRefresher {
-    fn key_missing(&self, _provider: Provider) {}
-}
-
 impl App {
-    async fn start() -> Self {
-        let postgres = PostgresContainer::start().await;
-        let valkey = ValkeyContainer::start().await;
-        let url = DatabaseUrl::parse(postgres.url()).unwrap();
-        migrate(&url).await.unwrap();
-        let pools = Pools::new("barras-api", &url, &url, NonZeroU32::new(4).unwrap());
-        let valkey_client = Valkey::new(&ValkeyUrl::parse(valkey.url()).unwrap()).unwrap();
-        let keys = TestKeys::generate();
-        let tokens = Arc::new(AccessTokens::new(
-            AccessTokenKeys::parse(&keys.access_token_keys).unwrap(),
-        ));
-        let crypto = IdentityCrypto {
-            tokens: Arc::clone(&tokens),
-            id_tokens: Arc::new(IdTokens::new(
-                &["co.barras.app".to_owned()],
-                &["123-ios.apps.googleusercontent.com".to_owned()],
-                Arc::new(NoRefresher),
-            )),
-            hmac_key: HmacKey::parse(&keys.hmac_key).unwrap(),
-            relying_party: RelyingParty::new("localhost", &["https://localhost".to_owned()], &[])
-                .unwrap(),
-        };
-        let mailer = Arc::new(FakeMailer::default());
-        let now = OffsetDateTime::now_utc();
-        let clock = Arc::new(FixedClock::new(now));
-        let identity = IdentityPorts::wire(
-            &pools,
-            &valkey_client,
-            crypto,
-            Arc::clone(&mailer) as _,
-            Arc::clone(&clock) as _,
-        )
-        .unwrap();
-        // On identity's clock, as the binary wires it.
-        let capital = CapitalPorts::wire(&pools, clock);
-        let dependencies = Dependencies {
-            verifier: tokens,
-            identity,
-            capital,
-            valkey: Some(valkey_client),
-            ..Dependencies::offline().unwrap()
-        };
-        Self {
-            client: TestClient::new(build_app(dependencies).unwrap().http()),
-            mailer,
-            now,
-            _postgres: postgres,
-            _valkey: valkey,
-        }
-    }
-
-    /// Signs `email` up with a code sent to it: the access token it answers.
-    async fn sign_in(&self, email: &str) -> String {
-        let body = json!({ "email": email, "consentVersion": DRAFT_1 });
-        let requested = self
-            .client
-            .send(TestRequest::new("POST", "/api/v1/auth/email/code").json(&body))
-            .await;
-        assert_eq!(requested.status, 200, "{}", requested.json());
-        let address = EmailAddress::parse(email).unwrap();
-        let code = self.mailer.code_sent_to(&address).expect("a code was sent");
-        let body = json!({ "email": email, "code": code.as_str() });
-        let signed_in = self
-            .client
-            .send(TestRequest::new("POST", "/api/v1/auth/email/verify").json(&body))
-            .await;
-        assert_eq!(signed_in.status, 200, "{}", signed_in.json());
-        signed_in.json()["data"]["accessToken"]
-            .as_str()
-            .unwrap()
-            .to_owned()
-    }
-
-    async fn send(
-        &self,
-        method: &str,
-        path: &str,
-        token: &str,
-        body: Option<Value>,
-    ) -> TestResponse {
-        signed_in(&self.client, method, path, token, body).await
-    }
-
-    /// The data of the 201 that `body`, sent to `path`, is answered.
-    async fn post(&self, token: &str, path: &str, body: Value) -> Value {
-        let response = self.send("POST", path, token, Some(body)).await;
-        assert_eq!(response.status, 201, "{}", response.json());
-        response.json()["data"].take()
-    }
-
-    /// The data of the 200 that a read of `path` is answered.
-    async fn get(&self, token: &str, path: &str) -> Value {
-        let response = self.send("GET", path, token, None).await;
-        assert_eq!(response.status, 200, "{}", response.json());
-        response.json()["data"].take()
-    }
-
     /// Creates the account `body` describes: its id.
     async fn created(&self, token: &str, body: Value) -> String {
         id_of(&self.post(token, "/accounts", body).await)
@@ -182,31 +54,6 @@ impl App {
 
 fn id_of(data: &Value) -> String {
     data["id"].as_str().unwrap().to_owned()
-}
-
-async fn signed_in(
-    client: &TestClient,
-    method: &str,
-    path: &str,
-    token: &str,
-    body: Option<Value>,
-) -> TestResponse {
-    let mut request = TestRequest::new(method, &format!("/api/v1{path}"))
-        .header("authorization", &format!("Bearer {token}"));
-    if let Some(body) = body {
-        request = request.json(&body);
-    }
-    client.send(request).await
-}
-
-#[track_caller]
-fn assert_error(response: &TestResponse, status: u16, code: &str) {
-    assert_eq!(
-        (response.status, response.error_code().as_deref()),
-        (status, Some(code)),
-        "{}",
-        response.json()
-    );
 }
 
 fn savings() -> Value {
@@ -652,6 +499,7 @@ async fn every_route_answers_capital_unavailable_on_the_offline_app() {
         ("POST", format!("/accounts/{id}/archive"), None),
         ("GET", "/investments".to_owned(), None),
         ("POST", "/investments".to_owned(), Some(bitcoin())),
+        ("GET", "/dashboard".to_owned(), None),
     ]
     .into_iter()
     .chain(requests_to(&id, &id))

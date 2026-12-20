@@ -3,8 +3,9 @@
 //! breaks a rule names every field it breaks at once, each of the module's codes answers its
 //! status, each operation lists its codes, and a path's id is logged and counted under its
 //! template alone. The routes of investments and of their movements are in `investments` and
-//! `movements`, on the same fixture.
+//! `movements`, and Home's is in `dashboard`, on the same fixture.
 
+mod dashboard;
 mod investments;
 mod movement_fields;
 mod movements;
@@ -136,6 +137,7 @@ fn use_cases(fakes: &Fakes) -> CapitalUseCases {
         record_movement: fakes.record_movement(),
         delete_movement: fakes.delete_movement(),
         list_movements: fakes.list_movements(),
+        get_dashboard: fakes.get_dashboard(),
     }
 }
 
@@ -671,6 +673,17 @@ fn every_route_lists_its_codes_and_documents_their_statuses() {
             ]),
             json!(["200", "401", "403", "404", "409", "503"]),
         ),
+        (
+            "/api/v1/dashboard",
+            HttpMethod::Get,
+            json!([
+                "CAPITAL_UNAVAILABLE",
+                "PERMISSION_DENIED",
+                "TOKEN_EXPIRED",
+                "UNAUTHENTICATED"
+            ]),
+            json!(["200", "401", "403", "503"]),
+        ),
     ];
 
     for (path, method, codes, statuses) in expected {
@@ -740,5 +753,5 @@ fn a_route_that_changes_nothing_needs_the_permission_to_read_and_any_other_to_wr
             operations += 1;
         }
     }
-    assert_eq!(operations, 11);
+    assert_eq!(operations, 12);
 }
