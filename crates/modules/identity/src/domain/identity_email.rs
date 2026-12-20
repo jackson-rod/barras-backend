@@ -100,12 +100,14 @@ impl fmt::Debug for IdentityEmail {
     }
 }
 
-/// `at` as a person in Colombia reads it: `20 de diciembre de 2026 a las 15:04`.
+/// `at` as a person in Colombia reads it: `20 de diciembre de 2026 a las 15:04`, or `a la 01:04`,
+/// since one o'clock is singular in Spanish.
 fn moment_in_bogota(at: OffsetDateTime) -> String {
     // Only an instant within a day of either end of the calendar has no Bogotá form.
     let at = at.checked_to_offset(BOGOTA).unwrap_or(at);
+    let article = if at.hour() == 1 { "la" } else { "las" };
     format!(
-        "{day} de {month} de {year} a las {hour:02}:{minute:02}",
+        "{day} de {month} de {year} a {article} {hour:02}:{minute:02}",
         day = at.day(),
         month = month_in_spanish(at.month()),
         year = at.year(),
@@ -211,6 +213,22 @@ mod tests {
                 datetime!(2026-03-05 05:00 UTC),
                 "el 5 de marzo de 2026 a las 00:00,",
             ),
+        ];
+        for (at, moment) in cases {
+            let email = IdentityEmail::passkey_added(address(), at);
+            assert!(email.text().contains(moment), "{}", email.text());
+        }
+    }
+
+    #[test]
+    fn a_new_passkey_s_hour_of_one_is_singular() {
+        // Bogotá's 00:59, 01:00, 01:59, 02:00 and 13:00.
+        let cases = [
+            (datetime!(2026-03-05 05:59 UTC), "de 2026 a las 00:59,"),
+            (datetime!(2026-03-05 06:00 UTC), "de 2026 a la 01:00,"),
+            (datetime!(2026-03-05 06:59 UTC), "de 2026 a la 01:59,"),
+            (datetime!(2026-03-05 07:00 UTC), "de 2026 a las 02:00,"),
+            (datetime!(2026-03-05 18:00 UTC), "de 2026 a las 13:00,"),
         ];
         for (at, moment) in cases {
             let email = IdentityEmail::passkey_added(address(), at);
