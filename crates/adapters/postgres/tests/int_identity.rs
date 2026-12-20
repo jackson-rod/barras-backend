@@ -1732,6 +1732,44 @@ async fn a_session_that_is_not_a_live_one_of_the_asker_closes_nothing_and_learns
 }
 
 #[tokio::test]
+async fn a_step_that_names_another_persons_session_never_waits_for_it() {
+    let identity = Identity::start().await;
+    let (ana, asking) = identity.sign_in("ana@example.com", token(1), at(0)).await;
+    let (_, of_bob) = identity.sign_in("bob@example.com", token(2), at(0)).await;
+    let mut holder = identity.connect().await;
+    let mut held = holder.begin().await.unwrap();
+    sqlx::query("SELECT id FROM barras.sessions WHERE id = $1 FOR UPDATE")
+        .bind(of_bob)
+        .execute(&mut *held)
+        .await
+        .unwrap();
+
+    // Bob's session is held for as long as the steps run: one that locked it would wait, and two
+    // people who name each other's session would each hold what the other waits for.
+    let steps = async {
+        tokio::join!(
+            identity.sessions.close(
+                asker(ana, asking),
+                SessionId::from_uuid(of_bob),
+                at(60),
+                LIFETIMES,
+            ),
+            identity
+                .sessions
+                .close_others(asker(ana, of_bob), at(60), LIFETIMES),
+        )
+    };
+    let (as_target, as_asker) = tokio::time::timeout(std::time::Duration::from_secs(2), steps)
+        .await
+        .expect("neither waits for a session of somebody else");
+    held.rollback().await.unwrap();
+
+    assert_eq!(as_target.unwrap_err().code(), "SESSION_NOT_FOUND");
+    assert_eq!(as_asker.unwrap_err().code(), "SESSION_ENDED");
+    assert_eq!(identity.revocation(of_bob).await, (None, None));
+}
+
+#[tokio::test]
 async fn closing_the_others_leaves_the_asking_session_and_everyone_elses() {
     let identity = Identity::start().await;
     let (ana, asking) = identity.sign_in("ana@example.com", token(1), at(0)).await;

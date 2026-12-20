@@ -120,7 +120,7 @@ impl SessionStore for SessionRepository {
     ) -> Result<(), IdentityError> {
         let mut transaction = self.pool.begin().await.map_err(database)?;
         live_asker(&mut transaction, asker, now, lifetimes).await?;
-        let target = locked_session(&mut transaction, session).await?;
+        let target = locked_session(&mut transaction, asker.user, session).await?;
         if !target.is_some_and(|target| target.is_live_of(asker.user, lifetimes, now)) {
             return Err(IdentityError::SessionNotFound);
         }
@@ -179,7 +179,7 @@ pub(super) async fn live_asker(
     .ok_or(IdentityError::SessionEnded)?;
     // A statement of its own, once the person's lock is held: under READ COMMITTED it sees what
     // the write that held the lock committed.
-    let session = locked_session(connection, asker.session).await?;
+    let session = locked_session(connection, asker.user, asker.session).await?;
     if session.is_some_and(|session| session.is_live_of(asker.user, lifetimes, now)) {
         Ok(email)
     } else {
@@ -187,16 +187,19 @@ pub(super) async fn live_asker(
     }
 }
 
-/// The session of `id`, read under its lock.
+/// The session of `user` with `id`, read under its lock. Nobody else's session is ever locked: two
+/// people who name each other's would each hold the one that the other waits for.
 async fn locked_session(
     connection: &mut PgConnection,
+    user: UserId,
     id: SessionId,
 ) -> Result<Option<Session>, IdentityError> {
     let session = sqlx::query_as!(
         SessionRow,
         r#"SELECT id, user_id, created_at, last_used_at, revoked_at IS NOT NULL AS "revoked!"
-           FROM barras.sessions WHERE id = $1 FOR UPDATE"#,
+           FROM barras.sessions WHERE id = $1 AND user_id = $2 FOR UPDATE"#,
         id.as_uuid(),
+        user.as_uuid(),
     )
     .fetch_optional(connection)
     .await

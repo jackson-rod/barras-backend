@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id, user_id, created_at, last_used_at, revoked_at IS NOT NULL AS \"revoked!\"\n           FROM barras.sessions WHERE id = $1 FOR UPDATE",
+  "query": "SELECT id, user_id, created_at, last_used_at, revoked_at IS NOT NULL AS \"revoked!\"\n           FROM barras.sessions WHERE id = $1 AND user_id = $2 FOR UPDATE",
   "describe": {
     "columns": [
       {
@@ -56,6 +56,7 @@
     ],
     "parameters": {
       "Left": [
+        "Uuid",
         "Uuid"
       ]
     },
@@ -67,5 +68,5 @@
       null
     ]
   },
-  "hash": "65df1f4144457a53ea50938b3e3d2bbe23b2557ae6a06c2e65eaaccb2662948d"
+  "hash": "73b2de8ff3cfc17de56d496e6a1fe10edeaf5761cefdbee2b00cd103477763b0"
 }
