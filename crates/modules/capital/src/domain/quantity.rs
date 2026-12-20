@@ -155,6 +155,13 @@ fn within_bounds(number: Decimal) -> Result<Decimal, FigureError> {
     Ok(number)
 }
 
+/// Whatever a movement moves, a holding may hold.
+impl From<Quantity> for HeldQuantity {
+    fn from(quantity: Quantity) -> Self {
+        Self(quantity.0)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -7,7 +7,9 @@ once its balance is 0.
 
 It also holds their investments and the movements of each, from which an investment's figures come
 (BAR-22 spec §3.5, §3.7; BAR-24 plan), and records everyone's capital at the end of each day
-(BAR-22 spec §3.9; BAR-25 plan).
+(BAR-22 spec §3.9; BAR-25 plan). From all of it, and the rates in force, it puts together what
+Home shows: the capital in every currency with a rate, and how it changed (BAR-22 spec §3.8 to
+§3.11; BAR-26 plan).
 
 ## Routes
 
@@ -86,7 +88,10 @@ once and hands the time to the store.
   movement that is not the investment's answers `MOVEMENT_NOT_FOUND`.
 - `ListMovements`: a page of an investment's movements, newest first, then by id, with the cursor of
   the next page when there is one.
-
+- `GetDashboard`: everything Home shows of a person's capital, as a `Dashboard`. It reads the clock
+  once, for the day in Bogotá, and asks the store and the rates at the same time: both reads
+  always end, and when both fail the answer is the store's error. A total that no `Figure` holds
+  is `CAPITAL_UNAVAILABLE` too, its cause in the log (BAR-26 plan R1, S7).
 - `RecordSnapshots`: the capital everyone holds now, as that of the day before the one it is given,
   the run's in Bogotá. No route calls it: `barras-ingest` does, as its job `capital_snapshots`,
   just after midnight. It walks the people batch by batch until one has no one, and answers the
@@ -121,12 +126,21 @@ are out of reach with it.
   A person who has a row that day gains none, and one whose sum in any class fits no amount, at
   10^18, is left out whole and counted (BAR-25 plan R1, R2). It answers `SnapshotBatch`, whose
   `last` is `None` when no one was left.
+- `DashboardStore`: `read`, what Home is put together from, all of one moment, as `StoredCapital`:
+  the active accounts; the active investments, each with the unit price it had at the end of each
+  of the three baseline days; the snapshots of those days; and the latest `ACTIVITY_LIMIT`
+  movements, 10, those of archived investments included and price updates left out (BAR-26 plan
+  S2).
+- `ExchangeRates`: `in_force`, the rate of each currency in force on each of the days it is asked
+  for, as `ExchangeRate`s, the TRM before the rates crossed through it. Another module owns the
+  rates, so the composition root bridges the two (BAR-22 spec §3.6).
 
-The fakes, in memory and able to fail, are in `src/testing.rs`, behind the `testing` feature:
-`FakeAccountStore` and `FakeInvestmentStore`, which keep every person's rows, archived ones
-included, and decide with the domain's functions as the adapter does; `FakeSnapshotStore`, over
-what the other two hold, two people a batch; the `Outage` of each; and `Fakes`, which builds the
-use cases on them and on a `FixedClock` at the Unix epoch.
+The fakes, in memory and able to fail, are in `src/testing.rs` and `src/testing/dashboard.rs`,
+behind the `testing` feature: `FakeAccountStore` and `FakeInvestmentStore`, which keep every
+person's rows, archived ones included, and decide with the domain's functions as the adapter does;
+`FakeSnapshotStore`, over what the other two hold, two people a batch; `FakeDashboardStore`, over
+what all three hold; `FakeExchangeRates`, the rates a test puts in; the `Outage` of each; and
+`Fakes`, which builds the use cases on them and on a `FixedClock` at the Unix epoch.
 
 ## Domain
 
@@ -185,6 +199,30 @@ use cases on them and on a `FixedClock` at the Unix epoch.
   `may_add_investment` and `may_archive_investment` do the same, with `INVESTMENT_LIMIT_REACHED`
   and `INVESTMENT_NOT_EMPTY`; `MOVEMENT_LIMIT`, 5,000 movements an investment, of every kind, and
   `may_add_movement`, which refuses the next with `MOVEMENT_LIMIT_REACHED` (BAR-24 plan R3).
+- `Figure`: money that was computed, a sum, a conversion or a difference: at two places, at most 26
+  digits before its point, below 0 when it is a change. Its `Debug` is hidden. One past that is
+  `FigureTooLarge` (BAR-26 plan R1).
+- `ExchangeRate`: how many pesos a currency is worth on a day, `PesosPerUnit`, and the
+  `Attribution`s it must be credited with. `DayRates` are those of one day: `convert` takes a figure
+  from a currency to another through the peso, in whole numbers and rounded once, half away from
+  zero (ADR-0043); `None` when one of the two has no rate.
+- `Change`: how much a figure moved, in money and as a `Percent`, which is `None` when the figure
+  was 0 or less. `change::of_price` is the percent between two unit prices alone.
+- `Periods`: one of something for each period a change is measured over, 1, 7 and 30 days;
+  `Periods::before` gives their baseline days, and `periods::end_of` the instant a day ends in
+  Bogotá.
+- `CapitalFigure`: the capital in one currency: the total, each class, and their changes. A class is
+  the sum of its parts, each converted and rounded, and the total the sum of the classes, so that
+  what is shown adds up. `DayCapital` is what was held on a day with the day's rates; a period has
+  no change when its day has no snapshot, or lacks the rate of a currency held now or of the one
+  shown (BAR-22 spec §3.10; BAR-26 plan R3). `UnconvertedSum` is money in a currency without a rate
+  today, which no figure counts.
+- `Holding`: an account or an investment as Home lists it, an account counting as `bank`;
+  `dashboard_holding::in_order` puts them by class, then by value in pesos, the largest first, then
+  by id (BAR-26 plan R4).
+- `Activity`: a movement with its investment's name, class and currency. Its amount is its money, or
+  its quantity at its unit price, `None` when no `Value` holds that (BAR-26 plan R2).
+- `Dashboard::of`: all of it put together, from `StoredCapital` and the rates.
 
 ## Errors
 
@@ -204,8 +242,9 @@ the input: `Name`'s is the kernel's `WrittenNameError`, `Balance`'s `BalanceErro
 
 ## Tables
 
-It owns four, which the Postgres adapter reaches on the primary pool. Of another module's tables it
-reads the ids of `barras.users` alone, to walk everyone when it writes the snapshots:
+It owns four, which the Postgres adapter reaches on the primary pool, and on the read pool for
+Home. Of another module's tables it reads the ids of `barras.users` alone, to walk everyone when it
+writes the snapshots:
 
 - `barras.accounts`: one row per account, archived ones included, each with its person, going with
   their account.

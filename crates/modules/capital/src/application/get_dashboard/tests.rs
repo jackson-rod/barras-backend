@@ -1,0 +1,586 @@
+use std::cell::Cell;
+use std::error::Error;
+use std::future::poll_fn;
+use std::pin::pin;
+use std::sync::Arc;
+use std::task::{Context, Poll, Waker};
+
+use async_trait::async_trait;
+use barras_kernel::{AppError, Currency, UserId};
+use rust_decimal::Decimal;
+use time::macros::{date, datetime};
+use time::{Date, Duration, OffsetDateTime};
+
+use super::both;
+use crate::application::tests::{
+    assert_unavailable, balance, bank, buy, cash, cdt, crypto, invest, money, name, open,
+    price_update, record, sell,
+};
+use crate::application::{
+    ArchiveInvestmentInput, CreateAccountInput, CreateInvestmentInput, GetDashboard,
+};
+use crate::domain::asset_class::AssetClass;
+use crate::domain::capital_figure::Measured;
+use crate::domain::dashboard::Dashboard;
+use crate::domain::dashboard_holding::HoldingId;
+use crate::domain::errors::CapitalError;
+use crate::domain::exchange_rate::tests::pesos;
+use crate::domain::exchange_rate::{Attribution, ExchangeRate};
+use crate::domain::figure::FigureTooLarge;
+use crate::domain::investment::Investment;
+use crate::domain::movement_kind::MovementKind;
+use crate::domain::periods::Periods;
+use crate::ports::ExchangeRates;
+use crate::testing::{Fakes, SnapshotRow};
+
+const COP: Currency = Currency::COP;
+const USD: Currency = Currency::USD;
+const EUR: Currency = Currency::EUR;
+const VES: Currency = Currency::VES;
+
+const TODAY: Date = date!(2026 - 12 - 17);
+
+const TRM: Attribution = Attribution {
+    source: "trm",
+    text: "The TRM",
+    link: "https://trm.example",
+};
+
+const PAIRS: Attribution = Attribution {
+    source: "pairs",
+    text: "The pairs",
+    link: "https://pairs.example",
+};
+
+/// The fakes at noon of `TODAY` in Bogotá.
+fn at_noon() -> Fakes {
+    let fakes = Fakes::default();
+    fakes.clock.set(noon(0));
+    fakes
+}
+
+/// Noon in Bogotá, so many days ago.
+fn noon(days_ago: i64) -> OffsetDateTime {
+    datetime!(2026-12-17 17:00 UTC) - Duration::days(days_ago)
+}
+
+fn days_ago(days: i64) -> Date {
+    TODAY - Duration::days(days)
+}
+
+/// Puts in force, from so many days ago, how many pesos the currency is worth.
+fn rate(fakes: &Fakes, currency: Currency, from: i64, worth: &str) {
+    let attributions = if currency == USD {
+        vec![TRM]
+    } else {
+        vec![TRM, PAIRS]
+    };
+    fakes.rates.put(ExchangeRate {
+        day: days_ago(from),
+        currency,
+        pesos: pesos(worth),
+        attributions,
+    });
+}
+
+/// What the person held of the class in the currency at the end of that day.
+fn held(
+    fakes: &Fakes,
+    user: UserId,
+    days: i64,
+    (class, currency, amount): (AssetClass, Currency, &str),
+) {
+    fakes.snapshots.put(SnapshotRow {
+        user,
+        day: days_ago(days),
+        class,
+        currency,
+        amount: amount.parse::<Decimal>().unwrap(),
+    });
+}
+
+async fn dashboard(fakes: &Fakes, user: UserId) -> Dashboard {
+    fakes.get_dashboard().execute(user).await.unwrap()
+}
+
+/// A figure, then its change over each period with its percent; `-` stands for what is missing.
+fn written(figure: &Measured) -> String {
+    let change = figure.change.map(|change| match change {
+        Some(change) => {
+            let percent = change.percent.map(|percent| percent.decimal().to_string());
+            let percent = percent.unwrap_or_else(|| "-".to_owned());
+            format!("{} ({percent})", change.amount.amount())
+        }
+        None => "-".to_owned(),
+    });
+    let Periods {
+        one_day,
+        seven_days,
+        thirty_days,
+    } = change;
+    let value = figure.value.amount();
+    format!("{value}, {one_day}, {seven_days}, {thirty_days}")
+}
+
+fn totals(dashboard: &Dashboard) -> Vec<(Currency, String)> {
+    let capitals = dashboard.blocks.iter().map(|block| &block.capital);
+    capitals
+        .map(|capital| (capital.currency, written(&capital.total)))
+        .collect()
+}
+
+fn classes(dashboard: &Dashboard, currency: Currency) -> Vec<(AssetClass, String)> {
+    let mut blocks = dashboard.blocks.iter();
+    let block = blocks.find(|block| block.capital.currency == currency);
+    let classes = block.unwrap().capital.classes.iter();
+    classes
+        .map(|class| (class.class, written(&class.figure)))
+        .collect()
+}
+
+/// Each holding's value in the currency, in their order.
+fn parts(dashboard: &Dashboard, currency: Currency) -> Vec<(HoldingId, Option<String>)> {
+    let mut blocks = dashboard.blocks.iter();
+    let block = blocks.find(|block| block.capital.currency == currency);
+    let holdings = block.unwrap().holdings.iter();
+    holdings
+        .map(|part| (part.id, part.value.map(|value| value.amount().to_string())))
+        .collect()
+}
+
+fn some(text: &str) -> Option<String> {
+    Some(text.to_owned())
+}
+
+fn line(currency: Currency, text: &str) -> (Currency, String) {
+    (currency, text.to_owned())
+}
+
+/// Stocks at Trii, in pesos.
+fn stocks(user: UserId) -> CreateInvestmentInput {
+    CreateInvestmentInput {
+        name: name("ECOPETROL"),
+        class: AssetClass::Stocks,
+        ..cdt(user)
+    }
+}
+
+#[tokio::test]
+async fn a_person_with_nothing_gets_zeros_no_change_and_empty_lists() {
+    let fakes = at_noon();
+    rate(&fakes, USD, 40, "4000");
+    // Another person's money shows in none of it.
+    let another = UserId::generate();
+    open(&fakes, bank(another, 500)).await;
+    held(&fakes, another, 1, (AssetClass::Bank, COP, "5.00"));
+
+    let home = dashboard(&fakes, UserId::generate()).await;
+    assert_eq!(home.day, TODAY);
+    let zero = "0.00, -, -, -";
+    assert_eq!(totals(&home), [line(COP, zero), line(USD, zero)]);
+    for currency in [COP, USD] {
+        assert_eq!(
+            classes(&home, currency),
+            [AssetClass::Crypto, AssetClass::Stocks, AssetClass::Bank]
+                .map(|class| (class, zero.to_owned()))
+        );
+        assert_eq!(parts(&home, currency), []);
+    }
+    let counts = home.classes.iter();
+    assert!(
+        counts
+            .map(|count| count.investments + count.accounts)
+            .eq([0, 0, 0])
+    );
+    assert_eq!(
+        (home.unconverted, home.holdings, home.activity),
+        (vec![], vec![], vec![])
+    );
+}
+
+#[tokio::test]
+async fn the_classes_hold_every_holding_and_add_up_to_the_total() {
+    let fakes = at_noon();
+    let user = UserId::generate();
+    rate(&fakes, USD, 0, "3");
+    let savings = open(&fakes, bank(user, 100)).await;
+    let wallet = open(&fakes, cash(user, 1)).await;
+    let deposit = invest(&fakes, cdt(user)).await;
+    record(
+        &fakes,
+        user,
+        deposit.id,
+        money(MovementKind::Deposit, "1", noon(2)),
+    )
+    .await;
+    let shares = invest(&fakes, stocks(user)).await;
+    record(&fakes, user, shares.id, buy("1", "1", noon(2))).await;
+    let bitcoin = invest(&fakes, crypto(user)).await;
+    record(&fakes, user, bitcoin.id, buy("0.5", "0.5", noon(2))).await;
+
+    let home = dashboard(&fakes, user).await;
+    // A peso is a third of a dollar. The two pesos of `bank` are summed first, so they are worth
+    // 0.67 and not 0.66, and the total is the sum of what is shown.
+    assert_eq!(
+        classes(&home, USD),
+        [
+            (AssetClass::Crypto, "0.25, -, -, -".to_owned()),
+            (AssetClass::Stocks, "0.33, -, -, -".to_owned()),
+            (AssetClass::Bank, "0.68, -, -, -".to_owned()),
+        ]
+    );
+    assert_eq!(
+        totals(&home),
+        [line(COP, "3.78, -, -, -"), line(USD, "1.26, -, -, -")]
+    );
+    // By class, then by value in pesos; the two that tie, by id.
+    assert_eq!(
+        parts(&home, COP),
+        [
+            (HoldingId::Investment(bitcoin.id), some("0.75")),
+            (HoldingId::Investment(shares.id), some("1.00")),
+            (HoldingId::Account(savings.id), some("1.00")),
+            (HoldingId::Investment(deposit.id), some("1.00")),
+            (HoldingId::Account(wallet.id), some("0.03")),
+        ]
+    );
+    let counts = home.classes.iter();
+    assert!(
+        counts
+            .map(|count| (count.investments, count.accounts))
+            .eq([(1, 0), (1, 0), (1, 2)])
+    );
+    let savings = &home.holdings[2];
+    assert_eq!((savings.quantity, savings.change), (None, None));
+    assert_eq!(savings.class, AssetClass::Bank);
+    let bitcoin = home.holdings[0].quantity.unwrap();
+    assert_eq!(bitcoin.decimal().to_string(), "0.5");
+}
+
+#[tokio::test]
+async fn each_period_compares_with_its_own_day_at_that_days_rates() {
+    let fakes = at_noon();
+    let user = UserId::generate();
+    for (from, worth) in [(30, "4000"), (7, "4100"), (1, "3900"), (0, "4000")] {
+        rate(&fakes, USD, from, worth);
+    }
+    open(&fakes, bank(user, 100_000_000)).await;
+    let bitcoin = invest(&fakes, crypto(user)).await;
+    record(&fakes, user, bitcoin.id, buy("2", "100", noon(3))).await;
+    held(&fakes, user, 1, (AssetClass::Bank, COP, "900000.00"));
+    held(&fakes, user, 1, (AssetClass::Crypto, USD, "190.00"));
+    // No crypto that day: it counts as 0.
+    held(&fakes, user, 7, (AssetClass::Bank, COP, "1000000.00"));
+    // All that was held was worth 0, which nothing is a percent of.
+    held(&fakes, user, 30, (AssetClass::Bank, COP, "0.00"));
+    // A day no period asks for.
+    held(&fakes, user, 2, (AssetClass::Bank, COP, "77.00"));
+
+    let home = dashboard(&fakes, user).await;
+    assert_eq!(
+        totals(&home),
+        [
+            line(
+                COP,
+                "1800000.00, 159000.00 (9.69), 800000.00 (80.00), 1800000.00 (-)"
+            ),
+            line(USD, "450.00, 29.23 (6.95), 206.10 (84.50), 450.00 (-)"),
+        ]
+    );
+    assert_eq!(
+        classes(&home, COP),
+        [
+            (
+                AssetClass::Crypto,
+                "800000.00, 59000.00 (7.96), 800000.00 (-), 800000.00 (-)".to_owned()
+            ),
+            (
+                AssetClass::Stocks,
+                "0.00, 0.00 (-), 0.00 (-), 0.00 (-)".to_owned()
+            ),
+            (
+                AssetClass::Bank,
+                "1000000.00, 100000.00 (11.11), 0.00 (0.00), 1000000.00 (-)".to_owned()
+            ),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn a_day_without_a_snapshot_has_no_change() {
+    let fakes = at_noon();
+    let user = UserId::generate();
+    open(&fakes, bank(user, 300)).await;
+    held(&fakes, user, 7, (AssetClass::Bank, COP, "2.00"));
+
+    let home = dashboard(&fakes, user).await;
+    assert_eq!(totals(&home), [line(COP, "3.00, -, 1.00 (50.00), -")]);
+}
+
+/// An account in bolívares, holding `cents`.
+fn bolivares(user: UserId, cents: i64) -> CreateAccountInput {
+    CreateAccountInput {
+        currency: VES,
+        balance: balance(cents),
+        ..cash(user, 0)
+    }
+}
+
+#[tokio::test]
+async fn money_without_a_rate_today_is_told_apart_and_counted_nowhere() {
+    let fakes = at_noon();
+    let user = UserId::generate();
+    let savings = open(&fakes, bank(user, 100_000_000)).await;
+    let wallet = open(&fakes, bolivares(user, 50_000)).await;
+    held(&fakes, user, 1, (AssetClass::Bank, COP, "1000000.00"));
+    held(&fakes, user, 1, (AssetClass::Bank, VES, "900.00"));
+
+    let home = dashboard(&fakes, user).await;
+    let unconverted = home.unconverted.iter();
+    let unconverted: Vec<_> = unconverted
+        .map(|sum| (sum.currency, sum.amount.amount().to_string()))
+        .collect();
+    assert_eq!(unconverted, [line(VES, "500.00")]);
+    assert_eq!(totals(&home), [line(COP, "1000000.00, 0.00 (0.00), -, -")]);
+    assert_eq!(
+        parts(&home, COP),
+        [
+            (HoldingId::Account(savings.id), some("1000000.00")),
+            (HoldingId::Account(wallet.id), None),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn money_without_a_rate_on_a_baseline_day_leaves_that_period_without_change() {
+    let fakes = at_noon();
+    let user = UserId::generate();
+    rate(&fakes, VES, 2, "40");
+    open(&fakes, bolivares(user, 100)).await;
+    for day in [1, 7, 30] {
+        held(&fakes, user, day, (AssetClass::Bank, COP, "10.00"));
+    }
+
+    let home = dashboard(&fakes, user).await;
+    assert_eq!(
+        totals(&home),
+        [
+            line(COP, "40.00, 30.00 (300.00), -, -"),
+            line(VES, "1.00, 0.75 (300.00), -, -"),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn a_display_currency_without_a_rate_on_a_baseline_day_loses_its_change_alone() {
+    let fakes = at_noon();
+    let user = UserId::generate();
+    rate(&fakes, USD, 40, "4000");
+    rate(&fakes, EUR, 5, "5000");
+    open(&fakes, bank(user, 2_000_000)).await;
+    for day in [1, 7] {
+        held(&fakes, user, day, (AssetClass::Bank, COP, "10000.00"));
+    }
+
+    let home = dashboard(&fakes, user).await;
+    assert_eq!(
+        totals(&home),
+        [
+            line(COP, "20000.00, 10000.00 (100.00), 10000.00 (100.00), -"),
+            line(USD, "5.00, 2.50 (100.00), 2.50 (100.00), -"),
+            line(EUR, "4.00, 2.00 (100.00), -, -"),
+        ]
+    );
+}
+
+/// How much the unit price of the investment moved over each period.
+fn price_change(home: &Dashboard, investment: &Investment) -> [Option<String>; 3] {
+    let id = HoldingId::Investment(investment.id);
+    let mut holdings = home.holdings.iter();
+    let holding = holdings.find(|holding| holding.id == id).unwrap();
+    let change = holding.change.unwrap();
+    [change.one_day, change.seven_days, change.thirty_days]
+        .map(|percent| percent.map(|percent| percent.decimal().to_string()))
+}
+
+#[tokio::test]
+async fn a_price_is_compared_with_its_latest_on_or_before_each_day() {
+    let fakes = at_noon();
+    let user = UserId::generate();
+    let old = invest(&fakes, crypto(user)).await;
+    record(&fakes, user, old.id, buy("1", "100", noon(40))).await;
+    record(&fakes, user, old.id, price_update("110", noon(1))).await;
+    record(&fakes, user, old.id, sell("0.5", "121", noon(0))).await;
+    let given = invest(&fakes, crypto(user)).await;
+    record(&fakes, user, given.id, buy("1", "0", noon(3))).await;
+    record(&fakes, user, given.id, price_update("5", noon(0))).await;
+    let deposit = invest(&fakes, cdt(user)).await;
+    record(
+        &fakes,
+        user,
+        deposit.id,
+        money(MovementKind::Deposit, "9", noon(40)),
+    )
+    .await;
+    let unpriced = invest(&fakes, crypto(user)).await;
+
+    let home = dashboard(&fakes, user).await;
+    assert_eq!(
+        price_change(&home, &old),
+        [some("10.00"), some("21.00"), some("21.00")]
+    );
+    // From a price of 0 there is no percent, and before the first price there is none to compare.
+    for investment in [&given, &deposit, &unpriced] {
+        assert_eq!(price_change(&home, investment), [None, None, None]);
+    }
+}
+
+#[tokio::test]
+async fn the_activity_is_the_ten_latest_movements_but_price_updates() {
+    let fakes = at_noon();
+    let user = UserId::generate();
+    let kept = invest(&fakes, stocks(user)).await;
+    for day in 3..13 {
+        record(&fakes, user, kept.id, buy("2", "1.5", noon(day))).await;
+    }
+    record(&fakes, user, kept.id, price_update("3", noon(0))).await;
+    // Sold whole at a price that no value holds, and archived: it shows all the same.
+    let sold = invest(&fakes, crypto(user)).await;
+    let all = "999999999999999999";
+    record(&fakes, user, sold.id, buy(all, "1", noon(2))).await;
+    record(&fakes, user, sold.id, sell(all, "2", noon(1))).await;
+    let archive = ArchiveInvestmentInput { user, id: sold.id };
+    fakes.archive_investment().execute(archive).await.unwrap();
+
+    let home = dashboard(&fakes, user).await;
+    let activity = home.activity.iter().map(|activity| {
+        let amount = activity.amount().map(|amount| amount.amount().to_string());
+        (activity.movement.occurred_at(), activity.investment, amount)
+    });
+    let mut expected = vec![
+        (noon(1), sold.id, None),
+        (noon(2), sold.id, some("999999999999999999.00")),
+    ];
+    expected.extend((3..11).map(|day| (noon(day), kept.id, some("3.00"))));
+    assert_eq!(activity.collect::<Vec<_>>(), expected);
+    assert!(
+        home.holdings
+            .iter()
+            .all(|holding| holding.name == kept.name)
+    );
+}
+
+#[tokio::test]
+async fn each_source_of_the_rates_is_credited_once() {
+    let fakes = at_noon();
+    let user = UserId::generate();
+    assert_eq!(dashboard(&fakes, user).await.sources, []);
+    rate(&fakes, USD, 40, "4000");
+    rate(&fakes, USD, 3, "4100");
+    assert_eq!(dashboard(&fakes, user).await.sources, [TRM]);
+    rate(&fakes, EUR, 40, "5000");
+    rate(&fakes, VES, 40, "40");
+    assert_eq!(dashboard(&fakes, user).await.sources, [TRM, PAIRS]);
+}
+
+#[tokio::test]
+async fn it_is_unavailable_while_either_read_fails() {
+    let user = UserId::generate();
+    for (store, rates) in [(true, false), (false, true)] {
+        let fakes = at_noon();
+        fakes.dashboard.outage.set(store);
+        fakes.rates.outage.set(rates);
+        assert_unavailable(fakes.get_dashboard().execute(user).await);
+    }
+}
+
+/// Rates that fail with an error no other fake gives.
+struct NoRates;
+
+#[async_trait]
+impl ExchangeRates for NoRates {
+    async fn in_force(&self, _days: &[Date]) -> Result<Vec<ExchangeRate>, CapitalError> {
+        Err(CapitalError::Unavailable(Box::new(FigureTooLarge)))
+    }
+}
+
+#[tokio::test]
+async fn when_both_reads_fail_the_error_is_the_stores() {
+    let fakes = at_noon();
+    fakes.dashboard.outage.set(true);
+    let without_rates = GetDashboard {
+        rates: Arc::new(NoRates),
+        ..fakes.get_dashboard()
+    };
+    let error = without_rates.execute(UserId::generate()).await.unwrap_err();
+    assert_eq!(error.source().unwrap().to_string(), "the fake is down");
+}
+
+#[tokio::test]
+async fn it_is_unavailable_when_a_total_passes_every_figure() {
+    let fakes = at_noon();
+    let user = UserId::generate();
+    rate(&fakes, USD, 0, "99999999999999");
+    let fortune = CreateAccountInput {
+        balance: balance(i64::MAX),
+        ..cash(user, 0)
+    };
+    open(&fakes, fortune).await;
+
+    let error = fakes.get_dashboard().execute(user).await.unwrap_err();
+    assert_eq!(error.code(), CapitalError::UNAVAILABLE);
+    assert_eq!(
+        error.source().unwrap().to_string(),
+        FigureTooLarge.to_string()
+    );
+}
+
+/// A future that answers once it has been polled `waits` times, and panics if polled again.
+async fn after<T>(waits: usize, answer: T) -> T {
+    let mut left = waits;
+    poll_fn(|_| {
+        if left == 0 {
+            return Poll::Ready(());
+        }
+        left -= 1;
+        Poll::Pending
+    })
+    .await;
+    answer
+}
+
+/// How many polls the future took, and its answer.
+fn polls<T>(future: impl Future<Output = T>) -> (usize, T) {
+    let mut future = pin!(future);
+    let mut context = Context::from_waker(Waker::noop());
+    for polls in 1..=10 {
+        if let Poll::Ready(answer) = future.as_mut().poll(&mut context) {
+            return (polls, answer);
+        }
+    }
+    panic!("no answer in ten polls");
+}
+
+#[test]
+fn both_reads_run_at_once_and_both_end() {
+    for (first, second, expected) in [(0, 0, 1), (3, 0, 4), (0, 3, 4), (2, 3, 4), (3, 2, 4)] {
+        assert_eq!(
+            polls(both(after(first, 'a'), after(second, 'b'))),
+            (expected, ('a', 'b'))
+        );
+    }
+}
+
+#[test]
+fn neither_read_waits_for_the_other_to_start() {
+    let started = Cell::new(false);
+    let waits_for_it = poll_fn(|_| {
+        if started.get() {
+            Poll::Ready(())
+        } else {
+            Poll::Pending
+        }
+    });
+    let starts = async { started.set(true) };
+    assert_eq!(polls(both(waits_for_it, starts)).0, 2);
+}
