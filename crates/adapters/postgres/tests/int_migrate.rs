@@ -151,7 +151,7 @@ async fn a_migration_recorded_as_failed_is_refused_before_anything_is_applied() 
     )
     .await
     .unwrap();
-    // sqlx 0.9.0 only ever inserts `success = TRUE`, so no run of it writes this row: it stands
+    // sqlx 0.9 only ever inserts `success = TRUE`, so no run of it writes this row: it stands
     // for one that a person or another tool wrote, which a run must refuse all the same.
     sqlx::query(
         "INSERT INTO public._sqlx_migrations \
