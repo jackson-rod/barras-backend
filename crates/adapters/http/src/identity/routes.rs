@@ -821,8 +821,9 @@ async fn start_passkey_registration(
 
 /// Registers the passkey the platform made for a registration's ceremony.
 ///
-/// The ceremony is spent whatever the answer, and must be the signed-in user's. The session must
-/// have started within the last 10 minutes, and must not have ended.
+/// The ceremony is spent once the server reads it, whatever the answer, and must be the signed-in
+/// user's. The session must have started within the last 10 minutes, and must not have ended. An
+/// email tells the person that a passkey was added.
 #[utoipa::path(
     post,
     path = "/auth/passkeys/registration",

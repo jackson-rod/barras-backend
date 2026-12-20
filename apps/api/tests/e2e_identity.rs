@@ -426,9 +426,13 @@ fn user_of(data: &Value) -> UserId {
 /// The id and the options of the ceremony whose start answered `started`, which must be a 200.
 fn ceremony(started: &TestResponse) -> (String, PasskeyOptions) {
     assert_eq!(started.status, 200, "{}", started.json());
-    let data = started.json()["data"].clone();
+    ceremony_in(&started.json()["data"])
+}
+
+/// The same, from the `data` of the answer.
+fn ceremony_in(data: &Value) -> (String, PasskeyOptions) {
     let options = PasskeyOptions::new(data["options"].to_string()).unwrap();
-    (text(&data, "ceremonyId").to_owned(), options)
+    (text(data, "ceremonyId").to_owned(), options)
 }
 
 fn base64url(bytes: &[u8]) -> String {
@@ -1596,10 +1600,11 @@ async fn while_identity_is_offline_the_passkey_routes_answer_503() {
 }
 
 // The one test of the binary's own wiring of identity: its keys, its queue of emails and the
-// worker that hands them to the mail server (BAR-15 plan, task 22). The binary migrates
+// worker that hands them to the mail server (BAR-15 plan, task 22). The queue carries both of
+// identity's emails, the code's and a new passkey's (BAR-28 plan S5). The binary migrates
 // nothing, so the test migrates its Postgres first.
 #[tokio::test]
-async fn the_binary_mails_a_code_that_signs_the_address_in_and_logs_neither() {
+async fn the_binary_mails_a_code_and_then_the_new_passkey_and_logs_neither() {
     let postgres = PostgresContainer::start().await;
     migrate(&DatabaseUrl::parse(postgres.url()).unwrap())
         .await
@@ -1615,6 +1620,8 @@ async fn the_binary_mails_a_code_that_signs_the_address_in_and_logs_neither() {
         .env("API_ACCESS_TOKEN_KEYS", &keys.access_token_keys)
         .env("API_HMAC_KEY", &keys.hmac_key)
         .env("API_SMTP_URL", mailpit.smtp_url())
+        .env("API_PASSKEY_RP_ID", RELYING_PARTY)
+        .env("API_PASSKEY_ORIGINS", ORIGIN)
         .env(
             "API_APPLE_KEYS_URL",
             format!("http://127.0.0.1:{}/keys", closed_port()),
@@ -1640,19 +1647,39 @@ async fn the_binary_mails_a_code_that_signs_the_address_in_and_logs_neither() {
         "/api/v1/auth/email/code",
         &json!({ "email": EMAIL, "consentVersion": DRAFT_1 }),
     );
-    let email = first_email(&mailpit).await;
-    let code = code_in(email["Text"].as_str().unwrap());
+    let email = email_about(&mailpit, "Tu código para entrar a Barras").await;
+    let code = code_in(text(&email, "Text"));
     let verified = post_to(
         public,
         "/api/v1/auth/email/verify",
         &json!({ "email": EMAIL, "code": code }),
     );
+    let session = body_of(&verified)["data"].clone();
+    let access_token = text(&session, "accessToken");
+    let started = post_signed_in_to(public, REGISTRATION_OPTIONS, access_token, None);
+    let (ceremony, options) = ceremony_in(&body_of(&started)["data"]);
+    let answer = SoftAuthenticator::new(RELYING_PARTY).register(&options, ORIGIN);
+    let mut registration = registration_body(&ceremony, &answer);
+    registration["deviceName"] = json!("https://barras.example/entrar");
+    let registered = post_signed_in_to(public, REGISTRATION, access_token, Some(&registration));
+    let told = email_about(&mailpit, "Se agregó una passkey a tu cuenta de Barras").await;
     let output = binary.terminate(PATIENCE);
     let logs = printed(&output.stdout);
 
     assert!(requested.starts_with("HTTP/1.1 200 "), "{requested}");
     assert_eq!(email["To"][0]["Address"], EMAIL, "{email}");
     assert!(verified.starts_with("HTTP/1.1 200 "), "{verified}");
+    assert!(registered.starts_with("HTTP/1.1 200 "), "{registered}");
+    assert_eq!(told["To"][0]["Address"], EMAIL, "{told}");
+    let said = text(&told, "Text");
+    for part in [
+        "Se agregó una passkey a tu cuenta de Barras el ",
+        ", hora de Colombia. Con ella se puede entrar a tu cuenta.",
+        "Si no fuiste tú, entra a Barras, elimina esa passkey y cierra tus otras sesiones.",
+    ] {
+        assert!(said.contains(part), "{said}");
+    }
+    assert!(!said.contains("://"), "{said}");
     assert_eq!(output.status.code(), Some(0), "{}", describe(&output));
     assert!(
         !holds_number(logs, &code),
@@ -1788,12 +1815,35 @@ fn body_of(answer: &str) -> Value {
 /// `POST path` with `body` to the binary at `addr`, on a connection of its own: the whole answer,
 /// head and body, as the binary wrote it.
 fn post_to(addr: SocketAddr, path: &str, body: &Value) -> String {
-    let body = body.to_string();
+    let head = "content-type: application/json\r\n";
+    post_with(addr, path, head, &body.to_string())
+}
+
+/// The same as the user of `access_token`, at a route under `/api/v1`, with `body` or without one.
+fn post_signed_in_to(
+    addr: SocketAddr,
+    route: &str,
+    access_token: &str,
+    body: Option<&Value>,
+) -> String {
+    let path = format!("/api/v1{route}");
+    let bearer = format!("authorization: Bearer {access_token}\r\n");
+    match body {
+        Some(body) => {
+            let head = format!("{bearer}content-type: application/json\r\n");
+            post_with(addr, &path, &head, &body.to_string())
+        }
+        None => post_with(addr, &path, &bearer, ""),
+    }
+}
+
+/// `POST path` with the header lines of `head`, each with its line break, and `body`.
+fn post_with(addr: SocketAddr, path: &str, head: &str, body: &str) -> String {
     let mut stream = TcpStream::connect(addr).unwrap();
     stream.set_read_timeout(Some(PATIENCE)).unwrap();
     write!(
         stream,
-        "POST {path} HTTP/1.1\r\nhost: {addr}\r\ncontent-type: application/json\r\n\
+        "POST {path} HTTP/1.1\r\nhost: {addr}\r\n{head}\
          content-length: {}\r\nconnection: close\r\n\r\n{body}",
         body.len()
     )
@@ -1803,9 +1853,9 @@ fn post_to(addr: SocketAddr, path: &str, body: &Value) -> String {
     answer
 }
 
-/// The first email Mailpit holds, read whole, once one has arrived: the worker sends it after
+/// The email of `subject` in Mailpit, read whole, once it has arrived: the worker sends it after
 /// the request has its answer.
-async fn first_email(mailpit: &MailpitContainer) -> Value {
+async fn email_about(mailpit: &MailpitContainer, subject: &str) -> Value {
     let api: SocketAddr = mailpit
         .api_url()
         .trim_start_matches("http://")
@@ -1814,7 +1864,9 @@ async fn first_email(mailpit: &MailpitContainer) -> Value {
     let deadline = Instant::now() + PATIENCE;
     loop {
         let list = fetch(api, "/api/v1/messages").await.json();
-        if let Some(id) = list["messages"][0]["ID"].as_str() {
+        let held = list["messages"].as_array().into_iter().flatten();
+        if let Some(email) = held.into_iter().find(|email| email["Subject"] == subject) {
+            let id = text(email, "ID");
             return fetch(api, &format!("/api/v1/message/{id}")).await.json();
         }
         assert!(Instant::now() < deadline, "no email in time: {list}");

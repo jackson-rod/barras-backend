@@ -89,13 +89,15 @@ deletions, which `apps/api/src/deletion_trail.rs` writes to the logs.
   never the refresh's time, so a refresh makes no sign-in recent. Any end of the session is
   `SessionEnded`, which says nothing of why.
 - `RegisterPasskey`: finishes a registration. A sign-in older than 10 minutes is
-  `RecentSignInRequired` before any port. Then the ceremony is spent whatever follows, so an
-  answer is checked once: none, a sign-in's or another user's is `PasskeyInvalid`. A credential
-  held already, by anyone, is `PasskeyAlreadyRegistered` before the library reads the answer; one
-  the library refuses is `PasskeyInvalid`. The store holds the passkey, with its device's name, in
-  one step that first refuses a session that has ended, `SessionEnded`, then a sixth passkey and
-  again a credential held already, which another registration can reach meanwhile (BAR-95 plan R2,
-  R4; BAR-28 plan R1).
+  `RecentSignInRequired` before any port. It holds its email's place in the queue next, so a full
+  queue spends nothing. Then the ceremony is spent whatever follows, so an answer is checked once:
+  none, a sign-in's or another user's is `PasskeyInvalid`. A credential held already, by anyone, is
+  `PasskeyAlreadyRegistered` before the library reads the answer; one the library refuses is
+  `PasskeyInvalid`. The store holds the passkey, with its device's name, in one step that first
+  refuses a session that has ended, `SessionEnded`, then a sixth passkey and again a credential
+  held already, which another registration can reach meanwhile. Once the passkey is stored, an email
+  to the person says when it was added and how to remove it, never its device's name (BAR-95 plan
+  R2, R4; BAR-97 spec §3.5; BAR-28 plan R1, R2).
 - `RemovePasskey`: deletes one passkey of the person. A sign-in older than 10 minutes is
   `RecentSignInRequired` before any port; then a session that has ended is `SessionEnded`, whatever
   it names, and an id that is not a passkey of theirs is `PasskeyNotFound`, which says nothing of

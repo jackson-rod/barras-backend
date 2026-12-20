@@ -312,7 +312,8 @@ pub async fn run(config: ApiConfig) -> Result<(), RunError> {
     )
     .await;
     // After the drain, so that no request queues an email the worker no longer takes; what is
-    // still queued is lost, and its person asks for a new code (BAR-14 spec §3.3).
+    // still queued is lost: a code, which its person asks for again (BAR-14 spec §3.3), or the
+    // notice of a new passkey (BAR-97 spec §3.5).
     worker.stop().await;
     // Whatever ended the serving, so that Postgres sees each connection end rather than the
     // process vanish from under it.

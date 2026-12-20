@@ -81,9 +81,9 @@ pub struct ApiConfig {
     pub access_token_keys: Secret<AccessTokenKeysValue>,
     /// The key of the email codes' and the addresses' HMACs.
     pub hmac_key: Secret<HmacKeyValue>,
-    /// The mail server the email codes go through: a deployed one asks for a password.
+    /// The mail server the emails go through: a deployed one asks for a password.
     pub smtp_url: Secret<SmtpUrlValue>,
-    /// The address the email codes are sent from.
+    /// The address the emails are sent from.
     pub email_from: EmailFromValue,
     /// The app's identifiers that Apple's ID tokens name as their audience (BAR-14 spec §5).
     pub apple_audiences: AudiencesValue,

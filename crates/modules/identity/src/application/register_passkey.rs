@@ -1,4 +1,4 @@
-//! `RegisterPasskey`: the finish of a passkey's registration (BAR-95 plan R2, R4).
+//! `RegisterPasskey`: the finish of a passkey's registration (BAR-95 plan R2, R4; BAR-28 plan R2).
 
 use std::sync::Arc;
 
@@ -8,10 +8,11 @@ use time::OffsetDateTime;
 use crate::domain::ceremony::{CeremonyId, CeremonyKind};
 use crate::domain::device_name::DeviceName;
 use crate::domain::errors::IdentityError;
+use crate::domain::identity_email::IdentityEmail;
 use crate::domain::passkey::{RegisteredPasskey, RegistrationAnswer};
 use crate::domain::recent_sign_in;
 use crate::domain::session::{Asker, SessionLifetimes};
-use crate::ports::{CeremonyStore, PasskeyStore, PasskeyVerifier};
+use crate::ports::{CeremonyStore, IdentityMailer, PasskeyStore, PasskeyVerifier};
 
 /// The person and the session that ask, when their access token says they signed in, the ceremony
 /// they answer, their platform's answer and the name of their device.
@@ -24,15 +25,21 @@ pub struct RegisterPasskeyInput {
     pub device_name: Option<DeviceName>,
 }
 
-/// Asks for a recent sign-in before any port, then spends the ceremony whatever follows, so that
-/// an answer is checked once. The ceremony must be a registration's of this user. A credential
-/// held already, by anyone, is refused before the library reads the answer (R4). The store, in the
-/// step that holds the passkey, refuses a session that has ended, then the limit, and then the
-/// credential again, since another registration can land meanwhile (BAR-28 plan R1).
+/// Asks for a recent sign-in before any port, then holds a place in the queue of emails: a full
+/// queue spends nothing, so the same ceremony works once it has room. Then the ceremony is spent
+/// whatever follows, so that an answer is checked once. The ceremony must be a registration's of
+/// this user. A credential held already, by anyone, is refused before the library reads the answer
+/// (R4). The store, in the step that holds the passkey, refuses a session that has ended, then the
+/// limit, and then the credential again, since another registration can land meanwhile (BAR-28
+/// plan R1).
+///
+/// Once the passkey is held, an email tells the person, so that one they did not add is noticed. A
+/// refused registration leaves the place free and emails no one.
 pub struct RegisterPasskey {
     pub ceremonies: Arc<dyn CeremonyStore>,
     pub passkeys: Arc<dyn PasskeyStore>,
     pub verifier: Arc<dyn PasskeyVerifier>,
+    pub mailer: Arc<dyn IdentityMailer>,
     pub clock: Arc<dyn Clock>,
 }
 
@@ -44,6 +51,7 @@ impl RegisterPasskey {
         // Read once: the sign-in's age and the passkey's time are judged at the same time.
         let now = self.clock.now();
         recent_sign_in::check(input.signed_in_at, now)?;
+        let place = self.mailer.reserve()?;
         let ceremony = self
             .ceremonies
             .take(&input.ceremony_id)
@@ -71,6 +79,10 @@ impl RegisterPasskey {
                 SessionLifetimes::STANDARD,
             )
             .await?;
+        place.fill(IdentityEmail::passkey_added(
+            registration.email,
+            registration.passkey.created_at,
+        ));
         Ok(registration.passkey)
     }
 }
@@ -85,6 +97,8 @@ mod tests {
 
     use super::*;
     use crate::application::StartPasskeyRegistrationInput;
+    use crate::domain::email_address::EmailAddress;
+    use crate::domain::identity_email::{EmailKind, IdentityEmail};
     use crate::domain::passkey::{
         CredentialId, HeldPasskey, NewPasskey, PasskeyId, PasskeyRecord, Registration,
         RegistrationContext, StoredPasskey,
@@ -150,6 +164,13 @@ mod tests {
             .code()
     }
 
+    /// The emails about a new passkey, without those of the codes that signed people in.
+    fn passkey_emails(fakes: &Fakes) -> Vec<IdentityEmail> {
+        let mut emails = fakes.mailer.sent();
+        emails.retain(|email| email.kind() == EmailKind::PasskeyAdded);
+        emails
+    }
+
     #[tokio::test]
     async fn stores_the_libraries_passkey_for_the_ceremonys_user_and_answers_its_id_and_time() {
         let fakes = Fakes::default();
@@ -191,6 +212,69 @@ mod tests {
             let kept = held.iter().find(|passkey| passkey.id == registered.id);
             assert_eq!(kept.unwrap().device_name, name);
         }
+    }
+
+    #[tokio::test]
+    async fn a_new_passkey_is_told_once_to_the_persons_address_at_the_passkeys_time() {
+        let fakes = Fakes::default();
+        fakes.asker("bob@example.com").await;
+        let ana = fakes.asker("ana@example.com").await;
+        let ceremony_id = started(&fakes, ana).await;
+        fakes.clock.advance(Duration::minutes(1));
+
+        let registered = fakes
+            .register_passkey()
+            .execute(input(&fakes, ana, &ceremony_id, 7))
+            .await
+            .unwrap();
+
+        let address = EmailAddress::parse("ana@example.com").unwrap();
+        assert_eq!(
+            passkey_emails(&fakes),
+            [IdentityEmail::passkey_added(address, registered.created_at)]
+        );
+    }
+
+    #[tokio::test]
+    async fn the_email_never_holds_the_name_of_the_device() {
+        let name = "https://barras.example/entrar";
+        let fakes = Fakes::default();
+        let ana = fakes.asker("ana@example.com").await;
+        let ceremony_id = started(&fakes, ana).await;
+        let named = RegisterPasskeyInput {
+            device_name: Some(DeviceName::parse(name).unwrap()),
+            ..input(&fakes, ana, &ceremony_id, 7)
+        };
+
+        fakes.register_passkey().execute(named).await.unwrap();
+
+        let [email] = &passkey_emails(&fakes)[..] else {
+            panic!("one email about the passkey");
+        };
+        for written in [email.subject(), email.text()] {
+            assert!(!written.contains(name), "{written}");
+            assert!(!written.contains("://"), "{written}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_full_queue_of_emails_spends_nothing_and_the_same_ceremony_then_works() {
+        let fakes = Fakes::default();
+        let ana = fakes.asker("ana@example.com").await;
+        let ceremony_id = started(&fakes, ana).await;
+
+        fakes.mailer.outage.set(true);
+        let code = code_of(&fakes, input(&fakes, ana, &ceremony_id, 7)).await;
+        assert_eq!(code, "SIGN_IN_UNAVAILABLE");
+        assert!(fakes.database.find(&credential(7)).await.unwrap().is_none());
+
+        fakes.mailer.outage.set(false);
+        let finished = fakes
+            .register_passkey()
+            .execute(input(&fakes, ana, &ceremony_id, 7))
+            .await;
+        assert!(finished.is_ok());
+        assert_eq!(passkey_emails(&fakes).len(), 1);
     }
 
     #[tokio::test]
@@ -334,6 +418,7 @@ mod tests {
 
         assert_eq!(code, "SESSION_ENDED");
         assert!(fakes.database.find(&credential(7)).await.unwrap().is_none());
+        assert!(passkey_emails(&fakes).is_empty());
         // The ceremony is spent, for a live session of the same person too.
         let code = code_of(&fakes, input(&fakes, ana, &ceremony_id, 7)).await;
         assert_eq!(code, "PASSKEY_INVALID");
@@ -362,6 +447,7 @@ mod tests {
         assert_eq!(code_of(&fakes, too_old).await, "RECENT_SIGN_IN_REQUIRED");
         assert_eq!(code_of(&fakes, end(lost, 1)).await, "SESSION_ENDED");
         assert_eq!(code_of(&fakes, end(ana, 2)).await, "PASSKEY_LIMIT_REACHED");
+        assert!(passkey_emails(&fakes).is_empty());
     }
 
     /// The store as two registrations of one credential meet it: the other lands between this
@@ -439,6 +525,28 @@ mod tests {
         assert_eq!(error.code(), "PASSKEY_ALREADY_REGISTERED");
         let stored = fakes.database.find(&credential(7)).await.unwrap().unwrap();
         assert_eq!(stored.user, bob.user);
+        assert!(passkey_emails(&fakes).is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_store_that_goes_down_before_the_write_is_unavailable_and_tells_no_one() {
+        let fakes = Fakes::default();
+        let ana = fakes.asker("ana@example.com").await;
+        let ceremony_id = started(&fakes, ana).await;
+        fakes.database.passkey_outage.set(true);
+        // Its read never meets the outage, so the write is the first to.
+        let down = RegisterPasskey {
+            passkeys: Arc::new(RacedStore(fakes.database.clone())),
+            ..fakes.register_passkey()
+        };
+
+        let error = down
+            .execute(input(&fakes, ana, &ceremony_id, 7))
+            .await
+            .unwrap_err();
+
+        assert_eq!(error.code(), "IDENTITY_UNAVAILABLE");
+        assert!(passkey_emails(&fakes).is_empty());
     }
 
     #[tokio::test]
@@ -467,6 +575,7 @@ mod tests {
                 code_of(&fakes, input(&fakes, ana, &ceremony_id, 7)).await,
                 code
             );
+            assert!(passkey_emails(&fakes).is_empty());
         }
     }
 

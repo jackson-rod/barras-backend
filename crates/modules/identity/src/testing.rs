@@ -1534,6 +1534,7 @@ impl Fakes {
             ceremonies: self.ceremonies.clone(),
             passkeys: self.database.clone(),
             verifier: self.passkeys.clone(),
+            mailer: self.mailer.clone(),
             clock: self.clock.clone(),
         }
     }

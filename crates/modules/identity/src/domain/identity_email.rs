@@ -2,6 +2,9 @@
 
 use std::fmt;
 
+use barras_kernel::BOGOTA;
+use time::{Month, OffsetDateTime};
+
 use super::code::Code;
 use super::email_address::EmailAddress;
 
@@ -9,12 +12,14 @@ use super::email_address::EmailAddress;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum EmailKind {
     SignInCode,
+    PasskeyAdded,
 }
 
 impl EmailKind {
     pub const fn code(self) -> &'static str {
         match self {
             Self::SignInCode => "sign_in_code",
+            Self::PasskeyAdded => "passkey_added",
         }
     }
 }
@@ -50,6 +55,26 @@ impl IdentityEmail {
         }
     }
 
+    /// The email that tells a person a passkey was added to their account at `at`, so that one
+    /// they did not add is noticed. It says nothing of the device: whoever adds the passkey
+    /// writes its name, and an email from Barras must not carry their words.
+    pub fn passkey_added(to: EmailAddress, at: OffsetDateTime) -> Self {
+        let text = format!(
+            "Hola:\n\n\
+             Se agregó una passkey a tu cuenta de Barras el {moment}, hora de Colombia. \
+             Con ella se puede entrar a tu cuenta.\n\n\
+             Si fuiste tú, no tienes que hacer nada.\n\n\
+             Si no fuiste tú, entra a Barras, elimina esa passkey y cierra tus otras sesiones.\n",
+            moment = moment_in_bogota(at),
+        );
+        Self {
+            to,
+            kind: EmailKind::PasskeyAdded,
+            subject: "Se agregó una passkey a tu cuenta de Barras",
+            text,
+        }
+    }
+
     pub fn to(&self) -> &EmailAddress {
         &self.to
     }
@@ -75,8 +100,42 @@ impl fmt::Debug for IdentityEmail {
     }
 }
 
+/// `at` as a person in Colombia reads it: `20 de diciembre de 2026 a las 15:04`.
+fn moment_in_bogota(at: OffsetDateTime) -> String {
+    // Only an instant within a day of either end of the calendar has no Bogotá form.
+    let at = at.checked_to_offset(BOGOTA).unwrap_or(at);
+    format!(
+        "{day} de {month} de {year} a las {hour:02}:{minute:02}",
+        day = at.day(),
+        month = month_in_spanish(at.month()),
+        year = at.year(),
+        hour = at.hour(),
+        minute = at.minute(),
+    )
+}
+
+const fn month_in_spanish(month: Month) -> &'static str {
+    match month {
+        Month::January => "enero",
+        Month::February => "febrero",
+        Month::March => "marzo",
+        Month::April => "abril",
+        Month::May => "mayo",
+        Month::June => "junio",
+        Month::July => "julio",
+        Month::August => "agosto",
+        Month::September => "septiembre",
+        Month::October => "octubre",
+        Month::November => "noviembre",
+        Month::December => "diciembre",
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    use time::Duration;
+    use time::macros::datetime;
+
     use super::*;
 
     fn address() -> EmailAddress {
@@ -114,17 +173,93 @@ mod tests {
     }
 
     #[test]
-    fn debug_shows_the_kind_and_neither_the_code_nor_the_address() {
-        let shown = format!("{:?}", code_email());
-        assert!(shown.contains("SignInCode"), "{shown}");
-        assert!(
-            !shown.contains("042917") && !shown.contains("ana@"),
-            "{shown}"
+    fn a_new_passkey_s_email_says_when_it_was_added_and_what_to_do() {
+        let email = IdentityEmail::passkey_added(address(), datetime!(2026-12-20 20:04:59 UTC));
+        assert_eq!(email.to().as_str(), "ana@example.com");
+        assert_eq!(
+            email.subject(),
+            "Se agregó una passkey a tu cuenta de Barras"
+        );
+        assert_eq!(
+            email.text(),
+            "Hola:\n\n\
+             Se agregó una passkey a tu cuenta de Barras el 20 de diciembre de 2026 a las 15:04, \
+             hora de Colombia. Con ella se puede entrar a tu cuenta.\n\n\
+             Si fuiste tú, no tienes que hacer nada.\n\n\
+             Si no fuiste tú, entra a Barras, elimina esa passkey y cierra tus otras sesiones.\n"
         );
     }
 
     #[test]
+    fn a_new_passkey_s_moment_is_bogota_s_with_a_bare_day_and_a_padded_time() {
+        let cases = [
+            // Already the next day in UTC.
+            (
+                datetime!(2026-12-21 03:30 UTC),
+                "el 20 de diciembre de 2026 a las 22:30,",
+            ),
+            // Already the next year in UTC.
+            (
+                datetime!(2027-01-01 04:59 UTC),
+                "el 31 de diciembre de 2026 a las 23:59,",
+            ),
+            (
+                datetime!(2026-03-05 12:05 UTC),
+                "el 5 de marzo de 2026 a las 07:05,",
+            ),
+            (
+                datetime!(2026-03-05 05:00 UTC),
+                "el 5 de marzo de 2026 a las 00:00,",
+            ),
+        ];
+        for (at, moment) in cases {
+            let email = IdentityEmail::passkey_added(address(), at);
+            assert!(email.text().contains(moment), "{}", email.text());
+        }
+    }
+
+    #[test]
+    fn a_new_passkey_s_month_is_named_in_spanish() {
+        let names = [
+            "enero",
+            "febrero",
+            "marzo",
+            "abril",
+            "mayo",
+            "junio",
+            "julio",
+            "agosto",
+            "septiembre",
+            "octubre",
+            "noviembre",
+            "diciembre",
+        ];
+        let mut at = datetime!(2026-01-15 12:00 UTC);
+        for name in names {
+            let email = IdentityEmail::passkey_added(address(), at);
+            let day = format!("el 15 de {name} de 2026 a las 07:00,");
+            assert!(email.text().contains(&day), "{}", email.text());
+            at = (at + Duration::days(31)).replace_day(15).unwrap();
+        }
+    }
+
+    #[test]
+    fn debug_shows_the_kind_and_neither_the_code_nor_the_address() {
+        let added = IdentityEmail::passkey_added(address(), datetime!(2026-12-20 20:04 UTC));
+        for (email, kind) in [(code_email(), "SignInCode"), (added, "PasskeyAdded")] {
+            let shown = format!("{email:?}");
+            assert!(shown.contains(kind), "{shown}");
+            assert!(
+                !shown.contains("042917") && !shown.contains("ana@"),
+                "{shown}"
+            );
+        }
+    }
+
+    #[test]
     fn each_kind_has_the_code_the_log_shows() {
+        let added = IdentityEmail::passkey_added(address(), datetime!(2026-12-20 20:04 UTC));
         assert_eq!(code_email().kind().code(), "sign_in_code");
+        assert_eq!(added.kind().code(), "passkey_added");
     }
 }

@@ -172,7 +172,7 @@ impl IdentityPorts {
                 digester: Arc::clone(&self.digester),
                 secrets: Arc::clone(&self.secrets),
                 challenges: Arc::clone(&self.challenges),
-                mailer: self.mailer,
+                mailer: Arc::clone(&self.mailer),
             },
             verify_email_code: VerifyEmailCode {
                 limits: Arc::clone(&self.limits),
@@ -241,6 +241,7 @@ impl IdentityPorts {
                 ceremonies: Arc::clone(&self.ceremonies),
                 passkeys: Arc::clone(&self.passkeys),
                 verifier: Arc::clone(&self.passkey_verifier),
+                mailer: self.mailer,
                 clock: Arc::clone(&self.clock),
             },
             list_passkeys: ListPasskeys {

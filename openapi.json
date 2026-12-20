@@ -4301,7 +4301,7 @@
     },
     "/api/v1/auth/passkeys/registration": {
       "post": {
-        "description": "The ceremony is spent whatever the answer, and must be the signed-in user's. The session must\nhave started within the last 10 minutes, and must not have ended.",
+        "description": "The ceremony is spent once the server reads it, whatever the answer, and must be the signed-in\nuser's. The session must have started within the last 10 minutes, and must not have ended. An\nemail tells the person that a passkey was added.",
         "operationId": "register_passkey",
         "requestBody": {
           "content": {

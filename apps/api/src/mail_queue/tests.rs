@@ -7,6 +7,7 @@ use barras_identity::domain::email_address::EmailAddress;
 use barras_identity::domain::identity_email::IdentityEmail;
 use barras_identity::ports::IdentityMailer;
 use barras_kernel::AppError;
+use time::OffsetDateTime;
 use tokio::sync::Semaphore;
 use tokio::sync::mpsc::error::TryRecvError;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
@@ -74,8 +75,12 @@ impl Harness {
 
     fn queue(&self, address: &str) -> IdentityEmail {
         let email = email(address);
-        self.mailer.reserve().unwrap().fill(email.clone());
+        self.fill(email.clone());
         email
+    }
+
+    fn fill(&self, email: IdentityEmail) {
+        self.mailer.reserve().unwrap().fill(email);
     }
 
     async fn next_start(&mut self) -> IdentityEmail {
@@ -180,6 +185,28 @@ async fn a_failure_is_logged_by_its_code_alone_and_the_next_email_still_goes() {
     assert_eq!(lines[0]["fields"]["code"], "PROVIDER_REJECTED");
     assert!(!text.contains("fail@"), "{text}");
     assert!(!text.contains(CODE), "{text}");
+    harness.worker.stop().await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_failure_is_logged_with_the_kind_of_its_own_email() {
+    let mut harness = Harness::start(Semaphore::MAX_PERMITS);
+    let ((), text, lines) = logged(async {
+        let address = EmailAddress::parse("fail@barras.example").unwrap();
+        harness.fill(IdentityEmail::passkey_added(
+            address,
+            OffsetDateTime::UNIX_EPOCH,
+        ));
+        harness.next_start().await;
+        settle().await;
+    })
+    .await;
+
+    assert_eq!(lines.len(), 1, "{text}");
+    assert_eq!(lines[0]["fields"]["message"], "an email was not sent");
+    assert_eq!(lines[0]["fields"]["email"], "passkey_added");
+    assert_eq!(lines[0]["fields"]["code"], "PROVIDER_REJECTED");
+    assert!(!text.contains("fail@"), "{text}");
     harness.worker.stop().await;
 }
 
