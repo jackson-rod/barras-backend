@@ -1809,7 +1809,7 @@
         "type": "object"
       },
       "RegisterPasskeyBody": {
-        "description": "A registration's ceremony, and the credential the platform made for it.",
+        "description": "A registration's ceremony, the credential the platform made for it, and the name of the device.",
         "properties": {
           "ceremonyId": {
             "description": "The `ceremonyId` that the registration's options gave.",
@@ -1818,6 +1818,15 @@
           },
           "credential": {
             "$ref": "#/components/schemas/RegistrationCredential"
+          },
+          "deviceName": {
+            "description": "The phone's model, as the app reads it: 1 to 64 characters, counted once the white space at\nboth ends is trimmed. `null` or leaving it out gives the passkey no name.",
+            "maxLength": 64,
+            "minLength": 1,
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [
@@ -4202,7 +4211,7 @@
     },
     "/api/v1/auth/passkeys/registration": {
       "post": {
-        "description": "The ceremony is spent whatever the answer, and must be the signed-in user's. The session must\nhave started within the last 10 minutes.",
+        "description": "The ceremony is spent whatever the answer, and must be the signed-in user's. The session must\nhave started within the last 10 minutes, and must not have ended.",
         "operationId": "register_passkey",
         "requestBody": {
           "content": {
@@ -4233,7 +4242,7 @@
                 }
               }
             },
-            "description": "`PASSKEY_INVALID`: no live ceremony of the user, or an answer the server refuses; `UNAUTHENTICATED` or `TOKEN_EXPIRED`: the access token is missing, not valid or expired"
+            "description": "`PASSKEY_INVALID`: no live ceremony of the user, or an answer the server refuses; `SESSION_ENDED`: the session that asks has ended; `UNAUTHENTICATED` or `TOKEN_EXPIRED`: the access token is missing, not valid or expired"
           },
           "403": {
             "content": {
@@ -4287,6 +4296,7 @@
           "PASSKEY_LIMIT_REACHED",
           "PERMISSION_DENIED",
           "RECENT_SIGN_IN_REQUIRED",
+          "SESSION_ENDED",
           "SIGN_IN_UNAVAILABLE",
           "TOKEN_EXPIRED",
           "UNAUTHENTICATED",

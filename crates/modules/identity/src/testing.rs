@@ -38,7 +38,7 @@ use crate::domain::linking::{self, Linking};
 use crate::domain::nonce::Nonce;
 use crate::domain::passkey::{
     self, CredentialId, NewPasskey, PasskeyId, PasskeyOptions, PasskeyRecord, RegisteredPasskey,
-    RegistrationAnswer, RegistrationContext, SignInAnswer, StoredPasskey,
+    Registration, RegistrationAnswer, RegistrationContext, SignInAnswer, StoredPasskey,
 };
 use crate::domain::provider::Provider;
 use crate::domain::provider_identity::ProviderIdentity;
@@ -166,6 +166,12 @@ enum TokenRow {
     Retired,
 }
 
+#[derive(Debug)]
+struct PasskeyRow {
+    stored: StoredPasskey,
+    device_name: Option<DeviceName>,
+}
+
 #[derive(Debug, Default)]
 struct Rows {
     accounts: HashMap<UserId, AccountRow>,
@@ -176,7 +182,7 @@ struct Rows {
     device_names: HashMap<SessionId, DeviceName>,
     tokens: HashMap<TokenHash, (SessionId, TokenRow)>,
     /// The passkeys, by their credential ids, which no two share.
-    passkeys: HashMap<CredentialId, StoredPasskey>,
+    passkeys: HashMap<CredentialId, PasskeyRow>,
 }
 
 impl Rows {
@@ -222,6 +228,36 @@ impl Rows {
             self.device_names.insert(id, name);
         }
         id
+    }
+
+    /// Holds `passkey` for `user` unless the limit or its credential id refuses it.
+    fn hold(
+        &mut self,
+        user: UserId,
+        passkey: &NewPasskey,
+        device_name: Option<&DeviceName>,
+        now: OffsetDateTime,
+    ) -> Result<RegisteredPasskey, IdentityError> {
+        let rows = self.passkeys.values();
+        let held = rows.filter(|row| row.stored.user == user);
+        passkey::check_limit(held.count())?;
+        if self.passkeys.contains_key(&passkey.credential_id) {
+            return Err(IdentityError::PasskeyAlreadyRegistered);
+        }
+        let id = PasskeyId::generate();
+        let row = PasskeyRow {
+            stored: StoredPasskey {
+                id,
+                user,
+                record: passkey.record.clone(),
+            },
+            device_name: device_name.cloned(),
+        };
+        self.passkeys.insert(passkey.credential_id.clone(), row);
+        Ok(RegisteredPasskey {
+            id,
+            created_at: now,
+        })
     }
 
     /// The presented token as `rotation::decide` reads it: a replaced token's successor is
@@ -307,6 +343,14 @@ impl FakeDatabase {
             .iter()
             .map(|id| rows.device_names.get(id).cloned())
             .collect()
+    }
+
+    /// The device's name of the passkey of `credential`, when one is held.
+    pub fn passkey_name(&self, credential: &CredentialId) -> Option<Option<DeviceName>> {
+        let rows = lock(&self.rows);
+        rows.passkeys
+            .get(credential)
+            .map(|row| row.device_name.clone())
     }
 
     fn passkeys_up(&self) -> Result<(), IdentityError> {
@@ -448,7 +492,7 @@ impl PasskeyStore for FakeDatabase {
             credentials: rows
                 .passkeys
                 .iter()
-                .filter(|(_, stored)| stored.user == user)
+                .filter(|(_, row)| row.stored.user == user)
                 .map(|(credential, _)| credential.clone())
                 .collect(),
         })
@@ -459,32 +503,27 @@ impl PasskeyStore for FakeDatabase {
         credential: &CredentialId,
     ) -> Result<Option<StoredPasskey>, IdentityError> {
         self.passkeys_up()?;
-        Ok(lock(&self.rows).passkeys.get(credential).cloned())
+        let rows = lock(&self.rows);
+        Ok(rows.passkeys.get(credential).map(|row| row.stored.clone()))
     }
 
     async fn register(
         &self,
-        user: UserId,
+        asker: Asker,
         passkey: &NewPasskey,
+        device_name: Option<&DeviceName>,
         now: OffsetDateTime,
-    ) -> Result<RegisteredPasskey, IdentityError> {
+        lifetimes: SessionLifetimes,
+    ) -> Result<Registration, IdentityError> {
         self.passkeys_up()?;
         let mut rows = lock(&self.rows);
-        let held = rows.passkeys.values().filter(|stored| stored.user == user);
-        passkey::check_limit(held.count())?;
-        if rows.passkeys.contains_key(&passkey.credential_id) {
-            return Err(IdentityError::PasskeyAlreadyRegistered);
+        if !rows.is_live_of(asker.session, asker.user, lifetimes, now) {
+            return Err(IdentityError::SessionEnded);
         }
-        let id = PasskeyId::generate();
-        let stored = StoredPasskey {
-            id,
-            user,
-            record: passkey.record.clone(),
-        };
-        rows.passkeys.insert(passkey.credential_id.clone(), stored);
-        Ok(RegisteredPasskey {
-            id,
-            created_at: now,
+        let passkey = rows.hold(asker.user, passkey, device_name, now)?;
+        Ok(Registration {
+            passkey,
+            email: self.account(&rows, asker.user)?.email,
         })
     }
 
@@ -500,10 +539,10 @@ impl PasskeyStore for FakeDatabase {
         let held = rows
             .passkeys
             .values_mut()
-            .find(|held| *held == passkey)
+            .find(|row| row.stored == *passkey)
             .ok_or(IdentityError::PasskeyInvalid)?;
         if let Some(record) = record {
-            held.record = record.clone();
+            held.stored.record = record.clone();
         }
         let session = rows.start(passkey.user, session, now);
         Ok(SignedUpOrIn {
@@ -1285,16 +1324,16 @@ impl Fakes {
         FakeIssuer::asker(&signed_in.access_token)
     }
 
-    /// Stores a passkey of `credential(byte)` for `user`, as a registration before would have.
-    pub async fn hold_passkey(&self, user: UserId, byte: u8) -> CredentialId {
+    /// Stores a passkey of `credential(byte)` for `user`, as a registration before would have,
+    /// whatever became of the session that asked for it.
+    pub fn hold_passkey(&self, user: UserId, byte: u8) -> CredentialId {
         let passkey = NewPasskey {
             credential_id: credential(byte),
             record: PasskeyRecord::new(format!("the record {byte}")).expect("not empty"),
         };
-        self.database
-            .register(user, &passkey, self.clock.now())
-            .await
-            .expect("a passkey under the limit is registered");
+        lock(&self.database.rows)
+            .hold(user, &passkey, None, self.clock.now())
+            .expect("a passkey under the limit is held");
         passkey.credential_id
     }
 
@@ -1636,9 +1675,22 @@ mod tests {
         }
     }
 
-    async fn user(fakes: &Fakes, address: &str) -> UserId {
-        let address = EmailAddress::parse(address).unwrap();
-        fakes.sign_in(&address).await.unwrap().user.id
+    /// Registers a passkey of `credential(byte)` for `asker` now, on a device without a name.
+    async fn register(
+        fakes: &Fakes,
+        asker: Asker,
+        byte: u8,
+    ) -> Result<Registration, IdentityError> {
+        fakes
+            .database
+            .register(
+                asker,
+                &new_passkey(byte),
+                None,
+                fakes.clock.now(),
+                SessionLifetimes::STANDARD,
+            )
+            .await
     }
 
     #[test]
@@ -1826,14 +1878,10 @@ mod tests {
     #[tokio::test]
     async fn a_passkey_registered_is_found_and_listed_for_its_user() {
         let fakes = Fakes::default();
-        let ana = user(&fakes, "ana@example.com").await;
-        let before = fakes.database.registration_context(ana).await.unwrap();
+        let ana = fakes.asker("ana@example.com").await;
+        let before = fakes.database.registration_context(ana.user).await.unwrap();
 
-        let registered = fakes
-            .database
-            .register(ana, &new_passkey(1), fakes.clock.now())
-            .await
-            .unwrap();
+        let registered = register(&fakes, ana, 1).await.unwrap().passkey;
 
         assert_eq!(before.email.as_str(), "ana@example.com");
         assert!(before.credentials.is_empty());
@@ -1841,11 +1889,11 @@ mod tests {
         let found = fakes.database.find(&credential(1)).await.unwrap();
         let expected = StoredPasskey {
             id: registered.id,
-            user: ana,
+            user: ana.user,
             record: record("the record"),
         };
         assert_eq!(found, Some(expected));
-        let after = fakes.database.registration_context(ana).await.unwrap();
+        let after = fakes.database.registration_context(ana.user).await.unwrap();
         assert_eq!(after.credentials, vec![credential(1)]);
         assert_eq!(fakes.database.find(&credential(2)).await.unwrap(), None);
     }
@@ -1854,24 +1902,19 @@ mod tests {
     async fn a_credential_id_registered_already_is_refused_for_every_user() {
         let fakes = Fakes::default();
         let (ana, bea) = (
-            user(&fakes, "ana@example.com").await,
-            user(&fakes, "bea@example.com").await,
+            fakes.asker("ana@example.com").await,
+            fakes.asker("bea@example.com").await,
         );
-        let now = fakes.clock.now();
-        fakes
-            .database
-            .register(ana, &new_passkey(1), now)
-            .await
-            .unwrap();
+        register(&fakes, ana, 1).await.unwrap();
 
-        let again = fakes.database.register(ana, &new_passkey(1), now).await;
-        let by_another = fakes.database.register(bea, &new_passkey(1), now).await;
+        let again = register(&fakes, ana, 1).await;
+        let by_another = register(&fakes, bea, 1).await;
 
         assert_eq!(again.unwrap_err().code(), "PASSKEY_ALREADY_REGISTERED");
         assert_eq!(by_another.unwrap_err().code(), "PASSKEY_ALREADY_REGISTERED");
         let found = fakes.database.find(&credential(1)).await.unwrap().unwrap();
-        assert_eq!(found.user, ana);
-        let context = fakes.database.registration_context(bea).await.unwrap();
+        assert_eq!(found.user, ana.user);
+        let context = fakes.database.registration_context(bea.user).await.unwrap();
         assert!(context.credentials.is_empty());
     }
 
@@ -1879,38 +1922,25 @@ mod tests {
     async fn a_user_holds_at_most_the_limit_of_passkeys() {
         let fakes = Fakes::default();
         let (ana, bea) = (
-            user(&fakes, "ana@example.com").await,
-            user(&fakes, "bea@example.com").await,
+            fakes.asker("ana@example.com").await,
+            fakes.asker("bea@example.com").await,
         );
-        let now = fakes.clock.now();
         for byte in 1..=5 {
-            fakes
-                .database
-                .register(ana, &new_passkey(byte), now)
-                .await
-                .unwrap();
+            register(&fakes, ana, byte).await.unwrap();
         }
 
-        let sixth = fakes.database.register(ana, &new_passkey(6), now).await;
+        let sixth = register(&fakes, ana, 6).await;
 
         assert_eq!(sixth.unwrap_err().code(), "PASSKEY_LIMIT_REACHED");
         assert_eq!(fakes.database.find(&credential(6)).await.unwrap(), None);
-        fakes
-            .database
-            .register(bea, &new_passkey(6), now)
-            .await
-            .unwrap();
+        register(&fakes, bea, 6).await.unwrap();
     }
 
     #[tokio::test]
     async fn a_passkey_signs_in_without_recording_consent() {
         let fakes = Fakes::default();
-        let ana = user(&fakes, "ana@example.com").await;
-        fakes
-            .database
-            .register(ana, &new_passkey(1), fakes.clock.now())
-            .await
-            .unwrap();
+        let ana = fakes.asker("ana@example.com").await;
+        register(&fakes, ana, 1).await.unwrap();
         let held = fakes.database.find(&credential(1)).await.unwrap().unwrap();
         fakes.catalog.publish("v2", fakes.clock.now());
         let token = TokenHash::from_bytes([9; 32]);
@@ -1922,7 +1952,7 @@ mod tests {
             .unwrap();
 
         assert!(!signed.new_user);
-        assert_eq!(signed.account.id, ana);
+        assert_eq!(signed.account.id, ana.user);
         assert_eq!(signed.account.consent_version.as_str(), FIRST_CONSENT);
         assert!(!signed.account.consent_current);
         let rotated = fakes
@@ -1946,12 +1976,8 @@ mod tests {
     #[tokio::test]
     async fn a_passkey_sign_in_replaces_the_record_it_is_given() {
         let fakes = Fakes::default();
-        let ana = user(&fakes, "ana@example.com").await;
-        fakes
-            .database
-            .register(ana, &new_passkey(1), fakes.clock.now())
-            .await
-            .unwrap();
+        let ana = fakes.asker("ana@example.com").await;
+        register(&fakes, ana, 1).await.unwrap();
         let held = fakes.database.find(&credential(1)).await.unwrap().unwrap();
 
         fakes
@@ -1988,7 +2014,11 @@ mod tests {
             .await
             .unwrap();
         let user = signed.account.id;
-        database.register(user, &new_passkey(1), now).await.unwrap();
+        let asker = Asker {
+            user,
+            session: signed.session,
+        };
+        register(&fakes, asker, 1).await.unwrap();
         let held = database.find(&credential(1)).await.unwrap().unwrap();
         database
             .sign_in_with_provider(&ana(), &consent, named(2, "Tablet"), now)
@@ -2014,13 +2044,9 @@ mod tests {
     #[tokio::test]
     async fn the_passkeys_down_answer_identity_unavailable() {
         let fakes = Fakes::default();
-        let ana = user(&fakes, "ana@example.com").await;
+        let ana = fakes.asker("ana@example.com").await;
         let now = fakes.clock.now();
-        fakes
-            .database
-            .register(ana, &new_passkey(1), now)
-            .await
-            .unwrap();
+        register(&fakes, ana, 1).await.unwrap();
         let held = fakes.database.find(&credential(1)).await.unwrap().unwrap();
         fakes.database.passkey_outage.set(true);
 
@@ -2028,7 +2054,7 @@ mod tests {
         let failures = [
             fakes
                 .database
-                .registration_context(ana)
+                .registration_context(ana.user)
                 .await
                 .map(drop)
                 .unwrap_err(),
@@ -2038,12 +2064,7 @@ mod tests {
                 .await
                 .map(drop)
                 .unwrap_err(),
-            fakes
-                .database
-                .register(ana, &new_passkey(2), now)
-                .await
-                .map(drop)
-                .unwrap_err(),
+            register(&fakes, ana, 2).await.map(drop).unwrap_err(),
             fakes
                 .database
                 .sign_in(&held, None, unnamed(token), now)
@@ -2055,7 +2076,7 @@ mod tests {
         for failure in failures {
             assert_eq!(failure.code(), "IDENTITY_UNAVAILABLE");
         }
-        assert!(fakes.database.me(ana).await.is_ok());
+        assert!(fakes.database.me(ana.user).await.is_ok());
         fakes.database.passkey_outage.set(false);
         fakes.database.outage.set(true);
         let found = fakes.database.find(&credential(1)).await;

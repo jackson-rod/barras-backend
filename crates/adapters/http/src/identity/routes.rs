@@ -156,6 +156,7 @@ pub fn identity_routes(use_cases: IdentityUseCases) -> ApiRouter {
             &[
                 ApiError::VALIDATION_FAILED,
                 E::RECENT_SIGN_IN_REQUIRED,
+                E::SESSION_ENDED,
                 E::PASSKEY_INVALID,
                 E::PASSKEY_ALREADY_REGISTERED,
                 E::PASSKEY_LIMIT_REACHED,
@@ -732,7 +733,7 @@ async fn start_passkey_registration(
 /// Registers the passkey the platform made for a registration's ceremony.
 ///
 /// The ceremony is spent whatever the answer, and must be the signed-in user's. The session must
-/// have started within the last 10 minutes.
+/// have started within the last 10 minutes, and must not have ended.
 #[utoipa::path(
     post,
     path = "/auth/passkeys/registration",
@@ -742,7 +743,7 @@ async fn start_passkey_registration(
         (status = 200, description = "The passkey registered", body = SuccessEnvelope<PasskeyRegistered>),
         (
             status = 401,
-            description = "`PASSKEY_INVALID`: no live ceremony of the user, or an answer the server refuses; `UNAUTHENTICATED` or `TOKEN_EXPIRED`: the access token is missing, not valid or expired",
+            description = "`PASSKEY_INVALID`: no live ceremony of the user, or an answer the server refuses; `SESSION_ENDED`: the session that asks has ended; `UNAUTHENTICATED` or `TOKEN_EXPIRED`: the access token is missing, not valid or expired",
             body = ErrorEnvelope,
         ),
         (
@@ -772,7 +773,7 @@ async fn register_passkey(
     Bearer(principal): Bearer,
     ValidatedJson(body): ValidatedJson<RegisterPasskeyBody>,
 ) -> ApiResult<PasskeyRegistered> {
-    let input = body.into_input(principal.user_id, principal.signed_in_at)?;
+    let input = body.into_input(asker(&principal), principal.signed_in_at)?;
     let registered = use_cases.register_passkey.execute(input).await?;
     Ok(ApiSuccess::ok("Passkey registered", registered.into()))
 }

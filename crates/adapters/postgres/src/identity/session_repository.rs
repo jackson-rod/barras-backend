@@ -158,18 +158,19 @@ impl SessionStore for SessionRepository {
 
 /// Locks the person of `asker` and then the asking session, for the rest of the transaction, and
 /// refuses with `SessionEnded` unless it is a live session of theirs at `now`. The writes that
-/// only a live session may make start with it.
+/// only a live session may make start with it. It answers the person's address as the locked row
+/// holds it, not parsed, so that a write which needs no address never fails on one.
 pub(super) async fn live_asker(
     connection: &mut PgConnection,
     asker: Asker,
     now: OffsetDateTime,
     lifetimes: SessionLifetimes,
-) -> Result<(), IdentityError> {
+) -> Result<String, IdentityError> {
     // The person's row comes first, so that their checked writes run one after the other: of two
     // sessions that close each other at once, the second finds itself closed, and neither waits
     // for the other's row. NO KEY, so that a new row that refers to the person never waits.
-    sqlx::query_scalar!(
-        "SELECT id FROM barras.users WHERE id = $1 FOR NO KEY UPDATE",
+    let email = sqlx::query_scalar!(
+        "SELECT email FROM barras.users WHERE id = $1 FOR NO KEY UPDATE",
         asker.user.as_uuid(),
     )
     .fetch_optional(&mut *connection)
@@ -180,7 +181,7 @@ pub(super) async fn live_asker(
     // the write that held the lock committed.
     let session = locked_session(connection, asker.session).await?;
     if session.is_some_and(|session| session.is_live_of(asker.user, lifetimes, now)) {
-        Ok(())
+        Ok(email)
     } else {
         Err(IdentityError::SessionEnded)
     }

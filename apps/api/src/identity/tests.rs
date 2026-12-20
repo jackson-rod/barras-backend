@@ -175,10 +175,14 @@ async fn offline_no_passkey_ceremony_starts_or_finishes() {
     let register = use_cases
         .register_passkey
         .execute(RegisterPasskeyInput {
-            user,
+            asker: Asker {
+                user,
+                session: SessionId::generate(),
+            },
             signed_in_at: now,
             ceremony_id: ceremony_id(),
             answer: registration_answer(),
+            device_name: None,
         })
         .await
         .map(drop);
@@ -212,6 +216,10 @@ async fn offline_no_passkey_ceremony_starts_or_finishes() {
 async fn offline_each_passkey_port_refuses_by_its_kind_of_failure() {
     let unwired = Unwired;
     let user = UserId::generate();
+    let asker = Asker {
+        user,
+        session: SessionId::generate(),
+    };
     let now = OffsetDateTime::UNIX_EPOCH;
     let ceremony = Ceremony {
         kind: CeremonyKind::SignIn,
@@ -241,7 +249,7 @@ async fn offline_each_passkey_port_refuses_by_its_kind_of_failure() {
             .unwrap_err(),
         unwired.find(&credential(1)).await.map(drop).unwrap_err(),
         unwired
-            .register(user, &new, now)
+            .register(asker, &new, None, now, SessionLifetimes::STANDARD)
             .await
             .map(drop)
             .unwrap_err(),

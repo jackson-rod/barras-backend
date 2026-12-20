@@ -125,9 +125,9 @@ mod tests {
         let fakes = Fakes::default();
         let ana = user(&fakes, "ana@example.com").await;
         let bob = user(&fakes, "bob@example.com").await;
-        fakes.hold_passkey(ana, 1).await;
-        fakes.hold_passkey(ana, 2).await;
-        fakes.hold_passkey(bob, 3).await;
+        fakes.hold_passkey(ana, 1);
+        fakes.hold_passkey(ana, 2);
+        fakes.hold_passkey(bob, 3);
 
         start(&fakes, input(&fakes, ana)).await.unwrap();
 
@@ -143,10 +143,10 @@ mod tests {
         let fakes = Fakes::default();
         let ana = user(&fakes, "ana@example.com").await;
         for byte in 1..=4 {
-            fakes.hold_passkey(ana, byte).await;
+            fakes.hold_passkey(ana, byte);
         }
         assert!(start(&fakes, input(&fakes, ana)).await.is_ok());
-        fakes.hold_passkey(ana, 5).await;
+        fakes.hold_passkey(ana, 5);
         let held_before = fakes.ceremonies.held();
 
         let error = start(&fakes, input(&fakes, ana)).await.unwrap_err();

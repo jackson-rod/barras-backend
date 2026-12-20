@@ -1,12 +1,13 @@
 //! The identity routes of `barras-api` (BAR-15 plan, task 22; BAR-16 plan, task 7; BAR-95 plan,
-//! task 8; BAR-28 plan, task 3), in-process through `TestClient`, on the app `build_app` wires, with identity's ports
-//! wired as the binary wires them: each test with a Postgres and a Valkey container of its own,
-//! every migration applied, and keys of its own. Identity's fake queue of emails stands in for the
-//! mail server, and the test reads each code from it as the email's reader would. Apple's and
-//! Google's key sets are loaded with the test key of `TestKeys`, which signs the providers' ID
-//! tokens. The passkeys' relying party is `localhost`, for which the crypto adapter's
-//! `SoftAuthenticator` answers as a platform would. The test's clock starts at the real time, so
-//! that the tokens signed by its keys pass the verifiers, and moves only when a test moves it.
+//! task 8; BAR-28 plan, tasks 3 and 4), in-process through `TestClient`, on the app `build_app`
+//! wires, with identity's ports wired as the binary wires them: each test with a Postgres and a
+//! Valkey container of its own, every migration applied, and keys of its own. Identity's fake queue
+//! of emails stands in for the mail server, and the test reads each code from it as the email's
+//! reader would. Apple's and Google's key sets are loaded with the test key of `TestKeys`, which
+//! signs the providers' ID tokens. The passkeys' relying party is `localhost`, for which the crypto
+//! adapter's `SoftAuthenticator` answers as a platform would. The test's clock starts at the real
+//! time, so that the tokens signed by its keys pass the verifiers, and moves only when a test moves
+//! it.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)] // integration test crate: every item is test code
 
 use std::io::{Read, Write};
@@ -1389,6 +1390,29 @@ async fn a_sign_in_older_than_ten_minutes_cannot_register_a_passkey() {
 
     assert_error(&options, 403, "RECENT_SIGN_IN_REQUIRED");
     assert_error(&registration, 403, "RECENT_SIGN_IN_REQUIRED");
+    assert_eq!(identity.count("barras.passkeys"), "0");
+}
+
+#[tokio::test]
+async fn a_session_closed_from_another_device_cannot_finish_its_registration() {
+    let identity = Identity::start().await;
+    let lost = identity.sign_in(EMAIL).await;
+    let lost = text(&lost, "accessToken");
+    let kept = identity.sign_in(EMAIL).await;
+    let authenticator = SoftAuthenticator::new(RELYING_PARTY);
+    let (ceremony, options) = identity.registration_options(lost).await;
+    let body = registration_body(&ceremony, &authenticator.register(&options, ORIGIN));
+    let closed = identity
+        .close_session(
+            text(&kept, "accessToken"),
+            &identity.current_session(lost).await,
+        )
+        .await;
+    assert_eq!(closed.status, 200);
+
+    let registration = identity.post_signed_in(REGISTRATION, lost, &body).await;
+
+    assert_error(&registration, 401, "SESSION_ENDED");
     assert_eq!(identity.count("barras.passkeys"), "0");
 }
 

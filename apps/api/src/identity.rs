@@ -26,13 +26,14 @@ use barras_identity::domain::account::Account;
 use barras_identity::domain::ceremony::{Ceremony, CeremonyId, PasskeyState};
 use barras_identity::domain::code::{Code, Guesses};
 use barras_identity::domain::consent::{Consent, ConsentVersion};
+use barras_identity::domain::device_name::DeviceName;
 use barras_identity::domain::digests::{AddressDigest, CodeDigest, NonceDigest, TokenHash};
 use barras_identity::domain::email_address::EmailAddress;
 use barras_identity::domain::errors::IdentityError;
 use barras_identity::domain::id_token::IdToken;
 use barras_identity::domain::nonce::Nonce;
 use barras_identity::domain::passkey::{
-    CredentialId, NewPasskey, PasskeyOptions, PasskeyRecord, RegisteredPasskey, RegistrationAnswer,
+    CredentialId, NewPasskey, PasskeyOptions, PasskeyRecord, Registration, RegistrationAnswer,
     RegistrationContext, SignInAnswer, StoredPasskey,
 };
 use barras_identity::domain::provider::Provider;
@@ -467,10 +468,12 @@ impl PasskeyStore for Unwired {
 
     async fn register(
         &self,
-        _user: UserId,
+        _asker: Asker,
         _passkey: &NewPasskey,
+        _device_name: Option<&DeviceName>,
         _now: OffsetDateTime,
-    ) -> Result<RegisteredPasskey, IdentityError> {
+        _lifetimes: SessionLifetimes,
+    ) -> Result<Registration, IdentityError> {
         Err(store_unavailable())
     }
 

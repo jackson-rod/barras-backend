@@ -1322,6 +1322,7 @@ fn every_route_lists_its_codes_and_documents_their_statuses() {
                 "PASSKEY_LIMIT_REACHED",
                 "PERMISSION_DENIED",
                 "RECENT_SIGN_IN_REQUIRED",
+                "SESSION_ENDED",
                 "SIGN_IN_UNAVAILABLE",
                 "TOKEN_EXPIRED",
                 "UNAUTHENTICATED",
@@ -1487,7 +1488,7 @@ async fn a_registration_hands_on_its_options_as_an_object_and_registers_the_answ
 async fn a_passkey_signs_in_the_user_it_was_registered_for() {
     let (fixture, signed_in) = Fixture::signed_in().await;
     let user = signed_in.user.id;
-    fixture.fakes.hold_passkey(user, 1).await;
+    fixture.fakes.hold_passkey(user, 1);
 
     let started = fixture.post_nothing(SIGN_IN_OPTIONS).await;
 
@@ -1521,6 +1522,46 @@ async fn a_token_without_a_recent_sign_in_registers_no_passkey() {
 }
 
 #[tokio::test]
+async fn a_registration_keeps_its_device_name_trimmed_and_none_when_it_is_null_or_left_out() {
+    let (fixture, _) = Fixture::signed_in_now().await;
+    let pixel = DeviceName::parse("Pixel 9 Pro").unwrap();
+
+    for (byte, sent, kept) in [
+        (1, Some(json!(" Pixel 9 Pro ")), Some(pixel)),
+        (2, Some(Value::Null), None),
+        (3, None, None),
+    ] {
+        let ceremony = fixture.ceremony_started(REGISTRATION_OPTIONS).await;
+        let mut body = registration_body(&ceremony, byte);
+        if let Some(sent) = sent {
+            body["deviceName"] = sent;
+        }
+
+        let response = fixture.post_signed_in(REGISTRATION, body).await;
+
+        assert_eq!(response.status, 200);
+        let name = fixture.fakes.database.passkey_name(&credential(byte));
+        assert_eq!(name, Some(kept));
+    }
+}
+
+#[tokio::test]
+async fn a_session_closed_after_the_options_registers_no_passkey() {
+    let (fixture, _) = Fixture::signed_in_now().await;
+    let ceremony = fixture.ceremony_started(REGISTRATION_OPTIONS).await;
+    let (asking, _) = fixture.listed().await.remove(0);
+    assert_eq!(fixture.close_session(&asking).await.status, 200);
+
+    let response = fixture
+        .post_signed_in(REGISTRATION, registration_body(&ceremony, 1))
+        .await;
+
+    assert_error(&response, 401, "SESSION_ENDED");
+    let name = fixture.fakes.database.passkey_name(&credential(1));
+    assert_eq!(name, None, "a passkey was registered");
+}
+
+#[tokio::test]
 async fn every_field_of_a_registration_that_breaks_its_rule_is_a_field_of_the_422() {
     let (fixture, _) = Fixture::signed_in_now().await;
     let ceremony = fixture.ceremony_started(REGISTRATION_OPTIONS).await;
@@ -1536,6 +1577,7 @@ async fn every_field_of_a_registration_that_breaks_its_rule_is_a_field_of_the_42
                     "type": "Public-Key",
                     "response": { "clientDataJSON": "", "attestationObject": "AQ+/" },
                 },
+                "deviceName": " ",
             }),
         )
         .await;
@@ -1551,6 +1593,7 @@ async fn every_field_of_a_registration_that_breaks_its_rule_is_a_field_of_the_42
             "credential.type": ["is not valid"],
             "credential.response.clientDataJSON": ["is not valid"],
             "credential.response.attestationObject": ["is not valid"],
+            "deviceName": ["is not valid"],
         }),
     );
     assert_fields(&not_the_same, &json!({ "credential.id": ["is not valid"] }));
@@ -1595,7 +1638,7 @@ async fn every_field_of_a_passkey_sign_in_that_breaks_its_rule_is_a_field_of_the
 async fn every_sign_in_keeps_its_device_name_trimmed_and_none_when_it_is_null_or_left_out() {
     let (fixture, signed_in) = Fixture::signed_in().await;
     let user = signed_in.user.id;
-    fixture.fakes.hold_passkey(user, 1).await;
+    fixture.fakes.hold_passkey(user, 1);
 
     for path in SIGN_INS {
         for sent in [Some(json!(" Pixel 9 Pro ")), Some(Value::Null), None] {
@@ -1623,7 +1666,7 @@ async fn every_sign_in_keeps_its_device_name_trimmed_and_none_when_it_is_null_or
 async fn a_device_name_that_breaks_its_rule_is_a_field_of_the_422_and_signs_nobody_in() {
     let (fixture, signed_in) = Fixture::signed_in().await;
     let user = signed_in.user.id;
-    fixture.fakes.hold_passkey(user, 1).await;
+    fixture.fakes.hold_passkey(user, 1);
     let too_long = "a".repeat(65);
 
     for path in SIGN_INS {
@@ -1662,7 +1705,7 @@ async fn an_answer_to_no_live_ceremony_answers_401_passkey_invalid() {
 #[tokio::test]
 async fn a_credential_registered_already_answers_409() {
     let (fixture, signed_in) = Fixture::signed_in_now().await;
-    fixture.fakes.hold_passkey(signed_in.user.id, 1).await;
+    fixture.fakes.hold_passkey(signed_in.user.id, 1);
     let ceremony = fixture.ceremony_started(REGISTRATION_OPTIONS).await;
 
     let response = fixture
@@ -1676,7 +1719,7 @@ async fn a_credential_registered_already_answers_409() {
 async fn a_user_who_holds_5_passkeys_starts_no_registration() {
     let (fixture, signed_in) = Fixture::signed_in_now().await;
     for byte in 1..=5 {
-        fixture.fakes.hold_passkey(signed_in.user.id, byte).await;
+        fixture.fakes.hold_passkey(signed_in.user.id, byte);
     }
 
     let response = fixture.post_nothing_signed_in(REGISTRATION_OPTIONS).await;

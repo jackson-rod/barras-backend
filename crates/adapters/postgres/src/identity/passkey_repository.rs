@@ -2,13 +2,14 @@
 //! to change, and a sign-in writes a session whose account it reads back.
 
 use async_trait::async_trait;
+use barras_identity::domain::device_name::DeviceName;
 use barras_identity::domain::email_address::EmailAddress;
 use barras_identity::domain::errors::IdentityError;
 use barras_identity::domain::passkey::{
-    self, CredentialId, NewPasskey, PasskeyId, PasskeyRecord, RegisteredPasskey,
+    self, CredentialId, NewPasskey, PasskeyId, PasskeyRecord, RegisteredPasskey, Registration,
     RegistrationContext, StoredPasskey,
 };
-use barras_identity::domain::session::NewSession;
+use barras_identity::domain::session::{Asker, NewSession, SessionLifetimes};
 use barras_identity::ports::{PasskeyStore, SignedUpOrIn};
 use barras_kernel::UserId;
 use sqlx::PgPool;
@@ -16,7 +17,7 @@ use time::OffsetDateTime;
 use uuid::Uuid;
 
 use super::account_repository::read_account;
-use super::session_repository::start_session;
+use super::session_repository::{live_asker, start_session};
 use super::{StoreError, database};
 use crate::Pools;
 
@@ -75,27 +76,22 @@ impl PasskeyStore for PasskeyRepository {
 
     async fn register(
         &self,
-        user: UserId,
+        asker: Asker,
         passkey: &NewPasskey,
+        device_name: Option<&DeviceName>,
         now: OffsetDateTime,
-    ) -> Result<RegisteredPasskey, IdentityError> {
+        lifetimes: SessionLifetimes,
+    ) -> Result<Registration, IdentityError> {
         let mut transaction = self.pool.begin().await.map_err(database)?;
-        // The user's row serializes the registrations of one user: a second waits here until the
-        // first ends, and its count, a later statement, then sees the passkey the first added,
-        // so two at four cannot both add one (BAR-95 plan R2). NO KEY UPDATE, the lock an update
-        // of the row takes, since a sign-in's session, whose foreign key only shares the row's
-        // key, need not wait for it.
-        let account = sqlx::query_scalar!(
-            "SELECT id FROM barras.users WHERE id = $1 FOR NO KEY UPDATE",
-            user.as_uuid(),
-        )
-        .fetch_optional(&mut *transaction)
-        .await
-        .map_err(database)?;
-        account.ok_or(StoreError::NoAccount)?;
+        // The person's row, which this locks, serializes their registrations too: a second waits
+        // here until the first ends, and its count, a later statement, then sees the passkey the
+        // first added, so two at four cannot both add one (BAR-95 plan R2).
+        let email = live_asker(&mut transaction, asker, now, lifetimes).await?;
+        let email =
+            EmailAddress::parse(&email).map_err(|_| StoreError::Unreadable { table: "users" })?;
         let held = sqlx::query_scalar!(
             r#"SELECT count(*) AS "held!" FROM barras.passkeys WHERE user_id = $1"#,
-            user.as_uuid(),
+            asker.user.as_uuid(),
         )
         .fetch_one(&mut *transaction)
         .await
@@ -104,21 +100,26 @@ impl PasskeyStore for PasskeyRepository {
         passkey::check_limit(usize::try_from(held).unwrap_or(usize::MAX))?;
         let id = PasskeyId::generate();
         sqlx::query!(
-            "INSERT INTO barras.passkeys (id, user_id, credential_id, record, created_at) \
-             VALUES ($1, $2, $3, $4::text::jsonb, $5)",
+            "INSERT INTO barras.passkeys \
+             (id, user_id, credential_id, record, device_name, created_at) \
+             VALUES ($1, $2, $3, $4::text::jsonb, $5, $6)",
             id.as_uuid(),
-            user.as_uuid(),
+            asker.user.as_uuid(),
             passkey.credential_id.as_bytes(),
             passkey.record.as_str(),
+            device_name.map(DeviceName::as_str),
             now,
         )
         .execute(&mut *transaction)
         .await
         .map_err(refused_insert)?;
         transaction.commit().await.map_err(database)?;
-        Ok(RegisteredPasskey {
-            id,
-            created_at: now,
+        Ok(Registration {
+            passkey: RegisteredPasskey {
+                id,
+                created_at: now,
+            },
+            email,
         })
     }
 

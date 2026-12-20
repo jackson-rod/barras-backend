@@ -33,7 +33,7 @@ plan feature.
 | `DELETE /api/v1/me/sessions/{sessionId}` | `account:write` | `CloseSession` | `IDENTITY_UNAVAILABLE`, `PERMISSION_DENIED`, `SESSION_ENDED`, `SESSION_NOT_FOUND`, `TOKEN_EXPIRED`, `UNAUTHENTICATED` |
 | `POST /api/v1/me/sessions/end-others` | `account:write` | `CloseOtherSessions` | `IDENTITY_UNAVAILABLE`, `PERMISSION_DENIED`, `SESSION_ENDED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED` |
 | `POST /api/v1/auth/passkeys/registration/options` | `account:write` | `StartPasskeyRegistration` | `IDENTITY_UNAVAILABLE`, `PASSKEY_LIMIT_REACHED`, `PERMISSION_DENIED`, `RATE_LIMITED`, `RECENT_SIGN_IN_REQUIRED`, `SIGN_IN_UNAVAILABLE`, `TOKEN_EXPIRED`, `UNAUTHENTICATED` |
-| `POST /api/v1/auth/passkeys/registration` | `account:write` | `RegisterPasskey` | `IDENTITY_UNAVAILABLE`, `PASSKEY_ALREADY_REGISTERED`, `PASSKEY_INVALID`, `PASSKEY_LIMIT_REACHED`, `PERMISSION_DENIED`, `RECENT_SIGN_IN_REQUIRED`, `SIGN_IN_UNAVAILABLE`, `TOKEN_EXPIRED`, `UNAUTHENTICATED`, `VALIDATION_FAILED` |
+| `POST /api/v1/auth/passkeys/registration` | `account:write` | `RegisterPasskey` | `IDENTITY_UNAVAILABLE`, `PASSKEY_ALREADY_REGISTERED`, `PASSKEY_INVALID`, `PASSKEY_LIMIT_REACHED`, `PERMISSION_DENIED`, `RECENT_SIGN_IN_REQUIRED`, `SESSION_ENDED`, `SIGN_IN_UNAVAILABLE`, `TOKEN_EXPIRED`, `UNAUTHENTICATED`, `VALIDATION_FAILED` |
 | `POST /api/v1/auth/passkeys/sign-in/options` | public | `StartPasskeySignIn` | `IDENTITY_UNAVAILABLE`, `RATE_LIMITED`, `SIGN_IN_UNAVAILABLE` |
 | `POST /api/v1/auth/passkeys/sign-in` | public | `SignInWithPasskey` | `IDENTITY_UNAVAILABLE`, `PASSKEY_INVALID`, `SIGN_IN_UNAVAILABLE`, `VALIDATION_FAILED` |
 
@@ -44,14 +44,16 @@ case runs, so a body that breaks a rule is `VALIDATION_FAILED` and spends no cer
 member it does not read is accepted (BAR-95 plan R5). Registration's two routes document their
 own 403, which names `RECENT_SIGN_IN_REQUIRED` and the guard's `PERMISSION_DENIED`.
 
-The body of every sign-in, by email code, Apple, Google or passkey, takes `deviceName`, the phone's
-model, 1 to 64 characters once trimmed: `null` or leaving it out gives the session no name, and a
-name that breaks the rule is a field of `VALIDATION_FAILED` (BAR-97 spec §3.5, §3.6).
+The body of every sign-in, by email code, Apple, Google or passkey, and the one that ends a passkey's
+registration take `deviceName`, the phone's model, 1 to 64 characters once trimmed: `null` or leaving
+it out gives the session or the passkey no name, and a name that breaks the rule is a field of
+`VALIDATION_FAILED` (BAR-97 spec §3.5, §3.6).
 
-The two routes that close sessions check that the session of the access token is still live, which
-the guard does not: one that has ended answers 401 `SESSION_ENDED`, so they document their own 401,
-which names it and the guard's two codes. The list does not check it, so the access token of a
-closed session still reads it until it expires, within 15 minutes (ADR-0047).
+The two routes that close sessions and the one that ends a passkey's registration check that the
+session of the access token is still live, which the guard does not: one that has ended answers 401
+`SESSION_ENDED`, so they document their own 401, which names it and the guard's two codes. The list
+does not check it, so the access token of a closed session still reads it until it expires, within
+15 minutes (ADR-0047).
 
 `barras-api` wires the ports in `apps/api/src/identity.rs`: Postgres, Valkey, the crypto adapter,
 its `IdTokens` among them, which `apps/api/src/key_sets.rs` loads with Apple's and Google's key
@@ -83,9 +85,10 @@ sets, and its `Passkeys`, on the relying party of the configuration, and the ema
   `RecentSignInRequired` before any port. Then the ceremony is spent whatever follows, so an
   answer is checked once: none, a sign-in's or another user's is `PasskeyInvalid`. A credential
   held already, by anyone, is `PasskeyAlreadyRegistered` before the library reads the answer; one
-  the library refuses is `PasskeyInvalid`. The store holds the passkey in one step that refuses
-  again a credential held already and a sixth passkey, which another registration can reach
-  meanwhile (BAR-95 plan R2, R4).
+  the library refuses is `PasskeyInvalid`. The store holds the passkey, with its device's name, in
+  one step that first refuses a session that has ended, `SessionEnded`, then a sixth passkey and
+  again a credential held already, which another registration can reach meanwhile (BAR-95 plan R2,
+  R4; BAR-28 plan R1).
 - `RequestEmailCode`: stores a new code for the address, which replaces any before it, and queues
   its email. It holds the email's place in the queue first, so a full queue spends nothing: the code
   before still works, and the request is not counted. It never reads the accounts, so its answer
@@ -136,7 +139,7 @@ sets, and its `Passkeys`, on the relying party of the configuration, and the ema
 | `Digester` | `address`, `code`, `token`, `nonce` | The digests of addresses, codes, refresh tokens and nonces; none can fail, so each answers a plain value | the crypto adapter |
 | `IdTokenVerifier` | `verify` | Checks an Apple or Google ID token against its provider's keys held in memory, its `nonce` claim included, and answers the `ProviderIdentity` it vouches for; before its provider's set has loaded, `SignInUnavailable` | the crypto adapter, `IdTokens` |
 | `NonceStore` | `store`, `consume` | The nonces handed out, kept by digests for their lifetime; `store` refuses a digest held already and keeps it as it was; `consume` spends one once. A `consume` that reaches Valkey but has no answer within its second is `SignInUnavailable`, and may have spent the nonce: the app asks for a new one | the Valkey adapter, `ValkeyNonces`: `SET NX PX` at `barras:auth:nonce:{hex digest}` to store, `DEL` to consume, no script |
-| `PasskeyStore` | `registration_context`, `find`, `register`, `sign_in` | The passkeys, by their credential ids, which no two share. `register` is one step that refuses a credential id held already, `PasskeyAlreadyRegistered`, and a sixth passkey of one user as `passkey::check_limit` decides, `PasskeyLimitReached`; `sign_in` is one step that replaces the record when the library changed it, starts a session and reads the account, recording no consent, and refuses `PasskeyInvalid` unless the passkey is still held as it was read, for its user and with its record, so that two sign-ins at once never move its counter back (BAR-95 plan R2, R6) | the Postgres adapter, `PasskeyRepository` |
+| `PasskeyStore` | `registration_context`, `find`, `register`, `sign_in` | The passkeys, by their credential ids, which no two share. `register` is one step that first checks the session that asks, `SessionEnded` when it is not a live one of the person's, then refuses a sixth passkey as `passkey::check_limit` decides, `PasskeyLimitReached`, and a credential id held already, `PasskeyAlreadyRegistered`; it answers the person's address too; `sign_in` is one step that replaces the record when the library changed it, starts a session and reads the account, recording no consent, and refuses `PasskeyInvalid` unless the passkey is still held as it was read, for its user and with its record, so that two sign-ins at once never move its counter back (BAR-95 plan R2, R6; ADR-0047) | the Postgres adapter, `PasskeyRepository` |
 | `PasskeyVerifier` | `start_registration`, `finish_registration`, `start_sign_in`, `finish_sign_in` | The passkey library, synchronous: it makes the options and the state, and checks an answer against them; an answer that fails is `PasskeyInvalid`, a state or a record it cannot read `Unavailable` | the crypto adapter, `Passkeys` |
 | `SecretSource` | `code`, `refresh_token`, `nonce`, `ceremony` | The operating system's random source | the crypto adapter |
 | `SessionStore` | `rotate`, `end`, `live`, `close`, `close_others` | The sessions and their chains of refresh tokens; `rotate` is one step that answers the session, its start and its account; `live` lists a person's live sessions, at most 50; `close` and `close_others` are each one step that first checks the session that asks, `SessionEnded` when it is not a live one of the person's, then closes one, `SessionNotFound` when it is not live, or every other (ADR-0047) | the Postgres adapter, `SessionRepository` |
@@ -171,7 +174,8 @@ and `Role::permissions`, which no request reads, and to which
 nullable, from `migrations/20261216221810_add_name_and_phone_to_users.sql`. `sessions` and
 `passkeys` gain `device_name`, nullable, from
 `migrations/20261220174141_add_device_name_to_sessions_and_passkeys.sql`: what the app calls the
-phone, which a sign-in writes in its session and no refresh changes.
+phone, which a sign-in writes in its session and a registration in its passkey, and no refresh
+changes.
 `migrations/20261220180535_let_a_session_be_closed.sql` lets `revoked_reason` of `sessions` hold
 `closed`, for a session that another, or itself, closed, and `account_deletion`. Identity reads no other
 module's table. Locally, `seeds/20261213144851_demo_user.sql` adds the demo user

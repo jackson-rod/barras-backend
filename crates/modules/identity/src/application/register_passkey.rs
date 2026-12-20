@@ -2,30 +2,33 @@
 
 use std::sync::Arc;
 
-use barras_kernel::{Clock, UserId};
+use barras_kernel::Clock;
 use time::OffsetDateTime;
 
 use crate::domain::ceremony::{CeremonyId, CeremonyKind};
+use crate::domain::device_name::DeviceName;
 use crate::domain::errors::IdentityError;
 use crate::domain::passkey::{RegisteredPasskey, RegistrationAnswer};
 use crate::domain::recent_sign_in;
+use crate::domain::session::{Asker, SessionLifetimes};
 use crate::ports::{CeremonyStore, PasskeyStore, PasskeyVerifier};
 
-/// The signed-in user, when their access token says they signed in, the ceremony they answer and
-/// their platform's answer.
+/// The person and the session that ask, when their access token says they signed in, the ceremony
+/// they answer, their platform's answer and the name of their device.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RegisterPasskeyInput {
-    pub user: UserId,
+    pub asker: Asker,
     pub signed_in_at: Option<OffsetDateTime>,
     pub ceremony_id: CeremonyId,
     pub answer: RegistrationAnswer,
+    pub device_name: Option<DeviceName>,
 }
 
 /// Asks for a recent sign-in before any port, then spends the ceremony whatever follows, so that
 /// an answer is checked once. The ceremony must be a registration's of this user. A credential
-/// held already, by anyone, is refused before the library reads the answer (R4); the store
-/// refuses it again, and the limit, in the step that holds the passkey, since another
-/// registration can land meanwhile.
+/// held already, by anyone, is refused before the library reads the answer (R4). The store, in the
+/// step that holds the passkey, refuses a session that has ended, then the limit, and then the
+/// credential again, since another registration can land meanwhile (BAR-28 plan R1).
 pub struct RegisterPasskey {
     pub ceremonies: Arc<dyn CeremonyStore>,
     pub passkeys: Arc<dyn PasskeyStore>,
@@ -45,7 +48,7 @@ impl RegisterPasskey {
             .ceremonies
             .take(&input.ceremony_id)
             .await?
-            .filter(|ceremony| ceremony.kind == CeremonyKind::Registration(input.user))
+            .filter(|ceremony| ceremony.kind == CeremonyKind::Registration(input.asker.user))
             .ok_or(IdentityError::PasskeyInvalid)?;
         if self
             .passkeys
@@ -58,7 +61,17 @@ impl RegisterPasskey {
         let passkey = self
             .verifier
             .finish_registration(&input.answer, &ceremony.state)?;
-        self.passkeys.register(input.user, &passkey, now).await
+        let registration = self
+            .passkeys
+            .register(
+                input.asker,
+                &passkey,
+                input.device_name.as_ref(),
+                now,
+                SessionLifetimes::STANDARD,
+            )
+            .await?;
+        Ok(registration.passkey)
     }
 }
 
@@ -67,34 +80,24 @@ mod tests {
     use std::sync::Arc;
 
     use async_trait::async_trait;
-    use barras_kernel::AppError;
+    use barras_kernel::{AppError, UserId};
     use time::Duration;
 
     use super::*;
     use crate::application::StartPasskeyRegistrationInput;
-    use crate::domain::email_address::EmailAddress;
     use crate::domain::passkey::{
-        CredentialId, NewPasskey, PasskeyRecord, RegistrationContext, StoredPasskey,
+        CredentialId, NewPasskey, PasskeyRecord, Registration, RegistrationContext, StoredPasskey,
     };
     use crate::domain::session::NewSession;
     use crate::ports::SignedUpOrIn;
     use crate::testing::{FakeDatabase, Fakes, PEER, TakeDown, credential};
 
-    fn address(text: &str) -> EmailAddress {
-        EmailAddress::parse(text).unwrap()
-    }
-
-    /// A user signed in with an email code just now.
-    async fn user(fakes: &Fakes, email: &str) -> UserId {
-        fakes.sign_in(&address(email)).await.unwrap().user.id
-    }
-
-    /// The id of a registration's ceremony that `user` started just now.
-    async fn started(fakes: &Fakes, user: UserId) -> CeremonyId {
+    /// The id of a registration's ceremony that `asker` started just now.
+    async fn started(fakes: &Fakes, asker: Asker) -> CeremonyId {
         fakes
             .start_passkey_registration()
             .execute(StartPasskeyRegistrationInput {
-                user,
+                user: asker.user,
                 signed_in_at: Some(fakes.clock.now()),
                 peer: PEER,
             })
@@ -111,19 +114,30 @@ mod tests {
         }
     }
 
-    /// `user`'s finish, signed in just now, of `ceremony_id` with a passkey of `credential(byte)`.
+    /// `asker`'s finish, signed in just now, of `ceremony_id` with a passkey of `credential(byte)`
+    /// on a device without a name.
     fn input(
         fakes: &Fakes,
-        user: UserId,
+        asker: Asker,
         ceremony_id: &CeremonyId,
         byte: u8,
     ) -> RegisterPasskeyInput {
         RegisterPasskeyInput {
-            user,
+            asker,
             signed_in_at: Some(fakes.clock.now()),
             ceremony_id: ceremony_id.clone(),
             answer: answer(byte),
+            device_name: None,
         }
+    }
+
+    /// `asker` closes the session of `lost`, one of the same person's.
+    async fn close(fakes: &Fakes, asker: Asker, lost: Asker) {
+        fakes
+            .close_session()
+            .execute(asker, lost.session)
+            .await
+            .unwrap();
     }
 
     async fn code_of(fakes: &Fakes, input: RegisterPasskeyInput) -> &'static str {
@@ -138,7 +152,7 @@ mod tests {
     #[tokio::test]
     async fn stores_the_libraries_passkey_for_the_ceremonys_user_and_answers_its_id_and_time() {
         let fakes = Fakes::default();
-        let ana = user(&fakes, "ana@example.com").await;
+        let ana = fakes.asker("ana@example.com").await;
         let ceremony_id = started(&fakes, ana).await;
         fakes.clock.advance(Duration::minutes(1));
 
@@ -151,7 +165,7 @@ mod tests {
         assert_eq!(registered.created_at, fakes.clock.now());
         let stored = fakes.database.find(&credential(7)).await.unwrap().unwrap();
         assert_eq!(stored.id, registered.id);
-        assert_eq!(stored.user, ana);
+        assert_eq!(stored.user, ana.user);
         assert_eq!(
             stored.record.as_str(),
             format!("the record of {:?}", credential(7).as_bytes())
@@ -159,9 +173,28 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn the_passkey_keeps_the_name_of_the_device_or_none() {
+        let fakes = Fakes::default();
+        let ana = fakes.asker("ana@example.com").await;
+        let pixel = DeviceName::parse("Pixel 9").unwrap();
+
+        for (byte, name) in [(1, Some(pixel)), (2, None)] {
+            let ceremony_id = started(&fakes, ana).await;
+            let named = RegisterPasskeyInput {
+                device_name: name.clone(),
+                ..input(&fakes, ana, &ceremony_id, byte)
+            };
+            fakes.register_passkey().execute(named).await.unwrap();
+
+            let kept = fakes.database.passkey_name(&credential(byte));
+            assert_eq!(kept, Some(name));
+        }
+    }
+
+    #[tokio::test]
     async fn a_ceremony_never_started_or_expired_is_invalid() {
         let fakes = Fakes::default();
-        let ana = user(&fakes, "ana@example.com").await;
+        let ana = fakes.asker("ana@example.com").await;
         let never_started = CeremonyId::parse(&"x".repeat(43)).unwrap();
         let expired = started(&fakes, ana).await;
         fakes.clock.advance(Duration::minutes(5));
@@ -180,7 +213,7 @@ mod tests {
     #[tokio::test]
     async fn a_sign_ins_ceremony_is_invalid() {
         let fakes = Fakes::default();
-        let ana = user(&fakes, "ana@example.com").await;
+        let ana = fakes.asker("ana@example.com").await;
         let sign_in = fakes
             .start_passkey_sign_in()
             .execute(PEER)
@@ -197,8 +230,8 @@ mod tests {
     #[tokio::test]
     async fn another_users_ceremony_is_invalid_and_spent() {
         let fakes = Fakes::default();
-        let ana = user(&fakes, "ana@example.com").await;
-        let bob = user(&fakes, "bob@example.com").await;
+        let ana = fakes.asker("ana@example.com").await;
+        let bob = fakes.asker("bob@example.com").await;
         let bobs = started(&fakes, bob).await;
 
         let code = code_of(&fakes, input(&fakes, ana, &bobs, 7)).await;
@@ -212,7 +245,7 @@ mod tests {
     #[tokio::test]
     async fn an_answer_the_library_refuses_is_invalid() {
         let fakes = Fakes::default();
-        let ana = user(&fakes, "ana@example.com").await;
+        let ana = fakes.asker("ana@example.com").await;
         let ceremony_id = started(&fakes, ana).await;
         fakes.passkeys.refuse();
 
@@ -225,7 +258,7 @@ mod tests {
     #[tokio::test]
     async fn a_ceremony_is_spent_by_its_first_finish_whatever_it_answered() {
         let fakes = Fakes::default();
-        let ana = user(&fakes, "ana@example.com").await;
+        let ana = fakes.asker("ana@example.com").await;
         let failed = started(&fakes, ana).await;
         let succeeded = started(&fakes, ana).await;
         fakes.passkeys.outage.set(true);
@@ -250,10 +283,10 @@ mod tests {
     #[tokio::test]
     async fn a_credential_registered_already_to_anyone_is_refused_before_the_library_reads_it() {
         let fakes = Fakes::default();
-        let ana = user(&fakes, "ana@example.com").await;
-        let bob = user(&fakes, "bob@example.com").await;
-        fakes.hold_passkey(ana, 1).await;
-        fakes.hold_passkey(bob, 2).await;
+        let ana = fakes.asker("ana@example.com").await;
+        let bob = fakes.asker("bob@example.com").await;
+        fakes.hold_passkey(ana.user, 1);
+        fakes.hold_passkey(bob.user, 2);
         // The library refuses every answer, so that reading this one would answer its own code.
         fakes.passkeys.refuse();
 
@@ -269,9 +302,9 @@ mod tests {
     #[tokio::test]
     async fn two_registrations_that_end_at_once_past_the_limit_refuse_the_second() {
         let fakes = Fakes::default();
-        let ana = user(&fakes, "ana@example.com").await;
+        let ana = fakes.asker("ana@example.com").await;
         for byte in 1..=4 {
-            fakes.hold_passkey(ana, byte).await;
+            fakes.hold_passkey(ana.user, byte);
         }
         let first = started(&fakes, ana).await;
         let second = started(&fakes, ana).await;
@@ -285,6 +318,48 @@ mod tests {
 
         assert_eq!(code, "PASSKEY_LIMIT_REACHED");
         assert!(fakes.database.find(&credential(6)).await.unwrap().is_none());
+    }
+
+    #[tokio::test]
+    async fn a_session_closed_between_the_options_and_the_end_registers_no_passkey() {
+        let fakes = Fakes::default();
+        let lost = fakes.asker("ana@example.com").await;
+        let ceremony_id = started(&fakes, lost).await;
+        let ana = fakes.asker("ana@example.com").await;
+        close(&fakes, ana, lost).await;
+
+        let code = code_of(&fakes, input(&fakes, lost, &ceremony_id, 7)).await;
+
+        assert_eq!(code, "SESSION_ENDED");
+        assert!(fakes.database.find(&credential(7)).await.unwrap().is_none());
+        // The ceremony is spent, for a live session of the same person too.
+        let code = code_of(&fakes, input(&fakes, ana, &ceremony_id, 7)).await;
+        assert_eq!(code, "PASSKEY_INVALID");
+    }
+
+    #[tokio::test]
+    async fn the_sign_in_is_judged_first_then_the_session_and_then_the_limit() {
+        let fakes = Fakes::default();
+        let lost = fakes.asker("ana@example.com").await;
+        let ana = fakes.asker("ana@example.com").await;
+        let mut ceremonies = Vec::new();
+        for _ in 0..3 {
+            ceremonies.push(started(&fakes, ana).await);
+        }
+        for byte in 1..=5 {
+            fakes.hold_passkey(ana.user, byte);
+        }
+        close(&fakes, ana, lost).await;
+        let stale = fakes.clock.now() - Duration::minutes(11);
+        let end = |asker, ceremony: usize| input(&fakes, asker, &ceremonies[ceremony], 6);
+
+        let too_old = RegisterPasskeyInput {
+            signed_in_at: Some(stale),
+            ..end(lost, 0)
+        };
+        assert_eq!(code_of(&fakes, too_old).await, "RECENT_SIGN_IN_REQUIRED");
+        assert_eq!(code_of(&fakes, end(lost, 1)).await, "SESSION_ENDED");
+        assert_eq!(code_of(&fakes, end(ana, 2)).await, "PASSKEY_LIMIT_REACHED");
     }
 
     /// The store as two registrations of one credential meet it: the other lands between this
@@ -306,11 +381,15 @@ mod tests {
 
         async fn register(
             &self,
-            user: UserId,
+            asker: Asker,
             passkey: &NewPasskey,
+            device_name: Option<&DeviceName>,
             at: OffsetDateTime,
-        ) -> Result<RegisteredPasskey, IdentityError> {
-            self.0.register(user, passkey, at).await
+            lifetimes: SessionLifetimes,
+        ) -> Result<Registration, IdentityError> {
+            self.0
+                .register(asker, passkey, device_name, at, lifetimes)
+                .await
         }
 
         async fn sign_in(
@@ -327,10 +406,10 @@ mod tests {
     #[tokio::test]
     async fn a_credential_another_registration_stored_meanwhile_is_registered_already() {
         let fakes = Fakes::default();
-        let ana = user(&fakes, "ana@example.com").await;
-        let bob = user(&fakes, "bob@example.com").await;
+        let ana = fakes.asker("ana@example.com").await;
+        let bob = fakes.asker("bob@example.com").await;
         let ceremony_id = started(&fakes, ana).await;
-        fakes.hold_passkey(bob, 7).await;
+        fakes.hold_passkey(bob.user, 7);
         let raced = RegisterPasskey {
             passkeys: Arc::new(RacedStore(fakes.database.clone())),
             ..fakes.register_passkey()
@@ -343,7 +422,7 @@ mod tests {
 
         assert_eq!(error.code(), "PASSKEY_ALREADY_REGISTERED");
         let stored = fakes.database.find(&credential(7)).await.unwrap().unwrap();
-        assert_eq!(stored.user, bob);
+        assert_eq!(stored.user, bob.user);
     }
 
     #[tokio::test]
@@ -364,7 +443,7 @@ mod tests {
         ];
         for (take_down, code) in cases {
             let fakes = Fakes::default();
-            let ana = user(&fakes, "ana@example.com").await;
+            let ana = fakes.asker("ana@example.com").await;
             let ceremony_id = started(&fakes, ana).await;
             take_down(&fakes);
 
@@ -378,7 +457,7 @@ mod tests {
     #[tokio::test]
     async fn a_sign_in_older_than_ten_minutes_calls_no_port() {
         let fakes = Fakes::default();
-        let ana = user(&fakes, "ana@example.com").await;
+        let ana = fakes.asker("ana@example.com").await;
         let ceremony_id = started(&fakes, ana).await;
         let stale = Some(fakes.clock.now() - Duration::minutes(10) - Duration::seconds(1));
         fakes.take_every_port_down();
@@ -397,7 +476,7 @@ mod tests {
     #[tokio::test]
     async fn a_sign_in_ten_minutes_old_is_recent_still() {
         let fakes = Fakes::default();
-        let ana = user(&fakes, "ana@example.com").await;
+        let ana = fakes.asker("ana@example.com").await;
         let ceremony_id = started(&fakes, ana).await;
         let input = RegisterPasskeyInput {
             signed_in_at: Some(fakes.clock.now() - Duration::minutes(10)),

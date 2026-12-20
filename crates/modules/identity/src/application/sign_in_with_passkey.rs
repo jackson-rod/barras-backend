@@ -105,7 +105,7 @@ mod tests {
     /// A user signed up with an email code, who holds the passkey of `credential(7)`.
     async fn holder(fakes: &Fakes, email: &str) -> UserId {
         let user = fakes.sign_in(&address(email)).await.unwrap().user.id;
-        fakes.hold_passkey(user, 7).await;
+        fakes.hold_passkey(user, 7);
         user
     }
 

@@ -150,6 +150,15 @@ pub struct RegisteredPasskey {
     pub created_at: OffsetDateTime,
 }
 
+/// What the store answers to a registration: the passkey it holds now, and its person's address,
+/// read in the same step, so that no later read can fail and lose the email about it (BAR-28 plan
+/// S3).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Registration {
+    pub passkey: RegisteredPasskey,
+    pub email: EmailAddress,
+}
+
 /// What a registration's options need of the user: the email the platform shows, and the
 /// credentials the user holds already, which the options exclude.
 #[derive(Debug, Clone, PartialEq, Eq)]
