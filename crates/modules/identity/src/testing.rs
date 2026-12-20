@@ -27,13 +27,13 @@ use crate::application::{
 use crate::domain::account::Account;
 use crate::domain::ceremony::{Ceremony, CeremonyId, PasskeyState};
 use crate::domain::code::{Code, Guesses};
-use crate::domain::code_email::CodeEmail;
 use crate::domain::consent::{Consent, ConsentVersion};
 use crate::domain::device_name::DeviceName;
 use crate::domain::digests::{AddressDigest, CodeDigest, NonceDigest, TokenHash};
 use crate::domain::email_address::EmailAddress;
 use crate::domain::errors::{Cause, IdentityError};
 use crate::domain::id_token::IdToken;
+use crate::domain::identity_email::{EmailKind, IdentityEmail};
 use crate::domain::linking::{self, Linking};
 use crate::domain::nonce::Nonce;
 use crate::domain::passkey::{
@@ -50,8 +50,8 @@ use crate::domain::session::{
 };
 use crate::domain::sign_in::{ACCESS_TOKEN_LIFETIME, IssuedToken, Me, SignedIn};
 use crate::ports::{
-    AccessTokenIssuer, AccountStore, Attempt, CeremonyStore, CodeChallenges, CodeMailer,
-    ConsentCatalog, DeletionFact, DeletionTrail, Digester, IdTokenVerifier, NonceStore,
+    AccessTokenIssuer, AccountStore, Attempt, CeremonyStore, CodeChallenges, ConsentCatalog,
+    DeletionFact, DeletionTrail, Digester, IdTokenVerifier, IdentityMailer, NonceStore,
     PasskeyStore, PasskeyVerifier, QueuePlace, Rotated, SecretSource, SessionStore, SignInLimits,
     SignedUpOrIn,
 };
@@ -1245,20 +1245,23 @@ impl AccessTokenIssuer for FakeIssuer {
 /// The queue of emails, which keeps each email it is handed. Its outage is a full queue.
 #[derive(Debug, Default)]
 pub struct FakeMailer {
-    sent: Arc<Mutex<Vec<CodeEmail>>>,
+    sent: Arc<Mutex<Vec<IdentityEmail>>>,
     pub outage: Outage,
 }
 
 impl FakeMailer {
     /// Every email queued, oldest first.
-    pub fn sent(&self) -> Vec<CodeEmail> {
+    pub fn sent(&self) -> Vec<IdentityEmail> {
         lock(&self.sent).clone()
     }
 
-    /// The code of the latest email to `address`, as its reader would copy it.
+    /// The code of the latest email that carries one to `address`, as its reader would copy it.
     pub fn code_sent_to(&self, address: &EmailAddress) -> Option<Code> {
         let sent = lock(&self.sent);
-        let email = sent.iter().rev().find(|email| email.to() == address)?;
+        let email = sent
+            .iter()
+            .rev()
+            .find(|email| email.kind() == EmailKind::SignInCode && email.to() == address)?;
         email
             .text()
             .split(|letter: char| !letter.is_ascii_digit())
@@ -1266,7 +1269,7 @@ impl FakeMailer {
     }
 }
 
-impl CodeMailer for FakeMailer {
+impl IdentityMailer for FakeMailer {
     fn reserve(&self) -> Result<Box<dyn QueuePlace>, IdentityError> {
         self.outage.check(IdentityError::SignInUnavailable)?;
         Ok(Box::new(FakePlace {
@@ -1277,11 +1280,11 @@ impl CodeMailer for FakeMailer {
 
 /// A place in the fake queue, which keeps the email it is filled with.
 struct FakePlace {
-    sent: Arc<Mutex<Vec<CodeEmail>>>,
+    sent: Arc<Mutex<Vec<IdentityEmail>>>,
 }
 
 impl QueuePlace for FakePlace {
-    fn fill(self: Box<Self>, email: CodeEmail) {
+    fn fill(self: Box<Self>, email: IdentityEmail) {
         lock(&self.sent).push(email);
     }
 }

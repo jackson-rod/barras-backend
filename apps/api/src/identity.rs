@@ -3,7 +3,7 @@
 //! challenges, the nonces, the passkeys' ceremonies and the sign-in limits; the crypto adapter
 //! draws the codes, the refresh tokens, the nonces and the ceremonies' ids, digests them, signs
 //! the access tokens, verifies Apple's and Google's ID tokens and verifies the passkeys; the email
-//! queue takes the codes' emails; the log keeps the trail of the deletions.
+//! queue takes the emails; the log keeps the trail of the deletions.
 
 use std::error::Error;
 use std::fmt;
@@ -43,8 +43,8 @@ use barras_identity::domain::refresh_token::RefreshToken;
 use barras_identity::domain::session::{Asker, LiveSession, NewSession, SessionLifetimes};
 use barras_identity::domain::sign_in::IssuedToken;
 use barras_identity::ports::{
-    AccessTokenIssuer, AccountStore, Attempt, CeremonyStore, CodeChallenges, CodeMailer,
-    ConsentCatalog, DeletionTrail, Digester, IdTokenVerifier, NonceStore, PasskeyStore,
+    AccessTokenIssuer, AccountStore, Attempt, CeremonyStore, CodeChallenges, ConsentCatalog,
+    DeletionTrail, Digester, IdTokenVerifier, IdentityMailer, NonceStore, PasskeyStore,
     PasskeyVerifier, QueuePlace, Rotated, SecretSource, SessionStore, SignInLimits, SignedUpOrIn,
 };
 use barras_kernel::{
@@ -66,7 +66,7 @@ pub struct IdentityPorts {
     digester: Arc<dyn Digester>,
     issuer: Arc<dyn AccessTokenIssuer>,
     id_tokens: Arc<dyn IdTokenVerifier>,
-    mailer: Arc<dyn CodeMailer>,
+    mailer: Arc<dyn IdentityMailer>,
     ceremonies: Arc<dyn CeremonyStore>,
     passkeys: Arc<dyn PasskeyStore>,
     passkey_verifier: Arc<dyn PasskeyVerifier>,
@@ -87,7 +87,7 @@ pub struct IdentityCrypto {
 }
 
 impl IdentityPorts {
-    /// The ports on `pools`, `valkey` and `crypto`, queueing the codes' emails on `mailer`, at
+    /// The ports on `pools`, `valkey` and `crypto`, queueing the emails on `mailer`, at
     /// the time `clock` gives. Nothing connects until a port is used.
     ///
     /// # Errors
@@ -97,7 +97,7 @@ impl IdentityPorts {
         pools: &Pools,
         valkey: &Valkey,
         crypto: IdentityCrypto,
-        mailer: Arc<dyn CodeMailer>,
+        mailer: Arc<dyn IdentityMailer>,
         clock: Arc<dyn Clock>,
     ) -> Result<Self, InvalidScope> {
         let secrets = Arc::new(RingSecrets::new(crypto.hmac_key));
@@ -137,7 +137,7 @@ impl IdentityPorts {
             digester: Arc::clone(&unwired) as Arc<dyn Digester>,
             issuer: Arc::clone(&unwired) as Arc<dyn AccessTokenIssuer>,
             id_tokens: Arc::clone(&unwired) as Arc<dyn IdTokenVerifier>,
-            mailer: Arc::clone(&unwired) as Arc<dyn CodeMailer>,
+            mailer: Arc::clone(&unwired) as Arc<dyn IdentityMailer>,
             ceremonies: Arc::clone(&unwired) as Arc<dyn CeremonyStore>,
             passkeys: Arc::clone(&unwired) as Arc<dyn PasskeyStore>,
             passkey_verifier: unwired,
@@ -610,7 +610,7 @@ impl AccessTokenIssuer for Unwired {
     }
 }
 
-impl CodeMailer for Unwired {
+impl IdentityMailer for Unwired {
     fn reserve(&self) -> Result<Box<dyn QueuePlace>, IdentityError> {
         Err(sign_in_unavailable())
     }
