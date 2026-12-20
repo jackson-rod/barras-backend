@@ -10,7 +10,7 @@ Ticket: BAR-109 (F-24), <https://trello.com/c/BXWosHHD>. Depends on BAR-26, merg
 
 Seventeen writes open their transaction with `Pool::begin`. With sqlx 0.9.0, a request dropped while Postgres has not yet answered its `BEGIN` gives its connection back to the pool with the transaction still open. The next person whose request takes that connection can be told that a change was saved when it was not.
 
-sqlx 0.9.1, published on 2026-11-18, fixes this in the library. This ticket takes it, so the seventeen writes stay as they are, and closes the one door the new version opens: an environment variable that can send a connection to another server.
+sqlx 0.9.1, published on 2026-11-18, fixes this in the library. This ticket takes it, so the seventeen writes stay as they are, and closes the one door the new version opens: an environment variable that now wins over the URL and can send a connection to another server.
 
 After this ticket:
 
@@ -54,9 +54,9 @@ A spike ran one write, `mark_named`, on a real Postgres and a pool of one connec
 | Dropped at its third wait, then a change of currency | answers as saved; no other connection sees it, and it is lost when the connection closes | saved |
 | Dropped at any wait, then a write with a transaction of its own | saved | saved |
 | Home without its helper, dropped at its second wait, then a write | the write fails, SQLSTATE 25006 | saved |
-| `PGHOSTADDR=127.0.0.2` in the environment | ignored | **every connection goes to that address, whatever host the URL names** |
+| `PGHOSTADDR=127.0.0.2` in the environment | no effect: the URL's host wins | **every connection goes to that address, whatever host the URL names** |
 
-On 0.9.0 the open transaction does more harm while it lasts: a write of the same row from another connection failed after 5 seconds with `SETTINGS_UNAVAILABLE`, and after one failed statement inside it every later one was refused with SQLSTATE 25P02, the readiness probe's included. The pool closes a connection after 30 minutes at most. The fault was found by reading the code, not from a report of lost data.
+On 0.9.0 the open transaction does more harm while it lasts: a write of the same row from another connection failed after 5 seconds with `SETTINGS_UNAVAILABLE`, and after one failed statement inside it every later one was refused with SQLSTATE 25P02, the readiness probe's included. The pools are set to close a connection after 30 minutes at most (`pools.rs:18`). The fault was found by reading the code, not from a report of lost data.
 
 ### 3.1 sqlx goes to 0.9.1, and the seventeen writes do not change (**Call**)
 
@@ -71,18 +71,18 @@ On 0.9.0 the open transaction does more harm while it lasts: a write of the same
 
 sqlx-cli writes the metadata in `.sqlx/` that the library reads, so both keep one version: `justfile:21` and `.github/workflows/ci.yml:71`. Everyone runs `just setup` again, as `README.md:30` says.
 
-`CONTRIBUTING.md` and ADR-0030 ask for an audit of the lock file sqlx-cli was published with. `cargo deny check` on the lock of 0.9.1, done on 2026-12-20, finds this in what our features build:
+`CONTRIBUTING.md` and ADR-0030 ask for an audit of the lock file sqlx-cli was published with. The audit of the lock of 0.9.1 was done on 2026-12-20 with `cargo deny check`, under our `deny.toml`. That file turns every feature on, so the report covers the whole lock; `cargo tree` with the features we install (`postgres`, `sqlx-toml`) tells which crates we build. Of those, it names:
 
 | Finding | Crate | Why it is accepted |
 | --- | --- | --- |
 | RUSTSEC-2026-0385, a timing flaw | `ctutils` 0.4.3 | Accepted already for 0.9.0: it connects to the throwaway database and the local one alone |
-| RUSTSEC-2026-0592, a stack overflow in `Url::origin()` | `url` 2.5.8 | The only URL it reads is the one our recipes hand it. The binaries take 2.5.9, which has the fix |
+| RUSTSEC-2026-0592, a stack overflow in `Url::origin()` | `url` 2.5.8 | Neither sqlx-cli nor the sqlx crates it builds on for Postgres call that function. The binaries take 2.5.9, which has the fix |
 | RUSTSEC-2026-0649, -0650 and -0659, in reading JSON | `serde_json` 1.0.154 | It reads cargo's output and `.sqlx/`. The worst a pull request can do is fail its own check. The binaries take 1.0.157, which has the fixes |
 | RUSTSEC-2026-0486, unsound | `rustix` 1.1.5 | In the functions for extended attributes; it comes in to read the terminal's size |
 | Unmaintained | `backoff`, `instant`, `chrono` | The first two accepted already for 0.9.0; `chrono` names the migration files |
 | Yanked | `pin-project-lite` 0.2.17, `serde`, `serde_core` and `serde_derive` 1.0.229 | No advisory names them |
 
-The lock also holds `rsa`, `libsqlite3-sys` and `crypto-bigint` with advisories, and `webpki-roots` under a licence our list refuses. Postgres support alone builds none of them.
+The lock also holds `rsa`, `libsqlite3-sys` and `crypto-bigint` with advisories, and `webpki-roots` under a licence our list refuses. Our features build none of them. The sources pass. The bans fail, as they must: they forbid sqlx outside the Postgres adapter, a rule for our workspace and not for a tool.
 
 - Not chosen: leaving sqlx-cli at 0.9.0. Its own lock has accepted advisories too, and two versions would write and read the same metadata.
 
@@ -95,7 +95,7 @@ The lock also holds `rsa`, `libsqlite3-sys` and `crypto-bigint` with advisories,
 
 ### 3.4 `PGHOSTADDR` is refused (**Call**)
 
-From 0.9.1, sqlx reads the variable `PGHOSTADDR` and connects to that address in place of the host the URL names, with no way to clear it. ADR-0030 wants the URL alone to say where the database is. It matters most for `barras-api seed` and `reset`, whose guard approves the host it reads in the URL (`guard.rs:49`); `reset` drops a database. Today a second check, which asks the server itself whether it is the local one, still stands behind it.
+sqlx 0.9.0 reads the variable `PGHOSTADDR` as a default for the host, which the host of our URLs always replaces. 0.9.1 keeps it apart and connects to it in place of the host the URL names, with no way to clear it. It is the only such change: the calls that read the environment name the same variables in both versions of `sqlx`, `sqlx-core`, `sqlx-postgres` and the two macro crates, compared in their sources, and the defaults built from the other `PG*` variables are the same. ADR-0030 wants the URL alone to say where the database is. It matters most for `barras-api seed` and `reset`, whose guard approves the host it reads in the URL (`guard.rs:49`); `reset` drops a database. Today a second check, which asks the server itself whether it is the local one, still stands behind it.
 
 - `DatabaseUrl::parse` refuses every URL while sqlx takes an address from the environment, with a new `UrlProblem` whose sentence names `PGHOSTADDR` and never its value. Every way to a database goes through it: both binaries, `migrate`, `seed` and `reset`.
 - It asks sqlx, not the environment: it builds options from a fixed, harmless URL and looks for `hostaddr` in the URL sqlx writes back. So only `barras-bootstrap` goes on reading the environment (ADR-0016), and the check sees exactly what sqlx would use. A value that is empty or not an address, which sqlx ignores, is ignored here too.
@@ -164,5 +164,5 @@ No new ADR: the Decisions of ADR-0007, ADR-0030 and ADR-0036 stand. ADR-0030 gai
 ## 10. Risks
 
 - **A month-old release.** 0.9.1 could bring a fault of its own. The whole integration suite passed on it, and going back is one commit, after which the new test fails and says why.
-- **A variable sqlx starts to read in a later version.** The check of 3.4 knows `hostaddr` alone. Each change of sqlx's version reads its changelog for new `PG*` variables; the pointer in ADR-0030 says so.
+- **A variable that a later version of sqlx starts to read, or reads in another way.** The check of 3.4 knows `hostaddr` alone. Each change of sqlx's version compares how the two versions use the environment, as 3.4 did; the pointer in ADR-0030 says so.
 - **The check leans on how sqlx writes its options back as a URL.** If a later version stops writing `hostaddr`, the process tests of section 4 fail.
