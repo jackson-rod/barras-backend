@@ -5,6 +5,7 @@ mod base64url;
 pub mod ceremony;
 pub mod code;
 pub mod consent;
+pub mod deletion;
 pub mod device_name;
 pub mod digests;
 pub mod email_address;

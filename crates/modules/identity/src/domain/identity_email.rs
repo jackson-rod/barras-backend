@@ -13,6 +13,8 @@ use super::email_address::EmailAddress;
 pub enum EmailKind {
     SignInCode,
     PasskeyAdded,
+    DeletionWarning,
+    DeletionCompleted,
 }
 
 impl EmailKind {
@@ -20,12 +22,14 @@ impl EmailKind {
         match self {
             Self::SignInCode => "sign_in_code",
             Self::PasskeyAdded => "passkey_added",
+            Self::DeletionWarning => "deletion_warning",
+            Self::DeletionCompleted => "deletion_completed",
         }
     }
 }
 
 /// An email to one person, in Spanish. `Debug` shows its kind alone: its text can hold a code,
-/// and its address is personal data.
+/// and its address, which the text can name too, is personal data.
 #[derive(Clone, PartialEq, Eq)]
 pub struct IdentityEmail {
     to: EmailAddress,
@@ -71,6 +75,47 @@ impl IdentityEmail {
             to,
             kind: EmailKind::PasskeyAdded,
             subject: "Se agregó una passkey a tu cuenta de Barras",
+            text,
+        }
+    }
+
+    /// The warning that the person's account goes at `due_at`, the time `deletion::warned_due`
+    /// gives. The job sends it before the deletion, so that an owner whose account a thief asked
+    /// to delete can still keep it (ADR-0045).
+    pub fn deletion_warning(to: EmailAddress, due_at: OffsetDateTime) -> Self {
+        let text = format!(
+            "Hola:\n\n\
+             Pediste borrar tu cuenta de Barras. La borraremos el {moment}, hora de Colombia, \
+             con todos sus datos.\n\n\
+             Si cambias de opinión, entra a Barras antes de esa fecha y elige conservar tu \
+             cuenta.\n\n\
+             Si no lo pediste tú, entra a Barras y conserva tu cuenta.\n",
+            moment = moment_in_bogota(due_at),
+        );
+        Self {
+            to,
+            kind: EmailKind::DeletionWarning,
+            subject: "Tu cuenta de Barras se borrará",
+            text,
+        }
+    }
+
+    /// The last email, once the account is gone. It names the address the account had, Apple's
+    /// relay included, since the proof kept of the person's consents is found by that address
+    /// alone (BAR-97 spec §3.12).
+    pub fn deletion_completed(to: EmailAddress) -> Self {
+        let text = format!(
+            "Hola:\n\n\
+             Borramos tu cuenta de Barras, la de {address}, con todos sus datos.\n\n\
+             Solo guardamos la prueba de los consentimientos que aceptaste, como pide la ley. \
+             La encontramos por esta dirección de correo.\n\n\
+             Si quieres volver, puedes crear una cuenta nueva cuando quieras.\n",
+            address = to.as_str(),
+        );
+        Self {
+            to,
+            kind: EmailKind::DeletionCompleted,
+            subject: "Borramos tu cuenta de Barras",
             text,
         }
     }
@@ -262,9 +307,53 @@ mod tests {
     }
 
     #[test]
+    fn a_deletion_s_warning_says_when_it_goes_and_how_to_keep_the_account() {
+        // 03:30 UTC on the 21st is still the 20th in Bogotá.
+        let email = IdentityEmail::deletion_warning(address(), datetime!(2026-12-21 03:30 UTC));
+        assert_eq!(email.to().as_str(), "ana@example.com");
+        assert_eq!(email.subject(), "Tu cuenta de Barras se borrará");
+        assert_eq!(
+            email.text(),
+            concat!(
+                "Hola:\n\n",
+                "Pediste borrar tu cuenta de Barras. La borraremos el 20 de diciembre de 2026 ",
+                "a las 22:30, hora de Colombia, con todos sus datos.\n\n",
+                "Si cambias de opinión, entra a Barras antes de esa fecha ",
+                "y elige conservar tu cuenta.\n\n",
+                "Si no lo pediste tú, entra a Barras y conserva tu cuenta.\n",
+            )
+        );
+    }
+
+    #[test]
+    fn a_deletion_s_last_email_names_the_address_the_account_had() {
+        let email = IdentityEmail::deletion_completed(address());
+        assert_eq!(email.to().as_str(), "ana@example.com");
+        assert_eq!(email.subject(), "Borramos tu cuenta de Barras");
+        assert_eq!(
+            email.text(),
+            concat!(
+                "Hola:\n\n",
+                "Borramos tu cuenta de Barras, la de ana@example.com, con todos sus datos.\n\n",
+                "Solo guardamos la prueba de los consentimientos que aceptaste, como pide la ley. ",
+                "La encontramos por esta dirección de correo.\n\n",
+                "Si quieres volver, puedes crear una cuenta nueva cuando quieras.\n",
+            )
+        );
+    }
+
+    #[test]
     fn debug_shows_the_kind_and_neither_the_code_nor_the_address() {
         let added = IdentityEmail::passkey_added(address(), datetime!(2026-12-20 20:04 UTC));
-        for (email, kind) in [(code_email(), "SignInCode"), (added, "PasskeyAdded")] {
+        let warning = IdentityEmail::deletion_warning(address(), datetime!(2026-12-21 03:30 UTC));
+        let completed = IdentityEmail::deletion_completed(address());
+        let cases = [
+            (code_email(), "SignInCode"),
+            (added, "PasskeyAdded"),
+            (warning, "DeletionWarning"),
+            (completed, "DeletionCompleted"),
+        ];
+        for (email, kind) in cases {
             let shown = format!("{email:?}");
             assert!(shown.contains(kind), "{shown}");
             assert!(
@@ -277,7 +366,11 @@ mod tests {
     #[test]
     fn each_kind_has_the_code_the_log_shows() {
         let added = IdentityEmail::passkey_added(address(), datetime!(2026-12-20 20:04 UTC));
+        let warning = IdentityEmail::deletion_warning(address(), datetime!(2026-12-21 03:30 UTC));
+        let completed = IdentityEmail::deletion_completed(address());
         assert_eq!(code_email().kind().code(), "sign_in_code");
         assert_eq!(added.kind().code(), "passkey_added");
+        assert_eq!(warning.kind().code(), "deletion_warning");
+        assert_eq!(completed.kind().code(), "deletion_completed");
     }
 }
