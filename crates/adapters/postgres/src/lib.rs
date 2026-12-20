@@ -34,7 +34,6 @@ mod pools;
 mod reset;
 mod seed;
 mod settings;
-mod transaction;
 mod unavailable;
 
 pub use capital::{
