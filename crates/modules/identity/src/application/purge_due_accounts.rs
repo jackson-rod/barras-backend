@@ -45,8 +45,9 @@ pub struct PurgeDueAccountsInput<'a> {
 }
 
 /// How many accounts each step reached, and how each went. `deleted_unwarned` counts those of
-/// `deleted` that went at the end of their 7 days without a warning; `not_due` counts those
-/// warned in this run too, which it passes over.
+/// `deleted` that went at the end of their 7 days without a warning; `not_due` counts too each
+/// deletion not warned that the run passes over, since it tried to warn it and the email left, or
+/// never reached it.
 #[derive(Debug, Default)]
 pub struct PurgeReport {
     pub warned: usize,
@@ -74,15 +75,17 @@ impl PurgeDueAccounts {
             clock: &*self.clock,
         };
         let mut report = PurgeReport::default();
-        // Whom this run warned, their mark made or not: none of them goes in the same run, so
-        // that no warning's 24 hours are taken back minutes after it left.
-        let mut warned = HashSet::new();
+        // Whose warning this run could not send. A deletion not warned goes at the end of its
+        // 7 days only when the same run tried to warn it and failed, so that a warning that left,
+        // its mark made or not, is never followed by its deletion before the 24 hours it named,
+        // and one the run never reached waits for a later run.
+        let mut unsent = HashSet::new();
         if self
-            .warn(&run, &mut warned, &mut report)
+            .warn(&run, &mut unsent, &mut report)
             .await?
             .is_continue()
         {
-            self.delete(&run, &warned, &mut report).await?;
+            self.delete(&run, &unsent, &mut report).await?;
         }
         Ok(report)
     }
@@ -90,7 +93,7 @@ impl PurgeDueAccounts {
     async fn warn(
         &self,
         run: &Run<'_>,
-        warned: &mut HashSet<UserId>,
+        unsent: &mut HashSet<UserId>,
         report: &mut PurgeReport,
     ) -> Result<ControlFlow<()>, IdentityError> {
         let mut after = None;
@@ -98,7 +101,7 @@ impl PurgeDueAccounts {
             let page = self.deletions.unwarned(after, PAGE).await?;
             for unwarned in &page {
                 match run.next(WARNINGS_TIME) {
-                    Next::Account(now) => self.warn_one(unwarned, now, warned, report).await,
+                    Next::Account(now) => self.warn_one(unwarned, now, unsent, report).await,
                     Next::EndStep => return Ok(ControlFlow::Continue(())),
                     Next::EndRun => return Ok(ControlFlow::Break(())),
                 }
@@ -116,16 +119,16 @@ impl PurgeDueAccounts {
         &self,
         unwarned: &UnwarnedDeletion,
         now: OffsetDateTime,
-        warned: &mut HashSet<UserId>,
+        unsent: &mut HashSet<UserId>,
         report: &mut PurgeReport,
     ) {
         let new_due_at = deletion::warned_due(unwarned.due_at, now);
         let email = IdentityEmail::deletion_warning(unwarned.address.clone(), new_due_at);
         if self.mailer.send(email).await.is_err() {
+            unsent.insert(unwarned.user);
             report.not_warned += 1;
             return;
         }
-        warned.insert(unwarned.user);
         let mark = Warned {
             user: unwarned.user,
             requested_at: unwarned.requested_at,
@@ -143,7 +146,7 @@ impl PurgeDueAccounts {
     async fn delete(
         &self,
         run: &Run<'_>,
-        warned: &HashSet<UserId>,
+        unsent: &HashSet<UserId>,
         report: &mut PurgeReport,
     ) -> Result<(), IdentityError> {
         let mut after = None;
@@ -151,7 +154,9 @@ impl PurgeDueAccounts {
             let page = self.deletions.due(self.clock.now(), after, PAGE).await?;
             for due in &page {
                 match run.next(DELETIONS_TIME) {
-                    Next::Account(_) if warned.contains(&due.user) => report.not_due += 1,
+                    Next::Account(_) if !due.warned && !unsent.contains(&due.user) => {
+                        report.not_due += 1;
+                    }
                     Next::Account(now) => self.delete_one(due, now, report).await,
                     Next::EndStep | Next::EndRun => return Ok(()),
                 }
@@ -657,7 +662,27 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_deletion_warned_in_a_run_is_not_deleted_in_it_even_when_its_mark_fails() {
+    async fn an_unwarned_deletion_past_its_7_days_goes_when_its_warning_failed_in_the_run() {
+        let fakes = Fakes::default();
+        let asked_at = fakes.clock.now();
+        let ana = ask(&fakes, "ana", DeletionTiming::In24Hours).await;
+        fakes.clock.set(asked_at + UNWARNED_GRACE);
+        fakes.deletion_mailer.refuse(&address("ana"));
+
+        let deleted_unwarned = report(|r| {
+            r.not_warned = 1;
+            r.deleted = 1;
+            r.deleted_unwarned = 1;
+            r.last_emails_failed = 1;
+        });
+        assert_eq!(run(&fakes).await, Ok(deleted_unwarned));
+
+        assert_eq!(pending(&fakes, ana), None);
+        assert_eq!(deleted(&fakes), vec![ana]);
+    }
+
+    #[tokio::test]
+    async fn an_unwarned_deletion_whose_warning_left_waits_even_when_its_mark_fails() {
         let fakes = Fakes::default();
         let asked_at = fakes.clock.now();
         let ana = ask(&fakes, "ana", DeletionTiming::In24Hours).await;
@@ -677,6 +702,28 @@ mod tests {
         assert_eq!(sent, vec![warning("ana", promised)], "no last email");
         assert_eq!(pending(&fakes, ana).unwrap().warned_at, None);
         assert_eq!(deleted(&fakes), vec![]);
+    }
+
+    #[tokio::test]
+    async fn an_unwarned_deletion_the_warnings_did_not_reach_waits_for_a_later_run() {
+        let fakes = Fakes::default();
+        people(&fakes, 4, DeletionTiming::In30Days).await;
+        let asked_at = fakes.clock.now();
+        let ana = ask(&fakes, "ana", DeletionTiming::In24Hours).await;
+        fakes.clock.set(asked_at + UNWARNED_GRACE);
+        fakes.deletion_mailer.take(Duration::minutes(1));
+
+        let left = report(|r| {
+            r.warned = 4;
+            r.not_due = 1;
+        });
+        assert_eq!(run(&fakes).await, Ok(left));
+
+        assert_eq!(pending(&fakes, ana).unwrap().warned_at, None);
+        assert_eq!(deleted(&fakes), vec![]);
+        let to_ana = fakes.deletion_mailer.sent();
+        let to_ana = to_ana.iter().filter(|email| *email.to() == address("ana"));
+        assert_eq!(to_ana.count(), 0, "neither a warning nor a last email");
     }
 
     /// The user whose write the fake failed behind `error`.

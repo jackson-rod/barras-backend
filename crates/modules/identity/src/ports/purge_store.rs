@@ -60,6 +60,8 @@ pub struct Warned {
 pub struct DueDeletion {
     pub user: UserId,
     pub due_at: OffsetDateTime,
+    /// Whether its warning is marked: `warned_at` is set.
+    pub warned: bool,
 }
 
 /// What became of a purge.

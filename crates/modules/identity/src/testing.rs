@@ -1021,6 +1021,7 @@ impl PurgeStore for FakeDatabase {
             .map(|(user, (pending, _))| DueDeletion {
                 user: *user,
                 due_at: pending.due_at,
+                warned: pending.warned_at.is_some(),
             })
             .collect();
         let key = |deletion: &DueDeletion| (deletion.due_at, deletion.user);
