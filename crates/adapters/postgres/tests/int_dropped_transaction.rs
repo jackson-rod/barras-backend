@@ -76,6 +76,7 @@ async fn a_write_dropped_wherever_it_waits_never_takes_the_next_one_with_it() {
             break;
         }
     }
-    // The opening, the three statements and the `COMMIT` each wait at least once.
-    assert!(waits > 5, "the write finished at wait {waits}");
+    // Nine round trips, each with a wait at least: the pool's check of the connection, the
+    // `BEGIN`, two for each of the three statements, prepared and then run, and the `COMMIT`.
+    assert!(waits > 9, "the write finished at wait {waits}");
 }

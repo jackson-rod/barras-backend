@@ -195,7 +195,7 @@ impl PostgresContainer {
 
     /// [`url`](Self::url), through a relay on the test's own thread, for a test that counts the
     /// waits of a call, as with [`dropped_at_wait`](crate::dropped_at_wait). Straight to the
-    /// container, an answer can be there before the driver asks for it, and a round trip then has
+    /// container, an answer can be there before the driver reads it, and a round trip then has
     /// no wait: on a machine short of CPU, often. Through the relay each round trip waits at least
     /// once; how many times more still varies.
     ///

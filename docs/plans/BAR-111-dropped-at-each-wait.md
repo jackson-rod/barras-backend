@@ -13,9 +13,9 @@ The spec, this plan and the row of the work plan.
 3. `PostgresContainer::same_thread_url()`. tokio's `rt` joins the testkit's dependencies, and `rt-multi-thread` its dev-dependencies, for the runtime that is refused.
 4. `docs/standards/testing.md` and `CLAUDE.md`.
 
-## Task 3: the two tests go through it (spec 1)
+## Task 3: the two tests go through it (spec 3.1, 3.2)
 
-`int_dashboard.rs` and `int_dropped_transaction.rs` build the pools of the dropped calls from `same_thread_url()`. Nothing else in them changes.
+`int_dashboard.rs` and `int_dropped_transaction.rs` build the pools of the dropped calls from `same_thread_url()`. Home's test takes a new pool for each wait, its connection opened first, as the write's does. Each bound counts every round trip of its call (spec 3.2).
 
 ## Task 4: close
 

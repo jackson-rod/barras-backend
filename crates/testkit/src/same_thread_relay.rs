@@ -22,7 +22,8 @@ pub(crate) async fn same_thread_relay(target: u16) -> u16 {
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
     let port = listener.local_addr().unwrap().port();
     tokio::spawn(async move {
-        while let Ok((near, _)) = listener.accept().await {
+        loop {
+            let (near, _) = listener.accept().await.unwrap();
             // A connection that fails closes both its ends, which the test's client reports.
             tokio::spawn(relay(near, target));
         }
