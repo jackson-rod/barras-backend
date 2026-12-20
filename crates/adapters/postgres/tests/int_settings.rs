@@ -1,6 +1,7 @@
 //! What settings keeps in Postgres, against a real one in a container of each test's own: the
 //! currencies, equal to the list in code; a person's settings, read before any write, written one
-//! setting at a time at the times given, and the tours they have seen, each held once; their
+//! setting at a time at the times given, each period of Home read back as written, and the tours
+//! they have seen, each held once; their
 //! onboarding, each step's answer read back, its progress only ever moving up, under a lock that
 //! two saves at once wait for, and its first finish kept; the CHECKs, equal to the catalogs in
 //! code and to the rules of the domain's types; the rows gone with their account; and every
@@ -20,6 +21,7 @@ use barras_settings::domain::crypto::Crypto;
 use barras_settings::domain::expense_kind::ExpenseKind;
 use barras_settings::domain::fixed_expenses::FixedExpenses;
 use barras_settings::domain::goal::Goal;
+use barras_settings::domain::home_period::HomePeriod;
 use barras_settings::domain::income::Income;
 use barras_settings::domain::language::Language;
 use barras_settings::domain::onboarding::Onboarding;
@@ -269,18 +271,24 @@ async fn each_setting_written_leaves_the_other_as_it_was() {
         .await
         .unwrap();
 
-    let with_both = stored
+    stored
         .settings
         .set_display_currency(user, Some(Currency::EUR), at(0))
+        .await
+        .unwrap();
+    let with_all = stored
+        .settings
+        .set_home_period(user, Some(HomePeriod::SevenDays), at(0))
         .await
         .unwrap();
     let expected = Settings {
         display_currency: Some(Currency::EUR),
         language: Some(Language::En),
+        home_period: Some(HomePeriod::SevenDays),
         tours_seen: vec![Tour::News],
         ..Settings::new_person()
     };
-    assert_eq!(with_both, expected);
+    assert_eq!(with_all, expected);
     assert_eq!(stored.settings.read(user).await.unwrap(), expected);
 
     let without_language = stored
@@ -303,21 +311,43 @@ async fn each_setting_written_leaves_the_other_as_it_was() {
     assert_eq!(
         without_currency,
         Settings {
+            home_period: Some(HomePeriod::SevenDays),
             tours_seen: vec![Tour::News],
             ..Settings::new_person()
         }
     );
-    assert_eq!(stored.settings.read(user).await.unwrap(), without_currency);
+    let without_period = stored
+        .settings
+        .set_home_period(user, None, at(0))
+        .await
+        .unwrap();
+    assert_eq!(
+        without_period,
+        Settings {
+            tours_seen: vec![Tour::News],
+            ..Settings::new_person()
+        }
+    );
+    assert_eq!(stored.settings.read(user).await.unwrap(), without_period);
 }
 
 #[tokio::test]
 async fn a_person_s_first_write_makes_their_row_with_nothing_else_set() {
     let stored = Stored::start().await;
-    let (by_currency, by_tour) = (stored.user(1).await, stored.user(2).await);
+    let (by_currency, by_tour, by_period) = (
+        stored.user(1).await,
+        stored.user(2).await,
+        stored.user(3).await,
+    );
 
     let currency = stored
         .settings
         .set_display_currency(by_currency, Some(Currency::COP), at(0))
+        .await
+        .unwrap();
+    let period = stored
+        .settings
+        .set_home_period(by_period, Some(HomePeriod::ThirtyDays), at(0))
         .await
         .unwrap();
     stored
@@ -334,6 +364,13 @@ async fn a_person_s_first_write_makes_their_row_with_nothing_else_set() {
         }
     );
     assert_eq!(
+        period,
+        Settings {
+            home_period: Some(HomePeriod::ThirtyDays),
+            ..Settings::new_person()
+        }
+    );
+    assert_eq!(
         stored.settings.read(by_tour).await.unwrap(),
         Settings {
             tours_seen: vec![Tour::Home],
@@ -345,10 +382,11 @@ async fn a_person_s_first_write_makes_their_row_with_nothing_else_set() {
 #[tokio::test]
 async fn a_first_write_stores_both_times_given_and_a_later_one_moves_the_last_change_alone() {
     let stored = Stored::start().await;
-    let (by_currency, by_language, by_tour) = (
+    let (by_currency, by_language, by_tour, by_period) = (
         stored.user(1).await,
         stored.user(2).await,
         stored.user(3).await,
+        stored.user(4).await,
     );
     let settings = &stored.settings;
 
@@ -365,9 +403,14 @@ async fn a_first_write_stores_both_times_given_and_a_later_one_moves_the_last_ch
         .mark_tour_seen(by_tour, Tour::Home, at(2))
         .await
         .unwrap();
+    settings
+        .set_home_period(by_period, Some(HomePeriod::SevenDays), at(3))
+        .await
+        .unwrap();
     assert_eq!(stored.times(by_currency).await, (at(0), at(0)));
     assert_eq!(stored.times(by_language).await, (at(1), at(1)));
     assert_eq!(stored.times(by_tour).await, (at(2), at(2)));
+    assert_eq!(stored.times(by_period).await, (at(3), at(3)));
 
     settings
         .set_display_currency(by_currency, None, at(10))
@@ -381,9 +424,14 @@ async fn a_first_write_stores_both_times_given_and_a_later_one_moves_the_last_ch
         .mark_tour_seen(by_tour, Tour::News, at(12))
         .await
         .unwrap();
+    settings
+        .set_home_period(by_period, None, at(13))
+        .await
+        .unwrap();
     assert_eq!(stored.times(by_currency).await, (at(0), at(10)));
     assert_eq!(stored.times(by_language).await, (at(1), at(11)));
     assert_eq!(stored.times(by_tour).await, (at(2), at(12)));
+    assert_eq!(stored.times(by_period).await, (at(3), at(13)));
 
     // A tour held already changes nothing, the time of the last change included.
     settings
@@ -446,6 +494,43 @@ async fn every_code_of_language_passes_its_check_and_one_outside_it_is_refused()
             refused_by("user_settings_language_check"),
             "{outside:?}"
         );
+    }
+}
+
+#[tokio::test]
+async fn every_code_of_home_period_passes_its_check_and_one_outside_it_is_refused() {
+    let stored = Stored::start().await;
+    let user = stored.user(1).await;
+    stored.row(user).await;
+    let statement = "UPDATE barras.user_settings SET home_period = $1 WHERE user_id = $2";
+
+    for period in HomePeriod::ALL {
+        let code = period.code();
+        assert_eq!(stored.write(statement, code, user).await, None, "{code}");
+    }
+    for outside in ["one_year", "ONE_DAY", ""] {
+        assert_eq!(
+            stored.write(statement, outside, user).await,
+            refused_by("user_settings_home_period_check"),
+            "{outside:?}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn every_period_of_home_is_read_back_as_written() {
+    let stored = Stored::start().await;
+    let user = stored.user(1).await;
+
+    for period in HomePeriod::ALL {
+        let written = stored
+            .settings
+            .set_home_period(user, Some(*period), at(0))
+            .await
+            .unwrap();
+        let read = stored.settings.read(user).await.unwrap();
+        assert_eq!(written.home_period, Some(*period));
+        assert_eq!(read.home_period, Some(*period));
     }
 }
 
@@ -675,8 +760,13 @@ async fn a_row_its_types_refuse_answers_an_outage() {
         .set_language(user, Some(Language::Es), at(0))
         .await
         .unwrap_err();
+    let period = stored
+        .settings
+        .set_home_period(user, Some(HomePeriod::SevenDays), at(0))
+        .await
+        .unwrap_err();
 
-    for error in [read, language] {
+    for error in [read, language, period] {
         assert_eq!(error.code(), "SETTINGS_UNAVAILABLE");
         let cause = std::error::Error::source(&error).map(ToString::to_string);
         assert_eq!(
@@ -702,10 +792,11 @@ async fn a_database_out_of_reach_is_an_outage_for_every_method() {
     let onboarding = OnboardingRepository::new(&pools);
     let user = UserId::from_uuid(Uuid::from_u128(1));
 
-    let (read, currency, language, tour) = tokio::join!(
+    let (read, currency, language, period, tour) = tokio::join!(
         settings.read(user),
         settings.set_display_currency(user, Some(Currency::USD), at(0)),
         settings.set_language(user, Some(Language::En), at(0)),
+        settings.set_home_period(user, Some(HomePeriod::OneDay), at(0)),
         settings.mark_tour_seen(user, Tour::Home, at(0)),
     );
     let (read_onboarding, step, named, completed) = tokio::join!(
@@ -719,13 +810,14 @@ async fn a_database_out_of_reach_is_an_outage_for_every_method() {
         read.unwrap_err().code(),
         currency.unwrap_err().code(),
         language.unwrap_err().code(),
+        period.unwrap_err().code(),
         tour.unwrap_err().code(),
         read_onboarding.unwrap_err().code(),
         step.unwrap_err().code(),
         named.unwrap_err().code(),
         completed.unwrap_err().code(),
     ];
-    assert_eq!(codes, ["SETTINGS_UNAVAILABLE"; 8]);
+    assert_eq!(codes, ["SETTINGS_UNAVAILABLE"; 9]);
 }
 
 fn picks<T: PartialEq>(items: Vec<T>) -> Picks<T> {

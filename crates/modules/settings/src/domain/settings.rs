@@ -1,9 +1,10 @@
-//! `Settings`: a person's display currency, language, tours seen and onboarding progress
-//! (BAR-96 spec §3.7; BAR-19 plan S6).
+//! `Settings`: a person's display currency, language, Home's period, tours seen and onboarding
+//! progress (BAR-96 spec §3.7; BAR-19 plan S6; BAR-97 spec §3.13).
 
 use barras_kernel::Currency;
 
 use super::currencies::DEFAULT_DISPLAY_CURRENCY;
+use super::home_period::HomePeriod;
 use super::language::Language;
 use super::progress::Progress;
 use super::tour::Tour;
@@ -13,6 +14,7 @@ use super::tour::Tour;
 pub struct Settings {
     pub display_currency: Option<Currency>,
     pub language: Option<Language>,
+    pub home_period: Option<HomePeriod>,
     /// In the order the tours were marked seen.
     pub tours_seen: Vec<Tour>,
     pub progress: Progress,
@@ -24,6 +26,7 @@ impl Settings {
         Self {
             display_currency: None,
             language: None,
+            home_period: None,
             tours_seen: Vec::new(),
             progress: Progress::not_started(),
         }
@@ -32,6 +35,11 @@ impl Settings {
     /// The currency the app shows money in: the person's, or USD until they pick one.
     pub fn display_currency_in_force(&self) -> Currency {
         self.display_currency.unwrap_or(DEFAULT_DISPLAY_CURRENCY)
+    }
+
+    /// The period of Home's change: the person's, or one day until they pick one.
+    pub fn home_period_in_force(&self) -> HomePeriod {
+        self.home_period.unwrap_or(HomePeriod::OneDay)
     }
 }
 
@@ -44,8 +52,17 @@ mod tests {
         let settings = Settings::new_person();
         assert_eq!(settings.display_currency, None);
         assert_eq!(settings.language, None);
+        assert_eq!(settings.home_period, None);
         assert!(settings.tours_seen.is_empty());
         assert_eq!(settings.progress, Progress::not_started());
+    }
+
+    #[test]
+    fn the_period_in_force_is_one_day_until_one_is_set() {
+        let mut settings = Settings::new_person();
+        assert_eq!(settings.home_period_in_force(), HomePeriod::OneDay);
+        settings.home_period = Some(HomePeriod::ThirtyDays);
+        assert_eq!(settings.home_period_in_force(), HomePeriod::ThirtyDays);
     }
 
     #[test]

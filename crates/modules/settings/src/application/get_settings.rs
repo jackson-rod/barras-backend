@@ -27,7 +27,8 @@ mod tests {
     use super::*;
 
     use crate::application::tests::{assert_unavailable, named};
-    use crate::application::{MarkTourSeenInput, SetLanguageInput};
+    use crate::application::{MarkTourSeenInput, SetHomePeriodInput, SetLanguageInput};
+    use crate::domain::home_period::HomePeriod;
     use crate::domain::language::Language;
     use crate::domain::progress::Progress;
     use crate::domain::tour::Tour;
@@ -45,6 +46,7 @@ mod tests {
 
         assert_eq!(settings, Settings::new_person());
         assert_eq!(settings.display_currency_in_force(), Currency::USD);
+        assert_eq!(settings.home_period_in_force(), HomePeriod::OneDay);
     }
 
     #[tokio::test]
@@ -56,6 +58,11 @@ mod tests {
             language: Some(Language::En),
         };
         fakes.set_language().execute(language).await.unwrap();
+        let period = SetHomePeriodInput {
+            user,
+            period: Some(HomePeriod::SevenDays),
+        };
+        fakes.set_home_period().execute(period).await.unwrap();
         let tour = MarkTourSeenInput {
             user,
             tour: Tour::Markets,
@@ -69,6 +76,7 @@ mod tests {
             Settings {
                 display_currency: None,
                 language: Some(Language::En),
+                home_period: Some(HomePeriod::SevenDays),
                 tours_seen: vec![Tour::Markets],
                 progress: Progress::new(1, None).unwrap(),
             }

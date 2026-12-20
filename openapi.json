@@ -1554,6 +1554,13 @@
             },
             "type": "array"
           },
+          "homePeriods": {
+            "description": "The periods over which Home shows the change of the person's capital.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "institutions": {
             "items": {
               "$ref": "#/components/schemas/OptionInstitution"
@@ -1592,6 +1599,7 @@
           "budgetPlans",
           "goals",
           "languages",
+          "homePeriods",
           "tours"
         ],
         "type": "object"
@@ -2095,6 +2103,10 @@
             "pattern": "^[A-Z]{3}$",
             "type": "string"
           },
+          "homePeriod": {
+            "description": "A code of `homePeriods` in `GET /api/v1/options`: the person's, or `one_day` when they\nchose none.",
+            "type": "string"
+          },
           "language": {
             "description": "A code of `languages` in `GET /api/v1/options`; `null` follows the phone's language.",
             "type": [
@@ -2115,6 +2127,7 @@
         },
         "required": [
           "displayCurrency",
+          "homePeriod",
           "toursSeen",
           "onboarding"
         ],
@@ -2127,6 +2140,20 @@
           "displayCurrency": {
             "description": "A code of `currencies` in `GET /api/v1/options`.",
             "pattern": "^[A-Z]{3}$",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "SettingsHomePeriod": {
+        "additionalProperties": false,
+        "description": "Home's period; `null` or left out goes back to one day.",
+        "properties": {
+          "homePeriod": {
+            "description": "A code of `homePeriods` in `GET /api/v1/options`.",
             "type": [
               "string",
               "null"
@@ -3110,6 +3137,13 @@
                 },
                 "type": "array"
               },
+              "homePeriods": {
+                "description": "The periods over which Home shows the change of the person's capital.",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
               "institutions": {
                 "items": {
                   "$ref": "#/components/schemas/OptionInstitution"
@@ -3148,6 +3182,7 @@
               "budgetPlans",
               "goals",
               "languages",
+              "homePeriods",
               "tours"
             ],
             "type": "object"
@@ -3338,6 +3373,10 @@
                 "pattern": "^[A-Z]{3}$",
                 "type": "string"
               },
+              "homePeriod": {
+                "description": "A code of `homePeriods` in `GET /api/v1/options`: the person's, or `one_day` when they\nchose none.",
+                "type": "string"
+              },
               "language": {
                 "description": "A code of `languages` in `GET /api/v1/options`; `null` follows the phone's language.",
                 "type": [
@@ -3358,6 +3397,7 @@
             },
             "required": [
               "displayCurrency",
+              "homePeriod",
               "toursSeen",
               "onboarding"
             ],
@@ -7146,6 +7186,86 @@
           }
         },
         "summary": "Sets the currency the app shows amounts in.",
+        "tags": [
+          "settings"
+        ],
+        "x-error-codes": [
+          "PERMISSION_DENIED",
+          "SETTINGS_UNAVAILABLE",
+          "TOKEN_EXPIRED",
+          "UNAUTHENTICATED",
+          "VALIDATION_FAILED"
+        ],
+        "x-permission": "settings:write",
+        "x-plan-feature": "none"
+      }
+    },
+    "/api/v1/settings/home-period": {
+      "put": {
+        "operationId": "set_home_period",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SettingsHomePeriod"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuccessEnvelope_Settings"
+                }
+              }
+            },
+            "description": "The settings, with Home's period set"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The access token is missing, not valid or expired"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The user's role or plan does not allow this"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`VALIDATION_FAILED`: the period is not offered"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`SETTINGS_UNAVAILABLE`: try again later"
+          }
+        },
+        "summary": "Sets the period over which Home shows the change of the person's capital.",
         "tags": [
           "settings"
         ],

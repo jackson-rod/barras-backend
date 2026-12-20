@@ -7,6 +7,7 @@ pub mod errors;
 pub mod expense_kind;
 pub mod fixed_expenses;
 pub mod goal;
+pub mod home_period;
 pub mod income;
 pub mod language;
 pub mod onboarding;

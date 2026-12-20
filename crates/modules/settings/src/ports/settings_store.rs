@@ -5,6 +5,7 @@ use barras_kernel::{Currency, UserId};
 use time::OffsetDateTime;
 
 use crate::domain::errors::SettingsError;
+use crate::domain::home_period::HomePeriod;
 use crate::domain::language::Language;
 use crate::domain::settings::Settings;
 use crate::domain::tour::Tour;
@@ -31,6 +32,14 @@ pub trait SettingsStore: Send + Sync {
         &self,
         user: UserId,
         language: Option<Language>,
+        now: OffsetDateTime,
+    ) -> Result<Settings, SettingsError>;
+
+    /// Sets Home's period, or clears it with `None`, and answers the settings.
+    async fn set_home_period(
+        &self,
+        user: UserId,
+        period: Option<HomePeriod>,
         now: OffsetDateTime,
     ) -> Result<Settings, SettingsError>;
 

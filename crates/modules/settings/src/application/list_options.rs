@@ -1,5 +1,5 @@
 //! `ListOptions`: every list a person picks from, for onboarding and the menu (BAR-96 spec §3.6,
-//! §3.14; BAR-19 plan S7, S11).
+//! §3.14; BAR-19 plan S7, S11; BAR-97 spec §3.13).
 
 use barras_kernel::currencies::CURRENCIES;
 use barras_kernel::fixed_code::offered;
@@ -10,6 +10,7 @@ use crate::domain::crypto::Crypto;
 use crate::domain::currencies::DEFAULT_DISPLAY_CURRENCY;
 use crate::domain::expense_kind::ExpenseKind;
 use crate::domain::goal::Goal;
+use crate::domain::home_period::HomePeriod;
 use crate::domain::language::Language;
 use crate::domain::stock_interest::StockInterest;
 use crate::domain::tour::Tour;
@@ -26,6 +27,7 @@ pub struct Options {
     pub budget_plans: Vec<BudgetPlan>,
     pub goals: Vec<Goal>,
     pub languages: Vec<Language>,
+    pub home_periods: Vec<HomePeriod>,
     pub tours: Vec<Tour>,
 }
 
@@ -44,6 +46,7 @@ impl ListOptions {
             budget_plans: offered(),
             goals: offered(),
             languages: offered(),
+            home_periods: offered(),
             tours: offered(),
         }
     }
@@ -90,6 +93,8 @@ mod tests {
         assert_eq!(codes(&options.goals), codes(Goal::ALL));
         assert_eq!(options.languages, offered::<Language>());
         assert_eq!(codes(&options.languages), codes(Language::ALL));
+        assert_eq!(options.home_periods, offered::<HomePeriod>());
+        assert_eq!(codes(&options.home_periods), codes(HomePeriod::ALL));
         assert_eq!(options.tours, offered::<Tour>());
         assert_eq!(codes(&options.tours), codes(Tour::ALL));
     }

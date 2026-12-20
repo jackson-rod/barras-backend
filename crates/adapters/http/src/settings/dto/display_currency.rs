@@ -6,8 +6,8 @@ use garde::Validate;
 use serde::Deserialize;
 use utoipa::ToSchema;
 
+use super::setting;
 use crate::error::ApiError;
-use crate::refusals::Refusals;
 
 /// The currency the app shows amounts in; `null` or left out goes back to USD.
 #[derive(Deserialize, Validate, ToSchema)]
@@ -21,11 +21,9 @@ pub(crate) struct SettingsDisplayCurrency {
 
 impl SettingsDisplayCurrency {
     pub(crate) fn into_input(self, user: UserId) -> Result<SetDisplayCurrencyInput, ApiError> {
-        let mut refusals = Refusals::default();
-        let currency = refusals.optional(self.display_currency, |refusals, code| {
+        let currency = setting(self.display_currency, |refusals, code| {
             refusals.currency("displayCurrency", code)
-        });
-        let currency = refusals.finish(currency)?;
+        })?;
         Ok(SetDisplayCurrencyInput { user, currency })
     }
 }

@@ -778,6 +778,7 @@ fn demo_settings() -> Settings {
     Settings {
         display_currency: Some(Currency::COP),
         language: None,
+        home_period: None,
         tours_seen: vec![],
         progress: Progress::new(7, Some(seeded_at())).unwrap(),
     }

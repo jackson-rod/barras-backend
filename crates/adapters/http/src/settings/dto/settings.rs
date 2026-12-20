@@ -17,6 +17,9 @@ pub(crate) struct Settings {
     display_currency: String,
     /// A code of `languages` in `GET /api/v1/options`; `null` follows the phone's language.
     language: Option<String>,
+    /// A code of `homePeriods` in `GET /api/v1/options`: the person's, or `one_day` when they
+    /// chose none.
+    home_period: &'static str,
     /// The codes of `tours` in `GET /api/v1/options` the person has seen.
     tours_seen: Vec<String>,
     onboarding: OnboardingProgress,
@@ -27,6 +30,7 @@ impl From<settings::Settings> for Settings {
         Self {
             display_currency: currency_code(settings.display_currency_in_force()),
             language: settings.language.map(|language| language.code().to_owned()),
+            home_period: settings.home_period_in_force().code(),
             tours_seen: codes(&settings.tours_seen),
             onboarding: settings.progress.into(),
         }

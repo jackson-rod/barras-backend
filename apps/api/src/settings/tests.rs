@@ -2,7 +2,8 @@ use barras_identity::domain::errors::IdentityError;
 use barras_identity::testing::FakeSecurityEvents;
 use barras_kernel::AppError;
 use barras_settings::application::{
-    MarkTourSeenInput, SaveNameInput, SaveStepInput, SetDisplayCurrencyInput, SetLanguageInput,
+    MarkTourSeenInput, SaveNameInput, SaveStepInput, SetDisplayCurrencyInput, SetHomePeriodInput,
+    SetLanguageInput,
 };
 
 use crate::identity::IdentityPorts;
@@ -61,6 +62,12 @@ async fn every_offline_use_case_but_the_options_answers_unavailable() {
                 user,
                 language: None,
             })
+            .await,
+    );
+    assert_unavailable(
+        use_cases
+            .set_home_period
+            .execute(SetHomePeriodInput { user, period: None })
             .await,
     );
     assert_unavailable(
