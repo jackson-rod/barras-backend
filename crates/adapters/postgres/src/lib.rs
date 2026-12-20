@@ -37,7 +37,8 @@ mod settings;
 mod unavailable;
 
 pub use capital::{
-    CapitalAccountRepository, CapitalInvestmentRepository, CapitalSnapshotRepository,
+    CapitalAccountRepository, CapitalDashboardRepository, CapitalInvestmentRepository,
+    CapitalSnapshotRepository,
 };
 pub use database_url::{DatabaseUrl, UrlProblem};
 pub use guard::NotLocal;

@@ -1,0 +1,160 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT i.id, i.name, i.class, i.institution, i.currency, i.quantity, i.last_price,\n                  i.value, i.created_at, i.updated_at,\n                  CASE WHEN i.class <> 'bank' THEN (\n                      SELECT m.unit_price FROM barras.investment_movements AS m\n                      WHERE m.investment_id = i.id AND m.unit_price IS NOT NULL\n                        AND m.occurred_at < $2\n                      ORDER BY m.occurred_at DESC, m.id DESC LIMIT 1\n                  ) END AS \"one_day?\",\n                  CASE WHEN i.class <> 'bank' THEN (\n                      SELECT m.unit_price FROM barras.investment_movements AS m\n                      WHERE m.investment_id = i.id AND m.unit_price IS NOT NULL\n                        AND m.occurred_at < $3\n                      ORDER BY m.occurred_at DESC, m.id DESC LIMIT 1\n                  ) END AS \"seven_days?\",\n                  CASE WHEN i.class <> 'bank' THEN (\n                      SELECT m.unit_price FROM barras.investment_movements AS m\n                      WHERE m.investment_id = i.id AND m.unit_price IS NOT NULL\n                        AND m.occurred_at < $4\n                      ORDER BY m.occurred_at DESC, m.id DESC LIMIT 1\n                  ) END AS \"thirty_days?\"\n           FROM barras.investments AS i\n           WHERE i.user_id = $1 AND i.archived_at IS NULL",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "investments",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "investments",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "class",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "investments",
+            "name": "class"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "institution",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "investments",
+            "name": "institution"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "currency",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "investments",
+            "name": "currency"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "quantity",
+        "type_info": "Numeric",
+        "origin": {
+          "Table": {
+            "table": "investments",
+            "name": "quantity"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "last_price",
+        "type_info": "Numeric",
+        "origin": {
+          "Table": {
+            "table": "investments",
+            "name": "last_price"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "value",
+        "type_info": "Numeric",
+        "origin": {
+          "Table": {
+            "table": "investments",
+            "name": "value"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "created_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "investments",
+            "name": "created_at"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "updated_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "investments",
+            "name": "updated_at"
+          }
+        }
+      },
+      {
+        "ordinal": 10,
+        "name": "one_day?",
+        "type_info": "Numeric",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 11,
+        "name": "seven_days?",
+        "type_info": "Numeric",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 12,
+        "name": "thirty_days?",
+        "type_info": "Numeric",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Timestamptz",
+        "Timestamptz",
+        "Timestamptz"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      false,
+      false,
+      false,
+      null,
+      null,
+      null
+    ]
+  },
+  "hash": "f4348d8acddbf668676a36ffddb05f29912c517eb8f8ebe7201d049447045f37"
+}
