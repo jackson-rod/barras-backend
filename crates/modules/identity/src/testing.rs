@@ -48,7 +48,7 @@ use crate::domain::provider_identity::ProviderIdentity;
 use crate::domain::refresh_token::RefreshToken;
 use crate::domain::rotation::{self, PresentedToken, RefreshState, Rotation};
 use crate::domain::session::{
-    Asker, LISTED_SESSIONS, LiveSession, NewSession, Session, SessionLifetimes,
+    Asker, LISTED_SESSIONS, LiveSession, NewSession, Revocation, Session, SessionLifetimes,
 };
 use crate::domain::sign_in::{ACCESS_TOKEN_LIFETIME, IssuedToken, Me, SignedIn};
 use crate::ports::{
@@ -192,6 +192,8 @@ struct Rows {
     /// The user of each provider's subject.
     identities: HashMap<(Provider, String), UserId>,
     sessions: HashMap<SessionId, Session>,
+    /// Why each revoked session was revoked: its first reason, as the real store keeps it.
+    revocations: HashMap<SessionId, Revocation>,
     /// The names of the sessions' devices; a session without one has no entry.
     device_names: HashMap<SessionId, DeviceName>,
     tokens: HashMap<TokenHash, (SessionId, TokenRow)>,
@@ -297,10 +299,11 @@ impl Rows {
         }
     }
 
-    fn revoke(&mut self, session: SessionId) {
-        self.sessions
-            .entry(session)
-            .and_modify(|session| session.revoked = true);
+    fn revoke(&mut self, id: SessionId, revocation: Revocation) {
+        if let Some(session) = self.sessions.get_mut(&id) {
+            session.revoked = true;
+            self.revocations.entry(id).or_insert(revocation);
+        }
     }
 
     /// The sessions of `user` live at `now`.
@@ -358,6 +361,7 @@ impl Rows {
             .map(|session| session.id)
             .collect();
         self.sessions.retain(|id, _| !sessions.contains(id));
+        self.revocations.retain(|id, _| !sessions.contains(id));
         self.device_names.retain(|id, _| !sessions.contains(id));
         self.tokens
             .retain(|_, (session, _)| !sessions.contains(session));
@@ -483,6 +487,22 @@ impl FakeDatabase {
             .count()
     }
 
+    /// Why each revoked session of `user` was revoked, the oldest session first.
+    pub fn revocations_of(&self, user: UserId) -> Vec<Revocation> {
+        let rows = lock(&self.rows);
+        let mut revoked: Vec<(SessionId, Revocation)> = rows
+            .sessions
+            .values()
+            .filter(|session| session.user == user)
+            .filter_map(|session| Some((session.id, *rows.revocations.get(&session.id)?)))
+            .collect();
+        revoked.sort_by_key(|(id, _)| *id);
+        revoked
+            .into_iter()
+            .map(|(_, revocation)| revocation)
+            .collect()
+    }
+
     /// The device's name of each session `user` has started, the oldest session first.
     pub fn device_names_of(&self, user: UserId) -> Vec<Option<DeviceName>> {
         let rows = lock(&self.rows);
@@ -539,6 +559,7 @@ impl FakeDatabase {
             created_at: row.created_at,
             name: row.name.clone(),
             phone: row.phone.clone(),
+            deletion_due_at: rows.deletions.get(&id).map(|(pending, _)| pending.due_at),
         })
     }
 
@@ -804,8 +825,8 @@ impl SessionStore for FakeDatabase {
             (Rotation::RotateAgain, TokenRow::Replaced { by, .. }) => {
                 rows.tokens.insert(by, (id, TokenRow::Retired));
             }
-            (Rotation::Revoke(_), _) => {
-                rows.revoke(id);
+            (Rotation::Revoke(revocation), _) => {
+                rows.revoke(id, revocation);
                 return Ok(Refreshed::Reused(id));
             }
             _ => return Ok(Refreshed::Refused),
@@ -825,7 +846,7 @@ impl SessionStore for FakeDatabase {
         self.outage.check(IdentityError::Unavailable)?;
         let mut rows = lock(&self.rows);
         if let Some(&(id, _)) = rows.tokens.get(&token) {
-            rows.revoke(id);
+            rows.revoke(id, Revocation::SignedOut);
         }
         Ok(())
     }
@@ -868,7 +889,7 @@ impl SessionStore for FakeDatabase {
         if !rows.is_live_of(session, asker.user, lifetimes, now) {
             return Err(IdentityError::SessionNotFound);
         }
-        rows.revoke(session);
+        rows.revoke(session, Revocation::Closed);
         Ok(())
     }
 
@@ -890,13 +911,12 @@ impl SessionStore for FakeDatabase {
             .filter(|id| *id != asker.session)
             .collect();
         for id in &others {
-            rows.revoke(*id);
+            rows.revoke(*id, Revocation::Closed);
         }
         Ok(others.len() as u64)
     }
 }
 
-/// The port takes no lifetimes: the standard ones are those every live check of the fakes uses.
 #[async_trait]
 impl DeletionStore for FakeDatabase {
     async fn request(
@@ -905,24 +925,24 @@ impl DeletionStore for FakeDatabase {
         digest: RetentionDigest,
         due_at: OffsetDateTime,
         now: OffsetDateTime,
+        lifetimes: SessionLifetimes,
     ) -> Result<Requested, IdentityError> {
         self.deletions_up()?;
         let mut rows = lock(&self.rows);
-        let lifetimes = SessionLifetimes::STANDARD;
         if !rows.is_live_of(asker.session, asker.user, lifetimes, now) {
             return Err(IdentityError::SessionEnded);
         }
         let pending = rows.deletions.get(&asker.user).map(|(pending, _)| *pending);
         let requested = deletion::request(pending, due_at, now);
         rows.deletions.insert(asker.user, (requested, digest));
-        // Every live session ends, the asker's own included. The fakes keep no reason.
+        // Every live session ends, the asker's own included.
         let live: Vec<SessionId> = rows
             .live_of(asker.user, lifetimes, now)
             .into_iter()
             .map(|session| session.id)
             .collect();
         for id in live {
-            rows.revoke(id);
+            rows.revoke(id, Revocation::AccountDeletion);
         }
         let apple_linked = rows
             .identities
@@ -934,10 +954,15 @@ impl DeletionStore for FakeDatabase {
         })
     }
 
-    async fn cancel(&self, asker: Asker, now: OffsetDateTime) -> Result<bool, IdentityError> {
+    async fn cancel(
+        &self,
+        asker: Asker,
+        now: OffsetDateTime,
+        lifetimes: SessionLifetimes,
+    ) -> Result<bool, IdentityError> {
         self.deletions_up()?;
         let mut rows = lock(&self.rows);
-        if !rows.is_live_of(asker.session, asker.user, SessionLifetimes::STANDARD, now) {
+        if !rows.is_live_of(asker.session, asker.user, lifetimes, now) {
             return Err(IdentityError::SessionEnded);
         }
         Ok(rows.deletions.remove(&asker.user).is_some())

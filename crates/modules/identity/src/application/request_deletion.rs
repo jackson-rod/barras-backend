@@ -9,7 +9,7 @@ use time::OffsetDateTime;
 use crate::domain::deletion::DeletionTiming;
 use crate::domain::errors::IdentityError;
 use crate::domain::recent_sign_in;
-use crate::domain::session::Asker;
+use crate::domain::session::{Asker, SessionLifetimes};
 use crate::ports::{AccountStore, DeletionFact, DeletionStore, DeletionTrail, RetentionDigester};
 
 /// The person and the session that ask, when their access token says they signed in, and when
@@ -54,7 +54,7 @@ impl RequestDeletion {
         let due_at = input.timing.due_at(now);
         let requested = self
             .deletions
-            .request(input.asker, digest, due_at, now)
+            .request(input.asker, digest, due_at, now, SessionLifetimes::STANDARD)
             .await?;
         self.trail.record(DeletionFact::DeletionAsked {
             user: input.asker.user,
@@ -79,6 +79,7 @@ mod tests {
     use crate::domain::id_token::IdToken;
     use crate::domain::provider::Provider;
     use crate::domain::provider_identity::ProviderIdentity;
+    use crate::domain::session::Revocation;
     use crate::testing::{FakeIssuer, Fakes, PEER};
 
     /// `asker`, signed in just now, asks for the deletion `timing` says.
@@ -166,6 +167,10 @@ mod tests {
         assert_eq!(fakes.trail.facts(), [fact]);
         assert_eq!(live_sessions(&fakes, ana).await, 0, "the asker's included");
         assert_eq!(live_sessions(&fakes, eva).await, 1, "another person's");
+        let ended = fakes.database.revocations_of(ana.user);
+        assert_eq!(ended, [Revocation::AccountDeletion; 2]);
+        let account = fakes.database.me(ana.user).await.unwrap();
+        assert_eq!(account.deletion_due_at, Some(due_at));
     }
 
     #[tokio::test]
@@ -204,6 +209,8 @@ mod tests {
 
         assert_eq!(fakes.database.pending_deletion(ana.user), None);
         assert_eq!(live_sessions(&fakes, ana).await, 1);
+        let ended = fakes.database.revocations_of(ana.user);
+        assert_eq!(ended, [Revocation::Closed], "its first reason kept");
         assert_eq!(fakes.trail.facts(), []);
     }
 

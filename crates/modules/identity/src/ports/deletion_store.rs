@@ -6,25 +6,32 @@ use time::OffsetDateTime;
 use crate::domain::consent::ConsentVersion;
 use crate::domain::digests::RetentionDigest;
 use crate::domain::errors::IdentityError;
-use crate::domain::session::Asker;
+use crate::domain::session::{Asker, SessionLifetimes};
 
 /// What the routes and the command write and read of a deletion. The job has ports of its own
 /// (BAR-112 plan R4).
 #[async_trait]
 pub trait DeletionStore: Send + Sync {
     /// One transaction: `live_asker`, the pending deletion read `FOR UPDATE`, `deletion::request`,
-    /// the row written, every live session ended with `account_deletion`. `SessionEnded` when the
-    /// person or the session is gone.
+    /// the row written, every session of the person live by `lifetimes` at `now` ended with
+    /// `account_deletion`, the asker's own included. `SessionEnded` when the person or the session
+    /// is gone.
     async fn request(
         &self,
         asker: Asker,
         digest: RetentionDigest,
         due_at: OffsetDateTime,
         now: OffsetDateTime,
+        lifetimes: SessionLifetimes,
     ) -> Result<Requested, IdentityError>;
 
     /// One transaction: `live_asker`, then the pending deletion deleted. Answers whether one was.
-    async fn cancel(&self, asker: Asker, now: OffsetDateTime) -> Result<bool, IdentityError>;
+    async fn cancel(
+        &self,
+        asker: Asker,
+        now: OffsetDateTime,
+        lifetimes: SessionLifetimes,
+    ) -> Result<bool, IdentityError>;
 
     /// The completed deletions under the digest, the oldest first, each with its consents kept.
     async fn retained(&self, digest: &RetentionDigest)

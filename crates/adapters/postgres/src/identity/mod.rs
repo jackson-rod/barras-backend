@@ -1,13 +1,14 @@
-//! The identity module's persistence: its consents, accounts, sessions and passkeys, each behind
-//! the port the module declares for it. A step that must happen whole, a sign-in's account and
-//! session, a refresh token's rotation or a passkey's registration, is one transaction on the
-//! primary pool (ADR-0039).
+//! The identity module's persistence: its consents, accounts, sessions, passkeys and deletions,
+//! each behind the port the module declares for it. A step that must happen whole, a sign-in's
+//! account and session, a refresh token's rotation, a passkey's registration or a deletion's
+//! request, is one transaction on the primary pool (ADR-0039).
 //!
 //! Every failure answers `IdentityError::Unavailable`, whose cause is a sentence of a fixed set
 //! ([`StoreError`]): never sqlx's text, a value read or a value bound.
 
 mod account_repository;
 mod consent_repository;
+mod deletion_repository;
 mod passkey_repository;
 mod session_repository;
 
@@ -19,6 +20,7 @@ use crate::DatabaseUnavailable;
 
 pub use account_repository::AccountRepository;
 pub use consent_repository::ConsentRepository;
+pub use deletion_repository::DeletionRepository;
 pub use passkey_repository::PasskeyRepository;
 pub use session_repository::SessionRepository;
 

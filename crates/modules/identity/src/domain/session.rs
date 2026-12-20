@@ -100,6 +100,8 @@ pub enum Revocation {
     Reuse,
     /// Its person closed it from a live session, itself or another.
     Closed,
+    /// Its person asked for their account's deletion, which ends every live session of theirs.
+    AccountDeletion,
 }
 
 impl Session {

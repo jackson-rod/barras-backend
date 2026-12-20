@@ -42,7 +42,9 @@ pub use capital::{
 };
 pub use database_url::{DatabaseUrl, UrlProblem};
 pub use guard::NotLocal;
-pub use identity::{AccountRepository, ConsentRepository, PasskeyRepository, SessionRepository};
+pub use identity::{
+    AccountRepository, ConsentRepository, DeletionRepository, PasskeyRepository, SessionRepository,
+};
 pub use indicators::RateRepository;
 pub use ingest::{
     IngestRun, IngestRuns, IngestRunsError, JobLock, JobLockError, JobLocks, Keepalives, NewRun,

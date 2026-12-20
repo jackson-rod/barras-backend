@@ -73,10 +73,11 @@ pub trait DeletionStore: Send + Sync {
     /// One transaction: `live_asker`, the pending deletion read `FOR UPDATE`, `deletion::request`,
     /// the row written, every live session ended with `account_deletion`. `SessionEnded` when the
     /// person or the session is gone.
-    async fn request(&self, asker: Asker, digest: RetentionDigest, due_at: OffsetDateTime, now: OffsetDateTime)
-        -> Result<Requested, IdentityError>;
+    async fn request(&self, asker: Asker, digest: RetentionDigest, due_at: OffsetDateTime, now: OffsetDateTime,
+        lifetimes: SessionLifetimes) -> Result<Requested, IdentityError>;
     /// One transaction: `live_asker`, then the pending deletion deleted. Answers whether one was.
-    async fn cancel(&self, asker: Asker, now: OffsetDateTime) -> Result<bool, IdentityError>;
+    async fn cancel(&self, asker: Asker, now: OffsetDateTime, lifetimes: SessionLifetimes)
+        -> Result<bool, IdentityError>;
     /// The completed deletions under the digest, the oldest first, each with its consents kept.
     async fn retained(&self, digest: &RetentionDigest) -> Result<Vec<RetainedProof>, IdentityError>;
 }
@@ -90,6 +91,8 @@ pub trait RetentionDigester: Send + Sync {
     fn address(&self, address: &EmailAddress) -> RetentionDigest;
 }
 ```
+
+`request` and `cancel` take the session lifetimes as the other checked writes do, `live_asker` needs them, and the use cases hand them `SessionLifetimes::STANDARD`. `Revocation` gains `AccountDeletion`, the row's `account_deletion`, which BAR-28's migration allows already.
 
 `DeletionFact` gains `DeletionAsked { user, due_at }`, `DeletionCancelled { user }` and `AccountDeleted { user }`, beside `PasskeyRemoved`.
 
@@ -117,7 +120,7 @@ pub trait PurgeStore: Send + Sync {
 
 pub struct UnwarnedDeletion { pub user: UserId, pub address: EmailAddress, pub requested_at: OffsetDateTime, pub due_at: OffsetDateTime }
 pub struct Warned { pub user: UserId, pub requested_at: OffsetDateTime, pub due_at: OffsetDateTime, pub new_due_at: OffsetDateTime, pub at: OffsetDateTime }
-pub struct DueDeletion { pub user: UserId, pub due_at: OffsetDateTime }
+pub struct DueDeletion { pub user: UserId, pub due_at: OffsetDateTime, pub warned: bool }
 pub enum Purge {
     /// Deleted; the address it had, for the last email, and whether it had been warned.
     Deleted { address: EmailAddress, warned: bool },
@@ -166,9 +169,10 @@ The texts are written with `\n` line breaks, as the other two are, and the tests
 - `RequestDeletion`, of `asker`, `signed_in_at` and `timing`: `recent_sign_in::check`, then the person's account (`AccountStore::me`), then the digest of its address (R2), then `DeletionStore::request` with `timing.due_at(now)`, then `DeletionAsked` on the trail. It answers `AccountDeletion { due_at, apple_linked }`.
 - `CancelDeletion`, of `asker`: `DeletionStore::cancel`, then `DeletionCancelled` on the trail only when a deletion was pending, then the account, which it answers. Cancelling twice answers the same account.
 - `FindRetainedConsents`, of an address: its digest, then `DeletionStore::retained` (R8).
-- `PurgeDueAccounts`, whose input carries `stopped`, a `&(dyn Fn() -> bool + Sync)` that the job reads from its cancellation token: the warning step, then the deletion step (§3.11), and a `PurgeReport` of how many were warned, not warned, deleted, deleted unwarned, passed over and failed, and how many last emails failed. It answers `Err` only when a page cannot be read; an account that fails is counted, and the next one goes on.
+- `PurgeDueAccounts`, whose input carries `stopped`, a `&(dyn Fn() -> bool + Sync)` that the job reads from its cancellation token: the warning step, then the deletion step (§3.11), and a `PurgeReport` of how many were warned, not warned, deleted, deleted unwarned, passed over, not due and failed, and how many last emails failed, with the first 10 errors of the marks and purges that failed, which the job logs by their code and their sources. It answers `Err` only when a page cannot be read; an account that fails is counted, and the next one goes on.
   - Before each account it asks `stopped`, and the time budget of S6, and ends the run's work when either says so.
   - Warning: each `UnwarnedDeletion` gets `IdentityEmail::deletion_warning(address, warned_due(due_at, now))`, `now` read from the clock for that email, not at the run's start, so that no notice is shorter than 24 hours by the run's own time; once `DeletionMailer::send` answers `Ok`, `mark_warned` with what it read. A send that fails is counted, and its deletion waits for the next run.
+  - An unwarned deletion past its 7 days goes only when this same run tried to warn it and the send failed. So a warning that left, whose mark then failed, is never followed by the deletion before its 24 hours unless a later send fails too, and a warning step cut by its budget or by `stopped` leaves the rest to a later run.
   - Deletion: each `DueDeletion` goes to `PurgeStore::purge`; on `Deleted`, `AccountDeleted` on the trail at once, with no wait between the answer and the line, then `IdentityEmail::deletion_completed(address)`, whose failure is counted apart and fails nothing.
 - Signing in cancels nothing; the sign-ins only answer `deletion_due_at` in their account (§3.10).
 
@@ -185,7 +189,7 @@ The texts are written with `\n` line breaks, as the other two are, and the tests
 - An `int_` test runs each of the four each way round, with the purge holding its transaction open, as BAR-28's tests of two closes do.
 - Any other write that meets the purge fails as an outage does (§3.20).
 
-**S9. The retention key.** `API_RETENTION_KEY`, 32 bytes in standard base64, a `Secret` of `barras-api`. The crypto adapter's `RetentionDigests::new(key)` implements `RetentionDigester`: HMAC-SHA256 of the same message as the address's digest, under its own key. Outside `APP_ENV=local` the binary refuses `.env.example`'s key by its SHA-256, through `Environment::refuse`, as `API_HMAC_KEY`'s. The key never changes, since a new one makes every digest kept useless: `infra/` makes it with `random_bytes` under `prevent_destroy`, and `infra/README.md` tells the owner to keep a copy apart from the database's backups. `TestKeys` gains `retention_key`.
+**S9. The retention key.** `API_RETENTION_KEY`, 32 bytes in standard base64, a `Secret` of `barras-api`. The crypto adapter's `RetentionDigests::new(key)` implements `RetentionDigester`: HMAC-SHA256 of the same message as the address's digest, under its own key. Outside `APP_ENV=local` the binary refuses `.env.example`'s key by its SHA-256, through `Environment::refuse`, as `API_HMAC_KEY`'s. The key never changes, since a new one makes every digest kept useless: `infra/` makes it with `random_bytes` under `prevent_destroy`, and `infra/README.md` tells the owner to keep a copy apart from the database's backups. `TestKeys` gains `retention_key`. The retention digest is the HMAC of the same message as the sign-in's digest, so under the same bytes the two are equal: the binary refuses an `API_RETENTION_KEY` whose fingerprint is `API_HMAC_KEY`'s, through `Environment::refuse`, in every `APP_ENV`.
 
 **S10. `barras-api retained-consents`.** It reads `APP_ENV`, `API_DATABASE_URL` and `API_RETENTION_KEY` alone, and one line of its standard input, the address. It prints each account deleted under it, `deleted <time>`, then each consent kept, `  <version> accepted <time>`, the times in RFC 3339; with none, `nothing is kept for this address`. An address that is not valid fails it, exit 1, with a line that does not quote it. It logs nothing.
 

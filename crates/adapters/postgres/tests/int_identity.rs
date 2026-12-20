@@ -3,9 +3,9 @@
 //! provider's identity, linked or created; an account and its consent, the list of the consents a
 //! person gave, and the rotation of refresh tokens, with its grace, its reuse and its ends; the list of a person's sessions and the closing
 //! of them from a live one; the passkeys, registered from a live session up to their limit and
-//! signed in with; each step whole, under two callers at once too; every failure the one code of
-//! an outage; and the use cases run over the repositories, from a code sent to a session signed
-//! out.
+//! signed in with; the deletion of an account, asked for, made again, cancelled and kept; each step
+//! whole, under two callers at once too; every failure the one code of an outage; and the use cases
+//! run over the repositories, from a code sent to a session signed out.
 #![allow(clippy::unwrap_used, clippy::expect_used)] // an integration test: a step that fails must fail the test
 
 use std::num::NonZeroU32;
@@ -13,8 +13,8 @@ use std::path::Path;
 use std::sync::Arc;
 
 use barras_adapter_postgres::{
-    AccountRepository, ConsentRepository, DatabaseUrl, PasskeyRepository, Pools, SessionRepository,
-    migrate, seed,
+    AccountRepository, ConsentRepository, DatabaseUrl, DeletionRepository, PasskeyRepository,
+    Pools, SessionRepository, migrate, seed,
 };
 use barras_identity::application::{
     AcceptConsent, AcceptConsentInput, GetMe, RefreshSession, RequestEmailCode,
@@ -22,7 +22,7 @@ use barras_identity::application::{
 };
 use barras_identity::domain::consent::{AcceptedConsent, ConsentVersion};
 use barras_identity::domain::device_name::DeviceName;
-use barras_identity::domain::digests::TokenHash;
+use barras_identity::domain::digests::{RetentionDigest, TokenHash};
 use barras_identity::domain::email_address::EmailAddress;
 use barras_identity::domain::errors::IdentityError;
 use barras_identity::domain::passkey::{
@@ -35,7 +35,8 @@ use barras_identity::domain::session::{
     Asker, LISTED_SESSIONS, LiveSession, NewSession, Session, SessionLifetimes,
 };
 use barras_identity::ports::{
-    AccountStore, ConsentCatalog, PasskeyStore, Refreshed, Rotated, SessionStore, SignedUpOrIn,
+    AccountStore, ConsentCatalog, DeletionStore, PasskeyStore, Refreshed, Requested,
+    RetainedConsent, RetainedProof, Rotated, SessionStore, SignedUpOrIn,
 };
 use barras_identity::testing::{Fakes, PEER, unnamed};
 use barras_kernel::{AppError, PersonName, PhoneNumber, Role, SessionId, UserId};
@@ -126,6 +127,26 @@ fn ids(listed: &[LiveSession]) -> Vec<Uuid> {
     listed.iter().map(|session| session.id.as_uuid()).collect()
 }
 
+/// The digest of an address under the retention key, the `n`-th.
+fn digest(n: u8) -> RetentionDigest {
+    RetentionDigest::from_bytes([n; 32])
+}
+
+/// `days` after `at(0)`, when a deletion is due.
+fn due(days: i64) -> OffsetDateTime {
+    at(0) + Duration::days(days)
+}
+
+/// A pending deletion as `pending_of` reads it: its id, its digest, its request, when it is due
+/// and its warning.
+type PendingRow = (
+    Uuid,
+    Vec<u8>,
+    OffsetDateTime,
+    OffsetDateTime,
+    Option<OffsetDateTime>,
+);
+
 /// A row of `barras.user_identities` as `identities_of` reads it.
 fn held_by(provider: &str, user: UserId, address: &str) -> (String, Uuid, String) {
     (provider.to_owned(), user.as_uuid(), address.to_owned())
@@ -138,6 +159,7 @@ struct Identity {
     sessions: SessionRepository,
     consents: ConsentRepository,
     passkeys: PasskeyRepository,
+    deletions: DeletionRepository,
 }
 
 impl Identity {
@@ -151,6 +173,7 @@ impl Identity {
             sessions: SessionRepository::new(&pools),
             consents: ConsentRepository::new(&pools),
             passkeys: PasskeyRepository::new(&pools),
+            deletions: DeletionRepository::new(&pools),
             container,
         }
     }
@@ -344,6 +367,69 @@ impl Identity {
             .await
             .unwrap()
             .unwrap()
+    }
+
+    /// The pending deletion of `user`, if they have one.
+    async fn pending_of(&self, user: UserId) -> Option<PendingRow> {
+        sqlx::query_as(
+            "SELECT id, address_digest, requested_at, due_at, warned_at \
+             FROM barras.account_deletions WHERE user_id = $1 AND completed_at IS NULL",
+        )
+        .bind(user.as_uuid())
+        .fetch_optional(&mut self.connect().await)
+        .await
+        .unwrap()
+    }
+
+    /// Writes a deletion of `user` under `digest`, requested at `at(0)` and due 30 days later,
+    /// completed at `completed_at` when it is given, as the job will; answers its id.
+    async fn write_deletion(
+        &self,
+        user: Uuid,
+        digest: &[u8],
+        completed_at: Option<OffsetDateTime>,
+    ) -> Result<Uuid, sqlx::Error> {
+        let id = Uuid::now_v7();
+        sqlx::query(
+            "INSERT INTO barras.account_deletions \
+             (id, user_id, address_digest, requested_at, due_at, completed_at) \
+             VALUES ($1, $2, $3, $4, $5, $6)",
+        )
+        .bind(id)
+        .bind(user)
+        .bind(digest)
+        .bind(at(0))
+        .bind(due(30))
+        .bind(completed_at)
+        .execute(&mut self.connect().await)
+        .await?;
+        Ok(id)
+    }
+
+    /// Keeps that `user`, deleted, had accepted `version` at `accepted_at`, as the job will.
+    async fn retain_consent(&self, user: Uuid, version: &str, accepted_at: OffsetDateTime) {
+        sqlx::query(
+            "INSERT INTO barras.retained_consents (user_id, consent_version_id, accepted_at) \
+             SELECT $1, id, $3 FROM barras.consent_versions WHERE name = $2",
+        )
+        .bind(user)
+        .bind(version)
+        .bind(accepted_at)
+        .execute(&mut self.connect().await)
+        .await
+        .unwrap();
+    }
+
+    /// Asks, for `asker`, that their account be deleted at `due_at`, at `now`, under `digest(1)`.
+    async fn request(
+        &self,
+        asker: Asker,
+        due_at: OffsetDateTime,
+        now: OffsetDateTime,
+    ) -> Result<Requested, IdentityError> {
+        self.deletions
+            .request(asker, digest(1), due_at, now, LIFETIMES)
+            .await
     }
 
     /// The time and the reason of the session's revocation, if it has one.
@@ -2095,6 +2181,7 @@ async fn a_database_out_of_reach_is_an_outage_for_every_step() {
     let sessions = SessionRepository::new(&pools);
     let consents = ConsentRepository::new(&pools);
     let passkeys = PasskeyRepository::new(&pools);
+    let deletions = DeletionRepository::new(&pools);
     let address = email("ana@example.com");
     let consent = version("draft-1");
     let user = UserId::generate();
@@ -2135,6 +2222,12 @@ async fn a_database_out_of_reach_is_an_outage_for_every_step() {
         passkeys.held(user),
         passkeys.remove(asking, stored.id, at(0), LIFETIMES),
     );
+    let unknown = digest(1);
+    let (requested, cancelled, retained) = tokio::join!(
+        deletions.request(asking, unknown, due(30), at(0), LIFETIMES),
+        deletions.cancel(asking, at(0), LIFETIMES),
+        deletions.retained(&unknown),
+    );
 
     let codes = [
         current.unwrap_err().code(),
@@ -2155,8 +2248,11 @@ async fn a_database_out_of_reach_is_an_outage_for_every_step() {
         others.unwrap_err().code(),
         held.unwrap_err().code(),
         removed.unwrap_err().code(),
+        requested.unwrap_err().code(),
+        cancelled.unwrap_err().code(),
+        retained.unwrap_err().code(),
     ];
-    assert_eq!(codes, ["IDENTITY_UNAVAILABLE"; 18]);
+    assert_eq!(codes, ["IDENTITY_UNAVAILABLE"; 21]);
 }
 
 #[tokio::test]
@@ -2606,6 +2702,375 @@ async fn a_session_that_is_not_a_live_one_of_the_asker_removes_no_passkey() {
     }
 
     assert_eq!(identity.passkeys_of(ana.user).await, 1);
+}
+
+#[tokio::test]
+async fn a_request_ends_every_live_session_of_its_person_and_leaves_the_deletion_pending() {
+    let identity = Identity::start().await;
+    let ana = identity.asker("ana@example.com", token(1)).await;
+    let (_, other) = identity.sign_in("ana@example.com", token(2), at(0)).await;
+    let (bob, of_bob) = identity.sign_in("bob@example.com", token(3), at(0)).await;
+    let [signed_out, idle, absolute] = ended_sessions(&identity, "ana@example.com").await;
+
+    let requested = identity.request(ana, due(30), at(60)).await.unwrap();
+
+    let expected = Requested {
+        due_at: due(30),
+        apple_linked: false,
+    };
+    assert_eq!(requested, expected);
+    for ended in [ana.session.as_uuid(), other] {
+        assert_eq!(
+            identity.revocation(ended).await,
+            (Some(at(60)), Some("account_deletion".to_owned()))
+        );
+    }
+    assert_eq!(
+        identity.revocation(signed_out).await,
+        (Some(at(-30)), Some("sign_out".to_owned()))
+    );
+    for untouched in [of_bob, idle, absolute] {
+        assert_eq!(identity.revocation(untouched).await, (None, None));
+    }
+    let (_, address, requested_at, due_at, warned_at) =
+        identity.pending_of(ana.user).await.unwrap();
+    assert_eq!(
+        (address, requested_at, due_at, warned_at),
+        (vec![1; 32], at(60), due(30), None)
+    );
+    let me = identity.accounts.me(ana.user).await.unwrap();
+    assert_eq!(me.deletion_due_at, Some(due(30)));
+    assert_eq!(
+        identity.accounts.me(bob).await.unwrap().deletion_due_at,
+        None
+    );
+    assert_eq!(identity.pending_of(bob).await, None);
+}
+
+#[tokio::test]
+async fn a_second_request_replaces_the_first_and_keeps_its_warning_unless_it_is_due_earlier() {
+    let identity = Identity::start().await;
+    let ana = identity.asker("ana@example.com", token(1)).await;
+    identity.request(ana, due(30), at(60)).await.unwrap();
+    let (id, ..) = identity.pending_of(ana.user).await.unwrap();
+    sqlx::query("UPDATE barras.account_deletions SET warned_at = $2 WHERE id = $1")
+        .bind(id)
+        .bind(at(120))
+        .execute(&mut identity.connect().await)
+        .await
+        .unwrap();
+
+    // Each request is made from a session of its own: the one before ended the asker's.
+    let later = identity.asker("ana@example.com", token(2)).await;
+    let replaced = identity
+        .deletions
+        .request(later, digest(2), due(31), at(180), LIFETIMES)
+        .await
+        .unwrap();
+    assert_eq!(replaced.due_at, due(31));
+    assert_eq!(
+        identity.pending_of(ana.user).await,
+        Some((id, vec![2; 32], at(180), due(31), Some(at(120))))
+    );
+
+    let earlier = identity.asker("ana@example.com", token(3)).await;
+    identity.request(earlier, due(1), at(240)).await.unwrap();
+    assert_eq!(
+        identity.pending_of(ana.user).await,
+        Some((id, vec![1; 32], at(240), due(1), None))
+    );
+    let rows = identity
+        .count("SELECT count(*) FROM barras.account_deletions")
+        .await;
+    assert_eq!(rows, 1);
+    let me = identity.accounts.me(ana.user).await.unwrap();
+    assert_eq!(me.deletion_due_at, Some(due(1)));
+}
+
+#[tokio::test]
+async fn a_cancel_removes_the_pending_deletion_and_a_second_finds_none() {
+    let identity = Identity::start().await;
+    let ana = identity.asker("ana@example.com", token(1)).await;
+    // A deletion of the same id completed already, which neither the account nor a cancel reads.
+    let completed = identity
+        .write_deletion(ana.user.as_uuid(), &[1; 32], Some(at(10)))
+        .await
+        .unwrap();
+    identity.request(ana, due(30), at(60)).await.unwrap();
+    let again = identity.asker("ana@example.com", token(2)).await;
+
+    let first = identity.deletions.cancel(again, at(120), LIFETIMES).await;
+    let second = identity.deletions.cancel(again, at(180), LIFETIMES).await;
+
+    assert!(first.unwrap());
+    assert!(!second.unwrap());
+    assert_eq!(identity.pending_of(ana.user).await, None);
+    let me = identity.accounts.me(ana.user).await.unwrap();
+    assert_eq!(me.deletion_due_at, None);
+    let left: Vec<Uuid> = sqlx::query_scalar("SELECT id FROM barras.account_deletions")
+        .fetch_all(&mut identity.connect().await)
+        .await
+        .unwrap();
+    assert_eq!(left, [completed]);
+    assert_eq!(
+        identity.revocation(again.session.as_uuid()).await,
+        (None, None)
+    );
+}
+
+#[tokio::test]
+async fn a_session_that_is_not_a_live_one_of_the_asker_neither_asks_for_a_deletion_nor_cancels_one()
+{
+    let identity = Identity::start().await;
+    let ana = identity.asker("ana@example.com", token(1)).await;
+    let refused = askers_without_a_live_session(&identity, ana).await;
+
+    for asker in refused {
+        let error = identity.request(asker, due(30), at(60)).await;
+        assert_eq!(error.unwrap_err().code(), "SESSION_ENDED", "{asker:?}");
+    }
+    let deletions = "SELECT count(*) FROM barras.account_deletions";
+    assert_eq!(identity.count(deletions).await, 0);
+    let ended = "SELECT count(*) FROM barras.sessions WHERE revoked_reason = 'account_deletion'";
+    assert_eq!(identity.count(ended).await, 0);
+
+    identity.request(ana, due(30), at(60)).await.unwrap();
+    // The request ended the asker's own session too.
+    for asker in refused.into_iter().chain([ana]) {
+        let error = identity.deletions.cancel(asker, at(120), LIFETIMES).await;
+        assert_eq!(error.unwrap_err().code(), "SESSION_ENDED", "{asker:?}");
+    }
+    let pending = identity.pending_of(ana.user).await;
+    assert_eq!(pending.map(|(.., due_at, _)| due_at), Some(due(30)));
+}
+
+#[tokio::test]
+async fn a_request_tells_whether_its_person_signs_in_with_apple() {
+    let identity = Identity::start().await;
+    let by_apple = apple("001.a", Some("ana@example.com"));
+    let by_apple = identity.sign_in_with(&by_apple, token(1), at(0)).await;
+    let by_google = google("g-1", Some("bob@gmail.com"));
+    let by_google = identity.sign_in_with(&by_google, token(2), at(0)).await;
+    let by_code = identity.asker("cy@example.com", token(3)).await;
+    let linked = identity.asker("dee@example.com", token(4)).await;
+    let link = apple("001.d", Some("dee@example.com"));
+    identity.sign_in_with(&link, token(5), at(0)).await.unwrap();
+    let signed = |signed: Result<SignedUpOrIn, IdentityError>| {
+        let signed = signed.unwrap();
+        Asker {
+            user: signed.account.id,
+            session: signed.session,
+        }
+    };
+
+    for (n, (person, apple_linked)) in [
+        (signed(by_apple), true),
+        (signed(by_google), false),
+        (by_code, false),
+        (linked, true),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let n = u8::try_from(n).unwrap();
+        let requested = identity
+            .deletions
+            .request(person, digest(n), due(30), at(60), LIFETIMES)
+            .await
+            .unwrap();
+        assert_eq!(requested.apple_linked, apple_linked, "{person:?}");
+    }
+}
+
+#[tokio::test]
+async fn every_account_the_stores_answer_tells_when_its_deletion_is_due() {
+    let identity = Identity::start().await;
+    let ana = identity.asker("ana@example.com", token(1)).await;
+    let stored = identity.register(ana, &passkey(1), at(10)).await;
+    let by_apple = apple("001.a", Some("ana@example.com"));
+    identity
+        .sign_in_with(&by_apple, token(2), at(20))
+        .await
+        .unwrap();
+    let (bob, _) = identity.sign_in("bob@example.com", token(3), at(20)).await;
+    identity.request(ana, due(30), at(60)).await.unwrap();
+
+    let me = identity.accounts.me(ana.user).await.unwrap();
+    let address = email("ana@example.com");
+    let by_code = identity
+        .accounts
+        .sign_up_or_in(&address, &version("draft-1"), unnamed(token(4)), at(120))
+        .await
+        .unwrap();
+    let by_apple = identity.sign_in_with(&by_apple, token(5), at(120)).await;
+    let by_passkey = identity
+        .passkeys
+        .sign_in(&stored, None, unnamed(token(6)), at(120))
+        .await
+        .unwrap();
+    let refreshed = identity
+        .sessions
+        .rotate(token(6), token(7), at(180), LIFETIMES)
+        .await;
+    identity.publish_draft_2().await;
+    let accepted = identity
+        .accounts
+        .accept(ana.user, &version("draft-2"), at(180))
+        .await
+        .unwrap();
+
+    for account in [
+        me,
+        by_code.account,
+        by_apple.unwrap().account,
+        by_passkey.account,
+        rotated(refreshed).account,
+        accepted,
+    ] {
+        assert_eq!(account.id, ana.user);
+        assert_eq!(account.deletion_due_at, Some(due(30)));
+    }
+    let of_bob = identity.accounts.me(bob).await.unwrap();
+    assert_eq!(of_bob.deletion_due_at, None);
+}
+
+#[tokio::test]
+async fn the_deletions_kept_under_an_address_come_the_oldest_first_with_their_consents() {
+    let identity = Identity::start().await;
+    identity.publish_draft_2().await;
+    let (first, second) = (Uuid::now_v7(), Uuid::now_v7());
+    identity
+        .write_deletion(second, &[7; 32], Some(at(200)))
+        .await
+        .unwrap();
+    identity
+        .write_deletion(first, &[7; 32], Some(at(100)))
+        .await
+        .unwrap();
+    identity.retain_consent(second, "draft-2", at(50)).await;
+    identity.retain_consent(second, "draft-1", at(10)).await;
+    // Neither a deletion still pending under the digest nor one completed under another.
+    identity
+        .write_deletion(Uuid::now_v7(), &[7; 32], None)
+        .await
+        .unwrap();
+    let elsewhere = Uuid::now_v7();
+    identity
+        .write_deletion(elsewhere, &[8; 32], Some(at(50)))
+        .await
+        .unwrap();
+    identity.retain_consent(elsewhere, "draft-1", at(5)).await;
+    // The primary: the store asks it, so that a deletion just completed is there.
+    let deletions = DeletionRepository::new(&identity.pools_without_a_replica());
+
+    let kept = deletions.retained(&digest(7)).await.unwrap();
+
+    let consent = |name: &str, accepted_at| RetainedConsent {
+        version: version(name),
+        accepted_at,
+    };
+    let expected = [
+        RetainedProof {
+            deleted_at: at(100),
+            consents: Vec::new(),
+        },
+        RetainedProof {
+            deleted_at: at(200),
+            consents: vec![consent("draft-1", at(10)), consent("draft-2", at(50))],
+        },
+    ];
+    assert_eq!(kept, expected);
+    let unseen = deletions.retained(&digest(9)).await.unwrap();
+    assert!(unseen.is_empty(), "{unseen:?}");
+}
+
+#[tokio::test]
+async fn the_table_holds_one_pending_deletion_a_person_and_digests_of_32_bytes() {
+    let identity = Identity::start().await;
+    let ana = Uuid::now_v7();
+    identity.write_deletion(ana, &[1; 32], None).await.unwrap();
+
+    let second = identity
+        .write_deletion(ana, &[1; 32], None)
+        .await
+        .unwrap_err();
+    let refusal = second.as_database_error().unwrap();
+    assert_eq!(refusal.code().as_deref(), Some("23505"));
+    assert_eq!(
+        refusal.constraint(),
+        Some("account_deletions_pending_user_id_idx")
+    );
+
+    // Completed deletions of the same id beside it, and another person's under the same digest.
+    for completed_at in [Some(at(100)), Some(at(200))] {
+        let completed = identity.write_deletion(ana, &[1; 32], completed_at).await;
+        completed.unwrap();
+    }
+    let bob = identity
+        .write_deletion(Uuid::now_v7(), &[1; 32], None)
+        .await;
+    bob.unwrap();
+
+    for length in [0, 31, 33] {
+        let digest = vec![1; length];
+        let refused = identity
+            .write_deletion(Uuid::now_v7(), &digest, None)
+            .await
+            .unwrap_err();
+        let refusal = refused.as_database_error().unwrap();
+        assert_eq!(refusal.code().as_deref(), Some("23514"), "{length}");
+        assert_eq!(
+            refusal.constraint(),
+            Some("account_deletions_address_digest_check"),
+            "{length}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn of_two_requests_at_once_from_two_sessions_of_one_person_one_is_made() {
+    let identity = Identity::start().await;
+    let one = identity.asker("ana@example.com", token(1)).await;
+    let other = identity.asker("ana@example.com", token(2)).await;
+    let mut holder = identity.connect().await;
+    let mut held = holder.begin().await.unwrap();
+    sqlx::query("SELECT id FROM barras.users WHERE id = $1 FOR UPDATE")
+        .bind(one.user.as_uuid())
+        .execute(&mut *held)
+        .await
+        .unwrap();
+
+    // Both wait on the person's row before either goes on, so that the second has to see what the
+    // first wrote while it waited.
+    let both = async {
+        tokio::join!(
+            identity.request(one, due(30), at(60)),
+            identity.request(other, due(1), at(60)),
+            async {
+                identity.wait_for_locks(2).await;
+                held.rollback().await.unwrap();
+            }
+        )
+    };
+    let (by_one, by_other, ()) = tokio::time::timeout(std::time::Duration::from_secs(20), both)
+        .await
+        .expect("neither waits without end");
+
+    let (made, refused) = if by_one.is_ok() {
+        (by_one, by_other)
+    } else {
+        (by_other, by_one)
+    };
+    assert_eq!(refused.unwrap_err().code(), "SESSION_ENDED");
+    let made = made.unwrap();
+    let pending = identity.pending_of(one.user).await;
+    assert_eq!(pending.map(|(.., due_at, _)| due_at), Some(made.due_at));
+    for session in [one.session, other.session] {
+        assert_eq!(
+            identity.revocation(session.as_uuid()).await,
+            (Some(at(60)), Some("account_deletion".to_owned()))
+        );
+    }
 }
 
 #[tokio::test]

@@ -5,7 +5,7 @@ use std::sync::Arc;
 use barras_kernel::Clock;
 
 use crate::domain::errors::IdentityError;
-use crate::domain::session::Asker;
+use crate::domain::session::{Asker, SessionLifetimes};
 use crate::domain::sign_in::Me;
 use crate::ports::{AccountStore, DeletionFact, DeletionStore, DeletionTrail};
 
@@ -22,7 +22,11 @@ pub struct CancelDeletion {
 impl CancelDeletion {
     pub async fn execute(&self, asker: Asker) -> Result<Me, IdentityError> {
         let now = self.clock.now();
-        if self.deletions.cancel(asker, now).await? {
+        let cancelled = self
+            .deletions
+            .cancel(asker, now, SessionLifetimes::STANDARD)
+            .await?;
+        if cancelled {
             self.trail
                 .record(DeletionFact::DeletionCancelled { user: asker.user });
         }
@@ -61,9 +65,13 @@ mod tests {
         ask(&fakes, asked).await;
         let ana = fakes.asker("ana@example.com").await;
         let me = fakes.get_me().execute(ana.user).await.unwrap();
+        let account = fakes.database.me(ana.user).await.unwrap();
+        assert!(account.deletion_due_at.is_some(), "pending");
 
         assert_eq!(cancel(&fakes, ana).await, Ok(me.clone()));
         assert_eq!(fakes.database.pending_deletion(ana.user), None);
+        let account = fakes.database.me(ana.user).await.unwrap();
+        assert_eq!(account.deletion_due_at, None, "cancelled");
         assert_eq!(cancel(&fakes, ana).await, Ok(me), "the second time");
 
         let facts = fakes.trail.facts();
