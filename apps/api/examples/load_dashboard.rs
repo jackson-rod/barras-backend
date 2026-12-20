@@ -475,6 +475,10 @@ const PERSON: &str = "('00000000-0000-7000-8000-' || lpad(to_hex(p), 12, '0'))::
 /// Migrates the database of `postgres` and writes everyone's data. The rows go in by date, not by
 /// person, as the jobs and the people write them: the rows of one person lie scattered, which is
 /// the slow case.
+///
+/// It ends once all of it is on the disk. Two of four runs whose load left right behind the last
+/// statement missed the budget by one stall of the disk, of about 0.7 s, in the load's first
+/// seconds. The minute measures Home, not the end of its own filling.
 async fn fill(postgres: &PostgresContainer) {
     let url = DatabaseUrl::parse(postgres.url()).unwrap();
     migrate(&url).await.unwrap();
@@ -488,6 +492,13 @@ async fn fill(postgres: &PostgresContainer) {
         ("their snapshots", snapshots(today)),
         ("the largest person", largest(today)),
         ("the statistics", "VACUUM ANALYZE".to_owned()),
+        // Postgres's own buffers to the system's, then the system's to the disk: the container
+        // runs with `fsync` off, so a checkpoint alone leaves them in memory.
+        ("a checkpoint", "CHECKPOINT".to_owned()),
+        (
+            "it all to the disk",
+            "COPY (SELECT WHERE false) TO PROGRAM 'sync'".to_owned(),
+        ),
     ] {
         let started = Instant::now();
         postgres.psql(&sql);
