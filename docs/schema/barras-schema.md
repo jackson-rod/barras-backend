@@ -27,7 +27,7 @@ How a user signs in with Apple, Google or an email code: the provider, the provi
 
 ### sessions
 
-One per device that signed in: the user, its start, its last use, and when and why it was revoked. It ends after 30 days without use, or 90 days after it started (BAR-15).
+One per device that signed in: the user, its start, its last use, and when and why it was revoked. It ends after 30 days without use, or 90 days after it started (BAR-15). The phone's model, when the app gives it ([BAR-97 spec](../specs/BAR-97-menu-and-profile.md) §3.21).
 
 ### refresh_tokens
 
@@ -51,15 +51,23 @@ The permissions each role grants, as `Role::permissions` names them: the role an
 
 ### passkeys
 
-Each passkey: the id; its user, who is also its user handle; the credential id, from 1 to 1023 bytes, unique, by which a sign-in finds it; the record the passkey library keeps of it, its public key and its counter among them, as a JSON object in `jsonb`; the time of its registration, and of its latest sign-in, null until the first. A user holds at most 5. Never a biometric (ADR-0038) (BAR-95).
+Each passkey: the id; its user, who is also its user handle; the credential id, from 1 to 1023 bytes, unique, by which a sign-in finds it; the record the passkey library keeps of it, its public key and its counter among them, as a JSON object in `jsonb`; the time of its registration, and of its latest sign-in, null until the first. A user holds at most 5. Never a biometric (ADR-0038) (BAR-95). The phone's model, when the app gives it ([BAR-97 spec](../specs/BAR-97-menu-and-profile.md) §3.21).
+
+### account_deletions
+
+Each account a person asked to delete: the user's id, with no foreign key, since the row outlives the user; the digest of their address, under a key kept for it alone; when they asked, when it is due, when they were warned and when it was done. Cancelling deletes the row ([BAR-97 spec](../specs/BAR-97-menu-and-profile.md) §3.21).
+
+### retained_consents
+
+The proof of consent kept from a deleted account: the user's id, with no foreign key, the version and when it was accepted. BAR-60 sets for how long ([BAR-97 spec](../specs/BAR-97-menu-and-profile.md) §3.21).
 
 ## settings
 
-The [BAR-96 spec](../specs/BAR-96-onboarding-and-financial-profile.md) §3.15 settles these tables, but `device_tokens`; BAR-19's migrations give the columns' types. Each list of fixed codes is a CHECK on its column ([ADR-0042](../adr/0042-fixed-codes-for-the-lists-a-person-picks-from.md), Proposed). Each row of a user goes with the user (`ON DELETE CASCADE`).
+The [BAR-96 spec](../specs/BAR-96-onboarding-and-financial-profile.md) §3.15 settles these tables, but `notification_preferences` and `device_tokens`, which the [BAR-97 spec](../specs/BAR-97-menu-and-profile.md) §3.21 settles with Home's period in `user_settings`; BAR-19's migrations give the columns' types. Each list of fixed codes is a CHECK on its column ([ADR-0042](../adr/0042-fixed-codes-for-the-lists-a-person-picks-from.md), Proposed). Each row of a user goes with the user (`ON DELETE CASCADE`).
 
 ### user_settings
 
-One row per user, made by their first write: the display currency, empty until they choose, which the currency list holds; the language, `es`, `en`, or empty to follow the phone; onboarding's progress, the highest step saved from 0 to 7, and the time it was completed, never before step 1, the name; the first-visit tours seen, as codes in the order first seen, each once; the times it was made and changed. The time zone waits for the first stage that groups by a person's date, and the notification preferences for P-04 (BAR-19; BAR-96 spec §3.9, §3.12).
+One row per user, made by their first write: the display currency, empty until they choose, which the currency list holds; the language, `es`, `en`, or empty to follow the phone; onboarding's progress, the highest step saved from 0 to 7, and the time it was completed, never before step 1, the name; the first-visit tours seen, as codes in the order first seen, each once; the times it was made and changed. The time zone waits for the first stage that groups by a person's date (BAR-19; BAR-96 spec §3.9, §3.12). Home's period, `one_day`, `seven_days` or `thirty_days`, empty until they choose ([BAR-97 spec](../specs/BAR-97-menu-and-profile.md) §3.21).
 
 ### financial_profiles
 
@@ -69,9 +77,13 @@ One row per user, made by their first save of a step from 2 to 7: what they decl
 
 The currencies Barras offers: the ISO 4217 code, three upper-case letters, and the position in the list, from 1, unique. A migration writes COP, USD, EUR and VES, in that order, and `int_settings` keeps the table equal to the kernel's `CURRENCIES`, the list in code (BAR-19; BAR-96 spec §3.8).
 
+### notification_preferences
+
+Each switch a person moved: the user, the kind of notification, as a code, and whether it is on. A kind with no row follows its default in code ([BAR-97 spec](../specs/BAR-97-menu-and-profile.md) §3.21).
+
 ### device_tokens
 
-Device tokens for push notifications. Columns are defined in this module's spec.
+The push token of each session, at most one: the session, which takes it along when it is deleted; the user; the token, unique, so that a phone signed in again moves it; and when it last changed ([BAR-97 spec](../specs/BAR-97-menu-and-profile.md) §3.21).
 
 ## billing
 

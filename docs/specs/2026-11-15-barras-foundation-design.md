@@ -37,7 +37,7 @@ Barras is a mobile app for people in Colombia who invest. It shows their money a
 3. Tendencias shows crypto and stocks, each with its price bars and latest news; the user can favourite instruments.
 4. Capital records investments (crypto, stocks, bank), expenses and income, and budgets per category.
 5. Metas: create a goal, add money to it, see where that money is held, close it, see achieved goals and time.
-6. Perfil and Menú: profile, plan, settings, security and privacy; preferences, currency, notifications, language. The stage plan the owner approved gathers them in one side menu that the user's photo opens; the profile and menu spec (P-05) settles the screens (BAR-102).
+6. Perfil and Menú: profile, plan, settings, security and privacy; preferences, currency, notifications, language. The stage plan the owner approved gathers them in one side menu that the user's photo opens (BAR-102), which the profile and menu spec (P-05) settles: BAR-97 spec §3.1.
 7. Lite and Pro work end to end, with the server as the only authority on what a user may use.
 8. The architecture rules are enforced by the compiler and by checks, not by convention.
 9. Both repositories can be run by a new developer on the first try from their `README.md`.
@@ -83,7 +83,7 @@ Barras is a mobile app for people in Colombia who invest. It shows their money a
               Menú (preferences, currency, notifications, language) opens from the header
 ```
 
-The stage plan the owner approved changes two lines of this map: onboarding builds the declared financial profile and ends with its summary, settled by the onboarding spec (O-03), and Perfil and the Menú become one side menu that the user's photo opens, settled by the profile and menu spec (P-05). This map first named 4 to 5 explanation slides (BAR-102).
+The stage plan the owner approved changes two lines of this map: onboarding builds the declared financial profile and ends with its summary, settled by the onboarding spec (O-03), and Perfil and the Menú become one side menu that the user's photo opens, settled by the profile and menu spec (P-05, BAR-97 spec §3.1). This map first named 4 to 5 explanation slides (BAR-102).
 
 - **Sign-up and sign-in** have no password: the consent to the processing of personal data first, before any of it is kept or used, then Apple, Google or a code sent by email, and the offer of a passkey, which signs the user in from then on. The email code recovers an account. This design first named a password, its verification and its reset (ADR-0038).
 - **Onboarding** also leaves a short first-visit guide in each section, so the user is accompanied the first time they open Tendencias, Capital and Metas. The BAR-96 spec changes this line: the tours are those of its §3.6, and the server keeps which ones each person has seen.
@@ -409,8 +409,8 @@ A starting point, built from the owner's table list. Each module's spec refines 
 
 | Module | Tables |
 | --- | --- |
-| identity | `users`, `user_identities` (Apple, Google, email, passkeys; never a password, ADR-0038), `sessions` (hashed refresh tokens), `email_challenges`, `roles`, `permissions`, `role_permissions` |
-| settings | `user_settings` (display currency, language, time zone, notification preferences, onboarding completed), `currencies`, `device_tokens`; changed by the BAR-96 spec §3.15: no time zone or notification preferences yet, the tours seen and onboarding's progress, and `financial_profiles` |
+| identity | `users`, `user_identities` (Apple, Google, email, passkeys; never a password, ADR-0038), `sessions` (hashed refresh tokens), `email_challenges`, `roles`, `permissions`, `role_permissions`, `account_deletions`, `retained_consents` (BAR-97 spec §3.21) |
+| settings | `user_settings` (display currency, language, time zone, notification preferences, onboarding completed), `currencies`, `device_tokens`; changed by the BAR-96 spec §3.15: no time zone or notification preferences yet, the tours seen and onboarding's progress, and `financial_profiles`; and by the BAR-97 spec §3.21: `notification_preferences` and Home's period |
 | billing | `plans`, `subscriptions`, `subscription_events` (store events, idempotent) |
 | capital | `banks`, `exchanges`, `accounts` (where money is held), `categories`, `transactions` (income and expense), `investments`, `investment_movements`, `capital_snapshots` (one row per user per day, total and per class, written by a daily job), `receipts`. The BAR-22 spec changes this row: no `banks` or `exchanges`, and a snapshot is a row per class and currency (§3.9, §3.20) |
 | budgets | `budgets` (per category and period; spending is computed from `transactions`) |
@@ -521,7 +521,7 @@ Repository tags: BE backend, FE frontend, DOC docs, DS design, OWN the owner.
 | H-05 | Home | BE | Daily capital snapshots |
 | H-06 | Home | BE | Dashboard read model and its performance test |
 | H-07 | Home | FE | Home: capital card with currency switch, change, breakdown, latest activity, live updates. The BAR-22 spec changes this row: the live updates wait (§3.16) |
-| P-01 | Profile and menu | BE | Profile, sessions, password change, account deletion |
+| P-01 | Profile and menu | BE | Profile, passkeys, sessions, account deletion (BAR-97 spec; no passwords, ADR-0038) |
 | P-02 | Profile and menu | FE | Perfil: personalisation, plan, settings, security and privacy |
 | P-03 | Profile and menu | FE | Menú: preferences, currency, notifications, language |
 | P-04 | Profile and menu | BE+FE | Push notifications: device tokens, preferences, sender |
@@ -580,7 +580,7 @@ Notes on the order (**Calls**):
 - `async-trait` or native async traits.
 - Hand-written fakes or mockall, case by case.
 - Hosting provider and region (ADR in F-12).
-- Email provider and push provider (identity and settings specs).
+- Email provider and push provider (identity and settings specs): SMTP (ADR-0040), and Expo's push service (ADR-0044).
 - The Colombian stocks vendor (after F-10) and the chart library (after F-11).
 - The language model (assistant spec).
 - The memory allocator, by benchmark.
