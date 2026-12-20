@@ -60,7 +60,7 @@ It adds two migrations, two routes, one job, one command and three variables, `A
 - `request(pending: Option<PendingDeletion>, due_at, now) -> PendingDeletion`: `requested_at` is `now` (R1); `warned_at` is kept only when a warned deletion was pending and the new `due_at` is not earlier than its own; otherwise it is empty, so the job warns again (§3.10).
 - `warned_due(due_at, now)`: the later of `due_at` and `now + WARNING_NOTICE`, the time the warning names and the job writes (§3.11).
 - `may_go(&PendingDeletion, now)`: its `due_at` has come, and it was warned or `UNWARNED_GRACE` has passed since `requested_at`. The job asks it to choose the rows, and the store asks it again on the locked row (§3.11).
-- `RetentionDigest`, in `digests.rs`: 32 bytes, its `Debug` `******` as the other digests'.
+- `RetentionDigest`, in `digests.rs`: 32 bytes, its `Debug` `RetentionDigest(******)`, since the digest of an address under a key that never changes finds its person for good.
 
 `Account` gains `deletion_due_at: Option<OffsetDateTime>`, the `due_at` of the deletion pending, `None` when none is.
 

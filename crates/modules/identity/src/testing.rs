@@ -19,17 +19,19 @@ use thiserror::Error;
 use time::{Duration, OffsetDateTime};
 
 use crate::application::{
-    AcceptConsent, CloseOtherSessions, CloseSession, GetConsent, GetMe, IssueNonce, ListConsents,
-    ListPasskeys, ListSessions, RefreshSession, RegisterPasskey, RemovePasskey, RequestEmailCode,
-    RequestEmailCodeInput, SetAccountDetails, SignInWithPasskey, SignInWithProvider, SignOut,
-    StartPasskeyRegistration, StartPasskeySignIn, VerifyEmailCode, VerifyEmailCodeInput,
+    AcceptConsent, CancelDeletion, CloseOtherSessions, CloseSession, FindRetainedConsents,
+    GetConsent, GetMe, IssueNonce, ListConsents, ListPasskeys, ListSessions, RefreshSession,
+    RegisterPasskey, RemovePasskey, RequestDeletion, RequestEmailCode, RequestEmailCodeInput,
+    SetAccountDetails, SignInWithPasskey, SignInWithProvider, SignOut, StartPasskeyRegistration,
+    StartPasskeySignIn, VerifyEmailCode, VerifyEmailCodeInput,
 };
 use crate::domain::account::Account;
 use crate::domain::ceremony::{Ceremony, CeremonyId, PasskeyState};
 use crate::domain::code::{Code, Guesses};
 use crate::domain::consent::{AcceptedConsent, Consent, ConsentVersion};
+use crate::domain::deletion::{self, PendingDeletion};
 use crate::domain::device_name::DeviceName;
-use crate::domain::digests::{AddressDigest, CodeDigest, NonceDigest, TokenHash};
+use crate::domain::digests::{AddressDigest, CodeDigest, NonceDigest, RetentionDigest, TokenHash};
 use crate::domain::email_address::EmailAddress;
 use crate::domain::errors::{Cause, IdentityError};
 use crate::domain::id_token::IdToken;
@@ -51,9 +53,10 @@ use crate::domain::session::{
 use crate::domain::sign_in::{ACCESS_TOKEN_LIFETIME, IssuedToken, Me, SignedIn};
 use crate::ports::{
     AccessTokenIssuer, AccountStore, Attempt, CeremonyStore, CodeChallenges, ConsentCatalog,
-    DeletionFact, DeletionTrail, Digester, IdTokenVerifier, IdentityMailer, NonceStore,
-    PasskeyCheck, PasskeyStore, PasskeyVerifier, QueuePlace, Refreshed, Rotated, SecretSource,
-    SecurityEvent, SecurityEvents, SessionStore, SignInLimits, SignedUpOrIn,
+    DeletionFact, DeletionStore, DeletionTrail, Digester, IdTokenVerifier, IdentityMailer,
+    NonceStore, PasskeyCheck, PasskeyStore, PasskeyVerifier, QueuePlace, Refreshed, Requested,
+    RetainedProof, RetentionDigester, Rotated, SecretSource, SecurityEvent, SecurityEvents,
+    SessionStore, SignInLimits, SignedUpOrIn,
 };
 
 /// The client's address of every request the fakes' helpers make.
@@ -193,6 +196,10 @@ struct Rows {
     tokens: HashMap<TokenHash, (SessionId, TokenRow)>,
     /// The passkeys, by their credential ids, which no two share.
     passkeys: HashMap<CredentialId, PasskeyRow>,
+    /// Each person's pending deletion, with the digest of the address it was asked under.
+    deletions: HashMap<UserId, (PendingDeletion, RetentionDigest)>,
+    /// The proofs of the completed deletions, each under the digest of its address.
+    retained: Vec<(RetentionDigest, RetainedProof)>,
 }
 
 impl Rows {
@@ -324,7 +331,8 @@ impl Rows {
 
 /// The accounts, their providers' identities, the sessions and their chains of refresh tokens, and
 /// the passkeys, in one store as they are in Postgres: each step holds the one lock, as the real
-/// one is one transaction, and an outage fails them all; `passkey_outage` fails the passkeys alone.
+/// one is one transaction, and an outage fails them all; `passkey_outage` fails the passkeys alone,
+/// and `deletion_outage` the deletions.
 /// A sign-in with a provider decides with `linking::decide`, as the real one does. `consent_current`
 /// is read against the catalog, as the SQL reads it.
 #[derive(Debug)]
@@ -333,9 +341,32 @@ pub struct FakeDatabase {
     rows: Mutex<Rows>,
     pub outage: Outage,
     pub passkey_outage: Outage,
+    pub deletion_outage: Outage,
 }
 
 impl FakeDatabase {
+    /// The deletion pending for `user`, and the digest of the address it was asked under.
+    pub fn pending_deletion(&self, user: UserId) -> Option<(PendingDeletion, RetentionDigest)> {
+        lock(&self.rows).deletions.get(&user).copied()
+    }
+
+    /// Marks the deletion pending for `user` warned at `at`, as the job does once its email left.
+    pub fn warn_deletion(&self, user: UserId, at: OffsetDateTime) {
+        let mut rows = lock(&self.rows);
+        let (pending, _) = rows.deletions.get_mut(&user).expect("a deletion pending");
+        pending.warned_at = Some(at);
+    }
+
+    /// Keeps `proof` under `digest`, as the job leaves an account it deleted.
+    pub fn retain(&self, digest: RetentionDigest, proof: RetainedProof) {
+        lock(&self.rows).retained.push((digest, proof));
+    }
+
+    fn deletions_up(&self) -> Result<(), IdentityError> {
+        self.outage.check(IdentityError::Unavailable)?;
+        self.deletion_outage.check(IdentityError::Unavailable)
+    }
+
     /// How many sessions `user` has started, revoked or not.
     pub fn sessions_of(&self, user: UserId) -> usize {
         lock(&self.rows)
@@ -758,6 +789,70 @@ impl SessionStore for FakeDatabase {
     }
 }
 
+/// The port takes no lifetimes: the standard ones are those every live check of the fakes uses.
+#[async_trait]
+impl DeletionStore for FakeDatabase {
+    async fn request(
+        &self,
+        asker: Asker,
+        digest: RetentionDigest,
+        due_at: OffsetDateTime,
+        now: OffsetDateTime,
+    ) -> Result<Requested, IdentityError> {
+        self.deletions_up()?;
+        let mut rows = lock(&self.rows);
+        let lifetimes = SessionLifetimes::STANDARD;
+        if !rows.is_live_of(asker.session, asker.user, lifetimes, now) {
+            return Err(IdentityError::SessionEnded);
+        }
+        let pending = rows.deletions.get(&asker.user).map(|(pending, _)| *pending);
+        let requested = deletion::request(pending, due_at, now);
+        rows.deletions.insert(asker.user, (requested, digest));
+        // Every live session ends, the asker's own included. The fakes keep no reason.
+        let live: Vec<SessionId> = rows
+            .live_of(asker.user, lifetimes, now)
+            .into_iter()
+            .map(|session| session.id)
+            .collect();
+        for id in live {
+            rows.revoke(id);
+        }
+        let apple_linked = rows
+            .identities
+            .iter()
+            .any(|((provider, _), user)| *provider == Provider::Apple && *user == asker.user);
+        Ok(Requested {
+            due_at: requested.due_at,
+            apple_linked,
+        })
+    }
+
+    async fn cancel(&self, asker: Asker, now: OffsetDateTime) -> Result<bool, IdentityError> {
+        self.deletions_up()?;
+        let mut rows = lock(&self.rows);
+        if !rows.is_live_of(asker.session, asker.user, SessionLifetimes::STANDARD, now) {
+            return Err(IdentityError::SessionEnded);
+        }
+        Ok(rows.deletions.remove(&asker.user).is_some())
+    }
+
+    async fn retained(
+        &self,
+        digest: &RetentionDigest,
+    ) -> Result<Vec<RetainedProof>, IdentityError> {
+        self.deletions_up()?;
+        let rows = lock(&self.rows);
+        let mut proofs: Vec<RetainedProof> = rows
+            .retained
+            .iter()
+            .filter(|(kept, _)| kept == digest)
+            .map(|(_, proof)| proof.clone())
+            .collect();
+        proofs.sort_by_key(|proof| proof.deleted_at);
+        Ok(proofs)
+    }
+}
+
 #[derive(Debug, Clone)]
 struct Challenge {
     code: CodeDigest,
@@ -972,6 +1067,29 @@ impl Digester for FakeDigester {
 
     fn nonce(&self, nonce: &Nonce) -> NonceDigest {
         NonceDigest::from_bytes(digest(&[b"nonce", nonce.as_str().as_bytes()]))
+    }
+}
+
+/// The retention digests, from SipHash under a key of the fake's own, so that a test can digest
+/// an address under another key and find nothing there.
+#[derive(Debug, Default)]
+pub struct FakeRetentionDigester {
+    key: u8,
+}
+
+impl FakeRetentionDigester {
+    pub const fn new(key: u8) -> Self {
+        Self { key }
+    }
+}
+
+impl RetentionDigester for FakeRetentionDigester {
+    fn address(&self, address: &EmailAddress) -> RetentionDigest {
+        RetentionDigest::from_bytes(digest(&[
+            b"retention",
+            &[self.key],
+            address.as_str().as_bytes(),
+        ]))
     }
 }
 
@@ -1367,6 +1485,7 @@ pub struct Fakes {
     pub limits: Arc<FakeLimits>,
     pub secrets: Arc<FakeSecrets>,
     pub digester: Arc<FakeDigester>,
+    pub retention: Arc<FakeRetentionDigester>,
     pub issuer: Arc<FakeIssuer>,
     pub mailer: Arc<FakeMailer>,
     pub nonces: Arc<FakeNonces>,
@@ -1388,6 +1507,7 @@ impl Default for Fakes {
                 rows: Mutex::default(),
                 outage: Outage::default(),
                 passkey_outage: Outage::default(),
+                deletion_outage: Outage::default(),
             }),
             challenges: Arc::new(FakeChallenges {
                 clock: Arc::clone(&clock),
@@ -1413,6 +1533,7 @@ impl Default for Fakes {
             limits: Arc::default(),
             secrets: Arc::default(),
             digester: Arc::default(),
+            retention: Arc::default(),
             issuer: Arc::default(),
             mailer: Arc::default(),
         }
@@ -1660,6 +1781,32 @@ impl Fakes {
     pub fn set_account_details(&self) -> SetAccountDetails {
         SetAccountDetails {
             accounts: self.database.clone(),
+        }
+    }
+
+    pub fn request_deletion(&self) -> RequestDeletion {
+        RequestDeletion {
+            accounts: self.database.clone(),
+            retention: self.retention.clone(),
+            deletions: self.database.clone(),
+            trail: self.trail.clone(),
+            clock: self.clock.clone(),
+        }
+    }
+
+    pub fn cancel_deletion(&self) -> CancelDeletion {
+        CancelDeletion {
+            deletions: self.database.clone(),
+            accounts: self.database.clone(),
+            trail: self.trail.clone(),
+            clock: self.clock.clone(),
+        }
+    }
+
+    pub fn find_retained_consents(&self) -> FindRetainedConsents {
+        FindRetainedConsents {
+            retention: self.retention.clone(),
+            deletions: self.database.clone(),
         }
     }
 }
