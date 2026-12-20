@@ -7,8 +7,8 @@ use garde::Validate;
 use serde::Deserialize;
 use utoipa::ToSchema;
 
+use super::setting;
 use crate::error::ApiError;
-use crate::refusals::Refusals;
 
 /// The language the app speaks; `null` or left out follows the phone's language.
 #[derive(Deserialize, Validate, ToSchema)]
@@ -21,11 +21,9 @@ pub(crate) struct SettingsLanguage {
 
 impl SettingsLanguage {
     pub(crate) fn into_input(self, user: UserId) -> Result<SetLanguageInput, ApiError> {
-        let mut refusals = Refusals::default();
-        let language = refusals.optional(self.language, |refusals, code| {
+        let language = setting(self.language, |refusals, code| {
             refusals.code::<Language>("language", code)
-        });
-        let language = refusals.finish(language)?;
+        })?;
         Ok(SetLanguageInput { user, language })
     }
 }

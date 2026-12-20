@@ -120,7 +120,7 @@ mod tests {
     use super::*;
     use crate::auth::Role;
     use crate::entitlements::Plan;
-    use crate::id::UserId;
+    use crate::id::{SessionId, UserId};
 
     fn now() -> OffsetDateTime {
         OffsetDateTime::from_unix_timestamp(1_800_000_000).unwrap()
@@ -129,6 +129,7 @@ mod tests {
     fn trader_on(entitlements: Entitlements) -> Principal {
         Principal {
             user_id: UserId::generate(),
+            session_id: SessionId::parse("0193a5b8-7c2e-7d4f-8a1b-000000000001").unwrap(),
             role: Role::Trader,
             entitlements,
             expires_at: now() + Duration::minutes(15),

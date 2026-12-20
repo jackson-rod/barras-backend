@@ -1,7 +1,8 @@
 //! What identity keeps in Postgres, against a real one in a container of each test's own: the
 //! consent published last, a sign-up or sign-in with its first session, by an email code or by a
-//! provider's identity, linked or created; an account and its consent, and the rotation of refresh
-//! tokens, with its grace, its reuse and its ends; the passkeys, registered up to their limit and
+//! provider's identity, linked or created; an account and its consent, the list of the consents a
+//! person gave, and the rotation of refresh tokens, with its grace, its reuse and its ends; the list of a person's sessions and the closing
+//! of them from a live one; the passkeys, registered from a live session up to their limit and
 //! signed in with; each step whole, under two callers at once too; every failure the one code of
 //! an outage; and the use cases run over the repositories, from a code sent to a session signed
 //! out.
@@ -19,21 +20,25 @@ use barras_identity::application::{
     AcceptConsent, AcceptConsentInput, GetMe, RefreshSession, RequestEmailCode,
     RequestEmailCodeInput, SignOut, VerifyEmailCode, VerifyEmailCodeInput,
 };
-use barras_identity::domain::consent::ConsentVersion;
+use barras_identity::domain::consent::{AcceptedConsent, ConsentVersion};
+use barras_identity::domain::device_name::DeviceName;
 use barras_identity::domain::digests::TokenHash;
 use barras_identity::domain::email_address::EmailAddress;
 use barras_identity::domain::errors::IdentityError;
 use barras_identity::domain::passkey::{
-    CredentialId, NewPasskey, PasskeyId, PasskeyRecord, RegistrationContext, StoredPasskey,
+    CredentialId, HeldPasskey, NewPasskey, PasskeyId, PasskeyRecord, Registration,
+    RegistrationContext, StoredPasskey,
 };
 use barras_identity::domain::provider::Provider;
 use barras_identity::domain::provider_identity::ProviderIdentity;
-use barras_identity::domain::session::SessionLifetimes;
-use barras_identity::ports::{
-    AccountStore, ConsentCatalog, PasskeyStore, SessionStore, SignedUpOrIn,
+use barras_identity::domain::session::{
+    Asker, LISTED_SESSIONS, LiveSession, NewSession, Session, SessionLifetimes,
 };
-use barras_identity::testing::{Fakes, PEER};
-use barras_kernel::{AppError, PersonName, PhoneNumber, Role, UserId};
+use barras_identity::ports::{
+    AccountStore, ConsentCatalog, PasskeyStore, Refreshed, Rotated, SessionStore, SignedUpOrIn,
+};
+use barras_identity::testing::{Fakes, PEER, unnamed};
+use barras_kernel::{AppError, PersonName, PhoneNumber, Role, SessionId, UserId};
 use barras_testkit::{PostgresContainer, closed_port};
 use sqlx::{Connection, PgConnection};
 use time::{Duration, OffsetDateTime};
@@ -94,6 +99,33 @@ fn passkey(n: u8) -> NewPasskey {
     }
 }
 
+/// `user`, asking from `session`.
+fn asker(user: UserId, session: Uuid) -> Asker {
+    Asker {
+        user,
+        session: SessionId::from_uuid(session),
+    }
+}
+
+/// What a presentation that must rotate its token answered.
+fn rotated(answer: Result<Refreshed, IdentityError>) -> Rotated {
+    match answer.unwrap() {
+        Refreshed::Rotated(rotated) => Some(rotated),
+        Refreshed::Refused | Refreshed::Reused(_) => None,
+    }
+    .expect("the token rotates")
+}
+
+/// The answer to a presentation that ended `session` for reuse.
+fn reused(session: Uuid) -> Refreshed {
+    Refreshed::Reused(SessionId::from_uuid(session))
+}
+
+/// The ids of the sessions listed, in the list's order.
+fn ids(listed: &[LiveSession]) -> Vec<Uuid> {
+    listed.iter().map(|session| session.id.as_uuid()).collect()
+}
+
 /// A row of `barras.user_identities` as `identities_of` reads it.
 fn held_by(provider: &str, user: UserId, address: &str) -> (String, Uuid, String) {
     (provider.to_owned(), user.as_uuid(), address.to_owned())
@@ -127,6 +159,26 @@ impl Identity {
         PgConnection::connect(self.container.url()).await.unwrap()
     }
 
+    /// Deletes `user` with every row that names them, as the deletion of an account will.
+    async fn delete_person(&self, user: UserId) {
+        let mut connection = self.connect().await;
+        for statement in [
+            "DELETE FROM barras.refresh_tokens WHERE session_id IN \
+             (SELECT id FROM barras.sessions WHERE user_id = $1)",
+            "DELETE FROM barras.sessions WHERE user_id = $1",
+            "DELETE FROM barras.user_identities WHERE user_id = $1",
+            "DELETE FROM barras.user_consents WHERE user_id = $1",
+            "DELETE FROM barras.passkeys WHERE user_id = $1",
+            "DELETE FROM barras.users WHERE id = $1",
+        ] {
+            sqlx::query(statement)
+                .bind(user.as_uuid())
+                .execute(&mut connection)
+                .await
+                .unwrap();
+        }
+    }
+
     /// Publishes draft-2 a day after draft-1, as a migration would.
     async fn publish_draft_2(&self) {
         sqlx::query(
@@ -138,6 +190,38 @@ impl Identity {
         .execute(&mut self.connect().await)
         .await
         .unwrap();
+    }
+
+    /// The consents `user` accepted, each as its version, its text, the second of `at` it was
+    /// accepted at and whether it is the current one, which the account must agree with.
+    async fn consents_of(&self, user: UserId) -> Vec<(String, String, i64, bool)> {
+        let listed = self.accounts.consents(user).await.unwrap();
+        let me = self.accounts.me(user).await.unwrap();
+        let current: Vec<_> = listed.iter().filter(|consent| consent.current).collect();
+        assert_eq!(current.len(), usize::from(me.consent_current));
+        assert!(current.iter().all(|it| it.version == me.consent_version));
+        listed
+            .into_iter()
+            .map(|consent| {
+                let AcceptedConsent {
+                    version,
+                    text,
+                    accepted_at,
+                    current,
+                } = consent;
+                let second = (accepted_at - at(0)).whole_seconds();
+                (version.as_str().to_owned(), text, second, current)
+            })
+            .collect()
+    }
+
+    /// The text `version` was published with.
+    async fn text_of(&self, version: &str) -> String {
+        sqlx::query_scalar("SELECT text FROM barras.consent_versions WHERE name = $1")
+            .bind(version)
+            .fetch_one(&mut self.connect().await)
+            .await
+            .unwrap()
     }
 
     /// How many users, identities, acceptances and sessions there are, in that order.
@@ -197,6 +281,20 @@ impl Identity {
             .unwrap()
     }
 
+    /// Pools on the test's database whose read replica does not answer.
+    fn pools_without_a_replica(&self) -> Pools {
+        let replica = format!(
+            "postgres://barras:secret@127.0.0.1:{}/barras",
+            closed_port()
+        );
+        Pools::new(
+            "barras-api",
+            &DatabaseUrl::parse(self.container.url()).unwrap(),
+            &DatabaseUrl::parse(&replica).unwrap(),
+            NonZeroU32::new(1).unwrap(),
+        )
+    }
+
     /// The passkeys `user` holds.
     async fn passkeys_of(&self, user: UserId) -> i64 {
         sqlx::query_scalar("SELECT count(*) FROM barras.passkeys WHERE user_id = $1")
@@ -215,14 +313,32 @@ impl Identity {
             .unwrap()
     }
 
-    /// Registers `passkey` for `user` at `now`, and answers it as stored.
+    /// Signs `address` up or in at `at(0)`, and answers who asks from the session it starts.
+    async fn asker(&self, address: &str, first: TokenHash) -> Asker {
+        let (user, session) = self.sign_in(address, first, at(0)).await;
+        asker(user, session)
+    }
+
+    /// Registers `passkey` for `asker` at `now`, on a device without a name.
+    async fn try_register(
+        &self,
+        asker: Asker,
+        passkey: &NewPasskey,
+        now: OffsetDateTime,
+    ) -> Result<Registration, IdentityError> {
+        self.passkeys
+            .register(asker, passkey, None, now, LIFETIMES)
+            .await
+    }
+
+    /// Registers `passkey` for `asker` at `now`, and answers it as stored.
     async fn register(
         &self,
-        user: UserId,
+        asker: Asker,
         passkey: &NewPasskey,
         now: OffsetDateTime,
     ) -> StoredPasskey {
-        self.passkeys.register(user, passkey, now).await.unwrap();
+        self.try_register(asker, passkey, now).await.unwrap();
         self.passkeys
             .find(&passkey.credential_id)
             .await
@@ -241,6 +357,14 @@ impl Identity {
 
     async fn last_used(&self, session: Uuid) -> OffsetDateTime {
         sqlx::query_scalar("SELECT last_used_at FROM barras.sessions WHERE id = $1")
+            .bind(session)
+            .fetch_one(&mut self.connect().await)
+            .await
+            .unwrap()
+    }
+
+    async fn device_name(&self, session: Uuid) -> Option<String> {
+        sqlx::query_scalar("SELECT device_name FROM barras.sessions WHERE id = $1")
             .bind(session)
             .fetch_one(&mut self.connect().await)
             .await
@@ -278,7 +402,7 @@ impl Identity {
     ) -> (UserId, Uuid) {
         let signed = self
             .accounts
-            .sign_up_or_in(&email(address), &version("draft-1"), first, now)
+            .sign_up_or_in(&email(address), &version("draft-1"), unnamed(first), now)
             .await
             .unwrap();
         (signed.account.id, signed.session.as_uuid())
@@ -292,7 +416,7 @@ impl Identity {
         now: OffsetDateTime,
     ) -> Result<SignedUpOrIn, IdentityError> {
         self.accounts
-            .sign_in_with_provider(person, &version("draft-1"), first, now)
+            .sign_in_with_provider(person, &version("draft-1"), unnamed(first), now)
             .await
     }
 }
@@ -325,7 +449,7 @@ async fn the_demo_user_of_the_seeds_signs_in_as_an_account_that_exists() {
         .sign_up_or_in(
             &email("demo@barras.test"),
             &version("draft-1"),
-            token(1),
+            unnamed(token(1)),
             at(0),
         )
         .await
@@ -356,14 +480,14 @@ async fn the_seeds_keep_a_demo_user_who_signed_up_before_they_ran() {
     let demo = email("demo@barras.test");
     let first = identity
         .accounts
-        .sign_up_or_in(&demo, &version("draft-1"), token(1), at(0))
+        .sign_up_or_in(&demo, &version("draft-1"), unnamed(token(1)), at(0))
         .await
         .unwrap();
 
     seed(&url, &seeds).await.unwrap();
     let again = identity
         .accounts
-        .sign_up_or_in(&demo, &version("draft-1"), token(2), at(1))
+        .sign_up_or_in(&demo, &version("draft-1"), unnamed(token(2)), at(1))
         .await
         .unwrap();
 
@@ -405,12 +529,12 @@ async fn a_first_sign_in_creates_the_account_and_a_later_one_starts_another_sess
 
     let first = identity
         .accounts
-        .sign_up_or_in(&address, &consent, token(1), at(0))
+        .sign_up_or_in(&address, &consent, unnamed(token(1)), at(0))
         .await
         .unwrap();
     let second = identity
         .accounts
-        .sign_up_or_in(&address, &consent, token(2), at(60))
+        .sign_up_or_in(&address, &consent, unnamed(token(2)), at(60))
         .await
         .unwrap();
 
@@ -454,7 +578,7 @@ async fn a_sign_in_with_a_consent_never_published_leaves_nothing() {
         .sign_up_or_in(
             &email("ana@example.com"),
             &version("draft-9"),
-            token(1),
+            unnamed(token(1)),
             at(0),
         )
         .await
@@ -477,10 +601,10 @@ async fn two_first_sign_ins_at_once_make_one_account_and_two_sessions() {
     let (first, second) = tokio::join!(
         identity
             .accounts
-            .sign_up_or_in(&address, &consent, token(1), at(0)),
+            .sign_up_or_in(&address, &consent, unnamed(token(1)), at(0)),
         identity
             .accounts
-            .sign_up_or_in(&address, &consent, token(2), at(0)),
+            .sign_up_or_in(&address, &consent, unnamed(token(2)), at(0)),
     );
     let (first, second) = (first.unwrap(), second.unwrap());
 
@@ -774,19 +898,126 @@ async fn an_account_tells_whether_it_accepted_the_consent_published_last() {
 }
 
 #[tokio::test]
-async fn an_account_that_does_not_exist_or_a_consent_never_published_is_an_outage() {
+async fn the_consents_list_each_version_accepted_with_its_own_text_the_newest_first() {
+    let identity = Identity::start().await;
+    let (ana, _) = identity.sign_in("ana@example.com", token(1), at(0)).await;
+    let first = identity.text_of("draft-1").await;
+    let first = |current| ("draft-1".to_owned(), first.clone(), 0, current);
+    let second = ("draft-2".to_owned(), "draft two".to_owned(), 60, true);
+
+    assert_eq!(identity.consents_of(ana).await, [first(true)]);
+
+    identity.publish_draft_2().await;
+    assert_eq!(identity.consents_of(ana).await, [first(false)]);
+
+    let draft_2 = version("draft-2");
+    for seconds in [60, 120] {
+        let accept = identity.accounts.accept(ana, &draft_2, at(seconds));
+        accept.await.unwrap();
+    }
+    assert_eq!(identity.consents_of(ana).await, [second, first(false)]);
+}
+
+#[tokio::test]
+async fn two_consents_accepted_at_once_go_by_version() {
+    let identity = Identity::start().await;
+    identity.publish_draft_2().await;
+    let ana = identity
+        .accounts
+        .sign_up_or_in(
+            &email("ana@example.com"),
+            &version("draft-2"),
+            unnamed(token(1)),
+            at(0),
+        )
+        .await
+        .unwrap()
+        .account
+        .id;
+    identity
+        .accounts
+        .accept(ana, &version("draft-1"), at(0))
+        .await
+        .unwrap();
+
+    let listed = identity.accounts.consents(ana).await.unwrap();
+
+    assert_eq!(
+        listed
+            .iter()
+            .map(|consent| (consent.version.as_str(), consent.current))
+            .collect::<Vec<_>>(),
+        [("draft-1", false), ("draft-2", true)]
+    );
+}
+
+#[tokio::test]
+async fn the_consents_of_another_person_are_never_listed_and_a_missing_one_has_none() {
+    let identity = Identity::start().await;
+    let (ana, _) = identity.sign_in("ana@example.com", token(1), at(0)).await;
+    let (eva, _) = identity.sign_in("eva@example.com", token(2), at(60)).await;
+    let text = identity.text_of("draft-1").await;
+
+    let of = |second| ("draft-1".to_owned(), text.clone(), second, true);
+    assert_eq!(identity.consents_of(ana).await, [of(0)]);
+    assert_eq!(identity.consents_of(eva).await, [of(60)]);
+    let missing = identity.accounts.consents(UserId::generate()).await;
+    assert_eq!(missing.unwrap(), []);
+}
+
+#[tokio::test]
+async fn the_consents_list_reads_the_primary() {
+    let identity = Identity::start().await;
+    let (ana, _) = identity.sign_in("ana@example.com", token(1), at(0)).await;
+    let accounts = AccountRepository::new(&identity.pools_without_a_replica());
+
+    let listed = accounts.consents(ana).await.unwrap();
+
+    assert_eq!(listed.len(), 1);
+}
+
+#[tokio::test]
+async fn the_account_of_a_person_who_is_gone_answers_that_their_session_ended() {
+    let identity = Identity::start().await;
+    let (user, _) = identity.sign_in("ana@example.com", token(1), at(0)).await;
+    identity.delete_person(user).await;
+
+    let gone = identity.accounts.me(user).await.unwrap_err();
+    let never_was = identity.accounts.me(UserId::generate()).await.unwrap_err();
+    let accepted = identity
+        .accounts
+        .accept(user, &version("draft-1"), at(60))
+        .await
+        .unwrap_err();
+
+    assert_eq!(gone.code(), "SESSION_ENDED");
+    assert_eq!(never_was.code(), "SESSION_ENDED");
+    assert_eq!(
+        accepted.code(),
+        "IDENTITY_UNAVAILABLE",
+        "only the account says so"
+    );
+}
+
+#[tokio::test]
+async fn an_account_without_a_consent_or_a_consent_never_published_is_an_outage() {
     let identity = Identity::start().await;
     let (user, _) = identity.sign_in("ana@example.com", token(1), at(0)).await;
 
-    let missing = identity.accounts.me(UserId::generate()).await.unwrap_err();
     let unpublished = identity
         .accounts
         .accept(user, &version("draft-9"), at(60))
         .await
         .unwrap_err();
+    sqlx::query("DELETE FROM barras.user_consents WHERE user_id = $1")
+        .bind(user.as_uuid())
+        .execute(&mut identity.connect().await)
+        .await
+        .unwrap();
+    let damaged = identity.accounts.me(user).await.unwrap_err();
 
-    assert_eq!(missing.code(), "IDENTITY_UNAVAILABLE");
     assert_eq!(unpublished.code(), "IDENTITY_UNAVAILABLE");
+    assert_eq!(damaged.code(), "IDENTITY_UNAVAILABLE");
 }
 
 #[tokio::test]
@@ -917,6 +1148,131 @@ async fn the_table_takes_every_name_its_type_keeps() {
     }
 }
 
+/// Each table that keeps a device's name: what writes one to the row of a user, and the CHECK that
+/// refuses it.
+const DEVICE_NAMES: [(&str, &str); 2] = [
+    (
+        "UPDATE barras.sessions SET device_name = $1 WHERE user_id = $2",
+        "sessions_device_name_check",
+    ),
+    (
+        "UPDATE barras.passkeys SET device_name = $1 WHERE user_id = $2",
+        "passkeys_device_name_check",
+    ),
+];
+
+/// Whether the type keeps `text` as it is, neither refused nor trimmed.
+fn is_a_device_name(text: &str) -> bool {
+    DeviceName::parse(text).is_ok_and(|name| name.as_str() == text)
+}
+
+#[tokio::test]
+async fn the_tables_refuse_a_device_name_its_type_would_refuse() {
+    let identity = Identity::start().await;
+    let ana = identity.asker("ana@example.com", token(1)).await;
+    identity.register(ana, &passkey(1), at(0)).await;
+    let too_long = "a".repeat(65);
+
+    for (statement, constraint) in DEVICE_NAMES {
+        for value in [
+            "",
+            too_long.as_str(),
+            "Pixel\n9",
+            "Pixel\u{85}9",
+            "   ",
+            " Pixel 9",
+            "Pixel 9\u{3000}",
+            "Pixel\u{2028}9",
+            "Pixel\u{202E}9",
+            "Pixel\u{2066}9",
+        ] {
+            assert!(!is_a_device_name(value), "{value:?}");
+            let refused = sqlx::query(statement)
+                .bind(value)
+                .bind(ana.user.as_uuid())
+                .execute(&mut identity.connect().await)
+                .await
+                .unwrap_err();
+
+            let refusal = refused.as_database_error().unwrap();
+            assert_eq!(refusal.code().as_deref(), Some("23514"), "{value:?}");
+            assert_eq!(refusal.constraint(), Some(constraint), "{value:?}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn the_tables_take_every_device_name_its_type_keeps() {
+    let identity = Identity::start().await;
+    let ana = identity.asker("ana@example.com", token(1)).await;
+    identity.register(ana, &passkey(1), at(0)).await;
+    let longest = "ñ".repeat(64);
+
+    for (statement, _) in DEVICE_NAMES {
+        for value in [
+            "X",
+            "iPhone 17 Pro",
+            "Samsung SM-S938B/DS",
+            "小米 15",
+            "Ana 👩\u{200D}💻",
+            longest.as_str(),
+        ] {
+            assert!(is_a_device_name(value), "{value:?}");
+            let written = sqlx::query(statement)
+                .bind(value)
+                .bind(ana.user.as_uuid())
+                .execute(&mut identity.connect().await)
+                .await
+                .unwrap();
+
+            assert_eq!(written.rows_affected(), 1, "{value:?}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn each_sign_in_stores_its_device_s_name_and_no_refresh_changes_it() {
+    let identity = Identity::start().await;
+    let asking = identity.asker("ana@gmail.com", token(1)).await;
+    let held = identity.register(asking, &passkey(1), at(0)).await;
+
+    for (first, name) in [(10, Some("Ana's phone")), (20, None)] {
+        let session = |n| NewSession {
+            token: token(first + n),
+            device_name: name.map(|name| DeviceName::parse(name).unwrap()),
+        };
+        let person = google("g-1", Some("ana@gmail.com"));
+        let draft = version("draft-1");
+        let signed = [
+            identity
+                .accounts
+                .sign_up_or_in(&email("ana@gmail.com"), &draft, session(0), at(0))
+                .await,
+            identity
+                .accounts
+                .sign_in_with_provider(&person, &draft, session(1), at(0))
+                .await,
+            identity
+                .passkeys
+                .sign_in(&held, None, session(2), at(0))
+                .await,
+        ];
+
+        for (presented, signed) in (first..).zip(signed) {
+            let started = signed.unwrap().session.as_uuid();
+            assert_eq!(identity.device_name(started).await.as_deref(), name);
+
+            let refreshed = identity
+                .sessions
+                .rotate(token(presented), token(presented + 3), at(60), LIFETIMES)
+                .await;
+
+            assert_eq!(rotated(refreshed).session.as_uuid(), started);
+            assert_eq!(identity.device_name(started).await.as_deref(), name);
+        }
+    }
+}
+
 #[tokio::test]
 async fn a_live_token_rotates_and_its_successor_rotates_in_turn() {
     let identity = Identity::start().await;
@@ -925,16 +1281,13 @@ async fn a_live_token_rotates_and_its_successor_rotates_in_turn() {
     let first = identity
         .sessions
         .rotate(token(1), token(2), at(60), LIFETIMES)
-        .await
-        .unwrap()
-        .unwrap();
+        .await;
     let second = identity
         .sessions
         .rotate(token(2), token(3), at(120), LIFETIMES)
-        .await
-        .unwrap()
-        .unwrap();
+        .await;
 
+    let (first, second) = (rotated(first), rotated(second));
     assert_eq!(first.session.as_uuid(), session);
     assert_eq!(first.account.id, user);
     assert_eq!(second.session.as_uuid(), session);
@@ -961,7 +1314,7 @@ async fn a_token_replaced_within_the_grace_rotates_once_more_and_then_revokes_it
     let identity = Identity::start().await;
     let (_, session) = identity.sign_in("ana@example.com", token(1), at(0)).await;
 
-    let rotated = identity
+    let first = identity
         .sessions
         .rotate(token(1), token(2), at(60), LIFETIMES)
         .await;
@@ -969,14 +1322,14 @@ async fn a_token_replaced_within_the_grace_rotates_once_more_and_then_revokes_it
         .sessions
         .rotate(token(1), token(3), at(70), LIFETIMES)
         .await;
-    let reused = identity
+    let third = identity
         .sessions
         .rotate(token(1), token(4), at(80), LIFETIMES)
         .await;
 
-    assert!(rotated.unwrap().is_some());
-    assert!(again.unwrap().is_some());
-    assert!(reused.unwrap().is_none());
+    rotated(first);
+    rotated(again);
+    assert_eq!(third.unwrap(), reused(session));
     // The successor the grace retired: replaced, by no token. The presented one keeps its own.
     assert_eq!(identity.token_row(token(2)).await, (Some(at(70)), None));
     assert_eq!(
@@ -991,21 +1344,20 @@ async fn a_token_replaced_within_the_grace_rotates_once_more_and_then_revokes_it
         .sessions
         .rotate(token(3), token(5), at(90), LIFETIMES)
         .await;
-    assert!(after.unwrap().is_none());
+    assert_eq!(after.unwrap(), Refreshed::Refused);
 }
 
 #[tokio::test]
 async fn a_token_presented_after_the_grace_revokes_its_session_and_ends_its_successor() {
     let identity = Identity::start().await;
     let (_, session) = identity.sign_in("ana@example.com", token(1), at(0)).await;
-    identity
+    let first = identity
         .sessions
         .rotate(token(1), token(2), at(60), LIFETIMES)
-        .await
-        .unwrap()
-        .unwrap();
+        .await;
+    rotated(first);
 
-    let reused = identity
+    let late = identity
         .sessions
         .rotate(token(1), token(3), at(91), LIFETIMES)
         .await;
@@ -1013,9 +1365,15 @@ async fn a_token_presented_after_the_grace_revokes_its_session_and_ends_its_succ
         .sessions
         .rotate(token(2), token(4), at(92), LIFETIMES)
         .await;
+    let late_again = identity
+        .sessions
+        .rotate(token(1), token(5), at(93), LIFETIMES)
+        .await;
 
-    assert!(reused.unwrap().is_none());
-    assert!(successor.unwrap().is_none());
+    assert_eq!(late.unwrap(), reused(session));
+    assert_eq!(successor.unwrap(), Refreshed::Refused);
+    // Its session has ended already: only the presentation that ended it is a reuse.
+    assert_eq!(late_again.unwrap(), Refreshed::Refused);
     assert_eq!(
         identity.revocation(session).await,
         (Some(at(91)), Some("reuse".to_owned()))
@@ -1045,8 +1403,8 @@ async fn a_session_past_a_lifetime_is_refused_and_nothing_is_written() {
         .rotate(token(2), token(4), at(0) + Duration::hours(2), short)
         .await;
 
-    assert!(after_idle.unwrap().is_none());
-    assert!(after_absolute.unwrap().is_none());
+    assert_eq!(after_idle.unwrap(), Refreshed::Refused);
+    assert_eq!(after_absolute.unwrap(), Refreshed::Refused);
     for (session, first) in [(idle, token(1)), (old, token(2))] {
         assert_eq!(identity.revocation(session).await, (None, None));
         assert_eq!(identity.last_used(session).await, at(0));
@@ -1068,12 +1426,12 @@ async fn an_unknown_token_rotates_nothing() {
     let identity = Identity::start().await;
     identity.sign_in("ana@example.com", token(1), at(0)).await;
 
-    let rotated = identity
+    let unknown = identity
         .sessions
         .rotate(token(9), token(2), at(60), LIFETIMES)
         .await;
 
-    assert!(rotated.unwrap().is_none());
+    assert_eq!(unknown.unwrap(), Refreshed::Refused);
     assert_eq!(
         identity
             .count("SELECT count(*) FROM barras.refresh_tokens")
@@ -1096,8 +1454,8 @@ async fn one_token_rotated_twice_at_once_leaves_one_live_token() {
             .rotate(token(1), token(3), at(60), LIFETIMES),
     );
 
-    assert!(first.unwrap().is_some());
-    assert!(second.unwrap().is_some());
+    rotated(first);
+    rotated(second);
     let live = identity.live_tokens(session).await;
     assert_eq!(live.len(), 1);
     let retired = if live[0] == token(2).as_bytes().to_vec() {
@@ -1113,12 +1471,11 @@ async fn one_token_rotated_twice_at_once_leaves_one_live_token() {
 async fn a_token_and_its_live_successor_rotated_at_once_revoke_their_session() {
     let identity = Identity::start().await;
     let (_, session) = identity.sign_in("ana@example.com", token(1), at(0)).await;
-    identity
+    let first = identity
         .sessions
         .rotate(token(1), token(2), at(60), LIFETIMES)
-        .await
-        .unwrap()
-        .unwrap();
+        .await;
+    rotated(first);
 
     let (old, successor) = tokio::join!(
         identity
@@ -1129,11 +1486,64 @@ async fn a_token_and_its_live_successor_rotated_at_once_revoke_their_session() {
             .rotate(token(2), token(4), at(70), LIFETIMES),
     );
 
+    // The one that runs second finds its token replaced by a rotation it did not see.
     let (old, successor) = (old.unwrap(), successor.unwrap());
-    assert!(old.is_some() ^ successor.is_some());
+    let last = if matches!(old, Refreshed::Rotated(_)) {
+        successor
+    } else {
+        rotated(Ok(successor));
+        old
+    };
+    assert_eq!(last, reused(session));
     assert_eq!(
         identity.revocation(session).await,
         (Some(at(70)), Some("reuse".to_owned()))
+    );
+}
+
+#[tokio::test]
+async fn of_two_presentations_of_a_replaced_token_at_once_one_is_the_reuse() {
+    let identity = Identity::start().await;
+    let (_, session) = identity.sign_in("ana@example.com", token(1), at(0)).await;
+    let first = identity
+        .sessions
+        .rotate(token(1), token(2), at(60), LIFETIMES)
+        .await;
+    rotated(first);
+    let mut holder = identity.connect().await;
+    let mut held = holder.begin().await.unwrap();
+    sqlx::query("SELECT id FROM barras.sessions WHERE id = $1 FOR UPDATE")
+        .bind(session)
+        .execute(&mut *held)
+        .await
+        .unwrap();
+
+    // Both are past their start before either goes on, so that the second has to see that the
+    // first ended the session while it waited.
+    let both = async {
+        tokio::join!(
+            identity
+                .sessions
+                .rotate(token(1), token(3), at(100), LIFETIMES),
+            identity
+                .sessions
+                .rotate(token(1), token(4), at(100), LIFETIMES),
+            async {
+                identity.wait_for_locks(2).await;
+                held.rollback().await.unwrap();
+            }
+        )
+    };
+    let (one, other, ()) = tokio::time::timeout(std::time::Duration::from_secs(20), both)
+        .await
+        .expect("neither waits without end");
+
+    let answers = [one.unwrap(), other.unwrap()];
+    assert!(answers.contains(&reused(session)), "{answers:?}");
+    assert!(answers.contains(&Refreshed::Refused), "{answers:?}");
+    assert_eq!(
+        identity.revocation(session).await,
+        (Some(at(100)), Some("reuse".to_owned()))
     );
 }
 
@@ -1166,11 +1576,507 @@ async fn ending_a_session_signs_it_out_once() {
         identity.revocation(reused).await,
         (Some(at(100)), Some("reuse".to_owned()))
     );
-    let rotated = identity
+    let after = identity
         .sessions
         .rotate(token(1), token(5), at(130), LIFETIMES)
         .await;
-    assert!(rotated.unwrap().is_none());
+    assert_eq!(after.unwrap(), Refreshed::Refused);
+}
+
+/// What the CHECKs of `barras.sessions` say of a revocation at `revoked_at` for `reason`: the
+/// constraint that refuses it, if one does.
+async fn refusal(
+    identity: &Identity,
+    session: Uuid,
+    revoked_at: Option<OffsetDateTime>,
+    reason: Option<&str>,
+) -> Option<String> {
+    let written = sqlx::query(
+        "UPDATE barras.sessions SET revoked_at = $2, revoked_reason = $3 WHERE id = $1",
+    )
+    .bind(session)
+    .bind(revoked_at)
+    .bind(reason)
+    .execute(&mut identity.connect().await)
+    .await;
+    let refused = written.err()?;
+    let refusal = refused.as_database_error().unwrap();
+    assert_eq!(refusal.code().as_deref(), Some("23514"), "{reason:?}");
+    refusal.constraint().map(str::to_owned)
+}
+
+#[tokio::test]
+async fn the_table_takes_four_reasons_for_a_revocation_and_no_other() {
+    let identity = Identity::start().await;
+    let (_, session) = identity.sign_in("ana@example.com", token(1), at(0)).await;
+
+    for reason in ["sign_out", "reuse", "closed", "account_deletion"] {
+        let refused = refusal(&identity, session, Some(at(1)), Some(reason)).await;
+        assert_eq!(refused, None, "{reason}");
+    }
+
+    let unknown = refusal(&identity, session, Some(at(1)), Some("expired")).await;
+    assert_eq!(unknown.as_deref(), Some("sessions_revoked_reason_check"));
+    for (revoked_at, reason) in [(None, Some("closed")), (Some(at(1)), None)] {
+        let half = refusal(&identity, session, revoked_at, reason).await;
+        assert_eq!(half.as_deref(), Some("sessions_check"), "{reason:?}");
+    }
+}
+
+#[tokio::test]
+async fn the_list_shows_the_live_sessions_of_their_person_the_last_used_first() {
+    let identity = Identity::start().await;
+    let (ana, first) = identity.sign_in("ana@example.com", token(1), at(0)).await;
+    let (_, second) = identity.sign_in("ana@example.com", token(2), at(50)).await;
+    let (_, signed_out) = identity.sign_in("ana@example.com", token(3), at(55)).await;
+    identity.sign_in("bob@example.com", token(4), at(60)).await;
+    let named = NewSession {
+        token: token(5),
+        device_name: Some(DeviceName::parse("iPhone 17 Pro").unwrap()),
+    };
+    let last = identity
+        .accounts
+        .sign_up_or_in(
+            &email("ana@example.com"),
+            &version("draft-1"),
+            named,
+            at(60),
+        )
+        .await
+        .unwrap()
+        .session;
+    identity.sessions.end(token(3), at(60)).await.unwrap();
+    // Used as late as the second, and written after it: only its id puts it first.
+    let refreshed = identity
+        .sessions
+        .rotate(token(1), token(6), at(50), LIFETIMES)
+        .await;
+    rotated(refreshed);
+
+    let live = identity.sessions.live(ana, at(70), LIFETIMES).await;
+
+    assert!(first < second);
+    let unnamed_session = |id, created_at| LiveSession {
+        id: SessionId::from_uuid(id),
+        device_name: None,
+        created_at,
+        last_used_at: at(50),
+    };
+    assert_eq!(
+        live.unwrap(),
+        [
+            LiveSession {
+                id: last,
+                device_name: Some(DeviceName::parse("iPhone 17 Pro").unwrap()),
+                created_at: at(60),
+                last_used_at: at(60),
+            },
+            unnamed_session(first, at(0)),
+            unnamed_session(second, at(50)),
+        ],
+        "neither the session signed out, {signed_out}, nor another person's"
+    );
+    let nobody = identity
+        .sessions
+        .live(UserId::generate(), at(70), LIFETIMES)
+        .await;
+    assert!(nobody.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn the_list_reads_the_primary() {
+    let identity = Identity::start().await;
+    let (ana, session) = identity.sign_in("ana@example.com", token(1), at(0)).await;
+    let sessions = SessionRepository::new(&identity.pools_without_a_replica());
+
+    let live = sessions.live(ana, at(1), LIFETIMES).await.unwrap();
+
+    assert_eq!(ids(&live), [session]);
+}
+
+#[tokio::test]
+async fn the_sessions_past_the_list_are_closed_with_the_others() {
+    let identity = Identity::start().await;
+    let mut started = Vec::new();
+    for n in 1..=51 {
+        started.push(
+            identity
+                .sign_in("ana@example.com", token(n), at(i64::from(n)))
+                .await,
+        );
+    }
+    started.reverse();
+    let (ana, asking) = started[0];
+
+    let live = identity.sessions.live(ana, at(60), LIFETIMES).await;
+    let closed = identity
+        .sessions
+        .close_others(asker(ana, asking), at(60), LIFETIMES)
+        .await;
+
+    let last_used: Vec<Uuid> = started[..LISTED_SESSIONS]
+        .iter()
+        .map(|(_, id)| *id)
+        .collect();
+    assert_eq!(ids(&live.unwrap()), last_used);
+    assert_eq!(closed.unwrap(), 50);
+    let left = identity.sessions.live(ana, at(60), LIFETIMES).await;
+    assert_eq!(ids(&left.unwrap()), [asking]);
+}
+
+/// Sessions of `user` at each side of the idle and the absolute end, as judged at `now`, a
+/// microsecond apart, the table's finest step: each with whether `Session::ended` calls it live.
+async fn at_each_end(identity: &Identity, user: UserId, now: OffsetDateTime) -> Vec<(Uuid, bool)> {
+    // Cut to the microsecond, so that the rule judges the very instants the table keeps.
+    let start = now.replace_microsecond(now.microsecond()).unwrap();
+    let mut sessions = Vec::new();
+    for step in [-1, 0, 1].map(Duration::microseconds) {
+        for (created_at, last_used_at) in [
+            (start - Duration::days(60), start - LIFETIMES.idle + step),
+            (
+                start - LIFETIMES.absolute + step,
+                start - Duration::minutes(1),
+            ),
+        ] {
+            let session = Session {
+                id: SessionId::generate(),
+                user,
+                created_at,
+                last_used_at,
+                revoked: false,
+            };
+            sqlx::query(
+                "INSERT INTO barras.sessions (id, user_id, created_at, last_used_at) \
+                 VALUES ($1, $2, $3, $4)",
+            )
+            .bind(session.id.as_uuid())
+            .bind(user.as_uuid())
+            .bind(created_at)
+            .bind(last_used_at)
+            .execute(&mut identity.connect().await)
+            .await
+            .unwrap();
+            sessions.push((
+                session.id.as_uuid(),
+                session.ended(LIFETIMES, now).is_none(),
+            ));
+        }
+    }
+    sessions
+}
+
+#[tokio::test]
+async fn the_list_and_the_closing_of_the_others_end_a_session_when_its_rule_does() {
+    let identity = Identity::start().await;
+    // The second carries nanoseconds that no column keeps.
+    for (address, first, now) in [
+        ("ana@example.com", token(1), at(0)),
+        (
+            "bob@example.com",
+            token(2),
+            at(0) + Duration::nanoseconds(999),
+        ),
+    ] {
+        let (user, asking) = identity.sign_in(address, first, now).await;
+        let sessions = at_each_end(&identity, user, now).await;
+        let mut live: Vec<Uuid> = sessions
+            .iter()
+            .filter_map(|(id, live)| live.then_some(*id))
+            .collect();
+        assert_eq!(live.len(), 2, "one past each end: {sessions:?}");
+
+        let listed = identity.sessions.live(user, now, LIFETIMES).await.unwrap();
+        let closed = identity
+            .sessions
+            .close_others(asker(user, asking), now, LIFETIMES)
+            .await;
+
+        let closed_for = |live: &bool| live.then(|| "closed".to_owned());
+        for (id, live) in &sessions {
+            let (_, reason) = identity.revocation(*id).await;
+            assert_eq!(reason, closed_for(live), "{id} of {sessions:?}");
+        }
+        assert_eq!(closed.unwrap(), 2);
+        let mut listed = ids(&listed);
+        listed.sort_unstable();
+        live.push(asking);
+        live.sort_unstable();
+        assert_eq!(listed, live);
+    }
+}
+
+#[tokio::test]
+async fn a_live_session_closes_another_of_its_person_once() {
+    let identity = Identity::start().await;
+    let (ana, asking) = identity.sign_in("ana@example.com", token(1), at(0)).await;
+    let (_, other) = identity.sign_in("ana@example.com", token(2), at(0)).await;
+    let ana = asker(ana, asking);
+    let other_id = SessionId::from_uuid(other);
+
+    let closed = identity
+        .sessions
+        .close(ana, other_id, at(60), LIFETIMES)
+        .await;
+    let again = identity
+        .sessions
+        .close(ana, other_id, at(70), LIFETIMES)
+        .await;
+
+    closed.unwrap();
+    assert_eq!(again.unwrap_err().code(), "SESSION_NOT_FOUND");
+    let refreshed = identity
+        .sessions
+        .rotate(token(2), token(3), at(80), LIFETIMES)
+        .await;
+    assert_eq!(refreshed.unwrap(), Refreshed::Refused);
+    assert_eq!(
+        identity.revocation(other).await,
+        (Some(at(60)), Some("closed".to_owned()))
+    );
+    assert_eq!(identity.revocation(asking).await, (None, None));
+}
+
+#[tokio::test]
+async fn a_session_may_close_itself() {
+    let identity = Identity::start().await;
+    let (ana, asking) = identity.sign_in("ana@example.com", token(1), at(0)).await;
+    let ana = asker(ana, asking);
+
+    let closed = identity
+        .sessions
+        .close(ana, ana.session, at(60), LIFETIMES)
+        .await;
+    let again = identity
+        .sessions
+        .close(ana, ana.session, at(70), LIFETIMES)
+        .await;
+
+    closed.unwrap();
+    assert_eq!(again.unwrap_err().code(), "SESSION_ENDED");
+    assert_eq!(
+        identity.revocation(asking).await,
+        (Some(at(60)), Some("closed".to_owned()))
+    );
+}
+
+/// Sessions that ended each in its own way by `at(0)`: signed out, idle for too long, and started
+/// too long ago.
+async fn ended_sessions(identity: &Identity, address: &str) -> [Uuid; 3] {
+    let (_, signed_out) = identity.sign_in(address, token(101), at(-60)).await;
+    identity.sessions.end(token(101), at(-30)).await.unwrap();
+    let idle_since = at(0) - LIFETIMES.idle;
+    let (_, idle) = identity.sign_in(address, token(102), idle_since).await;
+    let started = at(0) - LIFETIMES.absolute;
+    let (_, absolute) = identity.sign_in(address, token(103), started).await;
+    sqlx::query("UPDATE barras.sessions SET last_used_at = $2 WHERE id = $1")
+        .bind(absolute)
+        .bind(at(-60))
+        .execute(&mut identity.connect().await)
+        .await
+        .unwrap();
+    [signed_out, idle, absolute]
+}
+
+#[tokio::test]
+async fn only_a_live_session_of_the_asker_can_be_closed() {
+    let identity = Identity::start().await;
+    let (ana, asking) = identity.sign_in("ana@example.com", token(1), at(0)).await;
+    let (_, of_bob) = identity.sign_in("bob@example.com", token(2), at(0)).await;
+    let [signed_out, idle, absolute] = ended_sessions(&identity, "ana@example.com").await;
+
+    for target in [Uuid::now_v7(), of_bob, signed_out, idle, absolute] {
+        let refused = identity
+            .sessions
+            .close(
+                asker(ana, asking),
+                SessionId::from_uuid(target),
+                at(0),
+                LIFETIMES,
+            )
+            .await;
+        assert_eq!(refused.unwrap_err().code(), "SESSION_NOT_FOUND");
+    }
+
+    assert_eq!(
+        identity.revocation(signed_out).await,
+        (Some(at(-30)), Some("sign_out".to_owned()))
+    );
+    for untouched in [asking, of_bob, idle, absolute] {
+        assert_eq!(identity.revocation(untouched).await, (None, None));
+    }
+}
+
+#[tokio::test]
+async fn a_session_that_is_not_a_live_one_of_the_asker_closes_nothing_and_learns_nothing() {
+    let identity = Identity::start().await;
+    let (ana, live) = identity.sign_in("ana@example.com", token(1), at(0)).await;
+    let (bob, of_bob) = identity.sign_in("bob@example.com", token(2), at(0)).await;
+    let [signed_out, idle, absolute] = ended_sessions(&identity, "ana@example.com").await;
+    let (_, closed) = identity.sign_in("ana@example.com", token(3), at(-60)).await;
+    identity
+        .sessions
+        .close(
+            asker(ana, live),
+            SessionId::from_uuid(closed),
+            at(0),
+            LIFETIMES,
+        )
+        .await
+        .unwrap();
+
+    for refused in [
+        asker(ana, closed),
+        asker(ana, signed_out),
+        asker(ana, idle),
+        asker(ana, absolute),
+        asker(ana, Uuid::now_v7()),
+        asker(ana, of_bob),
+        asker(bob, live),
+        // Nobody: the person is gone, and their token has not expired yet.
+        asker(UserId::generate(), live),
+    ] {
+        // The asker is judged first: the answer is the same whatever the target is.
+        for target in [live, of_bob, signed_out, Uuid::now_v7()] {
+            let target = SessionId::from_uuid(target);
+            let close = identity
+                .sessions
+                .close(refused, target, at(0), LIFETIMES)
+                .await;
+            assert_eq!(close.unwrap_err().code(), "SESSION_ENDED", "{refused:?}");
+        }
+        let others = identity
+            .sessions
+            .close_others(refused, at(0), LIFETIMES)
+            .await;
+        assert_eq!(others.unwrap_err().code(), "SESSION_ENDED", "{refused:?}");
+    }
+
+    for untouched in [live, of_bob, idle, absolute] {
+        assert_eq!(identity.revocation(untouched).await, (None, None));
+    }
+}
+
+#[tokio::test]
+async fn a_step_that_names_another_persons_session_never_waits_for_it() {
+    let identity = Identity::start().await;
+    let (ana, asking) = identity.sign_in("ana@example.com", token(1), at(0)).await;
+    let (_, of_bob) = identity.sign_in("bob@example.com", token(2), at(0)).await;
+    let mut holder = identity.connect().await;
+    let mut held = holder.begin().await.unwrap();
+    sqlx::query("SELECT id FROM barras.sessions WHERE id = $1 FOR UPDATE")
+        .bind(of_bob)
+        .execute(&mut *held)
+        .await
+        .unwrap();
+
+    // Bob's session is held for as long as the steps run: one that locked it would wait, and two
+    // people who name each other's session would each hold what the other waits for.
+    let steps = async {
+        tokio::join!(
+            identity.sessions.close(
+                asker(ana, asking),
+                SessionId::from_uuid(of_bob),
+                at(60),
+                LIFETIMES,
+            ),
+            identity
+                .sessions
+                .close_others(asker(ana, of_bob), at(60), LIFETIMES),
+        )
+    };
+    let (as_target, as_asker) = tokio::time::timeout(std::time::Duration::from_secs(2), steps)
+        .await
+        .expect("neither waits for a session of somebody else");
+    held.rollback().await.unwrap();
+
+    assert_eq!(as_target.unwrap_err().code(), "SESSION_NOT_FOUND");
+    assert_eq!(as_asker.unwrap_err().code(), "SESSION_ENDED");
+    assert_eq!(identity.revocation(of_bob).await, (None, None));
+}
+
+#[tokio::test]
+async fn closing_the_others_leaves_the_asking_session_and_everyone_elses() {
+    let identity = Identity::start().await;
+    let (ana, asking) = identity.sign_in("ana@example.com", token(1), at(0)).await;
+    let (_, second) = identity.sign_in("ana@example.com", token(2), at(0)).await;
+    let (_, third) = identity.sign_in("ana@example.com", token(3), at(0)).await;
+    let (_, of_bob) = identity.sign_in("bob@example.com", token(4), at(0)).await;
+    let [signed_out, idle, absolute] = ended_sessions(&identity, "ana@example.com").await;
+    let ana = asker(ana, asking);
+
+    let closed = identity.sessions.close_others(ana, at(60), LIFETIMES).await;
+    let again = identity.sessions.close_others(ana, at(70), LIFETIMES).await;
+
+    assert_eq!(closed.unwrap(), 2);
+    assert_eq!(again.unwrap(), 0);
+    for closed in [second, third] {
+        assert_eq!(
+            identity.revocation(closed).await,
+            (Some(at(60)), Some("closed".to_owned()))
+        );
+    }
+    let refreshed = identity
+        .sessions
+        .rotate(token(2), token(5), at(80), LIFETIMES)
+        .await;
+    assert_eq!(refreshed.unwrap(), Refreshed::Refused);
+    assert_eq!(
+        identity.revocation(signed_out).await,
+        (Some(at(-30)), Some("sign_out".to_owned()))
+    );
+    for untouched in [asking, of_bob, idle, absolute] {
+        assert_eq!(identity.revocation(untouched).await, (None, None));
+    }
+}
+
+#[tokio::test]
+async fn of_two_sessions_that_close_each_other_at_once_one_is_closed() {
+    let identity = Identity::start().await;
+    let (ana, one) = identity.sign_in("ana@example.com", token(1), at(0)).await;
+    let (_, other) = identity.sign_in("ana@example.com", token(2), at(0)).await;
+    let (one, other) = (asker(ana, one), asker(ana, other));
+    let mut holder = identity.connect().await;
+    let mut held = holder.begin().await.unwrap();
+    sqlx::query("SELECT id FROM barras.users WHERE id = $1 FOR UPDATE")
+        .bind(ana.as_uuid())
+        .execute(&mut *held)
+        .await
+        .unwrap();
+
+    // Both are past their start before either goes on, so that the second has to see what the
+    // first wrote while it waited.
+    let both = async {
+        tokio::join!(
+            identity
+                .sessions
+                .close(one, other.session, at(60), LIFETIMES),
+            identity
+                .sessions
+                .close(other, one.session, at(60), LIFETIMES),
+            async {
+                identity.wait_for_locks(2).await;
+                held.rollback().await.unwrap();
+            }
+        )
+    };
+    let (by_one, by_other, ()) = tokio::time::timeout(std::time::Duration::from_secs(20), both)
+        .await
+        .expect("neither waits without end");
+
+    let (closed, refused, first) = if by_one.is_ok() {
+        (other, by_other, one)
+    } else {
+        (one, by_one, other)
+    };
+    assert_eq!(refused.unwrap_err().code(), "SESSION_ENDED");
+    assert_eq!(
+        identity.revocation(closed.session.as_uuid()).await,
+        (Some(at(60)), Some("closed".to_owned()))
+    );
+    assert_eq!(
+        identity.revocation(first.session.as_uuid()).await,
+        (None, None)
+    );
 }
 
 #[tokio::test]
@@ -1200,13 +2106,14 @@ async fn a_database_out_of_reach_is_an_outage_for_every_step() {
         record: record(0),
     };
     let new = passkey(1);
+    let asking = asker(user, Uuid::now_v7());
 
     let name = PersonName::parse("Ana").unwrap();
 
     let (current, signed, by_provider, me, details, accepted, rotated, ended) = tokio::join!(
         consents.current(),
-        accounts.sign_up_or_in(&address, &consent, token(1), at(0)),
-        accounts.sign_in_with_provider(&ana, &consent, token(1), at(0)),
+        accounts.sign_up_or_in(&address, &consent, unnamed(token(1)), at(0)),
+        accounts.sign_in_with_provider(&ana, &consent, unnamed(token(1)), at(0)),
         accounts.me(user),
         accounts.set_details(user, &name, None),
         accounts.accept(user, &consent, at(0)),
@@ -1216,8 +2123,17 @@ async fn a_database_out_of_reach_is_an_outage_for_every_step() {
     let (context, found, registered, by_passkey) = tokio::join!(
         passkeys.registration_context(user),
         passkeys.find(&new.credential_id),
-        passkeys.register(user, &new, at(0)),
-        passkeys.sign_in(&stored, None, token(1), at(0)),
+        passkeys.register(asking, &new, None, at(0), LIFETIMES),
+        passkeys.sign_in(&stored, None, unnamed(token(1)), at(0)),
+    );
+
+    let (given, live, closed, others, held, removed) = tokio::join!(
+        accounts.consents(user),
+        sessions.live(user, at(0), LIFETIMES),
+        sessions.close(asking, asking.session, at(0), LIFETIMES),
+        sessions.close_others(asking, at(0), LIFETIMES),
+        passkeys.held(user),
+        passkeys.remove(asking, stored.id, at(0), LIFETIMES),
     );
 
     let codes = [
@@ -1233,25 +2149,32 @@ async fn a_database_out_of_reach_is_an_outage_for_every_step() {
         found.unwrap_err().code(),
         registered.unwrap_err().code(),
         by_passkey.unwrap_err().code(),
+        given.unwrap_err().code(),
+        live.unwrap_err().code(),
+        closed.unwrap_err().code(),
+        others.unwrap_err().code(),
+        held.unwrap_err().code(),
+        removed.unwrap_err().code(),
     ];
-    assert_eq!(codes, ["IDENTITY_UNAVAILABLE"; 12]);
+    assert_eq!(codes, ["IDENTITY_UNAVAILABLE"; 18]);
 }
 
 #[tokio::test]
 async fn a_passkey_registered_is_found_by_its_credential_and_signs_in() {
     let identity = Identity::start().await;
-    let (user, _) = identity.sign_in("ana@example.com", token(1), at(0)).await;
+    let ana = identity.asker("ana@example.com", token(1)).await;
 
-    let registered = identity
-        .passkeys
-        .register(user, &passkey(1), at(60))
-        .await
-        .unwrap();
+    let registration = identity.try_register(ana, &passkey(1), at(60)).await;
+    let Registration {
+        passkey: registered,
+        email: address,
+    } = registration.unwrap();
     assert_eq!(registered.created_at, at(60));
+    assert_eq!(address, email("ana@example.com"));
     let stored = identity.passkeys.find(&credential(1)).await.unwrap();
     let expected = StoredPasskey {
         id: registered.id,
-        user,
+        user: ana.user,
         record: record(0),
     };
     assert_eq!(stored, Some(expected.clone()));
@@ -1260,11 +2183,14 @@ async fn a_passkey_registered_is_found_by_its_credential_and_signs_in() {
 
     let signed = identity
         .passkeys
-        .sign_in(&expected, Some(&record(1)), token(2), at(120))
+        .sign_in(&expected, Some(&record(1)), unnamed(token(2)), at(120))
         .await
         .unwrap();
     assert!(!signed.new_user);
-    assert_eq!(signed.account, identity.accounts.me(user).await.unwrap());
+    assert_eq!(
+        signed.account,
+        identity.accounts.me(ana.user).await.unwrap()
+    );
     let replaced = identity.passkeys.find(&credential(1)).await.unwrap();
     assert_eq!(replaced.map(|stored| stored.record), Some(record(1)));
     assert_eq!(
@@ -1276,9 +2202,9 @@ async fn a_passkey_registered_is_found_by_its_credential_and_signs_in() {
 #[tokio::test]
 async fn a_registration_names_its_user_by_email_and_lists_their_passkeys_alone() {
     let identity = Identity::start().await;
-    let (ana, _) = identity.sign_in("ana@example.com", token(1), at(0)).await;
-    let (bea, _) = identity.sign_in("bea@example.com", token(2), at(0)).await;
-    let context = |user| identity.passkeys.registration_context(user);
+    let ana = identity.asker("ana@example.com", token(1)).await;
+    let bea = identity.asker("bea@example.com", token(2)).await;
+    let context = |asker: Asker| identity.passkeys.registration_context(asker.user);
 
     assert_eq!(
         context(ana).await.unwrap(),
@@ -1303,28 +2229,25 @@ async fn a_registration_names_its_user_by_email_and_lists_their_passkeys_alone()
     );
     assert_eq!(context(bea).await.unwrap().credentials, [credential(2)]);
 
-    let unknown = context(UserId::generate()).await.unwrap_err();
+    let nobody = asker(UserId::generate(), Uuid::now_v7());
+    let unknown = context(nobody).await.unwrap_err();
     assert_eq!(unknown.code(), "IDENTITY_UNAVAILABLE");
 }
 
 #[tokio::test]
 async fn a_credential_held_already_is_refused_whoever_registers_it() {
     let identity = Identity::start().await;
-    let (ana, _) = identity.sign_in("ana@example.com", token(1), at(0)).await;
-    let (bea, _) = identity.sign_in("bea@example.com", token(2), at(0)).await;
+    let ana = identity.asker("ana@example.com", token(1)).await;
+    let bea = identity.asker("bea@example.com", token(2)).await;
     let held = identity.register(ana, &passkey(1), at(60)).await;
     let again = NewPasskey {
         credential_id: credential(1),
         record: record(7),
     };
 
-    for user in [ana, bea] {
-        let refused = identity
-            .passkeys
-            .register(user, &again, at(120))
-            .await
-            .unwrap_err();
-        assert_eq!(refused.code(), "PASSKEY_ALREADY_REGISTERED");
+    for asking in [ana, bea] {
+        let refused = identity.try_register(asking, &again, at(120)).await;
+        assert_eq!(refused.unwrap_err().code(), "PASSKEY_ALREADY_REGISTERED");
     }
     assert_eq!(
         identity.count("SELECT count(*) FROM barras.passkeys").await,
@@ -1339,35 +2262,31 @@ async fn a_credential_held_already_is_refused_whoever_registers_it() {
 #[tokio::test]
 async fn a_sixth_passkey_of_one_user_is_refused() {
     let identity = Identity::start().await;
-    let (ana, _) = identity.sign_in("ana@example.com", token(1), at(0)).await;
-    let (bea, _) = identity.sign_in("bea@example.com", token(2), at(0)).await;
+    let ana = identity.asker("ana@example.com", token(1)).await;
+    let bea = identity.asker("bea@example.com", token(2)).await;
     for n in 1..=5 {
         identity.register(ana, &passkey(n), at(60)).await;
     }
 
-    let refused = identity
-        .passkeys
-        .register(ana, &passkey(6), at(120))
-        .await
-        .unwrap_err();
-    assert_eq!(refused.code(), "PASSKEY_LIMIT_REACHED");
-    assert_eq!(identity.passkeys_of(ana).await, 5);
+    let refused = identity.try_register(ana, &passkey(6), at(120)).await;
+    assert_eq!(refused.unwrap_err().code(), "PASSKEY_LIMIT_REACHED");
+    assert_eq!(identity.passkeys_of(ana.user).await, 5);
 
     identity.register(bea, &passkey(6), at(120)).await;
-    assert_eq!(identity.passkeys_of(bea).await, 1);
+    assert_eq!(identity.passkeys_of(bea.user).await, 1);
 }
 
 #[tokio::test]
 async fn two_registrations_at_four_passkeys_add_one_never_two() {
     let identity = Identity::start().await;
-    let (ana, _) = identity.sign_in("ana@example.com", token(1), at(0)).await;
+    let ana = identity.asker("ana@example.com", token(1)).await;
     for n in 1..=4 {
         identity.register(ana, &passkey(n), at(60)).await;
     }
     let mut other = identity.connect().await;
     let mut holding = other.begin().await.unwrap();
     sqlx::query("SELECT id FROM barras.users WHERE id = $1 FOR UPDATE")
-        .bind(ana.as_uuid())
+        .bind(ana.user.as_uuid())
         .execute(&mut *holding)
         .await
         .unwrap();
@@ -1377,8 +2296,8 @@ async fn two_registrations_at_four_passkeys_add_one_never_two() {
     // at its insert, whose foreign key the test's lock holds too, so both would add one.
     let (five, six) = (passkey(5), passkey(6));
     let (fifth, sixth, ()) = tokio::join!(
-        identity.passkeys.register(ana, &five, at(120)),
-        identity.passkeys.register(ana, &six, at(120)),
+        identity.try_register(ana, &five, at(120)),
+        identity.try_register(ana, &six, at(120)),
         async {
             identity.wait_for_locks(2).await;
             holding.commit().await.unwrap();
@@ -1389,20 +2308,44 @@ async fn two_registrations_at_four_passkeys_add_one_never_two() {
         [fifth, sixth].map(|outcome| outcome.map_or_else(|error| error.code(), |_| "registered"));
     outcomes.sort_unstable();
     assert_eq!(outcomes, ["PASSKEY_LIMIT_REACHED", "registered"]);
-    assert_eq!(identity.passkeys_of(ana).await, 5);
+    assert_eq!(identity.passkeys_of(ana.user).await, 5);
+}
+
+/// Askers without a live session of their own at `at(0)`, beside `live`, a live asker of
+/// ana@example.com: each session ended in its own way, unknown or another person's.
+async fn askers_without_a_live_session(identity: &Identity, live: Asker) -> [Asker; 8] {
+    let Asker { user: ana, session } = live;
+    let live_session = session.as_uuid();
+    let (bob, of_bob) = identity.sign_in("bob@example.com", token(2), at(0)).await;
+    let [signed_out, idle, absolute] = ended_sessions(identity, "ana@example.com").await;
+    let (_, closed) = identity.sign_in("ana@example.com", token(3), at(-60)).await;
+    let close = identity
+        .sessions
+        .close(live, SessionId::from_uuid(closed), at(0), LIFETIMES);
+    close.await.unwrap();
+    [
+        asker(ana, closed),
+        asker(ana, signed_out),
+        asker(ana, idle),
+        asker(ana, absolute),
+        asker(ana, Uuid::now_v7()),
+        asker(ana, of_bob),
+        asker(bob, live_session),
+        // Nobody: the person is gone, and their token has not expired yet.
+        asker(UserId::generate(), live_session),
+    ]
 }
 
 #[tokio::test]
-async fn a_registration_for_no_account_is_an_outage() {
+async fn a_session_that_is_not_a_live_one_of_the_asker_registers_no_passkey() {
     let identity = Identity::start().await;
+    let ana = identity.asker("ana@example.com", token(1)).await;
 
-    let refused = identity
-        .passkeys
-        .register(UserId::generate(), &passkey(1), at(0))
-        .await
-        .unwrap_err();
+    for refused in askers_without_a_live_session(&identity, ana).await {
+        let error = identity.try_register(refused, &passkey(1), at(0)).await;
+        assert_eq!(error.unwrap_err().code(), "SESSION_ENDED", "{refused:?}");
+    }
 
-    assert_eq!(refused.code(), "IDENTITY_UNAVAILABLE");
     assert_eq!(
         identity.count("SELECT count(*) FROM barras.passkeys").await,
         0
@@ -1410,20 +2353,57 @@ async fn a_registration_for_no_account_is_an_outage() {
 }
 
 #[tokio::test]
+async fn a_session_that_has_ended_is_told_so_before_the_limit() {
+    let identity = Identity::start().await;
+    let ana = identity.asker("ana@example.com", token(1)).await;
+    for n in 1..=5 {
+        identity.register(ana, &passkey(n), at(0)).await;
+    }
+    identity.sessions.end(token(1), at(30)).await.unwrap();
+
+    let refused = identity.try_register(ana, &passkey(6), at(60)).await;
+
+    assert_eq!(refused.unwrap_err().code(), "SESSION_ENDED");
+}
+
+#[tokio::test]
+async fn a_registration_stores_its_device_s_name_or_none() {
+    let identity = Identity::start().await;
+    let ana = identity.asker("ana@example.com", token(1)).await;
+    let pixel = DeviceName::parse("Pixel 9").unwrap();
+
+    for (n, name) in [(1, Some(&pixel)), (2, None)] {
+        let registration = identity
+            .passkeys
+            .register(ana, &passkey(n), name, at(0), LIFETIMES)
+            .await
+            .unwrap();
+
+        let stored: Option<String> =
+            sqlx::query_scalar("SELECT device_name FROM barras.passkeys WHERE id = $1")
+                .bind(registration.passkey.id.as_uuid())
+                .fetch_one(&mut identity.connect().await)
+                .await
+                .unwrap();
+        assert_eq!(stored.as_deref(), name.map(DeviceName::as_str));
+    }
+}
+
+#[tokio::test]
 async fn a_passkey_sign_in_records_no_consent_and_starts_a_session_that_refreshes() {
     let identity = Identity::start().await;
-    let (ana, _) = identity.sign_in("ana@example.com", token(1), at(0)).await;
+    let ana = identity.asker("ana@example.com", token(1)).await;
     let stored = identity.register(ana, &passkey(1), at(60)).await;
     identity.publish_draft_2().await;
 
     let signed = identity
         .passkeys
-        .sign_in(&stored, None, token(5), at(120))
+        .sign_in(&stored, None, unnamed(token(5)), at(120))
         .await
         .unwrap();
 
     assert!(!signed.new_user);
-    assert_eq!(signed.account.id, ana);
+    assert_eq!(signed.account.id, ana.user);
     assert_eq!(signed.account.consent_version, version("draft-1"));
     assert!(!signed.account.consent_current);
     assert_eq!(identity.rows().await, [1, 1, 1, 2]);
@@ -1435,24 +2415,23 @@ async fn a_passkey_sign_in_records_no_consent_and_starts_a_session_that_refreshe
         identity.passkey_times(stored.id).await,
         (at(60), Some(at(120)))
     );
-    let rotated = identity
+    let refreshed = identity
         .sessions
         .rotate(token(5), token(6), at(180), LIFETIMES)
-        .await
-        .unwrap()
-        .unwrap();
-    assert_eq!(rotated.session, signed.session);
-    assert_eq!(rotated.account.id, ana);
+        .await;
+    let refreshed = rotated(refreshed);
+    assert_eq!(refreshed.session, signed.session);
+    assert_eq!(refreshed.account.id, ana.user);
 }
 
 #[tokio::test]
 async fn a_sign_in_whose_passkey_changed_since_it_was_read_starts_no_session() {
     let identity = Identity::start().await;
-    let (ana, _) = identity.sign_in("ana@example.com", token(1), at(0)).await;
+    let ana = identity.asker("ana@example.com", token(1)).await;
     let stale = identity.register(ana, &passkey(1), at(60)).await;
     identity
         .passkeys
-        .sign_in(&stale, Some(&record(1)), token(2), at(120))
+        .sign_in(&stale, Some(&record(1)), unnamed(token(2)), at(120))
         .await
         .unwrap();
 
@@ -1461,7 +2440,7 @@ async fn a_sign_in_whose_passkey_changed_since_it_was_read_starts_no_session() {
     for changed in [Some(record(2)), None] {
         let refused = identity
             .passkeys
-            .sign_in(&stale, changed.as_ref(), token(3), at(180))
+            .sign_in(&stale, changed.as_ref(), unnamed(token(3)), at(180))
             .await
             .unwrap_err();
         assert_eq!(refused.code(), "PASSKEY_INVALID");
@@ -1479,20 +2458,20 @@ async fn a_sign_in_whose_passkey_changed_since_it_was_read_starts_no_session() {
 #[tokio::test]
 async fn a_sign_in_whose_passkey_its_user_no_longer_holds_starts_no_session() {
     let identity = Identity::start().await;
-    let (ana, _) = identity.sign_in("ana@example.com", token(1), at(0)).await;
-    let (bea, _) = identity.sign_in("bea@example.com", token(2), at(0)).await;
+    let ana = identity.asker("ana@example.com", token(1)).await;
+    let bea = identity.asker("bea@example.com", token(2)).await;
     let stored = identity.register(ana, &passkey(1), at(60)).await;
     let refuse = async |passkey: &StoredPasskey| {
         let refused = identity
             .passkeys
-            .sign_in(passkey, Some(&record(1)), token(3), at(120))
+            .sign_in(passkey, Some(&record(1)), unnamed(token(3)), at(120))
             .await
             .unwrap_err();
         assert_eq!(refused.code(), "PASSKEY_INVALID");
     };
 
     refuse(&StoredPasskey {
-        user: bea,
+        user: bea.user,
         ..stored.clone()
     })
     .await;
@@ -1504,6 +2483,129 @@ async fn a_sign_in_whose_passkey_its_user_no_longer_holds_starts_no_session() {
     refuse(&stored).await;
 
     assert_eq!(identity.rows().await, [2, 2, 2, 2]);
+}
+
+#[tokio::test]
+async fn the_passkeys_are_listed_the_oldest_first_then_by_id_with_their_last_use() {
+    let identity = Identity::start().await;
+    let ana = identity.asker("ana@example.com", token(1)).await;
+    let bob = identity.asker("bob@example.com", token(2)).await;
+    let pixel = DeviceName::parse("Pixel 9").unwrap();
+    assert_eq!(identity.passkeys.held(ana.user).await.unwrap(), []);
+    identity.register(bob, &passkey(9), at(0)).await;
+    let mut younger = [
+        identity.register(ana, &passkey(2), at(60)).await,
+        identity.register(ana, &passkey(3), at(60)).await,
+        identity.register(ana, &passkey(4), at(60)).await,
+    ];
+    younger.sort_by_key(|stored| stored.id);
+    let named = identity
+        .passkeys
+        .register(ana, &passkey(1), Some(&pixel), at(30), LIFETIMES)
+        .await
+        .unwrap();
+    identity
+        .passkeys
+        .sign_in(&younger[1], None, unnamed(token(3)), at(120))
+        .await
+        .unwrap();
+
+    let held = identity.passkeys.held(ana.user).await.unwrap();
+
+    let expected = |id, device_name, created_at, last_used_at| HeldPasskey {
+        id,
+        device_name,
+        created_at,
+        last_used_at,
+    };
+    assert_eq!(
+        held,
+        [
+            expected(named.passkey.id, Some(pixel), at(30), None),
+            expected(younger[0].id, None, at(60), None),
+            expected(younger[1].id, None, at(60), Some(at(120))),
+            expected(younger[2].id, None, at(60), None),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn the_passkeys_list_reads_the_primary() {
+    let identity = Identity::start().await;
+    let ana = identity.asker("ana@example.com", token(1)).await;
+    let stored = identity.register(ana, &passkey(1), at(0)).await;
+    let passkeys = PasskeyRepository::new(&identity.pools_without_a_replica());
+
+    let held = passkeys.held(ana.user).await.unwrap();
+
+    assert_eq!(
+        held.iter().map(|held| held.id).collect::<Vec<_>>(),
+        [stored.id]
+    );
+}
+
+#[tokio::test]
+async fn a_removed_passkey_signs_nobody_in_and_its_person_keeps_their_sessions() {
+    let identity = Identity::start().await;
+    let ana = identity.asker("ana@example.com", token(1)).await;
+    let only = identity.register(ana, &passkey(1), at(0)).await;
+    let signed = identity
+        .passkeys
+        .sign_in(&only, None, unnamed(token(2)), at(60));
+    signed.await.unwrap();
+
+    let remove = || identity.passkeys.remove(ana, only.id, at(120), LIFETIMES);
+    assert_eq!(remove().await.map_err(|error| error.code()), Ok(()));
+
+    assert_eq!(identity.passkeys.held(ana.user).await.unwrap(), []);
+    assert_eq!(identity.passkeys.find(&credential(1)).await.unwrap(), None);
+    let refused = identity
+        .passkeys
+        .sign_in(&only, None, unnamed(token(3)), at(120))
+        .await;
+    assert_eq!(refused.unwrap_err().code(), "PASSKEY_INVALID");
+    assert_eq!(remove().await.unwrap_err().code(), "PASSKEY_NOT_FOUND");
+    let live = identity.sessions.live(ana.user, at(120), LIFETIMES).await;
+    assert_eq!(live.unwrap().len(), 2);
+}
+
+#[tokio::test]
+async fn a_passkey_the_asker_does_not_hold_is_not_found_and_stays() {
+    let identity = Identity::start().await;
+    let ana = identity.asker("ana@example.com", token(1)).await;
+    let bob = identity.asker("bob@example.com", token(2)).await;
+    identity.register(ana, &passkey(1), at(0)).await;
+    let of_bob = identity.register(bob, &passkey(2), at(0)).await;
+
+    for unheld in [of_bob.id, PasskeyId::generate()] {
+        let refused = identity
+            .passkeys
+            .remove(ana, unheld, at(60), LIFETIMES)
+            .await;
+        assert_eq!(refused.unwrap_err().code(), "PASSKEY_NOT_FOUND");
+    }
+
+    assert_eq!(identity.passkeys_of(ana.user).await, 1);
+    assert_eq!(identity.passkeys_of(bob.user).await, 1);
+}
+
+#[tokio::test]
+async fn a_session_that_is_not_a_live_one_of_the_asker_removes_no_passkey() {
+    let identity = Identity::start().await;
+    let ana = identity.asker("ana@example.com", token(1)).await;
+    let stored = identity.register(ana, &passkey(1), at(0)).await;
+
+    for refused in askers_without_a_live_session(&identity, ana).await {
+        for target in [stored.id, PasskeyId::generate()] {
+            let error = identity
+                .passkeys
+                .remove(refused, target, at(0), LIFETIMES)
+                .await;
+            assert_eq!(error.unwrap_err().code(), "SESSION_ENDED", "{refused:?}");
+        }
+    }
+
+    assert_eq!(identity.passkeys_of(ana.user).await, 1);
 }
 
 #[tokio::test]
@@ -1544,6 +2646,7 @@ async fn the_use_cases_sign_up_refresh_accept_and_sign_out_over_postgres() {
     .execute(VerifyEmailCodeInput {
         email: address.clone(),
         code: fakes.mailer.code_sent_to(&address).unwrap(),
+        device_name: None,
         peer: PEER,
     })
     .await
@@ -1556,6 +2659,7 @@ async fn the_use_cases_sign_up_refresh_accept_and_sign_out_over_postgres() {
         digester: fakes.digester.clone(),
         sessions: sessions.clone(),
         issuer: fakes.issuer.clone(),
+        events: fakes.events.clone(),
         clock: fakes.clock.clone(),
     };
     fakes.clock.set(at(60));

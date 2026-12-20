@@ -4,6 +4,7 @@
 //! challenges count an attempt before they compare and an address's wrong guesses in each window.
 #![allow(clippy::expect_used)] // test support: the fakes parse fixed values of their own, which cannot fail
 
+use std::cmp::Reverse;
 use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::net::{IpAddr, Ipv4Addr};
@@ -11,41 +12,48 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use async_trait::async_trait;
-use barras_kernel::{Clock, Entitlements, FixedClock, PersonName, PhoneNumber, Role, UserId};
+use barras_kernel::{
+    Clock, Entitlements, FixedClock, PersonName, PhoneNumber, Role, SessionId, UserId,
+};
 use thiserror::Error;
 use time::{Duration, OffsetDateTime};
 
 use crate::application::{
-    AcceptConsent, GetConsent, GetMe, IssueNonce, RefreshSession, RegisterPasskey,
-    RequestEmailCode, RequestEmailCodeInput, SetAccountDetails, SignInWithPasskey,
-    SignInWithProvider, SignOut, StartPasskeyRegistration, StartPasskeySignIn, VerifyEmailCode,
-    VerifyEmailCodeInput,
+    AcceptConsent, CloseOtherSessions, CloseSession, GetConsent, GetMe, IssueNonce, ListConsents,
+    ListPasskeys, ListSessions, RefreshSession, RegisterPasskey, RemovePasskey, RequestEmailCode,
+    RequestEmailCodeInput, SetAccountDetails, SignInWithPasskey, SignInWithProvider, SignOut,
+    StartPasskeyRegistration, StartPasskeySignIn, VerifyEmailCode, VerifyEmailCodeInput,
 };
 use crate::domain::account::Account;
 use crate::domain::ceremony::{Ceremony, CeremonyId, PasskeyState};
 use crate::domain::code::{Code, Guesses};
-use crate::domain::code_email::CodeEmail;
-use crate::domain::consent::{Consent, ConsentVersion};
+use crate::domain::consent::{AcceptedConsent, Consent, ConsentVersion};
+use crate::domain::device_name::DeviceName;
 use crate::domain::digests::{AddressDigest, CodeDigest, NonceDigest, TokenHash};
 use crate::domain::email_address::EmailAddress;
 use crate::domain::errors::{Cause, IdentityError};
 use crate::domain::id_token::IdToken;
+use crate::domain::identity_email::{EmailKind, IdentityEmail};
 use crate::domain::linking::{self, Linking};
 use crate::domain::nonce::Nonce;
 use crate::domain::passkey::{
-    self, CredentialId, NewPasskey, PasskeyId, PasskeyOptions, PasskeyRecord, RegisteredPasskey,
-    RegistrationAnswer, RegistrationContext, SignInAnswer, StoredPasskey,
+    self, CredentialId, HeldPasskey, NewPasskey, PasskeyId, PasskeyOptions, PasskeyRecord,
+    RegisteredPasskey, Registration, RegistrationAnswer, RegistrationContext, SignInAnswer,
+    StoredPasskey,
 };
 use crate::domain::provider::Provider;
 use crate::domain::provider_identity::ProviderIdentity;
 use crate::domain::refresh_token::RefreshToken;
 use crate::domain::rotation::{self, PresentedToken, RefreshState, Rotation};
-use crate::domain::session::{Session, SessionId, SessionLifetimes};
+use crate::domain::session::{
+    Asker, LISTED_SESSIONS, LiveSession, NewSession, Session, SessionLifetimes,
+};
 use crate::domain::sign_in::{ACCESS_TOKEN_LIFETIME, IssuedToken, Me, SignedIn};
 use crate::ports::{
-    AccessTokenIssuer, AccountStore, Attempt, CeremonyStore, CodeChallenges, CodeMailer,
-    ConsentCatalog, Digester, IdTokenVerifier, NonceStore, PasskeyStore, PasskeyVerifier,
-    QueuePlace, Rotated, SecretSource, SessionStore, SignInLimits, SignedUpOrIn,
+    AccessTokenIssuer, AccountStore, Attempt, CeremonyStore, CodeChallenges, ConsentCatalog,
+    DeletionFact, DeletionTrail, Digester, IdTokenVerifier, IdentityMailer, NonceStore,
+    PasskeyCheck, PasskeyStore, PasskeyVerifier, QueuePlace, Refreshed, Rotated, SecretSource,
+    SecurityEvent, SecurityEvents, SessionStore, SignInLimits, SignedUpOrIn,
 };
 
 /// The client's address of every request the fakes' helpers make.
@@ -57,6 +65,14 @@ pub type TakeDown = fn(&Fakes);
 /// The credential id of 16 bytes of `byte`.
 pub fn credential(byte: u8) -> CredentialId {
     CredentialId::new(vec![byte; 16]).expect("16 bytes are a credential id")
+}
+
+/// The session of a sign-in whose app names no device, `token` the hash of its first refresh token.
+pub fn unnamed(token: TokenHash) -> NewSession {
+    NewSession {
+        token,
+        device_name: None,
+    }
 }
 
 /// The consent the catalog publishes first.
@@ -98,25 +114,30 @@ impl Outage {
 /// The catalog, which publishes `FIRST_CONSENT` first.
 #[derive(Debug)]
 pub struct FakeCatalog {
-    current: Mutex<Consent>,
+    /// Every version published, each with its text: the last is the current one.
+    published: Mutex<Vec<Consent>>,
     pub outage: Outage,
 }
 
 impl FakeCatalog {
     fn new(now: OffsetDateTime) -> Self {
         Self {
-            current: Mutex::new(consent(FIRST_CONSENT, now)),
+            published: Mutex::new(vec![consent(FIRST_CONSENT, now)]),
             outage: Outage::default(),
         }
     }
 
     /// Publishes a new version, which becomes the current one.
     pub fn publish(&self, version: &str, now: OffsetDateTime) {
-        *lock(&self.current) = consent(version, now);
+        lock(&self.published).push(consent(version, now));
     }
 
-    fn version(&self) -> ConsentVersion {
-        lock(&self.current).version.clone()
+    fn last(&self) -> Consent {
+        let published = lock(&self.published);
+        published
+            .last()
+            .expect("the catalog publishes its first consent as it is made")
+            .clone()
     }
 }
 
@@ -132,14 +153,13 @@ fn consent(version: &str, published_at: OffsetDateTime) -> Consent {
 impl ConsentCatalog for FakeCatalog {
     async fn current(&self) -> Result<Consent, IdentityError> {
         self.outage.check(IdentityError::Unavailable)?;
-        Ok(lock(&self.current).clone())
+        Ok(self.last())
     }
 }
 
 #[derive(Debug, Clone)]
 struct AccountRow {
     email: EmailAddress,
-    consent: ConsentVersion,
     created_at: OffsetDateTime,
     name: Option<PersonName>,
     phone: Option<PhoneNumber>,
@@ -152,15 +172,27 @@ enum TokenRow {
     Retired,
 }
 
+#[derive(Debug)]
+struct PasskeyRow {
+    stored: StoredPasskey,
+    device_name: Option<DeviceName>,
+    created_at: OffsetDateTime,
+    last_used_at: Option<OffsetDateTime>,
+}
+
 #[derive(Debug, Default)]
 struct Rows {
     accounts: HashMap<UserId, AccountRow>,
+    /// When each user first accepted each version of the consent.
+    acceptances: HashMap<(UserId, ConsentVersion), OffsetDateTime>,
     /// The user of each provider's subject.
     identities: HashMap<(Provider, String), UserId>,
     sessions: HashMap<SessionId, Session>,
+    /// The names of the sessions' devices; a session without one has no entry.
+    device_names: HashMap<SessionId, DeviceName>,
     tokens: HashMap<TokenHash, (SessionId, TokenRow)>,
     /// The passkeys, by their credential ids, which no two share.
-    passkeys: HashMap<CredentialId, StoredPasskey>,
+    passkeys: HashMap<CredentialId, PasskeyRow>,
 }
 
 impl Rows {
@@ -171,18 +203,12 @@ impl Rows {
             .map(|(id, _)| *id)
     }
 
-    fn create(
-        &mut self,
-        email: EmailAddress,
-        consent: &ConsentVersion,
-        now: OffsetDateTime,
-    ) -> UserId {
+    fn create(&mut self, email: EmailAddress, now: OffsetDateTime) -> UserId {
         let id = UserId::generate();
         self.accounts.insert(
             id,
             AccountRow {
                 email,
-                consent: consent.clone(),
                 created_at: now,
                 name: None,
                 phone: None,
@@ -191,7 +217,17 @@ impl Rows {
         id
     }
 
-    fn start(&mut self, user: UserId, token: TokenHash, now: OffsetDateTime) -> SessionId {
+    /// Records that `user`, when they exist, accepted `consent`. A version accepted already keeps the time of its first
+    /// acceptance, as the real one does.
+    fn accept(&mut self, user: UserId, consent: &ConsentVersion, now: OffsetDateTime) {
+        if self.accounts.contains_key(&user) {
+            self.acceptances
+                .entry((user, consent.clone()))
+                .or_insert(now);
+        }
+    }
+
+    fn start(&mut self, user: UserId, new: NewSession, now: OffsetDateTime) -> SessionId {
         let id = SessionId::generate();
         let session = Session {
             id,
@@ -201,8 +237,43 @@ impl Rows {
             revoked: false,
         };
         self.sessions.insert(id, session);
-        self.tokens.insert(token, (id, TokenRow::Live));
+        self.tokens.insert(new.token, (id, TokenRow::Live));
+        if let Some(name) = new.device_name {
+            self.device_names.insert(id, name);
+        }
         id
+    }
+
+    /// Holds `passkey` for `user` unless the limit or its credential id refuses it.
+    fn hold(
+        &mut self,
+        user: UserId,
+        passkey: &NewPasskey,
+        device_name: Option<&DeviceName>,
+        now: OffsetDateTime,
+    ) -> Result<RegisteredPasskey, IdentityError> {
+        let rows = self.passkeys.values();
+        let held = rows.filter(|row| row.stored.user == user);
+        passkey::check_limit(held.count())?;
+        if self.passkeys.contains_key(&passkey.credential_id) {
+            return Err(IdentityError::PasskeyAlreadyRegistered);
+        }
+        let id = PasskeyId::generate();
+        let row = PasskeyRow {
+            stored: StoredPasskey {
+                id,
+                user,
+                record: passkey.record.clone(),
+            },
+            device_name: device_name.cloned(),
+            created_at: now,
+            last_used_at: None,
+        };
+        self.passkeys.insert(passkey.credential_id.clone(), row);
+        Ok(RegisteredPasskey {
+            id,
+            created_at: now,
+        })
     }
 
     /// The presented token as `rotation::decide` reads it: a replaced token's successor is
@@ -222,6 +293,32 @@ impl Rows {
         self.sessions
             .entry(session)
             .and_modify(|session| session.revoked = true);
+    }
+
+    /// The sessions of `user` live at `now`.
+    fn live_of(
+        &self,
+        user: UserId,
+        lifetimes: SessionLifetimes,
+        now: OffsetDateTime,
+    ) -> Vec<&Session> {
+        self.sessions
+            .values()
+            .filter(|session| session.is_live_of(user, lifetimes, now))
+            .collect()
+    }
+
+    /// Whether `id` is a live session of `user` at `now`.
+    fn is_live_of(
+        &self,
+        id: SessionId,
+        user: UserId,
+        lifetimes: SessionLifetimes,
+        now: OffsetDateTime,
+    ) -> bool {
+        self.sessions
+            .get(&id)
+            .is_some_and(|session| session.is_live_of(user, lifetimes, now))
     }
 }
 
@@ -248,22 +345,59 @@ impl FakeDatabase {
             .count()
     }
 
+    /// The device's name of each session `user` has started, the oldest session first.
+    pub fn device_names_of(&self, user: UserId) -> Vec<Option<DeviceName>> {
+        let rows = lock(&self.rows);
+        let mut sessions: Vec<SessionId> = rows
+            .sessions
+            .values()
+            .filter(|session| session.user == user)
+            .map(|session| session.id)
+            .collect();
+        sessions.sort();
+        sessions
+            .iter()
+            .map(|id| rows.device_names.get(id).cloned())
+            .collect()
+    }
+
     fn passkeys_up(&self) -> Result<(), IdentityError> {
         self.outage.check(IdentityError::Unavailable)?;
         self.passkey_outage.check(IdentityError::Unavailable)
     }
 
+    /// The consents `user` accepted, in the order they were published.
+    fn accepted(&self, rows: &Rows, user: UserId) -> Vec<AcceptedConsent> {
+        let published = lock(&self.catalog.published);
+        published
+            .iter()
+            .filter_map(|consent| {
+                let accepted_at = *rows.acceptances.get(&(user, consent.version.clone()))?;
+                Some(AcceptedConsent {
+                    version: consent.version.clone(),
+                    text: consent.text.clone(),
+                    accepted_at,
+                    current: Some(consent) == published.last(),
+                })
+            })
+            .collect()
+    }
+
+    /// The account of `id`, which has accepted a consent: one that has not is a damaged row, as
+    /// it is for the real one.
     fn account(&self, rows: &Rows, id: UserId) -> Result<Account, IdentityError> {
-        let row = rows
+        let newest = self.accepted(rows, id).pop();
+        let (row, consent) = rows
             .accounts
             .get(&id)
+            .zip(newest)
             .ok_or_else(|| IdentityError::Unavailable(down()))?;
         Ok(Account {
             id,
             email: row.email.clone(),
             role: Role::Trader,
-            consent_version: row.consent.clone(),
-            consent_current: row.consent == self.catalog.version(),
+            consent_version: consent.version,
+            consent_current: consent.current,
             created_at: row.created_at,
             name: row.name.clone(),
             phone: row.phone.clone(),
@@ -276,13 +410,11 @@ impl FakeDatabase {
         rows: &mut Rows,
         (id, new_user): (UserId, bool),
         consent: &ConsentVersion,
-        token: TokenHash,
+        session: NewSession,
         now: OffsetDateTime,
     ) -> Result<SignedUpOrIn, IdentityError> {
-        if let Some(row) = rows.accounts.get_mut(&id) {
-            row.consent = consent.clone();
-        }
-        let session = rows.start(id, token, now);
+        rows.accept(id, consent, now);
+        let session = rows.start(id, session, now);
         Ok(SignedUpOrIn {
             account: self.account(rows, id)?,
             new_user,
@@ -297,23 +429,23 @@ impl AccountStore for FakeDatabase {
         &self,
         email: &EmailAddress,
         consent: &ConsentVersion,
-        token: TokenHash,
+        session: NewSession,
         now: OffsetDateTime,
     ) -> Result<SignedUpOrIn, IdentityError> {
         self.outage.check(IdentityError::Unavailable)?;
         let mut rows = lock(&self.rows);
         let user = match rows.user_of(email) {
             Some(found) => (found, false),
-            None => (rows.create(email.clone(), consent, now), true),
+            None => (rows.create(email.clone(), now), true),
         };
-        self.signed(&mut rows, user, consent, token, now)
+        self.signed(&mut rows, user, consent, session, now)
     }
 
     async fn sign_in_with_provider(
         &self,
         identity: &ProviderIdentity,
         consent: &ConsentVersion,
-        token: TokenHash,
+        session: NewSession,
         now: OffsetDateTime,
     ) -> Result<SignedUpOrIn, IdentityError> {
         self.outage.check(IdentityError::Unavailable)?;
@@ -328,18 +460,22 @@ impl AccountStore for FakeDatabase {
                 (user, false)
             }
             Linking::Create(email) => {
-                let user = rows.create(email, consent, now);
+                let user = rows.create(email, now);
                 rows.identities.insert(key, user);
                 (user, true)
             }
             Linking::Refuse => return Err(IdentityError::EmailNotVerified),
         };
-        self.signed(&mut rows, user, consent, token, now)
+        self.signed(&mut rows, user, consent, session, now)
     }
 
     async fn me(&self, user: UserId) -> Result<Account, IdentityError> {
         self.outage.check(IdentityError::Unavailable)?;
-        self.account(&lock(&self.rows), user)
+        let rows = lock(&self.rows);
+        if !rows.accounts.contains_key(&user) {
+            return Err(IdentityError::SessionEnded);
+        }
+        self.account(&rows, user)
     }
 
     async fn set_details(
@@ -363,14 +499,22 @@ impl AccountStore for FakeDatabase {
         &self,
         user: UserId,
         consent: &ConsentVersion,
-        _now: OffsetDateTime,
+        now: OffsetDateTime,
     ) -> Result<Account, IdentityError> {
         self.outage.check(IdentityError::Unavailable)?;
         let mut rows = lock(&self.rows);
-        if let Some(row) = rows.accounts.get_mut(&user) {
-            row.consent = consent.clone();
-        }
+        rows.accept(user, consent, now);
         self.account(&rows, user)
+    }
+
+    async fn consents(&self, user: UserId) -> Result<Vec<AcceptedConsent>, IdentityError> {
+        self.outage.check(IdentityError::Unavailable)?;
+        let mut consents = self.accepted(&lock(&self.rows), user);
+        consents.sort_by(|one, other| {
+            let newest_first = other.accepted_at.cmp(&one.accepted_at);
+            newest_first.then_with(|| one.version.as_str().cmp(other.version.as_str()))
+        });
+        Ok(consents)
     }
 }
 
@@ -387,7 +531,7 @@ impl PasskeyStore for FakeDatabase {
             credentials: rows
                 .passkeys
                 .iter()
-                .filter(|(_, stored)| stored.user == user)
+                .filter(|(_, row)| row.stored.user == user)
                 .map(|(credential, _)| credential.clone())
                 .collect(),
         })
@@ -398,40 +542,74 @@ impl PasskeyStore for FakeDatabase {
         credential: &CredentialId,
     ) -> Result<Option<StoredPasskey>, IdentityError> {
         self.passkeys_up()?;
-        Ok(lock(&self.rows).passkeys.get(credential).cloned())
+        let rows = lock(&self.rows);
+        Ok(rows.passkeys.get(credential).map(|row| row.stored.clone()))
+    }
+
+    async fn held(&self, user: UserId) -> Result<Vec<HeldPasskey>, IdentityError> {
+        self.passkeys_up()?;
+        let rows = lock(&self.rows);
+        let mut held: Vec<HeldPasskey> = rows
+            .passkeys
+            .values()
+            .filter(|row| row.stored.user == user)
+            .map(|row| HeldPasskey {
+                id: row.stored.id,
+                device_name: row.device_name.clone(),
+                created_at: row.created_at,
+                last_used_at: row.last_used_at,
+            })
+            .collect();
+        held.sort_by_key(|passkey| (passkey.created_at, passkey.id));
+        Ok(held)
     }
 
     async fn register(
         &self,
-        user: UserId,
+        asker: Asker,
         passkey: &NewPasskey,
+        device_name: Option<&DeviceName>,
         now: OffsetDateTime,
-    ) -> Result<RegisteredPasskey, IdentityError> {
+        lifetimes: SessionLifetimes,
+    ) -> Result<Registration, IdentityError> {
         self.passkeys_up()?;
         let mut rows = lock(&self.rows);
-        let held = rows.passkeys.values().filter(|stored| stored.user == user);
-        passkey::check_limit(held.count())?;
-        if rows.passkeys.contains_key(&passkey.credential_id) {
-            return Err(IdentityError::PasskeyAlreadyRegistered);
+        if !rows.is_live_of(asker.session, asker.user, lifetimes, now) {
+            return Err(IdentityError::SessionEnded);
         }
-        let id = PasskeyId::generate();
-        let stored = StoredPasskey {
-            id,
-            user,
-            record: passkey.record.clone(),
-        };
-        rows.passkeys.insert(passkey.credential_id.clone(), stored);
-        Ok(RegisteredPasskey {
-            id,
-            created_at: now,
+        let passkey = rows.hold(asker.user, passkey, device_name, now)?;
+        Ok(Registration {
+            passkey,
+            email: self.account(&rows, asker.user)?.email,
         })
+    }
+
+    async fn remove(
+        &self,
+        asker: Asker,
+        passkey: PasskeyId,
+        now: OffsetDateTime,
+        lifetimes: SessionLifetimes,
+    ) -> Result<(), IdentityError> {
+        self.passkeys_up()?;
+        let mut rows = lock(&self.rows);
+        if !rows.is_live_of(asker.session, asker.user, lifetimes, now) {
+            return Err(IdentityError::SessionEnded);
+        }
+        let held = rows.passkeys.len();
+        rows.passkeys
+            .retain(|_, row| (row.stored.user, row.stored.id) != (asker.user, passkey));
+        if rows.passkeys.len() == held {
+            return Err(IdentityError::PasskeyNotFound);
+        }
+        Ok(())
     }
 
     async fn sign_in(
         &self,
         passkey: &StoredPasskey,
         record: Option<&PasskeyRecord>,
-        token: TokenHash,
+        session: NewSession,
         now: OffsetDateTime,
     ) -> Result<SignedUpOrIn, IdentityError> {
         self.passkeys_up()?;
@@ -439,12 +617,13 @@ impl PasskeyStore for FakeDatabase {
         let held = rows
             .passkeys
             .values_mut()
-            .find(|held| *held == passkey)
+            .find(|row| row.stored == *passkey)
             .ok_or(IdentityError::PasskeyInvalid)?;
         if let Some(record) = record {
-            held.record = record.clone();
+            held.stored.record = record.clone();
         }
-        let session = rows.start(passkey.user, token, now);
+        held.last_used_at = Some(now);
+        let session = rows.start(passkey.user, session, now);
         Ok(SignedUpOrIn {
             account: self.account(&rows, passkey.user)?,
             new_user: false,
@@ -461,11 +640,11 @@ impl SessionStore for FakeDatabase {
         replacement: TokenHash,
         now: OffsetDateTime,
         lifetimes: SessionLifetimes,
-    ) -> Result<Option<Rotated>, IdentityError> {
+    ) -> Result<Refreshed, IdentityError> {
         self.outage.check(IdentityError::Unavailable)?;
         let mut rows = lock(&self.rows);
         let Some(&(id, row)) = rows.tokens.get(&presented) else {
-            return Ok(None);
+            return Ok(Refreshed::Refused);
         };
         let session = rows
             .sessions
@@ -489,15 +668,15 @@ impl SessionStore for FakeDatabase {
             }
             (Rotation::Revoke(_), _) => {
                 rows.revoke(id);
-                return Ok(None);
+                return Ok(Refreshed::Reused(id));
             }
-            _ => return Ok(None),
+            _ => return Ok(Refreshed::Refused),
         }
         rows.tokens.insert(replacement, (id, TokenRow::Live));
         rows.sessions
             .entry(id)
             .and_modify(|session| session.last_used_at = now);
-        Ok(Some(Rotated {
+        Ok(Refreshed::Rotated(Rotated {
             session: id,
             created_at: state.session.created_at,
             account: self.account(&rows, state.session.user)?,
@@ -511,6 +690,71 @@ impl SessionStore for FakeDatabase {
             rows.revoke(id);
         }
         Ok(())
+    }
+
+    async fn live(
+        &self,
+        user: UserId,
+        now: OffsetDateTime,
+        lifetimes: SessionLifetimes,
+    ) -> Result<Vec<LiveSession>, IdentityError> {
+        self.outage.check(IdentityError::Unavailable)?;
+        let rows = lock(&self.rows);
+        let mut live: Vec<LiveSession> = rows
+            .live_of(user, lifetimes, now)
+            .into_iter()
+            .map(|session| LiveSession {
+                id: session.id,
+                device_name: rows.device_names.get(&session.id).cloned(),
+                created_at: session.created_at,
+                last_used_at: session.last_used_at,
+            })
+            .collect();
+        live.sort_by_key(|session| (Reverse(session.last_used_at), session.id));
+        live.truncate(LISTED_SESSIONS);
+        Ok(live)
+    }
+
+    async fn close(
+        &self,
+        asker: Asker,
+        session: SessionId,
+        now: OffsetDateTime,
+        lifetimes: SessionLifetimes,
+    ) -> Result<(), IdentityError> {
+        self.outage.check(IdentityError::Unavailable)?;
+        let mut rows = lock(&self.rows);
+        if !rows.is_live_of(asker.session, asker.user, lifetimes, now) {
+            return Err(IdentityError::SessionEnded);
+        }
+        if !rows.is_live_of(session, asker.user, lifetimes, now) {
+            return Err(IdentityError::SessionNotFound);
+        }
+        rows.revoke(session);
+        Ok(())
+    }
+
+    async fn close_others(
+        &self,
+        asker: Asker,
+        now: OffsetDateTime,
+        lifetimes: SessionLifetimes,
+    ) -> Result<u64, IdentityError> {
+        self.outage.check(IdentityError::Unavailable)?;
+        let mut rows = lock(&self.rows);
+        if !rows.is_live_of(asker.session, asker.user, lifetimes, now) {
+            return Err(IdentityError::SessionEnded);
+        }
+        let others: Vec<SessionId> = rows
+            .live_of(asker.user, lifetimes, now)
+            .into_iter()
+            .map(|session| session.id)
+            .filter(|id| *id != asker.session)
+            .collect();
+        for id in &others {
+            rows.revoke(*id);
+        }
+        Ok(others.len() as u64)
     }
 }
 
@@ -835,14 +1079,51 @@ impl CeremonyStore for FakeCeremonies {
     }
 }
 
+/// The trail of the deletions: the facts it was told, in their order.
+#[derive(Debug, Default)]
+pub struct FakeTrail {
+    facts: Mutex<Vec<DeletionFact>>,
+}
+
+impl FakeTrail {
+    pub fn facts(&self) -> Vec<DeletionFact> {
+        lock(&self.facts).clone()
+    }
+}
+
+impl DeletionTrail for FakeTrail {
+    fn record(&self, fact: DeletionFact) {
+        lock(&self.facts).push(fact);
+    }
+}
+
+/// The trace of the security events: those it was told, in their order.
+#[derive(Debug, Default)]
+pub struct FakeSecurityEvents {
+    reported: Mutex<Vec<SecurityEvent>>,
+}
+
+impl FakeSecurityEvents {
+    pub fn reported(&self) -> Vec<SecurityEvent> {
+        lock(&self.reported).clone()
+    }
+}
+
+impl SecurityEvents for FakeSecurityEvents {
+    fn report(&self, event: SecurityEvent) {
+        lock(&self.reported).push(event);
+    }
+}
+
 /// The passkey library, which answers options and states of its own, and accepts every answer
-/// until it is told to refuse them: a registration's as the passkey of the credential it names, a
-/// sign-in's as changing the record to the one it is told of, none until then. Its outage is a
-/// state or a record it cannot read. It keeps what the latest registration's start was given, and
-/// the record the latest sign-in's answer was checked against.
+/// until it is told to refuse them, or a sign-in's for its counter alone: a registration's as the
+/// passkey of the credential it names, a sign-in's as changing the record to the one it is told
+/// of, none until then. Its outage is a state or a record it cannot read. It keeps what the latest
+/// registration's start was given, and the record the latest sign-in's answer was checked against.
 #[derive(Debug, Default)]
 pub struct FakePasskeys {
     refusing: AtomicBool,
+    refusing_counters: AtomicBool,
     changed_record: Mutex<Option<PasskeyRecord>>,
     registration_started: Mutex<Option<(UserId, EmailAddress, Vec<CredentialId>)>>,
     checked_against: Mutex<Option<PasskeyRecord>>,
@@ -853,6 +1134,11 @@ impl FakePasskeys {
     /// Refuses every answer from now on.
     pub fn refuse(&self) {
         self.refusing.store(true, Ordering::SeqCst);
+    }
+
+    /// Accepts every sign-in's signature from now on, and refuses its counter.
+    pub fn refuse_counters(&self) {
+        self.refusing_counters.store(true, Ordering::SeqCst);
     }
 
     /// Answers every sign-in from now on as changing the passkey's record to `record`.
@@ -925,10 +1211,13 @@ impl PasskeyVerifier for FakePasskeys {
         _answer: &SignInAnswer,
         _state: &PasskeyState,
         record: &PasskeyRecord,
-    ) -> Result<Option<PasskeyRecord>, IdentityError> {
+    ) -> Result<PasskeyCheck, IdentityError> {
         *lock(&self.checked_against) = Some(record.clone());
         self.check()?;
-        Ok(lock(&self.changed_record).clone())
+        if self.refusing_counters.load(Ordering::SeqCst) {
+            return Ok(PasskeyCheck::CounterRefused);
+        }
+        Ok(PasskeyCheck::Verified(lock(&self.changed_record).clone()))
     }
 }
 
@@ -986,6 +1275,17 @@ impl FakeIssuer {
         OffsetDateTime::from_unix_timestamp_nanos(nanos.parse().expect("a number")).expect("a time")
     }
 
+    /// Who asks with `token`: the user and the session it was issued for.
+    pub fn asker(token: &IssuedToken) -> Asker {
+        let mut parts = token.token.split('/');
+        let user = parts.next().expect("a fake token");
+        let session = parts.nth(2).expect("a fake token");
+        Asker {
+            user: UserId::parse(user).expect("a user's id"),
+            session: SessionId::parse(session).expect("a session's id"),
+        }
+    }
+
     fn subject(user: UserId, role: Role, entitlements: &Entitlements) -> String {
         format!("{user}/{}/{}/", role.code(), entitlements.plan().code())
     }
@@ -1013,20 +1313,23 @@ impl AccessTokenIssuer for FakeIssuer {
 /// The queue of emails, which keeps each email it is handed. Its outage is a full queue.
 #[derive(Debug, Default)]
 pub struct FakeMailer {
-    sent: Arc<Mutex<Vec<CodeEmail>>>,
+    sent: Arc<Mutex<Vec<IdentityEmail>>>,
     pub outage: Outage,
 }
 
 impl FakeMailer {
     /// Every email queued, oldest first.
-    pub fn sent(&self) -> Vec<CodeEmail> {
+    pub fn sent(&self) -> Vec<IdentityEmail> {
         lock(&self.sent).clone()
     }
 
-    /// The code of the latest email to `address`, as its reader would copy it.
+    /// The code of the latest email that carries one to `address`, as its reader would copy it.
     pub fn code_sent_to(&self, address: &EmailAddress) -> Option<Code> {
         let sent = lock(&self.sent);
-        let email = sent.iter().rev().find(|email| email.to() == address)?;
+        let email = sent
+            .iter()
+            .rev()
+            .find(|email| email.kind() == EmailKind::SignInCode && email.to() == address)?;
         email
             .text()
             .split(|letter: char| !letter.is_ascii_digit())
@@ -1034,7 +1337,7 @@ impl FakeMailer {
     }
 }
 
-impl CodeMailer for FakeMailer {
+impl IdentityMailer for FakeMailer {
     fn reserve(&self) -> Result<Box<dyn QueuePlace>, IdentityError> {
         self.outage.check(IdentityError::SignInUnavailable)?;
         Ok(Box::new(FakePlace {
@@ -1045,11 +1348,11 @@ impl CodeMailer for FakeMailer {
 
 /// A place in the fake queue, which keeps the email it is filled with.
 struct FakePlace {
-    sent: Arc<Mutex<Vec<CodeEmail>>>,
+    sent: Arc<Mutex<Vec<IdentityEmail>>>,
 }
 
 impl QueuePlace for FakePlace {
-    fn fill(self: Box<Self>, email: CodeEmail) {
+    fn fill(self: Box<Self>, email: IdentityEmail) {
         lock(&self.sent).push(email);
     }
 }
@@ -1070,6 +1373,8 @@ pub struct Fakes {
     pub verifier: Arc<FakeVerifier>,
     pub ceremonies: Arc<FakeCeremonies>,
     pub passkeys: Arc<FakePasskeys>,
+    pub trail: Arc<FakeTrail>,
+    pub events: Arc<FakeSecurityEvents>,
 }
 
 impl Default for Fakes {
@@ -1101,6 +1406,8 @@ impl Default for Fakes {
             }),
             verifier: Arc::default(),
             passkeys: Arc::default(),
+            trail: Arc::default(),
+            events: Arc::default(),
             clock,
             catalog,
             limits: Arc::default(),
@@ -1115,7 +1422,7 @@ impl Default for Fakes {
 impl Fakes {
     /// The current consent's version.
     pub fn consent(&self) -> ConsentVersion {
-        self.catalog.version()
+        self.catalog.last().version
     }
 
     /// Signs `address` up or in from `PEER`, with the current consent and the code it is sent.
@@ -1135,22 +1442,30 @@ impl Fakes {
             .execute(VerifyEmailCodeInput {
                 email: address.clone(),
                 code,
+                device_name: None,
                 peer: PEER,
             })
             .await
     }
 
-    /// Stores a passkey of `credential(byte)` for `user`, as a registration before would have.
-    pub async fn hold_passkey(&self, user: UserId, byte: u8) -> CredentialId {
+    /// Signs `address` up or in, and answers who asks from the session it starts.
+    pub async fn asker(&self, address: &str) -> Asker {
+        let address = EmailAddress::parse(address).expect("a valid address");
+        let signed_in = self.sign_in(&address).await.expect("a sign-in");
+        FakeIssuer::asker(&signed_in.access_token)
+    }
+
+    /// Stores a passkey of `credential(byte)` for `user`, as a registration before would have,
+    /// whatever became of the session that asked for it, and answers its id.
+    pub fn hold_passkey(&self, user: UserId, byte: u8) -> PasskeyId {
         let passkey = NewPasskey {
             credential_id: credential(byte),
             record: PasskeyRecord::new(format!("the record {byte}")).expect("not empty"),
         };
-        self.database
-            .register(user, &passkey, self.clock.now())
-            .await
-            .expect("a passkey under the limit is registered");
-        passkey.credential_id
+        lock(&self.database.rows)
+            .hold(user, &passkey, None, self.clock.now())
+            .expect("a passkey under the limit is held")
+            .id
     }
 
     /// Takes down every port that can be down, so that a use case that calls any answers its code.
@@ -1207,6 +1522,7 @@ impl Fakes {
             digester: self.digester.clone(),
             sessions: self.database.clone(),
             issuer: self.issuer.clone(),
+            events: self.events.clone(),
             clock: self.clock.clone(),
         }
     }
@@ -1214,6 +1530,27 @@ impl Fakes {
     pub fn sign_out(&self) -> SignOut {
         SignOut {
             digester: self.digester.clone(),
+            sessions: self.database.clone(),
+            clock: self.clock.clone(),
+        }
+    }
+
+    pub fn list_sessions(&self) -> ListSessions {
+        ListSessions {
+            sessions: self.database.clone(),
+            clock: self.clock.clone(),
+        }
+    }
+
+    pub fn close_session(&self) -> CloseSession {
+        CloseSession {
+            sessions: self.database.clone(),
+            clock: self.clock.clone(),
+        }
+    }
+
+    pub fn close_other_sessions(&self) -> CloseOtherSessions {
+        CloseOtherSessions {
             sessions: self.database.clone(),
             clock: self.clock.clone(),
         }
@@ -1249,11 +1586,32 @@ impl Fakes {
         }
     }
 
+    pub fn list_consents(&self) -> ListConsents {
+        ListConsents {
+            accounts: self.database.clone(),
+        }
+    }
+
+    pub fn list_passkeys(&self) -> ListPasskeys {
+        ListPasskeys {
+            passkeys: self.database.clone(),
+        }
+    }
+
+    pub fn remove_passkey(&self) -> RemovePasskey {
+        RemovePasskey {
+            passkeys: self.database.clone(),
+            trail: self.trail.clone(),
+            clock: self.clock.clone(),
+        }
+    }
+
     pub fn register_passkey(&self) -> RegisterPasskey {
         RegisterPasskey {
             ceremonies: self.ceremonies.clone(),
             passkeys: self.database.clone(),
             verifier: self.passkeys.clone(),
+            mailer: self.mailer.clone(),
             clock: self.clock.clone(),
         }
     }
@@ -1266,6 +1624,7 @@ impl Fakes {
             passkeys: self.database.clone(),
             verifier: self.passkeys.clone(),
             issuer: self.issuer.clone(),
+            events: self.events.clone(),
             clock: self.clock.clone(),
         }
     }
@@ -1470,9 +1829,22 @@ mod tests {
         }
     }
 
-    async fn user(fakes: &Fakes, address: &str) -> UserId {
-        let address = EmailAddress::parse(address).unwrap();
-        fakes.sign_in(&address).await.unwrap().user.id
+    /// Registers a passkey of `credential(byte)` for `asker` now, on a device without a name.
+    async fn register(
+        fakes: &Fakes,
+        asker: Asker,
+        byte: u8,
+    ) -> Result<Registration, IdentityError> {
+        fakes
+            .database
+            .register(
+                asker,
+                &new_passkey(byte),
+                None,
+                fakes.clock.now(),
+                SessionLifetimes::STANDARD,
+            )
+            .await
     }
 
     #[test]
@@ -1615,9 +1987,14 @@ mod tests {
 
         assert_ne!(options, sign_in_options);
         assert_eq!(registered.credential_id, credential(7));
-        assert_eq!(finish().unwrap(), None);
+        assert_eq!(finish().unwrap(), PasskeyCheck::Verified(None));
         fakes.passkeys.change_record_to(record("the next record"));
-        assert_eq!(finish().unwrap(), Some(record("the next record")));
+        assert_eq!(
+            finish().unwrap(),
+            PasskeyCheck::Verified(Some(record("the next record")))
+        );
+        fakes.passkeys.refuse_counters();
+        assert_eq!(finish().unwrap(), PasskeyCheck::CounterRefused);
         fakes.passkeys.refuse();
         let refused = fakes
             .passkeys
@@ -1660,14 +2037,10 @@ mod tests {
     #[tokio::test]
     async fn a_passkey_registered_is_found_and_listed_for_its_user() {
         let fakes = Fakes::default();
-        let ana = user(&fakes, "ana@example.com").await;
-        let before = fakes.database.registration_context(ana).await.unwrap();
+        let ana = fakes.asker("ana@example.com").await;
+        let before = fakes.database.registration_context(ana.user).await.unwrap();
 
-        let registered = fakes
-            .database
-            .register(ana, &new_passkey(1), fakes.clock.now())
-            .await
-            .unwrap();
+        let registered = register(&fakes, ana, 1).await.unwrap().passkey;
 
         assert_eq!(before.email.as_str(), "ana@example.com");
         assert!(before.credentials.is_empty());
@@ -1675,11 +2048,11 @@ mod tests {
         let found = fakes.database.find(&credential(1)).await.unwrap();
         let expected = StoredPasskey {
             id: registered.id,
-            user: ana,
+            user: ana.user,
             record: record("the record"),
         };
         assert_eq!(found, Some(expected));
-        let after = fakes.database.registration_context(ana).await.unwrap();
+        let after = fakes.database.registration_context(ana.user).await.unwrap();
         assert_eq!(after.credentials, vec![credential(1)]);
         assert_eq!(fakes.database.find(&credential(2)).await.unwrap(), None);
     }
@@ -1688,24 +2061,19 @@ mod tests {
     async fn a_credential_id_registered_already_is_refused_for_every_user() {
         let fakes = Fakes::default();
         let (ana, bea) = (
-            user(&fakes, "ana@example.com").await,
-            user(&fakes, "bea@example.com").await,
+            fakes.asker("ana@example.com").await,
+            fakes.asker("bea@example.com").await,
         );
-        let now = fakes.clock.now();
-        fakes
-            .database
-            .register(ana, &new_passkey(1), now)
-            .await
-            .unwrap();
+        register(&fakes, ana, 1).await.unwrap();
 
-        let again = fakes.database.register(ana, &new_passkey(1), now).await;
-        let by_another = fakes.database.register(bea, &new_passkey(1), now).await;
+        let again = register(&fakes, ana, 1).await;
+        let by_another = register(&fakes, bea, 1).await;
 
         assert_eq!(again.unwrap_err().code(), "PASSKEY_ALREADY_REGISTERED");
         assert_eq!(by_another.unwrap_err().code(), "PASSKEY_ALREADY_REGISTERED");
         let found = fakes.database.find(&credential(1)).await.unwrap().unwrap();
-        assert_eq!(found.user, ana);
-        let context = fakes.database.registration_context(bea).await.unwrap();
+        assert_eq!(found.user, ana.user);
+        let context = fakes.database.registration_context(bea.user).await.unwrap();
         assert!(context.credentials.is_empty());
     }
 
@@ -1713,50 +2081,37 @@ mod tests {
     async fn a_user_holds_at_most_the_limit_of_passkeys() {
         let fakes = Fakes::default();
         let (ana, bea) = (
-            user(&fakes, "ana@example.com").await,
-            user(&fakes, "bea@example.com").await,
+            fakes.asker("ana@example.com").await,
+            fakes.asker("bea@example.com").await,
         );
-        let now = fakes.clock.now();
         for byte in 1..=5 {
-            fakes
-                .database
-                .register(ana, &new_passkey(byte), now)
-                .await
-                .unwrap();
+            register(&fakes, ana, byte).await.unwrap();
         }
 
-        let sixth = fakes.database.register(ana, &new_passkey(6), now).await;
+        let sixth = register(&fakes, ana, 6).await;
 
         assert_eq!(sixth.unwrap_err().code(), "PASSKEY_LIMIT_REACHED");
         assert_eq!(fakes.database.find(&credential(6)).await.unwrap(), None);
-        fakes
-            .database
-            .register(bea, &new_passkey(6), now)
-            .await
-            .unwrap();
+        register(&fakes, bea, 6).await.unwrap();
     }
 
     #[tokio::test]
     async fn a_passkey_signs_in_without_recording_consent() {
         let fakes = Fakes::default();
-        let ana = user(&fakes, "ana@example.com").await;
-        fakes
-            .database
-            .register(ana, &new_passkey(1), fakes.clock.now())
-            .await
-            .unwrap();
+        let ana = fakes.asker("ana@example.com").await;
+        register(&fakes, ana, 1).await.unwrap();
         let held = fakes.database.find(&credential(1)).await.unwrap().unwrap();
         fakes.catalog.publish("v2", fakes.clock.now());
         let token = TokenHash::from_bytes([9; 32]);
 
         let signed = fakes
             .database
-            .sign_in(&held, None, token, fakes.clock.now())
+            .sign_in(&held, None, unnamed(token), fakes.clock.now())
             .await
             .unwrap();
 
         assert!(!signed.new_user);
-        assert_eq!(signed.account.id, ana);
+        assert_eq!(signed.account.id, ana.user);
         assert_eq!(signed.account.consent_version.as_str(), FIRST_CONSENT);
         assert!(!signed.account.consent_current);
         let rotated = fakes
@@ -1769,7 +2124,9 @@ mod tests {
             )
             .await
             .unwrap();
-        assert_eq!(rotated.map(|rotated| rotated.session), Some(signed.session));
+        assert!(
+            matches!(rotated, Refreshed::Rotated(rotated) if rotated.session == signed.session)
+        );
         let unchanged = fakes.database.find(&credential(1)).await.unwrap();
         assert_eq!(
             unchanged.map(|stored| stored.record),
@@ -1780,12 +2137,8 @@ mod tests {
     #[tokio::test]
     async fn a_passkey_sign_in_replaces_the_record_it_is_given() {
         let fakes = Fakes::default();
-        let ana = user(&fakes, "ana@example.com").await;
-        fakes
-            .database
-            .register(ana, &new_passkey(1), fakes.clock.now())
-            .await
-            .unwrap();
+        let ana = fakes.asker("ana@example.com").await;
+        register(&fakes, ana, 1).await.unwrap();
         let held = fakes.database.find(&credential(1)).await.unwrap().unwrap();
 
         fakes
@@ -1793,7 +2146,7 @@ mod tests {
             .sign_in(
                 &held,
                 Some(&record("the next record")),
-                TokenHash::from_bytes([9; 32]),
+                unnamed(TokenHash::from_bytes([9; 32])),
                 fakes.clock.now(),
             )
             .await
@@ -1807,15 +2160,54 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn the_passkeys_down_answer_identity_unavailable() {
+    async fn each_sign_in_keeps_the_name_of_its_device() {
         let fakes = Fakes::default();
-        let ana = user(&fakes, "ana@example.com").await;
-        let now = fakes.clock.now();
-        fakes
-            .database
-            .register(ana, &new_passkey(1), now)
+        let (database, now) = (&fakes.database, fakes.clock.now());
+        let consent = fakes.consent();
+        let address = EmailAddress::parse("ana@gmail.com").unwrap();
+        let named = |n, name| NewSession {
+            token: TokenHash::from_bytes([n; 32]),
+            device_name: Some(DeviceName::parse(name).unwrap()),
+        };
+
+        let signed = database
+            .sign_up_or_in(&address, &consent, named(1, "Phone"), now)
             .await
             .unwrap();
+        let user = signed.account.id;
+        let asker = Asker {
+            user,
+            session: signed.session,
+        };
+        register(&fakes, asker, 1).await.unwrap();
+        let held = database.find(&credential(1)).await.unwrap().unwrap();
+        database
+            .sign_in_with_provider(&ana(), &consent, named(2, "Tablet"), now)
+            .await
+            .unwrap();
+        database
+            .sign_in(&held, None, named(3, "Laptop"), now)
+            .await
+            .unwrap();
+        database
+            .sign_in(&held, None, unnamed(TokenHash::from_bytes([4; 32])), now)
+            .await
+            .unwrap();
+
+        let names = database.device_names_of(user);
+        let names: Vec<_> = names
+            .iter()
+            .map(|name| name.as_ref().map(DeviceName::as_str))
+            .collect();
+        assert_eq!(names, [Some("Phone"), Some("Tablet"), Some("Laptop"), None]);
+    }
+
+    #[tokio::test]
+    async fn the_passkeys_down_answer_identity_unavailable() {
+        let fakes = Fakes::default();
+        let ana = fakes.asker("ana@example.com").await;
+        let now = fakes.clock.now();
+        register(&fakes, ana, 1).await.unwrap();
         let held = fakes.database.find(&credential(1)).await.unwrap().unwrap();
         fakes.database.passkey_outage.set(true);
 
@@ -1823,7 +2215,7 @@ mod tests {
         let failures = [
             fakes
                 .database
-                .registration_context(ana)
+                .registration_context(ana.user)
                 .await
                 .map(drop)
                 .unwrap_err(),
@@ -1833,15 +2225,10 @@ mod tests {
                 .await
                 .map(drop)
                 .unwrap_err(),
+            register(&fakes, ana, 2).await.map(drop).unwrap_err(),
             fakes
                 .database
-                .register(ana, &new_passkey(2), now)
-                .await
-                .map(drop)
-                .unwrap_err(),
-            fakes
-                .database
-                .sign_in(&held, None, token, now)
+                .sign_in(&held, None, unnamed(token), now)
                 .await
                 .map(drop)
                 .unwrap_err(),
@@ -1850,7 +2237,7 @@ mod tests {
         for failure in failures {
             assert_eq!(failure.code(), "IDENTITY_UNAVAILABLE");
         }
-        assert!(fakes.database.me(ana).await.is_ok());
+        assert!(fakes.database.me(ana.user).await.is_ok());
         fakes.database.passkey_outage.set(false);
         fakes.database.outage.set(true);
         let found = fakes.database.find(&credential(1)).await;

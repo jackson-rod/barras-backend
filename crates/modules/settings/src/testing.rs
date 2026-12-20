@@ -15,9 +15,10 @@ use time::OffsetDateTime;
 
 use crate::application::{
     CompleteOnboarding, GetOnboarding, GetSettings, MarkTourSeen, SaveName, SaveStep,
-    SetDisplayCurrency, SetLanguage,
+    SetDisplayCurrency, SetHomePeriod, SetLanguage,
 };
 use crate::domain::errors::SettingsError;
+use crate::domain::home_period::HomePeriod;
 use crate::domain::language::Language;
 use crate::domain::onboarding::Onboarding;
 use crate::domain::progress::{self, Progress};
@@ -59,6 +60,7 @@ impl Outage {
 struct Row {
     onboarding: Onboarding,
     language: Option<Language>,
+    home_period: Option<HomePeriod>,
     tours_seen: Vec<Tour>,
     times: Times,
 }
@@ -68,6 +70,7 @@ impl Row {
         Self {
             onboarding: Onboarding::new_person(),
             language: None,
+            home_period: None,
             tours_seen: Vec::new(),
             times: Times {
                 created_at: now,
@@ -80,6 +83,7 @@ impl Row {
         Settings {
             display_currency: self.onboarding.preferences.display_currency,
             language: self.language,
+            home_period: self.home_period,
             tours_seen: self.tours_seen.clone(),
             progress: self.onboarding.progress,
         }
@@ -139,6 +143,21 @@ impl FakeStore {
     /// `None` while they have none.
     pub fn times(&self, user: UserId) -> Option<Times> {
         lock(&self.rows).get(&user).map(|row| row.times)
+    }
+
+    /// Changes one setting of the person's row at `now`, as each upsert of the adapter does, and
+    /// answers the settings.
+    fn set(
+        &self,
+        user: UserId,
+        now: OffsetDateTime,
+        change: impl FnOnce(&mut Row),
+    ) -> Result<Settings, SettingsError> {
+        self.outage.check()?;
+        let mut rows = lock(&self.rows);
+        let row = written(&mut rows, user, now);
+        change(row);
+        Ok(row.settings())
     }
 }
 
@@ -214,11 +233,9 @@ impl SettingsStore for FakeStore {
         currency: Option<Currency>,
         now: OffsetDateTime,
     ) -> Result<Settings, SettingsError> {
-        self.outage.check()?;
-        let mut rows = lock(&self.rows);
-        let row = written(&mut rows, user, now);
-        row.onboarding.preferences.display_currency = currency;
-        Ok(row.settings())
+        self.set(user, now, |row| {
+            row.onboarding.preferences.display_currency = currency;
+        })
     }
 
     async fn set_language(
@@ -227,11 +244,16 @@ impl SettingsStore for FakeStore {
         language: Option<Language>,
         now: OffsetDateTime,
     ) -> Result<Settings, SettingsError> {
-        self.outage.check()?;
-        let mut rows = lock(&self.rows);
-        let row = written(&mut rows, user, now);
-        row.language = language;
-        Ok(row.settings())
+        self.set(user, now, |row| row.language = language)
+    }
+
+    async fn set_home_period(
+        &self,
+        user: UserId,
+        period: Option<HomePeriod>,
+        now: OffsetDateTime,
+    ) -> Result<Settings, SettingsError> {
+        self.set(user, now, |row| row.home_period = period)
     }
 
     async fn mark_tour_seen(
@@ -343,6 +365,13 @@ impl Fakes {
 
     pub fn set_language(&self) -> SetLanguage {
         SetLanguage {
+            settings: self.store.clone(),
+            clock: self.clock.clone(),
+        }
+    }
+
+    pub fn set_home_period(&self) -> SetHomePeriod {
+        SetHomePeriod {
             settings: self.store.clone(),
             clock: self.clock.clone(),
         }

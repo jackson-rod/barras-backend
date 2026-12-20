@@ -9,6 +9,16 @@ use crate::domain::passkey::{
     CredentialId, NewPasskey, PasskeyOptions, PasskeyRecord, RegistrationAnswer, SignInAnswer,
 };
 
+/// What the check of a sign-in's answer found, when nothing else was wrong with it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PasskeyCheck {
+    /// The answer is right, with the passkey's record when the answer changed it.
+    Verified(Option<PasskeyRecord>),
+    /// The signature is right, but the passkey's counter did not advance: the passkey may have a
+    /// copy. A passkey that keeps no counter, always at 0, is never refused so.
+    CounterRefused,
+}
+
 /// The passkey library, behind its state and its records, which identity keeps and hands back
 /// but never reads (ADR-0038). Synchronous: it holds nothing it must wait for. Each method
 /// answers `IdentityError::Unavailable` for a state or a record it cannot read or write.
@@ -35,12 +45,11 @@ pub trait PasskeyVerifier: Send + Sync {
     fn start_sign_in(&self) -> Result<(PasskeyOptions, PasskeyState), IdentityError>;
 
     /// Checks an answer to a sign-in's options against `state` and the passkey's `record`:
-    /// `IdentityError::PasskeyInvalid` when any check fails, a counter that went back among them.
-    /// Answers the record when the answer changed it, and `None` when it did not.
+    /// `IdentityError::PasskeyInvalid` when any check but the counter's fails.
     fn finish_sign_in(
         &self,
         answer: &SignInAnswer,
         state: &PasskeyState,
         record: &PasskeyRecord,
-    ) -> Result<Option<PasskeyRecord>, IdentityError>;
+    ) -> Result<PasskeyCheck, IdentityError>;
 }

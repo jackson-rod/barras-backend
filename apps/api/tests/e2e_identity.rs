@@ -1,12 +1,13 @@
 //! The identity routes of `barras-api` (BAR-15 plan, task 22; BAR-16 plan, task 7; BAR-95 plan,
-//! task 8), in-process through `TestClient`, on the app `build_app` wires, with identity's ports
-//! wired as the binary wires them: each test with a Postgres and a Valkey container of its own,
-//! every migration applied, and keys of its own. Identity's fake queue of emails stands in for the
-//! mail server, and the test reads each code from it as the email's reader would. Apple's and
-//! Google's key sets are loaded with the test key of `TestKeys`, which signs the providers' ID
-//! tokens. The passkeys' relying party is `localhost`, for which the crypto adapter's
-//! `SoftAuthenticator` answers as a platform would. The test's clock starts at the real time, so
-//! that the tokens signed by its keys pass the verifiers, and moves only when a test moves it.
+//! task 8; BAR-28 plan, tasks 3, 4 and 6), in-process through `TestClient`, on the app `build_app`
+//! wires, with identity's ports wired as the binary wires them: each test with a Postgres and a
+//! Valkey container of its own, every migration applied, and keys of its own. Identity's fake queue
+//! of emails stands in for the mail server, and the test reads each code from it as the email's
+//! reader would. Apple's and Google's key sets are loaded with the test key of `TestKeys`, which
+//! signs the providers' ID tokens. The passkeys' relying party is `localhost`, for which the crypto
+//! adapter's `SoftAuthenticator` answers as a platform would. The test's clock starts at the real
+//! time, so that the tokens signed by its keys pass the verifiers, and moves only when a test moves
+//! it.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)] // integration test crate: every item is test code
 
 use std::io::{Read, Write};
@@ -21,19 +22,21 @@ use barras_adapter_crypto::{
     RingSecrets,
 };
 use barras_adapter_http::testing::{TestClient, TestRequest, TestResponse, fetch};
+use barras_adapter_http::{Metrics, ServiceInfo};
 use barras_adapter_postgres::{DatabaseUrl, Pools, migrate};
 use barras_adapter_redis::{Valkey, ValkeyUrl};
-use barras_api::{Dependencies, IdentityCrypto, IdentityPorts, build_app};
+use barras_api::{Dependencies, IdentityCrypto, IdentityPorts, LoggedSecurityEvents, build_app};
 use barras_identity::domain::email_address::EmailAddress;
 use barras_identity::domain::nonce::Nonce;
 use barras_identity::domain::passkey::{
     CredentialId, PasskeyOptions, RegistrationAnswer, SignInAnswer,
 };
 use barras_identity::domain::provider::Provider;
-use barras_identity::domain::session::SessionId;
 use barras_identity::ports::Digester;
 use barras_identity::testing::FakeMailer;
-use barras_kernel::{Clock, Entitlements, FixedClock, FixedTokens, Principal, Role, UserId};
+use barras_kernel::{
+    Clock, Entitlements, FixedClock, FixedTokens, Principal, Role, SessionId, UserId,
+};
 use barras_testkit::process::{
     address_in, describe, is_listening, text as printed, with_example_values,
 };
@@ -74,6 +77,11 @@ const REGISTRATION: &str = "/auth/passkeys/registration";
 const SIGN_IN_OPTIONS: &str = "/auth/passkeys/sign-in/options";
 const PASSKEY_SIGN_IN: &str = "/auth/passkeys/sign-in";
 
+/// The routes of the sessions, under `/api/v1`.
+const PASSKEYS: &str = "/me/passkeys";
+const SESSIONS: &str = "/me/sessions";
+const END_OTHERS: &str = "/me/sessions/end-others";
+
 /// Publishes draft-2 a day after draft-1, as a migration would.
 const PUBLISH_DRAFT_2: &str = "INSERT INTO barras.consent_versions \
      (id, kind, name, text, text_sha256, published_at) \
@@ -84,6 +92,7 @@ const PUBLISH_DRAFT_2: &str = "INSERT INTO barras.consent_versions \
 /// The app with identity on containers of the test's own.
 struct Identity {
     client: TestClient,
+    internal: TestClient,
     mailer: Arc<FakeMailer>,
     clock: Arc<FixedClock>,
     keys: TestKeys,
@@ -145,22 +154,32 @@ impl Identity {
             hmac_key: HmacKey::parse(&keys.hmac_key).unwrap(),
             relying_party: RelyingParty::new(RELYING_PARTY, &[ORIGIN.to_owned()], &[]).unwrap(),
         };
+        let metrics = Metrics::new(ServiceInfo {
+            name: "barras-api",
+            version: "0.0.0",
+        })
+        .unwrap();
+        let security_events = LoggedSecurityEvents::register(metrics.registry()).unwrap();
         let identity = IdentityPorts::wire(
             &pools,
             &valkey_client,
             crypto,
             Arc::clone(&mailer) as _,
+            Arc::new(security_events),
             Arc::clone(&clock) as _,
         )
         .unwrap();
         let dependencies = Dependencies {
+            metrics,
             verifier: tokens,
             identity,
             valkey: Some(valkey_client),
             ..Dependencies::offline().unwrap()
         };
+        let app = build_app(dependencies).unwrap();
         Self {
-            client: TestClient::new(build_app(dependencies).unwrap().http()),
+            client: TestClient::new(app.http()),
+            internal: TestClient::internal(app.http().internal()),
             mailer,
             clock,
             keys,
@@ -217,6 +236,21 @@ impl Identity {
         self.post_signed_in(REGISTRATION, access_token, &body).await
     }
 
+    /// The passkeys listed to the user of `access_token`.
+    async fn passkeys(&self, access_token: &str) -> Vec<Value> {
+        let listed = self.get_signed_in(PASSKEYS, access_token).await;
+        assert_eq!(listed.status, 200, "{}", listed.json());
+        let passkeys = &listed.json()["data"]["passkeys"];
+        passkeys.as_array().unwrap().clone()
+    }
+
+    /// Removes the passkey `id` names, as the user of `access_token`.
+    async fn remove_passkey(&self, access_token: &str, id: &str) -> TestResponse {
+        let request = TestRequest::new("DELETE", &format!("/api/v1{PASSKEYS}/{id}"))
+            .header("authorization", &format!("Bearer {access_token}"));
+        self.client.send(request).await
+    }
+
     /// Starts a sign-in with a passkey: its ceremony's id and its options.
     async fn sign_in_options(&self) -> (String, PasskeyOptions) {
         ceremony(&self.post_nothing(SIGN_IN_OPTIONS, None).await)
@@ -262,6 +296,39 @@ impl Identity {
         signed_in.json()["data"].clone()
     }
 
+    /// The same, on a device that gives its name.
+    async fn sign_in_on(&self, email: &str, device_name: &str) -> Value {
+        let requested = self.request_code(email).await;
+        assert_eq!(requested.status, 200, "{}", requested.json());
+        let code = self.code_sent_to(email);
+        let body = json!({ "email": email, "code": code, "deviceName": device_name });
+        let signed_in = self.post("/auth/email/verify", &body).await;
+        assert_eq!(signed_in.status, 200, "{}", signed_in.json());
+        signed_in.json()["data"].clone()
+    }
+
+    /// The sessions listed to the user of `access_token`.
+    async fn sessions(&self, access_token: &str) -> Vec<Value> {
+        let listed = self.get_signed_in(SESSIONS, access_token).await;
+        assert_eq!(listed.status, 200, "{}", listed.json());
+        let sessions = &listed.json()["data"]["sessions"];
+        sessions.as_array().unwrap().clone()
+    }
+
+    /// The id of the session in which `access_token` was issued.
+    async fn current_session(&self, access_token: &str) -> String {
+        let sessions = self.sessions(access_token).await;
+        let current = sessions.iter().find(|session| session["current"] == true);
+        text(current.unwrap(), "id").to_owned()
+    }
+
+    /// Closes the session `id` names, as the user of `access_token`.
+    async fn close_session(&self, access_token: &str, id: &str) -> TestResponse {
+        let request = TestRequest::new("DELETE", &format!("/api/v1{SESSIONS}/{id}"))
+            .header("authorization", &format!("Bearer {access_token}"));
+        self.client.send(request).await
+    }
+
     async fn refresh(&self, refresh_token: &str) -> TestResponse {
         let body = json!({ "refreshToken": refresh_token });
         self.post("/auth/refresh", &body).await
@@ -300,6 +367,13 @@ impl Identity {
         change(&mut claims);
         let token = self.keys.sign_id_token(&claims);
         self.sign_in_with(provider, &token, &nonce).await
+    }
+
+    /// The metrics the internal port serves.
+    async fn metrics(&self) -> String {
+        let metrics = self.internal.get("/metrics").await;
+        assert_eq!(metrics.status, 200);
+        String::from_utf8(metrics.bytes().to_vec()).unwrap()
     }
 
     fn count(&self, sql_from: &str) -> String {
@@ -363,6 +437,18 @@ fn assert_error(response: &TestResponse, status: u16, code: &str) {
     );
 }
 
+/// Fails unless `metrics` counts `tokens` refresh tokens used again and `passkeys` passkeys whose
+/// counter did not advance.
+fn assert_security_events(metrics: &str, tokens: u32, passkeys: u32) {
+    for (event, count) in [
+        ("refresh_token_reused", tokens),
+        ("passkey_counter_refused", passkeys),
+    ] {
+        let line = format!("\nsecurity_events_total{{event=\"{event}\"}} {count}\n");
+        assert!(metrics.contains(&line), "{line} in {metrics}");
+    }
+}
+
 /// The id of the user whom a sign-in's `data` names.
 fn user_of(data: &Value) -> UserId {
     UserId::parse(text(&data["user"], "id")).unwrap()
@@ -371,9 +457,13 @@ fn user_of(data: &Value) -> UserId {
 /// The id and the options of the ceremony whose start answered `started`, which must be a 200.
 fn ceremony(started: &TestResponse) -> (String, PasskeyOptions) {
     assert_eq!(started.status, 200, "{}", started.json());
-    let data = started.json()["data"].clone();
+    ceremony_in(&started.json()["data"])
+}
+
+/// The same, from the `data` of the answer.
+fn ceremony_in(data: &Value) -> (String, PasskeyOptions) {
     let options = PasskeyOptions::new(data["options"].to_string()).unwrap();
-    (text(&data, "ceremonyId").to_owned(), options)
+    (text(data, "ceremonyId").to_owned(), options)
 }
 
 fn base64url(bytes: &[u8]) -> String {
@@ -477,6 +567,23 @@ async fn a_code_signs_an_address_up_then_in_and_the_access_token_reads_its_user(
 }
 
 #[tokio::test]
+async fn a_sign_in_keeps_the_name_of_its_device_in_its_session_and_a_refresh_leaves_it() {
+    let identity = Identity::start().await;
+
+    let data = identity.sign_in_on(EMAIL, " Pixel 9 Pro ").await;
+    let refreshed = identity.refresh(text(&data, "refreshToken")).await;
+
+    assert_eq!(refreshed.status, 200, "{}", refreshed.json());
+    assert_eq!(
+        identity.postgres.psql(&format!(
+            "SELECT device_name FROM barras.sessions WHERE user_id = '{}'",
+            user_of(&data).as_uuid()
+        )),
+        "Pixel 9 Pro"
+    );
+}
+
+#[tokio::test]
 async fn a_code_request_answers_the_same_for_an_address_with_an_account_and_one_without() {
     let identity = Identity::start().await;
     identity.sign_in(EMAIL).await;
@@ -544,6 +651,31 @@ async fn a_refresh_token_presented_again_within_the_grace_rotates_and_past_it_en
     assert_error(&latest, 401, "SESSION_ENDED");
 }
 
+/// The reuse is told once, by a count alone: whose session it ended is in the log (ADR-0046).
+#[tokio::test]
+async fn a_refresh_token_used_again_past_the_grace_is_one_security_event_with_no_id() {
+    let identity = Identity::start().await;
+    let signed_in = identity.sign_in(EMAIL).await;
+    let first = text(&signed_in, "refreshToken");
+    let session = identity
+        .current_session(text(&signed_in, "accessToken"))
+        .await;
+    let rotated = identity.refresh(first).await;
+    identity.clock.advance(Duration::seconds(31));
+    let before = identity.metrics().await;
+
+    let reused = identity.refresh(first).await;
+    let again = identity.refresh(first).await;
+    let after = identity.metrics().await;
+
+    assert_eq!(rotated.status, 200, "{}", rotated.json());
+    assert_security_events(&before, 0, 0);
+    assert_error(&reused, 401, "SESSION_ENDED");
+    assert_error(&again, 401, "SESSION_ENDED");
+    assert_security_events(&after, 1, 0);
+    assert!(!after.contains(&session), "{after}");
+}
+
 #[tokio::test]
 async fn after_a_sign_out_the_refresh_token_ends_nothing_more() {
     let identity = Identity::start().await;
@@ -558,6 +690,99 @@ async fn after_a_sign_out_the_refresh_token_ends_nothing_more() {
     assert_eq!(signed_out.status, 200, "{}", signed_out.json());
     assert_eq!(signed_out.json()["data"], Value::Null);
     assert_error(&refreshed, 401, "SESSION_ENDED");
+}
+
+/// Closing a session ends its refreshes at once. Its access token still reads until it expires,
+/// and changes no session (ADR-0047).
+#[tokio::test]
+async fn a_device_closes_another_whose_access_token_then_reads_and_closes_none() {
+    let identity = Identity::start().await;
+    let lost = identity.sign_in_on(EMAIL, "Pixel 9 Pro").await;
+    identity.clock.advance(Duration::MINUTE);
+    let kept = identity.sign_in_on(EMAIL, "iPad").await;
+    let (lost_token, kept_token) = (text(&lost, "accessToken"), text(&kept, "accessToken"));
+    let names_and_current = |sessions: &[Value]| {
+        let pairs = sessions
+            .iter()
+            .map(|session| json!([session["deviceName"], session["current"]]));
+        pairs.collect::<Vec<_>>()
+    };
+
+    let from_lost = identity.sessions(lost_token).await;
+    let from_kept = identity.sessions(kept_token).await;
+    let closed = identity
+        .close_session(kept_token, text(&from_kept[1], "id"))
+        .await;
+    let refreshed = identity.refresh(text(&lost, "refreshToken")).await;
+    let still_read = identity.sessions(lost_token).await;
+    let closes_the_other = identity
+        .close_session(lost_token, text(&from_kept[0], "id"))
+        .await;
+    let ends_the_others = identity.post_nothing(END_OTHERS, Some(lost_token)).await;
+
+    assert_eq!(
+        names_and_current(&from_lost),
+        [json!(["iPad", false]), json!(["Pixel 9 Pro", true])]
+    );
+    assert_eq!(
+        names_and_current(&from_kept),
+        [json!(["iPad", true]), json!(["Pixel 9 Pro", false])]
+    );
+    assert_eq!(closed.status, 200, "{}", closed.json());
+    assert_eq!(closed.json()["data"], Value::Null);
+    assert_error(&refreshed, 401, "SESSION_ENDED");
+    assert_eq!(names_and_current(&still_read), [json!(["iPad", false])]);
+    assert_error(&closes_the_other, 401, "SESSION_ENDED");
+    assert_error(&ends_the_others, 401, "SESSION_ENDED");
+    let kept_refreshed = identity.refresh(text(&kept, "refreshToken")).await;
+    assert_eq!(kept_refreshed.status, 200, "{}", kept_refreshed.json());
+}
+
+#[tokio::test]
+async fn a_session_of_another_person_and_one_that_does_not_exist_are_not_found() {
+    let identity = Identity::start().await;
+    let ana = identity.sign_in(EMAIL).await;
+    let luis = identity.sign_in(OTHER_EMAIL).await;
+    let ana_token = text(&ana, "accessToken");
+    let of_luis = identity.current_session(text(&luis, "accessToken")).await;
+
+    let another_s = identity.close_session(ana_token, &of_luis).await;
+    let unknown = identity
+        .close_session(ana_token, &SessionId::generate().to_string())
+        .await;
+    let not_canonical = identity
+        .close_session(ana_token, &of_luis.to_uppercase())
+        .await;
+
+    assert_error(&another_s, 404, "SESSION_NOT_FOUND");
+    assert_error(&unknown, 404, "SESSION_NOT_FOUND");
+    assert_error(&not_canonical, 404, "ROUTE_NOT_FOUND");
+    let refreshed = identity.refresh(text(&luis, "refreshToken")).await;
+    assert_eq!(refreshed.status, 200, "{}", refreshed.json());
+}
+
+#[tokio::test]
+async fn ending_the_others_closes_every_other_session_of_the_person_and_no_one_else_s() {
+    let identity = Identity::start().await;
+    let first = identity.sign_in(EMAIL).await;
+    let second = identity.sign_in(EMAIL).await;
+    let asking = identity.sign_in(EMAIL).await;
+    let luis = identity.sign_in(OTHER_EMAIL).await;
+    let access_token = text(&asking, "accessToken");
+
+    let ended = identity.post_nothing(END_OTHERS, Some(access_token)).await;
+
+    assert_eq!(ended.status, 200, "{}", ended.json());
+    assert_eq!(ended.json()["data"], json!({ "ended": 2 }));
+    assert_eq!(identity.sessions(access_token).await.len(), 1);
+    for closed in [first, second] {
+        let refreshed = identity.refresh(text(&closed, "refreshToken")).await;
+        assert_error(&refreshed, 401, "SESSION_ENDED");
+    }
+    for live in [asking, luis] {
+        let refreshed = identity.refresh(text(&live, "refreshToken")).await;
+        assert_eq!(refreshed.status, 200, "{}", refreshed.json());
+    }
 }
 
 #[tokio::test]
@@ -591,6 +816,100 @@ async fn a_user_accepts_the_consent_published_after_they_signed_up() {
     assert_eq!(accepted.json()["data"]["consentVersion"], "draft-2");
     assert_eq!(accepted.json()["data"]["consentCurrent"], true);
     assert_eq!(after.json()["data"], accepted.json()["data"]);
+}
+
+#[tokio::test]
+async fn the_consents_a_user_gave_keep_the_text_of_each_and_agree_with_me() {
+    let identity = Identity::start().await;
+    let signed_in = identity.sign_in(EMAIL).await;
+    let access_token = text(&signed_in, "accessToken");
+    let draft_1 = identity.client.get("/api/v1/consent").await.json()["data"]["text"].clone();
+    identity.postgres.psql(PUBLISH_DRAFT_2);
+    let consents = |response: &TestResponse| {
+        let data = response.json()["data"].clone();
+        let listed = data["consents"].as_array().cloned().unwrap_or_default();
+        listed
+            .iter()
+            .map(|consent| {
+                let current = consent["current"].clone();
+                (consent["version"].clone(), consent["text"].clone(), current)
+            })
+            .collect::<Vec<_>>()
+    };
+
+    let behind = identity.get_signed_in("/me/consents", access_token).await;
+    identity.clock.advance(Duration::MINUTE);
+    let accepted = identity
+        .post_signed_in(
+            "/me/consent",
+            access_token,
+            &json!({ "consentVersion": "draft-2" }),
+        )
+        .await;
+    let after = identity.get_signed_in("/me/consents", access_token).await;
+    let me = identity.get_signed_in("/me", access_token).await;
+
+    assert_eq!(behind.status, 200, "{}", behind.json());
+    assert_eq!(
+        consents(&behind),
+        [(json!(DRAFT_1), draft_1.clone(), json!(false))],
+        "draft-2 is the current version, which the user has not accepted"
+    );
+    assert_eq!(accepted.status, 200, "{}", accepted.json());
+    assert_eq!(after.status, 200, "{}", after.json());
+    assert_eq!(
+        consents(&after),
+        [
+            (json!("draft-2"), json!("draft two"), json!(true)),
+            (json!(DRAFT_1), draft_1, json!(false)),
+        ]
+    );
+    assert_eq!(me.json()["data"]["consentCurrent"], true);
+}
+
+// An access token may outlive its account by up to 15 minutes. The account and the writes that
+// check their session send such a person to sign in again (BAR-97 spec §3.20).
+#[tokio::test]
+async fn a_person_whose_account_is_gone_is_sent_to_sign_in() {
+    let identity = Identity::start().await;
+    let signed_in = identity.sign_in(EMAIL).await;
+    let access_token = text(&signed_in, "accessToken");
+    let registered = identity
+        .register(access_token, &SoftAuthenticator::new(RELYING_PARTY))
+        .await;
+    assert_eq!(registered.status, 200, "{}", registered.json());
+    let passkey = text(&identity.passkeys(access_token).await[0], "id").to_owned();
+    let session = identity.current_session(access_token).await;
+    let (ceremony, options) = identity.registration_options(access_token).await;
+    let answer = SoftAuthenticator::new(RELYING_PARTY).register(&options, ORIGIN);
+    let registration = registration_body(&ceremony, &answer);
+
+    identity.postgres.psql(&format!(
+        "DELETE FROM barras.refresh_tokens WHERE session_id IN \
+             (SELECT id FROM barras.sessions WHERE user_id = '{user}'); \
+         DELETE FROM barras.sessions WHERE user_id = '{user}'; \
+         DELETE FROM barras.user_identities WHERE user_id = '{user}'; \
+         DELETE FROM barras.user_consents WHERE user_id = '{user}'; \
+         DELETE FROM barras.passkeys WHERE user_id = '{user}'; \
+         DELETE FROM barras.users WHERE id = '{user}'",
+        user = user_of(&signed_in),
+    ));
+
+    let answers = [
+        identity.get_signed_in("/me", access_token).await,
+        identity
+            .post_signed_in(REGISTRATION, access_token, &registration)
+            .await,
+        identity.remove_passkey(access_token, &passkey).await,
+        identity.close_session(access_token, &session).await,
+        identity.post_nothing(END_OTHERS, Some(access_token)).await,
+    ];
+
+    for answer in &answers {
+        assert_error(answer, 401, "SESSION_ENDED");
+        assert_eq!(answer.header("www-authenticate"), Some("Bearer"));
+    }
+    assert_eq!(identity.count("barras.users"), "0");
 }
 
 // Valkey holds the codes and the limits, not the sessions (BAR-14 spec §3.10).
@@ -1188,6 +1507,81 @@ async fn a_passkey_signs_in_the_user_who_holds_it_alone() {
     assert_eq!(sessions(&ana), "2");
 }
 
+/// The refusal is that of any other answer: only the count tells them apart (ADR-0046).
+#[tokio::test]
+async fn a_passkey_whose_counter_does_not_advance_is_refused_and_is_one_security_event() {
+    let identity = Identity::start().await;
+    let signed_in = identity.sign_in(EMAIL).await;
+    let access_token = text(&signed_in, "accessToken");
+    let user = user_of(&signed_in);
+    let authenticator = SoftAuthenticator::new(RELYING_PARTY);
+    let registered = identity.register(access_token, &authenticator).await;
+    assert_eq!(registered.status, 200, "{}", registered.json());
+
+    let advanced = identity.sign_in_with_passkey(&authenticator, user, 5).await;
+    let before = identity.metrics().await;
+    let went_back = identity.sign_in_with_passkey(&authenticator, user, 3).await;
+    let after = identity.metrics().await;
+    let id = text(&identity.passkeys(access_token).await[0], "id").to_owned();
+
+    assert_eq!(advanced.status, 200, "{}", advanced.json());
+    assert_security_events(&before, 0, 0);
+    assert_error(&went_back, 401, "PASSKEY_INVALID");
+    assert_security_events(&after, 0, 1);
+    assert!(!after.contains(&id), "{after}");
+}
+
+/// The phone may still offer a passkey the server no longer holds: its sign-in is refused as that
+/// of any passkey unknown to the server (BAR-97 spec §3.5).
+#[tokio::test]
+async fn a_passkey_is_listed_with_its_last_use_and_once_removed_signs_no_one_in() {
+    let identity = Identity::start().await;
+    let signed_in = identity.sign_in(EMAIL).await;
+    let access_token = text(&signed_in, "accessToken");
+    let authenticator = SoftAuthenticator::new(RELYING_PARTY);
+    let (ceremony, options) = identity.registration_options(access_token).await;
+    let mut body = registration_body(&ceremony, &authenticator.register(&options, ORIGIN));
+    body["deviceName"] = json!("Pixel 9 Pro");
+    let registered = identity
+        .post_signed_in(REGISTRATION, access_token, &body)
+        .await;
+    assert_eq!(registered.status, 200, "{}", registered.json());
+
+    let unused = identity.passkeys(access_token).await;
+    identity.clock.advance(Duration::MINUTE);
+    let with_it = identity
+        .sign_in_with_passkey(&authenticator, user_of(&signed_in), 1)
+        .await;
+    let used = identity.passkeys(access_token).await;
+    let opened = identity.sessions(access_token).await;
+    let id = text(&used[0], "id");
+    let removed = identity.remove_passkey(access_token, id).await;
+    let left = identity.passkeys(access_token).await;
+    let again = identity.remove_passkey(access_token, id).await;
+    let refused = identity
+        .sign_in_with_passkey(&authenticator, user_of(&signed_in), 2)
+        .await;
+
+    assert_eq!(unused.len(), 1);
+    assert_eq!(unused[0]["deviceName"], "Pixel 9 Pro");
+    assert_eq!(unused[0]["lastUsedAt"], Value::Null);
+    assert_eq!(with_it.status, 200, "{}", with_it.json());
+    // The passkey was last used when the session it opened began.
+    assert_ne!(used[0]["lastUsedAt"], used[0]["createdAt"]);
+    assert_eq!(used[0]["lastUsedAt"], opened[0]["createdAt"]);
+    assert_eq!(removed.status, 200, "{}", removed.json());
+    assert_eq!(removed.json()["data"], Value::Null);
+    assert_eq!(left, [] as [Value; 0]);
+    assert_error(&again, 404, "PASSKEY_NOT_FOUND");
+    assert_error(&refused, 401, "PASSKEY_INVALID");
+    // Removing a passkey ends no session, not even the one it signed in.
+    let of_the_passkey = with_it.json()["data"].clone();
+    let refreshed = identity
+        .refresh(text(&of_the_passkey, "refreshToken"))
+        .await;
+    assert_eq!(refreshed.status, 200, "{}", refreshed.json());
+}
+
 #[tokio::test]
 async fn a_credential_registered_already_answers_409() {
     let identity = Identity::start().await;
@@ -1241,6 +1635,29 @@ async fn a_sign_in_older_than_ten_minutes_cannot_register_a_passkey() {
 
     assert_error(&options, 403, "RECENT_SIGN_IN_REQUIRED");
     assert_error(&registration, 403, "RECENT_SIGN_IN_REQUIRED");
+    assert_eq!(identity.count("barras.passkeys"), "0");
+}
+
+#[tokio::test]
+async fn a_session_closed_from_another_device_cannot_finish_its_registration() {
+    let identity = Identity::start().await;
+    let lost = identity.sign_in(EMAIL).await;
+    let lost = text(&lost, "accessToken");
+    let kept = identity.sign_in(EMAIL).await;
+    let authenticator = SoftAuthenticator::new(RELYING_PARTY);
+    let (ceremony, options) = identity.registration_options(lost).await;
+    let body = registration_body(&ceremony, &authenticator.register(&options, ORIGIN));
+    let closed = identity
+        .close_session(
+            text(&kept, "accessToken"),
+            &identity.current_session(lost).await,
+        )
+        .await;
+    assert_eq!(closed.status, 200);
+
+    let registration = identity.post_signed_in(REGISTRATION, lost, &body).await;
+
+    assert_error(&registration, 401, "SESSION_ENDED");
     assert_eq!(identity.count("barras.passkeys"), "0");
 }
 
@@ -1299,6 +1716,7 @@ async fn while_identity_is_offline_the_passkey_routes_answer_503() {
     let now = OffsetDateTime::now_utc();
     let principal = Principal {
         user_id: user,
+        session_id: SessionId::parse("0193a5b8-7c2e-7d4f-8a1b-000000000001").unwrap(),
         role: Role::Trader,
         entitlements: Entitlements::lite(),
         expires_at: now + Duration::hours(1),
@@ -1356,10 +1774,11 @@ async fn while_identity_is_offline_the_passkey_routes_answer_503() {
 }
 
 // The one test of the binary's own wiring of identity: its keys, its queue of emails and the
-// worker that hands them to the mail server (BAR-15 plan, task 22). The binary migrates
+// worker that hands them to the mail server (BAR-15 plan, task 22). The queue carries both of
+// identity's emails, the code's and a new passkey's (BAR-28 plan S5). The binary migrates
 // nothing, so the test migrates its Postgres first.
 #[tokio::test]
-async fn the_binary_mails_a_code_that_signs_the_address_in_and_logs_neither() {
+async fn the_binary_mails_a_code_and_then_the_new_passkey_and_logs_neither() {
     let postgres = PostgresContainer::start().await;
     migrate(&DatabaseUrl::parse(postgres.url()).unwrap())
         .await
@@ -1375,6 +1794,8 @@ async fn the_binary_mails_a_code_that_signs_the_address_in_and_logs_neither() {
         .env("API_ACCESS_TOKEN_KEYS", &keys.access_token_keys)
         .env("API_HMAC_KEY", &keys.hmac_key)
         .env("API_SMTP_URL", mailpit.smtp_url())
+        .env("API_PASSKEY_RP_ID", RELYING_PARTY)
+        .env("API_PASSKEY_ORIGINS", ORIGIN)
         .env(
             "API_APPLE_KEYS_URL",
             format!("http://127.0.0.1:{}/keys", closed_port()),
@@ -1400,19 +1821,39 @@ async fn the_binary_mails_a_code_that_signs_the_address_in_and_logs_neither() {
         "/api/v1/auth/email/code",
         &json!({ "email": EMAIL, "consentVersion": DRAFT_1 }),
     );
-    let email = first_email(&mailpit).await;
-    let code = code_in(email["Text"].as_str().unwrap());
+    let email = email_about(&mailpit, "Tu código para entrar a Barras").await;
+    let code = code_in(text(&email, "Text"));
     let verified = post_to(
         public,
         "/api/v1/auth/email/verify",
         &json!({ "email": EMAIL, "code": code }),
     );
+    let session = body_of(&verified)["data"].clone();
+    let access_token = text(&session, "accessToken");
+    let started = post_signed_in_to(public, REGISTRATION_OPTIONS, access_token, None);
+    let (ceremony, options) = ceremony_in(&body_of(&started)["data"]);
+    let answer = SoftAuthenticator::new(RELYING_PARTY).register(&options, ORIGIN);
+    let mut registration = registration_body(&ceremony, &answer);
+    registration["deviceName"] = json!("https://barras.example/entrar");
+    let registered = post_signed_in_to(public, REGISTRATION, access_token, Some(&registration));
+    let told = email_about(&mailpit, "Se agregó una passkey a tu cuenta de Barras").await;
     let output = binary.terminate(PATIENCE);
     let logs = printed(&output.stdout);
 
     assert!(requested.starts_with("HTTP/1.1 200 "), "{requested}");
     assert_eq!(email["To"][0]["Address"], EMAIL, "{email}");
     assert!(verified.starts_with("HTTP/1.1 200 "), "{verified}");
+    assert!(registered.starts_with("HTTP/1.1 200 "), "{registered}");
+    assert_eq!(told["To"][0]["Address"], EMAIL, "{told}");
+    let said = text(&told, "Text");
+    for part in [
+        "Se agregó una passkey a tu cuenta de Barras el ",
+        ", hora de Colombia. Con ella se puede entrar a tu cuenta.",
+        "Si no fuiste tú, entra a Barras, elimina esa passkey y cierra tus otras sesiones.",
+    ] {
+        assert!(said.contains(part), "{said}");
+    }
+    assert!(!said.contains("://"), "{said}");
     assert_eq!(output.status.code(), Some(0), "{}", describe(&output));
     assert!(
         !holds_number(logs, &code),
@@ -1548,12 +1989,35 @@ fn body_of(answer: &str) -> Value {
 /// `POST path` with `body` to the binary at `addr`, on a connection of its own: the whole answer,
 /// head and body, as the binary wrote it.
 fn post_to(addr: SocketAddr, path: &str, body: &Value) -> String {
-    let body = body.to_string();
+    let head = "content-type: application/json\r\n";
+    post_with(addr, path, head, &body.to_string())
+}
+
+/// The same as the user of `access_token`, at a route under `/api/v1`, with `body` or without one.
+fn post_signed_in_to(
+    addr: SocketAddr,
+    route: &str,
+    access_token: &str,
+    body: Option<&Value>,
+) -> String {
+    let path = format!("/api/v1{route}");
+    let bearer = format!("authorization: Bearer {access_token}\r\n");
+    match body {
+        Some(body) => {
+            let head = format!("{bearer}content-type: application/json\r\n");
+            post_with(addr, &path, &head, &body.to_string())
+        }
+        None => post_with(addr, &path, &bearer, ""),
+    }
+}
+
+/// `POST path` with the header lines of `head`, each with its line break, and `body`.
+fn post_with(addr: SocketAddr, path: &str, head: &str, body: &str) -> String {
     let mut stream = TcpStream::connect(addr).unwrap();
     stream.set_read_timeout(Some(PATIENCE)).unwrap();
     write!(
         stream,
-        "POST {path} HTTP/1.1\r\nhost: {addr}\r\ncontent-type: application/json\r\n\
+        "POST {path} HTTP/1.1\r\nhost: {addr}\r\n{head}\
          content-length: {}\r\nconnection: close\r\n\r\n{body}",
         body.len()
     )
@@ -1563,9 +2027,9 @@ fn post_to(addr: SocketAddr, path: &str, body: &Value) -> String {
     answer
 }
 
-/// The first email Mailpit holds, read whole, once one has arrived: the worker sends it after
+/// The email of `subject` in Mailpit, read whole, once it has arrived: the worker sends it after
 /// the request has its answer.
-async fn first_email(mailpit: &MailpitContainer) -> Value {
+async fn email_about(mailpit: &MailpitContainer, subject: &str) -> Value {
     let api: SocketAddr = mailpit
         .api_url()
         .trim_start_matches("http://")
@@ -1574,7 +2038,9 @@ async fn first_email(mailpit: &MailpitContainer) -> Value {
     let deadline = Instant::now() + PATIENCE;
     loop {
         let list = fetch(api, "/api/v1/messages").await.json();
-        if let Some(id) = list["messages"][0]["ID"].as_str() {
+        let held = list["messages"].as_array().into_iter().flatten();
+        if let Some(email) = held.into_iter().find(|email| email["Subject"] == subject) {
+            let id = text(email, "ID");
             return fetch(api, &format!("/api/v1/message/{id}")).await.json();
         }
         assert!(Instant::now() < deadline, "no email in time: {list}");

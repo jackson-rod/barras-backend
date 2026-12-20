@@ -1,7 +1,9 @@
 use barras_identity::domain::errors::IdentityError;
+use barras_identity::testing::FakeSecurityEvents;
 use barras_kernel::AppError;
 use barras_settings::application::{
-    MarkTourSeenInput, SaveNameInput, SaveStepInput, SetDisplayCurrencyInput, SetLanguageInput,
+    MarkTourSeenInput, SaveNameInput, SaveStepInput, SetDisplayCurrencyInput, SetHomePeriodInput,
+    SetLanguageInput,
 };
 
 use crate::identity::IdentityPorts;
@@ -64,6 +66,12 @@ async fn every_offline_use_case_but_the_options_answers_unavailable() {
     );
     assert_unavailable(
         use_cases
+            .set_home_period
+            .execute(SetHomePeriodInput { user, period: None })
+            .await,
+    );
+    assert_unavailable(
+        use_cases
             .mark_tour_seen
             .execute(MarkTourSeenInput {
                 user,
@@ -99,7 +107,8 @@ fn the_offline_failure_says_that_nothing_is_wired() {
 #[tokio::test]
 async fn the_bridge_answers_identity_s_failure_as_settings_unavailable() {
     let bridge = AccountDetailsBridge {
-        set_account_details: IdentityPorts::offline().set_account_details(),
+        set_account_details: IdentityPorts::offline(Arc::new(FakeSecurityEvents::default()))
+            .set_account_details(),
     };
 
     let failure = bridge

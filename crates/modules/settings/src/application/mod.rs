@@ -9,6 +9,7 @@ mod mark_tour_seen;
 mod save_name;
 mod save_step;
 mod set_display_currency;
+mod set_home_period;
 mod set_language;
 
 pub use complete_onboarding::CompleteOnboarding;
@@ -19,6 +20,7 @@ pub use mark_tour_seen::{MarkTourSeen, MarkTourSeenInput};
 pub use save_name::{SaveName, SaveNameInput};
 pub use save_step::{SaveStep, SaveStepInput};
 pub use set_display_currency::{SetDisplayCurrency, SetDisplayCurrencyInput};
+pub use set_home_period::{SetHomePeriod, SetHomePeriodInput};
 pub use set_language::{SetLanguage, SetLanguageInput};
 
 #[cfg(test)]

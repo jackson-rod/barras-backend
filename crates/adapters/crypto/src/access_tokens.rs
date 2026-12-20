@@ -1,10 +1,11 @@
 //! `AccessTokens`: the access tokens of BAR-14 spec §3.4, JWTs signed with EdDSA.
 
 use barras_identity::domain::errors::IdentityError;
-use barras_identity::domain::session::SessionId;
 use barras_identity::domain::sign_in::{ACCESS_TOKEN_LIFETIME, IssuedToken};
 use barras_identity::ports::AccessTokenIssuer;
-use barras_kernel::{AccessTokenVerifier, AuthError, Entitlements, Plan, Principal, Role, UserId};
+use barras_kernel::{
+    AccessTokenVerifier, AuthError, Entitlements, Plan, Principal, Role, SessionId, UserId,
+};
 use jsonwebtoken::{Algorithm, Header, Validation};
 use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
@@ -135,6 +136,7 @@ fn principal(claims: &Claims, expires_at: OffsetDateTime) -> Result<Principal, A
     let plan_end = claims.plan_exp.map(timestamp).transpose()?;
     Ok(Principal {
         user_id: UserId::parse(&claims.sub).map_err(|_| AuthError::Invalid)?,
+        session_id: SessionId::parse(&claims.sid).map_err(|_| AuthError::Invalid)?,
         role: Role::from_code(&claims.role).ok_or(AuthError::Invalid)?,
         entitlements: Entitlements::new(
             Plan::from_code(&claims.plan).ok_or(AuthError::Invalid)?,

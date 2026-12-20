@@ -4,12 +4,12 @@ use std::net::IpAddr;
 use std::sync::Arc;
 
 use crate::domain::code::Code;
-use crate::domain::code_email::CodeEmail;
 use crate::domain::consent::ConsentVersion;
 use crate::domain::email_address::EmailAddress;
 use crate::domain::errors::IdentityError;
+use crate::domain::identity_email::IdentityEmail;
 use crate::ports::{
-    CodeChallenges, CodeMailer, ConsentCatalog, Digester, SecretSource, SignInLimits,
+    CodeChallenges, ConsentCatalog, Digester, IdentityMailer, SecretSource, SignInLimits,
 };
 
 /// What `RequestEmailCode` takes: the address, the consent the person accepted, and the
@@ -29,7 +29,7 @@ pub struct RequestEmailCode {
     pub digester: Arc<dyn Digester>,
     pub secrets: Arc<dyn SecretSource>,
     pub challenges: Arc<dyn CodeChallenges>,
-    pub mailer: Arc<dyn CodeMailer>,
+    pub mailer: Arc<dyn IdentityMailer>,
 }
 
 impl RequestEmailCode {
@@ -45,7 +45,7 @@ impl RequestEmailCode {
         self.challenges
             .store(address, digest, input.consent, Code::LIFETIME)
             .await?;
-        place.fill(CodeEmail::new(input.email, &code));
+        place.fill(IdentityEmail::code(input.email, &code));
         Ok(())
     }
 }
@@ -224,6 +224,7 @@ mod tests {
             .execute(VerifyEmailCodeInput {
                 email: ana(),
                 code: first,
+                device_name: None,
                 peer: PEER,
             })
             .await;

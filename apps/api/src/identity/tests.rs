@@ -1,14 +1,14 @@
 use std::net::Ipv4Addr;
 
 use barras_identity::application::{
-    AcceptConsentInput, RegisterPasskeyInput, RequestEmailCodeInput, SignInWithPasskeyInput,
-    SignInWithProviderInput, StartPasskeyRegistrationInput, VerifyEmailCodeInput,
+    AcceptConsentInput, RegisterPasskeyInput, RemovePasskeyInput, RequestEmailCodeInput,
+    SignInWithPasskeyInput, SignInWithProviderInput, StartPasskeyRegistrationInput,
+    VerifyEmailCodeInput,
 };
 use barras_identity::domain::ceremony::CeremonyKind;
 use barras_identity::domain::id_token::IdToken;
-use barras_identity::domain::passkey::PasskeyId;
 use barras_identity::domain::provider::Provider;
-use barras_identity::testing::credential;
+use barras_identity::testing::{FakeSecurityEvents, credential, unnamed};
 use barras_kernel::AppError;
 
 use super::*;
@@ -21,6 +21,10 @@ fn email() -> EmailAddress {
 
 fn consent() -> ConsentVersion {
     ConsentVersion::parse("v1").unwrap()
+}
+
+fn session() -> NewSession {
+    unnamed(TokenHash::from_bytes([0; 32]))
 }
 
 fn refresh_token() -> RefreshToken {
@@ -58,13 +62,17 @@ fn registration_answer() -> RegistrationAnswer {
 }
 
 fn offline() -> IdentityUseCases {
-    IdentityPorts::offline().use_cases()
+    IdentityPorts::offline(Arc::new(FakeSecurityEvents::default())).use_cases()
 }
 
 #[tokio::test]
 async fn offline_the_stores_answer_that_identity_is_unavailable() {
     let use_cases = offline();
     let user = UserId::generate();
+    let asker = Asker {
+        user,
+        session: SessionId::generate(),
+    };
 
     let failures = [
         use_cases.get_consent.execute().await.map(drop),
@@ -83,6 +91,26 @@ async fn offline_the_stores_answer_that_identity_is_unavailable() {
             .await
             .map(drop),
         use_cases.sign_out.execute(refresh_token()).await,
+        use_cases.list_consents.execute(user).await.map(drop),
+        use_cases.list_sessions.execute(asker).await.map(drop),
+        use_cases
+            .close_session
+            .execute(asker, SessionId::generate())
+            .await,
+        use_cases
+            .close_other_sessions
+            .execute(asker)
+            .await
+            .map(drop),
+        use_cases.list_passkeys.execute(user).await.map(drop),
+        use_cases
+            .remove_passkey
+            .execute(RemovePasskeyInput {
+                asker,
+                signed_in_at: Some(OffsetDateTime::now_utc()),
+                passkey: PasskeyId::generate(),
+            })
+            .await,
     ];
 
     for failure in failures {
@@ -107,6 +135,7 @@ async fn offline_a_code_is_neither_sent_nor_weighed() {
         .execute(VerifyEmailCodeInput {
             email: email(),
             code: Code::parse("012345").unwrap(),
+            device_name: None,
             peer: PEER,
         })
         .await;
@@ -128,6 +157,7 @@ async fn offline_no_nonce_is_issued_nor_spent() {
             id_token: IdToken::parse("eyJ.eyJ.sig").unwrap(),
             nonce: Nonce::parse(&"a".repeat(43)).unwrap(),
             consent: consent(),
+            device_name: None,
             peer: PEER,
         })
         .await;
@@ -155,10 +185,14 @@ async fn offline_no_passkey_ceremony_starts_or_finishes() {
     let register = use_cases
         .register_passkey
         .execute(RegisterPasskeyInput {
-            user,
+            asker: Asker {
+                user,
+                session: SessionId::generate(),
+            },
             signed_in_at: now,
             ceremony_id: ceremony_id(),
             answer: registration_answer(),
+            device_name: None,
         })
         .await
         .map(drop);
@@ -172,6 +206,7 @@ async fn offline_no_passkey_ceremony_starts_or_finishes() {
         .execute(SignInWithPasskeyInput {
             ceremony_id: ceremony_id(),
             answer: sign_in_answer(user),
+            device_name: None,
         })
         .await
         .map(drop);
@@ -191,6 +226,10 @@ async fn offline_no_passkey_ceremony_starts_or_finishes() {
 async fn offline_each_passkey_port_refuses_by_its_kind_of_failure() {
     let unwired = Unwired;
     let user = UserId::generate();
+    let asker = Asker {
+        user,
+        session: SessionId::generate(),
+    };
     let now = OffsetDateTime::UNIX_EPOCH;
     let ceremony = Ceremony {
         kind: CeremonyKind::SignIn,
@@ -219,12 +258,22 @@ async fn offline_each_passkey_port_refuses_by_its_kind_of_failure() {
             .map(drop)
             .unwrap_err(),
         unwired.find(&credential(1)).await.map(drop).unwrap_err(),
+        unwired.held(user).await.map(drop).unwrap_err(),
         unwired
-            .register(user, &new, now)
+            .remove(
+                asker,
+                PasskeyId::generate(),
+                now,
+                SessionLifetimes::STANDARD,
+            )
+            .await
+            .unwrap_err(),
+        unwired
+            .register(asker, &new, None, now, SessionLifetimes::STANDARD)
             .await
             .map(drop)
             .unwrap_err(),
-        PasskeyStore::sign_in(&unwired, &stored, None, TokenHash::from_bytes([0; 32]), now)
+        PasskeyStore::sign_in(&unwired, &stored, None, session(), now)
             .await
             .map(drop)
             .unwrap_err(),
@@ -256,6 +305,10 @@ async fn offline_each_port_refuses_by_its_kind_of_failure() {
     let unwired = Unwired;
     let digest = AddressDigest::from_bytes([0; 32]);
     let now = OffsetDateTime::UNIX_EPOCH;
+    let asker = Asker {
+        user: UserId::generate(),
+        session: SessionId::generate(),
+    };
 
     let nonce = NonceDigest::from_bytes([0; 32]);
     let sign_in = [
@@ -292,7 +345,7 @@ async fn offline_each_port_refuses_by_its_kind_of_failure() {
     ];
     let stores = [
         unwired
-            .sign_up_or_in(&email(), &consent(), TokenHash::from_bytes([0; 32]), now)
+            .sign_up_or_in(&email(), &consent(), session(), now)
             .await
             .map(drop)
             .unwrap_err(),
@@ -306,7 +359,7 @@ async fn offline_each_port_refuses_by_its_kind_of_failure() {
                     hosted_domain: None,
                 },
                 &consent(),
-                TokenHash::from_bytes([0; 32]),
+                session(),
                 now,
             )
             .await
@@ -325,6 +378,20 @@ async fn offline_each_port_refuses_by_its_kind_of_failure() {
         unwired
             .end(TokenHash::from_bytes([0; 32]), now)
             .await
+            .unwrap_err(),
+        unwired
+            .live(asker.user, now, SessionLifetimes::STANDARD)
+            .await
+            .map(drop)
+            .unwrap_err(),
+        unwired
+            .close(asker, asker.session, now, SessionLifetimes::STANDARD)
+            .await
+            .unwrap_err(),
+        unwired
+            .close_others(asker, now, SessionLifetimes::STANDARD)
+            .await
+            .map(drop)
             .unwrap_err(),
         unwired
             .set_details(UserId::generate(), &PersonName::parse("Ana").unwrap(), None)

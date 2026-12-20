@@ -8,17 +8,22 @@ use crate::domain::errors::IdentityError;
 use crate::domain::refresh_token::RefreshToken;
 use crate::domain::session::SessionLifetimes;
 use crate::domain::sign_in::SignedIn;
-use crate::ports::{AccessTokenIssuer, Digester, SecretSource, SessionStore};
+use crate::ports::{
+    AccessTokenIssuer, Digester, Refreshed, SecretSource, SecurityEvent, SecurityEvents,
+    SessionStore,
+};
 
 /// Rotates the refresh token as `rotation::decide` says, then answers a new access token with
 /// the account as it stands, read in the rotation's own step: after the step that spends the
-/// token, only signing is left to fail (BAR-15 plan, R26). Any end of the session, a reuse included, is `SessionEnded`, so
-/// that the answer says nothing of why.
+/// token, only signing is left to fail (BAR-15 plan, R26). Any end of the session, a reuse
+/// included, is `SessionEnded`, so that the answer says nothing of why. A reuse is told to the
+/// security events alone (ADR-0046).
 pub struct RefreshSession {
     pub secrets: Arc<dyn SecretSource>,
     pub digester: Arc<dyn Digester>,
     pub sessions: Arc<dyn SessionStore>,
     pub issuer: Arc<dyn AccessTokenIssuer>,
+    pub events: Arc<dyn SecurityEvents>,
     pub clock: Arc<dyn Clock>,
 }
 
@@ -26,7 +31,7 @@ impl RefreshSession {
     pub async fn execute(&self, presented: RefreshToken) -> Result<SignedIn, IdentityError> {
         let refresh_token = self.secrets.refresh_token()?;
         let now = self.clock.now();
-        let rotated = self
+        let refreshed = self
             .sessions
             .rotate(
                 self.digester.token(&presented),
@@ -34,8 +39,16 @@ impl RefreshSession {
                 now,
                 SessionLifetimes::STANDARD,
             )
-            .await?
-            .ok_or(IdentityError::SessionEnded)?;
+            .await?;
+        let rotated = match refreshed {
+            Refreshed::Rotated(rotated) => rotated,
+            Refreshed::Reused(session) => {
+                self.events
+                    .report(SecurityEvent::RefreshTokenReused { session });
+                return Err(IdentityError::SessionEnded);
+            }
+            Refreshed::Refused => return Err(IdentityError::SessionEnded),
+        };
         let user = rotated.account.me();
         let access_token = self.issuer.issue(
             user.id,
@@ -78,6 +91,13 @@ mod tests {
 
     fn ended(result: Result<SignedIn, IdentityError>) -> bool {
         result.is_err_and(|error| error.code() == "SESSION_ENDED")
+    }
+
+    /// The event of a reuse in the session that `signed_in` started.
+    fn reuse_in(signed_in: &SignedIn) -> SecurityEvent {
+        SecurityEvent::RefreshTokenReused {
+            session: FakeIssuer::asker(&signed_in.access_token).session,
+        }
     }
 
     #[tokio::test]
@@ -127,21 +147,26 @@ mod tests {
         assert!(ended(
             refresh(&fakes, &RefreshToken::parse(&"A".repeat(43)).unwrap()).await
         ));
+        assert_eq!(fakes.events.reported(), []);
     }
 
     #[tokio::test]
-    async fn a_reuse_after_the_grace_revokes_the_session() {
+    async fn a_reuse_after_the_grace_revokes_the_session_and_is_reported_once() {
         let fakes = Fakes::default();
         let first = signed_in(&fakes).await;
         let second = refresh(&fakes, &first.refresh_token).await.unwrap();
         fakes.clock.advance(GRACE);
 
         assert!(ended(refresh(&fakes, &first.refresh_token).await));
+        assert_eq!(fakes.events.reported(), [reuse_in(&first)]);
+        // The session has ended by now, so none of these is a reuse of its own.
+        assert!(ended(refresh(&fakes, &first.refresh_token).await));
         assert!(ended(refresh(&fakes, &second.refresh_token).await));
+        assert_eq!(fakes.events.reported(), [reuse_in(&first)]);
     }
 
     #[tokio::test]
-    async fn a_reuse_after_the_successor_was_used_revokes_the_session() {
+    async fn a_reuse_after_the_successor_was_used_revokes_the_session_and_is_reported() {
         let fakes = Fakes::default();
         let first = signed_in(&fakes).await;
         let second = refresh(&fakes, &first.refresh_token).await.unwrap();
@@ -149,6 +174,7 @@ mod tests {
 
         assert!(ended(refresh(&fakes, &first.refresh_token).await));
         assert!(ended(refresh(&fakes, &third.refresh_token).await));
+        assert_eq!(fakes.events.reported(), [reuse_in(&first)]);
     }
 
     #[tokio::test]
@@ -162,7 +188,9 @@ mod tests {
 
         assert_ne!(retried.refresh_token, lost.refresh_token);
         assert!(refresh(&fakes, &retried.refresh_token).await.is_ok());
+        assert_eq!(fakes.events.reported(), []);
         assert!(ended(refresh(&fakes, &lost.refresh_token).await));
+        assert_eq!(fakes.events.reported(), [reuse_in(&first)]);
     }
 
     #[tokio::test]
@@ -174,6 +202,28 @@ mod tests {
 
         assert!(ended(refresh(&fakes, &first.refresh_token).await));
         assert!(ended(refresh(&fakes, &retried.refresh_token).await));
+        assert_eq!(fakes.events.reported(), [reuse_in(&first)]);
+    }
+
+    #[tokio::test]
+    async fn a_replaced_token_of_a_session_that_has_ended_is_refused_and_reports_nothing() {
+        let expired = Fakes::default();
+        let first = signed_in(&expired).await;
+        refresh(&expired, &first.refresh_token).await.unwrap();
+        expired.clock.advance(SessionLifetimes::STANDARD.idle);
+
+        assert!(ended(refresh(&expired, &first.refresh_token).await));
+        assert_eq!(expired.events.reported(), []);
+
+        let signed_out = Fakes::default();
+        let first = signed_in(&signed_out).await;
+        let second = refresh(&signed_out, &first.refresh_token).await.unwrap();
+        let sign_out = signed_out.sign_out();
+        sign_out.execute(second.refresh_token).await.unwrap();
+        signed_out.clock.advance(GRACE);
+
+        assert!(ended(refresh(&signed_out, &first.refresh_token).await));
+        assert_eq!(signed_out.events.reported(), []);
     }
 
     #[tokio::test]

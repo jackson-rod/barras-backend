@@ -6,7 +6,7 @@ use time::OffsetDateTime;
 use crate::access::Permission;
 use crate::entitlements::Entitlements;
 use crate::error::{AppError, ErrorKind};
-use crate::id::UserId;
+use crate::id::{SessionId, UserId};
 
 #[cfg(any(test, feature = "testing"))]
 pub use fixed::FixedTokens;
@@ -55,6 +55,9 @@ impl Role {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Principal {
     pub user_id: UserId,
+    /// The session the token was issued for, which tells the phone that asks from the person's
+    /// other ones.
+    pub session_id: SessionId,
     pub role: Role,
     pub entitlements: Entitlements,
     /// The instant the token is no longer accepted.
@@ -166,6 +169,7 @@ mod tests {
     fn alice() -> Principal {
         Principal {
             user_id: UserId::generate(),
+            session_id: SessionId::parse("0193a5b8-7c2e-7d4f-8a1b-000000000001").unwrap(),
             role: Role::Trader,
             entitlements: Entitlements::new(Plan::Pro, None),
             expires_at: expiry(),
@@ -176,6 +180,7 @@ mod tests {
     fn bob() -> Principal {
         Principal {
             user_id: UserId::generate(),
+            session_id: SessionId::parse("0193a5b8-7c2e-7d4f-8a1b-000000000002").unwrap(),
             role: Role::Trader,
             entitlements: Entitlements::lite(),
             expires_at: expiry() + Duration::minutes(10),

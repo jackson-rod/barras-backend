@@ -3,7 +3,8 @@
 //! challenges, the nonces, the passkeys' ceremonies and the sign-in limits; the crypto adapter
 //! draws the codes, the refresh tokens, the nonces and the ceremonies' ids, digests them, signs
 //! the access tokens, verifies Apple's and Google's ID tokens and verifies the passkeys; the email
-//! queue takes the codes' emails.
+//! queue takes the emails; the log keeps the trail of the deletions; the log and a count keep that
+//! of the security events.
 
 use std::error::Error;
 use std::fmt;
@@ -18,35 +19,42 @@ use barras_adapter_postgres::{
 };
 use barras_adapter_redis::{InvalidScope, Valkey, ValkeySignInLimits};
 use barras_identity::application::{
-    AcceptConsent, GetConsent, GetMe, IssueNonce, RefreshSession, RegisterPasskey,
-    RequestEmailCode, SetAccountDetails, SignInWithPasskey, SignInWithProvider, SignOut,
-    StartPasskeyRegistration, StartPasskeySignIn, VerifyEmailCode,
+    AcceptConsent, CloseOtherSessions, CloseSession, GetConsent, GetMe, IssueNonce, ListConsents,
+    ListPasskeys, ListSessions, RefreshSession, RegisterPasskey, RemovePasskey, RequestEmailCode,
+    SetAccountDetails, SignInWithPasskey, SignInWithProvider, SignOut, StartPasskeyRegistration,
+    StartPasskeySignIn, VerifyEmailCode,
 };
 use barras_identity::domain::account::Account;
 use barras_identity::domain::ceremony::{Ceremony, CeremonyId, PasskeyState};
 use barras_identity::domain::code::{Code, Guesses};
-use barras_identity::domain::consent::{Consent, ConsentVersion};
+use barras_identity::domain::consent::{AcceptedConsent, Consent, ConsentVersion};
+use barras_identity::domain::device_name::DeviceName;
 use barras_identity::domain::digests::{AddressDigest, CodeDigest, NonceDigest, TokenHash};
 use barras_identity::domain::email_address::EmailAddress;
 use barras_identity::domain::errors::IdentityError;
 use barras_identity::domain::id_token::IdToken;
 use barras_identity::domain::nonce::Nonce;
 use barras_identity::domain::passkey::{
-    CredentialId, NewPasskey, PasskeyOptions, PasskeyRecord, RegisteredPasskey, RegistrationAnswer,
-    RegistrationContext, SignInAnswer, StoredPasskey,
+    CredentialId, HeldPasskey, NewPasskey, PasskeyId, PasskeyOptions, PasskeyRecord, Registration,
+    RegistrationAnswer, RegistrationContext, SignInAnswer, StoredPasskey,
 };
 use barras_identity::domain::provider::Provider;
 use barras_identity::domain::provider_identity::ProviderIdentity;
 use barras_identity::domain::refresh_token::RefreshToken;
-use barras_identity::domain::session::{SessionId, SessionLifetimes};
+use barras_identity::domain::session::{Asker, LiveSession, NewSession, SessionLifetimes};
 use barras_identity::domain::sign_in::IssuedToken;
 use barras_identity::ports::{
-    AccessTokenIssuer, AccountStore, Attempt, CeremonyStore, CodeChallenges, CodeMailer,
-    ConsentCatalog, Digester, IdTokenVerifier, NonceStore, PasskeyStore, PasskeyVerifier,
-    QueuePlace, Rotated, SecretSource, SessionStore, SignInLimits, SignedUpOrIn,
+    AccessTokenIssuer, AccountStore, Attempt, CeremonyStore, CodeChallenges, ConsentCatalog,
+    DeletionTrail, Digester, IdTokenVerifier, IdentityMailer, NonceStore, PasskeyCheck,
+    PasskeyStore, PasskeyVerifier, QueuePlace, Refreshed, SecretSource, SecurityEvents,
+    SessionStore, SignInLimits, SignedUpOrIn,
 };
-use barras_kernel::{Clock, Entitlements, PersonName, PhoneNumber, Role, SystemClock, UserId};
+use barras_kernel::{
+    Clock, Entitlements, PersonName, PhoneNumber, Role, SessionId, SystemClock, UserId,
+};
 use time::{Duration, OffsetDateTime};
+
+use crate::deletion_trail::LoggedDeletions;
 
 /// Every port identity's use cases take, and the clock they read.
 pub struct IdentityPorts {
@@ -60,10 +68,12 @@ pub struct IdentityPorts {
     digester: Arc<dyn Digester>,
     issuer: Arc<dyn AccessTokenIssuer>,
     id_tokens: Arc<dyn IdTokenVerifier>,
-    mailer: Arc<dyn CodeMailer>,
+    mailer: Arc<dyn IdentityMailer>,
     ceremonies: Arc<dyn CeremonyStore>,
     passkeys: Arc<dyn PasskeyStore>,
     passkey_verifier: Arc<dyn PasskeyVerifier>,
+    deletion_trail: Arc<dyn DeletionTrail>,
+    security_events: Arc<dyn SecurityEvents>,
     clock: Arc<dyn Clock>,
 }
 
@@ -80,8 +90,9 @@ pub struct IdentityCrypto {
 }
 
 impl IdentityPorts {
-    /// The ports on `pools`, `valkey` and `crypto`, queueing the codes' emails on `mailer`, at
-    /// the time `clock` gives. Nothing connects until a port is used.
+    /// The ports on `pools`, `valkey` and `crypto`, queueing the emails on `mailer` and telling
+    /// the security events to `security_events`, at the time `clock` gives. Nothing connects until
+    /// a port is used.
     ///
     /// # Errors
     ///
@@ -90,7 +101,8 @@ impl IdentityPorts {
         pools: &Pools,
         valkey: &Valkey,
         crypto: IdentityCrypto,
-        mailer: Arc<dyn CodeMailer>,
+        mailer: Arc<dyn IdentityMailer>,
+        security_events: Arc<dyn SecurityEvents>,
         clock: Arc<dyn Clock>,
     ) -> Result<Self, InvalidScope> {
         let secrets = Arc::new(RingSecrets::new(crypto.hmac_key));
@@ -109,14 +121,17 @@ impl IdentityPorts {
             ceremonies: Arc::new(valkey.ceremonies()),
             passkeys: Arc::new(PasskeyRepository::new(pools)),
             passkey_verifier: Arc::new(Passkeys::new(crypto.relying_party)),
+            deletion_trail: Arc::new(LoggedDeletions),
+            security_events,
             clock,
         })
     }
 
     /// Ports that answer unavailable, for an app that serves nothing, as the one that writes the
     /// OpenAPI document (BAR-15 plan, R15): no store, no key, no key set, no queue and no relying
-    /// party.
-    pub fn offline() -> Self {
+    /// party. The security events still go to `security_events`, whose count the app's metrics
+    /// serve from zero.
+    pub fn offline(security_events: Arc<dyn SecurityEvents>) -> Self {
         let unwired = Arc::new(Unwired);
         Self {
             catalog: Arc::clone(&unwired) as Arc<dyn ConsentCatalog>,
@@ -129,10 +144,12 @@ impl IdentityPorts {
             digester: Arc::clone(&unwired) as Arc<dyn Digester>,
             issuer: Arc::clone(&unwired) as Arc<dyn AccessTokenIssuer>,
             id_tokens: Arc::clone(&unwired) as Arc<dyn IdTokenVerifier>,
-            mailer: Arc::clone(&unwired) as Arc<dyn CodeMailer>,
+            mailer: Arc::clone(&unwired) as Arc<dyn IdentityMailer>,
             ceremonies: Arc::clone(&unwired) as Arc<dyn CeremonyStore>,
             passkeys: Arc::clone(&unwired) as Arc<dyn PasskeyStore>,
             passkey_verifier: unwired,
+            deletion_trail: Arc::new(LoggedDeletions),
+            security_events,
             clock: Arc::new(SystemClock),
         }
     }
@@ -163,7 +180,7 @@ impl IdentityPorts {
                 digester: Arc::clone(&self.digester),
                 secrets: Arc::clone(&self.secrets),
                 challenges: Arc::clone(&self.challenges),
-                mailer: self.mailer,
+                mailer: Arc::clone(&self.mailer),
             },
             verify_email_code: VerifyEmailCode {
                 limits: Arc::clone(&self.limits),
@@ -180,14 +197,30 @@ impl IdentityPorts {
                 digester: Arc::clone(&self.digester),
                 sessions: Arc::clone(&self.sessions),
                 issuer: Arc::clone(&self.issuer),
+                events: Arc::clone(&self.security_events),
                 clock: Arc::clone(&self.clock),
             },
             sign_out: SignOut {
                 digester: Arc::clone(&self.digester),
+                sessions: Arc::clone(&self.sessions),
+                clock: Arc::clone(&self.clock),
+            },
+            list_sessions: ListSessions {
+                sessions: Arc::clone(&self.sessions),
+                clock: Arc::clone(&self.clock),
+            },
+            close_session: CloseSession {
+                sessions: Arc::clone(&self.sessions),
+                clock: Arc::clone(&self.clock),
+            },
+            close_other_sessions: CloseOtherSessions {
                 sessions: self.sessions,
                 clock: Arc::clone(&self.clock),
             },
             get_me: GetMe {
+                accounts: Arc::clone(&self.accounts),
+            },
+            list_consents: ListConsents {
                 accounts: Arc::clone(&self.accounts),
             },
             issue_nonce: IssueNonce {
@@ -220,6 +253,15 @@ impl IdentityPorts {
                 ceremonies: Arc::clone(&self.ceremonies),
                 passkeys: Arc::clone(&self.passkeys),
                 verifier: Arc::clone(&self.passkey_verifier),
+                mailer: self.mailer,
+                clock: Arc::clone(&self.clock),
+            },
+            list_passkeys: ListPasskeys {
+                passkeys: Arc::clone(&self.passkeys),
+            },
+            remove_passkey: RemovePasskey {
+                passkeys: Arc::clone(&self.passkeys),
+                trail: self.deletion_trail,
                 clock: Arc::clone(&self.clock),
             },
             start_passkey_sign_in: StartPasskeySignIn {
@@ -235,6 +277,7 @@ impl IdentityPorts {
                 passkeys: self.passkeys,
                 verifier: self.passkey_verifier,
                 issuer: self.issuer,
+                events: self.security_events,
                 clock: Arc::clone(&self.clock),
             },
             accept_consent: AcceptConsent {
@@ -283,7 +326,7 @@ impl AccountStore for Unwired {
         &self,
         _email: &EmailAddress,
         _consent: &ConsentVersion,
-        _token: TokenHash,
+        _session: NewSession,
         _now: OffsetDateTime,
     ) -> Result<SignedUpOrIn, IdentityError> {
         Err(store_unavailable())
@@ -293,7 +336,7 @@ impl AccountStore for Unwired {
         &self,
         _identity: &ProviderIdentity,
         _consent: &ConsentVersion,
-        _token: TokenHash,
+        _session: NewSession,
         _now: OffsetDateTime,
     ) -> Result<SignedUpOrIn, IdentityError> {
         Err(store_unavailable())
@@ -320,6 +363,10 @@ impl AccountStore for Unwired {
     ) -> Result<Account, IdentityError> {
         Err(store_unavailable())
     }
+
+    async fn consents(&self, _user: UserId) -> Result<Vec<AcceptedConsent>, IdentityError> {
+        Err(store_unavailable())
+    }
 }
 
 #[async_trait]
@@ -330,11 +377,39 @@ impl SessionStore for Unwired {
         _replacement: TokenHash,
         _now: OffsetDateTime,
         _lifetimes: SessionLifetimes,
-    ) -> Result<Option<Rotated>, IdentityError> {
+    ) -> Result<Refreshed, IdentityError> {
         Err(store_unavailable())
     }
 
     async fn end(&self, _token: TokenHash, _now: OffsetDateTime) -> Result<(), IdentityError> {
+        Err(store_unavailable())
+    }
+
+    async fn live(
+        &self,
+        _user: UserId,
+        _now: OffsetDateTime,
+        _lifetimes: SessionLifetimes,
+    ) -> Result<Vec<LiveSession>, IdentityError> {
+        Err(store_unavailable())
+    }
+
+    async fn close(
+        &self,
+        _asker: Asker,
+        _session: SessionId,
+        _now: OffsetDateTime,
+        _lifetimes: SessionLifetimes,
+    ) -> Result<(), IdentityError> {
+        Err(store_unavailable())
+    }
+
+    async fn close_others(
+        &self,
+        _asker: Asker,
+        _now: OffsetDateTime,
+        _lifetimes: SessionLifetimes,
+    ) -> Result<u64, IdentityError> {
         Err(store_unavailable())
     }
 }
@@ -423,12 +498,28 @@ impl PasskeyStore for Unwired {
         Err(store_unavailable())
     }
 
+    async fn held(&self, _user: UserId) -> Result<Vec<HeldPasskey>, IdentityError> {
+        Err(store_unavailable())
+    }
+
     async fn register(
         &self,
-        _user: UserId,
+        _asker: Asker,
         _passkey: &NewPasskey,
+        _device_name: Option<&DeviceName>,
         _now: OffsetDateTime,
-    ) -> Result<RegisteredPasskey, IdentityError> {
+        _lifetimes: SessionLifetimes,
+    ) -> Result<Registration, IdentityError> {
+        Err(store_unavailable())
+    }
+
+    async fn remove(
+        &self,
+        _asker: Asker,
+        _passkey: PasskeyId,
+        _now: OffsetDateTime,
+        _lifetimes: SessionLifetimes,
+    ) -> Result<(), IdentityError> {
         Err(store_unavailable())
     }
 
@@ -436,7 +527,7 @@ impl PasskeyStore for Unwired {
         &self,
         _passkey: &StoredPasskey,
         _record: Option<&PasskeyRecord>,
-        _token: TokenHash,
+        _session: NewSession,
         _now: OffsetDateTime,
     ) -> Result<SignedUpOrIn, IdentityError> {
         Err(store_unavailable())
@@ -470,7 +561,7 @@ impl PasskeyVerifier for Unwired {
         _answer: &SignInAnswer,
         _state: &PasskeyState,
         _record: &PasskeyRecord,
-    ) -> Result<Option<PasskeyRecord>, IdentityError> {
+    ) -> Result<PasskeyCheck, IdentityError> {
         Err(store_unavailable())
     }
 }
@@ -537,7 +628,7 @@ impl AccessTokenIssuer for Unwired {
     }
 }
 
-impl CodeMailer for Unwired {
+impl IdentityMailer for Unwired {
     fn reserve(&self) -> Result<Box<dyn QueuePlace>, IdentityError> {
         Err(sign_in_unavailable())
     }

@@ -4,6 +4,7 @@ use std::net::IpAddr;
 
 use barras_identity::application::SignInWithProviderInput;
 use barras_identity::domain::consent::ConsentVersion;
+use barras_identity::domain::device_name::DeviceName;
 use barras_identity::domain::id_token::IdToken;
 use barras_identity::domain::nonce::Nonce;
 use barras_identity::domain::provider::Provider;
@@ -11,11 +12,11 @@ use garde::Validate;
 use serde::Deserialize;
 use utoipa::ToSchema;
 
-use super::{field, parses};
+use super::{device_name, field, parses};
 use crate::error::ApiError;
 
-/// The ID token the provider gave the app, the nonce its `nonce` claim was made from, and the
-/// version of the consent the person accepted.
+/// The ID token the provider gave the app, the nonce its `nonce` claim was made from, the version
+/// of the consent the person accepted, and the name of the device.
 // No `Debug`: it holds a token that vouches for its person, and a live nonce.
 #[derive(Deserialize, Validate, ToSchema)]
 #[serde(rename_all = "camelCase")]
@@ -30,6 +31,11 @@ pub(crate) struct ProviderSignInBody {
     #[garde(custom(parses(ConsentVersion::parse)))]
     #[schema(pattern = "^[a-z0-9.-]{1,32}$")]
     consent_version: String,
+    /// The phone's model, as the app reads it: 1 to 64 characters, counted once the white space at
+    /// both ends is trimmed. `null` or leaving it out gives the session no name.
+    #[garde(inner(custom(parses(DeviceName::parse))))]
+    #[schema(min_length = 1, max_length = 64)]
+    device_name: Option<String>,
 }
 
 impl ProviderSignInBody {
@@ -47,6 +53,7 @@ impl ProviderSignInBody {
                 &self.consent_version,
                 ConsentVersion::parse,
             )?,
+            device_name: device_name(self.device_name.as_deref())?,
             peer,
         })
     }

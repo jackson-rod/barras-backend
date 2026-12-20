@@ -1,6 +1,6 @@
 # ADR-0045: Deleting an account, and what is kept
 
-Status: Proposed
+Status: Accepted
 Date: 2026-12-20
 
 ## Context

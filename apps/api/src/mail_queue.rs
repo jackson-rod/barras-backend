@@ -1,21 +1,21 @@
-//! `QueuedCodeMailer`: identity's `CodeMailer` over a bounded queue, and `MailWorker`, the one task
-//! that drains it through the mail server (BAR-15 plan, task 21). A request for a code only
-//! queues its email, so it never waits on the mail server (R10).
+//! `QueuedMailer`: identity's `IdentityMailer` over a bounded queue, and `MailWorker`, the one task
+//! that drains it through the mail server (BAR-15 plan, task 21). A request only queues its
+//! email, so it never waits on the mail server (R10).
 
 use std::fmt;
 use std::sync::Arc;
 
 use async_trait::async_trait;
 use barras_adapter_providers::SmtpMailer;
-use barras_identity::domain::code_email::CodeEmail;
 use barras_identity::domain::errors::IdentityError;
-use barras_identity::ports::{CodeMailer, QueuePlace};
+use barras_identity::domain::identity_email::{EmailKind, IdentityEmail};
+use barras_identity::ports::{IdentityMailer, QueuePlace};
 use tokio::sync::mpsc::{self, OwnedPermit, Receiver, Sender};
 use tokio::sync::oneshot;
 use tokio::task::{JoinError, JoinHandle, JoinSet};
 
-/// The emails that can wait at once. Past them a request for a code answers
-/// `SIGN_IN_UNAVAILABLE`, before its address's limit counts it.
+/// The emails that can wait at once. Past them a request that would queue one answers
+/// `SIGN_IN_UNAVAILABLE`, before it spends anything.
 const QUEUE_ROOM: usize = 1_024;
 
 /// The emails the worker sends at once, so that a slow mail server holds no more connections.
@@ -27,14 +27,14 @@ const NOT_AN_ADDRESS: &str = "MAIL_NOT_AN_ADDRESS";
 
 /// What the worker sends through: the mail server in the binary, a fake in the tests.
 #[async_trait]
-pub trait DeliverCodeEmail: Send + Sync + 'static {
+pub trait DeliverEmail: Send + Sync + 'static {
     /// Delivers `email`; a failure answers its stable code alone, which is all the log keeps.
-    async fn deliver(&self, email: CodeEmail) -> Result<(), &'static str>;
+    async fn deliver(&self, email: IdentityEmail) -> Result<(), &'static str>;
 }
 
 #[async_trait]
-impl DeliverCodeEmail for SmtpMailer {
-    async fn deliver(&self, email: CodeEmail) -> Result<(), &'static str> {
+impl DeliverEmail for SmtpMailer {
+    async fn deliver(&self, email: IdentityEmail) -> Result<(), &'static str> {
         let outgoing = self
             .compose(email.to().as_str(), email.subject(), email.text())
             .map_err(|_| NOT_AN_ADDRESS)?;
@@ -42,19 +42,19 @@ impl DeliverCodeEmail for SmtpMailer {
     }
 }
 
-/// Identity's `CodeMailer`: a place in the queue, held before the code is stored.
+/// Identity's `IdentityMailer`: a place in the queue, held before anything is spent.
 #[derive(Clone)]
-pub struct QueuedCodeMailer {
-    queue: Sender<CodeEmail>,
+pub struct QueuedMailer {
+    queue: Sender<IdentityEmail>,
 }
 
 /// The queue's two ends: the mailer the use cases hold, and what the worker drains.
-pub fn queue() -> (QueuedCodeMailer, Receiver<CodeEmail>) {
+pub fn queue() -> (QueuedMailer, Receiver<IdentityEmail>) {
     let (queue, waiting) = mpsc::channel(QUEUE_ROOM);
-    (QueuedCodeMailer { queue }, waiting)
+    (QueuedMailer { queue }, waiting)
 }
 
-impl CodeMailer for QueuedCodeMailer {
+impl IdentityMailer for QueuedMailer {
     fn reserve(&self) -> Result<Box<dyn QueuePlace>, IdentityError> {
         let permit = self
             .queue
@@ -66,10 +66,10 @@ impl CodeMailer for QueuedCodeMailer {
 }
 
 /// A place held in the queue, freed when it is dropped unfilled.
-struct Place(OwnedPermit<CodeEmail>);
+struct Place(OwnedPermit<IdentityEmail>);
 
 impl QueuePlace for Place {
-    fn fill(self: Box<Self>, email: CodeEmail) {
+    fn fill(self: Box<Self>, email: IdentityEmail) {
         self.0.send(email);
     }
 }
@@ -94,7 +94,7 @@ pub struct MailWorker {
 
 impl MailWorker {
     /// Spawns the worker on the current runtime.
-    pub fn spawn(waiting: Receiver<CodeEmail>, mailer: Arc<dyn DeliverCodeEmail>) -> Self {
+    pub fn spawn(waiting: Receiver<IdentityEmail>, mailer: Arc<dyn DeliverEmail>) -> Self {
         let (stop, stopped) = oneshot::channel();
         Self {
             stop,
@@ -116,8 +116,8 @@ impl MailWorker {
 /// Takes each email from the queue while fewer than [`SENDS_AT_ONCE`] are in flight, until it is
 /// stopped or the queue closes, then ends the sends in flight.
 async fn drain(
-    mut waiting: Receiver<CodeEmail>,
-    mailer: Arc<dyn DeliverCodeEmail>,
+    mut waiting: Receiver<IdentityEmail>,
+    mailer: Arc<dyn DeliverEmail>,
     mut stopped: oneshot::Receiver<()>,
 ) {
     let mut sends = JoinSet::new();
@@ -128,7 +128,7 @@ async fn drain(
             email = waiting.recv(), if sends.len() < SENDS_AT_ONCE => match email {
                 Some(email) => {
                     let mailer = Arc::clone(&mailer);
-                    sends.spawn(async move { mailer.deliver(email).await });
+                    sends.spawn(send(mailer, email));
                 }
                 None => break,
             },
@@ -137,13 +137,30 @@ async fn drain(
     sends.shutdown().await;
 }
 
+/// An email that was not sent: its kind, and the stable code of the failure.
+struct NotSent {
+    kind: EmailKind,
+    code: &'static str,
+}
+
+/// Sends `email` through `mailer`, and keeps its kind for the log of a failure.
+async fn send(mailer: Arc<dyn DeliverEmail>, email: IdentityEmail) -> Result<(), NotSent> {
+    let kind = email.kind();
+    mailer
+        .deliver(email)
+        .await
+        .map_err(|code| NotSent { kind, code })
+}
+
 /// Logs a send that failed or panicked; the panic hook has logged the panic's payload already.
-/// Neither names the address nor the code.
-fn log(outcome: Result<Result<(), &'static str>, JoinError>) {
+/// Neither line names the address or quotes the email.
+fn log(outcome: Result<Result<(), NotSent>, JoinError>) {
     match outcome {
         Ok(Ok(())) => {}
-        Ok(Err(code)) => tracing::error!(code, "a code email was not sent"),
-        Err(_) => tracing::error!("a code email's send ended in a panic"),
+        Ok(Err(NotSent { kind, code })) => {
+            tracing::error!(email = kind.code(), code, "an email was not sent");
+        }
+        Err(_) => tracing::error!("an email's send ended in a panic"),
     }
 }
 

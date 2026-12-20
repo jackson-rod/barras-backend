@@ -484,6 +484,11 @@ async fn with_the_database_and_valkey_up_the_binary_is_ready_and_its_internal_po
         metrics.contains("\nrealtime_connections_open 0\n"),
         "{metrics}"
     );
+    // Identity's security events, there too, counted from zero.
+    for event in ["refresh_token_reused", "passkey_counter_refused"] {
+        let none = format!("\nsecurity_events_total{{event=\"{event}\"}} 0\n");
+        assert!(metrics.contains(&none), "{metrics}");
+    }
     assert_eq!(output.status.code(), Some(0), "{}", describe(&output));
     // The pools closed both connections before the binary exited. A connection that the end of
     // the process cut instead would count as abandoned (spec §4.2).

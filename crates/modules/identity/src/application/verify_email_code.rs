@@ -8,19 +8,23 @@ use barras_kernel::Clock;
 
 use crate::domain::code::Code;
 use crate::domain::consent::ConsentVersion;
+use crate::domain::device_name::DeviceName;
 use crate::domain::email_address::EmailAddress;
 use crate::domain::errors::IdentityError;
+use crate::domain::session::NewSession;
 use crate::domain::sign_in::SignedIn;
 use crate::ports::{
     AccessTokenIssuer, AccountStore, Attempt, CodeChallenges, ConsentCatalog, Digester,
     SecretSource, SignInLimits,
 };
 
-/// What `VerifyEmailCode` takes: the address, the code typed, and the client's address.
+/// What `VerifyEmailCode` takes: the address, the code typed, the name of the device when the app
+/// gives one, and the client's address.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct VerifyEmailCodeInput {
     pub email: EmailAddress,
     pub code: Code,
+    pub device_name: Option<DeviceName>,
     pub peer: IpAddr,
 }
 
@@ -74,7 +78,10 @@ impl VerifyEmailCode {
             .sign_up_or_in(
                 &input.email,
                 &consent,
-                self.digester.token(&refresh_token),
+                NewSession {
+                    token: self.digester.token(&refresh_token),
+                    device_name: input.device_name,
+                },
                 now,
             )
             .await?;
@@ -140,6 +147,7 @@ mod tests {
             .execute(VerifyEmailCodeInput {
                 email: ana(),
                 code: code.clone(),
+                device_name: None,
                 peer,
             })
             .await
@@ -173,6 +181,30 @@ mod tests {
         assert_eq!(second.user.created_at, first.user.created_at);
         assert_ne!(second.refresh_token, first.refresh_token);
         assert_ne!(second.access_token, first.access_token);
+    }
+
+    #[tokio::test]
+    async fn the_session_keeps_the_name_of_the_device_when_one_is_given() {
+        let fakes = Fakes::default();
+        let pixel = DeviceName::parse("Pixel 9 Pro").unwrap();
+
+        let code = request(&fakes).await;
+        let named = fakes
+            .verify_email_code()
+            .execute(VerifyEmailCodeInput {
+                email: ana(),
+                code,
+                device_name: Some(pixel.clone()),
+                peer: PEER,
+            })
+            .await
+            .unwrap();
+        verify(&fakes, &request(&fakes).await).await.unwrap();
+
+        assert_eq!(
+            fakes.database.device_names_of(named.user.id),
+            [Some(pixel), None]
+        );
     }
 
     #[tokio::test]

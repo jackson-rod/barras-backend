@@ -1,15 +1,15 @@
 # settings
 
 The module `barras-settings`: a person's onboarding and the settings of the menu (BAR-96 spec
-§3.5 to §3.7; BAR-19 plan). Onboarding is seven steps: the name and the phone number, which
-identity keeps, then the preferences, the institutions, the income, the fixed expenses, the budget
-plan and the goals, each answered or skipped. The menu sets the display currency, the language and
-the first-visit tours seen.
+§3.5 to §3.7; BAR-19 plan; BAR-97 spec §3.13). Onboarding is seven steps: the name and the phone
+number, which identity keeps, then the preferences, the institutions, the income, the fixed
+expenses, the budget plan and the goals, each answered or skipped. The menu sets the display
+currency, the language, Home's period and the first-visit tours seen.
 
 ## Routes
 
 The HTTP adapter serves them, in `crates/adapters/http/src/settings/`, as the BAR-96 spec §3.13
-lists them; `openapi.json` holds their bodies and answers. Each handler calls one use case, with
+and the BAR-97 spec §3.19 list them; `openapi.json` holds their bodies and answers. Each handler calls one use case, with
 the user of the accepted token. Every route is signed in: it names a permission of the kernel's
 catalog, `settings:read` to read and `settings:write` to write, and sits behind the bearer guard,
 which answers 401 `UNAUTHENTICATED` or `TOKEN_EXPIRED` unless the token is accepted, then 403
@@ -30,6 +30,7 @@ feature.
 | `GET /api/v1/settings` | `settings:read` | `GetSettings` | `PERMISSION_DENIED`, `SETTINGS_UNAVAILABLE`, `TOKEN_EXPIRED`, `UNAUTHENTICATED` |
 | `PUT /api/v1/settings/display-currency` | `settings:write` | `SetDisplayCurrency` | `PERMISSION_DENIED`, `SETTINGS_UNAVAILABLE`, `TOKEN_EXPIRED`, `UNAUTHENTICATED`, `VALIDATION_FAILED` |
 | `PUT /api/v1/settings/language` | `settings:write` | `SetLanguage` | `PERMISSION_DENIED`, `SETTINGS_UNAVAILABLE`, `TOKEN_EXPIRED`, `UNAUTHENTICATED`, `VALIDATION_FAILED` |
+| `PUT /api/v1/settings/home-period` | `settings:write` | `SetHomePeriod` | `PERMISSION_DENIED`, `SETTINGS_UNAVAILABLE`, `TOKEN_EXPIRED`, `UNAUTHENTICATED`, `VALIDATION_FAILED` |
 | `POST /api/v1/settings/tours-seen` | `settings:write` | `MarkTourSeen` | `PERMISSION_DENIED`, `SETTINGS_UNAVAILABLE`, `TOKEN_EXPIRED`, `UNAUTHENTICATED`, `VALIDATION_FAILED` |
 | `GET /api/v1/options` | `settings:read` | `ListOptions` | `PERMISSION_DENIED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED` |
 
@@ -56,9 +57,10 @@ once and hands the time to the store.
   the finish a save changes the answer alone.
 - `CompleteOnboarding`: finishes onboarding at the time of the kernel's `Clock`; before step 1,
   `ONBOARDING_NAME_REQUIRED`; a second finish answers the time of the first.
-- `GetSettings`: the display currency, the language, the tours seen and the progress;
-  `Settings::new_person()` for a person who has saved none.
-- `SetDisplayCurrency` and `SetLanguage`: set or clear the setting, and answer the settings.
+- `GetSettings`: the display currency, the language, Home's period, the tours seen and the
+  progress; `Settings::new_person()` for a person who has saved none.
+- `SetDisplayCurrency`, `SetLanguage` and `SetHomePeriod`: set or clear the setting, and answer
+  the settings.
 - `MarkTourSeen`: adds a tour to those seen, after the others, and keeps a tour seen already once.
 - `ListOptions`: the catalogs and the currencies, each in its order, without the retired codes,
   and the default display currency. It takes no port and cannot fail.
@@ -70,8 +72,8 @@ once and hands the time to the store.
   display currency; `mark_named`, in one step that makes the person's row when they have none,
   then moves the progress under the same lock with `progress::advance`, to step 1 unless it is
   past it; `complete`, in one step under the same lock, with `progress::complete`.
-- `SettingsStore`: `read`, in one query; `set_display_currency` and `set_language`, each one
-  upsert that answers the settings; `mark_tour_seen`, one upsert that appends the tour unless the
+- `SettingsStore`: `read`, in one query; `set_display_currency`, `set_language` and
+  `set_home_period`, each one upsert that answers the settings; `mark_tour_seen`, one upsert that appends the tour unless the
   list holds it. It shares its row with `OnboardingStore`: step 2's display currency is the
   setting, and the progress is the one the settings answer.
 - Every write of the two stores takes `now`, the time of its use case's `Clock`: a person's first
@@ -90,13 +92,13 @@ on a `FixedClock` at the Unix epoch.
 ## Domain
 
 - The catalogs of fixed codes, each an enum that implements the kernel's `FixedCode` (ADR-0042):
-  `Crypto`, `StockInterest`, `ExpenseKind`, `BudgetPlan`, `Goal`, `Language` and `Tour`, and the
-  kernel's `Institution` and `InstitutionGroup`, which settings validates. A code is public API, 1
-  to 32 characters of `a-z 0-9 _`, the first a letter. The kernel's `fixed_code` reads them:
-  `read` takes any code of a catalog, a retired one included, as a stored answer is read; `choose`
-  refuses a retired one too, as a save does; `offered` lists those not retired, in the catalog's
-  order. No code is retired yet. Each catalog's test holds it to its codes with the kernel's
-  `assert_catalog`.
+  `Crypto`, `StockInterest`, `ExpenseKind`, `BudgetPlan`, `Goal`, `Language`, `HomePeriod` and
+  `Tour`, and the kernel's `Institution` and `InstitutionGroup`, which settings validates. A code
+  is public API, 1 to 32 characters of `a-z 0-9 _`, the first a letter. The kernel's `fixed_code`
+  reads them: `read` takes any code of a catalog, a retired one included, as a stored answer is
+  read; `choose` refuses a retired one too, as a save does; `offered` lists those not retired, in
+  the catalog's order. No code is retired yet. Each catalog's test holds it to its codes with the
+  kernel's `assert_catalog`.
 - The kernel's `CURRENCIES`, COP, USD, EUR and VES, the currencies a person may show their money
   in, chosen with its `listed`, which settings validates; `DEFAULT_DISPLAY_CURRENCY`, settings'
   own, USD, is shown until the person picks one. Their codes are ISO 4217's, so they are a list,
@@ -110,8 +112,9 @@ on a `FixedClock` at the Unix epoch.
 - `Progress`, the highest step saved and the time onboarding was finished, which `advance` and
   `complete` move: every step waits for the name, the step never moves back, and a second finish
   keeps the first time.
-- `Settings`: the display currency, the language, the tours seen in the order marked, and the
-  progress.
+- `Settings`: the display currency, the language, Home's period, the tours seen in the order
+  marked, and the progress. `display_currency_in_force` answers USD and `home_period_in_force`
+  answers one day until the person picks one.
 - `Onboarding`: the progress and the answers to steps 2 to 7, `Onboarding::new_person()` before
   any.
 
@@ -128,7 +131,7 @@ It owns three ([schema](../../../docs/schema/barras-schema.md#settings)). The Po
 `SettingsRepository` and `OnboardingRepository` reach the first two, on the primary pool.
 
 - `barras.user_settings`: one row per person, made by their first write: the display currency,
-  the language, onboarding's progress and the tours seen.
+  the language, Home's period, onboarding's progress and the tours seen.
 - `barras.financial_profiles`: one row per person, made by their first save of a step from 2 to
   7: what they declared in those steps. Each CHECK holds the whole rule of the domain type it
   stores, so that every row the table takes reads.

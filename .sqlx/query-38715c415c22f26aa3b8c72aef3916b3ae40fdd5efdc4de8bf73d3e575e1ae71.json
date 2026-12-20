@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "INSERT INTO barras.user_settings AS s (user_id, display_currency, created_at, updated_at)\n             VALUES ($1, $2, $3, $3)\n             ON CONFLICT (user_id) DO UPDATE\n             SET display_currency = excluded.display_currency, updated_at = excluded.updated_at\n             RETURNING s.display_currency, s.language, s.onboarding_last_step,\n                       s.onboarding_completed_at, s.tours_seen",
+  "query": "INSERT INTO barras.user_settings AS s (user_id, display_currency, created_at, updated_at)\n             VALUES ($1, $2, $3, $3)\n             ON CONFLICT (user_id) DO UPDATE\n             SET display_currency = excluded.display_currency, updated_at = excluded.updated_at\n             RETURNING s.display_currency, s.language, s.home_period, s.onboarding_last_step,\n                       s.onboarding_completed_at, s.tours_seen",
   "describe": {
     "columns": [
       {
@@ -27,6 +27,17 @@
       },
       {
         "ordinal": 2,
+        "name": "home_period",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "user_settings",
+            "name": "home_period"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
         "name": "onboarding_last_step",
         "type_info": "Int2",
         "origin": {
@@ -37,7 +48,7 @@
         }
       },
       {
-        "ordinal": 3,
+        "ordinal": 4,
         "name": "onboarding_completed_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -48,7 +59,7 @@
         }
       },
       {
-        "ordinal": 4,
+        "ordinal": 5,
         "name": "tours_seen",
         "type_info": "TextArray",
         "origin": {
@@ -69,10 +80,11 @@
     "nullable": [
       true,
       true,
+      true,
       false,
       true,
       false
     ]
   },
-  "hash": "b404d39e443d7a8012e6d425d461ee7344434118c2cf4b0791b5f7ada0a30f19"
+  "hash": "38715c415c22f26aa3b8c72aef3916b3ae40fdd5efdc4de8bf73d3e575e1ae71"
 }

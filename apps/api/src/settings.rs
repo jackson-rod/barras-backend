@@ -13,9 +13,10 @@ use barras_identity::application::{SetAccountDetails, SetAccountDetailsInput};
 use barras_kernel::{Clock, Currency, PersonName, PhoneNumber, SystemClock, UserId};
 use barras_settings::application::{
     CompleteOnboarding, GetOnboarding, GetSettings, ListOptions, MarkTourSeen, SaveName, SaveStep,
-    SetDisplayCurrency, SetLanguage,
+    SetDisplayCurrency, SetHomePeriod, SetLanguage,
 };
 use barras_settings::domain::errors::SettingsError;
+use barras_settings::domain::home_period::HomePeriod;
 use barras_settings::domain::language::Language;
 use barras_settings::domain::onboarding::Onboarding;
 use barras_settings::domain::progress::Progress;
@@ -90,6 +91,10 @@ impl SettingsPorts {
                 clock: Arc::clone(&self.clock),
             },
             set_language: SetLanguage {
+                settings: Arc::clone(&self.settings),
+                clock: Arc::clone(&self.clock),
+            },
+            set_home_period: SetHomePeriod {
                 settings: Arc::clone(&self.settings),
                 clock: Arc::clone(&self.clock),
             },
@@ -192,6 +197,15 @@ impl SettingsStore for Unwired {
         &self,
         _user: UserId,
         _language: Option<Language>,
+        _now: OffsetDateTime,
+    ) -> Result<Settings, SettingsError> {
+        Err(unavailable())
+    }
+
+    async fn set_home_period(
+        &self,
+        _user: UserId,
+        _period: Option<HomePeriod>,
         _now: OffsetDateTime,
     ) -> Result<Settings, SettingsError> {
         Err(unavailable())

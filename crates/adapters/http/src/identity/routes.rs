@@ -1,31 +1,36 @@
-//! The identity routes (BAR-14 spec §3.11; BAR-16 plan R4; BAR-95 plan R2). Each handler reads its
-//! body, calls one use case and writes its answer. A route lists the codes its use case can return; on top of them,
-//! every route can answer `IDENTITY_UNAVAILABLE` when its store is down.
+//! The identity routes (BAR-14 spec §3.11; BAR-16 plan R4; BAR-95 plan R2; BAR-97 spec §3.19).
+//! Each handler reads its body, calls one use case and writes its answer. A route lists the codes
+//! its use case can return; on top of them, every route can answer `IDENTITY_UNAVAILABLE` when its
+//! store is down.
 
 use std::net::SocketAddr;
 use std::sync::Arc;
 
 use axum::extract::{ConnectInfo, State};
 use barras_identity::application::{
-    AcceptConsent, GetConsent, GetMe, IssueNonce, RefreshSession, RegisterPasskey,
+    AcceptConsent, CloseOtherSessions, CloseSession, GetConsent, GetMe, IssueNonce, ListConsents,
+    ListPasskeys, ListSessions, RefreshSession, RegisterPasskey, RemovePasskey, RemovePasskeyInput,
     RequestEmailCode, SignInWithPasskey, SignInWithProvider, SignOut, StartPasskeyRegistration,
     StartPasskeyRegistrationInput, StartPasskeySignIn, VerifyEmailCode,
 };
 use barras_identity::domain::errors::IdentityError as E;
+use barras_identity::domain::passkey::PasskeyId;
 use barras_identity::domain::provider::Provider;
-use barras_kernel::Permission;
+use barras_identity::domain::session::Asker;
+use barras_kernel::{Permission, Principal, SessionId};
 use utoipa_axum::routes;
 
 use super::dto::{
-    AcceptConsentBody, CeremonyStarted, Consent, IssuedNonce, Me, PasskeyRegistered,
-    PasskeySignInBody, ProviderSignInBody, RefreshTokenBody, RegisterPasskeyBody,
-    RequestEmailCodeBody, SignedIn, VerifyEmailCodeBody,
+    AcceptConsentBody, AcceptedConsents, CeremonyStarted, Consent, IssuedNonce, Me,
+    PasskeyRegistered, PasskeySignInBody, Passkeys, ProviderSignInBody, RefreshTokenBody,
+    RegisterPasskeyBody, RequestEmailCodeBody, Sessions, SessionsEnded, SignedIn,
+    VerifyEmailCodeBody,
 };
 // The principal of a signed-in route, named apart from the answer of a sign-in.
 use crate::auth::SignedIn as Bearer;
 use crate::envelope::{ApiResult, ApiSuccess, ErrorEnvelope, NoData, SuccessEnvelope};
 use crate::error::ApiError;
-use crate::extract::ValidatedJson;
+use crate::extract::{PathIds, ValidatedJson};
 use crate::router::{Access, ApiRouter};
 
 /// The use cases the identity routes call, which the composition root builds.
@@ -39,10 +44,16 @@ pub struct IdentityUseCases {
     pub issue_nonce: IssueNonce,
     pub sign_in_with_provider: SignInWithProvider,
     pub accept_consent: AcceptConsent,
+    pub list_consents: ListConsents,
     pub start_passkey_registration: StartPasskeyRegistration,
     pub register_passkey: RegisterPasskey,
     pub start_passkey_sign_in: StartPasskeySignIn,
     pub sign_in_with_passkey: SignInWithPasskey,
+    pub list_sessions: ListSessions,
+    pub close_session: CloseSession,
+    pub close_other_sessions: CloseOtherSessions,
+    pub list_passkeys: ListPasskeys,
+    pub remove_passkey: RemovePasskey,
 }
 
 type UseCases = State<Arc<IdentityUseCases>>;
@@ -92,7 +103,7 @@ pub fn identity_routes(use_cases: IdentityUseCases) -> ApiRouter {
         .route(
             routes!(get_me),
             Access::to(Permission::AccountRead),
-            &[E::UNAVAILABLE],
+            &[E::SESSION_ENDED, E::UNAVAILABLE],
         )
         .route(
             routes!(accept_consent),
@@ -100,6 +111,41 @@ pub fn identity_routes(use_cases: IdentityUseCases) -> ApiRouter {
             &[
                 ApiError::VALIDATION_FAILED,
                 E::CONSENT_OUTDATED,
+                E::UNAVAILABLE,
+            ],
+        )
+        .route(
+            routes!(list_consents),
+            Access::to(Permission::AccountRead),
+            &[E::UNAVAILABLE],
+        )
+        .route(
+            routes!(list_sessions),
+            Access::to(Permission::AccountRead),
+            &[E::UNAVAILABLE],
+        )
+        .route(
+            routes!(close_session),
+            Access::to(Permission::AccountWrite),
+            &[E::SESSION_ENDED, E::SESSION_NOT_FOUND, E::UNAVAILABLE],
+        )
+        .route(
+            routes!(close_other_sessions),
+            Access::to(Permission::AccountWrite),
+            &[E::SESSION_ENDED, E::UNAVAILABLE],
+        )
+        .route(
+            routes!(list_passkeys),
+            Access::to(Permission::AccountRead),
+            &[E::UNAVAILABLE],
+        )
+        .route(
+            routes!(remove_passkey),
+            Access::to(Permission::AccountWrite),
+            &[
+                E::RECENT_SIGN_IN_REQUIRED,
+                E::SESSION_ENDED,
+                E::PASSKEY_NOT_FOUND,
                 E::UNAVAILABLE,
             ],
         )
@@ -135,6 +181,7 @@ pub fn identity_routes(use_cases: IdentityUseCases) -> ApiRouter {
             &[
                 ApiError::VALIDATION_FAILED,
                 E::RECENT_SIGN_IN_REQUIRED,
+                E::SESSION_ENDED,
                 E::PASSKEY_INVALID,
                 E::PASSKEY_ALREADY_REGISTERED,
                 E::PASSKEY_LIMIT_REACHED,
@@ -500,12 +547,20 @@ async fn sign_out(
 }
 
 /// The signed-in user.
+///
+/// An access token may outlive its account by up to 15 minutes: the account that is gone answers
+/// `SESSION_ENDED`, which sends the app to its sign-in screen.
 #[utoipa::path(
     get,
     path = "/me",
     tag = "identity",
     responses(
         (status = 200, description = "The signed-in user", body = SuccessEnvelope<Me>),
+        (
+            status = 401,
+            description = "`SESSION_ENDED`: the account is gone, so the app signs in again; `UNAUTHENTICATED` or `TOKEN_EXPIRED`: the access token is missing, not valid or expired",
+            body = ErrorEnvelope,
+        ),
         (
             status = 503,
             description = "`IDENTITY_UNAVAILABLE`: try again later",
@@ -553,6 +608,210 @@ async fn accept_consent(
         .execute(body.into_input(principal.user_id)?)
         .await?;
     Ok(ApiSuccess::ok("Consent accepted", me.into()))
+}
+
+/// The consents the signed-in person gave.
+///
+/// The last accepted first, each with the text of its own version. `current` marks the version a
+/// person must accept today; when none is, `GET /api/v1/me` answers `consentCurrent` false.
+#[utoipa::path(
+    get,
+    path = "/me/consents",
+    tag = "identity",
+    responses(
+        (
+            status = 200,
+            description = "The versions the person accepted",
+            body = SuccessEnvelope<AcceptedConsents>,
+        ),
+        (
+            status = 503,
+            description = "`IDENTITY_UNAVAILABLE`: try again later",
+            body = ErrorEnvelope,
+        ),
+    ),
+)]
+async fn list_consents(
+    State(use_cases): UseCases,
+    Bearer(principal): Bearer,
+) -> ApiResult<AcceptedConsents> {
+    let consents = use_cases.list_consents.execute(principal.user_id).await?;
+    Ok(ApiSuccess::ok("Consents read", consents.into()))
+}
+
+/// The signed-in person's live sessions.
+///
+/// The last used first, at most 50: one per device that is signed in.
+#[utoipa::path(
+    get,
+    path = "/me/sessions",
+    tag = "identity",
+    responses(
+        (status = 200, description = "The person's live sessions", body = SuccessEnvelope<Sessions>),
+        (
+            status = 503,
+            description = "`IDENTITY_UNAVAILABLE`: try again later",
+            body = ErrorEnvelope,
+        ),
+    ),
+)]
+async fn list_sessions(
+    State(use_cases): UseCases,
+    Bearer(principal): Bearer,
+) -> ApiResult<Sessions> {
+    let sessions = use_cases.list_sessions.execute(asker(&principal)).await?;
+    Ok(ApiSuccess::ok("Sessions read", sessions.into()))
+}
+
+/// Closes one of the signed-in person's live sessions, the one that asks included.
+///
+/// Its refresh token is refused from then on. Its access token still reads until it expires,
+/// within 15 minutes.
+#[utoipa::path(
+    delete,
+    path = "/me/sessions/{sessionId}",
+    tag = "identity",
+    params(("sessionId" = String, Path, format = "uuid", description = "The session's id")),
+    responses(
+        (status = 200, description = "The session is closed", body = SuccessEnvelope<NoData>),
+        (
+            status = 401,
+            description = "`SESSION_ENDED`: the session that asks has ended; `UNAUTHENTICATED` or `TOKEN_EXPIRED`: the access token is missing, not valid or expired",
+            body = ErrorEnvelope,
+        ),
+        (
+            status = 404,
+            description = "`SESSION_NOT_FOUND`: the person has no live session of that id",
+            body = ErrorEnvelope,
+        ),
+        (
+            status = 503,
+            description = "`IDENTITY_UNAVAILABLE`: try again later",
+            body = ErrorEnvelope,
+        ),
+    ),
+)]
+async fn close_session(
+    State(use_cases): UseCases,
+    Bearer(principal): Bearer,
+    PathIds([id]): PathIds<1>,
+) -> ApiResult<NoData> {
+    use_cases
+        .close_session
+        .execute(asker(&principal), SessionId::from_uuid(id))
+        .await?;
+    Ok(ApiSuccess::ok("Session closed", NoData))
+}
+
+/// Closes every live session of the signed-in person but the one that asks.
+///
+/// Those that the list leaves out, past its 50, are closed too.
+#[utoipa::path(
+    post,
+    path = "/me/sessions/end-others",
+    tag = "identity",
+    responses(
+        (status = 200, description = "How many sessions it closed", body = SuccessEnvelope<SessionsEnded>),
+        (
+            status = 401,
+            description = "`SESSION_ENDED`: the session that asks has ended; `UNAUTHENTICATED` or `TOKEN_EXPIRED`: the access token is missing, not valid or expired",
+            body = ErrorEnvelope,
+        ),
+        (
+            status = 503,
+            description = "`IDENTITY_UNAVAILABLE`: try again later",
+            body = ErrorEnvelope,
+        ),
+    ),
+)]
+async fn close_other_sessions(
+    State(use_cases): UseCases,
+    Bearer(principal): Bearer,
+) -> ApiResult<SessionsEnded> {
+    let ended = use_cases
+        .close_other_sessions
+        .execute(asker(&principal))
+        .await?;
+    Ok(ApiSuccess::ok("Other sessions closed", ended.into()))
+}
+
+/// The signed-in person's passkeys.
+///
+/// The oldest first, at most 5.
+#[utoipa::path(
+    get,
+    path = "/me/passkeys",
+    tag = "identity",
+    responses(
+        (status = 200, description = "The person's passkeys", body = SuccessEnvelope<Passkeys>),
+        (
+            status = 503,
+            description = "`IDENTITY_UNAVAILABLE`: try again later",
+            body = ErrorEnvelope,
+        ),
+    ),
+)]
+async fn list_passkeys(
+    State(use_cases): UseCases,
+    Bearer(principal): Bearer,
+) -> ApiResult<Passkeys> {
+    let passkeys = use_cases.list_passkeys.execute(principal.user_id).await?;
+    Ok(ApiSuccess::ok("Passkeys read", passkeys.into()))
+}
+
+/// Removes one of the signed-in person's passkeys, their only one included.
+///
+/// It signs nobody in from then on, and no session ends. The session that asks must have started
+/// within the last 10 minutes, and must not have ended.
+#[utoipa::path(
+    delete,
+    path = "/me/passkeys/{passkeyId}",
+    tag = "identity",
+    params(("passkeyId" = String, Path, format = "uuid", description = "The passkey's id")),
+    responses(
+        (status = 200, description = "The passkey is removed", body = SuccessEnvelope<NoData>),
+        (
+            status = 401,
+            description = "`SESSION_ENDED`: the session that asks has ended; `UNAUTHENTICATED` or `TOKEN_EXPIRED`: the access token is missing, not valid or expired",
+            body = ErrorEnvelope,
+        ),
+        (
+            status = 403,
+            description = "`RECENT_SIGN_IN_REQUIRED`: the session started more than 10 minutes ago; `PERMISSION_DENIED`: the user's role does not allow this",
+            body = ErrorEnvelope,
+        ),
+        (
+            status = 404,
+            description = "`PASSKEY_NOT_FOUND`: the person holds no passkey of that id",
+            body = ErrorEnvelope,
+        ),
+        (
+            status = 503,
+            description = "`IDENTITY_UNAVAILABLE`: try again later",
+            body = ErrorEnvelope,
+        ),
+    ),
+)]
+async fn remove_passkey(
+    State(use_cases): UseCases,
+    Bearer(principal): Bearer,
+    PathIds([id]): PathIds<1>,
+) -> ApiResult<NoData> {
+    let input = RemovePasskeyInput {
+        asker: asker(&principal),
+        signed_in_at: principal.signed_in_at,
+        passkey: PasskeyId::from_uuid(id),
+    };
+    use_cases.remove_passkey.execute(input).await?;
+    Ok(ApiSuccess::ok("Passkey removed", NoData))
+}
+
+/// Who asks, as the access token names them: the person and the session it was issued in.
+fn asker(principal: &Principal) -> Asker {
+    Asker {
+        user: principal.user_id,
+        session: principal.session_id,
+    }
 }
 
 /// Starts the registration of a passkey for the signed-in user.
@@ -606,8 +865,9 @@ async fn start_passkey_registration(
 
 /// Registers the passkey the platform made for a registration's ceremony.
 ///
-/// The ceremony is spent whatever the answer, and must be the signed-in user's. The session must
-/// have started within the last 10 minutes.
+/// The ceremony is spent once the server reads it, whatever the answer, and must be the signed-in
+/// user's. The session must have started within the last 10 minutes, and must not have ended. An
+/// email tells the person that a passkey was added.
 #[utoipa::path(
     post,
     path = "/auth/passkeys/registration",
@@ -617,7 +877,7 @@ async fn start_passkey_registration(
         (status = 200, description = "The passkey registered", body = SuccessEnvelope<PasskeyRegistered>),
         (
             status = 401,
-            description = "`PASSKEY_INVALID`: no live ceremony of the user, or an answer the server refuses; `UNAUTHENTICATED` or `TOKEN_EXPIRED`: the access token is missing, not valid or expired",
+            description = "`PASSKEY_INVALID`: no live ceremony of the user, or an answer the server refuses; `SESSION_ENDED`: the session that asks has ended; `UNAUTHENTICATED` or `TOKEN_EXPIRED`: the access token is missing, not valid or expired",
             body = ErrorEnvelope,
         ),
         (
@@ -647,7 +907,7 @@ async fn register_passkey(
     Bearer(principal): Bearer,
     ValidatedJson(body): ValidatedJson<RegisterPasskeyBody>,
 ) -> ApiResult<PasskeyRegistered> {
-    let input = body.into_input(principal.user_id, principal.signed_in_at)?;
+    let input = body.into_input(asker(&principal), principal.signed_in_at)?;
     let registered = use_cases.register_passkey.execute(input).await?;
     Ok(ApiSuccess::ok("Passkey registered", registered.into()))
 }

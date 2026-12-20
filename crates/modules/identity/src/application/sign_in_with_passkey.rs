@@ -5,24 +5,31 @@ use std::sync::Arc;
 use barras_kernel::Clock;
 
 use crate::domain::ceremony::{CeremonyId, CeremonyKind};
+use crate::domain::device_name::DeviceName;
 use crate::domain::errors::IdentityError;
 use crate::domain::passkey::SignInAnswer;
+use crate::domain::session::NewSession;
 use crate::domain::sign_in::SignedIn;
 use crate::ports::{
-    AccessTokenIssuer, CeremonyStore, Digester, PasskeyStore, PasskeyVerifier, SecretSource,
+    AccessTokenIssuer, CeremonyStore, Digester, PasskeyCheck, PasskeyStore, PasskeyVerifier,
+    SecretSource, SecurityEvent, SecurityEvents,
 };
 
-/// The ceremony the platform answers and its answer.
+/// The ceremony the platform answers, its answer, and the name of the device when the app gives
+/// one.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SignInWithPasskeyInput {
     pub ceremony_id: CeremonyId,
     pub answer: SignInAnswer,
+    pub device_name: Option<DeviceName>,
 }
 
 /// Spends the ceremony whatever follows, so that an answer is checked once; it must be a
 /// sign-in's. The passkey must be held by the user the answer names, and the library must accept
 /// the answer against its record. Then one step stores the record the library changed, if any,
-/// and starts the session; the account's consent is read as it stands, none recorded (R6).
+/// and starts the session; the account's consent is read as it stands, none recorded (R6). A
+/// counter that did not advance is told to the security events alone (ADR-0046): the caller gets
+/// `PasskeyInvalid`, as for any other answer refused.
 pub struct SignInWithPasskey {
     pub secrets: Arc<dyn SecretSource>,
     pub digester: Arc<dyn Digester>,
@@ -30,6 +37,7 @@ pub struct SignInWithPasskey {
     pub passkeys: Arc<dyn PasskeyStore>,
     pub verifier: Arc<dyn PasskeyVerifier>,
     pub issuer: Arc<dyn AccessTokenIssuer>,
+    pub events: Arc<dyn SecurityEvents>,
     pub clock: Arc<dyn Clock>,
 }
 
@@ -52,13 +60,25 @@ impl SignInWithPasskey {
             .await?
             .filter(|passkey| passkey.user == answer.user_handle)
             .ok_or(IdentityError::PasskeyInvalid)?;
-        let changed = self
+        let check = self
             .verifier
             .finish_sign_in(answer, &ceremony.state, &passkey.record)?;
-        let token = self.digester.token(&refresh_token);
+        let changed = match check {
+            PasskeyCheck::Verified(changed) => changed,
+            PasskeyCheck::CounterRefused => {
+                self.events.report(SecurityEvent::PasskeyCounterRefused {
+                    passkey: passkey.id,
+                });
+                return Err(IdentityError::PasskeyInvalid);
+            }
+        };
+        let session = NewSession {
+            token: self.digester.token(&refresh_token),
+            device_name: input.device_name,
+        };
         let signed = self
             .passkeys
-            .sign_in(&passkey, changed.as_ref(), token, now)
+            .sign_in(&passkey, changed.as_ref(), session, now)
             .await?;
         let user = signed.account.me();
         let access_token = self.issuer.issue(
@@ -98,7 +118,7 @@ mod tests {
     /// A user signed up with an email code, who holds the passkey of `credential(7)`.
     async fn holder(fakes: &Fakes, email: &str) -> UserId {
         let user = fakes.sign_in(&address(email)).await.unwrap().user.id;
-        fakes.hold_passkey(user, 7).await;
+        fakes.hold_passkey(user, 7);
         user
     }
 
@@ -122,6 +142,7 @@ mod tests {
                 signature: vec![3],
                 user_handle,
             },
+            device_name: None,
         }
     }
 
@@ -169,6 +190,32 @@ mod tests {
         );
         let refreshed = fakes.refresh_session().execute(signed.refresh_token).await;
         assert_eq!(refreshed.unwrap().user.id, ana);
+    }
+
+    #[tokio::test]
+    async fn the_session_keeps_the_name_of_the_device_when_one_is_given() {
+        let fakes = Fakes::default();
+        let ana = holder(&fakes, "ana@example.com").await;
+        let pixel = DeviceName::parse("Pixel 9 Pro").unwrap();
+        let sign_in = fakes.sign_in_with_passkey();
+
+        sign_in
+            .execute(SignInWithPasskeyInput {
+                device_name: Some(pixel.clone()),
+                ..input(&started(&fakes).await, 7, ana)
+            })
+            .await
+            .unwrap();
+        sign_in
+            .execute(input(&started(&fakes).await, 7, ana))
+            .await
+            .unwrap();
+
+        // The first session is the sign-up's, with an email code and no name.
+        assert_eq!(
+            fakes.database.device_names_of(ana),
+            [None, Some(pixel), None]
+        );
     }
 
     #[tokio::test]
@@ -266,8 +313,27 @@ mod tests {
         let refused = code_of(&fakes, input(&started(&fakes).await, 7, ana)).await;
 
         assert_eq!([unknown, bobs_handle, refused], ["PASSKEY_INVALID"; 3]);
+        assert_eq!(fakes.events.reported(), []);
         assert_eq!(fakes.database.sessions_of(ana), 1);
         assert_eq!(fakes.database.sessions_of(bob), 1);
+    }
+
+    #[tokio::test]
+    async fn a_counter_that_did_not_advance_is_reported_once_and_answered_as_any_refusal() {
+        let fakes = Fakes::default();
+        let ana = holder(&fakes, "ana@example.com").await;
+        let held = fakes.database.find(&credential(7)).await.unwrap().unwrap();
+        fakes.passkeys.refuse_counters();
+
+        let code = code_of(&fakes, input(&started(&fakes).await, 7, ana)).await;
+
+        assert_eq!(code, "PASSKEY_INVALID");
+        assert_eq!(
+            fakes.events.reported(),
+            [SecurityEvent::PasskeyCounterRefused { passkey: held.id }]
+        );
+        assert_eq!(fakes.database.sessions_of(ana), 1);
+        assert_eq!(record_of(&fakes, 7).await, "the record 7");
     }
 
     #[tokio::test]

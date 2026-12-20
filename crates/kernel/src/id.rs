@@ -57,6 +57,12 @@ define_id!(
     UserId
 );
 
+define_id!(
+    /// Identifies a session: one sign-in on one device. The principal names it, so it lives in
+    /// the kernel.
+    SessionId
+);
+
 /// Reads a UUID in the one spelling every id prints: 36 characters, hyphenated, lower case.
 /// Every id's `parse` reads with it, through the path `define_id!` reaches from another crate,
 /// and the crate exports it as `parse_uuid` for a reader that has no id's type yet, as a

@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT display_currency, language, onboarding_last_step, onboarding_completed_at,\n                    tours_seen\n             FROM barras.user_settings\n             WHERE user_id = $1",
+  "query": "INSERT INTO barras.user_settings AS s (user_id, language, created_at, updated_at)\n             VALUES ($1, $2, $3, $3)\n             ON CONFLICT (user_id) DO UPDATE\n             SET language = excluded.language, updated_at = excluded.updated_at\n             RETURNING s.display_currency, s.language, s.home_period, s.onboarding_last_step,\n                       s.onboarding_completed_at, s.tours_seen",
   "describe": {
     "columns": [
       {
@@ -27,6 +27,17 @@
       },
       {
         "ordinal": 2,
+        "name": "home_period",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "user_settings",
+            "name": "home_period"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
         "name": "onboarding_last_step",
         "type_info": "Int2",
         "origin": {
@@ -37,7 +48,7 @@
         }
       },
       {
-        "ordinal": 3,
+        "ordinal": 4,
         "name": "onboarding_completed_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -48,7 +59,7 @@
         }
       },
       {
-        "ordinal": 4,
+        "ordinal": 5,
         "name": "tours_seen",
         "type_info": "TextArray",
         "origin": {
@@ -61,10 +72,13 @@
     ],
     "parameters": {
       "Left": [
-        "Uuid"
+        "Uuid",
+        "Text",
+        "Timestamptz"
       ]
     },
     "nullable": [
+      true,
       true,
       true,
       false,
@@ -72,5 +86,5 @@
       false
     ]
   },
-  "hash": "fe2445896edd43bc78e261f27d5e1617dfb16b22ed882b486060f9bdbdb59a50"
+  "hash": "c80959ed39ca4c2ccd5cbcce71d84ef9a75d49934755c552cb646f10b9bf6f4c"
 }

@@ -14,7 +14,7 @@ use barras_adapter_redis::{Valkey, ValkeyUrl};
 use barras_api::{CapitalPorts, Dependencies, IdentityCrypto, IdentityPorts, build_app};
 use barras_identity::domain::email_address::EmailAddress;
 use barras_identity::domain::provider::Provider;
-use barras_identity::testing::FakeMailer;
+use barras_identity::testing::{FakeMailer, FakeSecurityEvents};
 use barras_kernel::FixedClock;
 use barras_testkit::{PostgresContainer, ValkeyContainer};
 use serde_json::{Value, json};
@@ -78,6 +78,7 @@ impl App {
             &valkey_client,
             crypto,
             Arc::clone(&mailer) as _,
+            Arc::new(FakeSecurityEvents::default()),
             Arc::clone(&clock) as _,
         )
         .unwrap();

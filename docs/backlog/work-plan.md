@@ -51,7 +51,8 @@ Repository tags: BE backend, FE frontend, DOC docs, DS design, OWN the owner.
 | 26 | H-06 | Home | BE | Dashboard read model and its performance test |
 | 27 | H-07 | Home | FE | Home: capital card with currency switch, change, breakdown, latest activity, live updates |
 | 97 | P-05 | Profile and menu | DOC | Profile and menu spec |
-| 28 | P-01 | Profile and menu | BE | Profile, passkeys, sessions, account deletion |
+| 28 | P-01 | Profile and menu | BE | Passkeys, sessions, consents and security events |
+| 112 | P-06 | Profile and menu | BE | Delete the account: 30 days or 24 hours, and what is kept |
 | 29 | P-02 | Profile and menu | FE | Side menu, opened from the user's photo, with its profile, security and privacy screens |
 | 30 | P-03 | Profile and menu | FE | Side menu screens: currency, language, notifications |
 | 31 | P-04 | Profile and menu | BE+FE | Push notifications: device tokens, preferences, sender |

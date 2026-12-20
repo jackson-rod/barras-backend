@@ -1,0 +1,88 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT display_currency, language, home_period, onboarding_last_step,\n                    onboarding_completed_at, tours_seen\n             FROM barras.user_settings\n             WHERE user_id = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "display_currency",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "user_settings",
+            "name": "display_currency"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "language",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "user_settings",
+            "name": "language"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "home_period",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "user_settings",
+            "name": "home_period"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "onboarding_last_step",
+        "type_info": "Int2",
+        "origin": {
+          "Table": {
+            "table": "user_settings",
+            "name": "onboarding_last_step"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "onboarding_completed_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "user_settings",
+            "name": "onboarding_completed_at"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "tours_seen",
+        "type_info": "TextArray",
+        "origin": {
+          "Table": {
+            "table": "user_settings",
+            "name": "tours_seen"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      true,
+      true,
+      true,
+      false,
+      true,
+      false
+    ]
+  },
+  "hash": "a3560e47c7b6a6d47207b622f7d355a76a5a7c30eae9a60f4db82c8f3861e8de"
+}

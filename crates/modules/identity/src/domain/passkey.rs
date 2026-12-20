@@ -9,6 +9,7 @@ use thiserror::Error;
 use time::OffsetDateTime;
 
 use super::ceremony::CeremonyId;
+use super::device_name::DeviceName;
 use super::email_address::EmailAddress;
 use super::errors::IdentityError;
 
@@ -148,6 +149,26 @@ pub struct StoredPasskey {
 pub struct RegisteredPasskey {
     pub id: PasskeyId,
     pub created_at: OffsetDateTime,
+}
+
+/// What the store answers to a registration: the passkey it holds now, and its person's address,
+/// read in the same step, so that no later read can fail and lose the email about it (BAR-28 plan
+/// S3).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Registration {
+    pub passkey: RegisteredPasskey,
+    pub email: EmailAddress,
+}
+
+/// A passkey as its person's list shows it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HeldPasskey {
+    pub id: PasskeyId,
+    /// The device that registered it, when the app named it.
+    pub device_name: Option<DeviceName>,
+    pub created_at: OffsetDateTime,
+    /// `None` until it first signs its person in.
+    pub last_used_at: Option<OffsetDateTime>,
 }
 
 /// What a registration's options need of the user: the email the platform shows, and the

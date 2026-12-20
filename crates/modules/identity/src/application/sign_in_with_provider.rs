@@ -7,24 +7,27 @@ use std::sync::Arc;
 use barras_kernel::Clock;
 
 use crate::domain::consent::ConsentVersion;
+use crate::domain::device_name::DeviceName;
 use crate::domain::errors::IdentityError;
 use crate::domain::id_token::IdToken;
 use crate::domain::nonce::Nonce;
 use crate::domain::provider::Provider;
+use crate::domain::session::NewSession;
 use crate::domain::sign_in::SignedIn;
 use crate::ports::{
     AccessTokenIssuer, AccountStore, ConsentCatalog, Digester, IdTokenVerifier, NonceStore,
     SecretSource, SignInLimits,
 };
 
-/// The provider's ID token, the nonce `IssueNonce` handed out for it, and the consent the person
-/// accepted in the app.
+/// The provider's ID token, the nonce `IssueNonce` handed out for it, the consent the person
+/// accepted in the app, and the name of the device when the app gives one.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SignInWithProviderInput {
     pub provider: Provider,
     pub id_token: IdToken,
     pub nonce: Nonce,
     pub consent: ConsentVersion,
+    pub device_name: Option<DeviceName>,
     pub peer: IpAddr,
 }
 
@@ -66,7 +69,10 @@ impl SignInWithProvider {
             .sign_in_with_provider(
                 &identity,
                 &input.consent,
-                self.digester.token(&refresh_token),
+                NewSession {
+                    token: self.digester.token(&refresh_token),
+                    device_name: input.device_name,
+                },
                 now,
             )
             .await?;
@@ -129,6 +135,7 @@ mod tests {
             id_token: IdToken::parse("eyJ.eyJ.sig").unwrap(),
             nonce: nonce.clone(),
             consent: fakes.consent(),
+            device_name: None,
             peer: PEER,
         }
     }
@@ -184,6 +191,30 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(refreshed.user.id, signed.user.id);
+    }
+
+    #[tokio::test]
+    async fn the_session_keeps_the_name_of_the_device_when_one_is_given() {
+        let fakes = Fakes::default();
+        let pixel = DeviceName::parse("Pixel 9 Pro").unwrap();
+        fakes.verifier.vouch_for(apple(Some("ana@gmail.com")));
+        let first = nonce(&fakes).await;
+        let second = nonce(&fakes).await;
+
+        let named = fakes
+            .sign_in_with_provider()
+            .execute(SignInWithProviderInput {
+                device_name: Some(pixel.clone()),
+                ..input(&fakes, &first)
+            })
+            .await
+            .unwrap();
+        sign_in(&fakes, &second).await.unwrap();
+
+        assert_eq!(
+            fakes.database.device_names_of(named.user.id),
+            [Some(pixel), None]
+        );
     }
 
     #[tokio::test]

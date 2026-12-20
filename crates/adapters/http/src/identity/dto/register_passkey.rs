@@ -3,18 +3,19 @@
 
 use barras_identity::application::RegisterPasskeyInput;
 use barras_identity::domain::ceremony::CeremonyId;
+use barras_identity::domain::device_name::DeviceName;
 use barras_identity::domain::passkey::RegistrationAnswer;
-use barras_kernel::UserId;
+use barras_identity::domain::session::Asker;
 use garde::Validate;
 use serde::Deserialize;
 use time::OffsetDateTime;
 use utoipa::ToSchema;
 
 use super::webauthn::{bytes, credential_id, public_key, same_bytes_as};
-use super::{field, parses};
+use super::{device_name, field, parses};
 use crate::error::ApiError;
 
-/// A registration's ceremony, and the credential the platform made for it.
+/// A registration's ceremony, the credential the platform made for it, and the name of the device.
 // No `Debug`: it names a live ceremony. Members it does not list, such as
 // `clientExtensionResults`, are accepted and ignored: platforms add their own.
 #[derive(Deserialize, Validate, ToSchema)]
@@ -26,6 +27,11 @@ pub(crate) struct RegisterPasskeyBody {
     ceremony_id: String,
     #[garde(dive)]
     credential: RegistrationCredential,
+    /// The phone's model, as the app reads it: 1 to 64 characters, counted once the white space at
+    /// both ends is trimmed. `null` or leaving it out gives the passkey no name.
+    #[garde(inner(custom(parses(DeviceName::parse))))]
+    #[schema(min_length = 1, max_length = 64)]
+    device_name: Option<String>,
 }
 
 /// The W3C's `RegistrationResponseJSON`: every binary value in base64url without padding.
@@ -63,17 +69,17 @@ pub(crate) struct AttestationResponse {
 }
 
 impl RegisterPasskeyBody {
-    /// The use case's input for `user`, whose session started at `signed_in_at`.
+    /// The use case's input for `asker`, whose session started at `signed_in_at`.
     pub(crate) fn into_input(
         self,
-        user: UserId,
+        asker: Asker,
         signed_in_at: Option<OffsetDateTime>,
     ) -> Result<RegisterPasskeyInput, ApiError> {
         let RegistrationCredential {
             raw_id, response, ..
         } = self.credential;
         Ok(RegisterPasskeyInput {
-            user,
+            asker,
             signed_in_at,
             ceremony_id: field("ceremonyId", &self.ceremony_id, CeremonyId::parse)?,
             answer: RegistrationAnswer {
@@ -89,6 +95,7 @@ impl RegisterPasskeyBody {
                     bytes,
                 )?,
             },
+            device_name: device_name(self.device_name.as_deref())?,
         })
     }
 }

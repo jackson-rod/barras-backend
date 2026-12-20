@@ -24,9 +24,14 @@ pub enum IdentityError {
     #[error("no live code for the address")]
     CodeExpired,
     /// A refresh token that is unknown, expired, revoked or reused: one answer for the four,
-    /// so that it tells no attacker which.
+    /// so that it tells no attacker which. Also an access token whose session is no longer a
+    /// live one of its user's, for a write that checks it (ADR-0047).
     #[error("the session has ended")]
     SessionEnded,
+    /// A session to close that is not a live one of the person's: unknown, ended or another
+    /// person's, one answer for the three, so that it tells nobody which ids exist.
+    #[error("no live session of the person has this id")]
+    SessionNotFound,
     /// An Apple or Google ID token that fails a check, its nonce included: one answer for
     /// every check, so that it tells no attacker which.
     #[error("the ID token is not valid")]
@@ -50,6 +55,10 @@ pub enum IdentityError {
     /// A user who holds `PASSKEY_LIMIT` passkeys already.
     #[error("the user holds as many passkeys as allowed")]
     PasskeyLimitReached,
+    /// A passkey the person does not hold: it never existed, was removed already or is another
+    /// person's, so that nobody learns which passkeys others hold.
+    #[error("the person holds no passkey of this id")]
+    PasskeyNotFound,
     /// A limit on the rate refused the request until `retry_after` has passed.
     #[error("too many requests")]
     RateLimited { retry_after: Duration },
@@ -67,12 +76,14 @@ impl IdentityError {
     pub const CODE_INVALID: &'static str = "CODE_INVALID";
     pub const CODE_EXPIRED: &'static str = "CODE_EXPIRED";
     pub const SESSION_ENDED: &'static str = "SESSION_ENDED";
+    pub const SESSION_NOT_FOUND: &'static str = "SESSION_NOT_FOUND";
     pub const ID_TOKEN_INVALID: &'static str = "ID_TOKEN_INVALID";
     pub const EMAIL_NOT_VERIFIED: &'static str = "EMAIL_NOT_VERIFIED";
     pub const RECENT_SIGN_IN_REQUIRED: &'static str = "RECENT_SIGN_IN_REQUIRED";
     pub const PASSKEY_INVALID: &'static str = "PASSKEY_INVALID";
     pub const PASSKEY_ALREADY_REGISTERED: &'static str = "PASSKEY_ALREADY_REGISTERED";
     pub const PASSKEY_LIMIT_REACHED: &'static str = "PASSKEY_LIMIT_REACHED";
+    pub const PASSKEY_NOT_FOUND: &'static str = "PASSKEY_NOT_FOUND";
     pub const RATE_LIMITED: &'static str = "RATE_LIMITED";
     pub const SIGN_IN_UNAVAILABLE: &'static str = "SIGN_IN_UNAVAILABLE";
     pub const UNAVAILABLE: &'static str = "IDENTITY_UNAVAILABLE";
@@ -85,12 +96,14 @@ impl AppError for IdentityError {
             Self::CodeInvalid => Self::CODE_INVALID,
             Self::CodeExpired => Self::CODE_EXPIRED,
             Self::SessionEnded => Self::SESSION_ENDED,
+            Self::SessionNotFound => Self::SESSION_NOT_FOUND,
             Self::IdTokenInvalid => Self::ID_TOKEN_INVALID,
             Self::EmailNotVerified => Self::EMAIL_NOT_VERIFIED,
             Self::RecentSignInRequired => Self::RECENT_SIGN_IN_REQUIRED,
             Self::PasskeyInvalid => Self::PASSKEY_INVALID,
             Self::PasskeyAlreadyRegistered => Self::PASSKEY_ALREADY_REGISTERED,
             Self::PasskeyLimitReached => Self::PASSKEY_LIMIT_REACHED,
+            Self::PasskeyNotFound => Self::PASSKEY_NOT_FOUND,
             Self::RateLimited { .. } => Self::RATE_LIMITED,
             Self::SignInUnavailable(_) => Self::SIGN_IN_UNAVAILABLE,
             Self::Unavailable(_) => Self::UNAVAILABLE,
@@ -108,6 +121,7 @@ impl AppError for IdentityError {
             | Self::IdTokenInvalid
             | Self::PasskeyInvalid => ErrorKind::Unauthenticated,
             Self::EmailNotVerified | Self::RecentSignInRequired => ErrorKind::Forbidden,
+            Self::SessionNotFound | Self::PasskeyNotFound => ErrorKind::NotFound,
             Self::RateLimited { .. } => ErrorKind::RateLimited,
             Self::SignInUnavailable(_) | Self::Unavailable(_) => ErrorKind::Unavailable,
         }
@@ -125,7 +139,7 @@ impl AppError for IdentityError {
 mod tests {
     use super::*;
 
-    fn every_error() -> [(IdentityError, &'static str, ErrorKind); 13] {
+    fn every_error() -> [(IdentityError, &'static str, ErrorKind); 15] {
         [
             (
                 IdentityError::ConsentOutdated,
@@ -146,6 +160,11 @@ mod tests {
                 IdentityError::SessionEnded,
                 "SESSION_ENDED",
                 ErrorKind::Unauthenticated,
+            ),
+            (
+                IdentityError::SessionNotFound,
+                "SESSION_NOT_FOUND",
+                ErrorKind::NotFound,
             ),
             (
                 IdentityError::IdTokenInvalid,
@@ -176,6 +195,11 @@ mod tests {
                 IdentityError::PasskeyLimitReached,
                 "PASSKEY_LIMIT_REACHED",
                 ErrorKind::Conflict,
+            ),
+            (
+                IdentityError::PasskeyNotFound,
+                "PASSKEY_NOT_FOUND",
+                ErrorKind::NotFound,
             ),
             (
                 IdentityError::RateLimited {

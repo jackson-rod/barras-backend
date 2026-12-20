@@ -14,6 +14,51 @@
         ],
         "type": "object"
       },
+      "AcceptedConsent": {
+        "description": "A version of the consent that the signed-in person accepted.",
+        "properties": {
+          "acceptedAt": {
+            "description": "When the person accepted it.",
+            "format": "date-time",
+            "type": "string"
+          },
+          "current": {
+            "description": "Whether it is the version a person must accept today.",
+            "type": "boolean"
+          },
+          "text": {
+            "description": "The text of this version, the one the person read before accepting it.",
+            "type": "string"
+          },
+          "version": {
+            "description": "The version's name.",
+            "pattern": "^[a-z0-9.-]{1,32}$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "version",
+          "text",
+          "acceptedAt",
+          "current"
+        ],
+        "type": "object"
+      },
+      "AcceptedConsents": {
+        "description": "The consents the signed-in person gave, the last accepted first.",
+        "properties": {
+          "consents": {
+            "items": {
+              "$ref": "#/components/schemas/AcceptedConsent"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "consents"
+        ],
+        "type": "object"
+      },
       "Account": {
         "description": "One of the signed-in person's accounts.",
         "properties": {
@@ -1509,6 +1554,13 @@
             },
             "type": "array"
           },
+          "homePeriods": {
+            "description": "The periods over which Home shows the change of the person's capital.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "institutions": {
             "items": {
               "$ref": "#/components/schemas/OptionInstitution"
@@ -1547,7 +1599,45 @@
           "budgetPlans",
           "goals",
           "languages",
+          "homePeriods",
           "tours"
+        ],
+        "type": "object"
+      },
+      "Passkey": {
+        "description": "One of the signed-in person's passkeys.",
+        "properties": {
+          "createdAt": {
+            "description": "When it was registered.",
+            "format": "date-time",
+            "type": "string"
+          },
+          "deviceName": {
+            "description": "The name of the device that registered it; `null` when it gave none.",
+            "maxLength": 64,
+            "minLength": 1,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "description": "The id by which the passkey is removed.",
+            "format": "uuid",
+            "type": "string"
+          },
+          "lastUsedAt": {
+            "description": "When it last signed the person in; `null` until its first use.",
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "createdAt"
         ],
         "type": "object"
       },
@@ -1570,7 +1660,7 @@
         "type": "object"
       },
       "PasskeySignInBody": {
-        "description": "A sign-in's ceremony, and the credential that signed its challenge.",
+        "description": "A sign-in's ceremony, the credential that signed its challenge, and the name of the device.",
         "properties": {
           "ceremonyId": {
             "description": "The `ceremonyId` that the sign-in's options gave.",
@@ -1579,11 +1669,35 @@
           },
           "credential": {
             "$ref": "#/components/schemas/SignInCredential"
+          },
+          "deviceName": {
+            "description": "The phone's model, as the app reads it: 1 to 64 characters, counted once the white space at\nboth ends is trimmed. `null` or leaving it out gives the session no name.",
+            "maxLength": 64,
+            "minLength": 1,
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [
           "ceremonyId",
           "credential"
+        ],
+        "type": "object"
+      },
+      "Passkeys": {
+        "description": "The passkeys the signed-in person holds, the oldest first, at most 5.",
+        "properties": {
+          "passkeys": {
+            "items": {
+              "$ref": "#/components/schemas/Passkey"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "passkeys"
         ],
         "type": "object"
       },
@@ -1640,11 +1754,20 @@
         "type": "object"
       },
       "ProviderSignInBody": {
-        "description": "The ID token the provider gave the app, the nonce its `nonce` claim was made from, and the\nversion of the consent the person accepted.",
+        "description": "The ID token the provider gave the app, the nonce its `nonce` claim was made from, the version\nof the consent the person accepted, and the name of the device.",
         "properties": {
           "consentVersion": {
             "pattern": "^[a-z0-9.-]{1,32}$",
             "type": "string"
+          },
+          "deviceName": {
+            "description": "The phone's model, as the app reads it: 1 to 64 characters, counted once the white space at\nboth ends is trimmed. `null` or leaving it out gives the session no name.",
+            "maxLength": 64,
+            "minLength": 1,
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "idToken": {
             "maxLength": 8192,
@@ -1791,7 +1914,7 @@
         "type": "object"
       },
       "RegisterPasskeyBody": {
-        "description": "A registration's ceremony, and the credential the platform made for it.",
+        "description": "A registration's ceremony, the credential the platform made for it, and the name of the device.",
         "properties": {
           "ceremonyId": {
             "description": "The `ceremonyId` that the registration's options gave.",
@@ -1800,6 +1923,15 @@
           },
           "credential": {
             "$ref": "#/components/schemas/RegistrationCredential"
+          },
+          "deviceName": {
+            "description": "The phone's model, as the app reads it: 1 to 64 characters, counted once the white space at\nboth ends is trimmed. `null` or leaving it out gives the passkey no name.",
+            "maxLength": 64,
+            "minLength": 1,
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [
@@ -1893,12 +2025,86 @@
         ],
         "type": "string"
       },
+      "Session": {
+        "description": "One of the signed-in person's live sessions: a device that is signed in.",
+        "properties": {
+          "createdAt": {
+            "description": "When the device signed in.",
+            "format": "date-time",
+            "type": "string"
+          },
+          "current": {
+            "description": "Whether it is the session that asks.",
+            "type": "boolean"
+          },
+          "deviceName": {
+            "description": "The name the device gave at its sign-in; `null` when it gave none.",
+            "maxLength": 64,
+            "minLength": 1,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "description": "The id by which the session is closed.",
+            "format": "uuid",
+            "type": "string"
+          },
+          "lastUsedAt": {
+            "description": "When the session's tokens were last refreshed, or its sign-in until then.",
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "createdAt",
+          "lastUsedAt",
+          "current"
+        ],
+        "type": "object"
+      },
+      "Sessions": {
+        "description": "The signed-in person's live sessions, the last used first, at most 50.",
+        "properties": {
+          "sessions": {
+            "items": {
+              "$ref": "#/components/schemas/Session"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "sessions"
+        ],
+        "type": "object"
+      },
+      "SessionsEnded": {
+        "description": "How many sessions the request closed.",
+        "properties": {
+          "ended": {
+            "description": "The sessions closed, those past the 50 of the list included; 0 when no other was live.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "ended"
+        ],
+        "type": "object"
+      },
       "Settings": {
         "description": "A person's settings as they apply now, and how far their onboarding went, so that the app\nknows on start whether to show it.",
         "properties": {
           "displayCurrency": {
             "description": "The currency the app shows amounts in: the person's, or USD when they chose none.",
             "pattern": "^[A-Z]{3}$",
+            "type": "string"
+          },
+          "homePeriod": {
+            "description": "A code of `homePeriods` in `GET /api/v1/options`: the person's, or `one_day` when they\nchose none.",
             "type": "string"
           },
           "language": {
@@ -1921,6 +2127,7 @@
         },
         "required": [
           "displayCurrency",
+          "homePeriod",
           "toursSeen",
           "onboarding"
         ],
@@ -1933,6 +2140,20 @@
           "displayCurrency": {
             "description": "A code of `currencies` in `GET /api/v1/options`.",
             "pattern": "^[A-Z]{3}$",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "SettingsHomePeriod": {
+        "additionalProperties": false,
+        "description": "Home's period; `null` or left out goes back to one day.",
+        "properties": {
+          "homePeriod": {
+            "description": "A code of `homePeriods` in `GET /api/v1/options`.",
             "type": [
               "string",
               "null"
@@ -2028,6 +2249,44 @@
           "refreshToken",
           "newUser",
           "user"
+        ],
+        "type": "object"
+      },
+      "SuccessEnvelope_AcceptedConsents": {
+        "description": "The body of every successful response. `success` is always true and `code` is always the\nHTTP status of the response.",
+        "properties": {
+          "code": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "data": {
+            "description": "The consents the signed-in person gave, the last accepted first.",
+            "properties": {
+              "consents": {
+                "items": {
+                  "$ref": "#/components/schemas/AcceptedConsent"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "consents"
+            ],
+            "type": "object"
+          },
+          "message": {
+            "type": "string"
+          },
+          "success": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "success",
+          "message",
+          "data",
+          "code"
         ],
         "type": "object"
       },
@@ -2878,6 +3137,13 @@
                 },
                 "type": "array"
               },
+              "homePeriods": {
+                "description": "The periods over which Home shows the change of the person's capital.",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
               "institutions": {
                 "items": {
                   "$ref": "#/components/schemas/OptionInstitution"
@@ -2916,6 +3182,7 @@
               "budgetPlans",
               "goals",
               "languages",
+              "homePeriods",
               "tours"
             ],
             "type": "object"
@@ -2976,6 +3243,120 @@
         ],
         "type": "object"
       },
+      "SuccessEnvelope_Passkeys": {
+        "description": "The body of every successful response. `success` is always true and `code` is always the\nHTTP status of the response.",
+        "properties": {
+          "code": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "data": {
+            "description": "The passkeys the signed-in person holds, the oldest first, at most 5.",
+            "properties": {
+              "passkeys": {
+                "items": {
+                  "$ref": "#/components/schemas/Passkey"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "passkeys"
+            ],
+            "type": "object"
+          },
+          "message": {
+            "type": "string"
+          },
+          "success": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "success",
+          "message",
+          "data",
+          "code"
+        ],
+        "type": "object"
+      },
+      "SuccessEnvelope_Sessions": {
+        "description": "The body of every successful response. `success` is always true and `code` is always the\nHTTP status of the response.",
+        "properties": {
+          "code": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "data": {
+            "description": "The signed-in person's live sessions, the last used first, at most 50.",
+            "properties": {
+              "sessions": {
+                "items": {
+                  "$ref": "#/components/schemas/Session"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "sessions"
+            ],
+            "type": "object"
+          },
+          "message": {
+            "type": "string"
+          },
+          "success": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "success",
+          "message",
+          "data",
+          "code"
+        ],
+        "type": "object"
+      },
+      "SuccessEnvelope_SessionsEnded": {
+        "description": "The body of every successful response. `success` is always true and `code` is always the\nHTTP status of the response.",
+        "properties": {
+          "code": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "data": {
+            "description": "How many sessions the request closed.",
+            "properties": {
+              "ended": {
+                "description": "The sessions closed, those past the 50 of the list included; 0 when no other was live.",
+                "format": "int32",
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "ended"
+            ],
+            "type": "object"
+          },
+          "message": {
+            "type": "string"
+          },
+          "success": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "success",
+          "message",
+          "data",
+          "code"
+        ],
+        "type": "object"
+      },
       "SuccessEnvelope_Settings": {
         "description": "The body of every successful response. `success` is always true and `code` is always the\nHTTP status of the response.",
         "properties": {
@@ -2990,6 +3371,10 @@
               "displayCurrency": {
                 "description": "The currency the app shows amounts in: the person's, or USD when they chose none.",
                 "pattern": "^[A-Z]{3}$",
+                "type": "string"
+              },
+              "homePeriod": {
+                "description": "A code of `homePeriods` in `GET /api/v1/options`: the person's, or `one_day` when they\nchose none.",
                 "type": "string"
               },
               "language": {
@@ -3012,6 +3397,7 @@
             },
             "required": [
               "displayCurrency",
+              "homePeriod",
               "toursSeen",
               "onboarding"
             ],
@@ -3225,11 +3611,20 @@
         "type": "object"
       },
       "VerifyEmailCodeBody": {
-        "description": "The address a code was sent to, and the code.",
+        "description": "The address a code was sent to, the code, and the name of the device.",
         "properties": {
           "code": {
             "pattern": "^[0-9]{6}$",
             "type": "string"
+          },
+          "deviceName": {
+            "description": "The phone's model, as the app reads it: 1 to 64 characters, counted once the white space at\nboth ends is trimmed. `null` or leaving it out gives the session no name.",
+            "maxLength": 64,
+            "minLength": 1,
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "email": {
             "format": "email",
@@ -4029,7 +4424,7 @@
     },
     "/api/v1/auth/passkeys/registration": {
       "post": {
-        "description": "The ceremony is spent whatever the answer, and must be the signed-in user's. The session must\nhave started within the last 10 minutes.",
+        "description": "The ceremony is spent once the server reads it, whatever the answer, and must be the signed-in\nuser's. The session must have started within the last 10 minutes, and must not have ended. An\nemail tells the person that a passkey was added.",
         "operationId": "register_passkey",
         "requestBody": {
           "content": {
@@ -4060,7 +4455,7 @@
                 }
               }
             },
-            "description": "`PASSKEY_INVALID`: no live ceremony of the user, or an answer the server refuses; `UNAUTHENTICATED` or `TOKEN_EXPIRED`: the access token is missing, not valid or expired"
+            "description": "`PASSKEY_INVALID`: no live ceremony of the user, or an answer the server refuses; `SESSION_ENDED`: the session that asks has ended; `UNAUTHENTICATED` or `TOKEN_EXPIRED`: the access token is missing, not valid or expired"
           },
           "403": {
             "content": {
@@ -4114,6 +4509,7 @@
           "PASSKEY_LIMIT_REACHED",
           "PERMISSION_DENIED",
           "RECENT_SIGN_IN_REQUIRED",
+          "SESSION_ENDED",
           "SIGN_IN_UNAVAILABLE",
           "TOKEN_EXPIRED",
           "UNAUTHENTICATED",
@@ -5299,6 +5695,7 @@
     },
     "/api/v1/me": {
       "get": {
+        "description": "An access token may outlive its account by up to 15 minutes: the account that is gone answers\n`SESSION_ENDED`, which sends the app to its sign-in screen.",
         "operationId": "get_me",
         "responses": {
           "200": {
@@ -5319,7 +5716,7 @@
                 }
               }
             },
-            "description": "The access token is missing, not valid or expired"
+            "description": "`SESSION_ENDED`: the account is gone, so the app signs in again; `UNAUTHENTICATED` or `TOKEN_EXPIRED`: the access token is missing, not valid or expired"
           },
           "403": {
             "content": {
@@ -5349,6 +5746,7 @@
         "x-error-codes": [
           "IDENTITY_UNAVAILABLE",
           "PERMISSION_DENIED",
+          "SESSION_ENDED",
           "TOKEN_EXPIRED",
           "UNAUTHENTICATED"
         ],
@@ -5442,6 +5840,416 @@
           "TOKEN_EXPIRED",
           "UNAUTHENTICATED",
           "VALIDATION_FAILED"
+        ],
+        "x-permission": "account:write",
+        "x-plan-feature": "none"
+      }
+    },
+    "/api/v1/me/consents": {
+      "get": {
+        "description": "The last accepted first, each with the text of its own version. `current` marks the version a\nperson must accept today; when none is, `GET /api/v1/me` answers `consentCurrent` false.",
+        "operationId": "list_consents",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuccessEnvelope_AcceptedConsents"
+                }
+              }
+            },
+            "description": "The versions the person accepted"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The access token is missing, not valid or expired"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The user's role or plan does not allow this"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`IDENTITY_UNAVAILABLE`: try again later"
+          }
+        },
+        "summary": "The consents the signed-in person gave.",
+        "tags": [
+          "identity"
+        ],
+        "x-error-codes": [
+          "IDENTITY_UNAVAILABLE",
+          "PERMISSION_DENIED",
+          "TOKEN_EXPIRED",
+          "UNAUTHENTICATED"
+        ],
+        "x-permission": "account:read",
+        "x-plan-feature": "none"
+      }
+    },
+    "/api/v1/me/passkeys": {
+      "get": {
+        "description": "The oldest first, at most 5.",
+        "operationId": "list_passkeys",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuccessEnvelope_Passkeys"
+                }
+              }
+            },
+            "description": "The person's passkeys"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The access token is missing, not valid or expired"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The user's role or plan does not allow this"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`IDENTITY_UNAVAILABLE`: try again later"
+          }
+        },
+        "summary": "The signed-in person's passkeys.",
+        "tags": [
+          "identity"
+        ],
+        "x-error-codes": [
+          "IDENTITY_UNAVAILABLE",
+          "PERMISSION_DENIED",
+          "TOKEN_EXPIRED",
+          "UNAUTHENTICATED"
+        ],
+        "x-permission": "account:read",
+        "x-plan-feature": "none"
+      }
+    },
+    "/api/v1/me/passkeys/{passkeyId}": {
+      "delete": {
+        "description": "It signs nobody in from then on, and no session ends. The session that asks must have started\nwithin the last 10 minutes, and must not have ended.",
+        "operationId": "remove_passkey",
+        "parameters": [
+          {
+            "description": "The passkey's id",
+            "in": "path",
+            "name": "passkeyId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuccessEnvelope_NoData"
+                }
+              }
+            },
+            "description": "The passkey is removed"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`SESSION_ENDED`: the session that asks has ended; `UNAUTHENTICATED` or `TOKEN_EXPIRED`: the access token is missing, not valid or expired"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`RECENT_SIGN_IN_REQUIRED`: the session started more than 10 minutes ago; `PERMISSION_DENIED`: the user's role does not allow this"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`PASSKEY_NOT_FOUND`: the person holds no passkey of that id"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`IDENTITY_UNAVAILABLE`: try again later"
+          }
+        },
+        "summary": "Removes one of the signed-in person's passkeys, their only one included.",
+        "tags": [
+          "identity"
+        ],
+        "x-error-codes": [
+          "IDENTITY_UNAVAILABLE",
+          "PASSKEY_NOT_FOUND",
+          "PERMISSION_DENIED",
+          "RECENT_SIGN_IN_REQUIRED",
+          "SESSION_ENDED",
+          "TOKEN_EXPIRED",
+          "UNAUTHENTICATED"
+        ],
+        "x-permission": "account:write",
+        "x-plan-feature": "none"
+      }
+    },
+    "/api/v1/me/sessions": {
+      "get": {
+        "description": "The last used first, at most 50: one per device that is signed in.",
+        "operationId": "list_sessions",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuccessEnvelope_Sessions"
+                }
+              }
+            },
+            "description": "The person's live sessions"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The access token is missing, not valid or expired"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The user's role or plan does not allow this"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`IDENTITY_UNAVAILABLE`: try again later"
+          }
+        },
+        "summary": "The signed-in person's live sessions.",
+        "tags": [
+          "identity"
+        ],
+        "x-error-codes": [
+          "IDENTITY_UNAVAILABLE",
+          "PERMISSION_DENIED",
+          "TOKEN_EXPIRED",
+          "UNAUTHENTICATED"
+        ],
+        "x-permission": "account:read",
+        "x-plan-feature": "none"
+      }
+    },
+    "/api/v1/me/sessions/end-others": {
+      "post": {
+        "description": "Those that the list leaves out, past its 50, are closed too.",
+        "operationId": "close_other_sessions",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuccessEnvelope_SessionsEnded"
+                }
+              }
+            },
+            "description": "How many sessions it closed"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`SESSION_ENDED`: the session that asks has ended; `UNAUTHENTICATED` or `TOKEN_EXPIRED`: the access token is missing, not valid or expired"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The user's role or plan does not allow this"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`IDENTITY_UNAVAILABLE`: try again later"
+          }
+        },
+        "summary": "Closes every live session of the signed-in person but the one that asks.",
+        "tags": [
+          "identity"
+        ],
+        "x-error-codes": [
+          "IDENTITY_UNAVAILABLE",
+          "PERMISSION_DENIED",
+          "SESSION_ENDED",
+          "TOKEN_EXPIRED",
+          "UNAUTHENTICATED"
+        ],
+        "x-permission": "account:write",
+        "x-plan-feature": "none"
+      }
+    },
+    "/api/v1/me/sessions/{sessionId}": {
+      "delete": {
+        "description": "Its refresh token is refused from then on. Its access token still reads until it expires,\nwithin 15 minutes.",
+        "operationId": "close_session",
+        "parameters": [
+          {
+            "description": "The session's id",
+            "in": "path",
+            "name": "sessionId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuccessEnvelope_NoData"
+                }
+              }
+            },
+            "description": "The session is closed"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`SESSION_ENDED`: the session that asks has ended; `UNAUTHENTICATED` or `TOKEN_EXPIRED`: the access token is missing, not valid or expired"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The user's role or plan does not allow this"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`SESSION_NOT_FOUND`: the person has no live session of that id"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`IDENTITY_UNAVAILABLE`: try again later"
+          }
+        },
+        "summary": "Closes one of the signed-in person's live sessions, the one that asks included.",
+        "tags": [
+          "identity"
+        ],
+        "x-error-codes": [
+          "IDENTITY_UNAVAILABLE",
+          "PERMISSION_DENIED",
+          "SESSION_ENDED",
+          "SESSION_NOT_FOUND",
+          "TOKEN_EXPIRED",
+          "UNAUTHENTICATED"
         ],
         "x-permission": "account:write",
         "x-plan-feature": "none"
@@ -6378,6 +7186,86 @@
           }
         },
         "summary": "Sets the currency the app shows amounts in.",
+        "tags": [
+          "settings"
+        ],
+        "x-error-codes": [
+          "PERMISSION_DENIED",
+          "SETTINGS_UNAVAILABLE",
+          "TOKEN_EXPIRED",
+          "UNAUTHENTICATED",
+          "VALIDATION_FAILED"
+        ],
+        "x-permission": "settings:write",
+        "x-plan-feature": "none"
+      }
+    },
+    "/api/v1/settings/home-period": {
+      "put": {
+        "operationId": "set_home_period",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SettingsHomePeriod"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuccessEnvelope_Settings"
+                }
+              }
+            },
+            "description": "The settings, with Home's period set"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The access token is missing, not valid or expired"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The user's role or plan does not allow this"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`VALIDATION_FAILED`: the period is not offered"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`SETTINGS_UNAVAILABLE`: try again later"
+          }
+        },
+        "summary": "Sets the period over which Home shows the change of the person's capital.",
         "tags": [
           "settings"
         ],

@@ -1,4 +1,5 @@
-//! The onboarding and settings routes (BAR-96 spec §3.4-3.7, §3.13; BAR-19 plan S10, S11), over
+//! The onboarding and settings routes (BAR-96 spec §3.4-3.7, §3.13; BAR-19 plan S10, S11; BAR-97
+//! spec §3.13), over
 //! the settings module's use cases on its fakes: each answers its shape in camelCase, a body
 //! that breaks a rule names every field it breaks at once, each of the module's codes answers
 //! its status, and each operation lists its codes.
@@ -6,7 +7,9 @@
 use std::sync::Arc;
 
 use barras_kernel::fixed_code::FixedCode;
-use barras_kernel::{Clock, Entitlements, FixedTokens, Institution, Principal, Role, UserId};
+use barras_kernel::{
+    Clock, Entitlements, FixedTokens, Institution, Principal, Role, SessionId, UserId,
+};
 use barras_settings::application::ListOptions;
 use barras_settings::domain::crypto::Crypto;
 use barras_settings::domain::expense_kind::ExpenseKind;
@@ -75,6 +78,7 @@ impl Fixture {
         let user = UserId::generate();
         let principal = Principal {
             user_id: user,
+            session_id: SessionId::parse("0193a5b8-7c2e-7d4f-8a1b-000000000001").unwrap(),
             role: Role::Trader,
             entitlements: Entitlements::lite(),
             expires_at: fakes.clock.now() + time::Duration::minutes(15),
@@ -137,6 +141,7 @@ fn use_cases(fakes: &Fakes) -> SettingsUseCases {
         get_settings: fakes.get_settings(),
         set_display_currency: fakes.set_display_currency(),
         set_language: fakes.set_language(),
+        set_home_period: fakes.set_home_period(),
         mark_tour_seen: fakes.mark_tour_seen(),
         list_options: ListOptions,
     }
@@ -759,6 +764,10 @@ async fn a_field_no_body_takes_is_a_malformed_request() {
             json!({ "currency": "USD" }),
         ),
         ("/api/v1/settings/language", json!({ "lang": "es" })),
+        (
+            "/api/v1/settings/home-period",
+            json!({ "period": "seven_days" }),
+        ),
     ] {
         let response = fixture.put(path, body).await;
         assert_error(&response, 400, "MALFORMED_REQUEST");
@@ -795,6 +804,11 @@ async fn every_route_that_reads_the_store_answers_unavailable_while_it_is_down()
             "PUT",
             "/api/v1/settings/language",
             Some(json!({ "language": "en" })),
+        ),
+        (
+            "PUT",
+            "/api/v1/settings/home-period",
+            Some(json!({ "homePeriod": "thirty_days" })),
         ),
         (
             "POST",
@@ -834,6 +848,7 @@ async fn a_new_person_s_settings_answer_the_default_currency_in_force() {
         json!({
             "displayCurrency": "USD",
             "language": null,
+            "homePeriod": "one_day",
             "toursSeen": [],
             "onboarding": { "lastStep": 0, "completedAt": null }
         })
@@ -879,6 +894,44 @@ async fn the_language_is_set_and_cleared_back_to_the_phone_s() {
     assert_eq!(cleared.status, 200);
     assert_eq!(cleared.json()["data"]["language"], Value::Null);
     assert_fields(&refused, &json!({ "language": [IS_NOT_ACCEPTED] }));
+}
+
+#[tokio::test]
+async fn each_period_of_home_is_set_and_null_or_absent_goes_back_to_one_day() {
+    let fixture = Fixture::new();
+
+    for code in ["seven_days", "thirty_days", "one_day"] {
+        let set = fixture
+            .put(
+                "/api/v1/settings/home-period",
+                json!({ "homePeriod": code }),
+            )
+            .await;
+        assert_eq!(set.status, 200);
+        assert_eq!(set.json()["data"]["homePeriod"], code);
+    }
+    for body in [json!({ "homePeriod": null }), json!({})] {
+        let set = fixture
+            .put(
+                "/api/v1/settings/home-period",
+                json!({ "homePeriod": "thirty_days" }),
+            )
+            .await;
+        assert_eq!(set.json()["data"]["homePeriod"], "thirty_days");
+        let cleared = fixture.put("/api/v1/settings/home-period", body).await;
+        assert_eq!(cleared.status, 200);
+        assert_eq!(cleared.json()["data"]["homePeriod"], "one_day");
+    }
+    let refused = fixture
+        .put(
+            "/api/v1/settings/home-period",
+            json!({ "homePeriod": "one_year" }),
+        )
+        .await;
+
+    assert_fields(&refused, &json!({ "homePeriod": [IS_NOT_ACCEPTED] }));
+    let settings = fixture.get("/api/v1/settings").await;
+    assert_eq!(settings.json()["data"]["homePeriod"], "one_day");
 }
 
 #[tokio::test]
@@ -970,6 +1023,7 @@ async fn the_options_answer_each_catalog_in_order() {
             ],
             "goals": ["control_spending", "save_for_goal", "grow_money", "get_out_of_debt"],
             "languages": ["es", "en"],
+            "homePeriods": ["one_day", "seven_days", "thirty_days"],
             "tours": ["home", "markets", "indicators", "news", "capital", "goals"]
         })
     );
@@ -1055,6 +1109,11 @@ fn every_route_lists_its_codes_and_documents_their_statuses() {
         ),
         ("/api/v1/settings/language", HttpMethod::Put, write.clone()),
         (
+            "/api/v1/settings/home-period",
+            HttpMethod::Put,
+            write.clone(),
+        ),
+        (
             "/api/v1/settings/tours-seen",
             HttpMethod::Post,
             write.clone(),
@@ -1091,6 +1150,7 @@ fn the_schemas_keep_the_names_of_the_spec_and_the_plan() {
         "Settings",
         "SettingsDisplayCurrency",
         "SettingsLanguage",
+        "SettingsHomePeriod",
         "SettingsTourSeen",
         "Options",
         "OptionCrypto",

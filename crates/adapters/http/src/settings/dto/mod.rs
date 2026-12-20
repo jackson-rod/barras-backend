@@ -8,6 +8,7 @@ mod budget_plan;
 mod display_currency;
 mod fixed_expenses;
 mod goals;
+mod home_period;
 mod income;
 mod institutions;
 mod language;
@@ -23,6 +24,7 @@ pub(super) use budget_plan::OnboardingBudgetPlan;
 pub(super) use display_currency::SettingsDisplayCurrency;
 pub(super) use fixed_expenses::OnboardingFixedExpenses;
 pub(super) use goals::OnboardingGoals;
+pub(super) use home_period::SettingsHomePeriod;
 pub(super) use income::OnboardingIncome;
 pub(super) use institutions::OnboardingInstitutions;
 pub(super) use language::SettingsLanguage;
@@ -38,6 +40,7 @@ use barras_kernel::Currency;
 use barras_kernel::fixed_code::FixedCode;
 use barras_settings::domain::picks::{Picks, PicksError};
 
+use crate::error::ApiError;
 use crate::extract::IS_NOT_VALID;
 use crate::refusals::Refusals;
 
@@ -58,6 +61,18 @@ impl Refusals {
             }
         }
     }
+}
+
+/// The one field of a setting's body, which `null` or left out sets back to its default:
+/// `Ok(None)` then; otherwise what `read` takes from it, or `VALIDATION_FAILED` at the key it
+/// refused. The display currency, the language and Home's period read their bodies through it.
+fn setting<T>(
+    field: Option<String>,
+    read: impl FnOnce(&mut Refusals, &String) -> Option<T>,
+) -> Result<Option<T>, ApiError> {
+    let mut refusals = Refusals::default();
+    let value = refusals.optional(field, read);
+    refusals.finish(value)
 }
 
 /// The codes of a list, in its order.

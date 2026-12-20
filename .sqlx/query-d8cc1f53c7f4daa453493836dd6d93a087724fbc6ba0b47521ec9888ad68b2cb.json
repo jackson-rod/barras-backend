@@ -1,16 +1,16 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id FROM barras.users WHERE id = $1 FOR NO KEY UPDATE",
+  "query": "SELECT email FROM barras.users WHERE id = $1 FOR NO KEY UPDATE",
   "describe": {
     "columns": [
       {
         "ordinal": 0,
-        "name": "id",
-        "type_info": "Uuid",
+        "name": "email",
+        "type_info": "Text",
         "origin": {
           "Table": {
             "table": "users",
-            "name": "id"
+            "name": "email"
           }
         }
       }
@@ -24,5 +24,5 @@
       false
     ]
   },
-  "hash": "ddba6f6cd8ba863fde0003350b08f4f629c8cae0837426c9c8d58910f9a82251"
+  "hash": "d8cc1f53c7f4daa453493836dd6d93a087724fbc6ba0b47521ec9888ad68b2cb"
 }

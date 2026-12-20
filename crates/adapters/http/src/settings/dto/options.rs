@@ -31,6 +31,8 @@ pub(crate) struct Options {
     goals: Vec<&'static str>,
     /// The languages the app speaks.
     languages: Vec<&'static str>,
+    /// The periods over which Home shows the change of the person's capital.
+    home_periods: Vec<&'static str>,
     /// The tours of the app.
     tours: Vec<&'static str>,
 }
@@ -125,6 +127,7 @@ impl From<application::Options> for Options {
                 .collect(),
             goals: codes(options.goals),
             languages: codes(options.languages),
+            home_periods: codes(options.home_periods),
             tours: codes(options.tours),
         }
     }

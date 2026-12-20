@@ -41,7 +41,7 @@ variable "smtp_url" {
 }
 
 variable "email_from" {
-  description = "API_EMAIL_FROM: the address the email codes are sent from, such as no-reply@<domain>"
+  description = "API_EMAIL_FROM: the address the emails are sent from, such as no-reply@<domain>"
   type        = string
 
   validation {

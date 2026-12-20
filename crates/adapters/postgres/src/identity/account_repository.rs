@@ -3,12 +3,12 @@
 
 use async_trait::async_trait;
 use barras_identity::domain::account::Account;
-use barras_identity::domain::consent::ConsentVersion;
-use barras_identity::domain::digests::TokenHash;
+use barras_identity::domain::consent::{AcceptedConsent, ConsentVersion};
 use barras_identity::domain::email_address::EmailAddress;
 use barras_identity::domain::errors::IdentityError;
 use barras_identity::domain::linking::{self, Linking};
 use barras_identity::domain::provider_identity::ProviderIdentity;
+use barras_identity::domain::session::NewSession;
 use barras_identity::ports::{AccountStore, SignedUpOrIn};
 use barras_kernel::{PersonName, PhoneNumber, Role, UserId};
 use sqlx::{PgConnection, PgPool, Postgres, Transaction};
@@ -21,6 +21,30 @@ use crate::Pools;
 
 /// The role of an account a sign-up creates.
 const NEW_USER_ROLE: Role = Role::Trader;
+
+/// A query on what `$user` accepted, its `$1`, beside `latest`, the consent every person must accept
+/// today: the one of the kind `$2` published last. The account and the list of its consents both
+/// say which one is current, and they say it from here, so that they never disagree. It is a macro
+/// because sqlx checks a query only when its text is made of literals.
+macro_rules! query_beside_latest_consent {
+    ($row:ident, $select:literal, $filter:literal, $user:expr) => {
+        sqlx::query_as!(
+            $row,
+            $select
+                + r#"
+           CROSS JOIN (
+               SELECT id FROM barras.consent_versions
+               WHERE kind = $2
+               ORDER BY published_at DESC
+               LIMIT 1
+           ) latest
+           "#
+                + $filter,
+            $user,
+            DATA_PROCESSING,
+        )
+    };
+}
 
 /// The accounts, each with the consents it accepted and the identities it signs in with.
 #[derive(Debug, Clone)]
@@ -42,31 +66,47 @@ impl AccountStore for AccountRepository {
         &self,
         email: &EmailAddress,
         consent: &ConsentVersion,
-        token: TokenHash,
+        session: NewSession,
         now: OffsetDateTime,
     ) -> Result<SignedUpOrIn, IdentityError> {
         let mut transaction = self.pool.begin().await.map_err(database)?;
         let consent = published(&mut transaction, consent).await?;
         let (user, new_user) = email_user(&mut transaction, email, now).await?;
-        open_session(transaction, user, new_user, consent, token, now).await
+        open_session(transaction, user, new_user, consent, session, now).await
     }
 
     async fn sign_in_with_provider(
         &self,
         identity: &ProviderIdentity,
         consent: &ConsentVersion,
-        token: TokenHash,
+        session: NewSession,
         now: OffsetDateTime,
     ) -> Result<SignedUpOrIn, IdentityError> {
         let mut transaction = self.pool.begin().await.map_err(database)?;
         let consent = published(&mut transaction, consent).await?;
         let (user, new_user) = provider_user(&mut transaction, identity, now).await?;
-        open_session(transaction, user, new_user, consent, token, now).await
+        open_session(transaction, user, new_user, consent, session, now).await
     }
 
     async fn me(&self, user: UserId) -> Result<Account, IdentityError> {
         let mut connection = self.pool.acquire().await.map_err(database)?;
-        read_account(&mut connection, user.as_uuid()).await
+        if let Some(account) = find_account(&mut connection, user.as_uuid()).await? {
+            return Ok(account);
+        }
+        // Only a read that found no account pays for this one. A person whose row is gone is sent
+        // to sign in again; a row without a consent is damaged, so it stays an outage (BAR-28 plan R4).
+        let exists = sqlx::query_scalar!(
+            r#"SELECT EXISTS (SELECT 1 FROM barras.users WHERE id = $1) AS "exists!""#,
+            user.as_uuid(),
+        )
+        .fetch_one(&mut *connection)
+        .await
+        .map_err(database)?;
+        if exists {
+            Err(StoreError::NoAccount.into())
+        } else {
+            Err(IdentityError::SessionEnded)
+        }
     }
 
     async fn set_details(
@@ -105,20 +145,37 @@ impl AccountStore for AccountRepository {
         transaction.commit().await.map_err(database)?;
         Ok(account)
     }
+
+    async fn consents(&self, user: UserId) -> Result<Vec<AcceptedConsent>, IdentityError> {
+        let rows = query_beside_latest_consent!(
+            AcceptedConsentRow,
+            r#"SELECT cv.name AS version, cv.text, uc.accepted_at,
+                  (cv.id = latest.id) AS "current!"
+           FROM barras.user_consents uc
+           JOIN barras.consent_versions cv ON cv.id = uc.consent_version_id"#,
+            r#"WHERE uc.user_id = $1 AND cv.kind = $2
+           ORDER BY uc.accepted_at DESC, cv.name"#,
+            user.as_uuid()
+        )
+        .fetch_all(&self.pool)
+        .await
+        .map_err(database)?;
+        rows.into_iter().map(AcceptedConsent::try_from).collect()
+    }
 }
 
-/// Records that `user` accepted `consent`, starts their session with `token` at `now`, and commits:
-/// how every sign-in ends, once it knows its user.
+/// Records that `user` accepted `consent`, starts their `session` at `now`, and commits: how every
+/// sign-in with a consent ends, once it knows its user.
 async fn open_session(
     mut transaction: Transaction<'_, Postgres>,
     user: Uuid,
     new_user: bool,
     consent: Uuid,
-    token: TokenHash,
+    session: NewSession,
     now: OffsetDateTime,
 ) -> Result<SignedUpOrIn, IdentityError> {
     record_acceptance(&mut transaction, user, consent, now).await?;
-    let session = start_session(&mut transaction, user, token, now).await?;
+    let session = start_session(&mut transaction, user, session, now).await?;
     let account = read_account(&mut transaction, user).await?;
     transaction.commit().await.map_err(database)?;
     Ok(SignedUpOrIn {
@@ -338,13 +395,24 @@ async fn record_acceptance(
     Ok(())
 }
 
-/// The account of `user`, with the newest version it accepted and whether that version is the
-/// one published last, read in one query so that the two never disagree.
+/// The account of `user`, which every caller but `me` holds to exist: one it lacks is an outage.
 pub(super) async fn read_account(
     connection: &mut PgConnection,
     user: Uuid,
 ) -> Result<Account, IdentityError> {
-    let row = sqlx::query_as!(
+    find_account(connection, user)
+        .await?
+        .ok_or_else(|| StoreError::NoAccount.into())
+}
+
+/// The account of `user`, with the newest version it accepted and whether that version is the
+/// one published last, read in one query so that the two never disagree. `None` when the user is
+/// gone, or has accepted no consent.
+async fn find_account(
+    connection: &mut PgConnection,
+    user: Uuid,
+) -> Result<Option<Account>, IdentityError> {
+    let row = query_beside_latest_consent!(
         AccountRow,
         r#"SELECT u.id, u.email, u.role, u.created_at, u.name, u.phone,
                   accepted.name AS "consent_version!",
@@ -357,21 +425,14 @@ pub(super) async fn read_account(
                WHERE uc.user_id = u.id AND cv.kind = $2
                ORDER BY cv.published_at DESC
                LIMIT 1
-           ) accepted
-           CROSS JOIN LATERAL (
-               SELECT id FROM barras.consent_versions
-               WHERE kind = $2
-               ORDER BY published_at DESC
-               LIMIT 1
-           ) latest
-           WHERE u.id = $1"#,
-        user,
-        DATA_PROCESSING,
+           ) accepted"#,
+        "WHERE u.id = $1",
+        user
     )
     .fetch_optional(connection)
     .await
     .map_err(database)?;
-    Account::try_from(row.ok_or(StoreError::NoAccount)?)
+    row.map(Account::try_from).transpose()
 }
 
 /// A row of `barras.users`, with the consent columns its read adds. It has no `Debug`, which
@@ -425,6 +486,42 @@ impl TryFrom<AccountRow> for Account {
                 .map(|phone| PhoneNumber::parse(&phone))
                 .transpose()
                 .map_err(|_| unreadable())?,
+        })
+    }
+}
+
+/// A row of `barras.user_consents`, with the name and the text of its version, and whether that
+/// version is the one published last.
+struct AcceptedConsentRow {
+    version: String,
+    text: String,
+    accepted_at: OffsetDateTime,
+    current: bool,
+}
+
+impl From<AcceptedConsent> for AcceptedConsentRow {
+    fn from(consent: AcceptedConsent) -> Self {
+        Self {
+            version: consent.version.as_str().to_owned(),
+            text: consent.text,
+            accepted_at: consent.accepted_at,
+            current: consent.current,
+        }
+    }
+}
+
+impl TryFrom<AcceptedConsentRow> for AcceptedConsent {
+    type Error = IdentityError;
+
+    fn try_from(row: AcceptedConsentRow) -> Result<Self, Self::Error> {
+        let unreadable = |_| StoreError::Unreadable {
+            table: "consent_versions",
+        };
+        Ok(Self {
+            version: ConsentVersion::parse(&row.version).map_err(unreadable)?,
+            text: row.text,
+            accepted_at: row.accepted_at,
+            current: row.current,
         })
     }
 }
@@ -491,5 +588,37 @@ mod tests {
                 Some("a row of barras.users cannot be read")
             );
         }
+    }
+
+    fn accepted() -> AcceptedConsent {
+        AcceptedConsent {
+            version: ConsentVersion::parse("draft-1").unwrap(),
+            text: "Autorizo a Barras.".to_owned(),
+            accepted_at: OffsetDateTime::from_unix_timestamp(1_800_000_000).unwrap(),
+            current: true,
+        }
+    }
+
+    #[test]
+    fn an_accepted_consent_round_trips_through_its_row() {
+        let row = AcceptedConsentRow::from(accepted());
+        assert_eq!(row.version, "draft-1");
+        assert_eq!(row.text, "Autorizo a Barras.");
+        assert_eq!(AcceptedConsent::try_from(row).unwrap(), accepted());
+    }
+
+    #[test]
+    fn an_accepted_consent_whose_version_has_no_readable_name_is_unreadable() {
+        let row = AcceptedConsentRow {
+            version: "Draft 1".to_owned(),
+            ..AcceptedConsentRow::from(accepted())
+        };
+        let error = AcceptedConsent::try_from(row).unwrap_err();
+        assert_eq!(error.code(), "IDENTITY_UNAVAILABLE");
+        let cause = std::error::Error::source(&error).map(ToString::to_string);
+        assert_eq!(
+            cause.as_deref(),
+            Some("a row of barras.consent_versions cannot be read")
+        );
     }
 }

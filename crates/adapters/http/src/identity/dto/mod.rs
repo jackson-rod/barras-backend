@@ -5,14 +5,18 @@
 mod accept_consent;
 mod ceremony_started;
 mod consent;
+mod consents;
 mod me;
 mod nonce;
 mod passkey_registered;
 mod passkey_sign_in;
+mod passkeys;
 mod provider_sign_in;
 mod refresh_token;
 mod register_passkey;
 mod request_code;
+mod sessions;
+mod sessions_ended;
 mod signed_in;
 mod verify_code;
 mod webauthn;
@@ -20,16 +24,22 @@ mod webauthn;
 pub(super) use accept_consent::AcceptConsentBody;
 pub(super) use ceremony_started::CeremonyStarted;
 pub(super) use consent::Consent;
+pub(super) use consents::AcceptedConsents;
 pub(super) use me::Me;
 pub(super) use nonce::IssuedNonce;
 pub(super) use passkey_registered::PasskeyRegistered;
 pub(super) use passkey_sign_in::PasskeySignInBody;
+pub(super) use passkeys::Passkeys;
 pub(super) use provider_sign_in::ProviderSignInBody;
 pub(super) use refresh_token::RefreshTokenBody;
 pub(super) use register_passkey::RegisterPasskeyBody;
 pub(super) use request_code::RequestEmailCodeBody;
+pub(super) use sessions::Sessions;
+pub(super) use sessions_ended::SessionsEnded;
 pub(super) use signed_in::SignedIn;
 pub(super) use verify_code::VerifyEmailCodeBody;
+
+use barras_identity::domain::device_name::DeviceName;
 
 use crate::error::{ApiError, FieldErrors};
 use crate::extract::IS_NOT_VALID;
@@ -52,6 +62,13 @@ fn field<T, E>(key: &str, value: &str, parse: fn(&str) -> Result<T, E>) -> Resul
             vec![IS_NOT_VALID.to_owned()],
         )]))
     })
+}
+
+/// The `deviceName` of a body as its domain type: none when it is `null` or left out.
+fn device_name(value: Option<&str>) -> Result<Option<DeviceName>, ApiError> {
+    value
+        .map(|name| field("deviceName", name, DeviceName::parse))
+        .transpose()
 }
 
 #[cfg(test)]

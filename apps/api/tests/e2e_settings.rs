@@ -19,8 +19,8 @@ use barras_adapter_redis::{Valkey, ValkeyUrl};
 use barras_api::{Dependencies, IdentityCrypto, IdentityPorts, SettingsPorts, build_app};
 use barras_identity::domain::email_address::EmailAddress;
 use barras_identity::domain::provider::Provider;
-use barras_identity::testing::FakeMailer;
-use barras_kernel::{Entitlements, FixedClock, FixedTokens, Principal, Role, UserId};
+use barras_identity::testing::{FakeMailer, FakeSecurityEvents};
+use barras_kernel::{Entitlements, FixedClock, FixedTokens, Principal, Role, SessionId, UserId};
 use barras_testkit::{PostgresContainer, ValkeyContainer};
 use serde_json::{Value, json};
 use time::{Duration, OffsetDateTime};
@@ -110,6 +110,7 @@ impl App {
             &valkey_client,
             crypto,
             Arc::clone(&mailer) as _,
+            Arc::new(FakeSecurityEvents::default()),
             Arc::clone(&clock) as _,
         )
         .unwrap();
@@ -299,6 +300,7 @@ async fn a_person_saves_each_step_resumes_and_completes_the_onboarding() {
         json!({
             "displayCurrency": "COP",
             "language": null,
+            "homePeriod": "one_day",
             "toursSeen": [],
             "onboarding": progress
         })
@@ -355,6 +357,15 @@ async fn each_setting_s_write_leaves_the_others_as_they_were() {
         )
         .await;
     assert_eq!(language.status, 200, "{}", language.json());
+    let period = app
+        .send(
+            "PUT",
+            "/settings/home-period",
+            &token,
+            Some(json!({ "homePeriod": "thirty_days" })),
+        )
+        .await;
+    assert_eq!(period.status, 200, "{}", period.json());
     for currency in ["COP", "USD", "EUR", "VES"] {
         let set = app
             .send(
@@ -368,9 +379,10 @@ async fn each_setting_s_write_leaves_the_others_as_they_were() {
         assert_eq!(
             (
                 &set.json()["data"]["displayCurrency"],
-                &set.json()["data"]["language"]
+                &set.json()["data"]["language"],
+                &set.json()["data"]["homePeriod"]
             ),
-            (&json!(currency), &json!("en"))
+            (&json!(currency), &json!("en"), &json!("thirty_days"))
         );
     }
     let tour = app
@@ -397,6 +409,21 @@ async fn each_setting_s_write_leaves_the_others_as_they_were() {
         json!({
             "displayCurrency": "USD",
             "language": "en",
+            "homePeriod": "thirty_days",
+            "toursSeen": ["home"],
+            "onboarding": { "lastStep": 0, "completedAt": null }
+        })
+    );
+    let period_cleared = app
+        .send("PUT", "/settings/home-period", &token, Some(json!({})))
+        .await;
+    assert_eq!(period_cleared.status, 200, "{}", period_cleared.json());
+    assert_eq!(
+        app.get("/settings", &token).await,
+        json!({
+            "displayCurrency": "USD",
+            "language": "en",
+            "homePeriod": "one_day",
             "toursSeen": ["home"],
             "onboarding": { "lastStep": 0, "completedAt": null }
         })
@@ -404,7 +431,7 @@ async fn each_setting_s_write_leaves_the_others_as_they_were() {
 }
 
 // One refusal per route that takes a body, each keyed at its field, through the real app: an
-// unknown currency, language or code answers 422, never a 503 from a table that lacks it.
+// unknown currency, language, period or code answers 422, never a 503 from a table that lacks it.
 #[tokio::test]
 async fn each_route_with_a_body_answers_422_at_the_field_it_refuses() {
     let app = App::start().await;
@@ -465,6 +492,12 @@ async fn each_route_with_a_body_answers_422_at_the_field_it_refuses() {
             "/settings/language",
             json!({ "language": "fr" }),
             json!({ "language": [IS_NOT_ACCEPTED] }),
+        ),
+        (
+            "PUT",
+            "/settings/home-period",
+            json!({ "homePeriod": "one_year" }),
+            json!({ "homePeriod": [IS_NOT_ACCEPTED] }),
         ),
         (
             "POST",
@@ -546,6 +579,7 @@ fn offline_app() -> TestClient {
     let now = OffsetDateTime::now_utc();
     let principal = Principal {
         user_id: UserId::generate(),
+        session_id: SessionId::parse("0193a5b8-7c2e-7d4f-8a1b-000000000001").unwrap(),
         role: Role::Trader,
         entitlements: Entitlements::lite(),
         expires_at: now + Duration::minutes(15),
@@ -574,6 +608,10 @@ async fn the_options_answer_on_the_offline_app() {
     assert_eq!(data["currencies"], json!(["COP", "USD", "EUR", "VES"]));
     assert_eq!(data["defaultDisplayCurrency"], "USD");
     assert_eq!(data["languages"], json!(["es", "en"]));
+    assert_eq!(
+        data["homePeriods"],
+        json!(["one_day", "seven_days", "thirty_days"])
+    );
     assert_error(&settings, 503, "SETTINGS_UNAVAILABLE");
 }
 
@@ -595,6 +633,7 @@ async fn every_route_answers_401_without_a_token() {
         ("GET", "/settings"),
         ("PUT", "/settings/display-currency"),
         ("PUT", "/settings/language"),
+        ("PUT", "/settings/home-period"),
         ("POST", "/settings/tours-seen"),
         ("GET", "/options"),
     ] {

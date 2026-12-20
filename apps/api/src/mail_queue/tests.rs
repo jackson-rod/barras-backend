@@ -3,16 +3,17 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use barras_identity::domain::code::Code;
-use barras_identity::domain::code_email::CodeEmail;
 use barras_identity::domain::email_address::EmailAddress;
-use barras_identity::ports::CodeMailer;
+use barras_identity::domain::identity_email::IdentityEmail;
+use barras_identity::ports::IdentityMailer;
 use barras_kernel::AppError;
+use time::OffsetDateTime;
 use tokio::sync::Semaphore;
 use tokio::sync::mpsc::error::TryRecvError;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use tokio::time::timeout;
 
-use super::{DeliverCodeEmail, MailWorker, QueuedCodeMailer, queue};
+use super::{DeliverEmail, MailWorker, QueuedMailer, queue};
 use crate::tests::support::{logged, settle};
 
 const PATIENCE: Duration = Duration::from_secs(5);
@@ -21,14 +22,14 @@ const CODE: &str = "246810";
 /// A mail server that tells each delivery as it starts, waits at its gate, then answers by the
 /// address: `fail@` fails with `PROVIDER_REJECTED`, `panic@` panics, any other is delivered.
 struct FakeServer {
-    started: UnboundedSender<CodeEmail>,
+    started: UnboundedSender<IdentityEmail>,
     gate: Arc<Semaphore>,
     in_flight: Arc<()>,
 }
 
 #[async_trait]
-impl DeliverCodeEmail for FakeServer {
-    async fn deliver(&self, email: CodeEmail) -> Result<(), &'static str> {
+impl DeliverEmail for FakeServer {
+    async fn deliver(&self, email: IdentityEmail) -> Result<(), &'static str> {
         let _in_flight = Arc::clone(&self.in_flight);
         let address = email.to().as_str().to_owned();
         self.started.send(email).unwrap();
@@ -45,9 +46,9 @@ impl DeliverCodeEmail for FakeServer {
 
 /// A worker over a fake server whose gate lets `passes` deliveries finish.
 struct Harness {
-    mailer: QueuedCodeMailer,
+    mailer: QueuedMailer,
     worker: MailWorker,
-    started: UnboundedReceiver<CodeEmail>,
+    started: UnboundedReceiver<IdentityEmail>,
     gate: Arc<Semaphore>,
     in_flight: Arc<()>,
 }
@@ -72,13 +73,17 @@ impl Harness {
         }
     }
 
-    fn queue(&self, address: &str) -> CodeEmail {
+    fn queue(&self, address: &str) -> IdentityEmail {
         let email = email(address);
-        self.mailer.reserve().unwrap().fill(email.clone());
+        self.fill(email.clone());
         email
     }
 
-    async fn next_start(&mut self) -> CodeEmail {
+    fn fill(&self, email: IdentityEmail) {
+        self.mailer.reserve().unwrap().fill(email);
+    }
+
+    async fn next_start(&mut self) -> IdentityEmail {
         timeout(PATIENCE, self.started.recv())
             .await
             .unwrap()
@@ -86,8 +91,8 @@ impl Harness {
     }
 }
 
-fn email(address: &str) -> CodeEmail {
-    CodeEmail::new(
+fn email(address: &str) -> IdentityEmail {
+    IdentityEmail::code(
         EmailAddress::parse(address).unwrap(),
         &Code::parse(CODE).unwrap(),
     )
@@ -175,10 +180,33 @@ async fn a_failure_is_logged_by_its_code_alone_and_the_next_email_still_goes() {
     assert_eq!(next.to().as_str(), "persona@barras.example");
     assert_eq!(lines.len(), 1, "{text}");
     assert_eq!(lines[0]["level"], "ERROR", "{text}");
-    assert_eq!(lines[0]["fields"]["message"], "a code email was not sent");
+    assert_eq!(lines[0]["fields"]["message"], "an email was not sent");
+    assert_eq!(lines[0]["fields"]["email"], "sign_in_code");
     assert_eq!(lines[0]["fields"]["code"], "PROVIDER_REJECTED");
     assert!(!text.contains("fail@"), "{text}");
     assert!(!text.contains(CODE), "{text}");
+    harness.worker.stop().await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_failure_is_logged_with_the_kind_of_its_own_email() {
+    let mut harness = Harness::start(Semaphore::MAX_PERMITS);
+    let ((), text, lines) = logged(async {
+        let address = EmailAddress::parse("fail@barras.example").unwrap();
+        harness.fill(IdentityEmail::passkey_added(
+            address,
+            OffsetDateTime::UNIX_EPOCH,
+        ));
+        harness.next_start().await;
+        settle().await;
+    })
+    .await;
+
+    assert_eq!(lines.len(), 1, "{text}");
+    assert_eq!(lines[0]["fields"]["message"], "an email was not sent");
+    assert_eq!(lines[0]["fields"]["email"], "passkey_added");
+    assert_eq!(lines[0]["fields"]["code"], "PROVIDER_REJECTED");
+    assert!(!text.contains("fail@"), "{text}");
     harness.worker.stop().await;
 }
 
@@ -198,7 +226,7 @@ async fn a_send_that_panics_is_logged_and_the_worker_goes_on() {
     assert_eq!(lines[0]["level"], "ERROR", "{text}");
     assert_eq!(
         lines[0]["fields"]["message"],
-        "a code email's send ended in a panic"
+        "an email's send ended in a panic"
     );
     assert!(!text.contains("panic@"), "{text}");
     harness.worker.stop().await;

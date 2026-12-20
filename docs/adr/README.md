@@ -51,7 +51,7 @@ When something is not covered: if the decision for an area does not exist, stop 
 | [0041](0041-passkeys-on-webauthn-rs.md) | Passkeys on webauthn-rs | Accepted |
 | [0042](0042-fixed-codes-for-the-lists-a-person-picks-from.md) | Fixed codes for the lists a person picks from | Proposed |
 | [0043](0043-valuation-conversion-and-rounding-of-money.md) | Valuation, conversion and rounding of money | Accepted |
-| [0044](0044-push-notifications-through-expo.md) | Push notifications through Expo's service | Proposed |
-| [0045](0045-deleting-an-account-and-what-is-kept.md) | Deleting an account, and what is kept | Proposed |
-| [0046](0046-security-events-in-logs-and-metrics.md) | Security events in the logs and the metrics | Proposed |
-| [0047](0047-security-writes-check-their-session.md) | The writes on an account's security check their session | Proposed |
+| [0044](0044-push-notifications-through-expo.md) | Push notifications through Expo's service | Accepted |
+| [0045](0045-deleting-an-account-and-what-is-kept.md) | Deleting an account, and what is kept | Accepted |
+| [0046](0046-security-events-in-logs-and-metrics.md) | Security events in the logs and the metrics | Accepted |
+| [0047](0047-security-writes-check-their-session.md) | The writes on an account's security check their session | Accepted |

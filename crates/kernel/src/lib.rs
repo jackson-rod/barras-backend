@@ -30,7 +30,7 @@ pub use clock::{BOGOTA, Clock, SystemClock, bogota_date, bogota_midnight};
 pub use currency::Currency;
 pub use entitlements::{Entitlements, Feature, Plan};
 pub use error::{AppError, ErrorKind, KernelError};
-pub use id::{UserId, parse_canonical as parse_uuid};
+pub use id::{SessionId, UserId, parse_canonical as parse_uuid};
 pub use institution::Institution;
 pub use institution_group::InstitutionGroup;
 pub use money::{Money, round_money};

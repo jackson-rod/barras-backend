@@ -7,6 +7,7 @@ use async_trait::async_trait;
 use barras_kernel::fixed_code::{self, FixedCode};
 use barras_kernel::{Currency, UserId};
 use barras_settings::domain::errors::SettingsError;
+use barras_settings::domain::home_period::HomePeriod;
 use barras_settings::domain::language::Language;
 use barras_settings::domain::progress::Progress;
 use barras_settings::domain::settings::Settings;
@@ -21,7 +22,7 @@ use crate::Pools;
 /// The table the repository holds, as its unreadable rows name it.
 const TABLE: &str = "user_settings";
 
-/// Each person's display currency, language, tours seen and place in onboarding.
+/// Each person's display currency, language, Home's period, tours seen and place in onboarding.
 #[derive(Debug, Clone)]
 pub struct SettingsRepository {
     pool: PgPool,
@@ -40,8 +41,8 @@ impl SettingsStore for SettingsRepository {
     async fn read(&self, user: UserId) -> Result<Settings, SettingsError> {
         let row = sqlx::query_as!(
             SettingsRow,
-            "SELECT display_currency, language, onboarding_last_step, onboarding_completed_at,
-                    tours_seen
+            "SELECT display_currency, language, home_period, onboarding_last_step,
+                    onboarding_completed_at, tours_seen
              FROM barras.user_settings
              WHERE user_id = $1",
             user.as_uuid(),
@@ -65,7 +66,7 @@ impl SettingsStore for SettingsRepository {
              VALUES ($1, $2, $3, $3)
              ON CONFLICT (user_id) DO UPDATE
              SET display_currency = excluded.display_currency, updated_at = excluded.updated_at
-             RETURNING s.display_currency, s.language, s.onboarding_last_step,
+             RETURNING s.display_currency, s.language, s.home_period, s.onboarding_last_step,
                        s.onboarding_completed_at, s.tours_seen",
             user.as_uuid(),
             currency.as_ref().map(Currency::as_str),
@@ -90,10 +91,35 @@ impl SettingsStore for SettingsRepository {
              VALUES ($1, $2, $3, $3)
              ON CONFLICT (user_id) DO UPDATE
              SET language = excluded.language, updated_at = excluded.updated_at
-             RETURNING s.display_currency, s.language, s.onboarding_last_step,
+             RETURNING s.display_currency, s.language, s.home_period, s.onboarding_last_step,
                        s.onboarding_completed_at, s.tours_seen",
             user.as_uuid(),
             language.map(Language::code),
+            now,
+        )
+        .fetch_one(&self.pool)
+        .await
+        .map_err(database)?;
+        Settings::try_from(row)
+    }
+
+    async fn set_home_period(
+        &self,
+        user: UserId,
+        period: Option<HomePeriod>,
+        now: OffsetDateTime,
+    ) -> Result<Settings, SettingsError> {
+        // `None` writes null, which leaves Home on its default period.
+        let row = sqlx::query_as!(
+            SettingsRow,
+            "INSERT INTO barras.user_settings AS s (user_id, home_period, created_at, updated_at)
+             VALUES ($1, $2, $3, $3)
+             ON CONFLICT (user_id) DO UPDATE
+             SET home_period = excluded.home_period, updated_at = excluded.updated_at
+             RETURNING s.display_currency, s.language, s.home_period, s.onboarding_last_step,
+                       s.onboarding_completed_at, s.tours_seen",
+            user.as_uuid(),
+            period.map(HomePeriod::code),
             now,
         )
         .fetch_one(&self.pool)
@@ -132,6 +158,7 @@ impl SettingsStore for SettingsRepository {
 struct SettingsRow {
     display_currency: Option<String>,
     language: Option<String>,
+    home_period: Option<String>,
     onboarding_last_step: i16,
     onboarding_completed_at: Option<OffsetDateTime>,
     tours_seen: Vec<String>,
@@ -144,6 +171,7 @@ impl From<Settings> for SettingsRow {
                 .display_currency
                 .map(|currency| currency.as_str().to_owned()),
             language: settings.language.map(|language| language.code().to_owned()),
+            home_period: settings.home_period.map(|period| period.code().to_owned()),
             onboarding_last_step: i16::from(settings.progress.last_step()),
             onboarding_completed_at: settings.progress.completed_at(),
             tours_seen: settings
@@ -177,6 +205,12 @@ impl TryFrom<SettingsRow> for Settings {
                 .map(fixed_code::read::<Language>)
                 .transpose()
                 .map_err(|_| unreadable())?,
+            home_period: row
+                .home_period
+                .as_deref()
+                .map(fixed_code::read::<HomePeriod>)
+                .transpose()
+                .map_err(|_| unreadable())?,
             tours_seen: row
                 .tours_seen
                 .iter()
@@ -205,6 +239,7 @@ mod tests {
         Settings {
             display_currency: Some(Currency::EUR),
             language: Some(Language::En),
+            home_period: Some(HomePeriod::ThirtyDays),
             tours_seen: vec![Tour::Markets, Tour::Home],
             progress: completed(),
         }
@@ -215,6 +250,7 @@ mod tests {
         let row = SettingsRow::from(every_setting());
         assert_eq!(row.display_currency.as_deref(), Some("EUR"));
         assert_eq!(row.language.as_deref(), Some("en"));
+        assert_eq!(row.home_period.as_deref(), Some("thirty_days"));
         assert_eq!(row.onboarding_last_step, 7);
         assert_eq!(row.onboarding_completed_at, completed().completed_at());
         assert_eq!(row.tours_seen, ["markets", "home"]);
@@ -225,8 +261,12 @@ mod tests {
     fn the_settings_of_a_new_person_round_trip_through_a_row_of_nulls() {
         let row = SettingsRow::from(Settings::new_person());
         assert_eq!(
-            (row.display_currency.as_deref(), row.language.as_deref()),
-            (None, None)
+            (
+                row.display_currency.as_deref(),
+                row.language.as_deref(),
+                row.home_period.as_deref()
+            ),
+            (None, None, None)
         );
         assert_eq!(row.onboarding_last_step, 0);
         assert_eq!(row.onboarding_completed_at, None);
@@ -244,6 +284,10 @@ mod tests {
             },
             Settings {
                 language: Some(Language::Es),
+                ..new_person()
+            },
+            Settings {
+                home_period: Some(HomePeriod::SevenDays),
                 ..new_person()
             },
             Settings {
@@ -280,9 +324,10 @@ mod tests {
 
     #[test]
     fn a_row_with_a_value_its_type_refuses_is_unreadable() {
-        let broken: [fn(&mut SettingsRow); 8] = [
+        let broken: [fn(&mut SettingsRow); 9] = [
             |row| row.display_currency = Some("eur".to_owned()),
             |row| row.language = Some("fr".to_owned()),
+            |row| row.home_period = Some("one_year".to_owned()),
             |row| row.tours_seen = vec!["home".to_owned(), "shop".to_owned()],
             |row| row.tours_seen = vec!["Home".to_owned()],
             |row| row.onboarding_last_step = 8,

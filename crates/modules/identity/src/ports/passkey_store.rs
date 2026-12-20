@@ -4,11 +4,13 @@ use async_trait::async_trait;
 use barras_kernel::UserId;
 use time::OffsetDateTime;
 
-use crate::domain::digests::TokenHash;
+use crate::domain::device_name::DeviceName;
 use crate::domain::errors::IdentityError;
 use crate::domain::passkey::{
-    CredentialId, NewPasskey, PasskeyRecord, RegisteredPasskey, RegistrationContext, StoredPasskey,
+    CredentialId, HeldPasskey, NewPasskey, PasskeyId, PasskeyRecord, Registration,
+    RegistrationContext, StoredPasskey,
 };
+use crate::domain::session::{Asker, NewSession, SessionLifetimes};
 use crate::ports::SignedUpOrIn;
 
 /// The passkeys and the users who hold them. Down, each method answers
@@ -26,21 +28,39 @@ pub trait PasskeyStore: Send + Sync {
     async fn find(&self, credential: &CredentialId)
     -> Result<Option<StoredPasskey>, IdentityError>;
 
-    /// In one step that either happens whole or not at all (BAR-95 plan R2, Q1): holds `passkey`
-    /// for `user` unless `passkey::check_limit` refuses the passkeys the user holds,
-    /// `IdentityError::PasskeyLimitReached`, or any user holds its credential id,
-    /// `IdentityError::PasskeyAlreadyRegistered`.
+    /// The passkeys `user` holds, the oldest first, then by id.
+    async fn held(&self, user: UserId) -> Result<Vec<HeldPasskey>, IdentityError>;
+
+    /// In one step that either happens whole or not at all (BAR-95 plan R2, Q1; BAR-28 plan R1):
+    /// holds `passkey` for the person of `asker`, under `device_name`. It refuses, in this order,
+    /// `IdentityError::SessionEnded` unless `asker` is a live session of that person at `now`,
+    /// `IdentityError::PasskeyLimitReached` when `passkey::check_limit` refuses the passkeys they
+    /// hold, and `IdentityError::PasskeyAlreadyRegistered` when anyone holds its credential id.
     async fn register(
         &self,
-        user: UserId,
+        asker: Asker,
         passkey: &NewPasskey,
+        device_name: Option<&DeviceName>,
         now: OffsetDateTime,
-    ) -> Result<RegisteredPasskey, IdentityError>;
+        lifetimes: SessionLifetimes,
+    ) -> Result<Registration, IdentityError>;
+
+    /// In one step that either happens whole or not at all (BAR-28 plan R1): deletes `passkey`,
+    /// which from then on signs nobody in. It refuses, in this order, `IdentityError::SessionEnded`
+    /// unless `asker` is a live session of its person at `now`, and
+    /// `IdentityError::PasskeyNotFound` unless that person holds `passkey`.
+    async fn remove(
+        &self,
+        asker: Asker,
+        passkey: PasskeyId,
+        now: OffsetDateTime,
+        lifetimes: SessionLifetimes,
+    ) -> Result<(), IdentityError>;
 
     /// In one step that either happens whole or not at all (BAR-95 plan R2, R6): replaces the
-    /// passkey's record with `record` when there is one, starts a session of its user whose first
-    /// refresh token is `token`, and reads their account. It records no acceptance of the
-    /// consent, so it answers `new_user` false and the account's consent as it stands.
+    /// passkey's record with `record` when there is one, starts `session` for its user, and reads
+    /// their account. It records no acceptance of the consent, so it answers `new_user` false and
+    /// the account's consent as it stands.
     ///
     /// It refuses `IdentityError::PasskeyInvalid`, and does nothing, unless the store still holds
     /// `passkey` as it was read: for its user and with its record. So a sign-in that read it
@@ -50,7 +70,7 @@ pub trait PasskeyStore: Send + Sync {
         &self,
         passkey: &StoredPasskey,
         record: Option<&PasskeyRecord>,
-        token: TokenHash,
+        session: NewSession,
         now: OffsetDateTime,
     ) -> Result<SignedUpOrIn, IdentityError>;
 }

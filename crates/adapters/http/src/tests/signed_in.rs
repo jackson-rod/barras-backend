@@ -12,7 +12,7 @@ use axum::extract::State;
 use axum::http::{Request, StatusCode};
 use barras_kernel::{
     AccessTokenVerifier, AuthError, Clock, Entitlements, Feature, FixedClock, FixedTokens,
-    Permission, Plan, Principal, Role, UserId,
+    Permission, Plan, Principal, Role, SessionId, UserId,
 };
 use garde::Validate;
 use serde::{Deserialize, Serialize};
@@ -203,6 +203,7 @@ fn routes(runs: Arc<AtomicUsize>) -> ApiRouter {
 fn trader(user_id: UserId, entitlements: Entitlements) -> Principal {
     Principal {
         user_id,
+        session_id: SessionId::parse("0193a5b8-7c2e-7d4f-8a1b-000000000001").unwrap(),
         role: Role::Trader,
         entitlements,
         expires_at: start() + LIFETIME,
