@@ -38,7 +38,7 @@ use barras_identity::domain::passkey::{
 use barras_identity::domain::provider::Provider;
 use barras_identity::domain::provider_identity::ProviderIdentity;
 use barras_identity::domain::refresh_token::RefreshToken;
-use barras_identity::domain::session::{NewSession, SessionLifetimes};
+use barras_identity::domain::session::{Asker, LiveSession, NewSession, SessionLifetimes};
 use barras_identity::domain::sign_in::IssuedToken;
 use barras_identity::ports::{
     AccessTokenIssuer, AccountStore, Attempt, CeremonyStore, CodeChallenges, CodeMailer,
@@ -337,6 +337,34 @@ impl SessionStore for Unwired {
     }
 
     async fn end(&self, _token: TokenHash, _now: OffsetDateTime) -> Result<(), IdentityError> {
+        Err(store_unavailable())
+    }
+
+    async fn live(
+        &self,
+        _user: UserId,
+        _now: OffsetDateTime,
+        _lifetimes: SessionLifetimes,
+    ) -> Result<Vec<LiveSession>, IdentityError> {
+        Err(store_unavailable())
+    }
+
+    async fn close(
+        &self,
+        _asker: Asker,
+        _session: SessionId,
+        _now: OffsetDateTime,
+        _lifetimes: SessionLifetimes,
+    ) -> Result<(), IdentityError> {
+        Err(store_unavailable())
+    }
+
+    async fn close_others(
+        &self,
+        _asker: Asker,
+        _now: OffsetDateTime,
+        _lifetimes: SessionLifetimes,
+    ) -> Result<u64, IdentityError> {
         Err(store_unavailable())
     }
 }

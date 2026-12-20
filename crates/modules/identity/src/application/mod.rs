@@ -2,9 +2,12 @@
 //! fields, so that the composition root builds it with a struct literal.
 
 mod accept_consent;
+mod close_other_sessions;
+mod close_session;
 mod get_consent;
 mod get_me;
 mod issue_nonce;
+mod list_sessions;
 mod refresh_session;
 mod register_passkey;
 mod request_email_code;
@@ -17,9 +20,12 @@ mod start_passkey_sign_in;
 mod verify_email_code;
 
 pub use accept_consent::{AcceptConsent, AcceptConsentInput};
+pub use close_other_sessions::CloseOtherSessions;
+pub use close_session::CloseSession;
 pub use get_consent::GetConsent;
 pub use get_me::GetMe;
 pub use issue_nonce::IssueNonce;
+pub use list_sessions::{ListSessions, ListedSession};
 pub use refresh_session::RefreshSession;
 pub use register_passkey::{RegisterPasskey, RegisterPasskeyInput};
 pub use request_email_code::{RequestEmailCode, RequestEmailCodeInput};

@@ -1,7 +1,8 @@
 //! What identity keeps in Postgres, against a real one in a container of each test's own: the
 //! consent published last, a sign-up or sign-in with its first session, by an email code or by a
 //! provider's identity, linked or created; an account and its consent, and the rotation of refresh
-//! tokens, with its grace, its reuse and its ends; the passkeys, registered up to their limit and
+//! tokens, with its grace, its reuse and its ends; the list of a person's sessions and the closing
+//! of them from a live one; the passkeys, registered up to their limit and
 //! signed in with; each step whole, under two callers at once too; every failure the one code of
 //! an outage; and the use cases run over the repositories, from a code sent to a session signed
 //! out.
@@ -29,12 +30,14 @@ use barras_identity::domain::passkey::{
 };
 use barras_identity::domain::provider::Provider;
 use barras_identity::domain::provider_identity::ProviderIdentity;
-use barras_identity::domain::session::{NewSession, SessionLifetimes};
+use barras_identity::domain::session::{
+    Asker, LISTED_SESSIONS, LiveSession, NewSession, Session, SessionLifetimes,
+};
 use barras_identity::ports::{
     AccountStore, ConsentCatalog, PasskeyStore, SessionStore, SignedUpOrIn,
 };
 use barras_identity::testing::{Fakes, PEER, unnamed};
-use barras_kernel::{AppError, PersonName, PhoneNumber, Role, UserId};
+use barras_kernel::{AppError, PersonName, PhoneNumber, Role, SessionId, UserId};
 use barras_testkit::{PostgresContainer, closed_port};
 use sqlx::{Connection, PgConnection};
 use time::{Duration, OffsetDateTime};
@@ -93,6 +96,19 @@ fn passkey(n: u8) -> NewPasskey {
         credential_id: credential(n),
         record: record(0),
     }
+}
+
+/// `user`, asking from `session`.
+fn asker(user: UserId, session: Uuid) -> Asker {
+    Asker {
+        user,
+        session: SessionId::from_uuid(session),
+    }
+}
+
+/// The ids of the sessions listed, in the list's order.
+fn ids(listed: &[LiveSession]) -> Vec<Uuid> {
+    listed.iter().map(|session| session.id.as_uuid()).collect()
 }
 
 /// A row of `barras.user_identities` as `identities_of` reads it.
@@ -1308,6 +1324,474 @@ async fn ending_a_session_signs_it_out_once() {
     assert!(rotated.unwrap().is_none());
 }
 
+/// What the CHECKs of `barras.sessions` say of a revocation at `revoked_at` for `reason`: the
+/// constraint that refuses it, if one does.
+async fn refusal(
+    identity: &Identity,
+    session: Uuid,
+    revoked_at: Option<OffsetDateTime>,
+    reason: Option<&str>,
+) -> Option<String> {
+    let written = sqlx::query(
+        "UPDATE barras.sessions SET revoked_at = $2, revoked_reason = $3 WHERE id = $1",
+    )
+    .bind(session)
+    .bind(revoked_at)
+    .bind(reason)
+    .execute(&mut identity.connect().await)
+    .await;
+    let refused = written.err()?;
+    let refusal = refused.as_database_error().unwrap();
+    assert_eq!(refusal.code().as_deref(), Some("23514"), "{reason:?}");
+    refusal.constraint().map(str::to_owned)
+}
+
+#[tokio::test]
+async fn the_table_takes_four_reasons_for_a_revocation_and_no_other() {
+    let identity = Identity::start().await;
+    let (_, session) = identity.sign_in("ana@example.com", token(1), at(0)).await;
+
+    for reason in ["sign_out", "reuse", "closed", "account_deletion"] {
+        let refused = refusal(&identity, session, Some(at(1)), Some(reason)).await;
+        assert_eq!(refused, None, "{reason}");
+    }
+
+    let unknown = refusal(&identity, session, Some(at(1)), Some("expired")).await;
+    assert_eq!(unknown.as_deref(), Some("sessions_revoked_reason_check"));
+    for (revoked_at, reason) in [(None, Some("closed")), (Some(at(1)), None)] {
+        let half = refusal(&identity, session, revoked_at, reason).await;
+        assert_eq!(half.as_deref(), Some("sessions_check"), "{reason:?}");
+    }
+}
+
+#[tokio::test]
+async fn the_list_shows_the_live_sessions_of_their_person_the_last_used_first() {
+    let identity = Identity::start().await;
+    let (ana, first) = identity.sign_in("ana@example.com", token(1), at(0)).await;
+    let (_, second) = identity.sign_in("ana@example.com", token(2), at(50)).await;
+    let (_, signed_out) = identity.sign_in("ana@example.com", token(3), at(55)).await;
+    identity.sign_in("bob@example.com", token(4), at(60)).await;
+    let named = NewSession {
+        token: token(5),
+        device_name: Some(DeviceName::parse("iPhone 17 Pro").unwrap()),
+    };
+    let last = identity
+        .accounts
+        .sign_up_or_in(
+            &email("ana@example.com"),
+            &version("draft-1"),
+            named,
+            at(60),
+        )
+        .await
+        .unwrap()
+        .session;
+    identity.sessions.end(token(3), at(60)).await.unwrap();
+    // Used as late as the second, and written after it: only its id puts it first.
+    identity
+        .sessions
+        .rotate(token(1), token(6), at(50), LIFETIMES)
+        .await
+        .unwrap()
+        .unwrap();
+
+    let live = identity.sessions.live(ana, at(70), LIFETIMES).await;
+
+    assert!(first < second);
+    let unnamed_session = |id, created_at| LiveSession {
+        id: SessionId::from_uuid(id),
+        device_name: None,
+        created_at,
+        last_used_at: at(50),
+    };
+    assert_eq!(
+        live.unwrap(),
+        [
+            LiveSession {
+                id: last,
+                device_name: Some(DeviceName::parse("iPhone 17 Pro").unwrap()),
+                created_at: at(60),
+                last_used_at: at(60),
+            },
+            unnamed_session(first, at(0)),
+            unnamed_session(second, at(50)),
+        ],
+        "neither the session signed out, {signed_out}, nor another person's"
+    );
+    let nobody = identity
+        .sessions
+        .live(UserId::generate(), at(70), LIFETIMES)
+        .await;
+    assert!(nobody.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn the_list_reads_the_primary() {
+    let identity = Identity::start().await;
+    let (ana, session) = identity.sign_in("ana@example.com", token(1), at(0)).await;
+    let replica = format!(
+        "postgres://barras:secret@127.0.0.1:{}/barras",
+        closed_port()
+    );
+    let sessions = SessionRepository::new(&Pools::new(
+        "barras-api",
+        &DatabaseUrl::parse(identity.container.url()).unwrap(),
+        &DatabaseUrl::parse(&replica).unwrap(),
+        NonZeroU32::new(1).unwrap(),
+    ));
+
+    let live = sessions.live(ana, at(1), LIFETIMES).await.unwrap();
+
+    assert_eq!(ids(&live), [session]);
+}
+
+#[tokio::test]
+async fn the_sessions_past_the_list_are_closed_with_the_others() {
+    let identity = Identity::start().await;
+    let mut started = Vec::new();
+    for n in 1..=51 {
+        started.push(
+            identity
+                .sign_in("ana@example.com", token(n), at(i64::from(n)))
+                .await,
+        );
+    }
+    started.reverse();
+    let (ana, asking) = started[0];
+
+    let live = identity.sessions.live(ana, at(60), LIFETIMES).await;
+    let closed = identity
+        .sessions
+        .close_others(asker(ana, asking), at(60), LIFETIMES)
+        .await;
+
+    let last_used: Vec<Uuid> = started[..LISTED_SESSIONS]
+        .iter()
+        .map(|(_, id)| *id)
+        .collect();
+    assert_eq!(ids(&live.unwrap()), last_used);
+    assert_eq!(closed.unwrap(), 50);
+    let left = identity.sessions.live(ana, at(60), LIFETIMES).await;
+    assert_eq!(ids(&left.unwrap()), [asking]);
+}
+
+/// Sessions of `user` at each side of the idle and the absolute end, as judged at `now`, a
+/// microsecond apart, the table's finest step: each with whether `Session::ended` calls it live.
+async fn at_each_end(identity: &Identity, user: UserId, now: OffsetDateTime) -> Vec<(Uuid, bool)> {
+    // Cut to the microsecond, so that the rule judges the very instants the table keeps.
+    let start = now.replace_microsecond(now.microsecond()).unwrap();
+    let mut sessions = Vec::new();
+    for step in [-1, 0, 1].map(Duration::microseconds) {
+        for (created_at, last_used_at) in [
+            (start - Duration::days(60), start - LIFETIMES.idle + step),
+            (
+                start - LIFETIMES.absolute + step,
+                start - Duration::minutes(1),
+            ),
+        ] {
+            let session = Session {
+                id: SessionId::generate(),
+                user,
+                created_at,
+                last_used_at,
+                revoked: false,
+            };
+            sqlx::query(
+                "INSERT INTO barras.sessions (id, user_id, created_at, last_used_at) \
+                 VALUES ($1, $2, $3, $4)",
+            )
+            .bind(session.id.as_uuid())
+            .bind(user.as_uuid())
+            .bind(created_at)
+            .bind(last_used_at)
+            .execute(&mut identity.connect().await)
+            .await
+            .unwrap();
+            sessions.push((
+                session.id.as_uuid(),
+                session.ended(LIFETIMES, now).is_none(),
+            ));
+        }
+    }
+    sessions
+}
+
+#[tokio::test]
+async fn the_list_and_the_closing_of_the_others_end_a_session_when_its_rule_does() {
+    let identity = Identity::start().await;
+    // The second carries nanoseconds that no column keeps.
+    for (address, first, now) in [
+        ("ana@example.com", token(1), at(0)),
+        (
+            "bob@example.com",
+            token(2),
+            at(0) + Duration::nanoseconds(999),
+        ),
+    ] {
+        let (user, asking) = identity.sign_in(address, first, now).await;
+        let sessions = at_each_end(&identity, user, now).await;
+        let mut live: Vec<Uuid> = sessions
+            .iter()
+            .filter_map(|(id, live)| live.then_some(*id))
+            .collect();
+        assert_eq!(live.len(), 2, "one past each end: {sessions:?}");
+
+        let listed = identity.sessions.live(user, now, LIFETIMES).await.unwrap();
+        let closed = identity
+            .sessions
+            .close_others(asker(user, asking), now, LIFETIMES)
+            .await;
+
+        let closed_for = |live: &bool| live.then(|| "closed".to_owned());
+        for (id, live) in &sessions {
+            let (_, reason) = identity.revocation(*id).await;
+            assert_eq!(reason, closed_for(live), "{id} of {sessions:?}");
+        }
+        assert_eq!(closed.unwrap(), 2);
+        let mut listed = ids(&listed);
+        listed.sort_unstable();
+        live.push(asking);
+        live.sort_unstable();
+        assert_eq!(listed, live);
+    }
+}
+
+#[tokio::test]
+async fn a_live_session_closes_another_of_its_person_once() {
+    let identity = Identity::start().await;
+    let (ana, asking) = identity.sign_in("ana@example.com", token(1), at(0)).await;
+    let (_, other) = identity.sign_in("ana@example.com", token(2), at(0)).await;
+    let ana = asker(ana, asking);
+    let other_id = SessionId::from_uuid(other);
+
+    let closed = identity
+        .sessions
+        .close(ana, other_id, at(60), LIFETIMES)
+        .await;
+    let again = identity
+        .sessions
+        .close(ana, other_id, at(70), LIFETIMES)
+        .await;
+
+    closed.unwrap();
+    assert_eq!(again.unwrap_err().code(), "SESSION_NOT_FOUND");
+    let refreshed = identity
+        .sessions
+        .rotate(token(2), token(3), at(80), LIFETIMES)
+        .await;
+    assert!(refreshed.unwrap().is_none(), "its refresh token is refused");
+    assert_eq!(
+        identity.revocation(other).await,
+        (Some(at(60)), Some("closed".to_owned()))
+    );
+    assert_eq!(identity.revocation(asking).await, (None, None));
+}
+
+#[tokio::test]
+async fn a_session_may_close_itself() {
+    let identity = Identity::start().await;
+    let (ana, asking) = identity.sign_in("ana@example.com", token(1), at(0)).await;
+    let ana = asker(ana, asking);
+
+    let closed = identity
+        .sessions
+        .close(ana, ana.session, at(60), LIFETIMES)
+        .await;
+    let again = identity
+        .sessions
+        .close(ana, ana.session, at(70), LIFETIMES)
+        .await;
+
+    closed.unwrap();
+    assert_eq!(again.unwrap_err().code(), "SESSION_ENDED");
+    assert_eq!(
+        identity.revocation(asking).await,
+        (Some(at(60)), Some("closed".to_owned()))
+    );
+}
+
+/// Sessions that ended each in its own way by `at(0)`: signed out, idle for too long, and started
+/// too long ago.
+async fn ended_sessions(identity: &Identity, address: &str) -> [Uuid; 3] {
+    let (_, signed_out) = identity.sign_in(address, token(101), at(-60)).await;
+    identity.sessions.end(token(101), at(-30)).await.unwrap();
+    let idle_since = at(0) - LIFETIMES.idle;
+    let (_, idle) = identity.sign_in(address, token(102), idle_since).await;
+    let started = at(0) - LIFETIMES.absolute;
+    let (_, absolute) = identity.sign_in(address, token(103), started).await;
+    sqlx::query("UPDATE barras.sessions SET last_used_at = $2 WHERE id = $1")
+        .bind(absolute)
+        .bind(at(-60))
+        .execute(&mut identity.connect().await)
+        .await
+        .unwrap();
+    [signed_out, idle, absolute]
+}
+
+#[tokio::test]
+async fn only_a_live_session_of_the_asker_can_be_closed() {
+    let identity = Identity::start().await;
+    let (ana, asking) = identity.sign_in("ana@example.com", token(1), at(0)).await;
+    let (_, of_bob) = identity.sign_in("bob@example.com", token(2), at(0)).await;
+    let [signed_out, idle, absolute] = ended_sessions(&identity, "ana@example.com").await;
+
+    for target in [Uuid::now_v7(), of_bob, signed_out, idle, absolute] {
+        let refused = identity
+            .sessions
+            .close(
+                asker(ana, asking),
+                SessionId::from_uuid(target),
+                at(0),
+                LIFETIMES,
+            )
+            .await;
+        assert_eq!(refused.unwrap_err().code(), "SESSION_NOT_FOUND");
+    }
+
+    assert_eq!(
+        identity.revocation(signed_out).await,
+        (Some(at(-30)), Some("sign_out".to_owned()))
+    );
+    for untouched in [asking, of_bob, idle, absolute] {
+        assert_eq!(identity.revocation(untouched).await, (None, None));
+    }
+}
+
+#[tokio::test]
+async fn a_session_that_is_not_a_live_one_of_the_asker_closes_nothing_and_learns_nothing() {
+    let identity = Identity::start().await;
+    let (ana, live) = identity.sign_in("ana@example.com", token(1), at(0)).await;
+    let (bob, of_bob) = identity.sign_in("bob@example.com", token(2), at(0)).await;
+    let [signed_out, idle, absolute] = ended_sessions(&identity, "ana@example.com").await;
+    let (_, closed) = identity.sign_in("ana@example.com", token(3), at(-60)).await;
+    identity
+        .sessions
+        .close(
+            asker(ana, live),
+            SessionId::from_uuid(closed),
+            at(0),
+            LIFETIMES,
+        )
+        .await
+        .unwrap();
+
+    for refused in [
+        asker(ana, closed),
+        asker(ana, signed_out),
+        asker(ana, idle),
+        asker(ana, absolute),
+        asker(ana, Uuid::now_v7()),
+        asker(ana, of_bob),
+        asker(bob, live),
+        // Nobody: the person is gone, and their token has not expired yet.
+        asker(UserId::generate(), live),
+    ] {
+        // The asker is judged first: the answer is the same whatever the target is.
+        for target in [live, of_bob, signed_out, Uuid::now_v7()] {
+            let target = SessionId::from_uuid(target);
+            let close = identity
+                .sessions
+                .close(refused, target, at(0), LIFETIMES)
+                .await;
+            assert_eq!(close.unwrap_err().code(), "SESSION_ENDED", "{refused:?}");
+        }
+        let others = identity
+            .sessions
+            .close_others(refused, at(0), LIFETIMES)
+            .await;
+        assert_eq!(others.unwrap_err().code(), "SESSION_ENDED", "{refused:?}");
+    }
+
+    for untouched in [live, of_bob, idle, absolute] {
+        assert_eq!(identity.revocation(untouched).await, (None, None));
+    }
+}
+
+#[tokio::test]
+async fn closing_the_others_leaves_the_asking_session_and_everyone_elses() {
+    let identity = Identity::start().await;
+    let (ana, asking) = identity.sign_in("ana@example.com", token(1), at(0)).await;
+    let (_, second) = identity.sign_in("ana@example.com", token(2), at(0)).await;
+    let (_, third) = identity.sign_in("ana@example.com", token(3), at(0)).await;
+    let (_, of_bob) = identity.sign_in("bob@example.com", token(4), at(0)).await;
+    let [signed_out, idle, absolute] = ended_sessions(&identity, "ana@example.com").await;
+    let ana = asker(ana, asking);
+
+    let closed = identity.sessions.close_others(ana, at(60), LIFETIMES).await;
+    let again = identity.sessions.close_others(ana, at(70), LIFETIMES).await;
+
+    assert_eq!(closed.unwrap(), 2);
+    assert_eq!(again.unwrap(), 0);
+    for closed in [second, third] {
+        assert_eq!(
+            identity.revocation(closed).await,
+            (Some(at(60)), Some("closed".to_owned()))
+        );
+    }
+    let refreshed = identity
+        .sessions
+        .rotate(token(2), token(5), at(80), LIFETIMES)
+        .await;
+    assert!(refreshed.unwrap().is_none(), "its refresh token is refused");
+    assert_eq!(
+        identity.revocation(signed_out).await,
+        (Some(at(-30)), Some("sign_out".to_owned()))
+    );
+    for untouched in [asking, of_bob, idle, absolute] {
+        assert_eq!(identity.revocation(untouched).await, (None, None));
+    }
+}
+
+#[tokio::test]
+async fn of_two_sessions_that_close_each_other_at_once_one_is_closed() {
+    let identity = Identity::start().await;
+    let (ana, one) = identity.sign_in("ana@example.com", token(1), at(0)).await;
+    let (_, other) = identity.sign_in("ana@example.com", token(2), at(0)).await;
+    let (one, other) = (asker(ana, one), asker(ana, other));
+    let mut holder = identity.connect().await;
+    let mut held = holder.begin().await.unwrap();
+    sqlx::query("SELECT id FROM barras.users WHERE id = $1 FOR UPDATE")
+        .bind(ana.as_uuid())
+        .execute(&mut *held)
+        .await
+        .unwrap();
+
+    // Both are past their start before either goes on, so that the second has to see what the
+    // first wrote while it waited.
+    let both = async {
+        tokio::join!(
+            identity
+                .sessions
+                .close(one, other.session, at(60), LIFETIMES),
+            identity
+                .sessions
+                .close(other, one.session, at(60), LIFETIMES),
+            async {
+                identity.wait_for_locks(2).await;
+                held.rollback().await.unwrap();
+            }
+        )
+    };
+    let (by_one, by_other, ()) = tokio::time::timeout(std::time::Duration::from_secs(20), both)
+        .await
+        .expect("neither waits without end");
+
+    let (closed, refused, first) = if by_one.is_ok() {
+        (other, by_other, one)
+    } else {
+        (one, by_one, other)
+    };
+    assert_eq!(refused.unwrap_err().code(), "SESSION_ENDED");
+    assert_eq!(
+        identity.revocation(closed.session.as_uuid()).await,
+        (Some(at(60)), Some("closed".to_owned()))
+    );
+    assert_eq!(
+        identity.revocation(first.session.as_uuid()).await,
+        (None, None)
+    );
+}
+
 #[tokio::test]
 async fn a_database_out_of_reach_is_an_outage_for_every_step() {
     let url = format!(
@@ -1355,6 +1839,13 @@ async fn a_database_out_of_reach_is_an_outage_for_every_step() {
         passkeys.sign_in(&stored, None, unnamed(token(1)), at(0)),
     );
 
+    let asking = asker(user, Uuid::now_v7());
+    let (live, closed, others) = tokio::join!(
+        sessions.live(user, at(0), LIFETIMES),
+        sessions.close(asking, asking.session, at(0), LIFETIMES),
+        sessions.close_others(asking, at(0), LIFETIMES),
+    );
+
     let codes = [
         current.unwrap_err().code(),
         signed.unwrap_err().code(),
@@ -1368,8 +1859,11 @@ async fn a_database_out_of_reach_is_an_outage_for_every_step() {
         found.unwrap_err().code(),
         registered.unwrap_err().code(),
         by_passkey.unwrap_err().code(),
+        live.unwrap_err().code(),
+        closed.unwrap_err().code(),
+        others.unwrap_err().code(),
     ];
-    assert_eq!(codes, ["IDENTITY_UNAVAILABLE"; 12]);
+    assert_eq!(codes, ["IDENTITY_UNAVAILABLE"; 15]);
 }
 
 #[tokio::test]

@@ -263,6 +263,10 @@ async fn offline_each_port_refuses_by_its_kind_of_failure() {
     let unwired = Unwired;
     let digest = AddressDigest::from_bytes([0; 32]);
     let now = OffsetDateTime::UNIX_EPOCH;
+    let asker = Asker {
+        user: UserId::generate(),
+        session: SessionId::generate(),
+    };
 
     let nonce = NonceDigest::from_bytes([0; 32]);
     let sign_in = [
@@ -332,6 +336,20 @@ async fn offline_each_port_refuses_by_its_kind_of_failure() {
         unwired
             .end(TokenHash::from_bytes([0; 32]), now)
             .await
+            .unwrap_err(),
+        unwired
+            .live(asker.user, now, SessionLifetimes::STANDARD)
+            .await
+            .map(drop)
+            .unwrap_err(),
+        unwired
+            .close(asker, asker.session, now, SessionLifetimes::STANDARD)
+            .await
+            .unwrap_err(),
+        unwired
+            .close_others(asker, now, SessionLifetimes::STANDARD)
+            .await
+            .map(drop)
             .unwrap_err(),
         unwired
             .set_details(UserId::generate(), &PersonName::parse("Ana").unwrap(), None)

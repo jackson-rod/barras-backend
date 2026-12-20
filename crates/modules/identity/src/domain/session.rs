@@ -1,10 +1,14 @@
-//! `Session`: one sign-in on one device, and how long it lives (BAR-14 spec §3.5).
+//! `Session`: one sign-in on one device, how long it lives (BAR-14 spec §3.5), and who may close
+//! it (BAR-97 spec §3.6).
 
 use barras_kernel::{SessionId, UserId};
 use time::{Duration, OffsetDateTime};
 
 use crate::domain::device_name::DeviceName;
 use crate::domain::digests::TokenHash;
+
+/// The most sessions a person's list shows: the ones used last.
+pub const LISTED_SESSIONS: usize = 50;
 
 /// How long a session lives.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -21,6 +25,23 @@ impl SessionLifetimes {
         idle: Duration::days(30),
         absolute: Duration::days(90),
     };
+
+    /// `Session::ended` at `now` as two instants, for a query that judges many rows at once: a
+    /// session that is not revoked is live while it started and was last used strictly after
+    /// them. A lifetime longer than the calendar ends no session in either form.
+    pub fn live_after(self, now: OffsetDateTime) -> LiveAfter {
+        LiveAfter {
+            created_at: now.saturating_sub(self.absolute),
+            last_used_at: now.saturating_sub(self.idle),
+        }
+    }
+}
+
+/// The instants after which a live session started and was last used.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LiveAfter {
+    pub created_at: OffsetDateTime,
+    pub last_used_at: OffsetDateTime,
 }
 
 /// What a sign-in gives the session it starts.
@@ -32,7 +53,25 @@ pub struct NewSession {
     pub device_name: Option<DeviceName>,
 }
 
-/// A session as a refresh reads it.
+/// Who asks, and from which of their sessions, as their access token names both. The token outlives
+/// a session closed, so a write on the account's security checks the session first (ADR-0047).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Asker {
+    pub user: UserId,
+    pub session: SessionId,
+}
+
+/// A live session as its person's list shows it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LiveSession {
+    pub id: SessionId,
+    /// The device it signed in, when the app named it.
+    pub device_name: Option<DeviceName>,
+    pub created_at: OffsetDateTime,
+    pub last_used_at: OffsetDateTime,
+}
+
+/// A session as a refresh, or the check of a write, reads it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Session {
     pub id: SessionId,
@@ -45,7 +84,7 @@ pub struct Session {
 /// Why a session no longer refreshes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Ended {
-    /// Signed out, or revoked on the reuse of a refresh token.
+    /// Signed out, closed, or revoked on the reuse of a refresh token.
     Revoked,
     /// Its absolute lifetime has passed.
     Absolute,
@@ -59,6 +98,8 @@ pub enum Revocation {
     SignedOut,
     /// A replaced refresh token was presented again.
     Reuse,
+    /// Its person closed it from a live session, itself or another.
+    Closed,
 }
 
 impl Session {
@@ -74,6 +115,16 @@ impl Session {
         } else {
             None
         }
+    }
+
+    /// Whether the session is one of `user`'s and has not ended by `now`.
+    pub fn is_live_of(
+        &self,
+        user: UserId,
+        lifetimes: SessionLifetimes,
+        now: OffsetDateTime,
+    ) -> bool {
+        self.user == user && self.ended(lifetimes, now).is_none()
     }
 }
 
@@ -142,5 +193,66 @@ mod tests {
     fn an_end_past_the_last_time_there_is_never_comes() {
         let last = time::PrimitiveDateTime::MAX.assume_utc();
         assert_eq!(ended(&session(last, last), last), None);
+    }
+
+    const MICROSECOND: Duration = Duration::MICROSECOND;
+
+    /// Whether a query that binds the two instants of `live_after` takes the session, as the
+    /// session store writes it.
+    fn is_listed(session: &Session, lifetimes: SessionLifetimes, now: OffsetDateTime) -> bool {
+        let after = lifetimes.live_after(now);
+        !session.revoked
+            && session.created_at > after.created_at
+            && session.last_used_at > after.last_used_at
+    }
+
+    #[test]
+    fn the_two_instants_of_a_query_agree_with_the_end_at_each_boundary() {
+        let lifetimes = SessionLifetimes::STANDARD;
+        let idle = session(at(0), at(10 * DAY));
+        let absolute = session(at(0), at(89 * DAY));
+
+        for (session, end) in [(&idle, at(40 * DAY)), (&absolute, at(90 * DAY))] {
+            for (now, live) in [
+                (end - MICROSECOND, true),
+                (end, false),
+                (end + MICROSECOND, false),
+            ] {
+                assert_eq!(ended(session, now).is_none(), live, "{now}");
+                assert_eq!(is_listed(session, lifetimes, now), live, "{now}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_lifetime_longer_than_the_calendar_ends_no_session_by_either_form() {
+        let endless = SessionLifetimes {
+            idle: Duration::MAX,
+            absolute: Duration::MAX,
+        };
+        let session = session(at(0), at(0));
+        let last = time::PrimitiveDateTime::MAX.assume_utc();
+
+        for now in [at(0), last] {
+            assert_eq!(session.ended(endless, now), None);
+            assert!(is_listed(&session, endless, now));
+        }
+    }
+
+    #[test]
+    fn a_live_session_is_its_user_s_alone_and_no_longer_once_it_ends() {
+        let session = session(at(0), at(0));
+        let is_live_of = |session: &Session, user, now| {
+            session.is_live_of(user, SessionLifetimes::STANDARD, now)
+        };
+
+        assert!(is_live_of(&session, session.user, at(30 * DAY - 1)));
+        assert!(!is_live_of(&session, UserId::generate(), at(0)));
+        assert!(!is_live_of(&session, session.user, at(30 * DAY)));
+        let revoked = Session {
+            revoked: true,
+            ..session.clone()
+        };
+        assert!(!is_live_of(&revoked, session.user, at(0)));
     }
 }

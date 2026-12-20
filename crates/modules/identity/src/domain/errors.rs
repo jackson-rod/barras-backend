@@ -24,9 +24,14 @@ pub enum IdentityError {
     #[error("no live code for the address")]
     CodeExpired,
     /// A refresh token that is unknown, expired, revoked or reused: one answer for the four,
-    /// so that it tells no attacker which.
+    /// so that it tells no attacker which. Also an access token whose session is no longer a
+    /// live one of its user's, for a write that checks it (ADR-0047).
     #[error("the session has ended")]
     SessionEnded,
+    /// A session to close that is not a live one of the person's: unknown, ended or another
+    /// person's, one answer for the three, so that it tells nobody which ids exist.
+    #[error("no live session of the person has this id")]
+    SessionNotFound,
     /// An Apple or Google ID token that fails a check, its nonce included: one answer for
     /// every check, so that it tells no attacker which.
     #[error("the ID token is not valid")]
@@ -67,6 +72,7 @@ impl IdentityError {
     pub const CODE_INVALID: &'static str = "CODE_INVALID";
     pub const CODE_EXPIRED: &'static str = "CODE_EXPIRED";
     pub const SESSION_ENDED: &'static str = "SESSION_ENDED";
+    pub const SESSION_NOT_FOUND: &'static str = "SESSION_NOT_FOUND";
     pub const ID_TOKEN_INVALID: &'static str = "ID_TOKEN_INVALID";
     pub const EMAIL_NOT_VERIFIED: &'static str = "EMAIL_NOT_VERIFIED";
     pub const RECENT_SIGN_IN_REQUIRED: &'static str = "RECENT_SIGN_IN_REQUIRED";
@@ -85,6 +91,7 @@ impl AppError for IdentityError {
             Self::CodeInvalid => Self::CODE_INVALID,
             Self::CodeExpired => Self::CODE_EXPIRED,
             Self::SessionEnded => Self::SESSION_ENDED,
+            Self::SessionNotFound => Self::SESSION_NOT_FOUND,
             Self::IdTokenInvalid => Self::ID_TOKEN_INVALID,
             Self::EmailNotVerified => Self::EMAIL_NOT_VERIFIED,
             Self::RecentSignInRequired => Self::RECENT_SIGN_IN_REQUIRED,
@@ -108,6 +115,7 @@ impl AppError for IdentityError {
             | Self::IdTokenInvalid
             | Self::PasskeyInvalid => ErrorKind::Unauthenticated,
             Self::EmailNotVerified | Self::RecentSignInRequired => ErrorKind::Forbidden,
+            Self::SessionNotFound => ErrorKind::NotFound,
             Self::RateLimited { .. } => ErrorKind::RateLimited,
             Self::SignInUnavailable(_) | Self::Unavailable(_) => ErrorKind::Unavailable,
         }
@@ -125,7 +133,7 @@ impl AppError for IdentityError {
 mod tests {
     use super::*;
 
-    fn every_error() -> [(IdentityError, &'static str, ErrorKind); 13] {
+    fn every_error() -> [(IdentityError, &'static str, ErrorKind); 14] {
         [
             (
                 IdentityError::ConsentOutdated,
@@ -146,6 +154,11 @@ mod tests {
                 IdentityError::SessionEnded,
                 "SESSION_ENDED",
                 ErrorKind::Unauthenticated,
+            ),
+            (
+                IdentityError::SessionNotFound,
+                "SESSION_NOT_FOUND",
+                ErrorKind::NotFound,
             ),
             (
                 IdentityError::IdTokenInvalid,

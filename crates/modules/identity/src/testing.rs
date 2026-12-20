@@ -4,6 +4,7 @@
 //! challenges count an attempt before they compare and an address's wrong guesses in each window.
 #![allow(clippy::expect_used)] // test support: the fakes parse fixed values of their own, which cannot fail
 
+use std::cmp::Reverse;
 use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::net::{IpAddr, Ipv4Addr};
@@ -18,10 +19,10 @@ use thiserror::Error;
 use time::{Duration, OffsetDateTime};
 
 use crate::application::{
-    AcceptConsent, GetConsent, GetMe, IssueNonce, RefreshSession, RegisterPasskey,
-    RequestEmailCode, RequestEmailCodeInput, SetAccountDetails, SignInWithPasskey,
-    SignInWithProvider, SignOut, StartPasskeyRegistration, StartPasskeySignIn, VerifyEmailCode,
-    VerifyEmailCodeInput,
+    AcceptConsent, CloseOtherSessions, CloseSession, GetConsent, GetMe, IssueNonce, ListSessions,
+    RefreshSession, RegisterPasskey, RequestEmailCode, RequestEmailCodeInput, SetAccountDetails,
+    SignInWithPasskey, SignInWithProvider, SignOut, StartPasskeyRegistration, StartPasskeySignIn,
+    VerifyEmailCode, VerifyEmailCodeInput,
 };
 use crate::domain::account::Account;
 use crate::domain::ceremony::{Ceremony, CeremonyId, PasskeyState};
@@ -43,7 +44,9 @@ use crate::domain::provider::Provider;
 use crate::domain::provider_identity::ProviderIdentity;
 use crate::domain::refresh_token::RefreshToken;
 use crate::domain::rotation::{self, PresentedToken, RefreshState, Rotation};
-use crate::domain::session::{NewSession, Session, SessionLifetimes};
+use crate::domain::session::{
+    Asker, LISTED_SESSIONS, LiveSession, NewSession, Session, SessionLifetimes,
+};
 use crate::domain::sign_in::{ACCESS_TOKEN_LIFETIME, IssuedToken, Me, SignedIn};
 use crate::ports::{
     AccessTokenIssuer, AccountStore, Attempt, CeremonyStore, CodeChallenges, CodeMailer,
@@ -238,6 +241,32 @@ impl Rows {
         self.sessions
             .entry(session)
             .and_modify(|session| session.revoked = true);
+    }
+
+    /// The sessions of `user` live at `now`.
+    fn live_of(
+        &self,
+        user: UserId,
+        lifetimes: SessionLifetimes,
+        now: OffsetDateTime,
+    ) -> Vec<&Session> {
+        self.sessions
+            .values()
+            .filter(|session| session.is_live_of(user, lifetimes, now))
+            .collect()
+    }
+
+    /// Whether `id` is a live session of `user` at `now`.
+    fn is_live_of(
+        &self,
+        id: SessionId,
+        user: UserId,
+        lifetimes: SessionLifetimes,
+        now: OffsetDateTime,
+    ) -> bool {
+        self.sessions
+            .get(&id)
+            .is_some_and(|session| session.is_live_of(user, lifetimes, now))
     }
 }
 
@@ -543,6 +572,71 @@ impl SessionStore for FakeDatabase {
             rows.revoke(id);
         }
         Ok(())
+    }
+
+    async fn live(
+        &self,
+        user: UserId,
+        now: OffsetDateTime,
+        lifetimes: SessionLifetimes,
+    ) -> Result<Vec<LiveSession>, IdentityError> {
+        self.outage.check(IdentityError::Unavailable)?;
+        let rows = lock(&self.rows);
+        let mut live: Vec<LiveSession> = rows
+            .live_of(user, lifetimes, now)
+            .into_iter()
+            .map(|session| LiveSession {
+                id: session.id,
+                device_name: rows.device_names.get(&session.id).cloned(),
+                created_at: session.created_at,
+                last_used_at: session.last_used_at,
+            })
+            .collect();
+        live.sort_by_key(|session| (Reverse(session.last_used_at), session.id));
+        live.truncate(LISTED_SESSIONS);
+        Ok(live)
+    }
+
+    async fn close(
+        &self,
+        asker: Asker,
+        session: SessionId,
+        now: OffsetDateTime,
+        lifetimes: SessionLifetimes,
+    ) -> Result<(), IdentityError> {
+        self.outage.check(IdentityError::Unavailable)?;
+        let mut rows = lock(&self.rows);
+        if !rows.is_live_of(asker.session, asker.user, lifetimes, now) {
+            return Err(IdentityError::SessionEnded);
+        }
+        if !rows.is_live_of(session, asker.user, lifetimes, now) {
+            return Err(IdentityError::SessionNotFound);
+        }
+        rows.revoke(session);
+        Ok(())
+    }
+
+    async fn close_others(
+        &self,
+        asker: Asker,
+        now: OffsetDateTime,
+        lifetimes: SessionLifetimes,
+    ) -> Result<u64, IdentityError> {
+        self.outage.check(IdentityError::Unavailable)?;
+        let mut rows = lock(&self.rows);
+        if !rows.is_live_of(asker.session, asker.user, lifetimes, now) {
+            return Err(IdentityError::SessionEnded);
+        }
+        let others: Vec<SessionId> = rows
+            .live_of(asker.user, lifetimes, now)
+            .into_iter()
+            .map(|session| session.id)
+            .filter(|id| *id != asker.session)
+            .collect();
+        for id in &others {
+            rows.revoke(*id);
+        }
+        Ok(others.len() as u64)
     }
 }
 
@@ -1018,6 +1112,17 @@ impl FakeIssuer {
         OffsetDateTime::from_unix_timestamp_nanos(nanos.parse().expect("a number")).expect("a time")
     }
 
+    /// Who asks with `token`: the user and the session it was issued for.
+    pub fn asker(token: &IssuedToken) -> Asker {
+        let mut parts = token.token.split('/');
+        let user = parts.next().expect("a fake token");
+        let session = parts.nth(2).expect("a fake token");
+        Asker {
+            user: UserId::parse(user).expect("a user's id"),
+            session: SessionId::parse(session).expect("a session's id"),
+        }
+    }
+
     fn subject(user: UserId, role: Role, entitlements: &Entitlements) -> String {
         format!("{user}/{}/{}/", role.code(), entitlements.plan().code())
     }
@@ -1173,6 +1278,13 @@ impl Fakes {
             .await
     }
 
+    /// Signs `address` up or in, and answers who asks from the session it starts.
+    pub async fn asker(&self, address: &str) -> Asker {
+        let address = EmailAddress::parse(address).expect("a valid address");
+        let signed_in = self.sign_in(&address).await.expect("a sign-in");
+        FakeIssuer::asker(&signed_in.access_token)
+    }
+
     /// Stores a passkey of `credential(byte)` for `user`, as a registration before would have.
     pub async fn hold_passkey(&self, user: UserId, byte: u8) -> CredentialId {
         let passkey = NewPasskey {
@@ -1247,6 +1359,27 @@ impl Fakes {
     pub fn sign_out(&self) -> SignOut {
         SignOut {
             digester: self.digester.clone(),
+            sessions: self.database.clone(),
+            clock: self.clock.clone(),
+        }
+    }
+
+    pub fn list_sessions(&self) -> ListSessions {
+        ListSessions {
+            sessions: self.database.clone(),
+            clock: self.clock.clone(),
+        }
+    }
+
+    pub fn close_session(&self) -> CloseSession {
+        CloseSession {
+            sessions: self.database.clone(),
+            clock: self.clock.clone(),
+        }
+    }
+
+    pub fn close_other_sessions(&self) -> CloseOtherSessions {
+        CloseOtherSessions {
             sessions: self.database.clone(),
             clock: self.clock.clone(),
         }
