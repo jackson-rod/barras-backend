@@ -5,13 +5,16 @@
 //! an outage.
 #![allow(clippy::unwrap_used, clippy::expect_used)] // an integration test: a step that fails must fail the test
 
+use std::future::poll_fn;
 use std::num::NonZeroU32;
+use std::pin::pin;
+use std::task::Poll;
 
 use barras_adapter_postgres::{
     CapitalAccountRepository, CapitalDashboardRepository, CapitalInvestmentRepository, DatabaseUrl,
     Pools, migrate,
 };
-use barras_capital::domain::account::{Account, AccountId, NewAccount};
+use barras_capital::domain::account::{Account, AccountChange, AccountId, NewAccount};
 use barras_capital::domain::account_kind::AccountKind;
 use barras_capital::domain::activity::ACTIVITY_LIMIT;
 use barras_capital::domain::amount::{Amount, Value};
@@ -210,6 +213,24 @@ fn under_id(n: u128, of: Movement) -> Movement {
         0x0191_0000_0000_7000_8000_0000_0000_0000 + n,
     ));
     Movement::new(id, of.kind(), of.occurred_at(), of.figures()).unwrap()
+}
+
+/// Polls `future` each time it asks to be, and drops it at its `wait`-th wait, the first being 1;
+/// whether it finished before.
+async fn dropped_at_wait(wait: usize, future: impl Future) -> bool {
+    let mut future = pin!(future);
+    let mut waited = 0;
+    poll_fn(|context| {
+        if future.as_mut().poll(context).is_ready() {
+            return Poll::Ready(true);
+        }
+        waited += 1;
+        if waited == wait {
+            return Poll::Ready(false);
+        }
+        Poll::Pending
+    })
+    .await
 }
 
 fn prices(
@@ -455,6 +476,44 @@ async fn everything_is_read_at_one_moment() {
         .collect();
     assert_eq!(activity, [before]);
     assert_eq!(stored.read(person).await.activity.len(), 2);
+}
+
+/// An app that closes its connection, or a request out of time, drops the read wherever it waits.
+/// The connection it held goes back to the pool, where a write takes it next when one pool serves
+/// both roles: here it is the pool's only one.
+#[tokio::test]
+async fn a_read_dropped_wherever_it_waits_leaves_its_connection_fit_for_a_write() {
+    let stored = Stored::start().await;
+    let person = stored.user().await;
+    let url = DatabaseUrl::parse(stored.container.url()).unwrap();
+    let pools = Pools::new("barras-api", &url, &url, NonZeroU32::new(1).unwrap());
+    let dashboard = CapitalDashboardRepository::new(&pools);
+    let accounts = CapitalAccountRepository::new(&pools);
+    let mut account = stored.account(person, 0).await;
+
+    let mut waits = 0;
+    loop {
+        waits += 1;
+        let read = dashboard.read(person, Periods::before(TODAY));
+        let finished = dropped_at_wait(waits, read).await;
+
+        let change = AccountChange {
+            name: account.name.clone(),
+            institution: account.institution,
+            balance: Balance::new(Decimal::from(waits)).unwrap(),
+        };
+        let written = accounts
+            .update(person, account.id, change, noon(TODAY))
+            .await;
+        account = written.unwrap_or_else(|error| panic!("dropped at wait {waits}: {error:?}"));
+        let [read] = stored.read(person).await.accounts.try_into().unwrap();
+        assert_eq!(read, account, "dropped at wait {waits}");
+        if finished {
+            break;
+        }
+    }
+    // The opening, the four statements and the `COMMIT` each wait at least once.
+    assert!(waits > 6, "the read finished at wait {waits}");
 }
 
 #[tokio::test]

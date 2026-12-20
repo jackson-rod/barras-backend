@@ -23,8 +23,9 @@ rust_decimal.workspace = true
 # `date` ones of `fx_rates`; `rust_decimal` maps `numeric` ones.
 sqlx = { workspace = true, features = ["rust_decimal", "time", "uuid"] }
 time.workspace = true
-# The client's own limit on the waits for the server on the connection of a job's lock.
-tokio = { workspace = true, features = ["time"] }
+# The client's own limit on the waits for the server on the connection of a job's lock, and the task
+# that opens a transaction whatever becomes of its caller.
+tokio = { workspace = true, features = ["rt", "time"] }
 # `migrate`, `seed`, `reset` and the job locks log at `warn` a connection of theirs that does not
 # close cleanly. barras-api's commands install no subscriber, so those warnings show only where
 # one is installed, as in a test that installs its own.

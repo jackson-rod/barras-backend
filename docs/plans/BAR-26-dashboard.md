@@ -69,7 +69,7 @@ Then at the load test's full size (S8), with the rates' statement added and 60 s
 
 Both are far under the 80 ms and 200 ms of the route, so §3.11 stands.
 
-**S2. Four statements, one moment.** The spec allows four (`:228`). Three would join snapshots or activity to the holdings and repeat rows, to save about 0.2 ms, so they stay four. They run in one transaction, opened with sqlx's `Pool::begin_with("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY")`, so a movement recorded meanwhile cannot show in the activity and not in the total.
+**S2. Four statements, one moment.** The spec allows four (`:228`). Three would join snapshots or activity to the holdings and repeat rows, to save about 0.2 ms, so they stay four. They run in one transaction, opened with sqlx's `Pool::begin_with("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY")`, so a movement recorded meanwhile cannot show in the activity and not in the total. The opening runs in a task of its own, `begin_with` of `crates/adapters/postgres/src/transaction.rs`: sqlx 0.9.0 counts a transaction as open once the server has answered its `BEGIN`, so a request dropped before that answer would leave it open on a connection that goes back to the pool, and on the one pool of staging the next write would be refused as read only.
 
 ```sql
 -- 2. Active investments, each with its last price at the end of each baseline day.
