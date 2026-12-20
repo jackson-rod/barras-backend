@@ -7,6 +7,7 @@ use barras_kernel::Clock;
 use crate::domain::ceremony::{CeremonyId, CeremonyKind};
 use crate::domain::errors::IdentityError;
 use crate::domain::passkey::SignInAnswer;
+use crate::domain::session::NewSession;
 use crate::domain::sign_in::SignedIn;
 use crate::ports::{
     AccessTokenIssuer, CeremonyStore, Digester, PasskeyStore, PasskeyVerifier, SecretSource,
@@ -55,10 +56,13 @@ impl SignInWithPasskey {
         let changed = self
             .verifier
             .finish_sign_in(answer, &ceremony.state, &passkey.record)?;
-        let token = self.digester.token(&refresh_token);
+        let session = NewSession {
+            token: self.digester.token(&refresh_token),
+            device_name: None,
+        };
         let signed = self
             .passkeys
-            .sign_in(&passkey, changed.as_ref(), token, now)
+            .sign_in(&passkey, changed.as_ref(), session, now)
             .await?;
         let user = signed.account.me();
         let access_token = self.issuer.issue(

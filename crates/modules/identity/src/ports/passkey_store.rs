@@ -4,11 +4,11 @@ use async_trait::async_trait;
 use barras_kernel::UserId;
 use time::OffsetDateTime;
 
-use crate::domain::digests::TokenHash;
 use crate::domain::errors::IdentityError;
 use crate::domain::passkey::{
     CredentialId, NewPasskey, PasskeyRecord, RegisteredPasskey, RegistrationContext, StoredPasskey,
 };
+use crate::domain::session::NewSession;
 use crate::ports::SignedUpOrIn;
 
 /// The passkeys and the users who hold them. Down, each method answers
@@ -38,9 +38,9 @@ pub trait PasskeyStore: Send + Sync {
     ) -> Result<RegisteredPasskey, IdentityError>;
 
     /// In one step that either happens whole or not at all (BAR-95 plan R2, R6): replaces the
-    /// passkey's record with `record` when there is one, starts a session of its user whose first
-    /// refresh token is `token`, and reads their account. It records no acceptance of the
-    /// consent, so it answers `new_user` false and the account's consent as it stands.
+    /// passkey's record with `record` when there is one, starts `session` for its user, and reads
+    /// their account. It records no acceptance of the consent, so it answers `new_user` false and
+    /// the account's consent as it stands.
     ///
     /// It refuses `IdentityError::PasskeyInvalid`, and does nothing, unless the store still holds
     /// `passkey` as it was read: for its user and with its record. So a sign-in that read it
@@ -50,7 +50,7 @@ pub trait PasskeyStore: Send + Sync {
         &self,
         passkey: &StoredPasskey,
         record: Option<&PasskeyRecord>,
-        token: TokenHash,
+        session: NewSession,
         now: OffsetDateTime,
     ) -> Result<SignedUpOrIn, IdentityError>;
 }

@@ -4,11 +4,11 @@
 use async_trait::async_trait;
 use barras_identity::domain::account::Account;
 use barras_identity::domain::consent::ConsentVersion;
-use barras_identity::domain::digests::TokenHash;
 use barras_identity::domain::email_address::EmailAddress;
 use barras_identity::domain::errors::IdentityError;
 use barras_identity::domain::linking::{self, Linking};
 use barras_identity::domain::provider_identity::ProviderIdentity;
+use barras_identity::domain::session::NewSession;
 use barras_identity::ports::{AccountStore, SignedUpOrIn};
 use barras_kernel::{PersonName, PhoneNumber, Role, UserId};
 use sqlx::{PgConnection, PgPool, Postgres, Transaction};
@@ -42,26 +42,26 @@ impl AccountStore for AccountRepository {
         &self,
         email: &EmailAddress,
         consent: &ConsentVersion,
-        token: TokenHash,
+        session: NewSession,
         now: OffsetDateTime,
     ) -> Result<SignedUpOrIn, IdentityError> {
         let mut transaction = self.pool.begin().await.map_err(database)?;
         let consent = published(&mut transaction, consent).await?;
         let (user, new_user) = email_user(&mut transaction, email, now).await?;
-        open_session(transaction, user, new_user, consent, token, now).await
+        open_session(transaction, user, new_user, consent, session, now).await
     }
 
     async fn sign_in_with_provider(
         &self,
         identity: &ProviderIdentity,
         consent: &ConsentVersion,
-        token: TokenHash,
+        session: NewSession,
         now: OffsetDateTime,
     ) -> Result<SignedUpOrIn, IdentityError> {
         let mut transaction = self.pool.begin().await.map_err(database)?;
         let consent = published(&mut transaction, consent).await?;
         let (user, new_user) = provider_user(&mut transaction, identity, now).await?;
-        open_session(transaction, user, new_user, consent, token, now).await
+        open_session(transaction, user, new_user, consent, session, now).await
     }
 
     async fn me(&self, user: UserId) -> Result<Account, IdentityError> {
@@ -107,18 +107,18 @@ impl AccountStore for AccountRepository {
     }
 }
 
-/// Records that `user` accepted `consent`, starts their session with `token` at `now`, and commits:
-/// how every sign-in ends, once it knows its user.
+/// Records that `user` accepted `consent`, starts their `session` at `now`, and commits: how every
+/// sign-in with a consent ends, once it knows its user.
 async fn open_session(
     mut transaction: Transaction<'_, Postgres>,
     user: Uuid,
     new_user: bool,
     consent: Uuid,
-    token: TokenHash,
+    session: NewSession,
     now: OffsetDateTime,
 ) -> Result<SignedUpOrIn, IdentityError> {
     record_acceptance(&mut transaction, user, consent, now).await?;
-    let session = start_session(&mut transaction, user, token, now).await?;
+    let session = start_session(&mut transaction, user, session, now).await?;
     let account = read_account(&mut transaction, user).await?;
     transaction.commit().await.map_err(database)?;
     Ok(SignedUpOrIn {

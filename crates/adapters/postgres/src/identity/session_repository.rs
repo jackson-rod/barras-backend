@@ -3,10 +3,11 @@
 
 use async_trait::async_trait;
 use barras_identity::domain::account::Account;
+use barras_identity::domain::device_name::DeviceName;
 use barras_identity::domain::digests::TokenHash;
 use barras_identity::domain::errors::IdentityError;
 use barras_identity::domain::rotation::{self, PresentedToken, RefreshState, Rotation};
-use barras_identity::domain::session::{Revocation, Session, SessionLifetimes};
+use barras_identity::domain::session::{NewSession, Revocation, Session, SessionLifetimes};
 use barras_identity::ports::{Rotated, SessionStore};
 use barras_kernel::{SessionId, UserId};
 use sqlx::{PgConnection, PgPool};
@@ -212,26 +213,27 @@ async fn used(
     read_account(connection, session.user.as_uuid()).await
 }
 
-/// Starts a session of `user` at `now`, with `token` as its first refresh token.
+/// Starts `session` for `user` at `now`.
 pub(super) async fn start_session(
     connection: &mut PgConnection,
     user: Uuid,
-    token: TokenHash,
+    session: NewSession,
     now: OffsetDateTime,
 ) -> Result<SessionId, IdentityError> {
-    let session = SessionId::generate();
+    let id = SessionId::generate();
     sqlx::query!(
-        "INSERT INTO barras.sessions (id, user_id, created_at, last_used_at) \
-         VALUES ($1, $2, $3, $3)",
-        session.as_uuid(),
+        "INSERT INTO barras.sessions (id, user_id, device_name, created_at, last_used_at) \
+         VALUES ($1, $2, $3, $4, $4)",
+        id.as_uuid(),
         user,
+        session.device_name.as_ref().map(DeviceName::as_str),
         now,
     )
     .execute(&mut *connection)
     .await
     .map_err(database)?;
-    insert_token(connection, token, session.as_uuid(), now).await?;
-    Ok(session)
+    insert_token(connection, session.token, id.as_uuid(), now).await?;
+    Ok(id)
 }
 
 async fn insert_token(

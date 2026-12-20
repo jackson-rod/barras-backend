@@ -6,10 +6,10 @@ use time::OffsetDateTime;
 
 use crate::domain::account::Account;
 use crate::domain::consent::ConsentVersion;
-use crate::domain::digests::TokenHash;
 use crate::domain::email_address::EmailAddress;
 use crate::domain::errors::IdentityError;
 use crate::domain::provider_identity::ProviderIdentity;
+use crate::domain::session::NewSession;
 
 /// What a sign-in's one step answers.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -27,26 +27,25 @@ pub struct SignedUpOrIn {
 pub trait AccountStore: Send + Sync {
     /// In one step that either happens whole or not at all (BAR-15 plan, R14, R23): finds the
     /// account of `email`, or creates it; records the acceptance of `consent` unless it is the
-    /// account's latest already; and starts a session whose first refresh token is `token`.
+    /// account's latest already; and starts `session`.
     async fn sign_up_or_in(
         &self,
         email: &EmailAddress,
         consent: &ConsentVersion,
-        token: TokenHash,
+        session: NewSession,
         now: OffsetDateTime,
     ) -> Result<SignedUpOrIn, IdentityError>;
 
     /// In one step that either happens whole or not at all (BAR-16 plan R5): finds the user of
     /// the identity's provider and subject, or links the identity to the user of its linkable
     /// address, or creates both, as `linking::decide` says; records the acceptance of `consent`
-    /// unless it is the account's latest already; and starts a session whose first refresh token
-    /// is `token`. An unknown subject without a linkable address is `EmailNotVerified`, and
-    /// writes nothing.
+    /// unless it is the account's latest already; and starts `session`. An unknown subject
+    /// without a linkable address is `EmailNotVerified`, and writes nothing.
     async fn sign_in_with_provider(
         &self,
         identity: &ProviderIdentity,
         consent: &ConsentVersion,
-        token: TokenHash,
+        session: NewSession,
         now: OffsetDateTime,
     ) -> Result<SignedUpOrIn, IdentityError>;
 

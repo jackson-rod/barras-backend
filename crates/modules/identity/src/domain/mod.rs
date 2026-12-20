@@ -6,6 +6,7 @@ pub mod ceremony;
 pub mod code;
 pub mod code_email;
 pub mod consent;
+pub mod device_name;
 pub mod digests;
 pub mod email_address;
 pub mod errors;

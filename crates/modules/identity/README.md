@@ -131,9 +131,9 @@ tokens this module issues.
 `SESSION_ENDED`, `ID_TOKEN_INVALID`, `EMAIL_NOT_VERIFIED`, `RECENT_SIGN_IN_REQUIRED`,
 `PASSKEY_INVALID`, `PASSKEY_ALREADY_REGISTERED`, `PASSKEY_LIMIT_REACHED`, `RATE_LIMITED`,
 `SIGN_IN_UNAVAILABLE` and `IDENTITY_UNAVAILABLE`. A domain type's constructor returns its own error, with no code:
-`EmailAddressError`, `NotACode`, `NotAConsentVersion`, `NotARefreshToken`, `NotANonce`,
-`NotAnIdToken`, `NotACeremonyId`, `NotAPasskeyState`, `NotACredentialId`, `NotAPasskeyRecord` and
-`NotPasskeyOptions` (ADR-0039). `PASSKEY_INVALID` is one answer for every answer that fails, so
+`EmailAddressError`, `DeviceNameError`, `NotACode`, `NotAConsentVersion`, `NotARefreshToken`,
+`NotANonce`, `NotAnIdToken`, `NotACeremonyId`, `NotAPasskeyState`, `NotACredentialId`,
+`NotAPasskeyRecord` and `NotPasskeyOptions` (ADR-0039). `PASSKEY_INVALID` is one answer for every answer that fails, so
 that it tells no attacker which check did. `ID_TOKEN_INVALID` answers 401 with `WWW-Authenticate: Bearer`, and
 says nothing of what the token lacked; `EMAIL_NOT_VERIFIED` answers 403 (BAR-16 plan R4).
 
@@ -148,7 +148,10 @@ and `Role::permissions`, which no request reads, and to which
 `migrations/20261216221029_grant_settings_permissions.sql` adds `settings:read` and
 `settings:write`, granted to `trader`; and `passkeys`, which
 `migrations/20261216041150_create_passkeys.sql` adds. `users` gains `name` and `phone`, both
-nullable, from `migrations/20261216221810_add_name_and_phone_to_users.sql`. Identity reads no
-other module's table. Locally, `seeds/20261213144851_demo_user.sql` adds the demo user
+nullable, from `migrations/20261216221810_add_name_and_phone_to_users.sql`. `sessions` and
+`passkeys` gain `device_name`, nullable, from
+`migrations/20261220174141_add_device_name_to_sessions_and_passkeys.sql`: what the app calls the
+phone, which a sign-in writes in its session and no refresh changes. Identity reads no other
+module's table. Locally, `seeds/20261213144851_demo_user.sql` adds the demo user
 `demo@barras.test`, a trader named `Demo`, with the phone number `+12025550143`, who accepted
 `draft-1` and signs in with an email code (BAR-19 plan S14).

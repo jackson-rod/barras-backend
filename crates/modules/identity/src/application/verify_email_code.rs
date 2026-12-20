@@ -10,6 +10,7 @@ use crate::domain::code::Code;
 use crate::domain::consent::ConsentVersion;
 use crate::domain::email_address::EmailAddress;
 use crate::domain::errors::IdentityError;
+use crate::domain::session::NewSession;
 use crate::domain::sign_in::SignedIn;
 use crate::ports::{
     AccessTokenIssuer, AccountStore, Attempt, CodeChallenges, ConsentCatalog, Digester,
@@ -74,7 +75,10 @@ impl VerifyEmailCode {
             .sign_up_or_in(
                 &input.email,
                 &consent,
-                self.digester.token(&refresh_token),
+                NewSession {
+                    token: self.digester.token(&refresh_token),
+                    device_name: None,
+                },
                 now,
             )
             .await?;

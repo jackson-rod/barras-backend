@@ -11,6 +11,7 @@ use crate::domain::errors::IdentityError;
 use crate::domain::id_token::IdToken;
 use crate::domain::nonce::Nonce;
 use crate::domain::provider::Provider;
+use crate::domain::session::NewSession;
 use crate::domain::sign_in::SignedIn;
 use crate::ports::{
     AccessTokenIssuer, AccountStore, ConsentCatalog, Digester, IdTokenVerifier, NonceStore,
@@ -66,7 +67,10 @@ impl SignInWithProvider {
             .sign_in_with_provider(
                 &identity,
                 &input.consent,
-                self.digester.token(&refresh_token),
+                NewSession {
+                    token: self.digester.token(&refresh_token),
+                    device_name: None,
+                },
                 now,
             )
             .await?;

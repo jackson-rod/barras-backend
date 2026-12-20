@@ -72,11 +72,11 @@ mod tests {
 
     use super::*;
     use crate::application::StartPasskeyRegistrationInput;
-    use crate::domain::digests::TokenHash;
     use crate::domain::email_address::EmailAddress;
     use crate::domain::passkey::{
         CredentialId, NewPasskey, PasskeyRecord, RegistrationContext, StoredPasskey,
     };
+    use crate::domain::session::NewSession;
     use crate::ports::SignedUpOrIn;
     use crate::testing::{FakeDatabase, Fakes, PEER, TakeDown, credential};
 
@@ -317,10 +317,10 @@ mod tests {
             &self,
             passkey: &StoredPasskey,
             changed: Option<&PasskeyRecord>,
-            token: TokenHash,
+            session: NewSession,
             at: OffsetDateTime,
         ) -> Result<SignedUpOrIn, IdentityError> {
-            self.0.sign_in(passkey, changed, token, at).await
+            self.0.sign_in(passkey, changed, session, at).await
         }
     }
 

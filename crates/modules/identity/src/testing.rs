@@ -28,6 +28,7 @@ use crate::domain::ceremony::{Ceremony, CeremonyId, PasskeyState};
 use crate::domain::code::{Code, Guesses};
 use crate::domain::code_email::CodeEmail;
 use crate::domain::consent::{Consent, ConsentVersion};
+use crate::domain::device_name::DeviceName;
 use crate::domain::digests::{AddressDigest, CodeDigest, NonceDigest, TokenHash};
 use crate::domain::email_address::EmailAddress;
 use crate::domain::errors::{Cause, IdentityError};
@@ -42,7 +43,7 @@ use crate::domain::provider::Provider;
 use crate::domain::provider_identity::ProviderIdentity;
 use crate::domain::refresh_token::RefreshToken;
 use crate::domain::rotation::{self, PresentedToken, RefreshState, Rotation};
-use crate::domain::session::{Session, SessionLifetimes};
+use crate::domain::session::{NewSession, Session, SessionLifetimes};
 use crate::domain::sign_in::{ACCESS_TOKEN_LIFETIME, IssuedToken, Me, SignedIn};
 use crate::ports::{
     AccessTokenIssuer, AccountStore, Attempt, CeremonyStore, CodeChallenges, CodeMailer,
@@ -59,6 +60,14 @@ pub type TakeDown = fn(&Fakes);
 /// The credential id of 16 bytes of `byte`.
 pub fn credential(byte: u8) -> CredentialId {
     CredentialId::new(vec![byte; 16]).expect("16 bytes are a credential id")
+}
+
+/// The session of a sign-in whose app names no device, `token` the hash of its first refresh token.
+pub fn unnamed(token: TokenHash) -> NewSession {
+    NewSession {
+        token,
+        device_name: None,
+    }
 }
 
 /// The consent the catalog publishes first.
@@ -160,6 +169,8 @@ struct Rows {
     /// The user of each provider's subject.
     identities: HashMap<(Provider, String), UserId>,
     sessions: HashMap<SessionId, Session>,
+    /// The names of the sessions' devices; a session without one has no entry.
+    device_names: HashMap<SessionId, DeviceName>,
     tokens: HashMap<TokenHash, (SessionId, TokenRow)>,
     /// The passkeys, by their credential ids, which no two share.
     passkeys: HashMap<CredentialId, StoredPasskey>,
@@ -193,7 +204,7 @@ impl Rows {
         id
     }
 
-    fn start(&mut self, user: UserId, token: TokenHash, now: OffsetDateTime) -> SessionId {
+    fn start(&mut self, user: UserId, new: NewSession, now: OffsetDateTime) -> SessionId {
         let id = SessionId::generate();
         let session = Session {
             id,
@@ -203,7 +214,10 @@ impl Rows {
             revoked: false,
         };
         self.sessions.insert(id, session);
-        self.tokens.insert(token, (id, TokenRow::Live));
+        self.tokens.insert(new.token, (id, TokenRow::Live));
+        if let Some(name) = new.device_name {
+            self.device_names.insert(id, name);
+        }
         id
     }
 
@@ -250,6 +264,22 @@ impl FakeDatabase {
             .count()
     }
 
+    /// The device's name of each session `user` has started, the oldest session first.
+    pub fn device_names_of(&self, user: UserId) -> Vec<Option<DeviceName>> {
+        let rows = lock(&self.rows);
+        let mut sessions: Vec<SessionId> = rows
+            .sessions
+            .values()
+            .filter(|session| session.user == user)
+            .map(|session| session.id)
+            .collect();
+        sessions.sort();
+        sessions
+            .iter()
+            .map(|id| rows.device_names.get(id).cloned())
+            .collect()
+    }
+
     fn passkeys_up(&self) -> Result<(), IdentityError> {
         self.outage.check(IdentityError::Unavailable)?;
         self.passkey_outage.check(IdentityError::Unavailable)
@@ -278,13 +308,13 @@ impl FakeDatabase {
         rows: &mut Rows,
         (id, new_user): (UserId, bool),
         consent: &ConsentVersion,
-        token: TokenHash,
+        session: NewSession,
         now: OffsetDateTime,
     ) -> Result<SignedUpOrIn, IdentityError> {
         if let Some(row) = rows.accounts.get_mut(&id) {
             row.consent = consent.clone();
         }
-        let session = rows.start(id, token, now);
+        let session = rows.start(id, session, now);
         Ok(SignedUpOrIn {
             account: self.account(rows, id)?,
             new_user,
@@ -299,7 +329,7 @@ impl AccountStore for FakeDatabase {
         &self,
         email: &EmailAddress,
         consent: &ConsentVersion,
-        token: TokenHash,
+        session: NewSession,
         now: OffsetDateTime,
     ) -> Result<SignedUpOrIn, IdentityError> {
         self.outage.check(IdentityError::Unavailable)?;
@@ -308,14 +338,14 @@ impl AccountStore for FakeDatabase {
             Some(found) => (found, false),
             None => (rows.create(email.clone(), consent, now), true),
         };
-        self.signed(&mut rows, user, consent, token, now)
+        self.signed(&mut rows, user, consent, session, now)
     }
 
     async fn sign_in_with_provider(
         &self,
         identity: &ProviderIdentity,
         consent: &ConsentVersion,
-        token: TokenHash,
+        session: NewSession,
         now: OffsetDateTime,
     ) -> Result<SignedUpOrIn, IdentityError> {
         self.outage.check(IdentityError::Unavailable)?;
@@ -336,7 +366,7 @@ impl AccountStore for FakeDatabase {
             }
             Linking::Refuse => return Err(IdentityError::EmailNotVerified),
         };
-        self.signed(&mut rows, user, consent, token, now)
+        self.signed(&mut rows, user, consent, session, now)
     }
 
     async fn me(&self, user: UserId) -> Result<Account, IdentityError> {
@@ -433,7 +463,7 @@ impl PasskeyStore for FakeDatabase {
         &self,
         passkey: &StoredPasskey,
         record: Option<&PasskeyRecord>,
-        token: TokenHash,
+        session: NewSession,
         now: OffsetDateTime,
     ) -> Result<SignedUpOrIn, IdentityError> {
         self.passkeys_up()?;
@@ -446,7 +476,7 @@ impl PasskeyStore for FakeDatabase {
         if let Some(record) = record {
             held.record = record.clone();
         }
-        let session = rows.start(passkey.user, token, now);
+        let session = rows.start(passkey.user, session, now);
         Ok(SignedUpOrIn {
             account: self.account(&rows, passkey.user)?,
             new_user: false,
@@ -1753,7 +1783,7 @@ mod tests {
 
         let signed = fakes
             .database
-            .sign_in(&held, None, token, fakes.clock.now())
+            .sign_in(&held, None, unnamed(token), fakes.clock.now())
             .await
             .unwrap();
 
@@ -1795,7 +1825,7 @@ mod tests {
             .sign_in(
                 &held,
                 Some(&record("the next record")),
-                TokenHash::from_bytes([9; 32]),
+                unnamed(TokenHash::from_bytes([9; 32])),
                 fakes.clock.now(),
             )
             .await
@@ -1806,6 +1836,45 @@ mod tests {
             changed.map(|stored| stored.record),
             Some(record("the next record"))
         );
+    }
+
+    #[tokio::test]
+    async fn each_sign_in_keeps_the_name_of_its_device() {
+        let fakes = Fakes::default();
+        let (database, now) = (&fakes.database, fakes.clock.now());
+        let consent = fakes.consent();
+        let address = EmailAddress::parse("ana@gmail.com").unwrap();
+        let named = |n, name| NewSession {
+            token: TokenHash::from_bytes([n; 32]),
+            device_name: Some(DeviceName::parse(name).unwrap()),
+        };
+
+        let signed = database
+            .sign_up_or_in(&address, &consent, named(1, "Phone"), now)
+            .await
+            .unwrap();
+        let user = signed.account.id;
+        database.register(user, &new_passkey(1), now).await.unwrap();
+        let held = database.find(&credential(1)).await.unwrap().unwrap();
+        database
+            .sign_in_with_provider(&ana(), &consent, named(2, "Tablet"), now)
+            .await
+            .unwrap();
+        database
+            .sign_in(&held, None, named(3, "Laptop"), now)
+            .await
+            .unwrap();
+        database
+            .sign_in(&held, None, unnamed(TokenHash::from_bytes([4; 32])), now)
+            .await
+            .unwrap();
+
+        let names = database.device_names_of(user);
+        let names: Vec<_> = names
+            .iter()
+            .map(|name| name.as_ref().map(DeviceName::as_str))
+            .collect();
+        assert_eq!(names, [Some("Phone"), Some("Tablet"), Some("Laptop"), None]);
     }
 
     #[tokio::test]
@@ -1843,7 +1912,7 @@ mod tests {
                 .unwrap_err(),
             fakes
                 .database
-                .sign_in(&held, None, token, now)
+                .sign_in(&held, None, unnamed(token), now)
                 .await
                 .map(drop)
                 .unwrap_err(),

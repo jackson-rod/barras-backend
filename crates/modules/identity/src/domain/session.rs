@@ -3,6 +3,9 @@
 use barras_kernel::{SessionId, UserId};
 use time::{Duration, OffsetDateTime};
 
+use crate::domain::device_name::DeviceName;
+use crate::domain::digests::TokenHash;
+
 /// How long a session lives.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SessionLifetimes {
@@ -18,6 +21,15 @@ impl SessionLifetimes {
         idle: Duration::days(30),
         absolute: Duration::days(90),
     };
+}
+
+/// What a sign-in gives the session it starts.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NewSession {
+    /// The hash of its first refresh token.
+    pub token: TokenHash,
+    /// The device it signs in, when the app names it; no refresh changes it.
+    pub device_name: Option<DeviceName>,
 }
 
 /// A session as a refresh reads it.

@@ -2,13 +2,13 @@
 //! to change, and a sign-in writes a session whose account it reads back.
 
 use async_trait::async_trait;
-use barras_identity::domain::digests::TokenHash;
 use barras_identity::domain::email_address::EmailAddress;
 use barras_identity::domain::errors::IdentityError;
 use barras_identity::domain::passkey::{
     self, CredentialId, NewPasskey, PasskeyId, PasskeyRecord, RegisteredPasskey,
     RegistrationContext, StoredPasskey,
 };
+use barras_identity::domain::session::NewSession;
 use barras_identity::ports::{PasskeyStore, SignedUpOrIn};
 use barras_kernel::UserId;
 use sqlx::PgPool;
@@ -126,7 +126,7 @@ impl PasskeyStore for PasskeyRepository {
         &self,
         passkey: &StoredPasskey,
         record: Option<&PasskeyRecord>,
-        token: TokenHash,
+        session: NewSession,
         now: OffsetDateTime,
     ) -> Result<SignedUpOrIn, IdentityError> {
         let user = passkey.user.as_uuid();
@@ -153,7 +153,7 @@ impl PasskeyStore for PasskeyRepository {
         }
         // No consent is recorded: a passkey sign-in asks for none, and the account says whether
         // the one it accepted is current (BAR-95 plan R6).
-        let session = start_session(&mut transaction, user, token, now).await?;
+        let session = start_session(&mut transaction, user, session, now).await?;
         let account = read_account(&mut transaction, user).await?;
         transaction.commit().await.map_err(database)?;
         Ok(SignedUpOrIn {

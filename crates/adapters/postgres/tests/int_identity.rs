@@ -20,6 +20,7 @@ use barras_identity::application::{
     RequestEmailCodeInput, SignOut, VerifyEmailCode, VerifyEmailCodeInput,
 };
 use barras_identity::domain::consent::ConsentVersion;
+use barras_identity::domain::device_name::DeviceName;
 use barras_identity::domain::digests::TokenHash;
 use barras_identity::domain::email_address::EmailAddress;
 use barras_identity::domain::errors::IdentityError;
@@ -28,11 +29,11 @@ use barras_identity::domain::passkey::{
 };
 use barras_identity::domain::provider::Provider;
 use barras_identity::domain::provider_identity::ProviderIdentity;
-use barras_identity::domain::session::SessionLifetimes;
+use barras_identity::domain::session::{NewSession, SessionLifetimes};
 use barras_identity::ports::{
     AccountStore, ConsentCatalog, PasskeyStore, SessionStore, SignedUpOrIn,
 };
-use barras_identity::testing::{Fakes, PEER};
+use barras_identity::testing::{Fakes, PEER, unnamed};
 use barras_kernel::{AppError, PersonName, PhoneNumber, Role, UserId};
 use barras_testkit::{PostgresContainer, closed_port};
 use sqlx::{Connection, PgConnection};
@@ -247,6 +248,14 @@ impl Identity {
             .unwrap()
     }
 
+    async fn device_name(&self, session: Uuid) -> Option<String> {
+        sqlx::query_scalar("SELECT device_name FROM barras.sessions WHERE id = $1")
+            .bind(session)
+            .fetch_one(&mut self.connect().await)
+            .await
+            .unwrap()
+    }
+
     /// The token's `replaced_at` and `replaced_by`.
     async fn token_row(&self, hash: TokenHash) -> (Option<OffsetDateTime>, Option<Vec<u8>>) {
         sqlx::query_as(
@@ -278,7 +287,7 @@ impl Identity {
     ) -> (UserId, Uuid) {
         let signed = self
             .accounts
-            .sign_up_or_in(&email(address), &version("draft-1"), first, now)
+            .sign_up_or_in(&email(address), &version("draft-1"), unnamed(first), now)
             .await
             .unwrap();
         (signed.account.id, signed.session.as_uuid())
@@ -292,7 +301,7 @@ impl Identity {
         now: OffsetDateTime,
     ) -> Result<SignedUpOrIn, IdentityError> {
         self.accounts
-            .sign_in_with_provider(person, &version("draft-1"), first, now)
+            .sign_in_with_provider(person, &version("draft-1"), unnamed(first), now)
             .await
     }
 }
@@ -325,7 +334,7 @@ async fn the_demo_user_of_the_seeds_signs_in_as_an_account_that_exists() {
         .sign_up_or_in(
             &email("demo@barras.test"),
             &version("draft-1"),
-            token(1),
+            unnamed(token(1)),
             at(0),
         )
         .await
@@ -356,14 +365,14 @@ async fn the_seeds_keep_a_demo_user_who_signed_up_before_they_ran() {
     let demo = email("demo@barras.test");
     let first = identity
         .accounts
-        .sign_up_or_in(&demo, &version("draft-1"), token(1), at(0))
+        .sign_up_or_in(&demo, &version("draft-1"), unnamed(token(1)), at(0))
         .await
         .unwrap();
 
     seed(&url, &seeds).await.unwrap();
     let again = identity
         .accounts
-        .sign_up_or_in(&demo, &version("draft-1"), token(2), at(1))
+        .sign_up_or_in(&demo, &version("draft-1"), unnamed(token(2)), at(1))
         .await
         .unwrap();
 
@@ -405,12 +414,12 @@ async fn a_first_sign_in_creates_the_account_and_a_later_one_starts_another_sess
 
     let first = identity
         .accounts
-        .sign_up_or_in(&address, &consent, token(1), at(0))
+        .sign_up_or_in(&address, &consent, unnamed(token(1)), at(0))
         .await
         .unwrap();
     let second = identity
         .accounts
-        .sign_up_or_in(&address, &consent, token(2), at(60))
+        .sign_up_or_in(&address, &consent, unnamed(token(2)), at(60))
         .await
         .unwrap();
 
@@ -454,7 +463,7 @@ async fn a_sign_in_with_a_consent_never_published_leaves_nothing() {
         .sign_up_or_in(
             &email("ana@example.com"),
             &version("draft-9"),
-            token(1),
+            unnamed(token(1)),
             at(0),
         )
         .await
@@ -477,10 +486,10 @@ async fn two_first_sign_ins_at_once_make_one_account_and_two_sessions() {
     let (first, second) = tokio::join!(
         identity
             .accounts
-            .sign_up_or_in(&address, &consent, token(1), at(0)),
+            .sign_up_or_in(&address, &consent, unnamed(token(1)), at(0)),
         identity
             .accounts
-            .sign_up_or_in(&address, &consent, token(2), at(0)),
+            .sign_up_or_in(&address, &consent, unnamed(token(2)), at(0)),
     );
     let (first, second) = (first.unwrap(), second.unwrap());
 
@@ -917,6 +926,132 @@ async fn the_table_takes_every_name_its_type_keeps() {
     }
 }
 
+/// Each table that keeps a device's name: what writes one to the row of a user, and the CHECK that
+/// refuses it.
+const DEVICE_NAMES: [(&str, &str); 2] = [
+    (
+        "UPDATE barras.sessions SET device_name = $1 WHERE user_id = $2",
+        "sessions_device_name_check",
+    ),
+    (
+        "UPDATE barras.passkeys SET device_name = $1 WHERE user_id = $2",
+        "passkeys_device_name_check",
+    ),
+];
+
+/// Whether the type keeps `text` as it is, neither refused nor trimmed.
+fn is_a_device_name(text: &str) -> bool {
+    DeviceName::parse(text).is_ok_and(|name| name.as_str() == text)
+}
+
+#[tokio::test]
+async fn the_tables_refuse_a_device_name_its_type_would_refuse() {
+    let identity = Identity::start().await;
+    let (user, _) = identity.sign_in("ana@example.com", token(1), at(0)).await;
+    identity.register(user, &passkey(1), at(0)).await;
+    let too_long = "a".repeat(65);
+
+    for (statement, constraint) in DEVICE_NAMES {
+        for value in [
+            "",
+            too_long.as_str(),
+            "Pixel\n9",
+            "Pixel\u{85}9",
+            "   ",
+            " Pixel 9",
+            "Pixel 9\u{3000}",
+            "Pixel\u{2028}9",
+            "Pixel\u{202E}9",
+            "Pixel\u{2066}9",
+        ] {
+            assert!(!is_a_device_name(value), "{value:?}");
+            let refused = sqlx::query(statement)
+                .bind(value)
+                .bind(user.as_uuid())
+                .execute(&mut identity.connect().await)
+                .await
+                .unwrap_err();
+
+            let refusal = refused.as_database_error().unwrap();
+            assert_eq!(refusal.code().as_deref(), Some("23514"), "{value:?}");
+            assert_eq!(refusal.constraint(), Some(constraint), "{value:?}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn the_tables_take_every_device_name_its_type_keeps() {
+    let identity = Identity::start().await;
+    let (user, _) = identity.sign_in("ana@example.com", token(1), at(0)).await;
+    identity.register(user, &passkey(1), at(0)).await;
+    let longest = "ñ".repeat(64);
+
+    for (statement, _) in DEVICE_NAMES {
+        for value in [
+            "X",
+            "iPhone 17 Pro",
+            "Samsung SM-S938B/DS",
+            "小米 15",
+            "Ana 👩\u{200D}💻",
+            longest.as_str(),
+        ] {
+            assert!(is_a_device_name(value), "{value:?}");
+            let written = sqlx::query(statement)
+                .bind(value)
+                .bind(user.as_uuid())
+                .execute(&mut identity.connect().await)
+                .await
+                .unwrap();
+
+            assert_eq!(written.rows_affected(), 1, "{value:?}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn each_sign_in_stores_its_device_s_name_and_no_refresh_changes_it() {
+    let identity = Identity::start().await;
+    let (ana, _) = identity.sign_in("ana@gmail.com", token(1), at(0)).await;
+    let held = identity.register(ana, &passkey(1), at(0)).await;
+
+    for (first, name) in [(10, Some("Ana's phone")), (20, None)] {
+        let session = |n| NewSession {
+            token: token(first + n),
+            device_name: name.map(|name| DeviceName::parse(name).unwrap()),
+        };
+        let person = google("g-1", Some("ana@gmail.com"));
+        let draft = version("draft-1");
+        let signed = [
+            identity
+                .accounts
+                .sign_up_or_in(&email("ana@gmail.com"), &draft, session(0), at(0))
+                .await,
+            identity
+                .accounts
+                .sign_in_with_provider(&person, &draft, session(1), at(0))
+                .await,
+            identity
+                .passkeys
+                .sign_in(&held, None, session(2), at(0))
+                .await,
+        ];
+
+        for (presented, signed) in (first..).zip(signed) {
+            let started = signed.unwrap().session.as_uuid();
+            assert_eq!(identity.device_name(started).await.as_deref(), name);
+
+            let rotated = identity
+                .sessions
+                .rotate(token(presented), token(presented + 3), at(60), LIFETIMES)
+                .await
+                .unwrap();
+
+            assert_eq!(rotated.unwrap().session.as_uuid(), started);
+            assert_eq!(identity.device_name(started).await.as_deref(), name);
+        }
+    }
+}
+
 #[tokio::test]
 async fn a_live_token_rotates_and_its_successor_rotates_in_turn() {
     let identity = Identity::start().await;
@@ -1205,8 +1340,8 @@ async fn a_database_out_of_reach_is_an_outage_for_every_step() {
 
     let (current, signed, by_provider, me, details, accepted, rotated, ended) = tokio::join!(
         consents.current(),
-        accounts.sign_up_or_in(&address, &consent, token(1), at(0)),
-        accounts.sign_in_with_provider(&ana, &consent, token(1), at(0)),
+        accounts.sign_up_or_in(&address, &consent, unnamed(token(1)), at(0)),
+        accounts.sign_in_with_provider(&ana, &consent, unnamed(token(1)), at(0)),
         accounts.me(user),
         accounts.set_details(user, &name, None),
         accounts.accept(user, &consent, at(0)),
@@ -1217,7 +1352,7 @@ async fn a_database_out_of_reach_is_an_outage_for_every_step() {
         passkeys.registration_context(user),
         passkeys.find(&new.credential_id),
         passkeys.register(user, &new, at(0)),
-        passkeys.sign_in(&stored, None, token(1), at(0)),
+        passkeys.sign_in(&stored, None, unnamed(token(1)), at(0)),
     );
 
     let codes = [
@@ -1260,7 +1395,7 @@ async fn a_passkey_registered_is_found_by_its_credential_and_signs_in() {
 
     let signed = identity
         .passkeys
-        .sign_in(&expected, Some(&record(1)), token(2), at(120))
+        .sign_in(&expected, Some(&record(1)), unnamed(token(2)), at(120))
         .await
         .unwrap();
     assert!(!signed.new_user);
@@ -1418,7 +1553,7 @@ async fn a_passkey_sign_in_records_no_consent_and_starts_a_session_that_refreshe
 
     let signed = identity
         .passkeys
-        .sign_in(&stored, None, token(5), at(120))
+        .sign_in(&stored, None, unnamed(token(5)), at(120))
         .await
         .unwrap();
 
@@ -1452,7 +1587,7 @@ async fn a_sign_in_whose_passkey_changed_since_it_was_read_starts_no_session() {
     let stale = identity.register(ana, &passkey(1), at(60)).await;
     identity
         .passkeys
-        .sign_in(&stale, Some(&record(1)), token(2), at(120))
+        .sign_in(&stale, Some(&record(1)), unnamed(token(2)), at(120))
         .await
         .unwrap();
 
@@ -1461,7 +1596,7 @@ async fn a_sign_in_whose_passkey_changed_since_it_was_read_starts_no_session() {
     for changed in [Some(record(2)), None] {
         let refused = identity
             .passkeys
-            .sign_in(&stale, changed.as_ref(), token(3), at(180))
+            .sign_in(&stale, changed.as_ref(), unnamed(token(3)), at(180))
             .await
             .unwrap_err();
         assert_eq!(refused.code(), "PASSKEY_INVALID");
@@ -1485,7 +1620,7 @@ async fn a_sign_in_whose_passkey_its_user_no_longer_holds_starts_no_session() {
     let refuse = async |passkey: &StoredPasskey| {
         let refused = identity
             .passkeys
-            .sign_in(passkey, Some(&record(1)), token(3), at(120))
+            .sign_in(passkey, Some(&record(1)), unnamed(token(3)), at(120))
             .await
             .unwrap_err();
         assert_eq!(refused.code(), "PASSKEY_INVALID");

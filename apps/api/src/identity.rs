@@ -38,7 +38,7 @@ use barras_identity::domain::passkey::{
 use barras_identity::domain::provider::Provider;
 use barras_identity::domain::provider_identity::ProviderIdentity;
 use barras_identity::domain::refresh_token::RefreshToken;
-use barras_identity::domain::session::SessionLifetimes;
+use barras_identity::domain::session::{NewSession, SessionLifetimes};
 use barras_identity::domain::sign_in::IssuedToken;
 use barras_identity::ports::{
     AccessTokenIssuer, AccountStore, Attempt, CeremonyStore, CodeChallenges, CodeMailer,
@@ -285,7 +285,7 @@ impl AccountStore for Unwired {
         &self,
         _email: &EmailAddress,
         _consent: &ConsentVersion,
-        _token: TokenHash,
+        _session: NewSession,
         _now: OffsetDateTime,
     ) -> Result<SignedUpOrIn, IdentityError> {
         Err(store_unavailable())
@@ -295,7 +295,7 @@ impl AccountStore for Unwired {
         &self,
         _identity: &ProviderIdentity,
         _consent: &ConsentVersion,
-        _token: TokenHash,
+        _session: NewSession,
         _now: OffsetDateTime,
     ) -> Result<SignedUpOrIn, IdentityError> {
         Err(store_unavailable())
@@ -438,7 +438,7 @@ impl PasskeyStore for Unwired {
         &self,
         _passkey: &StoredPasskey,
         _record: Option<&PasskeyRecord>,
-        _token: TokenHash,
+        _session: NewSession,
         _now: OffsetDateTime,
     ) -> Result<SignedUpOrIn, IdentityError> {
         Err(store_unavailable())

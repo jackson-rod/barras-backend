@@ -8,7 +8,7 @@ use barras_identity::domain::ceremony::CeremonyKind;
 use barras_identity::domain::id_token::IdToken;
 use barras_identity::domain::passkey::PasskeyId;
 use barras_identity::domain::provider::Provider;
-use barras_identity::testing::credential;
+use barras_identity::testing::{credential, unnamed};
 use barras_kernel::AppError;
 
 use super::*;
@@ -21,6 +21,10 @@ fn email() -> EmailAddress {
 
 fn consent() -> ConsentVersion {
     ConsentVersion::parse("v1").unwrap()
+}
+
+fn session() -> NewSession {
+    unnamed(TokenHash::from_bytes([0; 32]))
 }
 
 fn refresh_token() -> RefreshToken {
@@ -224,7 +228,7 @@ async fn offline_each_passkey_port_refuses_by_its_kind_of_failure() {
             .await
             .map(drop)
             .unwrap_err(),
-        PasskeyStore::sign_in(&unwired, &stored, None, TokenHash::from_bytes([0; 32]), now)
+        PasskeyStore::sign_in(&unwired, &stored, None, session(), now)
             .await
             .map(drop)
             .unwrap_err(),
@@ -292,7 +296,7 @@ async fn offline_each_port_refuses_by_its_kind_of_failure() {
     ];
     let stores = [
         unwired
-            .sign_up_or_in(&email(), &consent(), TokenHash::from_bytes([0; 32]), now)
+            .sign_up_or_in(&email(), &consent(), session(), now)
             .await
             .map(drop)
             .unwrap_err(),
@@ -306,7 +310,7 @@ async fn offline_each_port_refuses_by_its_kind_of_failure() {
                     hosted_domain: None,
                 },
                 &consent(),
-                TokenHash::from_bytes([0; 32]),
+                session(),
                 now,
             )
             .await
