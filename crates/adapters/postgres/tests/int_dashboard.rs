@@ -464,7 +464,8 @@ async fn everything_is_read_at_one_moment() {
 async fn a_read_dropped_wherever_it_waits_leaves_its_connection_fit_for_a_write() {
     let stored = Stored::start().await;
     let person = stored.user().await;
-    let url = DatabaseUrl::parse(stored.container.url()).unwrap();
+    // Through the relay, so that no answer is there before the read waits for it.
+    let url = DatabaseUrl::parse(&stored.container.same_thread_url().await).unwrap();
     let pools = Pools::new("barras-api", &url, &url, NonZeroU32::new(1).unwrap());
     let dashboard = CapitalDashboardRepository::new(&pools);
     let accounts = CapitalAccountRepository::new(&pools);
