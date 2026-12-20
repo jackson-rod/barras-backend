@@ -87,7 +87,8 @@ deletions, which `apps/api/src/deletion_trail.rs` writes to the logs.
 - `RefreshSession`: rotates the refresh token as `rotation::decide` says, and answers a new access
   token with the account read in the rotation's own step. The token carries the session's start,
   never the refresh's time, so a refresh makes no sign-in recent. Any end of the session is
-  `SessionEnded`, which says nothing of why.
+  `SessionEnded`, which says nothing of why. A token replaced before, whose presentation ended the
+  session, is reported to `SecurityEvents` by the session's id, once (ADR-0046).
 - `RegisterPasskey`: finishes a registration. A sign-in older than 10 minutes is
   `RecentSignInRequired` before any port. It holds its email's place in the queue next, so a full
   queue spends nothing. Then the ceremony is spent whatever follows, so an answer is checked once:
@@ -114,9 +115,10 @@ deletions, which `apps/api/src/deletion_trail.rs` writes to the logs.
 - `SignInWithPasskey`: finishes a sign-in. It draws the refresh token first, so a failure to draw
   spends no ceremony; then spends the ceremony, which must be a sign-in's. A credential no one
   holds, a user handle that is not its holder's, or an answer the library refuses against the
-  stored record is `PasskeyInvalid` and starts no session. One step stores the record the library
-  changed, if any, and starts the session; it records no consent, so it answers `newUser` false
-  and `consentCurrent` as the account stands (BAR-95 plan R2, R6).
+  stored record is `PasskeyInvalid` and starts no session. So is one refused for its counter alone,
+  which is reported to `SecurityEvents` by the passkey's id (ADR-0046). One step stores the record
+  the library changed, if any, and starts the session; it records no consent, so it answers
+  `newUser` false and `consentCurrent` as the account stands (BAR-95 plan R2, R6).
 - `SignInWithProvider`: signs a person up or in with an Apple or Google ID token and the nonce
   `IssueNonce` drew, under the same limit on the client and the current consent as an email code.
   The token's subject finds its user; an unknown subject links the user who holds the address
@@ -156,9 +158,10 @@ deletions, which `apps/api/src/deletion_trail.rs` writes to the logs.
 | `IdentityMailer` | `reserve`, then `QueuePlace::fill` | Holds a place in the email queue before anything is spent or stored, then queues an `IdentityEmail` in it, which cannot fail; a full queue is `SignInUnavailable` and spends nothing | `barras-api`'s queue, `QueuedMailer` |
 | `NonceStore` | `store`, `consume` | The nonces handed out, kept by digests for their lifetime; `store` refuses a digest held already and keeps it as it was; `consume` spends one once. A `consume` that reaches Valkey but has no answer within its second is `SignInUnavailable`, and may have spent the nonce: the app asks for a new one | the Valkey adapter, `ValkeyNonces`: `SET NX PX` at `barras:auth:nonce:{hex digest}` to store, `DEL` to consume, no script |
 | `PasskeyStore` | `registration_context`, `find`, `held`, `register`, `remove`, `sign_in` | The passkeys, by their credential ids, which no two share. `held` lists a person's, the oldest first, then by id, from the primary. `register` is one step that first checks the session that asks, `SessionEnded` when it is not a live one of the person's, then refuses a sixth passkey as `passkey::check_limit` decides, `PasskeyLimitReached`, and a credential id held already, `PasskeyAlreadyRegistered`; it answers the person's address too; `remove` is one step that checks that session the same way, then deletes the passkey only when it is the person's, `PasskeyNotFound` otherwise; `sign_in` is one step that replaces the record when the library changed it, starts a session and reads the account, recording no consent, and refuses `PasskeyInvalid` unless the passkey is still held as it was read, for its user and with its record, so that two sign-ins at once never move its counter back (BAR-95 plan R2, R6; ADR-0047) | the Postgres adapter, `PasskeyRepository` |
-| `PasskeyVerifier` | `start_registration`, `finish_registration`, `start_sign_in`, `finish_sign_in` | The passkey library, synchronous: it makes the options and the state, and checks an answer against them; an answer that fails is `PasskeyInvalid`, a state or a record it cannot read `Unavailable` | the crypto adapter, `Passkeys` |
+| `PasskeyVerifier` | `start_registration`, `finish_registration`, `start_sign_in`, `finish_sign_in` | The passkey library, synchronous: it makes the options and the state, and checks an answer against them; an answer that fails is `PasskeyInvalid`, but `finish_sign_in` answers apart one that only the counter refuses; a state or a record it cannot read is `Unavailable` | the crypto adapter, `Passkeys` |
 | `SecretSource` | `code`, `refresh_token`, `nonce`, `ceremony` | The operating system's random source | the crypto adapter |
-| `SessionStore` | `rotate`, `end`, `live`, `close`, `close_others` | The sessions and their chains of refresh tokens; `rotate` is one step that answers the session, its start and its account; `live` lists a person's live sessions, at most 50; `close` and `close_others` are each one step that first checks the session that asks, `SessionEnded` when it is not a live one of the person's, then closes one, `SessionNotFound` when it is not live, or every other (ADR-0047) | the Postgres adapter, `SessionRepository` |
+| `SecurityEvents` | `report` | A refusal that can mean a stolen credential, by its code and one id, the session's or the passkey's; it has no answer, so it fails no request (ADR-0046) | `barras-api`'s `LoggedSecurityEvents`, one `warn` line and one count each |
+| `SessionStore` | `rotate`, `end`, `live`, `close`, `close_others` | The sessions and their chains of refresh tokens; `rotate` is one step that answers the session, its start and its account, or that the token is refused, or that it was used again, with the session that this ended; `live` lists a person's live sessions, at most 50; `close` and `close_others` are each one step that first checks the session that asks, `SessionEnded` when it is not a live one of the person's, then closes one, `SessionNotFound` when it is not live, or every other (ADR-0047) | the Postgres adapter, `SessionRepository` |
 | `SignInLimits` | `code_request`, `verify`, `sign_in` | The limits of the BAR-14 spec §3.9; past one, `RateLimited`. `sign_in` is the rate limiter's scope `sign_in_peer`, 60 a minute from one client, which the nonce, Apple, Google and the options of both passkey ceremonies share | the Valkey adapter, `ValkeySignInLimits` |
 
 The kernel's `AccessTokenVerifier`, which the crypto adapter implements too, checks the access

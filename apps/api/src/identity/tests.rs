@@ -8,7 +8,7 @@ use barras_identity::application::{
 use barras_identity::domain::ceremony::CeremonyKind;
 use barras_identity::domain::id_token::IdToken;
 use barras_identity::domain::provider::Provider;
-use barras_identity::testing::{credential, unnamed};
+use barras_identity::testing::{FakeSecurityEvents, credential, unnamed};
 use barras_kernel::AppError;
 
 use super::*;
@@ -62,7 +62,7 @@ fn registration_answer() -> RegistrationAnswer {
 }
 
 fn offline() -> IdentityUseCases {
-    IdentityPorts::offline().use_cases()
+    IdentityPorts::offline(Arc::new(FakeSecurityEvents::default())).use_cases()
 }
 
 #[tokio::test]

@@ -1,5 +1,5 @@
 //! The identity routes of `barras-api` (BAR-15 plan, task 22; BAR-16 plan, task 7; BAR-95 plan,
-//! task 8; BAR-28 plan, tasks 3 and 4), in-process through `TestClient`, on the app `build_app`
+//! task 8; BAR-28 plan, tasks 3, 4 and 6), in-process through `TestClient`, on the app `build_app`
 //! wires, with identity's ports wired as the binary wires them: each test with a Postgres and a
 //! Valkey container of its own, every migration applied, and keys of its own. Identity's fake queue
 //! of emails stands in for the mail server, and the test reads each code from it as the email's
@@ -22,9 +22,10 @@ use barras_adapter_crypto::{
     RingSecrets,
 };
 use barras_adapter_http::testing::{TestClient, TestRequest, TestResponse, fetch};
+use barras_adapter_http::{Metrics, ServiceInfo};
 use barras_adapter_postgres::{DatabaseUrl, Pools, migrate};
 use barras_adapter_redis::{Valkey, ValkeyUrl};
-use barras_api::{Dependencies, IdentityCrypto, IdentityPorts, build_app};
+use barras_api::{Dependencies, IdentityCrypto, IdentityPorts, LoggedSecurityEvents, build_app};
 use barras_identity::domain::email_address::EmailAddress;
 use barras_identity::domain::nonce::Nonce;
 use barras_identity::domain::passkey::{
@@ -91,6 +92,7 @@ const PUBLISH_DRAFT_2: &str = "INSERT INTO barras.consent_versions \
 /// The app with identity on containers of the test's own.
 struct Identity {
     client: TestClient,
+    internal: TestClient,
     mailer: Arc<FakeMailer>,
     clock: Arc<FixedClock>,
     keys: TestKeys,
@@ -152,22 +154,32 @@ impl Identity {
             hmac_key: HmacKey::parse(&keys.hmac_key).unwrap(),
             relying_party: RelyingParty::new(RELYING_PARTY, &[ORIGIN.to_owned()], &[]).unwrap(),
         };
+        let metrics = Metrics::new(ServiceInfo {
+            name: "barras-api",
+            version: "0.0.0",
+        })
+        .unwrap();
+        let security_events = LoggedSecurityEvents::register(metrics.registry()).unwrap();
         let identity = IdentityPorts::wire(
             &pools,
             &valkey_client,
             crypto,
             Arc::clone(&mailer) as _,
+            Arc::new(security_events),
             Arc::clone(&clock) as _,
         )
         .unwrap();
         let dependencies = Dependencies {
+            metrics,
             verifier: tokens,
             identity,
             valkey: Some(valkey_client),
             ..Dependencies::offline().unwrap()
         };
+        let app = build_app(dependencies).unwrap();
         Self {
-            client: TestClient::new(build_app(dependencies).unwrap().http()),
+            client: TestClient::new(app.http()),
+            internal: TestClient::internal(app.http().internal()),
             mailer,
             clock,
             keys,
@@ -357,6 +369,13 @@ impl Identity {
         self.sign_in_with(provider, &token, &nonce).await
     }
 
+    /// The metrics the internal port serves.
+    async fn metrics(&self) -> String {
+        let metrics = self.internal.get("/metrics").await;
+        assert_eq!(metrics.status, 200);
+        String::from_utf8(metrics.bytes().to_vec()).unwrap()
+    }
+
     fn count(&self, sql_from: &str) -> String {
         self.postgres
             .psql(&format!("SELECT count(*) FROM {sql_from}"))
@@ -416,6 +435,18 @@ fn assert_error(response: &TestResponse, status: u16, code: &str) {
         "{}",
         response.json()
     );
+}
+
+/// Fails unless `metrics` counts `tokens` refresh tokens used again and `passkeys` passkeys whose
+/// counter did not advance.
+fn assert_security_events(metrics: &str, tokens: u32, passkeys: u32) {
+    for (event, count) in [
+        ("refresh_token_reused", tokens),
+        ("passkey_counter_refused", passkeys),
+    ] {
+        let line = format!("\nsecurity_events_total{{event=\"{event}\"}} {count}\n");
+        assert!(metrics.contains(&line), "{line} in {metrics}");
+    }
 }
 
 /// The id of the user whom a sign-in's `data` names.
@@ -618,6 +649,31 @@ async fn a_refresh_token_presented_again_within_the_grace_rotates_and_past_it_en
     assert_eq!(again.json()["data"]["user"], signed_in["user"]);
     assert_error(&reused, 401, "SESSION_ENDED");
     assert_error(&latest, 401, "SESSION_ENDED");
+}
+
+/// The reuse is told once, by a count alone: whose session it ended is in the log (ADR-0046).
+#[tokio::test]
+async fn a_refresh_token_used_again_past_the_grace_is_one_security_event_with_no_id() {
+    let identity = Identity::start().await;
+    let signed_in = identity.sign_in(EMAIL).await;
+    let first = text(&signed_in, "refreshToken");
+    let session = identity
+        .current_session(text(&signed_in, "accessToken"))
+        .await;
+    let rotated = identity.refresh(first).await;
+    identity.clock.advance(Duration::seconds(31));
+    let before = identity.metrics().await;
+
+    let reused = identity.refresh(first).await;
+    let again = identity.refresh(first).await;
+    let after = identity.metrics().await;
+
+    assert_eq!(rotated.status, 200, "{}", rotated.json());
+    assert_security_events(&before, 0, 0);
+    assert_error(&reused, 401, "SESSION_ENDED");
+    assert_error(&again, 401, "SESSION_ENDED");
+    assert_security_events(&after, 1, 0);
+    assert!(!after.contains(&session), "{after}");
 }
 
 #[tokio::test]
@@ -1355,6 +1411,30 @@ async fn a_passkey_signs_in_the_user_who_holds_it_alone() {
     assert_eq!(as_ana.status, 200, "{}", as_ana.json());
     assert_eq!(as_ana.json()["data"]["user"], ana["user"]);
     assert_eq!(sessions(&ana), "2");
+}
+
+/// The refusal is that of any other answer: only the count tells them apart (ADR-0046).
+#[tokio::test]
+async fn a_passkey_whose_counter_does_not_advance_is_refused_and_is_one_security_event() {
+    let identity = Identity::start().await;
+    let signed_in = identity.sign_in(EMAIL).await;
+    let access_token = text(&signed_in, "accessToken");
+    let user = user_of(&signed_in);
+    let authenticator = SoftAuthenticator::new(RELYING_PARTY);
+    let registered = identity.register(access_token, &authenticator).await;
+    assert_eq!(registered.status, 200, "{}", registered.json());
+
+    let advanced = identity.sign_in_with_passkey(&authenticator, user, 5).await;
+    let before = identity.metrics().await;
+    let went_back = identity.sign_in_with_passkey(&authenticator, user, 3).await;
+    let after = identity.metrics().await;
+    let id = text(&identity.passkeys(access_token).await[0], "id").to_owned();
+
+    assert_eq!(advanced.status, 200, "{}", advanced.json());
+    assert_security_events(&before, 0, 0);
+    assert_error(&went_back, 401, "PASSKEY_INVALID");
+    assert_security_events(&after, 0, 1);
+    assert!(!after.contains(&id), "{after}");
 }
 
 /// The phone may still offer a passkey the server no longer holds: its sign-in is refused as that

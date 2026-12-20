@@ -508,6 +508,7 @@ dependencies = [
  "barras-settings",
  "barras-testkit",
  "base64 0.22.1",
+ "prometheus",
  "regex",
  "rlimit",
  "serde_json",

@@ -3,7 +3,8 @@
 //! challenges, the nonces, the passkeys' ceremonies and the sign-in limits; the crypto adapter
 //! draws the codes, the refresh tokens, the nonces and the ceremonies' ids, digests them, signs
 //! the access tokens, verifies Apple's and Google's ID tokens and verifies the passkeys; the email
-//! queue takes the emails; the log keeps the trail of the deletions.
+//! queue takes the emails; the log keeps the trail of the deletions; the log and a count keep that
+//! of the security events.
 
 use std::error::Error;
 use std::fmt;
@@ -45,8 +46,8 @@ use barras_identity::domain::sign_in::IssuedToken;
 use barras_identity::ports::{
     AccessTokenIssuer, AccountStore, Attempt, CeremonyStore, CodeChallenges, ConsentCatalog,
     DeletionTrail, Digester, IdTokenVerifier, IdentityMailer, NonceStore, PasskeyCheck,
-    PasskeyStore, PasskeyVerifier, QueuePlace, Refreshed, SecretSource, SecurityEvent,
-    SecurityEvents, SessionStore, SignInLimits, SignedUpOrIn,
+    PasskeyStore, PasskeyVerifier, QueuePlace, Refreshed, SecretSource, SecurityEvents,
+    SessionStore, SignInLimits, SignedUpOrIn,
 };
 use barras_kernel::{
     Clock, Entitlements, PersonName, PhoneNumber, Role, SessionId, SystemClock, UserId,
@@ -89,8 +90,9 @@ pub struct IdentityCrypto {
 }
 
 impl IdentityPorts {
-    /// The ports on `pools`, `valkey` and `crypto`, queueing the emails on `mailer`, at
-    /// the time `clock` gives. Nothing connects until a port is used.
+    /// The ports on `pools`, `valkey` and `crypto`, queueing the emails on `mailer` and telling
+    /// the security events to `security_events`, at the time `clock` gives. Nothing connects until
+    /// a port is used.
     ///
     /// # Errors
     ///
@@ -100,6 +102,7 @@ impl IdentityPorts {
         valkey: &Valkey,
         crypto: IdentityCrypto,
         mailer: Arc<dyn IdentityMailer>,
+        security_events: Arc<dyn SecurityEvents>,
         clock: Arc<dyn Clock>,
     ) -> Result<Self, InvalidScope> {
         let secrets = Arc::new(RingSecrets::new(crypto.hmac_key));
@@ -119,15 +122,16 @@ impl IdentityPorts {
             passkeys: Arc::new(PasskeyRepository::new(pools)),
             passkey_verifier: Arc::new(Passkeys::new(crypto.relying_party)),
             deletion_trail: Arc::new(LoggedDeletions),
-            security_events: Arc::new(Unwired),
+            security_events,
             clock,
         })
     }
 
     /// Ports that answer unavailable, for an app that serves nothing, as the one that writes the
     /// OpenAPI document (BAR-15 plan, R15): no store, no key, no key set, no queue and no relying
-    /// party.
-    pub fn offline() -> Self {
+    /// party. The security events still go to `security_events`, whose count the app's metrics
+    /// serve from zero.
+    pub fn offline(security_events: Arc<dyn SecurityEvents>) -> Self {
         let unwired = Arc::new(Unwired);
         Self {
             catalog: Arc::clone(&unwired) as Arc<dyn ConsentCatalog>,
@@ -143,9 +147,9 @@ impl IdentityPorts {
             mailer: Arc::clone(&unwired) as Arc<dyn IdentityMailer>,
             ceremonies: Arc::clone(&unwired) as Arc<dyn CeremonyStore>,
             passkeys: Arc::clone(&unwired) as Arc<dyn PasskeyStore>,
-            passkey_verifier: Arc::clone(&unwired) as Arc<dyn PasskeyVerifier>,
+            passkey_verifier: unwired,
             deletion_trail: Arc::new(LoggedDeletions),
-            security_events: unwired,
+            security_events,
             clock: Arc::new(SystemClock),
         }
     }
@@ -553,11 +557,6 @@ impl PasskeyVerifier for Unwired {
     ) -> Result<PasskeyCheck, IdentityError> {
         Err(store_unavailable())
     }
-}
-
-impl SecurityEvents for Unwired {
-    // Told to nobody until the binary has a log line and a count for it.
-    fn report(&self, _event: SecurityEvent) {}
 }
 
 impl IdTokenVerifier for Unwired {

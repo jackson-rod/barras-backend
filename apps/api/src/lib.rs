@@ -16,6 +16,7 @@ mod identity;
 mod key_sets;
 mod mail_queue;
 mod realtime;
+mod security_events;
 mod settings;
 
 use std::error::Error;
@@ -51,6 +52,7 @@ pub use config::{
     ApiConfig, DatabaseUrlValue, LocalDatabaseConfig, MigrateConfig, ProxyHopsValue, ValkeyUrlValue,
 };
 pub use identity::{IdentityCrypto, IdentityPorts};
+pub use security_events::LoggedSecurityEvents;
 pub use settings::SettingsPorts;
 
 /// The binary as it names itself in its metrics, on its internal port and to Postgres.
@@ -103,12 +105,14 @@ impl Dependencies {
     /// own, no probe, a verifier that refuses every token, identity's, settings' and capital's
     /// ports answering unavailable, no Valkey, so no runtime either, the limit on connections the
     /// wiring builds, no proxy, and association files that name no app.
-    pub fn offline() -> Result<Self, MetricsError> {
+    pub fn offline() -> Result<Self, RunError> {
+        let metrics = Metrics::new(SERVICE).map_err(RunError::Metrics)?;
+        let identity = IdentityPorts::offline(security_events(&metrics)?);
         Ok(Self {
-            metrics: Metrics::new(SERVICE)?,
+            metrics,
             probes: Vec::new(),
             verifier: Arc::new(RefuseEveryToken),
-            identity: IdentityPorts::offline(),
+            identity,
             settings: SettingsPorts::offline(),
             capital: CapitalPorts::offline(),
             valkey: None,
@@ -189,11 +193,18 @@ pub fn build_app(dependencies: Dependencies) -> Result<App, RunError> {
     })
 }
 
+/// The trace of identity's security events, whose count goes to the registry of `metrics`, so that
+/// the internal port serves it.
+fn security_events(metrics: &Metrics) -> Result<Arc<LoggedSecurityEvents>, RunError> {
+    LoggedSecurityEvents::register(metrics.registry())
+        .map(Arc::new)
+        .map_err(|error| RunError::Identity(Box::new(error)))
+}
+
 /// The OpenAPI document of the app, as `openapi.json` holds it. It reads no configuration and
 /// opens no socket.
 pub fn openapi_json() -> Result<String, RunError> {
-    let dependencies = Dependencies::offline().map_err(RunError::Metrics)?;
-    let app = build_app(dependencies)?;
+    let app = build_app(Dependencies::offline()?)?;
     app.http.openapi_json().map_err(RunError::Document)
 }
 
@@ -243,6 +254,7 @@ pub async fn run(config: ApiConfig) -> Result<(), RunError> {
         &valkey,
         crypto,
         Arc::new(mailer),
+        security_events(&metrics)?,
         Arc::new(SystemClock),
     )
     .map_err(|error| RunError::Identity(Box::new(error)))?;
@@ -461,7 +473,8 @@ pub enum RunError {
     Valkey(ValkeyError),
     /// The realtime gateway could not be wired: its limiter, its subscription or its metrics.
     Gateway(Box<dyn Error + Send + Sync>),
-    /// Identity's ports could not be wired: its limits on signing in.
+    /// Identity's ports could not be wired: its limits on signing in, or the count of its security
+    /// events.
     Identity(Box<dyn Error + Send + Sync>),
     /// The client of the mail server could not be built, or its metrics made.
     Mail(Box<dyn Error + Send + Sync>),
@@ -525,6 +538,7 @@ mod tests {
     use barras_adapter_postgres::DatabaseUrl;
     use barras_adapter_realtime::{ConnectDecision, PortError};
     use barras_adapter_redis::ValkeyUrl;
+    use barras_identity::ports::SecurityEvent;
     use barras_testkit::{ConnectError, WebSocketClient, closed_port};
     use serde_json::{Value, json};
 
@@ -725,7 +739,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn the_internal_port_renders_the_gateways_metrics_beside_the_http_ones() {
+    async fn the_internal_port_renders_the_metrics_of_every_part_beside_the_http_ones() {
         let app = build_app(Dependencies::offline().unwrap()).unwrap();
 
         let metrics = TestClient::internal(app.http().internal())
@@ -735,6 +749,10 @@ mod tests {
         assert_eq!(metrics.status, 200);
         let text = String::from_utf8_lossy(metrics.bytes());
         assert!(text.contains("\nrealtime_connections_open 0\n"), "{text}");
+        for event in SecurityEvent::ALL {
+            let none = format!("\nsecurity_events_total{{event=\"{event}\"}} 0\n");
+            assert!(text.contains(&none), "{text}");
+        }
         assert!(text.contains("\nbarras_build_info{"), "{text}");
     }
 

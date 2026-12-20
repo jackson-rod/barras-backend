@@ -32,6 +32,8 @@ barras-kernel.workspace = true
 # The onboarding's and the settings' use cases and ports, which the composition root wires, the
 # name bridged to identity's (BAR-19 plan S13).
 barras-settings.workspace = true
+# The count of the security events, in the HTTP adapter's registry.
+prometheus.workspace = true
 # The error of the canonical OpenAPI JSON, which `RunError` keeps as its source.
 serde_json.workspace = true
 # The times identity's, settings' and capital's ports take, which their offline stand-ins name; the
