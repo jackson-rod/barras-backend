@@ -1911,6 +1911,76 @@
         ],
         "type": "string"
       },
+      "Session": {
+        "description": "One of the signed-in person's live sessions: a device that is signed in.",
+        "properties": {
+          "createdAt": {
+            "description": "When the device signed in.",
+            "format": "date-time",
+            "type": "string"
+          },
+          "current": {
+            "description": "Whether it is the session that asks.",
+            "type": "boolean"
+          },
+          "deviceName": {
+            "description": "The name the device gave at its sign-in; `null` when it gave none.",
+            "maxLength": 64,
+            "minLength": 1,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "description": "The id by which the session is closed.",
+            "format": "uuid",
+            "type": "string"
+          },
+          "lastUsedAt": {
+            "description": "When the session's tokens were last refreshed, or its sign-in until then.",
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "createdAt",
+          "lastUsedAt",
+          "current"
+        ],
+        "type": "object"
+      },
+      "Sessions": {
+        "description": "The signed-in person's live sessions, the last used first, at most 50.",
+        "properties": {
+          "sessions": {
+            "items": {
+              "$ref": "#/components/schemas/Session"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "sessions"
+        ],
+        "type": "object"
+      },
+      "SessionsEnded": {
+        "description": "How many sessions the request closed.",
+        "properties": {
+          "ended": {
+            "description": "The sessions closed, those past the 50 of the list included; 0 when no other was live.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "ended"
+        ],
+        "type": "object"
+      },
       "Settings": {
         "description": "A person's settings as they apply now, and how far their onboarding went, so that the app\nknows on start whether to show it.",
         "properties": {
@@ -2976,6 +3046,82 @@
             "required": [
               "id",
               "createdAt"
+            ],
+            "type": "object"
+          },
+          "message": {
+            "type": "string"
+          },
+          "success": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "success",
+          "message",
+          "data",
+          "code"
+        ],
+        "type": "object"
+      },
+      "SuccessEnvelope_Sessions": {
+        "description": "The body of every successful response. `success` is always true and `code` is always the\nHTTP status of the response.",
+        "properties": {
+          "code": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "data": {
+            "description": "The signed-in person's live sessions, the last used first, at most 50.",
+            "properties": {
+              "sessions": {
+                "items": {
+                  "$ref": "#/components/schemas/Session"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "sessions"
+            ],
+            "type": "object"
+          },
+          "message": {
+            "type": "string"
+          },
+          "success": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "success",
+          "message",
+          "data",
+          "code"
+        ],
+        "type": "object"
+      },
+      "SuccessEnvelope_SessionsEnded": {
+        "description": "The body of every successful response. `success` is always true and `code` is always the\nHTTP status of the response.",
+        "properties": {
+          "code": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "data": {
+            "description": "How many sessions the request closed.",
+            "properties": {
+              "ended": {
+                "description": "The sessions closed, those past the 50 of the list included; 0 when no other was live.",
+                "format": "int32",
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "ended"
             ],
             "type": "object"
           },
@@ -5469,6 +5615,211 @@
           "TOKEN_EXPIRED",
           "UNAUTHENTICATED",
           "VALIDATION_FAILED"
+        ],
+        "x-permission": "account:write",
+        "x-plan-feature": "none"
+      }
+    },
+    "/api/v1/me/sessions": {
+      "get": {
+        "description": "The last used first, at most 50: one per device that is signed in.",
+        "operationId": "list_sessions",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuccessEnvelope_Sessions"
+                }
+              }
+            },
+            "description": "The person's live sessions"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The access token is missing, not valid or expired"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The user's role or plan does not allow this"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`IDENTITY_UNAVAILABLE`: try again later"
+          }
+        },
+        "summary": "The signed-in person's live sessions.",
+        "tags": [
+          "identity"
+        ],
+        "x-error-codes": [
+          "IDENTITY_UNAVAILABLE",
+          "PERMISSION_DENIED",
+          "TOKEN_EXPIRED",
+          "UNAUTHENTICATED"
+        ],
+        "x-permission": "account:read",
+        "x-plan-feature": "none"
+      }
+    },
+    "/api/v1/me/sessions/end-others": {
+      "post": {
+        "description": "Those that the list leaves out, past its 50, are closed too.",
+        "operationId": "close_other_sessions",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuccessEnvelope_SessionsEnded"
+                }
+              }
+            },
+            "description": "How many sessions it closed"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`SESSION_ENDED`: the session that asks has ended; `UNAUTHENTICATED` or `TOKEN_EXPIRED`: the access token is missing, not valid or expired"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The user's role or plan does not allow this"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`IDENTITY_UNAVAILABLE`: try again later"
+          }
+        },
+        "summary": "Closes every live session of the signed-in person but the one that asks.",
+        "tags": [
+          "identity"
+        ],
+        "x-error-codes": [
+          "IDENTITY_UNAVAILABLE",
+          "PERMISSION_DENIED",
+          "SESSION_ENDED",
+          "TOKEN_EXPIRED",
+          "UNAUTHENTICATED"
+        ],
+        "x-permission": "account:write",
+        "x-plan-feature": "none"
+      }
+    },
+    "/api/v1/me/sessions/{sessionId}": {
+      "delete": {
+        "description": "Its refresh token is refused from then on. Its access token still reads until it expires,\nwithin 15 minutes.",
+        "operationId": "close_session",
+        "parameters": [
+          {
+            "description": "The session's id",
+            "in": "path",
+            "name": "sessionId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuccessEnvelope_NoData"
+                }
+              }
+            },
+            "description": "The session is closed"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`SESSION_ENDED`: the session that asks has ended; `UNAUTHENTICATED` or `TOKEN_EXPIRED`: the access token is missing, not valid or expired"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The user's role or plan does not allow this"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`SESSION_NOT_FOUND`: the person has no live session of that id"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`IDENTITY_UNAVAILABLE`: try again later"
+          }
+        },
+        "summary": "Closes one of the signed-in person's live sessions, the one that asks included.",
+        "tags": [
+          "identity"
+        ],
+        "x-error-codes": [
+          "IDENTITY_UNAVAILABLE",
+          "PERMISSION_DENIED",
+          "SESSION_ENDED",
+          "SESSION_NOT_FOUND",
+          "TOKEN_EXPIRED",
+          "UNAUTHENTICATED"
         ],
         "x-permission": "account:write",
         "x-plan-feature": "none"

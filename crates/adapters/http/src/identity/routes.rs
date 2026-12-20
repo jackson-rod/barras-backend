@@ -1,31 +1,34 @@
-//! The identity routes (BAR-14 spec §3.11; BAR-16 plan R4; BAR-95 plan R2). Each handler reads its
-//! body, calls one use case and writes its answer. A route lists the codes its use case can return; on top of them,
-//! every route can answer `IDENTITY_UNAVAILABLE` when its store is down.
+//! The identity routes (BAR-14 spec §3.11; BAR-16 plan R4; BAR-95 plan R2; BAR-97 spec §3.19).
+//! Each handler reads its body, calls one use case and writes its answer. A route lists the codes
+//! its use case can return; on top of them, every route can answer `IDENTITY_UNAVAILABLE` when its
+//! store is down.
 
 use std::net::SocketAddr;
 use std::sync::Arc;
 
 use axum::extract::{ConnectInfo, State};
 use barras_identity::application::{
-    AcceptConsent, GetConsent, GetMe, IssueNonce, RefreshSession, RegisterPasskey,
-    RequestEmailCode, SignInWithPasskey, SignInWithProvider, SignOut, StartPasskeyRegistration,
-    StartPasskeyRegistrationInput, StartPasskeySignIn, VerifyEmailCode,
+    AcceptConsent, CloseOtherSessions, CloseSession, GetConsent, GetMe, IssueNonce, ListSessions,
+    RefreshSession, RegisterPasskey, RequestEmailCode, SignInWithPasskey, SignInWithProvider,
+    SignOut, StartPasskeyRegistration, StartPasskeyRegistrationInput, StartPasskeySignIn,
+    VerifyEmailCode,
 };
 use barras_identity::domain::errors::IdentityError as E;
 use barras_identity::domain::provider::Provider;
-use barras_kernel::Permission;
+use barras_identity::domain::session::Asker;
+use barras_kernel::{Permission, Principal, SessionId};
 use utoipa_axum::routes;
 
 use super::dto::{
     AcceptConsentBody, CeremonyStarted, Consent, IssuedNonce, Me, PasskeyRegistered,
     PasskeySignInBody, ProviderSignInBody, RefreshTokenBody, RegisterPasskeyBody,
-    RequestEmailCodeBody, SignedIn, VerifyEmailCodeBody,
+    RequestEmailCodeBody, Sessions, SessionsEnded, SignedIn, VerifyEmailCodeBody,
 };
 // The principal of a signed-in route, named apart from the answer of a sign-in.
 use crate::auth::SignedIn as Bearer;
 use crate::envelope::{ApiResult, ApiSuccess, ErrorEnvelope, NoData, SuccessEnvelope};
 use crate::error::ApiError;
-use crate::extract::ValidatedJson;
+use crate::extract::{PathIds, ValidatedJson};
 use crate::router::{Access, ApiRouter};
 
 /// The use cases the identity routes call, which the composition root builds.
@@ -43,6 +46,9 @@ pub struct IdentityUseCases {
     pub register_passkey: RegisterPasskey,
     pub start_passkey_sign_in: StartPasskeySignIn,
     pub sign_in_with_passkey: SignInWithPasskey,
+    pub list_sessions: ListSessions,
+    pub close_session: CloseSession,
+    pub close_other_sessions: CloseOtherSessions,
 }
 
 type UseCases = State<Arc<IdentityUseCases>>;
@@ -102,6 +108,21 @@ pub fn identity_routes(use_cases: IdentityUseCases) -> ApiRouter {
                 E::CONSENT_OUTDATED,
                 E::UNAVAILABLE,
             ],
+        )
+        .route(
+            routes!(list_sessions),
+            Access::to(Permission::AccountRead),
+            &[E::UNAVAILABLE],
+        )
+        .route(
+            routes!(close_session),
+            Access::to(Permission::AccountWrite),
+            &[E::SESSION_ENDED, E::SESSION_NOT_FOUND, E::UNAVAILABLE],
+        )
+        .route(
+            routes!(close_other_sessions),
+            Access::to(Permission::AccountWrite),
+            &[E::SESSION_ENDED, E::UNAVAILABLE],
         )
         .route(
             routes!(issue_nonce),
@@ -553,6 +574,110 @@ async fn accept_consent(
         .execute(body.into_input(principal.user_id)?)
         .await?;
     Ok(ApiSuccess::ok("Consent accepted", me.into()))
+}
+
+/// The signed-in person's live sessions.
+///
+/// The last used first, at most 50: one per device that is signed in.
+#[utoipa::path(
+    get,
+    path = "/me/sessions",
+    tag = "identity",
+    responses(
+        (status = 200, description = "The person's live sessions", body = SuccessEnvelope<Sessions>),
+        (
+            status = 503,
+            description = "`IDENTITY_UNAVAILABLE`: try again later",
+            body = ErrorEnvelope,
+        ),
+    ),
+)]
+async fn list_sessions(
+    State(use_cases): UseCases,
+    Bearer(principal): Bearer,
+) -> ApiResult<Sessions> {
+    let sessions = use_cases.list_sessions.execute(asker(&principal)).await?;
+    Ok(ApiSuccess::ok("Sessions read", sessions.into()))
+}
+
+/// Closes one of the signed-in person's live sessions, the one that asks included.
+///
+/// Its refresh token is refused from then on. Its access token still reads until it expires,
+/// within 15 minutes.
+#[utoipa::path(
+    delete,
+    path = "/me/sessions/{sessionId}",
+    tag = "identity",
+    params(("sessionId" = String, Path, format = "uuid", description = "The session's id")),
+    responses(
+        (status = 200, description = "The session is closed", body = SuccessEnvelope<NoData>),
+        (
+            status = 401,
+            description = "`SESSION_ENDED`: the session that asks has ended; `UNAUTHENTICATED` or `TOKEN_EXPIRED`: the access token is missing, not valid or expired",
+            body = ErrorEnvelope,
+        ),
+        (
+            status = 404,
+            description = "`SESSION_NOT_FOUND`: the person has no live session of that id",
+            body = ErrorEnvelope,
+        ),
+        (
+            status = 503,
+            description = "`IDENTITY_UNAVAILABLE`: try again later",
+            body = ErrorEnvelope,
+        ),
+    ),
+)]
+async fn close_session(
+    State(use_cases): UseCases,
+    Bearer(principal): Bearer,
+    PathIds([id]): PathIds<1>,
+) -> ApiResult<NoData> {
+    use_cases
+        .close_session
+        .execute(asker(&principal), SessionId::from_uuid(id))
+        .await?;
+    Ok(ApiSuccess::ok("Session closed", NoData))
+}
+
+/// Closes every live session of the signed-in person but the one that asks.
+///
+/// Those that the list leaves out, past its 50, are closed too.
+#[utoipa::path(
+    post,
+    path = "/me/sessions/end-others",
+    tag = "identity",
+    responses(
+        (status = 200, description = "How many sessions it closed", body = SuccessEnvelope<SessionsEnded>),
+        (
+            status = 401,
+            description = "`SESSION_ENDED`: the session that asks has ended; `UNAUTHENTICATED` or `TOKEN_EXPIRED`: the access token is missing, not valid or expired",
+            body = ErrorEnvelope,
+        ),
+        (
+            status = 503,
+            description = "`IDENTITY_UNAVAILABLE`: try again later",
+            body = ErrorEnvelope,
+        ),
+    ),
+)]
+async fn close_other_sessions(
+    State(use_cases): UseCases,
+    Bearer(principal): Bearer,
+) -> ApiResult<SessionsEnded> {
+    let ended = use_cases
+        .close_other_sessions
+        .execute(asker(&principal))
+        .await?;
+    Ok(ApiSuccess::ok("Other sessions closed", ended.into()))
+}
+
+/// Who asks, as the access token names them: the person and the session it was issued in.
+fn asker(principal: &Principal) -> Asker {
+    Asker {
+        user: principal.user_id,
+        session: principal.session_id,
+    }
 }
 
 /// Starts the registration of a passkey for the signed-in user.

@@ -69,6 +69,10 @@ fn offline() -> IdentityUseCases {
 async fn offline_the_stores_answer_that_identity_is_unavailable() {
     let use_cases = offline();
     let user = UserId::generate();
+    let asker = Asker {
+        user,
+        session: SessionId::generate(),
+    };
 
     let failures = [
         use_cases.get_consent.execute().await.map(drop),
@@ -87,6 +91,16 @@ async fn offline_the_stores_answer_that_identity_is_unavailable() {
             .await
             .map(drop),
         use_cases.sign_out.execute(refresh_token()).await,
+        use_cases.list_sessions.execute(asker).await.map(drop),
+        use_cases
+            .close_session
+            .execute(asker, SessionId::generate())
+            .await,
+        use_cases
+            .close_other_sessions
+            .execute(asker)
+            .await
+            .map(drop),
     ];
 
     for failure in failures {

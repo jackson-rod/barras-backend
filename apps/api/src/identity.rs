@@ -18,9 +18,9 @@ use barras_adapter_postgres::{
 };
 use barras_adapter_redis::{InvalidScope, Valkey, ValkeySignInLimits};
 use barras_identity::application::{
-    AcceptConsent, GetConsent, GetMe, IssueNonce, RefreshSession, RegisterPasskey,
-    RequestEmailCode, SetAccountDetails, SignInWithPasskey, SignInWithProvider, SignOut,
-    StartPasskeyRegistration, StartPasskeySignIn, VerifyEmailCode,
+    AcceptConsent, CloseOtherSessions, CloseSession, GetConsent, GetMe, IssueNonce, ListSessions,
+    RefreshSession, RegisterPasskey, RequestEmailCode, SetAccountDetails, SignInWithPasskey,
+    SignInWithProvider, SignOut, StartPasskeyRegistration, StartPasskeySignIn, VerifyEmailCode,
 };
 use barras_identity::domain::account::Account;
 use barras_identity::domain::ceremony::{Ceremony, CeremonyId, PasskeyState};
@@ -186,6 +186,18 @@ impl IdentityPorts {
             },
             sign_out: SignOut {
                 digester: Arc::clone(&self.digester),
+                sessions: Arc::clone(&self.sessions),
+                clock: Arc::clone(&self.clock),
+            },
+            list_sessions: ListSessions {
+                sessions: Arc::clone(&self.sessions),
+                clock: Arc::clone(&self.clock),
+            },
+            close_session: CloseSession {
+                sessions: Arc::clone(&self.sessions),
+                clock: Arc::clone(&self.clock),
+            },
+            close_other_sessions: CloseOtherSessions {
                 sessions: self.sessions,
                 clock: Arc::clone(&self.clock),
             },

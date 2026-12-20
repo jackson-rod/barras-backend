@@ -1,5 +1,5 @@
 //! The identity routes of `barras-api` (BAR-15 plan, task 22; BAR-16 plan, task 7; BAR-95 plan,
-//! task 8), in-process through `TestClient`, on the app `build_app` wires, with identity's ports
+//! task 8; BAR-28 plan, task 3), in-process through `TestClient`, on the app `build_app` wires, with identity's ports
 //! wired as the binary wires them: each test with a Postgres and a Valkey container of its own,
 //! every migration applied, and keys of its own. Identity's fake queue of emails stands in for the
 //! mail server, and the test reads each code from it as the email's reader would. Apple's and
@@ -74,6 +74,10 @@ const REGISTRATION_OPTIONS: &str = "/auth/passkeys/registration/options";
 const REGISTRATION: &str = "/auth/passkeys/registration";
 const SIGN_IN_OPTIONS: &str = "/auth/passkeys/sign-in/options";
 const PASSKEY_SIGN_IN: &str = "/auth/passkeys/sign-in";
+
+/// The routes of the sessions, under `/api/v1`.
+const SESSIONS: &str = "/me/sessions";
+const END_OTHERS: &str = "/me/sessions/end-others";
 
 /// Publishes draft-2 a day after draft-1, as a migration would.
 const PUBLISH_DRAFT_2: &str = "INSERT INTO barras.consent_versions \
@@ -261,6 +265,39 @@ impl Identity {
         let signed_in = self.verify(email, &self.code_sent_to(email)).await;
         assert_eq!(signed_in.status, 200, "{}", signed_in.json());
         signed_in.json()["data"].clone()
+    }
+
+    /// The same, on a device that gives its name.
+    async fn sign_in_on(&self, email: &str, device_name: &str) -> Value {
+        let requested = self.request_code(email).await;
+        assert_eq!(requested.status, 200, "{}", requested.json());
+        let code = self.code_sent_to(email);
+        let body = json!({ "email": email, "code": code, "deviceName": device_name });
+        let signed_in = self.post("/auth/email/verify", &body).await;
+        assert_eq!(signed_in.status, 200, "{}", signed_in.json());
+        signed_in.json()["data"].clone()
+    }
+
+    /// The sessions listed to the user of `access_token`.
+    async fn sessions(&self, access_token: &str) -> Vec<Value> {
+        let listed = self.get_signed_in(SESSIONS, access_token).await;
+        assert_eq!(listed.status, 200, "{}", listed.json());
+        let sessions = &listed.json()["data"]["sessions"];
+        sessions.as_array().unwrap().clone()
+    }
+
+    /// The id of the session in which `access_token` was issued.
+    async fn current_session(&self, access_token: &str) -> String {
+        let sessions = self.sessions(access_token).await;
+        let current = sessions.iter().find(|session| session["current"] == true);
+        text(current.unwrap(), "id").to_owned()
+    }
+
+    /// Closes the session `id` names, as the user of `access_token`.
+    async fn close_session(&self, access_token: &str, id: &str) -> TestResponse {
+        let request = TestRequest::new("DELETE", &format!("/api/v1{SESSIONS}/{id}"))
+            .header("authorization", &format!("Bearer {access_token}"));
+        self.client.send(request).await
     }
 
     async fn refresh(&self, refresh_token: &str) -> TestResponse {
@@ -480,20 +517,10 @@ async fn a_code_signs_an_address_up_then_in_and_the_access_token_reads_its_user(
 #[tokio::test]
 async fn a_sign_in_keeps_the_name_of_its_device_in_its_session_and_a_refresh_leaves_it() {
     let identity = Identity::start().await;
-    let requested = identity.request_code(EMAIL).await;
-    let code = identity.code_sent_to(EMAIL);
 
-    let signed_in = identity
-        .post(
-            "/auth/email/verify",
-            &json!({ "email": EMAIL, "code": code, "deviceName": " Pixel 9 Pro " }),
-        )
-        .await;
-    let data = signed_in.json()["data"].clone();
+    let data = identity.sign_in_on(EMAIL, " Pixel 9 Pro ").await;
     let refreshed = identity.refresh(text(&data, "refreshToken")).await;
 
-    assert_eq!(requested.status, 200, "{}", requested.json());
-    assert_eq!(signed_in.status, 200, "{}", signed_in.json());
     assert_eq!(refreshed.status, 200, "{}", refreshed.json());
     assert_eq!(
         identity.postgres.psql(&format!(
@@ -586,6 +613,99 @@ async fn after_a_sign_out_the_refresh_token_ends_nothing_more() {
     assert_eq!(signed_out.status, 200, "{}", signed_out.json());
     assert_eq!(signed_out.json()["data"], Value::Null);
     assert_error(&refreshed, 401, "SESSION_ENDED");
+}
+
+/// Closing a session ends its refreshes at once. Its access token still reads until it expires,
+/// and changes no session (ADR-0047).
+#[tokio::test]
+async fn a_device_closes_another_whose_access_token_then_reads_and_closes_none() {
+    let identity = Identity::start().await;
+    let lost = identity.sign_in_on(EMAIL, "Pixel 9 Pro").await;
+    identity.clock.advance(Duration::MINUTE);
+    let kept = identity.sign_in_on(EMAIL, "iPad").await;
+    let (lost_token, kept_token) = (text(&lost, "accessToken"), text(&kept, "accessToken"));
+    let names_and_current = |sessions: &[Value]| {
+        let pairs = sessions
+            .iter()
+            .map(|session| json!([session["deviceName"], session["current"]]));
+        pairs.collect::<Vec<_>>()
+    };
+
+    let from_lost = identity.sessions(lost_token).await;
+    let from_kept = identity.sessions(kept_token).await;
+    let closed = identity
+        .close_session(kept_token, text(&from_kept[1], "id"))
+        .await;
+    let refreshed = identity.refresh(text(&lost, "refreshToken")).await;
+    let still_read = identity.sessions(lost_token).await;
+    let closes_the_other = identity
+        .close_session(lost_token, text(&from_kept[0], "id"))
+        .await;
+    let ends_the_others = identity.post_nothing(END_OTHERS, Some(lost_token)).await;
+
+    assert_eq!(
+        names_and_current(&from_lost),
+        [json!(["iPad", false]), json!(["Pixel 9 Pro", true])]
+    );
+    assert_eq!(
+        names_and_current(&from_kept),
+        [json!(["iPad", true]), json!(["Pixel 9 Pro", false])]
+    );
+    assert_eq!(closed.status, 200, "{}", closed.json());
+    assert_eq!(closed.json()["data"], Value::Null);
+    assert_error(&refreshed, 401, "SESSION_ENDED");
+    assert_eq!(names_and_current(&still_read), [json!(["iPad", false])]);
+    assert_error(&closes_the_other, 401, "SESSION_ENDED");
+    assert_error(&ends_the_others, 401, "SESSION_ENDED");
+    let kept_refreshed = identity.refresh(text(&kept, "refreshToken")).await;
+    assert_eq!(kept_refreshed.status, 200, "{}", kept_refreshed.json());
+}
+
+#[tokio::test]
+async fn a_session_of_another_person_and_one_that_does_not_exist_are_not_found() {
+    let identity = Identity::start().await;
+    let ana = identity.sign_in(EMAIL).await;
+    let luis = identity.sign_in(OTHER_EMAIL).await;
+    let ana_token = text(&ana, "accessToken");
+    let of_luis = identity.current_session(text(&luis, "accessToken")).await;
+
+    let another_s = identity.close_session(ana_token, &of_luis).await;
+    let unknown = identity
+        .close_session(ana_token, &SessionId::generate().to_string())
+        .await;
+    let not_canonical = identity
+        .close_session(ana_token, &of_luis.to_uppercase())
+        .await;
+
+    assert_error(&another_s, 404, "SESSION_NOT_FOUND");
+    assert_error(&unknown, 404, "SESSION_NOT_FOUND");
+    assert_error(&not_canonical, 404, "ROUTE_NOT_FOUND");
+    let refreshed = identity.refresh(text(&luis, "refreshToken")).await;
+    assert_eq!(refreshed.status, 200, "{}", refreshed.json());
+}
+
+#[tokio::test]
+async fn ending_the_others_closes_every_other_session_of_the_person_and_no_one_else_s() {
+    let identity = Identity::start().await;
+    let first = identity.sign_in(EMAIL).await;
+    let second = identity.sign_in(EMAIL).await;
+    let asking = identity.sign_in(EMAIL).await;
+    let luis = identity.sign_in(OTHER_EMAIL).await;
+    let access_token = text(&asking, "accessToken");
+
+    let ended = identity.post_nothing(END_OTHERS, Some(access_token)).await;
+
+    assert_eq!(ended.status, 200, "{}", ended.json());
+    assert_eq!(ended.json()["data"], json!({ "ended": 2 }));
+    assert_eq!(identity.sessions(access_token).await.len(), 1);
+    for closed in [first, second] {
+        let refreshed = identity.refresh(text(&closed, "refreshToken")).await;
+        assert_error(&refreshed, 401, "SESSION_ENDED");
+    }
+    for live in [asking, luis] {
+        let refreshed = identity.refresh(text(&live, "refreshToken")).await;
+        assert_eq!(refreshed.status, 200, "{}", refreshed.json());
+    }
 }
 
 #[tokio::test]

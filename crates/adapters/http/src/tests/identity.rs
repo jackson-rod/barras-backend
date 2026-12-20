@@ -1,6 +1,7 @@
-//! The identity routes (BAR-14 spec §3.11; BAR-95 plan R2, R5), over identity's use cases on its fakes: each answers
-//! its shape in camelCase, each of its codes at its status, a body that breaks a domain type's
-//! rule as a field of `VALIDATION_FAILED`, and its operation lists its codes.
+//! The identity routes (BAR-14 spec §3.11; BAR-95 plan R2, R5; BAR-97 spec §3.19), over identity's
+//! use cases on its fakes: each answers its shape in camelCase, each of its codes at its status, a
+//! body that breaks a domain type's rule as a field of `VALIDATION_FAILED`, and its operation lists
+//! its codes.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -12,7 +13,7 @@ use barras_identity::domain::provider::Provider;
 use barras_identity::domain::provider_identity::ProviderIdentity;
 use barras_identity::domain::rotation::GRACE;
 use barras_identity::domain::sign_in::SignedIn;
-use barras_identity::testing::{Fakes, Limit, PEER, credential};
+use barras_identity::testing::{FakeIssuer, Fakes, Limit, PEER, credential};
 use barras_kernel::{
     Clock, Entitlements, FixedTokens, PersonName, PhoneNumber, Principal, Role, SessionId, UserId,
 };
@@ -39,6 +40,10 @@ const REGISTRATION_OPTIONS: &str = "/api/v1/auth/passkeys/registration/options";
 const REGISTRATION: &str = "/api/v1/auth/passkeys/registration";
 const SIGN_IN_OPTIONS: &str = "/api/v1/auth/passkeys/sign-in/options";
 const PASSKEY_SIGN_IN: &str = "/api/v1/auth/passkeys/sign-in";
+const SESSIONS: &str = "/api/v1/me/sessions";
+/// The route of one session, as the document names it.
+const SESSION: &str = "/api/v1/me/sessions/{sessionId}";
+const END_OTHERS: &str = "/api/v1/me/sessions/end-others";
 
 /// Every route that signs a person in.
 const SIGN_INS: [&str; 4] = [
@@ -79,7 +84,7 @@ impl Fixture {
         let signed_in = fakes.sign_in(&address()).await.unwrap();
         let principal = Principal {
             user_id: signed_in.user.id,
-            session_id: SessionId::parse("0193a5b8-7c2e-7d4f-8a1b-000000000001").unwrap(),
+            session_id: FakeIssuer::asker(&signed_in.access_token).session,
             role: Role::Trader,
             entitlements: Entitlements::lite(),
             expires_at: fakes.clock.now() + time::Duration::minutes(15),
@@ -147,6 +152,31 @@ impl Fixture {
         self.client
             .send(TestRequest::new("GET", path).header("authorization", &format!("Bearer {TOKEN}")))
             .await
+    }
+
+    /// Closes the session `id` names, as the user of `TOKEN`.
+    async fn close_session(&self, id: &str) -> TestResponse {
+        self.client
+            .send(
+                TestRequest::new("DELETE", &format!("{SESSIONS}/{id}"))
+                    .header("authorization", &format!("Bearer {TOKEN}")),
+            )
+            .await
+    }
+
+    /// The ids of the sessions listed to the user of `TOKEN`, in their order, and whether each is
+    /// the current one.
+    async fn listed(&self) -> Vec<(String, bool)> {
+        let response = self.get_signed_in(SESSIONS).await;
+        assert_eq!(response.status, 200);
+        let listed = &response.json()["data"]["sessions"];
+        let sessions = listed.as_array().unwrap().iter();
+        sessions
+            .map(|session| {
+                let id = session["id"].as_str().unwrap().to_owned();
+                (id, session["current"].as_bool().unwrap())
+            })
+            .collect()
     }
 
     /// Asks for a code for `ADDRESS` through the use case, and answers the code mailed.
@@ -219,6 +249,9 @@ fn use_cases(fakes: &Fakes) -> IdentityUseCases {
         register_passkey: fakes.register_passkey(),
         start_passkey_sign_in: fakes.start_passkey_sign_in(),
         sign_in_with_passkey: fakes.sign_in_with_passkey(),
+        list_sessions: fakes.list_sessions(),
+        close_session: fakes.close_session(),
+        close_other_sessions: fakes.close_other_sessions(),
     }
 }
 
@@ -733,6 +766,181 @@ async fn accepting_a_version_of_the_wrong_shape_is_a_field_of_the_422() {
     assert_fields(&response, &json!({ "consentVersion": ["is not valid"] }));
 }
 
+#[tokio::test]
+async fn the_sessions_answer_the_last_used_first_and_which_one_asks() {
+    let (fixture, signed_in) = Fixture::signed_in().await;
+    let asker = FakeIssuer::asker(&signed_in.access_token);
+    fixture.fakes.clock.advance(time::Duration::MINUTE);
+    let mut body = fixture.accepted_sign_in(SIGN_INS[0], asker.user).await;
+    body["deviceName"] = json!("Pixel 9 Pro");
+    assert_eq!(fixture.post(SIGN_INS[0], body).await.status, 200);
+    let listed = fixture.fakes.list_sessions().execute(asker).await.unwrap();
+    let pixel = listed[0].session.id;
+    fixture.fakes.clock.advance(time::Duration::MINUTE);
+    let refresh_token = signed_in.refresh_token.as_str();
+    let refreshed = fixture
+        .post(
+            "/api/v1/auth/refresh",
+            json!({ "refreshToken": refresh_token }),
+        )
+        .await;
+    assert_eq!(refreshed.status, 200);
+
+    let response = fixture.get_signed_in(SESSIONS).await;
+
+    assert_eq!(response.status, 200);
+    assert_eq!(
+        response.json()["data"],
+        json!({ "sessions": [
+            {
+                "id": asker.session.to_string(),
+                "deviceName": null,
+                "createdAt": EPOCH,
+                "lastUsedAt": "1970-01-01T00:02:00.000Z",
+                "current": true,
+            },
+            {
+                "id": pixel.to_string(),
+                "deviceName": "Pixel 9 Pro",
+                "createdAt": "1970-01-01T00:01:00.000Z",
+                "lastUsedAt": "1970-01-01T00:01:00.000Z",
+                "current": false,
+            },
+        ] })
+    );
+}
+
+#[tokio::test]
+async fn closing_another_session_answers_null_and_leaves_the_one_that_asks() {
+    let (fixture, signed_in) = Fixture::signed_in().await;
+    let asker = FakeIssuer::asker(&signed_in.access_token);
+    let other = fixture.fakes.asker(ADDRESS).await;
+
+    let response = fixture.close_session(&other.session.to_string()).await;
+
+    assert_eq!(response.status, 200);
+    assert_eq!(response.json()["data"], Value::Null);
+    assert_eq!(fixture.listed().await, [(asker.session.to_string(), true)]);
+}
+
+/// The access token outlives its session by at most its own 15 minutes, and reads until then
+/// (ADR-0047).
+#[tokio::test]
+async fn a_session_closes_itself_and_its_access_token_still_reads_the_list() {
+    let (fixture, signed_in) = Fixture::signed_in().await;
+    let asker = FakeIssuer::asker(&signed_in.access_token);
+    let other = fixture.fakes.asker(ADDRESS).await;
+
+    let response = fixture.close_session(&asker.session.to_string()).await;
+
+    assert_eq!(response.status, 200);
+    assert_eq!(fixture.listed().await, [(other.session.to_string(), false)]);
+}
+
+#[tokio::test]
+async fn closing_a_session_that_is_not_a_live_one_of_the_user_s_answers_404() {
+    let (fixture, _) = Fixture::signed_in().await;
+    let closed = fixture.fakes.asker(ADDRESS).await.session;
+    let of_another = fixture.fakes.asker("eva@example.com").await.session;
+    assert_eq!(fixture.close_session(&closed.to_string()).await.status, 200);
+
+    for id in [closed, of_another, SessionId::generate()] {
+        let response = fixture.close_session(&id.to_string()).await;
+
+        assert_error(&response, 404, "SESSION_NOT_FOUND");
+    }
+}
+
+#[tokio::test]
+async fn closing_a_session_whose_id_is_not_a_canonical_uuid_answers_404_route_not_found() {
+    let (fixture, _) = Fixture::signed_in().await;
+    let other = fixture.fakes.asker(ADDRESS).await.session.to_string();
+
+    for id in [other.to_uppercase(), other.replace('-', ""), "x".to_owned()] {
+        let response = fixture.close_session(&id).await;
+
+        assert_error(&response, 404, "ROUTE_NOT_FOUND");
+    }
+    assert_eq!(fixture.listed().await.len(), 2);
+}
+
+#[tokio::test]
+async fn ending_the_others_answers_how_many_it_closed_and_leaves_the_one_that_asks() {
+    let (fixture, signed_in) = Fixture::signed_in().await;
+    let asker = FakeIssuer::asker(&signed_in.access_token);
+    for address in [ADDRESS, ADDRESS, "eva@example.com"] {
+        fixture.fakes.asker(address).await;
+    }
+
+    let first = fixture.post_nothing_signed_in(END_OTHERS).await;
+    let again = fixture.post_nothing_signed_in(END_OTHERS).await;
+
+    assert_eq!(first.status, 200);
+    assert_eq!(first.json()["data"], json!({ "ended": 2 }));
+    assert_eq!(again.json()["data"], json!({ "ended": 0 }));
+    assert_eq!(fixture.listed().await, [(asker.session.to_string(), true)]);
+}
+
+/// The session that asks is judged first: one that has ended learns nothing of the others.
+#[tokio::test]
+async fn an_ended_session_closes_none_and_answers_401_with_the_bearer_challenge() {
+    let (fixture, signed_in) = Fixture::signed_in().await;
+    let asker = FakeIssuer::asker(&signed_in.access_token);
+    let other = fixture.fakes.asker(ADDRESS).await;
+    fixture
+        .fakes
+        .close_session()
+        .execute(other, asker.session)
+        .await
+        .unwrap();
+
+    for response in [
+        fixture.close_session(&other.session.to_string()).await,
+        fixture
+            .close_session(&SessionId::generate().to_string())
+            .await,
+        fixture.post_nothing_signed_in(END_OTHERS).await,
+    ] {
+        assert_error(&response, 401, "SESSION_ENDED");
+        assert_eq!(response.header("www-authenticate"), Some("Bearer"));
+    }
+    assert_eq!(fixture.listed().await, [(other.session.to_string(), false)]);
+}
+
+#[tokio::test]
+async fn the_routes_of_the_sessions_answer_503_while_the_sessions_are_down() {
+    let (fixture, signed_in) = Fixture::signed_in().await;
+    let asker = FakeIssuer::asker(&signed_in.access_token);
+    fixture.fakes.database.outage.set(true);
+
+    for response in [
+        fixture.get_signed_in(SESSIONS).await,
+        fixture.close_session(&asker.session.to_string()).await,
+        fixture.post_nothing_signed_in(END_OTHERS).await,
+    ] {
+        assert_error(&response, 503, "IDENTITY_UNAVAILABLE");
+    }
+}
+
+#[test]
+fn the_sessions_are_read_and_closed_under_the_account_s_permissions() {
+    let fixture = Fixture::new();
+    let document = fixture.app.openapi();
+
+    for (path, method, permission) in [
+        (SESSIONS, HttpMethod::Get, "account:read"),
+        (SESSION, HttpMethod::Delete, "account:write"),
+        (END_OTHERS, HttpMethod::Post, "account:write"),
+    ] {
+        let extensions = operation(document, path, method).extensions.as_ref();
+        assert_eq!(
+            extensions.unwrap().get("x-permission"),
+            Some(&json!(permission)),
+            "{path}"
+        );
+    }
+}
+
 fn operation<'a>(document: &'a OpenApi, path: &str, method: HttpMethod) -> &'a Operation {
     document.paths.get_path_operation(path, method).unwrap()
 }
@@ -1142,6 +1350,42 @@ fn every_route_lists_its_codes_and_documents_their_statuses() {
             ]),
             json!(["200", "401", "422", "503"]),
         ),
+        (
+            SESSIONS,
+            HttpMethod::Get,
+            json!([
+                "IDENTITY_UNAVAILABLE",
+                "PERMISSION_DENIED",
+                "TOKEN_EXPIRED",
+                "UNAUTHENTICATED"
+            ]),
+            json!(["200", "401", "403", "503"]),
+        ),
+        (
+            SESSION,
+            HttpMethod::Delete,
+            json!([
+                "IDENTITY_UNAVAILABLE",
+                "PERMISSION_DENIED",
+                "SESSION_ENDED",
+                "SESSION_NOT_FOUND",
+                "TOKEN_EXPIRED",
+                "UNAUTHENTICATED"
+            ]),
+            json!(["200", "401", "403", "404", "503"]),
+        ),
+        (
+            END_OTHERS,
+            HttpMethod::Post,
+            json!([
+                "IDENTITY_UNAVAILABLE",
+                "PERMISSION_DENIED",
+                "SESSION_ENDED",
+                "TOKEN_EXPIRED",
+                "UNAUTHENTICATED"
+            ]),
+            json!(["200", "401", "403", "503"]),
+        ),
     ];
 
     for (path, method, codes, statuses) in expected {
@@ -1165,6 +1409,9 @@ fn the_answers_are_registered_under_the_names_of_the_spec() {
         "IssuedNonce",
         "Me",
         "PasskeyRegistered",
+        "Session",
+        "Sessions",
+        "SessionsEnded",
         "SignedIn",
     ] {
         assert!(schemas.contains_key(name), "{name}");

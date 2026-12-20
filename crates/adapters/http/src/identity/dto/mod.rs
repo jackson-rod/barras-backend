@@ -13,6 +13,8 @@ mod provider_sign_in;
 mod refresh_token;
 mod register_passkey;
 mod request_code;
+mod sessions;
+mod sessions_ended;
 mod signed_in;
 mod verify_code;
 mod webauthn;
@@ -28,6 +30,8 @@ pub(super) use provider_sign_in::ProviderSignInBody;
 pub(super) use refresh_token::RefreshTokenBody;
 pub(super) use register_passkey::RegisterPasskeyBody;
 pub(super) use request_code::RequestEmailCodeBody;
+pub(super) use sessions::Sessions;
+pub(super) use sessions_ended::SessionsEnded;
 pub(super) use signed_in::SignedIn;
 pub(super) use verify_code::VerifyEmailCodeBody;
 
