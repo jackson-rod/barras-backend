@@ -5,7 +5,7 @@
 #![allow(clippy::expect_used)] // test support: the fakes parse fixed values of their own, which cannot fail
 
 use std::cmp::Reverse;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::net::{IpAddr, Ipv4Addr};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -20,10 +20,10 @@ use time::{Duration, OffsetDateTime};
 
 use crate::application::{
     AcceptConsent, CancelDeletion, CloseOtherSessions, CloseSession, FindRetainedConsents,
-    GetConsent, GetMe, IssueNonce, ListConsents, ListPasskeys, ListSessions, RefreshSession,
-    RegisterPasskey, RemovePasskey, RequestDeletion, RequestEmailCode, RequestEmailCodeInput,
-    SetAccountDetails, SignInWithPasskey, SignInWithProvider, SignOut, StartPasskeyRegistration,
-    StartPasskeySignIn, VerifyEmailCode, VerifyEmailCodeInput,
+    GetConsent, GetMe, IssueNonce, ListConsents, ListPasskeys, ListSessions, PurgeDueAccounts,
+    RefreshSession, RegisterPasskey, RemovePasskey, RequestDeletion, RequestEmailCode,
+    RequestEmailCodeInput, SetAccountDetails, SignInWithPasskey, SignInWithProvider, SignOut,
+    StartPasskeyRegistration, StartPasskeySignIn, VerifyEmailCode, VerifyEmailCodeInput,
 };
 use crate::domain::account::Account;
 use crate::domain::ceremony::{Ceremony, CeremonyId, PasskeyState};
@@ -53,10 +53,11 @@ use crate::domain::session::{
 use crate::domain::sign_in::{ACCESS_TOKEN_LIFETIME, IssuedToken, Me, SignedIn};
 use crate::ports::{
     AccessTokenIssuer, AccountStore, Attempt, CeremonyStore, CodeChallenges, ConsentCatalog,
-    DeletionFact, DeletionStore, DeletionTrail, Digester, IdTokenVerifier, IdentityMailer,
-    NonceStore, PasskeyCheck, PasskeyStore, PasskeyVerifier, QueuePlace, Refreshed, Requested,
-    RetainedProof, RetentionDigester, Rotated, SecretSource, SecurityEvent, SecurityEvents,
-    SessionStore, SignInLimits, SignedUpOrIn,
+    DeletionFact, DeletionMailer, DeletionStore, DeletionTrail, Digester, DueDeletion,
+    IdTokenVerifier, IdentityMailer, NonceStore, PasskeyCheck, PasskeyStore, PasskeyVerifier,
+    Purge, PurgeStore, QueuePlace, Refreshed, Requested, RetainedConsent, RetainedProof,
+    RetentionDigester, Rotated, SecretSource, SecurityEvent, SecurityEvents, SessionStore,
+    SignInLimits, SignedUpOrIn, UnwarnedDeletion, Warned,
 };
 
 /// The client's address of every request the fakes' helpers make.
@@ -327,12 +328,94 @@ impl Rows {
             .get(&id)
             .is_some_and(|session| session.is_live_of(user, lifetimes, now))
     }
+
+    /// Deletes `user` and every row that cascades from them, and keeps the consents they accepted
+    /// under `digest`, as the purge's transaction does.
+    fn purge(&mut self, user: UserId, digest: RetentionDigest, now: OffsetDateTime) {
+        let mut consents: Vec<RetainedConsent> = self
+            .acceptances
+            .iter()
+            .filter(|((owner, _), _)| *owner == user)
+            .map(|((_, version), accepted_at)| RetainedConsent {
+                version: version.clone(),
+                accepted_at: *accepted_at,
+            })
+            .collect();
+        consents.sort_by_key(|consent| consent.accepted_at);
+        let proof = RetainedProof {
+            deleted_at: now,
+            consents,
+        };
+        self.retained.push((digest, proof));
+        self.acceptances.retain(|(owner, _), _| *owner != user);
+        self.accounts.remove(&user);
+        self.deletions.remove(&user);
+        self.identities.retain(|_, owner| *owner != user);
+        let sessions: HashSet<SessionId> = self
+            .sessions
+            .values()
+            .filter(|session| session.user == user)
+            .map(|session| session.id)
+            .collect();
+        self.sessions.retain(|id, _| !sessions.contains(id));
+        self.device_names.retain(|id, _| !sessions.contains(id));
+        self.tokens
+            .retain(|_, (session, _)| !sessions.contains(session));
+        self.passkeys.retain(|_, row| row.stored.user != user);
+    }
+}
+
+/// What a test makes the job meet when it comes to write about a user.
+#[derive(Debug, Default)]
+struct JobScript {
+    /// Users whose writes fail, as a transaction that fails does.
+    failing: HashSet<UserId>,
+    /// Users someone else holds, whom a purge passes over.
+    held: HashSet<UserId>,
+    /// The deletion each user is to have once the job has read it: `None` takes it away.
+    meanwhile: HashMap<UserId, Option<PendingDeletion>>,
+}
+
+impl JobScript {
+    /// The start of a write about `user`: the change made meanwhile, if any, then the failure.
+    fn begin(&mut self, rows: &mut Rows, user: UserId) -> Result<(), IdentityError> {
+        match self.meanwhile.remove(&user) {
+            Some(Some(changed)) => {
+                rows.deletions
+                    .entry(user)
+                    .and_modify(|(pending, _)| *pending = changed);
+            }
+            Some(None) => {
+                rows.deletions.remove(&user);
+            }
+            None => {}
+        }
+        if self.failing.contains(&user) {
+            return Err(IdentityError::Unavailable(down()));
+        }
+        Ok(())
+    }
+}
+
+/// The page of `rows` after `after` in the order of `key`, at most `limit` long.
+fn page<T>(
+    mut rows: Vec<T>,
+    key: impl Fn(&T) -> (OffsetDateTime, UserId),
+    after: Option<(OffsetDateTime, UserId)>,
+    limit: u16,
+) -> Vec<T> {
+    rows.retain(|row| after.is_none_or(|after| key(row) > after));
+    rows.sort_by_key(&key);
+    rows.truncate(usize::from(limit));
+    rows
 }
 
 /// The accounts, their providers' identities, the sessions and their chains of refresh tokens, and
 /// the passkeys, in one store as they are in Postgres: each step holds the one lock, as the real
 /// one is one transaction, and an outage fails them all; `passkey_outage` fails the passkeys alone,
-/// and `deletion_outage` the deletions.
+/// `deletion_outage` the deletions, and `due_outage` the job's pages of due deletions alone. The
+/// job's writes meet what a test scripts for a user: a failure, a hold, or a change made since the
+/// job read the deletion, as while its email was leaving.
 /// A sign-in with a provider decides with `linking::decide`, as the real one does. `consent_current`
 /// is read against the catalog, as the SQL reads it.
 #[derive(Debug)]
@@ -342,9 +425,27 @@ pub struct FakeDatabase {
     pub outage: Outage,
     pub passkey_outage: Outage,
     pub deletion_outage: Outage,
+    pub due_outage: Outage,
+    script: Mutex<JobScript>,
 }
 
 impl FakeDatabase {
+    /// Makes the job's writes about `user` fail, as a transaction that fails does.
+    pub fn fail_writes_of(&self, user: UserId) {
+        lock(&self.script).failing.insert(user);
+    }
+
+    /// Holds `user` as another transaction would, so that a purge passes them over.
+    pub fn hold_person(&self, user: UserId) {
+        lock(&self.script).held.insert(user);
+    }
+
+    /// Gives `user` the deletion `changed`, or takes theirs away when it is `None`, as the job's
+    /// next write about them begins: as if someone had changed it since the job read it.
+    pub fn change_meanwhile(&self, user: UserId, changed: Option<PendingDeletion>) {
+        lock(&self.script).meanwhile.insert(user, changed);
+    }
+
     /// The deletion pending for `user`, and the digest of the address it was asked under.
     pub fn pending_deletion(&self, user: UserId) -> Option<(PendingDeletion, RetentionDigest)> {
         lock(&self.rows).deletions.get(&user).copied()
@@ -850,6 +951,98 @@ impl DeletionStore for FakeDatabase {
             .collect();
         proofs.sort_by_key(|proof| proof.deleted_at);
         Ok(proofs)
+    }
+}
+
+#[async_trait]
+impl PurgeStore for FakeDatabase {
+    async fn unwarned(
+        &self,
+        after: Option<(OffsetDateTime, UserId)>,
+        limit: u16,
+    ) -> Result<Vec<UnwarnedDeletion>, IdentityError> {
+        self.deletions_up()?;
+        let rows = lock(&self.rows);
+        let unwarned = rows
+            .deletions
+            .iter()
+            .filter(|(_, (pending, _))| pending.warned_at.is_none())
+            .filter_map(|(user, (pending, _))| {
+                Some(UnwarnedDeletion {
+                    user: *user,
+                    address: rows.accounts.get(user)?.email.clone(),
+                    requested_at: pending.requested_at,
+                    due_at: pending.due_at,
+                })
+            })
+            .collect();
+        let key = |deletion: &UnwarnedDeletion| (deletion.requested_at, deletion.user);
+        Ok(page(unwarned, key, after, limit))
+    }
+
+    async fn mark_warned(&self, warned: Warned) -> Result<bool, IdentityError> {
+        self.deletions_up()?;
+        let mut rows = lock(&self.rows);
+        lock(&self.script).begin(&mut rows, warned.user)?;
+        let read = rows
+            .deletions
+            .get_mut(&warned.user)
+            .map(|(pending, _)| pending)
+            .filter(|pending| {
+                pending.requested_at == warned.requested_at && pending.due_at == warned.due_at
+            });
+        let Some(pending) = read else {
+            return Ok(false);
+        };
+        pending.warned_at = Some(warned.at);
+        pending.due_at = warned.new_due_at;
+        Ok(true)
+    }
+
+    async fn due(
+        &self,
+        now: OffsetDateTime,
+        after: Option<(OffsetDateTime, UserId)>,
+        limit: u16,
+    ) -> Result<Vec<DueDeletion>, IdentityError> {
+        self.deletions_up()?;
+        self.due_outage.check(IdentityError::Unavailable)?;
+        let rows = lock(&self.rows);
+        let due = rows
+            .deletions
+            .iter()
+            .filter(|(_, (pending, _))| deletion::may_go(pending, now))
+            .map(|(user, (pending, _))| DueDeletion {
+                user: *user,
+                due_at: pending.due_at,
+            })
+            .collect();
+        let key = |deletion: &DueDeletion| (deletion.due_at, deletion.user);
+        Ok(page(due, key, after, limit))
+    }
+
+    async fn purge(&self, user: UserId, now: OffsetDateTime) -> Result<Purge, IdentityError> {
+        self.deletions_up()?;
+        let mut rows = lock(&self.rows);
+        let mut script = lock(&self.script);
+        script.begin(&mut rows, user)?;
+        if script.held.contains(&user) {
+            return Ok(Purge::Passed);
+        }
+        let Some(account) = rows.accounts.get(&user).cloned() else {
+            return Ok(Purge::Passed);
+        };
+        let Some((pending, digest)) = rows.deletions.get(&user).copied() else {
+            return Ok(Purge::NotDue);
+        };
+        if !deletion::may_go(&pending, now) {
+            return Ok(Purge::NotDue);
+        }
+        rows.purge(user, digest, now);
+        Ok(Purge::Deleted {
+            address: account.email,
+            warned: pending.warned_at.is_some(),
+        })
     }
 }
 
@@ -1475,6 +1668,46 @@ impl QueuePlace for FakePlace {
     }
 }
 
+/// The mail server of the job's emails, which keeps each email it takes. It refuses every email
+/// to an address it is told to refuse, and each send, taken or refused, moves the fakes' clock by
+/// the time it is told a send takes.
+#[derive(Debug)]
+pub struct FakeDeletionMailer {
+    clock: Arc<FixedClock>,
+    sent: Mutex<Vec<IdentityEmail>>,
+    refused: Mutex<HashSet<EmailAddress>>,
+    send_time: Mutex<Duration>,
+}
+
+impl FakeDeletionMailer {
+    /// Every email the mail server took, oldest first.
+    pub fn sent(&self) -> Vec<IdentityEmail> {
+        lock(&self.sent).clone()
+    }
+
+    /// Refuses every email to `address` from now on.
+    pub fn refuse(&self, address: &EmailAddress) {
+        lock(&self.refused).insert(address.clone());
+    }
+
+    /// Makes each send take `time` on the fakes' clock.
+    pub fn take(&self, time: Duration) {
+        *lock(&self.send_time) = time;
+    }
+}
+
+#[async_trait]
+impl DeletionMailer for FakeDeletionMailer {
+    async fn send(&self, email: IdentityEmail) -> Result<(), IdentityError> {
+        self.clock.advance(*lock(&self.send_time));
+        if lock(&self.refused).contains(email.to()) {
+            return Err(IdentityError::Unavailable(down()));
+        }
+        lock(&self.sent).push(email);
+        Ok(())
+    }
+}
+
 /// Every fake, wired together on one clock, and the use cases built from them.
 #[derive(Debug)]
 pub struct Fakes {
@@ -1494,6 +1727,7 @@ pub struct Fakes {
     pub passkeys: Arc<FakePasskeys>,
     pub trail: Arc<FakeTrail>,
     pub events: Arc<FakeSecurityEvents>,
+    pub deletion_mailer: Arc<FakeDeletionMailer>,
 }
 
 impl Default for Fakes {
@@ -1508,6 +1742,14 @@ impl Default for Fakes {
                 outage: Outage::default(),
                 passkey_outage: Outage::default(),
                 deletion_outage: Outage::default(),
+                due_outage: Outage::default(),
+                script: Mutex::default(),
+            }),
+            deletion_mailer: Arc::new(FakeDeletionMailer {
+                clock: Arc::clone(&clock),
+                sent: Mutex::default(),
+                refused: Mutex::default(),
+                send_time: Mutex::default(),
             }),
             challenges: Arc::new(FakeChallenges {
                 clock: Arc::clone(&clock),
@@ -1807,6 +2049,15 @@ impl Fakes {
         FindRetainedConsents {
             retention: self.retention.clone(),
             deletions: self.database.clone(),
+        }
+    }
+
+    pub fn purge_due_accounts(&self) -> PurgeDueAccounts {
+        PurgeDueAccounts {
+            deletions: self.database.clone(),
+            mailer: self.deletion_mailer.clone(),
+            trail: self.trail.clone(),
+            clock: self.clock.clone(),
         }
     }
 }
