@@ -35,6 +35,7 @@ needs a plan feature.
 | `GET /api/v1/investments/{id}/movements` | `capital:read` | `ListMovements` | `CAPITAL_UNAVAILABLE`, `INVESTMENT_NOT_FOUND`, `PERMISSION_DENIED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED`, `VALIDATION_FAILED` |
 | `POST /api/v1/investments/{id}/movements` | `capital:write` | `RecordMovement` | `CAPITAL_UNAVAILABLE`, `HOLDING_OUT_OF_RANGE`, `HOLDING_WOULD_BE_NEGATIVE`, `INVESTMENT_NOT_FOUND`, `MOVEMENT_DATE_NOT_VALID`, `MOVEMENT_KIND_NOT_ALLOWED`, `MOVEMENT_LIMIT_REACHED`, `PERMISSION_DENIED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED`, `VALIDATION_FAILED` |
 | `DELETE /api/v1/investments/{id}/movements/{movementId}` | `capital:write` | `DeleteMovement` | `CAPITAL_UNAVAILABLE`, `HOLDING_OUT_OF_RANGE`, `HOLDING_WOULD_BE_NEGATIVE`, `INVESTMENT_NOT_FOUND`, `MOVEMENT_NOT_FOUND`, `PERMISSION_DENIED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED` |
+| `GET /api/v1/dashboard` | `capital:read` | `GetDashboard` | `CAPITAL_UNAVAILABLE`, `PERMISSION_DENIED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED` |
 
 A create carries its kind, so the boundary judges the institution against it with
 `AccountKind::fits`, and a wrong pair is the field `institution` of `VALIDATION_FAILED`. An update
@@ -50,6 +51,12 @@ against it, with `MOVEMENT_KIND_NOT_ALLOWED`.
 
 `occurredAt` is answered to the millisecond, as every date of the API is, while the store and the
 cursor of a page keep the microsecond: two movements of one millisecond keep their order.
+
+Home's figures are each rounded apart, so a client never adds them up: the total is the sum of the
+classes shown, while the holdings of a class, each converted alone, may differ from it by some
+cents (BAR-22 spec §3.8). A change that is `null` is one the server cannot measure, never one of
+0: a day without its snapshot, as any is between midnight and the job's run, or a currency without
+a rate on that day (BAR-26 plan R3). An empty account needs no rate: 0 is worth 0 at any.
 
 ## Use cases
 
@@ -233,7 +240,8 @@ what all three hold; `FakeExchangeRates`, the rates a test puts in; the `Outage`
 - the investments': `INVESTMENT_NOT_FOUND`, `INVESTMENT_LIMIT_REACHED` and `INVESTMENT_NOT_EMPTY`;
 - the movements': `MOVEMENT_NOT_FOUND`, `MOVEMENT_LIMIT_REACHED`, `MOVEMENT_KIND_NOT_ALLOWED`,
   `MOVEMENT_DATE_NOT_VALID`, `HOLDING_WOULD_BE_NEGATIVE` and `HOLDING_OUT_OF_RANGE`;
-- the store's: `CAPITAL_UNAVAILABLE`.
+- the store's: `CAPITAL_UNAVAILABLE`, which a failure of the rates answers too, and a total that no
+  `Figure` holds.
 
 A domain type's constructor returns its own error, with no code, naming the rule broken and never
 the input: `Name`'s is the kernel's `WrittenNameError`, `Balance`'s `BalanceError`, `Amount`'s and
