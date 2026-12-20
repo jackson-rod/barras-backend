@@ -93,7 +93,7 @@ The [BAR-22 spec](../specs/BAR-22-home.md) §3.20 settles these tables, but `cat
 
 ### accounts
 
-Where a person holds money: its name, its kind (`bank`, `exchange`, `broker` or `cash`), its institution, empty for `cash` alone, its currency, fixed, and its balance, which the person sets, of 0 or more. Archived when its balance is 0, and then read by no route.
+Where a person holds money: its name, its kind (`bank`, `exchange`, `broker` or `cash`), its institution, empty for `cash` alone, its currency, fixed, and its balance, which the person sets, of 0 or more and below 10^18. Archived when its balance is 0, and then read by no route.
 
 ### categories
 
@@ -113,7 +113,7 @@ The dated events of an investment: a buy, a sale, a price update, a dividend, a 
 
 ### capital_snapshots
 
-A person's capital at the end of a Bogotá day: one row per class and currency they held, with the sum in that currency, written the next night by the job `capital_snapshots`. Kept; a missed day is never rebuilt.
+A person's capital at the end of a Bogotá day: one row per class and currency they held, with the sum in that currency, written the next night by the job `capital_snapshots`. The balances of the accounts count in `bank`, what is archived counts nowhere, and a class held and worth nothing has a row of 0. A person's day is written once and never changed; one with a sum of 10^18 or more has no row that day. Kept; a missed day is never rebuilt.
 
 ### receipts
 
@@ -237,6 +237,6 @@ Every column but `finished_at` and `error_code` is `NOT NULL`. The index `ingest
 
 ## Reference data and seeds
 
-Seeds are local development data, such as the demo user: SQL files in `seeds/` that `just db-seed` and `just db-reset` apply to the local database alone, and that never reach production ([ADR-0030](../adr/0030-database-foundation.md)). They hold the demo user, with their settings, their accounts and their investments.
+Seeds are local development data, such as the demo user: SQL files in `seeds/` that `just db-seed` and `just db-reset` apply to the local database alone, and that never reach production ([ADR-0030](../adr/0030-database-foundation.md)). They hold the demo user, with their settings, their accounts and their investments, and, for each of the 35 days before the one they run on, a rate of USD, EUR and VES and the demo user's capital snapshot.
 
 Reference data that every environment needs never goes in a seed: it comes in a migration or from its module's code. That is the role `trader` and the permission catalog; the plans; the currency list; Bancolombia, Davivienda and Nu; Binance, Buda and the Colombian stock exchange.

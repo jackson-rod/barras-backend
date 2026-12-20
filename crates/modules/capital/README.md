@@ -6,7 +6,8 @@ cash, a currency and a balance the person keeps by hand. An account is archived,
 once its balance is 0.
 
 It also holds their investments and the movements of each, from which an investment's figures come
-(BAR-22 spec §3.5, §3.7; BAR-24 plan).
+(BAR-22 spec §3.5, §3.7; BAR-24 plan), and records everyone's capital at the end of each day
+(BAR-22 spec §3.9; BAR-25 plan).
 
 ## Routes
 
@@ -51,8 +52,8 @@ cursor of a page keep the microsecond: two movements of one millisecond keep the
 ## Use cases
 
 Each holds its ports as public fields and has one `execute`. Every failure of the store is
-`CAPITAL_UNAVAILABLE`. Each one that writes also holds the kernel's `Clock`, reads it once and
-hands the time to the store.
+`CAPITAL_UNAVAILABLE`. Each one that writes for a person also holds the kernel's `Clock`, reads it
+once and hands the time to the store.
 
 - `ListAccounts`: the person's active accounts, oldest first, then by id; at most 50, so with no
   cursor.
@@ -86,6 +87,12 @@ hands the time to the store.
 - `ListMovements`: a page of an investment's movements, newest first, then by id, with the cursor of
   the next page when there is one.
 
+- `RecordSnapshots`: the capital everyone holds now, as that of the day before the one it is given,
+  the run's in Bogotá. No route calls it: `barras-ingest` does, as its job `capital_snapshots`,
+  just after midnight. It walks the people batch by batch until one has no one, and answers the
+  day, the rows written and the people left out. A batch that fails ends the run and keeps those
+  before it; a second run of the same day adds only the people without a row (BAR-25 plan S3, S5).
+
 Every use case that takes an investment's id answers `INVESTMENT_NOT_FOUND` for another person's, an
 archived one or none, before the store judges anything else. So an archived investment's movements
 are out of reach with it.
@@ -108,11 +115,18 @@ are out of reach with it.
   the replay of the rest. Each writes the figures of the replay, and `at` as the investment's last
   change. `movements` reads a page by keyset, after a `MovementKey`, one movement past the limit,
   which `movement_key::page_of` turns into the kernel's `Page`.
+- `SnapshotStore`: `record`, one batch of people by id in one step, after the last person of the
+  batch before: a row per class and currency each holds, account balances counting in `bank`,
+  archived accounts and investments left out. It reads the stored balances and values as they are.
+  A person who has a row that day gains none, and one whose sum in any class fits no amount, at
+  10^18, is left out whole and counted (BAR-25 plan R1, R2). It answers `SnapshotBatch`, whose
+  `last` is `None` when no one was left.
 
 The fakes, in memory and able to fail, are in `src/testing.rs`, behind the `testing` feature:
 `FakeAccountStore` and `FakeInvestmentStore`, which keep every person's rows, archived ones
-included, and decide with the domain's functions as the adapter does; the `Outage` of each; and
-`Fakes`, which builds the use cases on them and on a `FixedClock` at the Unix epoch.
+included, and decide with the domain's functions as the adapter does; `FakeSnapshotStore`, over
+what the other two hold, two people a batch; the `Outage` of each; and `Fakes`, which builds the
+use cases on them and on a `FixedClock` at the Unix epoch.
 
 ## Domain
 
@@ -190,8 +204,8 @@ the input: `Name`'s is the kernel's `WrittenNameError`, `Balance`'s `BalanceErro
 
 ## Tables
 
-It owns three, which the Postgres adapter reaches on the primary pool, and reads no table of
-another module:
+It owns four, which the Postgres adapter reaches on the primary pool. Of another module's tables it
+reads the ids of `barras.users` alone, to walk everyone when it writes the snapshots:
 
 - `barras.accounts`: one row per account, archived ones included, each with its person, going with
   their account.
@@ -200,9 +214,15 @@ another module:
   the transaction that records or deletes one (BAR-24 plan S6).
 - `barras.investment_movements`: one row per movement, with the figures of its kind and nulls for
   the others, going with its investment and its person. An archived investment keeps its own.
+- `barras.capital_snapshots`: one row per person, day, class and currency, what they held when the
+  day ended, going with their account. The job `capital_snapshots` writes a person's day once, and
+  no read writes one (ADR-0043).
 
 Locally, `seeds/20261218071731_demo_accounts.sql` gives the demo user three accounts: a bank
 account in COP, an exchange's balance in USD and cash in COP (BAR-22 spec §3.20).
 `seeds/20261219171850_demo_investments.sql` gives it three investments with their movements: a
 crypto in USD, a stock in COP and a CDT in COP. Their stored figures are written by hand, and
 `int_seed` of the Postgres adapter compares them with `holding::replay`.
+`seeds/20261219192902_demo_snapshots.sql` gives it a snapshot for each of the 35 days before the
+one the seeds run on, in the classes and currencies it holds, with invented figures;
+`seeds/20261219192901_demo_rates.sql` gives the rates that convert them.

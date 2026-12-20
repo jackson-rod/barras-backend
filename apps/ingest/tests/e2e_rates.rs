@@ -4,10 +4,10 @@
 //! part, the lock, the record and the retries, is the sample job's tests'.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)] // integration test crate: every item is test code
 
-use std::future::Future;
-use std::io::{self, Write};
+mod support;
+
 use std::num::NonZeroU32;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::Arc;
 
 use barras_adapter_jobs::{Job, JobError};
 use barras_adapter_postgres::{DatabaseUrl, Pools, RateRepository, migrate};
@@ -19,7 +19,8 @@ use serde_json::Value;
 use time::OffsetDateTime;
 use time::macros::datetime;
 use tokio_util::sync::CancellationToken;
-use tracing_subscriber::fmt::MakeWriter;
+
+use crate::support::logged;
 
 /// The recordings captured from the two sources on the spike's day, read where the providers'
 /// contract tests keep them, so that both read the same.
@@ -276,51 +277,4 @@ fn warning<'lines>(lines: &'lines [Value], message: &str) -> &'lines Value {
         .unwrap_or_else(|| panic!("no {message:?} in {lines:?}"));
     assert!(found.next().is_none(), "{message:?} more than once");
     fields
-}
-
-/// Where the subscriber of a test writes its lines.
-#[derive(Clone, Default)]
-struct Capture(Arc<Mutex<Vec<u8>>>);
-
-impl Write for Capture {
-    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-        self.0
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .extend_from_slice(bytes);
-        Ok(bytes.len())
-    }
-
-    fn flush(&mut self) -> io::Result<()> {
-        Ok(())
-    }
-}
-
-impl<'writer> MakeWriter<'writer> for Capture {
-    type Writer = Self;
-
-    fn make_writer(&'writer self) -> Self::Writer {
-        self.clone()
-    }
-}
-
-/// What `future` gives, and the lines logged meanwhile, in JSON. The subscriber is the default of
-/// this thread alone, which on the current-thread runtime of a test is where its tasks run too.
-async fn logged<T>(future: impl Future<Output = T>) -> (T, Vec<Value>) {
-    let capture = Capture::default();
-    let output = {
-        let _default = tracing::subscriber::set_default(
-            tracing_subscriber::fmt()
-                .json()
-                .with_writer(capture.clone())
-                .finish(),
-        );
-        future.await
-    };
-    let text = String::from_utf8(capture.0.lock().unwrap().clone()).unwrap();
-    let lines = text
-        .lines()
-        .map(|line| serde_json::from_str(line).unwrap())
-        .collect();
-    (output, lines)
 }

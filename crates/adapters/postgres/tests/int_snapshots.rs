@@ -1,0 +1,455 @@
+//! Everyone's capital at the end of a day in Postgres, against a real one in a container of each
+//! test's own: the sums of each person by class and currency, archived holdings left out; a day
+//! written once per person, whatever they open after it; the people walked a thousand at a time;
+//! a person whose sum fits no amount left out whole, alone; the CHECKs and the references of the
+//! table; the rows gone with their person; and a failure the one code of an outage.
+#![allow(clippy::unwrap_used, clippy::expect_used)] // an integration test: a step that fails must fail the test
+
+use std::num::NonZeroU32;
+
+use barras_adapter_postgres::{CapitalSnapshotRepository, DatabaseUrl, Pools, migrate};
+use barras_capital::domain::asset_class::AssetClass;
+use barras_capital::ports::{SnapshotBatch, SnapshotStore};
+use barras_kernel::fixed_code::FixedCode;
+use barras_kernel::{AppError, UserId};
+use barras_testkit::{PostgresContainer, closed_port};
+use rust_decimal::Decimal;
+use sqlx::{Connection, PgConnection};
+use time::Date;
+use time::macros::date;
+use uuid::Uuid;
+
+const DAY: Date = date!(2026 - 12 - 18);
+
+/// A row of `barras.capital_snapshots` less its day: the person, the class, the currency and the
+/// amount.
+type Row = (UserId, String, String, Decimal);
+
+struct Stored {
+    container: PostgresContainer,
+    snapshots: CapitalSnapshotRepository,
+}
+
+impl Stored {
+    async fn start() -> Self {
+        let container = PostgresContainer::start().await;
+        let url = DatabaseUrl::parse(container.url()).unwrap();
+        migrate(&url).await.unwrap();
+        let pools = Pools::new("barras-ingest", &url, &url, NonZeroU32::new(2).unwrap());
+        Self {
+            snapshots: CapitalSnapshotRepository::new(&pools),
+            container,
+        }
+    }
+
+    async fn connect(&self) -> PgConnection {
+        PgConnection::connect(self.container.url()).await.unwrap()
+    }
+
+    /// The people numbered `1` to `count`, in the order of their ids. They are stored the last
+    /// first, so that a walk in the table's order is not one by id.
+    async fn people(&self, count: i32) -> Vec<UserId> {
+        let ids: Vec<Uuid> = sqlx::query_scalar(
+            "INSERT INTO barras.users (id, email, role, created_at) \
+             SELECT ('01900000-0000-7000-8000-' || lpad(n::text, 12, '0'))::uuid, \
+                    'person' || n || '@example.com', 'trader', now() \
+             FROM generate_series($1, 1, -1) AS n \
+             RETURNING id",
+        )
+        .bind(count)
+        .fetch_all(&mut self.connect().await)
+        .await
+        .unwrap();
+        let mut people: Vec<UserId> = ids.into_iter().map(UserId::from_uuid).collect();
+        people.sort();
+        people
+    }
+
+    /// A bank account that holds `balance`, for each of `people`.
+    async fn account(&self, people: &[UserId], currency: &str, balance: &str) {
+        let people: Vec<Uuid> = people.iter().map(UserId::as_uuid).collect();
+        sqlx::query(
+            "INSERT INTO barras.accounts \
+                 (id, user_id, name, kind, institution, currency, balance, created_at, updated_at) \
+             SELECT uuidv7(), person, 'Ahorros', 'bank', 'nu', $2, $3::numeric, now(), now() \
+             FROM unnest($1) AS person",
+        )
+        .bind(people)
+        .bind(currency)
+        .bind(balance)
+        .execute(&mut self.connect().await)
+        .await
+        .unwrap();
+    }
+
+    /// An investment of `person` worth `value`, with no movement: the statement reads the value
+    /// alone.
+    async fn investment(&self, person: UserId, class: AssetClass, currency: &str, value: &str) {
+        sqlx::query(
+            "INSERT INTO barras.investments \
+                 (id, user_id, name, class, institution, currency, quantity, value, \
+                  created_at, updated_at) \
+             VALUES (uuidv7(), $1, 'Inversión', $2, 'other', $3, 0, $4::numeric, now(), now())",
+        )
+        .bind(person.as_uuid())
+        .bind(class.code())
+        .bind(currency)
+        .bind(value)
+        .execute(&mut self.connect().await)
+        .await
+        .unwrap();
+    }
+
+    /// Archives everything `person` holds, its figures left as they are.
+    async fn archive_all(&self, person: UserId) {
+        for table in ["accounts", "investments"] {
+            let archive =
+                format!("UPDATE barras.{table} SET archived_at = now() WHERE user_id = $1");
+            sqlx::query(sqlx::AssertSqlSafe(archive))
+                .bind(person.as_uuid())
+                .execute(&mut self.connect().await)
+                .await
+                .unwrap();
+        }
+    }
+
+    /// The batch after `after`, for `DAY`.
+    async fn record(&self, after: Option<UserId>) -> SnapshotBatch {
+        self.snapshots.record(DAY, after).await.unwrap()
+    }
+
+    /// The rows of `day`, in the order of the key.
+    async fn rows(&self, day: Date) -> Vec<Row> {
+        let rows: Vec<(Uuid, String, String, Decimal)> = sqlx::query_as(
+            "SELECT user_id, class, currency, amount FROM barras.capital_snapshots \
+             WHERE day = $1 ORDER BY user_id, class, currency",
+        )
+        .bind(day)
+        .fetch_all(&mut self.connect().await)
+        .await
+        .unwrap();
+        rows.into_iter()
+            .map(|(person, class, currency, amount)| {
+                (UserId::from_uuid(person), class, currency, amount)
+            })
+            .collect()
+    }
+
+    /// Writes a snapshot of `person` that skips the repository; answers the SQLSTATE and the
+    /// constraint of its refusal, or `None` when it passed.
+    async fn insert(&self, person: UserId, columns: Columns) -> Option<(String, String)> {
+        let written = sqlx::query(
+            "INSERT INTO barras.capital_snapshots (user_id, day, class, currency, amount) \
+             VALUES ($1, $2::date, $3, $4, $5::numeric)",
+        )
+        .bind(person.as_uuid())
+        .bind(columns.day)
+        .bind(columns.class)
+        .bind(columns.currency)
+        .bind(columns.amount)
+        .execute(&mut self.connect().await)
+        .await;
+        let refused = written.err()?;
+        let refusal = refused.as_database_error().unwrap();
+        Some((
+            refusal.code().unwrap().into_owned(),
+            refusal.constraint().unwrap().to_owned(),
+        ))
+    }
+}
+
+/// A snapshot's columns, as the text a write that skips the repository gives them.
+#[derive(Debug, Clone, Copy)]
+struct Columns {
+    day: &'static str,
+    class: &'static str,
+    currency: &'static str,
+    amount: &'static str,
+}
+
+const COLUMNS: Columns = Columns {
+    day: "2026-12-18",
+    class: "bank",
+    currency: "COP",
+    amount: "0",
+};
+
+fn row(person: UserId, class: AssetClass, currency: &str, amount: &str) -> Row {
+    (
+        person,
+        class.code().to_owned(),
+        currency.to_owned(),
+        amount.parse().unwrap(),
+    )
+}
+
+fn batch(last: Option<UserId>, rows: u64, left_out: u64) -> SnapshotBatch {
+    SnapshotBatch {
+        last,
+        rows,
+        left_out,
+    }
+}
+
+#[tokio::test]
+async fn a_person_has_a_row_per_class_and_currency_with_their_accounts_in_bank() {
+    let stored = Stored::start().await;
+    let [saver, trader, idle] = stored.people(3).await[..] else {
+        panic!("three people");
+    };
+    stored.account(&[saver], "COP", "1000.10").await;
+    stored.account(&[saver], "COP", "0.95").await;
+    stored.account(&[saver], "USD", "20").await;
+    stored
+        .investment(saver, AssetClass::Bank, "COP", "500")
+        .await;
+    stored
+        .investment(trader, AssetClass::Crypto, "USD", "528.89")
+        .await;
+    stored
+        .investment(trader, AssetClass::Crypto, "USD", "0.11")
+        .await;
+    stored
+        .investment(trader, AssetClass::Stocks, "COP", "0")
+        .await;
+
+    let recorded = stored.record(None).await;
+
+    assert_eq!(recorded, batch(Some(idle), 4, 0));
+    assert_eq!(
+        stored.rows(DAY).await,
+        [
+            row(saver, AssetClass::Bank, "COP", "1501.05"),
+            row(saver, AssetClass::Bank, "USD", "20.00"),
+            row(trader, AssetClass::Crypto, "USD", "529.00"),
+            row(trader, AssetClass::Stocks, "COP", "0.00"),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn what_is_archived_is_left_out_whatever_it_holds() {
+    let stored = Stored::start().await;
+    let [gone, kept] = stored.people(2).await[..] else {
+        panic!("two people");
+    };
+    for person in [gone, kept] {
+        stored.account(&[person], "COP", "7").await;
+        stored
+            .investment(person, AssetClass::Crypto, "COP", "9")
+            .await;
+        stored.archive_all(person).await;
+    }
+    stored.account(&[kept], "COP", "1").await;
+
+    let recorded = stored.record(None).await;
+
+    assert_eq!(recorded, batch(Some(kept), 1, 0));
+    let rows = stored.rows(DAY).await;
+    assert_eq!(rows, [row(kept, AssetClass::Bank, "COP", "1")]);
+}
+
+#[tokio::test]
+async fn a_day_is_written_once_per_person_and_each_day_on_its_own() {
+    let stored = Stored::start().await;
+    let people = stored.people(2).await;
+    stored.account(&people[..1], "COP", "100").await;
+    stored.record(None).await;
+    let first = [row(people[0], AssetClass::Bank, "COP", "100")];
+
+    // The first opens another class, and the second their first one, after the day was written.
+    stored
+        .investment(people[0], AssetClass::Crypto, "USD", "5")
+        .await;
+    stored.account(&people[1..], "COP", "30").await;
+    let again = stored.record(None).await;
+
+    assert_eq!(again, batch(Some(people[1]), 1, 0));
+    let late = row(people[1], AssetClass::Bank, "COP", "30");
+    assert_eq!(stored.rows(DAY).await, [first[0].clone(), late.clone()]);
+
+    let next = DAY.next_day().unwrap();
+    let recorded = stored.snapshots.record(next, None).await.unwrap();
+
+    assert_eq!(recorded.rows, 3);
+    let crypto = row(people[0], AssetClass::Crypto, "USD", "5");
+    assert_eq!(
+        stored.rows(next).await,
+        [first[0].clone(), crypto, late.clone()]
+    );
+    assert_eq!(stored.rows(DAY).await, [first[0].clone(), late]);
+}
+
+#[tokio::test]
+async fn the_people_are_walked_a_thousand_at_a_time_by_id() {
+    let stored = Stored::start().await;
+    let people = stored.people(1_001).await;
+    stored.account(&people, "COP", "2.50").await;
+
+    let first = stored.record(None).await;
+    let second = stored.record(first.last).await;
+    let third = stored.record(second.last).await;
+
+    assert_eq!(first, batch(Some(people[999]), 1_000, 0));
+    assert_eq!(second, batch(Some(people[1_000]), 1, 0));
+    assert_eq!(third, batch(None, 0, 0));
+    let all: Vec<Row> = people
+        .iter()
+        .map(|person| row(*person, AssetClass::Bank, "COP", "2.50"))
+        .collect();
+    assert_eq!(stored.rows(DAY).await, all);
+}
+
+#[tokio::test]
+async fn a_person_whose_sum_fits_no_amount_is_left_out_of_every_class_and_the_others_are_written() {
+    const MOST: &str = "999999999999999999.99";
+    let stored = Stored::start().await;
+    let [rich, a_cent_past, at_the_edge, other] = stored.people(4).await[..] else {
+        panic!("four people");
+    };
+    stored.account(&[rich], "COP", MOST).await;
+    stored.account(&[rich], "COP", MOST).await;
+    stored
+        .investment(rich, AssetClass::Crypto, "USD", "5")
+        .await;
+    // 10^18 to the cent, the first sum that fits no amount.
+    stored.account(&[a_cent_past], "COP", MOST).await;
+    stored.account(&[a_cent_past], "COP", "0.01").await;
+    stored.account(&[at_the_edge], "COP", MOST).await;
+    stored
+        .investment(at_the_edge, AssetClass::Stocks, "COP", MOST)
+        .await;
+    stored.account(&[other], "COP", "1").await;
+
+    let recorded = stored.record(None).await;
+
+    assert_eq!(recorded, batch(Some(other), 3, 2));
+    assert_eq!(
+        stored.rows(DAY).await,
+        [
+            row(at_the_edge, AssetClass::Bank, "COP", MOST),
+            row(at_the_edge, AssetClass::Stocks, "COP", MOST),
+            row(other, AssetClass::Bank, "COP", "1"),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn deleting_the_person_deletes_their_snapshots() {
+    let stored = Stored::start().await;
+    let people = stored.people(2).await;
+    stored.account(&people, "COP", "1").await;
+    stored.record(None).await;
+
+    sqlx::query("DELETE FROM barras.users WHERE id = $1")
+        .bind(people[0].as_uuid())
+        .execute(&mut stored.connect().await)
+        .await
+        .unwrap();
+
+    let rows = stored.rows(DAY).await;
+    assert_eq!(rows, [row(people[1], AssetClass::Bank, "COP", "1")]);
+}
+
+#[tokio::test]
+async fn every_class_and_currency_passes_and_a_row_outside_the_rules_is_refused() {
+    let stored = Stored::start().await;
+    let person = stored.people(1).await[0];
+    let currencies: Vec<String> = sqlx::query_scalar("SELECT code FROM barras.currencies")
+        .fetch_all(&mut stored.connect().await)
+        .await
+        .unwrap();
+
+    for class in AssetClass::ALL {
+        for currency in &currencies {
+            let columns = Columns {
+                class: class.code(),
+                currency: currency.clone().leak(),
+                amount: "999999999999999999.99",
+                ..COLUMNS
+            };
+            assert_eq!(stored.insert(person, columns).await, None, "{columns:?}");
+        }
+    }
+
+    let check = "23514";
+    let refused = [
+        (
+            check,
+            "capital_snapshots_class_check",
+            Columns {
+                class: "cash",
+                ..COLUMNS
+            },
+        ),
+        (
+            check,
+            "capital_snapshots_day_check",
+            Columns {
+                day: "infinity",
+                ..COLUMNS
+            },
+        ),
+        (
+            check,
+            "capital_snapshots_day_check",
+            Columns {
+                day: "-infinity",
+                ..COLUMNS
+            },
+        ),
+        (
+            check,
+            "capital_snapshots_amount_check",
+            Columns {
+                amount: "-0.01",
+                ..COLUMNS
+            },
+        ),
+        (
+            check,
+            "capital_snapshots_amount_check",
+            Columns {
+                amount: "NaN",
+                ..COLUMNS
+            },
+        ),
+        (
+            "23503",
+            "capital_snapshots_currency_fkey",
+            Columns {
+                currency: "GBP",
+                ..COLUMNS
+            },
+        ),
+        ("23505", "capital_snapshots_pkey", COLUMNS),
+    ];
+    for (code, constraint, columns) in refused {
+        let refusal = Some((code.to_owned(), constraint.to_owned()));
+        assert_eq!(stored.insert(person, columns).await, refusal, "{columns:?}");
+    }
+    let stranger = UserId::generate();
+    assert_eq!(
+        stored.insert(stranger, COLUMNS).await,
+        Some((
+            "23503".to_owned(),
+            "capital_snapshots_user_id_fkey".to_owned()
+        ))
+    );
+}
+
+#[tokio::test]
+async fn a_database_out_of_reach_is_an_outage() {
+    let url = format!(
+        "postgres://barras:secret@127.0.0.1:{}/barras",
+        closed_port()
+    );
+    let url = DatabaseUrl::parse(&url).unwrap();
+    let pools = Pools::new("barras-ingest", &url, &url, NonZeroU32::new(2).unwrap());
+
+    let refused = CapitalSnapshotRepository::new(&pools)
+        .record(DAY, None)
+        .await;
+
+    assert_eq!(refused.unwrap_err().code(), "CAPITAL_UNAVAILABLE");
+}
