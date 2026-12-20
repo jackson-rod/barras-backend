@@ -26,7 +26,8 @@ impl Percent {
     /// The percent from `then` to `now`, two whole numbers of one unit. `None` when there was
     /// nothing to grow from, or when no number holds it: a fortune grown from a cent (R1).
     fn between(then: i128, now: i128) -> Option<Self> {
-        let base = u128::try_from(then).ok().filter(|base| *base > 0)?;
+        // Less than nothing is no base, and at 0 `mul_div` answers `None` itself.
+        let base = u128::try_from(then).ok()?;
         // A hundred for the percent, and a thousand for its thousandths.
         let thousandths = mul_div(now.checked_sub(then)?, 100 * 1_000, base)?;
         Figure::from_thousandths(thousandths).ok().map(Self)
@@ -149,6 +150,11 @@ mod tests {
         );
         assert_eq!(percent("3", "0"), Some("-100.00".to_owned()));
         assert_eq!(percent("0", "3"), None);
+        // The least price there is still has something to grow from.
+        assert_eq!(
+            percent("0.000000000000000001", "0.000000000000000002"),
+            Some("100.00".to_owned())
+        );
         // The widest two prices, in both orders.
         let (most, least) = ("999999999999999999", "0.000000000000000001");
         assert_eq!(percent(most, least), Some("-100.00".to_owned()));
