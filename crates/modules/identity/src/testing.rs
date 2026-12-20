@@ -1167,6 +1167,7 @@ impl Fakes {
             .execute(VerifyEmailCodeInput {
                 email: address.clone(),
                 code,
+                device_name: None,
                 peer: PEER,
             })
             .await

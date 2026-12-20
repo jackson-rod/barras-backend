@@ -41,6 +41,10 @@ case runs, so a body that breaks a rule is `VALIDATION_FAILED` and spends no cer
 member it does not read is accepted (BAR-95 plan R5). Registration's two routes document their
 own 403, which names `RECENT_SIGN_IN_REQUIRED` and the guard's `PERMISSION_DENIED`.
 
+The body of every sign-in, by email code, Apple, Google or passkey, takes `deviceName`, the phone's
+model, 1 to 64 characters once trimmed: `null` or leaving it out gives the session no name, and a
+name that breaks the rule is a field of `VALIDATION_FAILED` (BAR-97 spec §3.5, §3.6).
+
 `barras-api` wires the ports in `apps/api/src/identity.rs`: Postgres, Valkey, the crypto adapter,
 its `IdTokens` among them, which `apps/api/src/key_sets.rs` loads with Apple's and Google's key
 sets, and its `Passkeys`, on the relying party of the configuration, and the email queue of

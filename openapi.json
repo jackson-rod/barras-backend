@@ -1570,7 +1570,7 @@
         "type": "object"
       },
       "PasskeySignInBody": {
-        "description": "A sign-in's ceremony, and the credential that signed its challenge.",
+        "description": "A sign-in's ceremony, the credential that signed its challenge, and the name of the device.",
         "properties": {
           "ceremonyId": {
             "description": "The `ceremonyId` that the sign-in's options gave.",
@@ -1579,6 +1579,15 @@
           },
           "credential": {
             "$ref": "#/components/schemas/SignInCredential"
+          },
+          "deviceName": {
+            "description": "The phone's model, as the app reads it: 1 to 64 characters, counted once the white space at\nboth ends is trimmed. `null` or leaving it out gives the session no name.",
+            "maxLength": 64,
+            "minLength": 1,
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [
@@ -1640,11 +1649,20 @@
         "type": "object"
       },
       "ProviderSignInBody": {
-        "description": "The ID token the provider gave the app, the nonce its `nonce` claim was made from, and the\nversion of the consent the person accepted.",
+        "description": "The ID token the provider gave the app, the nonce its `nonce` claim was made from, the version\nof the consent the person accepted, and the name of the device.",
         "properties": {
           "consentVersion": {
             "pattern": "^[a-z0-9.-]{1,32}$",
             "type": "string"
+          },
+          "deviceName": {
+            "description": "The phone's model, as the app reads it: 1 to 64 characters, counted once the white space at\nboth ends is trimmed. `null` or leaving it out gives the session no name.",
+            "maxLength": 64,
+            "minLength": 1,
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "idToken": {
             "maxLength": 8192,
@@ -3225,11 +3243,20 @@
         "type": "object"
       },
       "VerifyEmailCodeBody": {
-        "description": "The address a code was sent to, and the code.",
+        "description": "The address a code was sent to, the code, and the name of the device.",
         "properties": {
           "code": {
             "pattern": "^[0-9]{6}$",
             "type": "string"
+          },
+          "deviceName": {
+            "description": "The phone's model, as the app reads it: 1 to 64 characters, counted once the white space at\nboth ends is trimmed. `null` or leaving it out gives the session no name.",
+            "maxLength": 64,
+            "minLength": 1,
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "email": {
             "format": "email",

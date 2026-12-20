@@ -1679,6 +1679,7 @@ async fn the_use_cases_sign_up_refresh_accept_and_sign_out_over_postgres() {
     .execute(VerifyEmailCodeInput {
         email: address.clone(),
         code: fakes.mailer.code_sent_to(&address).unwrap(),
+        device_name: None,
         peer: PEER,
     })
     .await

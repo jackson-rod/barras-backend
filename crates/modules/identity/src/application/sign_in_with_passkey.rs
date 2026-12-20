@@ -5,6 +5,7 @@ use std::sync::Arc;
 use barras_kernel::Clock;
 
 use crate::domain::ceremony::{CeremonyId, CeremonyKind};
+use crate::domain::device_name::DeviceName;
 use crate::domain::errors::IdentityError;
 use crate::domain::passkey::SignInAnswer;
 use crate::domain::session::NewSession;
@@ -13,11 +14,13 @@ use crate::ports::{
     AccessTokenIssuer, CeremonyStore, Digester, PasskeyStore, PasskeyVerifier, SecretSource,
 };
 
-/// The ceremony the platform answers and its answer.
+/// The ceremony the platform answers, its answer, and the name of the device when the app gives
+/// one.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SignInWithPasskeyInput {
     pub ceremony_id: CeremonyId,
     pub answer: SignInAnswer,
+    pub device_name: Option<DeviceName>,
 }
 
 /// Spends the ceremony whatever follows, so that an answer is checked once; it must be a
@@ -58,7 +61,7 @@ impl SignInWithPasskey {
             .finish_sign_in(answer, &ceremony.state, &passkey.record)?;
         let session = NewSession {
             token: self.digester.token(&refresh_token),
-            device_name: None,
+            device_name: input.device_name,
         };
         let signed = self
             .passkeys
@@ -126,6 +129,7 @@ mod tests {
                 signature: vec![3],
                 user_handle,
             },
+            device_name: None,
         }
     }
 
@@ -173,6 +177,32 @@ mod tests {
         );
         let refreshed = fakes.refresh_session().execute(signed.refresh_token).await;
         assert_eq!(refreshed.unwrap().user.id, ana);
+    }
+
+    #[tokio::test]
+    async fn the_session_keeps_the_name_of_the_device_when_one_is_given() {
+        let fakes = Fakes::default();
+        let ana = holder(&fakes, "ana@example.com").await;
+        let pixel = DeviceName::parse("Pixel 9 Pro").unwrap();
+        let sign_in = fakes.sign_in_with_passkey();
+
+        sign_in
+            .execute(SignInWithPasskeyInput {
+                device_name: Some(pixel.clone()),
+                ..input(&started(&fakes).await, 7, ana)
+            })
+            .await
+            .unwrap();
+        sign_in
+            .execute(input(&started(&fakes).await, 7, ana))
+            .await
+            .unwrap();
+
+        // The first session is the sign-up's, with an email code and no name.
+        assert_eq!(
+            fakes.database.device_names_of(ana),
+            [None, Some(pixel), None]
+        );
     }
 
     #[tokio::test]

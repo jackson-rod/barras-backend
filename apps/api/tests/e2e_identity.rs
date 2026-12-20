@@ -478,6 +478,33 @@ async fn a_code_signs_an_address_up_then_in_and_the_access_token_reads_its_user(
 }
 
 #[tokio::test]
+async fn a_sign_in_keeps_the_name_of_its_device_in_its_session_and_a_refresh_leaves_it() {
+    let identity = Identity::start().await;
+    let requested = identity.request_code(EMAIL).await;
+    let code = identity.code_sent_to(EMAIL);
+
+    let signed_in = identity
+        .post(
+            "/auth/email/verify",
+            &json!({ "email": EMAIL, "code": code, "deviceName": " Pixel 9 Pro " }),
+        )
+        .await;
+    let data = signed_in.json()["data"].clone();
+    let refreshed = identity.refresh(text(&data, "refreshToken")).await;
+
+    assert_eq!(requested.status, 200, "{}", requested.json());
+    assert_eq!(signed_in.status, 200, "{}", signed_in.json());
+    assert_eq!(refreshed.status, 200, "{}", refreshed.json());
+    assert_eq!(
+        identity.postgres.psql(&format!(
+            "SELECT device_name FROM barras.sessions WHERE user_id = '{}'",
+            user_of(&data).as_uuid()
+        )),
+        "Pixel 9 Pro"
+    );
+}
+
+#[tokio::test]
 async fn a_code_request_answers_the_same_for_an_address_with_an_account_and_one_without() {
     let identity = Identity::start().await;
     identity.sign_in(EMAIL).await;

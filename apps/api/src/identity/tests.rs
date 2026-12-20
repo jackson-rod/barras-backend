@@ -111,6 +111,7 @@ async fn offline_a_code_is_neither_sent_nor_weighed() {
         .execute(VerifyEmailCodeInput {
             email: email(),
             code: Code::parse("012345").unwrap(),
+            device_name: None,
             peer: PEER,
         })
         .await;
@@ -132,6 +133,7 @@ async fn offline_no_nonce_is_issued_nor_spent() {
             id_token: IdToken::parse("eyJ.eyJ.sig").unwrap(),
             nonce: Nonce::parse(&"a".repeat(43)).unwrap(),
             consent: consent(),
+            device_name: None,
             peer: PEER,
         })
         .await;
@@ -176,6 +178,7 @@ async fn offline_no_passkey_ceremony_starts_or_finishes() {
         .execute(SignInWithPasskeyInput {
             ceremony_id: ceremony_id(),
             answer: sign_in_answer(user),
+            device_name: None,
         })
         .await
         .map(drop);

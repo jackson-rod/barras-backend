@@ -3,16 +3,17 @@
 
 use barras_identity::application::SignInWithPasskeyInput;
 use barras_identity::domain::ceremony::CeremonyId;
+use barras_identity::domain::device_name::DeviceName;
 use barras_identity::domain::passkey::SignInAnswer;
 use garde::Validate;
 use serde::Deserialize;
 use utoipa::ToSchema;
 
 use super::webauthn::{bytes, credential_id, public_key, same_bytes_as, user_id};
-use super::{field, parses};
+use super::{device_name, field, parses};
 use crate::error::ApiError;
 
-/// A sign-in's ceremony, and the credential that signed its challenge.
+/// A sign-in's ceremony, the credential that signed its challenge, and the name of the device.
 // No `Debug`: it names a live ceremony and carries a signature that signs a person in. Members it
 // does not list, such as `clientExtensionResults`, are accepted and ignored: platforms add their
 // own.
@@ -25,6 +26,11 @@ pub(crate) struct PasskeySignInBody {
     ceremony_id: String,
     #[garde(dive)]
     credential: SignInCredential,
+    /// The phone's model, as the app reads it: 1 to 64 characters, counted once the white space at
+    /// both ends is trimmed. `null` or leaving it out gives the session no name.
+    #[garde(inner(custom(parses(DeviceName::parse))))]
+    #[schema(min_length = 1, max_length = 64)]
+    device_name: Option<String>,
 }
 
 /// The W3C's `AuthenticationResponseJSON`: every binary value in base64url without padding.
@@ -94,6 +100,7 @@ impl PasskeySignInBody {
                     user_id,
                 )?,
             },
+            device_name: device_name(self.device_name.as_deref())?,
         })
     }
 }

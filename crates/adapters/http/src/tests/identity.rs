@@ -6,6 +6,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use barras_identity::application::SetAccountDetailsInput;
+use barras_identity::domain::device_name::DeviceName;
 use barras_identity::domain::email_address::EmailAddress;
 use barras_identity::domain::provider::Provider;
 use barras_identity::domain::provider_identity::ProviderIdentity;
@@ -38,6 +39,14 @@ const REGISTRATION_OPTIONS: &str = "/api/v1/auth/passkeys/registration/options";
 const REGISTRATION: &str = "/api/v1/auth/passkeys/registration";
 const SIGN_IN_OPTIONS: &str = "/api/v1/auth/passkeys/sign-in/options";
 const PASSKEY_SIGN_IN: &str = "/api/v1/auth/passkeys/sign-in";
+
+/// Every route that signs a person in.
+const SIGN_INS: [&str; 4] = [
+    "/api/v1/auth/email/verify",
+    "/api/v1/auth/apple",
+    "/api/v1/auth/google",
+    PASSKEY_SIGN_IN,
+];
 
 /// The app of the identity routes over the fakes, and the fakes, which a test steers.
 struct Fixture {
@@ -174,6 +183,24 @@ impl Fixture {
             json!({ "idToken": "eyJ.eyJ.sig", "nonce": nonce, "consentVersion": consent }),
         )
         .await
+    }
+
+    /// A body that the sign-in at `path` accepts, with no `deviceName`, for the user of
+    /// `signed_in`, who holds the passkey of `credential(1)`.
+    async fn accepted_sign_in(&self, path: &str, user: UserId) -> Value {
+        let provider = match path {
+            "/api/v1/auth/email/verify" => {
+                return json!({ "email": ADDRESS, "code": self.mailed_code().await });
+            }
+            PASSKEY_SIGN_IN => {
+                return sign_in_body(&self.ceremony_started(SIGN_IN_OPTIONS).await, 1, user);
+            }
+            "/api/v1/auth/apple" => Provider::Apple,
+            _ => Provider::Google,
+        };
+        self.fakes.verifier.vouch_for(ana_on(provider, true));
+        let nonce = self.issued_nonce().await;
+        json!({ "idToken": "eyJ.eyJ.sig", "nonce": nonce, "consentVersion": "v1" })
     }
 }
 
@@ -864,7 +891,12 @@ async fn every_field_of_a_provider_sign_in_that_breaks_its_rule_is_a_field_of_th
         let response = fixture
             .post(
                 path,
-                json!({ "idToken": "", "nonce": "a".repeat(42), "consentVersion": "V 1" }),
+                json!({
+                    "idToken": "",
+                    "nonce": "a".repeat(42),
+                    "consentVersion": "V 1",
+                    "deviceName": "",
+                }),
             )
             .await;
 
@@ -872,6 +904,7 @@ async fn every_field_of_a_provider_sign_in_that_breaks_its_rule_is_a_field_of_th
             &response,
             &json!({
                 "consentVersion": ["is not valid"],
+                "deviceName": ["is not valid"],
                 "idToken": ["is not valid"],
                 "nonce": ["is not valid"],
             }),
@@ -1282,6 +1315,7 @@ async fn every_field_of_a_passkey_sign_in_that_breaks_its_rule_is_a_field_of_the
     let fixture = Fixture::new();
     let user = UserId::generate();
     let mut broken = sign_in_body(&"c".repeat(44), 1, user);
+    broken["deviceName"] = json!("");
     broken["credential"]["response"]["signature"] = json!("");
     broken["credential"]["response"]["authenticatorData"] = json!("AQI=");
     broken["credential"]["response"]["userHandle"] = json!(base64url(&[1; 15]));
@@ -1301,12 +1335,62 @@ async fn every_field_of_a_passkey_sign_in_that_breaks_its_rule_is_a_field_of_the
             "credential.response.authenticatorData": ["is not valid"],
             "credential.response.signature": ["is not valid"],
             "credential.response.userHandle": ["is not valid"],
+            "deviceName": ["is not valid"],
         }),
     );
     assert_fields(
         &no_handle,
         &json!({ "credential.response.userHandle": ["is required"] }),
     );
+}
+
+#[tokio::test]
+async fn every_sign_in_keeps_its_device_name_trimmed_and_none_when_it_is_null_or_left_out() {
+    let (fixture, signed_in) = Fixture::signed_in().await;
+    let user = signed_in.user.id;
+    fixture.fakes.hold_passkey(user, 1).await;
+
+    for path in SIGN_INS {
+        for sent in [Some(json!(" Pixel 9 Pro ")), Some(Value::Null), None] {
+            let mut body = fixture.accepted_sign_in(path, user).await;
+            if let Some(sent) = sent {
+                body["deviceName"] = sent;
+            }
+
+            let response = fixture.post(path, body).await;
+
+            assert_eq!(response.status, 200, "{path}");
+        }
+    }
+
+    // The first session is the fixture's own sign-in.
+    let pixel = DeviceName::parse("Pixel 9 Pro").unwrap();
+    let names = fixture.fakes.database.device_names_of(user);
+    assert_eq!(
+        names[1..],
+        vec![[Some(pixel), None, None]; SIGN_INS.len()].concat()
+    );
+}
+
+#[tokio::test]
+async fn a_device_name_that_breaks_its_rule_is_a_field_of_the_422_and_signs_nobody_in() {
+    let (fixture, signed_in) = Fixture::signed_in().await;
+    let user = signed_in.user.id;
+    fixture.fakes.hold_passkey(user, 1).await;
+    let too_long = "a".repeat(65);
+
+    for path in SIGN_INS {
+        for broken in ["", "  ", "Pixel\n9", &too_long] {
+            let mut body = fixture.accepted_sign_in(path, user).await;
+            body["deviceName"] = json!(broken);
+
+            let response = fixture.post(path, body).await;
+
+            assert_fields(&response, &json!({ "deviceName": ["is not valid"] }));
+        }
+    }
+
+    assert_eq!(fixture.fakes.database.device_names_of(user), [None]);
 }
 
 #[tokio::test]

@@ -31,6 +31,8 @@ pub(super) use request_code::RequestEmailCodeBody;
 pub(super) use signed_in::SignedIn;
 pub(super) use verify_code::VerifyEmailCodeBody;
 
+use barras_identity::domain::device_name::DeviceName;
+
 use crate::error::{ApiError, FieldErrors};
 use crate::extract::IS_NOT_VALID;
 
@@ -52,6 +54,13 @@ fn field<T, E>(key: &str, value: &str, parse: fn(&str) -> Result<T, E>) -> Resul
             vec![IS_NOT_VALID.to_owned()],
         )]))
     })
+}
+
+/// The `deviceName` of a body as its domain type: none when it is `null` or left out.
+fn device_name(value: Option<&str>) -> Result<Option<DeviceName>, ApiError> {
+    value
+        .map(|name| field("deviceName", name, DeviceName::parse))
+        .transpose()
 }
 
 #[cfg(test)]

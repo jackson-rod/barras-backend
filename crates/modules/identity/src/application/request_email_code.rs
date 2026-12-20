@@ -224,6 +224,7 @@ mod tests {
             .execute(VerifyEmailCodeInput {
                 email: ana(),
                 code: first,
+                device_name: None,
                 peer: PEER,
             })
             .await;
