@@ -48,7 +48,7 @@ mod tests {
     use crate::domain::digests::TokenHash;
     use crate::domain::email_address::EmailAddress;
     use crate::domain::session::{LISTED_SESSIONS, NewSession};
-    use crate::ports::AccountStore;
+    use crate::ports::{AccountStore, Refreshed};
     use crate::testing::Fakes;
 
     /// Each session of the list, and whether it is current.
@@ -100,7 +100,7 @@ mod tests {
             .database
             .rotate(token, next, used, SessionLifetimes::STANDARD)
             .await;
-        assert!(rotated.unwrap().is_some());
+        assert!(matches!(rotated, Ok(Refreshed::Rotated(_))));
 
         let listed = fakes.list_sessions().execute(asker).await.unwrap();
 

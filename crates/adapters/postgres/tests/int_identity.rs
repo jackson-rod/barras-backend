@@ -35,7 +35,7 @@ use barras_identity::domain::session::{
     Asker, LISTED_SESSIONS, LiveSession, NewSession, Session, SessionLifetimes,
 };
 use barras_identity::ports::{
-    AccountStore, ConsentCatalog, PasskeyStore, SessionStore, SignedUpOrIn,
+    AccountStore, ConsentCatalog, PasskeyStore, Refreshed, Rotated, SessionStore, SignedUpOrIn,
 };
 use barras_identity::testing::{Fakes, PEER, unnamed};
 use barras_kernel::{AppError, PersonName, PhoneNumber, Role, SessionId, UserId};
@@ -105,6 +105,20 @@ fn asker(user: UserId, session: Uuid) -> Asker {
         user,
         session: SessionId::from_uuid(session),
     }
+}
+
+/// What a presentation that must rotate its token answered.
+fn rotated(answer: Result<Refreshed, IdentityError>) -> Rotated {
+    match answer.unwrap() {
+        Refreshed::Rotated(rotated) => Some(rotated),
+        Refreshed::Refused | Refreshed::Reused(_) => None,
+    }
+    .expect("the token rotates")
+}
+
+/// The answer to a presentation that ended `session` for reuse.
+fn reused(session: Uuid) -> Refreshed {
+    Refreshed::Reused(SessionId::from_uuid(session))
 }
 
 /// The ids of the sessions listed, in the list's order.
@@ -1089,13 +1103,12 @@ async fn each_sign_in_stores_its_device_s_name_and_no_refresh_changes_it() {
             let started = signed.unwrap().session.as_uuid();
             assert_eq!(identity.device_name(started).await.as_deref(), name);
 
-            let rotated = identity
+            let refreshed = identity
                 .sessions
                 .rotate(token(presented), token(presented + 3), at(60), LIFETIMES)
-                .await
-                .unwrap();
+                .await;
 
-            assert_eq!(rotated.unwrap().session.as_uuid(), started);
+            assert_eq!(rotated(refreshed).session.as_uuid(), started);
             assert_eq!(identity.device_name(started).await.as_deref(), name);
         }
     }
@@ -1109,16 +1122,13 @@ async fn a_live_token_rotates_and_its_successor_rotates_in_turn() {
     let first = identity
         .sessions
         .rotate(token(1), token(2), at(60), LIFETIMES)
-        .await
-        .unwrap()
-        .unwrap();
+        .await;
     let second = identity
         .sessions
         .rotate(token(2), token(3), at(120), LIFETIMES)
-        .await
-        .unwrap()
-        .unwrap();
+        .await;
 
+    let (first, second) = (rotated(first), rotated(second));
     assert_eq!(first.session.as_uuid(), session);
     assert_eq!(first.account.id, user);
     assert_eq!(second.session.as_uuid(), session);
@@ -1145,7 +1155,7 @@ async fn a_token_replaced_within_the_grace_rotates_once_more_and_then_revokes_it
     let identity = Identity::start().await;
     let (_, session) = identity.sign_in("ana@example.com", token(1), at(0)).await;
 
-    let rotated = identity
+    let first = identity
         .sessions
         .rotate(token(1), token(2), at(60), LIFETIMES)
         .await;
@@ -1153,14 +1163,14 @@ async fn a_token_replaced_within_the_grace_rotates_once_more_and_then_revokes_it
         .sessions
         .rotate(token(1), token(3), at(70), LIFETIMES)
         .await;
-    let reused = identity
+    let third = identity
         .sessions
         .rotate(token(1), token(4), at(80), LIFETIMES)
         .await;
 
-    assert!(rotated.unwrap().is_some());
-    assert!(again.unwrap().is_some());
-    assert!(reused.unwrap().is_none());
+    rotated(first);
+    rotated(again);
+    assert_eq!(third.unwrap(), reused(session));
     // The successor the grace retired: replaced, by no token. The presented one keeps its own.
     assert_eq!(identity.token_row(token(2)).await, (Some(at(70)), None));
     assert_eq!(
@@ -1175,21 +1185,20 @@ async fn a_token_replaced_within_the_grace_rotates_once_more_and_then_revokes_it
         .sessions
         .rotate(token(3), token(5), at(90), LIFETIMES)
         .await;
-    assert!(after.unwrap().is_none());
+    assert_eq!(after.unwrap(), Refreshed::Refused);
 }
 
 #[tokio::test]
 async fn a_token_presented_after_the_grace_revokes_its_session_and_ends_its_successor() {
     let identity = Identity::start().await;
     let (_, session) = identity.sign_in("ana@example.com", token(1), at(0)).await;
-    identity
+    let first = identity
         .sessions
         .rotate(token(1), token(2), at(60), LIFETIMES)
-        .await
-        .unwrap()
-        .unwrap();
+        .await;
+    rotated(first);
 
-    let reused = identity
+    let late = identity
         .sessions
         .rotate(token(1), token(3), at(91), LIFETIMES)
         .await;
@@ -1197,9 +1206,15 @@ async fn a_token_presented_after_the_grace_revokes_its_session_and_ends_its_succ
         .sessions
         .rotate(token(2), token(4), at(92), LIFETIMES)
         .await;
+    let late_again = identity
+        .sessions
+        .rotate(token(1), token(5), at(93), LIFETIMES)
+        .await;
 
-    assert!(reused.unwrap().is_none());
-    assert!(successor.unwrap().is_none());
+    assert_eq!(late.unwrap(), reused(session));
+    assert_eq!(successor.unwrap(), Refreshed::Refused);
+    // Its session has ended already: only the presentation that ended it is a reuse.
+    assert_eq!(late_again.unwrap(), Refreshed::Refused);
     assert_eq!(
         identity.revocation(session).await,
         (Some(at(91)), Some("reuse".to_owned()))
@@ -1229,8 +1244,8 @@ async fn a_session_past_a_lifetime_is_refused_and_nothing_is_written() {
         .rotate(token(2), token(4), at(0) + Duration::hours(2), short)
         .await;
 
-    assert!(after_idle.unwrap().is_none());
-    assert!(after_absolute.unwrap().is_none());
+    assert_eq!(after_idle.unwrap(), Refreshed::Refused);
+    assert_eq!(after_absolute.unwrap(), Refreshed::Refused);
     for (session, first) in [(idle, token(1)), (old, token(2))] {
         assert_eq!(identity.revocation(session).await, (None, None));
         assert_eq!(identity.last_used(session).await, at(0));
@@ -1252,12 +1267,12 @@ async fn an_unknown_token_rotates_nothing() {
     let identity = Identity::start().await;
     identity.sign_in("ana@example.com", token(1), at(0)).await;
 
-    let rotated = identity
+    let unknown = identity
         .sessions
         .rotate(token(9), token(2), at(60), LIFETIMES)
         .await;
 
-    assert!(rotated.unwrap().is_none());
+    assert_eq!(unknown.unwrap(), Refreshed::Refused);
     assert_eq!(
         identity
             .count("SELECT count(*) FROM barras.refresh_tokens")
@@ -1280,8 +1295,8 @@ async fn one_token_rotated_twice_at_once_leaves_one_live_token() {
             .rotate(token(1), token(3), at(60), LIFETIMES),
     );
 
-    assert!(first.unwrap().is_some());
-    assert!(second.unwrap().is_some());
+    rotated(first);
+    rotated(second);
     let live = identity.live_tokens(session).await;
     assert_eq!(live.len(), 1);
     let retired = if live[0] == token(2).as_bytes().to_vec() {
@@ -1297,12 +1312,11 @@ async fn one_token_rotated_twice_at_once_leaves_one_live_token() {
 async fn a_token_and_its_live_successor_rotated_at_once_revoke_their_session() {
     let identity = Identity::start().await;
     let (_, session) = identity.sign_in("ana@example.com", token(1), at(0)).await;
-    identity
+    let first = identity
         .sessions
         .rotate(token(1), token(2), at(60), LIFETIMES)
-        .await
-        .unwrap()
-        .unwrap();
+        .await;
+    rotated(first);
 
     let (old, successor) = tokio::join!(
         identity
@@ -1313,11 +1327,64 @@ async fn a_token_and_its_live_successor_rotated_at_once_revoke_their_session() {
             .rotate(token(2), token(4), at(70), LIFETIMES),
     );
 
+    // The one that runs second finds its token replaced by a rotation it did not see.
     let (old, successor) = (old.unwrap(), successor.unwrap());
-    assert!(old.is_some() ^ successor.is_some());
+    let last = if matches!(old, Refreshed::Rotated(_)) {
+        successor
+    } else {
+        rotated(Ok(successor));
+        old
+    };
+    assert_eq!(last, reused(session));
     assert_eq!(
         identity.revocation(session).await,
         (Some(at(70)), Some("reuse".to_owned()))
+    );
+}
+
+#[tokio::test]
+async fn of_two_presentations_of_a_replaced_token_at_once_one_is_the_reuse() {
+    let identity = Identity::start().await;
+    let (_, session) = identity.sign_in("ana@example.com", token(1), at(0)).await;
+    let first = identity
+        .sessions
+        .rotate(token(1), token(2), at(60), LIFETIMES)
+        .await;
+    rotated(first);
+    let mut holder = identity.connect().await;
+    let mut held = holder.begin().await.unwrap();
+    sqlx::query("SELECT id FROM barras.sessions WHERE id = $1 FOR UPDATE")
+        .bind(session)
+        .execute(&mut *held)
+        .await
+        .unwrap();
+
+    // Both are past their start before either goes on, so that the second has to see that the
+    // first ended the session while it waited.
+    let both = async {
+        tokio::join!(
+            identity
+                .sessions
+                .rotate(token(1), token(3), at(100), LIFETIMES),
+            identity
+                .sessions
+                .rotate(token(1), token(4), at(100), LIFETIMES),
+            async {
+                identity.wait_for_locks(2).await;
+                held.rollback().await.unwrap();
+            }
+        )
+    };
+    let (one, other, ()) = tokio::time::timeout(std::time::Duration::from_secs(20), both)
+        .await
+        .expect("neither waits without end");
+
+    let answers = [one.unwrap(), other.unwrap()];
+    assert!(answers.contains(&reused(session)), "{answers:?}");
+    assert!(answers.contains(&Refreshed::Refused), "{answers:?}");
+    assert_eq!(
+        identity.revocation(session).await,
+        (Some(at(100)), Some("reuse".to_owned()))
     );
 }
 
@@ -1350,11 +1417,11 @@ async fn ending_a_session_signs_it_out_once() {
         identity.revocation(reused).await,
         (Some(at(100)), Some("reuse".to_owned()))
     );
-    let rotated = identity
+    let after = identity
         .sessions
         .rotate(token(1), token(5), at(130), LIFETIMES)
         .await;
-    assert!(rotated.unwrap().is_none());
+    assert_eq!(after.unwrap(), Refreshed::Refused);
 }
 
 /// What the CHECKs of `barras.sessions` say of a revocation at `revoked_at` for `reason`: the
@@ -1421,12 +1488,11 @@ async fn the_list_shows_the_live_sessions_of_their_person_the_last_used_first() 
         .session;
     identity.sessions.end(token(3), at(60)).await.unwrap();
     // Used as late as the second, and written after it: only its id puts it first.
-    identity
+    let refreshed = identity
         .sessions
         .rotate(token(1), token(6), at(50), LIFETIMES)
-        .await
-        .unwrap()
-        .unwrap();
+        .await;
+    rotated(refreshed);
 
     let live = identity.sessions.live(ana, at(70), LIFETIMES).await;
 
@@ -1603,7 +1669,7 @@ async fn a_live_session_closes_another_of_its_person_once() {
         .sessions
         .rotate(token(2), token(3), at(80), LIFETIMES)
         .await;
-    assert!(refreshed.unwrap().is_none(), "its refresh token is refused");
+    assert_eq!(refreshed.unwrap(), Refreshed::Refused);
     assert_eq!(
         identity.revocation(other).await,
         (Some(at(60)), Some("closed".to_owned()))
@@ -1794,7 +1860,7 @@ async fn closing_the_others_leaves_the_asking_session_and_everyone_elses() {
         .sessions
         .rotate(token(2), token(5), at(80), LIFETIMES)
         .await;
-    assert!(refreshed.unwrap().is_none(), "its refresh token is refused");
+    assert_eq!(refreshed.unwrap(), Refreshed::Refused);
     assert_eq!(
         identity.revocation(signed_out).await,
         (Some(at(-30)), Some("sign_out".to_owned()))
@@ -2188,14 +2254,13 @@ async fn a_passkey_sign_in_records_no_consent_and_starts_a_session_that_refreshe
         identity.passkey_times(stored.id).await,
         (at(60), Some(at(120)))
     );
-    let rotated = identity
+    let refreshed = identity
         .sessions
         .rotate(token(5), token(6), at(180), LIFETIMES)
-        .await
-        .unwrap()
-        .unwrap();
-    assert_eq!(rotated.session, signed.session);
-    assert_eq!(rotated.account.id, ana.user);
+        .await;
+    let refreshed = rotated(refreshed);
+    assert_eq!(refreshed.session, signed.session);
+    assert_eq!(refreshed.account.id, ana.user);
 }
 
 #[tokio::test]
@@ -2433,6 +2498,7 @@ async fn the_use_cases_sign_up_refresh_accept_and_sign_out_over_postgres() {
         digester: fakes.digester.clone(),
         sessions: sessions.clone(),
         issuer: fakes.issuer.clone(),
+        events: fakes.events.clone(),
         clock: fakes.clock.clone(),
     };
     fakes.clock.set(at(60));

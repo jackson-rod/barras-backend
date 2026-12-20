@@ -10,7 +10,7 @@ use barras_identity::domain::errors::IdentityError;
 use barras_identity::domain::passkey::{
     CredentialId, NewPasskey, PasskeyOptions, PasskeyRecord, RegistrationAnswer, SignInAnswer,
 };
-use barras_identity::ports::PasskeyVerifier;
+use barras_identity::ports::{PasskeyCheck, PasskeyVerifier};
 use barras_kernel::UserId;
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
@@ -21,7 +21,7 @@ use thiserror::Error;
 use url::Url;
 use webauthn_rs::prelude::{
     DiscoverableAuthentication, Passkey, PasskeyRegistration, PublicKeyCredential,
-    RegisterPublicKeyCredential, Webauthn, WebauthnBuilder,
+    RegisterPublicKeyCredential, Webauthn, WebauthnBuilder, WebauthnError,
 };
 
 /// The name a platform shows beside the passkey.
@@ -208,7 +208,7 @@ impl PasskeyVerifier for Passkeys {
         answer: &SignInAnswer,
         state: &PasskeyState,
         record: &PasskeyRecord,
-    ) -> Result<Option<PasskeyRecord>, IdentityError> {
+    ) -> Result<PasskeyCheck, IdentityError> {
         let state: DiscoverableAuthentication = read(state.as_str(), STATE_UNREADABLE)?;
         let mut passkey: Passkey = read(record.as_str(), RECORD_UNREADABLE)?;
         let credential: PublicKeyCredential = rebuilt(json!({
@@ -222,16 +222,25 @@ impl PasskeyVerifier for Passkeys {
                 "userHandle": URL_SAFE_NO_PAD.encode(answer.user_handle.as_uuid().as_bytes()),
             },
         }))?;
-        let result = self
-            .webauthn()
-            .finish_discoverable_authentication_v2(&credential, state, &passkey)
-            .map_err(|_| IdentityError::PasskeyInvalid)?;
+        let verified =
+            self.webauthn()
+                .finish_discoverable_authentication_v2(&credential, state, &passkey);
+        let result = match verified {
+            Ok(result) => result,
+            // The library judges the counter last, once the signature holds, so only the key
+            // itself gets here.
+            Err(WebauthnError::CredentialPossibleCompromise) => {
+                return Ok(PasskeyCheck::CounterRefused);
+            }
+            Err(_) => return Err(IdentityError::PasskeyInvalid),
+        };
         // A record changes when its counter moves or its backup flags do; only then is it written
         // again (BAR-95 plan R2).
-        match passkey.update_credential(&result) {
-            Some(true) => written(&passkey, PasskeyRecord::new).map(Some),
-            _ => Ok(None),
-        }
+        let changed = match passkey.update_credential(&result) {
+            Some(true) => Some(written(&passkey, PasskeyRecord::new)?),
+            _ => None,
+        };
+        Ok(PasskeyCheck::Verified(changed))
     }
 }
 

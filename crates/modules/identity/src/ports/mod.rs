@@ -13,6 +13,7 @@ mod nonce_store;
 mod passkey_store;
 mod passkey_verifier;
 mod secret_source;
+mod security_events;
 mod session_store;
 mod sign_in_limits;
 
@@ -27,7 +28,8 @@ pub use id_token_verifier::IdTokenVerifier;
 pub use identity_mailer::{IdentityMailer, QueuePlace};
 pub use nonce_store::NonceStore;
 pub use passkey_store::PasskeyStore;
-pub use passkey_verifier::PasskeyVerifier;
+pub use passkey_verifier::{PasskeyCheck, PasskeyVerifier};
 pub use secret_source::SecretSource;
-pub use session_store::{Rotated, SessionStore};
+pub use security_events::{SecurityEvent, SecurityEvents};
+pub use session_store::{Refreshed, Rotated, SessionStore};
 pub use sign_in_limits::SignInLimits;

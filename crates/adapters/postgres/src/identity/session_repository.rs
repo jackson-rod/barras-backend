@@ -11,7 +11,7 @@ use barras_identity::domain::rotation::{self, PresentedToken, RefreshState, Rota
 use barras_identity::domain::session::{
     Asker, LISTED_SESSIONS, LiveSession, NewSession, Revocation, Session, SessionLifetimes,
 };
-use barras_identity::ports::{Rotated, SessionStore};
+use barras_identity::ports::{Refreshed, Rotated, SessionStore};
 use barras_kernel::{SessionId, UserId};
 use sqlx::{PgConnection, PgPool};
 use time::OffsetDateTime;
@@ -43,10 +43,10 @@ impl SessionStore for SessionRepository {
         replacement: TokenHash,
         now: OffsetDateTime,
         lifetimes: SessionLifetimes,
-    ) -> Result<Option<Rotated>, IdentityError> {
+    ) -> Result<Refreshed, IdentityError> {
         let mut transaction = self.pool.begin().await.map_err(database)?;
         let Some(state) = locked_state(&mut transaction, presented).await? else {
-            return Ok(None);
+            return Ok(Refreshed::Refused);
         };
         let rotation = rotation::decide(&state, lifetimes, now);
         let session = state.session.id;
@@ -59,17 +59,18 @@ impl SessionStore for SessionRepository {
             now,
         )
         .await?;
-        let rotated = match rotation {
-            Rotation::Rotate | Rotation::RotateAgain => Some(Rotated {
+        let refreshed = match rotation {
+            Rotation::Rotate | Rotation::RotateAgain => Refreshed::Rotated(Rotated {
                 session,
                 created_at: state.session.created_at,
                 account: used(&mut transaction, &state.session, now).await?,
             }),
+            Rotation::Revoke(_) => Refreshed::Reused(session),
             // A refusal wrote nothing, so its commit only releases the lock.
-            Rotation::Revoke(_) | Rotation::Refuse(_) => None,
+            Rotation::Refuse(_) => Refreshed::Refused,
         };
         transaction.commit().await.map_err(database)?;
-        Ok(rotated)
+        Ok(refreshed)
     }
 
     async fn end(&self, token: TokenHash, now: OffsetDateTime) -> Result<(), IdentityError> {

@@ -6,7 +6,7 @@ use barras_identity::domain::errors::IdentityError;
 use barras_identity::domain::passkey::{
     CredentialId, NewPasskey, PasskeyOptions, PasskeyRecord, RegistrationAnswer,
 };
-use barras_identity::ports::PasskeyVerifier;
+use barras_identity::ports::{PasskeyCheck, PasskeyVerifier};
 use barras_kernel::AppError as _;
 use barras_kernel::UserId;
 use base64::Engine as _;
@@ -70,7 +70,7 @@ fn sign_in(
     user: UserId,
     record: &PasskeyRecord,
     counter: u32,
-) -> Result<Option<PasskeyRecord>, IdentityError> {
+) -> Result<PasskeyCheck, IdentityError> {
     sign_in_from(passkeys, authenticator, ORIGIN, user, record, counter)
 }
 
@@ -81,7 +81,7 @@ fn sign_in_from(
     user: UserId,
     record: &PasskeyRecord,
     counter: u32,
-) -> Result<Option<PasskeyRecord>, IdentityError> {
+) -> Result<PasskeyCheck, IdentityError> {
     let (options, state) = passkeys.start_sign_in().expect("a sign-in starts");
     let answer = authenticator.sign_in(&options, origin, user, counter);
     passkeys.finish_sign_in(&answer, &state, record)
@@ -95,6 +95,20 @@ fn registered(
     register(passkeys, authenticator, user, ORIGIN)
         .expect("the passkey registers")
         .record
+}
+
+/// The record a sign-in with `counter` leaves, when the counter moves.
+fn record_after(
+    passkeys: &Passkeys,
+    authenticator: &SoftAuthenticator,
+    user: UserId,
+    record: &PasskeyRecord,
+    counter: u32,
+) -> PasskeyRecord {
+    match sign_in(passkeys, authenticator, user, record, counter) {
+        Ok(PasskeyCheck::Verified(Some(changed))) => changed,
+        other => panic!("expected a new record, got {other:?}"),
+    }
 }
 
 fn code<T>(result: Result<T, IdentityError>) -> &'static str {
@@ -199,14 +213,44 @@ fn a_sign_in_whose_counter_moved_answers_the_new_record() {
     let user = UserId::generate();
     let record = registered(&passkeys, &authenticator, user);
 
-    let updated = sign_in(&passkeys, &authenticator, user, &record, 5)
-        .expect("the sign-in verifies")
-        .expect("a new record");
+    let updated = record_after(&passkeys, &authenticator, user, &record, 5);
 
     assert_ne!(updated, record);
-    // The new record holds the counter: one that goes back from it is refused.
-    let behind = sign_in(&passkeys, &authenticator, user, &updated, 3);
-    assert_eq!(code(behind), "PASSKEY_INVALID");
+}
+
+#[test]
+fn a_counter_that_did_not_advance_is_refused_for_its_counter() {
+    let passkeys = passkeys();
+    let authenticator = SoftAuthenticator::new(RELYING_PARTY);
+    let user = UserId::generate();
+    let record = registered(&passkeys, &authenticator, user);
+    let record = record_after(&passkeys, &authenticator, user, &record, 5);
+
+    // Behind the counter stored or at it: one of two copies of the key has fallen behind.
+    for counter in [0, 3, 5] {
+        let check = sign_in(&passkeys, &authenticator, user, &record, counter);
+
+        assert_eq!(check.expect("a check"), PasskeyCheck::CounterRefused);
+    }
+    let advanced = sign_in(&passkeys, &authenticator, user, &record, 6);
+    assert!(matches!(advanced, Ok(PasskeyCheck::Verified(Some(_)))));
+}
+
+#[test]
+fn a_bad_signature_with_a_counter_that_did_not_advance_is_refused_as_any_bad_answer() {
+    let passkeys = passkeys();
+    let authenticator = SoftAuthenticator::new(RELYING_PARTY);
+    let user = UserId::generate();
+    let record = registered(&passkeys, &authenticator, user);
+    let record = record_after(&passkeys, &authenticator, user, &record, 5);
+    let forger = authenticator.with_another_key();
+
+    // The signature is judged first, so nobody without the key can raise the event.
+    for counter in [0, 3, 5] {
+        let forged = sign_in(&passkeys, &forger, user, &record, counter);
+
+        assert_eq!(code(forged), "PASSKEY_INVALID");
+    }
 }
 
 #[test]
@@ -218,7 +262,10 @@ fn a_sign_in_whose_counter_did_not_move_answers_no_record() {
 
     let signed_in = sign_in(&passkeys, &authenticator, user, &record, 0);
 
-    assert_eq!(signed_in.expect("the sign-in verifies"), None);
+    assert_eq!(
+        signed_in.expect("the sign-in verifies"),
+        PasskeyCheck::Verified(None)
+    );
 }
 
 #[test]
@@ -232,7 +279,7 @@ fn the_committed_record_still_reads_and_verifies_its_keys_signature() {
 
     let signed_in = sign_in(&passkeys(), &authenticator, user, &record, 1);
 
-    assert!(matches!(signed_in, Ok(Some(_))));
+    assert!(matches!(signed_in, Ok(PasskeyCheck::Verified(Some(_)))));
 }
 
 #[test]

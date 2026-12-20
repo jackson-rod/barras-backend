@@ -44,8 +44,9 @@ use barras_identity::domain::session::{Asker, LiveSession, NewSession, SessionLi
 use barras_identity::domain::sign_in::IssuedToken;
 use barras_identity::ports::{
     AccessTokenIssuer, AccountStore, Attempt, CeremonyStore, CodeChallenges, ConsentCatalog,
-    DeletionTrail, Digester, IdTokenVerifier, IdentityMailer, NonceStore, PasskeyStore,
-    PasskeyVerifier, QueuePlace, Rotated, SecretSource, SessionStore, SignInLimits, SignedUpOrIn,
+    DeletionTrail, Digester, IdTokenVerifier, IdentityMailer, NonceStore, PasskeyCheck,
+    PasskeyStore, PasskeyVerifier, QueuePlace, Refreshed, SecretSource, SecurityEvent,
+    SecurityEvents, SessionStore, SignInLimits, SignedUpOrIn,
 };
 use barras_kernel::{
     Clock, Entitlements, PersonName, PhoneNumber, Role, SessionId, SystemClock, UserId,
@@ -71,6 +72,7 @@ pub struct IdentityPorts {
     passkeys: Arc<dyn PasskeyStore>,
     passkey_verifier: Arc<dyn PasskeyVerifier>,
     deletion_trail: Arc<dyn DeletionTrail>,
+    security_events: Arc<dyn SecurityEvents>,
     clock: Arc<dyn Clock>,
 }
 
@@ -117,6 +119,7 @@ impl IdentityPorts {
             passkeys: Arc::new(PasskeyRepository::new(pools)),
             passkey_verifier: Arc::new(Passkeys::new(crypto.relying_party)),
             deletion_trail: Arc::new(LoggedDeletions),
+            security_events: Arc::new(Unwired),
             clock,
         })
     }
@@ -140,8 +143,9 @@ impl IdentityPorts {
             mailer: Arc::clone(&unwired) as Arc<dyn IdentityMailer>,
             ceremonies: Arc::clone(&unwired) as Arc<dyn CeremonyStore>,
             passkeys: Arc::clone(&unwired) as Arc<dyn PasskeyStore>,
-            passkey_verifier: unwired,
+            passkey_verifier: Arc::clone(&unwired) as Arc<dyn PasskeyVerifier>,
             deletion_trail: Arc::new(LoggedDeletions),
+            security_events: unwired,
             clock: Arc::new(SystemClock),
         }
     }
@@ -189,6 +193,7 @@ impl IdentityPorts {
                 digester: Arc::clone(&self.digester),
                 sessions: Arc::clone(&self.sessions),
                 issuer: Arc::clone(&self.issuer),
+                events: Arc::clone(&self.security_events),
                 clock: Arc::clone(&self.clock),
             },
             sign_out: SignOut {
@@ -265,6 +270,7 @@ impl IdentityPorts {
                 passkeys: self.passkeys,
                 verifier: self.passkey_verifier,
                 issuer: self.issuer,
+                events: self.security_events,
                 clock: Arc::clone(&self.clock),
             },
             accept_consent: AcceptConsent {
@@ -360,7 +366,7 @@ impl SessionStore for Unwired {
         _replacement: TokenHash,
         _now: OffsetDateTime,
         _lifetimes: SessionLifetimes,
-    ) -> Result<Option<Rotated>, IdentityError> {
+    ) -> Result<Refreshed, IdentityError> {
         Err(store_unavailable())
     }
 
@@ -544,9 +550,14 @@ impl PasskeyVerifier for Unwired {
         _answer: &SignInAnswer,
         _state: &PasskeyState,
         _record: &PasskeyRecord,
-    ) -> Result<Option<PasskeyRecord>, IdentityError> {
+    ) -> Result<PasskeyCheck, IdentityError> {
         Err(store_unavailable())
     }
+}
+
+impl SecurityEvents for Unwired {
+    // Told to nobody until the binary has a log line and a count for it.
+    fn report(&self, _event: SecurityEvent) {}
 }
 
 impl IdTokenVerifier for Unwired {

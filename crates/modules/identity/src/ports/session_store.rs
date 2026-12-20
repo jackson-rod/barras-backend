@@ -19,20 +19,30 @@ pub struct Rotated {
     pub account: Account,
 }
 
+/// What became of a presented refresh token.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Refreshed {
+    Rotated(Rotated),
+    /// An unknown token, or one whose session had ended already.
+    Refused,
+    /// A token replaced before, whose session this very presentation ended. So two presentations
+    /// of one token tell of one reuse.
+    Reused(SessionId),
+}
+
 /// The sessions, each with its chain of refresh tokens, kept by their hashes alone.
 #[async_trait]
 pub trait SessionStore: Send + Sync {
     /// In one step (BAR-15 plan, R14, R26): reads the presented token and its session, asks
     /// `rotation::decide`, applies its answer, and reads the session's account, so that nothing
-    /// that can fail on storage follows the spend. `None` for every end: an unknown token, a
-    /// session that has ended, and a reuse, which revokes the session and still commits.
+    /// that can fail on storage follows the spend. A reuse revokes the session and still commits.
     async fn rotate(
         &self,
         presented: TokenHash,
         replacement: TokenHash,
         now: OffsetDateTime,
         lifetimes: SessionLifetimes,
-    ) -> Result<Option<Rotated>, IdentityError>;
+    ) -> Result<Refreshed, IdentityError>;
 
     /// Revokes the session of `token`, as a sign-out. An unknown token changes nothing.
     async fn end(&self, token: TokenHash, now: OffsetDateTime) -> Result<(), IdentityError>;

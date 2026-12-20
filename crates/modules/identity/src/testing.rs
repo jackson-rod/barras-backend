@@ -52,8 +52,8 @@ use crate::domain::sign_in::{ACCESS_TOKEN_LIFETIME, IssuedToken, Me, SignedIn};
 use crate::ports::{
     AccessTokenIssuer, AccountStore, Attempt, CeremonyStore, CodeChallenges, ConsentCatalog,
     DeletionFact, DeletionTrail, Digester, IdTokenVerifier, IdentityMailer, NonceStore,
-    PasskeyStore, PasskeyVerifier, QueuePlace, Rotated, SecretSource, SessionStore, SignInLimits,
-    SignedUpOrIn,
+    PasskeyCheck, PasskeyStore, PasskeyVerifier, QueuePlace, Refreshed, Rotated, SecretSource,
+    SecurityEvent, SecurityEvents, SessionStore, SignInLimits, SignedUpOrIn,
 };
 
 /// The client's address of every request the fakes' helpers make.
@@ -599,11 +599,11 @@ impl SessionStore for FakeDatabase {
         replacement: TokenHash,
         now: OffsetDateTime,
         lifetimes: SessionLifetimes,
-    ) -> Result<Option<Rotated>, IdentityError> {
+    ) -> Result<Refreshed, IdentityError> {
         self.outage.check(IdentityError::Unavailable)?;
         let mut rows = lock(&self.rows);
         let Some(&(id, row)) = rows.tokens.get(&presented) else {
-            return Ok(None);
+            return Ok(Refreshed::Refused);
         };
         let session = rows
             .sessions
@@ -627,15 +627,15 @@ impl SessionStore for FakeDatabase {
             }
             (Rotation::Revoke(_), _) => {
                 rows.revoke(id);
-                return Ok(None);
+                return Ok(Refreshed::Reused(id));
             }
-            _ => return Ok(None),
+            _ => return Ok(Refreshed::Refused),
         }
         rows.tokens.insert(replacement, (id, TokenRow::Live));
         rows.sessions
             .entry(id)
             .and_modify(|session| session.last_used_at = now);
-        Ok(Some(Rotated {
+        Ok(Refreshed::Rotated(Rotated {
             session: id,
             created_at: state.session.created_at,
             account: self.account(&rows, state.session.user)?,
@@ -1056,14 +1056,33 @@ impl DeletionTrail for FakeTrail {
     }
 }
 
+/// The trace of the security events: those it was told, in their order.
+#[derive(Debug, Default)]
+pub struct FakeSecurityEvents {
+    reported: Mutex<Vec<SecurityEvent>>,
+}
+
+impl FakeSecurityEvents {
+    pub fn reported(&self) -> Vec<SecurityEvent> {
+        lock(&self.reported).clone()
+    }
+}
+
+impl SecurityEvents for FakeSecurityEvents {
+    fn report(&self, event: SecurityEvent) {
+        lock(&self.reported).push(event);
+    }
+}
+
 /// The passkey library, which answers options and states of its own, and accepts every answer
-/// until it is told to refuse them: a registration's as the passkey of the credential it names, a
-/// sign-in's as changing the record to the one it is told of, none until then. Its outage is a
-/// state or a record it cannot read. It keeps what the latest registration's start was given, and
-/// the record the latest sign-in's answer was checked against.
+/// until it is told to refuse them, or a sign-in's for its counter alone: a registration's as the
+/// passkey of the credential it names, a sign-in's as changing the record to the one it is told
+/// of, none until then. Its outage is a state or a record it cannot read. It keeps what the latest
+/// registration's start was given, and the record the latest sign-in's answer was checked against.
 #[derive(Debug, Default)]
 pub struct FakePasskeys {
     refusing: AtomicBool,
+    refusing_counters: AtomicBool,
     changed_record: Mutex<Option<PasskeyRecord>>,
     registration_started: Mutex<Option<(UserId, EmailAddress, Vec<CredentialId>)>>,
     checked_against: Mutex<Option<PasskeyRecord>>,
@@ -1074,6 +1093,11 @@ impl FakePasskeys {
     /// Refuses every answer from now on.
     pub fn refuse(&self) {
         self.refusing.store(true, Ordering::SeqCst);
+    }
+
+    /// Accepts every sign-in's signature from now on, and refuses its counter.
+    pub fn refuse_counters(&self) {
+        self.refusing_counters.store(true, Ordering::SeqCst);
     }
 
     /// Answers every sign-in from now on as changing the passkey's record to `record`.
@@ -1146,10 +1170,13 @@ impl PasskeyVerifier for FakePasskeys {
         _answer: &SignInAnswer,
         _state: &PasskeyState,
         record: &PasskeyRecord,
-    ) -> Result<Option<PasskeyRecord>, IdentityError> {
+    ) -> Result<PasskeyCheck, IdentityError> {
         *lock(&self.checked_against) = Some(record.clone());
         self.check()?;
-        Ok(lock(&self.changed_record).clone())
+        if self.refusing_counters.load(Ordering::SeqCst) {
+            return Ok(PasskeyCheck::CounterRefused);
+        }
+        Ok(PasskeyCheck::Verified(lock(&self.changed_record).clone()))
     }
 }
 
@@ -1306,6 +1333,7 @@ pub struct Fakes {
     pub ceremonies: Arc<FakeCeremonies>,
     pub passkeys: Arc<FakePasskeys>,
     pub trail: Arc<FakeTrail>,
+    pub events: Arc<FakeSecurityEvents>,
 }
 
 impl Default for Fakes {
@@ -1338,6 +1366,7 @@ impl Default for Fakes {
             verifier: Arc::default(),
             passkeys: Arc::default(),
             trail: Arc::default(),
+            events: Arc::default(),
             clock,
             catalog,
             limits: Arc::default(),
@@ -1452,6 +1481,7 @@ impl Fakes {
             digester: self.digester.clone(),
             sessions: self.database.clone(),
             issuer: self.issuer.clone(),
+            events: self.events.clone(),
             clock: self.clock.clone(),
         }
     }
@@ -1547,6 +1577,7 @@ impl Fakes {
             passkeys: self.database.clone(),
             verifier: self.passkeys.clone(),
             issuer: self.issuer.clone(),
+            events: self.events.clone(),
             clock: self.clock.clone(),
         }
     }
@@ -1909,9 +1940,14 @@ mod tests {
 
         assert_ne!(options, sign_in_options);
         assert_eq!(registered.credential_id, credential(7));
-        assert_eq!(finish().unwrap(), None);
+        assert_eq!(finish().unwrap(), PasskeyCheck::Verified(None));
         fakes.passkeys.change_record_to(record("the next record"));
-        assert_eq!(finish().unwrap(), Some(record("the next record")));
+        assert_eq!(
+            finish().unwrap(),
+            PasskeyCheck::Verified(Some(record("the next record")))
+        );
+        fakes.passkeys.refuse_counters();
+        assert_eq!(finish().unwrap(), PasskeyCheck::CounterRefused);
         fakes.passkeys.refuse();
         let refused = fakes
             .passkeys
@@ -2041,7 +2077,9 @@ mod tests {
             )
             .await
             .unwrap();
-        assert_eq!(rotated.map(|rotated| rotated.session), Some(signed.session));
+        assert!(
+            matches!(rotated, Refreshed::Rotated(rotated) if rotated.session == signed.session)
+        );
         let unchanged = fakes.database.find(&credential(1)).await.unwrap();
         assert_eq!(
             unchanged.map(|stored| stored.record),
