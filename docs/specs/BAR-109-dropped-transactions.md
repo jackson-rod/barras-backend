@@ -1,6 +1,6 @@
 # BAR-109: A dropped request never leaves a transaction open
 
-Date: 2026-12-20. Status: draft, for the owner's review.
+Date: 2026-12-20. Status: approved by the owner on 2026-12-20.
 
 Ticket: BAR-109 (F-24), <https://trello.com/c/BXWosHHD>. Depends on BAR-26, merged into `develop` at `4655cc4`, whose plan found the fault (S2). Touches [ADR-0007](../adr/0007-data-access.md), [ADR-0030](../adr/0030-database-foundation.md) and [ADR-0036](../adr/0036-tls-to-the-data-stores-and-the-clients-address.md), and changes none of their Decisions.
 
