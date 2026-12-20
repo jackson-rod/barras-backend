@@ -36,7 +36,7 @@ const PASSWORD: &str = "hunter2-secret";
 const URL_EXPECTED: &str = "expected a postgres:// URL that names its user, password, host, \
                             port and database, without an IPv6 address in brackets or several \
                             hosts, and without a query string but sslmode=verify-full and \
-                            sslrootcert=<absolute path> together";
+                            sslrootcert=<absolute path> together, and with PGHOSTADDR unset";
 
 /// Runs `barras-api` with `args` to its end, with `variables` as its whole environment; the last
 /// value given for a name wins.
@@ -365,6 +365,46 @@ fn seed_and_reset_refuse_outside_local_before_any_connection() {
             assert_eq!(text(&output.stderr), refused);
             assert_eq!(text(&output.stdout), "");
         }
+    }
+    let connected = listener.accept().err().map(|error| error.kind());
+    assert_eq!(
+        connected,
+        Some(io::ErrorKind::WouldBlock),
+        "a command connected"
+    );
+}
+
+#[test]
+fn every_command_refuses_a_database_address_in_the_environment_before_any_connection() {
+    // Where the driver would connect, whatever host the URL names.
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let url = format!("postgres://barras:{PASSWORD}@localhost:{port}/barras");
+    let seeds = one_seed("refused-address");
+
+    for args in [
+        &["migrate"][..],
+        &["seed", arg(seeds.path())],
+        &["reset", arg(seeds.path())],
+    ] {
+        let started = Instant::now();
+        let output = run(
+            args,
+            &[
+                ("APP_ENV", "local"),
+                ("API_DATABASE_URL", &url),
+                ("PGHOSTADDR", "127.0.0.1"),
+            ],
+        );
+
+        assert!(started.elapsed() < AT_ONCE, "{args:?}");
+        assert_eq!(output.status.code(), Some(1), "{}", describe(&output));
+        assert_eq!(
+            text(&output.stderr),
+            format!("API_DATABASE_URL is not valid: {URL_EXPECTED}\n")
+        );
+        assert_eq!(text(&output.stdout), "");
     }
     let connected = listener.accept().err().map(|error| error.kind());
     assert_eq!(
