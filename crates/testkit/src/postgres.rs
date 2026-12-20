@@ -1,5 +1,6 @@
 //! A Postgres container per test, from the image of the `postgres` service of `compose.yaml`, one
-//! that serves TLS alone, and a relay that reaches one through a port of this machine.
+//! that serves TLS alone, and the two ways to reach one through a relay: another port of this
+//! machine, and the test's own thread.
 
 use std::borrow::Cow;
 use std::net::SocketAddr;
@@ -12,6 +13,7 @@ use testcontainers::{ContainerAsync, Image, ImageExt};
 use crate::authority::{ServerCertificate, TestAuthority};
 use crate::compose::compose_image;
 use crate::container::{LABEL, publish_on_loopback, start_failure};
+use crate::same_thread_relay::same_thread_relay;
 
 /// The user, the password and the database of every container: a container is thrown away
 /// with its test, so these protect nothing.
@@ -165,7 +167,7 @@ impl PostgresContainer {
             .start()
             .await
             .unwrap_or_else(|error| panic!("{}", start_failure("a Postgres container", &error)));
-        let url = loopback_url(&container).await;
+        let url = database_url(published_port(&container).await);
         Self { container, url }
     }
 
@@ -189,6 +191,18 @@ impl PostgresContainer {
             self.url,
             percent_encoded(root)
         )
+    }
+
+    /// [`url`](Self::url), through a relay on the test's own thread, for a test that counts the
+    /// waits of a call, as with [`dropped_at_wait`](crate::dropped_at_wait). Straight to the
+    /// container, an answer can be there before the driver asks for it, and a round trip then has
+    /// no wait: on a machine short of CPU, often. Through the relay each round trip waits at least
+    /// once; how many times more still varies.
+    ///
+    /// The relay lives as long as the runtime, which must be of one thread, as `#[tokio::test]`
+    /// builds it: any other fails the test.
+    pub async fn same_thread_url(&self) -> String {
+        database_url(same_thread_relay(published_port(&self.container).await).await)
     }
 
     /// The container's id, for a test that asks Docker about it.
@@ -273,7 +287,7 @@ impl LoopbackRelay {
         .start()
         .await
         .unwrap_or_else(|error| panic!("{}", start_failure("a relay container", &error)));
-        let url = loopback_url(&container).await;
+        let url = database_url(published_port(&container).await);
         Self { container, url }
     }
 
@@ -289,13 +303,16 @@ impl LoopbackRelay {
     }
 }
 
-/// The URL of the database `barras` at the port of `127.0.0.1` where `container` publishes
-/// [`PORT`].
-async fn loopback_url<I: Image>(container: &ContainerAsync<I>) -> String {
-    let port = container
+/// The port of `127.0.0.1` where `container` publishes [`PORT`].
+async fn published_port<I: Image>(container: &ContainerAsync<I>) -> u16 {
+    container
         .get_host_port_ipv4(PORT)
         .await
-        .unwrap_or_else(|error| panic!("the container publishes no port for {PORT}: {error}"));
+        .unwrap_or_else(|error| panic!("the container publishes no port for {PORT}: {error}"))
+}
+
+/// The URL of the database `barras` at `port` of `127.0.0.1`.
+fn database_url(port: u16) -> String {
     format!("postgres://{USER}:{PASSWORD}@127.0.0.1:{port}/{DATABASE}")
 }
 
