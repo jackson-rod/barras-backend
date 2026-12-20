@@ -747,6 +747,25 @@ async fn me_without_a_token_answers_401() {
 }
 
 #[tokio::test]
+async fn me_of_a_person_who_is_gone_answers_401_and_sends_them_to_sign_in() {
+    let fakes = Fakes::default();
+    let gone = Principal {
+        user_id: UserId::generate(),
+        session_id: SessionId::generate(),
+        role: Role::Trader,
+        entitlements: Entitlements::lite(),
+        expires_at: fakes.clock.now() + time::Duration::minutes(15),
+        signed_in_at: None,
+    };
+    let fixture = Fixture::with_tokens(fakes, FixedTokens::new().with(TOKEN, gone));
+
+    let response = fixture.get_signed_in("/api/v1/me").await;
+
+    assert_error(&response, 401, "SESSION_ENDED");
+    assert_eq!(response.header("www-authenticate"), Some("Bearer"));
+}
+
+#[tokio::test]
 async fn me_answers_503_while_the_accounts_are_down() {
     let (fixture, _) = Fixture::signed_in().await;
     fixture.fakes.database.outage.set(true);
@@ -1477,6 +1496,7 @@ fn every_route_lists_its_codes_and_documents_their_statuses() {
             json!([
                 "IDENTITY_UNAVAILABLE",
                 "PERMISSION_DENIED",
+                "SESSION_ENDED",
                 "TOKEN_EXPIRED",
                 "UNAUTHENTICATED"
             ]),

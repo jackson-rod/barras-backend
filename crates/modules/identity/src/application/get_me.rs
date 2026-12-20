@@ -8,7 +8,8 @@ use crate::domain::errors::IdentityError;
 use crate::domain::sign_in::Me;
 use crate::ports::AccountStore;
 
-/// Reads the account of the user an access token names, in one query (BAR-15 plan, R24).
+/// Reads the account of the user an access token names, in one query (BAR-15 plan, R24); a user
+/// who is gone is `SessionEnded` (BAR-28 plan R4).
 pub struct GetMe {
     pub accounts: Arc<dyn AccountStore>,
 }
@@ -47,7 +48,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_user_without_an_account_is_unavailable() {
+    async fn a_user_who_is_gone_has_ended_their_session() {
         let fakes = Fakes::default();
 
         let error = fakes
@@ -56,7 +57,7 @@ mod tests {
             .await
             .unwrap_err();
 
-        assert_eq!(error.code(), "IDENTITY_UNAVAILABLE");
+        assert_eq!(error.code(), "SESSION_ENDED");
     }
 
     #[tokio::test]

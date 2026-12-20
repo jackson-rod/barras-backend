@@ -867,6 +867,51 @@ async fn the_consents_a_user_gave_keep_the_text_of_each_and_agree_with_me() {
     assert_eq!(me.json()["data"]["consentCurrent"], true);
 }
 
+// An access token may outlive its account by up to 15 minutes. The account and the writes that
+// check their session send such a person to sign in again (BAR-97 spec §3.20).
+#[tokio::test]
+async fn a_person_whose_account_is_gone_is_sent_to_sign_in() {
+    let identity = Identity::start().await;
+    let signed_in = identity.sign_in(EMAIL).await;
+    let access_token = text(&signed_in, "accessToken");
+    let registered = identity
+        .register(access_token, &SoftAuthenticator::new(RELYING_PARTY))
+        .await;
+    assert_eq!(registered.status, 200, "{}", registered.json());
+    let passkey = text(&identity.passkeys(access_token).await[0], "id").to_owned();
+    let session = identity.current_session(access_token).await;
+    let (ceremony, options) = identity.registration_options(access_token).await;
+    let answer = SoftAuthenticator::new(RELYING_PARTY).register(&options, ORIGIN);
+    let registration = registration_body(&ceremony, &answer);
+
+    identity.postgres.psql(&format!(
+        "DELETE FROM barras.refresh_tokens WHERE session_id IN \
+             (SELECT id FROM barras.sessions WHERE user_id = '{user}'); \
+         DELETE FROM barras.sessions WHERE user_id = '{user}'; \
+         DELETE FROM barras.user_identities WHERE user_id = '{user}'; \
+         DELETE FROM barras.user_consents WHERE user_id = '{user}'; \
+         DELETE FROM barras.passkeys WHERE user_id = '{user}'; \
+         DELETE FROM barras.users WHERE id = '{user}'",
+        user = user_of(&signed_in),
+    ));
+
+    let answers = [
+        identity.get_signed_in("/me", access_token).await,
+        identity
+            .post_signed_in(REGISTRATION, access_token, &registration)
+            .await,
+        identity.remove_passkey(access_token, &passkey).await,
+        identity.close_session(access_token, &session).await,
+        identity.post_nothing(END_OTHERS, Some(access_token)).await,
+    ];
+
+    for answer in &answers {
+        assert_error(answer, 401, "SESSION_ENDED");
+        assert_eq!(answer.header("www-authenticate"), Some("Bearer"));
+    }
+    assert_eq!(identity.count("barras.users"), "0");
+}
+
 // Valkey holds the codes and the limits, not the sessions (BAR-14 spec §3.10).
 #[tokio::test]
 async fn while_valkey_is_down_no_code_is_sent_or_weighed_and_a_session_still_refreshes() {

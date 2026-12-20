@@ -103,7 +103,7 @@ pub fn identity_routes(use_cases: IdentityUseCases) -> ApiRouter {
         .route(
             routes!(get_me),
             Access::to(Permission::AccountRead),
-            &[E::UNAVAILABLE],
+            &[E::SESSION_ENDED, E::UNAVAILABLE],
         )
         .route(
             routes!(accept_consent),
@@ -547,12 +547,20 @@ async fn sign_out(
 }
 
 /// The signed-in user.
+///
+/// An access token may outlive its account by up to 15 minutes: the account that is gone answers
+/// `SESSION_ENDED`, which sends the app to its sign-in screen.
 #[utoipa::path(
     get,
     path = "/me",
     tag = "identity",
     responses(
         (status = 200, description = "The signed-in user", body = SuccessEnvelope<Me>),
+        (
+            status = 401,
+            description = "`SESSION_ENDED`: the account is gone, so the app signs in again; `UNAUTHENTICATED` or `TOKEN_EXPIRED`: the access token is missing, not valid or expired",
+            body = ErrorEnvelope,
+        ),
         (
             status = 503,
             description = "`IDENTITY_UNAVAILABLE`: try again later",

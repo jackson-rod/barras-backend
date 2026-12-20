@@ -159,6 +159,26 @@ impl Identity {
         PgConnection::connect(self.container.url()).await.unwrap()
     }
 
+    /// Deletes `user` with every row that names them, as the deletion of an account will.
+    async fn delete_person(&self, user: UserId) {
+        let mut connection = self.connect().await;
+        for statement in [
+            "DELETE FROM barras.refresh_tokens WHERE session_id IN \
+             (SELECT id FROM barras.sessions WHERE user_id = $1)",
+            "DELETE FROM barras.sessions WHERE user_id = $1",
+            "DELETE FROM barras.user_identities WHERE user_id = $1",
+            "DELETE FROM barras.user_consents WHERE user_id = $1",
+            "DELETE FROM barras.passkeys WHERE user_id = $1",
+            "DELETE FROM barras.users WHERE id = $1",
+        ] {
+            sqlx::query(statement)
+                .bind(user.as_uuid())
+                .execute(&mut connection)
+                .await
+                .unwrap();
+        }
+    }
+
     /// Publishes draft-2 a day after draft-1, as a migration would.
     async fn publish_draft_2(&self) {
         sqlx::query(
@@ -957,19 +977,47 @@ async fn the_consents_list_reads_the_primary() {
 }
 
 #[tokio::test]
-async fn an_account_that_does_not_exist_or_a_consent_never_published_is_an_outage() {
+async fn the_account_of_a_person_who_is_gone_answers_that_their_session_ended() {
+    let identity = Identity::start().await;
+    let (user, _) = identity.sign_in("ana@example.com", token(1), at(0)).await;
+    identity.delete_person(user).await;
+
+    let gone = identity.accounts.me(user).await.unwrap_err();
+    let never_was = identity.accounts.me(UserId::generate()).await.unwrap_err();
+    let accepted = identity
+        .accounts
+        .accept(user, &version("draft-1"), at(60))
+        .await
+        .unwrap_err();
+
+    assert_eq!(gone.code(), "SESSION_ENDED");
+    assert_eq!(never_was.code(), "SESSION_ENDED");
+    assert_eq!(
+        accepted.code(),
+        "IDENTITY_UNAVAILABLE",
+        "only the account says so"
+    );
+}
+
+#[tokio::test]
+async fn an_account_without_a_consent_or_a_consent_never_published_is_an_outage() {
     let identity = Identity::start().await;
     let (user, _) = identity.sign_in("ana@example.com", token(1), at(0)).await;
 
-    let missing = identity.accounts.me(UserId::generate()).await.unwrap_err();
     let unpublished = identity
         .accounts
         .accept(user, &version("draft-9"), at(60))
         .await
         .unwrap_err();
+    sqlx::query("DELETE FROM barras.user_consents WHERE user_id = $1")
+        .bind(user.as_uuid())
+        .execute(&mut identity.connect().await)
+        .await
+        .unwrap();
+    let damaged = identity.accounts.me(user).await.unwrap_err();
 
-    assert_eq!(missing.code(), "IDENTITY_UNAVAILABLE");
     assert_eq!(unpublished.code(), "IDENTITY_UNAVAILABLE");
+    assert_eq!(damaged.code(), "IDENTITY_UNAVAILABLE");
 }
 
 #[tokio::test]

@@ -5655,6 +5655,7 @@
     },
     "/api/v1/me": {
       "get": {
+        "description": "An access token may outlive its account by up to 15 minutes: the account that is gone answers\n`SESSION_ENDED`, which sends the app to its sign-in screen.",
         "operationId": "get_me",
         "responses": {
           "200": {
@@ -5675,7 +5676,7 @@
                 }
               }
             },
-            "description": "The access token is missing, not valid or expired"
+            "description": "`SESSION_ENDED`: the account is gone, so the app signs in again; `UNAUTHENTICATED` or `TOKEN_EXPIRED`: the access token is missing, not valid or expired"
           },
           "403": {
             "content": {
@@ -5705,6 +5706,7 @@
         "x-error-codes": [
           "IDENTITY_UNAVAILABLE",
           "PERMISSION_DENIED",
+          "SESSION_ENDED",
           "TOKEN_EXPIRED",
           "UNAUTHENTICATED"
         ],

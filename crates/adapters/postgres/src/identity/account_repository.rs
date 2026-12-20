@@ -90,7 +90,23 @@ impl AccountStore for AccountRepository {
 
     async fn me(&self, user: UserId) -> Result<Account, IdentityError> {
         let mut connection = self.pool.acquire().await.map_err(database)?;
-        read_account(&mut connection, user.as_uuid()).await
+        if let Some(account) = find_account(&mut connection, user.as_uuid()).await? {
+            return Ok(account);
+        }
+        // Only a read that found no account pays for this one. A person whose row is gone is sent
+        // to sign in again; a row without a consent is damaged, so it stays an outage (BAR-28 plan R4).
+        let exists = sqlx::query_scalar!(
+            r#"SELECT EXISTS (SELECT 1 FROM barras.users WHERE id = $1) AS "exists!""#,
+            user.as_uuid(),
+        )
+        .fetch_one(&mut *connection)
+        .await
+        .map_err(database)?;
+        if exists {
+            Err(StoreError::NoAccount.into())
+        } else {
+            Err(IdentityError::SessionEnded)
+        }
     }
 
     async fn set_details(
@@ -379,12 +395,23 @@ async fn record_acceptance(
     Ok(())
 }
 
-/// The account of `user`, with the newest version it accepted and whether that version is the
-/// one published last, read in one query so that the two never disagree.
+/// The account of `user`, which every caller but `me` holds to exist: one it lacks is an outage.
 pub(super) async fn read_account(
     connection: &mut PgConnection,
     user: Uuid,
 ) -> Result<Account, IdentityError> {
+    find_account(connection, user)
+        .await?
+        .ok_or_else(|| StoreError::NoAccount.into())
+}
+
+/// The account of `user`, with the newest version it accepted and whether that version is the
+/// one published last, read in one query so that the two never disagree. `None` when the user is
+/// gone, or has accepted no consent.
+async fn find_account(
+    connection: &mut PgConnection,
+    user: Uuid,
+) -> Result<Option<Account>, IdentityError> {
     let row = query_beside_latest_consent!(
         AccountRow,
         r#"SELECT u.id, u.email, u.role, u.created_at, u.name, u.phone,
@@ -405,7 +432,7 @@ pub(super) async fn read_account(
     .fetch_optional(connection)
     .await
     .map_err(database)?;
-    Account::try_from(row.ok_or(StoreError::NoAccount)?)
+    row.map(Account::try_from).transpose()
 }
 
 /// A row of `barras.users`, with the consent columns its read adds. It has no `Debug`, which

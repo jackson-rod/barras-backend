@@ -21,8 +21,9 @@ pub struct SignedUpOrIn {
     pub session: SessionId,
 }
 
-/// The accounts and the identities they sign in with. Every user a session or an access token names has one: no account is deleted
-/// in this stage, so the store answers a missing one as `Unavailable`.
+/// The accounts and the identities they sign in with. An access token may outlive its account by
+/// up to 15 minutes (BAR-97 spec §3.20): `me` answers such a user `SessionEnded`, `set_details`
+/// and `accept` answer a missing account as `Unavailable`, and `consents` answers it none.
 #[async_trait]
 pub trait AccountStore: Send + Sync {
     /// In one step that either happens whole or not at all (BAR-15 plan, R14, R23): finds the
@@ -49,7 +50,9 @@ pub trait AccountStore: Send + Sync {
         now: OffsetDateTime,
     ) -> Result<SignedUpOrIn, IdentityError>;
 
-    /// The user's account.
+    /// The user's account. A user who is gone is `SessionEnded`, which sends them to sign in
+    /// again; one whose row is there without an accepted consent is damaged, so `Unavailable`
+    /// (BAR-28 plan R4).
     async fn me(&self, user: UserId) -> Result<Account, IdentityError>;
 
     /// Sets the user's name and phone number together, in one statement; `None` clears the phone

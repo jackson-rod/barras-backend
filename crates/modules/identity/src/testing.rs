@@ -471,7 +471,11 @@ impl AccountStore for FakeDatabase {
 
     async fn me(&self, user: UserId) -> Result<Account, IdentityError> {
         self.outage.check(IdentityError::Unavailable)?;
-        self.account(&lock(&self.rows), user)
+        let rows = lock(&self.rows);
+        if !rows.accounts.contains_key(&user) {
+            return Err(IdentityError::SessionEnded);
+        }
+        self.account(&rows, user)
     }
 
     async fn set_details(
