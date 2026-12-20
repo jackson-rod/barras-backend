@@ -1,8 +1,8 @@
 # BAR-97: Side menu and profile
 
-Date: 2026-12-20. Status: proposed, waiting for the owner's approval and the answers of §9.
+Date: 2026-12-20. Status: approved by the owner on 2026-12-20, with every recommendation of §9.
 
-Ticket: BAR-97 (P-05), <https://trello.com/c/Xj86yxXq>. The spec of stage 4 of the [work plan](../backlog/work-plan.md), Side menu and profile. It governs the contract of BAR-28 (P-01) and of the backend part of BAR-31 (P-04). BAR-29 and BAR-30, the app's screens, and the app part of BAR-31 follow it once the stage's designs are ready. Design: [foundation design](2026-11-15-barras-foundation-design.md) §3, §4 and §12; [schema](../schema/barras-schema.md); ADR-0012, ADR-0013, ADR-0015, ADR-0022, ADR-0035, ADR-0038 to ADR-0041. It proposes ADR-0044 to ADR-0047 (§8).
+Ticket: BAR-97 (P-05), <https://trello.com/c/Xj86yxXq>. The spec of stage 4 of the [work plan](../backlog/work-plan.md), Side menu and profile. It governs the contract of BAR-28 (P-01), of BAR-112 (P-06) and of the backend part of BAR-31 (P-04). BAR-29 and BAR-30, the app's screens, and the app part of BAR-31 follow it once the stage's designs are ready. Design: [foundation design](2026-11-15-barras-foundation-design.md) §3, §4 and §12; [schema](../schema/barras-schema.md); ADR-0012, ADR-0013, ADR-0015, ADR-0022, ADR-0035, ADR-0038 to ADR-0041. It proposes ADR-0044 to ADR-0047 (§8).
 
 **Call** marks a decision of this spec that the owner did not confirm one by one: approving the spec accepts them.
 
@@ -104,13 +104,13 @@ Three things of this stage need to know which session is asking: the mark «Este
 - **`deviceName`** comes from the same optional field, by the rule of §3.5, in the four bodies that sign in: email code, Apple, Google and passkey. A refresh does not change it.
 - **«Desde» and the approximate place are left out (§9 Q7).** There is one app, so «Desde» would always say the same. The place would need the IP address kept and located, which is more personal data than the list needs.
 - **A closed session's access token still reads and edits until it expires, 15 minutes at most,** and so does its websocket: accepted in ADR-0039. Its refresh token is refused at once, and no push goes to its phone from then on (§3.15).
-- **It no longer touches the account's security (ADR-0047, proposed).** Six writes check, in their own transaction, that the session that asks is live, and answer 401 `SESSION_ENDED` when it is not: finishing a passkey's registration, deleting a passkey, closing a session, closing the others, asking for the deletion and cancelling it. Without the check, the thief whose session was just closed has 15 minutes to add a passkey of their own, close the owner's session or ask for the deletion. Each locks the person's row first, as a registration does today (`crates/adapters/postgres/src/identity/passkey_repository.rs:89`), then reads its session under a lock, so that two phones that close each other at once never block each other: the second finds itself closed.
+- **It no longer touches the account's security (ADR-0047).** Six writes check, in their own transaction, that the session that asks is live, and answer 401 `SESSION_ENDED` when it is not: finishing a passkey's registration, deleting a passkey, closing a session, closing the others, asking for the deletion and cancelling it. Without the check, the thief whose session was just closed has 15 minutes to add a passkey of their own, close the owner's session or ask for the deletion. Each locks the person's row first, as a registration does today (`crates/adapters/postgres/src/identity/passkey_repository.rs:89`), then reads its session under a lock, so that two phones that close each other at once never block each other: the second finds itself closed.
 - A session closed this way has `revoked_reason` `closed`; one ended by a deletion, `account_deletion`.
 - **Signing in again to be recent makes a second session.** The app signs the older one out with the refresh token it still holds, so that the list does not grow by one each time.
 
 Ended sessions stay in the table, as ADR-0039 left them. BAR-60 sets for how long, with the rest of §3.12.
 
-### 3.7 Two security events (**Call**; ADR-0046, proposed)
+### 3.7 Two security events (**Call**; ADR-0046)
 
 Today a refresh token used twice ends its session in silence, and a passkey whose counter does not advance answers `PASSKEY_INVALID` and leaves no trace. Both can mean a stolen credential, and the sign-in audit asked for a trace before launch.
 
@@ -133,7 +133,7 @@ Recommended: not in the first version. Ley 1581 gives a person the right to know
 
 A download built now would hold a third of the sections the wireframe draws, and each later stage would change it. When the sections exist it is one streamed file, never a large JSON in a request (ADR-0014). The app's deletion screen offers the support channel where the wireframe offers the download.
 
-### 3.10 Asking for the deletion of the account (ADR-0045, proposed)
+### 3.10 Asking for the deletion of the account (ADR-0045)
 
 The owner decided that a deleted account has 30 days to change one's mind, and then everything is deleted; BAR-60 confirms it. This spec adds one choice and one exception, both questions of §9.
 
@@ -162,7 +162,7 @@ It answers `dueAt` and `appleLinked`, true when the person signs in with Apple (
 
 While a deletion is pending the server refuses nothing else. Daily snapshots go on, so that a person who comes back has no gap (§9 Q1).
 
-### 3.11 The job that deletes (ADR-0045, proposed)
+### 3.11 The job that deletes (ADR-0045)
 
 `purge_accounts` is a job of `barras-ingest`, every 15 minutes. The use case and its port are identity's. Each run warns, then deletes.
 
@@ -257,7 +257,7 @@ A push token is the address of one installation of the app, which Expo's service
 - A push goes to the tokens of live sessions alone, by the rule of §3.6. Signing out, closing a session and asking for the deletion silence the phone with no step of their own. A daily job of settings in `barras-ingest`, `prune_device_tokens`, deletes the tokens of sessions that are no longer live: identity keeps an ended session's row, and the phone's token has no reason to stay with it.
 - A token is written and never read back: no route returns it, and no log or error quotes it. Whoever holds one could send to that phone.
 
-### 3.16 Sending a notification (ADR-0044, proposed; §9 Q8)
+### 3.16 Sending a notification (ADR-0044; §9 Q8)
 
 **The provider.** Recommended: Expo's push service. The app is built on Expo, so one token and one request reach both iOS and Android. It is free, it holds Apple's and Google's credentials so that the server has neither, and it has no promise of service. The alternative is to talk to APNs and FCM directly: two protocols, two sets of keys, two formats. The port hides the choice, so it can change later.
 
@@ -355,10 +355,10 @@ Settings reads `barras.sessions`, which is identity's, to know which sessions ar
 
 ### 3.22 The order of the work (**Call**)
 
-BAR-28 is two pieces of work that are each a ticket's size, so on approval the deletion gets a card of its own:
+BAR-28 is two pieces of work that are each a ticket's size, so the deletion has a card of its own, BAR-112 (P-06):
 
 1. **BAR-28:** the session in the principal and the check of ADR-0047, passkeys, sessions, consents, the security events, the email about a new passkey, the trail of a removed one, and Home's period.
-2. **The deletion** (a new card): its routes, its job, its emails, its trail, what is kept, and the rights of `barras-ingest`. It comes after BAR-28, which ends sessions with a reason and checks the one that asks.
+2. **BAR-112, the deletion:** its routes, its job, its emails, its trail, what is kept, and the rights of `barras-ingest`. It comes after BAR-28, which ends sessions with a reason and checks the one that asks.
 3. **BAR-31, backend:** preferences, push tokens, the adapter, the use case and the test command. It needs the session in the principal, so it comes after BAR-28; the deletion may go before or after it.
 
 The app's tickets follow the backend's, once the owner says the stage's designs are ready.
@@ -462,7 +462,7 @@ All are required and listed in `.env.example`. The first is `barras-api`'s, the 
 
 ## 8. Decisions to record
 
-Four ADRs, proposed with this spec:
+Four ADRs, proposed with this spec and `Accepted` on 2026-12-20:
 
 - **ADR-0044, push notifications through Expo's service.** The provider, the POST in the providers' template, what is tried again, and the server's text in notifications.
 - **ADR-0045, deleting an account and what is kept.** The two times, the warning before the deletion and its one exception, cancelling, the job, the rule that every foreign key to a user cascades, the proof that stays and its key, and what a restored backup needs.
@@ -472,6 +472,8 @@ Four ADRs, proposed with this spec:
 The same pull request updates the foundation design (its lines on Perfil and the Menú, on settings' tables, on P-01 and on the push provider), the [schema](../schema/barras-schema.md) and the [glossary](../glossary.md). `CLAUDE.md` changes with the code.
 
 ## 9. Questions for the owner
+
+The owner answered on 2026-12-20: each recommendation below is accepted, 24 hours in question 1. The support address of question 10 is recorded outside this repository, and goes into the app's help screen.
 
 Product choices only; the rest is decided above. Each has a recommendation, which the spec already follows.
 
@@ -486,17 +488,17 @@ Product choices only; the rest is decided above. Each has a recommendation, whic
 7. **The place of a session.** The wireframe shows a city. Recommended: show only the phone's model and the dates, since a place means keeping the IP address and locating it.
 8. **The push service.** Recommended: Expo's: free, and one request for iOS and Android. It promises no level of service, and it can be replaced later without touching the rest.
 9. **The kinds of notification.** The wireframe's four, with its defaults: prices on, trends on, news off, goals on. Recommended: those four, and the app shows each switch only when something sends it.
-10. **Help and support.** Recommended: an email address to start with, and WhatsApp later if people ask for it. **The address is needed** before the app's screen is done.
+10. **Help and support.** Recommended: an email address to start with, and WhatsApp later if people ask for it.
 
 **What only the owner can do**, for BAR-31 and the launch:
 
 - The Apple Developer account and its key for push (99 USD a year), without which no notification reaches an iPhone.
 - A Firebase project, for Android.
 - The Expo account, with its enhanced security on, and the access token of a robot user with the least role that can send.
-- The support mailbox, and the page for asking for a deletion on the web.
+- The page for asking for a deletion on the web, with the support address.
 - When the deletion ships: a key of its own for `API_RETENTION_KEY`, with a copy kept apart, and the roles task of `infra/README.md` run once more after the migrations.
 
-None of them stops the code of BAR-28 or of the deletion.
+None of them stops the code of BAR-28 or of BAR-112.
 
 ## 10. Left to the plan
 

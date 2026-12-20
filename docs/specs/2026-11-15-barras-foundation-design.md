@@ -521,7 +521,7 @@ Repository tags: BE backend, FE frontend, DOC docs, DS design, OWN the owner.
 | H-05 | Home | BE | Daily capital snapshots |
 | H-06 | Home | BE | Dashboard read model and its performance test |
 | H-07 | Home | FE | Home: capital card with currency switch, change, breakdown, latest activity, live updates. The BAR-22 spec changes this row: the live updates wait (§3.16) |
-| P-01 | Profile and menu | BE | Profile, passkeys, sessions, account deletion (BAR-97 spec; no passwords, ADR-0038) |
+| P-01 | Profile and menu | BE | Passkeys, sessions, consents and security events; the account deletion is BAR-112, P-06 (BAR-97 spec; no passwords, ADR-0038) |
 | P-02 | Profile and menu | FE | Perfil: personalisation, plan, settings, security and privacy |
 | P-03 | Profile and menu | FE | Menú: preferences, currency, notifications, language |
 | P-04 | Profile and menu | BE+FE | Push notifications: device tokens, preferences, sender |

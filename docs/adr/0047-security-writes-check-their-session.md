@@ -1,6 +1,6 @@
 # ADR-0047: The writes on an account's security check their session
 
-Status: Proposed
+Status: Accepted
 Date: 2026-12-20
 
 ## Context

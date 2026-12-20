@@ -1,6 +1,6 @@
 # ADR-0044: Push notifications through Expo's service
 
-Status: Proposed
+Status: Accepted
 Date: 2026-12-20
 
 ## Context
