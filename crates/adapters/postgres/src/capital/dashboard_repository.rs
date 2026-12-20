@@ -26,7 +26,6 @@ use super::account_repository::AccountRow;
 use super::investment_repository::{INVESTMENTS, InvestmentRow, MOVEMENTS, MovementRow};
 use super::{StoreError, database};
 use crate::Pools;
-use crate::transaction::begin_with;
 
 /// The table this repository alone reads a row of, as an unreadable one names it.
 const SNAPSHOTS: &str = "capital_snapshots";
@@ -57,7 +56,7 @@ impl DashboardStore for CapitalDashboardRepository {
         user: UserId,
         baselines: Periods<Date>,
     ) -> Result<StoredCapital, CapitalError> {
-        let mut moment = begin_with(&self.pool, ONE_MOMENT).await.map_err(database)?;
+        let mut moment = self.pool.begin_with(ONE_MOMENT).await.map_err(database)?;
         let stored = StoredCapital {
             accounts: accounts(&mut moment, user).await?,
             investments: investments(&mut moment, user, baselines).await?,

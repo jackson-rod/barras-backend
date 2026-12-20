@@ -1,5 +1,10 @@
 set shell := ["bash", "-euo", "pipefail", "-c"]
 
+# The driver connects to the address in PGHOSTADDR whatever host its URL names. barras-api and
+# barras-ingest refuse to run with it; sqlx-cli does not, so no recipe takes it from the shell that
+# calls just, nor does a just that a recipe runs, as db-status does (BAR-109 spec §3.4).
+unexport PGHOSTADDR
+
 default:
     @just --list
 
@@ -18,7 +23,7 @@ setup:
     @command -v uv >/dev/null || { echo 'install uv first, as README.md says: brew install uv' >&2; exit 1; }
     rustup toolchain install
     cargo install --locked cargo-nextest@0.9.152 cargo-deny@0.20.2 cargo-hakari@0.9.39 cargo-llvm-cov@0.9.1 watchexec-cli@2.8.0
-    cargo install --locked sqlx-cli@0.9.0 --no-default-features --features postgres,sqlx-toml
+    cargo install --locked sqlx-cli@0.9.1 --no-default-features --features postgres,sqlx-toml
     just _install-tofu
     lefthook install
     just _quality-tools python -I -c 'from tree_sitter_language_pack import download; download(["rust"])'

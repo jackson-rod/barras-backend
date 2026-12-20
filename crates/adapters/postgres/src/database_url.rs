@@ -23,7 +23,8 @@ const SLOW_STATEMENT: Duration = Duration::from_millis(250);
 /// the crate sqlx reads it with, and sets the TLS mode and the root itself, whatever sqlx's
 /// default and `PGSSLMODE` or `PGSSLROOTCERT` say (BAR-12 spec §3.6). `PGSSLCERT` and `PGSSLKEY`
 /// still reach the options, since sqlx offers no way to clear them: no environment of ours sets
-/// them.
+/// them. Nor can it clear `PGHOSTADDR`, which since sqlx 0.9.1 is the address it connects to
+/// whatever host the URL names: while it holds one, every URL is refused (BAR-109 spec §3.4).
 ///
 /// It holds the password, so it has no `Debug`: the driver's options and the URL both print it.
 pub struct DatabaseUrl {
@@ -34,9 +35,10 @@ pub struct DatabaseUrl {
 impl DatabaseUrl {
     /// The URL `text`, or the first problem it has: its scheme is `postgres` or `postgresql`;
     /// it names its host, port, user, password and database; its host is one host, no list, and
-    /// no IPv6 address in brackets, which sqlx 0.9 cannot connect to (a name such as `localhost`
+    /// no IPv6 address in brackets, which no database of ours needs (a name such as `localhost`
     /// reaches `::1`); it has no query string, or one that holds `sslmode=verify-full` and
-    /// `sslrootcert=<absolute path>`, each once, in either order, and nothing else; and the
+    /// `sslrootcert=<absolute path>`, each once, in either order, and nothing else; the
+    /// environment gives the driver no address to connect to in place of its host; and the
     /// driver can read it.
     pub fn parse(text: &str) -> Result<Self, UrlProblem> {
         let url = Url::parse(text).map_err(|_| UrlProblem::NotAUrl)?;
@@ -68,6 +70,9 @@ impl DatabaseUrl {
             return Err(UrlProblem::NoDatabase);
         }
         let root = verified_root(&url)?;
+        if names_an_address(PgConnectOptions::new_without_pgpass()) {
+            return Err(UrlProblem::AddressInEnvironment);
+        }
         // The driver reads the rest; the two parameters are set below, as the rule read them.
         let mut without_query = url.clone();
         without_query.set_query(None);
@@ -96,6 +101,18 @@ impl DatabaseUrl {
     pub(crate) fn is_same_as(&self, other: &Self) -> bool {
         self.url == other.url
     }
+}
+
+/// Whether `defaults`, what the driver takes from the environment, hold an address it would connect
+/// to in place of a URL's host. Only the URL it writes back shows one. It writes the host and the
+/// user there unescaped, and panics when they break it, so the environment's are replaced.
+fn names_an_address(defaults: PgConnectOptions) -> bool {
+    defaults
+        .host("localhost")
+        .username("barras")
+        .to_url_lossy()
+        .query_pairs()
+        .any(|(key, _)| key == "hostaddr")
 }
 
 /// The root that `url`'s query has the connection verify the server against, `None` when it has
@@ -138,7 +155,7 @@ pub enum UrlProblem {
     NotPostgres,
     /// It names no host.
     NoHost,
-    /// Its host is an IPv6 address in brackets, which sqlx 0.9 cannot connect to.
+    /// Its host is an IPv6 address in brackets, which no database of ours needs.
     BracketedIpv6,
     /// Its host holds a comma, written or percent-encoded, as a list of hosts does: sqlx reads
     /// the list as one name, and never connects.
@@ -168,6 +185,9 @@ pub enum UrlProblem {
     /// Its `sslrootcert` is not an absolute path, so the folder the binary runs in would decide
     /// which file it is.
     RelativeRoot,
+    /// The environment variable `PGHOSTADDR` holds an address, which the driver would connect to in
+    /// place of the URL's host.
+    AddressInEnvironment,
     /// It follows the rule, but the driver cannot read it, as with a password that decodes to
     /// something other than UTF-8.
     Unreadable,
@@ -180,7 +200,7 @@ impl fmt::Display for UrlProblem {
             Self::NotPostgres => "does not start with postgres:// or postgresql://",
             Self::NoHost => "names no host",
             Self::BracketedIpv6 => {
-                "names its host by an IPv6 address in brackets, which the driver cannot connect to"
+                "names its host by an IPv6 address in brackets: it must use a name or an IPv4 address"
             }
             Self::CommaInHost => "has a comma in its host: it must name one host, never a list",
             Self::NoPort => "names no port",
@@ -197,6 +217,10 @@ impl fmt::Display for UrlProblem {
             }
             Self::OtherTlsMode => "has an sslmode other than verify-full",
             Self::RelativeRoot => "has an sslrootcert that is not an absolute path",
+            Self::AddressInEnvironment => {
+                "does not decide the server while PGHOSTADDR is set, since the driver connects to \
+                 that address instead: it must be unset"
+            }
             Self::Unreadable => "cannot be read by the database driver",
         };
         write!(f, "the database URL {what}")
@@ -431,6 +455,23 @@ mod tests {
         }
     }
 
+    // A test cannot set PGHOSTADDR, so the refusal itself is tested through the real binaries.
+    #[test]
+    fn an_address_among_the_drivers_defaults_is_seen_whatever_the_others_hold() {
+        // What PGHOST and PGUSER may hold, which no URL can.
+        let defaults = || {
+            PgConnectOptions::new_without_pgpass()
+                .host("no host")
+                .username("a/b@c")
+        };
+
+        assert!(names_an_address(defaults().hostaddr([192, 0, 2, 10])));
+        assert!(names_an_address(
+            defaults().hostaddr([0, 0, 0, 0, 0, 0, 0, 1])
+        ));
+        assert!(!names_an_address(defaults()));
+    }
+
     #[test]
     fn each_problem_is_a_fixed_sentence() {
         for (problem, sentence) in [
@@ -442,8 +483,8 @@ mod tests {
             (UrlProblem::NoHost, "the database URL names no host"),
             (
                 UrlProblem::BracketedIpv6,
-                "the database URL names its host by an IPv6 address in brackets, which the \
-                 driver cannot connect to",
+                "the database URL names its host by an IPv6 address in brackets: it must use a \
+                 name or an IPv4 address",
             ),
             (
                 UrlProblem::CommaInHost,
@@ -474,6 +515,11 @@ mod tests {
             (
                 UrlProblem::RelativeRoot,
                 "the database URL has an sslrootcert that is not an absolute path",
+            ),
+            (
+                UrlProblem::AddressInEnvironment,
+                "the database URL does not decide the server while PGHOSTADDR is set, since the \
+                 driver connects to that address instead: it must be unset",
             ),
             (
                 UrlProblem::Unreadable,

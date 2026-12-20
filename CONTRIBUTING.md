@@ -81,7 +81,7 @@ One `barras-api` node must hold 10,000 websockets, and `just load-smoke` checks 
 2. When no fix exists, ignore it in `[advisories]` of `deny.toml`, with a reason and the date, in a pull request of its own. Ban its crate in `[bans]` with the crates that bring it as its only wrappers, so that the ignore covers no other crate.
 3. The one exception is an advisory that your pull request's own new dependency brings. An ignore that matches no crate fails the check, so it cannot land first: ignore the advisory in that pull request, scoped by a ban whose only wrapper is that dependency.
 
-sqlx-cli is a tool, not a member of the workspace, so `just deny` never reads its dependencies: it is built from the lock file it was published with. When you change its pinned version, in `just setup` and in CI, run `cargo deny check` on the lock of the new version before the change lands. ADR-0030 lists what the lock of 0.9.0 holds, and why it is accepted.
+sqlx-cli is a tool, not a member of the workspace, so `just deny` never reads its dependencies: it is built from the lock file it was published with. When you change its pinned version, in `just setup` and in CI, run `cargo deny check` on the lock of the new version before the change lands. ADR-0030 lists what the lock of each pinned version holds, 0.9.1 the latest, and why it is accepted. Compare too which environment variables the two versions of sqlx read, and what each does: a new one could choose the database.
 
 ## Your `.env`
 

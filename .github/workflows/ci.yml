@@ -68,7 +68,7 @@ jobs:
       # version it pins, Postgres support alone, and the `sqlx-toml` feature, without
       # which sqlx-cli refuses to run beside the repository's sqlx.toml.
       - name: Install sqlx-cli
-        run: cargo install --locked sqlx-cli@0.9.0 --no-default-features --features postgres,sqlx-toml
+        run: cargo install --locked sqlx-cli@0.9.1 --no-default-features --features postgres,sqlx-toml
       # For `just infra-check`: the version `just setup` installs, its archive refused
       # unless it has one of these SHA-256s, the release's own for the Linux zips. The
       # wrapper is off, so that tofu's exit code and output reach the recipe unchanged.

@@ -53,6 +53,9 @@ const ANY_PORT: &str = "127.0.0.1:0";
 /// The password of every database URL a test gives the binary, which no output may show.
 const PASSWORD: &str = "hunter2-secret";
 
+/// An address where no machine answers (TEST-NET-1, RFC 5737), which no output may show.
+const ADDRESS_ELSEWHERE: &str = "192.0.2.10";
+
 /// What a probe of a database that cannot be reached answers. The pool gives up on a connection
 /// after two seconds and the probe on an answer after two seconds too, so whichever of the two
 /// the runtime's timer ends first gives the sentence; each is one of a fixed set.
@@ -179,6 +182,29 @@ fn an_app_env_that_is_not_valid_stops_the_binary_before_it_listens() {
     );
     assert!(!stderr.contains("development"), "{stderr}");
     // Nothing logged: the logs did not start, and the listener comes after them.
+    assert_eq!(text(&output.stdout), "");
+}
+
+#[test]
+fn a_database_address_in_the_environment_stops_the_binary_before_it_listens() {
+    let output = with_database(&unreachable_database())
+        .env("PGHOSTADDR", ADDRESS_ELSEWHERE)
+        .env("INGEST_INTERNAL_BIND_ADDR", ANY_PORT)
+        .run_within(PATIENCE);
+
+    assert_eq!(output.status.code(), Some(1), "{}", describe(&output));
+    let stderr = text(&output.stderr);
+    assert!(
+        stderr.starts_with("INGEST_DATABASE_URL is not valid: expected "),
+        "{stderr}"
+    );
+    assert!(
+        stderr.ends_with(", and with PGHOSTADDR unset\n"),
+        "{stderr}"
+    );
+    assert_eq!(stderr.lines().count(), 1, "{stderr}");
+    assert!(!stderr.contains(ADDRESS_ELSEWHERE), "{stderr}");
+    assert!(!stderr.contains(PASSWORD), "{stderr}");
     assert_eq!(text(&output.stdout), "");
 }
 

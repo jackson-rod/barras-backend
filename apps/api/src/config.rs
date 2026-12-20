@@ -322,7 +322,8 @@ impl FromEnvValue for DatabaseUrlValue {
     const EXPECTED: &'static str = "a postgres:// URL that names its user, password, host, port \
                                     and database, without an IPv6 address in brackets or several \
                                     hosts, and without a query string but sslmode=verify-full \
-                                    and sslrootcert=<absolute path> together";
+                                    and sslrootcert=<absolute path> together, and with \
+                                    PGHOSTADDR unset";
 
     fn from_env_value(raw: &str) -> Option<Self> {
         // The trait answers only whether the text is a value, so the adapter's reason goes with
@@ -1451,7 +1452,7 @@ mod tests {
                 "API_DATABASE_URL is not valid: expected a postgres:// URL that names its user, \
                  password, host, port and database, without an IPv6 address in brackets or \
                  several hosts, and without a query string but sslmode=verify-full and \
-                 sslrootcert=<absolute path> together",
+                 sslrootcert=<absolute path> together, and with PGHOSTADDR unset",
                 "{refused}"
             );
             assert!(!format!("{error:?}").contains("hunter2"), "{refused}");
