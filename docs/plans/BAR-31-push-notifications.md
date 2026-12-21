@@ -49,9 +49,9 @@ It adds two migrations, three routes, one job, one command and two variables, `I
 - `Notifications`, the four switches as a person stands: built from the choices stored, each kind once, and read as the four kinds in order, each with `enabled`, its choice or its default. `Settings` carries it as `notifications`, and `Settings::new_person()` holds no choice.
 - `PushToken`, built by `PushToken::new(&str) -> Result<PushToken, PushTokenError>` by the rule of R1. `PushTokenError` names the rule broken, never the input. Its `Debug` shows `******`; `as_str` hands the value to the adapters alone.
 - `Notification { title, body }` and `NotificationTexts { es, en }`, with `in_language(Option<Language>) -> &Notification`: Spanish when none is chosen (BAR-96 spec §3.7).
-- `Delivery`, the service's word on one message: `Taken`, `Unregistered`, or `Refused(PushRefusal)`, where `PushRefusal` is `MessageTooBig`, `MessageRateExceeded`, `MismatchSenderId`, `InvalidCredentials` or `Other`, each with a stable snake_case code.
+- `Delivery`, the service's word on one message: `Taken`, `Unregistered`, or `Refused(PushRefusal)`, where `PushRefusal` is `MessageTooBig`, `MessageRateExceeded`, `MismatchSenderId`, `InvalidCredentials`, `Other` or `Unanswered`, each with a stable snake_case code; `Unanswered` is a message of a request that failed after an earlier request of the same send was taken, or that was never sent after it (S6).
 - `SendOutcome`: `KindOff`, `NoToken`, or `Sent { taken, refused: Vec<PushRefusal>, unregistered, unregistered_left }`, where `unregistered_left` counts the tokens the service no longer knows that could not be deleted (S3).
-- `SettingsError` gains `PushUnavailable(Cause)`, code `PUSH_UNAVAILABLE`, kind unavailable: the push service could not be reached, or refused the request whole. No route answers it; `notify` prints it.
+- `SettingsError` gains `PushUnavailable(Cause)`, code `PUSH_UNAVAILABLE`, kind unavailable: the push service could not be reached, or refused the request whole, before it took any request of the send (S6). No route answers it; `notify` prints it.
 
 **S2. The ports.** `SettingsStore` gains one method, and settings gains two ports:
 

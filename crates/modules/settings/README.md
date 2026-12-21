@@ -50,7 +50,8 @@ answers `SETTINGS_UNAVAILABLE` on every route but `GET /api/v1/options`, which r
 ## Use cases
 
 Each holds its ports as public fields and has one `execute`. Every failure of a store or of the
-account is `SETTINGS_UNAVAILABLE`, and every failure of the push service `PUSH_UNAVAILABLE`. Each
+account is `SETTINGS_UNAVAILABLE`, and a failure of the push service before it took any request
+`PUSH_UNAVAILABLE`. Each
 one that writes, but `SetNotification` and `ForgetPushToken`, also holds the kernel's `Clock`,
 reads it once and hands the time to the store; so do `SendNotification` and `PruneDeviceTokens`,
 which read the live sessions at that time.
@@ -88,9 +89,9 @@ which read the live sessions at that time.
   while they have chosen none, and deletes the tokens the service no longer knows in one
   `forget_tokens` call. Once the service took the request it answers `Sent`, never an error: a
   deletion that fails is counted in `unregistered_left`, and the next send meets those tokens
-  again. The service failing, or answering a number of deliveries other than the messages', is
-  `PUSH_UNAVAILABLE`, and nothing is deleted. It checks no plan: the stage that sends a Pro kind
-  checks it. No route reaches it: `barras-ingest notify` calls it, with a fixed test notification
+  again. The service failing before it took any request, or answering a number of deliveries
+  other than the messages', is `PUSH_UNAVAILABLE`, and nothing is deleted. It checks no plan: the
+  stage that sends a Pro kind checks it. No route reaches it: `barras-ingest notify` calls it, with a fixed test notification
   (BAR-31 plan S9).
 - `PruneDeviceTokens`: deletes the tokens of the sessions no longer live, and answers how many. No
   route reaches it: `barras-ingest`'s job `prune_device_tokens` calls it every day (BAR-31 plan

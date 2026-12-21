@@ -21,8 +21,9 @@ pub enum PushRefusal {
     InvalidCredentials,
     /// A reason the service gave that Barras does not know.
     Other,
-    /// The service gave no answer for the message, because its request failed after an earlier
-    /// request of the same send was taken, or it was never sent after that failure.
+    /// What the service did with the message is not known: its request failed after an earlier
+    /// request of the same send was taken, so it may have been taken or not, or it was never sent
+    /// after that failure.
     Unanswered,
 }
 
