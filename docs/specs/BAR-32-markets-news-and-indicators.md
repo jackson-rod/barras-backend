@@ -1,6 +1,6 @@
 # BAR-32: Markets, news and indicators
 
-Date: 2026-12-21. Status: proposed, for the owner's approval.
+Date: 2026-12-21. Status: approved by the owner on 2026-12-21, with every recommendation of §9.
 
 Ticket: BAR-32 (T-01), <https://trello.com/c/bzshUJYg>. The spec of stage 5 of the [work plan](../backlog/work-plan.md), Trends. It governs the contract of BAR-33 (T-02), BAR-34 (T-03), BAR-36 (T-05), BAR-37 (T-06), BAR-38 (T-07) and BAR-39 (T-08), and of BAR-35 (T-04) should BAR-10 (F-10) end with a licence. BAR-40 to BAR-42, the app's screens, follow it once the stage's designs, D-15 to D-17, are ready. Design: [foundation design](2026-11-15-barras-foundation-design.md) §2, §3, §6.10, §6.11, §6.12 and §14; [schema](../schema/barras-schema.md); [BAR-22 spec](BAR-22-home.md); ADR-0003, ADR-0007, ADR-0010, ADR-0011, ADR-0013, ADR-0014, ADR-0020 to ADR-0022, ADR-0030, ADR-0033, ADR-0035, ADR-0043. It proposes ADR-0048 to ADR-0050 (§8).
 
@@ -51,14 +51,16 @@ After this stage:
 
 ## 3. Decisions
 
-### 3.1 The sources (ADR-0050; §9 Q1 to Q4)
+### 3.1 The sources (ADR-0050, ADR-0051; §9 Q1 to Q4)
 
 ADR-0020 named the sources before any was tried. This stage's spikes tried each one (Sources), and three things change. ADR-0050 supersedes ADR-0020 and restates what stays.
 
+2026-12-21: ADR-0051 supersedes ADR-0050 for crypto; every other mention of Binance as the crypto source, in §2, §3.5, §3.6, §3.15, §3.16, §4, §5, §6 and §9 to §11, `INGEST_SOURCES`'s `binance` and the `INGEST_BINANCE_*` variables included, is rewritten by BAR-34's plan after its spike, on Bitstamp's terms.
+
 | Data | Source | How | Its terms, as read |
 | --- | --- | --- | --- |
-| Crypto prices, live | Binance's market-data streams, `wss://data-stream.binance.vision` | one websocket, no key | Binance Vision's terms of use: non-commercial use |
-| Crypto bars | Binance's market-data REST, `https://data-api.binance.vision` | GET of JSON, no key | the same |
+| Crypto prices, live | Bitstamp's websocket, `wss://ws.bitstamp.net`, its channels `live_trades_<pair>` | one websocket, no key | Bitstamp's API page: commercial use under a signed Data License Agreement; its terms of use did not load |
+| Crypto bars | Bitstamp's REST API | GET of JSON, no key | the same |
 | Headlines | El Espectador's economy feed, the one of design §3 | GET of RSS | written authorization required |
 | TRM | datos.gov.co, `32sa-8pi3`, of the Superintendencia Financiera | unchanged (BAR-21) | CC BY-SA 4.0 (`crates/adapters/providers/src/trm.rs:28-32`) |
 | Other currencies | open.er-api.com | unchanged (BAR-21) | unchanged |
@@ -69,10 +71,10 @@ ADR-0020 named the sources before any was tried. This stage's spikes tried each 
 What changes:
 
 - **Buda waits** (§9 Q2). Its peso books are thin: BTC-COP traded 0.076 BTC, about 12 million pesos, in the 24 hours before the spike. Its public API documents no bars, and its terms ask for written authorization. Its ingestion becomes a ticket of its own once BAR-10 answers; T-03's card named it.
-- **Crypto is priced in dollars, from Binance's USDT pairs** (**Call**; §9 Q3). Binance lists one peso pair, USDT-COP; its deep books are against USDT, and one USDT is taken as one US dollar. So an instrument from a USDT pair has the currency USD, and Home converts it as any dollar amount (ADR-0043). The small gap between USDT and the dollar is accepted, and the app says the price is in USDT where it shows the source. USDT itself is priced in pesos, from USDT-COP.
+- **Crypto is priced in dollars, from Bitstamp's dollar pairs** (**Call**; §9 Q3; ADR-0051). Bitstamp lists no pair in pesos, and 114 against the dollar. So an instrument has the currency USD, its pair's, and Home converts it as any dollar amount (ADR-0043). USDT is a crypto like any other, `USDT-USD`, priced from Bitstamp's USDT/USD pair.
 - **DANE's figures come from the OECD** (**Call**; §9 Q4). The OECD republishes DANE's monthly series as SDMX-JSON. The spike matched October 2026: unemployment 8.39 against DANE's 8.3937, from the series not seasonally adjusted, which is the figure DANE leads with, and inflation 6.6171 against DANE's 6.62. One GET of JSON takes the place of a parser of XLSX files whose layout changes (design §14, risk 4). Should the OECD stop, an adapter of DANE's files becomes a ticket of its own. The figure is cited "Fuente: DANE, vía OCDE".
 
-**A switch per source** (**Call**). `INGEST_SOURCES` names the sources `barras-ingest` reads, from a fixed set, `binance`, `el_espectador` and `oecd`, or `none`. A source left out starts no feed and no job. Staging reads all three; production reads those whose terms BAR-10 clears, without a release. datos.gov.co and open.er-api.com have no switch: Home needs the rates, and their terms allow it. A route whose data has no source answers empty, never an error: no quote, no headline, no figure.
+**A switch per source** (**Call**). `INGEST_SOURCES` names the sources `barras-ingest` reads, from a fixed set, `bitstamp`, `el_espectador` and `oecd`, or `none`. A source left out starts no feed and no job. Staging reads all three; production reads those whose terms BAR-10 clears, without a release. datos.gov.co and open.er-api.com have no switch: Home needs the rates, and their terms allow it. A route whose data has no source answers empty, never an error: no quote, no headline, no figure.
 
 ### 3.2 Two new modules, and how they meet
 
@@ -94,9 +96,9 @@ No module depends on another (ADR-0003). Each need across modules is a port of t
 
 Curated by hand and written by migrations, never by a seed: every environment needs it (ADR-0030). It is small, so a route reads it whole or by page, and nothing caches it.
 
-- **Crypto:** Binance's USDT pairs, at most 50, so that the gateway's cap of 50 market channels lets an app follow the whole list (ADR-0033). The plan picks them by 30-day volume, the five cryptos of onboarding among them: BTC, ETH, USDT, USDC and SOL (`migrations/20261216233547_create_financial_profiles.sql:20-28`).
+- **Crypto:** Bitstamp's dollar pairs, at most 50, so that the gateway's cap of 50 market channels lets an app follow the whole list (ADR-0033). The plan picks them by their volume in dollars over 30 days, leaving out the pairs of a fiat currency and those listed for less than 30 days (BAR-33 plan R1), the five cryptos of onboarding among them: BTC, ETH, USDT, USDC and SOL (`migrations/20261216233547_create_financial_profiles.sql:20-28`).
 - **Stocks:** the shares of the COLCAP, in the catalog without a price: a person records them, valued at the last price they typed (work plan, line 98). BAR-35 prices them, if a licence comes.
-- Each instrument has its id, a UUID v7; its symbol (§3.4); its name; its class, `crypto` or `stocks`, the classes of an investment but the bank; its currency, from the currency list; its source and the symbol there, as `BTCUSDT` on Binance, or none for a stock; its onboarding code, one of the financial profile's crypto codes or none; and `delisted_at`. An instrument is never deleted: delisted, it leaves the lists and keeps its favourites and its links.
+- Each instrument has its id, a UUID v7; its symbol (§3.4); its name; its class, `crypto` or `stocks`, the classes of an investment but the bank; its currency, from the currency list; its source and the symbol there, as `btcusd` on Bitstamp, or none for a stock; its onboarding code, one of the financial profile's crypto codes or none; and `delisted_at`. An instrument is never deleted: delisted, it leaves the lists and keeps its favourites and its links.
 - **Aliases** match headlines to an instrument (§3.10): words such as `bitcoin` and `btc`, written in lower case without accents. A word that is also a common one, as `sol` or `éxito`, is left out or written as a longer phrase, as `grupo exito` (**Call**).
 - **Routes:** `GET /api/v1/instruments` lists the catalog by name, with a cursor and at most 50 a page, filtered by class and by a text in the name or the symbol; `GET /api/v1/instruments/{instrumentId}` reads one. They feed the picker of capital's investment form. No ETag and no 304 (**Call**): the HTTP adapter drops the header today (`crates/adapters/http/src/tests/stack.rs:157`), and a page of the catalog weighs a few kilobytes.
 - **Linking an investment.** BAR-33 adds `instrument_id`, nullable, to `barras.investments`, and capital's investment form takes an optional `instrumentId`. A linked investment's class and currency are its instrument's, or the write answers 422 `INSTRUMENT_NOT_LINKABLE`, which also answers an id that no listed instrument has. Capital asks through its port `InstrumentCatalog` (§3.2). A bank investment links to nothing. The BAR-22 spec named the column (`docs/specs/BAR-22-home.md:46`).
@@ -105,8 +107,8 @@ Curated by hand and written by migrations, never by a seed: every environment ne
 
 A symbol names an instrument in a channel, `market:{symbol}`, and on the screen. It is 1 to 32 characters of `A-Z 0-9 . - _`, the gateway's rule (ADR-0033), and unique.
 
-- A crypto: `<base>-<currency>`, as `BTC-USD`, `ETH-USD` and `USDT-COP`.
-- A stock: its ticker on the Colombian exchange, as `PFBCOLOM`.
+- A crypto: `<base>-<currency>`, as `BTC-USD`, `ETH-USD` and `USDT-USD`.
+- A stock: its ticker on the Colombian exchange, as `PFCIBEST`.
 
 ### 3.5 Live quotes (BAR-34)
 
@@ -484,6 +486,7 @@ In this pull request, with the spec, each ADR `Proposed` until the owner accepts
 - **ADR-0048, A stream and XML in the providers template**: §3.15. `StreamClient` on tokio-tungstenite over the template's TLS; rustls's `tls12`; the caps, the silence and the reconnection; `RecordedStream`; `get_bytes` and quick-xml; the `deny.toml` and hakari rows.
 - **ADR-0049, An investment valued at its market price**: §3.9. A linked investment is worth its quantity at the quote in force when read, its stored value otherwise; nothing written; the change against the baseline day's bar; the snapshot at the day's last close. It refines ADR-0043's stored value, which stays the fallback.
 - **ADR-0050, The market data sources, as tried**: §3.1. It supersedes ADR-0020 and restates what stays: Binance's market-data hosts for crypto, Buda waiting, USDT pairs priced in dollars, El Espectador's feed, the TRM and the other pairs as they are, DANE's figures through the OECD, `axk9-g2nh` for the bank rates, stocks at end of day once licensed, Yahoo never, each source a port, and the switch per source. ADR-0020's status becomes `Superseded by ADR-0050`, its Decision unchanged (ADR-0001).
+- **ADR-0051, Bitstamp for crypto**: §3.1, §3.3, §3.4, added by BAR-33's plan on 2026-12-21. It supersedes ADR-0050 for crypto and restates what stays: Bitstamp's dollar pairs, USDT priced from USDT/USD, the catalog's 50 most traded pairs, the switch `bitstamp`, production on once the Data License Agreement is signed, and Binance the alternative. ADR-0050's status becomes `Superseded by ADR-0051`, its Decision unchanged (ADR-0001).
 - The ADR index gains the three rows.
 - `docs/schema/barras-schema.md`: the markets, news and indicators sections as §3.21 has them; the watchlists stay as they are, for BAR-57.
 - `docs/glossary.md`: instrument, quote, tick, bar, symbol, trend, indicator and headline, as §3 settles them; new terms: alias, bank rate, favourite, popular, quote in force, source switch, sparkline and suggestion.

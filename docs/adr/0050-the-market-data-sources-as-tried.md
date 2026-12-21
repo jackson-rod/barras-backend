@@ -1,6 +1,6 @@
 # ADR-0050: The market data sources, as tried
 
-Status: Proposed
+Status: Superseded by ADR-0051
 Date: 2026-12-21
 
 ## Context

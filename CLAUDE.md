@@ -16,7 +16,7 @@ app ⇄ barras-api ⇄ Postgres 18 (schema `barras`)
           ▲
         Valkey 9 (live ticks, latest-quote cache, replay buffer, rate limits)
           ▲
-     barras-ingest ⇄ Binance, El Espectador, datos.gov.co, open.er-api.com, the OECD, equities vendor
+     barras-ingest ⇄ Bitstamp, El Espectador, datos.gov.co, open.er-api.com, the OECD, equities vendor
 ```
 
 Valkey 9, the BSD-licensed fork of Redis, takes the place of Redis 8, which the design first named (ADR-0032).
@@ -462,7 +462,7 @@ use workspace_hack as _;
   - A failed try is retried in its slot as the job's `RetryPolicy` says: `RetryPolicy::STANDARD`, unless the job sets its own, waits full jitter from a minute, doubling, up to an hour, for five tries in all. A job on `Every` never waits longer than its interval, and a retry that would reach the next slot is left to it.
   - At start, a `Daily` or `Monthly` job whose latest slot has no success runs it once. A panic is recorded `failed` with `JOB_PANICKED`. A try that reaches its job's deadline, `STANDARD_DEADLINE` of 10 minutes unless the job sets its own `deadline()`, is cancelled, aborted 2 seconds later if it has not ended, recorded `failed` with `JOB_TIMED_OUT` whatever it returned once cancelled, and its lock released; it is retried as any failed try is, and logs one warning. A run the shutdown cancelled before its deadline stays `interrupted`. On shutdown the runs are cancelled, then aborted at the end of the runner's grace, 6 seconds in `barras-ingest`, and recorded `interrupted`; the runner waits at most 2 more seconds for those records and releases. `serve` stops waiting for the drain and the runner 9 seconds after the signal, and the pool gets the last second to close.
   - A feed holds its lock for as long as the runner runs, tried every 10 seconds while another instance holds it, and starts again after a run ends, after full jitter from 1 second up to 60. While it runs, its lock is checked every 10 seconds and before each reconnection, by a round trip on the lock's connection within 2 seconds. A lost lock, a check that fails or has no answer within 3 seconds, cancels the run, aborts it 2 seconds later if it has not ended, records it `interrupted`, drops the lock and takes it again.
-- Sources are those of ADR-0050 (proposed), which supersedes ADR-0020: Binance for crypto, El Espectador for headlines, datos.gov.co and open.er-api.com for the rates, and DANE's figures through the OECD. Colombian stocks are end-of-day only until a licence is bought. Yahoo is not used (ADR-0050).
+- Sources are those of ADR-0051 (proposed), which supersedes ADR-0050 for crypto: Bitstamp for crypto, El Espectador for headlines, datos.gov.co and open.er-api.com for the rates, and DANE's figures through the OECD. Colombian stocks are end-of-day only until a licence is bought. Yahoo is not used (ADR-0051).
 - News is headline and link only: store title, link, date and section, never the body (ADR-0021).
 - Suggestions are informational, the same for every user, and carry the disclaimer. The chatbot never recommends buying or selling. Lite sees the top 8 suggestions and the 8 latest headlines; Pro sees all (ADR-0021, ADR-0022).
 
