@@ -1,12 +1,13 @@
 -- The database's roles (BAR-12 spec §3.6), made by the roles task as the RDS master, which owns
 -- the database `barras` until this script hands it to barras_owner. Running it again changes
 -- nothing but the passwords, which it sets to those of the secret each time, and the rights of
--- barras_ingest on the tables the migrations have made since its last run.
+-- barras_api and barras_ingest on the tables the migrations have made since its last run.
 --
 --   barras_owner   owns the database, and so the schemas and tables the migrations create; only
 --                  the deploy's migrate task logs in as it
 --   barras_api,    read and write the tables of those schemas through default privileges, and
---   barras_ingest  own nothing; barras_ingest reads neither barras.refresh_tokens nor
+--   barras_ingest  own nothing; neither writes barras.instruments nor barras.instrument_aliases,
+--                  which both read, and barras_ingest reads neither barras.refresh_tokens nor
 --                  barras.passkeys
 
 \set ON_ERROR_STOP on
@@ -67,6 +68,14 @@ REVOKE ALL ON SCHEMA public FROM PUBLIC;
 -- (infra/README.md), and a run before them revokes nothing.
 SELECT format('REVOKE ALL ON TABLE barras.%I FROM barras_ingest', name)
 FROM unnest(ARRAY['refresh_tokens', 'passkeys']) AS name
+WHERE to_regclass(format('barras.%I', name)) IS NOT NULL
+\gexec
+
+-- Only the migrations write the instrument catalog (BAR-33 plan), so both roles lose the writes the
+-- default privileges gave them on its two tables, and keep reading them. As above, a run before the
+-- migrations that make the tables revokes nothing.
+SELECT format('REVOKE INSERT, UPDATE, DELETE ON TABLE barras.%I FROM barras_api, barras_ingest', name)
+FROM unnest(ARRAY['instruments', 'instrument_aliases']) AS name
 WHERE to_regclass(format('barras.%I', name)) IS NOT NULL
 \gexec
 

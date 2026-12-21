@@ -3,8 +3,9 @@
 //! runs them, and once after them, as `infra/README.md` tells the owner. Then `barras_ingest` reads
 //! neither the refresh tokens' digests nor the passkeys, which no job needs, and still reads the
 //! sessions; a purge as `barras_ingest` deletes a person whole, since Postgres runs a cascade with
-//! the rights of the table's owner; and the snapshots' `record`, whose `FOR KEY SHARE` asks for
-//! `UPDATE` on `barras.users`, still writes.
+//! the rights of the table's owner; the snapshots' `record`, whose `FOR KEY SHARE` asks for
+//! `UPDATE` on `barras.users`, still writes; and neither `barras_api` nor `barras_ingest` writes
+//! the instrument catalog, which only the migrations write, while both still read it (BAR-33 plan).
 #![allow(clippy::unwrap_used, clippy::expect_used)] // an integration test: a step that fails must fail the test
 
 use std::fs;
@@ -35,6 +36,23 @@ const ANA: &str = "01900000-0000-7000-8000-0000000000a1";
 
 /// SQLSTATE `insufficient_privilege`.
 const REFUSED: &str = "42501";
+
+/// A write of each kind on each of the catalog's two tables, every one of which would succeed with
+/// the right to make it: a share, Bitcoin renamed as it is, and Global Dollar, which no alias names,
+/// deleted; Bitcoin's alias `btc` added again under another name, kept as it is, and deleted.
+const CATALOG_WRITES: [&str; 6] = [
+    "INSERT INTO barras.instruments (id, symbol, name, class, currency, listed_at) \
+         VALUES (uuidv7(), 'NEW', 'New', 'stocks', 'COP', now())",
+    "UPDATE barras.instruments SET name = 'Bitcoin' \
+         WHERE id = '01a295e5-e000-7000-8000-0000000a0001'",
+    "DELETE FROM barras.instruments WHERE id = '01a295e5-e000-7000-8000-0000000a0007'",
+    "INSERT INTO barras.instrument_aliases (instrument_id, alias) \
+         VALUES ('01a295e5-e000-7000-8000-0000000a0001', 'xbt')",
+    "UPDATE barras.instrument_aliases SET alias = 'btc' \
+         WHERE instrument_id = '01a295e5-e000-7000-8000-0000000a0001' AND alias = 'btc'",
+    "DELETE FROM barras.instrument_aliases \
+         WHERE instrument_id = '01a295e5-e000-7000-8000-0000000a0001' AND alias = 'btc'",
+];
 
 /// A database set up as staging's: the roles, every migration as `barras_owner`, the roles again.
 struct Staged {
@@ -114,21 +132,24 @@ impl Staged {
     }
 }
 
-/// The SQLSTATE of reading `table` on `connection`, or none when it is read; a failure outside
-/// the database answers its own text, which no SQLSTATE matches.
+/// The SQLSTATE of reading `table` on `connection`, or none when it is read.
 async fn reading(connection: &mut PgConnection, table: &str) -> Option<String> {
-    sqlx::query(sqlx::AssertSqlSafe(format!(
-        "SELECT count(*) FROM barras.{table}"
-    )))
-    .fetch_one(connection)
-    .await
-    .err()
-    .map(|error| {
-        error
-            .as_database_error()
-            .and_then(|error| error.code())
-            .map_or_else(|| error.to_string(), |code| code.into_owned())
-    })
+    running(connection, &format!("SELECT count(*) FROM barras.{table}")).await
+}
+
+/// The SQLSTATE of running `statement` on `connection`, or none when it runs; a failure outside
+/// the database answers its own text, which no SQLSTATE matches.
+async fn running(connection: &mut PgConnection, statement: &str) -> Option<String> {
+    sqlx::query(sqlx::AssertSqlSafe(statement.to_owned()))
+        .execute(connection)
+        .await
+        .err()
+        .map(|error| {
+            error
+                .as_database_error()
+                .and_then(|error| error.code())
+                .map_or_else(|| error.to_string(), |code| code.into_owned())
+        })
 }
 
 #[tokio::test]
@@ -151,6 +172,29 @@ async fn barras_ingest_reads_neither_the_refresh_tokens_nor_the_passkeys_and_sti
     // The revokes are barras_ingest's alone.
     assert_eq!(reading(&mut api, "refresh_tokens").await, None);
     assert_eq!(reading(&mut api, "passkeys").await, None);
+}
+
+#[tokio::test]
+async fn both_roles_read_the_instrument_catalog_and_neither_writes_it() {
+    let staged = Staged::start().await;
+
+    for role in ["barras_api", "barras_ingest"] {
+        let mut connection = staged.connect_as(role).await;
+        for table in ["instruments", "instrument_aliases"] {
+            assert_eq!(
+                reading(&mut connection, table).await,
+                None,
+                "{role} {table}"
+            );
+        }
+        for write in CATALOG_WRITES {
+            assert_eq!(
+                running(&mut connection, write).await.as_deref(),
+                Some(REFUSED),
+                "{role} {write}"
+            );
+        }
+    }
 }
 
 #[tokio::test]

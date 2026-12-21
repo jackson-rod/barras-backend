@@ -110,7 +110,7 @@ pub trait InstrumentStore: Send + Sync {
 4. `list_colcap_shares`: the 22 rows of S8 with their aliases.
 5. `link_investments_to_instruments`: `barras.investments` gains `instrument_id` uuid null, with no foreign key (ADR-0003, §3.21), and an index on it where not null. The column is new and null, so the running code is untouched (expand).
 
-No grant is needed: `infra/staging/sql/roles.sql:55-57` grants every new table of the owner to both roles by default privileges.
+No grant is needed: `infra/staging/sql/roles.sql:55-57` grants every new table of the owner to both roles by default privileges. Since only the migrations write the catalog, `roles.sql` then takes `INSERT`, `UPDATE` and `DELETE` on its two tables from `barras_api` and `barras_ingest`, which keep `SELECT`, when the tables exist; `int_roles` holds it. So the roles task runs again after the migrate of the deploy that makes them (`infra/README.md`).
 
 **S7. The cryptos** (R1), class `crypto`, currency `USD`, source `bitstamp`. Among them are tokens of memes and of politics that their volume lets in, such as `TRUMP`, `WLFI`, `CASHCAT`, `PEPE`, `BONK` and `POPCAT`; the rule is the volume, and a later migration can delist any. An alias is left out where the name is a common word or a person's (`sol`, `quant`, `stellar`, `plasma`):
 
