@@ -43,6 +43,8 @@ pub struct Me {
     pub name: Option<PersonName>,
     /// Empty unless the person gave one with their name.
     pub phone: Option<PhoneNumber>,
+    /// When the deletion the person asked for is due, while one is pending (BAR-97 spec §3.19).
+    pub deletion_due_at: Option<OffsetDateTime>,
 }
 
 /// What a sign-in, a sign-up or a refresh answers.
@@ -83,6 +85,7 @@ mod tests {
                 created_at: at,
                 name: Some(PersonName::parse(NAME).unwrap()),
                 phone: Some(PhoneNumber::parse(PHONE).unwrap()),
+                deletion_due_at: None,
             },
         }
     }

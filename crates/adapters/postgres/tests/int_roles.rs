@@ -1,0 +1,204 @@
+//! The rights of the database's roles, from the real `infra/staging/sql/roles.sql` (BAR-112 plan
+//! S16): run once before the migrations, which run as `barras_owner`, as the deploy's migrate task
+//! runs them, and once after them, as `infra/README.md` tells the owner. Then `barras_ingest` reads
+//! neither the refresh tokens' digests nor the passkeys, which no job needs, and still reads the
+//! sessions; a purge as `barras_ingest` deletes a person whole, since Postgres runs a cascade with
+//! the rights of the table's owner; and the snapshots' `record`, whose `FOR KEY SHARE` asks for
+//! `UPDATE` on `barras.users`, still writes.
+#![allow(clippy::unwrap_used, clippy::expect_used)] // an integration test: a step that fails must fail the test
+
+use std::fs;
+use std::num::NonZeroU32;
+
+use barras_adapter_postgres::{
+    CapitalSnapshotRepository, DatabaseUrl, DeletionRepository, Pools, migrate,
+};
+use barras_capital::ports::SnapshotStore;
+use barras_identity::ports::{Purge, PurgeStore};
+use barras_kernel::UserId;
+use barras_testkit::{PostgresContainer, repository_file};
+use sqlx::{Connection, PgConnection};
+use time::OffsetDateTime;
+use time::macros::date;
+use uuid::Uuid;
+
+/// The password of each role, by the variable through which the roles task hands it to
+/// `roles.sql`: letters and digits, as `infra/` draws them.
+const PASSWORDS: [(&str, &str, &str); 3] = [
+    ("barras_owner", "BARRAS_OWNER_PASSWORD", "ownerpassword1"),
+    ("barras_api", "BARRAS_API_PASSWORD", "apipassword1"),
+    ("barras_ingest", "BARRAS_INGEST_PASSWORD", "ingestpassword1"),
+];
+
+/// The person every test stores.
+const ANA: &str = "01900000-0000-7000-8000-0000000000a1";
+
+/// SQLSTATE `insufficient_privilege`.
+const REFUSED: &str = "42501";
+
+/// A database set up as staging's: the roles, every migration as `barras_owner`, the roles again.
+struct Staged {
+    container: PostgresContainer,
+}
+
+impl Staged {
+    async fn start() -> Self {
+        let staged = Self {
+            container: PostgresContainer::start().await,
+        };
+        staged.roles();
+        migrate(&DatabaseUrl::parse(&staged.url_of("barras_owner")).unwrap())
+            .await
+            .unwrap();
+        staged.roles();
+        staged
+    }
+
+    /// `roles.sql` as the roles task runs it, by the container's superuser, the RDS master's
+    /// part.
+    fn roles(&self) {
+        let script = fs::read_to_string(repository_file("infra/staging/sql/roles.sql")).unwrap();
+        let env: Vec<(&str, &str)> = PASSWORDS
+            .iter()
+            .map(|&(_, variable, password)| (variable, password))
+            .collect();
+        self.container.psql_script(&script, &env);
+    }
+
+    /// The database's URL as `role`, with its password.
+    fn url_of(&self, role: &str) -> String {
+        let (_, _, password) = PASSWORDS.iter().find(|(name, ..)| *name == role).unwrap();
+        self.container
+            .url()
+            .replacen("barras:barras@", &format!("{role}:{password}@"), 1)
+    }
+
+    async fn connect_as(&self, role: &str) -> PgConnection {
+        PgConnection::connect(&self.url_of(role)).await.unwrap()
+    }
+
+    fn pools_as(&self, role: &str) -> Pools {
+        let url = DatabaseUrl::parse(&self.url_of(role)).unwrap();
+        Pools::new("int_roles", &url, &url, NonZeroU32::new(2).unwrap())
+    }
+
+    /// Ana, stored by the superuser in every table a deletion reaches through its cascade that
+    /// `barras_ingest` may not read: a session with a refresh token, a passkey, her consents and
+    /// a bank account of 1,000 pesos; her deletion, warned two days ago, was due yesterday.
+    fn ana(&self) {
+        self.container.psql(&format!(
+            "INSERT INTO barras.users (id, email, role, created_at) \
+                 VALUES ('{ANA}', 'ana@example.com', 'trader', now() - interval '1 year'); \
+             INSERT INTO barras.user_consents (user_id, consent_version_id, accepted_at) \
+                 SELECT '{ANA}', id, now() - interval '1 year' FROM barras.consent_versions; \
+             INSERT INTO barras.sessions (id, user_id, created_at, last_used_at) \
+                 VALUES (uuidv7(), '{ANA}', now(), now()); \
+             INSERT INTO barras.refresh_tokens (sha256, session_id, created_at) \
+                 SELECT sha256('ana token'::bytea), id, now() FROM barras.sessions; \
+             INSERT INTO barras.passkeys (id, user_id, credential_id, record, created_at) \
+                 VALUES (uuidv7(), '{ANA}', sha256('ana passkey'::bytea), '{{}}', now()); \
+             INSERT INTO barras.accounts \
+                 (id, user_id, name, kind, currency, balance, created_at, updated_at) \
+                 VALUES (uuidv7(), '{ANA}', 'Cuenta', 'cash', 'COP', 1000, now(), now()); \
+             INSERT INTO barras.account_deletions \
+                 (id, user_id, address_digest, requested_at, due_at, warned_at) \
+                 VALUES (uuidv7(), '{ANA}', sha256('ana'::bytea), now() - interval '40 days', \
+                         now() - interval '1 day', now() - interval '2 days')"
+        ));
+    }
+
+    /// How many rows `table` holds, as the superuser counts them.
+    fn count(&self, table: &str) -> String {
+        self.container
+            .psql(&format!("SELECT count(*) FROM barras.{table}"))
+    }
+}
+
+/// The SQLSTATE of reading `table` on `connection`, or none when it is read; a failure outside
+/// the database answers its own text, which no SQLSTATE matches.
+async fn reading(connection: &mut PgConnection, table: &str) -> Option<String> {
+    sqlx::query(sqlx::AssertSqlSafe(format!(
+        "SELECT count(*) FROM barras.{table}"
+    )))
+    .fetch_one(connection)
+    .await
+    .err()
+    .map(|error| {
+        error
+            .as_database_error()
+            .and_then(|error| error.code())
+            .map_or_else(|| error.to_string(), |code| code.into_owned())
+    })
+}
+
+#[tokio::test]
+async fn barras_ingest_reads_neither_the_refresh_tokens_nor_the_passkeys_and_still_the_sessions() {
+    let staged = Staged::start().await;
+    staged.ana();
+    let mut ingest = staged.connect_as("barras_ingest").await;
+    let mut api = staged.connect_as("barras_api").await;
+
+    assert_eq!(
+        reading(&mut ingest, "refresh_tokens").await.as_deref(),
+        Some(REFUSED)
+    );
+    assert_eq!(
+        reading(&mut ingest, "passkeys").await.as_deref(),
+        Some(REFUSED)
+    );
+    assert_eq!(reading(&mut ingest, "sessions").await, None);
+    assert_eq!(reading(&mut ingest, "users").await, None);
+    // The revokes are barras_ingest's alone.
+    assert_eq!(reading(&mut api, "refresh_tokens").await, None);
+    assert_eq!(reading(&mut api, "passkeys").await, None);
+}
+
+#[tokio::test]
+async fn a_purge_as_barras_ingest_deletes_a_person_with_passkeys_and_refresh_tokens_whole() {
+    let staged = Staged::start().await;
+    staged.ana();
+    let deletions = DeletionRepository::new(&staged.pools_as("barras_ingest"));
+    let ana = UserId::from_uuid(Uuid::parse_str(ANA).unwrap());
+
+    let purge = deletions
+        .purge(ana, OffsetDateTime::now_utc())
+        .await
+        .unwrap();
+
+    assert!(
+        matches!(purge, Purge::Deleted { warned: true, .. }),
+        "{purge:?}"
+    );
+    for table in [
+        "users",
+        "sessions",
+        "refresh_tokens",
+        "passkeys",
+        "user_consents",
+        "accounts",
+    ] {
+        assert_eq!(staged.count(table), "0", "{table}");
+    }
+    assert_ne!(staged.count("retained_consents"), "0");
+    assert_eq!(
+        staged.count("account_deletions WHERE completed_at IS NOT NULL"),
+        "1"
+    );
+}
+
+#[tokio::test]
+async fn the_snapshots_record_as_barras_ingest_still_takes_its_people_and_writes() {
+    let staged = Staged::start().await;
+    staged.ana();
+    let snapshots = CapitalSnapshotRepository::new(&staged.pools_as("barras_ingest"));
+
+    snapshots.record(date!(2026 - 12 - 18), None).await.unwrap();
+
+    assert_eq!(
+        staged.container.psql(
+            "SELECT day || ' ' || class || ' ' || currency || ' ' || amount \
+             FROM barras.capital_snapshots"
+        ),
+        "2026-12-18 bank COP 1000.00"
+    );
+}

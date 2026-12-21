@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE barras.account_deletions SET completed_at = $2\n             WHERE user_id = $1 AND completed_at IS NULL",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "155ab73c6ad64d675a0be75daa1b3cba603dc409541f8a75c837868b65d15501"
+}

@@ -1,13 +1,13 @@
 //! The identity routes of `barras-api` (BAR-15 plan, task 22; BAR-16 plan, task 7; BAR-95 plan,
-//! task 8; BAR-28 plan, tasks 3, 4 and 6), in-process through `TestClient`, on the app `build_app`
-//! wires, with identity's ports wired as the binary wires them: each test with a Postgres and a
-//! Valkey container of its own, every migration applied, and keys of its own. Identity's fake queue
-//! of emails stands in for the mail server, and the test reads each code from it as the email's
-//! reader would. Apple's and Google's key sets are loaded with the test key of `TestKeys`, which
-//! signs the providers' ID tokens. The passkeys' relying party is `localhost`, for which the crypto
-//! adapter's `SoftAuthenticator` answers as a platform would. The test's clock starts at the real
-//! time, so that the tokens signed by its keys pass the verifiers, and moves only when a test moves
-//! it.
+//! task 8; BAR-28 plan, tasks 3, 4 and 6; BAR-112 plan, task 9), in-process through `TestClient`,
+//! on the app `build_app` wires, with identity's ports wired as the binary wires them: each test
+//! with a Postgres and a Valkey container of its own, every migration applied, and keys of its own.
+//! Identity's fake queue of emails stands in for the mail server, and the test reads each code from
+//! it as the email's reader would. Apple's and Google's key sets are loaded with the test key of
+//! `TestKeys`, which signs the providers' ID tokens. The passkeys' relying party is `localhost`,
+//! for which the crypto adapter's `SoftAuthenticator` answers as a platform would. The test's
+//! clock starts at the real time, so that the tokens signed by its keys pass the verifiers, and
+//! moves only when a test moves it.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)] // integration test crate: every item is test code
 
 use std::io::{Read, Write};
@@ -82,6 +82,9 @@ const PASSKEYS: &str = "/me/passkeys";
 const SESSIONS: &str = "/me/sessions";
 const END_OTHERS: &str = "/me/sessions/end-others";
 
+/// The route that asks for the account's deletion and cancels it, under `/api/v1`.
+const DELETION: &str = "/me/deletion";
+
 /// Publishes draft-2 a day after draft-1, as a migration would.
 const PUBLISH_DRAFT_2: &str = "INSERT INTO barras.consent_versions \
      (id, kind, name, text, text_sha256, published_at) \
@@ -152,6 +155,7 @@ impl Identity {
             tokens: Arc::clone(&tokens),
             id_tokens,
             hmac_key: HmacKey::parse(&keys.hmac_key).unwrap(),
+            retention_key: HmacKey::parse(&keys.retention_key).unwrap(),
             relying_party: RelyingParty::new(RELYING_PARTY, &[ORIGIN.to_owned()], &[]).unwrap(),
         };
         let metrics = Metrics::new(ServiceInfo {
@@ -329,6 +333,19 @@ impl Identity {
         self.client.send(request).await
     }
 
+    /// Asks for the deletion of the account of `access_token`, at `timing`.
+    async fn ask_for_deletion(&self, access_token: &str, timing: &str) -> TestResponse {
+        let body = json!({ "timing": timing });
+        self.post_signed_in(DELETION, access_token, &body).await
+    }
+
+    /// Cancels the deletion of the account of `access_token`.
+    async fn cancel_deletion(&self, access_token: &str) -> TestResponse {
+        let request = TestRequest::new("DELETE", &format!("/api/v1{DELETION}"))
+            .header("authorization", &format!("Bearer {access_token}"));
+        self.client.send(request).await
+    }
+
     async fn refresh(&self, refresh_token: &str) -> TestResponse {
         let body = json!({ "refreshToken": refresh_token });
         self.post("/auth/refresh", &body).await
@@ -452,6 +469,16 @@ fn assert_security_events(metrics: &str, tokens: u32, passkeys: u32) {
 /// The id of the user whom a sign-in's `data` names.
 fn user_of(data: &Value) -> UserId {
     UserId::parse(text(&data["user"], "id")).unwrap()
+}
+
+/// A code of six digits that is not `code`: each of its digits moved one up, 9 to 0.
+fn wrong(code: &str) -> String {
+    code.chars()
+        .map(|digit| {
+            let next = (digit.to_digit(10).unwrap() + 1) % 10;
+            char::from_digit(next, 10).unwrap()
+        })
+        .collect()
 }
 
 /// The id and the options of the ceremony whose start answered `started`, which must be a 200.
@@ -903,6 +930,8 @@ async fn a_person_whose_account_is_gone_is_sent_to_sign_in() {
         identity.remove_passkey(access_token, &passkey).await,
         identity.close_session(access_token, &session).await,
         identity.post_nothing(END_OTHERS, Some(access_token)).await,
+        identity.ask_for_deletion(access_token, "in_30_days").await,
+        identity.cancel_deletion(access_token).await,
     ];
 
     for answer in &answers {
@@ -910,6 +939,84 @@ async fn a_person_whose_account_is_gone_is_sent_to_sign_in() {
         assert_eq!(answer.header("www-authenticate"), Some("Bearer"));
     }
     assert_eq!(identity.count("barras.users"), "0");
+    assert_eq!(identity.count("barras.account_deletions"), "0");
+}
+
+// Asking for the deletion ends every session of the person at once; within the 30 days a sign-in
+// shows the time due, and cancels nothing, while cancelling clears it (BAR-97 spec §3.10).
+#[tokio::test]
+async fn asking_for_the_deletion_ends_every_session_and_a_sign_in_shows_it_until_it_is_cancelled() {
+    let identity = Identity::start().await;
+    let first = identity.sign_in(EMAIL).await;
+    let second = identity.sign_in(EMAIL).await;
+
+    let asked = identity
+        .ask_for_deletion(text(&first, "accessToken"), "in_30_days")
+        .await;
+
+    assert_eq!(asked.status, 200, "{}", asked.json());
+    let due_at = text(&asked.json()["data"], "dueAt").to_owned();
+    for signed_in in [&first, &second] {
+        let refreshed = identity.refresh(text(signed_in, "refreshToken")).await;
+        assert_error(&refreshed, 401, "SESSION_ENDED");
+    }
+    let again = identity.sign_in(EMAIL).await;
+    let access_token = text(&again, "accessToken");
+    let me = identity.get_signed_in("/me", access_token).await;
+    assert_eq!(again["newUser"], false);
+    assert_eq!(again["user"]["id"], first["user"]["id"]);
+    assert_eq!(again["user"]["deletionDueAt"], due_at.as_str());
+    assert_eq!(me.status, 200, "{}", me.json());
+    assert_eq!(me.json()["data"], again["user"]);
+
+    let cancelled = identity.cancel_deletion(access_token).await;
+
+    assert_eq!(cancelled.status, 200, "{}", cancelled.json());
+    assert_eq!(cancelled.json()["data"]["id"], first["user"]["id"]);
+    assert_eq!(cancelled.json()["data"]["deletionDueAt"], Value::Null);
+    let me = identity.get_signed_in("/me", access_token).await;
+    assert_eq!(me.json()["data"]["deletionDueAt"], Value::Null);
+    let refreshed = identity.refresh(text(&again, "refreshToken")).await;
+    assert_eq!(refreshed.status, 200, "{}", refreshed.json());
+}
+
+// No sign-in route says that a deletion is pending before the person has proved who they are
+// (BAR-97 spec §3.10): the code's request and a wrong code answer as for anyone else.
+#[tokio::test]
+async fn before_proof_a_sign_in_answers_the_same_with_and_without_a_deletion_pending() {
+    let identity = Identity::start().await;
+    let pending = identity.sign_in(EMAIL).await;
+    identity.sign_in(OTHER_EMAIL).await;
+    let asked = identity
+        .ask_for_deletion(text(&pending, "accessToken"), "in_24_hours")
+        .await;
+    assert_eq!(asked.status, 200, "{}", asked.json());
+    let sent = identity.mailer.sent().len();
+
+    let requested = [
+        identity.request_code(EMAIL).await,
+        identity.request_code(OTHER_EMAIL).await,
+    ];
+    let guessed = [
+        identity
+            .verify(EMAIL, &wrong(&identity.code_sent_to(EMAIL)))
+            .await,
+        identity
+            .verify(OTHER_EMAIL, &wrong(&identity.code_sent_to(OTHER_EMAIL)))
+            .await,
+    ];
+
+    assert_eq!(requested[0].status, 200, "{}", requested[0].json());
+    assert_eq!(
+        (requested[0].status, requested[0].json()),
+        (requested[1].status, requested[1].json())
+    );
+    assert_eq!(identity.mailer.sent().len(), sent + 2);
+    assert_eq!(guessed[0].error_code().as_deref(), Some("CODE_INVALID"));
+    assert_eq!(
+        (guessed[0].status, guessed[0].json()),
+        (guessed[1].status, guessed[1].json())
+    );
 }
 
 // Valkey holds the codes and the limits, not the sessions (BAR-14 spec §3.10).
@@ -1793,6 +1900,7 @@ async fn the_binary_mails_a_code_and_then_the_new_passkey_and_logs_neither() {
         .env("API_VALKEY_URL", valkey.url())
         .env("API_ACCESS_TOKEN_KEYS", &keys.access_token_keys)
         .env("API_HMAC_KEY", &keys.hmac_key)
+        .env("API_RETENTION_KEY", &keys.retention_key)
         .env("API_SMTP_URL", mailpit.smtp_url())
         .env("API_PASSKEY_RP_ID", RELYING_PARTY)
         .env("API_PASSKEY_ORIGINS", ORIGIN)
@@ -1883,6 +1991,7 @@ async fn the_binary_fetches_both_key_sets_and_signs_a_token_of_each_provider_in(
         .env("API_VALKEY_URL", valkey.url())
         .env("API_ACCESS_TOKEN_KEYS", &keys.access_token_keys)
         .env("API_HMAC_KEY", &keys.hmac_key)
+        .env("API_RETENTION_KEY", &keys.retention_key)
         .env(
             "API_SMTP_URL",
             format!("smtp://127.0.0.1:{}", closed_port()),

@@ -1,0 +1,64 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT d.id, d.completed_at AS \"deleted_at!\",\n                      v.name AS \"version?\", kept.accepted_at AS \"accepted_at?\"\n               FROM barras.account_deletions d\n               LEFT JOIN barras.retained_consents kept ON kept.user_id = d.user_id\n               LEFT JOIN barras.consent_versions v ON v.id = kept.consent_version_id\n               WHERE d.address_digest = $1 AND d.completed_at IS NOT NULL\n               ORDER BY d.completed_at, d.id, kept.accepted_at, v.name",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "account_deletions",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "deleted_at!",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "account_deletions",
+            "name": "completed_at"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "version?",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "consent_versions",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "accepted_at?",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "retained_consents",
+            "name": "accepted_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Bytea"
+      ]
+    },
+    "nullable": [
+      false,
+      true,
+      false,
+      false
+    ]
+  },
+  "hash": "52a74858271fe804b223fae36bd45f1d0b4e63220b451295eeec85d824e0616d"
+}

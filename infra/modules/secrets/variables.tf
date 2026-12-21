@@ -32,7 +32,7 @@ variable "access_token_kids" {
 }
 
 variable "smtp_url" {
-  description = "API_SMTP_URL: the mail server, with its user and password"
+  description = "API_SMTP_URL and INGEST_SMTP_URL: the mail server, with its user and password"
   type        = string
   sensitive   = true
 }

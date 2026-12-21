@@ -46,6 +46,12 @@ impl RingSecrets {
     }
 }
 
+/// The HMAC-SHA-256 of an address's canonical form under `key`: the message of the sign-in's
+/// digest and of the retention digest alike (BAR-112 plan S9).
+pub(crate) fn address_mac(key: &hmac::Key, address: &EmailAddress) -> [u8; 32] {
+    array(hmac::sign(key, address.as_str().as_bytes()).as_ref())
+}
+
 /// The code a draw of 32 bits gives, or `None` for a draw to throw away: 2^32 is not a multiple
 /// of a million, so the draws from the last whole million up are refused, and every code of six
 /// digits is as likely as any other.
@@ -83,9 +89,7 @@ impl SecretSource for RingSecrets {
 
 impl Digester for RingSecrets {
     fn address(&self, address: &EmailAddress) -> AddressDigest {
-        AddressDigest::from_bytes(array(
-            hmac::sign(&self.hmac, address.as_str().as_bytes()).as_ref(),
-        ))
+        AddressDigest::from_bytes(address_mac(&self.hmac, address))
     }
 
     fn code(&self, address: &AddressDigest, code: &Code) -> CodeDigest {

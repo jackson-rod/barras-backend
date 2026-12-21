@@ -257,13 +257,17 @@ async fn created_user(
     Ok((linked, false))
 }
 
-/// The user of `identity`'s provider and subject, if it has one.
+/// The user of `identity`'s provider and subject, if it has one, held until the sign-in ends.
 async fn subject_user(
     connection: &mut PgConnection,
     identity: &ProviderIdentity,
 ) -> Result<Option<UserId>, IdentityError> {
+    // The lock keeps the purge off a person a sign-in has found, and waits for one the purge
+    // holds: then the person is gone, and the subject with them, so the sign-in finds no one
+    // rather than starting a session for a deleted user (BAR-112 plan S8).
     let user = sqlx::query_scalar!(
-        "SELECT user_id FROM barras.user_identities WHERE provider = $1 AND subject = $2",
+        "SELECT u.id FROM barras.user_identities i JOIN barras.users u ON u.id = i.user_id \
+         WHERE i.provider = $1 AND i.subject = $2 FOR KEY SHARE OF u",
         identity.provider.as_str(),
         identity.subject,
     )
@@ -309,13 +313,15 @@ async fn link(
     }
 }
 
-/// The id of the user who holds `email`, if one does.
+/// The id of the user who holds `email`, if one does, held until the sign-in ends.
 async fn address_user(
     connection: &mut PgConnection,
     email: &EmailAddress,
 ) -> Result<Option<UserId>, IdentityError> {
+    // As the subject's: the purge passes a person held, and a person it held is gone once the
+    // read may go on (BAR-112 plan S8).
     let user = sqlx::query_scalar!(
-        "SELECT id FROM barras.users WHERE email = $1",
+        "SELECT id FROM barras.users WHERE email = $1 FOR KEY SHARE",
         email.as_str()
     )
     .fetch_optional(&mut *connection)
@@ -344,18 +350,28 @@ async fn address_user_or_new(
     .fetch_optional(&mut *connection)
     .await
     .map_err(database)?;
-    let new_user = inserted.is_some();
-    let user = match inserted {
-        Some(user) => user,
-        None => sqlx::query_scalar!(
-            "SELECT id FROM barras.users WHERE email = $1",
-            email.as_str()
-        )
-        .fetch_one(&mut *connection)
-        .await
-        .map_err(database)?,
-    };
-    Ok((user, new_user))
+    if let Some(user) = inserted {
+        return Ok((user, true));
+    }
+    if let Some(user) = address_user(connection, email).await? {
+        return Ok((user.as_uuid(), false));
+    }
+    // The insert met a person the purge held, which waits for no lock, and the read waited
+    // until the purge deleted them: the address is free, so the sign-in signs a new person up.
+    // Once, with no loop: another sign-in that takes the address meanwhile, as one parked
+    // behind the same purge does, fails this insert, as an outage (BAR-112 plan S8).
+    let user = UserId::generate().as_uuid();
+    sqlx::query!(
+        "INSERT INTO barras.users (id, email, role, created_at) VALUES ($1, $2, $3, $4)",
+        user,
+        email.as_str(),
+        NEW_USER_ROLE.code(),
+        now,
+    )
+    .execute(&mut *connection)
+    .await
+    .map_err(database)?;
+    Ok((user, true))
 }
 
 /// The id of the published consent of `version`.
@@ -406,8 +422,8 @@ pub(super) async fn read_account(
 }
 
 /// The account of `user`, with the newest version it accepted and whether that version is the
-/// one published last, read in one query so that the two never disagree. `None` when the user is
-/// gone, or has accepted no consent.
+/// one published last, read in one query so that the two never disagree, and when its pending
+/// deletion is due, if one is. `None` when the user is gone, or has accepted no consent.
 async fn find_account(
     connection: &mut PgConnection,
     user: Uuid,
@@ -416,7 +432,8 @@ async fn find_account(
         AccountRow,
         r#"SELECT u.id, u.email, u.role, u.created_at, u.name, u.phone,
                   accepted.name AS "consent_version!",
-                  (accepted.id = latest.id) AS "consent_current!"
+                  (accepted.id = latest.id) AS "consent_current!",
+                  pending.due_at AS "deletion_due_at?"
            FROM barras.users u
            CROSS JOIN LATERAL (
                SELECT cv.id, cv.name
@@ -426,7 +443,10 @@ async fn find_account(
                ORDER BY cv.published_at DESC
                LIMIT 1
            ) accepted"#,
-        "WHERE u.id = $1",
+        // A person has one pending deletion at most, by its partial unique index.
+        "LEFT JOIN barras.account_deletions pending \
+         ON pending.user_id = u.id AND pending.completed_at IS NULL \
+         WHERE u.id = $1",
         user
     )
     .fetch_optional(connection)
@@ -446,6 +466,7 @@ struct AccountRow {
     phone: Option<String>,
     consent_version: String,
     consent_current: bool,
+    deletion_due_at: Option<OffsetDateTime>,
 }
 
 impl From<Account> for AccountRow {
@@ -459,6 +480,7 @@ impl From<Account> for AccountRow {
             phone: account.phone.map(|phone| phone.as_str().to_owned()),
             consent_version: account.consent_version.as_str().to_owned(),
             consent_current: account.consent_current,
+            deletion_due_at: account.deletion_due_at,
         }
     }
 }
@@ -486,6 +508,7 @@ impl TryFrom<AccountRow> for Account {
                 .map(|phone| PhoneNumber::parse(&phone))
                 .transpose()
                 .map_err(|_| unreadable())?,
+            deletion_due_at: row.deletion_due_at,
         })
     }
 }
@@ -542,6 +565,7 @@ mod tests {
             created_at: OffsetDateTime::from_unix_timestamp(1_800_000_000).unwrap(),
             name: Some(PersonName::parse("Ana María").unwrap()),
             phone: Some(PhoneNumber::parse("+573001234567").unwrap()),
+            deletion_due_at: None,
         }
     }
 
@@ -553,6 +577,18 @@ mod tests {
         assert_eq!(row.name.as_deref(), Some("Ana María"));
         assert_eq!(row.phone.as_deref(), Some("+573001234567"));
         assert_eq!(Account::try_from(row).unwrap(), account());
+    }
+
+    #[test]
+    fn an_account_whose_deletion_is_pending_round_trips_through_its_row() {
+        let due = OffsetDateTime::from_unix_timestamp(1_802_592_000).unwrap();
+        let account = Account {
+            deletion_due_at: Some(due),
+            ..account()
+        };
+        let row = AccountRow::from(account.clone());
+        assert_eq!(row.deletion_due_at, Some(due));
+        assert_eq!(Account::try_from(row).unwrap(), account);
     }
 
     #[test]

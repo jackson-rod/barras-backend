@@ -6,7 +6,8 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use barras_identity::application::SetAccountDetailsInput;
+use barras_identity::application::{RequestDeletionInput, SetAccountDetailsInput};
+use barras_identity::domain::deletion::DeletionTiming;
 use barras_identity::domain::device_name::DeviceName;
 use barras_identity::domain::email_address::EmailAddress;
 use barras_identity::domain::passkey::PasskeyId;
@@ -49,6 +50,7 @@ const END_OTHERS: &str = "/api/v1/me/sessions/end-others";
 const PASSKEYS: &str = "/api/v1/me/passkeys";
 /// The route of one passkey, as the document names it.
 const PASSKEY: &str = "/api/v1/me/passkeys/{passkeyId}";
+const DELETION: &str = "/api/v1/me/deletion";
 
 /// Every route that signs a person in.
 const SIGN_INS: [&str; 4] = [
@@ -73,19 +75,20 @@ impl Fixture {
     /// A fixture whose `TOKEN` belongs to a user who has signed in, and what the sign-in gave. The
     /// token names no time of sign-in, so it registers no passkey.
     async fn signed_in() -> (Self, SignedIn) {
-        Self::signed_in_with(|_| None).await
+        Self::signed_in_with(Fakes::default(), |_| None).await
     }
 
     /// The same, with a token whose session started at the clock's time: recent enough to register
     /// a passkey.
     async fn signed_in_now() -> (Self, SignedIn) {
-        Self::signed_in_with(Some).await
+        Self::signed_in_with(Fakes::default(), Some).await
     }
 
+    /// The same over `fakes`, as a test has prepared them.
     async fn signed_in_with(
+        fakes: Fakes,
         signed_in_at: fn(OffsetDateTime) -> Option<OffsetDateTime>,
     ) -> (Self, SignedIn) {
-        let fakes = Fakes::default();
         let signed_in = fakes.sign_in(&address()).await.unwrap();
         let principal = Principal {
             user_id: signed_in.user.id,
@@ -284,6 +287,8 @@ fn use_cases(fakes: &Fakes) -> IdentityUseCases {
         close_other_sessions: fakes.close_other_sessions(),
         list_passkeys: fakes.list_passkeys(),
         remove_passkey: fakes.remove_passkey(),
+        request_deletion: fakes.request_deletion(),
+        cancel_deletion: fakes.cancel_deletion(),
     }
 }
 
@@ -325,6 +330,7 @@ fn me_of(signed_in: &SignedIn, consent: &str, consent_current: bool) -> Value {
         "createdAt": EPOCH,
         "name": null,
         "phone": null,
+        "deletionDueAt": null,
     })
 }
 
@@ -478,6 +484,7 @@ async fn the_code_mailed_signs_a_new_user_up() {
             "createdAt": EPOCH,
             "name": null,
             "phone": null,
+            "deletionDueAt": null,
         })
     );
 }
@@ -1158,8 +1165,197 @@ async fn the_passkeys_are_neither_read_nor_removed_while_the_store_is_down() {
     }
 }
 
+/// Each timing is due at its time from the clock's, and the request ends the session that asked
+/// (BAR-97 spec §3.10).
+#[tokio::test]
+async fn asking_for_the_deletion_answers_when_it_is_due_and_ends_the_session_that_asked() {
+    for (timing, due) in [
+        ("in_30_days", "1970-01-31T00:00:00.000Z"),
+        ("in_24_hours", "1970-01-02T00:00:00.000Z"),
+    ] {
+        let (fixture, signed_in) = Fixture::signed_in_now().await;
+
+        let response = fixture
+            .post_signed_in(DELETION, json!({ "timing": timing }))
+            .await;
+
+        assert_eq!(response.status, 200, "{timing}");
+        assert_eq!(
+            response.json()["data"],
+            json!({ "dueAt": due, "appleLinked": false })
+        );
+        assert!(
+            fixture
+                .fakes
+                .database
+                .pending_deletion(signed_in.user.id)
+                .is_some()
+        );
+        let again = fixture
+            .post_signed_in(DELETION, json!({ "timing": timing }))
+            .await;
+        assert_error(&again, 401, "SESSION_ENDED");
+    }
+}
+
+/// Only the person can unlink Apple, so the answer says when they sign in with it (BAR-97 spec
+/// §3.12).
+#[tokio::test]
+async fn asking_for_the_deletion_of_an_account_linked_to_apple_says_so() {
+    let (fixture, _) = Fixture::signed_in_now().await;
+    fixture
+        .fakes
+        .verifier
+        .vouch_for(ana_on(Provider::Apple, true));
+    let linked = fixture.sign_in_with("/api/v1/auth/apple", "v1").await;
+    assert_eq!(linked.status, 200);
+
+    let response = fixture
+        .post_signed_in(DELETION, json!({ "timing": "in_30_days" }))
+        .await;
+
+    assert_eq!(response.status, 200);
+    assert_eq!(response.json()["data"]["appleLinked"], true);
+}
+
+#[tokio::test]
+async fn a_deletion_without_a_timing_it_knows_answers_422_on_its_field() {
+    let (fixture, signed_in) = Fixture::signed_in_now().await;
+
+    for (body, message) in [
+        (json!({}), "is required"),
+        (json!({ "timing": null }), "is not valid"),
+        (
+            json!({ "timing": "in_72_hours" }),
+            "is not one of the accepted values",
+        ),
+        (
+            json!({ "timing": "in30_days" }),
+            "is not one of the accepted values",
+        ),
+        (
+            json!({ "timing": "IN_30_DAYS" }),
+            "is not one of the accepted values",
+        ),
+        (json!({ "timing": 30 }), "is not valid"),
+    ] {
+        let response = fixture.post_signed_in(DELETION, body.clone()).await;
+
+        assert_fields(&response, &json!({ "timing": [message] }));
+    }
+    assert!(
+        fixture
+            .fakes
+            .database
+            .pending_deletion(signed_in.user.id)
+            .is_none()
+    );
+    assert_eq!(fixture.listed().await.len(), 1);
+}
+
+/// A stolen access token alone opens no deletion (BAR-97 spec §3.10).
+#[tokio::test]
+async fn a_token_without_a_recent_sign_in_asks_for_no_deletion() {
+    let (fixture, signed_in) = Fixture::signed_in().await;
+
+    let response = fixture
+        .post_signed_in(DELETION, json!({ "timing": "in_24_hours" }))
+        .await;
+
+    assert_error(&response, 403, "RECENT_SIGN_IN_REQUIRED");
+    assert!(
+        fixture
+            .fakes
+            .database
+            .pending_deletion(signed_in.user.id)
+            .is_none()
+    );
+    assert_eq!(fixture.listed().await.len(), 1);
+}
+
+/// An access token outlives its session, so a closed one neither asks for a deletion nor cancels
+/// one (ADR-0047).
+#[tokio::test]
+async fn an_ended_session_neither_asks_for_a_deletion_nor_cancels_one() {
+    let (fixture, signed_in) = Fixture::signed_in_now().await;
+    let asker = FakeIssuer::asker(&signed_in.access_token);
+    let closed = fixture.close_session(&asker.session.to_string()).await;
+    assert_eq!(closed.status, 200);
+
+    for response in [
+        fixture
+            .post_signed_in(DELETION, json!({ "timing": "in_30_days" }))
+            .await,
+        fixture.delete_signed_in(DELETION).await,
+    ] {
+        assert_error(&response, 401, "SESSION_ENDED");
+        assert_eq!(response.header("www-authenticate"), Some("Bearer"));
+    }
+    assert!(
+        fixture
+            .fakes
+            .database
+            .pending_deletion(signed_in.user.id)
+            .is_none()
+    );
+}
+
+/// Signing in again shows the deletion pending, and cancelling it answers the account with none,
+/// as it does when none is pending (BAR-97 spec §3.10).
+#[tokio::test]
+async fn a_deletion_pending_shows_on_the_account_until_it_is_cancelled() {
+    let fakes = Fakes::default();
+    let asked = RequestDeletionInput {
+        asker: fakes.asker(ADDRESS).await,
+        signed_in_at: Some(fakes.clock.now()),
+        timing: DeletionTiming::In24Hours,
+    };
+    fakes.request_deletion().execute(asked).await.unwrap();
+    let (fixture, signed_in) = Fixture::signed_in_with(fakes, |_| None).await;
+    let due = json!("1970-01-02T00:00:00.000Z");
+    let code = fixture.mailed_code().await;
+    let verified = fixture
+        .post(
+            "/api/v1/auth/email/verify",
+            json!({ "email": ADDRESS, "code": code }),
+        )
+        .await;
+    assert_eq!(verified.json()["data"]["user"]["deletionDueAt"], due);
+    let me = fixture.get_signed_in("/api/v1/me").await;
+    assert_eq!(me.json()["data"]["deletionDueAt"], due);
+
+    let cancelled = fixture.delete_signed_in(DELETION).await;
+    let again = fixture.delete_signed_in(DELETION).await;
+
+    assert_eq!(cancelled.status, 200);
+    assert_eq!(cancelled.json()["data"], me_of(&signed_in, "v1", true));
+    assert_eq!(again.json()["data"], me_of(&signed_in, "v1", true));
+    let me = fixture.get_signed_in("/api/v1/me").await;
+    assert_eq!(me.json()["data"], me_of(&signed_in, "v1", true));
+}
+
+#[tokio::test]
+async fn no_deletion_is_asked_for_or_cancelled_while_a_store_is_down() {
+    for outage in [
+        |fakes: &Fakes| fakes.database.outage.set(true),
+        |fakes: &Fakes| fakes.database.deletion_outage.set(true),
+    ] {
+        let (fixture, _) = Fixture::signed_in_now().await;
+        outage(&fixture.fakes);
+
+        for response in [
+            fixture
+                .post_signed_in(DELETION, json!({ "timing": "in_30_days" }))
+                .await,
+            fixture.delete_signed_in(DELETION).await,
+        ] {
+            assert_error(&response, 503, "IDENTITY_UNAVAILABLE");
+        }
+    }
+}
+
 #[test]
-fn the_consents_the_sessions_and_the_passkeys_are_under_the_account_s_permissions() {
+fn the_consents_the_sessions_the_passkeys_and_the_deletion_are_under_the_account_s_permissions() {
     let fixture = Fixture::new();
     let document = fixture.app.openapi();
 
@@ -1170,6 +1366,8 @@ fn the_consents_the_sessions_and_the_passkeys_are_under_the_account_s_permission
         (END_OTHERS, HttpMethod::Post, "account:write"),
         (PASSKEYS, HttpMethod::Get, "account:read"),
         (PASSKEY, HttpMethod::Delete, "account:write"),
+        (DELETION, HttpMethod::Post, "account:write"),
+        (DELETION, HttpMethod::Delete, "account:write"),
     ] {
         let extensions = operation(document, path, method).extensions.as_ref();
         assert_eq!(
@@ -1663,6 +1861,32 @@ fn every_route_lists_its_codes_and_documents_their_statuses() {
             ]),
             json!(["200", "401", "403", "404", "503"]),
         ),
+        (
+            DELETION,
+            HttpMethod::Post,
+            json!([
+                "IDENTITY_UNAVAILABLE",
+                "PERMISSION_DENIED",
+                "RECENT_SIGN_IN_REQUIRED",
+                "SESSION_ENDED",
+                "TOKEN_EXPIRED",
+                "UNAUTHENTICATED",
+                "VALIDATION_FAILED"
+            ]),
+            json!(["200", "401", "403", "422", "503"]),
+        ),
+        (
+            DELETION,
+            HttpMethod::Delete,
+            json!([
+                "IDENTITY_UNAVAILABLE",
+                "PERMISSION_DENIED",
+                "SESSION_ENDED",
+                "TOKEN_EXPIRED",
+                "UNAUTHENTICATED"
+            ]),
+            json!(["200", "401", "403", "503"]),
+        ),
     ];
 
     for (path, method, codes, statuses) in expected {
@@ -1683,8 +1907,11 @@ fn the_answers_are_registered_under_the_names_of_the_spec() {
     for name in [
         "AcceptedConsent",
         "AcceptedConsents",
+        "AccountDeletion",
         "CeremonyStarted",
         "Consent",
+        "DeletionRequest",
+        "DeletionTiming",
         "IssuedNonce",
         "Me",
         "Passkey",

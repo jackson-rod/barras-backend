@@ -8,10 +8,11 @@ use std::sync::Arc;
 
 use axum::extract::{ConnectInfo, State};
 use barras_identity::application::{
-    AcceptConsent, CloseOtherSessions, CloseSession, GetConsent, GetMe, IssueNonce, ListConsents,
-    ListPasskeys, ListSessions, RefreshSession, RegisterPasskey, RemovePasskey, RemovePasskeyInput,
-    RequestEmailCode, SignInWithPasskey, SignInWithProvider, SignOut, StartPasskeyRegistration,
-    StartPasskeyRegistrationInput, StartPasskeySignIn, VerifyEmailCode,
+    AcceptConsent, CancelDeletion, CloseOtherSessions, CloseSession, GetConsent, GetMe, IssueNonce,
+    ListConsents, ListPasskeys, ListSessions, RefreshSession, RegisterPasskey, RemovePasskey,
+    RemovePasskeyInput, RequestDeletion, RequestDeletionInput, RequestEmailCode, SignInWithPasskey,
+    SignInWithProvider, SignOut, StartPasskeyRegistration, StartPasskeyRegistrationInput,
+    StartPasskeySignIn, VerifyEmailCode,
 };
 use barras_identity::domain::errors::IdentityError as E;
 use barras_identity::domain::passkey::PasskeyId;
@@ -21,10 +22,10 @@ use barras_kernel::{Permission, Principal, SessionId};
 use utoipa_axum::routes;
 
 use super::dto::{
-    AcceptConsentBody, AcceptedConsents, CeremonyStarted, Consent, IssuedNonce, Me,
-    PasskeyRegistered, PasskeySignInBody, Passkeys, ProviderSignInBody, RefreshTokenBody,
-    RegisterPasskeyBody, RequestEmailCodeBody, Sessions, SessionsEnded, SignedIn,
-    VerifyEmailCodeBody,
+    AcceptConsentBody, AcceptedConsents, AccountDeletion, CeremonyStarted, Consent,
+    DeletionRequest, IssuedNonce, Me, PasskeyRegistered, PasskeySignInBody, Passkeys,
+    ProviderSignInBody, RefreshTokenBody, RegisterPasskeyBody, RequestEmailCodeBody, Sessions,
+    SessionsEnded, SignedIn, VerifyEmailCodeBody,
 };
 // The principal of a signed-in route, named apart from the answer of a sign-in.
 use crate::auth::SignedIn as Bearer;
@@ -54,6 +55,8 @@ pub struct IdentityUseCases {
     pub close_other_sessions: CloseOtherSessions,
     pub list_passkeys: ListPasskeys,
     pub remove_passkey: RemovePasskey,
+    pub request_deletion: RequestDeletion,
+    pub cancel_deletion: CancelDeletion,
 }
 
 type UseCases = State<Arc<IdentityUseCases>>;
@@ -148,6 +151,21 @@ pub fn identity_routes(use_cases: IdentityUseCases) -> ApiRouter {
                 E::PASSKEY_NOT_FOUND,
                 E::UNAVAILABLE,
             ],
+        )
+        .route(
+            routes!(request_deletion),
+            Access::to(Permission::AccountWrite),
+            &[
+                ApiError::VALIDATION_FAILED,
+                E::RECENT_SIGN_IN_REQUIRED,
+                E::SESSION_ENDED,
+                E::UNAVAILABLE,
+            ],
+        )
+        .route(
+            routes!(cancel_deletion),
+            Access::to(Permission::AccountWrite),
+            &[E::SESSION_ENDED, E::UNAVAILABLE],
         )
         .route(
             routes!(issue_nonce),
@@ -804,6 +822,81 @@ async fn remove_passkey(
     };
     use_cases.remove_passkey.execute(input).await?;
     Ok(ApiSuccess::ok("Passkey removed", NoData))
+}
+
+/// Asks for the deletion of the signed-in person's account, 30 days or 24 hours later.
+///
+/// Every session of the person ends, the one that asks included, and an email warns them; nothing
+/// else is deleted until the time is due. A second request replaces the first. The session that
+/// asks must have started within the last 10 minutes, and must not have ended.
+#[utoipa::path(
+    post,
+    path = "/me/deletion",
+    tag = "identity",
+    request_body = DeletionRequest,
+    responses(
+        (status = 200, description = "The deletion pending", body = SuccessEnvelope<AccountDeletion>),
+        (
+            status = 401,
+            description = "`SESSION_ENDED`: the session that asks has ended, or the account is gone; `UNAUTHENTICATED` or `TOKEN_EXPIRED`: the access token is missing, not valid or expired",
+            body = ErrorEnvelope,
+        ),
+        (
+            status = 403,
+            description = "`RECENT_SIGN_IN_REQUIRED`: the session started more than 10 minutes ago; `PERMISSION_DENIED`: the user's role does not allow this",
+            body = ErrorEnvelope,
+        ),
+        (
+            status = 422,
+            description = "`VALIDATION_FAILED`: the timing is missing or not one of the accepted values",
+            body = ErrorEnvelope,
+        ),
+        (
+            status = 503,
+            description = "`IDENTITY_UNAVAILABLE`: try again later",
+            body = ErrorEnvelope,
+        ),
+    ),
+)]
+async fn request_deletion(
+    State(use_cases): UseCases,
+    Bearer(principal): Bearer,
+    ValidatedJson(body): ValidatedJson<DeletionRequest>,
+) -> ApiResult<AccountDeletion> {
+    let input = RequestDeletionInput {
+        asker: asker(&principal),
+        signed_in_at: principal.signed_in_at,
+        timing: body.timing(),
+    };
+    let deletion = use_cases.request_deletion.execute(input).await?;
+    Ok(ApiSuccess::ok("Deletion requested", deletion.into()))
+}
+
+/// Keeps the signed-in person's account: cancels the deletion pending.
+///
+/// It answers the account with `deletionDueAt` at `null`, the same when no deletion was pending.
+/// The session that asks must not have ended.
+#[utoipa::path(
+    delete,
+    path = "/me/deletion",
+    tag = "identity",
+    responses(
+        (status = 200, description = "The user, with no deletion pending", body = SuccessEnvelope<Me>),
+        (
+            status = 401,
+            description = "`SESSION_ENDED`: the session that asks has ended, or the account is gone; `UNAUTHENTICATED` or `TOKEN_EXPIRED`: the access token is missing, not valid or expired",
+            body = ErrorEnvelope,
+        ),
+        (
+            status = 503,
+            description = "`IDENTITY_UNAVAILABLE`: try again later",
+            body = ErrorEnvelope,
+        ),
+    ),
+)]
+async fn cancel_deletion(State(use_cases): UseCases, Bearer(principal): Bearer) -> ApiResult<Me> {
+    let me = use_cases.cancel_deletion.execute(asker(&principal)).await?;
+    Ok(ApiSuccess::ok("Deletion cancelled", me.into()))
 }
 
 /// Who asks, as the access token names them: the person and the session it was issued in.

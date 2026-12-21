@@ -1,11 +1,13 @@
 -- The database's roles (BAR-12 spec §3.6), made by the roles task as the RDS master, which owns
 -- the database `barras` until this script hands it to barras_owner. Running it again changes
--- nothing but the passwords, which it sets to those of the secret each time.
+-- nothing but the passwords, which it sets to those of the secret each time, and the rights of
+-- barras_ingest on the tables the migrations have made since its last run.
 --
 --   barras_owner   owns the database, and so the schemas and tables the migrations create; only
 --                  the deploy's migrate task logs in as it
 --   barras_api,    read and write the tables of those schemas through default privileges, and
---   barras_ingest  own nothing
+--   barras_ingest  own nothing; barras_ingest reads neither barras.refresh_tokens nor
+--                  barras.passkeys
 
 \set ON_ERROR_STOP on
 -- An error names no statement, and so no password.
@@ -57,6 +59,16 @@ ALTER DEFAULT PRIVILEGES GRANT USAGE, SELECT ON SEQUENCES TO barras_api, barras_
 -- sqlx keeps its history in public._sqlx_migrations, which barras_owner creates: the default
 -- privileges reach it too, so the two roles lose their way into `public` instead.
 REVOKE ALL ON SCHEMA public FROM PUBLIC;
+
+-- No job of barras-ingest reads the refresh tokens' digests or the passkeys, so its role loses
+-- what the default privileges gave it on them (BAR-97 spec §3.11). Its deletion of a person still
+-- reaches both, since Postgres runs a cascade with the rights of the table's owner. The tables
+-- come with the migrations, which the first run of this script precedes: it runs again after them
+-- (infra/README.md), and a run before them revokes nothing.
+SELECT format('REVOKE ALL ON TABLE barras.%I FROM barras_ingest', name)
+FROM unnest(ARRAY['refresh_tokens', 'passkeys']) AS name
+WHERE to_regclass(format('barras.%I', name)) IS NOT NULL
+\gexec
 
 RESET ROLE;
 

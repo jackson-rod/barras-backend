@@ -23,7 +23,7 @@ const SEED_REFUSED: &str = "seeding refused: APP_ENV is not local";
 const RESET_REFUSED: &str = "reset refused: APP_ENV is not local";
 
 /// What a command did, one line per step, and how it ended: `Err` with why it stopped.
-type Report<E> = (Vec<String>, Result<(), E>);
+pub(crate) type Report<E> = (Vec<String>, Result<(), E>);
 
 /// `barras-api migrate`: applies the pending migrations to `API_DATABASE_URL`, whatever
 /// `APP_ENV` is, since it is the deploy step of every environment.
@@ -87,7 +87,7 @@ fn local_database(refused: &str) -> Result<LocalDatabaseConfig, ExitCode> {
 
 /// Runs `command` on a runtime of its own, writes the lines of what it did on standard output,
 /// then, when it failed, why on standard error.
-fn run<E: Display>(command: impl Future<Output = Report<E>>) -> ExitCode {
+pub(crate) fn run<E: Display>(command: impl Future<Output = Report<E>>) -> ExitCode {
     let runtime = match build_runtime() {
         Ok(runtime) => runtime,
         Err(error) => return report_failure(&with_sources(&error)),

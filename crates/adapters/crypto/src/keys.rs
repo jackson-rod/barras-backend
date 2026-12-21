@@ -135,8 +135,8 @@ impl AccessTokenKeys {
     }
 }
 
-/// The key of `API_HMAC_KEY`: 32 bytes in standard base64 (BAR-14 spec §5). No `Debug`: it is a
-/// secret.
+/// The key of `API_HMAC_KEY` or of `API_RETENTION_KEY`: 32 bytes in standard base64 (BAR-14 spec
+/// §5; BAR-112 plan S9). No `Debug`: it is a secret.
 pub struct HmacKey {
     pub(crate) key: hmac::Key,
     fingerprint: [u8; 32],

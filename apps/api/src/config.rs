@@ -24,6 +24,7 @@ const API_VALKEY_URL: &str = "API_VALKEY_URL";
 const API_PROXY_HOPS: &str = "API_PROXY_HOPS";
 const API_ACCESS_TOKEN_KEYS: &str = "API_ACCESS_TOKEN_KEYS";
 const API_HMAC_KEY: &str = "API_HMAC_KEY";
+const API_RETENTION_KEY: &str = "API_RETENTION_KEY";
 const API_SMTP_URL: &str = "API_SMTP_URL";
 const API_EMAIL_FROM: &str = "API_EMAIL_FROM";
 const API_APPLE_AUDIENCES: &str = "API_APPLE_AUDIENCES";
@@ -48,9 +49,18 @@ const EXAMPLE_HMAC_KEY: [u8; 32] = [
     0x54, 0x37, 0xdf, 0xd1, 0x4d, 0x0e, 0xbb, 0xaf, 0x12, 0xdd, 0xcf, 0x78, 0xfa, 0x79, 0x45, 0xfa,
 ];
 
+/// The SHA-256 of `.env.example`'s `API_RETENTION_KEY`, refused outside `local` as its key is.
+const EXAMPLE_RETENTION_KEY: [u8; 32] = [
+    0xad, 0xf4, 0x33, 0xab, 0xfb, 0xc2, 0xfe, 0x5d, 0xf1, 0x60, 0x42, 0xbc, 0x43, 0x82, 0xce, 0x9c,
+    0x2c, 0xc1, 0x92, 0x79, 0xb5, 0xc8, 0x9e, 0x5e, 0x2a, 0x83, 0x05, 0xa2, 0xfe, 0x89, 0x20, 0x22,
+];
+
 /// What a key refused for being `.env.example`'s is expected to be.
 const NOT_THE_EXAMPLE: &str =
     "a key of its own, since .env.example's is public and serves APP_ENV=local alone";
+
+/// What a retention key refused for being the HMAC key is expected to be.
+const NOT_THE_HMAC_KEY: &str = "a key of its own, apart from API_HMAC_KEY's";
 
 /// Every setting of the binary. Each one is required: a default in code would be a second
 /// place where the configuration lives. Its `Debug` shows no URL, since each may hold a
@@ -81,6 +91,9 @@ pub struct ApiConfig {
     pub access_token_keys: Secret<AccessTokenKeysValue>,
     /// The key of the email codes' and the addresses' HMACs.
     pub hmac_key: Secret<HmacKeyValue>,
+    /// The key of the digests kept of a deleted account's address, apart from `hmac_key`
+    /// (BAR-112 plan S9).
+    pub retention_key: Secret<HmacKeyValue>,
     /// The mail server the emails go through: a deployed one asks for a password.
     pub smtp_url: Secret<SmtpUrlValue>,
     /// The address the emails are sent from.
@@ -116,6 +129,7 @@ impl ApiConfig {
         API_PROXY_HOPS,
         API_ACCESS_TOKEN_KEYS,
         API_HMAC_KEY,
+        API_RETENTION_KEY,
         API_SMTP_URL,
         API_EMAIL_FROM,
         API_APPLE_AUDIENCES,
@@ -161,6 +175,15 @@ impl ApiConfig {
             hmac_key,
             |key: &Secret<HmacKeyValue>| key.expose().0.fingerprint() == EXAMPLE_HMAC_KEY,
         );
+        let retention_key = env.required(API_RETENTION_KEY);
+        let retention_key = refuse_the_example(
+            &mut env,
+            app_env,
+            API_RETENTION_KEY,
+            retention_key,
+            |key: &Secret<HmacKeyValue>| key.expose().0.fingerprint() == EXAMPLE_RETENTION_KEY,
+        );
+        let retention_key = refuse_the_hmac_key(&mut env, hmac_key.as_ref(), retention_key);
         let smtp_url = env.required(API_SMTP_URL);
         let email_from = env.required(API_EMAIL_FROM);
         let apple_audiences = env.required(API_APPLE_AUDIENCES);
@@ -191,6 +214,7 @@ impl ApiConfig {
                 proxy_hops: proxy_hops?,
                 access_token_keys: access_token_keys?,
                 hmac_key: hmac_key?,
+                retention_key: retention_key?,
                 smtp_url: smtp_url?,
                 email_from: email_from?,
                 apple_audiences: apple_audiences?,
@@ -223,6 +247,23 @@ fn refuse_the_example<T>(
         return None;
     }
     Some(value)
+}
+
+/// `retention_key`, unless it is `hmac_key` itself, in every `APP_ENV`: a retention digest is
+/// the HMAC of the same message as a sign-in's digest, so under one key the two would be equal
+/// (BAR-112 plan S9). While either is missing or not valid, it is named already.
+fn refuse_the_hmac_key(
+    env: &mut Environment,
+    hmac_key: Option<&Secret<HmacKeyValue>>,
+    retention_key: Option<Secret<HmacKeyValue>>,
+) -> Option<Secret<HmacKeyValue>> {
+    let retention_key = retention_key?;
+    let fingerprint = retention_key.expose().0.fingerprint();
+    if hmac_key.is_some_and(|hmac_key| hmac_key.expose().0.fingerprint() == fingerprint) {
+        env.refuse(API_RETENTION_KEY, NOT_THE_HMAC_KEY);
+        return None;
+    }
+    Some(retention_key)
 }
 
 /// The relying party the passkeys' library builds from its id, its origins and the Android apps'
@@ -294,6 +335,42 @@ impl LocalDatabaseConfig {
             Some(Self {
                 env: app_env?,
                 database_url: database_url?,
+            })
+        })();
+        env.finish(config)
+    }
+}
+
+/// What `barras-api retained-consents` reads (BAR-112 plan S10): where the binary runs, since
+/// `.env.example`'s retention key serves `local` alone, the database, and the key that digests
+/// the address it is given.
+#[derive(Debug)]
+pub struct RetainedConsentsConfig {
+    pub database_url: Secret<DatabaseUrlValue>,
+    pub retention_key: Secret<HmacKeyValue>,
+}
+
+impl RetainedConsentsConfig {
+    /// Every variable the configuration reads, in the order it reads them.
+    pub const VARIABLES: &[&str] = &[APP_ENV, API_DATABASE_URL, API_RETENTION_KEY];
+
+    /// The configuration `env` holds, or every variable that is missing or not valid, at once.
+    pub fn from_env(mut env: Environment) -> Result<Self, ConfigError> {
+        let app_env = env.required(APP_ENV);
+        let database_url = env.required(API_DATABASE_URL);
+        let retention_key = env.required(API_RETENTION_KEY);
+        let retention_key = refuse_the_example(
+            &mut env,
+            app_env,
+            API_RETENTION_KEY,
+            retention_key,
+            |key: &Secret<HmacKeyValue>| key.expose().0.fingerprint() == EXAMPLE_RETENTION_KEY,
+        );
+        let config = (|| {
+            app_env?;
+            Some(Self {
+                database_url: database_url?,
+                retention_key: retention_key?,
             })
         })();
         env.finish(config)
@@ -778,6 +855,7 @@ mod tests {
             ("API_PROXY_HOPS", "1"),
             ("API_ACCESS_TOKEN_KEYS", keys.access_token_keys.as_str()),
             ("API_HMAC_KEY", keys.hmac_key.as_str()),
+            ("API_RETENTION_KEY", keys.retention_key.as_str()),
             ("API_SMTP_URL", smtp.as_str()),
             ("API_EMAIL_FROM", "No-Reply@Barras.example"),
             ("API_APPLE_AUDIENCES", "co.barras.app,co.barras.web"),
@@ -862,6 +940,7 @@ mod tests {
         assert!(shown.contains("valkey_url: [redacted]"), "{shown}");
         assert!(shown.contains("access_token_keys: [redacted]"), "{shown}");
         assert!(shown.contains("hmac_key: [redacted]"), "{shown}");
+        assert!(shown.contains("retention_key: [redacted]"), "{shown}");
         assert!(shown.contains("smtp_url: [redacted]"), "{shown}");
         assert!(!shown.contains(PASSWORD), "{shown}");
         assert!(!shown.contains("smtp.example"), "{shown}");
@@ -895,6 +974,7 @@ mod tests {
                 "API_PROXY_HOPS",
                 "API_ACCESS_TOKEN_KEYS",
                 "API_HMAC_KEY",
+                "API_RETENTION_KEY",
                 "API_SMTP_URL",
                 "API_EMAIL_FROM",
                 "API_APPLE_AUDIENCES",
@@ -913,12 +993,14 @@ mod tests {
     fn the_fingerprints_compiled_in_are_those_of_the_env_example_keys() {
         let keys = AccessTokenKeys::parse(&example("API_ACCESS_TOKEN_KEYS")).unwrap();
         let hmac_key = HmacKey::parse(&example("API_HMAC_KEY")).unwrap();
+        let retention_key = HmacKey::parse(&example("API_RETENTION_KEY")).unwrap();
 
         assert_eq!(
             keys.fingerprints().collect::<Vec<_>>(),
             [EXAMPLE_ACCESS_TOKEN_KEY]
         );
         assert_eq!(hmac_key.fingerprint(), EXAMPLE_HMAC_KEY);
+        assert_eq!(retention_key.fingerprint(), EXAMPLE_RETENTION_KEY);
     }
 
     #[test]
@@ -928,6 +1010,7 @@ mod tests {
                 ("APP_ENV", app_env),
                 ("API_ACCESS_TOKEN_KEYS", &example("API_ACCESS_TOKEN_KEYS")),
                 ("API_HMAC_KEY", &example("API_HMAC_KEY")),
+                ("API_RETENTION_KEY", &example("API_RETENTION_KEY")),
             ]);
 
             let error = ApiConfig::from_env(env).unwrap_err();
@@ -937,7 +1020,9 @@ mod tests {
                 "API_ACCESS_TOKEN_KEYS is not valid: expected a key of its own, since \
                  .env.example's is public and serves APP_ENV=local alone\n\
                  API_HMAC_KEY is not valid: expected a key of its own, since .env.example's is \
-                 public and serves APP_ENV=local alone",
+                 public and serves APP_ENV=local alone\n\
+                 API_RETENTION_KEY is not valid: expected a key of its own, since \
+                 .env.example's is public and serves APP_ENV=local alone",
                 "{app_env}"
             );
         }
@@ -968,6 +1053,7 @@ mod tests {
             ("APP_ENV", "local"),
             ("API_ACCESS_TOKEN_KEYS", &example("API_ACCESS_TOKEN_KEYS")),
             ("API_HMAC_KEY", &example("API_HMAC_KEY")),
+            ("API_RETENTION_KEY", &example("API_RETENTION_KEY")),
         ]);
 
         assert!(ApiConfig::from_env(env).is_ok());
@@ -979,6 +1065,7 @@ mod tests {
             ("APP_ENV", "test"),
             ("API_ACCESS_TOKEN_KEYS", &example("API_ACCESS_TOKEN_KEYS")),
             ("API_HMAC_KEY", &example("API_HMAC_KEY")),
+            ("API_RETENTION_KEY", &example("API_RETENTION_KEY")),
         ]);
 
         let error = ApiConfig::from_env(env).unwrap_err();
@@ -1014,21 +1101,63 @@ mod tests {
     }
 
     #[test]
-    fn an_hmac_key_that_is_not_32_bytes_in_standard_base64_is_named_and_never_shown() {
-        for refused in [
-            "c2hvcnQ=",
-            "pA9Wc8hJ5B5uQu3o4rPjPcbGZ-CMkYqWNSKnVtwTffw=",
-            PASSWORD,
+    fn an_hmac_or_retention_key_that_is_not_32_bytes_in_standard_base64_is_named_and_never_shown() {
+        for name in ["API_HMAC_KEY", "API_RETENTION_KEY"] {
+            for refused in [
+                "c2hvcnQ=",
+                "pA9Wc8hJ5B5uQu3o4rPjPcbGZ-CMkYqWNSKnVtwTffw=",
+                PASSWORD,
+            ] {
+                let error = ApiConfig::from_env(environment(&[(name, refused)])).unwrap_err();
+
+                assert_eq!(
+                    error.to_string(),
+                    format!("{name} is not valid: expected 32 bytes in standard base64"),
+                    "{refused}"
+                );
+                assert!(!format!("{error:?}").contains("hunter2"), "{refused}");
+            }
+        }
+    }
+
+    /// Under one key a retention digest would be the sign-in's digest of the same address, so
+    /// the two keys differ wherever the binary runs (BAR-112 plan S9).
+    #[test]
+    fn a_retention_key_that_is_the_hmac_key_is_refused_wherever_the_binary_runs() {
+        let key = TestKeys::generate().hmac_key;
+        let example_key = example("API_HMAC_KEY");
+        for (app_env, same) in [
+            ("local", key.as_str()),
+            ("staging", key.as_str()),
+            ("production", key.as_str()),
+            ("local", example_key.as_str()),
         ] {
-            let error = ApiConfig::from_env(environment(&[("API_HMAC_KEY", refused)])).unwrap_err();
+            let env = environment(&[
+                ("APP_ENV", app_env),
+                ("API_HMAC_KEY", same),
+                ("API_RETENTION_KEY", same),
+            ]);
+
+            let error = ApiConfig::from_env(env).unwrap_err();
 
             assert_eq!(
                 error.to_string(),
-                "API_HMAC_KEY is not valid: expected 32 bytes in standard base64",
-                "{refused}"
+                "API_RETENTION_KEY is not valid: expected a key of its own, apart from \
+                 API_HMAC_KEY's",
+                "{app_env}"
             );
-            assert!(!format!("{error:?}").contains("hunter2"), "{refused}");
+            assert!(!format!("{error:?}").contains(same), "{app_env}");
         }
+    }
+
+    #[test]
+    fn a_retention_key_beside_an_hmac_key_refused_is_judged_alone() {
+        let key = TestKeys::generate().hmac_key;
+        let env = environment(&[("API_HMAC_KEY", PASSWORD), ("API_RETENTION_KEY", &key)]);
+
+        let error = ApiConfig::from_env(env).unwrap_err();
+
+        assert_eq!(summary(&error), [("API_HMAC_KEY", ProblemKind::Invalid)]);
     }
 
     #[test]
@@ -1655,11 +1784,94 @@ mod tests {
     }
 
     #[test]
+    fn retained_consents_reads_where_the_binary_runs_the_database_url_and_the_retention_key_alone()
+    {
+        let url = database_url("127.0.0.1:5433");
+        let key = TestKeys::generate().retention_key;
+        let mut pairs: Vec<(&str, &str)> = ApiConfig::VARIABLES
+            .iter()
+            .map(|&name| (name, "not-valid"))
+            .collect();
+        pairs.extend([
+            ("APP_ENV", "production"),
+            ("API_DATABASE_URL", &url),
+            ("API_RETENTION_KEY", &key),
+        ]);
+
+        let config = RetainedConsentsConfig::from_env(Environment::from_pairs(pairs)).unwrap();
+
+        assert_eq!(
+            RetainedConsentsConfig::VARIABLES,
+            ["APP_ENV", "API_DATABASE_URL", "API_RETENTION_KEY"]
+        );
+        assert_eq!(
+            format!("{config:?}"),
+            "RetainedConsentsConfig { database_url: [redacted], retention_key: [redacted] }"
+        );
+    }
+
+    #[test]
+    fn retained_consents_names_its_three_variables_at_once() {
+        let missing = Environment::from_pairs(std::iter::empty::<(&str, &str)>());
+        let not_valid = Environment::from_pairs([
+            ("APP_ENV", "dev"),
+            ("API_DATABASE_URL", "postgres://barras@127.0.0.1/barras"),
+            ("API_RETENTION_KEY", PASSWORD),
+        ]);
+
+        let missing = RetainedConsentsConfig::from_env(missing).unwrap_err();
+        let not_valid = RetainedConsentsConfig::from_env(not_valid).unwrap_err();
+
+        assert_eq!(
+            summary(&missing),
+            [
+                ("APP_ENV", ProblemKind::Missing),
+                ("API_DATABASE_URL", ProblemKind::Missing),
+                ("API_RETENTION_KEY", ProblemKind::Missing),
+            ]
+        );
+        assert_eq!(
+            summary(&not_valid),
+            [
+                ("APP_ENV", ProblemKind::Invalid),
+                ("API_DATABASE_URL", ProblemKind::Invalid),
+                ("API_RETENTION_KEY", ProblemKind::Invalid),
+            ]
+        );
+        assert!(!format!("{not_valid} {not_valid:?}").contains(PASSWORD));
+    }
+
+    #[test]
+    fn retained_consents_takes_the_example_retention_key_in_local_alone() {
+        let url = database_url("127.0.0.1:5433");
+        let example_key = example("API_RETENTION_KEY");
+        let config = |app_env| {
+            RetainedConsentsConfig::from_env(Environment::from_pairs([
+                ("APP_ENV", app_env),
+                ("API_DATABASE_URL", url.as_str()),
+                ("API_RETENTION_KEY", example_key.as_str()),
+            ]))
+        };
+
+        assert!(config("local").is_ok());
+        for app_env in ["staging", "production"] {
+            let error = config(app_env).unwrap_err();
+
+            assert_eq!(
+                error.to_string(),
+                format!("API_RETENTION_KEY is not valid: expected {NOT_THE_EXAMPLE}"),
+                "{app_env}"
+            );
+        }
+    }
+
+    #[test]
     fn every_variable_a_command_reads_is_one_the_server_reads() {
         // So `.env.example`, which holds every variable the server reads, holds them too.
         for name in MigrateConfig::VARIABLES
             .iter()
             .chain(LocalDatabaseConfig::VARIABLES)
+            .chain(RetainedConsentsConfig::VARIABLES)
         {
             assert!(ApiConfig::VARIABLES.contains(name), "{name}");
         }

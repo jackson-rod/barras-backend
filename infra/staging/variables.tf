@@ -30,7 +30,7 @@ variable "desired_tasks" {
 }
 
 variable "smtp_url" {
-  description = "API_SMTP_URL: the mail server with its credentials, Mailtrap's testing inbox for now (BAR-14 spec §5)"
+  description = "API_SMTP_URL and INGEST_SMTP_URL: the mail server with its credentials, Mailtrap's testing inbox for now (BAR-14 spec §5)"
   type        = string
   sensitive   = true
 
@@ -41,7 +41,7 @@ variable "smtp_url" {
 }
 
 variable "email_from" {
-  description = "API_EMAIL_FROM: the address the emails are sent from, such as no-reply@<domain>"
+  description = "API_EMAIL_FROM and INGEST_EMAIL_FROM: the address the emails are sent from, such as no-reply@<domain>"
   type        = string
 
   validation {

@@ -112,6 +112,7 @@ module "api" {
     API_ACCESS_TOKEN_KEYS = module.secrets.arns["access-token-keys"]
     API_HMAC_KEY          = module.secrets.arns["hmac-key"]
     API_SMTP_URL          = module.secrets.arns["smtp-url"]
+    API_RETENTION_KEY     = module.secrets.arns["retention-key"]
   }
 
   service = {
@@ -138,10 +139,13 @@ module "ingest" {
     # Where the TRM and the dollar's pairs are published, the same in every environment (BAR-21 plan R8).
     INGEST_TRM_URL      = "https://www.datos.gov.co/resource/32sa-8pi3.json"
     INGEST_FX_PAIRS_URL = "https://open.er-api.com/v6/latest/USD"
+    # The deletion's emails go from the same address and through the same server as the api's.
+    INGEST_EMAIL_FROM = var.email_from
   }
 
   secrets = {
     INGEST_DATABASE_URL = module.secrets.arns["ingest-database-url"]
+    INGEST_SMTP_URL     = module.secrets.arns["smtp-url"]
   }
 
   service = {
@@ -166,8 +170,9 @@ module "migrate" {
   }
 }
 
-# The owner's one-off task, run once after the first apply and again whenever roles.sql changes:
-# it makes the three roles and hands the database to barras_owner (spec §3.6).
+# The owner's one-off task, run once after the first apply, again after the first migrate, and
+# again whenever roles.sql changes: it makes the three roles, hands the database to barras_owner
+# (spec §3.6), and takes from barras_ingest its rights on the tables no job reads (BAR-112 plan S16).
 #
 # It runs psql from the Postgres image that compose.yaml names, pinned by its digest. That image
 # does not carry RDS's root, and the bundle is larger than a task definition may be, so the

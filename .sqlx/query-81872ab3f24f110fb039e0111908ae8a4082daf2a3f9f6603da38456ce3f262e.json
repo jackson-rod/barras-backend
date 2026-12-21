@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id FROM barras.users WHERE email = $1",
+  "query": "SELECT id FROM barras.users WHERE email = $1 FOR KEY SHARE",
   "describe": {
     "columns": [
       {
@@ -24,5 +24,5 @@
       false
     ]
   },
-  "hash": "a7bfe6bb90c7ec30f5728879236d25bd88daa4a2d5a3598f943fe730207a702d"
+  "hash": "81872ab3f24f110fb039e0111908ae8a4082daf2a3f9f6603da38456ce3f262e"
 }

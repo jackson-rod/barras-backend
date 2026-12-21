@@ -33,13 +33,15 @@ const ID_TOKEN_KEY: &[u8] = include_bytes!("../tests/fixtures/id_token_key.der")
 // A second key, which no ring holds: what a forger who knows the `kid` signs with.
 const ANOTHER_ID_TOKEN_KEY: &[u8] = include_bytes!("../tests/fixtures/another_id_token_key.der");
 
-/// The values of `API_ACCESS_TOKEN_KEYS` and `API_HMAC_KEY` for one test, drawn from the system's
-/// random source, and the fixed RSA key of the tests' ID tokens.
+/// The values of `API_ACCESS_TOKEN_KEYS`, `API_HMAC_KEY` and `API_RETENTION_KEY` for one test,
+/// drawn from the system's random source, and the fixed RSA key of the tests' ID tokens.
 pub struct TestKeys {
     /// One key, under the `kid` `test`, in PKCS#8 v1, as OpenSSL writes it.
     pub access_token_keys: String,
     /// 32 random bytes, in standard base64.
     pub hmac_key: String,
+    /// 32 random bytes, in standard base64, drawn apart from `hmac_key`.
+    pub retention_key: String,
     signing_der: Vec<u8>,
 }
 
@@ -50,6 +52,7 @@ impl TestKeys {
         Self {
             access_token_keys: format!("test:{}", STANDARD.encode(&signing_der)),
             hmac_key: STANDARD.encode(random_bytes::<32>()),
+            retention_key: STANDARD.encode(random_bytes::<32>()),
             signing_der,
         }
     }

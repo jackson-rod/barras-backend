@@ -88,9 +88,9 @@ fn unreachable_database() -> String {
 }
 
 /// The binary with the values of `.env.example`, its database at `database` instead of the local
-/// one the file names, and the sources of its rates at closed ports instead of the internet: a run
-/// of `fx_trm` fails there, and so does one of `fx_pairs` that finds the day's TRM, and each is
-/// tried again.
+/// one the file names, the sources of its rates at closed ports instead of the internet, and its
+/// mail server at a closed port instead of the local Mailpit: a run of `fx_trm` fails there, and
+/// so does one of `fx_pairs` that finds the day's TRM, and each is tried again.
 fn with_database(database: &str) -> BinaryCommand {
     with_example_values(BINARY)
         .env("INGEST_DATABASE_URL", database)
@@ -101,6 +101,10 @@ fn with_database(database: &str) -> BinaryCommand {
         .env(
             "INGEST_FX_PAIRS_URL",
             format!("http://127.0.0.1:{}/v6/latest/USD", closed_port()),
+        )
+        .env(
+            "INGEST_SMTP_URL",
+            format!("smtp://127.0.0.1:{}", closed_port()),
         )
 }
 

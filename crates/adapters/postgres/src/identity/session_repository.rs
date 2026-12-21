@@ -157,6 +157,31 @@ impl SessionStore for SessionRepository {
     }
 }
 
+/// Ends every session of `user` live by `lifetimes` at `now`, for `revocation`. A session ended
+/// already keeps its first reason.
+pub(super) async fn revoke_live_sessions(
+    connection: &mut PgConnection,
+    user: UserId,
+    revocation: Revocation,
+    now: OffsetDateTime,
+    lifetimes: SessionLifetimes,
+) -> Result<(), IdentityError> {
+    let live_after = lifetimes.live_after(now);
+    sqlx::query!(
+        "UPDATE barras.sessions SET revoked_at = $2, revoked_reason = $3 \
+         WHERE user_id = $1 AND revoked_at IS NULL AND created_at > $4 AND last_used_at > $5",
+        user.as_uuid(),
+        now,
+        reason(revocation),
+        live_after.created_at,
+        live_after.last_used_at,
+    )
+    .execute(connection)
+    .await
+    .map_err(database)?;
+    Ok(())
+}
+
 /// Locks the person of `asker` and then the asking session, for the rest of the transaction, and
 /// refuses with `SessionEnded` unless it is a live session of theirs at `now`. The writes that
 /// only a live session may make start with it. It answers the person's address as the locked row
@@ -400,6 +425,7 @@ fn reason(revocation: Revocation) -> &'static str {
         Revocation::SignedOut => "sign_out",
         Revocation::Reuse => "reuse",
         Revocation::Closed => "closed",
+        Revocation::AccountDeletion => "account_deletion",
     }
 }
 
@@ -652,5 +678,6 @@ mod tests {
         assert_eq!(reason(Revocation::SignedOut), "sign_out");
         assert_eq!(reason(Revocation::Reuse), "reuse");
         assert_eq!(reason(Revocation::Closed), "closed");
+        assert_eq!(reason(Revocation::AccountDeletion), "account_deletion");
     }
 }

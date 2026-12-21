@@ -6,7 +6,7 @@ mod log_lines;
 
 use std::collections::BTreeMap;
 use std::ffi::{OsStr, OsString};
-use std::io::{self, Read};
+use std::io::{self, Read, Write};
 use std::panic;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Output, Stdio};
@@ -27,14 +27,15 @@ const POLL_INTERVAL: Duration = Duration::from_millis(5);
 
 /// A binary to start from a test. Its environment holds only the variables given with
 /// [`env`](Self::env), plus `LLVM_PROFILE_FILE` when the tests run under cargo-llvm-cov, so
-/// that the binary's coverage joins theirs. Its standard input is empty, and what it prints
-/// is captured unless sent elsewhere. A step that fails panics, and so fails the test that
-/// took it.
+/// that the binary's coverage joins theirs. Its standard input is empty unless given with
+/// [`stdin`](Self::stdin), and what it prints is captured unless sent elsewhere. A step that
+/// fails panics, and so fails the test that took it.
 #[derive(Debug)]
 pub struct BinaryCommand {
     program: PathBuf,
     args: Vec<OsString>,
     variables: BTreeMap<OsString, OsString>,
+    stdin: Option<Vec<u8>>,
     stdout: Option<Stdio>,
     stderr: Option<Stdio>,
 }
@@ -46,6 +47,7 @@ impl BinaryCommand {
             program: program.as_ref().to_owned(),
             args: Vec::new(),
             variables: BTreeMap::new(),
+            stdin: None,
             stdout: None,
             stderr: None,
         }
@@ -61,6 +63,13 @@ impl BinaryCommand {
     pub fn env(mut self, name: impl AsRef<OsStr>, value: impl AsRef<OsStr>) -> Self {
         self.variables
             .insert(name.as_ref().to_owned(), value.as_ref().to_owned());
+        self
+    }
+
+    /// Gives the binary `input` on its standard input, which then ends: what an operator types
+    /// or pipes into a command.
+    pub fn stdin(mut self, input: impl Into<Vec<u8>>) -> Self {
+        self.stdin = Some(input.into());
         self
     }
 
@@ -101,11 +110,24 @@ impl BinaryCommand {
             .args(&self.args)
             .env_clear()
             .envs(child_environment(self.variables, parent_profile_file()))
-            .stdin(Stdio::null())
+            .stdin(if self.stdin.is_some() {
+                Stdio::piped()
+            } else {
+                Stdio::null()
+            })
             .stdout(self.stdout.unwrap_or_else(Stdio::piped))
             .stderr(self.stderr.unwrap_or_else(Stdio::piped))
             .spawn()
             .unwrap_or_else(|error| panic!("cannot start {}: {error}", self.program.display()));
+        if let (Some(input), Some(mut pipe)) = (self.stdin, child.stdin.take()) {
+            // On a thread of its own, so that an input larger than a pipe holds never blocks the
+            // test; the pipe closes when the thread ends, and the input with it. A binary that
+            // stops before reading it all breaks the pipe, which is no failure of the test: what
+            // the binary did is in its exit status and its output.
+            thread::spawn(move || {
+                let _unread = pipe.write_all(&input);
+            });
+        }
         RunningBinary {
             stdout: Captured::start(child.stdout.take()),
             stderr: Captured::start(child.stderr.take()),
@@ -522,6 +544,36 @@ mod tests {
         let mut printed: Vec<&str> = text(&output.stdout).lines().collect();
         printed.sort_unstable();
         assert_eq!(printed, expected);
+    }
+
+    #[test]
+    fn the_binary_reads_the_input_it_was_given_then_its_end() {
+        let output = BinaryCommand::new("/bin/cat")
+            .stdin("ana@barras.test\nsecond line\n")
+            .run_within(Duration::from_secs(10));
+
+        assert!(output.status.success(), "{}", describe(&output));
+        assert_eq!(text(&output.stdout), "ana@barras.test\nsecond line\n");
+    }
+
+    #[test]
+    fn a_binary_that_stops_before_reading_its_input_is_no_failure_of_the_test() {
+        // More than a pipe holds, so the write is still waiting when the binary exits.
+        let output = BinaryCommand::new("/bin/sh")
+            .arg("-c")
+            .arg("exit 4")
+            .stdin(vec![b'a'; MIB])
+            .run_within(Duration::from_secs(10));
+
+        assert_eq!(output.status.code(), Some(4));
+    }
+
+    #[test]
+    fn without_input_the_binary_reads_an_empty_one() {
+        let output = BinaryCommand::new("/bin/cat").run_within(Duration::from_secs(10));
+
+        assert!(output.status.success(), "{}", describe(&output));
+        assert_eq!(text(&output.stdout), "");
     }
 
     #[test]
