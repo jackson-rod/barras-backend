@@ -50,8 +50,10 @@ answers `SETTINGS_UNAVAILABLE` on every route but `GET /api/v1/options`, which r
 ## Use cases
 
 Each holds its ports as public fields and has one `execute`. Every failure of a store or of the
-account is `SETTINGS_UNAVAILABLE`. Each one that writes, but `SetNotification` and
-`ForgetPushToken`, also holds the kernel's `Clock`, reads it once and hands the time to the store.
+account is `SETTINGS_UNAVAILABLE`, and every failure of the push service `PUSH_UNAVAILABLE`. Each
+one that writes, but `SetNotification` and `ForgetPushToken`, also holds the kernel's `Clock`,
+reads it once and hands the time to the store; so do `SendNotification` and `PruneDeviceTokens`,
+which read the live sessions at that time.
 
 - `GetOnboarding`: the progress and the answers of steps 2 to 7, `None` where not answered; step
   2's display currency as stored.
@@ -79,6 +81,18 @@ account is `SETTINGS_UNAVAILABLE`. Each one that writes, but `SetNotification` a
   answers the same. It holds no clock.
 - `ListOptions`: the catalogs and the currencies, each in its order, without the retired codes,
   and the default display currency. It takes no port and cannot fail.
+- `SendNotification`: sends one notification, its kind and its `NotificationTexts`, to a person
+  (BAR-97 spec §3.16; BAR-31 plan S3). It reads the targets once; a kind switched off, by the
+  person or by its default, answers `KindOff`, and no token `NoToken`, both sending nothing. Else
+  it sends one message per token, in one call, with the text of the person's language, Spanish
+  while they have chosen none, and deletes the tokens the service no longer knows in one
+  `forget_tokens` call. Once the service took the request it answers `Sent`, never an error: a
+  deletion that fails is counted in `unregistered_left`, and the next send meets those tokens
+  again. The service failing, or answering a number of deliveries other than the messages', is
+  `PUSH_UNAVAILABLE`, and nothing is deleted. It checks no plan: the stage that sends a Pro kind
+  checks it. No route reaches it.
+- `PruneDeviceTokens`: deletes the tokens of the sessions no longer live, and answers how many. No
+  route reaches it.
 
 ## Ports
 
@@ -106,13 +120,18 @@ account is `SETTINGS_UNAVAILABLE`. Each one that writes, but `SetNotification` a
 - `AccountDetails`: `set`, the name and the phone number, which identity keeps; the composition
   root bridges it to identity's `SetAccountDetails`, and turns any identity error into
   `SETTINGS_UNAVAILABLE`.
+- `PushSender`: `send`, a batch of `PushMessage`s, each a token and its `Notification`, answering
+  one `Delivery` per message, in order. It fails with `PUSH_UNAVAILABLE` alone, when the service
+  cannot be reached or refuses the request whole; a message it refuses alone is a `Delivery`.
 
-The fakes of the four, in memory and each able to fail, are in `src/testing.rs`, behind the
+The fakes of the five, in memory and each able to fail, are in `src/testing.rs`, behind the
 `testing` feature: `FakeStore`, the two stores on one row per person, which moves the progress
 with `advance` and `complete` as the adapter does and keeps the times its writes were given,
 which `times` answers; `FakeAccountDetails`; `FakeDeviceTokens`, whose `kept` answers a session's
-token; and `Fakes`, which builds the use cases on them and
-on a `FixedClock` at the Unix epoch.
+token and `forgotten` the tokens of each `forget_tokens` call; `FakePushSender`, which answers
+each message's `Delivery` as a test told it for the token, `Taken` otherwise, and whose `sends`
+answers the messages of each send; and `Fakes`, which builds the use cases on them and on a
+`FixedClock` at the Unix epoch.
 
 ## Domain
 
@@ -145,13 +164,23 @@ on a `FixedClock` at the Unix epoch.
   answers the four in their order, and `choices` only those the person moved.
 - `Onboarding`: the progress and the answers to steps 2 to 7, `Onboarding::new_person()` before
   any.
+- `PushToken`: the address of one installation of the app, `ExponentPushToken[…]` or
+  `ExpoPushToken[…]`, at most 200 characters. Whoever holds one can send to that phone, so its
+  `Debug` hides it and only `as_str` hands it over.
+- `Notification`, a title and a body, and `NotificationTexts`, the notification in Spanish and in
+  English, whose `in_language` answers the person's, Spanish while they have chosen none.
+- `Delivery`, the push service's word on one message: `Taken`, `Unregistered`, the token unknown
+  to it, or `Refused` with a `PushRefusal`, whose stable code the logs print. `SendOutcome`, what a
+  send came to: `KindOff`, `NoToken`, or `Sent` with each message's word counted.
 
 ## Errors
 
 `SettingsError`, in `src/domain/errors.rs`: `ONBOARDING_NAME_REQUIRED`, a step or the finish before
-the name is saved, and `SETTINGS_UNAVAILABLE`. A domain type's constructor returns its own error,
-with no code, naming the rule broken and never the input: `CodeError`, `NotListed`, `PicksError`,
-`GoalsError`, `IncomeError`, `FixedExpensesError`, `PlanChoiceError` and `ProgressError`.
+the name is saved; `SETTINGS_UNAVAILABLE`; and `PUSH_UNAVAILABLE`, the push service unreachable or
+refusing the request whole, which no route answers. A domain type's constructor returns its own
+error, with no code, naming the rule broken and never the input: `CodeError`, `NotListed`,
+`PicksError`, `GoalsError`, `IncomeError`, `FixedExpensesError`, `PlanChoiceError`,
+`ProgressError` and `PushTokenError`.
 
 ## Tables
 

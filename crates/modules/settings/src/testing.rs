@@ -16,9 +16,11 @@ use time::OffsetDateTime;
 
 use crate::application::{
     CompleteOnboarding, ForgetPushToken, GetOnboarding, GetSettings, KeepPushToken, MarkTourSeen,
-    SaveName, SaveStep, SetDisplayCurrency, SetHomePeriod, SetLanguage, SetNotification,
+    PruneDeviceTokens, SaveName, SaveStep, SendNotification, SetDisplayCurrency, SetHomePeriod,
+    SetLanguage, SetNotification,
 };
-use crate::domain::errors::SettingsError;
+use crate::domain::delivery::Delivery;
+use crate::domain::errors::{Cause, SettingsError};
 use crate::domain::home_period::HomePeriod;
 use crate::domain::language::Language;
 use crate::domain::notification_kind::NotificationKind;
@@ -29,7 +31,10 @@ use crate::domain::push_token::PushToken;
 use crate::domain::settings::Settings;
 use crate::domain::step::{Step, StepAnswer};
 use crate::domain::tour::Tour;
-use crate::ports::{AccountDetails, DeviceTokenStore, OnboardingStore, SettingsStore, Targets};
+use crate::ports::{
+    AccountDetails, DeviceTokenStore, OnboardingStore, PushMessage, PushSender, SettingsStore,
+    Targets,
+};
 
 // A test that panics while it holds a lock leaves the data as it was, which is all a fake needs.
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -41,7 +46,8 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 #[error("the fake is down")]
 struct Down;
 
-/// A switch that makes a fake fail as its system would while it is down: with `Unavailable`.
+/// A switch that makes a fake fail as its system would while it is down: with `Unavailable`, or
+/// `PushUnavailable` for the push service.
 #[derive(Debug, Default)]
 pub struct Outage(AtomicBool);
 
@@ -51,8 +57,12 @@ impl Outage {
     }
 
     fn check(&self) -> Result<(), SettingsError> {
+        self.fail_with(SettingsError::Unavailable)
+    }
+
+    fn fail_with(&self, error: fn(Cause) -> SettingsError) -> Result<(), SettingsError> {
         if self.0.load(Ordering::SeqCst) {
-            return Err(SettingsError::Unavailable(Box::new(Down)));
+            return Err(error(Box::new(Down)));
         }
         Ok(())
     }
@@ -350,13 +360,13 @@ pub struct Kept {
 /// other session. It knows a session only by the token it holds, whose person is the session's, so
 /// a keep or a forget for a session that holds another person's token writes nothing, and a session
 /// a test ended loses its token at the next prune. `targets` answers what a test set, a person
-/// with nothing for a kind not set; `forget_tokens` records the tokens it was given.
+/// with nothing for a kind not set; `forget_tokens` records the tokens of each call.
 #[derive(Debug, Default)]
 pub struct FakeDeviceTokens {
     kept: Mutex<HashMap<SessionId, Kept>>,
     ended: Mutex<HashSet<SessionId>>,
     targets: Mutex<HashMap<(UserId, NotificationKind), Targets>>,
-    forgotten: Mutex<Vec<PushToken>>,
+    forgotten: Mutex<Vec<Vec<PushToken>>>,
     /// Fails every call.
     pub outage: Outage,
     /// Fails `forget_tokens` alone, as a deletion after the targets were read.
@@ -379,8 +389,8 @@ impl FakeDeviceTokens {
         lock(&self.targets).insert((user, kind), targets);
     }
 
-    /// Every token `forget_tokens` was given, in the order given.
-    pub fn forgotten(&self) -> Vec<PushToken> {
+    /// The tokens each call of `forget_tokens` that did not fail was given, call by call.
+    pub fn forgotten(&self) -> Vec<Vec<PushToken>> {
         lock(&self.forgotten).clone()
     }
 }
@@ -438,7 +448,7 @@ impl DeviceTokenStore for FakeDeviceTokens {
     async fn forget_tokens(&self, tokens: &[PushToken]) -> Result<u64, SettingsError> {
         self.outage.check()?;
         self.forget_tokens_outage.check()?;
-        lock(&self.forgotten).extend_from_slice(tokens);
+        lock(&self.forgotten).push(tokens.to_vec());
         Ok(remove(&self.kept, |_, row| tokens.contains(&row.token)))
     }
 
@@ -457,12 +467,52 @@ fn remove(kept: &Mutex<HashMap<SessionId, Kept>>, gone: impl Fn(&SessionId, &Kep
     u64::try_from(before - kept.len()).unwrap_or(u64::MAX)
 }
 
+/// The push service, which answers one `Delivery` per message, in order: the one a test told it
+/// for the message's token, `Taken` for a token it was told nothing of. It records the messages of
+/// each send it took.
+#[derive(Debug, Default)]
+pub struct FakePushSender {
+    answers: Mutex<HashMap<PushToken, Delivery>>,
+    sends: Mutex<Vec<Vec<PushMessage>>>,
+    /// Fails every send with `PushUnavailable`, taking nothing.
+    pub outage: Outage,
+}
+
+impl FakePushSender {
+    /// What the service answers from now on for a message to `token`.
+    pub fn answer(&self, token: PushToken, delivery: Delivery) {
+        lock(&self.answers).insert(token, delivery);
+    }
+
+    /// The messages of each send the service took, send by send.
+    pub fn sends(&self) -> Vec<Vec<PushMessage>> {
+        lock(&self.sends).clone()
+    }
+}
+
+#[async_trait]
+impl PushSender for FakePushSender {
+    async fn send(&self, messages: &[PushMessage]) -> Result<Vec<Delivery>, SettingsError> {
+        self.outage.fail_with(SettingsError::PushUnavailable)?;
+        lock(&self.sends).push(messages.to_vec());
+        let answers = lock(&self.answers);
+        let delivery = |message: &PushMessage| {
+            answers
+                .get(&message.token)
+                .copied()
+                .unwrap_or(Delivery::Taken)
+        };
+        Ok(messages.iter().map(delivery).collect())
+    }
+}
+
 /// Every fake, at the Unix epoch, and the module's use cases built on them.
 pub struct Fakes {
     pub clock: Arc<FixedClock>,
     pub store: Arc<FakeStore>,
     pub accounts: Arc<FakeAccountDetails>,
     pub device_tokens: Arc<FakeDeviceTokens>,
+    pub push: Arc<FakePushSender>,
 }
 
 impl Default for Fakes {
@@ -472,6 +522,7 @@ impl Default for Fakes {
             store: Arc::default(),
             accounts: Arc::default(),
             device_tokens: Arc::default(),
+            push: Arc::default(),
         }
     }
 }
@@ -557,13 +608,32 @@ impl Fakes {
             tokens: self.device_tokens.clone(),
         }
     }
+
+    pub fn send_notification(&self) -> SendNotification {
+        SendNotification {
+            tokens: self.device_tokens.clone(),
+            sender: self.push.clone(),
+            clock: self.clock.clone(),
+        }
+    }
+
+    pub fn prune_device_tokens(&self) -> PruneDeviceTokens {
+        PruneDeviceTokens {
+            tokens: self.device_tokens.clone(),
+            clock: self.clock.clone(),
+        }
+    }
 }
 
 #[cfg(test)]
 mod tests {
+    use barras_kernel::AppError;
+
     use super::*;
 
     use crate::application::tests::assert_unavailable;
+    use crate::domain::delivery::PushRefusal;
+    use crate::domain::notification::Notification;
 
     fn token(n: u8) -> PushToken {
         PushToken::new(&format!("ExponentPushToken[token-{n}]")).unwrap()
@@ -605,9 +675,13 @@ mod tests {
         let (tokens, _) = holding(&sessions).await;
 
         let deleted = tokens.forget_tokens(&[token(2), token(3)]).await.unwrap();
+        tokens.forget_tokens(&[token(4)]).await.unwrap();
 
         assert_eq!(deleted, 1);
-        assert_eq!(tokens.forgotten(), vec![token(2), token(3)]);
+        assert_eq!(
+            tokens.forgotten(),
+            vec![vec![token(2), token(3)], vec![token(4)]]
+        );
         assert!(tokens.kept(sessions[0]).is_some());
         assert_eq!(tokens.kept(sessions[1]), None);
     }
@@ -650,5 +724,43 @@ mod tests {
         );
         assert_unavailable(tokens.forget_tokens(&[token(1)]).await);
         assert!(tokens.forgotten().is_empty());
+    }
+
+    fn message(n: u8) -> PushMessage {
+        let notification = Notification {
+            title: format!("title {n}"),
+            body: format!("body {n}"),
+        };
+        PushMessage {
+            token: token(n),
+            notification,
+        }
+    }
+
+    #[tokio::test]
+    async fn the_push_sender_answers_each_message_as_told_and_records_each_send() {
+        let sender = FakePushSender::default();
+        let refused = Delivery::Refused(PushRefusal::MessageTooBig);
+        sender.answer(token(2), Delivery::Unregistered);
+        sender.answer(token(3), refused);
+
+        let first = sender.send(&[message(1), message(2)]).await.unwrap();
+        let second = sender.send(&[message(3)]).await.unwrap();
+
+        assert_eq!(first, [Delivery::Taken, Delivery::Unregistered]);
+        assert_eq!(second, [refused]);
+        let sends = vec![vec![message(1), message(2)], vec![message(3)]];
+        assert_eq!(sender.sends(), sends);
+    }
+
+    #[tokio::test]
+    async fn the_push_senders_outage_fails_with_push_unavailable_and_takes_nothing() {
+        let sender = FakePushSender::default();
+        sender.outage.set(true);
+
+        let error = sender.send(&[message(1)]).await.unwrap_err();
+
+        assert_eq!(error.code(), SettingsError::PUSH_UNAVAILABLE);
+        assert!(sender.sends().is_empty());
     }
 }
