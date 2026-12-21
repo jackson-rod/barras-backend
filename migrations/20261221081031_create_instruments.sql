@@ -53,7 +53,7 @@ CREATE TABLE barras.instruments (
     CONSTRAINT instruments_source_pair_check
         CHECK ((source IS NULL) = (source_symbol IS NULL)),
     -- A crypto is priced by its source's feed from the day it is listed; only a stock waits for one,
-    -- until a licence is bought (R3; ADR-0050). Named, since it spans two columns.
+    -- until a licence is bought (R3; ADR-0051). Named, since it spans two columns.
     CONSTRAINT instruments_crypto_source_check
         CHECK (class <> 'crypto' OR source IS NOT NULL),
     -- An instrument leaves the catalog after it entered it. Named, since it spans two columns.
