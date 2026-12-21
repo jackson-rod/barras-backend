@@ -5384,7 +5384,7 @@
                 }
               }
             },
-            "description": "`VALIDATION_FAILED`: `limit` is not 1 to 50, `after` is not an instrument's id, `class` is neither `crypto` nor `stocks`, or `q` breaks its rule"
+            "description": "`VALIDATION_FAILED`: `limit` is not 1 to 50, `after` is not a canonical UUID, `class` is neither `crypto` nor `stocks`, or `q` breaks its rule"
           },
           "503": {
             "content": {

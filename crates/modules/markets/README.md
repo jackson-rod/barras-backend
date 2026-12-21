@@ -4,12 +4,12 @@ The module `barras-markets`: the catalog of instruments a person may follow and 
 to (BAR-32 spec §3.3, §3.4; BAR-33 plan). Today, the cryptos of Bitstamp's dollar pairs and the
 shares of the COLCAP, each with its symbol, its name, its class and its currency. Only the
 migrations write the catalog. An instrument is never deleted: one that leaves its source is
-delisted, and leaves the list and the reads with it.
+delisted by a migration, and leaves the list and the reads with it.
 
 ## Routes
 
-The HTTP adapter will serve them, as the BAR-33 plan R5, R6 and R11 have them (Task 5);
-`openapi.json` will hold their bodies and answers. Each handler calls one use case. Both routes are
+The HTTP adapter serves them, as the BAR-33 plan R5, R6 and R11 have them; `openapi.json` holds
+their bodies and answers. Each handler calls one use case. Both routes are
 signed in: each names `markets:read` of the kernel's catalog and sits behind the bearer guard, which
 answers 401 `UNAUTHENTICATED` or `TOKEN_EXPIRED` unless the token is accepted, then 403
 `PERMISSION_DENIED` unless the token's role grants the permission. Neither needs a plan feature.

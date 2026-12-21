@@ -2,7 +2,7 @@
 //! through `TestClient`, on the app `build_app` wires with markets' ports as the binary wires them:
 //! each test with a Postgres container of its own, every migration applied, so the catalog holds
 //! what the migrations list. A token the test's verifier knows signs in; the catalog asks nothing
-//! of identity. The test on the offline app needs no container.
+//! of identity. The tests on the offline app need no container.
 #![allow(clippy::unwrap_used, clippy::expect_used)] // integration test crate: every item is test code
 
 use std::num::NonZeroU32;
@@ -185,6 +185,20 @@ async fn a_query_that_breaks_every_rule_names_each_parameter() {
             "q": [IS_NOT_VALID],
         })
     );
+}
+
+// A path's id is read as a canonical UUID before the handler runs (BAR-23 plan S6), so a symbol or
+// an id in upper case names no route, and never reaches the offline store, which would answer
+// unavailable.
+#[tokio::test]
+async fn an_instrument_path_without_a_canonical_uuid_answers_route_not_found() {
+    let client = app(Dependencies::offline().unwrap());
+
+    for id in ["BTC-USD".to_owned(), BITCOIN.to_uppercase()] {
+        let response = get(&client, &format!("/instruments/{id}")).await;
+
+        assert_error(&response, 404, "ROUTE_NOT_FOUND");
+    }
 }
 
 // Every request is one the store would take, so each reaches the offline store, which answers

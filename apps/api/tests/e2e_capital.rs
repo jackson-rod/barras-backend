@@ -522,14 +522,14 @@ async fn an_investment_follows_a_listed_instrument_until_an_update_names_none() 
     assert_eq!(app.investments(&token).await, json!([investment]));
 }
 
-// An instrument of another currency, of another class, that no investment of a bank may follow, or
-// that the catalog does not list, is refused, and nothing is opened or changed.
+// An instrument of another currency, of another class in the same currency, that no investment of a
+// bank may follow, or that the catalog does not list, is refused, and nothing is opened or changed.
 #[tokio::test]
 async fn a_link_that_does_not_hold_answers_instrument_not_linkable_and_changes_nothing() {
     let app = App::start().await;
     let token = app.sign_in(ANA).await;
-    let ether_in_pesos =
-        json!({ "name": "Ether", "class": "crypto", "institution": "binance", "currency": "COP" });
+    let crypto_in_pesos =
+        json!({ "name": "Cripto", "class": "crypto", "institution": "binance", "currency": "COP" });
     let unknown = json!(InstrumentId::generate().to_string());
     let investment = app.post(&token, "/investments", bitcoin()).await;
     let path = format!("/investments/{}", id_of(&investment));
@@ -538,7 +538,12 @@ async fn a_link_that_does_not_hold_answers_instrument_not_linkable_and_changes_n
         (
             "POST",
             "/investments",
-            following(ether_in_pesos, json!(ETH_USD)),
+            following(crypto_in_pesos.clone(), json!(ETH_USD)),
+        ),
+        (
+            "POST",
+            "/investments",
+            following(crypto_in_pesos, json!(ECOPETROL)),
         ),
         ("POST", "/investments", following(fund(), json!(ECOPETROL))),
         (

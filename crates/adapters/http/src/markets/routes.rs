@@ -61,8 +61,8 @@ pub fn markets_routes(use_cases: MarketsUseCases) -> ApiRouter {
     ),
     responses(
         (status = 200, description = "The page", body = SuccessEnvelope<Instruments>),
-        (status = 422, description = "`VALIDATION_FAILED`: `limit` is not 1 to 50, `after` is not an \
-                       instrument's id, `class` is neither `crypto` nor `stocks`, or `q` breaks its rule", body = ErrorEnvelope),
+        (status = 422, description = "`VALIDATION_FAILED`: `limit` is not 1 to 50, `after` is not a \
+                       canonical UUID, `class` is neither `crypto` nor `stocks`, or `q` breaks its rule", body = ErrorEnvelope),
         (status = 503, description = "`MARKETS_UNAVAILABLE`: try again later", body = ErrorEnvelope),
     ),
 )]
