@@ -1,0 +1,4 @@
+{
+  "origin": "Written by hand on 2026-12-21: no exchange, so that any request to the push service fails the test.",
+  "exchanges": []
+}

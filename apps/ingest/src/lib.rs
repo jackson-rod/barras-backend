@@ -18,6 +18,7 @@ mod config;
 mod deletion_mail;
 mod deletion_trail;
 pub mod device_tokens;
+mod notify;
 mod pruning;
 pub mod purge;
 pub mod rates;
@@ -52,6 +53,7 @@ use crate::purge::PurgeAccounts;
 use crate::snapshots::CapitalSnapshots;
 
 pub use config::{DatabaseUrlValue, EmailFromValue, IngestConfig, SmtpUrlValue, SourceUrlValue};
+pub use notify::NotifyConfig;
 
 /// The binary as it names itself in its metrics, on its internal port and to Postgres.
 const SERVICE: ServiceInfo = ServiceInfo {
