@@ -152,6 +152,7 @@ impl Identity {
             tokens: Arc::clone(&tokens),
             id_tokens,
             hmac_key: HmacKey::parse(&keys.hmac_key).unwrap(),
+            retention_key: HmacKey::parse(&keys.retention_key).unwrap(),
             relying_party: RelyingParty::new(RELYING_PARTY, &[ORIGIN.to_owned()], &[]).unwrap(),
         };
         let metrics = Metrics::new(ServiceInfo {
@@ -1793,6 +1794,7 @@ async fn the_binary_mails_a_code_and_then_the_new_passkey_and_logs_neither() {
         .env("API_VALKEY_URL", valkey.url())
         .env("API_ACCESS_TOKEN_KEYS", &keys.access_token_keys)
         .env("API_HMAC_KEY", &keys.hmac_key)
+        .env("API_RETENTION_KEY", &keys.retention_key)
         .env("API_SMTP_URL", mailpit.smtp_url())
         .env("API_PASSKEY_RP_ID", RELYING_PARTY)
         .env("API_PASSKEY_ORIGINS", ORIGIN)
@@ -1883,6 +1885,7 @@ async fn the_binary_fetches_both_key_sets_and_signs_a_token_of_each_provider_in(
         .env("API_VALKEY_URL", valkey.url())
         .env("API_ACCESS_TOKEN_KEYS", &keys.access_token_keys)
         .env("API_HMAC_KEY", &keys.hmac_key)
+        .env("API_RETENTION_KEY", &keys.retention_key)
         .env(
             "API_SMTP_URL",
             format!("smtp://127.0.0.1:{}", closed_port()),

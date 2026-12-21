@@ -1,4 +1,5 @@
-//! The `data` of `GET /me` and `POST /me/consent`, and the `user` of a sign-in.
+//! The `data` of `GET /me`, `POST /me/consent` and `DELETE /me/deletion`, and the `user` of a
+//! sign-in.
 
 use barras_identity::domain::sign_in;
 use barras_kernel as kernel;
@@ -38,6 +39,9 @@ pub(crate) struct Me {
     /// The user's phone number, in the shape of E.164; `null` unless they gave one.
     #[schema(pattern = r"^\+[1-9][0-9]{6,14}$")]
     phone: Option<String>,
+    /// When the deletion the user asked for is due; `null` while none is pending.
+    #[schema(value_type = Option<String>, format = DateTime)]
+    deletion_due_at: Option<Timestamp>,
 }
 
 /// The user's role.
@@ -85,6 +89,7 @@ impl From<sign_in::Me> for Me {
             created_at: me.created_at.into(),
             name: me.name.map(|name| name.as_str().to_owned()),
             phone: me.phone.map(|phone| phone.as_str().to_owned()),
+            deletion_due_at: me.deletion_due_at.map(Timestamp::from),
         }
     }
 }

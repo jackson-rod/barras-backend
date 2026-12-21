@@ -1,11 +1,12 @@
 use std::net::Ipv4Addr;
 
 use barras_identity::application::{
-    AcceptConsentInput, RegisterPasskeyInput, RemovePasskeyInput, RequestEmailCodeInput,
-    SignInWithPasskeyInput, SignInWithProviderInput, StartPasskeyRegistrationInput,
-    VerifyEmailCodeInput,
+    AcceptConsentInput, RegisterPasskeyInput, RemovePasskeyInput, RequestDeletionInput,
+    RequestEmailCodeInput, SignInWithPasskeyInput, SignInWithProviderInput,
+    StartPasskeyRegistrationInput, VerifyEmailCodeInput,
 };
 use barras_identity::domain::ceremony::CeremonyKind;
+use barras_identity::domain::deletion::DeletionTiming;
 use barras_identity::domain::id_token::IdToken;
 use barras_identity::domain::provider::Provider;
 use barras_identity::testing::{FakeSecurityEvents, credential, unnamed};
@@ -111,6 +112,16 @@ async fn offline_the_stores_answer_that_identity_is_unavailable() {
                 passkey: PasskeyId::generate(),
             })
             .await,
+        use_cases
+            .request_deletion
+            .execute(RequestDeletionInput {
+                asker,
+                signed_in_at: Some(OffsetDateTime::now_utc()),
+                timing: DeletionTiming::In30Days,
+            })
+            .await
+            .map(drop),
+        use_cases.cancel_deletion.execute(asker).await.map(drop),
     ];
 
     for failure in failures {
@@ -397,6 +408,26 @@ async fn offline_each_port_refuses_by_its_kind_of_failure() {
             .set_details(UserId::generate(), &PersonName::parse("Ana").unwrap(), None)
             .await
             .unwrap_err(),
+        DeletionStore::request(
+            &unwired,
+            asker,
+            RetentionDigest::from_bytes([0; 32]),
+            now,
+            now,
+            SessionLifetimes::STANDARD,
+        )
+        .await
+        .map(drop)
+        .unwrap_err(),
+        DeletionStore::cancel(&unwired, asker, now, SessionLifetimes::STANDARD)
+            .await
+            .map(drop)
+            .unwrap_err(),
+        unwired
+            .retained(&RetentionDigest::from_bytes([0; 32]))
+            .await
+            .map(drop)
+            .unwrap_err(),
         SecretSource::code(&unwired).map(drop).unwrap_err(),
         unwired.refresh_token().map(drop).unwrap_err(),
         SecretSource::nonce(&unwired).map(drop).unwrap_err(),
@@ -424,4 +455,9 @@ async fn offline_each_port_refuses_by_its_kind_of_failure() {
     for error in stores {
         assert_eq!(error.code(), "IDENTITY_UNAVAILABLE");
     }
+    // Never kept: the store that would keep it refuses first.
+    assert_eq!(
+        RetentionDigester::address(&unwired, &email()),
+        RetentionDigest::from_bytes([0; 32])
+    );
 }

@@ -12,24 +12,29 @@ use std::net::IpAddr;
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use barras_adapter_crypto::{AccessTokens, HmacKey, IdTokens, Passkeys, RelyingParty, RingSecrets};
+use barras_adapter_crypto::{
+    AccessTokens, HmacKey, IdTokens, Passkeys, RelyingParty, RetentionDigests, RingSecrets,
+};
 use barras_adapter_http::IdentityUseCases;
 use barras_adapter_postgres::{
-    AccountRepository, ConsentRepository, PasskeyRepository, Pools, SessionRepository,
+    AccountRepository, ConsentRepository, DeletionRepository, PasskeyRepository, Pools,
+    SessionRepository,
 };
 use barras_adapter_redis::{InvalidScope, Valkey, ValkeySignInLimits};
 use barras_identity::application::{
-    AcceptConsent, CloseOtherSessions, CloseSession, GetConsent, GetMe, IssueNonce, ListConsents,
-    ListPasskeys, ListSessions, RefreshSession, RegisterPasskey, RemovePasskey, RequestEmailCode,
-    SetAccountDetails, SignInWithPasskey, SignInWithProvider, SignOut, StartPasskeyRegistration,
-    StartPasskeySignIn, VerifyEmailCode,
+    AcceptConsent, CancelDeletion, CloseOtherSessions, CloseSession, GetConsent, GetMe, IssueNonce,
+    ListConsents, ListPasskeys, ListSessions, RefreshSession, RegisterPasskey, RemovePasskey,
+    RequestDeletion, RequestEmailCode, SetAccountDetails, SignInWithPasskey, SignInWithProvider,
+    SignOut, StartPasskeyRegistration, StartPasskeySignIn, VerifyEmailCode,
 };
 use barras_identity::domain::account::Account;
 use barras_identity::domain::ceremony::{Ceremony, CeremonyId, PasskeyState};
 use barras_identity::domain::code::{Code, Guesses};
 use barras_identity::domain::consent::{AcceptedConsent, Consent, ConsentVersion};
 use barras_identity::domain::device_name::DeviceName;
-use barras_identity::domain::digests::{AddressDigest, CodeDigest, NonceDigest, TokenHash};
+use barras_identity::domain::digests::{
+    AddressDigest, CodeDigest, NonceDigest, RetentionDigest, TokenHash,
+};
 use barras_identity::domain::email_address::EmailAddress;
 use barras_identity::domain::errors::IdentityError;
 use barras_identity::domain::id_token::IdToken;
@@ -45,9 +50,9 @@ use barras_identity::domain::session::{Asker, LiveSession, NewSession, SessionLi
 use barras_identity::domain::sign_in::IssuedToken;
 use barras_identity::ports::{
     AccessTokenIssuer, AccountStore, Attempt, CeremonyStore, CodeChallenges, ConsentCatalog,
-    DeletionTrail, Digester, IdTokenVerifier, IdentityMailer, NonceStore, PasskeyCheck,
-    PasskeyStore, PasskeyVerifier, QueuePlace, Refreshed, SecretSource, SecurityEvents,
-    SessionStore, SignInLimits, SignedUpOrIn,
+    DeletionStore, DeletionTrail, Digester, IdTokenVerifier, IdentityMailer, NonceStore,
+    PasskeyCheck, PasskeyStore, PasskeyVerifier, QueuePlace, Refreshed, Requested, RetainedProof,
+    RetentionDigester, SecretSource, SecurityEvents, SessionStore, SignInLimits, SignedUpOrIn,
 };
 use barras_kernel::{
     Clock, Entitlements, PersonName, PhoneNumber, Role, SessionId, SystemClock, UserId,
@@ -72,6 +77,8 @@ pub struct IdentityPorts {
     ceremonies: Arc<dyn CeremonyStore>,
     passkeys: Arc<dyn PasskeyStore>,
     passkey_verifier: Arc<dyn PasskeyVerifier>,
+    deletions: Arc<dyn DeletionStore>,
+    retention: Arc<dyn RetentionDigester>,
     deletion_trail: Arc<dyn DeletionTrail>,
     security_events: Arc<dyn SecurityEvents>,
     clock: Arc<dyn Clock>,
@@ -85,6 +92,8 @@ pub struct IdentityCrypto {
     pub id_tokens: Arc<IdTokens>,
     /// The key of the digests of the addresses, the codes, the refresh tokens and the nonces.
     pub hmac_key: HmacKey,
+    /// The key of the digests kept of a deleted account's address (BAR-112 plan S9).
+    pub retention_key: HmacKey,
     /// The relying party whose passkeys are verified.
     pub relying_party: RelyingParty,
 }
@@ -121,6 +130,8 @@ impl IdentityPorts {
             ceremonies: Arc::new(valkey.ceremonies()),
             passkeys: Arc::new(PasskeyRepository::new(pools)),
             passkey_verifier: Arc::new(Passkeys::new(crypto.relying_party)),
+            deletions: Arc::new(DeletionRepository::new(pools)),
+            retention: Arc::new(RetentionDigests::new(crypto.retention_key)),
             deletion_trail: Arc::new(LoggedDeletions),
             security_events,
             clock,
@@ -147,7 +158,9 @@ impl IdentityPorts {
             mailer: Arc::clone(&unwired) as Arc<dyn IdentityMailer>,
             ceremonies: Arc::clone(&unwired) as Arc<dyn CeremonyStore>,
             passkeys: Arc::clone(&unwired) as Arc<dyn PasskeyStore>,
-            passkey_verifier: unwired,
+            passkey_verifier: Arc::clone(&unwired) as Arc<dyn PasskeyVerifier>,
+            deletions: Arc::clone(&unwired) as Arc<dyn DeletionStore>,
+            retention: unwired,
             deletion_trail: Arc::new(LoggedDeletions),
             security_events,
             clock: Arc::new(SystemClock),
@@ -261,6 +274,19 @@ impl IdentityPorts {
             },
             remove_passkey: RemovePasskey {
                 passkeys: Arc::clone(&self.passkeys),
+                trail: Arc::clone(&self.deletion_trail),
+                clock: Arc::clone(&self.clock),
+            },
+            request_deletion: RequestDeletion {
+                accounts: Arc::clone(&self.accounts),
+                retention: self.retention,
+                deletions: Arc::clone(&self.deletions),
+                trail: Arc::clone(&self.deletion_trail),
+                clock: Arc::clone(&self.clock),
+            },
+            cancel_deletion: CancelDeletion {
+                deletions: self.deletions,
+                accounts: Arc::clone(&self.accounts),
                 trail: self.deletion_trail,
                 clock: Arc::clone(&self.clock),
             },
@@ -292,8 +318,9 @@ impl IdentityPorts {
 /// Every port of an app that serves nothing. The stores answer `IDENTITY_UNAVAILABLE`, as
 /// Postgres down would, and the passkeys' verifier too, as one without a relying party; the
 /// challenges, the nonces, the ceremonies, the limits and the queue `SIGN_IN_UNAVAILABLE`, as
-/// Valkey down or a full queue would, and the ID tokens too, as a key set not loaded yet would. Its digests are never kept: each use case that digests then calls
-/// a port that refuses.
+/// Valkey down or a full queue would, and the ID tokens too, as a key set not loaded yet would;
+/// the deletions `IDENTITY_UNAVAILABLE` too. Its digests, the retention digest included, are
+/// never kept: each use case that digests then calls a port that refuses.
 #[derive(Debug)]
 struct Unwired;
 
@@ -631,6 +658,42 @@ impl AccessTokenIssuer for Unwired {
 impl IdentityMailer for Unwired {
     fn reserve(&self) -> Result<Box<dyn QueuePlace>, IdentityError> {
         Err(sign_in_unavailable())
+    }
+}
+
+#[async_trait]
+impl DeletionStore for Unwired {
+    async fn request(
+        &self,
+        _asker: Asker,
+        _digest: RetentionDigest,
+        _due_at: OffsetDateTime,
+        _now: OffsetDateTime,
+        _lifetimes: SessionLifetimes,
+    ) -> Result<Requested, IdentityError> {
+        Err(store_unavailable())
+    }
+
+    async fn cancel(
+        &self,
+        _asker: Asker,
+        _now: OffsetDateTime,
+        _lifetimes: SessionLifetimes,
+    ) -> Result<bool, IdentityError> {
+        Err(store_unavailable())
+    }
+
+    async fn retained(
+        &self,
+        _digest: &RetentionDigest,
+    ) -> Result<Vec<RetainedProof>, IdentityError> {
+        Err(store_unavailable())
+    }
+}
+
+impl RetentionDigester for Unwired {
+    fn address(&self, _address: &EmailAddress) -> RetentionDigest {
+        RetentionDigest::from_bytes([0; 32])
     }
 }
 

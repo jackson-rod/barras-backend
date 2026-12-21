@@ -247,6 +247,7 @@ pub async fn run(config: ApiConfig) -> Result<(), RunError> {
         tokens: Arc::clone(&tokens),
         id_tokens: Arc::clone(&id_tokens),
         hmac_key: config.hmac_key.into_exposed().into_inner(),
+        retention_key: config.retention_key.into_exposed().into_inner(),
         relying_party: config.relying_party,
     };
     let identity = IdentityPorts::wire(

@@ -64,9 +64,12 @@ mod tests {
         let asked = fakes.asker("ana@example.com").await;
         ask(&fakes, asked).await;
         let ana = fakes.asker("ana@example.com").await;
-        let me = fakes.get_me().execute(ana.user).await.unwrap();
-        let account = fakes.database.me(ana.user).await.unwrap();
-        assert!(account.deletion_due_at.is_some(), "pending");
+        let pending = fakes.get_me().execute(ana.user).await.unwrap();
+        assert!(pending.deletion_due_at.is_some(), "pending");
+        let me = Me {
+            deletion_due_at: None,
+            ..pending
+        };
 
         assert_eq!(cancel(&fakes, ana).await, Ok(me.clone()));
         assert_eq!(fakes.database.pending_deletion(ana.user), None);

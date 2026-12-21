@@ -100,6 +100,7 @@ impl App {
                 Arc::new(NoRefresher),
             )),
             hmac_key: HmacKey::parse(&keys.hmac_key).unwrap(),
+            retention_key: HmacKey::parse(&keys.retention_key).unwrap(),
             relying_party: RelyingParty::new("localhost", &["https://localhost".to_owned()], &[])
                 .unwrap(),
         };

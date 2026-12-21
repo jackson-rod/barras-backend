@@ -39,6 +39,7 @@ impl Account {
             created_at: self.created_at,
             name: self.name,
             phone: self.phone,
+            deletion_due_at: self.deletion_due_at,
         }
     }
 }
@@ -58,7 +59,7 @@ mod tests {
             created_at: OffsetDateTime::UNIX_EPOCH,
             name: Some(PersonName::parse("Ana").unwrap()),
             phone: Some(PhoneNumber::parse("+573001234567").unwrap()),
-            deletion_due_at: None,
+            deletion_due_at: Some(OffsetDateTime::UNIX_EPOCH),
         };
 
         let me = account.clone().me();
@@ -72,5 +73,6 @@ mod tests {
         assert_eq!(me.created_at, account.created_at);
         assert_eq!(me.name, account.name);
         assert_eq!(me.phone, account.phone);
+        assert_eq!(me.deletion_due_at, account.deletion_due_at);
     }
 }

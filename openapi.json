@@ -102,6 +102,25 @@
         ],
         "type": "object"
       },
+      "AccountDeletion": {
+        "description": "The deletion pending: when it is due, and whether the person still has to unlink Apple in\ntheir Apple ID's settings.",
+        "properties": {
+          "appleLinked": {
+            "description": "Whether the person signs in with Apple: the app then leads them to Apple's page on removing\nan app.",
+            "type": "boolean"
+          },
+          "dueAt": {
+            "description": "The earliest time the account is deleted; it moves later only by the time the warning takes\nto leave.",
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "dueAt",
+          "appleLinked"
+        ],
+        "type": "object"
+      },
       "AccountUpdate": {
         "additionalProperties": false,
         "description": "An account's new name, institution and balance. Its kind and its currency never change.",
@@ -572,6 +591,26 @@
         ],
         "type": "object"
       },
+      "DeletionRequest": {
+        "description": "When the person wants their account deleted.",
+        "properties": {
+          "timing": {
+            "$ref": "#/components/schemas/DeletionTiming"
+          }
+        },
+        "required": [
+          "timing"
+        ],
+        "type": "object"
+      },
+      "DeletionTiming": {
+        "description": "`in_30_days`, which the app offers first, or `in_24_hours`, for who does not want to wait.",
+        "enum": [
+          "in_30_days",
+          "in_24_hours"
+        ],
+        "type": "string"
+      },
       "ErrorDetail": {
         "description": "What failed: the stable code to choose a text by and, on a validation failure only, the\nmessages for each field path.",
         "properties": {
@@ -902,6 +941,14 @@
           "createdAt": {
             "format": "date-time",
             "type": "string"
+          },
+          "deletionDueAt": {
+            "description": "When the deletion the user asked for is due; `null` while none is pending.",
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "email": {
             "format": "email",
@@ -2356,6 +2403,48 @@
         ],
         "type": "object"
       },
+      "SuccessEnvelope_AccountDeletion": {
+        "description": "The body of every successful response. `success` is always true and `code` is always the\nHTTP status of the response.",
+        "properties": {
+          "code": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "data": {
+            "description": "The deletion pending: when it is due, and whether the person still has to unlink Apple in\ntheir Apple ID's settings.",
+            "properties": {
+              "appleLinked": {
+                "description": "Whether the person signs in with Apple: the app then leads them to Apple's page on removing\nan app.",
+                "type": "boolean"
+              },
+              "dueAt": {
+                "description": "The earliest time the account is deleted; it moves later only by the time the warning takes\nto leave.",
+                "format": "date-time",
+                "type": "string"
+              }
+            },
+            "required": [
+              "dueAt",
+              "appleLinked"
+            ],
+            "type": "object"
+          },
+          "message": {
+            "type": "string"
+          },
+          "success": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "success",
+          "message",
+          "data",
+          "code"
+        ],
+        "type": "object"
+      },
       "SuccessEnvelope_Accounts": {
         "description": "The body of every successful response. `success` is always true and `code` is always the\nHTTP status of the response.",
         "properties": {
@@ -2797,6 +2886,14 @@
               "createdAt": {
                 "format": "date-time",
                 "type": "string"
+              },
+              "deletionDueAt": {
+                "description": "When the deletion the user asked for is due; `null` while none is pending.",
+                "format": "date-time",
+                "type": [
+                  "string",
+                  "null"
+                ]
               },
               "email": {
                 "format": "email",
@@ -5902,6 +5999,148 @@
           "UNAUTHENTICATED"
         ],
         "x-permission": "account:read",
+        "x-plan-feature": "none"
+      }
+    },
+    "/api/v1/me/deletion": {
+      "delete": {
+        "description": "It answers the account with `deletionDueAt` at `null`, the same when no deletion was pending.\nThe session that asks must not have ended.",
+        "operationId": "cancel_deletion",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuccessEnvelope_Me"
+                }
+              }
+            },
+            "description": "The user, with no deletion pending"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`SESSION_ENDED`: the session that asks has ended, or the account is gone; `UNAUTHENTICATED` or `TOKEN_EXPIRED`: the access token is missing, not valid or expired"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The user's role or plan does not allow this"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`IDENTITY_UNAVAILABLE`: try again later"
+          }
+        },
+        "summary": "Keeps the signed-in person's account: cancels the deletion pending.",
+        "tags": [
+          "identity"
+        ],
+        "x-error-codes": [
+          "IDENTITY_UNAVAILABLE",
+          "PERMISSION_DENIED",
+          "SESSION_ENDED",
+          "TOKEN_EXPIRED",
+          "UNAUTHENTICATED"
+        ],
+        "x-permission": "account:write",
+        "x-plan-feature": "none"
+      },
+      "post": {
+        "description": "Every session of the person ends, the one that asks included, and an email warns them; nothing\nelse is deleted until the time is due. A second request replaces the first. The session that\nasks must have started within the last 10 minutes, and must not have ended.",
+        "operationId": "request_deletion",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DeletionRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuccessEnvelope_AccountDeletion"
+                }
+              }
+            },
+            "description": "The deletion pending"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`SESSION_ENDED`: the session that asks has ended, or the account is gone; `UNAUTHENTICATED` or `TOKEN_EXPIRED`: the access token is missing, not valid or expired"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`RECENT_SIGN_IN_REQUIRED`: the session started more than 10 minutes ago; `PERMISSION_DENIED`: the user's role does not allow this"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`VALIDATION_FAILED`: the timing is missing or not one of the accepted values"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`IDENTITY_UNAVAILABLE`: try again later"
+          }
+        },
+        "summary": "Asks for the deletion of the signed-in person's account, 30 days or 24 hours later.",
+        "tags": [
+          "identity"
+        ],
+        "x-error-codes": [
+          "IDENTITY_UNAVAILABLE",
+          "PERMISSION_DENIED",
+          "RECENT_SIGN_IN_REQUIRED",
+          "SESSION_ENDED",
+          "TOKEN_EXPIRED",
+          "UNAUTHENTICATED",
+          "VALIDATION_FAILED"
+        ],
+        "x-permission": "account:write",
         "x-plan-feature": "none"
       }
     },
