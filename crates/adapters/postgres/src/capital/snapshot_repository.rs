@@ -37,6 +37,12 @@ impl SnapshotStore for CapitalSnapshotRepository {
     ) -> Result<SnapshotBatch, CapitalError> {
         // The nil id is below every person's, so the first batch starts after it.
         let after = after.map_or(Uuid::nil(), |person| person.as_uuid());
+        // `people` takes each person `FOR KEY SHARE`, the lock a snapshot's foreign key takes,
+        // only earlier, so that a deletion cannot land between the read and the write (BAR-97
+        // spec §3.11; BAR-112 plan R5). A purge that holds a person `FOR UPDATE` makes the batch wait and then pass
+        // over them, gone, with no row written and no foreign key broken; a purge that comes while
+        // the batch holds them passes over them, and its next run deletes them with their rows.
+        // The lock blocks no other write to a person: only a deletion or a change of their id.
         // `due` is who has no row of the day yet: a person's day is written once, so a class they
         // open after the first run joins the next day, not half of this one. `judged` is one person
         // at a time: a sum of 10^18 or more, which `amount` cannot hold, keeps all their sums out,
@@ -45,7 +51,7 @@ impl SnapshotStore for CapitalSnapshotRepository {
         // day empty, and the second adds at most a class or currency opened between the two.
         let batch = sqlx::query!(
             r#"WITH people AS MATERIALIZED (
-                   SELECT id FROM barras.users WHERE id > $1 ORDER BY id LIMIT 1000
+                   SELECT id FROM barras.users WHERE id > $1 ORDER BY id LIMIT 1000 FOR KEY SHARE
                ), due AS (
                    SELECT id FROM people
                    WHERE NOT EXISTS (

@@ -5,7 +5,7 @@
 //! of them from a live one; the passkeys, registered from a live session up to their limit and
 //! signed in with; the deletion of an account, asked for, made again, cancelled and kept, and the
 //! job's reads, its warning and its purge of a person whole; each step whole, under two callers at
-//! once too; every failure the one code of an outage; and the use cases
+//! once too, a purge and the capital snapshots' batch among them; every failure the one code of an outage; and the use cases
 //! run over the repositories, from a code sent to a session signed out.
 #![allow(clippy::unwrap_used, clippy::expect_used)] // an integration test: a step that fails must fail the test
 
@@ -14,9 +14,10 @@ use std::path::Path;
 use std::sync::Arc;
 
 use barras_adapter_postgres::{
-    AccountRepository, ConsentRepository, DatabaseUrl, DeletionRepository, PasskeyRepository,
-    Pools, SessionRepository, migrate, seed,
+    AccountRepository, CapitalSnapshotRepository, ConsentRepository, DatabaseUrl,
+    DeletionRepository, PasskeyRepository, Pools, SessionRepository, migrate, seed,
 };
+use barras_capital::ports::{SnapshotBatch, SnapshotStore};
 use barras_identity::application::{
     AcceptConsent, AcceptConsentInput, GetMe, RefreshSession, RequestEmailCode,
     RequestEmailCodeInput, SignOut, VerifyEmailCode, VerifyEmailCodeInput,
@@ -45,7 +46,8 @@ use barras_identity::testing::{Fakes, PEER, unnamed};
 use barras_kernel::{AppError, PersonName, PhoneNumber, Role, SessionId, UserId};
 use barras_testkit::{PostgresContainer, closed_port};
 use sqlx::{Connection, PgConnection};
-use time::{Duration, OffsetDateTime};
+use time::macros::date;
+use time::{Date, Duration, OffsetDateTime};
 use uuid::Uuid;
 
 const LIFETIMES: SessionLifetimes = SessionLifetimes::STANDARD;
@@ -163,6 +165,7 @@ struct Identity {
     consents: ConsentRepository,
     passkeys: PasskeyRepository,
     deletions: DeletionRepository,
+    snapshots: CapitalSnapshotRepository,
 }
 
 impl Identity {
@@ -177,6 +180,7 @@ impl Identity {
             consents: ConsentRepository::new(&pools),
             passkeys: PasskeyRepository::new(&pools),
             deletions: DeletionRepository::new(&pools),
+            snapshots: CapitalSnapshotRepository::new(&pools),
             container,
         }
     }
@@ -3577,6 +3581,116 @@ async fn of_a_cancel_and_a_purge_at_once_the_purge_first_deletes_the_person_whol
     assert_eq!(identity.rows_of(ana.user).await, [0; 12]);
     let completed = vec![(ana.user.as_uuid(), Some(due(30)))];
     assert_eq!(identity.deletion_rows().await, completed);
+}
+
+/// The day after the one `everywhere` writes a snapshot of, so that a batch finds everyone due.
+const SNAPSHOT_DAY: Date = date!(2026 - 12 - 19);
+
+#[tokio::test]
+async fn of_a_snapshot_batch_and_a_purge_at_once_the_purge_first_leaves_the_person_out() {
+    let identity = Identity::start().await;
+    identity.publish_draft_2().await;
+    let ana = identity.everywhere("ana@example.com", 1).await;
+    let bob = identity.everywhere("bob@example.com", 11).await;
+    identity.request(ana, due(30), at(60)).await.unwrap();
+    let mut holder = identity.connect().await;
+    let mut held = holder.begin().await.unwrap();
+    identity.hold_the_deletion(&mut held, ana.user).await;
+
+    // The purge holds the person and waits on the deletion; the batch waits on the person.
+    let both = async {
+        tokio::join!(identity.deletions.purge(ana.user, due(30)), async {
+            identity.wait_for_a_lock().await;
+            let batch = identity.snapshots.record(SNAPSHOT_DAY, None);
+            let release = async {
+                identity.wait_for_locks(2).await;
+                held.rollback().await.unwrap();
+            };
+            tokio::join!(batch, release).0
+        })
+    };
+    let (purge, batch) = tokio::time::timeout(std::time::Duration::from_secs(20), both)
+        .await
+        .expect("neither waits without end");
+
+    let address = email("ana@example.com");
+    assert_eq!(
+        purge.unwrap(),
+        Purge::Deleted {
+            address,
+            warned: false
+        }
+    );
+    // Bob's account in `bank` and his investment in `crypto`, both in COP.
+    let written = SnapshotBatch {
+        last: Some(bob.user),
+        rows: 2,
+        left_out: 0,
+    };
+    assert_eq!(batch.unwrap(), written);
+    assert_eq!(identity.rows_of(ana.user).await, [0; 12]);
+}
+
+#[tokio::test]
+async fn of_a_snapshot_batch_and_a_purge_at_once_the_batch_first_keeps_the_person_for_the_next_purge()
+ {
+    let identity = Identity::start().await;
+    identity.publish_draft_2().await;
+    let mut people = [
+        (
+            identity.everywhere("ana@example.com", 1).await,
+            "ana@example.com",
+        ),
+        (
+            identity.everywhere("bob@example.com", 11).await,
+            "bob@example.com",
+        ),
+    ];
+    people.sort_by_key(|(asker, _)| asker.user.as_uuid());
+    let [(first, address), (second, _)] = people;
+    identity.request(first, due(30), at(60)).await.unwrap();
+    let mut holder = identity.connect().await;
+    let mut held = holder.begin().await.unwrap();
+    sqlx::query("SELECT id FROM barras.users WHERE id = $1 FOR UPDATE")
+        .bind(second.user.as_uuid())
+        .execute(&mut *held)
+        .await
+        .unwrap();
+
+    // The batch holds the first person and waits on the second; the purge passes the first.
+    let both = async {
+        tokio::join!(identity.snapshots.record(SNAPSHOT_DAY, None), async {
+            identity.wait_for_a_lock().await;
+            let purge = identity.deletions.purge(first.user, due(30)).await;
+            held.rollback().await.unwrap();
+            purge
+        })
+    };
+    let (batch, purge) = tokio::time::timeout(std::time::Duration::from_secs(20), both)
+        .await
+        .expect("neither waits without end");
+
+    assert_eq!(purge.unwrap(), Purge::Passed);
+    let written = SnapshotBatch {
+        last: Some(second.user),
+        rows: 4,
+        left_out: 0,
+    };
+    assert_eq!(batch.unwrap(), written);
+    let second_s_rows = identity.rows_of(second.user).await;
+    // The day `everywhere` wrote and the batch's two.
+    assert_eq!(second_s_rows[11], 3);
+    let purge = identity.deletions.purge(first.user, due(30)).await.unwrap();
+    let address = email(address);
+    assert_eq!(
+        purge,
+        Purge::Deleted {
+            address,
+            warned: false
+        }
+    );
+    assert_eq!(identity.rows_of(first.user).await, [0; 12]);
+    assert_eq!(identity.rows_of(second.user).await, second_s_rows);
 }
 
 #[tokio::test]

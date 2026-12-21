@@ -1,0 +1,179 @@
+//! The deletion of the largest person (BAR-112 plan S7): one person at every limit among 10,000
+//! others, filled with SQL in a Postgres of the test's own, then `purge` timed on them.
+#![allow(clippy::unwrap_used, clippy::expect_used)] // an integration test: a step that fails must fail the test
+
+use std::num::NonZeroU32;
+use std::time::{Duration, Instant};
+
+use barras_adapter_postgres::{DatabaseUrl, DeletionRepository, Pools, migrate};
+use barras_identity::domain::email_address::EmailAddress;
+use barras_identity::ports::{Purge, PurgeStore};
+use barras_kernel::UserId;
+use barras_testkit::PostgresContainer;
+use sqlx::{Connection, PgConnection};
+use time::OffsetDateTime;
+
+/// The largest person, `$1`, in every table of the deletion's path: the largest person of the
+/// load test of Home (50 accounts, 50 investments of 50 movements each, 400 days of snapshots in
+/// three classes and four currencies), three identities, the consent, settings and a financial
+/// profile, 5 passkeys, and 50 sessions, each a month of rotations every 15 minutes: 3,000 refresh
+/// tokens, each replaced by the next. Last, their deletion, warned and due a day ago.
+const LARGEST: [&str; 13] = [
+    "INSERT INTO barras.users (id, email, role, created_at) \
+     VALUES ($1, 'largest@example.com', 'trader', now() - interval '1 year')",
+    "INSERT INTO barras.user_identities (provider, subject, user_id, email, created_at) \
+     SELECT provider, subject, $1, 'largest@example.com', now() - interval '1 year' \
+     FROM (VALUES ('email', 'largest@example.com'), ('apple', '001.largest'), \
+                  ('google', '1000000000')) AS identity (provider, subject)",
+    "INSERT INTO barras.user_consents (user_id, consent_version_id, accepted_at) \
+     SELECT $1, id, now() - interval '1 year' FROM barras.consent_versions",
+    "INSERT INTO barras.user_settings (user_id, created_at, updated_at) VALUES ($1, now(), now())",
+    "INSERT INTO barras.financial_profiles (user_id, created_at, updated_at) \
+     VALUES ($1, now(), now())",
+    "INSERT INTO barras.accounts \
+         (id, user_id, name, kind, currency, balance, created_at, updated_at) \
+     SELECT uuidv7(), $1, 'Cuenta ' || n, 'cash', (ARRAY['COP', 'USD', 'EUR', 'VES'])[1 + n % 4], \
+            n * 1000, now(), now() \
+     FROM generate_series(1, 50) AS n",
+    "INSERT INTO barras.investments \
+         (id, user_id, name, class, institution, currency, quantity, value, created_at, \
+          updated_at) \
+     SELECT uuidv7(), $1, 'Inversión ' || n, (ARRAY['crypto', 'stocks', 'bank'])[1 + n % 3], \
+            'other', (ARRAY['COP', 'USD', 'EUR', 'VES'])[1 + n % 4], 50, 500, now(), now() \
+     FROM generate_series(1, 50) AS n",
+    "INSERT INTO barras.investment_movements \
+         (id, investment_id, user_id, kind, occurred_at, quantity, unit_price, created_at) \
+     SELECT uuidv7(), investment.id, $1, 'buy', now() - n * interval '1 day', 1, 10, now() \
+     FROM barras.investments AS investment CROSS JOIN generate_series(1, 50) AS n \
+     WHERE investment.user_id = $1",
+    "INSERT INTO barras.capital_snapshots (user_id, day, class, currency, amount) \
+     SELECT $1, current_date - n, class, currency, 1000 \
+     FROM generate_series(1, 400) AS n, \
+          unnest(ARRAY['crypto', 'stocks', 'bank']) AS class, \
+          unnest(ARRAY['COP', 'USD', 'EUR', 'VES']) AS currency",
+    "INSERT INTO barras.passkeys (id, user_id, credential_id, record, created_at) \
+     SELECT uuidv7(), $1, sha256(convert_to('passkey ' || n, 'UTF8')), '{}', now() \
+     FROM generate_series(1, 5) AS n",
+    "INSERT INTO barras.sessions (id, user_id, created_at, last_used_at) \
+     SELECT uuidv7(), $1, now() - interval '3000 minutes' * 15, now() \
+     FROM generate_series(1, 50)",
+    // Each token is replaced by the next of its session, the last by none, as a refresh writes
+    // them: a chain never leaves its session, so that the cascade deletes it whole.
+    "INSERT INTO barras.refresh_tokens (sha256, session_id, created_at, replaced_at, replaced_by) \
+     SELECT sha256(convert_to(session.id || ' ' || n, 'UTF8')), session.id, \
+            now() - (3000 - n) * interval '15 minutes', \
+            CASE WHEN n < 3000 THEN now() - (2999 - n) * interval '15 minutes' END, \
+            CASE WHEN n < 3000 THEN sha256(convert_to(session.id || ' ' || n + 1, 'UTF8')) END \
+     FROM barras.sessions AS session CROSS JOIN generate_series(1, 3000) AS n \
+     WHERE session.user_id = $1",
+    "INSERT INTO barras.account_deletions \
+         (id, user_id, address_digest, requested_at, due_at, warned_at) \
+     VALUES (uuidv7(), $1, sha256('largest'), now() - interval '40 days', now() - interval '1 day', \
+             now() - interval '2 days')",
+];
+
+/// 10,000 other people, each with an account, an investment and a session.
+const OTHERS: &str = "WITH other AS ( \
+         INSERT INTO barras.users (id, email, role, created_at) \
+         SELECT uuidv7(), 'person' || n || '@example.com', 'trader', now() \
+         FROM generate_series(1, 10000) AS n \
+         RETURNING id \
+     ), accounts AS ( \
+         INSERT INTO barras.accounts \
+             (id, user_id, name, kind, currency, balance, created_at, updated_at) \
+         SELECT uuidv7(), id, 'Ahorros', 'cash', 'COP', 1000, now(), now() FROM other \
+     ), investments AS ( \
+         INSERT INTO barras.investments \
+             (id, user_id, name, class, institution, currency, quantity, value, created_at, \
+              updated_at) \
+         SELECT uuidv7(), id, 'Inversión', 'crypto', 'binance', 'COP', 1, 100, now(), now() \
+         FROM other \
+     ) \
+     INSERT INTO barras.sessions (id, user_id, created_at, last_used_at) \
+     SELECT uuidv7(), id, now(), now() FROM other";
+
+/// How many rows each table of the deletion's path holds, of everyone.
+const ROWS: [&str; 12] = [
+    "SELECT count(*) FROM barras.users",
+    "SELECT count(*) FROM barras.user_identities",
+    "SELECT count(*) FROM barras.sessions",
+    "SELECT count(*) FROM barras.refresh_tokens",
+    "SELECT count(*) FROM barras.user_consents",
+    "SELECT count(*) FROM barras.passkeys",
+    "SELECT count(*) FROM barras.user_settings",
+    "SELECT count(*) FROM barras.financial_profiles",
+    "SELECT count(*) FROM barras.accounts",
+    "SELECT count(*) FROM barras.investments",
+    "SELECT count(*) FROM barras.investment_movements",
+    "SELECT count(*) FROM barras.capital_snapshots",
+];
+
+async fn rows(connection: &mut PgConnection) -> Vec<i64> {
+    let mut counts = Vec::new();
+    for sql in ROWS {
+        let count: i64 = sqlx::query_scalar(sql)
+            .fetch_one(&mut *connection)
+            .await
+            .unwrap();
+        counts.push(count);
+    }
+    counts
+}
+
+#[tokio::test]
+async fn the_largest_person_is_purged_whole_within_5_seconds() {
+    let container = PostgresContainer::start().await;
+    let url = DatabaseUrl::parse(container.url()).unwrap();
+    migrate(&url).await.unwrap();
+    let largest = UserId::generate();
+    // A connection of its own: the pool's statement timeout of 5 seconds would cut the fill.
+    let mut connection = PgConnection::connect(container.url()).await.unwrap();
+    let filling = Instant::now();
+    sqlx::query(OTHERS).execute(&mut connection).await.unwrap();
+    for statement in LARGEST {
+        sqlx::query(statement)
+            .bind(largest.as_uuid())
+            .execute(&mut connection)
+            .await
+            .unwrap();
+    }
+    // Fresh statistics, as a database that has lived has, so that the plans are its own.
+    sqlx::raw_sql("VACUUM (ANALYZE)")
+        .execute(&mut connection)
+        .await
+        .unwrap();
+    let filled = filling.elapsed();
+    let before = rows(&mut connection).await;
+    assert_eq!(
+        before,
+        [
+            10_001, 3, 10_050, 150_000, 1, 5, 1, 1, 10_050, 10_050, 2_500, 4_800
+        ]
+    );
+    let pools = Pools::new("barras-ingest", &url, &url, NonZeroU32::new(2).unwrap());
+    let deletions = DeletionRepository::new(&pools);
+
+    let purging = Instant::now();
+    let purge = deletions
+        .purge(largest, OffsetDateTime::now_utc())
+        .await
+        .unwrap();
+    let purged = purging.elapsed();
+
+    println!("filled in {filled:?}, purged in {purged:?}");
+    // A snapshot batch and a sign-in that meet the purge wait for its lock with their own 5.
+    assert!(purged < Duration::from_secs(5), "purged in {purged:?}");
+    let address = EmailAddress::parse("largest@example.com").unwrap();
+    assert_eq!(
+        purge,
+        Purge::Deleted {
+            address,
+            warned: true
+        }
+    );
+    let after = rows(&mut connection).await;
+    assert_eq!(
+        after,
+        [10_000, 0, 10_000, 0, 0, 0, 0, 0, 10_000, 10_000, 0, 0]
+    );
+}
