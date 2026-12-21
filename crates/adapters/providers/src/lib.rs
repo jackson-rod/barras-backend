@@ -48,8 +48,9 @@
 //! - [`ExpoPushSender`] is settings' `PushSender`, as the provider `expo_push`: it posts the
 //!   notifications to Expo's push service at its [`SourceUrl`], with the robot user's access token
 //!   as a [`BearerToken`], in requests of at most 100 messages, one after the other, and reads each
-//!   message's result, in order, by its code alone, since the service's text quotes the token. A
-//!   request that fails makes the whole send `PUSH_UNAVAILABLE`.
+//!   message's result, in order, by its code alone, since the service's text quotes the token. The
+//!   first request failing makes the send `PUSH_UNAVAILABLE`; a later one leaves its messages and
+//!   those after it refused `Unanswered`, and sends nothing more.
 //!
 //! Behind the `testing` feature, [`sample::SampleProvider`] reads one JSON document: the template's
 //! shape, for the tests of the crates that run a provider.

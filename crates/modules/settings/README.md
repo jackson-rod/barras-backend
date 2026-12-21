@@ -124,7 +124,9 @@ which read the live sessions at that time.
   `SETTINGS_UNAVAILABLE`.
 - `PushSender`: `send`, a batch of `PushMessage`s, each a token and its `Notification`, answering
   one `Delivery` per message, in order. It fails with `PUSH_UNAVAILABLE` alone, when the service
-  cannot be reached or refuses the request whole; a message it refuses alone is a `Delivery`.
+  cannot be reached or refuses the request whole before it took any; a message it refuses alone is
+  a `Delivery`. So is a message it gave no answer for once it had taken an earlier request,
+  refused `unanswered`, since a failure would invite a retry that sends twice (BAR-31 plan S3).
 
 The fakes of the five, in memory and each able to fail, are in `src/testing.rs`, behind the
 `testing` feature: `FakeStore`, the two stores on one row per person, which moves the progress
@@ -179,7 +181,7 @@ answers the messages of each send; and `Fakes`, which builds the use cases on th
 
 `SettingsError`, in `src/domain/errors.rs`: `ONBOARDING_NAME_REQUIRED`, a step or the finish before
 the name is saved; `SETTINGS_UNAVAILABLE`; and `PUSH_UNAVAILABLE`, the push service unreachable or
-refusing the request whole, which no route answers. A domain type's constructor returns its own
+refusing the request whole before it took any, which no route answers. A domain type's constructor returns its own
 error, with no code, naming the rule broken and never the input: `CodeError`, `NotListed`,
 `PicksError`, `GoalsError`, `IncomeError`, `FixedExpensesError`, `PlanChoiceError`,
 `ProgressError` and `PushTokenError`.

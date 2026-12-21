@@ -17,8 +17,8 @@ use url::Url;
 use crate::client::json;
 use crate::error::{Cause, Kind};
 use crate::{
-    Attribution, BearerToken, BuildError, ClientSettings, ProviderClient, ProviderMetrics,
-    SourceUrl, UserAgent,
+    Attribution, BearerToken, BuildError, ClientSettings, ProviderClient, ProviderError,
+    ProviderMetrics, SourceUrl, UserAgent,
 };
 
 /// Expo's push service's provider's name, which labels its metrics.
@@ -69,25 +69,43 @@ impl ExpoPushSender {
     pub fn attribution(&self) -> Attribution {
         ATTRIBUTION
     }
+
+    /// Posts one request of `chunk`'s messages and reads a delivery for each, in order.
+    async fn post(&self, chunk: &[PushMessage]) -> Result<Vec<Delivery>, ProviderError> {
+        let body: Vec<Message<'_>> = chunk.iter().map(Message::from).collect();
+        self.client
+            .post(&self.url, &self.access_token, &body, |answer| {
+                deliveries_of(answer, chunk.len())
+            })
+            .await
+    }
 }
 
 #[async_trait]
 impl PushSender for ExpoPushSender {
-    /// Sends the messages in requests of at most 100, one after the other. A request that fails,
-    /// whichever, makes the whole send `PUSH_UNAVAILABLE`, those before it taken already: its
-    /// caller sends nothing more.
+    /// Sends the messages in requests of at most 100, one after the other. The first request
+    /// failing makes the send `PUSH_UNAVAILABLE`. A later one failing sends nothing more and
+    /// answers `Ok`: the earlier deliveries, then `Unanswered` for each message of the failed
+    /// request and of every request after it. The service took the earlier requests, and an error
+    /// would invite a retry that sends their messages twice (BAR-31 plan S3).
     async fn send(&self, messages: &[PushMessage]) -> Result<Vec<Delivery>, SettingsError> {
         let mut deliveries = Vec::with_capacity(messages.len());
         for chunk in messages.chunks(MESSAGES_PER_REQUEST) {
-            let body: Vec<Message<'_>> = chunk.iter().map(Message::from).collect();
-            let answered = self
-                .client
-                .post(&self.url, &self.access_token, &body, |answer| {
-                    deliveries_of(answer, chunk.len())
-                })
-                .await
-                .map_err(|error| SettingsError::PushUnavailable(error.into()))?;
-            deliveries.extend(answered);
+            match self.post(chunk).await {
+                Ok(answered) => deliveries.extend(answered),
+                // No request was taken yet, so a retry sends nothing twice.
+                Err(error) if deliveries.is_empty() => {
+                    return Err(SettingsError::PushUnavailable(error.into()));
+                }
+                Err(error) => {
+                    tracing::warn!(
+                        code = error.code(),
+                        "a request of the push notifications failed after an earlier one was taken"
+                    );
+                    deliveries.resize(messages.len(), Delivery::Refused(PushRefusal::Unanswered));
+                    break;
+                }
+            }
         }
         Ok(deliveries)
     }

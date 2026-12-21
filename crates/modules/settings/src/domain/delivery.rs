@@ -12,7 +12,7 @@ pub enum Delivery {
     Refused(PushRefusal),
 }
 
-/// Why the push service refused a message whose token it still knows.
+/// Why the push service refused a message whose token it still knows, or gave no answer for it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum PushRefusal {
     MessageTooBig,
@@ -21,6 +21,9 @@ pub enum PushRefusal {
     InvalidCredentials,
     /// A reason the service gave that Barras does not know.
     Other,
+    /// The service gave no answer for the message, because its request failed after an earlier
+    /// request of the same send was taken, or it was never sent after that failure.
+    Unanswered,
 }
 
 impl PushRefusal {
@@ -32,6 +35,7 @@ impl PushRefusal {
             Self::MismatchSenderId => "mismatch_sender_id",
             Self::InvalidCredentials => "invalid_credentials",
             Self::Other => "other",
+            Self::Unanswered => "unanswered",
         }
     }
 }
@@ -66,6 +70,7 @@ mod tests {
             PushRefusal::MismatchSenderId,
             PushRefusal::InvalidCredentials,
             PushRefusal::Other,
+            PushRefusal::Unanswered,
         ]
         .into_iter()
         .map(PushRefusal::code)
@@ -78,7 +83,8 @@ mod tests {
                 "message_rate_exceeded",
                 "mismatch_sender_id",
                 "invalid_credentials",
-                "other"
+                "other",
+                "unanswered"
             ]
         );
     }

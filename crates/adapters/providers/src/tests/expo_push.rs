@@ -211,18 +211,27 @@ async fn a_hundred_and_one_messages_go_in_two_requests_their_deliveries_in_order
     assert_eq!(attempts(&registry, "expo_push"), ["succeeded 2"]);
 }
 
+/// The service took the first request, so a failure would invite a retry that sends its messages
+/// twice (BAR-31 plan S3). The recording answers two requests alone: a third one sent would fail
+/// the test.
 #[tokio::test]
-async fn a_later_request_refused_whole_makes_the_whole_send_unavailable() {
+async fn a_later_request_that_fails_leaves_its_messages_and_those_after_it_unanswered() {
     let source = recorded("second_request_refused").await;
     let registry = Registry::new();
 
-    let error = sender_of(&source, &registry)
-        .send(&messages(1, 101))
+    let deliveries = sender_of(&source, &registry)
+        .send(&messages(1, 201))
         .await
-        .unwrap_err();
+        .unwrap();
 
-    assert_eq!(error.code(), SettingsError::PUSH_UNAVAILABLE);
-    assert_eq!(provider_code(&error), "PROVIDER_REJECTED");
+    let mut expected = vec![Delivery::Taken; 100];
+    expected[50] = Delivery::Unregistered;
+    expected.extend([Delivery::Refused(PushRefusal::Unanswered); 101]);
+    assert_eq!(deliveries, expected);
+    assert_eq!(
+        attempts(&registry, "expo_push"),
+        ["rejected 1", "succeeded 1"]
+    );
 }
 
 #[tokio::test]

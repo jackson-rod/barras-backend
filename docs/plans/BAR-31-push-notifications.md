@@ -127,6 +127,7 @@ The plan is not checked here: the stage that sends price alerts checks it (§3.1
 - Each request carries at most 100 messages, each `{"to", "title", "body"}`; a longer list goes in requests of 100, one after the other.
 - The answer is `{"data": [...]}`, one result per message. `"status": "ok"` is `Taken`. `"status": "error"` reads `details.error` alone: `DeviceNotRegistered` is `Unregistered`, the four other codes their `PushRefusal`, any other `Other`. `message` is never read, since it quotes the token. A count of results other than the count of messages is `UnexpectedResponse`.
 - A `ProviderError` is `SettingsError::PushUnavailable`, with it as its source.
+- Only the first request's, though: once the service has taken a request, a later one that fails leaves its messages and those after it `Refused(PushRefusal::Unanswered)`, code `unanswered`, sends nothing more and logs its code at `warn`, so that the use case answers `Sent`, never an error (S3).
 - Its attribution names Expo's push service and its link.
 
 **S7. `RecordedSource` reads a request's body and headers.** A recorded request may carry `body`, compared with the request's as JSON values, and `headers`, each named header compared by its exact value. Both are optional, so the recordings that exist are unchanged. The push recordings name the body sent and `authorization: Bearer test-robot-token`, a value of the test alone.
