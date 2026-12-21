@@ -7,7 +7,8 @@ use std::path::Path;
 use std::time::Duration;
 
 use serde::Deserialize;
-use wiremock::http::Method;
+use serde_json::Value;
+use wiremock::http::{HeaderName, HeaderValue, Method};
 use wiremock::matchers::any;
 use wiremock::{Match, Mock, MockServer, Request, ResponseTemplate};
 
@@ -31,7 +32,12 @@ impl RecordedSource {
     ///   "origin": "Captured from https://api.example.com/v1/items?page=1 on 2026-12-08.",
     ///   "exchanges": [
     ///     {
-    ///       "request": { "method": "GET", "path": "/v1/items", "query": "page=1" },
+    ///       "request": {
+    ///         "method": "GET",
+    ///         "path": "/v1/items",
+    ///         "query": "page=1",
+    ///         "headers": { "authorization": "Bearer test-robot-token" }
+    ///       },
     ///       "response": {
     ///         "status": 200,
     ///         "headers": { "content-type": "application/json" },
@@ -47,11 +53,17 @@ impl RecordedSource {
     ///   capture, or that they were written by hand. A recording without one is refused.
     /// - A request matches an exchange when its method, its path and its query, as sent, are the
     ///   recorded ones; without `query`, a request with none.
-    /// - `body` names a file beside the recording, sent as it is; without it, the answer has no
-    ///   body. `headers` and `delayMs`, which holds the answer back as a slow source would, may be
-    ///   left out.
+    /// - A request's `headers` and `body` may be left out. Each header named must be sent once,
+    ///   with exactly the recorded value; a header not named is not looked at. A `body` is the
+    ///   JSON the request must carry, compared as a JSON value, so its spacing and the order of
+    ///   its members do not count; a request whose body is not JSON does not match it. Without
+    ///   `body`, or with `null`, the request's is not looked at.
+    /// - The answer's `body` names a file beside the recording, sent as it is; without it, the
+    ///   answer has no body. `headers` and `delayMs`, which holds the answer back as a slow source
+    ///   would, may be left out.
     ///
-    /// Panics when the recording or a body cannot be read.
+    /// Panics when the recording or a body cannot be read, or when it records a method or a header
+    /// that is none.
     pub async fn start(recording: impl AsRef<Path>) -> Self {
         let path = recording.as_ref();
         let text = fs::read_to_string(path)
@@ -124,6 +136,9 @@ struct RecordedRequest {
     method: String,
     path: String,
     query: Option<String>,
+    #[serde(default)]
+    headers: BTreeMap<String, String>,
+    body: Option<Value>,
 }
 
 impl RecordedRequest {
@@ -143,10 +158,29 @@ impl RecordedRequest {
                 self.method
             )
         });
+        let headers = self
+            .headers
+            .iter()
+            .map(|(name, value)| {
+                match (
+                    HeaderName::try_from(name.as_str()),
+                    HeaderValue::try_from(value.as_str()),
+                ) {
+                    (Ok(name), Ok(value)) => (name, value),
+                    _ => panic!(
+                        "{} records the header `{name}`, which is none or has a value no header \
+                         carries",
+                        recording.display()
+                    ),
+                }
+            })
+            .collect();
         Exactly {
             method,
             path: self.path.clone(),
             query: self.query.clone(),
+            headers,
+            body: self.body.clone(),
         }
     }
 }
@@ -180,12 +214,15 @@ impl RecordedResponse {
     }
 }
 
-/// Matches a request with exactly this method, this path and this query, or no query.
+/// Matches a request with exactly this method, this path and this query, or no query; each of
+/// these headers once, with its value; and, when there is one, this body as a JSON value.
 #[derive(Debug)]
 struct Exactly {
     method: Method,
     path: String,
     query: Option<String>,
+    headers: Vec<(HeaderName, HeaderValue)>,
+    body: Option<Value>,
 }
 
 impl Match for Exactly {
@@ -193,5 +230,12 @@ impl Match for Exactly {
         request.method == self.method
             && request.url.path() == self.path
             && request.url.query() == self.query.as_deref()
+            && self.headers.iter().all(|(name, value)| {
+                let mut sent = request.headers.get_all(name).iter();
+                sent.next() == Some(value) && sent.next().is_none()
+            })
+            && self.body.as_ref().is_none_or(|body| {
+                serde_json::from_slice::<Value>(&request.body).is_ok_and(|sent| sent == *body)
+            })
     }
 }

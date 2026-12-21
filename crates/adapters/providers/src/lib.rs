@@ -7,10 +7,15 @@
 //!   binary that runs it, as `barras-ingest/<version>`, naming no person and no company; no
 //!   proxy; no redirect followed; a body of at most 8 MiB; only `https` URLs, or `http` ones on a
 //!   loopback host, as a recorded source's.
-//! - Every request is a GET, so idempotent, and is made again after a timeout, a connection error,
-//!   a 5xx or a 429: at most three attempts in all, each after a wait of full jitter up to 250 ms,
-//!   doubled for each retry. A 429's `Retry-After` is waited for up to 30 seconds; a longer one
-//!   goes back to the caller at once.
+//! - A GET, idempotent, is made again after a timeout, a connection error, a 5xx or a 429: at most
+//!   three attempts in all, each after a wait of full jitter up to 250 ms, doubled for each retry.
+//!   A 429's `Retry-After` is waited for up to 30 seconds; a longer one goes back to the caller at
+//!   once.
+//! - A POST of JSON ([`ProviderClient::post_json`]) carries a [`BearerToken`], whose header is
+//!   marked sensitive and whose `Debug` shows `******`, and the same bytes on every attempt. It may
+//!   act twice, so it is made again, by the same rule, only when the provider cannot have taken
+//!   it: no connection, a 5xx or a 429; an answer that did not come in time, or an exchange that
+//!   broke off once the connection was open, goes back to the caller at once.
 //! - [`ProviderError`] says why a request failed, with a stable code: `PROVIDER_TIMEOUT`,
 //!   `PROVIDER_UNAVAILABLE`, `PROVIDER_RATE_LIMITED`, `PROVIDER_REJECTED`,
 //!   `PROVIDER_UNEXPECTED_RESPONSE` or `PROVIDER_INSECURE_ORIGIN`. Its sentence quotes no body, no
@@ -45,6 +50,7 @@
 //! shape, for the tests of the crates that run a provider.
 
 mod attribution;
+mod bearer;
 mod client;
 mod error;
 mod key_sets;
@@ -58,6 +64,7 @@ mod trm;
 mod usd_pairs;
 
 pub use attribution::Attribution;
+pub use bearer::{BearerToken, NotABearerToken};
 pub use client::{BuildError, ClientSettings, NotAUserAgent, ProviderClient, UserAgent};
 pub use error::{Cause, ProviderError};
 pub use key_sets::{JsonWebKey, KeySetSource, PublishedKeys};

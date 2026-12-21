@@ -6,18 +6,21 @@ use std::net::IpAddr;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
-use reqwest::{Client, Response, redirect};
+use reqwest::header::{ACCEPT, AUTHORIZATION, CONTENT_TYPE, HeaderValue};
+use reqwest::{Client, RequestBuilder, Response, redirect};
 use rustls::ClientConfig;
 use rustls::crypto::ring;
 use rustls_platform_verifier::BuilderVerifierExt;
+use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::error::Category;
 use thiserror::Error;
 use url::{Host, Url};
 
+use crate::bearer::BearerToken;
 use crate::error::{Cause, Kind, ProviderError, error_of_status};
 use crate::metrics::{ProviderMetrics, Series};
-use crate::retry::{RandomJitter, retrying};
+use crate::retry::{RandomJitter, Retry, retrying};
 
 /// What a provider's client sends as its user agent: the binary that runs it and the binary's
 /// version, as in `barras-ingest/0.1.0`, naming no person and no company contact (BAR-6 spec
@@ -78,8 +81,10 @@ impl Default for ClientSettings {
 /// - no proxy, since a proxy would come from the environment, which only `barras-bootstrap` reads;
 /// - no redirect followed, so that a request goes only where its provider sends it, and a redirect
 ///   is an answer the adapter cannot read;
-/// - every request a GET, so idempotent: made again after a timeout, a connection error, a 5xx or
-///   a 429, at most three attempts in all;
+/// - a GET, idempotent, made again after a timeout, a connection error, a 5xx or a 429, at most
+///   three attempts in all; a POST of JSON made again only when the provider cannot have taken it:
+///   no connection, a 5xx or a 429, never an answer that did not come in time or an exchange that
+///   broke off once sent;
 /// - each attempt counted and timed in the provider's metrics.
 #[derive(Debug)]
 pub struct ProviderClient {
@@ -142,26 +147,58 @@ impl ProviderClient {
         if !is_allowed_origin(url) {
             return Err(ProviderError::InsecureOrigin);
         }
-        retrying(self.provider, &RandomJitter, || self.attempt(url, &decode)).await
+        retrying(self.provider, &RandomJitter, Retry::Always, || {
+            self.attempt(self.http.get(url.clone()), &decode)
+        })
+        .await
     }
 
-    /// One attempt: the exchange, counted and timed.
-    async fn attempt<T>(
+    /// Posts `body` as JSON to `url`, with `bearer` as its `Authorization`, and reads the answer as
+    /// a JSON document of the type `T` (BAR-31 plan S5). The body is written once, before the
+    /// first attempt, and every attempt sends the same bytes. A POST may act twice, so another
+    /// attempt follows only a failure after which the provider cannot have taken it: no
+    /// connection, a 5xx or a 429. A URL that is not `https`, nor `http` on a loopback host, and a
+    /// body that cannot be written as JSON, are refused before any attempt.
+    pub async fn post_json<T: DeserializeOwned>(
         &self,
         url: &Url,
+        bearer: &BearerToken,
+        body: &impl Serialize,
+    ) -> Result<T, ProviderError> {
+        if !is_allowed_origin(url) {
+            return Err(ProviderError::InsecureOrigin);
+        }
+        let body = serde_json::to_vec(body)
+            .map_err(|_| ProviderError::UnexpectedResponse(Cause::new(Kind::BodyNotJson)))?;
+        let json_type = HeaderValue::from_static("application/json");
+        retrying(self.provider, &RandomJitter, Retry::UnlessSent, || {
+            let request = self
+                .http
+                .post(url.clone())
+                .header(AUTHORIZATION, bearer.header().clone())
+                .header(CONTENT_TYPE, json_type.clone())
+                .header(ACCEPT, json_type.clone())
+                .body(body.clone());
+            self.attempt(request, &json::<T>)
+        })
+        .await
+    }
+
+    /// One attempt: the exchange of `request`, counted and timed.
+    async fn attempt<T>(
+        &self,
+        request: RequestBuilder,
         decode: &impl Fn(&[u8]) -> Result<T, Cause>,
     ) -> Result<T, ProviderError> {
-        self.series.time(self.exchange(url, decode)).await
+        self.series.time(self.exchange(request, decode)).await
     }
 
     async fn exchange<T>(
         &self,
-        url: &Url,
+        request: RequestBuilder,
         decode: &impl Fn(&[u8]) -> Result<T, Cause>,
     ) -> Result<T, ProviderError> {
-        let response = self
-            .http
-            .get(url.clone())
+        let response = request
             .send()
             .await
             .map_err(|error| self.broke_off(&error))?;
@@ -346,8 +383,9 @@ mod tests {
         ProviderClient::new("sample", &user_agent(), settings, &metrics()).unwrap()
     }
 
-    /// A server on a port of 127.0.0.1 that answers its first connection with `answer`, as
-    /// written, and hands back the head of the request it read; and the URL of a document on it.
+    /// A server on a port of 127.0.0.1 that reads the request on its first connection, its body
+    /// included, answers it with `answer`, as written, and hands back its head; and the URL of a
+    /// document on it.
     async fn answering_once(answer: &'static [u8]) -> (Url, JoinHandle<String>) {
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
         let address = listener.local_addr().unwrap();
@@ -359,10 +397,19 @@ mod tests {
                 socket.read_exact(&mut byte).await.unwrap();
                 head.push(byte[0]);
             }
+            let head = String::from_utf8(head).unwrap();
+            // A body left unread would make the close a reset, which can lose the answer.
+            let length = head.lines().find_map(|line| {
+                let (name, value) = line.split_once(':')?;
+                name.eq_ignore_ascii_case("content-length")
+                    .then(|| value.trim().parse::<usize>().unwrap())
+            });
+            let mut body = vec![0; length.unwrap_or(0)];
+            socket.read_exact(&mut body).await.unwrap();
             // The client may close the connection before the answer is all written, as it does
             // past the limit on a body.
             let _ = socket.write_all(answer).await;
-            String::from_utf8(head).unwrap()
+            head
         });
         let url = Url::parse(&format!("http://{address}/v1/items?page=1")).unwrap();
         (url, server)
@@ -545,6 +592,63 @@ mod tests {
             text.contains("provider_request_seconds_count{provider=\"sample\"} 0"),
             "{text}"
         );
+    }
+
+    #[tokio::test]
+    async fn a_post_is_an_http_1_1_post_of_json_with_its_bearer_token_and_nothing_else() {
+        let (url, server) = answering_once(
+            b"HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: 13\r\n\r\n\
+              {\"items\": []}",
+        )
+        .await;
+        let token = BearerToken::new("test-robot-token".to_owned()).unwrap();
+
+        let document: Document = client(ClientSettings::default())
+            .post_json(&url, &token, &serde_json::json!({ "items": [1] }))
+            .await
+            .unwrap();
+
+        let head = server.await.unwrap();
+        let mut lines = head.lines();
+        assert_eq!(lines.next(), Some("POST /v1/items?page=1 HTTP/1.1"));
+        let mut headers: Vec<String> = lines
+            .filter(|line| !line.is_empty())
+            .map(str::to_ascii_lowercase)
+            .collect();
+        headers.sort_unstable();
+        assert_eq!(
+            headers,
+            [
+                "accept: application/json".to_owned(),
+                "authorization: bearer test-robot-token".to_owned(),
+                "content-length: 13".to_owned(),
+                "content-type: application/json".to_owned(),
+                format!("host: {}", url.authority()),
+                "user-agent: barras-test/1.2.3".to_owned(),
+            ]
+        );
+        assert!(document.items.is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_post_whose_exchange_broke_off_once_sent_is_tried_once_alone() {
+        // The server reads the request's head, then closes without an answer: the provider may
+        // have acted on it.
+        let (url, server) = answering_once(b"").await;
+        let token = BearerToken::new("test-robot-token".to_owned()).unwrap();
+
+        let error = client(ClientSettings::default())
+            .post_json::<Document>(&url, &token, &serde_json::json!({ "items": [1] }))
+            .await
+            .unwrap_err();
+
+        assert_eq!(error.code(), "PROVIDER_UNAVAILABLE");
+        // A second attempt would have found the port closed, and failed in other words.
+        assert_eq!(
+            std::error::Error::source(&error).unwrap().to_string(),
+            "the exchange broke off before the whole answer"
+        );
+        assert!(server.await.unwrap().starts_with("POST "));
     }
 
     #[tokio::test]
