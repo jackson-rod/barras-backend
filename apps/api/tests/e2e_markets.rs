@@ -21,8 +21,8 @@ const TOKEN: &str = "token-of-the-test";
 /// Bitcoin's id, as the migration that lists Bitstamp's cryptos gives it.
 const BITCOIN: &str = "01a295e5-e000-7000-8000-0000000a0001";
 
-/// The instruments the migrations list: 50 cryptos and the 22 shares of the COLCAP.
-const LISTED: usize = 72;
+/// The instruments the migrations list: 40 cryptos and the 22 shares of the COLCAP.
+const LISTED: usize = 62;
 
 const IS_NOT_VALID: &str = "is not valid";
 const IS_NOT_ACCEPTED: &str = "is not one of the accepted values";
@@ -114,7 +114,7 @@ async fn the_pages_of_twenty_followed_through_next_give_every_instrument_once_by
         }
     }
 
-    assert_eq!(sizes, [20, 20, 20, 12]);
+    assert_eq!(sizes, [20, 20, 20, 2]);
     assert_eq!(ids.len(), LISTED);
     assert_eq!(ids, catalog.ids_by_name());
 }

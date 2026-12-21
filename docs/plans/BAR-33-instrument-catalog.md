@@ -30,7 +30,7 @@ It adds five migrations, two routes, one module crate and one seed. No crate ent
 
 ## Refinements of the spec
 
-**R1. The cryptos are Bitstamp's 50 most traded dollar pairs.** ADR-0051 makes Bitstamp the source of crypto, and the catalog takes its pairs against the dollar, by their volume in dollars over the 30 days to 2026-12-21, leaving out the pairs of a fiat currency (`eurusd`, `gbpusd`, `sgdusd`) and a pair listed for less than 30 days (`ponsusd`). The five cryptos of onboarding are among them. Each is `<base>-USD`, so `USDT-USD` and `USDC-USD`: a stablecoin is a crypto priced in dollars like any other, and Home turns dollars into pesos with the TRM (ADR-0043). §3.4's `USDT-COP` becomes `USDT-USD`.
+**R1. The cryptos are Bitstamp's 50 most traded dollar pairs, less the tokens of a meme or of politics.** ADR-0051 makes Bitstamp the source of crypto, and the catalog takes its pairs against the dollar, by their volume in dollars over the 30 days to 2026-12-21, leaving out the pairs of a fiat currency (`eurusd`, `gbpusd`, `sgdusd`) and a pair listed for less than 30 days (`ponsusd`). Of those 50, the catalog does not list the ten tokens of a meme or of politics (owner, 2026-12-21): the nine that CoinGecko's category of meme tokens held that day, `DOGE`, `CASHCAT`, `PEPE`, `TRUMP`, `WIF`, `PENGU`, `SHIB`, `BONK` and `POPCAT`, and `WLFI`, a token of politics. So it lists 40, and their ids keep the gaps of the ten. The five cryptos of onboarding are among them. Each is `<base>-USD`, so `USDT-USD` and `USDC-USD`: a stablecoin is a crypto priced in dollars like any other, and Home turns dollars into pesos with the TRM (ADR-0043). §3.4's `USDT-COP` becomes `USDT-USD`.
 
 **R2. The stocks are the COLCAP's 22 species.** The basket in force since 2026-12-01, as the holdings of the iShares fund that tracks it list them on 2026-12-18: 22 species of 18 issuers, ordinary and preferred alike, each its own instrument, with no source (§3.3). §3.4's example `PFBCOLOM` becomes `PFCIBEST`: Bancolombia's preferred share is Grupo Cibest's since the holding took its place.
 
@@ -106,13 +106,13 @@ pub trait InstrumentStore: Send + Sync {
 
 1. `grant_markets_news_and_indicators_permissions`: the four rows of `barras.permissions` and of `barras.role_permissions` for `trader` (R10).
 2. `create_instruments`: `barras.instruments`, `id` uuid PK; `symbol` text unique, CHECK `^[A-Z0-9._-]{1,32}$`; `name` text, 1 to 80 characters, trimmed; `class` text, CHECK `crypto` or `stocks`; `currency` references `barras.currencies`; `source` text null, CHECK snake_case of 1 to 32; `source_symbol` text null, 1 to 32 characters; the two CHECKs of R3; unique `(source, source_symbol)`; `onboarding_code` text null, CHECK one of `btc`, `eth`, `usdt`, `usdc`, `sol` (`migrations/20261216233547_create_financial_profiles.sql:20-28`), unique where not null; `listed_at` timestamptz; `delisted_at` timestamptz null, after `listed_at`. And `barras.instrument_aliases`, `instrument_id` references `barras.instruments`, the same module's; `alias` text, CHECK of R4; PK `(instrument_id, alias)`; index `alias`. Each CHECK carries a comment that says why.
-3. `list_bitstamp_cryptos`: the 50 rows of S7 with their aliases.
+3. `list_bitstamp_cryptos`: the 40 rows of S7 with their aliases.
 4. `list_colcap_shares`: the 22 rows of S8 with their aliases.
 5. `link_investments_to_instruments`: `barras.investments` gains `instrument_id` uuid null, with no foreign key (ADR-0003, §3.21), and an index on it where not null. The column is new and null, so the running code is untouched (expand).
 
 No grant is needed: `infra/staging/sql/roles.sql:55-57` grants every new table of the owner to both roles by default privileges. Since only the migrations write the catalog, `roles.sql` then takes `INSERT`, `UPDATE` and `DELETE` on its two tables from `barras_api` and `barras_ingest`, which keep `SELECT`, when the tables exist; `int_roles` holds it. So the roles task runs again after the migrate of the deploy that makes them (`infra/README.md`).
 
-**S7. The cryptos** (R1), class `crypto`, currency `USD`, source `bitstamp`. Among them are tokens of memes and of politics that their volume lets in, such as `TRUMP`, `WLFI`, `CASHCAT`, `PEPE`, `BONK` and `POPCAT`; the rule is the volume, and a later migration can delist any. An alias is left out where the name is a common word or a person's (`sol`, `quant`, `stellar`, `plasma`):
+**S7. The cryptos** (R1), class `crypto`, currency `USD`, source `bitstamp`. The 40 of the table keep their rank in the volume as their number and the last digits of their id, so the ten tokens R1 leaves out leave gaps. An alias is left out where the name is a common word or a person's (`sol`, `quant`, `stellar`, `plasma`):
 
 | # | Id | Symbol | Bitstamp pair | Name | Onboarding | Aliases |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -121,47 +121,37 @@ No grant is needed: `infra/staging/sql/roles.sql:55-57` grants every new table o
 | 3 | `01a295e5-e000-7000-8000-0000000a0003` | `ETH-USD` | `ethusd` | Ethereum | `eth` | `ethereum`, `ether`, `eth` |
 | 4 | `01a295e5-e000-7000-8000-0000000a0004` | `SOL-USD` | `solusd` | Solana | `sol` | `solana` |
 | 5 | `01a295e5-e000-7000-8000-0000000a0005` | `XRP-USD` | `xrpusd` | XRP |  | `xrp`, `ripple` |
-| 6 | `01a295e5-e000-7000-8000-0000000a0006` | `DOGE-USD` | `dogeusd` | Dogecoin |  | `dogecoin` |
 | 7 | `01a295e5-e000-7000-8000-0000000a0007` | `USDG-USD` | `usdgusd` | Global Dollar |  |  |
 | 8 | `01a295e5-e000-7000-8000-0000000a0008` | `ZEC-USD` | `zecusd` | Zcash |  | `zcash` |
 | 9 | `01a295e5-e000-7000-8000-0000000a0009` | `HYPE-USD` | `hypeusd` | Hyperliquid |  | `hyperliquid` |
 | 10 | `01a295e5-e000-7000-8000-0000000a0010` | `NEAR-USD` | `nearusd` | NEAR Protocol |  | `near protocol` |
 | 11 | `01a295e5-e000-7000-8000-0000000a0011` | `ADA-USD` | `adausd` | Cardano |  | `cardano` |
 | 12 | `01a295e5-e000-7000-8000-0000000a0012` | `USDC-USD` | `usdcusd` | USDC | `usdc` | `usdc` |
-| 13 | `01a295e5-e000-7000-8000-0000000a0013` | `CASHCAT-USD` | `cashcatusd` | Cash Cat |  |  |
 | 14 | `01a295e5-e000-7000-8000-0000000a0014` | `XLM-USD` | `xlmusd` | Stellar |  |  |
 | 15 | `01a295e5-e000-7000-8000-0000000a0015` | `UNI-USD` | `uniusd` | Uniswap |  | `uniswap` |
 | 16 | `01a295e5-e000-7000-8000-0000000a0016` | `LTC-USD` | `ltcusd` | Litecoin |  | `litecoin` |
 | 17 | `01a295e5-e000-7000-8000-0000000a0017` | `VVV-USD` | `vvvusd` | Venice Token |  |  |
 | 18 | `01a295e5-e000-7000-8000-0000000a0018` | `AVAX-USD` | `avaxusd` | Avalanche |  |  |
 | 19 | `01a295e5-e000-7000-8000-0000000a0019` | `ONDO-USD` | `ondousd` | Ondo |  |  |
-| 20 | `01a295e5-e000-7000-8000-0000000a0020` | `PEPE-USD` | `pepeusd` | Pepe |  |  |
 | 21 | `01a295e5-e000-7000-8000-0000000a0021` | `AAVE-USD` | `aaveusd` | Aave |  | `aave` |
 | 22 | `01a295e5-e000-7000-8000-0000000a0022` | `QNT-USD` | `qntusd` | Quant |  |  |
 | 23 | `01a295e5-e000-7000-8000-0000000a0023` | `HBAR-USD` | `hbarusd` | Hedera |  | `hedera` |
 | 24 | `01a295e5-e000-7000-8000-0000000a0024` | `LINK-USD` | `linkusd` | Chainlink |  | `chainlink` |
 | 25 | `01a295e5-e000-7000-8000-0000000a0025` | `ENA-USD` | `enausd` | Ethena |  | `ethena` |
-| 26 | `01a295e5-e000-7000-8000-0000000a0026` | `WLFI-USD` | `wlfiusd` | World Liberty Financial |  | `world liberty financial` |
 | 27 | `01a295e5-e000-7000-8000-0000000a0027` | `ARB-USD` | `arbusd` | Arbitrum |  | `arbitrum` |
 | 28 | `01a295e5-e000-7000-8000-0000000a0028` | `SUI-USD` | `suiusd` | Sui |  |  |
-| 29 | `01a295e5-e000-7000-8000-0000000a0029` | `TRUMP-USD` | `trumpusd` | Official Trump |  | `official trump` |
 | 30 | `01a295e5-e000-7000-8000-0000000a0030` | `BCH-USD` | `bchusd` | Bitcoin Cash |  | `bitcoin cash` |
 | 31 | `01a295e5-e000-7000-8000-0000000a0031` | `ZRO-USD` | `zrousd` | LayerZero |  | `layerzero` |
-| 32 | `01a295e5-e000-7000-8000-0000000a0032` | `WIF-USD` | `wifusd` | dogwifhat |  | `dogwifhat` |
-| 33 | `01a295e5-e000-7000-8000-0000000a0033` | `PENGU-USD` | `penguusd` | Pudgy Penguins |  | `pudgy penguins` |
 | 34 | `01a295e5-e000-7000-8000-0000000a0034` | `LIT-USD` | `litusd` | Lighter |  |  |
 | 35 | `01a295e5-e000-7000-8000-0000000a0035` | `INJ-USD` | `injusd` | Injective |  | `injective` |
 | 36 | `01a295e5-e000-7000-8000-0000000a0036` | `DOT-USD` | `dotusd` | Polkadot |  | `polkadot` |
 | 37 | `01a295e5-e000-7000-8000-0000000a0037` | `XPL-USD` | `xplusd` | Plasma |  |  |
-| 38 | `01a295e5-e000-7000-8000-0000000a0038` | `SHIB-USD` | `shibusd` | Shiba Inu |  | `shiba inu` |
 | 39 | `01a295e5-e000-7000-8000-0000000a0039` | `XDC-USD` | `xdcusd` | XDC Network |  | `xdc network` |
 | 40 | `01a295e5-e000-7000-8000-0000000a0040` | `BNB-USD` | `bnbusd` | BNB |  | `bnb` |
 | 41 | `01a295e5-e000-7000-8000-0000000a0041` | `PAXG-USD` | `paxgusd` | PAX Gold |  | `pax gold` |
 | 42 | `01a295e5-e000-7000-8000-0000000a0042` | `CHIP-USD` | `chipusd` | CHIP |  |  |
-| 43 | `01a295e5-e000-7000-8000-0000000a0043` | `BONK-USD` | `bonkusd` | Bonk |  |  |
 | 44 | `01a295e5-e000-7000-8000-0000000a0044` | `ALGO-USD` | `algousd` | Algorand |  | `algorand` |
 | 45 | `01a295e5-e000-7000-8000-0000000a0045` | `COMP-USD` | `compusd` | Compound |  |  |
-| 46 | `01a295e5-e000-7000-8000-0000000a0046` | `POPCAT-USD` | `popcatusd` | Popcat |  |  |
 | 47 | `01a295e5-e000-7000-8000-0000000a0047` | `TAO-USD` | `taousd` | Bittensor |  | `bittensor` |
 | 48 | `01a295e5-e000-7000-8000-0000000a0048` | `FET-USD` | `fetusd` | Artificial Superintelligence Alliance |  |  |
 | 49 | `01a295e5-e000-7000-8000-0000000a0049` | `RE-USD` | `reusd` | RE |  |  |

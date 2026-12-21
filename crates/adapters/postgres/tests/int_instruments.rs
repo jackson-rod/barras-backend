@@ -1,5 +1,5 @@
 //! What markets keeps in Postgres, against a real one in a container of each test's own: the
-//! catalog the migrations list, Bitstamp's 50 cryptos and the COLCAP's 22 stocks, and the five of
+//! catalog the migrations list, Bitstamp's 40 cryptos and the COLCAP's 22 stocks, and the five of
 //! onboarding; the list in the order of the names, page after page, by class and by text, and from
 //! the place of any instrument, a delisted one included; a delisted instrument neither listed nor
 //! read; the tables' refusals; the pool each method takes; and every failure the one code of an
@@ -152,7 +152,7 @@ fn ids(page: &Page<Instrument>) -> Vec<InstrumentId> {
 const UNAVAILABLE: &str = "MARKETS_UNAVAILABLE";
 
 #[tokio::test]
-async fn the_catalog_holds_bitstamp_s_50_cryptos_in_dollars_and_the_colcap_s_22_stocks_in_pesos() {
+async fn the_catalog_holds_bitstamp_s_40_cryptos_in_dollars_and_the_colcap_s_22_stocks_in_pesos() {
     let stored = Stored::start().await;
 
     let counts: Vec<(String, String, Option<String>, i64)> = sqlx::query_as(
@@ -166,7 +166,7 @@ async fn the_catalog_holds_bitstamp_s_50_cryptos_in_dollars_and_the_colcap_s_22_
     assert_eq!(
         counts,
         [
-            ("crypto".into(), "USD".into(), Some("bitstamp".into()), 50),
+            ("crypto".into(), "USD".into(), Some("bitstamp".into()), 40),
             ("stocks".into(), "COP".into(), None, 22),
         ]
     );
@@ -246,9 +246,9 @@ async fn pages_of_seven_visit_every_instrument_once_in_the_order_of_names_then_i
         }
     }
 
-    assert_eq!(visited.len(), 72);
+    assert_eq!(visited.len(), 62);
     assert_eq!(visited, expected);
-    assert_eq!(sizes, [7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 2]);
+    assert_eq!(sizes, [7, 7, 7, 7, 7, 7, 7, 7, 6]);
 }
 
 #[tokio::test]
@@ -268,14 +268,14 @@ async fn the_class_keeps_the_instruments_of_its_class_alone() {
         of_class(InstrumentClass::Stocks),
     );
     let (cryptos, stocks) = tokio::join!(
-        stored.page(&crypto, None, 50),
+        stored.page(&crypto, None, 40),
         stored.page(&stock, None, 50),
     );
 
     assert_eq!(ids(&cryptos), of("crypto"));
     assert_eq!(ids(&stocks), of("stocks"));
-    // Exactly 50 cryptos fill a page of 50, and none follows it.
-    assert_eq!((cryptos.items.len(), cryptos.next), (50, None));
+    // Exactly 40 cryptos fill a page of 40, and none follows it.
+    assert_eq!((cryptos.items.len(), cryptos.next), (40, None));
     assert_eq!((stocks.items.len(), stocks.next), (22, None));
 }
 
@@ -286,7 +286,7 @@ async fn the_text_is_found_in_the_name_or_the_symbol_in_any_case() {
     let bitcoin = ["BTC-USD", "BCH-USD"].map(String::from);
     assert_eq!(stored.symbols(&finding("bitcoin")).await, bitcoin);
     assert_eq!(stored.symbols(&finding("  BITCOIN ")).await, bitcoin);
-    assert_eq!(stored.symbols(&finding("-usd")).await.len(), 50);
+    assert_eq!(stored.symbols(&finding("-usd")).await.len(), 40);
     assert_eq!(
         stored.symbols(&finding("grupo argos")).await,
         ["GRUPOARGOS", "PFGRUPOARG"].map(String::from)
@@ -399,7 +399,7 @@ async fn a_delisted_instrument_is_neither_listed_nor_read() {
     let cryptos = stored
         .page(&of_class(InstrumentClass::Crypto), None, 50)
         .await;
-    assert_eq!(cryptos.items.len(), 49);
+    assert_eq!(cryptos.items.len(), 39);
     assert!(!ids(&cryptos).contains(&btc));
 }
 
