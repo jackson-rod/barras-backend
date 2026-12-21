@@ -28,6 +28,10 @@ pub enum CapitalError {
     /// No active investment of the person has that id: none, another person's or an archived one.
     #[error("the investment was not found")]
     InvestmentNotFound,
+    /// A link to an instrument the catalog does not list, of another class or currency than the
+    /// investment's, or of a bank product, which follows no instrument.
+    #[error("the investment cannot be linked to that instrument")]
+    InstrumentNotLinkable,
     /// The person holds `INVESTMENT_LIMIT` active investments already.
     #[error("the person holds the most active investments allowed")]
     InvestmentLimitReached,
@@ -64,6 +68,7 @@ impl CapitalError {
     pub const ACCOUNT_NOT_EMPTY: &'static str = "ACCOUNT_NOT_EMPTY";
     pub const INSTITUTION_NOT_ALLOWED: &'static str = "INSTITUTION_NOT_ALLOWED";
     pub const INVESTMENT_NOT_FOUND: &'static str = "INVESTMENT_NOT_FOUND";
+    pub const INSTRUMENT_NOT_LINKABLE: &'static str = "INSTRUMENT_NOT_LINKABLE";
     pub const INVESTMENT_LIMIT_REACHED: &'static str = "INVESTMENT_LIMIT_REACHED";
     pub const INVESTMENT_NOT_EMPTY: &'static str = "INVESTMENT_NOT_EMPTY";
     pub const MOVEMENT_NOT_FOUND: &'static str = "MOVEMENT_NOT_FOUND";
@@ -83,6 +88,7 @@ impl AppError for CapitalError {
             Self::AccountNotEmpty => Self::ACCOUNT_NOT_EMPTY,
             Self::InstitutionNotAllowed => Self::INSTITUTION_NOT_ALLOWED,
             Self::InvestmentNotFound => Self::INVESTMENT_NOT_FOUND,
+            Self::InstrumentNotLinkable => Self::INSTRUMENT_NOT_LINKABLE,
             Self::InvestmentLimitReached => Self::INVESTMENT_LIMIT_REACHED,
             Self::InvestmentNotEmpty => Self::INVESTMENT_NOT_EMPTY,
             Self::MovementNotFound => Self::MOVEMENT_NOT_FOUND,
@@ -108,6 +114,7 @@ impl AppError for CapitalError {
             | Self::HoldingWouldBeNegative
             | Self::HoldingOutOfRange => ErrorKind::Conflict,
             Self::InstitutionNotAllowed
+            | Self::InstrumentNotLinkable
             | Self::MovementKindNotAllowed
             | Self::MovementDateNotValid => ErrorKind::Validation,
             Self::Unavailable(_) => ErrorKind::Unavailable,
@@ -119,7 +126,7 @@ impl AppError for CapitalError {
 mod tests {
     use super::*;
 
-    fn every_error() -> [(CapitalError, &'static str, ErrorKind); 14] {
+    fn every_error() -> [(CapitalError, &'static str, ErrorKind); 15] {
         [
             (
                 CapitalError::AccountNotFound,
@@ -145,6 +152,11 @@ mod tests {
                 CapitalError::InvestmentNotFound,
                 "INVESTMENT_NOT_FOUND",
                 ErrorKind::NotFound,
+            ),
+            (
+                CapitalError::InstrumentNotLinkable,
+                "INSTRUMENT_NOT_LINKABLE",
+                ErrorKind::Validation,
             ),
             (
                 CapitalError::InvestmentLimitReached,

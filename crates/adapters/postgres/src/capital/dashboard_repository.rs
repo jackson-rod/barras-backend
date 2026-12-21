@@ -95,8 +95,8 @@ async fn investments(
 ) -> Result<Vec<PricedInvestment>, CapitalError> {
     let ends = baselines.map(end_of);
     let rows = sqlx::query!(
-        r#"SELECT i.id, i.name, i.class, i.institution, i.currency, i.quantity, i.last_price,
-                  i.value, i.created_at, i.updated_at,
+        r#"SELECT i.id, i.name, i.class, i.institution, i.currency, i.instrument_id, i.quantity,
+                  i.last_price, i.value, i.created_at, i.updated_at,
                   CASE WHEN i.class <> 'bank' THEN (
                       SELECT m.unit_price FROM barras.investment_movements AS m
                       WHERE m.investment_id = i.id AND m.unit_price IS NOT NULL
@@ -137,6 +137,7 @@ async fn investments(
             class: row.class,
             institution: row.institution,
             currency: row.currency,
+            instrument_id: row.instrument_id,
             quantity: row.quantity,
             last_price: row.last_price,
             value: row.value,

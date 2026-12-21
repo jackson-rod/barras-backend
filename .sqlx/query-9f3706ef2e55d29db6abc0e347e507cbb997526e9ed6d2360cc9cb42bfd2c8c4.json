@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "UPDATE barras.investments SET quantity = $3, last_price = $4, value = $5, updated_at = $6 WHERE id = $1 AND user_id = $2 RETURNING id, name, class, institution, currency, quantity, last_price, value, created_at, updated_at",
+  "query": "UPDATE barras.investments SET quantity = $3, last_price = $4, value = $5, updated_at = $6 WHERE id = $1 AND user_id = $2 RETURNING id, name, class, institution, currency, instrument_id, quantity, last_price, value, created_at, updated_at",
   "describe": {
     "columns": [
       {
@@ -60,6 +60,17 @@
       },
       {
         "ordinal": 5,
+        "name": "instrument_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "investments",
+            "name": "instrument_id"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
         "name": "quantity",
         "type_info": "Numeric",
         "origin": {
@@ -70,7 +81,7 @@
         }
       },
       {
-        "ordinal": 6,
+        "ordinal": 7,
         "name": "last_price",
         "type_info": "Numeric",
         "origin": {
@@ -81,7 +92,7 @@
         }
       },
       {
-        "ordinal": 7,
+        "ordinal": 8,
         "name": "value",
         "type_info": "Numeric",
         "origin": {
@@ -92,7 +103,7 @@
         }
       },
       {
-        "ordinal": 8,
+        "ordinal": 9,
         "name": "created_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -103,7 +114,7 @@
         }
       },
       {
-        "ordinal": 9,
+        "ordinal": 10,
         "name": "updated_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -130,6 +141,7 @@
       false,
       false,
       false,
+      true,
       false,
       true,
       false,
@@ -137,5 +149,5 @@
       false
     ]
   },
-  "hash": "aebf658261038c3fc890fdce348ca6b7ccbc55e458cf1d0863bb1a07137f1f21"
+  "hash": "9f3706ef2e55d29db6abc0e347e507cbb997526e9ed6d2360cc9cb42bfd2c8c4"
 }

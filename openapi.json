@@ -896,6 +896,14 @@
             "description": "A code of `institutions` in `GET /api/v1/options`: where it is held.",
             "type": "string"
           },
+          "instrumentId": {
+            "description": "The id of the instrument of `GET /api/v1/instruments` it follows, which may since have\nbeen delisted; `null` when it follows none.",
+            "format": "uuid",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "lastPrice": {
             "description": "The unit price of its latest movement that carries one, 0 or more; of a `bank`, 1.\n`null` while it has no such movement.",
             "pattern": "^[0-9]{1,18}(\\.[0-9]{1,18})?$",
@@ -932,11 +940,19 @@
       },
       "InvestmentUpdate": {
         "additionalProperties": false,
-        "description": "What a person may change of an investment by hand, the whole of it. Its figures change by its\nmovements alone.",
+        "description": "What a person may change of an investment by hand, the whole of it, so an update that leaves\nout its instrument unlinks it. Its figures change by its movements alone.",
         "properties": {
           "institution": {
             "description": "A code of `institutions` in `GET /api/v1/options`: where it is held. Any goes with any\nclass.",
             "type": "string"
+          },
+          "instrumentId": {
+            "description": "The id of an instrument in `GET /api/v1/instruments` that it follows: of its class, never\n`bank`, and of its currency; the one it follows already is kept though the catalog no\nlonger lists it. `null` or left out for none.",
+            "format": "uuid",
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "name": {
             "description": "1 to 64 characters, counted once the white space at both ends is trimmed.",
@@ -1211,6 +1227,14 @@
           "institution": {
             "description": "A code of `institutions` in `GET /api/v1/options`: where it is held. Any goes with any\nclass.",
             "type": "string"
+          },
+          "instrumentId": {
+            "description": "The id of an instrument in `GET /api/v1/instruments` that it follows: of its class, never\n`bank`, and of its currency. `null` or left out for none.",
+            "format": "uuid",
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "name": {
             "description": "1 to 64 characters, counted once the white space at both ends is trimmed.",
@@ -2896,6 +2920,14 @@
               "institution": {
                 "description": "A code of `institutions` in `GET /api/v1/options`: where it is held.",
                 "type": "string"
+              },
+              "instrumentId": {
+                "description": "The id of the instrument of `GET /api/v1/instruments` it follows, which may since have\nbeen delisted; `null` when it follows none.",
+                "format": "uuid",
+                "type": [
+                  "string",
+                  "null"
+                ]
               },
               "lastPrice": {
                 "description": "The unit price of its latest movement that carries one, 0 or more; of a `bank`, 1.\n`null` while it has no such movement.",
@@ -5521,7 +5553,7 @@
         "x-plan-feature": "none"
       },
       "post": {
-        "description": "Its movements say what it holds. A person holds at most 50 investments that are not archived.",
+        "description": "Its movements say what it holds. A person holds at most 50 investments that are not archived.\nIt may follow an instrument of the catalog of its class and its currency.",
         "operationId": "create_investment",
         "requestBody": {
           "content": {
@@ -5582,7 +5614,7 @@
                 }
               }
             },
-            "description": "`VALIDATION_FAILED`: a field is missing or breaks its rule"
+            "description": "`VALIDATION_FAILED`: a field is missing or breaks its rule; `INSTRUMENT_NOT_LINKABLE`: the instrument is not listed, or not of the investment's class and currency, or the investment is a `bank`"
           },
           "503": {
             "content": {
@@ -5601,6 +5633,7 @@
         ],
         "x-error-codes": [
           "CAPITAL_UNAVAILABLE",
+          "INSTRUMENT_NOT_LINKABLE",
           "INVESTMENT_LIMIT_REACHED",
           "PERMISSION_DENIED",
           "TOKEN_EXPIRED",
@@ -5613,7 +5646,7 @@
     },
     "/api/v1/investments/{id}": {
       "put": {
-        "description": "Its class and its currency never change, and its figures follow from its movements alone.",
+        "description": "Its class and its currency never change, and its figures follow from its movements alone. The\ninstrument it follows already is kept though the catalog no longer lists it.",
         "operationId": "update_investment",
         "parameters": [
           {
@@ -5686,7 +5719,7 @@
                 }
               }
             },
-            "description": "`VALIDATION_FAILED`: a field is missing or breaks its rule"
+            "description": "`VALIDATION_FAILED`: a field is missing or breaks its rule; `INSTRUMENT_NOT_LINKABLE`: an instrument other than the one it follows that is not listed, or not of the investment's class and currency, or the investment is a `bank`"
           },
           "503": {
             "content": {
@@ -5699,12 +5732,13 @@
             "description": "`CAPITAL_UNAVAILABLE`: try again later"
           }
         },
-        "summary": "Changes an investment's name and institution.",
+        "summary": "Changes an investment's name, institution and instrument.",
         "tags": [
           "capital"
         ],
         "x-error-codes": [
           "CAPITAL_UNAVAILABLE",
+          "INSTRUMENT_NOT_LINKABLE",
           "INVESTMENT_NOT_FOUND",
           "PERMISSION_DENIED",
           "TOKEN_EXPIRED",

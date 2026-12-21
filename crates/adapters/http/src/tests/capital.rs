@@ -598,6 +598,7 @@ fn every_route_lists_its_codes_and_documents_their_statuses() {
             HttpMethod::Post,
             json!([
                 "CAPITAL_UNAVAILABLE",
+                "INSTRUMENT_NOT_LINKABLE",
                 "INVESTMENT_LIMIT_REACHED",
                 "PERMISSION_DENIED",
                 "TOKEN_EXPIRED",
@@ -611,6 +612,7 @@ fn every_route_lists_its_codes_and_documents_their_statuses() {
             HttpMethod::Put,
             json!([
                 "CAPITAL_UNAVAILABLE",
+                "INSTRUMENT_NOT_LINKABLE",
                 "INVESTMENT_NOT_FOUND",
                 "PERMISSION_DENIED",
                 "TOKEN_EXPIRED",

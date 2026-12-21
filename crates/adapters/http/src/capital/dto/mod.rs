@@ -20,7 +20,7 @@ mod new_movement;
 
 use barras_capital::domain::balance::Balance;
 use barras_capital::domain::name::Name;
-use barras_kernel::{Institution, Money};
+use barras_kernel::{Institution, InstrumentId, Money};
 
 pub(super) use account::{Account, Accounts};
 pub(super) use account_update::AccountUpdate;
@@ -45,6 +45,14 @@ fn name(refusals: &mut Refusals, name: &str) -> Option<Name> {
 fn institution(refusals: &mut Refusals, code: Option<String>) -> Option<Option<Institution>> {
     refusals.optional(code, |refusals, code| {
         refusals.code::<Institution>("institution", code)
+    })
+}
+
+/// The instrument of the catalog an investment is to follow, in the canonical form of a UUID, or
+/// none when the field is `null` or left out (BAR-33 plan R8).
+fn instrument(refusals: &mut Refusals, id: Option<String>) -> Option<Option<InstrumentId>> {
+    refusals.optional(id, |refusals, id| {
+        refusals.read("instrumentId", InstrumentId::parse(id), IS_NOT_VALID)
     })
 }
 

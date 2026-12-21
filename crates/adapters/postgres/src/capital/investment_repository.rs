@@ -25,7 +25,7 @@ use barras_capital::domain::name::Name;
 use barras_capital::domain::quantity::{HeldQuantity, Quantity, UnitPrice};
 use barras_capital::ports::{InvestmentStore, Recorded};
 use barras_kernel::fixed_code::{self, FixedCode};
-use barras_kernel::{Currency, Institution, Page, PageLimit, UserId};
+use barras_kernel::{Currency, Institution, InstrumentId, Page, PageLimit, UserId};
 use rust_decimal::Decimal;
 use sqlx::{PgConnection, PgPool};
 use time::OffsetDateTime;
@@ -61,8 +61,8 @@ impl InvestmentStore for CapitalInvestmentRepository {
     async fn list(&self, user: UserId) -> Result<Vec<Investment>, CapitalError> {
         let rows = sqlx::query_as!(
             InvestmentRow,
-            "SELECT id, name, class, institution, currency, quantity, last_price, value, \
-                    created_at, updated_at \
+            "SELECT id, name, class, institution, currency, instrument_id, quantity, last_price, \
+                    value, created_at, updated_at \
              FROM barras.investments \
              WHERE user_id = $1 AND archived_at IS NULL \
              ORDER BY created_at, id",
@@ -100,17 +100,18 @@ impl InvestmentStore for CapitalInvestmentRepository {
         let stored = sqlx::query_as!(
             InvestmentRow,
             "INSERT INTO barras.investments \
-                 (id, user_id, name, class, institution, currency, quantity, last_price, value, \
-                  created_at, updated_at) \
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) \
-             RETURNING id, name, class, institution, currency, quantity, last_price, value, \
-                       created_at, updated_at",
+                 (id, user_id, name, class, institution, currency, instrument_id, quantity, \
+                  last_price, value, created_at, updated_at) \
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) \
+             RETURNING id, name, class, institution, currency, instrument_id, quantity, \
+                       last_price, value, created_at, updated_at",
             row.id,
             user.as_uuid(),
             row.name,
             row.class,
             row.institution,
             row.currency,
+            row.instrument_id,
             row.quantity,
             row.last_price,
             row.value,
@@ -134,18 +135,21 @@ impl InvestmentStore for CapitalInvestmentRepository {
     ) -> Result<Investment, CapitalError> {
         let mut transaction = self.pool.begin().await.map_err(database)?;
         let investment = locked_investment(&mut transaction, user, id).await?;
-        let row = InvestmentRow::from(investment.changed(change, at));
+        // The link is weighed against the one the locked row holds: a link refused is refused
+        // here, and the dropped transaction has written nothing.
+        let row = InvestmentRow::from(investment.changed(change, at)?);
         let stored = sqlx::query_as!(
             InvestmentRow,
             "UPDATE barras.investments \
-             SET name = $3, institution = $4, updated_at = $5 \
+             SET name = $3, institution = $4, instrument_id = $5, updated_at = $6 \
              WHERE id = $1 AND user_id = $2 \
-             RETURNING id, name, class, institution, currency, quantity, last_price, value, \
-                       created_at, updated_at",
+             RETURNING id, name, class, institution, currency, instrument_id, quantity, \
+                       last_price, value, created_at, updated_at",
             row.id,
             user.as_uuid(),
             row.name,
             row.institution,
+            row.instrument_id,
             row.updated_at,
         )
         .fetch_one(&mut *transaction)
@@ -314,8 +318,8 @@ async fn locked_investment(
 ) -> Result<Investment, CapitalError> {
     let row = sqlx::query_as!(
         InvestmentRow,
-        "SELECT id, name, class, institution, currency, quantity, last_price, value, \
-                created_at, updated_at \
+        "SELECT id, name, class, institution, currency, instrument_id, quantity, last_price, \
+                value, created_at, updated_at \
          FROM barras.investments \
          WHERE id = $1 AND user_id = $2 AND archived_at IS NULL \
          FOR UPDATE",
@@ -361,8 +365,8 @@ async fn store_figures(
         "UPDATE barras.investments \
          SET quantity = $3, last_price = $4, value = $5, updated_at = $6 \
          WHERE id = $1 AND user_id = $2 \
-         RETURNING id, name, class, institution, currency, quantity, last_price, value, \
-                   created_at, updated_at",
+         RETURNING id, name, class, institution, currency, instrument_id, quantity, \
+                   last_price, value, created_at, updated_at",
         id.as_uuid(),
         user.as_uuid(),
         figures.quantity.decimal(),
@@ -383,6 +387,7 @@ pub(super) struct InvestmentRow {
     pub(super) class: String,
     pub(super) institution: String,
     pub(super) currency: String,
+    pub(super) instrument_id: Option<Uuid>,
     pub(super) quantity: Decimal,
     pub(super) last_price: Option<Decimal>,
     pub(super) value: Decimal,
@@ -398,6 +403,7 @@ impl From<Investment> for InvestmentRow {
             class: investment.class.code().to_owned(),
             institution: investment.institution.code().to_owned(),
             currency: investment.currency.as_str().to_owned(),
+            instrument_id: investment.instrument.as_ref().map(InstrumentId::as_uuid),
             quantity: investment.quantity.decimal(),
             last_price: investment.last_price.map(UnitPrice::decimal),
             value: investment.value.amount(),
@@ -422,6 +428,7 @@ impl TryFrom<InvestmentRow> for Investment {
             institution: fixed_code::read::<Institution>(&row.institution)
                 .map_err(|_| unreadable())?,
             currency: Currency::new(&row.currency).map_err(|_| unreadable())?,
+            instrument: row.instrument_id.map(InstrumentId::from_uuid),
             quantity: HeldQuantity::new(row.quantity).map_err(|_| unreadable())?,
             last_price: row
                 .last_price
@@ -544,6 +551,7 @@ mod tests {
             class,
             institution: Institution::ScotiabankColpatria,
             currency: Currency::COP,
+            instrument: Some(InstrumentId::generate()),
             quantity: HeldQuantity::new(Decimal::new(15, 1)).unwrap(),
             last_price,
             value: Value::new(Decimal::new(1_250_050, 2)).unwrap(),
@@ -579,9 +587,15 @@ mod tests {
     fn an_investment_of_every_class_round_trips_through_its_row() {
         for class in AssetClass::ALL {
             for last_price in [None, Some(unit_price("0")), Some(unit_price("8333.67"))] {
-                let investment = investment(*class, last_price);
-                let row = InvestmentRow::from(investment.clone());
-                assert_eq!(Investment::try_from(row).unwrap(), investment);
+                let linked = investment(*class, last_price);
+                let unlinked = Investment {
+                    instrument: None,
+                    ..linked.clone()
+                };
+                for investment in [linked, unlinked] {
+                    let row = InvestmentRow::from(investment.clone());
+                    assert_eq!(Investment::try_from(row).unwrap(), investment);
+                }
             }
         }
     }
@@ -612,6 +626,10 @@ mod tests {
         assert_eq!(row.class, "stocks");
         assert_eq!(row.institution, "scotiabank_colpatria");
         assert_eq!(row.currency, "COP");
+        assert_eq!(
+            row.instrument_id,
+            stocks.instrument.as_ref().map(InstrumentId::as_uuid)
+        );
         assert_eq!(row.quantity.to_string(), "1.5");
         assert_eq!(row.last_price, Some(Decimal::new(833_367, 2)));
         assert_eq!(row.value.to_string(), "12500.50");

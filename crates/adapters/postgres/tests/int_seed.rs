@@ -4,8 +4,9 @@
 //! with nothing to apply; and the repository's own seeds, read back through the repositories:
 //! the demo user's name, phone number, settings, completed onboarding and accounts, given too to
 //! a demo user seeded before BAR-19, and a second run that changes nothing; its investments, whose
-//! stored figures are those their movements give; and its snapshots and their rates, of the days
-//! before the one the seeds run on.
+//! stored figures are those their movements give, and the listed instruments two of them follow,
+//! a link the person changed kept; and its snapshots and their rates, of the days before the one
+//! the seeds run on.
 #![allow(clippy::unwrap_used, clippy::expect_used)] // an integration test: a step that fails must fail the test
 
 use std::fs;
@@ -32,7 +33,7 @@ use barras_capital::ports::{AccountStore as _, InvestmentStore as _, SnapshotSto
 use barras_identity::domain::account::Account;
 use barras_identity::ports::AccountStore;
 use barras_kernel::{
-    Currency, Institution, PageLimit, PersonName, PhoneNumber, UserId, bogota_date,
+    Currency, Institution, InstrumentId, PageLimit, PersonName, PhoneNumber, UserId, bogota_date,
 };
 use barras_settings::domain::budget_plan::BudgetPlan;
 use barras_settings::domain::crypto::Crypto;
@@ -987,6 +988,7 @@ async fn each_seeded_investment_stores_the_figures_its_movements_give() {
                 investment.class,
                 investment.institution,
                 investment.currency,
+                investment.instrument,
                 oldest_first,
             )
         })
@@ -998,6 +1000,7 @@ async fn each_seeded_investment_stores_the_figures_its_movements_give() {
                 AssetClass::Crypto,
                 Institution::Binance,
                 Currency::USD,
+                Some(instrument(BTC_USD)),
                 vec![
                     MovementKind::Buy,
                     MovementKind::Buy,
@@ -1009,12 +1012,14 @@ async fn each_seeded_investment_stores_the_figures_its_movements_give() {
                 AssetClass::Stocks,
                 Institution::Trii,
                 Currency::COP,
+                Some(instrument(ECOPETROL)),
                 vec![MovementKind::Buy, MovementKind::Buy, MovementKind::Dividend],
             ),
             (
                 AssetClass::Bank,
                 Institution::Bancolombia,
                 Currency::COP,
+                None,
                 vec![MovementKind::Deposit, MovementKind::Interest],
             ),
         ]
@@ -1034,6 +1039,48 @@ async fn each_seeded_investment_stores_the_figures_its_movements_give() {
         "{dated:?}"
     );
     assert!(dated.iter().all(|(at, _)| *at <= seeded_at()), "{dated:?}");
+}
+
+/// The listed instruments the demo's Bitcoin and Ecopetrol follow, of the migrations that list
+/// Bitstamp's cryptos and the COLCAP's shares (BAR-33 plan, Task 6).
+const BTC_USD: &str = "01a295e5-e000-7000-8000-0000000a0001";
+const ETH_USD: &str = "01a295e5-e000-7000-8000-0000000a0003";
+const ECOPETROL: &str = "01a295e5-e000-7000-8000-0000000a0106";
+
+fn instrument(id: &str) -> InstrumentId {
+    InstrumentId::parse(id).unwrap()
+}
+
+/// The seed links an investment that follows nothing alone, so a link the person changed since
+/// stays theirs.
+#[tokio::test]
+async fn a_link_the_person_changed_since_stays_on_a_second_run() {
+    let container = PostgresContainer::start().await;
+    let demo = Demo::migrated(&container).await;
+    seed(&url_of(&container), &repository_seeds())
+        .await
+        .unwrap();
+    execute(
+        &container,
+        "UPDATE barras.investments SET instrument_id = '01a295e5-e000-7000-8000-0000000a0003'
+         WHERE id = '01a26cb3-0000-7000-8000-0000000b0001'",
+    )
+    .await;
+
+    seed(&url_of(&container), &repository_seeds())
+        .await
+        .unwrap();
+
+    let followed: Vec<_> = demo
+        .investments()
+        .await
+        .into_iter()
+        .map(|(investment, _)| investment.instrument)
+        .collect();
+    assert_eq!(
+        followed,
+        [Some(instrument(ETH_USD)), Some(instrument(ECOPETROL)), None]
+    );
 }
 
 /// A person who deletes a seeded movement keeps it deleted: were it added back alone, the

@@ -63,6 +63,9 @@ barras-identity = { workspace = true, features = ["testing"] }
 # The fake store of the rates, on which the bridge of them is tested; the feature is on only here,
 # as above.
 barras-indicators = { workspace = true, features = ["testing"] }
+# The fake catalog, on which the bridge of capital's catalog of instruments is tested (BAR-33 plan
+# S5); the feature is on only here, as above.
+barras-markets = { workspace = true, features = ["testing"] }
 # `FixedTokens`, the verifier a test injects so that a session authenticates; the feature is on
 # only here, so no development verifier reaches the binary (BAR-5 spec §3.3).
 barras-kernel = { workspace = true, features = ["testing"] }

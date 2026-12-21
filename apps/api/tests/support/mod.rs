@@ -85,13 +85,14 @@ impl App {
             Arc::clone(&clock) as _,
         )
         .unwrap();
-        // On identity's clock, as the binary wires it.
-        let capital = CapitalPorts::wire(&pools, clock);
+        // On identity's clock and markets' catalog, as the binary wires it.
+        let markets = MarketsPorts::wire(&pools);
+        let capital = CapitalPorts::wire(&pools, clock, &markets);
         let dependencies = Dependencies {
             verifier: tokens,
             identity,
             capital,
-            markets: MarketsPorts::wire(&pools),
+            markets,
             valkey: Some(valkey_client),
             ..Dependencies::offline().unwrap()
         };

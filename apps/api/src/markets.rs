@@ -42,9 +42,14 @@ impl MarketsPorts {
             list_instruments: ListInstruments {
                 instruments: Arc::clone(&self.instruments),
             },
-            get_instrument: GetInstrument {
-                instruments: Arc::clone(&self.instruments),
-            },
+            get_instrument: self.get_instrument(),
+        }
+    }
+
+    /// The use case of one listed instrument, on which capital's catalog is bridged.
+    pub(crate) fn get_instrument(&self) -> GetInstrument {
+        GetInstrument {
+            instruments: Arc::clone(&self.instruments),
         }
     }
 }
