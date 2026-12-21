@@ -31,5 +31,5 @@ Starting budgets. **Call**; the first load test tunes them through an ADR.
 **Call**: orders of magnitude, refined in the markets spec.
 
 - **Users:** 10,000 registered and 1,000 concurrent websocket connections. The load test checks the budgets at 200 requests per second on the dashboard. One API node must hold 10,000 connections.
-- **Instruments:** a curated catalog, not everything an exchange lists. About 50 crypto instruments (the largest Binance USDT pairs plus Buda's COP pairs) and the Colombian listings (about 57).
+- **Instruments:** a curated catalog, not everything an exchange lists. About 50 crypto instruments (the largest Binance USDT pairs plus Buda's COP pairs) and the Colombian listings (about 57). The [BAR-32 spec](../specs/BAR-32-markets-news-and-indicators.md) refines this: at most 50 of Binance's USDT pairs, and none of Buda's while Buda waits (§3.1, §3.3).
 - **History kept:** 1-minute bars for 30 days, hourly bars for 2 years, daily bars without limit. Back-filled from the source where the source allows it.

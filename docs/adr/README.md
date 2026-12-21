@@ -27,7 +27,7 @@ When something is not covered: if the decision for an area does not exist, stop 
 | [0017](0017-definition-of-done.md) | Definition of done | Accepted |
 | [0018](0018-git-workflow.md) | Git workflow and ticket ids | Accepted |
 | [0019](0019-frontend-stack-and-anatomy.md) | Frontend stack and feature anatomy | Accepted |
-| [0020](0020-market-data-sources.md) | Market data sources | Accepted |
+| [0020](0020-market-data-sources.md) | Market data sources | Superseded by ADR-0050 |
 | [0021](0021-news-headline-and-link.md) | News as headline and link | Accepted |
 | [0022](0022-informational-suggestions.md) | Informational suggestions and chatbot | Accepted |
 | [0023](0023-subscriptions-through-the-stores.md) | Subscriptions through the stores | Accepted |
@@ -55,3 +55,6 @@ When something is not covered: if the decision for an area does not exist, stop 
 | [0045](0045-deleting-an-account-and-what-is-kept.md) | Deleting an account, and what is kept | Accepted |
 | [0046](0046-security-events-in-logs-and-metrics.md) | Security events in the logs and the metrics | Accepted |
 | [0047](0047-security-writes-check-their-session.md) | The writes on an account's security check their session | Accepted |
+| [0048](0048-a-stream-and-xml-in-the-providers-template.md) | A stream and XML in the providers template | Proposed |
+| [0049](0049-an-investment-valued-at-its-market-price.md) | An investment valued at its market price | Proposed |
+| [0050](0050-the-market-data-sources-as-tried.md) | The market data sources, as tried | Proposed |

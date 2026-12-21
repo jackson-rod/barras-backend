@@ -16,7 +16,7 @@ app ⇄ barras-api ⇄ Postgres 18 (schema `barras`)
           ▲
         Valkey 9 (live ticks, latest-quote cache, replay buffer, rate limits)
           ▲
-     barras-ingest ⇄ Binance, Buda, El Espectador, datos.gov.co, DANE, equities vendor
+     barras-ingest ⇄ Binance, El Espectador, datos.gov.co, open.er-api.com, the OECD, equities vendor
 ```
 
 Valkey 9, the BSD-licensed fork of Redis, takes the place of Redis 8, which the design first named (ADR-0032).
@@ -167,7 +167,7 @@ crates/
                         the module generator of `just new-module` and its templates
 migrations/             plain SQL migrations (sqlx), forward-only, embedded in barras-adapter-postgres
 .sqlx/                  offline query metadata, committed
-seeds/                  local development data in SQL files, from BAR-15
+seeds/                  local development data in SQL files
 tools/quality/          the pinned environment of crapper, dryer and mutator: pyproject.toml, uv.lock,
                         .python-version, and parsers.json, the manifest of the grammars
 infra/                  the infrastructure in OpenTofu, checked by `just infra-check`; no domain or account
@@ -462,7 +462,7 @@ use workspace_hack as _;
   - A failed try is retried in its slot as the job's `RetryPolicy` says: `RetryPolicy::STANDARD`, unless the job sets its own, waits full jitter from a minute, doubling, up to an hour, for five tries in all. A job on `Every` never waits longer than its interval, and a retry that would reach the next slot is left to it.
   - At start, a `Daily` or `Monthly` job whose latest slot has no success runs it once. A panic is recorded `failed` with `JOB_PANICKED`. A try that reaches its job's deadline, `STANDARD_DEADLINE` of 10 minutes unless the job sets its own `deadline()`, is cancelled, aborted 2 seconds later if it has not ended, recorded `failed` with `JOB_TIMED_OUT` whatever it returned once cancelled, and its lock released; it is retried as any failed try is, and logs one warning. A run the shutdown cancelled before its deadline stays `interrupted`. On shutdown the runs are cancelled, then aborted at the end of the runner's grace, 6 seconds in `barras-ingest`, and recorded `interrupted`; the runner waits at most 2 more seconds for those records and releases. `serve` stops waiting for the drain and the runner 9 seconds after the signal, and the pool gets the last second to close.
   - A feed holds its lock for as long as the runner runs, tried every 10 seconds while another instance holds it, and starts again after a run ends, after full jitter from 1 second up to 60. While it runs, its lock is checked every 10 seconds and before each reconnection, by a round trip on the lock's connection within 2 seconds. A lost lock, a check that fails or has no answer within 3 seconds, cancels the run, aborts it 2 seconds later if it has not ended, records it `interrupted`, drops the lock and takes it again.
-- Sources are those of ADR-0020. Colombian stocks are end-of-day only until a licence is bought. Yahoo is not used (ADR-0020).
+- Sources are those of ADR-0050 (proposed), which supersedes ADR-0020: Binance for crypto, El Espectador for headlines, datos.gov.co and open.er-api.com for the rates, and DANE's figures through the OECD. Colombian stocks are end-of-day only until a licence is bought. Yahoo is not used (ADR-0050).
 - News is headline and link only: store title, link, date and section, never the body (ADR-0021).
 - Suggestions are informational, the same for every user, and carry the disclaimer. The chatbot never recommends buying or selling. Lite sees the top 8 suggestions and the 8 latest headlines; Pro sees all (ADR-0021, ADR-0022).
 
@@ -545,7 +545,7 @@ A change is done only when the same pull request contains (ADR-0017):
 
 - A test target's file name decides its tier, so a new test has nothing to register (ADR-0027):
   - `tests/e2e_*.rs` drives a whole binary: its app in-process with the HTTP adapter's `TestClient`; its app in process, wired by `build_app` and served by `serve` on ports of `127.0.0.1`, reached on a real socket, as the realtime gateway's tests reach it, since no upgrade happens through `TestClient` (ADR-0033); or its real process with the testkit's `BinaryCommand`, whose `stdin` gives the binary its standard input, as an operator types or pipes it into a command (BAR-112 plan S10).
-  - `tests/int_*.rs` drives one adapter against a real outside system: a throwaway Postgres container, from BAR-4, a Valkey one, from BAR-5, or a Mailpit one, from BAR-15.
+  - `tests/int_*.rs` drives one adapter against a real outside system: a throwaway Postgres container, a Valkey one or a Mailpit one.
   - `just test` runs every other test, with no Docker; `just test-int` runs the `e2e_` and `int_` targets. `just test-int` and `just test-cov`, and so `just verify` and the `pre-push` hook, need Docker running (ADR-0027, ADR-0030).
 - A test that needs a database starts its own container with the testkit's `PostgresContainer::start()`: the image of `compose.yaml`, `fsync` off, its port on `127.0.0.1` alone, and an empty database `barras` that no other test touches. The test applies the migrations it needs (ADR-0030). `start_tls(&certificate)` serves TLS with a certificate of a `TestAuthority`, and takes a network connection over `hostssl` alone, so it refuses plaintext as a deployed server does; `verified_url(&authority)` is its URL with `sslmode=verify-full` and the authority's root (ADR-0036). `same_thread_url()` reaches it through a relay on the test's own thread, for a test that counts the waits of a call, as `dropped_at_wait` does: straight to the container, a fast answer makes a round trip without a wait (BAR-111 spec §3.1). `psql_script(script, env)` runs a script through `psql` inside the container, on the database `barras`, the script on its standard input, stopping at its first error, with the variables of `env`, which the script reads with `\getenv`, as `int_roles` runs `infra/staging/sql/roles.sql` (BAR-112 plan S16).
 - A test that needs Valkey starts its own container with the testkit's `ValkeyContainer::start()`: the image and the command of the `valkey` service of `compose.yaml`, which turns persistence off (`--save "" --appendonly no`), and its port on `127.0.0.1` alone. `start_restartable()` publishes it at a port the testkit picks, so that `stop` and `start_again` keep it; `start_with_arguments` adds arguments to the command; `pause` and `unpause` freeze it with its connections open; `cli` runs `valkey-cli` inside it (ADR-0032). `start_tls(&certificate)` listens for TLS alone, at a `rediss://` URL, without client certificates, and its `cli` speaks TLS (ADR-0036).
