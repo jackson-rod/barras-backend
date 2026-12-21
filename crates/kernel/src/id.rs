@@ -63,6 +63,12 @@ define_id!(
     SessionId
 );
 
+define_id!(
+    /// Identifies an instrument of markets' catalog. Capital links an investment to one, so it
+    /// lives in the kernel.
+    InstrumentId
+);
+
 /// Reads a UUID in the one spelling every id prints: 36 characters, hyphenated, lower case.
 /// Every id's `parse` reads with it, through the path `define_id!` reaches from another crate,
 /// and the crate exports it as `parse_uuid` for a reader that has no id's type yet, as a
@@ -168,6 +174,20 @@ mod tests {
     fn the_refusal_does_not_repeat_the_input() {
         let message = UserId::parse("zz-not-an-id-zz").unwrap_err().to_string();
         assert!(!message.contains("zz-not-an-id-zz"), "{message}");
+    }
+
+    #[test]
+    fn an_instrument_id_is_an_id_of_its_own_type() {
+        let instrument = crate::InstrumentId::parse(CANONICAL).unwrap();
+        assert_eq!(instrument.to_string(), CANONICAL);
+        assert_eq!(
+            instrument,
+            crate::InstrumentId::from_uuid(UserId::parse(CANONICAL).unwrap().as_uuid())
+        );
+        assert_eq!(
+            crate::InstrumentId::generate().as_uuid().get_version_num(),
+            7
+        );
     }
 
     #[test]

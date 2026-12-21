@@ -22,6 +22,14 @@ pub enum Permission {
     CapitalRead,
     /// Changing the user's own capital.
     CapitalWrite,
+    /// Reading the catalog, quotes, charts and trends.
+    MarketsRead,
+    /// Changing the user's own watchlist and alerts.
+    MarketsWrite,
+    /// Reading the headlines.
+    NewsRead,
+    /// Reading the economic indicators and the rates.
+    IndicatorsRead,
 }
 
 impl Permission {
@@ -32,6 +40,10 @@ impl Permission {
         Self::SettingsWrite,
         Self::CapitalRead,
         Self::CapitalWrite,
+        Self::MarketsRead,
+        Self::MarketsWrite,
+        Self::NewsRead,
+        Self::IndicatorsRead,
     ];
 
     /// The stable code of the permission, `<resource>:<action>` in lower case. It is public
@@ -44,6 +56,10 @@ impl Permission {
             Self::SettingsWrite => "settings:write",
             Self::CapitalRead => "capital:read",
             Self::CapitalWrite => "capital:write",
+            Self::MarketsRead => "markets:read",
+            Self::MarketsWrite => "markets:write",
+            Self::NewsRead => "news:read",
+            Self::IndicatorsRead => "indicators:read",
         }
     }
 }
@@ -147,6 +163,10 @@ mod tests {
             Permission::SettingsWrite => "settings:write",
             Permission::CapitalRead => "capital:read",
             Permission::CapitalWrite => "capital:write",
+            Permission::MarketsRead => "markets:read",
+            Permission::MarketsWrite => "markets:write",
+            Permission::NewsRead => "news:read",
+            Permission::IndicatorsRead => "indicators:read",
         }
     }
 
@@ -161,6 +181,10 @@ mod tests {
                 Permission::SettingsWrite,
                 Permission::CapitalRead,
                 Permission::CapitalWrite,
+                Permission::MarketsRead,
+                Permission::MarketsWrite,
+                Permission::NewsRead,
+                Permission::IndicatorsRead,
             ]
         );
         for permission in Permission::ALL {

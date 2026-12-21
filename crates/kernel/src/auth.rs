@@ -32,6 +32,10 @@ impl Role {
                 Permission::SettingsWrite,
                 Permission::CapitalRead,
                 Permission::CapitalWrite,
+                Permission::MarketsRead,
+                Permission::MarketsWrite,
+                Permission::NewsRead,
+                Permission::IndicatorsRead,
             ],
         }
     }
@@ -372,7 +376,7 @@ mod tests {
     }
 
     #[test]
-    fn a_trader_is_granted_reading_and_writing_their_account_their_settings_and_their_capital() {
+    fn a_trader_is_granted_their_account_settings_capital_markets_news_and_indicators() {
         assert_eq!(
             Role::Trader.permissions(),
             [
@@ -382,6 +386,10 @@ mod tests {
                 Permission::SettingsWrite,
                 Permission::CapitalRead,
                 Permission::CapitalWrite,
+                Permission::MarketsRead,
+                Permission::MarketsWrite,
+                Permission::NewsRead,
+                Permission::IndicatorsRead,
             ]
         );
     }
