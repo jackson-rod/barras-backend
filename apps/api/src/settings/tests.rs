@@ -2,8 +2,8 @@ use barras_identity::domain::errors::IdentityError;
 use barras_identity::testing::FakeSecurityEvents;
 use barras_kernel::AppError;
 use barras_settings::application::{
-    MarkTourSeenInput, SaveNameInput, SaveStepInput, SetDisplayCurrencyInput, SetHomePeriodInput,
-    SetLanguageInput,
+    ForgetPushTokenInput, KeepPushTokenInput, MarkTourSeenInput, SaveNameInput, SaveStepInput,
+    SetDisplayCurrencyInput, SetHomePeriodInput, SetLanguageInput,
 };
 
 use crate::identity::IdentityPorts;
@@ -12,6 +12,10 @@ use super::*;
 
 fn ana() -> PersonName {
     PersonName::parse("Ana").unwrap()
+}
+
+fn push_token() -> PushToken {
+    PushToken::new("ExponentPushToken[xxxxxxxxxxxxxxxxxxxxxx]").unwrap()
 }
 
 #[track_caller]
@@ -79,7 +83,39 @@ async fn every_offline_use_case_but_the_options_answers_unavailable() {
             })
             .await,
     );
+    let session = SessionId::generate();
+    assert_unavailable(
+        use_cases
+            .keep_push_token
+            .execute(KeepPushTokenInput {
+                user,
+                session,
+                token: push_token(),
+            })
+            .await,
+    );
+    assert_unavailable(
+        use_cases
+            .forget_push_token
+            .execute(ForgetPushTokenInput { user, session })
+            .await,
+    );
     assert!(!use_cases.list_options.execute().currencies.is_empty());
+}
+
+// The delivery's reads and the clean-ups belong to the jobs of `barras-ingest`, which no route of
+// the offline app reaches: the stand-in's own answers.
+#[tokio::test]
+async fn the_offline_device_tokens_are_unavailable_to_the_jobs_too() {
+    let now = OffsetDateTime::UNIX_EPOCH;
+
+    assert_unavailable(
+        Unwired
+            .targets(UserId::generate(), NotificationKind::News, now)
+            .await,
+    );
+    assert_unavailable(Unwired.forget_tokens(&[push_token()]).await);
+    assert_unavailable(Unwired.prune(now).await);
 }
 
 // The name's use case stops at the account, so it never reaches the progress: the stand-in's own

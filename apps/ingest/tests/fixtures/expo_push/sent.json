@@ -1,0 +1,30 @@
+{
+  "origin": "Written by hand on 2026-12-21 from the documentation of Expo's push service, https://docs.expo.dev/push-notifications/sending-notifications/, as the providers adapter's recordings are (BAR-31 plan S9): the test notification in Spanish, to the one token of the test's person; the tokens and the id are made up.",
+  "exchanges": [
+    {
+      "request": {
+        "method": "POST",
+        "path": "/--/api/v2/push/send",
+        "headers": {
+          "authorization": "Bearer e2e-notify-robot-token",
+          "content-type": "application/json",
+          "accept": "application/json"
+        },
+        "body": [
+          {
+            "to": "ExponentPushToken[e2e-notify-device]",
+            "title": "Barras",
+            "body": "Esta es una notificación de prueba. Si la ves, las notificaciones de Barras llegan a este teléfono."
+          }
+        ]
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": "sent_tickets.json"
+      }
+    }
+  ]
+}

@@ -22,7 +22,20 @@ pub(crate) struct Settings {
     home_period: &'static str,
     /// The codes of `tours` in `GET /api/v1/options` the person has seen.
     tours_seen: Vec<String>,
+    /// The four kinds of push notification, in this order, each on or off: the person's choice,
+    /// or the kind's default when they moved none.
+    notifications: Vec<NotificationSetting>,
     onboarding: OnboardingProgress,
+}
+
+/// One switch of the notifications as it applies now.
+#[derive(Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct NotificationSetting {
+    /// The kind of notification: `price_alerts`, `trends`, `news` or `goals`.
+    kind: &'static str,
+    /// Whether the person gets notifications of the kind.
+    enabled: bool,
 }
 
 impl From<settings::Settings> for Settings {
@@ -32,6 +45,14 @@ impl From<settings::Settings> for Settings {
             language: settings.language.map(|language| language.code().to_owned()),
             home_period: settings.home_period_in_force().code(),
             tours_seen: codes(&settings.tours_seen),
+            notifications: settings
+                .notifications
+                .iter()
+                .map(|(kind, enabled)| NotificationSetting {
+                    kind: kind.code(),
+                    enabled,
+                })
+                .collect(),
             onboarding: settings.progress.into(),
         }
     }

@@ -2,26 +2,36 @@
 //! fields, so that the composition root builds it with a struct literal.
 
 mod complete_onboarding;
+mod forget_push_token;
 mod get_onboarding;
 mod get_settings;
+mod keep_push_token;
 mod list_options;
 mod mark_tour_seen;
+mod prune_device_tokens;
 mod save_name;
 mod save_step;
+mod send_notification;
 mod set_display_currency;
 mod set_home_period;
 mod set_language;
+mod set_notification;
 
 pub use complete_onboarding::CompleteOnboarding;
+pub use forget_push_token::{ForgetPushToken, ForgetPushTokenInput};
 pub use get_onboarding::GetOnboarding;
 pub use get_settings::GetSettings;
+pub use keep_push_token::{KeepPushToken, KeepPushTokenInput};
 pub use list_options::{ListOptions, Options};
 pub use mark_tour_seen::{MarkTourSeen, MarkTourSeenInput};
+pub use prune_device_tokens::PruneDeviceTokens;
 pub use save_name::{SaveName, SaveNameInput};
 pub use save_step::{SaveStep, SaveStepInput};
+pub use send_notification::{SendNotification, SendNotificationInput};
 pub use set_display_currency::{SetDisplayCurrency, SetDisplayCurrencyInput};
 pub use set_home_period::{SetHomePeriod, SetHomePeriodInput};
 pub use set_language::{SetLanguage, SetLanguageInput};
+pub use set_notification::{SetNotification, SetNotificationInput};
 
 #[cfg(test)]
 pub(crate) mod tests {

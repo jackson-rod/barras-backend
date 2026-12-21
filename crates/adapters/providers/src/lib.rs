@@ -7,10 +7,15 @@
 //!   binary that runs it, as `barras-ingest/<version>`, naming no person and no company; no
 //!   proxy; no redirect followed; a body of at most 8 MiB; only `https` URLs, or `http` ones on a
 //!   loopback host, as a recorded source's.
-//! - Every request is a GET, so idempotent, and is made again after a timeout, a connection error,
-//!   a 5xx or a 429: at most three attempts in all, each after a wait of full jitter up to 250 ms,
-//!   doubled for each retry. A 429's `Retry-After` is waited for up to 30 seconds; a longer one
-//!   goes back to the caller at once.
+//! - A GET, idempotent, is made again after a timeout, a connection error, a 5xx or a 429: at most
+//!   three attempts in all, each after a wait of full jitter up to 250 ms, doubled for each retry.
+//!   A 429's `Retry-After` is waited for up to 30 seconds; a longer one goes back to the caller at
+//!   once.
+//! - A POST of JSON ([`ProviderClient::post_json`]) carries a [`BearerToken`], whose header is
+//!   marked sensitive and whose `Debug` shows `******`, and the same bytes on every attempt. It may
+//!   act twice, so it is made again, by the same rule, only when the provider cannot have taken
+//!   it: no connection, a 5xx or a 429; an answer that did not come in time, or an exchange that
+//!   broke off once the connection was open, goes back to the caller at once.
 //! - [`ProviderError`] says why a request failed, with a stable code: `PROVIDER_TIMEOUT`,
 //!   `PROVIDER_UNAVAILABLE`, `PROVIDER_RATE_LIMITED`, `PROVIDER_REJECTED`,
 //!   `PROVIDER_UNEXPECTED_RESPONSE` or `PROVIDER_INSECURE_ORIGIN`. Its sentence quotes no body, no
@@ -40,13 +45,21 @@
 //!   the document of ExchangeRate-API at its [`SourceUrl`]: [`UsdRates`], the document's time and
 //!   the units per dollar of each currency asked for that it carries, each read from its text into
 //!   a decimal, never through a float.
+//! - [`ExpoPushSender`] is settings' `PushSender`, as the provider `expo_push`: it posts the
+//!   notifications to Expo's push service at its [`SourceUrl`], with the robot user's access token
+//!   as a [`BearerToken`], in requests of at most 100 messages, one after the other, and reads each
+//!   message's result, in order, by its code alone, since the service's text quotes the token. The
+//!   first request failing makes the send `PUSH_UNAVAILABLE`; a later one leaves its messages and
+//!   those after it refused `Unanswered`, and sends nothing more.
 //!
 //! Behind the `testing` feature, [`sample::SampleProvider`] reads one JSON document: the template's
 //! shape, for the tests of the crates that run a provider.
 
 mod attribution;
+mod bearer;
 mod client;
 mod error;
+mod expo_push;
 mod key_sets;
 mod metrics;
 mod retry;
@@ -58,8 +71,10 @@ mod trm;
 mod usd_pairs;
 
 pub use attribution::Attribution;
+pub use bearer::{BearerToken, NotABearerToken};
 pub use client::{BuildError, ClientSettings, NotAUserAgent, ProviderClient, UserAgent};
 pub use error::{Cause, ProviderError};
+pub use expo_push::ExpoPushSender;
 pub use key_sets::{JsonWebKey, KeySetSource, PublishedKeys};
 pub use metrics::ProviderMetrics;
 pub use smtp::{

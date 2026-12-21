@@ -28,7 +28,7 @@ use barras_adapter_http::testing::{TestResponse, fetch};
 use barras_adapter_jobs::Schedule;
 use barras_adapter_postgres::{DatabaseUrl, migrate};
 use barras_bootstrap::{AppEnv, Environment, LogLevel};
-use barras_ingest::IngestConfig;
+use barras_ingest::{IngestConfig, NotifyConfig};
 use barras_kernel::bogota_date;
 use barras_testkit::process::{
     BinaryCommand, RunningBinary, address_in, closed_pipe, describe, is_listening, json_lines,
@@ -802,13 +802,30 @@ fn the_configuration_loads_from_the_values_of_env_example() {
 }
 
 #[test]
+fn the_configuration_of_notify_loads_from_the_values_of_env_example() {
+    let variables = env_file(repository_file(".env.example"));
+
+    let config = NotifyConfig::from_env(Environment::from_pairs(variables)).unwrap();
+
+    assert_eq!(config.env, AppEnv::Local);
+}
+
+/// Every variable the binary reads: serving's, and those of `notify` (BAR-31 plan R3).
+fn read_by_this_binary() -> impl Iterator<Item = &'static str> {
+    IngestConfig::VARIABLES
+        .iter()
+        .chain(NotifyConfig::VARIABLES)
+        .copied()
+}
+
+#[test]
 fn every_variable_of_the_configuration_is_in_env_example() {
     let written: Vec<String> = env_file(repository_file(".env.example"))
         .into_iter()
         .map(|(name, _)| name)
         .collect();
 
-    for name in IngestConfig::VARIABLES {
+    for name in read_by_this_binary() {
         assert!(
             written.iter().any(|written| written == name),
             "{name} is not in .env.example"
@@ -820,7 +837,7 @@ fn every_variable_of_the_configuration_is_in_env_example() {
 fn every_variable_in_env_example_is_read_by_this_binary_or_belongs_to_the_api() {
     for (name, _) in env_file(repository_file(".env.example")) {
         assert!(
-            IngestConfig::VARIABLES.contains(&name.as_str()) || name.starts_with("API_"),
+            read_by_this_binary().any(|read| read == name) || name.starts_with("API_"),
             "{name} is in .env.example, but barras-ingest does not read it, and it is not an \
              API_ variable of barras-api: a variable no binary reads any more"
         );

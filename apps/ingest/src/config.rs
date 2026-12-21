@@ -8,10 +8,10 @@ use barras_adapter_providers::{SmtpUrl, SourceUrl};
 use barras_bootstrap::{AppEnv, ConfigError, Environment, FromEnvValue, LogLevel, Secret};
 use barras_identity::domain::email_address::EmailAddress;
 
-const APP_ENV: &str = "APP_ENV";
+pub(crate) const APP_ENV: &str = "APP_ENV";
 const LOG_LEVEL: &str = "LOG_LEVEL";
 const INGEST_INTERNAL_BIND_ADDR: &str = "INGEST_INTERNAL_BIND_ADDR";
-const INGEST_DATABASE_URL: &str = "INGEST_DATABASE_URL";
+pub(crate) const INGEST_DATABASE_URL: &str = "INGEST_DATABASE_URL";
 const INGEST_DATABASE_POOL_SIZE: &str = "INGEST_DATABASE_POOL_SIZE";
 const INGEST_TRM_URL: &str = "INGEST_TRM_URL";
 const INGEST_FX_PAIRS_URL: &str = "INGEST_FX_PAIRS_URL";

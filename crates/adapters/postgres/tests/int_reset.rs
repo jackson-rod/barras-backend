@@ -50,12 +50,13 @@ async fn tables(url: &str) -> Vec<String> {
 
 /// The tables every migration leaves, sqlx's history among them, as `tables` lists them: a new
 /// migration that creates a table adds it here and to `SEEDED`.
-const MIGRATED: [&str; 24] = [
+const MIGRATED: [&str; 26] = [
     "barras.account_deletions",
     "barras.accounts",
     "barras.capital_snapshots",
     "barras.consent_versions",
     "barras.currencies",
+    "barras.device_tokens",
     "barras.financial_profiles",
     "barras.fx_rates",
     "barras.ingest_runs",
@@ -63,6 +64,7 @@ const MIGRATED: [&str; 24] = [
     "barras.instruments",
     "barras.investment_movements",
     "barras.investments",
+    "barras.notification_preferences",
     "barras.passkeys",
     "barras.permissions",
     "barras.refresh_tokens",
@@ -78,13 +80,14 @@ const MIGRATED: [&str; 24] = [
 ];
 
 /// The tables of `MIGRATED` and the demo seed's.
-const SEEDED: [&str; 25] = [
+const SEEDED: [&str; 27] = [
     "barras.account_deletions",
     "barras.accounts",
     "barras.capital_snapshots",
     "barras.consent_versions",
     "barras.currencies",
     "barras.demo",
+    "barras.device_tokens",
     "barras.financial_profiles",
     "barras.fx_rates",
     "barras.ingest_runs",
@@ -92,6 +95,7 @@ const SEEDED: [&str; 25] = [
     "barras.instruments",
     "barras.investment_movements",
     "barras.investments",
+    "barras.notification_preferences",
     "barras.passkeys",
     "barras.permissions",
     "barras.refresh_tokens",

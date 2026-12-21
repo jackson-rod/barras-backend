@@ -1,6 +1,7 @@
 //! The attempts at a request (BAR-6 spec §4.3): at most three in all, made again after a timeout,
 //! a connection error, a 5xx or a 429, each after a wait of full jitter from 250 ms; a 429's
-//! `Retry-After` is waited for, up to a cap.
+//! `Retry-After` is waited for, up to a cap. A request that must not reach the provider twice, a
+//! POST's, is made again only when the provider cannot have taken it (BAR-97 spec §3.16).
 
 use std::fmt;
 use std::future::Future;
@@ -8,7 +9,7 @@ use std::time::Duration;
 
 use uuid::Uuid;
 
-use crate::error::ProviderError;
+use crate::error::{Kind, ProviderError};
 
 /// The attempts at one request, the first included.
 const ATTEMPTS: u32 = 3;
@@ -23,14 +24,50 @@ const LONGEST_RETRY_AFTER: Duration = Duration::from_secs(30);
 /// The bits of a UUID v4's second half that its variant leaves random.
 const RANDOM_BITS: u64 = u64::MAX >> 2;
 
+/// Which failed attempts at a request may be made again.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Retry {
+    /// Every failure that another attempt could mend: a timeout, a connection error, a 5xx or a
+    /// 429. An attempt that timed out or broke off may have reached the provider, so only a
+    /// request that is harmless twice takes it: a GET, or an email, whose every attempt sends the
+    /// same bytes with the same `Message-ID`, so that at worst it arrives twice.
+    Always,
+    /// Only a failure after which the provider cannot have taken the request: a connection that
+    /// could not be opened, within its timeout or at all, a 5xx or a 429. An answer that did not
+    /// come in time, or an exchange that broke off once the connection was open, goes back to the
+    /// caller, since the provider may have acted on it: a POST's rule.
+    UnlessSent,
+}
+
+impl Retry {
+    /// Whether a request that failed with `error` may be made again under this rule, its count of
+    /// attempts aside.
+    fn may_try_again(self, error: &ProviderError) -> bool {
+        match (self, error) {
+            (Self::Always, _) | (Self::UnlessSent, ProviderError::RateLimited { .. }) => true,
+            (Self::UnlessSent, ProviderError::Timeout(cause)) => {
+                matches!(cause.kind(), Kind::NoConnectionWithin(_))
+            }
+            (Self::UnlessSent, ProviderError::Unavailable(cause)) => {
+                matches!(cause.kind(), Kind::ConnectionFailed | Kind::Status(_))
+            }
+            (
+                Self::UnlessSent,
+                ProviderError::Rejected { .. }
+                | ProviderError::UnexpectedResponse(_)
+                | ProviderError::InsecureOrigin,
+            ) => false,
+        }
+    }
+}
+
 /// Makes the attempts at a request, each by calling `attempt`, until one succeeds, one fails in a
-/// way another would not mend, or three have failed; then answers what the last one did. An
-/// attempt that timed out may have reached the provider, so a request goes through it only when
-/// doing it twice is harmless: a GET, or an email, whose every attempt sends the same bytes with
-/// the same `Message-ID`, so that at worst it arrives twice.
+/// way another would not mend or that `policy` does not make again, or three have failed; then
+/// answers what the last one did.
 pub(crate) async fn retrying<T, F, Fut>(
     provider: &'static str,
     jitter: &dyn Jitter,
+    policy: Retry,
     mut attempt: F,
 ) -> Result<T, ProviderError>
 where
@@ -43,7 +80,7 @@ where
             Ok(value) => return Ok(value),
             Err(error) => error,
         };
-        let Some(wait) = wait_before_retry(tries, &error, jitter) else {
+        let Some(wait) = wait_before_retry(tries, &error, policy, jitter) else {
             return Err(error);
         };
         tracing::warn!(
@@ -60,8 +97,13 @@ where
 
 /// The wait before another attempt, once the `tries`-th has failed with `error`; none when the
 /// error goes back to the caller.
-fn wait_before_retry(tries: u32, error: &ProviderError, jitter: &dyn Jitter) -> Option<Duration> {
-    if tries >= ATTEMPTS {
+fn wait_before_retry(
+    tries: u32,
+    error: &ProviderError,
+    policy: Retry,
+    jitter: &dyn Jitter,
+) -> Option<Duration> {
+    if tries >= ATTEMPTS || !policy.may_try_again(error) {
         return None;
     }
     match error {
@@ -160,12 +202,22 @@ mod tests {
         took: Duration,
     }
 
-    /// Makes a request whose attempts answer `outcomes` in turn, with `jitter`.
+    /// Makes a request that may always be made again, a GET's, whose attempts answer `outcomes` in
+    /// turn, with `jitter`.
     async fn run(jitter: &dyn Jitter, outcomes: Vec<Result<&'static str, ProviderError>>) -> Run {
+        run_under(Retry::Always, jitter, outcomes).await
+    }
+
+    /// Makes a request under `policy`, whose attempts answer `outcomes` in turn, with `jitter`.
+    async fn run_under(
+        policy: Retry,
+        jitter: &dyn Jitter,
+        outcomes: Vec<Result<&'static str, ProviderError>>,
+    ) -> Run {
         let mut outcomes = VecDeque::from(outcomes);
         let mut attempts = 0;
         let started = Instant::now();
-        let result = retrying("sample", jitter, || {
+        let result = retrying("sample", jitter, policy, || {
             attempts += 1;
             std::future::ready(outcomes.pop_front().expect("an attempt too many"))
         })
@@ -310,6 +362,112 @@ mod tests {
             Err(ProviderError::RateLimited { retry_after: Some(wait) }) if wait == Duration::from_secs(3)
         ));
         assert_eq!(run.took, Duration::from_secs(1 + 2));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_exchange_that_broke_off_is_tried_again_when_the_request_may_always_be() {
+        let run = run(
+            &Longest,
+            vec![
+                Err(ProviderError::Unavailable(Cause::new(Kind::ExchangeFailed))),
+                Ok("document"),
+            ],
+        )
+        .await;
+
+        assert_eq!(run.attempts, 2);
+        assert_eq!(run.result.unwrap(), "document");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn unless_sent_a_connection_that_could_not_be_opened_is_tried_again() {
+        let run = run_under(
+            Retry::UnlessSent,
+            &Longest,
+            vec![
+                Err(ProviderError::Unavailable(Cause::new(
+                    Kind::ConnectionFailed,
+                ))),
+                Err(ProviderError::Timeout(Cause::new(
+                    Kind::NoConnectionWithin(Duration::from_secs(2)),
+                ))),
+                Ok("document"),
+            ],
+        )
+        .await;
+
+        assert_eq!(run.attempts, 3);
+        assert_eq!(run.result.unwrap(), "document");
+        assert_eq!(run.took, Duration::from_millis(250 + 500));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn unless_sent_a_5xx_and_a_429_are_tried_again() {
+        let run = run_under(
+            Retry::UnlessSent,
+            &Longest,
+            vec![
+                Err(unavailable()),
+                Err(rate_limited(Some(1))),
+                Ok("document"),
+            ],
+        )
+        .await;
+
+        assert_eq!(run.attempts, 3);
+        assert_eq!(run.result.unwrap(), "document");
+        assert_eq!(run.took, Duration::from_millis(250 + 1_000));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn unless_sent_a_retry_after_past_30_seconds_goes_back_at_once() {
+        let run = run_under(
+            Retry::UnlessSent,
+            &Longest,
+            vec![Err(rate_limited(Some(31)))],
+        )
+        .await;
+
+        assert_eq!(run.attempts, 1);
+        assert_eq!(run.result.unwrap_err().code(), "PROVIDER_RATE_LIMITED");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn unless_sent_an_answer_that_did_not_come_in_time_is_not_tried_again() {
+        let run = run_under(Retry::UnlessSent, &Longest, vec![Err(timeout())]).await;
+
+        assert_eq!(run.attempts, 1);
+        assert_eq!(run.result.unwrap_err().code(), "PROVIDER_TIMEOUT");
+        assert_eq!(run.took, Duration::ZERO);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn unless_sent_an_exchange_that_broke_off_is_not_tried_again() {
+        let run = run_under(
+            Retry::UnlessSent,
+            &Longest,
+            vec![Err(ProviderError::Unavailable(Cause::new(
+                Kind::ExchangeFailed,
+            )))],
+        )
+        .await;
+
+        assert_eq!(run.attempts, 1);
+        assert_eq!(run.result.unwrap_err().code(), "PROVIDER_UNAVAILABLE");
+        assert_eq!(run.took, Duration::ZERO);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn unless_sent_a_rejection_is_not_tried_again() {
+        let run = run_under(
+            Retry::UnlessSent,
+            &Longest,
+            vec![Err(ProviderError::Rejected { status: 400 })],
+        )
+        .await;
+
+        assert_eq!(run.attempts, 1);
+        assert_eq!(run.result.unwrap_err().code(), "PROVIDER_REJECTED");
     }
 
     #[test]

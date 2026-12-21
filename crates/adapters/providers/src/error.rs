@@ -35,7 +35,9 @@ pub enum ProviderError {
         status: u16,
     },
     /// The provider answered what the adapter cannot read: a status it does not expect, a body
-    /// over the limit, or one that is not the document expected.
+    /// over the limit, or one that is not the document expected. A request whose own body cannot
+    /// be written as JSON, a fault of the code that asks, is refused with it too, before any
+    /// attempt, so that it needs no code of its own.
     #[error("the provider answered what the adapter cannot read")]
     UnexpectedResponse(#[source] Cause),
     /// The URL is not `https`, nor `http` on a loopback host: refused before any attempt, since
@@ -92,11 +94,22 @@ pub(crate) enum Kind {
     /// An SMTP session that ended before the server took the message, with no reply to say why:
     /// no connection, no TLS, no STARTTLS where it is required, or the connection lost.
     SessionEnded,
+    /// A request's body that cannot be written as JSON, as a map whose keys are not strings.
+    BodyNotJson,
+    /// JSON, but its results do not count the messages of the request: one result per message,
+    /// in order, is the document a sender reads.
+    ResultsMiscounted,
 }
 
 impl Cause {
     pub(crate) fn new(kind: Kind) -> Self {
         Self(kind)
+    }
+
+    /// What lay behind the error, which decides whether a request that must not reach the
+    /// provider twice may be made again.
+    pub(crate) fn kind(&self) -> Kind {
+        self.0
     }
 }
 
@@ -120,6 +133,10 @@ impl fmt::Display for Cause {
                 "the body is not the document expected: a value asked for is not an exact decimal",
             ),
             Kind::CutShort => f.write_str("the body ends before the document does"),
+            Kind::BodyNotJson => f.write_str("the request's body could not be written as JSON"),
+            Kind::ResultsMiscounted => f.write_str(
+                "the body is not the document expected: its results do not count the messages sent",
+            ),
             Kind::SessionEnded => {
                 f.write_str("the session ended before the server took the message")
             }
@@ -344,6 +361,8 @@ mod tests {
             Kind::NotTheDocument { line: 3, column: 4 },
             Kind::NotAnExactDecimal,
             Kind::CutShort,
+            Kind::BodyNotJson,
+            Kind::ResultsMiscounted,
         ]
         .map(|kind| Cause::new(kind).to_string());
 
@@ -360,6 +379,8 @@ mod tests {
                 "the body is not the document expected, from line 3, column 4",
                 "the body is not the document expected: a value asked for is not an exact decimal",
                 "the body ends before the document does",
+                "the request's body could not be written as JSON",
+                "the body is not the document expected: its results do not count the messages sent",
             ]
         );
     }

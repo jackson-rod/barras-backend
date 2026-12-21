@@ -27,9 +27,13 @@ mod tests {
     use super::*;
 
     use crate::application::tests::{assert_unavailable, named};
-    use crate::application::{MarkTourSeenInput, SetHomePeriodInput, SetLanguageInput};
+    use crate::application::{
+        MarkTourSeenInput, SetHomePeriodInput, SetLanguageInput, SetNotificationInput,
+    };
     use crate::domain::home_period::HomePeriod;
     use crate::domain::language::Language;
+    use crate::domain::notification_kind::NotificationKind;
+    use crate::domain::notifications::Notifications;
     use crate::domain::progress::Progress;
     use crate::domain::tour::Tour;
     use crate::testing::Fakes;
@@ -68,6 +72,12 @@ mod tests {
             tour: Tour::Markets,
         };
         fakes.mark_tour_seen().execute(tour).await.unwrap();
+        let switch = SetNotificationInput {
+            user,
+            kind: NotificationKind::News,
+            enabled: true,
+        };
+        fakes.set_notification().execute(switch).await.unwrap();
 
         let settings = fakes.get_settings().execute(user).await.unwrap();
 
@@ -79,6 +89,7 @@ mod tests {
                 home_period: Some(HomePeriod::SevenDays),
                 tours_seen: vec![Tour::Markets],
                 progress: Progress::new(1, None).unwrap(),
+                notifications: Notifications::from_choices([(NotificationKind::News, true)]),
             }
         );
     }

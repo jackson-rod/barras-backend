@@ -2,30 +2,39 @@
 //! wire it. Each keeps to its port's contract as the Postgres adapter will: onboarding and the
 //! settings share one row per person, a step moves the progress with `progress::advance` before it
 //! writes anything, a finish moves it with `progress::complete`, and a row keeps the time of the
-//! write that made it and of the last that changed it.
+//! write that made it and of the last that changed it. The push tokens are kept one per session,
+//! a token held by one session at a time.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use async_trait::async_trait;
-use barras_kernel::{Currency, FixedClock, PersonName, PhoneNumber, UserId};
+use barras_kernel::{Currency, FixedClock, PersonName, PhoneNumber, SessionId, UserId};
 use thiserror::Error;
 use time::OffsetDateTime;
 
 use crate::application::{
-    CompleteOnboarding, GetOnboarding, GetSettings, MarkTourSeen, SaveName, SaveStep,
-    SetDisplayCurrency, SetHomePeriod, SetLanguage,
+    CompleteOnboarding, ForgetPushToken, GetOnboarding, GetSettings, KeepPushToken, MarkTourSeen,
+    PruneDeviceTokens, SaveName, SaveStep, SendNotification, SetDisplayCurrency, SetHomePeriod,
+    SetLanguage, SetNotification,
 };
-use crate::domain::errors::SettingsError;
+use crate::domain::delivery::Delivery;
+use crate::domain::errors::{Cause, SettingsError};
 use crate::domain::home_period::HomePeriod;
 use crate::domain::language::Language;
+use crate::domain::notification_kind::NotificationKind;
+use crate::domain::notifications::Notifications;
 use crate::domain::onboarding::Onboarding;
 use crate::domain::progress::{self, Progress};
+use crate::domain::push_token::PushToken;
 use crate::domain::settings::Settings;
 use crate::domain::step::{Step, StepAnswer};
 use crate::domain::tour::Tour;
-use crate::ports::{AccountDetails, OnboardingStore, SettingsStore};
+use crate::ports::{
+    AccountDetails, DeviceTokenStore, OnboardingStore, PushMessage, PushSender, SettingsStore,
+    Targets,
+};
 
 // A test that panics while it holds a lock leaves the data as it was, which is all a fake needs.
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -37,7 +46,8 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 #[error("the fake is down")]
 struct Down;
 
-/// A switch that makes a fake fail as its system would while it is down: with `Unavailable`.
+/// A switch that makes a fake fail as its system would while it is down: with `Unavailable`, or
+/// `PushUnavailable` for the push service.
 #[derive(Debug, Default)]
 pub struct Outage(AtomicBool);
 
@@ -47,8 +57,12 @@ impl Outage {
     }
 
     fn check(&self) -> Result<(), SettingsError> {
+        self.fail_with(SettingsError::Unavailable)
+    }
+
+    fn fail_with(&self, error: fn(Cause) -> SettingsError) -> Result<(), SettingsError> {
         if self.0.load(Ordering::SeqCst) {
-            return Err(SettingsError::Unavailable(Box::new(Down)));
+            return Err(error(Box::new(Down)));
         }
         Ok(())
     }
@@ -79,13 +93,14 @@ impl Row {
         }
     }
 
-    fn settings(&self) -> Settings {
+    fn settings(&self, notifications: Notifications) -> Settings {
         Settings {
             display_currency: self.onboarding.preferences.display_currency,
             language: self.language,
             home_period: self.home_period,
             tours_seen: self.tours_seen.clone(),
             progress: self.onboarding.progress,
+            notifications,
         }
     }
 
@@ -126,10 +141,13 @@ fn moved(progress: Progress, last_step: u8) -> Result<Progress, SettingsError> {
         .map_err(|error| SettingsError::Unavailable(Box::new(error)))
 }
 
-/// Onboarding and the settings, one row per person, as the table `user_settings` keeps them.
+/// Onboarding and the settings, one row per person, as the table `user_settings` keeps them, and
+/// the switches of the notifications apart, as `notification_preferences` keeps them: a switch
+/// makes no row of the settings.
 #[derive(Debug, Default)]
 pub struct FakeStore {
     rows: Mutex<HashMap<UserId, Row>>,
+    notifications: Mutex<HashMap<UserId, Notifications>>,
     pub outage: Outage,
 }
 
@@ -155,9 +173,23 @@ impl FakeStore {
     ) -> Result<Settings, SettingsError> {
         self.outage.check()?;
         let mut rows = lock(&self.rows);
-        let row = written(&mut rows, user, now);
-        change(row);
-        Ok(row.settings())
+        change(written(&mut rows, user, now));
+        Ok(self.settings(&rows, user))
+    }
+
+    /// The person's settings: their row's, or a new person's without one, with their switches.
+    fn settings(&self, rows: &HashMap<UserId, Row>, user: UserId) -> Settings {
+        let notifications = lock(&self.notifications)
+            .get(&user)
+            .cloned()
+            .unwrap_or_default();
+        match rows.get(&user) {
+            Some(row) => row.settings(notifications),
+            None => Settings {
+                notifications,
+                ..Settings::new_person()
+            },
+        }
     }
 }
 
@@ -221,10 +253,7 @@ impl OnboardingStore for FakeStore {
 impl SettingsStore for FakeStore {
     async fn read(&self, user: UserId) -> Result<Settings, SettingsError> {
         self.outage.check()?;
-        let rows = lock(&self.rows);
-        Ok(rows
-            .get(&user)
-            .map_or_else(Settings::new_person, Row::settings))
+        Ok(self.settings(&lock(&self.rows), user))
     }
 
     async fn set_display_currency(
@@ -273,6 +302,21 @@ impl SettingsStore for FakeStore {
         }
         Ok(())
     }
+
+    async fn set_notification(
+        &self,
+        user: UserId,
+        kind: NotificationKind,
+        enabled: bool,
+    ) -> Result<Settings, SettingsError> {
+        self.outage.check()?;
+        {
+            let mut notifications = lock(&self.notifications);
+            let switches = notifications.entry(user).or_default();
+            *switches = Notifications::from_choices(switches.choices().chain([(kind, enabled)]));
+        }
+        SettingsStore::read(self, user).await
+    }
 }
 
 /// Identity's accounts, as the bridge to `SetAccountDetails` reaches them: the name and the
@@ -304,11 +348,171 @@ impl AccountDetails for FakeAccountDetails {
     }
 }
 
+/// A session's push token, as its row of `device_tokens` holds it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Kept {
+    pub user: UserId,
+    pub token: PushToken,
+    pub updated_at: OffsetDateTime,
+}
+
+/// The push tokens, one per session, as `device_tokens` keeps them: a token kept moves from any
+/// other session. It knows a session only by the token it holds, whose person is the session's, so
+/// a keep or a forget for a session that holds another person's token writes nothing, and a session
+/// a test ended loses its token at the next prune. `targets` answers what a test set, a person
+/// with nothing for a kind not set; `forget_tokens` records the tokens of each call.
+#[derive(Debug, Default)]
+pub struct FakeDeviceTokens {
+    kept: Mutex<HashMap<SessionId, Kept>>,
+    ended: Mutex<HashSet<SessionId>>,
+    targets: Mutex<HashMap<(UserId, NotificationKind), Targets>>,
+    forgotten: Mutex<Vec<Vec<PushToken>>>,
+    /// Fails every call.
+    pub outage: Outage,
+    /// Fails `forget_tokens` alone, as a deletion after the targets were read.
+    pub forget_tokens_outage: Outage,
+}
+
+impl FakeDeviceTokens {
+    /// The session's token, if it holds one.
+    pub fn kept(&self, session: SessionId) -> Option<Kept> {
+        lock(&self.kept).get(&session).cloned()
+    }
+
+    /// Makes the session no longer live, as a sign-out or its lifetime would.
+    pub fn end(&self, session: SessionId) {
+        lock(&self.ended).insert(session);
+    }
+
+    /// What `targets` answers for the person and the kind.
+    pub fn set_targets(&self, user: UserId, kind: NotificationKind, targets: Targets) {
+        lock(&self.targets).insert((user, kind), targets);
+    }
+
+    /// The tokens each call of `forget_tokens` that did not fail was given, call by call.
+    pub fn forgotten(&self) -> Vec<Vec<PushToken>> {
+        lock(&self.forgotten).clone()
+    }
+}
+
+/// Whether the session holds no token, or one of `user`'s.
+fn writable(kept: &HashMap<SessionId, Kept>, user: UserId, session: SessionId) -> bool {
+    kept.get(&session).is_none_or(|row| row.user == user)
+}
+
+#[async_trait]
+impl DeviceTokenStore for FakeDeviceTokens {
+    async fn keep(
+        &self,
+        user: UserId,
+        session: SessionId,
+        token: &PushToken,
+        now: OffsetDateTime,
+    ) -> Result<(), SettingsError> {
+        self.outage.check()?;
+        let mut kept = lock(&self.kept);
+        if writable(&kept, user, session) {
+            kept.retain(|_, row| row.token != *token);
+            let row = Kept {
+                user,
+                token: token.clone(),
+                updated_at: now,
+            };
+            kept.insert(session, row);
+        }
+        Ok(())
+    }
+
+    async fn forget(&self, user: UserId, session: SessionId) -> Result<(), SettingsError> {
+        self.outage.check()?;
+        let mut kept = lock(&self.kept);
+        if writable(&kept, user, session) {
+            kept.remove(&session);
+        }
+        Ok(())
+    }
+
+    async fn targets(
+        &self,
+        user: UserId,
+        kind: NotificationKind,
+        _now: OffsetDateTime,
+    ) -> Result<Targets, SettingsError> {
+        self.outage.check()?;
+        Ok(lock(&self.targets)
+            .get(&(user, kind))
+            .cloned()
+            .unwrap_or_default())
+    }
+
+    async fn forget_tokens(&self, tokens: &[PushToken]) -> Result<u64, SettingsError> {
+        self.outage.check()?;
+        self.forget_tokens_outage.check()?;
+        lock(&self.forgotten).push(tokens.to_vec());
+        Ok(remove(&self.kept, |_, row| tokens.contains(&row.token)))
+    }
+
+    async fn prune(&self, _now: OffsetDateTime) -> Result<u64, SettingsError> {
+        self.outage.check()?;
+        let ended = lock(&self.ended);
+        Ok(remove(&self.kept, |session, _| ended.contains(session)))
+    }
+}
+
+/// Removes the tokens `gone` picks, and answers how many.
+fn remove(kept: &Mutex<HashMap<SessionId, Kept>>, gone: impl Fn(&SessionId, &Kept) -> bool) -> u64 {
+    let mut kept = lock(kept);
+    let before = kept.len();
+    kept.retain(|session, row| !gone(session, row));
+    u64::try_from(before - kept.len()).unwrap_or(u64::MAX)
+}
+
+/// The push service, which answers one `Delivery` per message, in order: the one a test told it
+/// for the message's token, `Taken` for a token it was told nothing of. It records the messages of
+/// each send it took.
+#[derive(Debug, Default)]
+pub struct FakePushSender {
+    answers: Mutex<HashMap<PushToken, Delivery>>,
+    sends: Mutex<Vec<Vec<PushMessage>>>,
+    /// Fails every send with `PushUnavailable`, taking nothing.
+    pub outage: Outage,
+}
+
+impl FakePushSender {
+    /// What the service answers from now on for a message to `token`.
+    pub fn answer(&self, token: PushToken, delivery: Delivery) {
+        lock(&self.answers).insert(token, delivery);
+    }
+
+    /// The messages of each send the service took, send by send.
+    pub fn sends(&self) -> Vec<Vec<PushMessage>> {
+        lock(&self.sends).clone()
+    }
+}
+
+#[async_trait]
+impl PushSender for FakePushSender {
+    async fn send(&self, messages: &[PushMessage]) -> Result<Vec<Delivery>, SettingsError> {
+        self.outage.fail_with(SettingsError::PushUnavailable)?;
+        lock(&self.sends).push(messages.to_vec());
+        let answers = lock(&self.answers);
+        let delivery = |message: &PushMessage| {
+            answers
+                .get(&message.token)
+                .copied()
+                .unwrap_or(Delivery::Taken)
+        };
+        Ok(messages.iter().map(delivery).collect())
+    }
+}
+
 /// Every fake, at the Unix epoch, and the module's use cases built on them.
 pub struct Fakes {
     pub clock: Arc<FixedClock>,
     pub store: Arc<FakeStore>,
     pub accounts: Arc<FakeAccountDetails>,
+    pub device_tokens: Arc<FakeDeviceTokens>,
+    pub push: Arc<FakePushSender>,
 }
 
 impl Default for Fakes {
@@ -317,6 +521,8 @@ impl Default for Fakes {
             clock: Arc::new(FixedClock::new(OffsetDateTime::UNIX_EPOCH)),
             store: Arc::default(),
             accounts: Arc::default(),
+            device_tokens: Arc::default(),
+            push: Arc::default(),
         }
     }
 }
@@ -382,5 +588,179 @@ impl Fakes {
             settings: self.store.clone(),
             clock: self.clock.clone(),
         }
+    }
+
+    pub fn set_notification(&self) -> SetNotification {
+        SetNotification {
+            settings: self.store.clone(),
+        }
+    }
+
+    pub fn keep_push_token(&self) -> KeepPushToken {
+        KeepPushToken {
+            tokens: self.device_tokens.clone(),
+            clock: self.clock.clone(),
+        }
+    }
+
+    pub fn forget_push_token(&self) -> ForgetPushToken {
+        ForgetPushToken {
+            tokens: self.device_tokens.clone(),
+        }
+    }
+
+    pub fn send_notification(&self) -> SendNotification {
+        SendNotification {
+            tokens: self.device_tokens.clone(),
+            sender: self.push.clone(),
+            clock: self.clock.clone(),
+        }
+    }
+
+    pub fn prune_device_tokens(&self) -> PruneDeviceTokens {
+        PruneDeviceTokens {
+            tokens: self.device_tokens.clone(),
+            clock: self.clock.clone(),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use barras_kernel::AppError;
+
+    use super::*;
+
+    use crate::application::tests::assert_unavailable;
+    use crate::domain::delivery::PushRefusal;
+    use crate::domain::notification::Notification;
+
+    fn token(n: u8) -> PushToken {
+        PushToken::new(&format!("ExponentPushToken[token-{n}]")).unwrap()
+    }
+
+    /// The fake, with `token(n)` kept for each of `sessions`, all of one person.
+    async fn holding(sessions: &[SessionId]) -> (FakeDeviceTokens, UserId) {
+        let tokens = FakeDeviceTokens::default();
+        let user = UserId::generate();
+        for (n, session) in (1..).zip(sessions) {
+            let now = OffsetDateTime::UNIX_EPOCH;
+            tokens.keep(user, *session, &token(n), now).await.unwrap();
+        }
+        (tokens, user)
+    }
+
+    #[tokio::test]
+    async fn the_targets_are_those_set_for_the_person_and_the_kind() {
+        let tokens = FakeDeviceTokens::default();
+        let user = UserId::generate();
+        let targets = Targets {
+            choice: Some(true),
+            language: Some(Language::En),
+            tokens: vec![token(1)],
+        };
+        tokens.set_targets(user, NotificationKind::News, targets.clone());
+        let now = OffsetDateTime::UNIX_EPOCH;
+
+        let news = tokens.targets(user, NotificationKind::News, now).await;
+        let goals = tokens.targets(user, NotificationKind::Goals, now).await;
+
+        assert_eq!(news.unwrap(), targets);
+        assert_eq!(goals.unwrap(), Targets::default());
+    }
+
+    #[tokio::test]
+    async fn forgetting_tokens_records_them_and_deletes_them_wherever_they_are() {
+        let sessions = [SessionId::generate(), SessionId::generate()];
+        let (tokens, _) = holding(&sessions).await;
+
+        let deleted = tokens.forget_tokens(&[token(2), token(3)]).await.unwrap();
+        tokens.forget_tokens(&[token(4)]).await.unwrap();
+
+        assert_eq!(deleted, 1);
+        assert_eq!(
+            tokens.forgotten(),
+            vec![vec![token(2), token(3)], vec![token(4)]]
+        );
+        assert!(tokens.kept(sessions[0]).is_some());
+        assert_eq!(tokens.kept(sessions[1]), None);
+    }
+
+    #[tokio::test]
+    async fn pruning_deletes_the_tokens_of_the_sessions_ended() {
+        let sessions = [SessionId::generate(), SessionId::generate()];
+        let (tokens, _) = holding(&sessions).await;
+        tokens.end(sessions[0]);
+
+        let pruned = tokens.prune(OffsetDateTime::UNIX_EPOCH).await.unwrap();
+
+        assert_eq!(pruned, 1);
+        assert_eq!(tokens.kept(sessions[0]), None);
+        assert!(tokens.kept(sessions[1]).is_some());
+    }
+
+    #[tokio::test]
+    async fn an_outage_fails_every_call() {
+        let (tokens, user) = holding(&[]).await;
+        tokens.outage.set(true);
+        let now = OffsetDateTime::UNIX_EPOCH;
+
+        assert_unavailable(tokens.targets(user, NotificationKind::News, now).await);
+        assert_unavailable(tokens.forget_tokens(&[token(1)]).await);
+        assert_unavailable(tokens.prune(now).await);
+    }
+
+    #[tokio::test]
+    async fn the_outage_of_forget_tokens_fails_it_alone() {
+        let (tokens, user) = holding(&[]).await;
+        tokens.forget_tokens_outage.set(true);
+        let now = OffsetDateTime::UNIX_EPOCH;
+
+        assert!(
+            tokens
+                .targets(user, NotificationKind::News, now)
+                .await
+                .is_ok()
+        );
+        assert_unavailable(tokens.forget_tokens(&[token(1)]).await);
+        assert!(tokens.forgotten().is_empty());
+    }
+
+    fn message(n: u8) -> PushMessage {
+        let notification = Notification {
+            title: format!("title {n}"),
+            body: format!("body {n}"),
+        };
+        PushMessage {
+            token: token(n),
+            notification,
+        }
+    }
+
+    #[tokio::test]
+    async fn the_push_sender_answers_each_message_as_told_and_records_each_send() {
+        let sender = FakePushSender::default();
+        let refused = Delivery::Refused(PushRefusal::MessageTooBig);
+        sender.answer(token(2), Delivery::Unregistered);
+        sender.answer(token(3), refused);
+
+        let first = sender.send(&[message(1), message(2)]).await.unwrap();
+        let second = sender.send(&[message(3)]).await.unwrap();
+
+        assert_eq!(first, [Delivery::Taken, Delivery::Unregistered]);
+        assert_eq!(second, [refused]);
+        let sends = vec![vec![message(1), message(2)], vec![message(3)]];
+        assert_eq!(sender.sends(), sends);
+    }
+
+    #[tokio::test]
+    async fn the_push_senders_outage_fails_with_push_unavailable_and_takes_nothing() {
+        let sender = FakePushSender::default();
+        sender.outage.set(true);
+
+        let error = sender.send(&[message(1)]).await.unwrap_err();
+
+        assert_eq!(error.code(), SettingsError::PUSH_UNAVAILABLE);
+        assert!(sender.sends().is_empty());
     }
 }

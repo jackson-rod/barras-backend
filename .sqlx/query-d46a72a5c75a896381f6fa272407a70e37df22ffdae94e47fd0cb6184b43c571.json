@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM barras.device_tokens WHERE token = $1 AND session_id <> $2",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "d46a72a5c75a896381f6fa272407a70e37df22ffdae94e47fd0cb6184b43c571"
+}

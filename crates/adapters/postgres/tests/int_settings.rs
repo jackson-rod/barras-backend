@@ -24,6 +24,8 @@ use barras_settings::domain::goal::Goal;
 use barras_settings::domain::home_period::HomePeriod;
 use barras_settings::domain::income::Income;
 use barras_settings::domain::language::Language;
+use barras_settings::domain::notification_kind::NotificationKind;
+use barras_settings::domain::notifications::Notifications;
 use barras_settings::domain::onboarding::Onboarding;
 use barras_settings::domain::picks::{Goals, Picks};
 use barras_settings::domain::plan_choice::PlanChoice;
@@ -115,6 +117,17 @@ impl Stored {
     async fn profile_times(&self, user: UserId) -> (OffsetDateTime, OffsetDateTime) {
         sqlx::query_as(
             "SELECT created_at, updated_at FROM barras.financial_profiles WHERE user_id = $1",
+        )
+        .bind(user.as_uuid())
+        .fetch_one(&mut self.connect().await)
+        .await
+        .unwrap()
+    }
+
+    /// How many switches the person has in `barras.notification_preferences`.
+    async fn switches(&self, user: UserId) -> i64 {
+        sqlx::query_scalar(
+            "SELECT count(*) FROM barras.notification_preferences WHERE user_id = $1",
         )
         .bind(user.as_uuid())
         .fetch_one(&mut self.connect().await)
@@ -686,6 +699,11 @@ async fn deleting_the_account_deletes_its_settings() {
         .set_language(user, Some(Language::Es), at(0))
         .await
         .unwrap();
+    stored
+        .settings
+        .set_notification(user, NotificationKind::News, true)
+        .await
+        .unwrap();
 
     sqlx::query("DELETE FROM barras.users WHERE id = $1")
         .bind(user.as_uuid())
@@ -693,11 +711,14 @@ async fn deleting_the_account_deletes_its_settings() {
         .await
         .unwrap();
 
-    let rows: i64 = sqlx::query_scalar("SELECT count(*) FROM barras.user_settings")
-        .fetch_one(&mut stored.connect().await)
-        .await
-        .unwrap();
-    assert_eq!(rows, 0);
+    let rows: (i64, i64) = sqlx::query_as(
+        "SELECT (SELECT count(*) FROM barras.user_settings), \
+                (SELECT count(*) FROM barras.notification_preferences)",
+    )
+    .fetch_one(&mut stored.connect().await)
+    .await
+    .unwrap();
+    assert_eq!(rows, (0, 0));
 }
 
 #[tokio::test]
@@ -792,12 +813,13 @@ async fn a_database_out_of_reach_is_an_outage_for_every_method() {
     let onboarding = OnboardingRepository::new(&pools);
     let user = UserId::from_uuid(Uuid::from_u128(1));
 
-    let (read, currency, language, period, tour) = tokio::join!(
+    let (read, currency, language, period, tour, switch) = tokio::join!(
         settings.read(user),
         settings.set_display_currency(user, Some(Currency::USD), at(0)),
         settings.set_language(user, Some(Language::En), at(0)),
         settings.set_home_period(user, Some(HomePeriod::OneDay), at(0)),
         settings.mark_tour_seen(user, Tour::Home, at(0)),
+        settings.set_notification(user, NotificationKind::Goals, false),
     );
     let (read_onboarding, step, named, completed) = tokio::join!(
         onboarding.read(user),
@@ -812,12 +834,213 @@ async fn a_database_out_of_reach_is_an_outage_for_every_method() {
         language.unwrap_err().code(),
         period.unwrap_err().code(),
         tour.unwrap_err().code(),
+        switch.unwrap_err().code(),
         read_onboarding.unwrap_err().code(),
         step.unwrap_err().code(),
         named.unwrap_err().code(),
         completed.unwrap_err().code(),
     ];
-    assert_eq!(codes, ["SETTINGS_UNAVAILABLE"; 9]);
+    assert_eq!(codes, ["SETTINGS_UNAVAILABLE"; 10]);
+}
+
+/// Settings with the switches given, and nothing else set.
+fn with_switches(switches: &[(NotificationKind, bool)]) -> Settings {
+    Settings {
+        notifications: Notifications::from_choices(switches.iter().copied()),
+        ..Settings::new_person()
+    }
+}
+
+#[tokio::test]
+async fn a_switch_is_stored_and_read_back_by_a_person_with_no_row_of_settings() {
+    let stored = Stored::start().await;
+    let user = stored.user(1).await;
+
+    let answered = stored
+        .settings
+        .set_notification(user, NotificationKind::News, true)
+        .await
+        .unwrap();
+    let read = stored.settings.read(user).await.unwrap();
+
+    let expected = with_switches(&[(NotificationKind::News, true)]);
+    assert_eq!(answered, expected);
+    assert_eq!(read, expected);
+    assert!(read.notifications.enabled(NotificationKind::News));
+    assert_eq!(
+        stored.rows(user).await,
+        (0, 0),
+        "a switch makes no row of settings"
+    );
+    assert_eq!(stored.switches(user).await, 1);
+}
+
+#[tokio::test]
+async fn a_switch_moved_twice_keeps_one_row_with_the_last_choice() {
+    let stored = Stored::start().await;
+    let (user, other) = (stored.user(1).await, stored.user(2).await);
+    let settings = &stored.settings;
+    settings
+        .set_notification(user, NotificationKind::Trends, false)
+        .await
+        .unwrap();
+    settings
+        .set_notification(user, NotificationKind::Goals, false)
+        .await
+        .unwrap();
+    settings
+        .set_notification(other, NotificationKind::Trends, false)
+        .await
+        .unwrap();
+
+    let answered = settings
+        .set_notification(user, NotificationKind::Trends, true)
+        .await
+        .unwrap();
+
+    let expected = with_switches(&[
+        (NotificationKind::Trends, true),
+        (NotificationKind::Goals, false),
+    ]);
+    assert_eq!(answered, expected);
+    assert_eq!(settings.read(user).await.unwrap(), expected);
+    assert_eq!(stored.switches(user).await, 2);
+    assert_eq!(
+        settings.read(other).await.unwrap(),
+        with_switches(&[(NotificationKind::Trends, false)])
+    );
+}
+
+#[tokio::test]
+async fn each_write_of_a_setting_answers_the_switches_and_leaves_them() {
+    let stored = Stored::start().await;
+    let user = stored.user(1).await;
+    let settings = &stored.settings;
+    settings
+        .set_notification(user, NotificationKind::PriceAlerts, false)
+        .await
+        .unwrap();
+    let switches = with_switches(&[(NotificationKind::PriceAlerts, false)]).notifications;
+
+    let currency = settings
+        .set_display_currency(user, Some(Currency::COP), at(0))
+        .await
+        .unwrap();
+    let language = settings
+        .set_language(user, Some(Language::En), at(1))
+        .await
+        .unwrap();
+    let period = settings
+        .set_home_period(user, Some(HomePeriod::SevenDays), at(2))
+        .await
+        .unwrap();
+    settings
+        .mark_tour_seen(user, Tour::Home, at(3))
+        .await
+        .unwrap();
+    let read = settings.read(user).await.unwrap();
+
+    for written in [currency, language, period] {
+        assert_eq!(written.notifications, switches);
+    }
+    assert_eq!(
+        read,
+        Settings {
+            display_currency: Some(Currency::COP),
+            language: Some(Language::En),
+            home_period: Some(HomePeriod::SevenDays),
+            tours_seen: vec![Tour::Home],
+            notifications: switches,
+            ..Settings::new_person()
+        }
+    );
+}
+
+#[tokio::test]
+async fn the_table_takes_every_kind_and_refuses_a_code_that_is_none() {
+    let stored = Stored::start().await;
+    let user = stored.user(1).await;
+    let insert = "INSERT INTO barras.notification_preferences (user_id, kind, enabled) \
+                  VALUES ($2, $1, true)";
+    let (codes, outside) = catalog::<NotificationKind>();
+
+    for code in codes {
+        assert_eq!(stored.write(insert, code, user).await, None, "{code}");
+    }
+    for refused in [outside, "News", ""] {
+        assert_eq!(
+            stored.write(insert, refused, user).await,
+            refused_by("notification_preferences_kind_check"),
+            "{refused}"
+        );
+    }
+    assert_eq!(
+        stored.settings.read(user).await.unwrap(),
+        with_switches(&[
+            (NotificationKind::PriceAlerts, true),
+            (NotificationKind::Trends, true),
+            (NotificationKind::News, true),
+            (NotificationKind::Goals, true),
+        ])
+    );
+}
+
+#[tokio::test]
+async fn a_switch_of_an_account_that_is_gone_is_an_outage_and_stores_nothing() {
+    let stored = Stored::start().await;
+    let gone = UserId::from_uuid(Uuid::from_u128(1));
+
+    let error = stored
+        .settings
+        .set_notification(gone, NotificationKind::News, true)
+        .await
+        .unwrap_err();
+
+    assert_eq!(error.code(), "SETTINGS_UNAVAILABLE");
+    assert_eq!(stored.switches(gone).await, 0);
+}
+
+#[tokio::test]
+async fn a_switch_its_type_refuses_answers_an_outage() {
+    let stored = Stored::start().await;
+    let user = stored.user(1).await;
+    let mut connection = stored.connect().await;
+    sqlx::query(
+        "ALTER TABLE barras.notification_preferences \
+         DROP CONSTRAINT notification_preferences_kind_check",
+    )
+    .execute(&mut connection)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO barras.notification_preferences (user_id, kind, enabled) \
+         VALUES ($1, 'chat', false)",
+    )
+    .bind(user.as_uuid())
+    .execute(&mut connection)
+    .await
+    .unwrap();
+
+    let read = stored.settings.read(user).await.unwrap_err();
+    let language = stored
+        .settings
+        .set_language(user, Some(Language::Es), at(0))
+        .await
+        .unwrap_err();
+    let switch = stored
+        .settings
+        .set_notification(user, NotificationKind::News, true)
+        .await
+        .unwrap_err();
+
+    for error in [read, language, switch] {
+        assert_eq!(error.code(), "SETTINGS_UNAVAILABLE");
+        let cause = std::error::Error::source(&error).map(ToString::to_string);
+        assert_eq!(
+            cause.as_deref(),
+            Some("a row of barras.notification_preferences cannot be read")
+        );
+    }
 }
 
 fn picks<T: PartialEq>(items: Vec<T>) -> Picks<T> {
