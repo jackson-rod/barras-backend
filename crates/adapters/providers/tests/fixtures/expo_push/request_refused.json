@@ -1,0 +1,8 @@
+{
+  "errors": [
+    {
+      "code": "PUSH_TOO_MANY_EXPERIENCE_IDS",
+      "message": "The request was refused"
+    }
+  ]
+}

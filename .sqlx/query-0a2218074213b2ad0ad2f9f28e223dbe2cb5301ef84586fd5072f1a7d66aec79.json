@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "INSERT INTO barras.user_settings AS s (user_id, display_currency, created_at, updated_at)\n             VALUES ($1, $2, $3, $3)\n             ON CONFLICT (user_id) DO UPDATE\n             SET display_currency = excluded.display_currency, updated_at = excluded.updated_at\n             RETURNING s.display_currency, s.language, s.home_period, s.onboarding_last_step,\n                       s.onboarding_completed_at, s.tours_seen",
+  "query": "INSERT INTO barras.user_settings AS s (user_id, language, created_at, updated_at)\n             VALUES ($1, $2, $3, $3)\n             ON CONFLICT (user_id) DO UPDATE\n             SET language = excluded.language, updated_at = excluded.updated_at\n             RETURNING s.display_currency, s.language, s.home_period, s.onboarding_last_step,\n                       s.onboarding_completed_at, s.tours_seen,\n                       ARRAY(SELECT n.kind FROM barras.notification_preferences n\n                             WHERE n.user_id = s.user_id AND n.enabled) AS \"notifications_on!\",\n                       ARRAY(SELECT n.kind FROM barras.notification_preferences n\n                             WHERE n.user_id = s.user_id AND NOT n.enabled) AS \"notifications_off!\"",
   "describe": {
     "columns": [
       {
@@ -68,6 +68,18 @@
             "name": "tours_seen"
           }
         }
+      },
+      {
+        "ordinal": 6,
+        "name": "notifications_on!",
+        "type_info": "TextArray",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 7,
+        "name": "notifications_off!",
+        "type_info": "TextArray",
+        "origin": "Expression"
       }
     ],
     "parameters": {
@@ -83,8 +95,10 @@
       true,
       false,
       true,
-      false
+      false,
+      null,
+      null
     ]
   },
-  "hash": "38715c415c22f26aa3b8c72aef3916b3ae40fdd5efdc4de8bf73d3e575e1ae71"
+  "hash": "0a2218074213b2ad0ad2f9f28e223dbe2cb5301ef84586fd5072f1a7d66aec79"
 }

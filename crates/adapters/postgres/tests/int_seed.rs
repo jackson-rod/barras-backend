@@ -40,6 +40,7 @@ use barras_settings::domain::expense_kind::ExpenseKind;
 use barras_settings::domain::fixed_expenses::FixedExpenses;
 use barras_settings::domain::goal::Goal;
 use barras_settings::domain::income::Income;
+use barras_settings::domain::notifications::Notifications;
 use barras_settings::domain::onboarding::Onboarding;
 use barras_settings::domain::picks::{Goals, Picks};
 use barras_settings::domain::plan_choice::PlanChoice;
@@ -781,6 +782,7 @@ fn demo_settings() -> Settings {
         home_period: None,
         tours_seen: vec![],
         progress: Progress::new(7, Some(seeded_at())).unwrap(),
+        notifications: Notifications::default(),
     }
 }
 

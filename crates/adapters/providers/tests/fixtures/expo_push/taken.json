@@ -1,0 +1,30 @@
+{
+  "origin": "Written by hand on 2026-12-21 from the documentation of Expo's push service, https://docs.expo.dev/push-notifications/sending-notifications/, and the answers its spike saw (BAR-97 spec §3.16): the tokens and the ids are made up.",
+  "exchanges": [
+    {
+      "request": {
+        "method": "POST",
+        "path": "/--/api/v2/push/send",
+        "headers": {
+          "authorization": "Bearer test-robot-token",
+          "content-type": "application/json",
+          "accept": "application/json"
+        },
+        "body": [
+          {
+            "to": "ExponentPushToken[test-device-1]",
+            "title": "Barras",
+            "body": "Tu resumen de la semana está listo."
+          }
+        ]
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": "taken_tickets.json"
+      }
+    }
+  ]
+}

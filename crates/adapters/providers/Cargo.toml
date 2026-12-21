@@ -11,10 +11,14 @@ publish.workspace = true
 testing = []
 
 [dependencies]
+# The push service's adapter implements settings' `PushSender`, an async trait.
+async-trait.workspace = true
 # The rates the providers of the TRM and of the dollar's pairs answer, in the module's own types.
 barras-indicators.workspace = true
 # The currencies of the dollar's pairs.
 barras-kernel.workspace = true
+# The push service's adapter: settings' `PushSender`, its messages and their deliveries.
+barras-settings.workspace = true
 # The dates a `Retry-After` may carry instead of seconds.
 httpdate.workspace = true
 # The SMTP client of the mailer: the message, its envelope and the transport.

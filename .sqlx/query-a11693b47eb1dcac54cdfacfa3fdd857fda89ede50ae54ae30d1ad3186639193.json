@@ -1,0 +1,40 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT (SELECT n.enabled FROM barras.notification_preferences n\n                     WHERE n.user_id = $1 AND n.kind = $2) AS \"choice?\",\n                    (SELECT u.language FROM barras.user_settings u\n                     WHERE u.user_id = $1) AS \"language?\",\n                    ARRAY(SELECT d.token\n                          FROM barras.device_tokens d\n                          JOIN barras.sessions s ON s.id = d.session_id\n                          WHERE d.user_id = $1\n                            AND s.revoked_at IS NULL\n                            AND s.created_at > $3\n                            AND s.last_used_at > $4\n                          ORDER BY d.session_id) AS \"tokens!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "choice?",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "language?",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 2,
+        "name": "tokens!",
+        "type_info": "TextArray",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Timestamptz",
+        "Timestamptz"
+      ]
+    },
+    "nullable": [
+      null,
+      null,
+      null
+    ]
+  },
+  "hash": "a11693b47eb1dcac54cdfacfa3fdd857fda89ede50ae54ae30d1ad3186639193"
+}

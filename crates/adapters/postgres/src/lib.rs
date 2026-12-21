@@ -54,7 +54,7 @@ pub use migrate::{AppliedMigration, MigrateError, MigrationFailure, migrate, mig
 pub use pools::Pools;
 pub use reset::{Reset, ResetError, reset};
 pub use seed::{AppliedSeed, ErrorPosition, SeedError, SeedFailure, seed};
-pub use settings::{OnboardingRepository, SettingsRepository};
+pub use settings::{DeviceTokenRepository, OnboardingRepository, SettingsRepository};
 pub use unavailable::DatabaseUnavailable;
 
 // Taken for its features, not code; named so that cargo never reports it as an unused dependency.

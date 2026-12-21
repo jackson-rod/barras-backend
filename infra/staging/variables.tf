@@ -40,6 +40,17 @@ variable "smtp_url" {
   }
 }
 
+variable "expo_access_token" {
+  description = "INGEST_EXPO_ACCESS_TOKEN: the access token of the Expo robot user that sends the push notifications, with the least role that can send (BAR-31 plan S13)"
+  type        = string
+  sensitive   = true
+
+  validation {
+    condition     = can(regex("^[A-Za-z0-9._~+/-]+=*$", var.expo_access_token))
+    error_message = "A bearer token: letters, digits and - . _ ~ + /, at least one, then any =."
+  }
+}
+
 variable "email_from" {
   description = "API_EMAIL_FROM and INGEST_EMAIL_FROM: the address the emails are sent from, such as no-reply@<domain>"
   type        = string

@@ -36,3 +36,9 @@ variable "smtp_url" {
   type        = string
   sensitive   = true
 }
+
+variable "expo_access_token" {
+  description = "INGEST_EXPO_ACCESS_TOKEN: the access token of the Expo robot user that sends the push notifications"
+  type        = string
+  sensitive   = true
+}

@@ -1,10 +1,11 @@
 # settings
 
 The module `barras-settings`: a person's onboarding and the settings of the menu (BAR-96 spec
-§3.5 to §3.7; BAR-19 plan; BAR-97 spec §3.13). Onboarding is seven steps: the name and the phone
-number, which identity keeps, then the preferences, the institutions, the income, the fixed
+§3.5 to §3.7; BAR-19 plan; BAR-97 spec §3.13, §3.14). Onboarding is seven steps: the name and the
+phone number, which identity keeps, then the preferences, the institutions, the income, the fixed
 expenses, the budget plan and the goals, each answered or skipped. The menu sets the display
-currency, the language, Home's period and the first-visit tours seen.
+currency, the language, Home's period, the first-visit tours seen and the switch of each kind of
+push notification; the app keeps the push token of each session (BAR-97 spec §3.15; BAR-31 plan).
 
 ## Routes
 
@@ -31,19 +32,29 @@ feature.
 | `PUT /api/v1/settings/display-currency` | `settings:write` | `SetDisplayCurrency` | `PERMISSION_DENIED`, `SETTINGS_UNAVAILABLE`, `TOKEN_EXPIRED`, `UNAUTHENTICATED`, `VALIDATION_FAILED` |
 | `PUT /api/v1/settings/language` | `settings:write` | `SetLanguage` | `PERMISSION_DENIED`, `SETTINGS_UNAVAILABLE`, `TOKEN_EXPIRED`, `UNAUTHENTICATED`, `VALIDATION_FAILED` |
 | `PUT /api/v1/settings/home-period` | `settings:write` | `SetHomePeriod` | `PERMISSION_DENIED`, `SETTINGS_UNAVAILABLE`, `TOKEN_EXPIRED`, `UNAUTHENTICATED`, `VALIDATION_FAILED` |
+| `PUT /api/v1/settings/notifications` | `settings:write` | `SetNotification` | `PERMISSION_DENIED`, `SETTINGS_UNAVAILABLE`, `TOKEN_EXPIRED`, `UNAUTHENTICATED`, `VALIDATION_FAILED` |
 | `POST /api/v1/settings/tours-seen` | `settings:write` | `MarkTourSeen` | `PERMISSION_DENIED`, `SETTINGS_UNAVAILABLE`, `TOKEN_EXPIRED`, `UNAUTHENTICATED`, `VALIDATION_FAILED` |
+| `PUT /api/v1/settings/push-token` | `settings:write` | `KeepPushToken` | `PERMISSION_DENIED`, `SETTINGS_UNAVAILABLE`, `TOKEN_EXPIRED`, `UNAUTHENTICATED`, `VALIDATION_FAILED` |
+| `DELETE /api/v1/settings/push-token` | `settings:write` | `ForgetPushToken` | `PERMISSION_DENIED`, `SETTINGS_UNAVAILABLE`, `TOKEN_EXPIRED`, `UNAUTHENTICATED` |
 | `GET /api/v1/options` | `settings:read` | `ListOptions` | `PERMISSION_DENIED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED` |
 
-`barras-api` wires the ports in `apps/api/src/settings.rs`: the Postgres adapter's two
-repositories, and `AccountDetails` bridged to identity's `SetAccountDetails`. Its `offline()`
+The two push token routes take the session from the accepted token too, and answer `data: null`:
+the answer never quotes the token.
+
+`barras-api` wires the ports in `apps/api/src/settings.rs`: the Postgres adapter's three
+repositories, the device tokens' on identity's `SessionLifetimes::STANDARD`, and `AccountDetails`
+bridged to identity's `SetAccountDetails`. Its `offline()`
 answers `SETTINGS_UNAVAILABLE` on every route but `GET /api/v1/options`, which reads no store
 (BAR-19 plan S13).
 
 ## Use cases
 
 Each holds its ports as public fields and has one `execute`. Every failure of a store or of the
-account is `SETTINGS_UNAVAILABLE`. Each one that writes also holds the kernel's `Clock`, reads it
-once and hands the time to the store.
+account is `SETTINGS_UNAVAILABLE`, and a failure of the push service before it took any request
+`PUSH_UNAVAILABLE`. Each
+one that writes, but `SetNotification` and `ForgetPushToken`, also holds the kernel's `Clock`,
+reads it once and hands the time to the store; so do `SendNotification` and `PruneDeviceTokens`,
+which read the live sessions at that time.
 
 - `GetOnboarding`: the progress and the answers of steps 2 to 7, `None` where not answered; step
   2's display currency as stored.
@@ -57,13 +68,34 @@ once and hands the time to the store.
   the finish a save changes the answer alone.
 - `CompleteOnboarding`: finishes onboarding at the time of the kernel's `Clock`; before step 1,
   `ONBOARDING_NAME_REQUIRED`; a second finish answers the time of the first.
-- `GetSettings`: the display currency, the language, Home's period, the tours seen and the
-  progress; `Settings::new_person()` for a person who has saved none.
+- `GetSettings`: the display currency, the language, Home's period, the tours seen, the switches
+  of the notifications and the progress; `Settings::new_person()` for a person who has saved none.
 - `SetDisplayCurrency`, `SetLanguage` and `SetHomePeriod`: set or clear the setting, and answer
   the settings.
 - `MarkTourSeen`: adds a tour to those seen, after the others, and keeps a tour seen already once.
+- `SetNotification`: turns one kind of notification on or off, and answers the settings. It holds
+  no clock: a switch keeps no time.
+- `KeepPushToken`: keeps the push token of the session that asks, replacing the one it had and
+  moving it from any other session that held it, the same phone signed in again. A session that is
+  gone writes nothing and is no failure.
+- `ForgetPushToken`: removes the push token of the session that asks; a session that holds none
+  answers the same. It holds no clock.
 - `ListOptions`: the catalogs and the currencies, each in its order, without the retired codes,
   and the default display currency. It takes no port and cannot fail.
+- `SendNotification`: sends one notification, its kind and its `NotificationTexts`, to a person
+  (BAR-97 spec §3.16; BAR-31 plan S3). It reads the targets once; a kind switched off, by the
+  person or by its default, answers `KindOff`, and no token `NoToken`, both sending nothing. Else
+  it sends one message per token, in one call, with the text of the person's language, Spanish
+  while they have chosen none, and deletes the tokens the service no longer knows in one
+  `forget_tokens` call. Once the service took the request it answers `Sent`, never an error: a
+  deletion that fails is counted in `unregistered_left`, and the next send meets those tokens
+  again. The service failing before it took any request, or answering a number of deliveries
+  other than the messages', is `PUSH_UNAVAILABLE`, and nothing is deleted. It checks no plan: the
+  stage that sends a Pro kind checks it. No route reaches it: `barras-ingest notify` calls it, with a fixed test notification
+  (BAR-31 plan S9).
+- `PruneDeviceTokens`: deletes the tokens of the sessions no longer live, and answers how many. No
+  route reaches it: `barras-ingest`'s job `prune_device_tokens` calls it every day (BAR-31 plan
+  S10).
 
 ## Ports
 
@@ -73,27 +105,44 @@ once and hands the time to the store.
   then moves the progress under the same lock with `progress::advance`, to step 1 unless it is
   past it; `complete`, in one step under the same lock, with `progress::complete`.
 - `SettingsStore`: `read`, in one query; `set_display_currency`, `set_language` and
-  `set_home_period`, each one upsert that answers the settings; `mark_tour_seen`, one upsert that appends the tour unless the
-  list holds it. It shares its row with `OnboardingStore`: step 2's display currency is the
-  setting, and the progress is the one the settings answer.
-- Every write of the two stores takes `now`, the time of its use case's `Clock`: a person's first
-  write makes their row at it, and a write that changes the row records it as the last change. A
-  tour marked again changes nothing, its time included.
+  `set_home_period`, each one upsert that answers the settings; `mark_tour_seen`, one upsert that
+  appends the tour unless the list holds it; `set_notification`, one upsert of the kind's switch,
+  then the read: two statements, since a read in the upsert's statement would not see the row it
+  writes. It shares its row with `OnboardingStore`: step 2's display currency is the setting, and
+  the progress is the one the settings answer.
+- Every write of the two stores but `set_notification` takes `now`, the time of its use case's
+  `Clock`: a person's first write makes their row at it, and a write that changes the row records
+  it as the last change. A tour marked again changes nothing, its time included.
+- `DeviceTokenStore`: at most one token per session, and a token held by one session at a time.
+  `keep`, in one transaction, deletes the token's row of any other session, then upserts the
+  session's, at `now`, writing nothing for a session that is gone or not the person's; `forget`
+  removes the session's; `targets`, in one query, the person's choice for a kind, their language
+  and the tokens of their sessions live at `now`; `forget_tokens` deletes, in one statement, the
+  tokens the push service no longer knows; `prune` deletes those of sessions no longer live. A
+  token is never read back but to send to it, and never logged or quoted in an error.
 - `AccountDetails`: `set`, the name and the phone number, which identity keeps; the composition
   root bridges it to identity's `SetAccountDetails`, and turns any identity error into
   `SETTINGS_UNAVAILABLE`.
+- `PushSender`: `send`, a batch of `PushMessage`s, each a token and its `Notification`, answering
+  one `Delivery` per message, in order. It fails with `PUSH_UNAVAILABLE` alone, when the service
+  cannot be reached or refuses the request whole before it took any; a message it refuses alone is
+  a `Delivery`. So is a message it gave no answer for once it had taken an earlier request,
+  refused `unanswered`, since a failure would invite a retry that sends twice (BAR-31 plan S3).
 
-The fakes of the three, in memory and each able to fail, are in `src/testing.rs`, behind the
+The fakes of the five, in memory and each able to fail, are in `src/testing.rs`, behind the
 `testing` feature: `FakeStore`, the two stores on one row per person, which moves the progress
 with `advance` and `complete` as the adapter does and keeps the times its writes were given,
-which `times` answers; `FakeAccountDetails`; and `Fakes`, which builds the use cases on them and
-on a `FixedClock` at the Unix epoch.
+which `times` answers; `FakeAccountDetails`; `FakeDeviceTokens`, whose `kept` answers a session's
+token and `forgotten` the tokens of each `forget_tokens` call; `FakePushSender`, which answers
+each message's `Delivery` as a test told it for the token, `Taken` otherwise, and whose `sends`
+answers the messages of each send; and `Fakes`, which builds the use cases on them and on a
+`FixedClock` at the Unix epoch.
 
 ## Domain
 
 - The catalogs of fixed codes, each an enum that implements the kernel's `FixedCode` (ADR-0042):
-  `Crypto`, `StockInterest`, `ExpenseKind`, `BudgetPlan`, `Goal`, `Language`, `HomePeriod` and
-  `Tour`, and the kernel's `Institution` and `InstitutionGroup`, which settings validates. A code
+  `Crypto`, `StockInterest`, `ExpenseKind`, `BudgetPlan`, `Goal`, `Language`, `HomePeriod`,
+  `Tour` and `NotificationKind`, and the kernel's `Institution` and `InstitutionGroup`, which settings validates. A code
   is public API, 1 to 32 characters of `a-z 0-9 _`, the first a letter. The kernel's `fixed_code`
   reads them: `read` takes any code of a catalog, a retired one included, as a stored answer is
   read; `choose` refuses a retired one too, as a save does; `offered` lists those not retired, in
@@ -113,28 +162,50 @@ on a `FixedClock` at the Unix epoch.
   `complete` move: every step waits for the name, the step never moves back, and a second finish
   keeps the first time.
 - `Settings`: the display currency, the language, Home's period, the tours seen in the order
-  marked, and the progress. `display_currency_in_force` answers USD and `home_period_in_force`
-  answers one day until the person picks one.
+  marked, the switches of the notifications and the progress. `display_currency_in_force` answers
+  USD and `home_period_in_force` answers one day until the person picks one.
+- `Notifications`: a person's switch of each `NotificationKind`, `price_alerts`, `trends`, `news`
+  and `goals`. A kind the person never moved follows its default, on but for `news`; `iter`
+  answers the four in their order, and `choices` only those the person moved.
 - `Onboarding`: the progress and the answers to steps 2 to 7, `Onboarding::new_person()` before
   any.
+- `PushToken`: the address of one installation of the app, `ExponentPushToken[…]` or
+  `ExpoPushToken[…]`, at most 200 characters. Whoever holds one can send to that phone, so its
+  `Debug` hides it and only `as_str` hands it over.
+- `Notification`, a title and a body, and `NotificationTexts`, the notification in Spanish and in
+  English, whose `in_language` answers the person's, Spanish while they have chosen none.
+- `Delivery`, the push service's word on one message: `Taken`, `Unregistered`, the token unknown
+  to it, or `Refused` with a `PushRefusal`, whose stable code the logs print. `SendOutcome`, what a
+  send came to: `KindOff`, `NoToken`, or `Sent` with each message's word counted.
 
 ## Errors
 
 `SettingsError`, in `src/domain/errors.rs`: `ONBOARDING_NAME_REQUIRED`, a step or the finish before
-the name is saved, and `SETTINGS_UNAVAILABLE`. A domain type's constructor returns its own error,
-with no code, naming the rule broken and never the input: `CodeError`, `NotListed`, `PicksError`,
-`GoalsError`, `IncomeError`, `FixedExpensesError`, `PlanChoiceError` and `ProgressError`.
+the name is saved; `SETTINGS_UNAVAILABLE`; and `PUSH_UNAVAILABLE`, the push service unreachable or
+refusing the request whole before it took any, which no route answers. A domain type's constructor returns its own
+error, with no code, naming the rule broken and never the input: `CodeError`, `NotListed`,
+`PicksError`, `GoalsError`, `IncomeError`, `FixedExpensesError`, `PlanChoiceError`,
+`ProgressError` and `PushTokenError`.
 
 ## Tables
 
-It owns three ([schema](../../../docs/schema/barras-schema.md#settings)). The Postgres adapter's
-`SettingsRepository` and `OnboardingRepository` reach the first two, on the primary pool.
+It owns five ([schema](../../../docs/schema/barras-schema.md#settings)). The Postgres adapter's
+`SettingsRepository` and `OnboardingRepository` reach all but `barras.currencies` and
+`barras.device_tokens`; `DeviceTokenRepository` writes `barras.device_tokens` and reads, for a
+notification's targets, `barras.notification_preferences`, `barras.user_settings` and identity's
+`barras.sessions`, which say whose sessions are live, on the read pool; every other query runs on
+the primary pool.
 
 - `barras.user_settings`: one row per person, made by their first write: the display currency,
   the language, Home's period, onboarding's progress and the tours seen.
 - `barras.financial_profiles`: one row per person, made by their first save of a step from 2 to
   7: what they declared in those steps. Each CHECK holds the whole rule of the domain type it
   stores, so that every row the table takes reads.
+- `barras.notification_preferences`: one row per switch a person moved, keyed by the person and
+  the kind, with whether it is on; a kind without a row follows its default, which lives in code.
+  It keeps no time.
+- `barras.device_tokens`: the push token of each session, at most one: the session, which takes
+  it along when it is deleted, the person, the token, unique, and when it last changed.
 - `barras.currencies`: the currencies a person may pick, which a migration writes and the
   currencies of the two tables reference; no query reads it, and `int_settings` keeps it equal to
   the kernel's `CURRENCIES`.

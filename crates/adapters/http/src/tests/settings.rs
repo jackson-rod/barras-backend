@@ -29,6 +29,12 @@ const TOKEN: &str = "token-of-the-fixture";
 /// The instant of the fakes' clock, as the routes write it.
 const EPOCH: &str = "1970-01-01T00:00:00.000Z";
 
+/// The session of the fixture's user, which `TOKEN` names.
+const SESSION: &str = "0193a5b8-7c2e-7d4f-8a1b-000000000001";
+
+/// A push token in the form the app's `getExpoPushTokenAsync` gives today.
+const PUSH_TOKEN: &str = "ExponentPushToken[xxxxxxxxxxxxxxxxxxxxxx]";
+
 const IS_REQUIRED: &str = "is required";
 const IS_NOT_VALID: &str = "is not valid";
 const IS_NOT_ACCEPTED: &str = "is not one of the accepted values";
@@ -78,7 +84,7 @@ impl Fixture {
         let user = UserId::generate();
         let principal = Principal {
             user_id: user,
-            session_id: SessionId::parse("0193a5b8-7c2e-7d4f-8a1b-000000000001").unwrap(),
+            session_id: SessionId::parse(SESSION).unwrap(),
             role: Role::Trader,
             entitlements: Entitlements::lite(),
             expires_at: fakes.clock.now() + time::Duration::minutes(15),
@@ -142,7 +148,10 @@ fn use_cases(fakes: &Fakes) -> SettingsUseCases {
         set_display_currency: fakes.set_display_currency(),
         set_language: fakes.set_language(),
         set_home_period: fakes.set_home_period(),
+        set_notification: fakes.set_notification(),
         mark_tour_seen: fakes.mark_tour_seen(),
+        keep_push_token: fakes.keep_push_token(),
+        forget_push_token: fakes.forget_push_token(),
         list_options: ListOptions,
     }
 }
@@ -768,6 +777,14 @@ async fn a_field_no_body_takes_is_a_malformed_request() {
             "/api/v1/settings/home-period",
             json!({ "period": "seven_days" }),
         ),
+        (
+            "/api/v1/settings/notifications",
+            json!({ "kind": "news", "enabled": true, "channel": "sms" }),
+        ),
+        (
+            "/api/v1/settings/push-token",
+            json!({ "token": PUSH_TOKEN, "platform": "ios" }),
+        ),
     ] {
         let response = fixture.put(path, body).await;
         assert_error(&response, 400, "MALFORMED_REQUEST");
@@ -811,6 +828,11 @@ async fn every_route_that_reads_the_store_answers_unavailable_while_it_is_down()
             Some(json!({ "homePeriod": "thirty_days" })),
         ),
         (
+            "PUT",
+            "/api/v1/settings/notifications",
+            Some(json!({ "kind": "news", "enabled": true })),
+        ),
+        (
             "POST",
             "/api/v1/settings/tours-seen",
             Some(json!({ "tour": "home" })),
@@ -822,6 +844,27 @@ async fn every_route_that_reads_the_store_answers_unavailable_while_it_is_down()
         let response = fixture.send(method, path, body).await;
         assert_error(&response, 503, "SETTINGS_UNAVAILABLE");
     }
+}
+
+// The push token's store is a port of its own: while it is down, keeping and forgetting a token
+// answer unavailable.
+#[tokio::test]
+async fn the_push_token_s_routes_answer_unavailable_while_its_store_is_down() {
+    let fixture = Fixture::new();
+    fixture.fakes.device_tokens.outage.set(true);
+
+    let kept = fixture
+        .put(
+            "/api/v1/settings/push-token",
+            json!({ "token": PUSH_TOKEN }),
+        )
+        .await;
+    let forgotten = fixture
+        .send("DELETE", "/api/v1/settings/push-token", None)
+        .await;
+
+    assert_error(&kept, 503, "SETTINGS_UNAVAILABLE");
+    assert_error(&forgotten, 503, "SETTINGS_UNAVAILABLE");
 }
 
 #[tokio::test]
@@ -850,6 +893,7 @@ async fn a_new_person_s_settings_answer_the_default_currency_in_force() {
             "language": null,
             "homePeriod": "one_day",
             "toursSeen": [],
+            "notifications": defaults(),
             "onboarding": { "lastStep": 0, "completedAt": null }
         })
     );
@@ -934,6 +978,101 @@ async fn each_period_of_home_is_set_and_null_or_absent_goes_back_to_one_day() {
     assert_eq!(settings.json()["data"]["homePeriod"], "one_day");
 }
 
+/// The four kinds in their order, each at its default: a new person's switches.
+fn defaults() -> Value {
+    json!([
+        { "kind": "price_alerts", "enabled": true },
+        { "kind": "trends", "enabled": true },
+        { "kind": "news", "enabled": false },
+        { "kind": "goals", "enabled": true }
+    ])
+}
+
+#[tokio::test]
+async fn a_switch_moved_is_answered_beside_the_other_kinds_and_read_back() {
+    let fixture = Fixture::new();
+
+    let news = fixture
+        .put(
+            "/api/v1/settings/notifications",
+            json!({ "kind": "news", "enabled": true }),
+        )
+        .await;
+    let price_alerts = fixture
+        .put(
+            "/api/v1/settings/notifications",
+            json!({ "kind": "price_alerts", "enabled": false }),
+        )
+        .await;
+    let settings = fixture.get("/api/v1/settings").await;
+
+    assert_eq!(news.status, 200);
+    assert_eq!(
+        news.json()["data"]["notifications"],
+        json!([
+            { "kind": "price_alerts", "enabled": true },
+            { "kind": "trends", "enabled": true },
+            { "kind": "news", "enabled": true },
+            { "kind": "goals", "enabled": true }
+        ])
+    );
+    let moved = json!([
+        { "kind": "price_alerts", "enabled": false },
+        { "kind": "trends", "enabled": true },
+        { "kind": "news", "enabled": true },
+        { "kind": "goals", "enabled": true }
+    ]);
+    assert_eq!(price_alerts.json()["data"]["notifications"], moved);
+    assert_eq!(settings.json()["data"]["notifications"], moved);
+}
+
+// A switch has two positions, so `null` means nothing: both fields are required (BAR-97 spec
+// §3.14; BAR-31 plan S12).
+#[tokio::test]
+async fn a_switch_requires_a_kind_of_the_four_and_its_position() {
+    let fixture = Fixture::new();
+
+    for (body, fields) in [
+        (
+            json!({}),
+            json!({ "kind": [IS_REQUIRED], "enabled": [IS_REQUIRED] }),
+        ),
+        (
+            json!({ "kind": null, "enabled": true }),
+            json!({ "kind": [IS_REQUIRED] }),
+        ),
+        (
+            json!({ "kind": "news" }),
+            json!({ "enabled": [IS_REQUIRED] }),
+        ),
+        (
+            json!({ "kind": "news", "enabled": null }),
+            json!({ "enabled": [IS_REQUIRED] }),
+        ),
+        (
+            json!({ "kind": "sms", "enabled": true }),
+            json!({ "kind": [IS_NOT_ACCEPTED] }),
+        ),
+        (
+            json!({ "kind": "sms" }),
+            json!({ "kind": [IS_NOT_ACCEPTED], "enabled": [IS_REQUIRED] }),
+        ),
+        (
+            json!({ "kind": 1, "enabled": true }),
+            json!({ "kind": ["expected a string"] }),
+        ),
+        (
+            json!({ "kind": "news", "enabled": "yes" }),
+            json!({ "enabled": ["expected a boolean"] }),
+        ),
+    ] {
+        let response = fixture.put("/api/v1/settings/notifications", body).await;
+        assert_fields(&response, &fields);
+    }
+    let settings = fixture.get("/api/v1/settings").await;
+    assert_eq!(settings.json()["data"]["notifications"], defaults());
+}
+
 #[tokio::test]
 async fn a_tour_seen_twice_is_kept_once() {
     let fixture = Fixture::new();
@@ -971,6 +1110,98 @@ async fn a_tour_is_required_and_from_its_catalog() {
 
     assert_fields(&missing, &json!({ "tour": [IS_REQUIRED] }));
     assert_fields(&unknown, &json!({ "tour": [IS_NOT_ACCEPTED] }));
+}
+
+fn session() -> SessionId {
+    SessionId::parse(SESSION).unwrap()
+}
+
+/// Whether the answer's body holds `text` anywhere.
+fn quotes(response: &TestResponse, text: &str) -> bool {
+    String::from_utf8_lossy(response.bytes()).contains(text)
+}
+
+// A token is kept for the session that asks, the token's user its own, at the time of the clock;
+// the answer holds nothing, the token least of all (BAR-97 spec §3.15; BAR-31 plan S12).
+#[tokio::test]
+async fn a_push_token_in_either_form_is_kept_for_the_asking_session() {
+    let fixture = Fixture::new();
+    let longest = format!("ExpoPushToken[{}]", "a".repeat(185));
+    assert_eq!(longest.len(), 200);
+
+    for token in [PUSH_TOKEN, "ExpoPushToken[b-1_c.d:e]", longest.as_str()] {
+        let response = fixture
+            .put("/api/v1/settings/push-token", json!({ "token": token }))
+            .await;
+
+        assert_eq!(response.status, 200, "{}", response.json());
+        assert_eq!(response.json()["data"], Value::Null);
+        assert!(!quotes(&response, token));
+        let kept = fixture.fakes.device_tokens.kept(session()).unwrap();
+        assert_eq!(
+            (kept.user, kept.token.as_str(), kept.updated_at),
+            (fixture.user, token, fixture.fakes.clock.now())
+        );
+    }
+}
+
+// Forgetting removes the session's token, and a session with none answers the same.
+#[tokio::test]
+async fn a_push_token_forgotten_is_gone_and_forgetting_it_again_answers_the_same() {
+    let fixture = Fixture::new();
+    let kept = fixture
+        .put(
+            "/api/v1/settings/push-token",
+            json!({ "token": PUSH_TOKEN }),
+        )
+        .await;
+    assert_eq!(kept.status, 200, "{}", kept.json());
+
+    for _ in 0..2 {
+        let response = fixture
+            .send("DELETE", "/api/v1/settings/push-token", None)
+            .await;
+
+        assert_eq!(response.status, 200, "{}", response.json());
+        assert_eq!(response.json()["data"], Value::Null);
+        assert!(fixture.fakes.device_tokens.kept(session()).is_none());
+    }
+}
+
+// The token is required and in one of R1's two forms; a refusal names the field alone, never
+// quotes what was sent, and keeps nothing (BAR-31 plan R1).
+#[tokio::test]
+async fn a_push_token_is_required_and_in_one_of_its_two_forms() {
+    let fixture = Fixture::new();
+    let too_long = format!("ExponentPushToken[{}]", "a".repeat(182));
+    assert_eq!(too_long.len(), 201);
+    let mut refused = vec![
+        (json!({}), IS_REQUIRED),
+        (json!({ "token": null }), IS_REQUIRED),
+        (json!({ "token": 5 }), "expected a string"),
+    ];
+    for text in [
+        "ExponentPushToken",
+        "ExponentPushToken[]",
+        "ExponentPushToken[xxxx yyyy]",
+        "ExponentPushToken[xxxx]tail",
+        " ExponentPushToken[xxxx]",
+        "0193a5b8-7c2e-7d4f-8a1b-000000000001",
+        too_long.as_str(),
+    ] {
+        refused.push((json!({ "token": text }), IS_NOT_VALID));
+    }
+
+    for (body, message) in refused {
+        let sent = body["token"].as_str().map(ToOwned::to_owned);
+        let response = fixture.put("/api/v1/settings/push-token", body).await;
+
+        assert_fields(&response, &json!({ "token": [message] }));
+        if let Some(sent) = sent {
+            assert!(!quotes(&response, &sent), "{sent}");
+        }
+    }
+    assert!(fixture.fakes.device_tokens.kept(session()).is_none());
 }
 
 #[tokio::test]
@@ -1114,9 +1345,24 @@ fn every_route_lists_its_codes_and_documents_their_statuses() {
             write.clone(),
         ),
         (
+            "/api/v1/settings/notifications",
+            HttpMethod::Put,
+            write.clone(),
+        ),
+        (
             "/api/v1/settings/tours-seen",
             HttpMethod::Post,
             write.clone(),
+        ),
+        (
+            "/api/v1/settings/push-token",
+            HttpMethod::Put,
+            write.clone(),
+        ),
+        (
+            "/api/v1/settings/push-token",
+            HttpMethod::Delete,
+            read.clone(),
         ),
         ("/api/v1/options", HttpMethod::Get, options.clone()),
     ];
@@ -1151,7 +1397,10 @@ fn the_schemas_keep_the_names_of_the_spec_and_the_plan() {
         "SettingsDisplayCurrency",
         "SettingsLanguage",
         "SettingsHomePeriod",
+        "SettingsNotification",
+        "NotificationSetting",
         "SettingsTourSeen",
+        "SettingsPushToken",
         "Options",
         "OptionCrypto",
         "OptionInstitution",
@@ -1159,6 +1408,47 @@ fn the_schemas_keep_the_names_of_the_spec_and_the_plan() {
     ] {
         assert!(schemas.contains_key(name), "{name}");
     }
+}
+
+// Both fields of a switch are required and never `null`, in the body and in the answer, though the
+// body reads each as an `Option` to name every one missing at once.
+#[test]
+fn a_switch_s_schemas_require_its_kind_and_its_position() {
+    let fixture = Fixture::new();
+    let document = serde_json::to_value(fixture.app.openapi()).unwrap();
+    let schemas = &document["components"]["schemas"];
+
+    for schema in ["SettingsNotification", "NotificationSetting"] {
+        assert_eq!(
+            schemas[schema]["required"],
+            json!(["kind", "enabled"]),
+            "{schema}"
+        );
+        for (field, kind) in [("kind", "string"), ("enabled", "boolean")] {
+            assert_eq!(
+                schemas[schema]["properties"][field]["type"],
+                json!(kind),
+                "{schema}.{field}"
+            );
+        }
+    }
+    assert_eq!(
+        schemas["Settings"]["properties"]["notifications"]["items"]["$ref"],
+        "#/components/schemas/NotificationSetting"
+    );
+}
+
+// The token is required and never `null`, though the body reads it as an `Option` so that `null`
+// answers `is required` as a missing token does.
+#[test]
+fn the_push_token_s_schema_requires_its_token() {
+    let fixture = Fixture::new();
+    let document = serde_json::to_value(fixture.app.openapi()).unwrap();
+    let schema = &document["components"]["schemas"]["SettingsPushToken"];
+
+    assert_eq!(schema["required"], json!(["token"]));
+    assert_eq!(schema["properties"]["token"]["type"], json!("string"));
+    assert_eq!(schema["properties"]["token"]["maxLength"], json!(200));
 }
 
 // `max_items` takes a literal alone, so this test holds each to its catalog.

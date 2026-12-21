@@ -20,10 +20,27 @@ struct Answer {
 
 /// Sends `GET <target>` to `source` over HTTP/1.1, and reads the whole answer.
 async fn get(source: &RecordedSource, target: &str) -> Answer {
+    send(source, &format!("GET {target}"), &[], "").await
+}
+
+/// Sends `POST <target>` to `source` over HTTP/1.1, with `headers` and `body`, and reads the whole
+/// answer.
+async fn post(source: &RecordedSource, target: &str, headers: &[&str], body: &str) -> Answer {
+    send(source, &format!("POST {target}"), headers, body).await
+}
+
+/// Sends `<method and target> HTTP/1.1` to `source`, each of `headers` a line of its own, then
+/// `body`, and reads the whole answer.
+async fn send(source: &RecordedSource, request_line: &str, headers: &[&str], body: &str) -> Answer {
     let url = source.url();
     let address = url.strip_prefix("http://").unwrap();
     let mut stream = TcpStream::connect(address).await.unwrap();
-    let request = format!("GET {target} HTTP/1.1\r\nhost: {address}\r\nconnection: close\r\n\r\n");
+    let mut request =
+        format!("{request_line} HTTP/1.1\r\nhost: {address}\r\nconnection: close\r\n");
+    for header in headers {
+        request.push_str(&format!("{header}\r\n"));
+    }
+    request.push_str(&format!("content-length: {}\r\n\r\n{body}", body.len()));
     stream.write_all(request.as_bytes()).await.unwrap();
     let mut answer = Vec::new();
     stream.read_to_end(&mut answer).await.unwrap();
@@ -180,4 +197,116 @@ async fn a_recording_that_does_not_say_where_it_comes_from_is_refused() {
         .with("recording.json", r#"{ "origin": " ", "exchanges": [] }"#);
 
     RecordedSource::start(folder.path().join("recording.json")).await;
+}
+
+/// A recording of one exchange, `POST /v1/push` with the body `{"to": ["a", "b"], "badge": 1}` and
+/// the header `authorization: Bearer test-robot-token`, answered 200, in a folder of the test
+/// `test`; and its path.
+fn one_post(test: &str) -> (SeedFolder, PathBuf) {
+    let folder = SeedFolder::new(env!("CARGO_TARGET_TMPDIR"), test).with(
+        "recording.json",
+        r#"{
+            "origin": "Written by this test.",
+            "exchanges": [
+                {
+                    "request": {
+                        "method": "POST",
+                        "path": "/v1/push",
+                        "headers": { "authorization": "Bearer test-robot-token" },
+                        "body": { "to": ["a", "b"], "badge": 1 }
+                    },
+                    "response": { "status": 200 }
+                }
+            ]
+        }"#,
+    );
+    let recording = folder.path().join("recording.json");
+    (folder, recording)
+}
+
+#[tokio::test]
+async fn a_request_with_the_recorded_body_and_headers_is_answered_whatever_its_spacing_and_order() {
+    let (_folder, recording) = one_post("recorded-source-body");
+    let source = RecordedSource::start(recording).await;
+
+    let answer = post(
+        &source,
+        "/v1/push",
+        &[
+            "Authorization: Bearer test-robot-token",
+            "content-type: application/json",
+        ],
+        r#"{"badge":1,  "to":["a","b"]}"#,
+    )
+    .await;
+
+    assert_eq!(answer.status, 200);
+}
+
+#[tokio::test]
+#[should_panic(expected = "Verifications failed")]
+async fn a_request_whose_body_differs_from_the_recorded_one_fails_the_test() {
+    let (_folder, recording) = one_post("recorded-source-other-body");
+    let source = RecordedSource::start(recording).await;
+
+    let stray = post(
+        &source,
+        "/v1/push",
+        &["authorization: Bearer test-robot-token"],
+        r#"{"to": ["a"], "badge": 1}"#,
+    )
+    .await;
+
+    assert_eq!(stray.status, 404);
+}
+
+#[tokio::test]
+#[should_panic(expected = "Verifications failed")]
+async fn a_request_whose_body_is_not_json_fails_the_test_when_a_body_is_recorded() {
+    let (_folder, recording) = one_post("recorded-source-not-json");
+    let source = RecordedSource::start(recording).await;
+
+    let stray = post(
+        &source,
+        "/v1/push",
+        &["authorization: Bearer test-robot-token"],
+        "to=a&to=b&badge=1",
+    )
+    .await;
+
+    assert_eq!(stray.status, 404);
+}
+
+#[tokio::test]
+#[should_panic(expected = "Verifications failed")]
+async fn a_request_whose_named_header_differs_from_the_recorded_one_fails_the_test() {
+    let (_folder, recording) = one_post("recorded-source-other-header");
+    let source = RecordedSource::start(recording).await;
+
+    let stray = post(
+        &source,
+        "/v1/push",
+        &["authorization: Bearer another-token"],
+        r#"{"to": ["a", "b"], "badge": 1}"#,
+    )
+    .await;
+
+    assert_eq!(stray.status, 404);
+}
+
+#[tokio::test]
+#[should_panic(expected = "Verifications failed")]
+async fn a_request_without_a_named_header_fails_the_test() {
+    let (_folder, recording) = one_post("recorded-source-no-header");
+    let source = RecordedSource::start(recording).await;
+
+    let stray = post(
+        &source,
+        "/v1/push",
+        &[],
+        r#"{"to": ["a", "b"], "badge": 1}"#,
+    )
+    .await;
+
+    assert_eq!(stray.status, 404);
 }

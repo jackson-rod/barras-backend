@@ -76,6 +76,7 @@ export TF_VAR_google_audiences=<ios-client-id>,<android-client-id>
 export TF_VAR_apple_app_ids=0000000000.placeholder
 export TF_VAR_android_apps=placeholder.app@00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00
 read -rs TF_VAR_smtp_url && export TF_VAR_smtp_url
+read -rs TF_VAR_expo_access_token && export TF_VAR_expo_access_token
 tofu -chdir=infra/staging init -backend-config="bucket=$bucket"
 tofu -chdir=infra/staging apply -target=module.ecr -target=module.alb.aws_acm_certificate.api
 ```
@@ -86,6 +87,7 @@ OpenTofu warns that a targeted apply is partial; that is expected. Every root va
 - `TF_VAR_apple_audiences` is `API_APPLE_AUDIENCES`, the audiences an Apple ID token may name: the app's bundle id. `TF_VAR_google_audiences` is `API_GOOGLE_AUDIENCES`, those a Google ID token may name: the app's OAuth client ids, one for iOS and one for Android, from the Google Cloud console. Each is one or more values separated by commas. Where Apple and Google publish the keys of their ID tokens, `API_APPLE_KEYS_URL` and `API_GOOGLE_KEYS_URL`, is the same in every environment, so `main.tf` names both.
 - `TF_VAR_apple_app_ids` is `API_APPLE_APP_IDS`, the iOS apps that may use the passkeys, each `<team id>.<bundle id>`; `TF_VAR_android_apps` is `API_ANDROID_APPS`, the Android apps, each `<package>@<fingerprint>`, the SHA-256 of the certificate that signs the app, 32 pairs of hex digits joined by `:`, a package signed by two certificates listed twice. Each is one or more values separated by commas. Until the apps exist, the placeholders above serve: no app can use a passkey then, and the API still starts. Once they do, the team id comes from the Apple Developer account and the fingerprint from the Play Console's app signing page. Staging's relying party is its own host, so `main.tf` sets `API_PASSKEY_RP_ID` to `TF_VAR_api_host` and `API_PASSKEY_ORIGINS` to `https://` on it.
 - `TF_VAR_smtp_url` is `API_SMTP_URL`: Mailtrap's testing inbox, as `smtp://<user>:<password>@<host>:587`, with the host, the user and the password of its SMTP settings, the last two percent-encoded. `read -rs` takes it without echoing it or keeping it in the shell's history. It is `smtp://`, on which the binary requires STARTTLS: Mailtrap's inbox speaks STARTTLS on every port, 465 included, so `smtps://`, TLS from the first byte, fails there.
+- `TF_VAR_expo_access_token` is `INGEST_EXPO_ACCESS_TOKEN`: the access token of a robot user of the Expo account that owns the app, made in that account's settings with the least role that can send push notifications, and nothing more, so that the token, leaked, sends notifications at most. Expo's push service asks for it once the project turns on its enhanced security for push notifications. `read -rs` takes it as it takes the SMTP URL. Where the service listens, `INGEST_EXPO_PUSH_URL`, is the same in every environment, so `main.tf` names it. The ingest service's task carries both, and only its command `notify` reads them (see "A test notification", below), so until the Expo account exists any value of a bearer token's characters will do, and the service starts with it.
 - OpenTofu generates the signing key of the access tokens and the HMAC key into Secrets Manager, and keeps them in the encrypted state, as it does the database passwords.
 
 Add the certificate's validation records where the domain's DNS lives:
@@ -166,7 +168,7 @@ curl --silent "https://$TF_VAR_api_host/api/v1/health"
 
 Once both tasks are up, readiness answers 200, with `ok` as its `data.status`.
 
-From here on, every apply of `staging/` sets the seven variables of step 3 that stay the same from one apply to the next, `TF_VAR_api_host`, `TF_VAR_email_from`, `TF_VAR_apple_audiences`, `TF_VAR_google_audiences`, `TF_VAR_apple_app_ids`, `TF_VAR_android_apps` and `TF_VAR_smtp_url`, the last again with `read -rs` in a new shell, and two more:
+From here on, every apply of `staging/` sets the eight variables of step 3 that stay the same from one apply to the next, `TF_VAR_api_host`, `TF_VAR_email_from`, `TF_VAR_apple_audiences`, `TF_VAR_google_audiences`, `TF_VAR_apple_app_ids`, `TF_VAR_android_apps`, `TF_VAR_smtp_url` and `TF_VAR_expo_access_token`, the last two again with `read -rs` in a new shell, and two more:
 
 - `TF_VAR_desired_tasks=1`. The default, 0, scales both services to zero, which is also how to stop staging's Fargate cost while it is unused.
 - `TF_VAR_image_tag`: the commit staging runs, whose images are in ECR.
@@ -241,6 +243,29 @@ Remove the probe:
 aws ecs deregister-task-definition --task-definition "$probe"
 aws logs delete-log-group --log-group-name /ecs/barras-staging-probe
 ```
+
+## A test notification
+
+`barras-ingest notify <user id> <kind>` sends a person a fixed test notification, in their language, to the push token of each of their live sessions, unless they turned the kind off. The kind is `price_alerts`, `trends`, `news` or `goals`. It runs once, as a one-off task of the ingest family, `barras-staging-ingest`, with its command overridden, in the one-off tasks' network of step 5. So it takes the task definition's variables and secrets, `INGEST_EXPO_PUSH_URL` and `INGEST_EXPO_ACCESS_TOKEN` among them. The family's latest revision runs, so its image must be of a commit that has the command.
+
+```sh
+user=<user id>
+kind=goals
+network="$(tofu -chdir=infra/staging output -raw oneoff_network_configuration)"
+task="$(aws ecs run-task --cluster barras-staging --task-definition barras-staging-ingest \
+  --launch-type FARGATE --network-configuration "$network" \
+  --overrides "{\"containerOverrides\":[{\"name\":\"app\",\"command\":[\"notify\",\"$user\",\"$kind\"]}]}" \
+  --query 'tasks[0].taskArn' --output text)"
+aws ecs wait tasks-stopped --cluster barras-staging --tasks "$task"
+aws ecs describe-tasks --cluster barras-staging --tasks "$task" \
+  --query 'tasks[0].containers[0].[exitCode,reason]' --output text
+aws logs tail /ecs/barras-staging-ingest --log-stream-name-prefix "ecs/app/${task##*/}"
+```
+
+- The user id is the person's, a UUID in lower case; the person's account shows it, as `id` in `GET /api/v1/me`.
+- It prints what came of the send in one line, which its log holds. Exit 0: `sent: <n> taken, <n> refused, <n> unregistered`, the codes of the refusals in brackets after their count, such as `(invalid_credentials)`, and `, <n> unregistered not deleted` at the end when the database could not delete them, which the next send to that person deletes; `nothing sent: the kind is turned off`; or `nothing sent: no live session has a push token`. A token that Expo no longer knows is deleted, and counted unregistered. Exit 1: `the notification was not sent: <code>`, as `PUSH_UNAVAILABLE` when Expo's service failed or refused the request; or, before it sends anything, a line per variable missing or not valid. Exit 2: the usage, for a user id or a kind that is not one.
+- It is refused in production: with `APP_ENV=production` it says so and exits 1, before it connects to anything.
+- Only the owner can run it, as the roles task: the deploy role cannot pass the execution role.
 
 ## The rollback
 

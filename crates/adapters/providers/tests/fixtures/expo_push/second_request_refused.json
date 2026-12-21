@@ -1,0 +1,1045 @@
+{
+  "origin": "Written by hand on 2026-12-21 from the documentation of Expo's push service, https://docs.expo.dev/push-notifications/sending-notifications/, and the answers its spike saw (BAR-97 spec §3.16): the tokens and the ids are made up.",
+  "exchanges": [
+    {
+      "request": {
+        "method": "POST",
+        "path": "/--/api/v2/push/send",
+        "headers": {
+          "authorization": "Bearer test-robot-token",
+          "content-type": "application/json",
+          "accept": "application/json"
+        },
+        "body": [
+          {
+            "to": "ExponentPushToken[test-device-1]",
+            "title": "Barras",
+            "body": "Tu resumen de la semana está listo."
+          },
+          {
+            "to": "ExponentPushToken[test-device-2]",
+            "title": "Barras",
+            "body": "Tu resumen de la semana está listo."
+          },
+          {
+            "to": "ExponentPushToken[test-device-3]",
+            "title": "Barras",
+            "body": "Tu resumen de la semana está listo."
+          },
+          {
+            "to": "ExponentPushToken[test-device-4]",
+            "title": "Barras",
+            "body": "Tu resumen de la semana está listo."
+          },
+          {
+            "to": "ExponentPushToken[test-device-5]",
+            "title": "Barras",
+            "body": "Tu resumen de la semana está listo."
+          },
+          {
+            "to": "ExponentPushToken[test-device-6]",
+            "title": "Barras",
+            "body": "Tu resumen de la semana está listo."
+          },
+          {
+            "to": "ExponentPushToken[test-device-7]",
+            "title": "Barras",
+            "body": "Tu resumen de la semana está listo."
+          },
+          {
+            "to": "ExponentPushToken[test-device-8]",
+            "title": "Barras",
+            "body": "Tu resumen de la semana está listo."
+          },
+          {
+            "to": "ExponentPushToken[test-device-9]",
+            "title": "Barras",
+            "body": "Tu resumen de la semana está listo."
+          },
+          {
+            "to": "ExponentPushToken[test-device-10]",
+            "title": "Barras",
+            "body": "Tu resumen de la semana está listo."
+          },
+          {
+            "to": "ExponentPushToken[test-device-11]",
+            "title": "Barras",
+            "body": "Tu resumen de la semana está listo."
+          },
+          {
+            "to": "ExponentPushToken[test-device-12]",
+            "title": "Barras",
+            "body": "Tu resumen de la semana está listo."
+          },
+          {
+            "to": "ExponentPushToken[test-device-13]",
+            "title": "Barras",
+            "body": "Tu resumen de la semana está listo."
+          },
+          {
+            "to": "ExponentPushToken[test-device-14]",
+            "title": "Barras",
+            "body": "Tu resumen de la semana está listo."
+          },
+          {
+            "to": "ExponentPushToken[test-device-15]",
+            "title": "Barras",
+            "body": "Tu resumen de la semana está listo."
+          },
+          {
+            "to": "ExponentPushToken[test-device-16]",
+            "title": "Barras",
+            "body": "Tu resumen de la semana está listo."
+          },
+          {
+            "to": "ExponentPushToken[test-device-17]",
+            "title": "Barras",
+            "body": "Tu resumen de la semana está listo."
+          },
+          {
+            "to": "ExponentPushToken[test-device-18]",
+            "title": "Barras",
+            "body": "Tu resumen de la semana está listo."
+          },
+          {
+            "to": "ExponentPushToken[test-device-19]",
+            "title": "Barras",
+            "body": "Tu resumen de la semana está listo."
+          },
+          {
+            "to": "ExponentPushToken[test-device-20]",
+            "title": "Barras",
+            "body": "Tu resumen de la semana está listo."
+          },
+          {
+            "to": "ExponentPushToken[test-device-21]",
+            "title": "Barras",
+            "body": "Tu resumen de la semana está listo."
+          },
+          {
+            "to": "ExponentPushToken[test-device-22]",
+            "title": "Barras",
+            "body": "Tu resumen de la semana está listo."
+          },
+          {
+            "to": "ExponentPushToken[test-device-23]",
+            "title": "Barras",
+            "body": "Tu resumen de la semana está listo."
+          },
+          {
+            "to": "ExponentPushToken[test-device-24]",
+            "title": "Barras",
+            "body": "Tu resumen de la semana está listo."
+          },
+          {
+            "to": "ExponentPushToken[test-device-25]",
+            "title": "Barras",
+            "body": "Tu resumen de la semana está listo."
+          },
+          {
+            "to": "ExponentPushToken[test-device-26]",
+            "title": "Barras",
+            "body": "Tu resumen de la semana está listo."
+          },
+          {
+            "to": "ExponentPushToken[test-device-27]",
+            "title": "Barras",
+            "body": "Tu resumen de la semana está listo."
+          },
+          {
+            "to": "ExponentPushToken[test-device-28]",
+            "title": "Barras",
+            "body": "Tu resumen de la semana está listo."
+          },
+          {
+            "to": "ExponentPushToken[test-device-29]",
+            "title": "Barras",
+            "body": "Tu resumen de la semana está listo."
+          },
+          {
+            "to": "ExponentPushToken[test-device-30]",
+            "title": "Barras",
+            "body": "Tu resumen de la semana está listo."
+          },
+          {
+            "to": "ExponentPushToken[test-device-31]",
+            "title": "Barras",
+            "body": "Tu resumen de la semana está listo."
+          },
+          {
+            "to": "ExponentPushToken[test-device-32]",
+            "title": "Barras",
+            "body": "Tu resumen de la semana está listo."
+          },
+          {
+            "to": "ExponentPushToken[test-device-33]",
+            "title": "Barras",
+            "body": "Tu resumen de la semana está listo."
+          },
+          {
+            "to": "ExponentPushToken[test-device-34]",
+            "title": "Barras",
+            "body": "Tu resumen de la semana está listo."
+          },
+          {
+            "to": "ExponentPushToken[test-device-35]",
+            "title": "Barras",
+            "body": "Tu resumen de la semana está listo."
+          },
+          {
+            "to": "ExponentPushToken[test-device-36]",
+            "title": "Barras",
+            "body": "Tu resumen de la semana está listo."
+          },
+          {
+            "to": "ExponentPushToken[test-device-37]",
+            "title": "Barras",
+            "body": "Tu resumen de la semana está listo."
+          },
+          {
+            "to": "ExponentPushToken[test-device-38]",
+            "title": "Barras",
+            "body": "Tu resumen de la semana está listo."
+          },
+          {
+            "to": "ExponentPushToken[test-device-39]",
+            "title": "Barras",
+            "body": "Tu resumen de la semana está listo."
+          },
+          {
+            "to": "ExponentPushToken[test-device-40]",
+            "title": "Barras",
+            "body": "Tu resumen de la semana está listo."
+          },
+          {
+            "to": "ExponentPushToken[test-device-41]",
+            "title": "Barras",
+            "body": "Tu resumen de la semana está listo."
+          },
+          {
+            "to": "ExponentPushToken[test-device-42]",
+            "title": "Barras",
+            "body": "Tu resumen de la semana está listo."
+          },
+          {
+            "to": "ExponentPushToken[test-device-43]",
+            "title": "Barras",
+            "body": "Tu resumen de la semana está listo."
+          },
+          {
+            "to": "ExponentPushToken[test-device-44]",
+            "title": "Barras",
+            "body": "Tu resumen de la semana está listo."
+          },
+          {
+            "to": "ExponentPushToken[test-device-45]",
+            "title": "Barras",
+            "body": "Tu resumen de la semana está listo."
+          },
+          {
+            "to": "ExponentPushToken[test-device-46]",
+            "title": "Barras",
+            "body": "Tu resumen de la semana está listo."
+          },
+          {
+            "to": "ExponentPushToken[test-device-47]",
+            "title": "Barras",
+            "body": "Tu resumen de la semana está listo."
+          },
+          {
+            "to": "ExponentPushToken[test-device-48]",
+            "title": "Barras",
+            "body": "Tu resumen de la semana está listo."
+          },
+          {
+            "to": "ExponentPushToken[test-device-49]",
+            "title": "Barras",
+            "body": "Tu resumen de la semana está listo."
+          },
+          {
+            "to": "ExponentPushToken[test-device-50]",
+            "title": "Barras",
+            "body": "Tu resumen de la semana está listo."
+          },
+          {
+            "to": "ExponentPushToken[test-device-51]",
+            "title": "Barras",
+            "body": "Tu resumen de la semana está listo."
+          },
+          {
+            "to": "ExponentPushToken[test-device-52]",
+            "title": "Barras",
+            "body": "Tu resumen de la semana está listo."
+          },
+          {
+            "to": "ExponentPushToken[test-device-53]",
+            "title": "Barras",
+            "body": "Tu resumen de la semana está listo."
+          },
+          {
+            "to": "ExponentPushToken[test-device-54]",
+            "title": "Barras",
+            "body": "Tu resumen de la semana está listo."
+          },
+          {
+            "to": "ExponentPushToken[test-device-55]",
+            "title": "Barras",
+            "body": "Tu resumen de la semana está listo."
+          },
+          {
+            "to": "ExponentPushToken[test-device-56]",
+            "title": "Barras",
+            "body": "Tu resumen de la semana está listo."
+          },
+          {
+            "to": "ExponentPushToken[test-device-57]",
+            "title": "Barras",
+            "body": "Tu resumen de la semana está listo."
+          },
+          {
+            "to": "ExponentPushToken[test-device-58]",
+            "title": "Barras",
+            "body": "Tu resumen de la semana está listo."
+          },
+          {
+            "to": "ExponentPushToken[test-device-59]",
+            "title": "Barras",
+            "body": "Tu resumen de la semana está listo."
+          },
+          {
+            "to": "ExponentPushToken[test-device-60]",
+            "title": "Barras",
+            "body": "Tu resumen de la semana está listo."
+          },
+          {
+            "to": "ExponentPushToken[test-device-61]",
+            "title": "Barras",
+            "body": "Tu resumen de la semana está listo."
+          },
+          {
+            "to": "ExponentPushToken[test-device-62]",
+            "title": "Barras",
+            "body": "Tu resumen de la semana está listo."
+          },
+          {
+            "to": "ExponentPushToken[test-device-63]",
+            "title": "Barras",
+            "body": "Tu resumen de la semana está listo."
+          },
+          {
+            "to": "ExponentPushToken[test-device-64]",
+            "title": "Barras",
+            "body": "Tu resumen de la semana está listo."
+          },
+          {
+            "to": "ExponentPushToken[test-device-65]",
+            "title": "Barras",
+            "body": "Tu resumen de la semana está listo."
+          },
+          {
+            "to": "ExponentPushToken[test-device-66]",
+            "title": "Barras",
+            "body": "Tu resumen de la semana está listo."
+          },
+          {
+            "to": "ExponentPushToken[test-device-67]",
+            "title": "Barras",
+            "body": "Tu resumen de la semana está listo."
+          },
+          {
+            "to": "ExponentPushToken[test-device-68]",
+            "title": "Barras",
+            "body": "Tu resumen de la semana está listo."
+          },
+          {
+            "to": "ExponentPushToken[test-device-69]",
+            "title": "Barras",
+            "body": "Tu resumen de la semana está listo."
+          },
+          {
+            "to": "ExponentPushToken[test-device-70]",
+            "title": "Barras",
+            "body": "Tu resumen de la semana está listo."
+          },
+          {
+            "to": "ExponentPushToken[test-device-71]",
+            "title": "Barras",
+            "body": "Tu resumen de la semana está listo."
+          },
+          {
+            "to": "ExponentPushToken[test-device-72]",
+            "title": "Barras",
+            "body": "Tu resumen de la semana está listo."
+          },
+          {
+            "to": "ExponentPushToken[test-device-73]",
+            "title": "Barras",
+            "body": "Tu resumen de la semana está listo."
+          },
+          {
+            "to": "ExponentPushToken[test-device-74]",
+            "title": "Barras",
+            "body": "Tu resumen de la semana está listo."
+          },
+          {
+            "to": "ExponentPushToken[test-device-75]",
+            "title": "Barras",
+            "body": "Tu resumen de la semana está listo."
+          },
+          {
+            "to": "ExponentPushToken[test-device-76]",
+            "title": "Barras",
+            "body": "Tu resumen de la semana está listo."
+          },
+          {
+            "to": "ExponentPushToken[test-device-77]",
+            "title": "Barras",
+            "body": "Tu resumen de la semana está listo."
+          },
+          {
+            "to": "ExponentPushToken[test-device-78]",
+            "title": "Barras",
+            "body": "Tu resumen de la semana está listo."
+          },
+          {
+            "to": "ExponentPushToken[test-device-79]",
+            "title": "Barras",
+            "body": "Tu resumen de la semana está listo."
+          },
+          {
+            "to": "ExponentPushToken[test-device-80]",
+            "title": "Barras",
+            "body": "Tu resumen de la semana está listo."
+          },
+          {
+            "to": "ExponentPushToken[test-device-81]",
+            "title": "Barras",
+            "body": "Tu resumen de la semana está listo."
+          },
+          {
+            "to": "ExponentPushToken[test-device-82]",
+            "title": "Barras",
+            "body": "Tu resumen de la semana está listo."
+          },
+          {
+            "to": "ExponentPushToken[test-device-83]",
+            "title": "Barras",
+            "body": "Tu resumen de la semana está listo."
+          },
+          {
+            "to": "ExponentPushToken[test-device-84]",
+            "title": "Barras",
+            "body": "Tu resumen de la semana está listo."
+          },
+          {
+            "to": "ExponentPushToken[test-device-85]",
+            "title": "Barras",
+            "body": "Tu resumen de la semana está listo."
+          },
+          {
+            "to": "ExponentPushToken[test-device-86]",
+            "title": "Barras",
+            "body": "Tu resumen de la semana está listo."
+          },
+          {
+            "to": "ExponentPushToken[test-device-87]",
+            "title": "Barras",
+            "body": "Tu resumen de la semana está listo."
+          },
+          {
+            "to": "ExponentPushToken[test-device-88]",
+            "title": "Barras",
+            "body": "Tu resumen de la semana está listo."
+          },
+          {
+            "to": "ExponentPushToken[test-device-89]",
+            "title": "Barras",
+            "body": "Tu resumen de la semana está listo."
+          },
+          {
+            "to": "ExponentPushToken[test-device-90]",
+            "title": "Barras",
+            "body": "Tu resumen de la semana está listo."
+          },
+          {
+            "to": "ExponentPushToken[test-device-91]",
+            "title": "Barras",
+            "body": "Tu resumen de la semana está listo."
+          },
+          {
+            "to": "ExponentPushToken[test-device-92]",
+            "title": "Barras",
+            "body": "Tu resumen de la semana está listo."
+          },
+          {
+            "to": "ExponentPushToken[test-device-93]",
+            "title": "Barras",
+            "body": "Tu resumen de la semana está listo."
+          },
+          {
+            "to": "ExponentPushToken[test-device-94]",
+            "title": "Barras",
+            "body": "Tu resumen de la semana está listo."
+          },
+          {
+            "to": "ExponentPushToken[test-device-95]",
+            "title": "Barras",
+            "body": "Tu resumen de la semana está listo."
+          },
+          {
+            "to": "ExponentPushToken[test-device-96]",
+            "title": "Barras",
+            "body": "Tu resumen de la semana está listo."
+          },
+          {
+            "to": "ExponentPushToken[test-device-97]",
+            "title": "Barras",
+            "body": "Tu resumen de la semana está listo."
+          },
+          {
+            "to": "ExponentPushToken[test-device-98]",
+            "title": "Barras",
+            "body": "Tu resumen de la semana está listo."
+          },
+          {
+            "to": "ExponentPushToken[test-device-99]",
+            "title": "Barras",
+            "body": "Tu resumen de la semana está listo."
+          },
+          {
+            "to": "ExponentPushToken[test-device-100]",
+            "title": "Barras",
+            "body": "Tu resumen de la semana está listo."
+          }
+        ]
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": "first_hundred_tickets.json"
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "path": "/--/api/v2/push/send",
+        "headers": {
+          "authorization": "Bearer test-robot-token",
+          "content-type": "application/json",
+          "accept": "application/json"
+        },
+        "body": [
+          {
+            "to": "ExponentPushToken[test-device-101]",
+            "title": "Barras",
+            "body": "Tu resumen de la semana está listo."
+          },
+          {
+            "to": "ExponentPushToken[test-device-102]",
+            "title": "Barras",
+            "body": "Tu resumen de la semana está listo."
+          },
+          {
+            "to": "ExponentPushToken[test-device-103]",
+            "title": "Barras",
+            "body": "Tu resumen de la semana está listo."
+          },
+          {
+            "to": "ExponentPushToken[test-device-104]",
+            "title": "Barras",
+            "body": "Tu resumen de la semana está listo."
+          },
+          {
+            "to": "ExponentPushToken[test-device-105]",
+            "title": "Barras",
+            "body": "Tu resumen de la semana está listo."
+          },
+          {
+            "to": "ExponentPushToken[test-device-106]",
+            "title": "Barras",
+            "body": "Tu resumen de la semana está listo."
+          },
+          {
+            "to": "ExponentPushToken[test-device-107]",
+            "title": "Barras",
+            "body": "Tu resumen de la semana está listo."
+          },
+          {
+            "to": "ExponentPushToken[test-device-108]",
+            "title": "Barras",
+            "body": "Tu resumen de la semana está listo."
+          },
+          {
+            "to": "ExponentPushToken[test-device-109]",
+            "title": "Barras",
+            "body": "Tu resumen de la semana está listo."
+          },
+          {
+            "to": "ExponentPushToken[test-device-110]",
+            "title": "Barras",
+            "body": "Tu resumen de la semana está listo."
+          },
+          {
+            "to": "ExponentPushToken[test-device-111]",
+            "title": "Barras",
+            "body": "Tu resumen de la semana está listo."
+          },
+          {
+            "to": "ExponentPushToken[test-device-112]",
+            "title": "Barras",
+            "body": "Tu resumen de la semana está listo."
+          },
+          {
+            "to": "ExponentPushToken[test-device-113]",
+            "title": "Barras",
+            "body": "Tu resumen de la semana está listo."
+          },
+          {
+            "to": "ExponentPushToken[test-device-114]",
+            "title": "Barras",
+            "body": "Tu resumen de la semana está listo."
+          },
+          {
+            "to": "ExponentPushToken[test-device-115]",
+            "title": "Barras",
+            "body": "Tu resumen de la semana está listo."
+          },
+          {
+            "to": "ExponentPushToken[test-device-116]",
+            "title": "Barras",
+            "body": "Tu resumen de la semana está listo."
+          },
+          {
+            "to": "ExponentPushToken[test-device-117]",
+            "title": "Barras",
+            "body": "Tu resumen de la semana está listo."
+          },
+          {
+            "to": "ExponentPushToken[test-device-118]",
+            "title": "Barras",
+            "body": "Tu resumen de la semana está listo."
+          },
+          {
+            "to": "ExponentPushToken[test-device-119]",
+            "title": "Barras",
+            "body": "Tu resumen de la semana está listo."
+          },
+          {
+            "to": "ExponentPushToken[test-device-120]",
+            "title": "Barras",
+            "body": "Tu resumen de la semana está listo."
+          },
+          {
+            "to": "ExponentPushToken[test-device-121]",
+            "title": "Barras",
+            "body": "Tu resumen de la semana está listo."
+          },
+          {
+            "to": "ExponentPushToken[test-device-122]",
+            "title": "Barras",
+            "body": "Tu resumen de la semana está listo."
+          },
+          {
+            "to": "ExponentPushToken[test-device-123]",
+            "title": "Barras",
+            "body": "Tu resumen de la semana está listo."
+          },
+          {
+            "to": "ExponentPushToken[test-device-124]",
+            "title": "Barras",
+            "body": "Tu resumen de la semana está listo."
+          },
+          {
+            "to": "ExponentPushToken[test-device-125]",
+            "title": "Barras",
+            "body": "Tu resumen de la semana está listo."
+          },
+          {
+            "to": "ExponentPushToken[test-device-126]",
+            "title": "Barras",
+            "body": "Tu resumen de la semana está listo."
+          },
+          {
+            "to": "ExponentPushToken[test-device-127]",
+            "title": "Barras",
+            "body": "Tu resumen de la semana está listo."
+          },
+          {
+            "to": "ExponentPushToken[test-device-128]",
+            "title": "Barras",
+            "body": "Tu resumen de la semana está listo."
+          },
+          {
+            "to": "ExponentPushToken[test-device-129]",
+            "title": "Barras",
+            "body": "Tu resumen de la semana está listo."
+          },
+          {
+            "to": "ExponentPushToken[test-device-130]",
+            "title": "Barras",
+            "body": "Tu resumen de la semana está listo."
+          },
+          {
+            "to": "ExponentPushToken[test-device-131]",
+            "title": "Barras",
+            "body": "Tu resumen de la semana está listo."
+          },
+          {
+            "to": "ExponentPushToken[test-device-132]",
+            "title": "Barras",
+            "body": "Tu resumen de la semana está listo."
+          },
+          {
+            "to": "ExponentPushToken[test-device-133]",
+            "title": "Barras",
+            "body": "Tu resumen de la semana está listo."
+          },
+          {
+            "to": "ExponentPushToken[test-device-134]",
+            "title": "Barras",
+            "body": "Tu resumen de la semana está listo."
+          },
+          {
+            "to": "ExponentPushToken[test-device-135]",
+            "title": "Barras",
+            "body": "Tu resumen de la semana está listo."
+          },
+          {
+            "to": "ExponentPushToken[test-device-136]",
+            "title": "Barras",
+            "body": "Tu resumen de la semana está listo."
+          },
+          {
+            "to": "ExponentPushToken[test-device-137]",
+            "title": "Barras",
+            "body": "Tu resumen de la semana está listo."
+          },
+          {
+            "to": "ExponentPushToken[test-device-138]",
+            "title": "Barras",
+            "body": "Tu resumen de la semana está listo."
+          },
+          {
+            "to": "ExponentPushToken[test-device-139]",
+            "title": "Barras",
+            "body": "Tu resumen de la semana está listo."
+          },
+          {
+            "to": "ExponentPushToken[test-device-140]",
+            "title": "Barras",
+            "body": "Tu resumen de la semana está listo."
+          },
+          {
+            "to": "ExponentPushToken[test-device-141]",
+            "title": "Barras",
+            "body": "Tu resumen de la semana está listo."
+          },
+          {
+            "to": "ExponentPushToken[test-device-142]",
+            "title": "Barras",
+            "body": "Tu resumen de la semana está listo."
+          },
+          {
+            "to": "ExponentPushToken[test-device-143]",
+            "title": "Barras",
+            "body": "Tu resumen de la semana está listo."
+          },
+          {
+            "to": "ExponentPushToken[test-device-144]",
+            "title": "Barras",
+            "body": "Tu resumen de la semana está listo."
+          },
+          {
+            "to": "ExponentPushToken[test-device-145]",
+            "title": "Barras",
+            "body": "Tu resumen de la semana está listo."
+          },
+          {
+            "to": "ExponentPushToken[test-device-146]",
+            "title": "Barras",
+            "body": "Tu resumen de la semana está listo."
+          },
+          {
+            "to": "ExponentPushToken[test-device-147]",
+            "title": "Barras",
+            "body": "Tu resumen de la semana está listo."
+          },
+          {
+            "to": "ExponentPushToken[test-device-148]",
+            "title": "Barras",
+            "body": "Tu resumen de la semana está listo."
+          },
+          {
+            "to": "ExponentPushToken[test-device-149]",
+            "title": "Barras",
+            "body": "Tu resumen de la semana está listo."
+          },
+          {
+            "to": "ExponentPushToken[test-device-150]",
+            "title": "Barras",
+            "body": "Tu resumen de la semana está listo."
+          },
+          {
+            "to": "ExponentPushToken[test-device-151]",
+            "title": "Barras",
+            "body": "Tu resumen de la semana está listo."
+          },
+          {
+            "to": "ExponentPushToken[test-device-152]",
+            "title": "Barras",
+            "body": "Tu resumen de la semana está listo."
+          },
+          {
+            "to": "ExponentPushToken[test-device-153]",
+            "title": "Barras",
+            "body": "Tu resumen de la semana está listo."
+          },
+          {
+            "to": "ExponentPushToken[test-device-154]",
+            "title": "Barras",
+            "body": "Tu resumen de la semana está listo."
+          },
+          {
+            "to": "ExponentPushToken[test-device-155]",
+            "title": "Barras",
+            "body": "Tu resumen de la semana está listo."
+          },
+          {
+            "to": "ExponentPushToken[test-device-156]",
+            "title": "Barras",
+            "body": "Tu resumen de la semana está listo."
+          },
+          {
+            "to": "ExponentPushToken[test-device-157]",
+            "title": "Barras",
+            "body": "Tu resumen de la semana está listo."
+          },
+          {
+            "to": "ExponentPushToken[test-device-158]",
+            "title": "Barras",
+            "body": "Tu resumen de la semana está listo."
+          },
+          {
+            "to": "ExponentPushToken[test-device-159]",
+            "title": "Barras",
+            "body": "Tu resumen de la semana está listo."
+          },
+          {
+            "to": "ExponentPushToken[test-device-160]",
+            "title": "Barras",
+            "body": "Tu resumen de la semana está listo."
+          },
+          {
+            "to": "ExponentPushToken[test-device-161]",
+            "title": "Barras",
+            "body": "Tu resumen de la semana está listo."
+          },
+          {
+            "to": "ExponentPushToken[test-device-162]",
+            "title": "Barras",
+            "body": "Tu resumen de la semana está listo."
+          },
+          {
+            "to": "ExponentPushToken[test-device-163]",
+            "title": "Barras",
+            "body": "Tu resumen de la semana está listo."
+          },
+          {
+            "to": "ExponentPushToken[test-device-164]",
+            "title": "Barras",
+            "body": "Tu resumen de la semana está listo."
+          },
+          {
+            "to": "ExponentPushToken[test-device-165]",
+            "title": "Barras",
+            "body": "Tu resumen de la semana está listo."
+          },
+          {
+            "to": "ExponentPushToken[test-device-166]",
+            "title": "Barras",
+            "body": "Tu resumen de la semana está listo."
+          },
+          {
+            "to": "ExponentPushToken[test-device-167]",
+            "title": "Barras",
+            "body": "Tu resumen de la semana está listo."
+          },
+          {
+            "to": "ExponentPushToken[test-device-168]",
+            "title": "Barras",
+            "body": "Tu resumen de la semana está listo."
+          },
+          {
+            "to": "ExponentPushToken[test-device-169]",
+            "title": "Barras",
+            "body": "Tu resumen de la semana está listo."
+          },
+          {
+            "to": "ExponentPushToken[test-device-170]",
+            "title": "Barras",
+            "body": "Tu resumen de la semana está listo."
+          },
+          {
+            "to": "ExponentPushToken[test-device-171]",
+            "title": "Barras",
+            "body": "Tu resumen de la semana está listo."
+          },
+          {
+            "to": "ExponentPushToken[test-device-172]",
+            "title": "Barras",
+            "body": "Tu resumen de la semana está listo."
+          },
+          {
+            "to": "ExponentPushToken[test-device-173]",
+            "title": "Barras",
+            "body": "Tu resumen de la semana está listo."
+          },
+          {
+            "to": "ExponentPushToken[test-device-174]",
+            "title": "Barras",
+            "body": "Tu resumen de la semana está listo."
+          },
+          {
+            "to": "ExponentPushToken[test-device-175]",
+            "title": "Barras",
+            "body": "Tu resumen de la semana está listo."
+          },
+          {
+            "to": "ExponentPushToken[test-device-176]",
+            "title": "Barras",
+            "body": "Tu resumen de la semana está listo."
+          },
+          {
+            "to": "ExponentPushToken[test-device-177]",
+            "title": "Barras",
+            "body": "Tu resumen de la semana está listo."
+          },
+          {
+            "to": "ExponentPushToken[test-device-178]",
+            "title": "Barras",
+            "body": "Tu resumen de la semana está listo."
+          },
+          {
+            "to": "ExponentPushToken[test-device-179]",
+            "title": "Barras",
+            "body": "Tu resumen de la semana está listo."
+          },
+          {
+            "to": "ExponentPushToken[test-device-180]",
+            "title": "Barras",
+            "body": "Tu resumen de la semana está listo."
+          },
+          {
+            "to": "ExponentPushToken[test-device-181]",
+            "title": "Barras",
+            "body": "Tu resumen de la semana está listo."
+          },
+          {
+            "to": "ExponentPushToken[test-device-182]",
+            "title": "Barras",
+            "body": "Tu resumen de la semana está listo."
+          },
+          {
+            "to": "ExponentPushToken[test-device-183]",
+            "title": "Barras",
+            "body": "Tu resumen de la semana está listo."
+          },
+          {
+            "to": "ExponentPushToken[test-device-184]",
+            "title": "Barras",
+            "body": "Tu resumen de la semana está listo."
+          },
+          {
+            "to": "ExponentPushToken[test-device-185]",
+            "title": "Barras",
+            "body": "Tu resumen de la semana está listo."
+          },
+          {
+            "to": "ExponentPushToken[test-device-186]",
+            "title": "Barras",
+            "body": "Tu resumen de la semana está listo."
+          },
+          {
+            "to": "ExponentPushToken[test-device-187]",
+            "title": "Barras",
+            "body": "Tu resumen de la semana está listo."
+          },
+          {
+            "to": "ExponentPushToken[test-device-188]",
+            "title": "Barras",
+            "body": "Tu resumen de la semana está listo."
+          },
+          {
+            "to": "ExponentPushToken[test-device-189]",
+            "title": "Barras",
+            "body": "Tu resumen de la semana está listo."
+          },
+          {
+            "to": "ExponentPushToken[test-device-190]",
+            "title": "Barras",
+            "body": "Tu resumen de la semana está listo."
+          },
+          {
+            "to": "ExponentPushToken[test-device-191]",
+            "title": "Barras",
+            "body": "Tu resumen de la semana está listo."
+          },
+          {
+            "to": "ExponentPushToken[test-device-192]",
+            "title": "Barras",
+            "body": "Tu resumen de la semana está listo."
+          },
+          {
+            "to": "ExponentPushToken[test-device-193]",
+            "title": "Barras",
+            "body": "Tu resumen de la semana está listo."
+          },
+          {
+            "to": "ExponentPushToken[test-device-194]",
+            "title": "Barras",
+            "body": "Tu resumen de la semana está listo."
+          },
+          {
+            "to": "ExponentPushToken[test-device-195]",
+            "title": "Barras",
+            "body": "Tu resumen de la semana está listo."
+          },
+          {
+            "to": "ExponentPushToken[test-device-196]",
+            "title": "Barras",
+            "body": "Tu resumen de la semana está listo."
+          },
+          {
+            "to": "ExponentPushToken[test-device-197]",
+            "title": "Barras",
+            "body": "Tu resumen de la semana está listo."
+          },
+          {
+            "to": "ExponentPushToken[test-device-198]",
+            "title": "Barras",
+            "body": "Tu resumen de la semana está listo."
+          },
+          {
+            "to": "ExponentPushToken[test-device-199]",
+            "title": "Barras",
+            "body": "Tu resumen de la semana está listo."
+          },
+          {
+            "to": "ExponentPushToken[test-device-200]",
+            "title": "Barras",
+            "body": "Tu resumen de la semana está listo."
+          }
+        ]
+      },
+      "response": {
+        "status": 400,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": "request_refused.json"
+      }
+    }
+  ]
+}
