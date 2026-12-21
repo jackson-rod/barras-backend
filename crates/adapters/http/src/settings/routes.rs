@@ -1,4 +1,5 @@
-//! The onboarding and settings routes (BAR-96 spec §3.13; BAR-19 plan S11; BAR-97 spec §3.13).
+//! The onboarding and settings routes (BAR-96 spec §3.13; BAR-19 plan S11; BAR-97 spec §3.13,
+//! §3.14).
 
 use std::sync::Arc;
 
@@ -6,7 +7,7 @@ use axum::extract::State;
 use barras_kernel::{Permission, UserId};
 use barras_settings::application::{
     CompleteOnboarding, GetOnboarding, GetSettings, ListOptions, MarkTourSeen, SaveName, SaveStep,
-    SaveStepInput, SetDisplayCurrency, SetHomePeriod, SetLanguage,
+    SaveStepInput, SetDisplayCurrency, SetHomePeriod, SetLanguage, SetNotification,
 };
 use barras_settings::domain::errors::SettingsError as E;
 use barras_settings::domain::step::StepAnswer;
@@ -15,7 +16,8 @@ use utoipa_axum::routes;
 use super::dto::{
     Onboarding, OnboardingBudgetPlan, OnboardingFixedExpenses, OnboardingGoals, OnboardingIncome,
     OnboardingInstitutions, OnboardingName, OnboardingPreferences, OnboardingProgress, Options,
-    Settings, SettingsDisplayCurrency, SettingsHomePeriod, SettingsLanguage, SettingsTourSeen,
+    Settings, SettingsDisplayCurrency, SettingsHomePeriod, SettingsLanguage, SettingsNotification,
+    SettingsTourSeen,
 };
 use crate::auth::SignedIn as Bearer;
 use crate::envelope::{ApiResult, ApiSuccess, ErrorEnvelope, NoData, SuccessEnvelope};
@@ -33,6 +35,7 @@ pub struct SettingsUseCases {
     pub set_display_currency: SetDisplayCurrency,
     pub set_language: SetLanguage,
     pub set_home_period: SetHomePeriod,
+    pub set_notification: SetNotification,
     pub mark_tour_seen: MarkTourSeen,
     pub list_options: ListOptions,
 }
@@ -72,6 +75,7 @@ pub fn settings_routes(use_cases: SettingsUseCases) -> ApiRouter {
         .route(routes!(set_display_currency), write(), WRITE)
         .route(routes!(set_language), write(), WRITE)
         .route(routes!(set_home_period), write(), WRITE)
+        .route(routes!(set_notification), write(), WRITE)
         .route(routes!(mark_tour_seen), write(), WRITE)
         .route(routes!(list_options), read(), &[])
         .with_state(Arc::new(use_cases))
@@ -493,6 +497,40 @@ async fn set_home_period(
         .execute(body.into_input(principal.user_id)?)
         .await?;
     Ok(ApiSuccess::ok("Home period set", settings.into()))
+}
+
+/// Turns one kind of push notification on or off.
+///
+/// A kind the person never moved follows its default: on, but for `news`.
+#[utoipa::path(
+    put,
+    path = "/settings/notifications",
+    tag = "settings",
+    request_body = SettingsNotification,
+    responses(
+        (status = 200, description = "The settings, with the switch set", body = SuccessEnvelope<Settings>),
+        (
+            status = 422,
+            description = "`VALIDATION_FAILED`: the kind or its position is missing, or the kind is not one of the four",
+            body = ErrorEnvelope,
+        ),
+        (
+            status = 503,
+            description = "`SETTINGS_UNAVAILABLE`: try again later",
+            body = ErrorEnvelope,
+        ),
+    ),
+)]
+async fn set_notification(
+    State(use_cases): UseCases,
+    Bearer(principal): Bearer,
+    ValidatedJson(body): ValidatedJson<SettingsNotification>,
+) -> ApiResult<Settings> {
+    let settings = use_cases
+        .set_notification
+        .execute(body.into_input(principal.user_id)?)
+        .await?;
+    Ok(ApiSuccess::ok("Notification set", settings.into()))
 }
 
 /// Records a tour of the app the person has seen.

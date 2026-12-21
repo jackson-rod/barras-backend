@@ -142,6 +142,7 @@ fn use_cases(fakes: &Fakes) -> SettingsUseCases {
         set_display_currency: fakes.set_display_currency(),
         set_language: fakes.set_language(),
         set_home_period: fakes.set_home_period(),
+        set_notification: fakes.set_notification(),
         mark_tour_seen: fakes.mark_tour_seen(),
         list_options: ListOptions,
     }
@@ -768,6 +769,10 @@ async fn a_field_no_body_takes_is_a_malformed_request() {
             "/api/v1/settings/home-period",
             json!({ "period": "seven_days" }),
         ),
+        (
+            "/api/v1/settings/notifications",
+            json!({ "kind": "news", "enabled": true, "channel": "sms" }),
+        ),
     ] {
         let response = fixture.put(path, body).await;
         assert_error(&response, 400, "MALFORMED_REQUEST");
@@ -811,6 +816,11 @@ async fn every_route_that_reads_the_store_answers_unavailable_while_it_is_down()
             Some(json!({ "homePeriod": "thirty_days" })),
         ),
         (
+            "PUT",
+            "/api/v1/settings/notifications",
+            Some(json!({ "kind": "news", "enabled": true })),
+        ),
+        (
             "POST",
             "/api/v1/settings/tours-seen",
             Some(json!({ "tour": "home" })),
@@ -850,6 +860,7 @@ async fn a_new_person_s_settings_answer_the_default_currency_in_force() {
             "language": null,
             "homePeriod": "one_day",
             "toursSeen": [],
+            "notifications": defaults(),
             "onboarding": { "lastStep": 0, "completedAt": null }
         })
     );
@@ -932,6 +943,101 @@ async fn each_period_of_home_is_set_and_null_or_absent_goes_back_to_one_day() {
     assert_fields(&refused, &json!({ "homePeriod": [IS_NOT_ACCEPTED] }));
     let settings = fixture.get("/api/v1/settings").await;
     assert_eq!(settings.json()["data"]["homePeriod"], "one_day");
+}
+
+/// The four kinds in their order, each at its default: a new person's switches.
+fn defaults() -> Value {
+    json!([
+        { "kind": "price_alerts", "enabled": true },
+        { "kind": "trends", "enabled": true },
+        { "kind": "news", "enabled": false },
+        { "kind": "goals", "enabled": true }
+    ])
+}
+
+#[tokio::test]
+async fn a_switch_moved_is_answered_beside_the_other_kinds_and_read_back() {
+    let fixture = Fixture::new();
+
+    let news = fixture
+        .put(
+            "/api/v1/settings/notifications",
+            json!({ "kind": "news", "enabled": true }),
+        )
+        .await;
+    let price_alerts = fixture
+        .put(
+            "/api/v1/settings/notifications",
+            json!({ "kind": "price_alerts", "enabled": false }),
+        )
+        .await;
+    let settings = fixture.get("/api/v1/settings").await;
+
+    assert_eq!(news.status, 200);
+    assert_eq!(
+        news.json()["data"]["notifications"],
+        json!([
+            { "kind": "price_alerts", "enabled": true },
+            { "kind": "trends", "enabled": true },
+            { "kind": "news", "enabled": true },
+            { "kind": "goals", "enabled": true }
+        ])
+    );
+    let moved = json!([
+        { "kind": "price_alerts", "enabled": false },
+        { "kind": "trends", "enabled": true },
+        { "kind": "news", "enabled": true },
+        { "kind": "goals", "enabled": true }
+    ]);
+    assert_eq!(price_alerts.json()["data"]["notifications"], moved);
+    assert_eq!(settings.json()["data"]["notifications"], moved);
+}
+
+// A switch has two positions, so `null` means nothing: both fields are required (BAR-97 spec
+// §3.14; BAR-31 plan S12).
+#[tokio::test]
+async fn a_switch_requires_a_kind_of_the_four_and_its_position() {
+    let fixture = Fixture::new();
+
+    for (body, fields) in [
+        (
+            json!({}),
+            json!({ "kind": [IS_REQUIRED], "enabled": [IS_REQUIRED] }),
+        ),
+        (
+            json!({ "kind": null, "enabled": true }),
+            json!({ "kind": [IS_REQUIRED] }),
+        ),
+        (
+            json!({ "kind": "news" }),
+            json!({ "enabled": [IS_REQUIRED] }),
+        ),
+        (
+            json!({ "kind": "news", "enabled": null }),
+            json!({ "enabled": [IS_REQUIRED] }),
+        ),
+        (
+            json!({ "kind": "sms", "enabled": true }),
+            json!({ "kind": [IS_NOT_ACCEPTED] }),
+        ),
+        (
+            json!({ "kind": "sms" }),
+            json!({ "kind": [IS_NOT_ACCEPTED], "enabled": [IS_REQUIRED] }),
+        ),
+        (
+            json!({ "kind": 1, "enabled": true }),
+            json!({ "kind": ["expected a string"] }),
+        ),
+        (
+            json!({ "kind": "news", "enabled": "yes" }),
+            json!({ "enabled": ["expected a boolean"] }),
+        ),
+    ] {
+        let response = fixture.put("/api/v1/settings/notifications", body).await;
+        assert_fields(&response, &fields);
+    }
+    let settings = fixture.get("/api/v1/settings").await;
+    assert_eq!(settings.json()["data"]["notifications"], defaults());
 }
 
 #[tokio::test]
@@ -1114,6 +1220,11 @@ fn every_route_lists_its_codes_and_documents_their_statuses() {
             write.clone(),
         ),
         (
+            "/api/v1/settings/notifications",
+            HttpMethod::Put,
+            write.clone(),
+        ),
+        (
             "/api/v1/settings/tours-seen",
             HttpMethod::Post,
             write.clone(),
@@ -1151,6 +1262,8 @@ fn the_schemas_keep_the_names_of_the_spec_and_the_plan() {
         "SettingsDisplayCurrency",
         "SettingsLanguage",
         "SettingsHomePeriod",
+        "SettingsNotification",
+        "NotificationSetting",
         "SettingsTourSeen",
         "Options",
         "OptionCrypto",
@@ -1159,6 +1272,34 @@ fn the_schemas_keep_the_names_of_the_spec_and_the_plan() {
     ] {
         assert!(schemas.contains_key(name), "{name}");
     }
+}
+
+// Both fields of a switch are required and never `null`, in the body and in the answer, though the
+// body reads each as an `Option` to name every one missing at once.
+#[test]
+fn a_switch_s_schemas_require_its_kind_and_its_position() {
+    let fixture = Fixture::new();
+    let document = serde_json::to_value(fixture.app.openapi()).unwrap();
+    let schemas = &document["components"]["schemas"];
+
+    for schema in ["SettingsNotification", "NotificationSetting"] {
+        assert_eq!(
+            schemas[schema]["required"],
+            json!(["kind", "enabled"]),
+            "{schema}"
+        );
+        for (field, kind) in [("kind", "string"), ("enabled", "boolean")] {
+            assert_eq!(
+                schemas[schema]["properties"][field]["type"],
+                json!(kind),
+                "{schema}.{field}"
+            );
+        }
+    }
+    assert_eq!(
+        schemas["Settings"]["properties"]["notifications"]["items"]["$ref"],
+        "#/components/schemas/NotificationSetting"
+    );
 }
 
 // `max_items` takes a literal alone, so this test holds each to its catalog.

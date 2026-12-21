@@ -34,6 +34,17 @@ const IS_REQUIRED: &str = "is required";
 const IS_NOT_ACCEPTED: &str = "is not one of the accepted values";
 const IS_NOT_VALID: &str = "is not valid";
 
+/// The four switches of the notifications in their order, each at its default: on, but for news
+/// (BAR-97 spec §3.14).
+fn default_notifications() -> Value {
+    json!([
+        { "kind": "price_alerts", "enabled": true },
+        { "kind": "trends", "enabled": true },
+        { "kind": "news", "enabled": false },
+        { "kind": "goals", "enabled": true }
+    ])
+}
+
 /// The six steps after the name, each with an answer the app accepts, in the onboarding's order.
 fn steps() -> [(&'static str, Value); 6] {
     [
@@ -303,6 +314,7 @@ async fn a_person_saves_each_step_resumes_and_completes_the_onboarding() {
             "language": null,
             "homePeriod": "one_day",
             "toursSeen": [],
+            "notifications": default_notifications(),
             "onboarding": progress
         })
     );
@@ -412,6 +424,7 @@ async fn each_setting_s_write_leaves_the_others_as_they_were() {
             "language": "en",
             "homePeriod": "thirty_days",
             "toursSeen": ["home"],
+            "notifications": default_notifications(),
             "onboarding": { "lastStep": 0, "completedAt": null }
         })
     );
@@ -426,6 +439,7 @@ async fn each_setting_s_write_leaves_the_others_as_they_were() {
             "language": "en",
             "homePeriod": "one_day",
             "toursSeen": ["home"],
+            "notifications": default_notifications(),
             "onboarding": { "lastStep": 0, "completedAt": null }
         })
     );
@@ -506,13 +520,106 @@ async fn each_route_with_a_body_answers_422_at_the_field_it_refuses() {
             json!({ "tour": "casino" }),
             json!({ "tour": [IS_NOT_ACCEPTED] }),
         ),
+        (
+            "PUT",
+            "/settings/notifications",
+            json!({ "enabled": true }),
+            json!({ "kind": [IS_REQUIRED] }),
+        ),
+        (
+            "PUT",
+            "/settings/notifications",
+            json!({ "kind": null, "enabled": true }),
+            json!({ "kind": [IS_REQUIRED] }),
+        ),
+        (
+            "PUT",
+            "/settings/notifications",
+            json!({ "kind": "news" }),
+            json!({ "enabled": [IS_REQUIRED] }),
+        ),
+        (
+            "PUT",
+            "/settings/notifications",
+            json!({ "kind": "news", "enabled": null }),
+            json!({ "enabled": [IS_REQUIRED] }),
+        ),
+        (
+            "PUT",
+            "/settings/notifications",
+            json!({ "kind": "sms", "enabled": true }),
+            json!({ "kind": [IS_NOT_ACCEPTED] }),
+        ),
+        (
+            "PUT",
+            "/settings/notifications",
+            json!({ "kind": "news", "enabled": "true" }),
+            json!({ "enabled": ["expected a boolean"] }),
+        ),
     ] {
         let response = app.send(method, path, &token, Some(body)).await;
         assert_fields(&response, &fields);
     }
 
     assert_eq!(app.get("/onboarding", &token).await, before);
-    assert_eq!(app.get("/settings", &token).await["displayCurrency"], "USD");
+    let settings = app.get("/settings", &token).await;
+    assert_eq!(settings["displayCurrency"], "USD");
+    assert_eq!(settings["notifications"], default_notifications());
+}
+
+// A switch is the person's own choice once moved, read back on every read and moved again in
+// place; the kinds never moved keep their defaults, and no other setting moves (BAR-97 spec §3.14).
+#[tokio::test]
+async fn a_switch_moved_is_read_back_and_moved_again() {
+    let app = App::start().await;
+    let token = app.sign_in(EMAIL).await;
+
+    let news_on = app
+        .send(
+            "PUT",
+            "/settings/notifications",
+            &token,
+            Some(json!({ "kind": "news", "enabled": true })),
+        )
+        .await;
+    assert_eq!(news_on.status, 200, "{}", news_on.json());
+    assert_eq!(
+        news_on.json()["data"]["notifications"],
+        json!([
+            { "kind": "price_alerts", "enabled": true },
+            { "kind": "trends", "enabled": true },
+            { "kind": "news", "enabled": true },
+            { "kind": "goals", "enabled": true }
+        ])
+    );
+    for (kind, enabled) in [("price_alerts", false), ("news", false)] {
+        let moved = app
+            .send(
+                "PUT",
+                "/settings/notifications",
+                &token,
+                Some(json!({ "kind": kind, "enabled": enabled })),
+            )
+            .await;
+        assert_eq!(moved.status, 200, "{kind}: {}", moved.json());
+    }
+
+    assert_eq!(
+        app.get("/settings", &token).await,
+        json!({
+            "displayCurrency": "USD",
+            "language": null,
+            "homePeriod": "one_day",
+            "toursSeen": [],
+            "notifications": [
+                { "kind": "price_alerts", "enabled": false },
+                { "kind": "trends", "enabled": true },
+                { "kind": "news", "enabled": false },
+                { "kind": "goals", "enabled": true }
+            ],
+            "onboarding": { "lastStep": 0, "completedAt": null }
+        })
+    );
 }
 
 // A field the step does not know, such as a risk profile, which Barras never asks, refuses the
@@ -569,6 +676,11 @@ async fn while_postgres_is_stopped_the_routes_answer_503() {
         ("GET", "/onboarding", None),
         ("PUT", "/onboarding/name", Some(json!({ "name": "Ana" }))),
         ("GET", "/settings", None),
+        (
+            "PUT",
+            "/settings/notifications",
+            Some(json!({ "kind": "news", "enabled": true })),
+        ),
     ] {
         let response = app.send(method, path, &token, body).await;
         assert_error(&response, 503, "SETTINGS_UNAVAILABLE");
@@ -595,14 +707,22 @@ fn offline_app() -> TestClient {
 
 const TOKEN: &str = "a token the offline app accepts";
 
-// The catalogs live in code, so the options answer while every store is down; the settings,
-// which a store keeps, do not (BAR-19 plan S13).
+// The catalogs live in code, so the options answer while every store is down; the settings and
+// their switches, which a store keeps, do not (BAR-19 plan S13).
 #[tokio::test]
 async fn the_options_answer_on_the_offline_app() {
     let client = offline_app();
 
     let options = signed_in(&client, "GET", "/options", TOKEN, None).await;
     let settings = signed_in(&client, "GET", "/settings", TOKEN, None).await;
+    let switch = signed_in(
+        &client,
+        "PUT",
+        "/settings/notifications",
+        TOKEN,
+        Some(json!({ "kind": "news", "enabled": true })),
+    )
+    .await;
 
     assert_eq!(options.status, 200, "{}", options.json());
     let data = options.json()["data"].clone();
@@ -614,6 +734,7 @@ async fn the_options_answer_on_the_offline_app() {
         json!(["one_day", "seven_days", "thirty_days"])
     );
     assert_error(&settings, 503, "SETTINGS_UNAVAILABLE");
+    assert_error(&switch, 503, "SETTINGS_UNAVAILABLE");
 }
 
 // Every route is signed in: without a token the bearer guard answers before the handler runs.
@@ -635,6 +756,7 @@ async fn every_route_answers_401_without_a_token() {
         ("PUT", "/settings/display-currency"),
         ("PUT", "/settings/language"),
         ("PUT", "/settings/home-period"),
+        ("PUT", "/settings/notifications"),
         ("POST", "/settings/tours-seen"),
         ("GET", "/options"),
     ] {

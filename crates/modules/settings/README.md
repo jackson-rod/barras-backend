@@ -1,10 +1,11 @@
 # settings
 
 The module `barras-settings`: a person's onboarding and the settings of the menu (BAR-96 spec
-§3.5 to §3.7; BAR-19 plan; BAR-97 spec §3.13). Onboarding is seven steps: the name and the phone
-number, which identity keeps, then the preferences, the institutions, the income, the fixed
+§3.5 to §3.7; BAR-19 plan; BAR-97 spec §3.13, §3.14). Onboarding is seven steps: the name and the
+phone number, which identity keeps, then the preferences, the institutions, the income, the fixed
 expenses, the budget plan and the goals, each answered or skipped. The menu sets the display
-currency, the language, Home's period and the first-visit tours seen.
+currency, the language, Home's period, the first-visit tours seen and the switch of each kind of
+push notification.
 
 ## Routes
 
@@ -31,6 +32,7 @@ feature.
 | `PUT /api/v1/settings/display-currency` | `settings:write` | `SetDisplayCurrency` | `PERMISSION_DENIED`, `SETTINGS_UNAVAILABLE`, `TOKEN_EXPIRED`, `UNAUTHENTICATED`, `VALIDATION_FAILED` |
 | `PUT /api/v1/settings/language` | `settings:write` | `SetLanguage` | `PERMISSION_DENIED`, `SETTINGS_UNAVAILABLE`, `TOKEN_EXPIRED`, `UNAUTHENTICATED`, `VALIDATION_FAILED` |
 | `PUT /api/v1/settings/home-period` | `settings:write` | `SetHomePeriod` | `PERMISSION_DENIED`, `SETTINGS_UNAVAILABLE`, `TOKEN_EXPIRED`, `UNAUTHENTICATED`, `VALIDATION_FAILED` |
+| `PUT /api/v1/settings/notifications` | `settings:write` | `SetNotification` | `PERMISSION_DENIED`, `SETTINGS_UNAVAILABLE`, `TOKEN_EXPIRED`, `UNAUTHENTICATED`, `VALIDATION_FAILED` |
 | `POST /api/v1/settings/tours-seen` | `settings:write` | `MarkTourSeen` | `PERMISSION_DENIED`, `SETTINGS_UNAVAILABLE`, `TOKEN_EXPIRED`, `UNAUTHENTICATED`, `VALIDATION_FAILED` |
 | `GET /api/v1/options` | `settings:read` | `ListOptions` | `PERMISSION_DENIED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED` |
 
@@ -42,8 +44,8 @@ answers `SETTINGS_UNAVAILABLE` on every route but `GET /api/v1/options`, which r
 ## Use cases
 
 Each holds its ports as public fields and has one `execute`. Every failure of a store or of the
-account is `SETTINGS_UNAVAILABLE`. Each one that writes also holds the kernel's `Clock`, reads it
-once and hands the time to the store.
+account is `SETTINGS_UNAVAILABLE`. Each one that writes, but `SetNotification`, also holds the
+kernel's `Clock`, reads it once and hands the time to the store.
 
 - `GetOnboarding`: the progress and the answers of steps 2 to 7, `None` where not answered; step
   2's display currency as stored.
@@ -57,11 +59,13 @@ once and hands the time to the store.
   the finish a save changes the answer alone.
 - `CompleteOnboarding`: finishes onboarding at the time of the kernel's `Clock`; before step 1,
   `ONBOARDING_NAME_REQUIRED`; a second finish answers the time of the first.
-- `GetSettings`: the display currency, the language, Home's period, the tours seen and the
-  progress; `Settings::new_person()` for a person who has saved none.
+- `GetSettings`: the display currency, the language, Home's period, the tours seen, the switches
+  of the notifications and the progress; `Settings::new_person()` for a person who has saved none.
 - `SetDisplayCurrency`, `SetLanguage` and `SetHomePeriod`: set or clear the setting, and answer
   the settings.
 - `MarkTourSeen`: adds a tour to those seen, after the others, and keeps a tour seen already once.
+- `SetNotification`: turns one kind of notification on or off, and answers the settings. It holds
+  no clock: a switch keeps no time.
 - `ListOptions`: the catalogs and the currencies, each in its order, without the retired codes,
   and the default display currency. It takes no port and cannot fail.
 
@@ -73,12 +77,14 @@ once and hands the time to the store.
   then moves the progress under the same lock with `progress::advance`, to step 1 unless it is
   past it; `complete`, in one step under the same lock, with `progress::complete`.
 - `SettingsStore`: `read`, in one query; `set_display_currency`, `set_language` and
-  `set_home_period`, each one upsert that answers the settings; `mark_tour_seen`, one upsert that appends the tour unless the
-  list holds it. It shares its row with `OnboardingStore`: step 2's display currency is the
-  setting, and the progress is the one the settings answer.
-- Every write of the two stores takes `now`, the time of its use case's `Clock`: a person's first
-  write makes their row at it, and a write that changes the row records it as the last change. A
-  tour marked again changes nothing, its time included.
+  `set_home_period`, each one upsert that answers the settings; `mark_tour_seen`, one upsert that
+  appends the tour unless the list holds it; `set_notification`, one upsert of the kind's switch,
+  then the read: two statements, since a read in the upsert's statement would not see the row it
+  writes. It shares its row with `OnboardingStore`: step 2's display currency is the setting, and
+  the progress is the one the settings answer.
+- Every write of the two stores but `set_notification` takes `now`, the time of its use case's
+  `Clock`: a person's first write makes their row at it, and a write that changes the row records
+  it as the last change. A tour marked again changes nothing, its time included.
 - `AccountDetails`: `set`, the name and the phone number, which identity keeps; the composition
   root bridges it to identity's `SetAccountDetails`, and turns any identity error into
   `SETTINGS_UNAVAILABLE`.
@@ -92,8 +98,8 @@ on a `FixedClock` at the Unix epoch.
 ## Domain
 
 - The catalogs of fixed codes, each an enum that implements the kernel's `FixedCode` (ADR-0042):
-  `Crypto`, `StockInterest`, `ExpenseKind`, `BudgetPlan`, `Goal`, `Language`, `HomePeriod` and
-  `Tour`, and the kernel's `Institution` and `InstitutionGroup`, which settings validates. A code
+  `Crypto`, `StockInterest`, `ExpenseKind`, `BudgetPlan`, `Goal`, `Language`, `HomePeriod`,
+  `Tour` and `NotificationKind`, and the kernel's `Institution` and `InstitutionGroup`, which settings validates. A code
   is public API, 1 to 32 characters of `a-z 0-9 _`, the first a letter. The kernel's `fixed_code`
   reads them: `read` takes any code of a catalog, a retired one included, as a stored answer is
   read; `choose` refuses a retired one too, as a save does; `offered` lists those not retired, in
@@ -113,8 +119,11 @@ on a `FixedClock` at the Unix epoch.
   `complete` move: every step waits for the name, the step never moves back, and a second finish
   keeps the first time.
 - `Settings`: the display currency, the language, Home's period, the tours seen in the order
-  marked, and the progress. `display_currency_in_force` answers USD and `home_period_in_force`
-  answers one day until the person picks one.
+  marked, the switches of the notifications and the progress. `display_currency_in_force` answers
+  USD and `home_period_in_force` answers one day until the person picks one.
+- `Notifications`: a person's switch of each `NotificationKind`, `price_alerts`, `trends`, `news`
+  and `goals`. A kind the person never moved follows its default, on but for `news`; `iter`
+  answers the four in their order, and `choices` only those the person moved.
 - `Onboarding`: the progress and the answers to steps 2 to 7, `Onboarding::new_person()` before
   any.
 
@@ -127,14 +136,18 @@ with no code, naming the rule broken and never the input: `CodeError`, `NotListe
 
 ## Tables
 
-It owns three ([schema](../../../docs/schema/barras-schema.md#settings)). The Postgres adapter's
-`SettingsRepository` and `OnboardingRepository` reach the first two, on the primary pool.
+It owns four ([schema](../../../docs/schema/barras-schema.md#settings)). The Postgres adapter's
+`SettingsRepository` and `OnboardingRepository` reach all but `barras.currencies`, on the primary
+pool.
 
 - `barras.user_settings`: one row per person, made by their first write: the display currency,
   the language, Home's period, onboarding's progress and the tours seen.
 - `barras.financial_profiles`: one row per person, made by their first save of a step from 2 to
   7: what they declared in those steps. Each CHECK holds the whole rule of the domain type it
   stores, so that every row the table takes reads.
+- `barras.notification_preferences`: one row per switch a person moved, keyed by the person and
+  the kind, with whether it is on; a kind without a row follows its default, which lives in code.
+  It keeps no time.
 - `barras.currencies`: the currencies a person may pick, which a migration writes and the
   currencies of the two tables reference; no query reads it, and `int_settings` keeps it equal to
   the kernel's `CURRENCIES`.

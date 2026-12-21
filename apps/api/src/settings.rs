@@ -13,7 +13,7 @@ use barras_identity::application::{SetAccountDetails, SetAccountDetailsInput};
 use barras_kernel::{Clock, Currency, PersonName, PhoneNumber, SystemClock, UserId};
 use barras_settings::application::{
     CompleteOnboarding, GetOnboarding, GetSettings, ListOptions, MarkTourSeen, SaveName, SaveStep,
-    SetDisplayCurrency, SetHomePeriod, SetLanguage,
+    SetDisplayCurrency, SetHomePeriod, SetLanguage, SetNotification,
 };
 use barras_settings::domain::errors::SettingsError;
 use barras_settings::domain::home_period::HomePeriod;
@@ -98,6 +98,9 @@ impl SettingsPorts {
             set_home_period: SetHomePeriod {
                 settings: Arc::clone(&self.settings),
                 clock: Arc::clone(&self.clock),
+            },
+            set_notification: SetNotification {
+                settings: Arc::clone(&self.settings),
             },
             mark_tour_seen: MarkTourSeen {
                 settings: self.settings,
