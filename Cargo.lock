@@ -585,6 +585,7 @@ dependencies = [
  "barras-identity",
  "barras-indicators",
  "barras-kernel",
+ "barras-settings",
  "barras-testkit",
  "serde_json",
  "time",

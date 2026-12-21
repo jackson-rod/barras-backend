@@ -5,8 +5,9 @@
 //! The jobs run on the runner of `barras-adapter-jobs`, whose ports are bridged to the Postgres
 //! adapter's locks and runs. The binary runs one job of its own, which prunes the old runs (BAR-6
 //! spec §3.5); the jobs of the rates, `fx_trm` and `fx_pairs` (BAR-21 plan S9), the one of the
-//! capital snapshots, `capital_snapshots` (BAR-25 plan S6), and the one that warns and deletes
-//! accounts, `purge_accounts` (BAR-112 plan S6), are those [`run`] hands in through
+//! capital snapshots, `capital_snapshots` (BAR-25 plan S6), the one that warns and deletes
+//! accounts, `purge_accounts` (BAR-112 plan S6), and the one that deletes the push tokens of the
+//! sessions ended, `prune_device_tokens` (BAR-31 plan S10), are those [`run`] hands in through
 //! [`Dependencies`], as a test hands in its own.
 
 // Taken for its features, not code; named so that cargo never reports it as an unused dependency.
@@ -16,6 +17,7 @@ pub mod cli;
 mod config;
 mod deletion_mail;
 mod deletion_trail;
+pub mod device_tokens;
 mod pruning;
 pub mod purge;
 pub mod rates;
@@ -35,12 +37,16 @@ use barras_adapter_http::{
     ServiceInfo, bind, serve_internal,
 };
 use barras_adapter_jobs::{Job, Runner, RunnerError};
-use barras_adapter_postgres::{CapitalSnapshotRepository, IngestRuns, Pools, RateRepository};
+use barras_adapter_postgres::{
+    CapitalSnapshotRepository, DeviceTokenRepository, IngestRuns, Pools, RateRepository,
+};
 use barras_adapter_providers::{ProviderMetrics, SmtpMailer, SmtpSettings, UserAgent};
 use barras_bootstrap::{LoggingError, ShutdownSignal, init_logging, install_panic_hook};
+use barras_identity::domain::session::SessionLifetimes;
 use barras_kernel::SystemClock;
 use tokio_util::sync::CancellationToken;
 
+use crate::device_tokens::PrunePushTokens;
 use crate::pruning::PruneIngestRuns;
 use crate::purge::PurgeAccounts;
 use crate::snapshots::CapitalSnapshots;
@@ -75,8 +81,9 @@ pub struct Dependencies {
     /// Postgres is down, its readiness answering 503 (BAR-6 spec §4.5).
     pub pools: Pools,
     /// The jobs the runner runs besides the one that prunes the old runs: in the binary, those of
-    /// the rates, the one of the capital snapshots and the one that warns and deletes accounts,
-    /// which [`run`] wires; a test hands in its own.
+    /// the rates, the one of the capital snapshots, the one that warns and deletes accounts and
+    /// the one that deletes the push tokens of the sessions ended, which [`run`] wires; a test
+    /// hands in its own.
     pub jobs: Vec<Arc<dyn Job>>,
 }
 
@@ -163,8 +170,10 @@ pub async fn run(config: IngestConfig) -> Result<(), RunError> {
 }
 
 /// The jobs the binary hands in, each on the system's clock and its repository on the pools: the
-/// rates' (BAR-21 plan S9), the capital snapshots' (BAR-25 plan S6) and the one that warns and
-/// deletes accounts, through the mail server of `INGEST_SMTP_URL` (BAR-112 plan S6). The
+/// rates' (BAR-21 plan S9), the capital snapshots' (BAR-25 plan S6), the one that warns and
+/// deletes accounts, through the mail server of `INGEST_SMTP_URL` (BAR-112 plan S6), and the one
+/// that deletes the push tokens of the sessions ended, a session judged live by identity's
+/// lifetimes (BAR-31 plan S4, S10). The
 /// providers' metrics, the rates' sources' and the mail server's, `smtp`, are registered here,
 /// once, in the app's registry, which refuses a second registration.
 fn binary_jobs(
@@ -195,6 +204,13 @@ fn binary_jobs(
     jobs.push(Arc::new(PurgeAccounts::new(
         pools,
         mailer,
+        Arc::new(SystemClock),
+    )));
+    jobs.push(Arc::new(PrunePushTokens::new(
+        Arc::new(DeviceTokenRepository::new(
+            pools,
+            SessionLifetimes::STANDARD,
+        )),
         Arc::new(SystemClock),
     )));
     Ok(jobs)
