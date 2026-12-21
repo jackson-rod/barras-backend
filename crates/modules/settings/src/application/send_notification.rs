@@ -254,6 +254,16 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_kind_turned_off_is_said_before_a_missing_token() {
+        let fakes = Fakes::default();
+        let user = person(&fakes, Goals, targets(Some(false), None, &[]));
+
+        let outcome = send(&fakes, user, Goals).await.unwrap();
+
+        assert_eq!(outcome, SendOutcome::KindOff);
+    }
+
+    #[tokio::test]
     async fn each_token_gets_one_message_in_the_persons_language_in_one_send() {
         let fakes = Fakes::default();
         let user = person(&fakes, Goals, targets(None, Some(Language::En), &[1, 2]));
