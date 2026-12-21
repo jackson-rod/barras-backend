@@ -61,6 +61,7 @@ data "aws_iam_policy_document" "execution_secrets" {
       module.secrets.arns["hmac-key"],
       module.secrets.arns["retention-key"],
       module.secrets.arns["smtp-url"],
+      module.secrets.arns["expo-access-token"],
     ]
   }
 }

@@ -63,6 +63,7 @@ module "secrets" {
   # The first kid signs; a rotation adds one second, then moves it first (BAR-14 spec §3.4).
   access_token_kids = ["staging-1"]
   smtp_url          = var.smtp_url
+  expo_access_token = var.expo_access_token
 }
 
 module "ecr" {
@@ -141,11 +142,14 @@ module "ingest" {
     INGEST_FX_PAIRS_URL = "https://open.er-api.com/v6/latest/USD"
     # The deletion's emails go from the same address and through the same server as the api's.
     INGEST_EMAIL_FROM = var.email_from
+    # Expo's push service, the same in every environment; only `notify` reads it (BAR-31 plan R3, S13).
+    INGEST_EXPO_PUSH_URL = "https://exp.host/--/api/v2/push/send"
   }
 
   secrets = {
-    INGEST_DATABASE_URL = module.secrets.arns["ingest-database-url"]
-    INGEST_SMTP_URL     = module.secrets.arns["smtp-url"]
+    INGEST_DATABASE_URL      = module.secrets.arns["ingest-database-url"]
+    INGEST_SMTP_URL          = module.secrets.arns["smtp-url"]
+    INGEST_EXPO_ACCESS_TOKEN = module.secrets.arns["expo-access-token"]
   }
 
   service = {

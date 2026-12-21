@@ -58,6 +58,7 @@ locals {
     hmac-key            = random_bytes.hmac.base64
     retention-key       = random_bytes.retention.base64
     smtp-url            = var.smtp_url
+    expo-access-token   = var.expo_access_token
     role-passwords = jsonencode({
       for key, role in local.roles : role => random_password.role[key].result
     })
