@@ -13,6 +13,8 @@ The initial schema, in the Postgres schema `barras`. It is a starting point, bui
 
 The [BAR-14 spec](../specs/BAR-14-sign-up-and-sign-in.md) §3.13 settles these tables; each ticket's migration gives the columns' types. The email codes, the nonces and the passkey ceremonies live in Valkey, not here. Locally, a seed adds the demo user `demo@barras.test`, a trader who accepted `draft-1`, with a name, a phone number, settings and a completed onboarding (BAR-19).
 
+A person's rows go with their user: every foreign key into `users`, walked to the end, is `ON DELETE CASCADE`, but `refresh_tokens.replaced_by` (below), so the job that deletes an account deletes one row of `users` and the cascade the rest. Of identity's tables, `user_identities`, `sessions`, `user_consents` and `passkeys` to `users`, and `refresh_tokens` to `sessions`, cascade since BAR-112; `int_cascade` fails on a foreign key into that path that does not cascade, or that no index without a predicate serves ([BAR-97 spec](../specs/BAR-97-menu-and-profile.md) §3.21; BAR-112 plan S14).
+
 ### roles
 
 The roles a user can hold, by name; the row `trader`, which every user holds (BAR-15).
@@ -23,7 +25,7 @@ The people who sign up: the id, the email in its canonical form (unique), the ro
 
 ### user_identities
 
-How a user signs in with Apple, Google or an email code: the provider, the provider's subject, the user, the email the provider gave and the time; unique by provider and subject. Never a password (ADR-0038) (BAR-15, BAR-16).
+How a user signs in with Apple, Google or an email code: the provider, the provider's subject, the user, the email the provider gave and the time; unique by provider and subject. Never a password (ADR-0038) (BAR-15, BAR-16). An index on `user_id`, of every row, serves the cascade (BAR-112 plan S14).
 
 ### sessions
 
@@ -31,7 +33,7 @@ One per device that signed in: the user, its start, its last use, and when and w
 
 ### refresh_tokens
 
-The SHA-256 of each refresh token, never the token: its session, its time, and when and by which token it was replaced (BAR-15).
+The SHA-256 of each refresh token, never the token: its session, its time, and when and by which token it was replaced (BAR-15). It goes with its session. Its foreign key `replaced_by`, to the token that replaced it, stays `NO ACTION`: a chain's tokens go with their session together, and that key's check runs at the statement's end, once the whole chain is gone. An index on `replaced_by`, of every row, serves the check (BAR-112 plan S14).
 
 ### consent_versions
 
@@ -55,11 +57,35 @@ Each passkey: the id; its user, who is also its user handle; the credential id, 
 
 ### account_deletions
 
-Each account a person asked to delete: the user's id, with no foreign key, since the row outlives the user; the digest of their address, under a key kept for it alone; when they asked, when it is due, when they were warned and when it was done. Cancelling deletes the row ([BAR-97 spec](../specs/BAR-97-menu-and-profile.md) §3.21).
+Each deletion of an account that a person asked for: pending until `barras-ingest`'s job `purge_accounts` deletes the account, then completed. Cancelling deletes the pending row; a completed one stays, the proof that the account was deleted ([BAR-97 spec](../specs/BAR-97-menu-and-profile.md) §3.11, §3.21; BAR-112 plan R3).
+
+| Column | Type | Notes |
+| --- | --- | --- |
+| `id` | `uuid` | UUID v7, primary key |
+| `user_id` | `uuid` | the person's id, with no foreign key: the row outlives the user it names |
+| `address_digest` | `bytea` | the HMAC-SHA256 of the address under `API_RETENTION_KEY`, 32 bytes, which a CHECK holds; it finds an address's deletions once the address is gone (BAR-112 plan S9) |
+| `requested_at` | `timestamptz` | the time of the newest request: a second one replaces the first, and the 7 days after which a deletion goes unwarned count from it (BAR-112 plan R1) |
+| `due_at` | `timestamptz` | when the account may go: the time asked for, or 24 hours after the warning left when that is later |
+| `warned_at` | `timestamptz`, null | when the job's warning left, the mail server having taken it; null until then. A later request keeps it only when it is not due earlier |
+| `completed_at` | `timestamptz`, null | when the job deleted the account; null while the deletion is pending |
+
+Every column but `warned_at` and `completed_at` is `NOT NULL`. Four indexes:
+
+- `account_deletions_pending_user_id_idx`, unique on `user_id` where `completed_at` is null: one pending deletion a person, while a user id may be in any number of completed ones.
+- `account_deletions_unwarned_idx` on `(requested_at, user_id)` where neither `completed_at` nor `warned_at` is set, and `account_deletions_due_idx` on `(due_at, user_id)` where `completed_at` is null: the job's pages, in keyset order, partial so that the completed rows, which only grow, never weigh on them.
+- `account_deletions_address_digest_idx` on `address_digest`, not unique, by which `barras-api retained-consents` finds an address's deletions: one address may have been deleted more than once (BAR-112 plan R3, R8).
 
 ### retained_consents
 
-The proof of consent kept from a deleted account: the user's id, with no foreign key, the version and when it was accepted. BAR-60 sets for how long ([BAR-97 spec](../specs/BAR-97-menu-and-profile.md) §3.21).
+The versions of the consent that a deleted account accepted, kept apart from `user_consents`, which goes with the user: the proof of consent. BAR-60 sets for how long ([BAR-97 spec](../specs/BAR-97-menu-and-profile.md) §3.12, §3.21).
+
+| Column | Type | Notes |
+| --- | --- | --- |
+| `user_id` | `uuid` | the deleted person's id, with no foreign key; the completed deletion of this id holds the address's digest |
+| `consent_version_id` | `uuid` | the version accepted, a foreign key to `consent_versions`, whose rows are never deleted |
+| `accepted_at` | `timestamptz` | when it was accepted |
+
+Every column is `NOT NULL`; the primary key is `(user_id, consent_version_id)`, as `user_consents`' is.
 
 ## settings
 
@@ -105,7 +131,7 @@ The [BAR-22 spec](../specs/BAR-22-home.md) §3.20 settles these tables, but `cat
 
 ### accounts
 
-Where a person holds money: its name, its kind (`bank`, `exchange`, `broker` or `cash`), its institution, empty for `cash` alone, its currency, fixed, and its balance, which the person sets, of 0 or more and below 10^18. Archived when its balance is 0, and then read by no route.
+Where a person holds money: its name, its kind (`bank`, `exchange`, `broker` or `cash`), its institution, empty for `cash` alone, its currency, fixed, and its balance, which the person sets, of 0 or more and below 10^18. Archived when its balance is 0, and then read by no route. An index on `user_id`, of every row, the archived ones included, serves the cascade that deletes a person (BAR-112 plan S14).
 
 ### categories
 
@@ -117,7 +143,7 @@ Income and expense records. Columns are defined in this module's spec.
 
 ### investments
 
-A person's investment: its name, its class (`crypto`, `stocks` or `bank`), its institution, its currency, fixed, and the three figures its movements give it, recomputed with each: the quantity, the last price, and the value, the quantity times the last price, rounded to the cent. Archived when its quantity is 0.
+A person's investment: its name, its class (`crypto`, `stocks` or `bank`), its institution, its currency, fixed, and the three figures its movements give it, recomputed with each: the quantity, the last price, and the value, the quantity times the last price, rounded to the cent. Archived when its quantity is 0. An index on `user_id`, of every row, the archived ones included, serves the cascade that deletes a person (BAR-112 plan S14).
 
 ### investment_movements
 

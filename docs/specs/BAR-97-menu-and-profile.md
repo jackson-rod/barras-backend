@@ -166,7 +166,7 @@ While a deletion is pending the server refuses nothing else. Daily snapshots go 
 
 `purge_accounts` is a job of `barras-ingest`, every 15 minutes. The use case and its port are identity's. Each run warns, then deletes.
 
-**It warns** each person whose deletion has `warned_at` empty. The email names the time due, or 24 hours from now when that is later. Once the mail server has taken it, the job writes `warned_at` and that same time as `due_at`, only on the request it read: one cancelled or made again meanwhile stays as it is. So no account is deleted less than 24 hours after its warning left. A deploy, a crash or a failed send delays the warning to the next run, and the deletion with it. A failed send logs its stable code at `warn`, never the address, and does not fail the run. An address that takes no email must not keep an account for ever: 7 days after the request, a deletion whose time has come goes ahead without its warning, and the run logs how many did at `warn`.
+**It warns** each person whose deletion has `warned_at` empty. The email names the time due, or 24 hours from now when that is later. Once the mail server has taken it, the job writes `warned_at` and that same time as `due_at`, only on the request it read: one cancelled or made again meanwhile stays as it is. So no account is deleted less than 24 hours after its warning left. A deploy, a crash or a failed send delays the warning to the next run, and the deletion with it. A failed send logs its stable code at `warn`, never the address, and does not fail the run. An address that takes no email must not keep an account for ever: 7 days after the request, a deletion whose time has come goes ahead without its warning, and the run logs how many did at `warn`. The plan narrows this: an unwarned deletion past its 7 days goes only when the same run tried its warning and the send failed, so a warning that left, whose mark then failed, is never followed by its deletion within 24 hours unless a later send fails too (BAR-112 plan S5).
 
 **It deletes** each account whose time has come, warned or past those 7 days. Each is one transaction, with a longer statement timeout than the pool's 5 seconds:
 
@@ -179,7 +179,7 @@ After the commit it sends the email that says the deletion is complete, which Ap
 
 One account that fails does not stop the others. The run then fails with `ACCOUNT_PURGE_FAILED` and is tried again as any job is. The run's log says how many accounts it deleted; which ones, by id alone, is the trail's (below).
 
-**Every foreign key to a user cascades.** Those of settings and capital do already. Identity's four do not, nor the refresh tokens' to their session, so a migration makes them `ON DELETE CASCADE`. An `int_` test reads the catalog of Postgres and fails when any foreign key to `barras.users` does not cascade, so that no later stage forgets its own.
+**Every foreign key to a user cascades.** Those of settings and capital do already. Identity's four do not, nor the refresh tokens' to their session, so a migration makes them `ON DELETE CASCADE`. An `int_` test reads the catalog of Postgres and fails when any foreign key to `barras.users` does not cascade, so that no later stage forgets its own. The plan widens it to every table the cascade reaches and to the index each such key needs, and leaves `refresh_tokens.replaced_by`, a table's reference to itself, at `NO ACTION`, since a chain's tokens go with their session together (BAR-112 plan S14).
 
 **Four indexes are missing.** Postgres looks for the rows that point at each deleted row, and reads the whole table when no index serves.
 
@@ -340,16 +340,18 @@ Changed:
 | `barras.user_identities`, `sessions`, `user_consents`, `passkeys` | Their foreign key to `barras.users` becomes `ON DELETE CASCADE` |
 | `barras.refresh_tokens` | Its foreign key to `barras.sessions` becomes `ON DELETE CASCADE` |
 | `barras.user_identities`, `accounts`, `investments` | An index on `user_id`, of every row |
-| `barras.refresh_tokens` | A partial index on `replaced_by` where it is not null |
+| `barras.refresh_tokens` | An index on `replaced_by`, of every row; its foreign key to the token that replaced it stays `NO ACTION` |
 
 New, all with `timestamptz` in UTC:
 
 | Table | Owner | Columns |
 | --- | --- | --- |
-| `barras.account_deletions` | identity | `user_id uuid` primary key, with no foreign key since it outlives the user; `address_digest bytea`, 32 bytes; `requested_at`; `due_at`; `warned_at NULL`, when the mail server took the warning; `completed_at NULL`. A partial index on `due_at` where it is not completed. Cancelling deletes the row |
+| `barras.account_deletions` | identity | `id uuid` primary key; `user_id uuid`, with no foreign key since it outlives the user; `address_digest bytea`, 32 bytes; `requested_at`; `due_at`; `warned_at NULL`, when the mail server took the warning; `completed_at NULL`. A unique partial index on `user_id` where it is not completed; partial indexes on `(requested_at, user_id)` where it is neither completed nor warned, and on `(due_at, user_id)` where it is not completed; an index on `address_digest`, not unique. Cancelling deletes the pending row; a completed one stays, the proof that the account was deleted |
 | `barras.retained_consents` | identity | `user_id uuid`, with no foreign key; `consent_version_id` → `consent_versions`; `accepted_at`. Primary key on the first two |
 | `barras.notification_preferences` | settings | `user_id` → `users`, cascade; `kind text`, CHECK in the four codes; `enabled boolean`. Primary key on the first two |
 | `barras.device_tokens` | settings | `session_id` primary key → `sessions`, cascade; `user_id` → `users`, cascade, indexed; `token text` UNIQUE, at most 200 characters; `updated_at` |
+
+The [BAR-112 plan](../plans/BAR-112-account-deletion.md) changed two of these rows: `account_deletions` keeps each completed deletion, so it takes an id of its own and an index for each of the job's reads and for the digest, which one address may have twice (R3), and `replaced_by` keeps `NO ACTION`, with an index of every row that its check reads (S14).
 
 Settings reads `barras.sessions`, which is identity's, to know which sessions are live. The composition root hands its repository identity's lifetimes, so the rule of 30 and 90 days stays written once.
 

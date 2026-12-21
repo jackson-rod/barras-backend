@@ -57,8 +57,8 @@ barras-indicators = { path = "crates/modules/indicators" }
 barras-kernel = { path = "crates/kernel" }
 barras-settings = { path = "crates/modules/settings" }
 barras-testkit = { path = "crates/testkit" }
-# Standard base64, at the version sqlx and axum take: the keys of `API_ACCESS_TOKEN_KEYS` and
-# `API_HMAC_KEY`, and the refresh tokens in base64url.
+# Standard base64, at the version sqlx and axum take: the keys of `API_ACCESS_TOKEN_KEYS`,
+# `API_HMAC_KEY` and `API_RETENTION_KEY`, and the refresh tokens in base64url.
 base64 = { version = "0.22.1", default-features = false, features = ["alloc"] }
 cargo_metadata = "0.23.1"
 form_urlencoded = { version = "1.2.2", default-features = false }
