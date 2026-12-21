@@ -1,0 +1,6 @@
+//! The routes of markets: the catalog of instruments (BAR-33 plan R5, R6, R11, S5, S9).
+
+mod dto;
+mod routes;
+
+pub use routes::{MarketsUseCases, markets_routes};

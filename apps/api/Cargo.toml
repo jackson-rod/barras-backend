@@ -29,6 +29,8 @@ barras-identity.workspace = true
 barras-indicators.workspace = true
 # The verifier that refuses every token, the system clock, and a user's id in the bridges.
 barras-kernel.workspace = true
+# The catalog's use cases and ports, which the composition root wires (BAR-33 plan S5).
+barras-markets.workspace = true
 # The onboarding's and the settings' use cases and ports, which the composition root wires, the
 # name bridged to identity's (BAR-19 plan S13).
 barras-settings.workspace = true

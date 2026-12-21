@@ -15,6 +15,7 @@ mod exchange_rates;
 mod identity;
 mod key_sets;
 mod mail_queue;
+mod markets;
 mod realtime;
 mod retained_consents;
 mod security_events;
@@ -32,7 +33,7 @@ use barras_adapter_crypto::{AccessTokens, IdTokens};
 use barras_adapter_http::{
     AssociationFiles, BuildError, Criticality, HealthProbe, HttpApp, HttpAppBuilder, Listener,
     Metrics, MetricsError, ProxyHops, ServeError, ServiceInfo, bind, capital_routes,
-    identity_routes, serve_api, settings_routes,
+    identity_routes, markets_routes, serve_api, settings_routes,
 };
 use barras_adapter_postgres::Pools;
 use barras_adapter_providers::{
@@ -54,6 +55,7 @@ pub use config::{
     RetainedConsentsConfig, ValkeyUrlValue,
 };
 pub use identity::{IdentityCrypto, IdentityPorts};
+pub use markets::MarketsPorts;
 pub use security_events::LoggedSecurityEvents;
 pub use settings::SettingsPorts;
 
@@ -69,9 +71,9 @@ const SERVICE: ServiceInfo = ServiceInfo {
 const CLOSE_LIMIT: Duration = Duration::from_secs(10);
 
 /// What the wiring takes from outside the app: the registry its metrics go to, a probe for each
-/// dependency it reports on, who access tokens belong to, identity's, settings' and capital's
-/// ports, the Valkey the realtime gateway runs on, the proxies in front of it, the passkeys'
-/// association files, and, for the load smoke alone, a limit on connections of its own.
+/// dependency it reports on, who access tokens belong to, identity's, settings', capital's and
+/// markets' ports, the Valkey the realtime gateway runs on, the proxies in front of it, the
+/// passkeys' association files, and, for the load smoke alone, a limit on connections of its own.
 pub struct Dependencies {
     pub metrics: Metrics,
     pub probes: Vec<HealthProbe>,
@@ -86,6 +88,8 @@ pub struct Dependencies {
     pub settings: SettingsPorts,
     /// The ports of the accounts' use cases, on the pools and identity's clock (BAR-23 plan S9).
     pub capital: CapitalPorts,
+    /// The ports of the catalog's use cases: its store, on the read pool (BAR-33 plan S5).
+    pub markets: MarketsPorts,
     /// The Valkey the realtime gateway runs on, or `None` when nothing is served, as for the
     /// OpenAPI document: the gateway then closes every socket with 1013.
     pub valkey: Option<Valkey>,
@@ -104,9 +108,9 @@ pub struct Dependencies {
 
 impl Dependencies {
     /// What the wiring needs when nothing is served, as for the OpenAPI document: metrics of its
-    /// own, no probe, a verifier that refuses every token, identity's, settings' and capital's
-    /// ports answering unavailable, no Valkey, so no runtime either, the limit on connections the
-    /// wiring builds, no proxy, and association files that name no app.
+    /// own, no probe, a verifier that refuses every token, identity's, settings', capital's and
+    /// markets' ports answering unavailable, no Valkey, so no runtime either, the limit on
+    /// connections the wiring builds, no proxy, and association files that name no app.
     pub fn offline() -> Result<Self, RunError> {
         let metrics = Metrics::new(SERVICE).map_err(RunError::Metrics)?;
         let identity = IdentityPorts::offline(security_events(&metrics)?);
@@ -117,6 +121,7 @@ impl Dependencies {
             identity,
             settings: SettingsPorts::offline(),
             capital: CapitalPorts::offline(),
+            markets: MarketsPorts::offline(),
             valkey: None,
             connect_limiter: None,
             proxy_hops: ProxyHops::NONE,
@@ -143,9 +148,9 @@ impl App {
 }
 
 /// The one function that wires the application: the routes of the public API, identity's,
-/// settings' and capital's among them, the realtime gateway and the association files beside them
-/// on its ports, the probes of its dependencies, and the internal app, which shares the probes and
-/// the metrics, the gateway's among them.
+/// settings', capital's and markets' among them, the realtime gateway and the association files
+/// beside them on its ports, the probes of its dependencies, and the internal app, which shares
+/// the probes and the metrics, the gateway's among them.
 pub fn build_app(dependencies: Dependencies) -> Result<App, RunError> {
     let Dependencies {
         metrics,
@@ -154,6 +159,7 @@ pub fn build_app(dependencies: Dependencies) -> Result<App, RunError> {
         identity,
         settings,
         capital,
+        markets,
         valkey,
         connect_limiter,
         proxy_hops,
@@ -180,6 +186,7 @@ pub fn build_app(dependencies: Dependencies) -> Result<App, RunError> {
         .routes(identity_routes(identity.use_cases()))
         .routes(settings_routes(settings.use_cases()))
         .routes(capital_routes(capital.use_cases()))
+        .routes(markets_routes(markets.use_cases()))
         .realtime(
             gateway.route(),
             barras_adapter_realtime::schemas(),
@@ -264,6 +271,7 @@ pub async fn run(config: ApiConfig) -> Result<(), RunError> {
     // On the same pools and clock as identity, whose accounts keep the name the onboarding saves.
     let settings = SettingsPorts::wire(&pools, identity.set_account_details(), identity.clock());
     let capital = CapitalPorts::wire(&pools, identity.clock());
+    let markets = MarketsPorts::wire(&pools);
     let provider_metrics = ProviderMetrics::register(metrics.registry())
         .map_err(|error| RunError::Mail(Box::new(error)))?;
     let user_agent = UserAgent::new(SERVICE.name, SERVICE.version)
@@ -304,6 +312,7 @@ pub async fn run(config: ApiConfig) -> Result<(), RunError> {
         identity,
         settings,
         capital,
+        markets,
         valkey: Some(valkey),
         connect_limiter: None,
         proxy_hops: config.proxy_hops.get(),

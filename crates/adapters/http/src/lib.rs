@@ -169,6 +169,7 @@ mod extract;
 mod health;
 mod identity;
 mod internal;
+mod markets;
 mod metrics;
 mod middleware;
 mod openapi;
@@ -193,6 +194,7 @@ pub use extract::{PathIds, ValidatedJson, ValidatedQuery};
 pub use health::{Criticality, HealthProbe};
 pub use identity::{IdentityUseCases, identity_routes};
 pub use internal::InternalApp;
+pub use markets::{MarketsUseCases, markets_routes};
 pub use metrics::{Metrics, MetricsError};
 // What the test client reads; the metrics layer records it on every build.
 #[cfg(any(test, feature = "testing"))]

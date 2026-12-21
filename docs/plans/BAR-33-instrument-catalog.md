@@ -194,7 +194,7 @@ No grant is needed: `infra/staging/sql/roles.sql:55-57` grants every new table o
 | 21 | `01a295e5-e000-7000-8000-0000000a0121` | `EXITO` | Grupo Éxito | `grupo exito`, `almacenes exito` |
 | 22 | `01a295e5-e000-7000-8000-0000000a0122` | `PROMIGAS` | Promigas | `promigas` |
 
-**S9. The answers' names in `openapi.json`:** `Instrument` and `InstrumentPage`, as capital's `MovementPage`; capital's `Investment` gains `instrumentId`.
+**S9. The answers' names in `openapi.json`:** `Instrument` and `Instruments`, as capital's `Movements`; capital's `Investment` gains `instrumentId`.
 
 **S10. The tests** (§6), each in the task that brings its code:
 
