@@ -5,7 +5,8 @@
 //! seeds. Each reads only its variables and names every one missing or not valid at once; `seed`
 //! and `reset` refuse, before any connection, outside `local` and for a database on another
 //! machine, and take an option where their folder goes for a request for the usage; and no
-//! output shows a password.
+//! output shows a password. `retained-consents` prints what is kept under the address on its
+//! standard input, and refuses a line that is no address without quoting it (BAR-112 plan S10).
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)] // integration test crate: every item is test code
 
 use std::fs;
@@ -15,7 +16,11 @@ use std::path::Path;
 use std::process::Output;
 use std::time::{Duration, Instant};
 
+use barras_adapter_crypto::testing::TestKeys;
+use barras_adapter_crypto::{HmacKey, RetentionDigests};
 use barras_api::{ApiConfig, LocalDatabaseConfig, MigrateConfig};
+use barras_identity::domain::email_address::EmailAddress;
+use barras_identity::ports::RetentionDigester;
 use barras_testkit::process::{BinaryCommand, describe, text};
 use barras_testkit::{PostgresContainer, SeedFolder, repository_file};
 
@@ -383,11 +388,13 @@ fn every_command_refuses_a_database_address_in_the_environment_before_any_connec
     let port = listener.local_addr().unwrap().port();
     let url = format!("postgres://barras:{PASSWORD}@localhost:{port}/barras");
     let seeds = one_seed("refused-address");
+    let keys = TestKeys::generate();
 
     for args in [
         &["migrate"][..],
         &["seed", arg(seeds.path())],
         &["reset", arg(seeds.path())],
+        &["retained-consents"],
     ] {
         let started = Instant::now();
         let output = run(
@@ -395,6 +402,7 @@ fn every_command_refuses_a_database_address_in_the_environment_before_any_connec
             &[
                 ("APP_ENV", "local"),
                 ("API_DATABASE_URL", &url),
+                ("API_RETENTION_KEY", &keys.retention_key),
                 ("PGHOSTADDR", "127.0.0.1"),
             ],
         );
@@ -437,4 +445,128 @@ fn seed_and_reset_refuse_a_database_on_another_machine_before_any_connection() {
         assert!(!stderr.contains(PASSWORD), "{stderr}");
         assert_eq!(text(&output.stdout), "");
     }
+}
+
+/// Runs `barras-api retained-consents` to its end, with `variables` as its whole environment
+/// and `input` on its standard input.
+fn retained_consents(variables: &[(&str, &str)], input: &str) -> Output {
+    variables
+        .iter()
+        .fold(
+            BinaryCommand::new(BINARY).arg("retained-consents"),
+            |command, (name, value)| command.env(name, value),
+        )
+        .stdin(input)
+        .run_within(PATIENCE)
+}
+
+/// SQL that records an account of `address` deleted at `deleted_at`, under the digest that
+/// `retention_key` gives the address, and keeps its acceptance of `draft-1` at `accepted_at`, as
+/// the job leaves them. Under a user id of its own: the user is gone, so no row names it.
+fn deleted_account(
+    retention_key: &str,
+    address: &str,
+    deleted_at: &str,
+    accepted_at: &str,
+) -> String {
+    let digests = RetentionDigests::new(HmacKey::parse(retention_key).unwrap());
+    let digest = digests.address(&EmailAddress::parse(address).unwrap());
+    let hex: String = digest
+        .as_bytes()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    format!(
+        "WITH deleted AS ( \
+             INSERT INTO barras.account_deletions \
+                 (id, user_id, address_digest, requested_at, due_at, warned_at, completed_at) \
+             VALUES (uuidv7(), uuidv7(), decode('{hex}', 'hex'), \
+                 timestamptz '{deleted_at}' - interval '31 days', \
+                 timestamptz '{deleted_at}' - interval '1 day', \
+                 timestamptz '{deleted_at}' - interval '30 days', \
+                 timestamptz '{deleted_at}') \
+             RETURNING user_id) \
+         INSERT INTO barras.retained_consents (user_id, consent_version_id, accepted_at) \
+         SELECT deleted.user_id, version.id, timestamptz '{accepted_at}' \
+         FROM deleted, barras.consent_versions version WHERE version.name = 'draft-1'"
+    )
+}
+
+#[tokio::test]
+async fn retained_consents_prints_what_is_kept_under_the_address_on_standard_input() {
+    let container = PostgresContainer::start().await;
+    let migrated = run(&["migrate"], &[("API_DATABASE_URL", container.url())]);
+    assert_eq!(migrated.status.code(), Some(0), "{}", describe(&migrated));
+    let keys = TestKeys::generate();
+    for (deleted_at, accepted_at) in [
+        ("2026-11-01 10:00:00+00", "2026-01-02 03:04:05+00"),
+        ("2026-03-01 08:30:00+00", "2025-12-24 18:00:00+00"),
+    ] {
+        let sql = deleted_account(
+            &keys.retention_key,
+            "ana@barras.test",
+            deleted_at,
+            accepted_at,
+        );
+        container.psql(&sql);
+    }
+    // Where the binary is deployed, so that its key is not `.env.example`'s; every other variable
+    // of the server is not valid, so that a command that read one would stop on it.
+    let mut variables = not_valid_but(&[("APP_ENV", "production")]);
+    variables.extend([
+        ("API_DATABASE_URL", container.url()),
+        ("API_RETENTION_KEY", keys.retention_key.as_str()),
+    ]);
+
+    // As an operator pastes it, case and spaces aside, and with a line after it, never read.
+    let kept = retained_consents(&variables, "  Ana@Barras.test \nluis@barras.test\n");
+    let none = retained_consents(&variables, "luis@barras.test\n");
+
+    assert_eq!(kept.status.code(), Some(0), "{}", describe(&kept));
+    assert_eq!(
+        text(&kept.stdout),
+        "deleted 2026-03-01T08:30:00Z\n  draft-1 accepted 2025-12-24T18:00:00Z\n\
+         deleted 2026-11-01T10:00:00Z\n  draft-1 accepted 2026-01-02T03:04:05Z\n"
+    );
+    assert_eq!(text(&kept.stderr), "");
+    assert_eq!(none.status.code(), Some(0), "{}", describe(&none));
+    assert_eq!(text(&none.stdout), "nothing is kept for this address\n");
+    assert_eq!(text(&none.stderr), "");
+}
+
+#[test]
+fn retained_consents_refuses_a_line_that_is_no_address_without_quoting_it_before_any_connection() {
+    // Where the database would be: a listener of the test's own, which keeps whatever connects.
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let url = format!(
+        "postgres://barras:{PASSWORD}@{}/barras",
+        listener.local_addr().unwrap()
+    );
+    let keys = TestKeys::generate();
+    let variables = [
+        ("APP_ENV", "staging"),
+        ("API_DATABASE_URL", url.as_str()),
+        ("API_RETENTION_KEY", keys.retention_key.as_str()),
+    ];
+
+    for line in ["ana.lopez-at-barras.test\n", "ana lopez@barras.test\n", ""] {
+        let started = Instant::now();
+        let output = retained_consents(&variables, line);
+
+        assert!(started.elapsed() < AT_ONCE, "{line:?}");
+        assert_eq!(output.status.code(), Some(1), "{}", describe(&output));
+        assert_eq!(
+            text(&output.stderr),
+            "the line read from standard input is not a valid email address\n"
+        );
+        assert!(!text(&output.stderr).contains("lopez"), "{line:?}");
+        assert_eq!(text(&output.stdout), "");
+    }
+    let connected = listener.accept().err().map(|error| error.kind());
+    assert_eq!(
+        connected,
+        Some(io::ErrorKind::WouldBlock),
+        "the command connected"
+    );
 }

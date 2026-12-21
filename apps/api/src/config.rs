@@ -341,6 +341,42 @@ impl LocalDatabaseConfig {
     }
 }
 
+/// What `barras-api retained-consents` reads (BAR-112 plan S10): where the binary runs, since
+/// `.env.example`'s retention key serves `local` alone, the database, and the key that digests
+/// the address it is given.
+#[derive(Debug)]
+pub struct RetainedConsentsConfig {
+    pub database_url: Secret<DatabaseUrlValue>,
+    pub retention_key: Secret<HmacKeyValue>,
+}
+
+impl RetainedConsentsConfig {
+    /// Every variable the configuration reads, in the order it reads them.
+    pub const VARIABLES: &[&str] = &[APP_ENV, API_DATABASE_URL, API_RETENTION_KEY];
+
+    /// The configuration `env` holds, or every variable that is missing or not valid, at once.
+    pub fn from_env(mut env: Environment) -> Result<Self, ConfigError> {
+        let app_env = env.required(APP_ENV);
+        let database_url = env.required(API_DATABASE_URL);
+        let retention_key = env.required(API_RETENTION_KEY);
+        let retention_key = refuse_the_example(
+            &mut env,
+            app_env,
+            API_RETENTION_KEY,
+            retention_key,
+            |key: &Secret<HmacKeyValue>| key.expose().0.fingerprint() == EXAMPLE_RETENTION_KEY,
+        );
+        let config = (|| {
+            app_env?;
+            Some(Self {
+                database_url: database_url?,
+                retention_key: retention_key?,
+            })
+        })();
+        env.finish(config)
+    }
+}
+
 /// A database URL read from a variable, as the postgres adapter's rule accepts it (spec §5): it
 /// names its user, password, host, port and database, so that no part of it comes from anywhere
 /// else. The rule is the adapter's and the trait the start-up crate's, so a type of the binary
@@ -1748,11 +1784,94 @@ mod tests {
     }
 
     #[test]
+    fn retained_consents_reads_where_the_binary_runs_the_database_url_and_the_retention_key_alone()
+    {
+        let url = database_url("127.0.0.1:5433");
+        let key = TestKeys::generate().retention_key;
+        let mut pairs: Vec<(&str, &str)> = ApiConfig::VARIABLES
+            .iter()
+            .map(|&name| (name, "not-valid"))
+            .collect();
+        pairs.extend([
+            ("APP_ENV", "production"),
+            ("API_DATABASE_URL", &url),
+            ("API_RETENTION_KEY", &key),
+        ]);
+
+        let config = RetainedConsentsConfig::from_env(Environment::from_pairs(pairs)).unwrap();
+
+        assert_eq!(
+            RetainedConsentsConfig::VARIABLES,
+            ["APP_ENV", "API_DATABASE_URL", "API_RETENTION_KEY"]
+        );
+        assert_eq!(
+            format!("{config:?}"),
+            "RetainedConsentsConfig { database_url: [redacted], retention_key: [redacted] }"
+        );
+    }
+
+    #[test]
+    fn retained_consents_names_its_three_variables_at_once() {
+        let missing = Environment::from_pairs(std::iter::empty::<(&str, &str)>());
+        let not_valid = Environment::from_pairs([
+            ("APP_ENV", "dev"),
+            ("API_DATABASE_URL", "postgres://barras@127.0.0.1/barras"),
+            ("API_RETENTION_KEY", PASSWORD),
+        ]);
+
+        let missing = RetainedConsentsConfig::from_env(missing).unwrap_err();
+        let not_valid = RetainedConsentsConfig::from_env(not_valid).unwrap_err();
+
+        assert_eq!(
+            summary(&missing),
+            [
+                ("APP_ENV", ProblemKind::Missing),
+                ("API_DATABASE_URL", ProblemKind::Missing),
+                ("API_RETENTION_KEY", ProblemKind::Missing),
+            ]
+        );
+        assert_eq!(
+            summary(&not_valid),
+            [
+                ("APP_ENV", ProblemKind::Invalid),
+                ("API_DATABASE_URL", ProblemKind::Invalid),
+                ("API_RETENTION_KEY", ProblemKind::Invalid),
+            ]
+        );
+        assert!(!format!("{not_valid} {not_valid:?}").contains(PASSWORD));
+    }
+
+    #[test]
+    fn retained_consents_takes_the_example_retention_key_in_local_alone() {
+        let url = database_url("127.0.0.1:5433");
+        let example_key = example("API_RETENTION_KEY");
+        let config = |app_env| {
+            RetainedConsentsConfig::from_env(Environment::from_pairs([
+                ("APP_ENV", app_env),
+                ("API_DATABASE_URL", url.as_str()),
+                ("API_RETENTION_KEY", example_key.as_str()),
+            ]))
+        };
+
+        assert!(config("local").is_ok());
+        for app_env in ["staging", "production"] {
+            let error = config(app_env).unwrap_err();
+
+            assert_eq!(
+                error.to_string(),
+                format!("API_RETENTION_KEY is not valid: expected {NOT_THE_EXAMPLE}"),
+                "{app_env}"
+            );
+        }
+    }
+
+    #[test]
     fn every_variable_a_command_reads_is_one_the_server_reads() {
         // So `.env.example`, which holds every variable the server reads, holds them too.
         for name in MigrateConfig::VARIABLES
             .iter()
             .chain(LocalDatabaseConfig::VARIABLES)
+            .chain(RetainedConsentsConfig::VARIABLES)
         {
             assert!(ApiConfig::VARIABLES.contains(name), "{name}");
         }

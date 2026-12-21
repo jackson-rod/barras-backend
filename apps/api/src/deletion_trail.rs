@@ -40,7 +40,7 @@ impl DeletionTrail for LoggedDeletions {
 
 /// RFC 3339 has no year before 0 or after 9999, which no due time reaches; such a time is still
 /// written, as `time` writes it, rather than lost from the trail.
-fn rfc3339(at: OffsetDateTime) -> String {
+pub(crate) fn rfc3339(at: OffsetDateTime) -> String {
     at.format(&Rfc3339).unwrap_or_else(|_| at.to_string())
 }
 

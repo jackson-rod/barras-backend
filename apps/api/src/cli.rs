@@ -1,8 +1,9 @@
 //! The command line of `barras-api`. With no argument it serves; `openapi` prints the OpenAPI
 //! document and `openapi --check <file>` compares a file with it, both without reading the
 //! environment or opening a socket; `migrate`, `seed <folder>` and `reset <folder>` are the
-//! database commands. None but serving starts the logs, so each says on standard error what
-//! failed, as serving does until its logs are up.
+//! database commands; `retained-consents` prints the consents kept of the accounts deleted under
+//! the address on its standard input. None but serving starts the logs, so each says on standard
+//! error what failed, as serving does until its logs are up.
 
 use std::fs;
 use std::io::{self, Write};
@@ -12,6 +13,7 @@ use std::process::ExitCode;
 use barras_bootstrap::{Environment, build_runtime, report_failure, report_usage, with_sources};
 
 use crate::database_commands;
+use crate::retained_consents::retained_consents;
 use crate::{ApiConfig, RunError, openapi_json, run};
 
 const USAGE: &str = "\
@@ -20,7 +22,8 @@ usage: barras-api                          serve the API, configured by the envi
        barras-api openapi --check <file>   fail unless <file> holds the document the code generates
        barras-api migrate                  apply the pending migrations to API_DATABASE_URL
        barras-api seed <folder>            load the seed files of <folder> into the local database
-       barras-api reset <folder>           rebuild the local database: drop, create, migrate, seed";
+       barras-api reset <folder>           rebuild the local database: drop, create, migrate, seed
+       barras-api retained-consents        print the consents kept under the address on standard input";
 
 /// What the arguments ask for.
 #[derive(Debug, PartialEq, Eq)]
@@ -31,6 +34,7 @@ enum Command<'a> {
     Migrate,
     Seed(&'a str),
     Reset(&'a str),
+    RetainedConsents,
     Usage,
 }
 
@@ -43,6 +47,8 @@ impl<'a> Command<'a> {
             ["migrate"] => Self::Migrate,
             ["seed", folder] if !is_option(folder) => Self::Seed(folder),
             ["reset", folder] if !is_option(folder) => Self::Reset(folder),
+            // The address is read from standard input alone, never taken as an argument.
+            ["retained-consents"] => Self::RetainedConsents,
             _ => Self::Usage,
         }
     }
@@ -64,6 +70,7 @@ pub fn main_with_args(args: &[String]) -> ExitCode {
         Command::Migrate => database_commands::migrate(),
         Command::Seed(folder) => database_commands::seed(Path::new(folder)),
         Command::Reset(folder) => database_commands::reset(Path::new(folder)),
+        Command::RetainedConsents => retained_consents(),
         Command::Usage => report_usage(&USAGE),
     }
 }
@@ -162,6 +169,13 @@ mod tests {
     }
 
     #[test]
+    fn retained_consents_takes_no_argument() {
+        let retained = args(&["retained-consents"]);
+
+        assert_eq!(Command::parse(&retained), Command::RetainedConsents);
+    }
+
+    #[test]
     fn a_folder_with_a_dash_after_its_first_character_is_still_a_folder() {
         let seed = args(&["seed", "demo-seeds"]);
         let reset = args(&["reset", "./-seeds"]);
@@ -193,6 +207,10 @@ mod tests {
             &["reset", "-h"],
             &["seed", "-h"],
             &["seed", "--help"],
+            // The address goes on standard input, where no history or process list keeps it.
+            &["retained-consents", "ana@barras.test"],
+            &["retained-consents", "--help"],
+            &["retained_consents"],
         ] {
             assert_eq!(Command::parse(&args(words)), Command::Usage, "{words:?}");
         }
@@ -217,6 +235,7 @@ mod tests {
                 "barras-api migrate",
                 "barras-api seed <folder>",
                 "barras-api reset <folder>",
+                "barras-api retained-consents",
             ]
         );
     }

@@ -16,6 +16,7 @@ mod identity;
 mod key_sets;
 mod mail_queue;
 mod realtime;
+mod retained_consents;
 mod security_events;
 mod settings;
 
@@ -49,7 +50,8 @@ use crate::realtime::Realtime;
 
 pub use capital::CapitalPorts;
 pub use config::{
-    ApiConfig, DatabaseUrlValue, LocalDatabaseConfig, MigrateConfig, ProxyHopsValue, ValkeyUrlValue,
+    ApiConfig, DatabaseUrlValue, LocalDatabaseConfig, MigrateConfig, ProxyHopsValue,
+    RetainedConsentsConfig, ValkeyUrlValue,
 };
 pub use identity::{IdentityCrypto, IdentityPorts};
 pub use security_events::LoggedSecurityEvents;
