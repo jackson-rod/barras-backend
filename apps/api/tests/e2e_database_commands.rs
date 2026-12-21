@@ -246,8 +246,9 @@ async fn reset_rebuilds_the_database_with_only_the_migrations_and_the_seeds() {
     assert_eq!(
         container.psql(tables),
         "barras.account_deletions,barras.accounts,barras.capital_snapshots,\
-         barras.consent_versions,barras.currencies,barras.demo,barras.financial_profiles,\
-         barras.fx_rates,barras.ingest_runs,barras.investment_movements,barras.investments,\
+         barras.consent_versions,barras.currencies,barras.demo,barras.device_tokens,\
+         barras.financial_profiles,barras.fx_rates,barras.ingest_runs,\
+         barras.investment_movements,barras.investments,barras.notification_preferences,\
          barras.passkeys,barras.permissions,barras.refresh_tokens,barras.retained_consents,\
          barras.role_permissions,barras.roles,\
          barras.sessions,barras.user_consents,barras.user_identities,barras.user_settings,\
