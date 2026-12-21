@@ -99,7 +99,7 @@ impl fmt::Display for DatabaseUnavailable {
 impl std::error::Error for DatabaseUnavailable {}
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::borrow::Cow;
     use std::error::Error as StdError;
 
@@ -111,14 +111,15 @@ mod tests {
     const USER: &str = "secret-user";
     const PASSWORD: &str = "hunter2-secret";
 
-    /// A server error such as a refused password, whose message names the user.
+    /// A server error such as a refused password, whose message names the user. Other tests of
+    /// the crate make a refusal with a SQLSTATE of their own from it.
     #[derive(Debug)]
-    struct ServerError {
+    pub(crate) struct ServerError {
         code: Option<&'static str>,
     }
 
     impl ServerError {
-        fn error(code: Option<&'static str>) -> sqlx::Error {
+        pub(crate) fn error(code: Option<&'static str>) -> sqlx::Error {
             sqlx::Error::Database(Box::new(Self { code }))
         }
     }

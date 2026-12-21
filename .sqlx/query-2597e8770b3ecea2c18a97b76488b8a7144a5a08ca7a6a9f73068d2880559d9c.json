@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO barras.device_tokens (session_id, user_id, token, updated_at)\n             SELECT s.id, s.user_id, $3, $4\n             FROM barras.sessions s\n             WHERE s.id = $1 AND s.user_id = $2\n             ON CONFLICT (session_id)\n             DO UPDATE SET token = excluded.token, updated_at = excluded.updated_at",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Text",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "2597e8770b3ecea2c18a97b76488b8a7144a5a08ca7a6a9f73068d2880559d9c"
+}
