@@ -20,6 +20,9 @@ barras-adapter-providers.workspace = true
 barras-bootstrap.workspace = true
 # The use case that writes the capital snapshots, which their job calls.
 barras-capital.workspace = true
+# The job that warns and deletes accounts: identity's use case, its ports and its emails, and the
+# rule of an address, which `INGEST_EMAIL_FROM` follows.
+barras-identity.workspace = true
 # The use cases that store the rates, which the rates' jobs call.
 barras-indicators.workspace = true
 # The system clock the runner, the rates' use cases and the snapshots' job read the time through,
@@ -42,6 +45,8 @@ workspace-hack.workspace = true
 barras-adapter-http = { workspace = true, features = ["testing"] }
 # The sample provider, which the sample job of the tests runs; `testing` is on only here.
 barras-adapter-providers = { workspace = true, features = ["testing"] }
+# Identity's fakes, on which the purge's job is tested; `testing` is on only here.
+barras-identity = { workspace = true, features = ["testing"] }
 # `FixedClock`, the time the rates' jobs run at in the tests; `testing` is on only here.
 barras-kernel = { workspace = true, features = ["testing"] }
 barras-testkit.workspace = true

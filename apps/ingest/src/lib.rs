@@ -4,8 +4,9 @@
 //!
 //! The jobs run on the runner of `barras-adapter-jobs`, whose ports are bridged to the Postgres
 //! adapter's locks and runs. The binary runs one job of its own, which prunes the old runs (BAR-6
-//! spec §3.5); the jobs of the rates, `fx_trm` and `fx_pairs` (BAR-21 plan S9), and the one of the
-//! capital snapshots, `capital_snapshots` (BAR-25 plan S6), are those [`run`] hands in through
+//! spec §3.5); the jobs of the rates, `fx_trm` and `fx_pairs` (BAR-21 plan S9), the one of the
+//! capital snapshots, `capital_snapshots` (BAR-25 plan S6), and the one that warns and deletes
+//! accounts, `purge_accounts` (BAR-112 plan S6), are those [`run`] hands in through
 //! [`Dependencies`], as a test hands in its own.
 
 // Taken for its features, not code; named so that cargo never reports it as an unused dependency.
@@ -13,7 +14,10 @@ use workspace_hack as _;
 
 pub mod cli;
 mod config;
+mod deletion_mail;
+mod deletion_trail;
 mod pruning;
+pub mod purge;
 pub mod rates;
 mod runner;
 pub mod snapshots;
@@ -32,15 +36,16 @@ use barras_adapter_http::{
 };
 use barras_adapter_jobs::{Job, Runner, RunnerError};
 use barras_adapter_postgres::{CapitalSnapshotRepository, IngestRuns, Pools, RateRepository};
-use barras_adapter_providers::{ProviderMetrics, UserAgent};
+use barras_adapter_providers::{ProviderMetrics, SmtpMailer, SmtpSettings, UserAgent};
 use barras_bootstrap::{LoggingError, ShutdownSignal, init_logging, install_panic_hook};
 use barras_kernel::SystemClock;
 use tokio_util::sync::CancellationToken;
 
 use crate::pruning::PruneIngestRuns;
+use crate::purge::PurgeAccounts;
 use crate::snapshots::CapitalSnapshots;
 
-pub use config::{DatabaseUrlValue, IngestConfig, SourceUrlValue};
+pub use config::{DatabaseUrlValue, EmailFromValue, IngestConfig, SmtpUrlValue, SourceUrlValue};
 
 /// The binary as it names itself in its metrics, on its internal port and to Postgres.
 const SERVICE: ServiceInfo = ServiceInfo {
@@ -70,13 +75,14 @@ pub struct Dependencies {
     /// Postgres is down, its readiness answering 503 (BAR-6 spec §4.5).
     pub pools: Pools,
     /// The jobs the runner runs besides the one that prunes the old runs: in the binary, those of
-    /// the rates and the one of the capital snapshots, which [`run`] wires; a test hands in its own.
+    /// the rates, the one of the capital snapshots and the one that warns and deletes accounts,
+    /// which [`run`] wires; a test hands in its own.
     pub jobs: Vec<Arc<dyn Job>>,
 }
 
 impl Dependencies {
-    /// Metrics of their own, the jobs' database, and no job yet: the binary adds the rates' and the
-    /// capital snapshots' to [`Dependencies::jobs`], a test its own.
+    /// Metrics of their own, the jobs' database, and no job yet: the binary adds its own to
+    /// [`Dependencies::jobs`], a test its own.
     pub fn new(pools: Pools) -> Result<Self, MetricsError> {
         Ok(Self {
             metrics: Metrics::new(SERVICE)?,
@@ -138,11 +144,7 @@ pub async fn run(config: IngestConfig) -> Result<(), RunError> {
     );
     let mut dependencies = Dependencies::new(pools.clone()).map_err(RunError::Metrics)?;
     dependencies.jobs =
-        rates_jobs(&config, &pools, &dependencies.metrics).map_err(RunError::Providers)?;
-    dependencies.jobs.push(Arc::new(CapitalSnapshots::new(
-        Arc::new(CapitalSnapshotRepository::new(&pools)),
-        Arc::new(SystemClock),
-    )));
+        binary_jobs(&config, &pools, &dependencies.metrics).map_err(RunError::Providers)?;
     let served = listen(dependencies, config.internal_bind_addr).await;
     // Whatever ended the serving, so that Postgres sees each connection end rather than the
     // process vanish from under it.
@@ -160,24 +162,42 @@ pub async fn run(config: IngestConfig) -> Result<(), RunError> {
     Ok(())
 }
 
-/// The jobs of the rates, on the system's clock and the rates' repository on the pools (BAR-21
-/// plan S9). Their providers' metrics are registered here, once, in the app's registry, which
-/// refuses a second registration.
-fn rates_jobs(
+/// The jobs the binary hands in, each on the system's clock and its repository on the pools: the
+/// rates' (BAR-21 plan S9), the capital snapshots' (BAR-25 plan S6) and the one that warns and
+/// deletes accounts, through the mail server of `INGEST_SMTP_URL` (BAR-112 plan S6). The
+/// providers' metrics, the rates' sources' and the mail server's, `smtp`, are registered here,
+/// once, in the app's registry, which refuses a second registration.
+fn binary_jobs(
     config: &IngestConfig,
     pools: &Pools,
     metrics: &Metrics,
 ) -> Result<Vec<Arc<dyn Job>>, Box<dyn Error + Send + Sync>> {
     let provider_metrics = ProviderMetrics::register(metrics.registry())?;
     let user_agent = UserAgent::new(SERVICE.name, SERVICE.version)?;
-    Ok(rates::jobs(
+    let mut jobs = rates::jobs(
         config.trm_url.get(),
         config.fx_pairs_url.get(),
         &user_agent,
         &provider_metrics,
         Arc::new(RateRepository::new(pools)),
         Arc::new(SystemClock),
-    )?)
+    )?;
+    jobs.push(Arc::new(CapitalSnapshots::new(
+        Arc::new(CapitalSnapshotRepository::new(pools)),
+        Arc::new(SystemClock),
+    )));
+    let mailer = SmtpMailer::new(
+        config.smtp_url.expose().get(),
+        config.email_from.get().as_str(),
+        SmtpSettings::default(),
+        &provider_metrics,
+    )?;
+    jobs.push(Arc::new(PurgeAccounts::new(
+        pools,
+        mailer,
+        Arc::new(SystemClock),
+    )));
+    Ok(jobs)
 }
 
 /// Wires the app that `dependencies` give, binds the internal address and serves it there until
@@ -276,7 +296,8 @@ pub enum RunError {
     /// The logs could not start, so the failure is in no log.
     Logs(LoggingError),
     Metrics(MetricsError),
-    /// The clients of the rates' sources could not be built, or their metrics registered.
+    /// The clients of the rates' sources or of the mail server could not be built, or their
+    /// metrics registered.
     Providers(Box<dyn Error + Send + Sync>),
     /// The jobs handed to the runner could not be run: a fault of the wiring.
     Runner(RunnerError),
@@ -291,7 +312,7 @@ impl fmt::Display for RunError {
         match self {
             Self::Logs(error) => error.fmt(f),
             Self::Metrics(error) => error.fmt(f),
-            Self::Providers(_) => f.write_str("the rates' providers could not be built"),
+            Self::Providers(_) => f.write_str("the providers could not be built"),
             Self::Runner(error) => error.fmt(f),
             Self::Signal(_) => f.write_str("SIGTERM and SIGINT could not be listened for"),
             Self::Serve(error) => error.fmt(f),
@@ -464,7 +485,7 @@ mod tests {
 
         assert_eq!(
             with_sources(&providers),
-            "the rates' providers could not be built: the metrics are registered already"
+            "the providers could not be built: the metrics are registered already"
         );
     }
 
@@ -480,5 +501,63 @@ mod tests {
         let failure = RunError::Logs(logs);
 
         assert_eq!(with_sources(&failure), whole);
+    }
+
+    /// What the tests of the jobs share: the lines a run logs, read back as JSON.
+    pub(crate) mod support {
+        use std::future::Future;
+        use std::io::{self, Write};
+        use std::sync::{Arc, Mutex, PoisonError};
+
+        use serde_json::Value;
+        use tracing_subscriber::fmt::MakeWriter;
+
+        /// Where the subscriber of a test writes its lines.
+        #[derive(Clone, Default)]
+        struct Capture(Arc<Mutex<Vec<u8>>>);
+
+        impl Write for Capture {
+            fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+                self.0
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .extend_from_slice(bytes);
+                Ok(bytes.len())
+            }
+
+            fn flush(&mut self) -> io::Result<()> {
+                Ok(())
+            }
+        }
+
+        impl<'writer> MakeWriter<'writer> for Capture {
+            type Writer = Self;
+
+            fn make_writer(&'writer self) -> Self::Writer {
+                self.clone()
+            }
+        }
+
+        /// What `future` gives, and the raw text and the parsed lines logged meanwhile in JSON. The
+        /// subscriber is the default of this thread alone, which on the current-thread runtime is
+        /// where the tasks it spawns run too.
+        pub(crate) async fn logged<T>(future: impl Future<Output = T>) -> (T, String, Vec<Value>) {
+            let capture = Capture::default();
+            let output = {
+                let _default = tracing::subscriber::set_default(
+                    tracing_subscriber::fmt()
+                        .json()
+                        .with_writer(capture.clone())
+                        .finish(),
+                );
+                future.await
+            };
+            let text = String::from_utf8(capture.0.lock().unwrap().clone()).unwrap();
+            let lines = text
+                .lines()
+                .map(|line| serde_json::from_str(line).unwrap())
+                .collect();
+            (output, text, lines)
+        }
     }
 }

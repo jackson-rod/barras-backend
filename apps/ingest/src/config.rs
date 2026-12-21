@@ -4,8 +4,9 @@ use std::net::SocketAddr;
 use std::num::NonZeroU32;
 
 use barras_adapter_postgres::DatabaseUrl;
-use barras_adapter_providers::SourceUrl;
+use barras_adapter_providers::{SmtpUrl, SourceUrl};
 use barras_bootstrap::{AppEnv, ConfigError, Environment, FromEnvValue, LogLevel, Secret};
+use barras_identity::domain::email_address::EmailAddress;
 
 const APP_ENV: &str = "APP_ENV";
 const LOG_LEVEL: &str = "LOG_LEVEL";
@@ -14,6 +15,8 @@ const INGEST_DATABASE_URL: &str = "INGEST_DATABASE_URL";
 const INGEST_DATABASE_POOL_SIZE: &str = "INGEST_DATABASE_POOL_SIZE";
 const INGEST_TRM_URL: &str = "INGEST_TRM_URL";
 const INGEST_FX_PAIRS_URL: &str = "INGEST_FX_PAIRS_URL";
+const INGEST_SMTP_URL: &str = "INGEST_SMTP_URL";
+const INGEST_EMAIL_FROM: &str = "INGEST_EMAIL_FROM";
 
 /// Every setting of the binary. Each one is required: a default in code would be a second
 /// place where the configuration lives. Its `Debug` shows no URL, since it holds a password.
@@ -33,6 +36,10 @@ pub struct IngestConfig {
     pub trm_url: SourceUrlValue,
     /// The latest rates of the dollar on open.er-api.com, which `fx_pairs` reads.
     pub fx_pairs_url: SourceUrlValue,
+    /// The mail server of the deletion's emails, which `purge_accounts` sends (BAR-112 plan S13).
+    pub smtp_url: Secret<SmtpUrlValue>,
+    /// The address those emails are sent from.
+    pub email_from: EmailFromValue,
 }
 
 impl IngestConfig {
@@ -45,6 +52,8 @@ impl IngestConfig {
         INGEST_DATABASE_POOL_SIZE,
         INGEST_TRM_URL,
         INGEST_FX_PAIRS_URL,
+        INGEST_SMTP_URL,
+        INGEST_EMAIL_FROM,
     ];
 
     /// The configuration `env` holds, or every variable that is missing or not valid, at once.
@@ -56,6 +65,8 @@ impl IngestConfig {
         let database_pool_size = env.required(INGEST_DATABASE_POOL_SIZE);
         let trm_url = env.required(INGEST_TRM_URL);
         let fx_pairs_url = env.required(INGEST_FX_PAIRS_URL);
+        let smtp_url = env.required(INGEST_SMTP_URL);
+        let email_from = env.required(INGEST_EMAIL_FROM);
         let config = (|| {
             Some(Self {
                 env: app_env?,
@@ -65,6 +76,8 @@ impl IngestConfig {
                 database_pool_size: database_pool_size?,
                 trm_url: trm_url?,
                 fx_pairs_url: fx_pairs_url?,
+                smtp_url: smtp_url?,
+                email_from: email_from?,
             })
         })();
         env.finish(config)
@@ -125,6 +138,49 @@ impl FromEnvValue for SourceUrlValue {
     }
 }
 
+/// The mail server's URL, read from a variable as the providers adapter's rule accepts it
+/// (ADR-0040), under the same rule as `barras-api`'s: no app depends on another, so each has its
+/// own. It keeps the adapter's URL, never the text it was read from, and has no `Debug`: both may
+/// hold the password.
+pub struct SmtpUrlValue(SmtpUrl);
+
+impl SmtpUrlValue {
+    /// The URL, for the adapter.
+    pub fn get(&self) -> &SmtpUrl {
+        &self.0
+    }
+}
+
+impl FromEnvValue for SmtpUrlValue {
+    const EXPECTED: &'static str = "an smtp:// or smtps:// URL that names its host, with both a \
+                                    user and a password or neither, and without a path, a query \
+                                    string or a fragment";
+
+    fn from_env_value(raw: &str) -> Option<Self> {
+        SmtpUrl::parse(raw).ok().map(Self)
+    }
+}
+
+/// The address the deletion's emails are sent from, read as identity reads any address.
+#[derive(Debug)]
+pub struct EmailFromValue(EmailAddress);
+
+impl EmailFromValue {
+    /// The address.
+    pub fn get(&self) -> &EmailAddress {
+        &self.0
+    }
+}
+
+impl FromEnvValue for EmailFromValue {
+    const EXPECTED: &'static str = "an email address of visible ASCII characters, with one @ and \
+                                    a dot in its domain";
+
+    fn from_env_value(raw: &str) -> Option<Self> {
+        EmailAddress::parse(raw).ok().map(Self)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use barras_bootstrap::ProblemKind;
@@ -153,6 +209,7 @@ mod tests {
     /// A whole configuration, every value valid, with `changed` over it.
     fn environment(changed: &[(&'static str, &str)]) -> Environment {
         let database = database_url("db.example:5432");
+        let smtp_url = format!("smtps://barras:{PASSWORD}@smtp.example");
         let valid = [
             ("APP_ENV", "production"),
             ("LOG_LEVEL", "debug"),
@@ -167,6 +224,8 @@ mod tests {
                 "INGEST_FX_PAIRS_URL",
                 "https://open.er-api.com/v6/latest/USD",
             ),
+            ("INGEST_SMTP_URL", smtp_url.as_str()),
+            ("INGEST_EMAIL_FROM", "No-Reply@Barras.example"),
         ];
         let pairs: Vec<(&str, String)> = valid
             .iter()
@@ -177,7 +236,7 @@ mod tests {
     }
 
     #[test]
-    fn the_seven_variables_are_read_into_their_types() {
+    fn the_nine_variables_are_read_into_their_types() {
         let config = IngestConfig::from_env(environment(&[])).unwrap();
 
         assert_eq!(config.env, AppEnv::Production);
@@ -192,6 +251,8 @@ mod tests {
             config.fx_pairs_url.get().url().as_str(),
             "https://open.er-api.com/v6/latest/USD"
         );
+        // Read as the rule of an address reads one, in lower case, as `barras-api` reads its own.
+        assert_eq!(config.email_from.get().as_str(), "no-reply@barras.example");
     }
 
     #[test]
@@ -201,8 +262,10 @@ mod tests {
         let shown = format!("{config:?}");
 
         assert!(shown.contains("database_url: [redacted]"), "{shown}");
+        assert!(shown.contains("smtp_url: [redacted]"), "{shown}");
         assert!(!shown.contains(PASSWORD), "{shown}");
         assert!(!shown.contains("db.example"), "{shown}");
+        assert!(!shown.contains("smtp.example"), "{shown}");
     }
 
     #[test]
@@ -226,6 +289,8 @@ mod tests {
                 "INGEST_DATABASE_POOL_SIZE",
                 "INGEST_TRM_URL",
                 "INGEST_FX_PAIRS_URL",
+                "INGEST_SMTP_URL",
+                "INGEST_EMAIL_FROM",
             ]
         );
     }
@@ -237,6 +302,8 @@ mod tests {
             ("API_INTERNAL_BIND_ADDR", PASSWORD),
             ("API_DATABASE_URL", PASSWORD),
             ("API_DATABASE_POOL_SIZE", "0"),
+            ("API_SMTP_URL", PASSWORD),
+            ("API_EMAIL_FROM", PASSWORD),
         ]);
 
         let config = IngestConfig::from_env(env).unwrap();
@@ -345,6 +412,44 @@ mod tests {
                     "{refused}"
                 );
             }
+        }
+    }
+
+    #[test]
+    fn an_smtp_url_the_adapter_refuses_is_named_with_what_is_expected_and_never_shown() {
+        for refused in [
+            format!("https://barras:{PASSWORD}@smtp.example"),
+            format!("smtps://barras:{PASSWORD}@smtp.example/inbox"),
+            format!("smtps://barras:{PASSWORD}@smtp.example?tls=off"),
+            format!("smtps://barras@smtp.example?{PASSWORD}"),
+            format!("not a URL {PASSWORD}"),
+        ] {
+            let error =
+                IngestConfig::from_env(environment(&[("INGEST_SMTP_URL", &refused)])).unwrap_err();
+
+            assert_eq!(
+                error.to_string(),
+                "INGEST_SMTP_URL is not valid: expected an smtp:// or smtps:// URL that names its \
+                 host, with both a user and a password or neither, and without a path, a query \
+                 string or a fragment",
+                "{refused}"
+            );
+            assert!(!format!("{error:?}").contains("hunter2"), "{refused}");
+        }
+    }
+
+    #[test]
+    fn a_sender_that_is_not_an_address_is_named() {
+        for refused in ["no-reply", "no reply@barras.example", "a@barras"] {
+            let error =
+                IngestConfig::from_env(environment(&[("INGEST_EMAIL_FROM", refused)])).unwrap_err();
+
+            assert_eq!(
+                error.to_string(),
+                "INGEST_EMAIL_FROM is not valid: expected an email address of visible ASCII \
+                 characters, with one @ and a dot in its domain",
+                "{refused}"
+            );
         }
     }
 
