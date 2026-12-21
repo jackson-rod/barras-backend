@@ -3,8 +3,9 @@
 //! provider's identity, linked or created; an account and its consent, the list of the consents a
 //! person gave, and the rotation of refresh tokens, with its grace, its reuse and its ends; the list of a person's sessions and the closing
 //! of them from a live one; the passkeys, registered from a live session up to their limit and
-//! signed in with; the deletion of an account, asked for, made again, cancelled and kept; each step
-//! whole, under two callers at once too; every failure the one code of an outage; and the use cases
+//! signed in with; the deletion of an account, asked for, made again, cancelled and kept, and the
+//! job's reads, its warning and its purge of a person whole; each step whole, under two callers at
+//! once too; every failure the one code of an outage; and the use cases
 //! run over the repositories, from a code sent to a session signed out.
 #![allow(clippy::unwrap_used, clippy::expect_used)] // an integration test: a step that fails must fail the test
 
@@ -21,6 +22,7 @@ use barras_identity::application::{
     RequestEmailCodeInput, SignOut, VerifyEmailCode, VerifyEmailCodeInput,
 };
 use barras_identity::domain::consent::{AcceptedConsent, ConsentVersion};
+use barras_identity::domain::deletion;
 use barras_identity::domain::device_name::DeviceName;
 use barras_identity::domain::digests::{RetentionDigest, TokenHash};
 use barras_identity::domain::email_address::EmailAddress;
@@ -35,8 +37,9 @@ use barras_identity::domain::session::{
     Asker, LISTED_SESSIONS, LiveSession, NewSession, Session, SessionLifetimes,
 };
 use barras_identity::ports::{
-    AccountStore, ConsentCatalog, DeletionStore, PasskeyStore, Refreshed, Requested,
-    RetainedConsent, RetainedProof, Rotated, SessionStore, SignedUpOrIn,
+    AccountStore, ConsentCatalog, DeletionStore, DueDeletion, PasskeyStore, Purge, PurgeStore,
+    Refreshed, Requested, RetainedConsent, RetainedProof, Rotated, SessionStore, SignedUpOrIn,
+    UnwarnedDeletion, Warned,
 };
 use barras_identity::testing::{Fakes, PEER, unnamed};
 use barras_kernel::{AppError, PersonName, PhoneNumber, Role, SessionId, UserId};
@@ -504,6 +507,135 @@ impl Identity {
         self.accounts
             .sign_in_with_provider(person, &version("draft-1"), unnamed(first), now)
             .await
+    }
+
+    /// Signs `address` up at `at(0)` with `token(n)` and gives them rows in every table of the
+    /// deletion's path: a token replaced by `token(n + 1)`, an Apple identity, whose sign-in starts
+    /// a session with `token(n + 2)`, passkey `n`, draft-2 accepted at `at(40)`, their settings and
+    /// their capital.
+    async fn everywhere(&self, address: &str, n: u8) -> Asker {
+        let asker = self.asker(address, token(n)).await;
+        self.sessions
+            .rotate(token(n), token(n + 1), at(10), LIFETIMES)
+            .await
+            .unwrap();
+        let by_apple = apple(&format!("001.{n}"), Some(address));
+        self.sign_in_with(&by_apple, token(n + 2), at(20))
+            .await
+            .unwrap();
+        self.register(asker, &passkey(n), at(30)).await;
+        self.accounts
+            .accept(asker.user, &version("draft-2"), at(40))
+            .await
+            .unwrap();
+        let mut connection = self.connect().await;
+        for statement in [
+            "INSERT INTO barras.user_settings (user_id, created_at, updated_at) \
+             VALUES ($1, now(), now())",
+            "INSERT INTO barras.financial_profiles (user_id, created_at, updated_at) \
+             VALUES ($1, now(), now())",
+            "INSERT INTO barras.accounts \
+                 (id, user_id, name, kind, currency, balance, created_at, updated_at) \
+             VALUES (uuidv7(), $1, 'Ahorros', 'cash', 'COP', 0, now(), now())",
+            "INSERT INTO barras.capital_snapshots (user_id, day, class, currency, amount) \
+             VALUES ($1, '2026-12-18', 'bank', 'COP', 0)",
+            "INSERT INTO barras.investments \
+                 (id, user_id, name, class, institution, currency, quantity, value, created_at, \
+                  updated_at) \
+             VALUES (uuidv7(), $1, 'Inversión', 'crypto', 'binance', 'COP', 0, 0, now(), now())",
+            "INSERT INTO barras.investment_movements \
+                 (id, investment_id, user_id, kind, occurred_at, quantity, unit_price, created_at) \
+             SELECT uuidv7(), id, user_id, 'buy', now(), 1, 10, now() \
+             FROM barras.investments WHERE user_id = $1",
+        ] {
+            sqlx::query(statement)
+                .bind(asker.user.as_uuid())
+                .execute(&mut connection)
+                .await
+                .unwrap();
+        }
+        asker
+    }
+
+    /// How many rows `user` has in each table of `A_PERSON_S_ROWS`.
+    async fn rows_of(&self, user: UserId) -> Vec<i64> {
+        let mut connection = self.connect().await;
+        let mut counts = Vec::new();
+        for sql in A_PERSON_S_ROWS {
+            let count: i64 = sqlx::query_scalar(sql)
+                .bind(user.as_uuid())
+                .fetch_one(&mut connection)
+                .await
+                .unwrap();
+            counts.push(count);
+        }
+        counts
+    }
+
+    /// The consents `user` accepted, the oldest first.
+    async fn accepted_by(&self, user: UserId) -> Vec<RetainedConsent> {
+        let rows: Vec<(String, OffsetDateTime)> = sqlx::query_as(
+            "SELECT v.name, c.accepted_at FROM barras.user_consents c \
+             JOIN barras.consent_versions v ON v.id = c.consent_version_id \
+             WHERE c.user_id = $1 ORDER BY c.accepted_at, v.name",
+        )
+        .bind(user.as_uuid())
+        .fetch_all(&mut self.connect().await)
+        .await
+        .unwrap();
+        rows.into_iter()
+            .map(|(name, accepted_at)| RetainedConsent {
+                version: version(&name),
+                accepted_at,
+            })
+            .collect()
+    }
+
+    /// Writes a deletion of `user` under `digest(1)` with the times given, as a request, the job's
+    /// warning and its purge would.
+    async fn write_deletion_as(
+        &self,
+        user: UserId,
+        requested_at: OffsetDateTime,
+        due_at: OffsetDateTime,
+        warned_at: Option<OffsetDateTime>,
+        completed_at: Option<OffsetDateTime>,
+    ) {
+        sqlx::query(
+            "INSERT INTO barras.account_deletions \
+             (id, user_id, address_digest, requested_at, due_at, warned_at, completed_at) \
+             VALUES (uuidv7(), $1, $2, $3, $4, $5, $6)",
+        )
+        .bind(user.as_uuid())
+        .bind([1_u8; 32].as_slice())
+        .bind(requested_at)
+        .bind(due_at)
+        .bind(warned_at)
+        .bind(completed_at)
+        .execute(&mut self.connect().await)
+        .await
+        .unwrap();
+    }
+
+    /// Each deletion's person and when it completed, if it did.
+    async fn deletion_rows(&self) -> Vec<(Uuid, Option<OffsetDateTime>)> {
+        sqlx::query_as("SELECT user_id, completed_at FROM barras.account_deletions ORDER BY id")
+            .fetch_all(&mut self.connect().await)
+            .await
+            .unwrap()
+    }
+
+    /// Locks the pending deletion of `user` in the transaction of `connection`, so that whichever
+    /// step reaches the row next waits for it.
+    async fn hold_the_deletion(&self, connection: &mut PgConnection, user: UserId) {
+        sqlx::query(
+            "SELECT id FROM barras.account_deletions \
+             WHERE user_id = $1 AND completed_at IS NULL FOR UPDATE",
+        )
+        .bind(user.as_uuid())
+        .execute(connection)
+        .await
+        .unwrap();
     }
 }
 
@@ -3071,6 +3203,380 @@ async fn of_two_requests_at_once_from_two_sessions_of_one_person_one_is_made() {
             (Some(at(60)), Some("account_deletion".to_owned()))
         );
     }
+}
+
+/// Counts the rows of `$1` in each table of the deletion's path, as `int_cascade` walks it.
+const A_PERSON_S_ROWS: [&str; 12] = [
+    "SELECT count(*) FROM barras.users WHERE id = $1",
+    "SELECT count(*) FROM barras.user_identities WHERE user_id = $1",
+    "SELECT count(*) FROM barras.sessions WHERE user_id = $1",
+    "SELECT count(*) FROM barras.refresh_tokens WHERE session_id IN \
+     (SELECT id FROM barras.sessions WHERE user_id = $1)",
+    "SELECT count(*) FROM barras.user_consents WHERE user_id = $1",
+    "SELECT count(*) FROM barras.passkeys WHERE user_id = $1",
+    "SELECT count(*) FROM barras.user_settings WHERE user_id = $1",
+    "SELECT count(*) FROM barras.financial_profiles WHERE user_id = $1",
+    "SELECT count(*) FROM barras.accounts WHERE user_id = $1",
+    "SELECT count(*) FROM barras.investments WHERE user_id = $1",
+    "SELECT count(*) FROM barras.investment_movements WHERE user_id = $1",
+    "SELECT count(*) FROM barras.capital_snapshots WHERE user_id = $1",
+];
+
+/// Every lock a transaction can hold on a person's row, from the weakest: a capital write takes
+/// the first by its foreign key, a checked write of identity the third.
+const HOLDS_OF_A_PERSON: [&str; 4] = [
+    "SELECT id FROM barras.users WHERE id = $1 FOR KEY SHARE",
+    "SELECT id FROM barras.users WHERE id = $1 FOR SHARE",
+    "SELECT id FROM barras.users WHERE id = $1 FOR NO KEY UPDATE",
+    "SELECT id FROM barras.users WHERE id = $1 FOR UPDATE",
+];
+
+#[tokio::test]
+async fn a_purge_deletes_its_person_whole_and_keeps_the_consents_they_gave() {
+    let identity = Identity::start().await;
+    identity.publish_draft_2().await;
+    let ana = identity.everywhere("ana@example.com", 1).await;
+    let bob = identity.everywhere("bob@example.com", 11).await;
+    identity.request(ana, due(30), at(60)).await.unwrap();
+    let warned = Warned {
+        user: ana.user,
+        requested_at: at(60),
+        due_at: due(30),
+        new_due_at: due(30),
+        at: at(120),
+    };
+    assert!(identity.deletions.mark_warned(warned).await.unwrap());
+    let ana_s_rows = identity.rows_of(ana.user).await;
+    assert!(ana_s_rows.iter().all(|&rows| rows > 0), "{ana_s_rows:?}");
+    let accepted = identity.accepted_by(ana.user).await;
+    assert_eq!(accepted.len(), 2);
+    let bob_s_rows = identity.rows_of(bob.user).await;
+
+    let purge = identity.deletions.purge(ana.user, due(30)).await.unwrap();
+
+    let address = email("ana@example.com");
+    assert_eq!(
+        purge,
+        Purge::Deleted {
+            address,
+            warned: true
+        }
+    );
+    assert_eq!(identity.rows_of(ana.user).await, [0; 12]);
+    assert_eq!(identity.rows_of(bob.user).await, bob_s_rows);
+    let tokens = "SELECT count(*) FROM barras.refresh_tokens";
+    assert_eq!(identity.count(tokens).await, bob_s_rows[3]);
+    let kept = identity.deletions.retained(&digest(1)).await.unwrap();
+    let proof = RetainedProof {
+        deleted_at: due(30),
+        consents: accepted,
+    };
+    assert_eq!(kept, [proof]);
+    assert_eq!(identity.pending_of(ana.user).await, None);
+}
+
+#[tokio::test]
+async fn after_a_purge_its_person_s_sessions_have_ended_and_its_deletion_stays_completed() {
+    let identity = Identity::start().await;
+    let ana = identity.asker("ana@example.com", token(1)).await;
+    let again = identity.asker("ana@example.com", token(2)).await;
+    identity.request(ana, due(30), at(60)).await.unwrap();
+
+    // Never warned: it goes once its grace is over too.
+    let purge = identity.deletions.purge(ana.user, due(30)).await.unwrap();
+
+    let address = email("ana@example.com");
+    assert_eq!(
+        purge,
+        Purge::Deleted {
+            address,
+            warned: false
+        }
+    );
+    let stranger = asker(ana.user, Uuid::now_v7());
+    for asker in [ana, again, stranger] {
+        let request = identity.request(asker, due(31), at(120)).await;
+        assert_eq!(request.unwrap_err().code(), "SESSION_ENDED", "{asker:?}");
+        let cancel = identity.deletions.cancel(asker, at(120), LIFETIMES).await;
+        assert_eq!(cancel.unwrap_err().code(), "SESSION_ENDED", "{asker:?}");
+    }
+    let me = identity.accounts.me(ana.user).await;
+    assert_eq!(me.unwrap_err().code(), "SESSION_ENDED");
+    let completed = vec![(ana.user.as_uuid(), Some(due(30)))];
+    assert_eq!(identity.deletion_rows().await, completed);
+    let purge = identity.deletions.purge(ana.user, due(31)).await.unwrap();
+    assert_eq!(purge, Purge::Passed);
+    assert_eq!(identity.deletion_rows().await, completed);
+}
+
+#[tokio::test]
+async fn a_purge_passes_a_person_whom_another_transaction_holds_and_never_waits() {
+    let identity = Identity::start().await;
+    let ana = identity.asker("ana@example.com", token(1)).await;
+    identity.request(ana, due(30), at(60)).await.unwrap();
+    let pending = identity.pending_of(ana.user).await;
+
+    for hold in HOLDS_OF_A_PERSON {
+        let mut holder = identity.connect().await;
+        let mut held = holder.begin().await.unwrap();
+        sqlx::query(hold)
+            .bind(ana.user.as_uuid())
+            .execute(&mut *held)
+            .await
+            .unwrap();
+
+        let purge = identity.deletions.purge(ana.user, due(30));
+        let purge = tokio::time::timeout(std::time::Duration::from_secs(2), purge)
+            .await
+            .expect(hold);
+
+        assert_eq!(purge.unwrap(), Purge::Passed, "{hold}");
+        held.rollback().await.unwrap();
+        assert_eq!(identity.pending_of(ana.user).await, pending, "{hold}");
+    }
+    let purge = identity.deletions.purge(ana.user, due(30)).await.unwrap();
+    let address = email("ana@example.com");
+    assert_eq!(
+        purge,
+        Purge::Deleted {
+            address,
+            warned: false
+        }
+    );
+}
+
+#[tokio::test]
+async fn a_purge_leaves_a_deletion_made_again_or_cancelled_since_the_job_read_it() {
+    let identity = Identity::start().await;
+    let ana = identity.asker("ana@example.com", token(1)).await;
+    identity.request(ana, due(8), at(60)).await.unwrap();
+    let again = identity.asker("ana@example.com", token(2)).await;
+    identity.request(again, due(30), at(120)).await.unwrap();
+    let pending = identity.pending_of(ana.user).await;
+
+    // Read by the job as due at `due(8)`, then made again for later.
+    let made_again = identity.deletions.purge(ana.user, due(8)).await.unwrap();
+
+    assert_eq!(made_again, Purge::NotDue);
+    assert_eq!(identity.pending_of(ana.user).await, pending);
+    let last = identity.asker("ana@example.com", token(3)).await;
+    assert!(
+        identity
+            .deletions
+            .cancel(last, at(180), LIFETIMES)
+            .await
+            .unwrap()
+    );
+    let cancelled = identity.deletions.purge(ana.user, due(30)).await.unwrap();
+    assert_eq!(cancelled, Purge::NotDue);
+    assert_eq!(identity.rows_of(ana.user).await[0], 1);
+    assert!(identity.deletion_rows().await.is_empty());
+}
+
+#[tokio::test]
+async fn the_job_reads_the_deletions_to_warn_and_those_that_may_go_in_keyset_pages() {
+    let identity = Identity::start().await;
+    let now = due(30);
+    let second = Duration::seconds(1);
+    // Requested, due, warned, completed: each on a side of a rule, `UNWARNED_GRACE` included.
+    let deletions = [
+        (at(0), due(30), None, None),
+        (at(0), due(30), Some(at(30)), None),
+        (due(23), due(29), None, None),
+        (due(23) + second, due(29), None, None),
+        (at(10), due(30) + second, Some(at(30)), None),
+        (at(0), due(1), Some(at(30)), Some(due(2))),
+        (at(5), due(29), None, None),
+        (at(0), due(40), None, None),
+    ];
+    let mut to_warn = Vec::new();
+    let mut may_go = Vec::new();
+    for (n, (requested_at, due_at, warned_at, completed_at)) in (1_u8..).zip(deletions) {
+        let address = format!("person{n}@example.com");
+        let user = identity.asker(&address, token(n)).await.user;
+        identity
+            .write_deletion_as(user, requested_at, due_at, warned_at, completed_at)
+            .await;
+        if completed_at.is_some() {
+            continue;
+        }
+        if warned_at.is_none() {
+            to_warn.push(UnwarnedDeletion {
+                user,
+                address: email(&address),
+                requested_at,
+                due_at,
+            });
+        }
+        let pending = deletion::PendingDeletion {
+            requested_at,
+            due_at,
+            warned_at,
+        };
+        if deletion::may_go(&pending, now) {
+            let warned = warned_at.is_some();
+            may_go.push(DueDeletion {
+                user,
+                due_at,
+                warned,
+            });
+        }
+    }
+    to_warn.sort_by_key(|deletion| (deletion.requested_at, deletion.user));
+    may_go.sort_by_key(|deletion| (deletion.due_at, deletion.user));
+    assert_eq!((to_warn.len(), may_go.len()), (5, 4));
+
+    let mut pages = Vec::new();
+    let mut after = None;
+    loop {
+        let page = identity.deletions.unwarned(after, 2).await.unwrap();
+        let Some(last) = page.last() else { break };
+        after = Some((last.requested_at, last.user));
+        pages.push(page);
+    }
+    let sizes: Vec<usize> = pages.iter().map(Vec::len).collect();
+    assert_eq!(sizes, [2, 2, 1]);
+    assert_eq!(pages.concat(), to_warn);
+
+    let mut pages = Vec::new();
+    let mut after = None;
+    loop {
+        let page = identity.deletions.due(now, after, 2).await.unwrap();
+        let Some(last) = page.last() else { break };
+        after = Some((last.due_at, last.user));
+        pages.push(page);
+    }
+    let sizes: Vec<usize> = pages.iter().map(Vec::len).collect();
+    assert_eq!(sizes, [2, 2]);
+    assert_eq!(pages.concat(), may_go);
+}
+
+#[tokio::test]
+async fn a_warning_is_marked_only_on_the_deletion_as_the_job_read_it() {
+    let identity = Identity::start().await;
+    let ana = identity.asker("ana@example.com", token(1)).await;
+    identity.request(ana, due(1), at(60)).await.unwrap();
+    let again = identity.asker("ana@example.com", token(2)).await;
+    identity.request(again, due(1), at(90)).await.unwrap();
+    let new_due_at = deletion::warned_due(due(1), at(120));
+    let read_before = Warned {
+        user: ana.user,
+        requested_at: at(60),
+        due_at: due(1),
+        new_due_at,
+        at: at(120),
+    };
+
+    let before = identity.deletions.mark_warned(read_before).await.unwrap();
+
+    assert!(!before, "made again since it was read");
+    let warned_at = identity
+        .pending_of(ana.user)
+        .await
+        .map(|(.., warned_at)| warned_at);
+    assert_eq!(warned_at, Some(None));
+    let read = Warned {
+        requested_at: at(90),
+        ..read_before
+    };
+    assert!(identity.deletions.mark_warned(read).await.unwrap());
+    let marked = identity.pending_of(ana.user).await;
+    let marked =
+        marked.map(|(_, _, requested_at, due_at, warned_at)| (requested_at, due_at, warned_at));
+    assert_eq!(marked, Some((at(90), new_due_at, Some(at(120)))));
+    assert!(
+        !identity.deletions.mark_warned(read).await.unwrap(),
+        "its due time moved"
+    );
+    let last = identity.asker("ana@example.com", token(3)).await;
+    assert!(
+        identity
+            .deletions
+            .cancel(last, at(180), LIFETIMES)
+            .await
+            .unwrap()
+    );
+    let cancelled = Warned {
+        due_at: new_due_at,
+        ..read
+    };
+    assert!(!identity.deletions.mark_warned(cancelled).await.unwrap());
+    assert!(identity.deletion_rows().await.is_empty());
+}
+
+#[tokio::test]
+async fn of_a_cancel_and_a_purge_at_once_the_cancel_first_leaves_the_person_whole() {
+    let identity = Identity::start().await;
+    let ana = identity.asker("ana@example.com", token(1)).await;
+    identity.request(ana, due(30), at(60)).await.unwrap();
+    let again = identity.asker("ana@example.com", token(2)).await;
+    let rows = identity.rows_of(ana.user).await;
+    let mut holder = identity.connect().await;
+    let mut held = holder.begin().await.unwrap();
+    identity.hold_the_deletion(&mut held, ana.user).await;
+
+    // The cancel holds the person and waits on the deletion; the purge comes while it waits.
+    let both = async {
+        tokio::join!(
+            identity.deletions.cancel(again, at(120), LIFETIMES),
+            async {
+                identity.wait_for_a_lock().await;
+                let purge = identity.deletions.purge(ana.user, due(30)).await;
+                held.rollback().await.unwrap();
+                purge
+            }
+        )
+    };
+    let (cancel, purge) = tokio::time::timeout(std::time::Duration::from_secs(20), both)
+        .await
+        .expect("neither waits without end");
+
+    assert!(cancel.unwrap());
+    assert_eq!(purge.unwrap(), Purge::Passed);
+    let later = identity.deletions.purge(ana.user, due(30)).await.unwrap();
+    assert_eq!(later, Purge::NotDue);
+    assert_eq!(identity.rows_of(ana.user).await, rows);
+    assert!(identity.deletion_rows().await.is_empty());
+}
+
+#[tokio::test]
+async fn of_a_cancel_and_a_purge_at_once_the_purge_first_deletes_the_person_whole() {
+    let identity = Identity::start().await;
+    let ana = identity.asker("ana@example.com", token(1)).await;
+    identity.request(ana, due(30), at(60)).await.unwrap();
+    let again = identity.asker("ana@example.com", token(2)).await;
+    let mut holder = identity.connect().await;
+    let mut held = holder.begin().await.unwrap();
+    identity.hold_the_deletion(&mut held, ana.user).await;
+
+    // The purge holds the person and waits on the deletion; the cancel waits on the person.
+    let both = async {
+        tokio::join!(identity.deletions.purge(ana.user, due(30)), async {
+            identity.wait_for_a_lock().await;
+            let cancel = identity.deletions.cancel(again, at(120), LIFETIMES);
+            let release = async {
+                identity.wait_for_locks(2).await;
+                held.rollback().await.unwrap();
+            };
+            tokio::join!(cancel, release).0
+        })
+    };
+    let (purge, cancel) = tokio::time::timeout(std::time::Duration::from_secs(20), both)
+        .await
+        .expect("neither waits without end");
+
+    let address = email("ana@example.com");
+    assert_eq!(
+        purge.unwrap(),
+        Purge::Deleted {
+            address,
+            warned: false
+        }
+    );
+    assert_eq!(cancel.unwrap_err().code(), "SESSION_ENDED");
+    assert_eq!(identity.rows_of(ana.user).await, [0; 12]);
+    let completed = vec![(ana.user.as_uuid(), Some(due(30)))];
+    assert_eq!(identity.deletion_rows().await, completed);
 }
 
 #[tokio::test]

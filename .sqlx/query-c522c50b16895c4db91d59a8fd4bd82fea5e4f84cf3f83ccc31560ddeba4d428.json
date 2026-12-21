@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO barras.retained_consents (user_id, consent_version_id, accepted_at)\n             SELECT user_id, consent_version_id, accepted_at\n             FROM barras.user_consents WHERE user_id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "c522c50b16895c4db91d59a8fd4bd82fea5e4f84cf3f83ccc31560ddeba4d428"
+}

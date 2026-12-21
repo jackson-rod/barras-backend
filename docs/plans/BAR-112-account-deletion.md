@@ -113,8 +113,9 @@ pub trait PurgeStore: Send + Sync {
     /// Deletions that `may_go` at `now`, by `(due_at, user)` after the cursor.
     async fn due(&self, now: OffsetDateTime, after: Option<(OffsetDateTime, UserId)>, limit: u16)
         -> Result<Vec<DueDeletion>, IdentityError>;
-    /// One transaction (S7): the person and their deletion locked `FOR UPDATE SKIP LOCKED`,
-    /// `may_go` asked again, the consents copied, the user deleted, the deletion completed.
+    /// One transaction (S7): the person locked `FOR UPDATE SKIP LOCKED`, then their deletion
+    /// `FOR UPDATE`, which a request and a cancel change only under the person's lock; `may_go`
+    /// asked again, the consents copied, the user deleted, the deletion completed.
     async fn purge(&self, user: UserId, now: OffsetDateTime) -> Result<Purge, IdentityError>;
 }
 
@@ -124,7 +125,7 @@ pub struct DueDeletion { pub user: UserId, pub due_at: OffsetDateTime, pub warne
 pub enum Purge {
     /// Deleted; the address it had, for the last email, and whether it had been warned.
     Deleted { address: EmailAddress, warned: bool },
-    /// Someone else holds the person or the deletion, or it is gone: the next run sees.
+    /// Someone else holds the person, or the person is gone: the next run sees.
     Passed,
     /// Cancelled, made again or moved later since it was read.
     NotDue,

@@ -1,15 +1,22 @@
-//! `DeletionStore` on `barras.account_deletions` and `barras.retained_consents`, on the primary
-//! pool, since each read decides a write (BAR-112 plan S17). A request and a cancel are each one
-//! transaction that `live_asker` opens, and a request ends every live session of its person in it.
+//! `DeletionStore` and the job's `PurgeStore` on `barras.account_deletions` and
+//! `barras.retained_consents`, on the primary pool, since each read decides a write (BAR-112 plan
+//! S17). A request and a cancel are each one transaction that `live_asker` opens, and a request
+//! ends every live session of its person in it. A purge is one transaction that takes the person
+//! first, then their deletion, as a request and a cancel do, so that of a purge and either one goes
+//! whole before the other.
 
 use async_trait::async_trait;
 use barras_identity::domain::consent::ConsentVersion;
 use barras_identity::domain::deletion::{self, PendingDeletion};
 use barras_identity::domain::digests::RetentionDigest;
+use barras_identity::domain::email_address::EmailAddress;
 use barras_identity::domain::errors::IdentityError;
 use barras_identity::domain::provider::Provider;
 use barras_identity::domain::session::{Asker, Revocation, SessionLifetimes};
-use barras_identity::ports::{DeletionStore, Requested, RetainedConsent, RetainedProof};
+use barras_identity::ports::{
+    DeletionStore, DueDeletion, Purge, PurgeStore, Requested, RetainedConsent, RetainedProof,
+    UnwarnedDeletion, Warned,
+};
 use barras_kernel::UserId;
 use sqlx::{PgConnection, PgPool};
 use time::OffsetDateTime;
@@ -102,8 +109,150 @@ impl DeletionStore for DeletionRepository {
     }
 }
 
-/// The deletion of `user` pending, read under its lock: the request that replaces it decides from
-/// it.
+#[async_trait]
+impl PurgeStore for DeletionRepository {
+    async fn unwarned(
+        &self,
+        after: Option<(OffsetDateTime, UserId)>,
+        limit: u16,
+    ) -> Result<Vec<UnwarnedDeletion>, IdentityError> {
+        // The first page starts at a key before every other, rather than behind an
+        // `$1 IS NULL OR`, which would keep the comparison out of the partial index.
+        let rows = sqlx::query_as!(
+            UnwarnedRow,
+            "SELECT d.user_id, u.email, d.requested_at, d.due_at
+             FROM barras.account_deletions d
+             JOIN barras.users u ON u.id = d.user_id
+             WHERE d.completed_at IS NULL AND d.warned_at IS NULL
+               AND (d.requested_at, d.user_id)
+                   > (COALESCE($1, '-infinity'::timestamptz),
+                      COALESCE($2, '00000000-0000-0000-0000-000000000000'::uuid))
+             ORDER BY d.requested_at, d.user_id
+             LIMIT $3",
+            after.map(|(requested_at, _)| requested_at),
+            after.map(|(_, user)| user.as_uuid()),
+            i64::from(limit),
+        )
+        .fetch_all(&self.pool)
+        .await
+        .map_err(database)?;
+        rows.into_iter().map(UnwarnedDeletion::try_from).collect()
+    }
+
+    async fn mark_warned(&self, warned: Warned) -> Result<bool, IdentityError> {
+        // A request made again or cancelled since the read changed the row, or removed it: the
+        // warning named a time that is no longer the deletion's, so the next run warns again.
+        let marked = sqlx::query!(
+            "UPDATE barras.account_deletions SET warned_at = $4, due_at = $5
+             WHERE user_id = $1 AND completed_at IS NULL AND requested_at = $2 AND due_at = $3",
+            warned.user.as_uuid(),
+            warned.requested_at,
+            warned.due_at,
+            warned.at,
+            warned.new_due_at,
+        )
+        .execute(&self.pool)
+        .await
+        .map_err(database)?;
+        Ok(marked.rows_affected() > 0)
+    }
+
+    async fn due(
+        &self,
+        now: OffsetDateTime,
+        after: Option<(OffsetDateTime, UserId)>,
+        limit: u16,
+    ) -> Result<Vec<DueDeletion>, IdentityError> {
+        // `deletion::may_go` in SQL: due, and warned or asked for `UNWARNED_GRACE` ago, which
+        // comes as a bound time so that the grace is written once, in the domain.
+        let rows = sqlx::query_as!(
+            DueRow,
+            r#"SELECT user_id, due_at, warned_at IS NOT NULL AS "warned!"
+               FROM barras.account_deletions
+               WHERE completed_at IS NULL AND due_at <= $1
+                 AND (warned_at IS NOT NULL OR requested_at <= $2)
+                 AND (due_at, user_id)
+                     > (COALESCE($3, '-infinity'::timestamptz),
+                        COALESCE($4, '00000000-0000-0000-0000-000000000000'::uuid))
+               ORDER BY due_at, user_id
+               LIMIT $5"#,
+            now,
+            now.saturating_sub(deletion::UNWARNED_GRACE),
+            after.map(|(due_at, _)| due_at),
+            after.map(|(_, user)| user.as_uuid()),
+            i64::from(limit),
+        )
+        .fetch_all(&self.pool)
+        .await
+        .map_err(database)?;
+        Ok(rows.into_iter().map(DueDeletion::from).collect())
+    }
+
+    async fn purge(&self, user: UserId, now: OffsetDateTime) -> Result<Purge, IdentityError> {
+        let mut transaction = self.pool.begin().await.map_err(database)?;
+        // A ceiling for a person with a pathological number of rows; the pool's 5 seconds hold
+        // every other statement (BAR-112 plan S7).
+        sqlx::query!("SET LOCAL statement_timeout = '30s'")
+            .execute(&mut *transaction)
+            .await
+            .map_err(database)?;
+        // Whoever holds the person, a sign-in, a checked write of identity or a capital write by
+        // its foreign key, is let finish: the next run finds the deletion still due.
+        let Some(email) = sqlx::query_scalar!(
+            "SELECT email FROM barras.users WHERE id = $1 FOR UPDATE SKIP LOCKED",
+            user.as_uuid(),
+        )
+        .fetch_optional(&mut *transaction)
+        .await
+        .map_err(database)?
+        else {
+            return Ok(Purge::Passed);
+        };
+        // A request and a cancel take the person before the deletion, so the deletion read here
+        // under the person's lock is the last word: one cancelled, made again or moved later
+        // since the job read it stays.
+        let Some(pending) = locked_pending(&mut transaction, user).await? else {
+            return Ok(Purge::NotDue);
+        };
+        if !deletion::may_go(&pending, now) {
+            return Ok(Purge::NotDue);
+        }
+        let address =
+            EmailAddress::parse(&email).map_err(|_| StoreError::Unreadable { table: "users" })?;
+        sqlx::query!(
+            "INSERT INTO barras.retained_consents (user_id, consent_version_id, accepted_at)
+             SELECT user_id, consent_version_id, accepted_at
+             FROM barras.user_consents WHERE user_id = $1",
+            user.as_uuid(),
+        )
+        .execute(&mut *transaction)
+        .await
+        .map_err(database)?;
+        // Every foreign key into the person's rows cascades (`int_cascade`), so this one
+        // statement deletes them all.
+        sqlx::query!("DELETE FROM barras.users WHERE id = $1", user.as_uuid())
+            .execute(&mut *transaction)
+            .await
+            .map_err(database)?;
+        sqlx::query!(
+            "UPDATE barras.account_deletions SET completed_at = $2
+             WHERE user_id = $1 AND completed_at IS NULL",
+            user.as_uuid(),
+            now,
+        )
+        .execute(&mut *transaction)
+        .await
+        .map_err(database)?;
+        transaction.commit().await.map_err(database)?;
+        Ok(Purge::Deleted {
+            address,
+            warned: pending.warned_at.is_some(),
+        })
+    }
+}
+
+/// The deletion of `user` pending, read under its lock: the request that replaces it, or the
+/// purge that completes it, decides from it.
 async fn locked_pending(
     connection: &mut PgConnection,
     user: UserId,
@@ -191,6 +340,47 @@ impl From<PendingDeletionRow> for PendingDeletion {
             requested_at: row.requested_at,
             due_at: row.due_at,
             warned_at: row.warned_at,
+        }
+    }
+}
+
+/// A deletion to warn, as the job reads it, with its person's address.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct UnwarnedRow {
+    user_id: Uuid,
+    email: String,
+    requested_at: OffsetDateTime,
+    due_at: OffsetDateTime,
+}
+
+impl TryFrom<UnwarnedRow> for UnwarnedDeletion {
+    type Error = IdentityError;
+
+    fn try_from(row: UnwarnedRow) -> Result<Self, Self::Error> {
+        Ok(Self {
+            user: UserId::from_uuid(row.user_id),
+            address: EmailAddress::parse(&row.email)
+                .map_err(|_| StoreError::Unreadable { table: "users" })?,
+            requested_at: row.requested_at,
+            due_at: row.due_at,
+        })
+    }
+}
+
+/// A deletion that may go, as the job reads it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct DueRow {
+    user_id: Uuid,
+    due_at: OffsetDateTime,
+    warned: bool,
+}
+
+impl From<DueRow> for DueDeletion {
+    fn from(row: DueRow) -> Self {
+        Self {
+            user: UserId::from_uuid(row.user_id),
+            due_at: row.due_at,
+            warned: row.warned,
         }
     }
 }
@@ -348,5 +538,54 @@ mod tests {
             cause.as_deref(),
             Some("a row of barras.consent_versions cannot be read")
         );
+    }
+
+    #[test]
+    fn a_deletion_to_warn_reads_from_its_row_and_an_unreadable_address_is_unreadable() {
+        let row = UnwarnedRow {
+            user_id: Uuid::from_u128(1),
+            email: "ana@example.com".to_owned(),
+            requested_at: at(0),
+            due_at: at(0) + Duration::days(30),
+        };
+
+        let read = UnwarnedDeletion::try_from(row.clone()).unwrap();
+
+        let expected = UnwarnedDeletion {
+            user: UserId::from_uuid(Uuid::from_u128(1)),
+            address: EmailAddress::parse("ana@example.com").unwrap(),
+            requested_at: at(0),
+            due_at: at(0) + Duration::days(30),
+        };
+        assert_eq!(read, expected);
+        let unreadable = UnwarnedRow {
+            email: "not an address".to_owned(),
+            ..row
+        };
+        let error = UnwarnedDeletion::try_from(unreadable).unwrap_err();
+        assert_eq!(error.code(), "IDENTITY_UNAVAILABLE");
+        let cause = std::error::Error::source(&error).map(ToString::to_string);
+        assert_eq!(
+            cause.as_deref(),
+            Some("a row of barras.users cannot be read")
+        );
+    }
+
+    #[test]
+    fn a_deletion_that_may_go_reads_from_its_row() {
+        for warned in [false, true] {
+            let row = DueRow {
+                user_id: Uuid::from_u128(1),
+                due_at: at(30),
+                warned,
+            };
+
+            let expected = DueDeletion {
+                user: UserId::from_uuid(Uuid::from_u128(1)),
+                due_at: at(30),
+                warned,
+            };
+            assert_eq!(DueDeletion::from(row), expected);
+        }
     }
 }

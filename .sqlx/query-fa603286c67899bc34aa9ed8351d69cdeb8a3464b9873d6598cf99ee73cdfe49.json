@@ -1,0 +1,18 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE barras.account_deletions SET warned_at = $4, due_at = $5\n             WHERE user_id = $1 AND completed_at IS NULL AND requested_at = $2 AND due_at = $3",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Timestamptz",
+        "Timestamptz",
+        "Timestamptz",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "fa603286c67899bc34aa9ed8351d69cdeb8a3464b9873d6598cf99ee73cdfe49"
+}

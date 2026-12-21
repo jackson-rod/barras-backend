@@ -2,8 +2,9 @@
 //! connection or its time runs out, against a real one: whatever wait it is dropped at, the
 //! connection it held goes back to the pool outside any transaction, so the next write that is
 //! answered as saved is saved. The driver sees to it, so this guards each change of its version:
-//! sqlx 0.9.0 lost that write. A deletion's request and its cancel, each a transaction that locks
-//! the person's row, are dropped the same way: each is whole or absent (BAR-112 plan S15).
+//! sqlx 0.9.0 lost that write. A deletion's request, its cancel and its purge, each a transaction
+//! that locks the person's row, are dropped the same way: each is whole or absent (BAR-112 plan
+//! S15).
 #![allow(clippy::unwrap_used, clippy::expect_used)] // an integration test: a step that fails must fail the test
 
 use std::num::NonZeroU32;
@@ -16,7 +17,7 @@ use barras_identity::domain::consent::ConsentVersion;
 use barras_identity::domain::digests::{RetentionDigest, TokenHash};
 use barras_identity::domain::email_address::EmailAddress;
 use barras_identity::domain::session::{Asker, SessionLifetimes};
-use barras_identity::ports::{AccountStore, DeletionStore};
+use barras_identity::ports::{AccountStore, DeletionStore, PurgeStore};
 use barras_identity::testing::unnamed;
 use barras_kernel::{Currency, PersonName, UserId};
 use barras_settings::ports::{OnboardingStore, SettingsStore};
@@ -174,6 +175,23 @@ impl Database {
         .unwrap()
     }
 
+    /// What is left of `user`, as seen from outside: their row, their pending deletion, their
+    /// completed one and the consents kept of them.
+    async fn purged(&mut self, user: UserId) -> (i64, i64, i64, i64) {
+        sqlx::query_as(
+            "SELECT (SELECT count(*) FROM barras.users WHERE id = $1), \
+                    (SELECT count(*) FROM barras.account_deletions \
+                     WHERE user_id = $1 AND completed_at IS NULL), \
+                    (SELECT count(*) FROM barras.account_deletions \
+                     WHERE user_id = $1 AND completed_at IS NOT NULL), \
+                    (SELECT count(*) FROM barras.retained_consents WHERE user_id = $1)",
+        )
+        .bind(user.as_uuid())
+        .fetch_one(&mut self.outside)
+        .await
+        .unwrap()
+    }
+
     /// Names the person on the pool the dropped write held, a statement alone, which a transaction
     /// left open would take in and never commit; then reads the name from outside.
     async fn name_after_the_drop(
@@ -274,4 +292,46 @@ async fn a_deletion_s_cancel_dropped_wherever_it_waits_is_whole_or_absent() {
     // Nine round trips: the check, the `BEGIN`, two for each of its three statements and the
     // `COMMIT`.
     assert!(waits > 9, "the cancel finished at wait {waits}");
+}
+
+#[tokio::test]
+async fn a_purge_dropped_wherever_it_waits_is_whole_or_absent() {
+    let mut database = Database::start().await;
+    let digest = RetentionDigest::from_bytes([1; 32]);
+
+    let mut waits = 0;
+    loop {
+        waits += 1;
+        let person = database.sign_in(waits, 2 * waits).await;
+        let request = database
+            .deletions
+            .request(person, digest, due_at(), at(60), LIFETIMES);
+        request.await.unwrap();
+        // The person goes: the write after the drop names someone else.
+        let bystander = database.sign_in(100 + waits, 2 * waits + 1).await;
+        let (accounts, deletions) = database.opened(bystander.user).await;
+
+        let purge = deletions.purge(person.user, due_at());
+        let finished = dropped_at_wait(waits, purge).await;
+        let name = database
+            .name_after_the_drop(&accounts, bystander.user, waits)
+            .await;
+
+        assert_eq!(name.as_deref(), Some("Ana"), "dropped at wait {waits}");
+        // The person and their deletion pending, or nothing of them but the deletion completed
+        // and the consent kept.
+        let left = database.purged(person.user).await;
+        let whole: &[(i64, i64, i64, i64)] = if finished {
+            &[(0, 0, 1, 1)]
+        } else {
+            &[(1, 1, 0, 0), (0, 0, 1, 1)]
+        };
+        assert!(whole.contains(&left), "dropped at wait {waits}: {left:?}");
+        if finished {
+            break;
+        }
+    }
+    // Fifteen round trips: the check, the `BEGIN`, two for each of its six statements and the
+    // `COMMIT`.
+    assert!(waits > 15, "the purge finished at wait {waits}");
 }
