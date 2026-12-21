@@ -169,6 +169,19 @@ impl PasskeyStore for PasskeyRepository {
     ) -> Result<SignedUpOrIn, IdentityError> {
         let user = passkey.user.as_uuid();
         let mut transaction = self.pool.begin().await.map_err(database)?;
+        // The person before the passkey: the purge passes a person held, and a person it held is
+        // gone once the read may go on. Updated first, the passkey would be locked against the
+        // purge's cascade while the session waited on the person: a deadlock (BAR-112 plan S8).
+        let held = sqlx::query_scalar!(
+            "SELECT id FROM barras.users WHERE id = $1 FOR KEY SHARE",
+            user
+        )
+        .fetch_optional(&mut *transaction)
+        .await
+        .map_err(database)?;
+        if held.is_none() {
+            return Err(IdentityError::PasskeyInvalid);
+        }
         // The record changes only when the library changed it; its last use, at every sign-in.
         // Only while the row is still the user's and holds the record the sign-in verified
         // against: a sign-in that read it before another moved its counter would move it back,

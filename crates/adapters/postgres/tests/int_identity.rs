@@ -5,7 +5,7 @@
 //! of them from a live one; the passkeys, registered from a live session up to their limit and
 //! signed in with; the deletion of an account, asked for, made again, cancelled and kept, and the
 //! job's reads, its warning and its purge of a person whole; each step whole, under two callers at
-//! once too, a purge and the capital snapshots' batch among them; every failure the one code of an outage; and the use cases
+//! once too, a purge and the capital snapshots' batch, a sign-in or a refresh among them; every failure the one code of an outage; and the use cases
 //! run over the repositories, from a code sent to a session signed out.
 #![allow(clippy::unwrap_used, clippy::expect_used)] // an integration test: a step that fails must fail the test
 
@@ -640,6 +640,55 @@ impl Identity {
         .execute(connection)
         .await
         .unwrap();
+    }
+
+    /// Runs the purge of `user`, held on their deletion, so that it holds them and waits; then
+    /// `step`, and releases the deletion once `step` waits too. Answers both.
+    async fn purge_first<T>(
+        &self,
+        user: UserId,
+        step: impl Future<Output = T>,
+    ) -> (Result<Purge, IdentityError>, T) {
+        let mut holder = self.connect().await;
+        let mut held = holder.begin().await.unwrap();
+        self.hold_the_deletion(&mut held, user).await;
+        let both = async {
+            tokio::join!(self.deletions.purge(user, due(30)), async {
+                self.wait_for_a_lock().await;
+                let release = async {
+                    self.wait_for_locks(2).await;
+                    held.rollback().await.unwrap();
+                };
+                tokio::join!(step, release).0
+            })
+        };
+        tokio::time::timeout(std::time::Duration::from_secs(20), both)
+            .await
+            .expect("neither waits without end")
+    }
+
+    /// Runs `step`, which waits on what `hold` locks in a transaction of the test's own; then the
+    /// purge of `user`, and releases the lock once the purge has answered. Answers both.
+    async fn purge_second<T>(
+        &self,
+        user: UserId,
+        hold: &'static str,
+        step: impl Future<Output = T>,
+    ) -> (T, Result<Purge, IdentityError>) {
+        let mut holder = self.connect().await;
+        let mut held = holder.begin().await.unwrap();
+        sqlx::query(hold).execute(&mut *held).await.unwrap();
+        let both = async {
+            tokio::join!(step, async {
+                self.wait_for_a_lock().await;
+                let purge = self.deletions.purge(user, due(30)).await;
+                held.rollback().await.unwrap();
+                purge
+            })
+        };
+        tokio::time::timeout(std::time::Duration::from_secs(20), both)
+            .await
+            .expect("neither waits without end")
     }
 }
 
@@ -3691,6 +3740,280 @@ async fn of_a_snapshot_batch_and_a_purge_at_once_the_batch_first_keeps_the_perso
     );
     assert_eq!(identity.rows_of(first.user).await, [0; 12]);
     assert_eq!(identity.rows_of(second.user).await, second_s_rows);
+}
+
+/// Keeps every session from starting, and holds nothing of a person's: a sign-in waits on it once
+/// it has read its user.
+const HOLD_THE_SESSIONS: &str = "LOCK TABLE barras.sessions IN SHARE MODE";
+
+/// The purge of a person whose address is `ana@example.com`, who was never warned.
+fn ana_purged() -> Purge {
+    Purge::Deleted {
+        address: email("ana@example.com"),
+        warned: false,
+    }
+}
+
+#[tokio::test]
+async fn of_an_email_sign_in_and_a_purge_at_once_the_purge_first_signs_a_new_person_up() {
+    let identity = Identity::start().await;
+    let ana = identity.asker("ana@example.com", token(1)).await;
+    identity.request(ana, due(30), at(60)).await.unwrap();
+    let (address, draft) = (email("ana@example.com"), version("draft-1"));
+
+    // The purge holds the person and waits on the deletion; the sign-in waits on the person.
+    let sign_in = identity
+        .accounts
+        .sign_up_or_in(&address, &draft, unnamed(token(2)), at(120));
+    let (purge, signed) = identity.purge_first(ana.user, sign_in).await;
+
+    assert_eq!(purge.unwrap(), ana_purged());
+    let signed = signed.unwrap();
+    assert!(signed.new_user);
+    assert_ne!(signed.account.id, ana.user);
+    assert_eq!(identity.rows_of(ana.user).await, [0; 12]);
+    assert_eq!(identity.rows().await, [1, 1, 1, 1]);
+}
+
+#[tokio::test]
+async fn of_an_email_sign_in_and_a_purge_at_once_the_sign_in_first_keeps_the_person_whole() {
+    let identity = Identity::start().await;
+    let ana = identity.asker("ana@example.com", token(1)).await;
+    identity.request(ana, due(30), at(60)).await.unwrap();
+    let mut rows = identity.rows_of(ana.user).await;
+    let (address, draft) = (email("ana@example.com"), version("draft-1"));
+
+    // The sign-in holds the person and waits to start its session; the purge passes them.
+    let sign_in = identity
+        .accounts
+        .sign_up_or_in(&address, &draft, unnamed(token(2)), at(120));
+    let (signed, purge) = identity
+        .purge_second(ana.user, HOLD_THE_SESSIONS, sign_in)
+        .await;
+
+    assert_eq!(purge.unwrap(), Purge::Passed);
+    let signed = signed.unwrap();
+    assert!(!signed.new_user);
+    assert_eq!(signed.account.id, ana.user);
+    assert!(identity.pending_of(ana.user).await.is_some());
+    // The sign-in's session and its token.
+    rows[2] += 1;
+    rows[3] += 1;
+    assert_eq!(identity.rows_of(ana.user).await, rows);
+}
+
+#[tokio::test]
+async fn of_a_provider_sign_in_by_subject_and_a_purge_at_once_the_purge_first_makes_a_new_user() {
+    let identity = Identity::start().await;
+    let ana = identity.asker("ana@example.com", token(1)).await;
+    let by_apple = apple("001.1", Some("ana@example.com"));
+    identity
+        .sign_in_with(&by_apple, token(2), at(10))
+        .await
+        .unwrap();
+    identity.request(ana, due(30), at(60)).await.unwrap();
+
+    // The purge holds the person and waits on the deletion; the sign-in, which finds the person
+    // by the subject, waits on them.
+    let sign_in = identity.sign_in_with(&by_apple, token(3), at(120));
+    let (purge, signed) = identity.purge_first(ana.user, sign_in).await;
+
+    assert_eq!(purge.unwrap(), ana_purged());
+    let signed = signed.unwrap();
+    assert!(signed.new_user);
+    assert_ne!(signed.account.id, ana.user);
+    assert_eq!(identity.rows_of(ana.user).await, [0; 12]);
+    assert_eq!(
+        identity.identities_of("001.1").await,
+        [held_by("apple", signed.account.id, "ana@example.com")]
+    );
+}
+
+#[tokio::test]
+async fn of_a_provider_sign_in_by_address_and_a_purge_at_once_the_purge_first_makes_a_new_user() {
+    let identity = Identity::start().await;
+    let ana = identity.asker("ana@gmail.com", token(1)).await;
+    identity.request(ana, due(30), at(60)).await.unwrap();
+    let by_google = google("100.1", Some("ana@gmail.com"));
+
+    // The purge holds the person and waits on the deletion; the sign-in, whose subject is new,
+    // finds the person by the address and waits on them.
+    let sign_in = identity.sign_in_with(&by_google, token(2), at(120));
+    let (purge, signed) = identity.purge_first(ana.user, sign_in).await;
+
+    let address = email("ana@gmail.com");
+    assert_eq!(
+        purge.unwrap(),
+        Purge::Deleted {
+            address,
+            warned: false
+        }
+    );
+    let signed = signed.unwrap();
+    assert!(signed.new_user);
+    assert_ne!(signed.account.id, ana.user);
+    assert_eq!(identity.rows_of(ana.user).await, [0; 12]);
+    assert_eq!(
+        identity.identities_of("100.1").await,
+        [held_by("google", signed.account.id, "ana@gmail.com")]
+    );
+}
+
+#[tokio::test]
+async fn of_a_provider_sign_in_and_a_purge_at_once_the_sign_in_first_keeps_the_person_whole() {
+    let identity = Identity::start().await;
+    let ana = identity.asker("ana@example.com", token(1)).await;
+    let by_apple = apple("001.1", Some("ana@example.com"));
+    identity
+        .sign_in_with(&by_apple, token(2), at(10))
+        .await
+        .unwrap();
+    identity.request(ana, due(30), at(60)).await.unwrap();
+    let mut rows = identity.rows_of(ana.user).await;
+
+    // The sign-in holds the person it found by the subject and waits to start its session; the
+    // purge passes them.
+    let sign_in = identity.sign_in_with(&by_apple, token(3), at(120));
+    let (signed, purge) = identity
+        .purge_second(ana.user, HOLD_THE_SESSIONS, sign_in)
+        .await;
+
+    assert_eq!(purge.unwrap(), Purge::Passed);
+    let signed = signed.unwrap();
+    assert!(!signed.new_user);
+    assert_eq!(signed.account.id, ana.user);
+    assert!(identity.pending_of(ana.user).await.is_some());
+    // The sign-in's session and its token.
+    rows[2] += 1;
+    rows[3] += 1;
+    assert_eq!(identity.rows_of(ana.user).await, rows);
+}
+
+#[tokio::test]
+async fn of_a_passkey_sign_in_and_a_purge_at_once_the_purge_first_refuses_the_passkey() {
+    let identity = Identity::start().await;
+    let ana = identity.asker("ana@example.com", token(1)).await;
+    let stored = identity.register(ana, &passkey(1), at(30)).await;
+    identity.request(ana, due(30), at(60)).await.unwrap();
+    let moved = record(1);
+
+    // The purge holds the person and waits on the deletion; the sign-in waits on the person.
+    let sign_in = identity
+        .passkeys
+        .sign_in(&stored, Some(&moved), unnamed(token(2)), at(120));
+    let (purge, signed) = identity.purge_first(ana.user, sign_in).await;
+
+    assert_eq!(purge.unwrap(), ana_purged());
+    assert_eq!(signed.unwrap_err().code(), "PASSKEY_INVALID");
+    assert_eq!(identity.rows_of(ana.user).await, [0; 12]);
+}
+
+#[tokio::test]
+async fn of_a_passkey_sign_in_and_a_purge_at_once_the_sign_in_first_keeps_the_person_whole() {
+    let identity = Identity::start().await;
+    let ana = identity.asker("ana@example.com", token(1)).await;
+    let stored = identity.register(ana, &passkey(1), at(30)).await;
+    identity.request(ana, due(30), at(60)).await.unwrap();
+    let mut rows = identity.rows_of(ana.user).await;
+    let moved = record(1);
+
+    // The sign-in holds the person and waits on their passkey; the purge passes them.
+    let sign_in = identity
+        .passkeys
+        .sign_in(&stored, Some(&moved), unnamed(token(2)), at(120));
+    let hold = "SELECT id FROM barras.passkeys FOR UPDATE";
+    let (signed, purge) = identity.purge_second(ana.user, hold, sign_in).await;
+
+    assert_eq!(purge.unwrap(), Purge::Passed);
+    assert_eq!(signed.unwrap().account.id, ana.user);
+    assert!(identity.pending_of(ana.user).await.is_some());
+    // The sign-in's session and its token.
+    rows[2] += 1;
+    rows[3] += 1;
+    assert_eq!(identity.rows_of(ana.user).await, rows);
+}
+
+#[tokio::test]
+async fn of_a_refresh_and_a_purge_at_once_the_refresh_first_holds_the_purge_and_loses_its_token() {
+    let identity = Identity::start().await;
+    let ana = identity.asker("ana@example.com", token(1)).await;
+    identity.request(ana, due(30), at(60)).await.unwrap();
+    // The request ended every session; the person signs in again.
+    identity.sign_in("ana@example.com", token(2), at(90)).await;
+    let mut holder = identity.connect().await;
+    let mut held = holder.begin().await.unwrap();
+    sqlx::query("SELECT sha256 FROM barras.refresh_tokens FOR UPDATE")
+        .execute(&mut *held)
+        .await
+        .unwrap();
+
+    // The refresh holds its session and waits to replace its token; the purge holds the person
+    // and waits on the session.
+    let both = async {
+        tokio::join!(
+            identity
+                .sessions
+                .rotate(token(2), token(3), at(120), LIFETIMES),
+            async {
+                identity.wait_for_a_lock().await;
+                let purge = identity.deletions.purge(ana.user, due(30));
+                let release = async {
+                    identity.wait_for_locks(2).await;
+                    held.rollback().await.unwrap();
+                };
+                tokio::join!(purge, release).0
+            }
+        )
+    };
+    let (refreshed, purge) = tokio::time::timeout(std::time::Duration::from_secs(20), both)
+        .await
+        .expect("neither waits without end");
+
+    assert_eq!(rotated(refreshed).account.id, ana.user);
+    assert_eq!(purge.unwrap(), ana_purged());
+    assert_eq!(identity.rows_of(ana.user).await, [0; 12]);
+    let tokens = identity
+        .count("SELECT count(*) FROM barras.refresh_tokens")
+        .await;
+    assert_eq!(tokens, 0);
+}
+
+#[tokio::test]
+async fn of_a_refresh_and_a_purge_at_once_the_purge_first_lets_it_by_and_then_refuses_its_token() {
+    let identity = Identity::start().await;
+    let ana = identity.asker("ana@example.com", token(1)).await;
+    identity.request(ana, due(30), at(60)).await.unwrap();
+    // The request ended every session; the person signs in again.
+    identity.sign_in("ana@example.com", token(2), at(90)).await;
+    let mut holder = identity.connect().await;
+    let mut held = holder.begin().await.unwrap();
+    identity.hold_the_deletion(&mut held, ana.user).await;
+
+    // The purge holds the person and waits on the deletion; the refresh locks its session alone,
+    // so it ends before the deletion is let go.
+    let both = async {
+        tokio::join!(identity.deletions.purge(ana.user, due(30)), async {
+            identity.wait_for_a_lock().await;
+            let refreshed = identity
+                .sessions
+                .rotate(token(2), token(3), at(120), LIFETIMES)
+                .await;
+            held.rollback().await.unwrap();
+            refreshed
+        })
+    };
+    let (purge, refreshed) = tokio::time::timeout(std::time::Duration::from_secs(20), both)
+        .await
+        .expect("neither waits without end");
+
+    assert_eq!(rotated(refreshed).account.id, ana.user);
+    assert_eq!(purge.unwrap(), ana_purged());
+    assert_eq!(identity.rows_of(ana.user).await, [0; 12]);
+    let after = identity
+        .sessions
+        .rotate(token(3), token(4), at(180), LIFETIMES)
+        .await;
+    assert_eq!(after.unwrap(), Refreshed::Refused);
 }
 
 #[tokio::test]

@@ -257,13 +257,17 @@ async fn created_user(
     Ok((linked, false))
 }
 
-/// The user of `identity`'s provider and subject, if it has one.
+/// The user of `identity`'s provider and subject, if it has one, held until the sign-in ends.
 async fn subject_user(
     connection: &mut PgConnection,
     identity: &ProviderIdentity,
 ) -> Result<Option<UserId>, IdentityError> {
+    // The lock keeps the purge off a person a sign-in has found, and waits for one the purge
+    // holds: then the person is gone, and the subject with them, so the sign-in finds no one
+    // rather than starting a session for a deleted user (BAR-112 plan S8).
     let user = sqlx::query_scalar!(
-        "SELECT user_id FROM barras.user_identities WHERE provider = $1 AND subject = $2",
+        "SELECT u.id FROM barras.user_identities i JOIN barras.users u ON u.id = i.user_id \
+         WHERE i.provider = $1 AND i.subject = $2 FOR KEY SHARE OF u",
         identity.provider.as_str(),
         identity.subject,
     )
@@ -309,13 +313,15 @@ async fn link(
     }
 }
 
-/// The id of the user who holds `email`, if one does.
+/// The id of the user who holds `email`, if one does, held until the sign-in ends.
 async fn address_user(
     connection: &mut PgConnection,
     email: &EmailAddress,
 ) -> Result<Option<UserId>, IdentityError> {
+    // As the subject's: the purge passes a person held, and a person it held is gone once the
+    // read may go on (BAR-112 plan S8).
     let user = sqlx::query_scalar!(
-        "SELECT id FROM barras.users WHERE email = $1",
+        "SELECT id FROM barras.users WHERE email = $1 FOR KEY SHARE",
         email.as_str()
     )
     .fetch_optional(&mut *connection)
@@ -344,18 +350,28 @@ async fn address_user_or_new(
     .fetch_optional(&mut *connection)
     .await
     .map_err(database)?;
-    let new_user = inserted.is_some();
-    let user = match inserted {
-        Some(user) => user,
-        None => sqlx::query_scalar!(
-            "SELECT id FROM barras.users WHERE email = $1",
-            email.as_str()
-        )
-        .fetch_one(&mut *connection)
-        .await
-        .map_err(database)?,
-    };
-    Ok((user, new_user))
+    if let Some(user) = inserted {
+        return Ok((user, true));
+    }
+    if let Some(user) = address_user(connection, email).await? {
+        return Ok((user.as_uuid(), false));
+    }
+    // The insert met a person the purge held, which waits for no lock, and the read waited
+    // until the purge deleted them: the address is free, so the sign-in signs a new person up.
+    // Once, with no loop: another sign-in that takes the address meanwhile, as one parked
+    // behind the same purge does, fails this insert, as an outage (BAR-112 plan S8).
+    let user = UserId::generate().as_uuid();
+    sqlx::query!(
+        "INSERT INTO barras.users (id, email, role, created_at) VALUES ($1, $2, $3, $4)",
+        user,
+        email.as_str(),
+        NEW_USER_ROLE.code(),
+        now,
+    )
+    .execute(&mut *connection)
+    .await
+    .map_err(database)?;
+    Ok((user, true))
 }
 
 /// The id of the published consent of `version`.
