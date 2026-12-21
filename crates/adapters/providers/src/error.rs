@@ -96,6 +96,9 @@ pub(crate) enum Kind {
     SessionEnded,
     /// A request's body that cannot be written as JSON, as a map whose keys are not strings.
     BodyNotJson,
+    /// JSON, but its results do not count the messages of the request: one result per message,
+    /// in order, is the document a sender reads.
+    ResultsMiscounted,
 }
 
 impl Cause {
@@ -131,6 +134,9 @@ impl fmt::Display for Cause {
             ),
             Kind::CutShort => f.write_str("the body ends before the document does"),
             Kind::BodyNotJson => f.write_str("the request's body could not be written as JSON"),
+            Kind::ResultsMiscounted => f.write_str(
+                "the body is not the document expected: its results do not count the messages sent",
+            ),
             Kind::SessionEnded => {
                 f.write_str("the session ended before the server took the message")
             }
@@ -356,6 +362,7 @@ mod tests {
             Kind::NotAnExactDecimal,
             Kind::CutShort,
             Kind::BodyNotJson,
+            Kind::ResultsMiscounted,
         ]
         .map(|kind| Cause::new(kind).to_string());
 
@@ -373,6 +380,7 @@ mod tests {
                 "the body is not the document expected: a value asked for is not an exact decimal",
                 "the body ends before the document does",
                 "the request's body could not be written as JSON",
+                "the body is not the document expected: its results do not count the messages sent",
             ]
         );
     }

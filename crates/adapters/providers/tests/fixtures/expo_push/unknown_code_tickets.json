@@ -1,0 +1,15 @@
+{
+  "data": [
+    {
+      "status": "error",
+      "message": "Something new happened to \"ExponentPushToken[test-device-1]\"",
+      "details": {
+        "error": "SomethingNew"
+      }
+    },
+    {
+      "status": "error",
+      "message": "Something happened to \"ExponentPushToken[test-device-2]\""
+    }
+  ]
+}

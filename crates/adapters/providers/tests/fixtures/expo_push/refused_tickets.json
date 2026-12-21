@@ -1,0 +1,36 @@
+{
+  "data": [
+    {
+      "status": "error",
+      "message": "Message too big: the payload of \"ExponentPushToken[test-device-1]\" is over 4096 bytes",
+      "details": {
+        "error": "MessageTooBig"
+      }
+    },
+    {
+      "status": "error",
+      "message": "Too many messages to \"ExponentPushToken[test-device-2]\"",
+      "details": {
+        "error": "MessageRateExceeded"
+      }
+    },
+    {
+      "status": "error",
+      "message": "The sender of \"ExponentPushToken[test-device-3]\" does not match its credentials",
+      "details": {
+        "error": "MismatchSenderId"
+      }
+    },
+    {
+      "status": "error",
+      "message": "The push credentials of \"ExponentPushToken[test-device-4]\" are not valid",
+      "details": {
+        "error": "InvalidCredentials"
+      }
+    },
+    {
+      "status": "ok",
+      "id": "0193f6a0-0000-7000-8000-000000000005"
+    }
+  ]
+}

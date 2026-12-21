@@ -427,8 +427,10 @@ dependencies = [
 name = "barras-adapter-providers"
 version = "0.1.0"
 dependencies = [
+ "async-trait",
  "barras-indicators",
  "barras-kernel",
+ "barras-settings",
  "barras-testkit",
  "httpdate",
  "lettre",

@@ -45,6 +45,11 @@
 //!   the document of ExchangeRate-API at its [`SourceUrl`]: [`UsdRates`], the document's time and
 //!   the units per dollar of each currency asked for that it carries, each read from its text into
 //!   a decimal, never through a float.
+//! - [`ExpoPushSender`] is settings' `PushSender`, as the provider `expo_push`: it posts the
+//!   notifications to Expo's push service at its [`SourceUrl`], with the robot user's access token
+//!   as a [`BearerToken`], in requests of at most 100 messages, one after the other, and reads each
+//!   message's result, in order, by its code alone, since the service's text quotes the token. A
+//!   request that fails makes the whole send `PUSH_UNAVAILABLE`.
 //!
 //! Behind the `testing` feature, [`sample::SampleProvider`] reads one JSON document: the template's
 //! shape, for the tests of the crates that run a provider.
@@ -53,6 +58,7 @@ mod attribution;
 mod bearer;
 mod client;
 mod error;
+mod expo_push;
 mod key_sets;
 mod metrics;
 mod retry;
@@ -67,6 +73,7 @@ pub use attribution::Attribution;
 pub use bearer::{BearerToken, NotABearerToken};
 pub use client::{BuildError, ClientSettings, NotAUserAgent, ProviderClient, UserAgent};
 pub use error::{Cause, ProviderError};
+pub use expo_push::ExpoPushSender;
 pub use key_sets::{JsonWebKey, KeySetSource, PublishedKeys};
 pub use metrics::ProviderMetrics;
 pub use smtp::{

@@ -17,7 +17,7 @@ use serde_json::error::Category;
 use thiserror::Error;
 use url::{Host, Url};
 
-use crate::bearer::BearerToken;
+use crate::bearer::{BearerToken, NotABearerToken};
 use crate::error::{Cause, Kind, ProviderError, error_of_status};
 use crate::metrics::{ProviderMetrics, Series};
 use crate::retry::{RandomJitter, Retry, retrying};
@@ -165,6 +165,18 @@ impl ProviderClient {
         bearer: &BearerToken,
         body: &impl Serialize,
     ) -> Result<T, ProviderError> {
+        self.post(url, bearer, body, json::<T>).await
+    }
+
+    /// Posts as `post_json` does, and reads the answer with `decode`: a body `decode` refuses
+    /// counts as an unexpected response, inside the attempt, as one `post_json` cannot read does.
+    pub(crate) async fn post<T>(
+        &self,
+        url: &Url,
+        bearer: &BearerToken,
+        body: &impl Serialize,
+        decode: impl Fn(&[u8]) -> Result<T, Cause>,
+    ) -> Result<T, ProviderError> {
         if !is_allowed_origin(url) {
             return Err(ProviderError::InsecureOrigin);
         }
@@ -179,7 +191,7 @@ impl ProviderClient {
                 .header(CONTENT_TYPE, json_type.clone())
                 .header(ACCEPT, json_type.clone())
                 .body(body.clone());
-            self.attempt(request, &json::<T>)
+            self.attempt(request, &decode)
         })
         .await
     }
@@ -272,6 +284,16 @@ pub enum BuildError {
     BaseUrl {
         /// The provider's name.
         provider: &'static str,
+    },
+    /// The access token the provider was given is not a bearer token. The sentence does not
+    /// quote it, nor does its source.
+    #[error("the access token of the provider `{provider}` is not a bearer token")]
+    AccessToken {
+        /// The provider's name.
+        provider: &'static str,
+        /// The rule the token breaks.
+        #[source]
+        source: NotABearerToken,
     },
     /// The client could not be built: its metrics, its TLS configuration or its HTTP client.
     #[error("the client of the provider `{provider}` could not be built")]

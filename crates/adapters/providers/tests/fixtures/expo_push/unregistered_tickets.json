@@ -1,0 +1,11 @@
+{
+  "data": [
+    {
+      "status": "error",
+      "message": "\"ExponentPushToken[test-device-1]\" is not a registered push notification recipient",
+      "details": {
+        "error": "DeviceNotRegistered"
+      }
+    }
+  ]
+}
