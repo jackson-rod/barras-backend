@@ -1,11 +1,13 @@
-//! `Settings`: a person's display currency, language, Home's period, tours seen and onboarding
-//! progress (BAR-96 spec §3.7; BAR-19 plan S6; BAR-97 spec §3.13).
+//! `Settings`: a person's display currency, language, Home's period, tours seen, onboarding
+//! progress and switches of the notifications (BAR-96 spec §3.7; BAR-19 plan S6; BAR-97 spec
+//! §3.13, §3.14).
 
 use barras_kernel::Currency;
 
 use super::currencies::DEFAULT_DISPLAY_CURRENCY;
 use super::home_period::HomePeriod;
 use super::language::Language;
+use super::notifications::Notifications;
 use super::progress::Progress;
 use super::tour::Tour;
 
@@ -18,6 +20,7 @@ pub struct Settings {
     /// In the order the tours were marked seen.
     pub tours_seen: Vec<Tour>,
     pub progress: Progress,
+    pub notifications: Notifications,
 }
 
 impl Settings {
@@ -29,6 +32,7 @@ impl Settings {
             home_period: None,
             tours_seen: Vec::new(),
             progress: Progress::not_started(),
+            notifications: Notifications::default(),
         }
     }
 
@@ -55,6 +59,7 @@ mod tests {
         assert_eq!(settings.home_period, None);
         assert!(settings.tours_seen.is_empty());
         assert_eq!(settings.progress, Progress::not_started());
+        assert_eq!(settings.notifications, Notifications::default());
     }
 
     #[test]

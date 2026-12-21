@@ -7,6 +7,7 @@ use time::OffsetDateTime;
 use crate::domain::errors::SettingsError;
 use crate::domain::home_period::HomePeriod;
 use crate::domain::language::Language;
+use crate::domain::notification_kind::NotificationKind;
 use crate::domain::settings::Settings;
 use crate::domain::tour::Tour;
 
@@ -51,4 +52,13 @@ pub trait SettingsStore: Send + Sync {
         tour: Tour,
         now: OffsetDateTime,
     ) -> Result<(), SettingsError>;
+
+    /// Stores the person's choice for `kind`, then answers their settings: two statements, since a
+    /// read in the upsert's statement would not see the row it writes.
+    async fn set_notification(
+        &self,
+        user: UserId,
+        kind: NotificationKind,
+        enabled: bool,
+    ) -> Result<Settings, SettingsError>;
 }

@@ -18,6 +18,7 @@ use barras_settings::application::{
 use barras_settings::domain::errors::SettingsError;
 use barras_settings::domain::home_period::HomePeriod;
 use barras_settings::domain::language::Language;
+use barras_settings::domain::notification_kind::NotificationKind;
 use barras_settings::domain::onboarding::Onboarding;
 use barras_settings::domain::progress::Progress;
 use barras_settings::domain::settings::Settings;
@@ -217,6 +218,15 @@ impl SettingsStore for Unwired {
         _tour: Tour,
         _now: OffsetDateTime,
     ) -> Result<(), SettingsError> {
+        Err(unavailable())
+    }
+
+    async fn set_notification(
+        &self,
+        _user: UserId,
+        _kind: NotificationKind,
+        _enabled: bool,
+    ) -> Result<Settings, SettingsError> {
         Err(unavailable())
     }
 }

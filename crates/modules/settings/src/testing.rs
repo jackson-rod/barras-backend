@@ -15,11 +15,13 @@ use time::OffsetDateTime;
 
 use crate::application::{
     CompleteOnboarding, GetOnboarding, GetSettings, MarkTourSeen, SaveName, SaveStep,
-    SetDisplayCurrency, SetHomePeriod, SetLanguage,
+    SetDisplayCurrency, SetHomePeriod, SetLanguage, SetNotification,
 };
 use crate::domain::errors::SettingsError;
 use crate::domain::home_period::HomePeriod;
 use crate::domain::language::Language;
+use crate::domain::notification_kind::NotificationKind;
+use crate::domain::notifications::Notifications;
 use crate::domain::onboarding::Onboarding;
 use crate::domain::progress::{self, Progress};
 use crate::domain::settings::Settings;
@@ -79,13 +81,14 @@ impl Row {
         }
     }
 
-    fn settings(&self) -> Settings {
+    fn settings(&self, notifications: Notifications) -> Settings {
         Settings {
             display_currency: self.onboarding.preferences.display_currency,
             language: self.language,
             home_period: self.home_period,
             tours_seen: self.tours_seen.clone(),
             progress: self.onboarding.progress,
+            notifications,
         }
     }
 
@@ -126,10 +129,13 @@ fn moved(progress: Progress, last_step: u8) -> Result<Progress, SettingsError> {
         .map_err(|error| SettingsError::Unavailable(Box::new(error)))
 }
 
-/// Onboarding and the settings, one row per person, as the table `user_settings` keeps them.
+/// Onboarding and the settings, one row per person, as the table `user_settings` keeps them, and
+/// the switches of the notifications apart, as `notification_preferences` keeps them: a switch
+/// makes no row of the settings.
 #[derive(Debug, Default)]
 pub struct FakeStore {
     rows: Mutex<HashMap<UserId, Row>>,
+    notifications: Mutex<HashMap<UserId, Notifications>>,
     pub outage: Outage,
 }
 
@@ -155,9 +161,23 @@ impl FakeStore {
     ) -> Result<Settings, SettingsError> {
         self.outage.check()?;
         let mut rows = lock(&self.rows);
-        let row = written(&mut rows, user, now);
-        change(row);
-        Ok(row.settings())
+        change(written(&mut rows, user, now));
+        Ok(self.settings(&rows, user))
+    }
+
+    /// The person's settings: their row's, or a new person's without one, with their switches.
+    fn settings(&self, rows: &HashMap<UserId, Row>, user: UserId) -> Settings {
+        let notifications = lock(&self.notifications)
+            .get(&user)
+            .cloned()
+            .unwrap_or_default();
+        match rows.get(&user) {
+            Some(row) => row.settings(notifications),
+            None => Settings {
+                notifications,
+                ..Settings::new_person()
+            },
+        }
     }
 }
 
@@ -221,10 +241,7 @@ impl OnboardingStore for FakeStore {
 impl SettingsStore for FakeStore {
     async fn read(&self, user: UserId) -> Result<Settings, SettingsError> {
         self.outage.check()?;
-        let rows = lock(&self.rows);
-        Ok(rows
-            .get(&user)
-            .map_or_else(Settings::new_person, Row::settings))
+        Ok(self.settings(&lock(&self.rows), user))
     }
 
     async fn set_display_currency(
@@ -272,6 +289,21 @@ impl SettingsStore for FakeStore {
             written(&mut rows, user, now).tours_seen.push(tour);
         }
         Ok(())
+    }
+
+    async fn set_notification(
+        &self,
+        user: UserId,
+        kind: NotificationKind,
+        enabled: bool,
+    ) -> Result<Settings, SettingsError> {
+        self.outage.check()?;
+        {
+            let mut notifications = lock(&self.notifications);
+            let switches = notifications.entry(user).or_default();
+            *switches = Notifications::from_choices(switches.choices().chain([(kind, enabled)]));
+        }
+        SettingsStore::read(self, user).await
     }
 }
 
@@ -381,6 +413,12 @@ impl Fakes {
         MarkTourSeen {
             settings: self.store.clone(),
             clock: self.clock.clone(),
+        }
+    }
+
+    pub fn set_notification(&self) -> SetNotification {
+        SetNotification {
+            settings: self.store.clone(),
         }
     }
 }

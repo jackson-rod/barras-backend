@@ -36,6 +36,14 @@ impl Notifications {
             .iter()
             .map(|&kind| (kind, self.enabled(kind)))
     }
+
+    /// The kinds whose switch the person moved, in the catalog's order, with their choice: what a
+    /// store keeps, so that the others still follow their defaults.
+    pub fn choices(&self) -> impl Iterator<Item = (NotificationKind, bool)> + '_ {
+        NotificationKind::ALL
+            .iter()
+            .filter_map(|kind| Some((*kind, *self.choices.get(kind)?)))
+    }
 }
 
 #[cfg(test)]
@@ -91,6 +99,26 @@ mod tests {
 
         assert!(chosen.enabled(PriceAlerts));
         assert_ne!(chosen, Notifications::default());
+    }
+
+    #[test]
+    fn the_choices_are_the_kinds_moved_alone_in_the_catalog_s_order() {
+        let notifications = Notifications::from_choices([(Goals, false), (PriceAlerts, true)]);
+
+        let choices: Vec<_> = notifications.choices().collect();
+
+        assert_eq!(choices, [(PriceAlerts, true), (Goals, false)]);
+        assert_eq!(Notifications::default().choices().count(), 0);
+    }
+
+    #[test]
+    fn the_choices_build_the_same_switches_again() {
+        let notifications = Notifications::from_choices([(News, true), (Trends, false)]);
+
+        assert_eq!(
+            Notifications::from_choices(notifications.choices()),
+            notifications
+        );
     }
 
     #[test]

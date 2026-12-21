@@ -1,7 +1,11 @@
-//! `SettingsStore` on `barras.user_settings`, on the primary pool. Each method is one statement:
-//! a write is an upsert, since a person's first write makes their row. A write binds the time it is
-//! handed, the kernel's `Clock` read by the use case, never the database's `now()`: the insert sets
-//! `created_at` and `updated_at` to it, and the conflict moves `updated_at` alone.
+//! `SettingsStore` on `barras.user_settings` and `barras.notification_preferences`, on the primary
+//! pool. Every method but `set_notification` is one statement, which answers the person's switches
+//! with their settings: a write of a setting is an upsert, since a person's first write makes their
+//! row. `set_notification` is two, the switch's upsert then `read`, since a read in the upsert's
+//! statement would not see the row it writes. A write of a setting binds the time it is handed, the
+//! kernel's `Clock` read by the use case, never the database's `now()`: the insert sets
+//! `created_at` and `updated_at` to it, and the conflict moves `updated_at` alone. A switch keeps no
+//! time.
 
 use async_trait::async_trait;
 use barras_kernel::fixed_code::{self, FixedCode};
@@ -9,6 +13,8 @@ use barras_kernel::{Currency, UserId};
 use barras_settings::domain::errors::SettingsError;
 use barras_settings::domain::home_period::HomePeriod;
 use barras_settings::domain::language::Language;
+use barras_settings::domain::notification_kind::NotificationKind;
+use barras_settings::domain::notifications::Notifications;
 use barras_settings::domain::progress::Progress;
 use barras_settings::domain::settings::Settings;
 use barras_settings::domain::tour::Tour;
@@ -19,10 +25,12 @@ use time::OffsetDateTime;
 use super::{StoreError, database};
 use crate::Pools;
 
-/// The table the repository holds, as its unreadable rows name it.
+/// The tables the repository holds, as their unreadable rows name them.
 const TABLE: &str = "user_settings";
+const PREFERENCES: &str = "notification_preferences";
 
-/// Each person's display currency, language, Home's period, tours seen and place in onboarding.
+/// Each person's display currency, language, Home's period, tours seen, place in onboarding and
+/// switches of the notifications.
 #[derive(Debug, Clone)]
 pub struct SettingsRepository {
     pool: PgPool,
@@ -39,18 +47,26 @@ impl SettingsRepository {
 #[async_trait]
 impl SettingsStore for SettingsRepository {
     async fn read(&self, user: UserId) -> Result<Settings, SettingsError> {
+        // One row for any person: the join leaves the settings null for one who has written none,
+        // and the two coalesces give such a person a new person's progress and tours.
         let row = sqlx::query_as!(
             SettingsRow,
-            "SELECT display_currency, language, home_period, onboarding_last_step,
-                    onboarding_completed_at, tours_seen
-             FROM barras.user_settings
-             WHERE user_id = $1",
+            "SELECT s.display_currency, s.language, s.home_period,
+                    COALESCE(s.onboarding_last_step, 0::smallint) AS \"onboarding_last_step!\",
+                    s.onboarding_completed_at,
+                    COALESCE(s.tours_seen, '{}') AS \"tours_seen!\",
+                    ARRAY(SELECT n.kind FROM barras.notification_preferences n
+                          WHERE n.user_id = p.user_id AND n.enabled) AS \"notifications_on!\",
+                    ARRAY(SELECT n.kind FROM barras.notification_preferences n
+                          WHERE n.user_id = p.user_id AND NOT n.enabled) AS \"notifications_off!\"
+             FROM (SELECT $1::uuid AS user_id) p
+             LEFT JOIN barras.user_settings s ON s.user_id = p.user_id",
             user.as_uuid(),
         )
-        .fetch_optional(&self.pool)
+        .fetch_one(&self.pool)
         .await
         .map_err(database)?;
-        row.map_or_else(|| Ok(Settings::new_person()), Settings::try_from)
+        Settings::try_from(row)
     }
 
     async fn set_display_currency(
@@ -67,7 +83,11 @@ impl SettingsStore for SettingsRepository {
              ON CONFLICT (user_id) DO UPDATE
              SET display_currency = excluded.display_currency, updated_at = excluded.updated_at
              RETURNING s.display_currency, s.language, s.home_period, s.onboarding_last_step,
-                       s.onboarding_completed_at, s.tours_seen",
+                       s.onboarding_completed_at, s.tours_seen,
+                       ARRAY(SELECT n.kind FROM barras.notification_preferences n
+                             WHERE n.user_id = s.user_id AND n.enabled) AS \"notifications_on!\",
+                       ARRAY(SELECT n.kind FROM barras.notification_preferences n
+                             WHERE n.user_id = s.user_id AND NOT n.enabled) AS \"notifications_off!\"",
             user.as_uuid(),
             currency.as_ref().map(Currency::as_str),
             now,
@@ -92,7 +112,11 @@ impl SettingsStore for SettingsRepository {
              ON CONFLICT (user_id) DO UPDATE
              SET language = excluded.language, updated_at = excluded.updated_at
              RETURNING s.display_currency, s.language, s.home_period, s.onboarding_last_step,
-                       s.onboarding_completed_at, s.tours_seen",
+                       s.onboarding_completed_at, s.tours_seen,
+                       ARRAY(SELECT n.kind FROM barras.notification_preferences n
+                             WHERE n.user_id = s.user_id AND n.enabled) AS \"notifications_on!\",
+                       ARRAY(SELECT n.kind FROM barras.notification_preferences n
+                             WHERE n.user_id = s.user_id AND NOT n.enabled) AS \"notifications_off!\"",
             user.as_uuid(),
             language.map(Language::code),
             now,
@@ -117,7 +141,11 @@ impl SettingsStore for SettingsRepository {
              ON CONFLICT (user_id) DO UPDATE
              SET home_period = excluded.home_period, updated_at = excluded.updated_at
              RETURNING s.display_currency, s.language, s.home_period, s.onboarding_last_step,
-                       s.onboarding_completed_at, s.tours_seen",
+                       s.onboarding_completed_at, s.tours_seen,
+                       ARRAY(SELECT n.kind FROM barras.notification_preferences n
+                             WHERE n.user_id = s.user_id AND n.enabled) AS \"notifications_on!\",
+                       ARRAY(SELECT n.kind FROM barras.notification_preferences n
+                             WHERE n.user_id = s.user_id AND NOT n.enabled) AS \"notifications_off!\"",
             user.as_uuid(),
             period.map(HomePeriod::code),
             now,
@@ -152,9 +180,30 @@ impl SettingsStore for SettingsRepository {
         .map_err(database)?;
         Ok(())
     }
+
+    async fn set_notification(
+        &self,
+        user: UserId,
+        kind: NotificationKind,
+        enabled: bool,
+    ) -> Result<Settings, SettingsError> {
+        sqlx::query!(
+            "INSERT INTO barras.notification_preferences (user_id, kind, enabled)
+             VALUES ($1, $2, $3)
+             ON CONFLICT (user_id, kind) DO UPDATE SET enabled = excluded.enabled",
+            user.as_uuid(),
+            kind.code(),
+            enabled,
+        )
+        .execute(&self.pool)
+        .await
+        .map_err(database)?;
+        self.read(user).await
+    }
 }
 
-/// A row of `barras.user_settings`, without its key and its times, which no setting holds.
+/// A row of `barras.user_settings`, without its key and its times, which no setting holds, with
+/// the kinds of `barras.notification_preferences` the person turned on and those they turned off.
 struct SettingsRow {
     display_currency: Option<String>,
     language: Option<String>,
@@ -162,11 +211,23 @@ struct SettingsRow {
     onboarding_last_step: i16,
     onboarding_completed_at: Option<OffsetDateTime>,
     tours_seen: Vec<String>,
+    notifications_on: Vec<String>,
+    notifications_off: Vec<String>,
 }
 
 impl From<Settings> for SettingsRow {
     fn from(settings: Settings) -> Self {
+        let kinds = |enabled: bool| {
+            settings
+                .notifications
+                .choices()
+                .filter(|(_, on)| *on == enabled)
+                .map(|(kind, _)| kind.code().to_owned())
+                .collect()
+        };
         Self {
+            notifications_on: kinds(true),
+            notifications_off: kinds(false),
             display_currency: settings
                 .display_currency
                 .map(|currency| currency.as_str().to_owned()),
@@ -220,8 +281,22 @@ impl TryFrom<SettingsRow> for Settings {
                 .map_err(|_| unreadable())?,
             progress: Progress::new(last_step, row.onboarding_completed_at)
                 .map_err(|_| unreadable())?,
+            notifications: notifications(&row.notifications_on, &row.notifications_off)?,
         })
     }
+}
+
+/// The switches a person moved, from the kinds they turned on and those they turned off. A code is
+/// read as the other columns' are, so a retired kind still reads.
+fn notifications(on: &[String], off: &[String]) -> Result<Notifications, SettingsError> {
+    let on = on.iter().map(|code| (code, true));
+    let off = off.iter().map(|code| (code, false));
+    let choices = on
+        .chain(off)
+        .map(|(code, enabled)| Ok((fixed_code::read::<NotificationKind>(code)?, enabled)))
+        .collect::<Result<Vec<_>, fixed_code::CodeError>>()
+        .map_err(|_| StoreError::Unreadable { table: PREFERENCES })?;
+    Ok(Notifications::from_choices(choices))
 }
 
 #[cfg(test)]
@@ -242,6 +317,23 @@ mod tests {
             home_period: Some(HomePeriod::ThirtyDays),
             tours_seen: vec![Tour::Markets, Tour::Home],
             progress: completed(),
+            notifications: Notifications::from_choices([
+                (NotificationKind::Goals, false),
+                (NotificationKind::Trends, true),
+                (NotificationKind::PriceAlerts, false),
+            ]),
+        }
+    }
+
+    fn unreadable(table: &str) -> impl Fn(fn(&mut SettingsRow)) {
+        move |breaks| {
+            let mut row = SettingsRow::from(every_setting());
+            breaks(&mut row);
+            let error = Settings::try_from(row).unwrap_err();
+            assert_eq!(error.code(), "SETTINGS_UNAVAILABLE");
+            let cause = std::error::Error::source(&error).map(ToString::to_string);
+            let expected = format!("a row of barras.{table} cannot be read");
+            assert_eq!(cause, Some(expected));
         }
     }
 
@@ -254,6 +346,8 @@ mod tests {
         assert_eq!(row.onboarding_last_step, 7);
         assert_eq!(row.onboarding_completed_at, completed().completed_at());
         assert_eq!(row.tours_seen, ["markets", "home"]);
+        assert_eq!(row.notifications_on, ["trends"]);
+        assert_eq!(row.notifications_off, ["price_alerts", "goals"]);
         assert_eq!(Settings::try_from(row).unwrap(), every_setting());
     }
 
@@ -271,6 +365,7 @@ mod tests {
         assert_eq!(row.onboarding_last_step, 0);
         assert_eq!(row.onboarding_completed_at, None);
         assert!(row.tours_seen.is_empty());
+        assert!(row.notifications_on.is_empty() && row.notifications_off.is_empty());
         assert_eq!(Settings::try_from(row).unwrap(), Settings::new_person());
     }
 
@@ -300,6 +395,14 @@ mod tests {
             },
             Settings {
                 progress: completed(),
+                ..new_person()
+            },
+            Settings {
+                notifications: Notifications::from_choices([(NotificationKind::News, false)]),
+                ..new_person()
+            },
+            Settings {
+                notifications: Notifications::from_choices([(NotificationKind::News, true)]),
                 ..new_person()
             },
         ];
@@ -335,16 +438,18 @@ mod tests {
             |row| row.onboarding_last_step = i16::MAX,
             |row| row.onboarding_last_step = 0,
         ];
-        for breaks in broken {
-            let mut row = SettingsRow::from(every_setting());
-            breaks(&mut row);
-            let error = Settings::try_from(row).unwrap_err();
-            assert_eq!(error.code(), "SETTINGS_UNAVAILABLE");
-            let cause = std::error::Error::source(&error).map(ToString::to_string);
-            assert_eq!(
-                cause.as_deref(),
-                Some("a row of barras.user_settings cannot be read")
-            );
-        }
+        broken.into_iter().for_each(unreadable("user_settings"));
+    }
+
+    #[test]
+    fn a_switch_whose_code_is_no_kind_is_an_unreadable_preference() {
+        let broken: [fn(&mut SettingsRow); 3] = [
+            |row| row.notifications_on.push("chat".to_owned()),
+            |row| row.notifications_off.push("News".to_owned()),
+            |row| row.notifications_on.push(String::new()),
+        ];
+        broken
+            .into_iter()
+            .for_each(unreadable("notification_preferences"));
     }
 }

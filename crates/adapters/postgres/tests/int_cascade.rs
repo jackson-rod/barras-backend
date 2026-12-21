@@ -110,6 +110,7 @@ async fn every_foreign_key_into_a_persons_rows_cascades_and_has_its_index() {
         "barras.investments",
         "barras.investment_movements",
         "barras.capital_snapshots",
+        "barras.notification_preferences",
     ];
     let unreached: Vec<&str> = known
         .into_iter()

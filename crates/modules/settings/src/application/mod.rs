@@ -11,6 +11,7 @@ mod save_step;
 mod set_display_currency;
 mod set_home_period;
 mod set_language;
+mod set_notification;
 
 pub use complete_onboarding::CompleteOnboarding;
 pub use get_onboarding::GetOnboarding;
@@ -22,6 +23,7 @@ pub use save_step::{SaveStep, SaveStepInput};
 pub use set_display_currency::{SetDisplayCurrency, SetDisplayCurrencyInput};
 pub use set_home_period::{SetHomePeriod, SetHomePeriodInput};
 pub use set_language::{SetLanguage, SetLanguageInput};
+pub use set_notification::{SetNotification, SetNotificationInput};
 
 #[cfg(test)]
 pub(crate) mod tests {
