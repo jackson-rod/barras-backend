@@ -247,8 +247,8 @@ async fn reset_rebuilds_the_database_with_only_the_migrations_and_the_seeds() {
         container.psql(tables),
         "barras.account_deletions,barras.accounts,barras.capital_snapshots,\
          barras.consent_versions,barras.currencies,barras.demo,barras.financial_profiles,\
-         barras.fx_rates,barras.ingest_runs,barras.investment_movements,barras.investments,\
-         barras.passkeys,barras.permissions,barras.refresh_tokens,barras.retained_consents,\
+         barras.fx_rates,barras.ingest_runs,barras.instrument_aliases,barras.instruments,\
+         barras.investment_movements,barras.investments,barras.passkeys,barras.permissions,barras.refresh_tokens,barras.retained_consents,\
          barras.role_permissions,barras.roles,\
          barras.sessions,barras.user_consents,barras.user_identities,barras.user_settings,\
          barras.users,public._sqlx_migrations"

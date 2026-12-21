@@ -408,6 +408,7 @@ dependencies = [
  "barras-identity",
  "barras-indicators",
  "barras-kernel",
+ "barras-markets",
  "barras-settings",
  "barras-testkit",
  "log",
