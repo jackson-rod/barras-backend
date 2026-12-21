@@ -122,10 +122,18 @@ tofu -chdir=infra/staging apply
   tofu -chdir=infra/staging output -raw alb_dns_name
   ```
 
+- The apply makes the retention key, the secret `barras-staging/retention-key`, once. It never changes: the consents kept of each account deleted are found by their address's digest under it, so a new key, or a lost one, leaves every one of them matching no one. No apply may replace it (`prevent_destroy`). Keep a copy apart from the database's backups, in a password manager, so that a restored database comes back with its key:
+
+  ```sh
+  aws secretsmanager get-secret-value --secret-id barras-staging/retention-key \
+    --query SecretString --output text
+  ```
+
 ### 5. The roles task, then the migrate task
 
 1. The roles task makes `barras_owner`, `barras_api` and `barras_ingest`, and hands the database to `barras_owner`.
 2. The migrate task then applies every migration, as `barras_owner`.
+3. The roles task runs once more. Its first run came before the tables, so only this one takes from `barras_ingest` its rights on `barras.refresh_tokens` and `barras.passkeys`, which no job reads.
 
 Each one runs once in the one-off tasks' network, and must exit 0:
 
@@ -140,10 +148,11 @@ run_once() {
 }
 run_once barras-staging-roles
 run_once barras-staging-migrate
+run_once barras-staging-roles
 ```
 
 - Each prints its exit code first. Their logs are in `/ecs/barras-staging-roles` and `/ecs/barras-staging-migrate`, for example `aws logs tail /ecs/barras-staging-migrate`.
-- Run the roles task again whenever `staging/sql/roles.sql` changes, after the apply that carries the change.
+- Run the roles task again whenever `staging/sql/roles.sql` changes, after the apply that carries the change, and once the deploy's migrate has made any table the change names: the script revokes nothing on a table that does not exist yet.
 - Only the owner can run it: the deploy role cannot pass its execution role.
 - Its `ALTER ROLE … PASSWORD` statements carry each password as written, and Postgres logs a statement that fails, whole. So when the roles task fails, replace the three passwords before running it again: `tofu -chdir=infra/staging apply -replace='module.secrets.random_password.role["api"]'`, and the same for `ingest` and `owner`; then run the roles task, then the rollback (below) to the commit staging runs, so that the services start with the new ones. Never raise `log_statement` in the parameter group: it would log them on success too.
 

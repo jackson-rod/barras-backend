@@ -3,8 +3,10 @@
 //! machine, and the test's own thread.
 
 use std::borrow::Cow;
+use std::io::Write;
 use std::net::SocketAddr;
-use std::process::Command;
+use std::process::{Command, Stdio};
+use std::thread;
 
 use testcontainers::core::{ContainerPort, WaitFor};
 use testcontainers::runners::AsyncRunner;
@@ -230,6 +232,55 @@ impl PostgresContainer {
             .unwrap_or_else(|error| {
                 panic!("psql {sql} printed something that is not UTF-8: {error}")
             })
+            .trim()
+            .to_owned()
+    }
+
+    /// What `psql`, run inside the container as its user on the database `barras`, prints for
+    /// `script`, which it reads on its standard input, as the roles task of `infra/staging` hands
+    /// it `roles.sql`: its rows, without headers or alignment, trimmed. Each of `env` reaches
+    /// psql's environment by its name alone, its value never on a command line, as the task's
+    /// passwords reach it: `\getenv` reads them there, and `--command` runs no `\getenv`. psql
+    /// stops at the first error, and the test fails when it does.
+    pub fn psql_script(&self, script: &str, env: &[(&str, &str)]) -> String {
+        let mut command = Command::new("docker");
+        command.args(["exec", "--interactive"]);
+        for &(name, value) in env {
+            // `--env NAME` without a value takes it from the environment of docker's client.
+            command.env(name, value).args(["--env", name]);
+        }
+        let mut psql = command
+            .args([self.id(), "psql"])
+            .args([format!("--username={USER}"), format!("--dbname={DATABASE}")])
+            .args(["--no-psqlrc", "--quiet", "--tuples-only", "--no-align"])
+            .args(["--set", "ON_ERROR_STOP=on"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap_or_else(|error| panic!("cannot run psql in the container: {error}"));
+        let mut input = psql
+            .stdin
+            .take()
+            .unwrap_or_else(|| panic!("psql has no standard input"));
+        // Written from a thread of its own, so that psql's output, read meanwhile, never fills
+        // its pipe and leaves both waiting; dropped at the end, which psql reads as the end.
+        let script = script.to_owned();
+        let writer = thread::spawn(move || input.write_all(script.as_bytes()));
+        let output = psql
+            .wait_with_output()
+            .unwrap_or_else(|error| panic!("psql did not end: {error}"));
+        writer
+            .join()
+            .unwrap_or_else(|_| panic!("the script's writer panicked"))
+            .unwrap_or_else(|error| panic!("cannot hand psql the script: {error}"));
+        assert!(
+            output.status.success(),
+            "psql of a script: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        String::from_utf8(output.stdout)
+            .unwrap_or_else(|error| panic!("psql printed something that is not UTF-8: {error}"))
             .trim()
             .to_owned()
     }

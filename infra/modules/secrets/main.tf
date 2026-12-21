@@ -56,6 +56,7 @@ locals {
     valkey-url          = var.valkey_url
     access-token-keys   = local.access_token_keys
     hmac-key            = random_bytes.hmac.base64
+    retention-key       = random_bytes.retention.base64
     smtp-url            = var.smtp_url
     role-passwords = jsonencode({
       for key, role in local.roles : role => random_password.role[key].result
@@ -74,6 +75,18 @@ resource "tls_private_key" "access_token" {
 # The key of the HMACs of the email addresses and the codes (BAR-14 spec §3.2).
 resource "random_bytes" "hmac" {
   length = 32
+}
+
+# The key of the digests of the addresses whose consents are kept after their account is deleted
+# (BAR-112 plan S9). It never changes: a new one would leave every digest kept matching no one. So
+# no apply may replace it, and infra/README.md has the owner keep a copy apart from the database's
+# backups.
+resource "random_bytes" "retention" {
+  length = 32
+
+  lifecycle {
+    prevent_destroy = true
+  }
 }
 
 # Letters and digits alone, so that a URL carries them unescaped.

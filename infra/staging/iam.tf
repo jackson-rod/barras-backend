@@ -59,6 +59,7 @@ data "aws_iam_policy_document" "execution_secrets" {
       module.secrets.arns["valkey-url"],
       module.secrets.arns["access-token-keys"],
       module.secrets.arns["hmac-key"],
+      module.secrets.arns["retention-key"],
       module.secrets.arns["smtp-url"],
     ]
   }
