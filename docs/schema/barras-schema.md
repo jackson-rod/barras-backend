@@ -143,7 +143,7 @@ Income and expense records. Columns are defined in this module's spec.
 
 ### investments
 
-A person's investment: its name, its class (`crypto`, `stocks` or `bank`), its institution, its currency, fixed, and the three figures its movements give it, recomputed with each: the quantity, the last price, and the value, the quantity times the last price, rounded to the cent. Archived when its quantity is 0. An index on `user_id`, of every row, the archived ones included, serves the cascade that deletes a person (BAR-112 plan S14).
+A person's investment: its name, its class (`crypto`, `stocks` or `bank`), its institution, its currency, fixed, and the three figures its movements give it, recomputed with each: the quantity, the last price, and the value, the quantity times the last price, rounded to the cent. It may be linked to an instrument of markets' catalog, with no foreign key; a linked one is worth its quantity at the instrument's quote in force when read, its stored value otherwise ([ADR-0049](../adr/0049-an-investment-valued-at-its-market-price.md), Proposed). Archived when its quantity is 0. An index on `user_id`, of every row, the archived ones included, serves the cascade that deletes a person (BAR-112 plan S14).
 
 ### investment_movements
 
@@ -175,33 +175,35 @@ Contributions to goals, each linked to the account that holds the money. Columns
 
 ## markets
 
+The [BAR-32 spec](../specs/BAR-32-markets-news-and-indicators.md) §3.21 settles these tables, but `watchlists` and `watchlist_items`, which wait for BAR-57. Their rows are reference or ingested data, of no person, but `favorites`. Prices, volumes and percents are `numeric(38,18)`, never a float; no table has a foreign key to another module's ([ADR-0003](../adr/0003-hexagonal-layers-enforced-by-crates.md)).
+
 ### instruments
 
-The curated catalog of instruments. Columns are defined in this module's spec.
+The curated catalog: each instrument's symbol, unique, such as `BTC-USD`; its name; its class, `crypto` or `stocks`, which a CHECK holds; its currency, one the currency list holds; its source and its symbol there, unique together; the onboarding code that names it, when one does; and the times it was listed and delisted. An instrument is never deleted, only delisted, so every link to it stays valid.
 
 ### instrument_aliases
 
-Aliases used to match news headlines to instruments. Columns are defined in this module's spec.
+The words that tag a headline with an instrument, such as `bitcoin` for `BTC-USD`, curated with the catalog and matched as whole words. Keyed by instrument and alias, with an index on the alias.
 
 ### market_bars
 
-Price bars, partitioned by month. Columns are defined in this module's spec.
+Price bars: an instrument's open, high, low, close and volume over an interval, `1m`, `1h` or `1d`, which a CHECK holds, from its start; a `1d` bar starts at Bogotá's midnight. Keyed by instrument, interval and start, which the upserts of the feed and of the job `market_bars` are keyed by. Not partitioned: `prune_market_bars` deletes the 1-minute bars after 30 days and the hourly ones after two years; the daily ones are kept.
 
 ### quotes_latest
 
-The latest quote of each instrument. Columns are defined in this module's spec.
+The latest quote of each instrument: its price, its change, high and low over 24 hours, its volumes in the base and in the currency, and the time the source gave it, written by the feed every 5 seconds for the instruments that changed. One row per instrument, its key.
 
 ### trends
 
-Current trend scores. Columns are defined in this module's spec.
+The current trend scores: one row per instrument scored, with its score from 0 to 100, its rank, unique, its reasons and the time of the run, replaced whole by each run of `trend_scores`.
 
 ### trend_history
 
-Trend history. Columns are defined in this module's spec.
+Each hour's rank and score of each instrument scored, keyed by instrument and hour, kept 400 days.
 
 ### favorites
 
-The instruments a user favourites. Columns are defined in this module's spec.
+The instruments a person starred, at most 50, with the time each was starred. Keyed by person and instrument, with an index on the person and that time; its rows go with the person, by cascade.
 
 ### watchlists
 
@@ -213,27 +215,25 @@ The instruments in each watchlist. Columns are defined in this module's spec.
 
 ## news
 
-### news_sources
+The [BAR-32 spec](../specs/BAR-32-markets-news-and-indicators.md) §3.21 settles these tables. Barras keeps a headline, never an article's text ([ADR-0021](../adr/0021-news-headline-and-link.md)), and its one source needs no table; a second one adds it.
 
-The news sources. Columns are defined in this module's spec.
+### headlines
 
-### news_articles
+A headline: its source, its title, its link, unique, its section, the first segment of the link's path, when it has one, the time it was published and the time it was fetched. An index on the time published and the id serves the newest first.
 
-Headlines with link, date and section; no body. Columns are defined in this module's spec.
+### headline_instruments
 
-### news_article_instruments
-
-Links between news articles and instruments. Columns are defined in this module's spec.
+The instruments a headline is tagged with, by the aliases, keyed by headline and instrument, with an index on the instrument and the headline. The instrument is markets', with no foreign key.
 
 ## indicators
 
 ### indicator_series
 
-Official figure series. Columns are defined in this module's spec.
+The series of official figures, each by its code, with its unit and its source: inflation and unemployment, DANE's, read through the OECD ([BAR-32 spec](../specs/BAR-32-markets-news-and-indicators.md) §3.13, §3.21).
 
 ### indicator_observations
 
-Observations of each series. Columns are defined in this module's spec.
+The months of each series: the series' code, the month, as its first day, its value in `numeric(12,4)`, and the time it was fetched. Keyed by series and month, which the job's upsert is keyed by.
 
 ### fx_rates
 
@@ -241,7 +241,7 @@ The pesos one unit of a currency other than COP is worth on a Bogotá day, with 
 
 ### bank_rates
 
-Published CDT and savings rates per bank. Columns are defined in this module's spec.
+The CDT rates each bank publishes through the Superintendencia Financiera: the institution, one of the kernel's institution list; the product; the term, in days when it has one, and as published; the rate, a percent in `numeric(8,4)`; and the day of the cut. Keyed by institution, product, term and day ([BAR-32 spec](../specs/BAR-32-markets-news-and-indicators.md) §3.13, §3.21).
 
 ## assistant
 

@@ -1,6 +1,6 @@
 # ADR-0020: Market data sources
 
-Status: Accepted
+Status: Superseded by ADR-0050
 Date: 2026-11-15
 
 ## Context

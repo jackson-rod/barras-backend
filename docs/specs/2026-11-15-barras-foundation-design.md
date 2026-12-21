@@ -67,8 +67,8 @@ Barras is a mobile app for people in Colombia who invest. It shows their money a
 | Regulation | Generic trend lists marked "informativo, no constituye asesoría" are defensible. Suggestions personalised from the user's own finances are not. A lawyer reviews this before launch. Personal data falls under Ley 1581 of 2012, whose Art. 9 requires the person's prior and informed authorisation (ADR-0038). |
 | News | El Espectador: headline and link only. The only live feed is `https://www.elespectador.com/arc/outboundfeeds/discover/category/economia/`. |
 | Colombian stocks | End-of-day prices only until a licence is bought. Vendors that cover the exchange give end-of-day data; the one found with display rights lists about USD 1,099 per month. Yahoo has no redistribution right and is not used. |
-| Crypto | Binance public websocket (`wss://data-stream.binance.vision`, no key) and Buda (COP pairs: BTC, ETH, SOL, USDC, USDT, LTC, BCH). Their terms for showing data in a commercial app are *unverified*. |
-| Official figures | TRM: free daily API on datos.gov.co (dataset `32sa-8pi3`, CC BY-SA 4.0). DANE: no API; monthly XLSX files, cited as "Fuente: DANE"; OECD SDMX is the fallback. Bank CDT and savings rates per entity: datos.gov.co dataset `axk9-g2nh`, daily. |
+| Crypto | Binance public websocket (`wss://data-stream.binance.vision`, no key) and Buda (COP pairs: BTC, ETH, SOL, USDC, USDT, LTC, BCH). Their terms for showing data in a commercial app are *unverified*. The BAR-32 spec changes this row: Binance alone, its USDT pairs priced as dollars; Buda waits, its peso books thin and its public API documenting no bars (§3.1). |
+| Official figures | TRM: free daily API on datos.gov.co (dataset `32sa-8pi3`, CC BY-SA 4.0). DANE: no API; monthly XLSX files, cited as "Fuente: DANE"; OECD SDMX is the fallback. Bank CDT and savings rates per entity: datos.gov.co dataset `axk9-g2nh`, daily. The BAR-32 spec changes this row: DANE's figures come from the OECD's SDMX API, cited "Fuente: DANE, vía OCDE"; the bank rates are the CDT rates, and savings rates join only if the dataset carries them per entity (§3.1, §3.13). |
 | Developer machine | Node 24, Postgres 18 and Docker are installed. Rust, bun and pnpm are not. |
 | Repositories | Both exist on GitHub with only `LICENSE` and `README.md` on `main`. |
 
@@ -151,7 +151,7 @@ app ⇄ barras-api ⇄ Postgres 18 (schema `barras`)
 
 - **Valkey 9**, the BSD-licensed fork of Redis, takes the place of the Redis 8 this design first named (ADR-0032).
 - **`barras-api`:** axum. HTTP under `/api/v1` and the websocket gateway in one process. Stateless, so it scales horizontally.
-- **`barras-ingest`:** long-lived feed connections and scheduled jobs. Each job runs on one instance at a time under its own Postgres advisory lock, and records each run in `ingest_runs`.
+- **`barras-ingest`:** long-lived feed connections and scheduled jobs. Each job runs on one instance at a time under its own Postgres advisory lock, and records each run in `ingest_runs`. The BAR-32 spec changes the sources the diagram names: Binance, El Espectador, datos.gov.co, open.er-api.com, the OECD and the equities vendor; Buda waits (§3.1).
 - The chatbot runs inside `barras-api` and reaches the language model through a port. **Call:** the default adapter is Anthropic's Claude API; the model is chosen in the assistant spec.
 
 ### 6.2 Workspace layout
@@ -274,12 +274,12 @@ Each outbound adapter has an explicit timeout, retries with backoff and jitter, 
 
 | Job in `barras-ingest` | Source | Frequency |
 | --- | --- | --- |
-| Crypto ticks and 1-minute bars | Binance and Buda websockets | live |
+| Crypto ticks and 1-minute bars | Binance and Buda websockets | live. The BAR-32 spec changes this row: Binance's websocket alone, and its REST API fills the gaps (§3.5, §3.6) |
 | Colombian stocks | vendor chosen in the licensing spike (F-10) | daily, end of day |
 | News headlines | El Espectador feed; stores title, link, date, section; never the body | every 5 minutes |
 | News tagging | matches headlines to instruments by alias | with each news run |
 | TRM and other currency rates | datos.gov.co; `open.er-api.com` for other pairs | daily |
-| DANE figures | monthly XLSX; OECD SDMX fallback | monthly |
+| DANE figures | monthly XLSX; OECD SDMX fallback | monthly. The BAR-32 spec changes this row: the OECD's SDMX API alone, daily (§3.13) |
 | Bank rates | datos.gov.co `axk9-g2nh` | daily |
 | Trend scores | computed from price change, volume and news mentions | every minute |
 
@@ -308,7 +308,7 @@ Starting budgets. **Call**; the first load test tunes them through an ADR.
 Sizing for launch (**Call**; orders of magnitude, refined in the markets spec):
 
 - **Users:** 10,000 registered and 1,000 concurrent websocket connections. The load test checks the budgets at 200 requests per second on the dashboard. One API node must hold 10,000 connections.
-- **Instruments:** a curated catalog, not everything an exchange lists. About 50 crypto instruments (the largest Binance USDT pairs plus Buda's COP pairs) and the Colombian listings (about 57).
+- **Instruments:** a curated catalog, not everything an exchange lists. About 50 crypto instruments (the largest Binance USDT pairs plus Buda's COP pairs) and the Colombian listings (about 57). The BAR-32 spec changes this line: at most 50 of Binance's USDT pairs, and no pair of Buda's while Buda waits (§3.1, §3.3).
 - **History kept:** 1-minute bars for 30 days, hourly bars for 2 years, daily bars without limit. Back-filled from the source where the source allows it.
 
 ### 6.13 Logging, health, configuration
@@ -415,8 +415,8 @@ A starting point, built from the owner's table list. Each module's spec refines 
 | capital | `banks`, `exchanges`, `accounts` (where money is held), `categories`, `transactions` (income and expense), `investments`, `investment_movements`, `capital_snapshots` (one row per user per day, total and per class, written by a daily job), `receipts`. The BAR-22 spec changes this row: no `banks` or `exchanges`, and a snapshot is a row per class and currency (§3.9, §3.20) |
 | budgets | `budgets` (per category and period; spending is computed from `transactions`) |
 | goals | `goals`, `goal_contributions` (each linked to the account that holds the money) |
-| markets | `instruments`, `instrument_aliases`, `market_bars` (partitioned by month), `quotes_latest`, `trends`, `trend_history`, `favorites`, `watchlists`, `watchlist_items` |
-| news | `news_sources`, `news_articles` (no body), `news_article_instruments` |
+| markets | `instruments`, `instrument_aliases`, `market_bars` (partitioned by month), `quotes_latest`, `trends`, `trend_history`, `favorites`, `watchlists`, `watchlist_items`. The BAR-32 spec changes this row: `market_bars` is not partitioned, and a daily job prunes it (§3.6, §3.21) |
+| news | `news_sources`, `news_articles` (no body), `news_article_instruments`. The BAR-32 spec changes this row: `headlines` and `headline_instruments`, with no table of sources (§3.10, §3.21) |
 | indicators | `indicator_series`, `indicator_observations`, `fx_rates`, `bank_rates` |
 | assistant | `assistant_conversations`, `assistant_messages` |
 | operations | `ingest_runs` |
@@ -589,7 +589,7 @@ Notes on the order (**Calls**):
 
 1. No licensed news feed exists; El Espectador may refuse permission for more than headline and link.
 2. Intraday Colombian stock prices need an exchange licence of unknown cost.
-3. Whether Binance and Buda allow their data to be shown in a commercial app is unverified.
-4. DANE publishes files, not an API; the adapter breaks when the file layout changes.
+3. Whether Binance and Buda allow their data to be shown in a commercial app is unverified. The BAR-32 spec changes this line: Buda waits; Binance's terms read as non-commercial use and El Espectador's ask for written authorization, which the owner settles, and `INGEST_SOURCES` turns a source off without a release (§3.1, §9, §11).
+4. DANE publishes files, not an API; the adapter breaks when the file layout changes. The BAR-32 spec changes this line: the figures come from the OECD's API, not DANE's files (§3.13).
 5. Suggestions or chatbot answers that drift toward personal advice become a regulated activity.
 6. Tooling edges: Expo pins TypeScript 6 while the typecheck uses TypeScript 7; jsonwebtoken 12 and sqlx 0.9 are recent releases; the Skia package used by chart libraries may not match the one Expo bundles.
