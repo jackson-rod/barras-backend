@@ -19,12 +19,17 @@ pub enum SettingsError {
     /// Postgres did not answer, or the identity use case behind the name was unavailable.
     #[error("the settings store is unavailable")]
     Unavailable(#[source] Cause),
+    /// The push service could not be reached, or refused the request whole. No route answers
+    /// it; the command `notify` prints it.
+    #[error("the push service is unavailable")]
+    PushUnavailable(#[source] Cause),
 }
 
 // The codes as constants too, for the routes that list them.
 impl SettingsError {
     pub const NAME_REQUIRED: &'static str = "ONBOARDING_NAME_REQUIRED";
     pub const UNAVAILABLE: &'static str = "SETTINGS_UNAVAILABLE";
+    pub const PUSH_UNAVAILABLE: &'static str = "PUSH_UNAVAILABLE";
 }
 
 impl AppError for SettingsError {
@@ -32,13 +37,14 @@ impl AppError for SettingsError {
         match self {
             Self::NameRequired => Self::NAME_REQUIRED,
             Self::Unavailable(_) => Self::UNAVAILABLE,
+            Self::PushUnavailable(_) => Self::PUSH_UNAVAILABLE,
         }
     }
 
     fn kind(&self) -> ErrorKind {
         match self {
             Self::NameRequired => ErrorKind::Conflict,
-            Self::Unavailable(_) => ErrorKind::Unavailable,
+            Self::Unavailable(_) | Self::PushUnavailable(_) => ErrorKind::Unavailable,
         }
     }
 }
@@ -47,7 +53,7 @@ impl AppError for SettingsError {
 mod tests {
     use super::*;
 
-    fn every_error() -> [(SettingsError, &'static str, ErrorKind); 2] {
+    fn every_error() -> [(SettingsError, &'static str, ErrorKind); 3] {
         [
             (
                 SettingsError::NameRequired,
@@ -57,6 +63,11 @@ mod tests {
             (
                 SettingsError::Unavailable("postgres did not answer".into()),
                 "SETTINGS_UNAVAILABLE",
+                ErrorKind::Unavailable,
+            ),
+            (
+                SettingsError::PushUnavailable("the push service did not answer".into()),
+                "PUSH_UNAVAILABLE",
                 ErrorKind::Unavailable,
             ),
         ]
@@ -72,9 +83,16 @@ mod tests {
 
     #[test]
     fn a_failure_keeps_its_cause_as_its_source_and_out_of_its_message() {
-        let error = SettingsError::Unavailable("postgres did not answer".into());
-        assert!(!error.to_string().contains("did not answer"));
-        let source = error.source().map(ToString::to_string);
-        assert!(source.is_some_and(|text| text.ends_with("did not answer")));
+        for error in [
+            SettingsError::Unavailable("postgres did not answer".into()),
+            SettingsError::PushUnavailable("the push service did not answer".into()),
+        ] {
+            assert!(!error.to_string().contains("did not answer"), "{error}");
+            let source = error.source().map(ToString::to_string);
+            assert!(
+                source.is_some_and(|text| text.ends_with("did not answer")),
+                "{error}"
+            );
+        }
     }
 }
