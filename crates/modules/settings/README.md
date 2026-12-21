@@ -5,7 +5,7 @@ The module `barras-settings`: a person's onboarding and the settings of the menu
 phone number, which identity keeps, then the preferences, the institutions, the income, the fixed
 expenses, the budget plan and the goals, each answered or skipped. The menu sets the display
 currency, the language, Home's period, the first-visit tours seen and the switch of each kind of
-push notification.
+push notification; the app keeps the push token of each session (BAR-97 spec §3.15; BAR-31 plan).
 
 ## Routes
 
@@ -34,18 +34,24 @@ feature.
 | `PUT /api/v1/settings/home-period` | `settings:write` | `SetHomePeriod` | `PERMISSION_DENIED`, `SETTINGS_UNAVAILABLE`, `TOKEN_EXPIRED`, `UNAUTHENTICATED`, `VALIDATION_FAILED` |
 | `PUT /api/v1/settings/notifications` | `settings:write` | `SetNotification` | `PERMISSION_DENIED`, `SETTINGS_UNAVAILABLE`, `TOKEN_EXPIRED`, `UNAUTHENTICATED`, `VALIDATION_FAILED` |
 | `POST /api/v1/settings/tours-seen` | `settings:write` | `MarkTourSeen` | `PERMISSION_DENIED`, `SETTINGS_UNAVAILABLE`, `TOKEN_EXPIRED`, `UNAUTHENTICATED`, `VALIDATION_FAILED` |
+| `PUT /api/v1/settings/push-token` | `settings:write` | `KeepPushToken` | `PERMISSION_DENIED`, `SETTINGS_UNAVAILABLE`, `TOKEN_EXPIRED`, `UNAUTHENTICATED`, `VALIDATION_FAILED` |
+| `DELETE /api/v1/settings/push-token` | `settings:write` | `ForgetPushToken` | `PERMISSION_DENIED`, `SETTINGS_UNAVAILABLE`, `TOKEN_EXPIRED`, `UNAUTHENTICATED` |
 | `GET /api/v1/options` | `settings:read` | `ListOptions` | `PERMISSION_DENIED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED` |
 
-`barras-api` wires the ports in `apps/api/src/settings.rs`: the Postgres adapter's two
-repositories, and `AccountDetails` bridged to identity's `SetAccountDetails`. Its `offline()`
+The two push token routes take the session from the accepted token too, and answer `data: null`:
+the answer never quotes the token.
+
+`barras-api` wires the ports in `apps/api/src/settings.rs`: the Postgres adapter's three
+repositories, the device tokens' on identity's `SessionLifetimes::STANDARD`, and `AccountDetails`
+bridged to identity's `SetAccountDetails`. Its `offline()`
 answers `SETTINGS_UNAVAILABLE` on every route but `GET /api/v1/options`, which reads no store
 (BAR-19 plan S13).
 
 ## Use cases
 
 Each holds its ports as public fields and has one `execute`. Every failure of a store or of the
-account is `SETTINGS_UNAVAILABLE`. Each one that writes, but `SetNotification`, also holds the
-kernel's `Clock`, reads it once and hands the time to the store.
+account is `SETTINGS_UNAVAILABLE`. Each one that writes, but `SetNotification` and
+`ForgetPushToken`, also holds the kernel's `Clock`, reads it once and hands the time to the store.
 
 - `GetOnboarding`: the progress and the answers of steps 2 to 7, `None` where not answered; step
   2's display currency as stored.
@@ -66,6 +72,11 @@ kernel's `Clock`, reads it once and hands the time to the store.
 - `MarkTourSeen`: adds a tour to those seen, after the others, and keeps a tour seen already once.
 - `SetNotification`: turns one kind of notification on or off, and answers the settings. It holds
   no clock: a switch keeps no time.
+- `KeepPushToken`: keeps the push token of the session that asks, replacing the one it had and
+  moving it from any other session that held it, the same phone signed in again. A session that is
+  gone writes nothing and is no failure.
+- `ForgetPushToken`: removes the push token of the session that asks; a session that holds none
+  answers the same. It holds no clock.
 - `ListOptions`: the catalogs and the currencies, each in its order, without the retired codes,
   and the default display currency. It takes no port and cannot fail.
 
@@ -85,14 +96,22 @@ kernel's `Clock`, reads it once and hands the time to the store.
 - Every write of the two stores but `set_notification` takes `now`, the time of its use case's
   `Clock`: a person's first write makes their row at it, and a write that changes the row records
   it as the last change. A tour marked again changes nothing, its time included.
+- `DeviceTokenStore`: at most one token per session, and a token held by one session at a time.
+  `keep`, in one transaction, deletes the token's row of any other session, then upserts the
+  session's, at `now`, writing nothing for a session that is gone or not the person's; `forget`
+  removes the session's; `targets`, in one query, the person's choice for a kind, their language
+  and the tokens of their sessions live at `now`; `forget_tokens` deletes, in one statement, the
+  tokens the push service no longer knows; `prune` deletes those of sessions no longer live. A
+  token is never read back but to send to it, and never logged or quoted in an error.
 - `AccountDetails`: `set`, the name and the phone number, which identity keeps; the composition
   root bridges it to identity's `SetAccountDetails`, and turns any identity error into
   `SETTINGS_UNAVAILABLE`.
 
-The fakes of the three, in memory and each able to fail, are in `src/testing.rs`, behind the
+The fakes of the four, in memory and each able to fail, are in `src/testing.rs`, behind the
 `testing` feature: `FakeStore`, the two stores on one row per person, which moves the progress
 with `advance` and `complete` as the adapter does and keeps the times its writes were given,
-which `times` answers; `FakeAccountDetails`; and `Fakes`, which builds the use cases on them and
+which `times` answers; `FakeAccountDetails`; `FakeDeviceTokens`, whose `kept` answers a session's
+token; and `Fakes`, which builds the use cases on them and
 on a `FixedClock` at the Unix epoch.
 
 ## Domain
@@ -136,9 +155,12 @@ with no code, naming the rule broken and never the input: `CodeError`, `NotListe
 
 ## Tables
 
-It owns four ([schema](../../../docs/schema/barras-schema.md#settings)). The Postgres adapter's
-`SettingsRepository` and `OnboardingRepository` reach all but `barras.currencies`, on the primary
-pool.
+It owns five ([schema](../../../docs/schema/barras-schema.md#settings)). The Postgres adapter's
+`SettingsRepository` and `OnboardingRepository` reach all but `barras.currencies` and
+`barras.device_tokens`; `DeviceTokenRepository` writes `barras.device_tokens` and reads, for a
+notification's targets, `barras.notification_preferences`, `barras.user_settings` and identity's
+`barras.sessions`, which say whose sessions are live, on the read pool; every other query runs on
+the primary pool.
 
 - `barras.user_settings`: one row per person, made by their first write: the display currency,
   the language, Home's period, onboarding's progress and the tours seen.
@@ -148,6 +170,8 @@ pool.
 - `barras.notification_preferences`: one row per switch a person moved, keyed by the person and
   the kind, with whether it is on; a kind without a row follows its default, which lives in code.
   It keeps no time.
+- `barras.device_tokens`: the push token of each session, at most one: the session, which takes
+  it along when it is deleted, the person, the token, unique, and when it last changed.
 - `barras.currencies`: the currencies a person may pick, which a migration writes and the
   currencies of the two tables reference; no query reads it, and `int_settings` keeps it equal to
   the kernel's `CURRENCIES`.

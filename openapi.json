@@ -2268,6 +2268,21 @@
         ],
         "type": "object"
       },
+      "SettingsPushToken": {
+        "additionalProperties": false,
+        "description": "The push token Expo gave this installation of the app, kept for the session that sends it.",
+        "properties": {
+          "token": {
+            "description": "`ExponentPushToken[…]` or `ExpoPushToken[…]`, at most 200 characters, as\n`getExpoPushTokenAsync` gives it.",
+            "maxLength": 200,
+            "type": "string"
+          }
+        },
+        "required": [
+          "token"
+        ],
+        "type": "object"
+      },
       "SettingsTourSeen": {
         "additionalProperties": false,
         "description": "A tour of the app the person has seen, so that it is not shown again.",
@@ -7719,6 +7734,145 @@
           }
         },
         "summary": "Turns one kind of push notification on or off.",
+        "tags": [
+          "settings"
+        ],
+        "x-error-codes": [
+          "PERMISSION_DENIED",
+          "SETTINGS_UNAVAILABLE",
+          "TOKEN_EXPIRED",
+          "UNAUTHENTICATED",
+          "VALIDATION_FAILED"
+        ],
+        "x-permission": "settings:write",
+        "x-plan-feature": "none"
+      }
+    },
+    "/api/v1/settings/push-token": {
+      "delete": {
+        "description": "A session that holds no token answers the same.",
+        "operationId": "forget_push_token",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuccessEnvelope_NoData"
+                }
+              }
+            },
+            "description": "The session holds no token"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The access token is missing, not valid or expired"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The user's role or plan does not allow this"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`SETTINGS_UNAVAILABLE`: try again later"
+          }
+        },
+        "summary": "Removes the push token of the session that asks.",
+        "tags": [
+          "settings"
+        ],
+        "x-error-codes": [
+          "PERMISSION_DENIED",
+          "SETTINGS_UNAVAILABLE",
+          "TOKEN_EXPIRED",
+          "UNAUTHENTICATED"
+        ],
+        "x-permission": "settings:write",
+        "x-plan-feature": "none"
+      },
+      "put": {
+        "description": "The app sends it at each start, once the phone allows notifications. A session has one token,\nand a new one replaces it; a token another session held moves to this one, the same phone\nsigned in again. The answer never quotes the token.",
+        "operationId": "keep_push_token",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SettingsPushToken"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuccessEnvelope_NoData"
+                }
+              }
+            },
+            "description": "The token is kept"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The access token is missing, not valid or expired"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The user's role or plan does not allow this"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`VALIDATION_FAILED`: the token is missing or not an Expo push token"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`SETTINGS_UNAVAILABLE`: try again later"
+          }
+        },
+        "summary": "Keeps the push token of the session that asks.",
         "tags": [
           "settings"
         ],

@@ -6,8 +6,9 @@ use std::sync::Arc;
 use axum::extract::State;
 use barras_kernel::{Permission, UserId};
 use barras_settings::application::{
-    CompleteOnboarding, GetOnboarding, GetSettings, ListOptions, MarkTourSeen, SaveName, SaveStep,
-    SaveStepInput, SetDisplayCurrency, SetHomePeriod, SetLanguage, SetNotification,
+    CompleteOnboarding, ForgetPushToken, ForgetPushTokenInput, GetOnboarding, GetSettings,
+    KeepPushToken, ListOptions, MarkTourSeen, SaveName, SaveStep, SaveStepInput,
+    SetDisplayCurrency, SetHomePeriod, SetLanguage, SetNotification,
 };
 use barras_settings::domain::errors::SettingsError as E;
 use barras_settings::domain::step::StepAnswer;
@@ -17,7 +18,7 @@ use super::dto::{
     Onboarding, OnboardingBudgetPlan, OnboardingFixedExpenses, OnboardingGoals, OnboardingIncome,
     OnboardingInstitutions, OnboardingName, OnboardingPreferences, OnboardingProgress, Options,
     Settings, SettingsDisplayCurrency, SettingsHomePeriod, SettingsLanguage, SettingsNotification,
-    SettingsTourSeen,
+    SettingsPushToken, SettingsTourSeen,
 };
 use crate::auth::SignedIn as Bearer;
 use crate::envelope::{ApiResult, ApiSuccess, ErrorEnvelope, NoData, SuccessEnvelope};
@@ -37,6 +38,8 @@ pub struct SettingsUseCases {
     pub set_home_period: SetHomePeriod,
     pub set_notification: SetNotification,
     pub mark_tour_seen: MarkTourSeen,
+    pub keep_push_token: KeepPushToken,
+    pub forget_push_token: ForgetPushToken,
     pub list_options: ListOptions,
 }
 
@@ -77,6 +80,8 @@ pub fn settings_routes(use_cases: SettingsUseCases) -> ApiRouter {
         .route(routes!(set_home_period), write(), WRITE)
         .route(routes!(set_notification), write(), WRITE)
         .route(routes!(mark_tour_seen), write(), WRITE)
+        .route(routes!(keep_push_token), write(), WRITE)
+        .route(routes!(forget_push_token), write(), READ)
         .route(routes!(list_options), read(), &[])
         .with_state(Arc::new(use_cases))
 }
@@ -565,6 +570,72 @@ async fn mark_tour_seen(
         .execute(body.into_input(principal.user_id)?)
         .await?;
     Ok(ApiSuccess::ok("Tour recorded", NoData))
+}
+
+/// Keeps the push token of the session that asks.
+///
+/// The app sends it at each start, once the phone allows notifications. A session has one token,
+/// and a new one replaces it; a token another session held moves to this one, the same phone
+/// signed in again. The answer never quotes the token.
+#[utoipa::path(
+    put,
+    path = "/settings/push-token",
+    tag = "settings",
+    request_body = SettingsPushToken,
+    responses(
+        (status = 200, description = "The token is kept", body = SuccessEnvelope<NoData>),
+        (
+            status = 422,
+            description = "`VALIDATION_FAILED`: the token is missing or not an Expo push token",
+            body = ErrorEnvelope,
+        ),
+        (
+            status = 503,
+            description = "`SETTINGS_UNAVAILABLE`: try again later",
+            body = ErrorEnvelope,
+        ),
+    ),
+)]
+async fn keep_push_token(
+    State(use_cases): UseCases,
+    Bearer(principal): Bearer,
+    ValidatedJson(body): ValidatedJson<SettingsPushToken>,
+) -> ApiResult<NoData> {
+    use_cases
+        .keep_push_token
+        .execute(body.into_input(principal.user_id, principal.session_id)?)
+        .await?;
+    Ok(ApiSuccess::ok("Push token kept", NoData))
+}
+
+/// Removes the push token of the session that asks.
+///
+/// A session that holds no token answers the same.
+#[utoipa::path(
+    delete,
+    path = "/settings/push-token",
+    tag = "settings",
+    responses(
+        (status = 200, description = "The session holds no token", body = SuccessEnvelope<NoData>),
+        (
+            status = 503,
+            description = "`SETTINGS_UNAVAILABLE`: try again later",
+            body = ErrorEnvelope,
+        ),
+    ),
+)]
+async fn forget_push_token(
+    State(use_cases): UseCases,
+    Bearer(principal): Bearer,
+) -> ApiResult<NoData> {
+    use_cases
+        .forget_push_token
+        .execute(ForgetPushTokenInput {
+            user: principal.user_id,
+            session: principal.session_id,
+        })
+        .await?;
+    Ok(ApiSuccess::ok("Push token removed", NoData))
 }
 
 /// Every catalog the onboarding and the settings offer.

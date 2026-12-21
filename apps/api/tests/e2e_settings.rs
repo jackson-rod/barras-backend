@@ -195,6 +195,49 @@ impl App {
         response.json()["data"].clone()
     }
 
+    /// The id of the session that `token` signs in.
+    async fn session_of(&self, token: &str) -> String {
+        let sessions = self.get("/me/sessions", token).await;
+        let current = sessions["sessions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|session| session["current"] == true)
+            .unwrap();
+        current["id"].as_str().unwrap().to_owned()
+    }
+
+    /// Every push token kept, as `<session id>|<token>`, by session.
+    fn push_tokens(&self) -> Vec<String> {
+        let rows = self
+            .postgres
+            .as_ref()
+            .unwrap()
+            .psql("SELECT session_id, token FROM barras.device_tokens ORDER BY session_id");
+        rows.lines().map(ToOwned::to_owned).collect()
+    }
+
+    /// Keeps `push_token` for the session of `token`; the answer holds nothing, the token least of
+    /// all.
+    async fn keep_push_token(&self, token: &str, push_token: &str) {
+        let body = json!({ "token": push_token });
+        let kept = self
+            .send("PUT", "/settings/push-token", token, Some(body))
+            .await;
+        assert_eq!(kept.status, 200, "{}", kept.json());
+        assert_eq!(kept.json()["data"], Value::Null);
+        assert!(!quotes(&kept, push_token));
+    }
+
+    /// Forgets the push token of the session of `token`.
+    async fn forget_push_token(&self, token: &str) {
+        let forgotten = self
+            .send("DELETE", "/settings/push-token", token, None)
+            .await;
+        assert_eq!(forgotten.status, 200, "{}", forgotten.json());
+        assert_eq!(forgotten.json()["data"], Value::Null);
+    }
+
     /// Stops Postgres, with every connection to it.
     fn stop_postgres(&mut self) {
         drop(self.postgres.take());
@@ -214,6 +257,11 @@ async fn signed_in(
         request = request.json(&body);
     }
     client.send(request).await
+}
+
+/// Whether the answer's body holds `text` anywhere.
+fn quotes(response: &TestResponse, text: &str) -> bool {
+    String::from_utf8_lossy(response.bytes()).contains(text)
 }
 
 #[track_caller]
@@ -622,6 +670,95 @@ async fn a_switch_moved_is_read_back_and_moved_again() {
     );
 }
 
+const PUSH_TOKEN: &str = "ExponentPushToken[xxxxxxxxxxxxxxxxxxxxxx]";
+const OTHER_PUSH_TOKEN: &str = "ExpoPushToken[yyyyyyyyyyyyyyyyyyyyyy]";
+
+// A session has one token, kept for the session that asks, and a new one replaces it (BAR-97 spec
+// §3.15).
+#[tokio::test]
+async fn a_push_token_is_kept_for_the_asking_session_and_replaced_by_its_next() {
+    let app = App::start().await;
+    let token = app.sign_in(EMAIL).await;
+    let session = app.session_of(&token).await;
+
+    app.keep_push_token(&token, PUSH_TOKEN).await;
+    assert_eq!(app.push_tokens(), [format!("{session}|{PUSH_TOKEN}")]);
+    app.keep_push_token(&token, OTHER_PUSH_TOKEN).await;
+
+    assert_eq!(app.push_tokens(), [format!("{session}|{OTHER_PUSH_TOKEN}")]);
+}
+
+// A token another session held moves to the session that sends it: the same phone, signed in
+// again (BAR-97 spec §3.15; BAR-31 plan R5).
+#[tokio::test]
+async fn a_push_token_another_session_held_moves_to_the_one_that_sends_it() {
+    let app = App::start().await;
+    let first = app.sign_in(EMAIL).await;
+    let second = app.sign_in(EMAIL).await;
+    let second_session = app.session_of(&second).await;
+    app.keep_push_token(&first, PUSH_TOKEN).await;
+
+    app.keep_push_token(&second, PUSH_TOKEN).await;
+
+    assert_eq!(
+        app.push_tokens(),
+        [format!("{second_session}|{PUSH_TOKEN}")]
+    );
+}
+
+// Forgetting removes the asking session's token alone, and a session with none answers the same.
+#[tokio::test]
+async fn a_push_token_forgotten_is_gone_from_its_session_alone() {
+    let app = App::start().await;
+    let first = app.sign_in(EMAIL).await;
+    let second = app.sign_in(EMAIL).await;
+    let first_session = app.session_of(&first).await;
+    app.keep_push_token(&first, PUSH_TOKEN).await;
+    app.keep_push_token(&second, OTHER_PUSH_TOKEN).await;
+
+    app.forget_push_token(&second).await;
+    assert_eq!(app.push_tokens(), [format!("{first_session}|{PUSH_TOKEN}")]);
+    app.forget_push_token(&second).await;
+    app.forget_push_token(&first).await;
+
+    assert!(app.push_tokens().is_empty());
+}
+
+// The token is required and in one of its two forms; a refusal names the field alone, never quotes
+// what was sent, and keeps nothing (BAR-31 plan R1).
+#[tokio::test]
+async fn a_push_token_that_is_not_one_is_refused_at_its_field() {
+    let app = App::start().await;
+    let token = app.sign_in(EMAIL).await;
+    let too_long = format!("ExponentPushToken[{}]", "a".repeat(182));
+    assert_eq!(too_long.len(), 201);
+    let mut refused = vec![
+        (json!({}), IS_REQUIRED),
+        (json!({ "token": null }), IS_REQUIRED),
+        (json!({ "token": 5 }), "expected a string"),
+    ];
+    for text in [
+        "ExponentPushToken",
+        "ExponentPushToken[xxxx yyyy]",
+        too_long.as_str(),
+    ] {
+        refused.push((json!({ "token": text }), IS_NOT_VALID));
+    }
+
+    for (body, message) in refused {
+        let sent = body["token"].as_str().map(ToOwned::to_owned);
+        let response = app
+            .send("PUT", "/settings/push-token", &token, Some(body))
+            .await;
+
+        assert_fields(&response, &json!({ "token": [message] }));
+        if let Some(sent) = sent {
+            assert!(!quotes(&response, &sent), "{sent}");
+        }
+    }
+    assert!(app.push_tokens().is_empty());
+}
+
 // A field the step does not know, such as a risk profile, which Barras never asks, refuses the
 // whole body: the answer stored stays as it was (BAR-19 plan S10).
 #[tokio::test]
@@ -681,9 +818,16 @@ async fn while_postgres_is_stopped_the_routes_answer_503() {
             "/settings/notifications",
             Some(json!({ "kind": "news", "enabled": true })),
         ),
+        (
+            "PUT",
+            "/settings/push-token",
+            Some(json!({ "token": PUSH_TOKEN })),
+        ),
+        ("DELETE", "/settings/push-token", None),
     ] {
         let response = app.send(method, path, &token, body).await;
         assert_error(&response, 503, "SETTINGS_UNAVAILABLE");
+        assert!(!quotes(&response, PUSH_TOKEN));
     }
 }
 
@@ -707,8 +851,8 @@ fn offline_app() -> TestClient {
 
 const TOKEN: &str = "a token the offline app accepts";
 
-// The catalogs live in code, so the options answer while every store is down; the settings and
-// their switches, which a store keeps, do not (BAR-19 plan S13).
+// The catalogs live in code, so the options answer while every store is down; the settings, their
+// switches and the push token, which a store keeps, do not (BAR-19 plan S13).
 #[tokio::test]
 async fn the_options_answer_on_the_offline_app() {
     let client = offline_app();
@@ -723,6 +867,15 @@ async fn the_options_answer_on_the_offline_app() {
         Some(json!({ "kind": "news", "enabled": true })),
     )
     .await;
+    let kept = signed_in(
+        &client,
+        "PUT",
+        "/settings/push-token",
+        TOKEN,
+        Some(json!({ "token": PUSH_TOKEN })),
+    )
+    .await;
+    let forgotten = signed_in(&client, "DELETE", "/settings/push-token", TOKEN, None).await;
 
     assert_eq!(options.status, 200, "{}", options.json());
     let data = options.json()["data"].clone();
@@ -735,6 +888,8 @@ async fn the_options_answer_on_the_offline_app() {
     );
     assert_error(&settings, 503, "SETTINGS_UNAVAILABLE");
     assert_error(&switch, 503, "SETTINGS_UNAVAILABLE");
+    assert_error(&kept, 503, "SETTINGS_UNAVAILABLE");
+    assert_error(&forgotten, 503, "SETTINGS_UNAVAILABLE");
 }
 
 // Every route is signed in: without a token the bearer guard answers before the handler runs.
@@ -758,6 +913,8 @@ async fn every_route_answers_401_without_a_token() {
         ("PUT", "/settings/home-period"),
         ("PUT", "/settings/notifications"),
         ("POST", "/settings/tours-seen"),
+        ("PUT", "/settings/push-token"),
+        ("DELETE", "/settings/push-token"),
         ("GET", "/options"),
     ] {
         let response = client

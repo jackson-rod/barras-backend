@@ -18,6 +18,7 @@ mod onboarding;
 mod options;
 mod preferences;
 mod progress;
+mod push_token;
 mod settings;
 mod tour_seen;
 
@@ -35,6 +36,7 @@ pub(super) use onboarding::Onboarding;
 pub(super) use options::Options;
 pub(super) use preferences::OnboardingPreferences;
 pub(super) use progress::OnboardingProgress;
+pub(super) use push_token::SettingsPushToken;
 pub(super) use settings::Settings;
 pub(super) use tour_seen::SettingsTourSeen;
 

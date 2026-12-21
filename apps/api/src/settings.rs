@@ -1,6 +1,7 @@
-//! Settings' ports as `barras-api` wires them (BAR-19 plan S8, S9, S13): Postgres keeps the
-//! onboarding and the settings, on the primary pool, and identity keeps the name and the phone
-//! number the onboarding saves, on the person's account, through a bridge to its use case.
+//! Settings' ports as `barras-api` wires them (BAR-19 plan S8, S9, S13; BAR-31 plan S12):
+//! Postgres keeps the onboarding, the settings and the push token of each session, and identity
+//! keeps the name and the phone number the onboarding saves, on the person's account, through a
+//! bridge to its use case.
 
 use std::error::Error;
 use std::fmt;
@@ -8,12 +9,16 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use barras_adapter_http::SettingsUseCases;
-use barras_adapter_postgres::{OnboardingRepository, Pools, SettingsRepository};
+use barras_adapter_postgres::{
+    DeviceTokenRepository, OnboardingRepository, Pools, SettingsRepository,
+};
 use barras_identity::application::{SetAccountDetails, SetAccountDetailsInput};
-use barras_kernel::{Clock, Currency, PersonName, PhoneNumber, SystemClock, UserId};
+use barras_identity::domain::session::SessionLifetimes;
+use barras_kernel::{Clock, Currency, PersonName, PhoneNumber, SessionId, SystemClock, UserId};
 use barras_settings::application::{
-    CompleteOnboarding, GetOnboarding, GetSettings, ListOptions, MarkTourSeen, SaveName, SaveStep,
-    SetDisplayCurrency, SetHomePeriod, SetLanguage, SetNotification,
+    CompleteOnboarding, ForgetPushToken, GetOnboarding, GetSettings, KeepPushToken, ListOptions,
+    MarkTourSeen, SaveName, SaveStep, SetDisplayCurrency, SetHomePeriod, SetLanguage,
+    SetNotification,
 };
 use barras_settings::domain::errors::SettingsError;
 use barras_settings::domain::home_period::HomePeriod;
@@ -21,16 +26,20 @@ use barras_settings::domain::language::Language;
 use barras_settings::domain::notification_kind::NotificationKind;
 use barras_settings::domain::onboarding::Onboarding;
 use barras_settings::domain::progress::Progress;
+use barras_settings::domain::push_token::PushToken;
 use barras_settings::domain::settings::Settings;
 use barras_settings::domain::step::StepAnswer;
 use barras_settings::domain::tour::Tour;
-use barras_settings::ports::{AccountDetails, OnboardingStore, SettingsStore};
+use barras_settings::ports::{
+    AccountDetails, DeviceTokenStore, OnboardingStore, SettingsStore, Targets,
+};
 use time::OffsetDateTime;
 
 /// Every port settings' use cases take, and the clock they read.
 pub struct SettingsPorts {
     onboarding: Arc<dyn OnboardingStore>,
     settings: Arc<dyn SettingsStore>,
+    tokens: Arc<dyn DeviceTokenStore>,
     accounts: Arc<dyn AccountDetails>,
     clock: Arc<dyn Clock>,
 }
@@ -46,6 +55,11 @@ impl SettingsPorts {
         Self {
             onboarding: Arc::new(OnboardingRepository::new(pools)),
             settings: Arc::new(SettingsRepository::new(pools)),
+            // A token is a target while its session lives, by identity's rule (BAR-31 plan S4).
+            tokens: Arc::new(DeviceTokenRepository::new(
+                pools,
+                SessionLifetimes::STANDARD,
+            )),
             accounts: Arc::new(AccountDetailsBridge {
                 set_account_details,
             }),
@@ -60,6 +74,7 @@ impl SettingsPorts {
         Self {
             onboarding: Arc::clone(&unwired) as Arc<dyn OnboardingStore>,
             settings: Arc::clone(&unwired) as Arc<dyn SettingsStore>,
+            tokens: Arc::clone(&unwired) as Arc<dyn DeviceTokenStore>,
             accounts: unwired,
             clock: Arc::new(SystemClock),
         }
@@ -104,7 +119,14 @@ impl SettingsPorts {
             },
             mark_tour_seen: MarkTourSeen {
                 settings: self.settings,
+                clock: Arc::clone(&self.clock),
+            },
+            keep_push_token: KeepPushToken {
+                tokens: Arc::clone(&self.tokens),
                 clock: self.clock,
+            },
+            forget_push_token: ForgetPushToken {
+                tokens: self.tokens,
             },
             list_options: ListOptions,
         }
@@ -242,6 +264,40 @@ impl AccountDetails for Unwired {
         _name: PersonName,
         _phone: Option<PhoneNumber>,
     ) -> Result<(), SettingsError> {
+        Err(unavailable())
+    }
+}
+
+#[async_trait]
+impl DeviceTokenStore for Unwired {
+    async fn keep(
+        &self,
+        _user: UserId,
+        _session: SessionId,
+        _token: &PushToken,
+        _now: OffsetDateTime,
+    ) -> Result<(), SettingsError> {
+        Err(unavailable())
+    }
+
+    async fn forget(&self, _user: UserId, _session: SessionId) -> Result<(), SettingsError> {
+        Err(unavailable())
+    }
+
+    async fn targets(
+        &self,
+        _user: UserId,
+        _kind: NotificationKind,
+        _now: OffsetDateTime,
+    ) -> Result<Targets, SettingsError> {
+        Err(unavailable())
+    }
+
+    async fn forget_tokens(&self, _tokens: &[PushToken]) -> Result<u64, SettingsError> {
+        Err(unavailable())
+    }
+
+    async fn prune(&self, _now: OffsetDateTime) -> Result<u64, SettingsError> {
         Err(unavailable())
     }
 }
