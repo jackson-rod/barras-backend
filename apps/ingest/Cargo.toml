@@ -25,7 +25,8 @@ barras-capital.workspace = true
 barras-identity.workspace = true
 # The use cases that store the rates, which the rates' jobs call.
 barras-indicators.workspace = true
-# The use case that deletes the push tokens of the sessions ended, which its job calls.
+# The use cases that delete the push tokens of the sessions ended, which its job calls, and that
+# send a notification, which `notify` calls.
 barras-settings.workspace = true
 # The system clock the runner, the rates' use cases and the snapshots' job read the time through,
 # and the day in Bogotá.

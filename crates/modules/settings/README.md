@@ -90,9 +90,11 @@ which read the live sessions at that time.
   deletion that fails is counted in `unregistered_left`, and the next send meets those tokens
   again. The service failing, or answering a number of deliveries other than the messages', is
   `PUSH_UNAVAILABLE`, and nothing is deleted. It checks no plan: the stage that sends a Pro kind
-  checks it. No route reaches it.
+  checks it. No route reaches it: `barras-ingest notify` calls it, with a fixed test notification
+  (BAR-31 plan S9).
 - `PruneDeviceTokens`: deletes the tokens of the sessions no longer live, and answers how many. No
-  route reaches it.
+  route reaches it: `barras-ingest`'s job `prune_device_tokens` calls it every day (BAR-31 plan
+  S10).
 
 ## Ports
 
