@@ -104,7 +104,6 @@ Tests: it passes on the repository's files; it fails, naming the reason, on a co
 - a request sent while `api` is replaced is answered rather than refused;
 - no password is in the logs of `postgres` when a statement of the roles script fails;
 - only 80 and 443 are published;
-- after Docker restarts, everything comes back;
 - a dump restores into an empty database.
 
 What it finds is fixed in the task it belongs to, and written here under "What the rehearsal showed".
@@ -123,6 +122,20 @@ What it finds is fixed in the task it belongs to, and written here under "What t
 **8. BAR-34's variables, if it has merged** (R2): `INGEST_SOURCES=bitstamp` and Bitstamp's two URLs in the Compose file, `INGEST_VALKEY_URL` drawn by `secrets.sh`, and the user `ingest` in Valkey's ACL. Task 4's bring-up is then run again, and a quote must reach Valkey.
 
 **9. The end.** One code review and one security audit over the whole branch, their fixes, then the push, whose hook runs `just verify`, and the pull request.
+
+## What the rehearsal showed
+
+Task 4, on 2026-12-22, on a developer's machine with arm64 images, a registry of its own and Caddy's internal authority:
+
+- The first deploy, from nothing, brought all five services up, and the health answered `ok`. A websocket with a wrong token got `UNAUTHENTICATED` and close 4401, through Caddy.
+- During the second deploy, 139 requests in a row were answered 200. `postgres`, `valkey` and `caddy` were not replaced.
+- A rollback swapped both images. With a variable missing, `ingest` was reported as not staying up, and the deploy failed.
+- `barras_ingest` cannot read the refresh tokens, nor `barras_api` write the catalog. No password was in the logs of `postgres`.
+- A dump restored into an empty database, with its rows, its history of migrations and its rights.
+- On Ubuntu 24.04, in a container, the deploy key ran its one command as root, with whatever was asked as one argument; `sftp`, forwarding and any other `sudo` were refused.
+- Caddy offered HTTP/3, on a port no one publishes: the Caddyfile now keeps to HTTP/1.1 and HTTP/2.
+
+Not tried there: a restart of Docker, which would have stopped the other containers of that machine, so item 10 of §7 is its only proof; and `setup.sh` whole, which needs a real machine.
 
 ## On the machine
 
