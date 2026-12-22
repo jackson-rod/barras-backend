@@ -55,7 +55,7 @@ When something is not covered: if the decision for an area does not exist, stop 
 | [0045](0045-deleting-an-account-and-what-is-kept.md) | Deleting an account, and what is kept | Accepted |
 | [0046](0046-security-events-in-logs-and-metrics.md) | Security events in the logs and the metrics | Accepted |
 | [0047](0047-security-writes-check-their-session.md) | The writes on an account's security check their session | Accepted |
-| [0048](0048-a-stream-and-xml-in-the-providers-template.md) | A stream and XML in the providers template | Proposed |
+| [0048](0048-a-stream-and-xml-in-the-providers-template.md) | A stream and XML in the providers template | Accepted |
 | [0049](0049-an-investment-valued-at-its-market-price.md) | An investment valued at its market price | Proposed |
 | [0050](0050-the-market-data-sources-as-tried.md) | The market data sources, as tried | Superseded by ADR-0051 |
 | [0051](0051-bitstamp-for-crypto.md) | Bitstamp for crypto | Accepted |

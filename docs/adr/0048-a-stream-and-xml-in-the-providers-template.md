@@ -1,6 +1,6 @@
 # ADR-0048: A stream and XML in the providers template
 
-Status: Proposed
+Status: Accepted
 Date: 2026-12-21
 
 ## Context
