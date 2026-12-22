@@ -62,6 +62,27 @@ impl BarInterval {
         }
     }
 
+    /// How long after a hole's end the hole is still mended: one the source has too is then left
+    /// alone, rather than read again for ever (R6).
+    pub fn mended_for(self) -> Duration {
+        match self {
+            Self::Minute | Self::Hour => Duration::days(2),
+            Self::Day => Duration::days(7),
+        }
+    }
+
+    /// When the oldest bar the regular writes still write again starts.
+    pub fn oldest_rewritten(self, now: OffsetDateTime) -> OffsetDateTime {
+        self.newest_start(now) - self.duration() * (self.rewritten() - 1)
+    }
+
+    /// When the oldest bar that is kept starts: the prune deletes those before it, and none of
+    /// them is read again. None when every bar is kept.
+    pub fn oldest_kept(self, now: OffsetDateTime) -> Option<OffsetDateTime> {
+        self.kept_for()
+            .map(|window| self.newest_start(now) - window)
+    }
+
     /// When the newest bar that is stored at an instant starts. A minute is stored once closed;
     /// the hour and the day under way hold what they have so far.
     pub fn newest_start(self, now: OffsetDateTime) -> OffsetDateTime {
@@ -87,14 +108,15 @@ mod tests {
                 interval.duration().whole_seconds(),
                 interval.kept_for().map(Duration::whole_days),
                 interval.rewritten(),
+                interval.mended_for().whole_days(),
             )
         });
         assert_eq!(
             facts,
             [
-                ("1m", 60, Some(30), 3),
-                ("1h", 3_600, Some(730), 3),
-                ("1d", 86_400, None, 2)
+                ("1m", 60, Some(30), 3, 2),
+                ("1h", 3_600, Some(730), 3, 2),
+                ("1d", 86_400, None, 2, 7)
             ]
         );
     }
@@ -107,6 +129,27 @@ mod tests {
         for text in ["", "1M", "5m", "1h "] {
             assert_eq!(BarInterval::parse(text), Err(BarIntervalError), "{text}");
         }
+    }
+
+    #[test]
+    fn the_oldest_bar_written_again_and_the_oldest_kept_count_from_the_newest() {
+        let now = datetime!(2026-12-21 15:07:42.5 UTC);
+        assert_eq!(
+            BarInterval::ALL.map(|interval| interval.oldest_rewritten(now)),
+            [
+                datetime!(2026-12-21 15:04 UTC),
+                datetime!(2026-12-21 13:00 UTC),
+                datetime!(2026-12-20 05:00 UTC),
+            ]
+        );
+        assert_eq!(
+            BarInterval::ALL.map(|interval| interval.oldest_kept(now)),
+            [
+                Some(datetime!(2026-11-21 15:06 UTC)),
+                Some(datetime!(2024-12-21 15:00 UTC)),
+                None,
+            ]
+        );
     }
 
     #[test]

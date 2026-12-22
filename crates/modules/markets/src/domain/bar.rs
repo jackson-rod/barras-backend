@@ -1,5 +1,6 @@
 //! `Bar`: what an instrument's price did in an interval (BAR-32 spec §3.6; BAR-34 plan S1, S2).
 
+use barras_kernel::InstrumentId;
 use thiserror::Error;
 use time::OffsetDateTime;
 
@@ -62,6 +63,13 @@ impl Bar {
     pub fn figures(&self) -> BarFigures {
         self.figures
     }
+}
+
+/// A bar, and the instrument whose price it is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct InstrumentBar {
+    pub instrument: InstrumentId,
+    pub bar: Bar,
 }
 
 #[cfg(test)]

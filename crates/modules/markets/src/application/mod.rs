@@ -1,11 +1,27 @@
 //! The module's use cases: one struct each, with one `execute`. Each holds its ports as public
 //! fields, so that the composition root builds it with a struct literal.
 
+mod bars_report;
 mod get_instrument;
+mod keep_bars;
 mod list_instruments;
+mod list_sourced_instruments;
+mod prune_bars;
+mod publish_quote;
+mod read_ticker;
+mod record_minute_bars;
+mod save_quotes;
 
+pub use bars_report::{BarsReport, FailedPair};
 pub use get_instrument::GetInstrument;
+pub use keep_bars::KeepBars;
 pub use list_instruments::{ListInstruments, ListInstrumentsInput};
+pub use list_sourced_instruments::ListSourcedInstruments;
+pub use prune_bars::PruneBars;
+pub use publish_quote::PublishQuote;
+pub use read_ticker::{ReadTicker, ReadTickerOutput};
+pub use record_minute_bars::RecordMinuteBars;
+pub use save_quotes::SaveQuotes;
 
 #[cfg(test)]
 pub(crate) mod tests {

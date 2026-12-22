@@ -6,7 +6,7 @@ use time::{Duration, OffsetDateTime};
 use super::bar_interval::BarInterval;
 
 /// The bars of an interval that an instrument has at least, once filled.
-const FILLED: u32 = 1_000;
+pub const FILLED: u32 = 1_000;
 
 /// What is stored of an instrument's bars of an interval, and what its source is known to lack.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -19,7 +19,9 @@ pub struct BarCoverage {
     pub source_has_no_older: bool,
 }
 
-/// How many bars are stored, and the starts of the oldest and the newest.
+/// How many bars are stored, counted up to `FILLED`, since no decision needs more; the start of the
+/// oldest; and that of the newest, or of the last before the oldest recent hole when there is one, so
+/// that what lies after the hole hides it from no run (R6).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct StoredBars {
     pub count: u32,
@@ -48,6 +50,13 @@ pub struct BarPage {
     pub limit: u32,
 }
 
+impl BarPage {
+    /// When the page's first bar starts.
+    pub fn start(&self) -> OffsetDateTime {
+        self.end - self.interval.duration() * self.limit.saturating_sub(1)
+    }
+}
+
 impl BarCoverage {
     pub fn missing(&self, now: OffsetDateTime) -> MissingPages {
         let step = self.interval.duration();
@@ -59,7 +68,7 @@ impl BarCoverage {
             };
         };
         // A bar the regular writes still write again needs no page.
-        let is_behind = stored.newest < due - step * (self.interval.rewritten() - 1);
+        let is_behind = stored.newest < self.interval.oldest_rewritten(now);
         let mut newer = Vec::new();
         let mut count = stored.count;
         if is_behind {
@@ -90,11 +99,10 @@ impl BarCoverage {
         now: OffsetDateTime,
     ) -> Vec<BarPage> {
         let step = self.interval.duration();
-        let oldest_kept = self
+        let first = self
             .interval
-            .kept_for()
-            .map(|window| self.interval.newest_start(now) - window);
-        let first = oldest_kept.map_or(first, |oldest| first.max(oldest));
+            .oldest_kept(now)
+            .map_or(first, |oldest| first.max(oldest));
         let mut pages = Vec::new();
         let mut end = last;
         while end >= first {
@@ -204,6 +212,13 @@ mod tests {
                 - Duration::days(40) * (index - 1);
             assert_eq!(*read, page(BarInterval::Hour, end, 960));
         }
+    }
+
+    #[test]
+    fn a_page_starts_as_many_bars_back_as_it_has() {
+        let end = datetime!(2026-12-21 04:00 UTC);
+        let start = |limit| page(BarInterval::Hour, end, limit).start();
+        assert_eq!((start(1), start(24)), (end, end - Duration::hours(23)));
     }
 
     #[test]

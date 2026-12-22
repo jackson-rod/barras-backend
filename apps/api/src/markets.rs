@@ -11,7 +11,7 @@ use barras_adapter_postgres::{MarketsInstrumentRepository, Pools};
 use barras_kernel::{InstrumentId, Page, PageLimit};
 use barras_markets::application::{GetInstrument, ListInstruments};
 use barras_markets::domain::errors::MarketsError;
-use barras_markets::domain::instrument::{Instrument, InstrumentFilter};
+use barras_markets::domain::instrument::{Instrument, InstrumentFilter, SourcedInstrument};
 use barras_markets::ports::InstrumentStore;
 
 /// Every port markets' use cases take.
@@ -84,6 +84,10 @@ impl InstrumentStore for Unwired {
     async fn listed(&self, _id: InstrumentId) -> Result<Option<Instrument>, MarketsError> {
         Err(unavailable())
     }
+
+    async fn sourced(&self, _source: &str) -> Result<Vec<SourcedInstrument>, MarketsError> {
+        Err(unavailable())
+    }
 }
 
 #[cfg(test)]
@@ -93,7 +97,8 @@ mod tests {
 
     use super::*;
 
-    // Each use case reaches a different method of the store, so each method answers unavailable.
+    // Each use case reaches a different method of the store. `sourced`, which only barras-ingest
+    // asks, is asked here straight, so each method answers unavailable.
     #[tokio::test]
     async fn every_offline_use_case_answers_unavailable() {
         let use_cases = MarketsPorts::offline().use_cases();
@@ -111,7 +116,10 @@ mod tests {
             .execute(InstrumentId::generate())
             .await;
 
+        let sourced = Unwired.sourced("bitstamp").await;
+
         assert_eq!(list.unwrap_err().code(), MarketsError::UNAVAILABLE);
+        assert_eq!(sourced.unwrap_err().code(), MarketsError::UNAVAILABLE);
         assert_eq!(read.unwrap_err().code(), MarketsError::UNAVAILABLE);
     }
 }

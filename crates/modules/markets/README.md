@@ -26,35 +26,75 @@ answers `{ id, symbol, name, class, currency }` alone (R11).
 
 ## Use cases
 
-Each holds its ports as public fields and has one `execute`. Every failure of the store is
-`MARKETS_UNAVAILABLE`.
+Each holds its ports as public fields and has one `execute`. Every failure of a store or of the
+publisher is `MARKETS_UNAVAILABLE`, and every failure of the source `MARKET_SOURCE_FAILED`.
 
 - `ListInstruments`: a page of the listed instruments that pass the filter, by name then id, with
   the cursor of the next page when there is one.
 - `GetInstrument`: the listed instrument with an id. A delisted one answers `INSTRUMENT_NOT_FOUND`,
   as an id no instrument has does.
 
+Those of the quotes and the bars (BAR-34 plan S4) are for `barras-ingest`. They log nothing: each
+answers what was left out, for its caller to log by its code.
+
+- `ListSourcedInstruments`: the listed instruments a source prices, by symbol.
+- `ReadTicker`: the entry of each instrument in the source's ticker, and the symbols of those
+  missing from it, `MARKET_PAIR_MISSING`, and of those with a number refused,
+  `MARKET_NUMBER_REFUSED`.
+- `SaveQuotes`: the quotes that changed, in one write; none make no write.
+- `PublishQuote`: one quote, with the instrument that gives its symbol and its currency.
+- `RecordMinuteBars`: each pair's last 3 closed minutes, read one pair after the other and written
+  at once (R4).
+- `KeepBars`: reads what is stored before it writes anything; writes the last 3 hours and the last
+  2 Bogotá days of each pair; then mends what is missing, every pair's minutes and hours, then
+  every pair's days (R5, R6). A page that fails ends its interval for the run, never skipped, so a
+  run cut anywhere leaves what the next one goes on from.
+- `PruneBars`: deletes the bars too old to be kept, a delisted instrument's too, and answers how
+  many they were.
+
+The two that read bars answer a `BarsReport`: the pairs the source no longer knows, which fail
+nothing; those of which a bar was left out, a number of it being refused; and those whose bars
+could not be read or written, each with its error, which stop no other. A day that misses an hour
+because it was refused is left out too, since it would pass for whole.
+
 ## Ports
 
-- `InstrumentStore`: `page` and `listed`, each in one query, which answer listed instruments alone.
-  `page` orders them by name, under Postgres's collation, then by id. Its text is found in the name
+- `InstrumentStore`: `page`, `listed` and `sourced`, each in one query, which answer listed
+  instruments alone. `page` orders them by name, under Postgres's collation, then by id. Its text is found in the name
   or the symbol in any case, as a plain substring, with no accent folded. Its `after` is an
   instrument's id, listed or delisted, found before the filter: the page starts after that
   instrument's `(name, id)`, so that a list goes on after an instrument delisted since its last page,
   and an id of no instrument answers an empty page. It reads one instrument past the limit, which
   `instrument::page_of` turns into the kernel's `Page`, its cursor the last instrument's id.
-  `listed` answers none for an id of no instrument or of a delisted one.
+  `listed` answers none for an id of no instrument or of a delisted one. `sourced` answers those a
+  source prices, by symbol, each a `SourcedInstrument`.
+- `QuoteStore`: `save`, the latest quotes in one step; one older than the quote kept changes
+  nothing.
+- `BarStore`: `save`, many bars in one step, each in place of the one of its key; `coverage`, of
+  each instrument and interval the count up to 1,000, the oldest, and the newest before a recent
+  hole (R6), in one query; `instruments`, those that have a bar; and `prune`, an instrument's bars
+  of an interval before a time.
+- `MarketSource`: `ticker`, every pair of the source; `bars`, a page of a pair's, or that the
+  source has no such pair, which is an answer and no failure; and `connect`, a `TradeStream` whose
+  `next` gives the next trade, or none once the source closed it. What it left out because a number
+  was refused, it names.
+- `QuotePublisher`: `publish`, the tick and the latest value in one call.
 
-The fake, in memory and able to fail, is in `src/testing.rs`, behind the `testing` feature:
-`FakeInstruments`, which keeps listed and delisted instruments and pages them as the adapter does,
-by Rust's order of bytes where Postgres orders by its collation, so a test that pages by name gives
-names on which the two agree; its `Outage`; and `sample`, an instrument under a new id.
+The fakes, in memory and able to fail, are in `src/testing.rs` and `src/testing/`, behind the
+`testing` feature. `FakeQuotes`, `FakeBars`, `FakeSource` and `FakeQuotePublisher` are those of the
+quotes and the bars, with `sample_quote` and `sample_bar`. The catalog's is `FakeInstruments`,
+which keeps listed and delisted instruments and pages them as the adapter does, by Rust's order of
+bytes where Postgres orders by its collation, so a test that pages by name gives names on which the
+two agree; with `sample`, an instrument under a new id, and `sourced`, the same as its source prices
+it. Each has an `Outage`.
 
 ## Domain
 
 - `Instrument`: its id, the kernel's `InstrumentId`, its symbol, its name, its class and its
   currency, the kernel's `Currency`. Its fields are public: each holds its own rule, and no rule
   binds two of them.
+- `SourcedInstrument`: a listed instrument as its source's feed needs it: its id, symbol and
+  currency, and its pair, the source's name of it, such as `btcusd`.
 - `Symbol`: 1 to 32 characters of `A-Z 0-9 . - _`, as `BTC-USD` or `PFCIBEST`, read as it is,
   neither trimmed nor put in upper case (BAR-32 spec §3.4).
 - `InstrumentClass`, a catalog of the kernel's `FixedCode` (ADR-0042): `crypto` and `stocks`, held
@@ -79,7 +119,7 @@ The quotes and the bars (BAR-34 plan S2), all pure, none of them reading a clock
   else the ticker's; the trades since the ticker's read widen its high and low (R2, R3).
 - `Throttle`: at most one quote of an instrument every 250 ms, the newest (R11).
 - `BarInterval`: `1m`, `1h` and `1d`, with how long each is kept; and `Bar`, whose open and close
-  are between its low and its high.
+  are between its low and its high; `InstrumentBar` is one with its instrument's id.
 - `bogota_days`: the bars of Bogotá's days, built from hours (R5).
 - `BarCoverage`: from the count, the oldest and the newest of the stored bars, the pages of the
   source that bring the missing ones (R6).

@@ -16,7 +16,7 @@ pub enum MarketsError {
     /// No listed instrument has that id: none has it, or the one that has it was delisted.
     #[error("the instrument was not found")]
     InstrumentNotFound,
-    /// Postgres did not answer, or answered what is not an instrument.
+    /// Postgres or Valkey did not answer, or answered what cannot be read.
     #[error("the markets store is unavailable")]
     Unavailable(#[source] Cause),
     /// The source of the quotes and the bars did not answer, or answered what cannot be read.

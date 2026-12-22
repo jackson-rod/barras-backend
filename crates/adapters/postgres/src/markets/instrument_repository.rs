@@ -8,7 +8,7 @@ use async_trait::async_trait;
 use barras_kernel::fixed_code::{self, FixedCode};
 use barras_kernel::{Currency, InstrumentId, Page, PageLimit};
 use barras_markets::domain::errors::MarketsError;
-use barras_markets::domain::instrument::{self, Instrument, InstrumentFilter};
+use barras_markets::domain::instrument::{self, Instrument, InstrumentFilter, SourcedInstrument};
 use barras_markets::domain::instrument_class::InstrumentClass;
 use barras_markets::domain::symbol::Symbol;
 use barras_markets::ports::InstrumentStore;
@@ -90,6 +90,60 @@ impl InstrumentStore for MarketsInstrumentRepository {
         .map_err(database)?;
         row.map(Instrument::try_from).transpose()
     }
+
+    async fn sourced(&self, source: &str) -> Result<Vec<SourcedInstrument>, MarketsError> {
+        // By bytes, as the port says, whatever the database's collation.
+        let rows = sqlx::query_as!(
+            SourcedRow,
+            r#"SELECT id, symbol, currency, source_symbol AS "source_symbol!"
+               FROM barras.instruments
+               WHERE source = $1 AND delisted_at IS NULL
+               ORDER BY symbol COLLATE "C""#,
+            source,
+        )
+        .fetch_all(&self.read)
+        .await
+        .map_err(database)?;
+        rows.into_iter().map(SourcedInstrument::try_from).collect()
+    }
+}
+
+fn unreadable() -> StoreError {
+    StoreError::Unreadable { table: TABLE }
+}
+
+/// The columns of a row of `barras.instruments` that a source's feed needs.
+#[derive(Debug, Clone, PartialEq)]
+struct SourcedRow {
+    id: Uuid,
+    symbol: String,
+    currency: String,
+    /// Null with the source alone, by a CHECK of the table, so never in a row of a source.
+    source_symbol: String,
+}
+
+impl From<SourcedInstrument> for SourcedRow {
+    fn from(instrument: SourcedInstrument) -> Self {
+        Self {
+            id: instrument.id.as_uuid(),
+            symbol: instrument.symbol.as_str().to_owned(),
+            currency: instrument.currency.as_str().to_owned(),
+            source_symbol: instrument.pair,
+        }
+    }
+}
+
+impl TryFrom<SourcedRow> for SourcedInstrument {
+    type Error = MarketsError;
+
+    fn try_from(row: SourcedRow) -> Result<Self, Self::Error> {
+        Ok(Self {
+            id: InstrumentId::from_uuid(row.id),
+            symbol: Symbol::new(&row.symbol).map_err(|_| unreadable())?,
+            currency: Currency::new(&row.currency).map_err(|_| unreadable())?,
+            pair: row.source_symbol,
+        })
+    }
 }
 
 /// The columns of a row of `barras.instruments` that an instrument holds: the source, the
@@ -119,7 +173,6 @@ impl TryFrom<InstrumentRow> for Instrument {
     type Error = MarketsError;
 
     fn try_from(row: InstrumentRow) -> Result<Self, Self::Error> {
-        let unreadable = || StoreError::Unreadable { table: TABLE };
         Ok(Self {
             id: InstrumentId::from_uuid(row.id),
             symbol: Symbol::new(&row.symbol).map_err(|_| unreadable())?,
@@ -166,6 +219,29 @@ mod tests {
         };
         let row = InstrumentRow::from(instrument.clone());
         assert_eq!(Instrument::try_from(row).unwrap(), instrument);
+    }
+
+    #[test]
+    fn a_sourced_instrument_round_trips_through_its_row_and_a_value_refused_is_unreadable() {
+        let sourced = SourcedRow {
+            id: Uuid::from_u128(0x01a2_95e5_e000_7000_8000_0000_000a_0001),
+            symbol: "BTC-USD".to_owned(),
+            currency: "USD".to_owned(),
+            source_symbol: "btcusd".to_owned(),
+        };
+        let instrument = SourcedInstrument::try_from(sourced.clone()).unwrap();
+        assert_eq!(instrument.pair, "btcusd");
+        assert_eq!(SourcedRow::from(instrument), sourced);
+        let broken: [fn(&mut SourcedRow); 2] = [
+            |row| row.symbol = "btc-usd".to_owned(),
+            |row| row.currency = "usd".to_owned(),
+        ];
+        for breaks in broken {
+            let mut row = sourced.clone();
+            breaks(&mut row);
+            let error = SourcedInstrument::try_from(row).unwrap_err();
+            assert_eq!(error.code(), "MARKETS_UNAVAILABLE");
+        }
     }
 
     #[test]
