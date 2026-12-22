@@ -4,7 +4,7 @@
 use async_trait::async_trait;
 use barras_adapter_providers::{
     BitstampBar, BitstampBars, BitstampRest, BitstampStep, BitstampStream, BitstampTicker,
-    BitstampTrade, BitstampTrades, ProviderError,
+    BitstampTickers, BitstampTrade, BitstampTrades, ProviderError,
 };
 use barras_markets::domain::bar::{Bar, BarError, BarFigures};
 use barras_markets::domain::bar_coverage::BarPage;
@@ -36,18 +36,7 @@ fn failed(error: ProviderError) -> MarketsError {
 #[async_trait]
 impl MarketSource for BitstampSource {
     async fn ticker(&self) -> Result<SourceTicker, MarketsError> {
-        let read = self.rest.ticker().await.map_err(failed)?;
-        let mut ticker = SourceTicker {
-            entries: Vec::new(),
-            refused: read.refused,
-        };
-        for line in read.lines {
-            match entry_of(&line) {
-                Ok(entry) => ticker.entries.push(entry),
-                Err(_) => ticker.refused.push(line.pair),
-            }
-        }
-        Ok(ticker)
+        Ok(ticker_of(self.rest.ticker().await.map_err(failed)?))
     }
 
     async fn bars(&self, pair: &str, page: BarPage) -> Result<SourceBars, MarketsError> {
@@ -92,6 +81,21 @@ fn streamed(trade: &BitstampTrade) -> StreamedTrade {
             pair: trade.pair.clone(),
         },
     }
+}
+
+/// The entries whose numbers are read, with the pairs refused already and those of the others.
+fn ticker_of(read: BitstampTickers) -> SourceTicker {
+    let mut ticker = SourceTicker {
+        entries: Vec::new(),
+        refused: read.refused,
+    };
+    for line in read.lines {
+        match entry_of(&line) {
+            Ok(entry) => ticker.entries.push(entry),
+            Err(_) => ticker.refused.push(line.pair),
+        }
+    }
+    ticker
 }
 
 fn entry_of(line: &BitstampTicker) -> Result<TickerEntry, MarketNumberError> {
@@ -257,6 +261,24 @@ mod tests {
                 pair: "btcusd".to_owned()
             }
         );
+    }
+
+    #[test]
+    fn a_ticker_names_the_pairs_refused_by_the_provider_and_those_refused_here() {
+        let broken = BitstampTicker {
+            pair: "ethusd".to_owned(),
+            last: "-1".to_owned(),
+            ..line()
+        };
+
+        let read = ticker_of(BitstampTickers {
+            lines: vec![line(), broken],
+            refused: vec!["solusd".to_owned()],
+        });
+
+        let pairs: Vec<&str> = read.entries.iter().map(|one| one.pair.as_str()).collect();
+        assert_eq!(pairs, ["btcusd"]);
+        assert_eq!(read.refused, ["solusd", "ethusd"]);
     }
 
     #[test]

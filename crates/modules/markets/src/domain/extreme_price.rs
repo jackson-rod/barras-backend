@@ -112,6 +112,9 @@ mod tests {
         let lowest = after(ExtremePrice::lowest(), &trades);
         assert_eq!(kept(&lowest), [(3, 5)]);
         assert_eq!(ExtremePrice::lowest().price(), None);
+        let equal = [(7, 3), (7, 4)];
+        assert_eq!(kept(&after(ExtremePrice::highest(), &equal)), [(7, 4)]);
+        assert_eq!(kept(&after(ExtremePrice::lowest(), &equal)), [(7, 4)]);
     }
 
     #[test]
