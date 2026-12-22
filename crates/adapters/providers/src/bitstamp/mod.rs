@@ -6,7 +6,9 @@
 mod rest;
 mod stream;
 
-pub use rest::{BitstampBar, BitstampBars, BitstampRest, BitstampStep, BitstampTicker};
+pub use rest::{
+    BitstampBar, BitstampBars, BitstampRest, BitstampStep, BitstampTicker, BitstampTickers,
+};
 pub use stream::{BitstampFrame, BitstampStream, BitstampTrade, BitstampTrades};
 
 use serde::{Deserialize, Deserializer, de};
@@ -30,16 +32,15 @@ fn is_pair(pair: &str) -> bool {
             .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit())
 }
 
-/// A time the source writes as a string of whole units since 1970 in UTC, each of `nanos`
+/// A time the source writes as a string of whole units since 1970 in UTC, each of `NANOS`
 /// nanoseconds.
-fn unix_time<'de, D: Deserializer<'de>>(
+fn unix_time<'de, D: Deserializer<'de>, const NANOS: i128>(
     deserializer: D,
-    nanos: i128,
 ) -> Result<OffsetDateTime, D::Error> {
     let text = String::deserialize(deserializer)?;
     text.parse::<i64>()
         .ok()
-        .and_then(|units| OffsetDateTime::from_unix_timestamp_nanos(i128::from(units) * nanos).ok())
+        .and_then(|units| OffsetDateTime::from_unix_timestamp_nanos(i128::from(units) * NANOS).ok())
         .ok_or_else(|| de::Error::custom("not a time"))
 }
 

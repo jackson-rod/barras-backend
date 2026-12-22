@@ -4,12 +4,14 @@
 use std::fmt;
 use std::time::Duration;
 
-use serde::{Deserialize, Deserializer};
+use serde::Deserialize;
+use serde_json::value::RawValue;
 use time::OffsetDateTime;
 use url::Url;
 
 use super::{ATTRIBUTION, is_pair, unix_time};
-use crate::client::json;
+use crate::client::document;
+use crate::error::Cause;
 use crate::pace::Pace;
 use crate::{
     Attribution, BuildError, ClientSettings, ProviderClient, ProviderError, ProviderMetrics,
@@ -22,6 +24,17 @@ const NAME: &str = "bitstamp_rest";
 /// The time from one request to the next: at most 4 a second, where the source allows 400 a second
 /// and 10,000 in 10 minutes, and says nothing in its answers of how many are left (S8).
 const BETWEEN_REQUESTS: Duration = Duration::from_millis(250);
+
+/// The nanoseconds of the unit the source writes its times in here, a second.
+const SECOND: i128 = 1_000_000_000;
+
+/// A read of the ticker.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct BitstampTickers {
+    pub lines: Vec<BitstampTicker>,
+    /// The pairs whose line cannot be read. One that does not even name its pair is in neither.
+    pub refused: Vec<String>,
+}
 
 /// A pair's line of the ticker: its figures over the last 24 hours, each as the source wrote it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -65,8 +78,12 @@ pub struct BitstampBar {
 /// The answer to a request for a pair's bars.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BitstampBars {
-    /// The bars of the page, the oldest first; none before the pair's listing.
-    Found(Vec<BitstampBar>),
+    Found {
+        /// The bars of the page, the oldest first; none before the pair's listing.
+        bars: Vec<BitstampBar>,
+        /// The starts of the bars that cannot be read.
+        refused: Vec<OffsetDateTime>,
+    },
     /// The source has no such pair, as once it delisted it: an answer, not a failure (R6).
     PairUnknown,
 }
@@ -99,15 +116,17 @@ impl BitstampRest {
         ATTRIBUTION
     }
 
-    /// Reads the ticker: a line for each pair the source has.
-    pub async fn ticker(&self) -> Result<Vec<BitstampTicker>, ProviderError> {
-        let lines: Vec<Line> = self.client.get(&self.url("ticker/", None), json).await?;
-        Ok(lines.into_iter().map(BitstampTicker::from).collect())
+    /// Reads the ticker: a line for each pair the source has, each read alone, so that one the
+    /// adapter cannot read costs no other its figures.
+    pub async fn ticker(&self) -> Result<BitstampTickers, ProviderError> {
+        self.client.get(&self.url("ticker/", None), tickers).await
     }
 
     /// Reads the bars of `pair`: `limit` of them, 1,000 at most, the last starting at `end` or just
     /// before it. Where the source has a hole, they may reach further back. A pair that is not
-    /// lower-case letters and digits is unknown to the source, and is not asked for.
+    /// lower-case letters and digits is unknown to the source, and is not asked for. A bar the adapter
+    /// cannot read is named by its start; one whose start it cannot read either refuses the page,
+    /// since nobody could tell which bar is missing.
     pub async fn bars(
         &self,
         pair: &str,
@@ -125,10 +144,8 @@ impl BitstampRest {
         let end = end.unix_timestamp();
         let query = format!("step={seconds}&limit={limit}&end={end}{closed_alone}");
         let url = self.url(&format!("ohlc/{pair}/"), Some(&query));
-        match self.client.get(&url, json::<Page>).await {
-            Ok(page) => Ok(BitstampBars::Found(
-                page.data.ohlc.into_iter().map(BitstampBar::from).collect(),
-            )),
+        match self.client.get(&url, page).await {
+            Ok(found) => Ok(found),
             Err(ProviderError::Rejected { status: 404 }) => Ok(BitstampBars::PairUnknown),
             Err(error) => Err(error),
         }
@@ -151,6 +168,52 @@ impl fmt::Debug for BitstampRest {
     }
 }
 
+/// The lines of the ticker's document.
+fn tickers(body: &[u8]) -> Result<BitstampTickers, Cause> {
+    let mut read = BitstampTickers::default();
+    for line in document::<Vec<&RawValue>>(body)? {
+        let line = line.get().as_bytes();
+        if let Ok(line) = document::<Line>(line) {
+            read.lines.push(line.into());
+        } else if let Ok(Named { pair }) = document(line) {
+            read.refused.push(pair_of(&pair));
+        }
+    }
+    Ok(read)
+}
+
+/// The bars of a page's document.
+fn page(body: &[u8]) -> Result<BitstampBars, Cause> {
+    let (mut bars, mut refused) = (Vec::new(), Vec::new());
+    for candle in document::<Page>(body)?.data.ohlc {
+        let candle = candle.get().as_bytes();
+        if let Ok(candle) = document::<Candle>(candle) {
+            bars.push(candle.into());
+        } else {
+            refused.push(document::<Dated>(candle)?.timestamp);
+        }
+    }
+    Ok(BitstampBars::Found { bars, refused })
+}
+
+/// The pair the ticker writes `BTC/USD`, as every other path names it.
+fn pair_of(written: &str) -> String {
+    written.replace('/', "").to_ascii_lowercase()
+}
+
+/// What is read of a line that lacks the rest.
+#[derive(Deserialize)]
+struct Named {
+    pair: String,
+}
+
+/// What is read of a bar that lacks the rest.
+#[derive(Deserialize)]
+struct Dated {
+    #[serde(deserialize_with = "unix_time::<_, SECOND>")]
+    timestamp: OffsetDateTime,
+}
+
 /// The members read of a pair's line of the ticker.
 #[derive(Deserialize)]
 struct Line {
@@ -161,14 +224,14 @@ struct Line {
     low: String,
     volume: String,
     vwap: String,
-    #[serde(deserialize_with = "unix_seconds")]
+    #[serde(deserialize_with = "unix_time::<_, SECOND>")]
     timestamp: OffsetDateTime,
 }
 
 impl From<Line> for BitstampTicker {
     fn from(line: Line) -> Self {
         Self {
-            pair: line.pair.replace('/', "").to_ascii_lowercase(),
+            pair: pair_of(&line.pair),
             last: line.last,
             open_24h: line.open_24,
             high_24h: line.high,
@@ -182,18 +245,20 @@ impl From<Line> for BitstampTicker {
 
 /// The document of a page of bars.
 #[derive(Deserialize)]
-struct Page {
-    data: PageData,
+struct Page<'a> {
+    #[serde(borrow)]
+    data: PageData<'a>,
 }
 
 #[derive(Deserialize)]
-struct PageData {
-    ohlc: Vec<Candle>,
+struct PageData<'a> {
+    #[serde(borrow)]
+    ohlc: Vec<&'a RawValue>,
 }
 
 #[derive(Deserialize)]
 struct Candle {
-    #[serde(deserialize_with = "unix_seconds")]
+    #[serde(deserialize_with = "unix_time::<_, SECOND>")]
     timestamp: OffsetDateTime,
     open: String,
     high: String,
@@ -213,9 +278,4 @@ impl From<Candle> for BitstampBar {
             volume: candle.volume,
         }
     }
-}
-
-/// A time the source writes in seconds.
-fn unix_seconds<'de, D: Deserializer<'de>>(deserializer: D) -> Result<OffsetDateTime, D::Error> {
-    unix_time(deserializer, 1_000_000_000)
 }

@@ -90,7 +90,7 @@ pub use attribution::Attribution;
 pub use bearer::{BearerToken, NotABearerToken};
 pub use bitstamp::{
     ATTRIBUTION as BITSTAMP_ATTRIBUTION, BitstampBar, BitstampBars, BitstampFrame, BitstampRest,
-    BitstampStep, BitstampStream, BitstampTicker, BitstampTrade, BitstampTrades,
+    BitstampStep, BitstampStream, BitstampTicker, BitstampTickers, BitstampTrade, BitstampTrades,
 };
 pub use client::{BuildError, ClientSettings, NotAUserAgent, ProviderClient, UserAgent};
 pub use error::{Cause, ProviderError};

@@ -14,6 +14,7 @@ use barras_markets::domain::market_number::{MarketNumber, MarketNumberError, Mar
 use barras_markets::domain::ticker_entry::{TickerEntry, TickerTexts};
 use barras_markets::domain::trade::Trade;
 use barras_markets::ports::{MarketSource, SourceBars, SourceTicker, StreamedTrade, TradeStream};
+use time::OffsetDateTime;
 
 /// Bitstamp, by its REST API and its websocket. The API's requests are paced by the provider, so
 /// each caller that must not wait for another's holds one of its own (BAR-34 plan S8).
@@ -35,8 +36,12 @@ fn failed(error: ProviderError) -> MarketsError {
 #[async_trait]
 impl MarketSource for BitstampSource {
     async fn ticker(&self) -> Result<SourceTicker, MarketsError> {
-        let mut ticker = SourceTicker::default();
-        for line in self.rest.ticker().await.map_err(failed)? {
+        let read = self.rest.ticker().await.map_err(failed)?;
+        let mut ticker = SourceTicker {
+            entries: Vec::new(),
+            refused: read.refused,
+        };
+        for line in read.lines {
             match entry_of(&line) {
                 Ok(entry) => ticker.entries.push(entry),
                 Err(_) => ticker.refused.push(line.pair),
@@ -60,16 +65,7 @@ impl MarketSource for BitstampSource {
         let answer = self.rest.bars(pair, step, page.end, page.limit).await;
         Ok(match answer.map_err(failed)? {
             BitstampBars::PairUnknown => SourceBars::PairUnknown,
-            BitstampBars::Found(found) => {
-                let (mut bars, mut refused) = (Vec::new(), Vec::new());
-                for bar in found {
-                    match bar_of(page.interval, &bar) {
-                        Ok(bar) => bars.push(bar),
-                        Err(_) => refused.push(bar.starts_at),
-                    }
-                }
-                SourceBars::Found { bars, refused }
-            }
+            BitstampBars::Found { bars, refused } => bars_of(page.interval, &bars, refused),
         })
     }
 
@@ -110,6 +106,22 @@ fn entry_of(line: &BitstampTicker) -> Result<TickerEntry, MarketNumberError> {
     TickerEntry::read(&line.pair, texts, line.at)
 }
 
+/// The bars whose numbers are read, with the starts of those `refused` already and of the others.
+fn bars_of(
+    interval: BarInterval,
+    found: &[BitstampBar],
+    mut refused: Vec<OffsetDateTime>,
+) -> SourceBars {
+    let mut bars = Vec::new();
+    for bar in found {
+        match bar_of(interval, bar) {
+            Ok(bar) => bars.push(bar),
+            Err(_) => refused.push(bar.starts_at),
+        }
+    }
+    SourceBars::Found { bars, refused }
+}
+
 fn bar_of(interval: BarInterval, bar: &BitstampBar) -> Result<Bar, BarError> {
     let figures = BarFigures {
         open: MarketPrice::parse(&bar.open)?,
@@ -128,11 +140,13 @@ mod tests {
         ClientSettings, ProviderMetrics, SourceUrl, StreamSettings, StreamUrl, UserAgent,
     };
     use barras_kernel::AppError;
-    use time::OffsetDateTime;
+    use barras_testkit::{RecordedStream, SeedFolder};
+    use serde_json::{Value, json};
     use time::macros::datetime;
 
     use super::*;
     use crate::SERVICE;
+    use crate::tests::support::logged;
 
     const AT: OffsetDateTime = datetime!(2026-12-21 15:00 UTC);
 
@@ -245,12 +259,74 @@ mod tests {
         );
     }
 
+    #[test]
+    fn a_page_names_the_bars_refused_by_the_provider_and_those_refused_here() {
+        let broken = BitstampBar {
+            volume: "-1".to_owned(),
+            ..bar()
+        };
+        let before = AT - time::Duration::HOUR;
+
+        let read = bars_of(BarInterval::Hour, &[bar(), broken], vec![before]);
+
+        let bars = vec![bar_of(BarInterval::Hour, &bar()).unwrap()];
+        let refused = vec![before, AT];
+        assert_eq!(read, SourceBars::Found { bars, refused });
+    }
+
     #[tokio::test]
-    async fn a_page_of_days_is_a_failure_and_no_request() {
+    async fn a_connection_brings_its_trades_and_its_failure_and_says_the_source_s_errors_once() {
+        let error = r#"{"event":"bts:error","channel":"","data":{"code":null}}"#;
+        let trade = json!({
+            "event": "trade",
+            "channel": "live_trades_btcusd",
+            "data": {
+                "price_str": "5", "amount_str": "1",
+                "microtimestamp": "1797865651250000"
+            }
+        });
+        let subscribed =
+            json!({ "event": "bts:subscribe", "data": { "channel": "live_trades_btcusd" } });
+        let steps: Vec<Value> = vec![
+            json!({ "expect": subscribed }),
+            json!({ "send": error }),
+            json!({ "send": error }),
+            json!({ "send": trade.to_string() }),
+        ];
+        let played = json!({ "steps": steps, "end": "drop" });
+        let recording = json!({
+            "origin": "Written by this test.",
+            "connections": [played, played],
+        });
+        let folder = SeedFolder::new(std::env::temp_dir(), "market-source")
+            .with("recording.json", recording.to_string());
+        let stream = RecordedStream::start(folder.path().join("recording.json")).await;
+        let source = source_at(stream.url());
+
+        let (_, _, lines) = logged(async {
+            for _ in 0..2 {
+                let mut trades = source.connect(&["btcusd".to_owned()]).await.unwrap();
+                let first = trades.next().await.unwrap();
+                assert!(matches!(first, Some(StreamedTrade::Trade(_))), "{first:?}");
+                let error = trades.next().await.unwrap_err();
+                assert_eq!(error.code(), "MARKET_SOURCE_FAILED");
+            }
+        })
+        .await;
+
+        let said = lines
+            .iter()
+            .filter(|line| line["fields"]["code"] == "MARKET_STREAM_ERROR");
+        // Once for each connection.
+        assert_eq!(said.count(), 2, "{lines:?}");
+    }
+
+    /// The source whose stream is at `stream`. Nothing listens at port 9, where its API is: a
+    /// request would fail with a cause of its own, seconds later.
+    fn source_at(stream: &str) -> BitstampSource {
         let metrics = Metrics::new(SERVICE).unwrap();
         let metrics = ProviderMetrics::register(metrics.registry()).unwrap();
-        // Nothing listens at port 9: a request would fail with another cause, seconds later.
-        let source = BitstampSource::new(
+        BitstampSource::new(
             BitstampRest::new(
                 &SourceUrl::parse("http://127.0.0.1:9").unwrap(),
                 &UserAgent::new(SERVICE.name, SERVICE.version).unwrap(),
@@ -259,12 +335,17 @@ mod tests {
             )
             .unwrap(),
             BitstampStream::new(
-                &StreamUrl::parse("ws://127.0.0.1:9").unwrap(),
+                &StreamUrl::parse(stream).unwrap(),
                 StreamSettings::default(),
                 &metrics,
             )
             .unwrap(),
-        );
+        )
+    }
+
+    #[tokio::test]
+    async fn a_page_of_days_is_a_failure_and_no_request() {
+        let source = source_at("ws://127.0.0.1:9");
         let page = BarPage {
             interval: BarInterval::Day,
             end: AT,

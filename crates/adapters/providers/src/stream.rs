@@ -50,6 +50,11 @@ impl Default for StreamSettings {
     }
 }
 
+/// The most a connection keeps for writing while its source reads nothing. tungstenite's default is no
+/// limit, and a source that pings without reading would have it queue a pong for each: past this,
+/// only the latest pong waits. What a provider sends is far shorter.
+const MOST_WRITE_BUFFER: usize = 64 * 1024;
+
 /// The websocket client of one provider, built from the template:
 ///
 /// - over the TLS of every client, rustls on `ring` with the operating system's root certificates,
@@ -176,7 +181,10 @@ impl StreamClient {
         let limit = self.settings.max_message_bytes;
         let config = WebSocketConfig::default()
             .max_message_size(Some(limit))
-            .max_frame_size(Some(limit));
+            .max_frame_size(Some(limit))
+            // Nothing is held back: each text leaves as it is sent.
+            .write_buffer_size(0)
+            .max_write_buffer_size(MOST_WRITE_BUFFER);
         let (socket, _) = client_async_with_config(url.as_str(), transport, Some(config))
             .await
             .map_err(|error| failure(error, limit))?;
@@ -311,7 +319,9 @@ fn failure(error: SocketError, limit: usize) -> ProviderError {
         SocketError::Capacity(CapacityError::MessageTooLong { .. }) => {
             ProviderError::UnexpectedResponse(Cause::new(Kind::MessageTooLong(limit)))
         }
-        SocketError::Io(_)
+        // The source reads nothing, so what is sent has no place left to wait.
+        SocketError::WriteBufferFull(_)
+        | SocketError::Io(_)
         | SocketError::ConnectionClosed
         | SocketError::AlreadyClosed
         | SocketError::Protocol(

@@ -1,0 +1,46 @@
+{
+  "origin": "Written by hand on 2026-12-22: the ticker, then a page of bars, each with elements the adapter cannot read; then a page with a bar whose time it cannot read.",
+  "exchanges": [
+    {
+      "request": {
+        "method": "GET",
+        "path": "/api/v2/ticker/"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": "ticker_with_unreadable_lines.json"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/api/v2/ohlc/btcusd/",
+        "query": "step=60&limit=3&end=1797914100&exclude_current_candle=true"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": "minutes_with_an_unreadable_bar.json"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/api/v2/ohlc/btcusd/",
+        "query": "step=60&limit=3&end=1797914100&exclude_current_candle=true"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": "minutes_with_an_undated_bar.json"
+      }
+    }
+  ]
+}

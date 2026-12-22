@@ -107,6 +107,19 @@ async fn sends_texts_and_brings_the_source_s_until_it_closes() {
 }
 
 #[tokio::test]
+async fn a_text_past_what_it_keeps_for_writing_is_refused_and_not_kept() {
+    let stream = playing("stream-write-buffer", json!([{ "expect": {} }]), "close").await;
+    let mut connection = connect_to(&stream, StreamSettings::default(), &Registry::new()).await;
+
+    let error = connection.send(&"a".repeat(64 * 1024)).await.unwrap_err();
+
+    assert_eq!(error.code(), "PROVIDER_UNAVAILABLE");
+    // The recording fails the test on any other frame than the next.
+    connection.send("{}").await.unwrap();
+    assert_eq!(connection.next().await.unwrap(), StreamMessage::Closed);
+}
+
+#[tokio::test]
 async fn answers_a_ping_and_passes_it_over() {
     // The recording waits for the pong before its text.
     let stream = playing(

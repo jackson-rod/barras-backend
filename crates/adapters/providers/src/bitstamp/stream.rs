@@ -4,7 +4,7 @@
 use std::borrow::Cow;
 use std::time::Duration;
 
-use serde::{Deserialize, Deserializer};
+use serde::Deserialize;
 use time::OffsetDateTime;
 use tokio::sync::mpsc;
 use tokio::task::AbortHandle;
@@ -22,6 +22,9 @@ const NAME: &str = "bitstamp_stream";
 
 /// The channel of a pair's trades is this, then the pair.
 const TRADES_OF: &str = "live_trades_";
+
+/// The nanoseconds of the unit the source writes its trades' times in, a microsecond.
+const MICROSECOND: i128 = 1_000;
 
 /// What the source answers, so that a connection whose pairs trade nothing is not silent (R8).
 const HEARTBEAT: &str = r#"{"event":"bts:heartbeat"}"#;
@@ -150,6 +153,8 @@ async fn read_until_the_end(
 ) -> Result<(), ProviderError> {
     let mut heartbeats = interval_at(Instant::now() + between_heartbeats, between_heartbeats);
     heartbeats.set_missed_tick_behavior(MissedTickBehavior::Delay);
+    // Said once a connection: a source that refuses every frame would fill the log.
+    let mut said_an_error = false;
     // A trade read while the channel was full: nothing more is read until it has its place.
     let mut waiting = None;
     loop {
@@ -168,12 +173,15 @@ async fn read_until_the_end(
                 match BitstampFrame::read(&text)? {
                     BitstampFrame::Trade(trade) => waiting = Some(trade),
                     BitstampFrame::Reconnect => return Ok(()),
-                    BitstampFrame::Error => tracing::warn!(
-                        provider = NAME,
-                        code = "MARKET_STREAM_ERROR",
-                        "the source answered with an error, and the connection goes on"
-                    ),
-                    BitstampFrame::Other => {}
+                    BitstampFrame::Error if !said_an_error => {
+                        said_an_error = true;
+                        tracing::warn!(
+                            provider = NAME,
+                            code = "MARKET_STREAM_ERROR",
+                            "the source answered with an error, and the connection goes on"
+                        );
+                    }
+                    BitstampFrame::Error | BitstampFrame::Other => {}
                 }
             }
         }
@@ -237,7 +245,7 @@ struct TradeFrame {
 struct TradeData {
     price_str: String,
     amount_str: String,
-    #[serde(deserialize_with = "unix_microseconds")]
+    #[serde(deserialize_with = "unix_time::<_, MICROSECOND>")]
     microtimestamp: OffsetDateTime,
 }
 
@@ -255,11 +263,4 @@ impl TryFrom<Cow<'_, str>> for TradesOf {
             .map(|pair| Self(pair.to_owned()))
             .ok_or("not a channel of trades")
     }
-}
-
-/// A time the source writes in microseconds.
-fn unix_microseconds<'de, D: Deserializer<'de>>(
-    deserializer: D,
-) -> Result<OffsetDateTime, D::Error> {
-    unix_time(deserializer, 1_000)
 }

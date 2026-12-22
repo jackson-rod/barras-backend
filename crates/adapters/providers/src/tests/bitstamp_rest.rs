@@ -1,6 +1,6 @@
 //! The contract tests of Bitstamp's REST API (BAR-34 plan S11): the provider against recorded
 //! sources, each answering from a recording in `tests/fixtures/bitstamp_rest/`, captured from the
-//! source but for the two that say they were written by hand. They need no Docker, so they run in
+//! source but for those that say they were written by hand. They need no Docker, so they run in
 //! `just test`.
 
 use std::time::Duration;
@@ -52,6 +52,12 @@ fn bar(starts_at: OffsetDateTime, [open, high, low, close, volume]: [&str; 5]) -
     }
 }
 
+/// The answer of a page whose every bar was read.
+fn found(bars: Vec<BitstampBar>) -> BitstampBars {
+    let refused = Vec::new();
+    BitstampBars::Found { bars, refused }
+}
+
 #[tokio::test]
 async fn reads_a_line_for_each_pair_its_numbers_as_written() {
     let source = recorded("read_ticker").await;
@@ -62,6 +68,8 @@ async fn reads_a_line_for_each_pair_its_numbers_as_written() {
         .await
         .unwrap();
 
+    assert!(ticker.refused.is_empty());
+    let ticker = ticker.lines;
     let pairs: Vec<&str> = ticker.iter().map(|line| line.pair.as_str()).collect();
     assert_eq!(
         pairs,
@@ -97,7 +105,7 @@ async fn reads_the_closed_minutes_up_to_the_one_asked_for() {
 
     assert_eq!(
         bars,
-        BitstampBars::Found(vec![
+        found(vec![
             bar(
                 datetime!(2026-12-22 04:33 UTC),
                 ["45703.32", "45703.32", "45680.58", "45682.77", "0.38729419"]
@@ -124,7 +132,7 @@ async fn reads_the_hours_the_one_still_open_included() {
         .await
         .unwrap();
 
-    let BitstampBars::Found(bars) = bars else {
+    let BitstampBars::Found { bars, .. } = bars else {
         panic!("the pair was unknown");
     };
     let starts: Vec<OffsetDateTime> = bars.iter().map(|bar| bar.starts_at).collect();
@@ -152,7 +160,7 @@ async fn a_page_before_the_pair_s_listing_has_no_bars() {
         .await
         .unwrap();
 
-    assert_eq!(bars, BitstampBars::Found(Vec::new()));
+    assert_eq!(bars, found(Vec::new()));
 }
 
 #[tokio::test]
@@ -216,6 +224,29 @@ async fn another_document_is_not_what_the_adapter_reads() {
 
     assert_eq!(ticker.code(), "PROVIDER_UNEXPECTED_RESPONSE");
     assert_eq!(bars.code(), "PROVIDER_UNEXPECTED_RESPONSE");
+}
+
+#[tokio::test]
+async fn an_element_it_cannot_read_is_refused_alone_and_a_page_with_an_undated_bar_whole() {
+    let source = recorded("unreadable_elements").await;
+    let provider = provider_at(&source.url(), &Registry::new());
+    let minutes = || provider.bars("btcusd", BitstampStep::Minute, LAST_MINUTE, 3);
+
+    let ticker = provider.ticker().await.unwrap();
+    let bars = minutes().await.unwrap();
+    let undated = minutes().await.unwrap_err();
+
+    let read: Vec<&str> = ticker.lines.iter().map(|line| line.pair.as_str()).collect();
+    assert_eq!(read, ["btcusd", "xrpusd"]);
+    // Two lines more name no pair.
+    assert_eq!(ticker.refused, ["ethusd", "solusd", "adausd"]);
+    let BitstampBars::Found { bars, refused } = bars else {
+        panic!("the pair was unknown");
+    };
+    let starts: Vec<OffsetDateTime> = bars.iter().map(|bar| bar.starts_at).collect();
+    assert_eq!(starts, [datetime!(2026-12-22 04:33 UTC), LAST_MINUTE]);
+    assert_eq!(refused, [datetime!(2026-12-22 04:34 UTC)]);
+    assert_eq!(undated.code(), "PROVIDER_UNEXPECTED_RESPONSE");
 }
 
 #[test]
