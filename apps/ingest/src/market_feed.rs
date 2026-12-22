@@ -142,7 +142,12 @@ impl BitstampMarket {
         let instruments: Arc<[SourcedInstrument]> = list.execute(SOURCE).await?.into();
         let to_publish = Arc::new(WaitingQuotes::default());
         let to_write = Arc::new(WaitingQuotes::default());
-        let mut desk = Desk::new(&instruments, to_publish.clone(), to_write.clone());
+        let mut desk = Desk::new(
+            &instruments,
+            Arc::clone(&self.ports.clock),
+            to_publish.clone(),
+            to_write.clone(),
+        );
         let ticker = ReadTicker {
             source: Arc::clone(&self.ports.source),
         };

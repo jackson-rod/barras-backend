@@ -118,7 +118,9 @@ The quotes and the bars (BAR-34 plan S2), all pure, none of them reading a clock
 - `Trade` and `TickerEntry`: what the source says, read from its texts.
 - `QuoteBook`: a feed run's quotes. It takes a trade or a ticker's entry, and answers the quote only
   when a figure other than its time changed. The price is the last trade of the current connection,
-  else the ticker's; the trades since the ticker's read widen its high and low (R2, R3).
+  or of an earlier one when it is later than the ticker's read, else the ticker's; the trades since
+  the ticker's read widen its high and low, at most 64 kept for each (R2, R3). It refuses an event
+  dated more than 5 minutes ahead of now, which it is given, or more than 7 days behind it.
 - `Throttle`: at most one quote of an instrument every 250 ms, the newest (R11).
 - `BarInterval`: `1m`, `1h` and `1d`, with how long each is kept; and `Bar`, whose open and close
   are between its low and its high; `InstrumentBar` is one with its instrument's id.
@@ -133,7 +135,7 @@ The quotes and the bars (BAR-34 plan S2), all pure, none of them reading a clock
 
 A domain type's constructor returns its own error, with no code, naming the rule broken and never
 the input: `Symbol`'s is `SymbolError`, `SearchText`'s `SearchTextError`, a number's
-`MarketNumberError`, `Bar`'s `BarError` and `BarInterval`'s `BarIntervalError`.
+`MarketNumberError`, `QuoteBook`'s `QuoteRefused`, `Bar`'s `BarError` and `BarInterval`'s `BarIntervalError`.
 
 ## Tables
 

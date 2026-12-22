@@ -4,17 +4,38 @@
 use std::collections::HashMap;
 
 use barras_kernel::InstrumentId;
-use time::OffsetDateTime;
+use thiserror::Error;
+use time::{Duration, OffsetDateTime};
 
+use super::extreme_price::ExtremePrice;
 use super::market_change::MarketChange;
 use super::market_number::{MarketNumber, MarketNumberError, MarketPrice};
 use super::market_quote::MarketQuote;
 use super::ticker_entry::TickerEntry;
 use super::trade::Trade;
 
+/// How far ahead of now the source may date an event: more than two clocks differ by.
+const MOST_AHEAD: Duration = Duration::minutes(5);
+
+/// How far behind now it may. A quiet pair's last trade can be hours old, or days; a week is how
+/// long the latest quote is kept in Valkey, so an older one would say nothing.
+const MOST_BEHIND: Duration = Duration::days(7);
+
+/// Why the book refuses an event.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
+pub enum QuoteRefused {
+    /// A figure of the quote it makes is no market number.
+    #[error(transparent)]
+    Number(#[from] MarketNumberError),
+    /// Its time cannot be. Kept, one far ahead would win over every true quote after it, here and in
+    /// each store that keeps the newer of two.
+    #[error("an event's time is at most 5 minutes ahead of now, and at most 7 days behind it")]
+    Time,
+}
+
 /// The quotes of a run. Each event answers the quote when a figure other than its time changed,
 /// and none when none did, or when no ticker has given the instrument its figures yet. An event
-/// whose quote a number refuses is an error, and leaves the instrument as it was.
+/// refused, for a number of its quote or for its time, leaves the instrument as it was.
 #[derive(Debug, Default)]
 pub struct QuoteBook {
     /// How many times the connection has changed, which names the current one.
@@ -29,8 +50,8 @@ struct Held {
     trade: Option<LastTrade>,
     /// The trades that may still widen the high and the low of the ticker's next read, which can
     /// be older than they are.
-    highs: Vec<PriceAt>,
-    lows: Vec<PriceAt>,
+    highest: ExtremePrice,
+    lowest: ExtremePrice,
     /// The latest time the source gave. It never goes back, since the store keeps the newer of
     /// two quotes.
     at: OffsetDateTime,
@@ -52,48 +73,43 @@ struct DayFigures {
 #[derive(Debug, Clone, Copy)]
 struct LastTrade {
     price: MarketPrice,
-    connection: u64,
-}
-
-#[derive(Debug, Clone, Copy)]
-struct PriceAt {
-    price: MarketPrice,
     at: OffsetDateTime,
+    connection: u64,
 }
 
 impl QuoteBook {
     /// Says that the stream's connection opened or ended: the trades taken so far are no longer
-    /// of the current one, so the ticker's next read gives the price of each pair until it trades
-    /// again.
+    /// of the current one, so the ticker's next read that is not older than a pair's last trade gives
+    /// the pair its price until it trades again.
     pub fn change_connection(&mut self) {
         self.connection += 1;
     }
 
-    /// Takes a trade of the current connection.
+    /// Takes a trade of the current connection, which comes at `now`.
     pub fn take_trade(
         &mut self,
         instrument: InstrumentId,
         trade: &Trade,
-    ) -> Result<Option<MarketQuote>, MarketNumberError> {
-        let mut held = self.held(instrument, trade.at);
+        now: OffsetDateTime,
+    ) -> Result<Option<MarketQuote>, QuoteRefused> {
+        let mut held = self.held(instrument, trade.at, now)?;
         held.trade = Some(LastTrade {
             price: trade.price,
+            at: trade.at,
             connection: self.connection,
         });
-        held.widen(PriceAt {
-            price: trade.price,
-            at: trade.at,
-        });
+        held.widen(trade);
         self.keep(instrument, held)
     }
 
-    /// Takes the instrument's entry of a read of the ticker.
+    /// Takes the instrument's entry of a read of the ticker, which comes at `now`.
     pub fn take_ticker(
         &mut self,
         instrument: InstrumentId,
         entry: &TickerEntry,
-    ) -> Result<Option<MarketQuote>, MarketNumberError> {
-        let mut held = self.held(instrument, entry.at);
+        now: OffsetDateTime,
+    ) -> Result<Option<MarketQuote>, QuoteRefused> {
+        let mut held = self.held(instrument, entry.at, now)?;
         held.day = Some(DayFigures {
             last: entry.last,
             open: entry.open_24h,
@@ -103,28 +119,36 @@ impl QuoteBook {
             quote_volume: MarketQuote::quote_volume(entry.volume_24h, entry.vwap_24h)?,
             at: entry.at,
         });
-        held.highs.retain(|trade| trade.at >= entry.at);
-        held.lows.retain(|trade| trade.at >= entry.at);
+        held.highest.forget_before(entry.at);
+        held.lowest.forget_before(entry.at);
         self.keep(instrument, held)
     }
 
-    /// A copy of what is held, for an event to change: it takes the place of the held one only
+    /// A copy of what is held, for an event of `at` to change: it takes the place of the held one only
     /// when no number is refused.
-    fn held(&self, instrument: InstrumentId, at: OffsetDateTime) -> Held {
+    fn held(
+        &self,
+        instrument: InstrumentId,
+        at: OffsetDateTime,
+        now: OffsetDateTime,
+    ) -> Result<Held, QuoteRefused> {
+        if !(now - MOST_BEHIND..=now + MOST_AHEAD).contains(&at) {
+            return Err(QuoteRefused::Time);
+        }
         let mut held = self
             .instruments
             .get(&instrument)
             .cloned()
             .unwrap_or_else(|| Held::new(at));
         held.at = held.at.max(at);
-        held
+        Ok(held)
     }
 
     fn keep(
         &mut self,
         instrument: InstrumentId,
         mut held: Held,
-    ) -> Result<Option<MarketQuote>, MarketNumberError> {
+    ) -> Result<Option<MarketQuote>, QuoteRefused> {
         let before = held.quote;
         held.quote = held.quote_of(instrument, self.connection)?;
         let changed = held
@@ -140,25 +164,20 @@ impl Held {
         Self {
             day: None,
             trade: None,
-            highs: Vec::new(),
-            lows: Vec::new(),
+            highest: ExtremePrice::highest(),
+            lowest: ExtremePrice::lowest(),
             at,
             quote: None,
         }
     }
 
-    /// Keeps the trade if the ticker's read is not newer. A trade that an equal or later one
-    /// passes can never be the high, nor the low, again, so each list stays short.
-    fn widen(&mut self, trade: PriceAt) {
+    /// Keeps the trade if the ticker's read is not newer.
+    fn widen(&mut self, trade: &Trade) {
         if self.day.is_some_and(|day| trade.at < day.at) {
             return;
         }
-        self.highs
-            .retain(|kept| kept.at > trade.at || kept.price > trade.price);
-        self.highs.push(trade);
-        self.lows
-            .retain(|kept| kept.at > trade.at || kept.price < trade.price);
-        self.lows.push(trade);
+        self.highest.take(trade.price, trade.at);
+        self.lowest.take(trade.price, trade.at);
     }
 
     /// The quote that the ticker's figures and the trades make, none before the first ticker.
@@ -171,20 +190,19 @@ impl Held {
             return Ok(None);
         };
         // The ticker's time is its answer's, not its last trade's, so only the connection tells
-        // whether a trade may have been missed since the one held.
+        // whether a trade may have been missed since the one held. A trade later than the answer is
+        // newer than its price whatever the connection.
         let price = self
             .trade
-            .filter(|trade| trade.connection == connection)
+            .filter(|trade| trade.connection == connection || trade.at > day.at)
             .map_or(day.last, |trade| trade.price);
-        let prices = |trades: &[PriceAt]| -> Vec<MarketNumber> {
-            trades.iter().map(|trade| trade.price.into()).collect()
-        };
+        let (highest, lowest) = (self.highest.price(), self.lowest.price());
         Ok(Some(MarketQuote {
             instrument,
             price,
             change_24h: MarketChange::between(day.open, price)?,
-            high_24h: prices(&self.highs).into_iter().fold(day.high, Ord::max),
-            low_24h: prices(&self.lows).into_iter().fold(day.low, Ord::min),
+            high_24h: highest.map_or(day.high, |price| day.high.max(price.into())),
+            low_24h: lowest.map_or(day.low, |price| day.low.min(price.into())),
             volume_24h: day.volume,
             quote_volume_24h: day.quote_volume,
             at: self.at,
@@ -208,6 +226,9 @@ mod tests {
         volume_24h: "10",
         vwap_24h: "90",
     };
+
+    /// When every event comes, but those of a test of their times.
+    const NOW: OffsetDateTime = datetime!(2026-12-21 15:01 UTC);
 
     /// The test's time, in seconds after an instant.
     fn at(seconds: i64) -> OffsetDateTime {
@@ -244,12 +265,12 @@ mod tests {
 
         fn trade(&mut self, price: &str, seconds: i64) -> Option<MarketQuote> {
             let trade = trade(price, seconds);
-            self.book.take_trade(self.id, &trade).unwrap()
+            self.book.take_trade(self.id, &trade, NOW).unwrap()
         }
 
         fn ticker(&mut self, texts: TickerTexts<'_>, seconds: i64) -> Option<MarketQuote> {
             let entry = entry(texts, seconds);
-            self.book.take_ticker(self.id, &entry).unwrap()
+            self.book.take_ticker(self.id, &entry, NOW).unwrap()
         }
     }
 
@@ -386,13 +407,68 @@ mod tests {
     }
 
     #[test]
-    fn a_trade_that_a_later_one_passes_is_kept_no_more() {
-        let mut pair = Pair::new();
-        for seconds in 0..100 {
-            pair.trade("100", seconds);
+    fn a_trade_of_a_connection_that_ended_gives_the_price_while_it_is_later_than_the_ticker() {
+        let mut pair = Pair::with_ticker_at(0);
+        pair.trade("95", 10);
+        pair.book.change_connection();
+        let busier = |volume_24h| TickerTexts {
+            volume_24h,
+            ..TEXTS
+        };
+        // Read before the trade, at its second, and after it.
+        assert_eq!(
+            prices(pair.ticker(busier("11"), 9)),
+            some(["95", "110", "70"])
+        );
+        assert_eq!(
+            prices(pair.ticker(busier("12"), 10)),
+            some(["100", "110", "70"])
+        );
+        assert_eq!(pair.ticker(busier("12"), 11), None);
+    }
+
+    #[test]
+    fn a_trade_at_the_second_of_the_tickers_read_still_widens_both() {
+        let mut pair = Pair::with_ticker_at(0);
+        pair.trade("120", 10);
+        pair.trade("60", 10);
+        assert_eq!(prices(pair.ticker(TEXTS, 9)), None);
+        let traded = TickerTexts {
+            volume_24h: "11",
+            ..TEXTS
+        };
+        assert_eq!(prices(pair.ticker(traded, 10)), some(["60", "120", "60"]));
+    }
+
+    #[test]
+    fn a_time_past_5_minutes_ahead_or_7_days_behind_is_refused_and_the_next_event_is_not() {
+        let latest = NOW + Duration::minutes(5);
+        let oldest = NOW - Duration::days(7);
+        let second = Duration::SECOND;
+        for (time, refused) in [
+            (latest, false),
+            (latest + second, true),
+            (datetime!(9999-12-31 23:59:59 UTC), true),
+            (oldest, false),
+            (oldest - second, true),
+            (OffsetDateTime::UNIX_EPOCH, true),
+        ] {
+            let trade = Trade::read("btcusd", "95", "1", time).unwrap();
+            let entry = TickerEntry::read("btcusd", TEXTS, time).unwrap();
+            let expected = refused.then_some(QuoteRefused::Time);
+
+            let mut pair = Pair::new();
+            let taken = pair.book.take_ticker(pair.id, &entry, NOW);
+            assert_eq!(taken.err(), expected, "{time}");
+            let taken = pair.book.take_trade(pair.id, &trade, NOW);
+            assert_eq!(taken.err(), expected, "{time}");
+
+            if refused {
+                // It left nothing behind: a sane quote has its own time.
+                let quote = pair.ticker(TEXTS, 0).unwrap();
+                assert_eq!(quote.at, at(0), "{time}");
+            }
         }
-        let held = &pair.book.instruments[&pair.id];
-        assert_eq!((held.highs.len(), held.lows.len()), (1, 1));
     }
 
     #[test]
@@ -403,8 +479,11 @@ mod tests {
             volume_24h: "999999999999999999",
             ..TEXTS
         };
-        let refused = pair.book.take_ticker(pair.id, &entry(past, 30));
-        assert_eq!(refused, Err(MarketNumberError::OutOfBounds));
+        let refused = pair.book.take_ticker(pair.id, &entry(past, 30), NOW);
+        assert_eq!(
+            refused,
+            Err(QuoteRefused::Number(MarketNumberError::OutOfBounds))
+        );
         assert_eq!(pair.ticker(TEXTS, 0), None);
     }
 
@@ -419,8 +498,11 @@ mod tests {
         pair.ticker(tiny_open, 0);
         let refused = pair
             .book
-            .take_trade(pair.id, &trade("999999999999999999", 1));
-        assert_eq!(refused, Err(MarketNumberError::OutOfBounds));
+            .take_trade(pair.id, &trade("999999999999999999", 1), NOW);
+        assert_eq!(
+            refused,
+            Err(QuoteRefused::Number(MarketNumberError::OutOfBounds))
+        );
         // Neither its price, nor its high, nor its time stayed.
         assert_eq!(pair.ticker(tiny_open, 0), None);
         let next = pair.trade("0.000000000000000002", 0).unwrap();
@@ -434,7 +516,7 @@ mod tests {
     fn each_instrument_has_a_quote_of_its_own() {
         let mut pair = Pair::with_ticker_at(0);
         let other = InstrumentId::generate();
-        assert_eq!(pair.book.take_trade(other, &trade("5", 1)), Ok(None));
+        assert_eq!(pair.book.take_trade(other, &trade("5", 1), NOW), Ok(None));
         let quote = pair.trade("101", 1).unwrap();
         assert_eq!(quote.instrument, pair.id);
     }

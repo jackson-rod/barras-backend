@@ -43,6 +43,8 @@ enum Step {
     Trade(&'static str),
     /// A trade of Ether.
     Ether(&'static str),
+    /// A trade of Bitcoin at this price, dated so many days after now.
+    DaysAhead(&'static str, i64),
     /// A trade of a pair no instrument has.
     Unlisted,
     /// A trade of Bitcoin whose number was refused.
@@ -146,14 +148,21 @@ struct Playing(VecDeque<Step>, Instant);
 #[async_trait]
 impl TradeStream for Playing {
     async fn next(&mut self) -> Result<Option<StreamedTrade>, MarketsError> {
-        let trade = |pair, price| {
-            let at = TestClock(self.1).now();
+        let dated = |pair, price, at| {
             let trade = Trade::read(pair, price, "1", at).unwrap();
             Ok(Some(StreamedTrade::Trade(trade)))
         };
         loop {
+            let trade = |pair, price| dated(pair, price, TestClock(self.1).now());
             match self.0.pop_front() {
                 Some(Step::Trade(price)) => return trade("btcusd", price),
+                Some(Step::DaysAhead(price, days)) => {
+                    return dated(
+                        "btcusd",
+                        price,
+                        TestClock(self.1).now() + time::Duration::days(days),
+                    );
+                }
                 Some(Step::Ether(price)) => return trade("ethusd", price),
                 Some(Step::Unlisted) => return trade("dogeusd", "7"),
                 Some(Step::Refused) => {
@@ -728,6 +737,27 @@ async fn a_trade_whose_figures_the_book_refuses_is_logged_and_the_quote_stands()
     assert_eq!(lines_of(&lines, "a pair was left out").len(), 1);
     assert_eq!(fixture.prices(&fixture.bitcoin), ["200"]);
     assert_eq!(fixture.prices(&fixture.ether), ["50", "51"]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_trade_whose_time_cannot_be_is_logged_and_the_next_quotes_are_still_written() {
+    let steps = vec![
+        Step::DaysAhead("999", 365_000),
+        Step::DaysAhead("998", -8),
+        Step::Wait(1),
+        Step::Trade("201"),
+    ];
+    let mut fixture = fixture([steps]);
+    let built = fixture.build();
+
+    let (ran, _, lines) = logged(built.run_for(6)).await;
+
+    ran.unwrap();
+    let refused = lines_of(&lines, "a pair was left out");
+    assert_eq!(refused.len(), 1, "{lines:?}");
+    assert_eq!(refused[0]["fields"]["code"], "MARKET_NUMBER_REFUSED");
+    assert_eq!(fixture.prices(&fixture.bitcoin), ["200", "201"]);
+    assert_eq!(fixture.stored(&fixture.bitcoin).unwrap(), "201");
 }
 
 #[test]

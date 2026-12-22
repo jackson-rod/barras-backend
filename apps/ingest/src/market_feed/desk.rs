@@ -4,11 +4,11 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
+use barras_kernel::Clock;
 use barras_markets::application::ReadTickerOutput;
 use barras_markets::domain::instrument::SourcedInstrument;
-use barras_markets::domain::market_number::MarketNumberError;
 use barras_markets::domain::market_quote::MarketQuote;
-use barras_markets::domain::quote_book::QuoteBook;
+use barras_markets::domain::quote_book::{QuoteBook, QuoteRefused};
 use barras_markets::domain::symbol::Symbol;
 use barras_markets::domain::throttle::{Release, Throttle};
 use barras_markets::ports::StreamedTrade;
@@ -33,6 +33,8 @@ pub(super) struct Desk {
     instruments: HashMap<String, SourcedInstrument>,
     book: QuoteBook,
     throttle: Throttle,
+    /// By which the book judges the time of an event.
+    clock: Arc<dyn Clock>,
     to_publish: Arc<WaitingQuotes>,
     to_write: Arc<WaitingQuotes>,
     missing: LeftOut,
@@ -43,6 +45,7 @@ pub(super) struct Desk {
 impl Desk {
     pub(super) fn new(
         instruments: &[SourcedInstrument],
+        clock: Arc<dyn Clock>,
         to_publish: Arc<WaitingQuotes>,
         to_write: Arc<WaitingQuotes>,
     ) -> Self {
@@ -53,6 +56,7 @@ impl Desk {
                 .collect(),
             book: QuoteBook::default(),
             throttle: Throttle::default(),
+            clock,
             to_publish,
             to_write,
             missing: LeftOut::new("ticker", PAIR_MISSING),
@@ -92,13 +96,14 @@ impl Desk {
 
     /// Takes a read of the ticker, and logs the pairs it leaves out.
     pub(super) fn take_ticker(&mut self, read: ReadTickerOutput) {
+        let now = self.clock.now();
         let mut refused = read.refused;
         for (_, entry) in read.entries {
             let Some(instrument) = self.instruments.get(&entry.pair) else {
                 continue;
             };
             let symbol = instrument.symbol.clone();
-            let taken = self.book.take_ticker(instrument.id, &entry);
+            let taken = self.book.take_ticker(instrument.id, &entry, now);
             if self.offer(taken).is_err() {
                 refused.push(symbol);
             }
@@ -120,7 +125,9 @@ impl Desk {
                     return;
                 };
                 let symbol = instrument.symbol.clone();
-                let taken = self.book.take_trade(instrument.id, &trade);
+                let taken = self
+                    .book
+                    .take_trade(instrument.id, &trade, self.clock.now());
                 match self.offer(taken) {
                     Ok(()) => self.refused_trades.remove(&symbol),
                     Err(_) => self.refused_trades.add(&symbol),
@@ -137,8 +144,8 @@ impl Desk {
     /// Hands over the quote that changed, if one did, at once or at the end of its window.
     fn offer(
         &mut self,
-        taken: Result<Option<MarketQuote>, MarketNumberError>,
-    ) -> Result<(), MarketNumberError> {
+        taken: Result<Option<MarketQuote>, QuoteRefused>,
+    ) -> Result<(), QuoteRefused> {
         if let Some(quote) = taken?
             && self.throttle.offer(quote, Instant::now().into_std()) == Release::Now
         {

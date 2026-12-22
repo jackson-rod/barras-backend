@@ -11,7 +11,8 @@ use barras_markets::domain::symbol::Symbol;
 /// The source has no such pair. A code of the log alone.
 pub(crate) const PAIR_MISSING: &str = "MARKET_PAIR_MISSING";
 
-/// The source gave a number outside the bounds of the market numbers. A code of the log alone.
+/// The source gave a number outside the bounds of the market numbers, or a time that cannot be. A
+/// code of the log alone.
 pub(crate) const NUMBER_REFUSED: &str = "MARKET_NUMBER_REFUSED";
 
 /// The symbols a reading leaves out for one reason. Each is logged when it is first left out, and
