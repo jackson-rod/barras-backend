@@ -469,6 +469,12 @@ mod tests {
         at.to_offset(UtcOffset::from_hms(hours, 0, 0).unwrap())
     }
 
+    #[test]
+    fn a_text_of_32_kib_is_sent_and_a_longer_one_is_dropped() {
+        assert_eq!(sendable("a".repeat(32 * 1024)).unwrap().len(), 32 * 1024);
+        assert!(sendable("a".repeat(32 * 1024 + 1)).is_none());
+    }
+
     /// The frame `event` encodes to, parsed back.
     fn encoded(event: impl Into<RealtimeEvent>) -> Map<String, Value> {
         let text = event.into().encode().unwrap();
