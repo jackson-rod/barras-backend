@@ -1,6 +1,6 @@
 # ADR-0037: Hosting and the deploy
 
-Status: Proposed
+Status: Superseded by ADR-0052
 Date: 2026-12-12
 
 ## Context
