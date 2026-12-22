@@ -317,6 +317,61 @@ async fn with_the_database_and_valkey_up_the_binary_is_ready_and_prunes_the_runs
     assert_eq!(abandoned, "0");
 }
 
+/// The series that only the feed and the job of a source switched on have.
+const SWITCHED: [&str; 2] = [
+    r#"ingest_feed_connected{job="bitstamp_market"}"#,
+    r#"ingest_job_runs_total{job="market_bars",outcome="succeeded"}"#,
+];
+
+// Bitstamp is at closed ports, so what it brings is the in-process tests' of `e2e_market_data`. A
+// runtime of the test's own, which the container must be dropped in.
+#[tokio::test]
+async fn a_source_switched_on_runs_its_feed_and_registers_its_job() {
+    let container = PostgresContainer::start().await;
+    migrate(&DatabaseUrl::parse(container.url()).unwrap())
+        .await
+        .unwrap();
+    let serving = serve(
+        container.url(),
+        &[("APP_ENV", "staging"), ("INGEST_SOURCES", "bitstamp")],
+    );
+
+    let runs = "SELECT outcome FROM barras.ingest_runs WHERE job = 'bitstamp_market'";
+    let running = within_patience(|| container.psql(runs) == "running");
+    let metrics = text(fetch(serving.internal, "/metrics").await.bytes()).to_owned();
+    let output = serving.binary.terminate(PATIENCE);
+
+    assert!(running, "the feed did not run: {}", describe(&output));
+    for series in SWITCHED {
+        assert!(metrics.contains(series), "{series}: {metrics}");
+    }
+    for provider in ["bitstamp_rest", "bitstamp_stream"] {
+        let series =
+            format!(r#"provider_requests_total{{outcome="succeeded",provider="{provider}"}}"#);
+        assert!(metrics.contains(&series), "{series}: {metrics}");
+    }
+    assert_eq!(output.status.code(), Some(0), "{}", describe(&output));
+    // One run, which the shutdown stopped in time: neither its source nor its Valkey, both down,
+    // ended it.
+    assert_eq!(container.psql(runs), "succeeded");
+}
+
+#[test]
+fn with_no_source_neither_the_feed_nor_its_job_is_registered_and_the_pruning_of_the_bars_is() {
+    let serving = serve(&unreachable_database(), &[("INGEST_SOURCES", "none")]);
+
+    let metrics = get(serving.internal, "/metrics");
+    let output = serving.binary.terminate(PATIENCE);
+
+    let metrics = text(metrics.bytes());
+    for series in SWITCHED {
+        assert!(!metrics.contains(series), "{series}: {metrics}");
+    }
+    let pruning = r#"ingest_job_runs_total{job="prune_market_bars",outcome="succeeded"}"#;
+    assert!(metrics.contains(pruning), "{metrics}");
+    assert_eq!(output.status.code(), Some(0), "{}", describe(&output));
+}
+
 /// Whether `line` is the event of a pruning that succeeded. The other jobs that run at start, the
 /// capital snapshots' among them, log theirs too.
 fn is_a_pruning_that_succeeded(line: &Value) -> bool {

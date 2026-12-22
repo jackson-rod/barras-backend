@@ -7,6 +7,13 @@ use uuid::Uuid;
 /// The bits of a UUID v4's second half that its variant leaves random.
 const RANDOM_BITS: u64 = u64::MAX >> 2;
 
+/// The wait before the `retry`-th retry, 1 for the first, by the rule the runner starts a feed again
+/// with: full jitter, up to `first` doubled for each retry before it and never over `longest`. For a
+/// feed that keeps its run while it connects to its source again.
+pub fn backoff(first: Duration, retry: u32, longest: Duration) -> Duration {
+    RandomJitter.draw(longest_wait(first, retry, longest))
+}
+
 /// The longest wait before the `retry`-th retry, 1 for the first: `first`, doubled for each
 /// retry before it, up to `longest`.
 pub(crate) fn longest_wait(first: Duration, retry: u32, longest: Duration) -> Duration {
@@ -65,6 +72,16 @@ mod tests {
         assert_eq!(longest_wait(MINUTE, 40, HOUR), HOUR);
         assert_eq!(longest_wait(MINUTE, u32::MAX, HOUR), HOUR);
         assert_eq!(longest_wait(Duration::MAX, 2, HOUR), HOUR);
+    }
+
+    #[test]
+    fn a_backoff_is_drawn_up_to_the_longest_wait_of_its_retry() {
+        let draws: Vec<Duration> = (0..1_000).map(|_| backoff(MINUTE, 3, HOUR)).collect();
+
+        assert!(draws.iter().all(|draw| *draw <= MINUTE * 4));
+        // A thousand draws all within the second retry's wait would happen with a chance of 0.5 to
+        // the thousandth.
+        assert!(draws.iter().any(|draw| *draw > MINUTE * 2));
     }
 
     #[test]

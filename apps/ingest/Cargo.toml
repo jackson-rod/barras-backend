@@ -41,8 +41,8 @@ serde_json.workspace = true
 # `formatting` for a quote's time, written in RFC 3339.
 time = { workspace = true, features = ["formatting", "macros"] }
 # The runner's stop beside the internal server's drain, and the limits on the stop and on the
-# pool's close.
-tokio = { workspace = true, features = ["macros", "time"] }
+# pool's close; the feed's tasks, `rt`, the channels between them, `sync`, and their timers.
+tokio = { workspace = true, features = ["macros", "rt", "sync", "time"] }
 # The cancellation a job's run is handed, and the shutdown that the runner's stop waits for.
 tokio-util.workspace = true
 tracing.workspace = true
@@ -63,8 +63,9 @@ barras-kernel = { workspace = true, features = ["testing"] }
 barras-markets = { workspace = true, features = ["testing"] }
 barras-testkit.workspace = true
 # The runtime a process test runs `fetch` on, the tests that start a container on theirs, the
-# channels a test's job reports on, and the limits a test waits within.
-tokio = { workspace = true, features = ["macros", "rt", "sync", "time"] }
+# channels a test's job reports on, and the limits a test waits within; `test-util` pauses the
+# clock, so that the feed's waits are tested without waiting.
+tokio = { workspace = true, features = ["macros", "rt", "sync", "test-util", "time"] }
 # The warnings of the rates' jobs, read back as JSON in a test.
 tracing-subscriber = { workspace = true, features = ["fmt", "json"] }
 # The base URL of the recorded source the sample provider reads.
