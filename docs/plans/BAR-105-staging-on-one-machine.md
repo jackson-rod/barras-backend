@@ -60,7 +60,7 @@ It adds no migration, no route and no dependency, and changes no production code
 
 - Its one argument must match `^(deploy|rollback) [0-9a-f]{40}$` whole, or it exits 2 having touched nothing.
 - One run at a time, by a lock.
-- `/etc/barras/staging.conf` gives `API_HOST` and `REPOSITORY`, `<owner>/<name>`, read line by line, never run.
+- `/etc/barras/staging.conf` gives `API_HOST` and `IMAGES`, the registry and its owner, read line by line, never run. The public repository is the remote of a clone that the setup script makes.
 - A deploy: fetch `develop`; refuse a commit that is not on it; prepare its files (R4); pull; `up` for `postgres` and `valkey`; wait until Postgres answers over TCP; roles; `migrate`; roles; copy the files over; replace `ingest`, then `api`, each checked (R3); `up` for `caddy`, then reload its configuration.
 - A rollback: the same checks of the commit, then pull and replace the two services with the files in use.
 - It ends by printing `ingest <sha>` and `api <sha>`, read from the running containers, not from what it was asked.

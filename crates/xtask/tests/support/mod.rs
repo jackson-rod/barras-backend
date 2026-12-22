@@ -112,6 +112,17 @@ impl Repo {
 
     /// Runs a script of the repository with `args`: its exit code and its standard error.
     pub fn script(&self, script: &str, args: &[&str]) -> (Option<i32>, String) {
+        let (code, _, errors) = self.script_with(script, args, &[]);
+        (code, errors)
+    }
+
+    /// The same, with these variables too: its exit code, its standard output and its standard error.
+    pub fn script_with(
+        &self,
+        script: &str,
+        args: &[&str],
+        variables: &[(&str, &Path)],
+    ) -> (Option<i32>, String, String) {
         let mut path = self.outside("bin").into_os_string();
         path.push(":");
         // The one cargo ran with: the repository reads no variable at run time (ADR-0016).
@@ -119,11 +130,13 @@ impl Repo {
         let output = self
             .command(&self.path(script))
             .args(args)
+            .envs(variables.iter().copied())
             .env("PATH", path)
             .output()
             .unwrap();
         (
             output.status.code(),
+            String::from_utf8_lossy(&output.stdout).into_owned(),
             String::from_utf8_lossy(&output.stderr).into_owned(),
         )
     }
