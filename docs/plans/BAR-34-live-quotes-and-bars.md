@@ -305,6 +305,7 @@ Each is tested with fake ports.
 
 **S6. The job `market_bars`**: `Every(1h)`, with `RetryPolicy::STANDARD` and `STANDARD_DEADLINE` (§3.16, line 290).
 
+- A run that starts on the hour waits until 10 seconds past it, as the minutes do. Measured on 2026-12-22: for some 3 seconds after a bar closes, Bitstamp gives the bar that starts without the one that closed, so the pairs read first lacked an hour until the next run.
 - Each run reads the coverage first (R6), then does three things:
   1. It writes the last 3 hours and the last 2 Bogotá days of each pair (R5), but for an interval whose stored bars end before them. Its last bar may be partial, and with these next to it no later run would see that, so step 2 brings them in order.
   2. It mends the gaps (R6): first the minutes and the hours of every pair, in the order of their symbols, then the days of every pair.
