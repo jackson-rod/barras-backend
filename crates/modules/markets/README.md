@@ -47,15 +47,17 @@ answers what was left out, for its caller to log by its code.
   at once (R4).
 - `KeepBars`: reads what is stored before it writes anything; writes the last 3 hours and the last
   2 Bogotá days of each pair; then mends what is missing, every pair's minutes and hours, then
-  every pair's days (R5, R6). A page that fails ends its interval for the run, never skipped, so a
-  run cut anywhere leaves what the next one goes on from.
+  every pair's days (R5, R6). An interval whose stored bars end before those newest ones gets them
+  from the mending alone, in order, since its last bar may be partial. A page that fails ends its
+  interval for the run, never skipped, so a run cut anywhere leaves what the next one goes on from.
 - `PruneBars`: deletes the bars too old to be kept, a delisted instrument's too, and answers how
   many they were.
 
 The two that read bars answer a `BarsReport`: the pairs the source no longer knows, which fail
-nothing; those of which a bar was left out, a number of it being refused; and those whose bars
-could not be read or written, each with its error, which stop no other. A day that misses an hour
-because it was refused is left out too, since it would pass for whole.
+nothing; those of which a bar was left out, a number of it being refused, or its start between two
+of the interval's; and those whose bars could not be read or written, each with its error, which
+stop no other. A day that misses an hour because it was refused is left out too, since it would pass
+for whole.
 
 ## Ports
 

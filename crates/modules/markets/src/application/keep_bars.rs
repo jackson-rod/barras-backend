@@ -18,8 +18,9 @@ use crate::ports::{BarStore, MarketSource};
 /// The hours each run reads of each pair: the last 2 Bogotá days hold 48 at most (R5).
 const NEWEST_HOURS: u32 = 50;
 
-/// Writes the last 3 hours and the last 2 Bogotá days of each pair, then mends what is missing:
-/// the minutes and the hours of every pair, in the order given, then the days of every pair.
+/// Writes the last 3 hours and the last 2 Bogotá days of each pair whose stored bars reach them, or
+/// that has none, then mends what is missing: the minutes and the hours of every pair, in the order
+/// given, then the days of every pair.
 ///
 /// A run dropped at any await leaves only whole pages, each next to the bars stored before it, so
 /// that the next run sees what is still missing and goes on. A pair that fails stops no other, nor
@@ -83,6 +84,9 @@ enum Filled {
 }
 
 impl Run<'_> {
+    /// Writes the newest bars of each interval, but for one whose stored bars end before them: next
+    /// to the bar that was open when the last run stopped they would hide that it was never
+    /// finished, so the pages of `mend` bring them, from that bar on.
     async fn write_newest(&mut self, instrument: &SourcedInstrument) {
         let page = BarPage {
             interval: BarInterval::Hour,
@@ -96,17 +100,24 @@ impl Run<'_> {
         newest.extend(read.bars);
         // The 50 hours touch a third day, whose first hours they lack: written, that part would
         // take the place of the whole day.
-        newest.retain(|bar| bar.starts_at() >= bar.interval().oldest_rewritten(self.now));
+        newest.retain(|bar| {
+            let interval = bar.interval();
+            bar.starts_at() >= interval.oldest_rewritten(self.now)
+                && !self.coverage(instrument, interval).is_behind(self.now)
+        });
         self.save(instrument, newest).await;
     }
 
-    async fn mend(&mut self, instrument: &SourcedInstrument, interval: BarInterval) {
-        let missing = BarCoverage {
+    /// What was stored before the run wrote anything.
+    fn coverage(&self, instrument: &SourcedInstrument, interval: BarInterval) -> BarCoverage {
+        BarCoverage {
             interval,
             stored: self.stored.get(&(instrument.id, interval)).copied(),
-            source_has_no_older: false,
         }
-        .missing(self.now);
+    }
+
+    async fn mend(&mut self, instrument: &SourcedInstrument, interval: BarInterval) {
+        let missing = self.coverage(instrument, interval).missing(self.now);
         for page in missing.newer {
             if self.fill(instrument, interval, page).await == Filled::Stopped {
                 return;
@@ -414,18 +425,39 @@ mod tests {
 
     #[tokio::test]
     async fn a_run_dropped_at_any_await_leaves_bars_the_next_run_completes() {
+        // Each left a day, an hour or both as they were so far: the newest bars of this run come
+        // right after them, with no hole between.
+        for last_run in [
+            TODAY - Duration::days(3) + Duration::hours(2),
+            TODAY - Duration::days(2) + Duration::hours(2),
+            HOUR - Duration::hours(3),
+            HOUR - Duration::hours(3) + Duration::minutes(20),
+        ] {
+            assert_a_run_dropped_anywhere_is_completed(last_run).await;
+        }
+    }
+
+    /// Drops a run at each of its awaits in turn, after one made whole at `last_run`, and holds what
+    /// the next run leaves to what one run alone brings.
+    async fn assert_a_run_dropped_anywhere_is_completed(last_run: OffsetDateTime) {
         let bitcoin = coin("BTC-USD");
         let instruments = std::slice::from_ref(&bitcoin);
         let listed = TODAY - Duration::days(90);
-        // Before the outage, two hours into the 18th, the days had been written so far.
-        let last_run = TODAY - Duration::days(3) + Duration::hours(2);
-        let whole = Kept::with([("btcusd", since(listed))]);
+        let asked_at = |now| {
+            let pair = FakePair {
+                asked_at: Some(now),
+                ..since(listed)
+            };
+            [("btcusd", pair)]
+        };
+        let whole = Kept::with(asked_at(NOW));
         whole.run(instruments).await;
 
         let mut awaits = 0;
         loop {
-            let kept = Kept::with([("btcusd", since(listed))]);
+            let kept = Kept::with(asked_at(last_run));
             kept.keep_at(last_run).execute(instruments).await.unwrap();
+            let kept = kept.then(asked_at(NOW));
             let is_done = {
                 let keep = kept.keep_at(NOW);
                 let mut run = pin!(keep.execute(instruments));
@@ -438,7 +470,7 @@ mod tests {
                 let expected = whole.bars.of(bitcoin.id, interval);
                 assert!(
                     stored.ends_with(&expected),
-                    "{interval:?} after {awaits} awaits"
+                    "{interval:?} after {awaits} awaits, last run at {last_run}"
                 );
                 let next_to_each_other = stored
                     .windows(2)
@@ -450,7 +482,7 @@ mod tests {
             }
             awaits += 1;
         }
-        assert!(awaits > 10, "{awaits}");
+        assert!(awaits > 5, "{awaits}");
     }
 
     #[tokio::test]

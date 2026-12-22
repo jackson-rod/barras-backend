@@ -26,8 +26,8 @@ pub struct FailedPair {
 pub struct BarsReport {
     /// The pairs the source no longer knows, which fail no run: `MARKET_PAIR_MISSING` in the log.
     pub missing: Vec<Symbol>,
-    /// The pairs of which a bar was left out, a number of it being refused, each named once:
-    /// `MARKET_NUMBER_REFUSED` in the log.
+    /// The pairs of which a bar was left out, a number of it or its start being refused, each named
+    /// once: `MARKET_NUMBER_REFUSED` in the log.
     pub refused: Vec<Symbol>,
     /// One for each read or write that failed: any of them fails the run.
     pub failed: Vec<FailedPair>,
@@ -47,15 +47,16 @@ impl BarsReport {
     }
 
     /// The bars of a page, each start once and none out of the page: over a hole of the source its
-    /// answer reaches further back, where a day would be built from its last hours alone. None
-    /// when they could not be read, which the report then says.
+    /// answer reaches further back, where a day would be built from its last hours alone. One that
+    /// starts between two of the page's starts is refused. So they are never more than the page's
+    /// limit. None when they could not be read, which the report then says.
     pub(super) async fn read(
         &mut self,
         source: &dyn MarketSource,
         instrument: &SourcedInstrument,
         page: BarPage,
     ) -> Option<ReadPage> {
-        let (bars, refused) = match source.bars(&instrument.pair, page).await {
+        let (bars, mut refused) = match source.bars(&instrument.pair, page).await {
             Ok(SourceBars::Found { bars, refused }) => (bars, refused),
             Ok(SourceBars::PairUnknown) => {
                 self.missing.push(instrument.symbol.clone());
@@ -66,17 +67,25 @@ impl BarsReport {
                 return None;
             }
         };
+        let is_empty = bars.is_empty() && refused.is_empty();
+        let mut kept = BTreeMap::new();
+        let of_the_page = page.start()..=page.end;
+        for bar in bars {
+            let starts_at = bar.starts_at();
+            if !of_the_page.contains(&starts_at) {
+                continue;
+            }
+            if page.is_in_step(starts_at) {
+                kept.insert(starts_at, bar);
+            } else {
+                refused.push(starts_at);
+            }
+        }
         if !refused.is_empty() {
             self.refuse(instrument);
         }
-        let is_empty = bars.is_empty() && refused.is_empty();
-        let bars: BTreeMap<_, _> = bars
-            .into_iter()
-            .filter(|bar| (page.start()..=page.end).contains(&bar.starts_at()))
-            .map(|bar| (bar.starts_at(), bar))
-            .collect();
         Some(ReadPage {
-            bars: bars.into_values().collect(),
+            bars: kept.into_values().collect(),
             is_empty,
             refused,
         })
@@ -167,6 +176,37 @@ mod tests {
         // A page that is all hole is not the end of the pair's bars.
         let (_, page) = read(pair, hours(2)).await;
         assert_eq!((page.bars.len(), page.is_empty), (0, false));
+    }
+
+    #[tokio::test]
+    async fn a_bar_off_the_hours_is_refused_with_its_day_and_no_page_passes_its_limit() {
+        let pair = FakePair {
+            adds: vec![
+                END - Duration::hours(30) + Duration::SECOND,
+                // Out of the page, on either side.
+                END + Duration::HOUR,
+                END - Duration::hours(72),
+            ],
+            repeats: true,
+            ..FakePair::listed_at(END - Duration::days(9))
+        };
+        let (mut report, page) = read(pair, hours(72)).await;
+        let starts: Vec<_> = page.bars.iter().map(Bar::starts_at).collect();
+        let whole: Vec<_> = (0..72)
+            .rev()
+            .map(|ago| END - Duration::hours(ago))
+            .collect();
+        assert_eq!(starts, whole);
+        assert_eq!(report.refused, [bitcoin().symbol]);
+        let days = report.days(&bitcoin(), &page);
+        let days: Vec<_> = days.iter().map(Bar::starts_at).collect();
+        assert_eq!(
+            days,
+            [
+                datetime!(2026-12-18 05:00 UTC),
+                datetime!(2026-12-20 05:00 UTC)
+            ]
+        );
     }
 
     #[tokio::test]

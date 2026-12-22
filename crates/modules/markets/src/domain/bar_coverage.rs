@@ -8,15 +8,12 @@ use super::bar_interval::BarInterval;
 /// The bars of an interval that an instrument has at least, once filled.
 pub const FILLED: u32 = 1_000;
 
-/// What is stored of an instrument's bars of an interval, and what its source is known to lack.
+/// What is stored of an instrument's bars of an interval.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct BarCoverage {
     pub interval: BarInterval,
     /// None when no bar is stored.
     pub stored: Option<StoredBars>,
-    /// Whether the source has answered an empty page of `MissingPages::older`: the pair was not
-    /// listed before, so nothing older is asked for again. No table keeps it.
-    pub source_has_no_older: bool,
 }
 
 /// How many bars are stored, counted up to `FILLED`, since no decision needs more; the start of the
@@ -37,7 +34,7 @@ pub struct MissingPages {
     /// From the newest stored bar, read again since it may be partial, to now: the oldest first.
     pub newer: Vec<BarPage>,
     /// Before the oldest stored bar, or from now when none is: the newest first. An empty answer
-    /// ends them, and is `BarCoverage::source_has_no_older`.
+    /// ends them: the pair was not listed before.
     pub older: Vec<BarPage>,
 }
 
@@ -55,9 +52,21 @@ impl BarPage {
     pub fn start(&self) -> OffsetDateTime {
         self.end - self.interval.duration() * self.limit.saturating_sub(1)
     }
+
+    /// Whether `start` is whole intervals away from the page's end, as each of its starts is.
+    pub fn is_in_step(&self, start: OffsetDateTime) -> bool {
+        (self.end - start).whole_nanoseconds() % self.interval.duration().whole_nanoseconds() == 0
+    }
 }
 
 impl BarCoverage {
+    /// Whether the stored bars end before the ones the regular writes still write again: the last
+    /// of them may be partial, and only `MissingPages::newer` reads it again.
+    pub fn is_behind(&self, now: OffsetDateTime) -> bool {
+        self.stored
+            .is_some_and(|stored| stored.newest < self.interval.oldest_rewritten(now))
+    }
+
     pub fn missing(&self, now: OffsetDateTime) -> MissingPages {
         let step = self.interval.duration();
         let due = self.interval.newest_start(now);
@@ -67,11 +76,9 @@ impl BarCoverage {
                 older: self.older(due, FILLED, now),
             };
         };
-        // A bar the regular writes still write again needs no page.
-        let is_behind = stored.newest < self.interval.oldest_rewritten(now);
         let mut newer = Vec::new();
         let mut count = stored.count;
-        if is_behind {
+        if self.is_behind(now) {
             newer = self.pages(stored.newest, due, now);
             newer.reverse();
             count = count.saturating_add(steps(stored.newest, due, step));
@@ -84,7 +91,7 @@ impl BarCoverage {
 
     /// The pages of `count` bars, the last one starting at `last`.
     fn older(&self, last: OffsetDateTime, count: u32, now: OffsetDateTime) -> Vec<BarPage> {
-        if self.source_has_no_older || count == 0 {
+        if count == 0 {
             return Vec::new();
         }
         self.pages(last - self.interval.duration() * (count - 1), last, now)
@@ -164,7 +171,6 @@ mod tests {
                 oldest: newest - interval.duration() * (count - 1),
                 newest,
             }),
-            source_has_no_older: false,
         }
     }
 
@@ -172,7 +178,6 @@ mod tests {
         BarCoverage {
             interval,
             stored: None,
-            source_has_no_older: false,
         }
     }
 
@@ -219,6 +224,14 @@ mod tests {
         let end = datetime!(2026-12-21 04:00 UTC);
         let start = |limit| page(BarInterval::Hour, end, limit).start();
         assert_eq!((start(1), start(24)), (end, end - Duration::hours(23)));
+    }
+
+    #[test]
+    fn a_start_between_two_of_a_page_is_out_of_step() {
+        let end = datetime!(2026-12-21 04:00 UTC);
+        let in_step = |ago| page(BarInterval::Hour, end, 3).is_in_step(end - ago);
+        assert!(in_step(Duration::ZERO) && in_step(Duration::hours(2)));
+        assert!(!in_step(Duration::minutes(30)) && !in_step(Duration::NANOSECOND));
     }
 
     #[test]
@@ -303,24 +316,14 @@ mod tests {
                 oldest: newest - Duration::MINUTE * (month - 1),
                 newest,
             }),
-            source_has_no_older: false,
         };
         let last_kept = page(BarInterval::Minute, newest - Duration::days(30), 1);
         assert_eq!(coverage.missing(NOW).older, [last_kept]);
     }
 
     #[test]
-    fn once_the_source_has_none_older_only_a_gap_is_read() {
-        for interval in BarInterval::ALL {
-            let known = |coverage: BarCoverage| BarCoverage {
-                source_has_no_older: true,
-                ..coverage
-            };
-            let nothing = MissingPages::default();
-            assert_eq!(known(empty(interval)).missing(NOW), nothing);
-            assert_eq!(known(covered(interval, 5, 0)).missing(NOW), nothing);
-            let behind = known(covered(interval, 5, 9)).missing(NOW);
-            assert_eq!((behind.newer.len(), behind.older.len()), (1, 0));
-        }
+    fn the_steps_to_an_earlier_start_are_none() {
+        assert_eq!(steps(TODAY, NOW, Duration::HOUR), 10);
+        assert_eq!(steps(NOW, TODAY, Duration::HOUR), 0);
     }
 }

@@ -220,8 +220,13 @@ pub struct FakePair {
     pub refuses: Vec<OffsetDateTime>,
     /// The intervals whose requests fail.
     pub fails: Vec<BarInterval>,
+    /// The starts of the bars it gives besides those of the page.
+    pub adds: Vec<OffsetDateTime>,
     /// Whether it gives each bar twice.
     pub repeats: bool,
+    /// When it is asked: the volume of the bar still open then is half of what it ends with. None
+    /// for a source whose bars are all whole.
+    pub asked_at: Option<OffsetDateTime>,
 }
 
 impl FakePair {
@@ -231,8 +236,25 @@ impl FakePair {
             lacks: Vec::new(),
             refuses: Vec::new(),
             fails: Vec::new(),
+            adds: Vec::new(),
             repeats: false,
+            asked_at: None,
         }
+    }
+
+    fn bar(&self, interval: BarInterval, start: OffsetDateTime) -> Bar {
+        let bar = sample_bar(interval, start);
+        if self
+            .asked_at
+            .is_none_or(|now| start + interval.duration() <= now)
+        {
+            return bar;
+        }
+        let half = BarFigures {
+            volume: MarketNumber::new(Decimal::new(5, 1)).expect("a half is a volume"),
+            ..bar.figures()
+        };
+        Bar::new(interval, start, half).expect("the prices are still a bar's")
     }
 
     fn bars(&self, page: BarPage) -> SourceBars {
@@ -242,10 +264,15 @@ impl FakePair {
             if self.refuses.contains(&start) {
                 refused.push(start);
             } else if !self.lacks.contains(&start) {
-                bars.push(sample_bar(page.interval, start));
+                bars.push(self.bar(page.interval, start));
             }
             start -= page.interval.duration();
         }
+        bars.extend(
+            self.adds
+                .iter()
+                .map(|&start| self.bar(page.interval, start)),
+        );
         if self.repeats {
             bars.extend(bars.clone());
         }
