@@ -21,6 +21,7 @@ pub mod device_tokens;
 mod notify;
 mod pruning;
 pub mod purge;
+pub mod quote_publisher;
 pub mod rates;
 mod runner;
 pub mod snapshots;
@@ -42,6 +43,7 @@ use barras_adapter_postgres::{
     CapitalSnapshotRepository, DeviceTokenRepository, IngestRuns, Pools, RateRepository,
 };
 use barras_adapter_providers::{ProviderMetrics, SmtpMailer, SmtpSettings, UserAgent};
+use barras_adapter_redis::{Valkey, ValkeyError};
 use barras_bootstrap::{LoggingError, ShutdownSignal, init_logging, install_panic_hook};
 use barras_identity::domain::session::SessionLifetimes;
 use barras_kernel::SystemClock;
@@ -52,7 +54,10 @@ use crate::pruning::PruneIngestRuns;
 use crate::purge::PurgeAccounts;
 use crate::snapshots::CapitalSnapshots;
 
-pub use config::{DatabaseUrlValue, EmailFromValue, IngestConfig, SmtpUrlValue, SourceUrlValue};
+pub use config::{
+    ApiUrlValue, DatabaseUrlValue, EmailFromValue, IngestConfig, MarketDataSource, SmtpUrlValue,
+    SourceUrlValue, SourcesValue, StreamUrlValue, ValkeyUrlValue,
+};
 pub use notify::NotifyConfig;
 
 /// The binary as it names itself in its metrics, on its internal port and to Postgres.
@@ -82,6 +87,9 @@ pub struct Dependencies {
     /// The pool of the jobs' database, built without connecting, so that the binary serves while
     /// Postgres is down, its readiness answering 503 (BAR-6 spec §4.5).
     pub pools: Pools,
+    /// The Valkey the ticks go to, built without connecting, for its probe: `None` in a test that
+    /// needs none.
+    pub valkey: Option<Valkey>,
     /// The jobs the runner runs besides the one that prunes the old runs: in the binary, those of
     /// the rates, the one of the capital snapshots, the one that warns and deletes accounts and
     /// the one that deletes the push tokens of the sessions ended, which [`run`] wires; a test
@@ -90,12 +98,13 @@ pub struct Dependencies {
 }
 
 impl Dependencies {
-    /// Metrics of their own, the jobs' database, and no job yet: the binary adds its own to
-    /// [`Dependencies::jobs`], a test its own.
+    /// Metrics of their own, the jobs' database, no Valkey, and no job yet: the binary adds its own
+    /// to each field, a test its own.
     pub fn new(pools: Pools) -> Result<Self, MetricsError> {
         Ok(Self {
             metrics: Metrics::new(SERVICE)?,
             pools,
+            valkey: None,
             jobs: Vec::new(),
         })
     }
@@ -116,13 +125,14 @@ impl App {
 }
 
 /// The one function that wires the application: the runner, its ports bridged to the Postgres
-/// adapter, with the job that prunes the old runs and those handed in; the probe of the
-/// database; and the internal app, which reports it and renders the runner's metrics beside its
-/// own. Refused when two jobs share a name, or a job's name or schedule is not valid.
+/// adapter, with the job that prunes the old runs and those handed in; the probes of the
+/// database and of Valkey; and the internal app, which reports them and renders the runner's
+/// metrics beside its own. Refused when two jobs share a name, or a job's name or schedule is not valid.
 pub fn build_app(dependencies: Dependencies) -> Result<App, RunError> {
     let Dependencies {
         metrics,
         pools,
+        valkey,
         jobs,
     } = dependencies;
     let pruning: Arc<dyn Job> = Arc::new(PruneIngestRuns::new(IngestRuns::new(&pools)));
@@ -131,7 +141,10 @@ pub fn build_app(dependencies: Dependencies) -> Result<App, RunError> {
     let runner = Runner::new(runner::ports(&pools), jobs, Vec::new(), metrics.registry())
         .map_err(RunError::Runner)?
         .with_grace(RUNS_GRACE);
-    let internal = InternalApp::new(metrics, vec![database_probe(&pools)]);
+    let probes = std::iter::once(database_probe(&pools))
+        .chain(valkey.as_ref().map(valkey_probe))
+        .collect();
+    let internal = InternalApp::new(metrics, probes);
     Ok(App { internal, runner })
 }
 
@@ -152,6 +165,9 @@ pub async fn run(config: IngestConfig) -> Result<(), RunError> {
         config.database_pool_size,
     );
     let mut dependencies = Dependencies::new(pools.clone()).map_err(RunError::Metrics)?;
+    // Without connecting too: with Valkey down the binary is degraded, and its jobs run.
+    let valkey = Valkey::new(config.valkey_url.expose().get()).map_err(RunError::Valkey)?;
+    dependencies.valkey = Some(valkey);
     dependencies.jobs =
         binary_jobs(&config, &pools, &dependencies.metrics).map_err(RunError::Providers)?;
     let served = listen(dependencies, config.internal_bind_addr).await;
@@ -308,12 +324,25 @@ fn database_probe(pools: &Pools) -> HealthProbe {
     })
 }
 
+/// The probe of Valkey, `valkey`: optional, since the jobs run and the quotes are written without
+/// it, so the binary is then `degraded` (BAR-34 plan S14). It answers with the adapter's sentence,
+/// which holds no credential.
+fn valkey_probe(valkey: &Valkey) -> HealthProbe {
+    let valkey = valkey.clone();
+    HealthProbe::new("valkey", Criticality::Optional, move || {
+        let valkey = valkey.clone();
+        async move { valkey.check().await.map_err(|cause| cause.to_string()) }
+    })
+}
+
 /// Why the binary stopped on a failure. Its text says what failed, and its sources say why.
 #[derive(Debug)]
 pub enum RunError {
     /// The logs could not start, so the failure is in no log.
     Logs(LoggingError),
     Metrics(MetricsError),
+    /// The client of Valkey could not be built.
+    Valkey(ValkeyError),
     /// The clients of the rates' sources or of the mail server could not be built, or their
     /// metrics registered.
     Providers(Box<dyn Error + Send + Sync>),
@@ -330,6 +359,7 @@ impl fmt::Display for RunError {
         match self {
             Self::Logs(error) => error.fmt(f),
             Self::Metrics(error) => error.fmt(f),
+            Self::Valkey(_) => f.write_str("the Valkey client could not be built"),
             Self::Providers(_) => f.write_str("the providers could not be built"),
             Self::Runner(error) => error.fmt(f),
             Self::Signal(_) => f.write_str("SIGTERM and SIGINT could not be listened for"),
@@ -345,6 +375,7 @@ impl Error for RunError {
         match self {
             Self::Logs(error) => error.source(),
             Self::Metrics(error) => error.source(),
+            Self::Valkey(error) => Some(error),
             Self::Providers(error) => Some(error.as_ref()),
             Self::Runner(error) => error.source(),
             Self::Signal(error) => Some(error),
@@ -362,6 +393,7 @@ mod tests {
     use barras_adapter_http::testing::{TestClient, fetch};
     use barras_adapter_jobs::{JobError, Schedule};
     use barras_adapter_postgres::DatabaseUrl;
+    use barras_adapter_redis::ValkeyUrl;
     use barras_bootstrap::with_sources;
     use tokio::sync::oneshot;
 
@@ -424,6 +456,39 @@ mod tests {
         assert_eq!(dependencies[0]["critical"], true);
         // The adapter's sentence, as the check gives it.
         assert_eq!(dependencies[0]["error"], "the pool is closed");
+    }
+
+    #[tokio::test]
+    async fn the_internal_port_reports_valkey_as_the_optional_probe_valkey() {
+        let url = format!("redis://127.0.0.1:{}", barras_testkit::closed_port());
+        let dependencies = Dependencies {
+            valkey: Some(Valkey::new(&ValkeyUrl::parse(&url).unwrap()).unwrap()),
+            ..Dependencies::new(closed_pools().await).unwrap()
+        };
+        let app = build_app(dependencies).unwrap();
+
+        let health = TestClient::internal(app.internal()).get("/health").await;
+
+        let reported = health.json()["dependencies"][1].clone();
+        assert_eq!(reported["name"], "valkey");
+        assert_eq!(reported["critical"], false);
+        assert_eq!(reported["status"], "down");
+        // The adapter's sentence: its connection retries the refusal until the command's limit.
+        let error = reported["error"].as_str().unwrap();
+        assert!(
+            ["no answer within 1 second", "the connection was refused"].contains(&error),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn a_valkey_client_that_cannot_be_built_names_the_step_and_keeps_the_cause() {
+        let valkey = RunError::Valkey(ValkeyError::NoAnswerInTime);
+
+        assert_eq!(
+            with_sources(&valkey),
+            "the Valkey client could not be built: Valkey did not answer within 1 second"
+        );
     }
 
     #[tokio::test]

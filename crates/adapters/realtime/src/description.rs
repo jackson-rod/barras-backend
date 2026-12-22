@@ -182,6 +182,7 @@ mod tests {
             "TickEvent",
             "TickEventType",
             "TickEventData",
+            "MarketQuote",
             "TrendEvent",
             "TrendEventType",
             "UserEvent",
@@ -282,6 +283,41 @@ mod tests {
             let kind = written_schema(kind.trim_start_matches("#/components/schemas/"));
             assert_eq!(kind["enum"], json!([value]), "{event}");
         }
+    }
+
+    /// The bridge that writes a quote, `barras-ingest`'s, has a test of the same list (BAR-34 plan
+    /// R15): the two crates cannot see each other, so the list is what holds them to one shape.
+    #[test]
+    fn a_ticks_quote_is_a_market_quote_of_these_fields_each_a_required_string() {
+        let quote = &written_schema("TickEventData")["properties"]["quote"];
+        assert!(
+            quote
+                .to_string()
+                .contains("#/components/schemas/MarketQuote"),
+            "{quote}"
+        );
+        let schema = written_schema("MarketQuote");
+        let fields = BTreeSet::from([
+            "price",
+            "currency",
+            "change24h",
+            "high24h",
+            "low24h",
+            "volume24h",
+            "quoteVolume24h",
+            "at",
+        ]);
+
+        let properties = schema["properties"].as_object().unwrap();
+        let named: BTreeSet<&str> = properties.keys().map(String::as_str).collect();
+        assert_eq!(named, fields);
+        let required = schema["required"].as_array().unwrap();
+        let required: BTreeSet<&str> = required.iter().filter_map(Value::as_str).collect();
+        assert_eq!(required, fields);
+        for (name, property) in properties {
+            assert_eq!(property["type"], "string", "{name}");
+        }
+        assert_eq!(properties["at"]["format"], "date-time");
     }
 
     #[test]

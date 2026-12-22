@@ -17,6 +17,8 @@ barras-adapter-jobs.workspace = true
 barras-adapter-postgres.workspace = true
 # The clients of the rates' sources, the TRM's and the dollar's pairs, and the rule of their URLs.
 barras-adapter-providers.workspace = true
+# Valkey, which the ticks and the latest quotes go to, and the rule of its URL.
+barras-adapter-redis.workspace = true
 barras-bootstrap.workspace = true
 # The use case that writes the capital snapshots, which their job calls.
 barras-capital.workspace = true
@@ -25,14 +27,19 @@ barras-capital.workspace = true
 barras-identity.workspace = true
 # The use cases that store the rates, which the rates' jobs call.
 barras-indicators.workspace = true
+# The use cases of the quotes and the bars, which the feed and their jobs call, and their ports.
+barras-markets.workspace = true
 # The use cases that delete the push tokens of the sessions ended, which its job calls, and that
 # send a notification, which `notify` calls.
 barras-settings.workspace = true
 # The system clock the runner, the rates' use cases and the snapshots' job read the time through,
 # and the day in Bogotá.
 barras-kernel.workspace = true
-# The times of a run in the bridges; `macros` for the time of day the pruning job runs at.
-time = { workspace = true, features = ["macros"] }
+# A quote's JSON, which the apps read.
+serde_json.workspace = true
+# The times of a run in the bridges; `macros` for the time of day the pruning job runs at, and
+# `formatting` for a quote's time, written in RFC 3339.
+time = { workspace = true, features = ["formatting", "macros"] }
 # The runner's stop beside the internal server's drain, and the limits on the stop and on the
 # pool's close.
 tokio = { workspace = true, features = ["macros", "time"] }
@@ -52,9 +59,9 @@ barras-adapter-providers = { workspace = true, features = ["testing"] }
 barras-identity = { workspace = true, features = ["testing"] }
 # `FixedClock`, the time the rates' jobs run at in the tests; `testing` is on only here.
 barras-kernel = { workspace = true, features = ["testing"] }
+# Markets' fakes and samples; `testing` is on only here.
+barras-markets = { workspace = true, features = ["testing"] }
 barras-testkit.workspace = true
-# What the binary answers on its internal port, compared as JSON.
-serde_json.workspace = true
 # The runtime a process test runs `fetch` on, the tests that start a container on theirs, the
 # channels a test's job reports on, and the limits a test waits within.
 tokio = { workspace = true, features = ["macros", "rt", "sync", "time"] }

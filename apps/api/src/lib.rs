@@ -661,6 +661,7 @@ mod tests {
             "RealtimeEvent",
             "ClientFrame",
             "TickEvent",
+            "MarketQuote",
             "ResyncEvent",
             "UserEvent",
         ] {
