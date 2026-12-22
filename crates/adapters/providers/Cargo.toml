@@ -19,6 +19,8 @@ barras-indicators.workspace = true
 barras-kernel.workspace = true
 # The push service's adapter: settings' `PushSender`, its messages and their deliveries.
 barras-settings.workspace = true
+# The stream's socket is a `Sink` and a `Stream`.
+futures-util = { workspace = true, features = ["sink"] }
 # The dates a `Retry-After` may carry instead of seconds.
 httpdate.workspace = true
 # The SMTP client of the mailer: the message, its envelope and the transport.
@@ -43,8 +45,14 @@ serde_json = { workspace = true, features = ["raw_value"] }
 thiserror.workspace = true
 # The TRM's days, parsed from their text by a format checked at compile time; the pairs' time.
 time = { workspace = true, features = ["macros", "parsing"] }
-# The waits between the attempts at a request.
-tokio = { workspace = true, features = ["time"] }
+# The waits between the attempts at a request; `net` for the stream's connection; `rt`, `macros`
+# and `sync` for the task that holds a connection of Bitstamp's stream, and hands its trades over.
+tokio = { workspace = true, features = ["macros", "net", "rt", "sync", "time"] }
+# The stream's TLS, on the configuration the client is handed (ADR-0048).
+tokio-rustls.workspace = true
+# The stream of a source: a websocket over a connection the adapter opens itself, so without the
+# client's own `connect` nor any of its TLS features.
+tokio-tungstenite = { workspace = true, features = ["handshake"] }
 # An attempt that failed and is made again.
 tracing.workspace = true
 # The URLs the providers ask for.
@@ -57,9 +65,15 @@ workspace-hack.workspace = true
 [dev-dependencies]
 # The recorded sources of the contract tests.
 barras-testkit.workspace = true
+# The benchmark of Bitstamp's trades.
+criterion.workspace = true
 # `test-util` pauses the clock, so that the waits between attempts are tested without waiting;
 # `net` and `io-util` for a server that shows what a request sends.
 tokio = { workspace = true, features = ["io-util", "macros", "net", "rt", "test-util", "time"] }
+
+[[bench]]
+name = "trade_frames"
+harness = false
 
 [lints]
 workspace = true

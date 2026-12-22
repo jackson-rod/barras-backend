@@ -18,7 +18,8 @@
 //!   whole time, and reconnects after a wait of full jitter, from a second and doubling up to a
 //!   minute. Its lock is checked every 10 seconds while it runs, and before each reconnection:
 //!   once found lost, the run is cancelled, aborted 2 seconds later if it has not ended, recorded
-//!   as interrupted, and the lock taken again.
+//!   as interrupted, and the lock taken again. A feed that keeps its run while it connects to its
+//!   source again waits by [`backoff()`], the same rule.
 //! - Each run is a row of its own, recorded when it starts and when it ends, through
 //!   [`RunLog`]; a failure keeps its [`JobError`]'s code alone, never a source's text.
 //! - [`RunnerHandle::shutdown`] stops the scheduling and cancels the runs; one still going after
@@ -43,6 +44,7 @@ mod runner;
 mod schedule;
 mod scheduled;
 
+pub use backoff::backoff;
 pub use barras_kernel::BOGOTA;
 pub use job::{Feed, Job, JobError, RetryPolicy, STANDARD_DEADLINE};
 pub use ports::{HeldLock, JobLock, NewRun, PortError, RunEnd, RunLog};

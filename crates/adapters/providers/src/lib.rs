@@ -20,6 +20,12 @@
 //!   `PROVIDER_UNAVAILABLE`, `PROVIDER_RATE_LIMITED`, `PROVIDER_REJECTED`,
 //!   `PROVIDER_UNEXPECTED_RESPONSE` or `PROVIDER_INSECURE_ORIGIN`. Its sentence quotes no body, no
 //!   query, no header and no URL.
+//! - [`StreamClient`] is the template's stream: a websocket over the same TLS, which a source that
+//!   speaks 1.2 alone joins too; only `wss` URLs ([`StreamUrl`]), or `ws` ones on a loopback host;
+//!   a connect timeout of 2 seconds and 10 for the handshake; a message of at most 64 KiB; and an
+//!   end after 30 seconds without a frame, `PROVIDER_TIMEOUT`, unless the provider sets its own
+//!   ([`StreamSettings`]). Each connection counts once in the metrics, and connecting again is the
+//!   caller's.
 //! - Each provider declares the [`Attribution`] its source requires. Those of the rates,
 //!   [`TRM_ATTRIBUTION`] and [`USD_PAIRS_ATTRIBUTION`], are read without a provider too, by the app
 //!   that shows the figures and fetches no rate.
@@ -45,6 +51,13 @@
 //!   the document of ExchangeRate-API at its [`SourceUrl`]: [`UsdRates`], the document's time and
 //!   the units per dollar of each currency asked for that it carries, each read from its text into
 //!   a decimal, never through a float.
+//! - [`BitstampRest`] reads the prices of crypto from Bitstamp's REST API at its [`SourceUrl`], as
+//!   the provider `bitstamp_rest`: the ticker, a [`BitstampTicker`] for every pair, and a pair's
+//!   bars by the page, [`BitstampBars`], of which a 404 is an answer, the pair unknown. Its
+//!   attempts start at least 250 ms apart, whoever shares it.
+//! - [`BitstampStream`] reads the trades from Bitstamp's websocket at its [`StreamUrl`], as the
+//!   provider `bitstamp_stream`: each connection's [`BitstampTrades`], whose own task sends the
+//!   source's heartbeat every 10 seconds. Both hand every number over as the text the source wrote.
 //! - [`ExpoPushSender`] is settings' `PushSender`, as the provider `expo_push`: it posts the
 //!   notifications to Expo's push service at its [`SourceUrl`], with the robot user's access token
 //!   as a [`BearerToken`], in requests of at most 100 messages, one after the other, and reads each
@@ -57,21 +70,28 @@
 
 mod attribution;
 mod bearer;
+mod bitstamp;
 mod client;
 mod error;
 mod expo_push;
 mod key_sets;
 mod metrics;
+mod pace;
 mod retry;
 #[cfg(any(test, feature = "testing"))]
 pub mod sample;
 mod smtp;
 mod source_url;
+mod stream;
 mod trm;
 mod usd_pairs;
 
 pub use attribution::Attribution;
 pub use bearer::{BearerToken, NotABearerToken};
+pub use bitstamp::{
+    ATTRIBUTION as BITSTAMP_ATTRIBUTION, BitstampBar, BitstampBars, BitstampFrame, BitstampRest,
+    BitstampStep, BitstampStream, BitstampTicker, BitstampTickers, BitstampTrade, BitstampTrades,
+};
 pub use client::{BuildError, ClientSettings, NotAUserAgent, ProviderClient, UserAgent};
 pub use error::{Cause, ProviderError};
 pub use expo_push::ExpoPushSender;
@@ -80,7 +100,8 @@ pub use metrics::ProviderMetrics;
 pub use smtp::{
     NotAnAddress, OutgoingEmail, SmtpBuildError, SmtpMailer, SmtpSettings, SmtpUrl, SmtpUrlError,
 };
-pub use source_url::{SourceUrl, SourceUrlError};
+pub use source_url::{SourceUrl, SourceUrlError, StreamUrl};
+pub use stream::{StreamClient, StreamConnection, StreamMessage, StreamSettings};
 pub use trm::{ATTRIBUTION as TRM_ATTRIBUTION, TrmProvider};
 pub use usd_pairs::{ATTRIBUTION as USD_PAIRS_ATTRIBUTION, UsdPairsProvider, UsdRates};
 

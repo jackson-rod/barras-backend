@@ -1,11 +1,15 @@
-//! The markets module's persistence: the catalog of instruments, in `barras.instruments`, behind
-//! the port the module declares for it. Only the migrations write the catalog, so no write of a
-//! caller ever precedes a read, and every read goes to the read pool (BAR-33 plan S5).
+//! The markets module's persistence, behind the ports the module declares for it: the catalog of
+//! instruments, in `barras.instruments`, the latest quotes, in `barras.quotes_latest`, and the bars,
+//! in `barras.market_bars`. Only the migrations write the catalog, so no write of a caller ever
+//! precedes a read, and every read of it goes to the read pool (BAR-33 plan S5). The quotes and the
+//! bars are written, and the bars read back, on the primary (BAR-34 plan S1).
 //!
 //! Every failure answers `MarketsError::Unavailable`, whose cause is a sentence of a fixed set
 //! ([`StoreError`]): never sqlx's text, a value read or a value bound.
 
+mod bar_repository;
 mod instrument_repository;
+mod quote_repository;
 
 use std::fmt;
 
@@ -13,7 +17,9 @@ use barras_markets::domain::errors::MarketsError;
 
 use crate::DatabaseUnavailable;
 
+pub use bar_repository::MarketsBarRepository;
 pub use instrument_repository::MarketsInstrumentRepository;
+pub use quote_repository::MarketsQuoteRepository;
 
 /// Why a markets table could not answer: the cause of `MarketsError::Unavailable`.
 #[derive(Debug)]

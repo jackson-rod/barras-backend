@@ -1,0 +1,19 @@
+{
+  "origin": "Captured from https://www.bitstamp.net/api/v2/ohlc/btcusd/ on 2026-12-22 (UTC), whole, the last hour still open.",
+  "exchanges": [
+    {
+      "request": {
+        "method": "GET",
+        "path": "/api/v2/ohlc/btcusd/",
+        "query": "step=3600&limit=3&end=1797912000"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": "hours.json"
+      }
+    }
+  ]
+}

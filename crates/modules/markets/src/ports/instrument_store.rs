@@ -4,7 +4,7 @@ use async_trait::async_trait;
 use barras_kernel::{InstrumentId, Page, PageLimit};
 
 use crate::domain::errors::MarketsError;
-use crate::domain::instrument::{Instrument, InstrumentFilter};
+use crate::domain::instrument::{Instrument, InstrumentFilter, SourcedInstrument};
 
 /// The catalog of instruments, which only the migrations write. Its reads answer the listed
 /// instruments alone: a delisted one is never deleted, and stays only as the place a page may start
@@ -29,4 +29,7 @@ pub trait InstrumentStore: Send + Sync {
 
     /// The listed instrument with the id; none when no listed one has it.
     async fn listed(&self, id: InstrumentId) -> Result<Option<Instrument>, MarketsError>;
+
+    /// The listed instruments the source prices, by symbol, in the order of its bytes.
+    async fn sourced(&self, source: &str) -> Result<Vec<SourcedInstrument>, MarketsError>;
 }

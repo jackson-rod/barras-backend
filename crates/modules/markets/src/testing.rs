@@ -1,6 +1,8 @@
-//! The fake of the module's port, in memory, for its own tests and for the tests of the crates
-//! that wire it. It keeps to the port's contract as the Postgres adapter will.
+//! The fakes of the module's ports, in memory, for its own tests and for the tests of the crates
+//! that wire it. Each keeps to its port's contract as its adapter does.
 #![allow(clippy::expect_used)] // test support: a sample's symbol is a value of the test, which must be one
+
+mod market_data;
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -9,11 +11,15 @@ use barras_kernel::{Currency, InstrumentId, Page, PageLimit};
 use thiserror::Error;
 
 use crate::domain::errors::MarketsError;
-use crate::domain::instrument::{self, Instrument, InstrumentFilter};
+use crate::domain::instrument::{self, Instrument, InstrumentFilter, SourcedInstrument};
 use crate::domain::instrument_class::InstrumentClass;
 use crate::domain::search_text::SearchText;
 use crate::domain::symbol::Symbol;
 use crate::ports::InstrumentStore;
+
+pub use market_data::{
+    FakeBars, FakePair, FakeQuotePublisher, FakeQuotes, FakeSource, sample_bar, sample_quote,
+};
 
 /// What the fake's outage gives as the source of its error.
 #[derive(Debug, Error)]
@@ -140,6 +146,37 @@ impl InstrumentStore for FakeInstruments {
         self.outage.check()?;
         let found = self.listed_ones().find(|instrument| instrument.id == id);
         Ok(found.cloned())
+    }
+
+    async fn sourced(&self, source: &str) -> Result<Vec<SourcedInstrument>, MarketsError> {
+        self.outage.check()?;
+        let mut sourced: Vec<_> = self
+            .listed_ones()
+            .filter(|instrument| {
+                source == FAKE_SOURCE && instrument.class == InstrumentClass::Crypto
+            })
+            .map(sourced)
+            .collect();
+        sourced.sort_by(|one, other| one.symbol.as_str().cmp(other.symbol.as_str()));
+        Ok(sourced)
+    }
+}
+
+/// The source that prices every crypto of a fake catalog, and no stock.
+pub const FAKE_SOURCE: &str = "bitstamp";
+
+/// The instrument as its source prices it, its pair written as Bitstamp writes it: `btcusd` for
+/// `BTC-USD`.
+pub fn sourced(instrument: &Instrument) -> SourcedInstrument {
+    SourcedInstrument {
+        id: instrument.id,
+        symbol: instrument.symbol.clone(),
+        currency: instrument.currency,
+        pair: instrument
+            .symbol
+            .as_str()
+            .replace('-', "")
+            .to_ascii_lowercase(),
     }
 }
 

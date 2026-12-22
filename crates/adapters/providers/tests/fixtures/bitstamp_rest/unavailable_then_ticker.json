@@ -1,0 +1,27 @@
+{
+  "origin": "Written by hand on 2026-12-22: a 503, then the ticker captured from https://www.bitstamp.net/api/v2/ticker/ that day.",
+  "exchanges": [
+    {
+      "request": {
+        "method": "GET",
+        "path": "/api/v2/ticker/"
+      },
+      "response": {
+        "status": 503
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/api/v2/ticker/"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": "ticker.json"
+      }
+    }
+  ]
+}

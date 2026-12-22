@@ -19,6 +19,16 @@ pub struct Instrument {
     pub currency: Currency,
 }
 
+/// A listed instrument that a source prices, as the feed of that source needs it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SourcedInstrument {
+    pub id: InstrumentId,
+    pub symbol: Symbol,
+    pub currency: Currency,
+    /// The source's name of it, such as `btcusd`.
+    pub pair: String,
+}
+
 /// What a list of the catalog keeps: the instruments of the class, and those whose name or symbol
 /// holds the text in any case. The default keeps every one.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]

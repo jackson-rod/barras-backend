@@ -1,6 +1,6 @@
 # Barras docs
 
-Barras is a mobile app for people in Colombia who invest. It shows their money and the market in one place.
+Barras is a mobile app with which people in Colombia organize their personal finances: accounts, spending, budgets, goals and, for those who have them, investments. It also shows prices, official figures and headlines.
 It covers capital in the user's display currency with a switch to other currencies, and trends for crypto and stocks with news and official figures.
 It also covers income and expense records, budgets per category, and savings goals.
 Two plans, Lite and Pro, are offered; Lite is free. The backend is Rust with a hexagonal architecture, Postgres and websockets.

@@ -1,0 +1,21 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO barras.market_bars\n                 (instrument_id, interval, starts_at, open, high, low, close, volume)\n             SELECT given.instrument_id, given.interval, given.starts_at, given.open, given.high,\n                    given.low, given.close, given.volume\n             FROM UNNEST($1::uuid[], $2::text[], $3::timestamptz[], $4::numeric[], $5::numeric[],\n                         $6::numeric[], $7::numeric[], $8::numeric[])\n                  AS given (instrument_id, interval, starts_at, open, high, low, close, volume)\n             ON CONFLICT (instrument_id, interval, starts_at) DO UPDATE\n             SET open = excluded.open,\n                 high = excluded.high,\n                 low = excluded.low,\n                 close = excluded.close,\n                 volume = excluded.volume",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "UuidArray",
+        "TextArray",
+        "TimestamptzArray",
+        "NumericArray",
+        "NumericArray",
+        "NumericArray",
+        "NumericArray",
+        "NumericArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "d4b6ee3f602732b31d4a855c65f5fa13d48aec775f987c2777f7d6af070ec11a"
+}

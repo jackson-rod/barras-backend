@@ -1000,6 +1000,62 @@
         ],
         "type": "object"
       },
+      "MarketQuote": {
+        "description": "An instrument's quote: its last price and its figures over the last 24 hours. Every number is a\ndecimal string.",
+        "properties": {
+          "at": {
+            "description": "When the source gave the quote. RFC 3339, UTC.",
+            "format": "date-time",
+            "type": "string"
+          },
+          "change24h": {
+            "description": "The change of the price over 24 hours, in percent, with 2 decimals.",
+            "example": "-1.25",
+            "type": "string"
+          },
+          "currency": {
+            "description": "The currency of the prices and of `quoteVolume24h`, by its ISO 4217 code.",
+            "example": "USD",
+            "type": "string"
+          },
+          "high24h": {
+            "description": "The highest price of the last 24 hours.",
+            "example": "89900",
+            "type": "string"
+          },
+          "low24h": {
+            "description": "The lowest price of the last 24 hours.",
+            "example": "87010.25",
+            "type": "string"
+          },
+          "price": {
+            "description": "The last price, in `currency`.",
+            "example": "88250.5",
+            "type": "string"
+          },
+          "quoteVolume24h": {
+            "description": "What was traded in the last 24 hours, in `currency`.",
+            "example": "106301244.12",
+            "type": "string"
+          },
+          "volume24h": {
+            "description": "What was traded in the last 24 hours, in the instrument, such as bitcoins.",
+            "example": "1204.55",
+            "type": "string"
+          }
+        },
+        "required": [
+          "price",
+          "currency",
+          "change24h",
+          "high24h",
+          "low24h",
+          "volume24h",
+          "quoteVolume24h",
+          "at"
+        ],
+        "type": "object"
+      },
       "Me": {
         "description": "The signed-in user: who they are, what they may use, and the consent they accepted.",
         "properties": {
@@ -3864,10 +3920,11 @@
         "description": "What a [`TickEvent`] says.",
         "properties": {
           "quote": {
+            "$ref": "#/components/schemas/MarketQuote",
             "description": "The quote, as its producer wrote it."
           },
           "symbol": {
-            "description": "The instrument, as its channel names it: `BTC-COP` for `market:BTC-COP`.",
+            "description": "The instrument, as its channel names it: `BTC-USD` for `market:BTC-USD`.",
             "type": "string"
           }
         },

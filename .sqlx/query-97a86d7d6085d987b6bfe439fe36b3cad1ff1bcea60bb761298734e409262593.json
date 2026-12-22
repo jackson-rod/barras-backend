@@ -1,0 +1,60 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT asked.id AS \"instrument_id!\",\n                      span.interval AS \"interval!\",\n                      counted.bars AS \"bars!\",\n                      oldest.starts_at AS \"oldest!\",\n                      COALESCE(hole.starts_after, newest.starts_at) AS \"newest!\"\n               FROM UNNEST($1::uuid[]) AS asked (id)\n               CROSS JOIN UNNEST($2::text[], $3::int8[], $4::timestamptz[])\n                    AS span (interval, seconds, recent_from)\n               CROSS JOIN LATERAL (\n                   SELECT bar.starts_at\n                   FROM barras.market_bars AS bar\n                   WHERE bar.instrument_id = asked.id AND bar.interval = span.interval\n                   ORDER BY bar.starts_at\n                   LIMIT 1\n               ) AS oldest\n               CROSS JOIN LATERAL (\n                   SELECT bar.starts_at\n                   FROM barras.market_bars AS bar\n                   WHERE bar.instrument_id = asked.id AND bar.interval = span.interval\n                   ORDER BY bar.starts_at DESC\n                   LIMIT 1\n               ) AS newest\n               CROSS JOIN LATERAL (\n                   SELECT count(*) AS bars\n                   FROM (\n                       SELECT\n                       FROM barras.market_bars AS bar\n                       WHERE bar.instrument_id = asked.id AND bar.interval = span.interval\n                       ORDER BY bar.starts_at\n                       LIMIT $5\n                   ) AS some_bars\n               ) AS counted\n               LEFT JOIN LATERAL (\n                   SELECT recent.starts_after\n                   FROM (\n                       SELECT bar.starts_at,\n                              lag(bar.starts_at) OVER (ORDER BY bar.starts_at) AS starts_after\n                       FROM barras.market_bars AS bar\n                       WHERE bar.instrument_id = asked.id AND bar.interval = span.interval\n                         AND bar.starts_at >= COALESCE(\n                             (SELECT before.starts_at\n                              FROM barras.market_bars AS before\n                              WHERE before.instrument_id = asked.id\n                                AND before.interval = span.interval\n                                AND before.starts_at < span.recent_from\n                              ORDER BY before.starts_at DESC\n                              LIMIT 1),\n                             span.recent_from)\n                   ) AS recent\n                   WHERE recent.starts_at\n                         > recent.starts_after + make_interval(secs => span.seconds)\n                   ORDER BY recent.starts_at\n                   LIMIT 1\n               ) AS hole ON true",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "instrument_id!",
+        "type_info": "Uuid",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "interval!",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 2,
+        "name": "bars!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 3,
+        "name": "oldest!",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "market_bars",
+            "name": "starts_at"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "newest!",
+        "type_info": "Timestamptz",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "UuidArray",
+        "TextArray",
+        "Int8Array",
+        "TimestamptzArray",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      null,
+      null,
+      null,
+      false,
+      null
+    ]
+  },
+  "hash": "97a86d7d6085d987b6bfe439fe36b3cad1ff1bcea60bb761298734e409262593"
+}

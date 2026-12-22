@@ -1,7 +1,8 @@
 //! The real `barras-ingest` binary, started as an operator starts it (spec §8, §9.2): it refuses
 //! to start without its configuration, naming each variable and never a value; it serves its
 //! internal port on the address it is given, reports its database there as the critical probe
-//! `postgres` without ever showing a credential, prunes the runs past their 90 days once it
+//! `postgres` and Valkey as the optional one `valkey` (BAR-34 plan S14) without ever showing a
+//! credential, prunes the runs past their 90 days once it
 //! starts (BAR-6 spec §4.2, §4.5), runs the jobs of the rates at start, storing the day's rates
 //! from their sources or recording why it could not (BAR-21 plan S12), and the one of the capital
 //! snapshots, writing the day before (BAR-25 plan S6), logs JSON outside
@@ -15,9 +16,10 @@
 //! that was started is always ended within a deadline, by `terminate` or `run_within`, never
 //! dropped: a drop kills it, and a killed binary writes no coverage profile.
 //!
-//! No test reaches the local database or the sources of the rates that `.env.example` names: a
+//! No test reaches the local database, the local Valkey or the sources that `.env.example` names: a
 //! binary that serves gets a container of its test's own, or a port where nothing listens, for its
-//! database, and a port where nothing listens, or a recording its test writes, for each source.
+//! database and its Valkey, and a port where nothing listens, or a recording its test writes, for
+//! each source.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)] // integration test crate: every item is test code
 
 use std::net::{Ipv4Addr, SocketAddr, TcpListener};
@@ -35,7 +37,8 @@ use barras_testkit::process::{
     text, with_example_values,
 };
 use barras_testkit::{
-    PostgresContainer, RecordedSource, SeedFolder, closed_port, env_file, repository_file,
+    PostgresContainer, RecordedSource, SeedFolder, ValkeyContainer, closed_port, env_file,
+    repository_file,
 };
 use serde_json::{Value, json};
 use time::macros::time;
@@ -88,8 +91,8 @@ fn unreachable_database() -> String {
 }
 
 /// The binary with the values of `.env.example`, its database at `database` instead of the local
-/// one the file names, the sources of its rates at closed ports instead of the internet, and its
-/// mail server at a closed port instead of the local Mailpit: a run of `fx_trm` fails there, and
+/// one the file names, the sources of its rates and Bitstamp at closed ports instead of the
+/// internet, and its mail server and its Valkey at closed ports instead of the local ones: a run of `fx_trm` fails there, and
 /// so does one of `fx_pairs` that finds the day's TRM, and each is tried again.
 fn with_database(database: &str) -> BinaryCommand {
     with_example_values(BINARY)
@@ -105,6 +108,18 @@ fn with_database(database: &str) -> BinaryCommand {
         .env(
             "INGEST_SMTP_URL",
             format!("smtp://127.0.0.1:{}", closed_port()),
+        )
+        .env(
+            "INGEST_VALKEY_URL",
+            format!("redis://:{PASSWORD}@127.0.0.1:{}", closed_port()),
+        )
+        .env(
+            "INGEST_BITSTAMP_STREAM_URL",
+            format!("ws://127.0.0.1:{}", closed_port()),
+        )
+        .env(
+            "INGEST_BITSTAMP_REST_URL",
+            format!("http://127.0.0.1:{}", closed_port()),
         )
 }
 
@@ -220,7 +235,8 @@ fn prunings_that_succeeded(count: u32) -> String {
 // A runtime of the test's own, which the container must be dropped in, so each request is sent
 // with `fetch` on it.
 #[tokio::test]
-async fn with_the_database_up_the_binary_is_ready_and_prunes_the_runs_past_90_days_at_start() {
+async fn with_the_database_and_valkey_up_the_binary_is_ready_and_prunes_the_runs_past_90_days_at_start()
+ {
     let container = PostgresContainer::start().await;
     migrate(&DatabaseUrl::parse(container.url()).unwrap())
         .await
@@ -232,7 +248,11 @@ async fn with_the_database_up_the_binary_is_ready_and_prunes_the_runs_past_90_da
          SELECT gen_random_uuid(), 'sample', 1, at, at, at, 'succeeded', gen_random_uuid() \
          FROM (VALUES (now() - interval '100 days'), (now() - interval '89 days')) AS runs (at)",
     );
-    let serving = serve(container.url(), &[("APP_ENV", "staging")]);
+    let valkey = ValkeyContainer::start().await;
+    let serving = serve(
+        container.url(),
+        &[("APP_ENV", "staging"), ("INGEST_VALKEY_URL", valkey.url())],
+    );
 
     // No run of the pruning job has succeeded yet, so it catches up with its latest slot at once;
     // its record is written before it is counted.
@@ -270,7 +290,13 @@ async fn with_the_database_up_the_binary_is_ready_and_prunes_the_runs_past_90_da
             )
         })
         .collect();
-    assert_eq!(reported, [(&json!("postgres"), &json!(true), &json!("up"))]);
+    assert_eq!(
+        reported,
+        [
+            (&json!("postgres"), &json!(true), &json!("up")),
+            (&json!("valkey"), &json!(false), &json!("up")),
+        ]
+    );
     // The rates' jobs run at start too, and fail, `fx_trm` at its closed port and `fx_pairs`
     // without the day's TRM, as often as they are tried: their runs are left out.
     let jobs = container.psql(
@@ -289,6 +315,61 @@ async fn with_the_database_up_the_binary_is_ready_and_prunes_the_runs_past_90_da
     // The pool closed its connections before the binary exited, and the lock its own once
     // released. A connection that the end of the process cut instead would count as abandoned.
     assert_eq!(abandoned, "0");
+}
+
+/// The series that only the feed and the job of a source switched on have.
+const SWITCHED: [&str; 2] = [
+    r#"ingest_feed_connected{job="bitstamp_market"}"#,
+    r#"ingest_job_runs_total{job="market_bars",outcome="succeeded"}"#,
+];
+
+// Bitstamp is at closed ports, so what it brings is the in-process tests' of `e2e_market_data`. A
+// runtime of the test's own, which the container must be dropped in.
+#[tokio::test]
+async fn a_source_switched_on_runs_its_feed_and_registers_its_job() {
+    let container = PostgresContainer::start().await;
+    migrate(&DatabaseUrl::parse(container.url()).unwrap())
+        .await
+        .unwrap();
+    let serving = serve(
+        container.url(),
+        &[("APP_ENV", "staging"), ("INGEST_SOURCES", "bitstamp")],
+    );
+
+    let runs = "SELECT outcome FROM barras.ingest_runs WHERE job = 'bitstamp_market'";
+    let running = within_patience(|| container.psql(runs) == "running");
+    let metrics = text(fetch(serving.internal, "/metrics").await.bytes()).to_owned();
+    let output = serving.binary.terminate(PATIENCE);
+
+    assert!(running, "the feed did not run: {}", describe(&output));
+    for series in SWITCHED {
+        assert!(metrics.contains(series), "{series}: {metrics}");
+    }
+    for provider in ["bitstamp_rest", "bitstamp_stream"] {
+        let series =
+            format!(r#"provider_requests_total{{outcome="succeeded",provider="{provider}"}}"#);
+        assert!(metrics.contains(&series), "{series}: {metrics}");
+    }
+    assert_eq!(output.status.code(), Some(0), "{}", describe(&output));
+    // One run, which the shutdown stopped in time: neither its source nor its Valkey, both down,
+    // ended it.
+    assert_eq!(container.psql(runs), "succeeded");
+}
+
+#[test]
+fn with_no_source_neither_the_feed_nor_its_job_is_registered_and_the_pruning_of_the_bars_is() {
+    let serving = serve(&unreachable_database(), &[("INGEST_SOURCES", "none")]);
+
+    let metrics = get(serving.internal, "/metrics");
+    let output = serving.binary.terminate(PATIENCE);
+
+    let metrics = text(metrics.bytes());
+    for series in SWITCHED {
+        assert!(!metrics.contains(series), "{series}: {metrics}");
+    }
+    let pruning = r#"ingest_job_runs_total{job="prune_market_bars",outcome="succeeded"}"#;
+    assert!(metrics.contains(pruning), "{metrics}");
+    assert_eq!(output.status.code(), Some(0), "{}", describe(&output));
 }
 
 /// Whether `line` is the event of a pruning that succeeded. The other jobs that run at start, the
@@ -637,7 +718,8 @@ fn with_the_database_at_a_closed_port_readiness_is_503_and_no_output_shows_the_p
     assert_eq!(health["service"], "barras-ingest");
     assert_eq!(health["version"], env!("CARGO_PKG_VERSION"));
     let dependencies = health["dependencies"].as_array().unwrap();
-    assert_eq!(dependencies.len(), 1, "{dependencies:?}");
+    assert_eq!(dependencies.len(), 2, "{dependencies:?}");
+    assert_eq!(dependencies[1]["name"], "valkey");
     assert_eq!(dependencies[0]["name"], "postgres");
     assert_eq!(dependencies[0]["critical"], true);
     assert_eq!(dependencies[0]["status"], "down");

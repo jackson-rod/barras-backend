@@ -4,7 +4,8 @@ use std::net::SocketAddr;
 use std::num::NonZeroU32;
 
 use barras_adapter_postgres::DatabaseUrl;
-use barras_adapter_providers::{SmtpUrl, SourceUrl};
+use barras_adapter_providers::{SmtpUrl, SourceUrl, StreamUrl};
+use barras_adapter_redis::ValkeyUrl;
 use barras_bootstrap::{AppEnv, ConfigError, Environment, FromEnvValue, LogLevel, Secret};
 use barras_identity::domain::email_address::EmailAddress;
 
@@ -17,6 +18,10 @@ const INGEST_TRM_URL: &str = "INGEST_TRM_URL";
 const INGEST_FX_PAIRS_URL: &str = "INGEST_FX_PAIRS_URL";
 const INGEST_SMTP_URL: &str = "INGEST_SMTP_URL";
 const INGEST_EMAIL_FROM: &str = "INGEST_EMAIL_FROM";
+const INGEST_VALKEY_URL: &str = "INGEST_VALKEY_URL";
+const INGEST_SOURCES: &str = "INGEST_SOURCES";
+const INGEST_BITSTAMP_STREAM_URL: &str = "INGEST_BITSTAMP_STREAM_URL";
+const INGEST_BITSTAMP_REST_URL: &str = "INGEST_BITSTAMP_REST_URL";
 
 /// Every setting of the binary. Each one is required: a default in code would be a second
 /// place where the configuration lives. Its `Debug` shows no URL, since it holds a password.
@@ -40,6 +45,14 @@ pub struct IngestConfig {
     pub smtp_url: Secret<SmtpUrlValue>,
     /// The address those emails are sent from.
     pub email_from: EmailFromValue,
+    /// The Valkey the ticks and the latest quotes go to (BAR-34 plan S14).
+    pub valkey_url: Secret<ValkeyUrlValue>,
+    /// The sources whose feeds and jobs run (BAR-34 plan R10).
+    pub sources: SourcesValue,
+    /// Bitstamp's websocket, which the feed `bitstamp_market` reads the trades from.
+    pub bitstamp_stream_url: StreamUrlValue,
+    /// Bitstamp's REST API, which that feed and the job `market_bars` read.
+    pub bitstamp_rest_url: ApiUrlValue,
 }
 
 impl IngestConfig {
@@ -54,6 +67,10 @@ impl IngestConfig {
         INGEST_FX_PAIRS_URL,
         INGEST_SMTP_URL,
         INGEST_EMAIL_FROM,
+        INGEST_VALKEY_URL,
+        INGEST_SOURCES,
+        INGEST_BITSTAMP_STREAM_URL,
+        INGEST_BITSTAMP_REST_URL,
     ];
 
     /// The configuration `env` holds, or every variable that is missing or not valid, at once.
@@ -67,6 +84,10 @@ impl IngestConfig {
         let fx_pairs_url = env.required(INGEST_FX_PAIRS_URL);
         let smtp_url = env.required(INGEST_SMTP_URL);
         let email_from = env.required(INGEST_EMAIL_FROM);
+        let valkey_url = env.required(INGEST_VALKEY_URL);
+        let sources = env.required(INGEST_SOURCES);
+        let bitstamp_stream_url = env.required(INGEST_BITSTAMP_STREAM_URL);
+        let bitstamp_rest_url = env.required(INGEST_BITSTAMP_REST_URL);
         let config = (|| {
             Some(Self {
                 env: app_env?,
@@ -78,6 +99,10 @@ impl IngestConfig {
                 fx_pairs_url: fx_pairs_url?,
                 smtp_url: smtp_url?,
                 email_from: email_from?,
+                valkey_url: valkey_url?,
+                sources: sources?,
+                bitstamp_stream_url: bitstamp_stream_url?,
+                bitstamp_rest_url: bitstamp_rest_url?,
             })
         })();
         env.finish(config)
@@ -181,6 +206,123 @@ impl FromEnvValue for EmailFromValue {
     }
 }
 
+/// The Valkey URL, read from a variable as the Valkey adapter's rule accepts it, under the same
+/// rule as `barras-api`'s: no app depends on another, so each has its own. It keeps the adapter's
+/// URL, never the text it was read from, and has no `Debug`: both may hold the password.
+pub struct ValkeyUrlValue(ValkeyUrl);
+
+impl ValkeyUrlValue {
+    /// The URL, for the adapter.
+    pub fn get(&self) -> &ValkeyUrl {
+        &self.0
+    }
+}
+
+impl FromEnvValue for ValkeyUrlValue {
+    const EXPECTED: &'static str = "a redis:// or rediss:// URL that names its host and port, \
+                                    without a query string or a fragment";
+
+    fn from_env_value(raw: &str) -> Option<Self> {
+        ValkeyUrl::parse(raw).ok().map(Self)
+    }
+}
+
+/// The base URL of a source's REST API, whose provider writes the path and the query of each
+/// request, so one that carries a query of its own is a mistake (BAR-34 plan S15).
+#[derive(Debug)]
+pub struct ApiUrlValue(SourceUrl);
+
+impl ApiUrlValue {
+    /// The URL, for the adapter.
+    pub fn get(&self) -> &SourceUrl {
+        &self.0
+    }
+}
+
+impl FromEnvValue for ApiUrlValue {
+    const EXPECTED: &'static str = "an https:// URL, or an http:// one on a loopback host, \
+                                    without a query string";
+
+    fn from_env_value(raw: &str) -> Option<Self> {
+        let url = SourceUrl::parse(raw).ok()?;
+        url.url().query().is_none().then_some(Self(url))
+    }
+}
+
+/// The URL of a source's stream, read from a variable as the providers adapter's rule accepts it
+/// (ADR-0048), and without a query, as an [`ApiUrlValue`] is.
+#[derive(Debug)]
+pub struct StreamUrlValue(StreamUrl);
+
+impl StreamUrlValue {
+    /// The URL, for the adapter.
+    pub fn get(&self) -> &StreamUrl {
+        &self.0
+    }
+}
+
+impl FromEnvValue for StreamUrlValue {
+    const EXPECTED: &'static str = "a wss:// URL, or a ws:// one on a loopback host, without a \
+                                    query string";
+
+    fn from_env_value(raw: &str) -> Option<Self> {
+        let url = StreamUrl::parse(raw).ok()?;
+        url.url().query().is_none().then_some(Self(url))
+    }
+}
+
+/// A source that `INGEST_SOURCES` switches on. A name has no effect until its ticket gives it a
+/// feed or a job (BAR-34 plan R10).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MarketDataSource {
+    Bitstamp,
+    ElEspectador,
+    Oecd,
+}
+
+impl MarketDataSource {
+    fn from_name(name: &str) -> Option<Self> {
+        match name {
+            "bitstamp" => Some(Self::Bitstamp),
+            "el_espectador" => Some(Self::ElEspectador),
+            "oecd" => Some(Self::Oecd),
+            _ => None,
+        }
+    }
+}
+
+/// The sources switched on, none twice. `none` is written out, since an empty variable counts as
+/// missing.
+#[derive(Debug, PartialEq, Eq)]
+pub struct SourcesValue(Vec<MarketDataSource>);
+
+impl SourcesValue {
+    /// Whether the source is switched on.
+    pub fn includes(&self, source: MarketDataSource) -> bool {
+        self.0.contains(&source)
+    }
+}
+
+impl FromEnvValue for SourcesValue {
+    const EXPECTED: &'static str = "none, or one or more of bitstamp, el_espectador and oecd, \
+                                    separated by commas, none twice";
+
+    fn from_env_value(raw: &str) -> Option<Self> {
+        if raw == "none" {
+            return Some(Self(Vec::new()));
+        }
+        let mut sources = Vec::new();
+        for name in raw.split(',') {
+            let source = MarketDataSource::from_name(name)?;
+            if sources.contains(&source) {
+                return None;
+            }
+            sources.push(source);
+        }
+        Some(Self(sources))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use barras_bootstrap::ProblemKind;
@@ -210,6 +352,7 @@ mod tests {
     fn environment(changed: &[(&'static str, &str)]) -> Environment {
         let database = database_url("db.example:5432");
         let smtp_url = format!("smtps://barras:{PASSWORD}@smtp.example");
+        let valkey_url = format!("rediss://barras:{PASSWORD}@valkey.example:6379");
         let valid = [
             ("APP_ENV", "production"),
             ("LOG_LEVEL", "debug"),
@@ -226,6 +369,10 @@ mod tests {
             ),
             ("INGEST_SMTP_URL", smtp_url.as_str()),
             ("INGEST_EMAIL_FROM", "No-Reply@Barras.example"),
+            ("INGEST_VALKEY_URL", valkey_url.as_str()),
+            ("INGEST_SOURCES", "bitstamp"),
+            ("INGEST_BITSTAMP_STREAM_URL", "wss://ws.bitstamp.net"),
+            ("INGEST_BITSTAMP_REST_URL", "https://www.bitstamp.net"),
         ];
         let pairs: Vec<(&str, String)> = valid
             .iter()
@@ -236,7 +383,7 @@ mod tests {
     }
 
     #[test]
-    fn the_nine_variables_are_read_into_their_types() {
+    fn the_thirteen_variables_are_read_into_their_types() {
         let config = IngestConfig::from_env(environment(&[])).unwrap();
 
         assert_eq!(config.env, AppEnv::Production);
@@ -253,6 +400,18 @@ mod tests {
         );
         // Read as the rule of an address reads one, in lower case, as `barras-api` reads its own.
         assert_eq!(config.email_from.get().as_str(), "no-reply@barras.example");
+        assert_eq!(
+            config.sources,
+            SourcesValue(vec![MarketDataSource::Bitstamp])
+        );
+        assert_eq!(
+            config.bitstamp_stream_url.get().url().as_str(),
+            "wss://ws.bitstamp.net/"
+        );
+        assert_eq!(
+            config.bitstamp_rest_url.get().url().as_str(),
+            "https://www.bitstamp.net/"
+        );
     }
 
     #[test]
@@ -263,9 +422,11 @@ mod tests {
 
         assert!(shown.contains("database_url: [redacted]"), "{shown}");
         assert!(shown.contains("smtp_url: [redacted]"), "{shown}");
+        assert!(shown.contains("valkey_url: [redacted]"), "{shown}");
         assert!(!shown.contains(PASSWORD), "{shown}");
         assert!(!shown.contains("db.example"), "{shown}");
         assert!(!shown.contains("smtp.example"), "{shown}");
+        assert!(!shown.contains("valkey.example"), "{shown}");
     }
 
     #[test]
@@ -291,6 +452,10 @@ mod tests {
                 "INGEST_FX_PAIRS_URL",
                 "INGEST_SMTP_URL",
                 "INGEST_EMAIL_FROM",
+                "INGEST_VALKEY_URL",
+                "INGEST_SOURCES",
+                "INGEST_BITSTAMP_STREAM_URL",
+                "INGEST_BITSTAMP_REST_URL",
             ]
         );
     }
@@ -464,5 +629,93 @@ mod tests {
                 "{accepted}"
             );
         }
+    }
+
+    #[test]
+    fn a_valkey_url_the_adapter_refuses_is_named_with_what_is_expected_and_never_shown() {
+        for refused in [
+            format!("valkey://:{PASSWORD}@valkey.example:6379"),
+            format!("redis://:{PASSWORD}@valkey.example"),
+            format!("rediss://:{PASSWORD}@valkey.example:6379?protocol=resp3"),
+            format!("rediss://:{PASSWORD}@valkey.example:6379#insecure"),
+        ] {
+            let error = IngestConfig::from_env(environment(&[("INGEST_VALKEY_URL", &refused)]))
+                .unwrap_err();
+
+            assert_eq!(
+                error.to_string(),
+                "INGEST_VALKEY_URL is not valid: expected a redis:// or rediss:// URL that names \
+                 its host and port, without a query string or a fragment",
+                "{refused}"
+            );
+            assert!(!format!("{error:?}").contains("hunter2"), "{refused}");
+        }
+    }
+
+    #[test]
+    fn the_sources_are_none_or_names_of_the_set_each_once() {
+        use MarketDataSource::{Bitstamp, ElEspectador, Oecd};
+        for (value, read) in [
+            ("none", Some(vec![])),
+            ("bitstamp", Some(vec![Bitstamp])),
+            (
+                "oecd,bitstamp,el_espectador",
+                Some(vec![Oecd, Bitstamp, ElEspectador]),
+            ),
+            ("bitstamp,bitstamp", None),
+            ("none,bitstamp", None),
+            ("bitstamp,", None),
+            ("bitstamp, oecd", None),
+            ("Bitstamp", None),
+            ("binance", None),
+        ] {
+            assert_eq!(
+                SourcesValue::from_env_value(value),
+                read.map(SourcesValue),
+                "{value}"
+            );
+        }
+        let on = SourcesValue(vec![Oecd]);
+        assert!(on.includes(Oecd));
+        assert!(!on.includes(Bitstamp));
+    }
+
+    #[test]
+    fn bitstamps_urls_follow_the_providers_rule_and_carry_no_query() {
+        for (name, refused, expected) in [
+            (
+                "INGEST_BITSTAMP_REST_URL",
+                [
+                    "http://www.bitstamp.net",
+                    "wss://www.bitstamp.net",
+                    "https://www.bitstamp.net?step=60",
+                    "https://www.bitstamp.net?",
+                ],
+                ApiUrlValue::EXPECTED,
+            ),
+            (
+                "INGEST_BITSTAMP_STREAM_URL",
+                [
+                    "ws://ws.bitstamp.net",
+                    "https://ws.bitstamp.net",
+                    "wss://ws.bitstamp.net?token=1",
+                    "ws.bitstamp.net",
+                ],
+                StreamUrlValue::EXPECTED,
+            ),
+        ] {
+            for refused in refused {
+                let error = IngestConfig::from_env(environment(&[(name, refused)])).unwrap_err();
+
+                assert_eq!(
+                    error.to_string(),
+                    format!("{name} is not valid: expected {expected}"),
+                    "{refused}"
+                );
+            }
+        }
+        // As a recorded source's and a recorded stream's.
+        assert!(ApiUrlValue::from_env_value("http://127.0.0.1:9").is_some());
+        assert!(StreamUrlValue::from_env_value("ws://127.0.0.1:9").is_some());
     }
 }

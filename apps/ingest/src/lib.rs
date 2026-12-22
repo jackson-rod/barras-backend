@@ -6,9 +6,11 @@
 //! adapter's locks and runs. The binary runs one job of its own, which prunes the old runs (BAR-6
 //! spec §3.5); the jobs of the rates, `fx_trm` and `fx_pairs` (BAR-21 plan S9), the one of the
 //! capital snapshots, `capital_snapshots` (BAR-25 plan S6), the one that warns and deletes
-//! accounts, `purge_accounts` (BAR-112 plan S6), and the one that deletes the push tokens of the
-//! sessions ended, `prune_device_tokens` (BAR-31 plan S10), are those [`run`] hands in through
-//! [`Dependencies`], as a test hands in its own.
+//! accounts, `purge_accounts` (BAR-112 plan S6), the one that deletes the push tokens of the
+//! sessions ended, `prune_device_tokens` (BAR-31 plan S10), and those of the bars, `market_bars` and
+//! `prune_market_bars`, and the feed of the live quotes, `bitstamp_market` (BAR-34 plan R14), are
+//! those [`run`] hands in through [`Dependencies`], as a test hands in its own. The feed and
+//! `market_bars` run only while `INGEST_SOURCES` names `bitstamp`.
 
 // Taken for its features, not code; named so that cargo never reports it as an unused dependency.
 use workspace_hack as _;
@@ -18,9 +20,14 @@ mod config;
 mod deletion_mail;
 mod deletion_trail;
 pub mod device_tokens;
+pub mod market_bars;
+pub mod market_feed;
+mod market_log;
+pub mod market_source;
 mod notify;
 mod pruning;
 pub mod purge;
+pub mod quote_publisher;
 pub mod rates;
 mod runner;
 pub mod snapshots;
@@ -37,22 +44,34 @@ use barras_adapter_http::{
     Criticality, HealthProbe, InternalApp, Listener, Metrics, MetricsError, ServeError,
     ServiceInfo, bind, serve_internal,
 };
-use barras_adapter_jobs::{Job, Runner, RunnerError};
+use barras_adapter_jobs::{Feed, Job, Runner, RunnerError};
 use barras_adapter_postgres::{
-    CapitalSnapshotRepository, DeviceTokenRepository, IngestRuns, Pools, RateRepository,
+    CapitalSnapshotRepository, DeviceTokenRepository, IngestRuns, MarketsBarRepository,
+    MarketsInstrumentRepository, MarketsQuoteRepository, Pools, RateRepository,
 };
-use barras_adapter_providers::{ProviderMetrics, SmtpMailer, SmtpSettings, UserAgent};
+use barras_adapter_providers::{
+    BitstampRest, BitstampStream, BuildError, ClientSettings, ProviderMetrics, SmtpMailer,
+    SmtpSettings, StreamSettings, UserAgent,
+};
+use barras_adapter_redis::{Valkey, ValkeyError};
 use barras_bootstrap::{LoggingError, ShutdownSignal, init_logging, install_panic_hook};
 use barras_identity::domain::session::SessionLifetimes;
 use barras_kernel::SystemClock;
 use tokio_util::sync::CancellationToken;
 
 use crate::device_tokens::PrunePushTokens;
+use crate::market_bars::{KeepMarketBars, PruneMarketBars};
+use crate::market_feed::{BitstampMarket, FeedPorts, FeedSettings};
+use crate::market_source::BitstampSource;
 use crate::pruning::PruneIngestRuns;
 use crate::purge::PurgeAccounts;
+use crate::quote_publisher::ValkeyQuotePublisher;
 use crate::snapshots::CapitalSnapshots;
 
-pub use config::{DatabaseUrlValue, EmailFromValue, IngestConfig, SmtpUrlValue, SourceUrlValue};
+pub use config::{
+    ApiUrlValue, DatabaseUrlValue, EmailFromValue, IngestConfig, MarketDataSource, SmtpUrlValue,
+    SourceUrlValue, SourcesValue, StreamUrlValue, ValkeyUrlValue,
+};
 pub use notify::NotifyConfig;
 
 /// The binary as it names itself in its metrics, on its internal port and to Postgres.
@@ -76,27 +95,36 @@ const STOP_LIMIT: Duration = Duration::from_secs(9);
 const CLOSE_LIMIT: Duration = Duration::from_secs(1);
 
 /// What the wiring takes from outside the app: the registry its metrics go to, the database the
-/// jobs keep their locks and their runs in, and the jobs it runs besides its own.
+/// jobs keep their locks and their runs in, the Valkey it reports on, and the jobs and the feeds it
+/// runs besides its own.
 pub struct Dependencies {
     pub metrics: Metrics,
     /// The pool of the jobs' database, built without connecting, so that the binary serves while
     /// Postgres is down, its readiness answering 503 (BAR-6 spec §4.5).
     pub pools: Pools,
+    /// The Valkey the ticks go to, built without connecting, for its probe: `None` in a test that
+    /// needs none.
+    pub valkey: Option<Valkey>,
     /// The jobs the runner runs besides the one that prunes the old runs: in the binary, those of
-    /// the rates, the one of the capital snapshots, the one that warns and deletes accounts and
-    /// the one that deletes the push tokens of the sessions ended, which [`run`] wires; a test
-    /// hands in its own.
+    /// the rates, the one of the capital snapshots, the one that warns and deletes accounts, the
+    /// one that deletes the push tokens of the sessions ended and those of the bars, which [`run`]
+    /// wires; a test hands in its own.
     pub jobs: Vec<Arc<dyn Job>>,
+    /// The feeds the runner keeps connected: in the binary, the one of the live quotes, unless its
+    /// source is switched off.
+    pub feeds: Vec<Arc<dyn Feed>>,
 }
 
 impl Dependencies {
-    /// Metrics of their own, the jobs' database, and no job yet: the binary adds its own to
-    /// [`Dependencies::jobs`], a test its own.
+    /// Metrics of their own, the jobs' database, no Valkey, and no job nor feed yet: the binary adds its own
+    /// to each field, a test its own.
     pub fn new(pools: Pools) -> Result<Self, MetricsError> {
         Ok(Self {
             metrics: Metrics::new(SERVICE)?,
             pools,
+            valkey: None,
             jobs: Vec::new(),
+            feeds: Vec::new(),
         })
     }
 }
@@ -116,22 +144,26 @@ impl App {
 }
 
 /// The one function that wires the application: the runner, its ports bridged to the Postgres
-/// adapter, with the job that prunes the old runs and those handed in; the probe of the
-/// database; and the internal app, which reports it and renders the runner's metrics beside its
-/// own. Refused when two jobs share a name, or a job's name or schedule is not valid.
+/// adapter, with the job that prunes the old runs, and the jobs and the feeds handed in; the probes of the
+/// database and of Valkey; and the internal app, which reports them and renders the runner's
+/// metrics beside its own. Refused when two of them share a name, or a name or a schedule is not valid.
 pub fn build_app(dependencies: Dependencies) -> Result<App, RunError> {
     let Dependencies {
         metrics,
         pools,
+        valkey,
         jobs,
+        feeds,
     } = dependencies;
     let pruning: Arc<dyn Job> = Arc::new(PruneIngestRuns::new(IngestRuns::new(&pools)));
     let jobs = std::iter::once(pruning).chain(jobs).collect();
-    // No feed until the first source's (spec §3.5).
-    let runner = Runner::new(runner::ports(&pools), jobs, Vec::new(), metrics.registry())
+    let runner = Runner::new(runner::ports(&pools), jobs, feeds, metrics.registry())
         .map_err(RunError::Runner)?
         .with_grace(RUNS_GRACE);
-    let internal = InternalApp::new(metrics, vec![database_probe(&pools)]);
+    let probes = std::iter::once(database_probe(&pools))
+        .chain(valkey.as_ref().map(valkey_probe))
+        .collect();
+    let internal = InternalApp::new(metrics, probes);
     Ok(App { internal, runner })
 }
 
@@ -152,8 +184,13 @@ pub async fn run(config: IngestConfig) -> Result<(), RunError> {
         config.database_pool_size,
     );
     let mut dependencies = Dependencies::new(pools.clone()).map_err(RunError::Metrics)?;
-    dependencies.jobs =
-        binary_jobs(&config, &pools, &dependencies.metrics).map_err(RunError::Providers)?;
+    // Without connecting too: with Valkey down the binary is degraded, and its jobs run.
+    let valkey = Valkey::new(config.valkey_url.expose().get()).map_err(RunError::Valkey)?;
+    let work = binary_work(&config, &pools, &valkey, &dependencies.metrics)
+        .map_err(RunError::Providers)?;
+    dependencies.valkey = Some(valkey);
+    dependencies.jobs = work.jobs;
+    dependencies.feeds = work.feeds;
     let served = listen(dependencies, config.internal_bind_addr).await;
     // Whatever ended the serving, so that Postgres sees each connection end rather than the
     // process vanish from under it.
@@ -171,18 +208,25 @@ pub async fn run(config: IngestConfig) -> Result<(), RunError> {
     Ok(())
 }
 
+/// What the binary runs besides the job that prunes the old runs.
+struct Work {
+    jobs: Vec<Arc<dyn Job>>,
+    feeds: Vec<Arc<dyn Feed>>,
+}
+
 /// The jobs the binary hands in, each on the system's clock and its repository on the pools: the
 /// rates' (BAR-21 plan S9), the capital snapshots' (BAR-25 plan S6), the one that warns and
-/// deletes accounts, through the mail server of `INGEST_SMTP_URL` (BAR-112 plan S6), and the one
-/// that deletes the push tokens of the sessions ended, a session judged live by identity's
-/// lifetimes (BAR-31 plan S4, S10). The
-/// providers' metrics, the rates' sources' and the mail server's, `smtp`, are registered here,
-/// once, in the app's registry, which refuses a second registration.
-fn binary_jobs(
+/// deletes accounts, through the mail server of `INGEST_SMTP_URL` (BAR-112 plan S6), the one that
+/// deletes the push tokens of the sessions ended, a session judged live by identity's lifetimes
+/// (BAR-31 plan S4, S10), and those of the bars; and its feed (BAR-34 plan R14). The providers'
+/// metrics, the sources' and the mail server's, `smtp`, are registered here, once, in the app's
+/// registry, which refuses a second registration.
+fn binary_work(
     config: &IngestConfig,
     pools: &Pools,
+    valkey: &Valkey,
     metrics: &Metrics,
-) -> Result<Vec<Arc<dyn Job>>, Box<dyn Error + Send + Sync>> {
+) -> Result<Work, Box<dyn Error + Send + Sync>> {
     let provider_metrics = ProviderMetrics::register(metrics.registry())?;
     let user_agent = UserAgent::new(SERVICE.name, SERVICE.version)?;
     let mut jobs = rates::jobs(
@@ -215,7 +259,50 @@ fn binary_jobs(
         )),
         Arc::new(SystemClock),
     )));
-    Ok(jobs)
+    let bars = Arc::new(MarketsBarRepository::new(pools));
+    jobs.push(Arc::new(PruneMarketBars::new(
+        bars.clone(),
+        Arc::new(SystemClock),
+    )));
+    let mut feeds: Vec<Arc<dyn Feed>> = Vec::new();
+    if config.sources.includes(MarketDataSource::Bitstamp) {
+        let instruments = Arc::new(MarketsInstrumentRepository::new(pools));
+        // A client each, so that a first fill of a thousand requests holds up no minute of the
+        // feed's (BAR-34 plan S8).
+        jobs.push(Arc::new(KeepMarketBars::new(
+            instruments.clone(),
+            Arc::new(bitstamp(config, &user_agent, &provider_metrics)?),
+            bars.clone(),
+            Arc::new(SystemClock),
+        )));
+        let ports = FeedPorts {
+            instruments,
+            source: Arc::new(bitstamp(config, &user_agent, &provider_metrics)?),
+            publisher: Arc::new(ValkeyQuotePublisher::new(valkey.clone())),
+            quotes: Arc::new(MarketsQuoteRepository::new(pools)),
+            bars,
+            clock: Arc::new(SystemClock),
+        };
+        feeds.push(Arc::new(BitstampMarket::new(
+            ports,
+            FeedSettings::default(),
+        )));
+    }
+    Ok(Work { jobs, feeds })
+}
+
+/// Bitstamp at the two URLs of the configuration, with requests paced on their own.
+fn bitstamp(
+    config: &IngestConfig,
+    user_agent: &UserAgent,
+    metrics: &ProviderMetrics,
+) -> Result<BitstampSource, BuildError> {
+    let rest = config.bitstamp_rest_url.get();
+    let stream = config.bitstamp_stream_url.get();
+    Ok(BitstampSource::new(
+        BitstampRest::new(rest, user_agent, ClientSettings::default(), metrics)?,
+        BitstampStream::new(stream, StreamSettings::default(), metrics)?,
+    ))
 }
 
 /// Wires the app that `dependencies` give, binds the internal address and serves it there until
@@ -308,14 +395,27 @@ fn database_probe(pools: &Pools) -> HealthProbe {
     })
 }
 
+/// The probe of Valkey, `valkey`: optional, since the jobs run and the quotes are written without
+/// it, so the binary is then `degraded` (BAR-34 plan S14). It answers with the adapter's sentence,
+/// which holds no credential.
+fn valkey_probe(valkey: &Valkey) -> HealthProbe {
+    let valkey = valkey.clone();
+    HealthProbe::new("valkey", Criticality::Optional, move || {
+        let valkey = valkey.clone();
+        async move { valkey.check().await.map_err(|cause| cause.to_string()) }
+    })
+}
+
 /// Why the binary stopped on a failure. Its text says what failed, and its sources say why.
 #[derive(Debug)]
 pub enum RunError {
     /// The logs could not start, so the failure is in no log.
     Logs(LoggingError),
     Metrics(MetricsError),
-    /// The clients of the rates' sources or of the mail server could not be built, or their
-    /// metrics registered.
+    /// The client of Valkey could not be built.
+    Valkey(ValkeyError),
+    /// The clients of the sources or of the mail server could not be built, or their metrics
+    /// registered.
     Providers(Box<dyn Error + Send + Sync>),
     /// The jobs handed to the runner could not be run: a fault of the wiring.
     Runner(RunnerError),
@@ -330,6 +430,7 @@ impl fmt::Display for RunError {
         match self {
             Self::Logs(error) => error.fmt(f),
             Self::Metrics(error) => error.fmt(f),
+            Self::Valkey(_) => f.write_str("the Valkey client could not be built"),
             Self::Providers(_) => f.write_str("the providers could not be built"),
             Self::Runner(error) => error.fmt(f),
             Self::Signal(_) => f.write_str("SIGTERM and SIGINT could not be listened for"),
@@ -345,6 +446,7 @@ impl Error for RunError {
         match self {
             Self::Logs(error) => error.source(),
             Self::Metrics(error) => error.source(),
+            Self::Valkey(error) => Some(error),
             Self::Providers(error) => Some(error.as_ref()),
             Self::Runner(error) => error.source(),
             Self::Signal(error) => Some(error),
@@ -362,6 +464,7 @@ mod tests {
     use barras_adapter_http::testing::{TestClient, fetch};
     use barras_adapter_jobs::{JobError, Schedule};
     use barras_adapter_postgres::DatabaseUrl;
+    use barras_adapter_redis::ValkeyUrl;
     use barras_bootstrap::with_sources;
     use tokio::sync::oneshot;
 
@@ -424,6 +527,39 @@ mod tests {
         assert_eq!(dependencies[0]["critical"], true);
         // The adapter's sentence, as the check gives it.
         assert_eq!(dependencies[0]["error"], "the pool is closed");
+    }
+
+    #[tokio::test]
+    async fn the_internal_port_reports_valkey_as_the_optional_probe_valkey() {
+        let url = format!("redis://127.0.0.1:{}", barras_testkit::closed_port());
+        let dependencies = Dependencies {
+            valkey: Some(Valkey::new(&ValkeyUrl::parse(&url).unwrap()).unwrap()),
+            ..Dependencies::new(closed_pools().await).unwrap()
+        };
+        let app = build_app(dependencies).unwrap();
+
+        let health = TestClient::internal(app.internal()).get("/health").await;
+
+        let reported = health.json()["dependencies"][1].clone();
+        assert_eq!(reported["name"], "valkey");
+        assert_eq!(reported["critical"], false);
+        assert_eq!(reported["status"], "down");
+        // The adapter's sentence: its connection retries the refusal until the command's limit.
+        let error = reported["error"].as_str().unwrap();
+        assert!(
+            ["no answer within 1 second", "the connection was refused"].contains(&error),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn a_valkey_client_that_cannot_be_built_names_the_step_and_keeps_the_cause() {
+        let valkey = RunError::Valkey(ValkeyError::NoAnswerInTime);
+
+        assert_eq!(
+            with_sources(&valkey),
+            "the Valkey client could not be built: Valkey did not answer within 1 second"
+        );
     }
 
     #[tokio::test]

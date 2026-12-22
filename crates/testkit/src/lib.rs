@@ -24,7 +24,10 @@
 //!   oversize frames, and reads the server's frames and its close, each within a deadline;
 //! - a recorded source ([`RecordedSource`]) for the providers' contract tests: a server on a port
 //!   of `127.0.0.1` that answers the exchanges of a recording, each once, and fails the test on a
-//!   request it holds no exchange for, or on an exchange no request asked for.
+//!   request it holds no exchange for, or on an exchange no request asked for;
+//! - a recorded stream ([`RecordedStream`]) for those of a source's websocket: a server on a port of
+//!   `127.0.0.1`, over TLS 1.2 alone when a test asks, that plays the frames of a recording, one
+//!   connection after another, and fails the test on a frame of the client it does not expect.
 //!
 //! It reads no environment variable, apart from the coverage profile the process helper hands
 //! on, so a test reaches only the containers it started, never the local database, the local
@@ -43,6 +46,7 @@ mod postgres;
 #[cfg(unix)]
 pub mod process;
 mod recorded_source;
+mod recorded_stream;
 mod repository_file;
 mod same_thread_relay;
 mod seed_folder;
@@ -56,6 +60,7 @@ pub use env_file::env_file;
 pub use mailpit::MailpitContainer;
 pub use postgres::{LoopbackRelay, PostgresContainer};
 pub use recorded_source::RecordedSource;
+pub use recorded_stream::RecordedStream;
 pub use repository_file::repository_file;
 pub use seed_folder::SeedFolder;
 pub use valkey::ValkeyContainer;

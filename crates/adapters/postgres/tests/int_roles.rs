@@ -5,7 +5,9 @@
 //! sessions; a purge as `barras_ingest` deletes a person whole, since Postgres runs a cascade with
 //! the rights of the table's owner; the snapshots' `record`, whose `FOR KEY SHARE` asks for
 //! `UPDATE` on `barras.users`, still writes; and neither `barras_api` nor `barras_ingest` writes
-//! the instrument catalog, which only the migrations write, while both still read it (BAR-33 plan).
+//! the instrument catalog, which only the migrations write, while both still read it (BAR-33 plan);
+//! and `barras_ingest` alone writes the latest quotes and the bars, which `barras_api` still reads
+//! (BAR-34 plan S1).
 #![allow(clippy::unwrap_used, clippy::expect_used)] // an integration test: a step that fails must fail the test
 
 use std::fs;
@@ -52,6 +54,21 @@ const CATALOG_WRITES: [&str; 6] = [
          WHERE instrument_id = '01a295e5-e000-7000-8000-0000000a0001' AND alias = 'btc'",
     "DELETE FROM barras.instrument_aliases \
          WHERE instrument_id = '01a295e5-e000-7000-8000-0000000a0001' AND alias = 'btc'",
+];
+
+/// Each write of the two tables of the quotes and the bars, in an order in which every one succeeds
+/// with the right to make it, on Bitcoin's.
+const MARKET_WRITES: [&str; 6] = [
+    "INSERT INTO barras.quotes_latest \
+         (instrument_id, price, change_24h, high_24h, low_24h, volume_24h, quote_volume_24h, at) \
+         VALUES ('01a295e5-e000-7000-8000-0000000a0001', 1, 0, 1, 1, 1, 1, now())",
+    "UPDATE barras.quotes_latest SET price = 2",
+    "DELETE FROM barras.quotes_latest",
+    "INSERT INTO barras.market_bars \
+         (instrument_id, interval, starts_at, open, high, low, close, volume) \
+         VALUES ('01a295e5-e000-7000-8000-0000000a0001', '1m', now(), 1, 1, 1, 1, 1)",
+    "UPDATE barras.market_bars SET volume = 2",
+    "DELETE FROM barras.market_bars",
 ];
 
 /// A database set up as staging's: the roles, every migration as `barras_owner`, the roles again.
@@ -193,6 +210,23 @@ async fn both_roles_read_the_instrument_catalog_and_neither_writes_it() {
                 Some(REFUSED),
                 "{role} {write}"
             );
+        }
+    }
+}
+
+#[tokio::test]
+async fn both_roles_read_the_quotes_and_the_bars_and_barras_ingest_alone_writes_them() {
+    let staged = Staged::start().await;
+
+    for (role, refusal) in [("barras_api", Some(REFUSED)), ("barras_ingest", None)] {
+        let mut connection = staged.connect_as(role).await;
+        for table in ["quotes_latest", "market_bars"] {
+            let read = reading(&mut connection, table).await;
+            assert_eq!(read, None, "{role} {table}");
+        }
+        for write in MARKET_WRITES {
+            let written = running(&mut connection, write).await;
+            assert_eq!(written.as_deref(), refusal, "{role} {write}");
         }
     }
 }

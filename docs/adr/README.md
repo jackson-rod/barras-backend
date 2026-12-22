@@ -58,5 +58,5 @@ When something is not covered: if the decision for an area does not exist, stop 
 | [0048](0048-a-stream-and-xml-in-the-providers-template.md) | A stream and XML in the providers template | Proposed |
 | [0049](0049-an-investment-valued-at-its-market-price.md) | An investment valued at its market price | Proposed |
 | [0050](0050-the-market-data-sources-as-tried.md) | The market data sources, as tried | Superseded by ADR-0051 |
-| [0051](0051-bitstamp-for-crypto.md) | Bitstamp for crypto | Proposed |
+| [0051](0051-bitstamp-for-crypto.md) | Bitstamp for crypto | Accepted |
 | [0052](0052-staging-on-one-machine.md) | Staging on one machine | Proposed |
