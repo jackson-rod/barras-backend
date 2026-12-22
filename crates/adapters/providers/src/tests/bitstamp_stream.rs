@@ -268,6 +268,30 @@ fn a_trade_that_lacks_what_is_read_of_it_is_not_what_the_adapter_reads() {
 }
 
 #[test]
+fn an_event_that_is_no_trade_is_read_by_its_name_alone() {
+    for (frame, read) in [
+        (
+            r#"{"event":"bts:request_reconnect","channel":"","data":""}"#,
+            BitstampFrame::Reconnect,
+        ),
+        (
+            r#"{"event":"bts:error","channel":"","data":{"code":null}}"#,
+            BitstampFrame::Error,
+        ),
+        (
+            r#"{"event":"bts:subscription_succeeded","channel":"live_trades_btcusd","data":{}}"#,
+            BitstampFrame::Other,
+        ),
+        (
+            r#"{"event":"bts:heartbeat","channel":"","data":{"status":"success"}}"#,
+            BitstampFrame::Other,
+        ),
+    ] {
+        assert_eq!(BitstampFrame::read(frame).unwrap(), read, "{frame}");
+    }
+}
+
+#[test]
 fn it_names_its_source_and_its_debug_shows_the_host_alone() {
     let provider = provider_at(
         "wss://user:s3cr3t@ws.bitstamp.net/?key=s3cr3t",

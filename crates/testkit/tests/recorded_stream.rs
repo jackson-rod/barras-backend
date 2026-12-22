@@ -3,10 +3,18 @@
 //! sends what the recording does not expect.
 #![allow(clippy::unwrap_used, clippy::expect_used)] // the helpers of a test crate: a step that fails must stop its test
 
+use std::sync::Arc;
 use std::time::Duration;
 
-use barras_testkit::{RecordedStream, SeedFolder, WebSocketClient};
+use barras_testkit::{RecordedStream, SeedFolder, TestAuthority, WebSocketClient};
+use rustls::crypto::ring;
+use rustls::pki_types::pem::PemObject;
+use rustls::pki_types::{CertificateDer, ServerName};
+use rustls::version::TLS13;
+use rustls::{AlertDescription, ClientConfig, RootCertStore};
 use serde_json::json;
+use tokio::net::TcpStream;
+use tokio_rustls::TlsConnector;
 
 const SOON: Duration = Duration::from_secs(5);
 
@@ -109,6 +117,44 @@ async fn a_connection_past_the_last_fails_the_test() {
     let stream = playing("recorded-stream-none", "[]").await;
 
     send_the_unexpected(&stream, "{}").await;
+}
+
+#[tokio::test]
+async fn over_tls_it_refuses_a_client_that_speaks_1_3_alone() {
+    let folder = SeedFolder::new(env!("CARGO_TARGET_TMPDIR"), "recorded-stream-tls").with(
+        "recording.json",
+        r#"{ "origin": "Written by this test.", "connections": [] }"#,
+    );
+    let authority = TestAuthority::new(env!("CARGO_TARGET_TMPDIR"));
+    let stream = RecordedStream::start_tls(
+        folder.path().join("recording.json"),
+        &authority.server_certificate(),
+    )
+    .await;
+    let mut roots = RootCertStore::empty();
+    roots
+        .add(CertificateDer::from_pem_file(authority.root_path()).unwrap())
+        .unwrap();
+    let client = ClientConfig::builder_with_provider(Arc::new(ring::default_provider()))
+        .with_protocol_versions(&[&TLS13])
+        .unwrap()
+        .with_root_certificates(roots)
+        .with_no_client_auth();
+    let address = stream.url().strip_prefix("wss://").unwrap();
+    let socket = TcpStream::connect(address).await.unwrap();
+
+    let refused = TlsConnector::from(Arc::new(client))
+        .connect(ServerName::try_from("127.0.0.1").unwrap(), socket)
+        .await
+        .unwrap_err();
+
+    let reason = refused.get_ref().and_then(|error| error.downcast_ref());
+    assert_eq!(
+        reason,
+        Some(&rustls::Error::AlertReceived(
+            AlertDescription::ProtocolVersion
+        ))
+    );
 }
 
 #[tokio::test]
