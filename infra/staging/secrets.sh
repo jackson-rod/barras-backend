@@ -78,6 +78,10 @@ cat >"$etc/valkey/users.acl" <<EOF
 user default off
 user barras on #${digest%% *} ~barras:* &barras:* +@all -@dangerous
 EOF
+# The image runs its server as a user of its own, which must read this file. /etc/barras itself lets
+# in root alone, and the file holds only the digest of a password drawn at random.
+chmod 0755 "$etc/valkey"
+chmod 0644 "$etc/valkey/users.acl"
 
 # Last, since its presence says that the others are whole.
 cat >"$etc/api.env.new" <<EOF

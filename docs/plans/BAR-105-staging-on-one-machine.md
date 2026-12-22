@@ -28,7 +28,7 @@ It adds no migration, no route and no dependency, and changes no production code
 
 **R4. The new files take the place of the old ones after the migrations.** The script prepares the commit's `infra/staging` in a folder apart, runs the roles and the migrations with it, and only then copies it over the one in use. So a deploy that stops halfway leaves the files of the services still running, and a rollback uses the last whole deploy's (§3.10).
 
-**R5. The tests are Rust tests of `xtask`.** The spec says no crate changes; none does in production code. The deploy script and the checks of `infra/` are run by `crates/xtask/tests/staging_scripts.rs`, in a temporary folder with a real git repository and a stand-in for `docker`, so `just test` runs them, without Docker and without root.
+**R5. The tests are Rust tests of `xtask`.** The spec says no crate changes; none does in production code. The deploy script and the checks of `infra/` are run by `crates/xtask/tests/staging_check.rs`, `staging_deploy.rs` and `staging_secrets.rs`, in a temporary folder with a real git repository and a stand-in for `docker`, so `just test` runs them, without Docker and without root.
 
 **R6. Caddy's access log holds the address, the method, the status and the duration.** Item 8 of §7 reads the address there. Its filter drops the URI, whose query string ADR-0015 keeps out of the logs, and every header.
 
@@ -42,7 +42,7 @@ It adds no migration, no route and no dependency, and changes no production code
 
 **S2. The Compose file** is `infra/staging/compose.yaml`, project `barras-staging`.
 
-- The secret files are read with `format: raw`, so a `$`, a `#` or a quote in a value stays as written; tried on Compose 5.1, and CI's runner carries 2.38.2.
+- The secret files are read with `format: raw`, so a `$`, a `#` or a quote in a value stays as written; tried on Compose 5.1.
 - `BARRAS_ETC` names their folder, `/etc/barras` unless set, so that the file runs on a developer machine too.
 - `API_HOST`, `IMAGES` (the registry and its owner), `API_SHA` and `INGEST_SHA` are required variables: none has a default, and the repository names no account.
 - `api`, `ingest` and `migrate` run with a read-only file system, no capability and no way to gain one.
@@ -133,6 +133,7 @@ Task 4, on 2026-12-22, on a developer's machine with arm64 images, a registry of
 - `barras_ingest` cannot read the refresh tokens, nor `barras_api` write the catalog. No password was in the logs of `postgres`.
 - A dump restored into an empty database, with its rows, its history of migrations and its rights.
 - On Ubuntu 24.04, in a container, the deploy key ran its one command as root, with whatever was asked as one argument; `sftp`, forwarding and any other `sudo` were refused.
+- The review found what macOS hides: on Linux, Valkey's own user could not read its ACL file, and Caddy logged a failed request whole. Both are fixed, the first tried on a Linux file system.
 - Caddy offered HTTP/3, on a port no one publishes: the Caddyfile now keeps to HTTP/1.1 and HTTP/2.
 
 Not tried there: a restart of Docker, which would have stopped the other containers of that machine, so item 10 of §7 is its only proof; and `setup.sh` whole, which needs a real machine.

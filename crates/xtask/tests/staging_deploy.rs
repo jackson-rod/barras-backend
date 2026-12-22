@@ -217,7 +217,7 @@ fn a_deploy_that_fails_before_its_services_leaves_what_ran() {
 
 #[test]
 fn a_service_that_does_not_stay_up_fails_the_deploy() {
-    for service in ["ingest", "api"] {
+    for service in ["valkey", "ingest", "api", "caddy"] {
         let machine = Machine::new();
         let sha = machine.commit("# one");
         fs::write(machine.repo.outside("crashes"), service).unwrap();

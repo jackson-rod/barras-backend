@@ -40,9 +40,13 @@ for service in postgres valkey; do
     fi
 done
 
-# The machine's secret files are not here, so their contents are not read.
-API_HOST=api.staging.example.test IMAGES=registry.example.test/owner API_SHA=sha INGEST_SHA=sha \
-    docker compose --file "$staging" --env-file /dev/null --profile deploy config --quiet --no-env-resolution
+# The machine's secret files are not here: empty ones stand in, since Compose 2 wants them to exist
+# even when it is told not to read them.
+secrets="$(mktemp -d)"
+trap 'rm -rf "${secrets:?}"' EXIT
+touch "$secrets/api.env" "$secrets/ingest.env" "$secrets/migrate.env" "$secrets/roles.env"
+BARRAS_ETC="$secrets" API_HOST=api.staging.example.test IMAGES=registry.example.test/owner API_SHA=sha INGEST_SHA=sha \
+    docker compose --file "$staging" --env-file /dev/null --profile deploy config --quiet
 
 caddy="$(image_of "$staging" caddy)"
 caddy() {

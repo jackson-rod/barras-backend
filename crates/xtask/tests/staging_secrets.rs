@@ -131,6 +131,41 @@ fn each_url_logs_in_with_the_password_its_server_knows_and_every_one_is_its_own(
 }
 
 #[test]
+fn valkeys_own_user_can_read_its_acl_which_knows_the_apis_password() {
+    let etc = tempfile::tempdir().unwrap();
+    assert_eq!(run(&etc), Some(0));
+    for (path, mode) in [("valkey", 0o755), ("valkey/users.acl", 0o644)] {
+        let permissions = fs::metadata(etc.path().join(path)).unwrap().permissions();
+        assert_eq!(permissions.mode() & 0o777, mode, "{path}");
+    }
+    let url = &read(&etc, "api.env")["API_VALKEY_URL"];
+    let password = url
+        .strip_prefix("redis://barras:")
+        .and_then(|rest| rest.strip_suffix("@valkey:6379"))
+        .unwrap();
+    let mut openssl = Command::new("openssl")
+        .args(["dgst", "-sha256", "-r"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    openssl
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(password.as_bytes())
+        .unwrap();
+    let output = String::from_utf8(openssl.wait_with_output().unwrap().stdout).unwrap();
+    let digest = output.split_whitespace().next().unwrap();
+    let acl = fs::read_to_string(etc.path().join("valkey/users.acl")).unwrap();
+    assert!(acl.starts_with("user default off\n"), "{acl}");
+    assert!(
+        acl.contains(&format!("user barras on #{digest} ~barras:* ")),
+        "{acl}"
+    );
+}
+
+#[test]
 fn a_second_run_changes_nothing() {
     let etc = tempfile::tempdir().unwrap();
     assert_eq!(run(&etc), Some(0));

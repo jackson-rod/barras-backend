@@ -70,17 +70,21 @@ wait_for_postgres() {
     fail "postgres did not answer after $attempt tries"
 }
 
-# Replaces one service, then fails unless it stays up: Docker restarts a process that exits for ever,
-# and nothing else would tell.
-replace() {
+# Fails unless a service stays up: Docker restarts a process that exits for ever, and nothing else
+# would tell.
+stays_up() {
     local container before after
-    compose up --detach --no-deps "$1"
     container="$(compose ps --quiet "$1")"
     [ -n "$container" ] || fail "$1 has no container running"
     before="$(docker inspect --format '{{.RestartCount}}' "$container")"
     sleep 15
     after="$(docker inspect --format '{{.State.Status}} {{.RestartCount}}' "$container")"
     [ "$after" = "running $before" ] || fail "$1 does not stay up at $sha: its logs say why"
+}
+
+replace() {
+    compose up --detach --no-deps "$1"
+    stays_up "$1"
 }
 
 # The commit whose image a service runs, from its container rather than from what was asked.
@@ -109,6 +113,7 @@ if [ "$mode" = deploy ]; then
     compose --profile deploy pull --quiet
     compose up --detach postgres valkey
     wait_for_postgres
+    stays_up valkey
     # The migrations log in as a role this makes; then it takes away rights on the tables they made.
     roles
     compose --profile deploy run --rm --no-deps -T migrate </dev/null
@@ -124,7 +129,7 @@ replace ingest
 replace api
 
 if [ "$mode" = deploy ]; then
-    compose up --detach --no-deps caddy
+    replace caddy
     # A container just started answers its first reload a moment later.
     reloaded=no
     for _ in $(seq 10); do

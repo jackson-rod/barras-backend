@@ -41,7 +41,7 @@ On your own computer, a key for this alone, without a passphrase:
 ssh-keygen -t ed25519 -N '' -C barras-deploy -f barras-deploy
 ```
 
-`barras-deploy.pub` goes to the machine, in the next step. `barras-deploy` goes to GitHub, in step 5; delete it from your computer afterwards.
+`barras-deploy.pub` goes to the machine, in the next step. `barras-deploy` goes to GitHub, in step 5; delete it from your computer after step 7.
 
 ### 4. The setup and the secrets
 
@@ -104,7 +104,7 @@ In GitHub, Actions, "Deploy staging", "Run workflow", from `develop`, with the f
 
 ### Add or change a secret
 
-Edit its file with `sudoedit`, in `/etc/barras`, then deploy by hand the commit that runs. When a change brings a new variable, add it here before merging it.
+Edit its file with `sudoedit`, in `/etc/barras`, then deploy by hand the commit that runs. After a rollback, use `sudo barras-deploy "rollback <full SHA>"` instead: an older commit refuses a database with newer migrations. That is enough for `api.env` and `ingest.env`; a change of `roles.env` or `migrate.env` needs a deploy of the newest commit. When a change brings a new variable, add it here before merging it.
 
 | Secret | How |
 | --- | --- |

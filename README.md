@@ -25,7 +25,7 @@ Barras is a mobile app for people in Colombia who invest: their money and the ma
 | Valkey | 9, run by Docker from `compose.yaml`: nothing to install | Live ticks, latest-quote cache, replay buffer, rate limits: the BSD-licensed fork of Redis, in place of Redis 8 ([ADR-0032](docs/adr/0032-valkey-in-place-of-redis.md)) |
 
 - Install rustup, just, lefthook, uv and Docker yourself. On macOS with Homebrew: `brew install rustup just lefthook uv`, and Docker Desktop from Docker's site.
-- Homebrew's rustup is keg-only: `cargo` is not on your `PATH` until you add `$(brew --prefix rustup)/bin` to it. Tools installed by `cargo install` (cargo-nextest, cargo-deny, cargo-hakari, cargo-llvm-cov, watchexec, sqlx-cli) live in `$HOME/.cargo/bin`, which must be on the `PATH` too; `just setup` puts OpenTofu's `tofu` there as well.
+- Homebrew's rustup is keg-only: `cargo` is not on your `PATH` until you add `$(brew --prefix rustup)/bin` to it. Tools installed by `cargo install` (cargo-nextest, cargo-deny, cargo-hakari, cargo-llvm-cov, watchexec, sqlx-cli) live in `$HOME/.cargo/bin`, which must be on the `PATH` too.
 - In a checkout you already have, run `just setup` again whenever the `setup` recipe changes: `just verify`, and so the `pre-push` hook, needs every tool it installs but the quality tools, which only `just quality` runs. Since BAR-4 it installs sqlx-cli; since BAR-93 it needs uv, and installs the quality tools; since BAR-109 it installs sqlx-cli 0.9.1.
 - An editor's Rust support may want the source of the standard library. `rustup component add rust-src`, run inside the repository, adds it to the pinned toolchain; nothing else needs it, so `rust-toolchain.toml` leaves it out.
 
