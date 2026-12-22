@@ -80,6 +80,7 @@ pub fn capital_routes(use_cases: CapitalUseCases) -> ApiRouter {
             write(),
             &[
                 ApiError::VALIDATION_FAILED,
+                E::INSTRUMENT_NOT_LINKABLE,
                 E::INVESTMENT_LIMIT_REACHED,
                 E::UNAVAILABLE,
             ],
@@ -89,6 +90,7 @@ pub fn capital_routes(use_cases: CapitalUseCases) -> ApiRouter {
             write(),
             &[
                 ApiError::VALIDATION_FAILED,
+                E::INSTRUMENT_NOT_LINKABLE,
                 E::INVESTMENT_NOT_FOUND,
                 E::UNAVAILABLE,
             ],
@@ -340,6 +342,7 @@ async fn list_investments(
 /// Opens an investment, which holds nothing yet.
 ///
 /// Its movements say what it holds. A person holds at most 50 investments that are not archived.
+/// It may follow an instrument of the catalog of its class and its currency.
 #[utoipa::path(
     post,
     path = "/investments",
@@ -354,7 +357,9 @@ async fn list_investments(
         ),
         (
             status = 422,
-            description = "`VALIDATION_FAILED`: a field is missing or breaks its rule",
+            description = "`VALIDATION_FAILED`: a field is missing or breaks its rule; \
+                           `INSTRUMENT_NOT_LINKABLE`: the instrument is not listed, or not of \
+                           the investment's class and currency, or the investment is a `bank`",
             body = ErrorEnvelope,
         ),
         (
@@ -374,9 +379,10 @@ async fn create_investment(
     Ok(ApiSuccess::created("Investment opened", investment.into()))
 }
 
-/// Changes an investment's name and institution.
+/// Changes an investment's name, institution and instrument.
 ///
-/// Its class and its currency never change, and its figures follow from its movements alone.
+/// Its class and its currency never change, and its figures follow from its movements alone. The
+/// instrument it follows already is kept though the catalog no longer lists it.
 #[utoipa::path(
     put,
     path = "/investments/{id}",
@@ -397,7 +403,10 @@ async fn create_investment(
         ),
         (
             status = 422,
-            description = "`VALIDATION_FAILED`: a field is missing or breaks its rule",
+            description = "`VALIDATION_FAILED`: a field is missing or breaks its rule; \
+                           `INSTRUMENT_NOT_LINKABLE`: an instrument other than the one it \
+                           follows that is not listed, or not of the investment's class and \
+                           currency, or the investment is a `bank`",
             body = ErrorEnvelope,
         ),
         (

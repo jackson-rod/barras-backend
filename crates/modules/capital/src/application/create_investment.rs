@@ -1,14 +1,16 @@
-//! `CreateInvestment`: a new investment of the signed-in person (BAR-22 spec §3.5, §3.18).
+//! `CreateInvestment`: a new investment of the signed-in person (BAR-22 spec §3.5, §3.18), which may
+//! follow an instrument of markets' catalog (BAR-33 plan R8).
 
 use std::sync::Arc;
 
-use barras_kernel::{Clock, Currency, Institution, UserId};
+use barras_kernel::{Clock, Currency, Institution, InstrumentId, UserId};
 
 use crate::domain::asset_class::AssetClass;
 use crate::domain::errors::CapitalError;
 use crate::domain::investment::{Investment, InvestmentId, NewInvestment};
+use crate::domain::linking::{self, LinkRequest};
 use crate::domain::name::Name;
-use crate::ports::InvestmentStore;
+use crate::ports::{InstrumentCatalog, InvestmentStore};
 
 /// The investment to create. Its currency is one a person may pick: the boundary checks it, as a
 /// field of the request. It has no figures: its movements give them.
@@ -19,19 +21,31 @@ pub struct CreateInvestmentInput {
     pub class: AssetClass,
     pub institution: Institution,
     pub currency: Currency,
+    /// The instrument it is to follow, `None` for none.
+    pub instrument: Option<InstrumentId>,
 }
 
-/// Creates an investment under a new id, holding nothing, unless the person has
-/// `INVESTMENT_LIMIT` active investments already, and answers it.
+/// Creates an investment under a new id, holding nothing, unless its link does not hold
+/// (`linking::decide`) or the person has `INVESTMENT_LIMIT` active investments already, and
+/// answers it. It asks the catalog only for an instrument given.
 pub struct CreateInvestment {
     pub investments: Arc<dyn InvestmentStore>,
+    pub catalog: Arc<dyn InstrumentCatalog>,
     pub clock: Arc<dyn Clock>,
 }
 
 impl CreateInvestment {
     pub async fn execute(&self, input: CreateInvestmentInput) -> Result<Investment, CapitalError> {
+        let requested = match input.instrument {
+            Some(id) => Some(LinkRequest {
+                id,
+                listed: self.catalog.listed(id).await?,
+            }),
+            None => None,
+        };
         let new = NewInvestment {
             id: InvestmentId::generate(),
+            instrument: linking::decide(input.class, input.currency, None, requested)?,
             name: input.name,
             class: input.class,
             institution: input.institution,
@@ -55,6 +69,14 @@ mod tests {
     };
     use crate::domain::limits::INVESTMENT_LIMIT;
     use crate::testing::Fakes;
+
+    /// `input` asking to follow the instrument of `id`.
+    fn following(input: CreateInvestmentInput, id: InstrumentId) -> CreateInvestmentInput {
+        CreateInvestmentInput {
+            instrument: Some(id),
+            ..input
+        }
+    }
 
     #[tokio::test]
     async fn the_investment_is_created_empty_at_the_clock_s_time_and_listed() {
@@ -128,5 +150,53 @@ mod tests {
             .execute(crypto(UserId::generate()))
             .await;
         assert_unavailable(created);
+    }
+
+    #[tokio::test]
+    async fn the_investment_follows_a_listed_instrument_of_its_class_and_currency() {
+        let fakes = Fakes::default();
+        let user = UserId::generate();
+        let btc = fakes.catalog.list(AssetClass::Crypto, Currency::USD);
+
+        let investment = invest(&fakes, following(crypto(user), btc)).await;
+
+        assert_eq!(investment.instrument, Some(btc));
+        let listed = fakes.list_investments().execute(user).await.unwrap();
+        assert_eq!(listed, [investment]);
+    }
+
+    #[tokio::test]
+    async fn a_link_that_does_not_hold_is_refused_and_nothing_is_created() {
+        let fakes = Fakes::default();
+        let user = UserId::generate();
+        let in_pesos = fakes.catalog.list(AssetClass::Crypto, Currency::COP);
+        let btc = fakes.catalog.list(AssetClass::Crypto, Currency::USD);
+        let refused = [
+            following(crypto(user), in_pesos),
+            following(crypto(user), InstrumentId::generate()),
+            following(cdt(user), btc),
+        ];
+
+        for input in refused {
+            let created = fakes.create_investment().execute(input).await;
+            assert_code(created, CapitalError::INSTRUMENT_NOT_LINKABLE);
+        }
+
+        let listed = fakes.list_investments().execute(user).await.unwrap();
+        assert_eq!(listed, []);
+    }
+
+    #[tokio::test]
+    async fn the_catalog_is_asked_only_for_an_instrument_given() {
+        let fakes = Fakes::default();
+        let user = UserId::generate();
+        fakes.catalog.outage.set(true);
+
+        invest(&fakes, crypto(user)).await;
+        let linked = following(crypto(user), InstrumentId::generate());
+        assert_unavailable(fakes.create_investment().execute(linked).await);
+
+        let listed = fakes.list_investments().execute(user).await.unwrap();
+        assert_eq!(listed.len(), 1);
     }
 }

@@ -103,6 +103,7 @@ impl Stored {
             class,
             institution: Institution::Other,
             currency: Currency::USD,
+            instrument: None,
         };
         let opened = self.investments.create(user, new, noon(TODAY)).await;
         let mut investment = opened.unwrap();

@@ -100,6 +100,7 @@ pub(crate) mod tests {
             class: AssetClass::Crypto,
             institution: Institution::Binance,
             currency: Currency::USD,
+            instrument: None,
         }
     }
 
@@ -111,6 +112,7 @@ pub(crate) mod tests {
             class: AssetClass::Bank,
             institution: Institution::Bancolombia,
             currency: Currency::COP,
+            instrument: None,
         }
     }
 

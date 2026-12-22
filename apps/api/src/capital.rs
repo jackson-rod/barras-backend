@@ -1,6 +1,7 @@
-//! Capital's ports as `barras-api` wires them (BAR-23 plan S9, BAR-24 plan S11, BAR-26 plan S6):
-//! Postgres keeps a person's accounts, and their investments with their movements, on the pools;
-//! Home reads them all at once there, and the rates through indicators.
+//! Capital's ports as `barras-api` wires them (BAR-23 plan S9, BAR-24 plan S11, BAR-26 plan S6,
+//! BAR-33 plan S5): Postgres keeps a person's accounts, and their investments with their
+//! movements, on the pools; Home reads them all at once there, and the rates through indicators;
+//! the instruments an investment may follow come from markets' catalog.
 
 use std::error::Error;
 use std::fmt;
@@ -24,17 +25,20 @@ use barras_capital::domain::exchange_rate::ExchangeRate;
 use barras_capital::domain::investment::{
     Investment, InvestmentChange, InvestmentId, NewInvestment,
 };
+use barras_capital::domain::linking::ListedInstrument;
 use barras_capital::domain::movement::{Movement, MovementId};
 use barras_capital::domain::movement_key::MovementKey;
 use barras_capital::domain::periods::Periods;
 use barras_capital::ports::{
-    AccountStore, DashboardStore, ExchangeRates, InvestmentStore, Recorded,
+    AccountStore, DashboardStore, ExchangeRates, InstrumentCatalog, InvestmentStore, Recorded,
 };
 use barras_indicators::application::GetRatesInForce;
-use barras_kernel::{Clock, Page, PageLimit, SystemClock, UserId};
+use barras_kernel::{Clock, InstrumentId, Page, PageLimit, SystemClock, UserId};
 use time::{Date, OffsetDateTime};
 
 use crate::exchange_rates::RatesInForce;
+use crate::instrument_catalog::ListedInstruments;
+use crate::markets::MarketsPorts;
 
 /// Every port capital's use cases take, and the clock they read.
 pub struct CapitalPorts {
@@ -42,13 +46,14 @@ pub struct CapitalPorts {
     investments: Arc<dyn InvestmentStore>,
     dashboard: Arc<dyn DashboardStore>,
     rates: Arc<dyn ExchangeRates>,
+    catalog: Arc<dyn InstrumentCatalog>,
     clock: Arc<dyn Clock>,
 }
 
 impl CapitalPorts {
-    /// The stores and the rates on `pools`, at the time `clock` gives: identity's own, in the
-    /// binary. Nothing connects until one is used.
-    pub fn wire(pools: &Pools, clock: Arc<dyn Clock>) -> Self {
+    /// The stores and the rates on `pools`, the catalog on `markets`' store, at the time `clock`
+    /// gives: identity's own, in the binary. Nothing connects until one is used.
+    pub fn wire(pools: &Pools, clock: Arc<dyn Clock>, markets: &MarketsPorts) -> Self {
         let rates = GetRatesInForce {
             rates: Arc::new(RateRepository::new(pools)),
         };
@@ -57,6 +62,7 @@ impl CapitalPorts {
             investments: Arc::new(CapitalInvestmentRepository::new(pools)),
             dashboard: Arc::new(CapitalDashboardRepository::new(pools)),
             rates: Arc::new(RatesInForce(rates)),
+            catalog: Arc::new(ListedInstruments(markets.get_instrument())),
             clock,
         }
     }
@@ -69,6 +75,7 @@ impl CapitalPorts {
             investments: Arc::new(Unwired),
             dashboard: Arc::new(Unwired),
             rates: Arc::new(Unwired),
+            catalog: Arc::new(Unwired),
             clock: Arc::new(SystemClock),
         }
     }
@@ -96,10 +103,12 @@ impl CapitalPorts {
             },
             create_investment: CreateInvestment {
                 investments: Arc::clone(&self.investments),
+                catalog: Arc::clone(&self.catalog),
                 clock: Arc::clone(&self.clock),
             },
             update_investment: UpdateInvestment {
                 investments: Arc::clone(&self.investments),
+                catalog: self.catalog,
                 clock: Arc::clone(&self.clock),
             },
             archive_investment: ArchiveInvestment {
@@ -256,6 +265,13 @@ impl DashboardStore for Unwired {
 #[async_trait]
 impl ExchangeRates for Unwired {
     async fn in_force(&self, _days: &[Date]) -> Result<Vec<ExchangeRate>, CapitalError> {
+        Err(unavailable())
+    }
+}
+
+#[async_trait]
+impl InstrumentCatalog for Unwired {
+    async fn listed(&self, _id: InstrumentId) -> Result<Option<ListedInstrument>, CapitalError> {
         Err(unavailable())
     }
 }

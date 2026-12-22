@@ -817,6 +817,64 @@
         ],
         "type": "object"
       },
+      "Instrument": {
+        "description": "An instrument of the catalog: what a person can follow and hold.",
+        "properties": {
+          "class": {
+            "description": "What it is: `crypto` or `stocks`.",
+            "type": "string"
+          },
+          "currency": {
+            "description": "The currency of its prices.",
+            "pattern": "^[A-Z]{3}$",
+            "type": "string"
+          },
+          "id": {
+            "description": "The id by which the instrument is read.",
+            "format": "uuid",
+            "type": "string"
+          },
+          "name": {
+            "description": "Its name, as the screen shows it.",
+            "type": "string"
+          },
+          "symbol": {
+            "description": "Its symbol, as `market:{symbol}` of the realtime gateway names it: 1 to 32 characters of\n`A-Z 0-9 . - _`.",
+            "pattern": "^[A-Z0-9._-]{1,32}$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "symbol",
+          "name",
+          "class",
+          "currency"
+        ],
+        "type": "object"
+      },
+      "Instruments": {
+        "description": "A page of the catalog's instruments, by name.",
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/Instrument"
+            },
+            "type": "array"
+          },
+          "next": {
+            "description": "What `after` takes to read the next page; `null` on the last.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
       "Investment": {
         "description": "One of the signed-in person's investments. Its figures follow from its movements.",
         "properties": {
@@ -837,6 +895,14 @@
           "institution": {
             "description": "A code of `institutions` in `GET /api/v1/options`: where it is held.",
             "type": "string"
+          },
+          "instrumentId": {
+            "description": "The id of the instrument of `GET /api/v1/instruments` it follows, which may since have\nbeen delisted; `null` when it follows none.",
+            "format": "uuid",
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "lastPrice": {
             "description": "The unit price of its latest movement that carries one, 0 or more; of a `bank`, 1.\n`null` while it has no such movement.",
@@ -874,11 +940,19 @@
       },
       "InvestmentUpdate": {
         "additionalProperties": false,
-        "description": "What a person may change of an investment by hand, the whole of it. Its figures change by its\nmovements alone.",
+        "description": "What a person may change of an investment by hand, the whole of it, so an update that leaves\nout its instrument unlinks it. Its figures change by its movements alone.",
         "properties": {
           "institution": {
             "description": "A code of `institutions` in `GET /api/v1/options`: where it is held. Any goes with any\nclass.",
             "type": "string"
+          },
+          "instrumentId": {
+            "description": "The id of an instrument in `GET /api/v1/instruments` that it follows: of its class, never\n`bank`, and of its currency; the one it follows already is kept though the catalog no\nlonger lists it. `null` or left out for none.",
+            "format": "uuid",
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "name": {
             "description": "1 to 64 characters, counted once the white space at both ends is trimmed.",
@@ -1153,6 +1227,14 @@
           "institution": {
             "description": "A code of `institutions` in `GET /api/v1/options`: where it is held. Any goes with any\nclass.",
             "type": "string"
+          },
+          "instrumentId": {
+            "description": "The id of an instrument in `GET /api/v1/instruments` that it follows: of its class, never\n`bank`, and of its currency. `null` or left out for none.",
+            "format": "uuid",
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "name": {
             "description": "1 to 64 characters, counted once the white space at both ends is trimmed.",
@@ -2766,6 +2848,110 @@
         ],
         "type": "object"
       },
+      "SuccessEnvelope_Instrument": {
+        "description": "The body of every successful response. `success` is always true and `code` is always the\nHTTP status of the response.",
+        "properties": {
+          "code": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "data": {
+            "description": "An instrument of the catalog: what a person can follow and hold.",
+            "properties": {
+              "class": {
+                "description": "What it is: `crypto` or `stocks`.",
+                "type": "string"
+              },
+              "currency": {
+                "description": "The currency of its prices.",
+                "pattern": "^[A-Z]{3}$",
+                "type": "string"
+              },
+              "id": {
+                "description": "The id by which the instrument is read.",
+                "format": "uuid",
+                "type": "string"
+              },
+              "name": {
+                "description": "Its name, as the screen shows it.",
+                "type": "string"
+              },
+              "symbol": {
+                "description": "Its symbol, as `market:{symbol}` of the realtime gateway names it: 1 to 32 characters of\n`A-Z 0-9 . - _`.",
+                "pattern": "^[A-Z0-9._-]{1,32}$",
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "symbol",
+              "name",
+              "class",
+              "currency"
+            ],
+            "type": "object"
+          },
+          "message": {
+            "type": "string"
+          },
+          "success": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "success",
+          "message",
+          "data",
+          "code"
+        ],
+        "type": "object"
+      },
+      "SuccessEnvelope_Instruments": {
+        "description": "The body of every successful response. `success` is always true and `code` is always the\nHTTP status of the response.",
+        "properties": {
+          "code": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "data": {
+            "description": "A page of the catalog's instruments, by name.",
+            "properties": {
+              "items": {
+                "items": {
+                  "$ref": "#/components/schemas/Instrument"
+                },
+                "type": "array"
+              },
+              "next": {
+                "description": "What `after` takes to read the next page; `null` on the last.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "items"
+            ],
+            "type": "object"
+          },
+          "message": {
+            "type": "string"
+          },
+          "success": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "success",
+          "message",
+          "data",
+          "code"
+        ],
+        "type": "object"
+      },
       "SuccessEnvelope_Investment": {
         "description": "The body of every successful response. `success` is always true and `code` is always the\nHTTP status of the response.",
         "properties": {
@@ -2794,6 +2980,14 @@
               "institution": {
                 "description": "A code of `institutions` in `GET /api/v1/options`: where it is held.",
                 "type": "string"
+              },
+              "instrumentId": {
+                "description": "The id of the instrument of `GET /api/v1/instruments` it follows, which may since have\nbeen delisted; `null` when it follows none.",
+                "format": "uuid",
+                "type": [
+                  "string",
+                  "null"
+                ]
               },
               "lastPrice": {
                 "description": "The unit price of its latest movement that carries one, 0 or more; of a `bank`, 1.\n`null` while it has no such movement.",
@@ -5173,6 +5367,201 @@
         "x-plan-feature": "none"
       }
     },
+    "/api/v1/instruments": {
+      "get": {
+        "description": "A page holds the instruments listed now, by name, then by id; `next` reads the one after.\n`class` keeps one class, and `q` the instruments whose name or symbol holds the text, in any\ncase.",
+        "operationId": "list_instruments",
+        "parameters": [
+          {
+            "description": "How many instruments at most, 20 when left out",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "format": "int32",
+              "maximum": 50,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "The `next` of the page before, as it was given; the first page when left out. An id no instrument has gives an empty page",
+            "in": "query",
+            "name": "after",
+            "required": false,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "`crypto` or `stocks`: the instruments of that class alone; every class when left out",
+            "in": "query",
+            "name": "class",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Text to find in an instrument's name or symbol, in any case: 1 to 64 characters once trimmed, none of them a control character",
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuccessEnvelope_Instruments"
+                }
+              }
+            },
+            "description": "The page"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The access token is missing, not valid or expired"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The user's role or plan does not allow this"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`VALIDATION_FAILED`: `limit` is not 1 to 50, `after` is not a canonical UUID, `class` is neither `crypto` nor `stocks`, or `q` breaks its rule"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`MARKETS_UNAVAILABLE`: try again later"
+          }
+        },
+        "summary": "The catalog's instruments, by name.",
+        "tags": [
+          "markets"
+        ],
+        "x-error-codes": [
+          "MARKETS_UNAVAILABLE",
+          "PERMISSION_DENIED",
+          "TOKEN_EXPIRED",
+          "UNAUTHENTICATED",
+          "VALIDATION_FAILED"
+        ],
+        "x-permission": "markets:read",
+        "x-plan-feature": "none"
+      }
+    },
+    "/api/v1/instruments/{instrumentId}": {
+      "get": {
+        "operationId": "get_instrument",
+        "parameters": [
+          {
+            "description": "The instrument's id",
+            "in": "path",
+            "name": "instrumentId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuccessEnvelope_Instrument"
+                }
+              }
+            },
+            "description": "The instrument"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The access token is missing, not valid or expired"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The user's role or plan does not allow this"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`INSTRUMENT_NOT_FOUND`: no instrument listed now has that id"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`MARKETS_UNAVAILABLE`: try again later"
+          }
+        },
+        "summary": "An instrument of the catalog.",
+        "tags": [
+          "markets"
+        ],
+        "x-error-codes": [
+          "INSTRUMENT_NOT_FOUND",
+          "MARKETS_UNAVAILABLE",
+          "PERMISSION_DENIED",
+          "TOKEN_EXPIRED",
+          "UNAUTHENTICATED"
+        ],
+        "x-permission": "markets:read",
+        "x-plan-feature": "none"
+      }
+    },
     "/api/v1/investments": {
       "get": {
         "operationId": "list_investments",
@@ -5232,7 +5621,7 @@
         "x-plan-feature": "none"
       },
       "post": {
-        "description": "Its movements say what it holds. A person holds at most 50 investments that are not archived.",
+        "description": "Its movements say what it holds. A person holds at most 50 investments that are not archived.\nIt may follow an instrument of the catalog of its class and its currency.",
         "operationId": "create_investment",
         "requestBody": {
           "content": {
@@ -5293,7 +5682,7 @@
                 }
               }
             },
-            "description": "`VALIDATION_FAILED`: a field is missing or breaks its rule"
+            "description": "`VALIDATION_FAILED`: a field is missing or breaks its rule; `INSTRUMENT_NOT_LINKABLE`: the instrument is not listed, or not of the investment's class and currency, or the investment is a `bank`"
           },
           "503": {
             "content": {
@@ -5312,6 +5701,7 @@
         ],
         "x-error-codes": [
           "CAPITAL_UNAVAILABLE",
+          "INSTRUMENT_NOT_LINKABLE",
           "INVESTMENT_LIMIT_REACHED",
           "PERMISSION_DENIED",
           "TOKEN_EXPIRED",
@@ -5324,7 +5714,7 @@
     },
     "/api/v1/investments/{id}": {
       "put": {
-        "description": "Its class and its currency never change, and its figures follow from its movements alone.",
+        "description": "Its class and its currency never change, and its figures follow from its movements alone. The\ninstrument it follows already is kept though the catalog no longer lists it.",
         "operationId": "update_investment",
         "parameters": [
           {
@@ -5397,7 +5787,7 @@
                 }
               }
             },
-            "description": "`VALIDATION_FAILED`: a field is missing or breaks its rule"
+            "description": "`VALIDATION_FAILED`: a field is missing or breaks its rule; `INSTRUMENT_NOT_LINKABLE`: an instrument other than the one it follows that is not listed, or not of the investment's class and currency, or the investment is a `bank`"
           },
           "503": {
             "content": {
@@ -5410,12 +5800,13 @@
             "description": "`CAPITAL_UNAVAILABLE`: try again later"
           }
         },
-        "summary": "Changes an investment's name and institution.",
+        "summary": "Changes an investment's name, institution and instrument.",
         "tags": [
           "capital"
         ],
         "x-error-codes": [
           "CAPITAL_UNAVAILABLE",
+          "INSTRUMENT_NOT_LINKABLE",
           "INVESTMENT_NOT_FOUND",
           "PERMISSION_DENIED",
           "TOKEN_EXPIRED",

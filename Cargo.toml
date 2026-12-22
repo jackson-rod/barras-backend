@@ -8,6 +8,7 @@ members = [
   "crates/modules/settings",
   "crates/modules/capital",
   "crates/modules/indicators",
+  "crates/modules/markets",
   "crates/adapters/postgres", "crates/adapters/http", "crates/adapters/realtime",
   "crates/adapters/redis", "crates/adapters/providers", "crates/adapters/jobs",
   "crates/adapters/crypto",
@@ -27,6 +28,7 @@ default-members = [
   "crates/modules/settings",
   "crates/modules/capital",
   "crates/modules/indicators",
+  "crates/modules/markets",
   "crates/adapters/postgres", "crates/adapters/http", "crates/adapters/realtime",
   "crates/adapters/redis", "crates/adapters/providers", "crates/adapters/jobs",
   "crates/adapters/crypto",
@@ -55,6 +57,7 @@ barras-capital = { path = "crates/modules/capital" }
 barras-identity = { path = "crates/modules/identity" }
 barras-indicators = { path = "crates/modules/indicators" }
 barras-kernel = { path = "crates/kernel" }
+barras-markets = { path = "crates/modules/markets" }
 barras-settings = { path = "crates/modules/settings" }
 barras-testkit = { path = "crates/testkit" }
 # Standard base64, at the version sqlx and axum take: the keys of `API_ACCESS_TOKEN_KEYS`,

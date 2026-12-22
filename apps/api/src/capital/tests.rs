@@ -84,6 +84,7 @@ async fn every_offline_use_case_of_investments_answers_unavailable() {
                 class: AssetClass::Crypto,
                 institution: Institution::Binance,
                 currency: Currency::USD,
+                instrument: None,
             })
             .await,
     );
@@ -95,6 +96,7 @@ async fn every_offline_use_case_of_investments_answers_unavailable() {
                 id,
                 name: name(),
                 institution: Institution::Binance,
+                instrument: None,
             })
             .await,
     );
@@ -161,6 +163,30 @@ async fn offline_home_answers_unavailable_from_its_store_and_from_its_rates() {
     assert_unavailable(ports.dashboard.read(user, Periods::before(today)).await);
     assert_unavailable(ports.rates.in_force(&[today]).await);
     assert_unavailable(ports.use_cases().get_dashboard.execute(user).await);
+}
+
+// The stores answer unavailable before the catalog is reached, so the catalog is asked by itself,
+// and through a use case that names an instrument, which asks it first.
+#[tokio::test]
+async fn the_offline_catalog_answers_unavailable() {
+    let ports = CapitalPorts::offline();
+    let instrument = InstrumentId::generate();
+
+    assert_unavailable(ports.catalog.listed(instrument).await);
+    assert_unavailable(
+        ports
+            .use_cases()
+            .create_investment
+            .execute(CreateInvestmentInput {
+                user: UserId::generate(),
+                name: name(),
+                class: AssetClass::Crypto,
+                institution: Institution::Binance,
+                currency: Currency::USD,
+                instrument: Some(instrument),
+            })
+            .await,
+    );
 }
 
 #[test]

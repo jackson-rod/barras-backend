@@ -135,7 +135,7 @@ tofu -chdir=infra/staging apply
 
 1. The roles task makes `barras_owner`, `barras_api` and `barras_ingest`, and hands the database to `barras_owner`.
 2. The migrate task then applies every migration, as `barras_owner`.
-3. The roles task runs once more. Its first run came before the tables, so only this one takes from `barras_ingest` its rights on `barras.refresh_tokens` and `barras.passkeys`, which no job reads.
+3. The roles task runs once more. Its first run came before the tables, so only this one takes from `barras_ingest` its rights on `barras.refresh_tokens` and `barras.passkeys`, which no job reads, and from `barras_api` and `barras_ingest` their writes on `barras.instruments` and `barras.instrument_aliases`, which only the migrations write; both still read them.
 
 Each one runs once in the one-off tasks' network, and must exit 0:
 

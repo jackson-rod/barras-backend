@@ -1,0 +1,159 @@
+//! The fake of the module's port, in memory, for its own tests and for the tests of the crates
+//! that wire it. It keeps to the port's contract as the Postgres adapter will.
+#![allow(clippy::expect_used)] // test support: a sample's symbol is a value of the test, which must be one
+
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use async_trait::async_trait;
+use barras_kernel::{Currency, InstrumentId, Page, PageLimit};
+use thiserror::Error;
+
+use crate::domain::errors::MarketsError;
+use crate::domain::instrument::{self, Instrument, InstrumentFilter};
+use crate::domain::instrument_class::InstrumentClass;
+use crate::domain::search_text::SearchText;
+use crate::domain::symbol::Symbol;
+use crate::ports::InstrumentStore;
+
+/// What the fake's outage gives as the source of its error.
+#[derive(Debug, Error)]
+#[error("the fake is down")]
+struct Down;
+
+/// A switch that makes the fake fail as Postgres would while it is down: with `Unavailable`.
+#[derive(Debug, Default)]
+pub struct Outage(AtomicBool);
+
+impl Outage {
+    pub fn set(&self, down: bool) {
+        self.0.store(down, Ordering::SeqCst);
+    }
+
+    fn check(&self) -> Result<(), MarketsError> {
+        if self.0.load(Ordering::SeqCst) {
+            return Err(MarketsError::Unavailable(Box::new(Down)));
+        }
+        Ok(())
+    }
+}
+
+/// An instrument of the catalog, and whether it is listed still.
+#[derive(Debug)]
+struct Entry {
+    instrument: Instrument,
+    listed: bool,
+}
+
+/// The catalog in memory. It orders the names by Rust's order of bytes, while Postgres orders them
+/// under its collation, glibc's: the two agree on names that are each one word of ASCII letters, a
+/// capital and then lower case, so a test that pages by name gives such names.
+#[derive(Debug, Default)]
+pub struct FakeInstruments {
+    entries: Vec<Entry>,
+    pub outage: Outage,
+}
+
+impl FakeInstruments {
+    /// A catalog that lists these instruments.
+    pub fn with(listed: impl IntoIterator<Item = Instrument>) -> Self {
+        Self::default().holding(listed, true)
+    }
+
+    /// The catalog with these instruments too, delisted: never deleted, so a page may still start
+    /// after one.
+    pub fn and_delisted(self, delisted: impl IntoIterator<Item = Instrument>) -> Self {
+        self.holding(delisted, false)
+    }
+
+    fn holding(mut self, instruments: impl IntoIterator<Item = Instrument>, listed: bool) -> Self {
+        let entry = |instrument| Entry { instrument, listed };
+        self.entries.extend(instruments.into_iter().map(entry));
+        self
+    }
+
+    fn listed_ones(&self) -> impl Iterator<Item = &Instrument> {
+        self.entries
+            .iter()
+            .filter(|entry| entry.listed)
+            .map(|entry| &entry.instrument)
+    }
+
+    /// The place of the instrument with the id, listed or delisted; none when no instrument has it.
+    fn place_of(&self, id: InstrumentId) -> Option<(&str, InstrumentId)> {
+        let entry = self
+            .entries
+            .iter()
+            .find(|entry| entry.instrument.id == id)?;
+        Some(place(&entry.instrument))
+    }
+}
+
+/// An instrument's place in the list: by name, then by id.
+fn place(instrument: &Instrument) -> (&str, InstrumentId) {
+    (&instrument.name, instrument.id)
+}
+
+/// Whether the filter keeps the instrument: of its class, and with the text in its name or its
+/// symbol in any case, as `strpos(lower(…), lower(…))` finds it.
+fn keeps(filter: &InstrumentFilter, instrument: &Instrument) -> bool {
+    let holds = |text: &SearchText| {
+        let text = text.as_str().to_lowercase();
+        [instrument.name.as_str(), instrument.symbol.as_str()]
+            .into_iter()
+            .any(|field| field.to_lowercase().contains(&text))
+    };
+    filter.class.is_none_or(|class| class == instrument.class)
+        && filter.text.as_ref().is_none_or(holds)
+}
+
+#[async_trait]
+impl InstrumentStore for FakeInstruments {
+    async fn page(
+        &self,
+        filter: &InstrumentFilter,
+        after: Option<InstrumentId>,
+        limit: PageLimit,
+    ) -> Result<Page<Instrument>, MarketsError> {
+        self.outage.check()?;
+        // `after` is found among every instrument, a delisted one too, and before the filter.
+        let start = match after.map(|id| self.place_of(id)) {
+            Some(None) => {
+                return Ok(Page {
+                    items: Vec::new(),
+                    next: None,
+                });
+            }
+            start => start.flatten(),
+        };
+        let mut read: Vec<Instrument> = self
+            .listed_ones()
+            .filter(|instrument| keeps(filter, instrument))
+            .filter(|instrument| start.is_none_or(|start| place(instrument) > start))
+            .cloned()
+            .collect();
+        read.sort_by(|one, other| place(one).cmp(&place(other)));
+        read.truncate(limit.get() as usize + 1);
+        instrument::page_of(read, limit)
+    }
+
+    async fn listed(&self, id: InstrumentId) -> Result<Option<Instrument>, MarketsError> {
+        self.outage.check()?;
+        let found = self.listed_ones().find(|instrument| instrument.id == id);
+        Ok(found.cloned())
+    }
+}
+
+/// An instrument of the class under a new id: in dollars if a crypto, in pesos if a stock.
+pub fn sample(symbol: &str, name: &str, class: InstrumentClass) -> Instrument {
+    let currency = match class {
+        InstrumentClass::Crypto => Currency::USD,
+        InstrumentClass::Stocks => Currency::COP,
+    };
+    Instrument {
+        id: InstrumentId::generate(),
+        symbol: Symbol::new(symbol).expect("a sample's symbol is a symbol"),
+        name: name.to_owned(),
+        class,
+        currency,
+    }
+}

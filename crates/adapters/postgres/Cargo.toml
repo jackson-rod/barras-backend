@@ -14,6 +14,8 @@ barras-identity.workspace = true
 # The indicators module's persistence port, which its repository implements.
 barras-indicators.workspace = true
 barras-kernel.workspace = true
+# The markets module's persistence port, which its repository implements.
+barras-markets.workspace = true
 # The settings module's persistence ports, which its repositories implement.
 barras-settings.workspace = true
 log.workspace = true

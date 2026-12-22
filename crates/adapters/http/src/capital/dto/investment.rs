@@ -22,6 +22,10 @@ pub(crate) struct Investment {
     /// The currency of its prices and its value. It never changes.
     #[schema(pattern = "^[A-Z]{3}$")]
     currency: String,
+    /// The id of the instrument of `GET /api/v1/instruments` it follows, which may since have
+    /// been delisted; `null` when it follows none.
+    #[schema(format = "uuid")]
+    instrument_id: Option<String>,
     /// How much of the thing is held, 0 or more; of a `bank`, its balance.
     #[schema(pattern = r"^[0-9]{1,18}(\.[0-9]{1,18})?$")]
     quantity: String,
@@ -50,6 +54,7 @@ impl From<investment::Investment> for Investment {
             class: investment.class.code().to_owned(),
             institution: investment.institution.code().to_owned(),
             currency: investment.currency.as_str().to_owned(),
+            instrument_id: investment.instrument.map(|id| id.to_string()),
             quantity: investment.quantity.decimal().to_string(),
             last_price: investment
                 .last_price

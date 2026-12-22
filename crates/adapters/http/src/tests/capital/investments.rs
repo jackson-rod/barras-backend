@@ -1,7 +1,9 @@
-//! The four routes of investments (BAR-24 plan S2, S9). What their movements make of the
-//! figures is in `movements`.
+//! The four routes of investments (BAR-24 plan S2, S9), and an investment's link to an
+//! instrument (BAR-33 plan R8). What their movements make of the figures is in `movements`.
 
+use barras_capital::domain::asset_class::AssetClass;
 use barras_capital::domain::limits::INVESTMENT_LIMIT;
+use barras_kernel::{Currency, InstrumentId};
 
 use super::movements::{deposit, record};
 use super::*;
@@ -73,6 +75,7 @@ async fn a_create_answers_201_with_an_investment_that_holds_nothing() {
             "class": "crypto",
             "institution": "binance",
             "currency": "USD",
+            "instrumentId": null,
             "quantity": "0",
             "lastPrice": null,
             "value": "0.00"
@@ -116,6 +119,7 @@ async fn an_update_answers_the_investment_with_its_class_currency_and_figures_ke
             "class": "bank",
             "institution": "nequi",
             "currency": "COP",
+            "instrumentId": null,
             "quantity": "1500.5",
             "lastPrice": "1",
             "value": "1500.50"
@@ -284,4 +288,118 @@ async fn a_path_whose_id_is_no_id_answers_route_not_found() {
             assert_error(&response, 404, "ROUTE_NOT_FOUND");
         }
     }
+}
+
+/// Bitcoin in dollars, following the instrument of `id`.
+fn following(id: InstrumentId) -> Value {
+    with(crypto(), "instrumentId", json!(id.to_string()))
+}
+
+#[tokio::test]
+async fn an_investment_follows_a_listed_instrument_until_an_update_leaves_it_out() {
+    let fixture = Fixture::new();
+    let btc = fixture
+        .fakes
+        .catalog
+        .list(AssetClass::Crypto, Currency::USD);
+
+    let response = create(&fixture, following(btc)).await;
+
+    assert_eq!(response.status, 201, "{}", response.json());
+    let id = response.json()["data"]["id"].as_str().unwrap().to_owned();
+    assert_eq!(
+        response.json()["data"]["instrumentId"],
+        json!(btc.to_string())
+    );
+    let linked = with(rename(), "instrumentId", json!(btc.to_string()));
+    for (body, instrument) in [
+        (linked, json!(btc.to_string())),
+        (with(rename(), "instrumentId", Value::Null), Value::Null),
+    ] {
+        let response = update(&fixture, &id, body).await;
+        assert_eq!(response.status, 200, "{}", response.json());
+        assert_eq!(response.json()["data"]["instrumentId"], instrument);
+    }
+}
+
+#[tokio::test]
+async fn an_update_keeps_the_instrument_it_follows_though_the_catalog_no_longer_lists_it() {
+    let fixture = Fixture::new();
+    let btc = fixture
+        .fakes
+        .catalog
+        .list(AssetClass::Crypto, Currency::USD);
+    let id = created(&fixture, following(btc)).await;
+    fixture.fakes.catalog.delist(btc);
+
+    let body = with(rename(), "instrumentId", json!(btc.to_string()));
+    let response = update(&fixture, &id, body).await;
+
+    assert_eq!(response.status, 200, "{}", response.json());
+    assert_eq!(
+        response.json()["data"]["instrumentId"],
+        json!(btc.to_string())
+    );
+}
+
+#[tokio::test]
+async fn a_link_that_does_not_hold_answers_its_own_code() {
+    let fixture = Fixture::new();
+    let in_pesos = fixture
+        .fakes
+        .catalog
+        .list(AssetClass::Crypto, Currency::COP);
+    let btc = fixture
+        .fakes
+        .catalog
+        .list(AssetClass::Crypto, Currency::USD);
+    let id = created(&fixture, crypto()).await;
+    let unknown = InstrumentId::generate();
+
+    for body in [
+        following(in_pesos),
+        following(unknown),
+        with(savings(), "instrumentId", json!(btc.to_string())),
+    ] {
+        let response = create(&fixture, body).await;
+        assert_error(&response, 422, "INSTRUMENT_NOT_LINKABLE");
+    }
+    for instrument in [in_pesos, unknown] {
+        let body = with(rename(), "instrumentId", json!(instrument.to_string()));
+        let response = update(&fixture, &id, body).await;
+        assert_error(&response, 422, "INSTRUMENT_NOT_LINKABLE");
+    }
+}
+
+#[tokio::test]
+async fn an_instrument_id_that_is_not_a_canonical_uuid_is_not_valid() {
+    let fixture = Fixture::new();
+    let id = created(&fixture, crypto()).await;
+    let upper = UNKNOWN_ID.to_uppercase();
+
+    for sent in ["not-an-instrument", upper.as_str(), ""] {
+        let responses = [
+            create(&fixture, with(crypto(), "instrumentId", json!(sent))).await,
+            update(&fixture, &id, with(rename(), "instrumentId", json!(sent))).await,
+        ];
+        for response in responses {
+            assert_fields(&response, &json!({ "instrumentId": [IS_NOT_VALID] }));
+            if !sent.is_empty() {
+                let text = String::from_utf8_lossy(response.bytes()).into_owned();
+                assert!(!text.contains(sent), "{sent}: {text}");
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn the_catalog_is_asked_only_for_an_instrument_given() {
+    let fixture = Fixture::new();
+    fixture.fakes.catalog.outage.set(true);
+
+    let response = create(&fixture, following(InstrumentId::generate())).await;
+    assert_error(&response, 503, "CAPITAL_UNAVAILABLE");
+
+    let response = create(&fixture, crypto()).await;
+    assert_eq!(response.status, 201, "{}", response.json());
 }

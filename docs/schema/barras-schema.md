@@ -143,7 +143,7 @@ Income and expense records. Columns are defined in this module's spec.
 
 ### investments
 
-A person's investment: its name, its class (`crypto`, `stocks` or `bank`), its institution, its currency, fixed, and the three figures its movements give it, recomputed with each: the quantity, the last price, and the value, the quantity times the last price, rounded to the cent. It may be linked to an instrument of markets' catalog, with no foreign key; a linked one is worth its quantity at the instrument's quote in force when read, its stored value otherwise ([ADR-0049](../adr/0049-an-investment-valued-at-its-market-price.md), Proposed). Archived when its quantity is 0. An index on `user_id`, of every row, the archived ones included, serves the cascade that deletes a person (BAR-112 plan S14).
+A person's investment: its name, its class (`crypto`, `stocks` or `bank`), its institution, its currency, fixed, and the three figures its movements give it, recomputed with each: the quantity, the last price, and the value, the quantity times the last price, rounded to the cent. It may be linked to an instrument of markets' catalog, with no foreign key; a linked one is worth its quantity at the instrument's quote in force when read, its stored value otherwise ([ADR-0049](../adr/0049-an-investment-valued-at-its-market-price.md), Proposed). The link is `instrument_id`, checked through capital's port when it is written, with a partial index on the rows that have one ([BAR-33 plan](../plans/BAR-33-instrument-catalog.md) R8, S6). Archived when its quantity is 0. An index on `user_id`, of every row, the archived ones included, serves the cascade that deletes a person (BAR-112 plan S14).
 
 ### investment_movements
 
@@ -179,7 +179,7 @@ The [BAR-32 spec](../specs/BAR-32-markets-news-and-indicators.md) §3.21 settles
 
 ### instruments
 
-The curated catalog: each instrument's symbol, unique, such as `BTC-USD`; its name; its class, `crypto` or `stocks`, which a CHECK holds; its currency, one the currency list holds; its source and its symbol there, unique together; the onboarding code that names it, when one does; and the times it was listed and delisted. An instrument is never deleted, only delisted, so every link to it stays valid.
+The curated catalog: each instrument's symbol, unique, such as `BTC-USD`; its name; its class, `crypto` or `stocks`, which a CHECK holds; its currency, one the currency list holds; its source and its symbol there, unique together; the onboarding code that names it, when one does; and the times it was listed and delisted. A crypto has its source from the day it is listed; a stock has none until a licence is bought, as CHECKs hold. Only migrations write its rows, each with a literal id and listing time: the 40 cryptos of Bitstamp and the 22 shares of the COLCAP of the [BAR-33 plan](../plans/BAR-33-instrument-catalog.md) S7 and S8. An instrument is never deleted, only delisted, so every link to it stays valid.
 
 ### instrument_aliases
 

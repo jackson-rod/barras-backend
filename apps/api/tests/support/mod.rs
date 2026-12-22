@@ -1,5 +1,5 @@
-//! What the tests of capital's routes and of Home share: the app `build_app` wires, with identity's
-//! and capital's ports wired as the binary wires them, on containers of the test's own.
+//! What the tests of capital's routes and of Home share: the app `build_app` wires, with identity's,
+//! capital's and markets' ports wired as the binary wires them, on containers of the test's own.
 
 use std::num::NonZeroU32;
 use std::sync::Arc;
@@ -11,7 +11,9 @@ use barras_adapter_crypto::{
 use barras_adapter_http::testing::{TestClient, TestRequest, TestResponse};
 use barras_adapter_postgres::{DatabaseUrl, Pools, migrate};
 use barras_adapter_redis::{Valkey, ValkeyUrl};
-use barras_api::{CapitalPorts, Dependencies, IdentityCrypto, IdentityPorts, build_app};
+use barras_api::{
+    CapitalPorts, Dependencies, IdentityCrypto, IdentityPorts, MarketsPorts, build_app,
+};
 use barras_identity::domain::email_address::EmailAddress;
 use barras_identity::domain::provider::Provider;
 use barras_identity::testing::{FakeMailer, FakeSecurityEvents};
@@ -83,12 +85,14 @@ impl App {
             Arc::clone(&clock) as _,
         )
         .unwrap();
-        // On identity's clock, as the binary wires it.
-        let capital = CapitalPorts::wire(&pools, clock);
+        // On identity's clock and markets' catalog, as the binary wires it.
+        let markets = MarketsPorts::wire(&pools);
+        let capital = CapitalPorts::wire(&pools, clock, &markets);
         let dependencies = Dependencies {
             verifier: tokens,
             identity,
             capital,
+            markets,
             valkey: Some(valkey_client),
             ..Dependencies::offline().unwrap()
         };

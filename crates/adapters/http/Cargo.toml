@@ -12,6 +12,8 @@ axum = { workspace = true, features = ["http1", "matched-path", "tokio"] }
 barras-capital.workspace = true
 barras-identity.workspace = true
 barras-kernel.workspace = true
+# The routes of the catalog of instruments call its use cases (BAR-33 plan S5).
+barras-markets.workspace = true
 # The onboarding and settings routes call its use cases (BAR-19 plan S11).
 barras-settings.workspace = true
 # A passkey's answer, whose binary values WebAuthn's JSON writes in base64url, decoded at the
@@ -57,6 +59,8 @@ barras-capital = { workspace = true, features = ["testing"] }
 barras-identity = { workspace = true, features = ["testing"] }
 # `FixedTokens` and `FixedClock`, which the tests of the signed-in routes verify tokens with.
 barras-kernel = { workspace = true, features = ["testing"] }
+# The fakes of markets' ports, which the tests of its routes run the use cases on.
+barras-markets = { workspace = true, features = ["testing"] }
 # The fakes of settings' ports, which the tests of its routes run the use cases on.
 barras-settings = { workspace = true, features = ["testing"] }
 # The fixtures check addresses with garde's own rule.

@@ -3,11 +3,13 @@
 mod account_store;
 mod dashboard_store;
 mod exchange_rates;
+mod instrument_catalog;
 mod investment_store;
 mod snapshot_store;
 
 pub use account_store::AccountStore;
 pub use dashboard_store::DashboardStore;
 pub use exchange_rates::ExchangeRates;
+pub use instrument_catalog::InstrumentCatalog;
 pub use investment_store::{InvestmentStore, Recorded};
 pub use snapshot_store::{SnapshotBatch, SnapshotStore};

@@ -17,6 +17,7 @@ pub mod figure;
 pub mod holding;
 pub mod investment;
 pub mod limits;
+pub mod linking;
 pub mod movement;
 pub mod movement_date;
 pub mod movement_key;

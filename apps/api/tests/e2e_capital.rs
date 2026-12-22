@@ -2,7 +2,9 @@
 //! through `TestClient`, on the app of `support`: each test with a Postgres and a Valkey container
 //! of its own, every migration applied, and keys of its own. A person signs up with a code sent to
 //! their email, which the test reads from identity's fake queue of emails, as in `e2e_settings`.
-//! The test on the offline app needs no container. Home has its own file, `e2e_dashboard`.
+//! An investment follows a listed instrument of markets' catalog, which the migrations list, through
+//! the bridge the binary wires (BAR-33 plan, Task 6). The test on the offline app needs no
+//! container. Home has its own file, `e2e_dashboard`.
 #![allow(clippy::unwrap_used, clippy::expect_used)] // integration test crate: every item is test code
 
 mod support;
@@ -11,7 +13,7 @@ use std::sync::Arc;
 
 use barras_adapter_http::testing::TestClient;
 use barras_api::{Dependencies, build_app};
-use barras_kernel::{Entitlements, FixedTokens, Principal, Role, SessionId, UserId};
+use barras_kernel::{Entitlements, FixedTokens, InstrumentId, Principal, Role, SessionId, UserId};
 use serde_json::{Value, json};
 use time::{Duration, OffsetDateTime};
 
@@ -238,6 +240,7 @@ async fn a_person_opens_an_investment_moves_it_changes_it_and_archives_it() {
         "class": "crypto",
         "institution": "binance",
         "currency": "USD",
+        "instrumentId": null,
         "quantity": "0",
         "lastPrice": null,
         "value": "0.00"
@@ -464,6 +467,120 @@ async fn the_51st_investment_answers_investment_limit_reached() {
         app.investments(&token).await.as_array().map(Vec::len),
         Some(INVESTMENT_LIMIT)
     );
+}
+
+/// The listed Bitcoin and Ethereum, priced in USD, and Ecopetrol, in COP, as the migrations list
+/// them.
+const BTC_USD: &str = "01a295e5-e000-7000-8000-0000000a0001";
+const ETH_USD: &str = "01a295e5-e000-7000-8000-0000000a0003";
+const ECOPETROL: &str = "01a295e5-e000-7000-8000-0000000a0106";
+
+/// `body` with the instrument it names.
+fn following(mut body: Value, instrument: Value) -> Value {
+    body["instrumentId"] = instrument;
+    body
+}
+
+// An investment follows a listed instrument of its class and its currency; an update that names it
+// again keeps it, and one that names none leaves it unlinked (BAR-33 plan R8).
+#[tokio::test]
+async fn an_investment_follows_a_listed_instrument_until_an_update_names_none() {
+    let app = App::start().await;
+    let token = app.sign_in(ANA).await;
+
+    let mut investment = app
+        .post(&token, "/investments", following(bitcoin(), json!(BTC_USD)))
+        .await;
+    assert_eq!(investment["instrumentId"], BTC_USD);
+    assert_eq!(app.investments(&token).await, json!([investment]));
+    let path = format!("/investments/{}", id_of(&investment));
+
+    let kept = app
+        .send(
+            "PUT",
+            &path,
+            &token,
+            Some(following(renamed(), json!(BTC_USD))),
+        )
+        .await;
+    assert_eq!(kept.status, 200, "{}", kept.json());
+    assert_eq!(kept.json()["data"]["instrumentId"], BTC_USD);
+
+    let unlinked = app
+        .send(
+            "PUT",
+            &path,
+            &token,
+            Some(following(renamed(), Value::Null)),
+        )
+        .await;
+    assert_eq!(unlinked.status, 200, "{}", unlinked.json());
+    investment["name"] = json!("Cripto");
+    investment["institution"] = json!("buda");
+    investment["instrumentId"] = Value::Null;
+    assert_eq!(unlinked.json()["data"], investment);
+    assert_eq!(app.investments(&token).await, json!([investment]));
+}
+
+// An instrument of another currency, of another class in the same currency, that no investment of a
+// bank may follow, or that the catalog does not list, is refused, and nothing is opened or changed.
+#[tokio::test]
+async fn a_link_that_does_not_hold_answers_instrument_not_linkable_and_changes_nothing() {
+    let app = App::start().await;
+    let token = app.sign_in(ANA).await;
+    let crypto_in_pesos =
+        json!({ "name": "Cripto", "class": "crypto", "institution": "binance", "currency": "COP" });
+    let unknown = json!(InstrumentId::generate().to_string());
+    let investment = app.post(&token, "/investments", bitcoin()).await;
+    let path = format!("/investments/{}", id_of(&investment));
+
+    let refused = [
+        (
+            "POST",
+            "/investments",
+            following(crypto_in_pesos.clone(), json!(ETH_USD)),
+        ),
+        (
+            "POST",
+            "/investments",
+            following(crypto_in_pesos, json!(ECOPETROL)),
+        ),
+        ("POST", "/investments", following(fund(), json!(ECOPETROL))),
+        (
+            "POST",
+            "/investments",
+            following(bitcoin(), unknown.clone()),
+        ),
+        ("PUT", path.as_str(), following(renamed(), unknown)),
+    ];
+    for (method, path, body) in refused {
+        let response = app.send(method, path, &token, Some(body)).await;
+        assert_error(&response, 422, "INSTRUMENT_NOT_LINKABLE");
+    }
+
+    assert_eq!(app.investments(&token).await, json!([investment]));
+}
+
+#[tokio::test]
+async fn an_instrument_id_that_is_not_a_canonical_uuid_answers_validation_failed() {
+    let app = App::start().await;
+    let token = app.sign_in(ANA).await;
+
+    let response = app
+        .send(
+            "POST",
+            "/investments",
+            &token,
+            Some(following(bitcoin(), json!("BTC-USD"))),
+        )
+        .await;
+
+    assert_error(&response, 422, "VALIDATION_FAILED");
+    assert_eq!(
+        response.json()["error"]["fields"],
+        json!({ "instrumentId": ["is not valid"] })
+    );
+    assert_eq!(app.investments(&token).await, json!([]));
 }
 
 const TOKEN: &str = "a token the offline app accepts";

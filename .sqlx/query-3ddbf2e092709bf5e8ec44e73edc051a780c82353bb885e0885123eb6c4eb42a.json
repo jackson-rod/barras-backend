@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT i.id, i.name, i.class, i.institution, i.currency, i.quantity, i.last_price,\n                  i.value, i.created_at, i.updated_at,\n                  CASE WHEN i.class <> 'bank' THEN (\n                      SELECT m.unit_price FROM barras.investment_movements AS m\n                      WHERE m.investment_id = i.id AND m.unit_price IS NOT NULL\n                        AND m.occurred_at < $2\n                      ORDER BY m.occurred_at DESC, m.id DESC LIMIT 1\n                  ) END AS \"one_day?\",\n                  CASE WHEN i.class <> 'bank' THEN (\n                      SELECT m.unit_price FROM barras.investment_movements AS m\n                      WHERE m.investment_id = i.id AND m.unit_price IS NOT NULL\n                        AND m.occurred_at < $3\n                      ORDER BY m.occurred_at DESC, m.id DESC LIMIT 1\n                  ) END AS \"seven_days?\",\n                  CASE WHEN i.class <> 'bank' THEN (\n                      SELECT m.unit_price FROM barras.investment_movements AS m\n                      WHERE m.investment_id = i.id AND m.unit_price IS NOT NULL\n                        AND m.occurred_at < $4\n                      ORDER BY m.occurred_at DESC, m.id DESC LIMIT 1\n                  ) END AS \"thirty_days?\"\n           FROM barras.investments AS i\n           WHERE i.user_id = $1 AND i.archived_at IS NULL",
+  "query": "SELECT id, name, class, institution, currency, instrument_id, quantity, last_price, value, created_at, updated_at FROM barras.investments WHERE id = $1 AND user_id = $2 AND archived_at IS NULL FOR UPDATE",
   "describe": {
     "columns": [
       {
@@ -60,6 +60,17 @@
       },
       {
         "ordinal": 5,
+        "name": "instrument_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "investments",
+            "name": "instrument_id"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
         "name": "quantity",
         "type_info": "Numeric",
         "origin": {
@@ -70,7 +81,7 @@
         }
       },
       {
-        "ordinal": 6,
+        "ordinal": 7,
         "name": "last_price",
         "type_info": "Numeric",
         "origin": {
@@ -81,7 +92,7 @@
         }
       },
       {
-        "ordinal": 7,
+        "ordinal": 8,
         "name": "value",
         "type_info": "Numeric",
         "origin": {
@@ -92,7 +103,7 @@
         }
       },
       {
-        "ordinal": 8,
+        "ordinal": 9,
         "name": "created_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -103,7 +114,7 @@
         }
       },
       {
-        "ordinal": 9,
+        "ordinal": 10,
         "name": "updated_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -112,32 +123,12 @@
             "name": "updated_at"
           }
         }
-      },
-      {
-        "ordinal": 10,
-        "name": "one_day?",
-        "type_info": "Numeric",
-        "origin": "Expression"
-      },
-      {
-        "ordinal": 11,
-        "name": "seven_days?",
-        "type_info": "Numeric",
-        "origin": "Expression"
-      },
-      {
-        "ordinal": 12,
-        "name": "thirty_days?",
-        "type_info": "Numeric",
-        "origin": "Expression"
       }
     ],
     "parameters": {
       "Left": [
         "Uuid",
-        "Timestamptz",
-        "Timestamptz",
-        "Timestamptz"
+        "Uuid"
       ]
     },
     "nullable": [
@@ -146,15 +137,13 @@
       false,
       false,
       false,
+      true,
       false,
       true,
       false,
       false,
-      false,
-      null,
-      null,
-      null
+      false
     ]
   },
-  "hash": "f4348d8acddbf668676a36ffddb05f29912c517eb8f8ebe7201d049447045f37"
+  "hash": "3ddbf2e092709bf5e8ec44e73edc051a780c82353bb885e0885123eb6c4eb42a"
 }

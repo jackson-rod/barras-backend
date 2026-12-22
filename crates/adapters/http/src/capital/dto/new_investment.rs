@@ -7,7 +7,7 @@ use garde::Validate;
 use serde::Deserialize;
 use utoipa::ToSchema;
 
-use super::name;
+use super::{instrument, name};
 use crate::error::ApiError;
 use crate::refusals::Refusals;
 
@@ -32,6 +32,11 @@ pub(crate) struct NewInvestment {
     #[garde(skip)]
     #[schema(pattern = "^[A-Z]{3}$")]
     currency: String,
+    /// The id of an instrument in `GET /api/v1/instruments` that it follows: of its class, never
+    /// `bank`, and of its currency. `null` or left out for none.
+    #[garde(skip)]
+    #[schema(format = "uuid")]
+    instrument_id: Option<String>,
 }
 
 impl NewInvestment {
@@ -41,14 +46,20 @@ impl NewInvestment {
         let class = refusals.code::<AssetClass>("class", &self.class);
         let institution = refusals.code::<Institution>("institution", &self.institution);
         let currency = refusals.currency("currency", &self.currency);
-        let (((name, class), institution), currency) =
-            refusals.finish(name.zip(class).zip(institution).zip(currency))?;
+        let instrument = instrument(&mut refusals, self.instrument_id);
+        let ((((name, class), institution), currency), instrument) = refusals.finish(
+            name.zip(class)
+                .zip(institution)
+                .zip(currency)
+                .zip(instrument),
+        )?;
         Ok(CreateInvestmentInput {
             user,
             name,
             class,
             institution,
             currency,
+            instrument,
         })
     }
 }

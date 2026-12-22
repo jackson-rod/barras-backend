@@ -7,12 +7,12 @@ use garde::Validate;
 use serde::Deserialize;
 use utoipa::ToSchema;
 
-use super::name;
+use super::{instrument, name};
 use crate::error::ApiError;
 use crate::refusals::Refusals;
 
-/// What a person may change of an investment by hand, the whole of it. Its figures change by its
-/// movements alone.
+/// What a person may change of an investment by hand, the whole of it, so an update that leaves
+/// out its instrument unlinks it. Its figures change by its movements alone.
 // No `Debug`: it holds the name a person wrote.
 #[derive(Deserialize, Validate, ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -25,6 +25,12 @@ pub(crate) struct InvestmentUpdate {
     /// class.
     #[garde(skip)]
     institution: String,
+    /// The id of an instrument in `GET /api/v1/instruments` that it follows: of its class, never
+    /// `bank`, and of its currency; the one it follows already is kept though the catalog no
+    /// longer lists it. `null` or left out for none.
+    #[garde(skip)]
+    #[schema(format = "uuid")]
+    instrument_id: Option<String>,
 }
 
 impl InvestmentUpdate {
@@ -36,12 +42,15 @@ impl InvestmentUpdate {
         let mut refusals = Refusals::default();
         let name = name(&mut refusals, &self.name);
         let institution = refusals.code::<Institution>("institution", &self.institution);
-        let (name, institution) = refusals.finish(name.zip(institution))?;
+        let instrument = instrument(&mut refusals, self.instrument_id);
+        let ((name, institution), instrument) =
+            refusals.finish(name.zip(institution).zip(instrument))?;
         Ok(UpdateInvestmentInput {
             user,
             id,
             name,
             institution,
+            instrument,
         })
     }
 }

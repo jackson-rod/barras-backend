@@ -13,7 +13,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use async_trait::async_trait;
-use barras_kernel::{Currency, FixedClock, Money, Page, PageLimit, UserId};
+use barras_kernel::{Currency, FixedClock, InstrumentId, Money, Page, PageLimit, UserId};
 use rust_decimal::Decimal;
 use thiserror::Error;
 use time::{Date, OffsetDateTime};
@@ -27,10 +27,13 @@ use crate::domain::account::{Account, AccountChange, AccountId, NewAccount};
 use crate::domain::asset_class::AssetClass;
 use crate::domain::errors::CapitalError;
 use crate::domain::investment::{Investment, InvestmentChange, InvestmentId, NewInvestment};
+use crate::domain::linking::ListedInstrument;
 use crate::domain::movement::{Movement, MovementId};
 use crate::domain::movement_key::{self, MovementKey};
 use crate::domain::{holding, limits};
-use crate::ports::{AccountStore, InvestmentStore, Recorded, SnapshotBatch, SnapshotStore};
+use crate::ports::{
+    AccountStore, InstrumentCatalog, InvestmentStore, Recorded, SnapshotBatch, SnapshotStore,
+};
 
 pub use dashboard::{FakeDashboardStore, FakeExchangeRates};
 
@@ -245,7 +248,7 @@ impl InvestmentStore for FakeInvestmentStore {
         self.outage.check()?;
         let mut rows = lock(&self.rows);
         let row = active_investment(&mut rows, user, id)?;
-        row.investment = row.investment.clone().changed(change, at);
+        row.investment = row.investment.clone().changed(change, at)?;
         Ok(row.investment.clone())
     }
 
@@ -315,6 +318,39 @@ impl InvestmentStore for FakeInvestmentStore {
         read.sort_by_key(|movement| Reverse(MovementKey::of(movement)));
         read.truncate(limit.get() as usize + 1);
         movement_key::page_of(read, limit)
+    }
+}
+
+/// Markets' catalog: the instruments a test lists, each with its class and its currency.
+#[derive(Debug, Default)]
+pub struct FakeInstrumentCatalog {
+    listed: Mutex<Vec<(InstrumentId, ListedInstrument)>>,
+    pub outage: Outage,
+}
+
+impl FakeInstrumentCatalog {
+    /// Lists a new instrument of `class` in `currency`, and answers its id.
+    pub fn list(&self, class: AssetClass, currency: Currency) -> InstrumentId {
+        let id = InstrumentId::generate();
+        lock(&self.listed).push((id, ListedInstrument { class, currency }));
+        id
+    }
+
+    /// Delists the instrument of `id`, as markets does with one that stops trading.
+    pub fn delist(&self, id: InstrumentId) {
+        lock(&self.listed).retain(|(listed, _)| *listed != id);
+    }
+}
+
+#[async_trait]
+impl InstrumentCatalog for FakeInstrumentCatalog {
+    async fn listed(&self, id: InstrumentId) -> Result<Option<ListedInstrument>, CapitalError> {
+        self.outage.check()?;
+        let listed = lock(&self.listed);
+        Ok(listed
+            .iter()
+            .find(|(listed, _)| *listed == id)
+            .map(|(_, instrument)| *instrument))
     }
 }
 
@@ -445,6 +481,7 @@ pub struct Fakes {
     pub clock: Arc<FixedClock>,
     pub accounts: Arc<FakeAccountStore>,
     pub investments: Arc<FakeInvestmentStore>,
+    pub catalog: Arc<FakeInstrumentCatalog>,
     pub snapshots: Arc<FakeSnapshotStore>,
     pub dashboard: Arc<FakeDashboardStore>,
     pub rates: Arc<FakeExchangeRates>,
@@ -462,6 +499,7 @@ impl Default for Fakes {
             clock: Arc::new(FixedClock::new(OffsetDateTime::UNIX_EPOCH)),
             accounts,
             investments,
+            catalog: Arc::default(),
             snapshots,
             dashboard: Arc::new(dashboard),
             rates: Arc::default(),
@@ -506,6 +544,7 @@ impl Fakes {
     pub fn create_investment(&self) -> CreateInvestment {
         CreateInvestment {
             investments: self.investments.clone(),
+            catalog: self.catalog.clone(),
             clock: self.clock.clone(),
         }
     }
@@ -513,6 +552,7 @@ impl Fakes {
     pub fn update_investment(&self) -> UpdateInvestment {
         UpdateInvestment {
             investments: self.investments.clone(),
+            catalog: self.catalog.clone(),
             clock: self.clock.clone(),
         }
     }

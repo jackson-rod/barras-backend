@@ -176,7 +176,9 @@ module "migrate" {
 
 # The owner's one-off task, run once after the first apply, again after the first migrate, and
 # again whenever roles.sql changes: it makes the three roles, hands the database to barras_owner
-# (spec §3.6), and takes from barras_ingest its rights on the tables no job reads (BAR-112 plan S16).
+# (spec §3.6), takes from barras_ingest its rights on the tables no job reads (BAR-112 plan S16),
+# and takes from barras_api and barras_ingest their writes on the instrument catalog, which only
+# the migrations write (BAR-33 plan).
 #
 # It runs psql from the Postgres image that compose.yaml names, pinned by its digest. That image
 # does not carry RDS's root, and the bundle is larger than a task definition may be, so the

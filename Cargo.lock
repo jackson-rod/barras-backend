@@ -357,6 +357,7 @@ dependencies = [
  "barras-capital",
  "barras-identity",
  "barras-kernel",
+ "barras-markets",
  "barras-settings",
  "base64 0.22.1",
  "form_urlencoded",
@@ -408,6 +409,7 @@ dependencies = [
  "barras-identity",
  "barras-indicators",
  "barras-kernel",
+ "barras-markets",
  "barras-settings",
  "barras-testkit",
  "log",
@@ -507,6 +509,7 @@ dependencies = [
  "barras-identity",
  "barras-indicators",
  "barras-kernel",
+ "barras-markets",
  "barras-settings",
  "barras-testkit",
  "base64 0.22.1",
@@ -606,6 +609,17 @@ dependencies = [
  "thiserror 2.0.21",
  "time",
  "uuid",
+ "workspace-hack",
+]
+
+[[package]]
+name = "barras-markets"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "barras-kernel",
+ "thiserror 2.0.21",
+ "tokio",
  "workspace-hack",
 ]
 

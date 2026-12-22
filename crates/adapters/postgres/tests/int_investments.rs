@@ -16,6 +16,7 @@ use barras_capital::domain::holding;
 use barras_capital::domain::investment::{
     Investment, InvestmentChange, InvestmentId, NewInvestment,
 };
+use barras_capital::domain::linking::{LinkRequest, ListedInstrument};
 use barras_capital::domain::movement::{Movement, MovementFigures, MovementId};
 use barras_capital::domain::movement_key::MovementKey;
 use barras_capital::domain::movement_kind::MovementKind;
@@ -24,7 +25,7 @@ use barras_capital::domain::quantity::{HeldQuantity, Quantity, UnitPrice};
 use barras_capital::ports::InvestmentStore;
 use barras_kernel::fixed_code::FixedCode;
 use barras_kernel::{
-    AppError, Currency, Cursor, Institution, Page, PageLimit, UserId, round_money,
+    AppError, Currency, Cursor, Institution, InstrumentId, Page, PageLimit, UserId, round_money,
 };
 use barras_testkit::{PostgresContainer, closed_port};
 use rust_decimal::Decimal;
@@ -357,6 +358,24 @@ fn opening(class: AssetClass) -> NewInvestment {
         class,
         institution: Institution::Binance,
         currency: Currency::COP,
+        instrument: None,
+    }
+}
+
+/// A request to follow `id`, which the catalog lists as `listed`, or no longer lists.
+fn link(id: InstrumentId, listed: Option<(AssetClass, Currency)>) -> Option<LinkRequest> {
+    Some(LinkRequest {
+        id,
+        listed: listed.map(|(class, currency)| ListedInstrument { class, currency }),
+    })
+}
+
+/// A change of the name alone, which follows `instrument`.
+fn renamed(instrument: Option<LinkRequest>) -> InvestmentChange {
+    InvestmentChange {
+        name: Name::parse("Bitcoin frío").unwrap(),
+        institution: Institution::Binance,
+        instrument,
     }
 }
 
@@ -533,6 +552,7 @@ async fn an_update_changes_the_name_and_the_institution_alone() {
     let change = InvestmentChange {
         name: Name::parse("Bitcoin frío").unwrap(),
         institution: Institution::Other,
+        instrument: None,
     };
 
     let updated = stored
@@ -541,9 +561,86 @@ async fn an_update_changes_the_name_and_the_institution_alone() {
         .await
         .unwrap();
 
-    assert_eq!(updated, before.changed(change, at(9)));
+    assert_eq!(updated, before.changed(change, at(9)).unwrap());
     assert_same_investment(&updated, &stored.read(user).await.0);
     assert_eq!(figures(&updated), expected("2", Some("10"), "20.00"));
+}
+
+#[tokio::test]
+async fn the_instrument_an_investment_follows_is_stored_and_read_back() {
+    let stored = Stored::start().await;
+    let user = stored.user(1).await;
+    let bitcoin = InstrumentId::generate();
+    let new = NewInvestment {
+        instrument: Some(bitcoin),
+        ..opening(AssetClass::Crypto)
+    };
+
+    let created = stored.investments.create(user, new, at(0)).await.unwrap();
+
+    assert_eq!(created.instrument, Some(bitcoin));
+    assert_same_investment(&created, &stored.read(user).await.0);
+}
+
+#[tokio::test]
+async fn an_update_keeps_a_link_the_catalog_no_longer_lists_and_unlinks_with_none() {
+    let stored = Stored::start().await;
+    let user = stored.user(1).await;
+    let store = &stored.investments;
+    let before = stored.holding(user, "2").await;
+    let bitcoin = InstrumentId::generate();
+    let listed = Some((AssetClass::Crypto, Currency::COP));
+    let linked = store.update(user, before.id, renamed(link(bitcoin, listed)), at(1));
+    assert_eq!(linked.await.unwrap().instrument, Some(bitcoin));
+
+    // The catalog no longer lists it: the stored link is decided on the locked row, and kept.
+    let delisted = renamed(link(bitcoin, None));
+    let kept = store
+        .update(user, before.id, delisted, at(2))
+        .await
+        .unwrap();
+    assert_eq!(kept.instrument, Some(bitcoin));
+    assert_same_investment(&kept, &stored.read(user).await.0);
+
+    let unlinked = store.update(user, before.id, renamed(None), at(3)).await;
+    let unlinked = unlinked.unwrap();
+    assert_eq!(unlinked.instrument, None);
+    assert_same_investment(&unlinked, &stored.read(user).await.0);
+    assert_eq!(figures(&unlinked), expected("2", Some("10"), "20.00"));
+}
+
+#[tokio::test]
+async fn an_update_whose_link_does_not_hold_changes_nothing() {
+    let stored = Stored::start().await;
+    let user = stored.user(1).await;
+    let store = &stored.investments;
+    let held = stored.holding(user, "2").await;
+    let bitcoin = InstrumentId::generate();
+    let listed = Some((AssetClass::Crypto, Currency::COP));
+    store
+        .update(user, held.id, renamed(link(bitcoin, listed)), at(1))
+        .await
+        .unwrap();
+    let before = stored.read(user).await;
+
+    let refused = [
+        link(InstrumentId::generate(), None),
+        link(
+            InstrumentId::generate(),
+            Some((AssetClass::Crypto, Currency::USD)),
+        ),
+        link(
+            InstrumentId::generate(),
+            Some((AssetClass::Stocks, Currency::COP)),
+        ),
+    ]
+    .map(|instrument| store.update(user, held.id, renamed(instrument), at(5)));
+
+    for update in refused {
+        assert_eq!(update.await.unwrap_err().code(), "INSTRUMENT_NOT_LINKABLE");
+    }
+    assert_eq!(stored.read(user).await, before);
+    assert_eq!(before.0.instrument, Some(bitcoin));
 }
 
 #[tokio::test]
@@ -786,6 +883,7 @@ async fn another_person_s_investment_an_archived_one_and_none_are_not_found_by_a
     let change = InvestmentChange {
         name: Name::parse("Mío").unwrap(),
         institution: Institution::Nu,
+        instrument: None,
     };
 
     for id in [held.id, archived.id, InvestmentId::generate()] {
@@ -1619,6 +1717,7 @@ async fn a_database_out_of_reach_is_an_outage_for_every_method() {
     let change = InvestmentChange {
         name: Name::parse("Otro").unwrap(),
         institution: Institution::Nu,
+        instrument: None,
     };
 
     let (list, create, update, archive, record, delete, movements) = tokio::join!(

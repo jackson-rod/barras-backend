@@ -9,7 +9,8 @@ It also holds their investments and the movements of each, from which an investm
 (BAR-22 spec §3.5, §3.7; BAR-24 plan), and records everyone's capital at the end of each day
 (BAR-22 spec §3.9; BAR-25 plan). From all of it, and the rates in force, it puts together what
 Home shows: the capital in every currency with a rate, and how it changed (BAR-22 spec §3.8 to
-§3.11; BAR-26 plan).
+§3.11; BAR-26 plan). An investment of crypto or stocks may follow a listed instrument of markets'
+catalog, of its class and its currency (BAR-33 plan R8).
 
 ## Routes
 
@@ -29,8 +30,8 @@ needs a plan feature.
 | `PUT /api/v1/accounts/{id}` | `capital:write` | `UpdateAccount` | `ACCOUNT_NOT_FOUND`, `CAPITAL_UNAVAILABLE`, `INSTITUTION_NOT_ALLOWED`, `PERMISSION_DENIED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED`, `VALIDATION_FAILED` |
 | `POST /api/v1/accounts/{id}/archive` | `capital:write` | `ArchiveAccount` | `ACCOUNT_NOT_EMPTY`, `ACCOUNT_NOT_FOUND`, `CAPITAL_UNAVAILABLE`, `PERMISSION_DENIED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED` |
 | `GET /api/v1/investments` | `capital:read` | `ListInvestments` | `CAPITAL_UNAVAILABLE`, `PERMISSION_DENIED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED` |
-| `POST /api/v1/investments` | `capital:write` | `CreateInvestment` | `CAPITAL_UNAVAILABLE`, `INVESTMENT_LIMIT_REACHED`, `PERMISSION_DENIED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED`, `VALIDATION_FAILED` |
-| `PUT /api/v1/investments/{id}` | `capital:write` | `UpdateInvestment` | `CAPITAL_UNAVAILABLE`, `INVESTMENT_NOT_FOUND`, `PERMISSION_DENIED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED`, `VALIDATION_FAILED` |
+| `POST /api/v1/investments` | `capital:write` | `CreateInvestment` | `CAPITAL_UNAVAILABLE`, `INSTRUMENT_NOT_LINKABLE`, `INVESTMENT_LIMIT_REACHED`, `PERMISSION_DENIED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED`, `VALIDATION_FAILED` |
+| `PUT /api/v1/investments/{id}` | `capital:write` | `UpdateInvestment` | `CAPITAL_UNAVAILABLE`, `INSTRUMENT_NOT_LINKABLE`, `INVESTMENT_NOT_FOUND`, `PERMISSION_DENIED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED`, `VALIDATION_FAILED` |
 | `POST /api/v1/investments/{id}/archive` | `capital:write` | `ArchiveInvestment` | `CAPITAL_UNAVAILABLE`, `INVESTMENT_NOT_EMPTY`, `INVESTMENT_NOT_FOUND`, `PERMISSION_DENIED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED` |
 | `GET /api/v1/investments/{id}/movements` | `capital:read` | `ListMovements` | `CAPITAL_UNAVAILABLE`, `INVESTMENT_NOT_FOUND`, `PERMISSION_DENIED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED`, `VALIDATION_FAILED` |
 | `POST /api/v1/investments/{id}/movements` | `capital:write` | `RecordMovement` | `CAPITAL_UNAVAILABLE`, `HOLDING_OUT_OF_RANGE`, `HOLDING_WOULD_BE_NEGATIVE`, `INVESTMENT_NOT_FOUND`, `MOVEMENT_DATE_NOT_VALID`, `MOVEMENT_KIND_NOT_ALLOWED`, `MOVEMENT_LIMIT_REACHED`, `PERMISSION_DENIED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED`, `VALIDATION_FAILED` |
@@ -41,6 +42,11 @@ A create carries its kind, so the boundary judges the institution against it wit
 `AccountKind::fits`, and a wrong pair is the field `institution` of `VALIDATION_FAILED`. An update
 carries no kind: only the stored account knows it, so the store judges the institution with the
 same function and answers `INSTITUTION_NOT_ALLOWED`.
+
+An investment's create and update take `instrumentId`, the canonical UUID of the instrument it
+follows, or `null`; any other text is the field `instrumentId` of `VALIDATION_FAILED`. An update's
+body is the whole change, so one that leaves it out or sends `null` unlinks. The answer carries
+`instrumentId`, `null` when it follows none (BAR-33 plan R8).
 
 A movement's kind decides the figures it carries (BAR-24 plan S9): `quantity` and `unitPrice` for a
 `buy` or a `sell`, `unitPrice` for a `price_update`, `amount` for every other. One that is missing,
@@ -80,9 +86,12 @@ once and hands the time to the store.
   no cursor.
 - `CreateInvestment`: an investment under a new id, a UUID v7, which holds nothing until its first
   movement. The 51st active investment answers `INVESTMENT_LIMIT_REACHED`; an archived one leaves
-  room for another.
-- `UpdateInvestment`: the name and the institution of an investment; its class, its currency and its
-  figures never change here.
+  room for another. Given an instrument, it asks the catalog, and `linking::decide` judges the link
+  before anything is written; given none, the catalog is not asked.
+- `UpdateInvestment`: the name, the institution and the instrument an investment follows; its class,
+  its currency and its figures never change here. Given an instrument, it asks the catalog before
+  the store's step, as a use case reads what can fail first (ADR-0039), and hands the answer to the
+  store as a `LinkRequest`, which the store judges on the locked row.
 - `ArchiveInvestment`: archives an investment whose quantity is 0; any other answers
   `INVESTMENT_NOT_EMPTY`, even when its value is 0.
 - `RecordMovement`: a movement under a new id, a UUID v7, at the instant that
@@ -141,12 +150,17 @@ are out of reach with it.
 - `ExchangeRates`: `in_force`, the rate of each currency in force on each of the days it is asked
   for, as `ExchangeRate`s, the TRM before the rates crossed through it. Another module owns the
   rates, so the composition root bridges the two (BAR-22 spec §3.6).
+- `InstrumentCatalog`: `listed`, the class and the currency of a listed instrument, as a
+  `ListedInstrument`, or none for an id the catalog does not list, a delisted one included. Markets
+  owns the catalog, so the composition root bridges the two, `apps/api/src/instrument_catalog.rs` on
+  markets' `GetInstrument` (BAR-33 plan R9).
 
 The fakes, in memory and able to fail, are in `src/testing.rs` and `src/testing/dashboard.rs`,
 behind the `testing` feature: `FakeAccountStore` and `FakeInvestmentStore`, which keep every
 person's rows, archived ones included, and decide with the domain's functions as the adapter does;
 `FakeSnapshotStore`, over what the other two hold, two people a batch; `FakeDashboardStore`, over
-what all three hold; `FakeExchangeRates`, the rates a test puts in; the `Outage` of each; and
+what all three hold; `FakeExchangeRates`, the rates a test puts in; `FakeInstrumentCatalog`, the
+instruments a test lists and delists; the `Outage` of each; and
 `Fakes`, which builds the use cases on them and on a `FixedClock` at the Unix epoch.
 
 ## Domain
@@ -164,11 +178,16 @@ what all three hold; `FakeExchangeRates`, the rates a test puts in; the `Outage`
 - `Balance`: an amount of 0 or more, by the rule of the kernel's `Money`: at most 2 decimal places
   and 18 integer digits, so it fits `numeric(20,2)`, kept at two places. Its currency is the
   account's, which never changes. Its `Debug` shows `******`, as settings' income does.
-- `Investment`: its id, `InvestmentId`, its name, class, institution, currency, the quantity, the
-  last price and the value its movements give it, and the times it was created and last changed.
-  `NewInvestment::open` makes one that holds nothing; `Investment::changed` applies an
-  `InvestmentChange`, the name and the institution, the two things that may change. Any institution
-  goes with any class.
+- `Investment`: its id, `InvestmentId`, its name, class, institution, currency, the instrument it
+  follows, if any, the quantity, the last price and the value its movements give it, and the times
+  it was created and last changed. `NewInvestment::open` makes one that holds nothing;
+  `Investment::changed` applies an `InvestmentChange`, the name, the institution and the link
+  asked for, the three things that may change, and judges the link with `linking::decide` against
+  the one stored. Any institution goes with any class.
+- `linking::decide`: the instrument an investment follows (BAR-33 plan R8). No id asked for is no
+  link; the id stored already is kept unchecked, so an investment whose instrument was delisted is
+  still renamed; a bank's investment, an id the catalog does not list, as `LinkRequest` carries its
+  answer, or an instrument of another class or currency answers `INSTRUMENT_NOT_LINKABLE`.
 - `AssetClass`, a catalog: `crypto`, `stocks` and `bank`.
 - `MovementKind`, a catalog: `buy`, `sell`, `price_update`, `dividend`, `deposit`, `withdrawal` and
   `interest`. `takes` says which classes take a kind, and `shape` what it carries: a
@@ -237,7 +256,8 @@ what all three hold; `FakeExchangeRates`, the rates a test puts in; the `Outage`
 
 - the accounts': `ACCOUNT_NOT_FOUND`, `ACCOUNT_LIMIT_REACHED`, `ACCOUNT_NOT_EMPTY` and
   `INSTITUTION_NOT_ALLOWED`;
-- the investments': `INVESTMENT_NOT_FOUND`, `INVESTMENT_LIMIT_REACHED` and `INVESTMENT_NOT_EMPTY`;
+- the investments': `INVESTMENT_NOT_FOUND`, `INVESTMENT_LIMIT_REACHED`, `INVESTMENT_NOT_EMPTY` and
+  `INSTRUMENT_NOT_LINKABLE`, of kind validation;
 - the movements': `MOVEMENT_NOT_FOUND`, `MOVEMENT_LIMIT_REACHED`, `MOVEMENT_KIND_NOT_ALLOWED`,
   `MOVEMENT_DATE_NOT_VALID`, `HOLDING_WOULD_BE_NEGATIVE` and `HOLDING_OUT_OF_RANGE`;
 - the store's: `CAPITAL_UNAVAILABLE`, which a failure of the rates answers too, and a total that no
@@ -258,7 +278,9 @@ writes the snapshots:
   their account.
 - `barras.investments`: one row per investment, archived ones included, each with its person, going
   with their account. Its quantity, last price and value are those its movements give, written in
-  the transaction that records or deletes one (BAR-24 plan S6).
+  the transaction that records or deletes one (BAR-24 plan S6). `instrument_id` is the instrument
+  it follows, or null, with no foreign key: markets owns `barras.instruments` (ADR-0003), and a
+  link to an instrument delisted since stays valid (BAR-33 plan S4).
 - `barras.investment_movements`: one row per movement, with the figures of its kind and nulls for
   the others, going with its investment and its person. An archived investment keeps its own.
 - `barras.capital_snapshots`: one row per person, day, class and currency, what they held when the
@@ -273,3 +295,5 @@ crypto in USD, a stock in COP and a CDT in COP. Their stored figures are written
 `seeds/20261219192902_demo_snapshots.sql` gives it a snapshot for each of the 35 days before the
 one the seeds run on, in the classes and currencies it holds, with invented figures;
 `seeds/20261219192901_demo_rates.sql` gives the rates that convert them.
+`seeds/20261221085000_demo_instrument_links.sql` makes its crypto follow BTC-USD and its stock
+ECOPETROL, unless the person has linked them since.
