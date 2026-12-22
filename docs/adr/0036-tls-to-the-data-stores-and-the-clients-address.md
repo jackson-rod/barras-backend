@@ -79,3 +79,4 @@ Date: 2026-12-12
 - The `image` job adds an arm64 build to every pull request. Nothing deploys its images yet.
 - Of what ADR-0030 left to BAR-12, the TLS backend and the URL rule are settled here. sqlx still answers a server that asks for a cleartext password: over verified TLS it crosses encrypted, and the deployed server's SCRAM is ADR-0037's. Which HTTP versions `barras-api` answers does not change.
 - ADR-0030, ADR-0032 and ADR-0033 keep their Decisions; each points here.
+- Pointer: ADR-0052, proposed, keeps the rule that a deployed server refuses plaintext for every server reached over a network, and leaves out one on the private Compose network of the same host.
