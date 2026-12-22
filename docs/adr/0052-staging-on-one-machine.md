@@ -37,7 +37,7 @@ This record supersedes ADR-0037 whole. It is about staging: production's hosting
 ### Postgres and Valkey
 
 - Both run the images of the root `compose.yaml`, which `just infra-check` holds equal. `infra/` never names the setting that marks the local database (ADR-0030).
-- Postgres has the roles `barras_owner`, `barras_api` and `barras_ingest`, with SCRAM passwords and the rights of `infra/staging/sql/roles.sql`, which each deploy runs after the migrations.
+- Postgres has the roles `barras_owner`, `barras_api` and `barras_ingest`, with SCRAM passwords and the rights of `infra/staging/sql/roles.sql`, which each deploy runs before the migrations and again after them.
 - Valkey has one user, which reaches `barras:` alone, and keeps nothing on disk.
 - The binaries reach both in plaintext. ADR-0036's rule, that the server refuses plaintext, holds for every server reached over a network, and not for one on the private Compose network of the same host.
 - A dump every night, kept 7 days on the machine.
@@ -59,7 +59,7 @@ This record supersedes ADR-0037 whole. It is about staging: production's hosting
 
 - `deploy-staging.yml`, in the GitHub environment `staging`, on a push to `develop`, after `checks`, `test`, `build` and `image` pass and while `STAGING_DEPLOY` is `on`. One run at a time, never cancelled.
 - It pushes the images, then connects by SSH with a key that can run one script, with two commands: deploy, or roll back to, a commit on `develop`. The owner alone updates that script.
-- The order is migrate, roles, `ingest`, `api`. Migrations run while the old code serves, which expand then contract makes safe (ADR-0030).
+- The order is roles, migrate, roles, `ingest`, `api`: the migrations log in as a role the script makes, and it takes away rights on tables they make. Migrations run while the old code serves, which expand then contract makes safe (ADR-0030).
 - It fails unless both services run the commit asked for and `GET /api/v1/health` answers 200 with `ok` within six tries, 10 seconds apart.
 - The rollback, started by hand with a commit's SHA, swaps the images alone, and neither builds nor migrates.
 

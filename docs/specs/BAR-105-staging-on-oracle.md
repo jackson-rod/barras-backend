@@ -72,7 +72,7 @@ One Compose file, `infra/staging/compose.yaml`, with five services:
 - `migrate` is a sixth, under a Compose profile, run once by each deploy.
 - Every service has `restart: unless-stopped`, but `migrate`.
 - `APP_ENV` is `staging` and `LOG_LEVEL` is `info`. The pools keep ADR-0037's sizes: 10 for the API, 4 for the ingest. One URL serves both of the API's pools.
-- The file never extends nor copies the `postgres` service of the root `compose.yaml`, whose `cluster_name` marks the local database (ADR-0030). It stands under `infra/`, so the search of `just infra-check` for that setting covers it.
+- The file never extends nor copies the `postgres` service of the root `compose.yaml`, whose `cluster_name` marks the local database (`compose.yaml:21`; ADR-0030). It stands under `infra/`, so the search of `just infra-check` for that setting covers it.
 - It names the Postgres and Valkey images again. The root file stays the one the testkit reads, and `just infra-check` fails when the two files name different images. So staging runs exactly what the tests run, which ADR-0037 could not have.
 
 ### 3.4 The network: two layers
@@ -116,7 +116,8 @@ Caddy takes the load balancer's place: it gets and renews the certificate itself
 
 ### 3.7 Postgres and Valkey
 
-- Postgres takes SCRAM passwords. Its three roles and their rights are those of `infra/staging/sql/roles.sql`, unchanged in effect. Each deploy runs it after the migrations, as the superuser, through the socket inside the container (**Call**). ADR-0037 left that second run to the owner's memory; a forgotten one leaves `barras_ingest` rights it must not have.
+- Postgres takes SCRAM passwords. Its three roles and their rights are those of `infra/staging/sql/roles.sql`, unchanged in effect. Each deploy runs it twice, as the superuser, through the socket inside the container (**Call**): before the migrations, which log in as the `barras_owner` it makes, and after them, since only then do the tables exist whose rights it takes away (`infra/staging/sql/roles.sql:64-80`). ADR-0037 left the second run to the owner's memory; a forgotten one leaves `barras_ingest` rights it must not have.
+- Postgres logs a statement that fails whole, and the script's `ALTER ROLE` statements carry passwords. So its session sets `log_min_error_statement` to `panic`, and no password reaches the logs.
 - Valkey keeps nothing on disk, as in the tests. Its default user is off; the user `barras` reaches the keys and channels under `barras:` alone, without the dangerous commands. Its ACL file holds the password's SHA-256.
 - **Backups** (**Call**): `pg_dump` every night, kept 7 days, on the same machine. That covers a mistake, not the loss of the machine. Staging holds test data alone, and losing it is acceptable; no real person's data belongs there.
 
@@ -130,7 +131,7 @@ Caddy takes the load balancer's place: it gets and renews the certificate itself
 ### 3.9 Images
 
 - The `Dockerfile`'s, for arm64, tagged with the commit's full SHA, in GitHub's container registry. The workflow pushes them with its own short-lived token and refuses to overwrite a tag.
-- The packages are public, so the machine pulls with no credential. They hold what the public repository already holds. GitHub does not let a public package become private again. The first push makes them private, by GitHub's docs, and the owner makes them public once.
+- The packages are public, so the machine pulls with no credential. They hold what the public repository already holds. GitHub does not let a public package become private again. The first push is expected to make them private: GitHub's docs say so for its Enterprise Server, and it was not confirmed for github.com. Then the first deploy fails at the pull, the owner makes both public, once, and runs it again.
 - The images stop carrying `infra/certs/rds-global-bundle.pem`. ADR-0036 put it there for a managed database on AWS; if production needs a root, its ADR brings it.
 
 ### 3.10 The deploy (**Call**)
@@ -143,7 +144,7 @@ The same workflow, `deploy-staging.yml`, on the same conditions as ADR-0037: a p
    1. accepts `deploy` or `rollback` and 40 hexadecimal characters, nothing else;
    2. fetches `develop` from the public repository, and refuses a commit that is not on it;
    3. takes `infra/staging` from that commit;
-   4. pulls the images; runs `migrate`, then the roles script; stops at the first failure, with the old services still running;
+   4. pulls the images; runs the roles script, `migrate`, then the roles script again; stops at the first failure, with the old services still running;
    5. replaces `ingest`, then `api`;
    6. prints the commit each service runs.
 4. The workflow fails unless the script exits 0, the commits printed are the one asked for, and `GET /api/v1/health` answers 200 with `ok` within six tries, 10 seconds apart.
@@ -198,18 +199,21 @@ The same workflow, `deploy-staging.yml`, on the same conditions as ADR-0037: a p
 With this spec, docs alone:
 
 - ADR-0052 is added as Proposed; ADR-0037 becomes superseded by it; both in the index.
-- `CLAUDE.md` gains one sentence. Its paragraph on AWS stays while that code does.
+- ADR-0036 gains a pointer to the narrowing of section 3.6.
+- `CLAUDE.md` and `README.md` gain a sentence each. What they say of AWS stays while that code does.
 
 With the implementation:
 
 | Where | What |
 | --- | --- |
-| `infra/staging/` | `compose.yaml`, `Caddyfile`, the setup, secrets, deploy and backup scripts; `sql/roles.sql` stays, its comments updated |
+| `infra/staging/` | A new `compose.yaml`, `Caddyfile`, the setup, secrets, deploy and backup scripts; `sql/roles.sql` stays, its comments updated |
 | `infra/bootstrap`, `infra/modules`, `infra/certs`, `*.tf` | Deleted |
 | `infra/README.md` | Rewritten as the owner's guide |
-| `Dockerfile`, `.dockerignore` | No RDS bundle |
-| `deploy-staging.yml`, `ci.yml` | GitHub's registry and SSH in place of ECR, OIDC and ECS |
-| `justfile` | `setup` installs no OpenTofu. `infra-check` keeps the `cluster_name` search, validates the Compose file and the Caddyfile, and compares the images; it then needs Docker, as `verify` already does |
+| `Dockerfile:53`, `.dockerignore:15` | No RDS bundle |
+| Root `compose.yaml:15,45` | The comment that calls it the one place that names each image: the staging file names it too, held equal |
+| `.github/workflows/deploy-staging.yml:118-300` | GitHub's registry and SSH in place of ECR, OIDC and ECS. The health loop, from line 301, stays |
+| `.github/workflows/ci.yml:463-474` | The permissions it hands the workflow; the conditions stay |
+| `justfile:27-67,238-269` | `setup` installs no OpenTofu. `infra-check` keeps the `cluster_name` search, validates the Compose file and the Caddyfile, and compares the images; it then needs Docker, as `verify` already does |
 | `CLAUDE.md`, `README.md` | The hosting paragraphs, the commands and the layout |
 | ADR-0029, ADR-0031, ADR-0036 | Their pointers to ADR-0037; their Decisions stay |
 
@@ -259,7 +263,7 @@ In the repository, `just verify` is green and no AWS code is left. On the machin
 3. The logs hold `a run succeeded` for `prune_ingest_runs`.
 4. A websocket with no valid token gets `UNAUTHENTICATED` and close 4401. One that is pinged stays open past 2 minutes.
 5. A merge to `develop` deploys with no other step, and a rollback to the commit before works.
-6. From the machine, Bitstamp's REST and websocket answer. They answered from a home connection on 2026-12-21, which says nothing about a cloud's address.
+6. From the machine, Bitstamp's REST and websocket answer. They answered from a home connection on 2026-12-22 (UTC), which says nothing about a cloud's address.
 7. The deploy key gets no shell, and is refused a commit that is not on `develop`.
 8. The address Caddy logs for a request is the tester's own public one. Then 31 upgrades in a minute, each with a forged `X-Forwarded-For`, get 429 on the 31st. The first check matters: with every client seen as one address, the second passes too.
 9. From outside, only 22, 80 and 443 answer on the machine.
@@ -277,7 +281,7 @@ ADR-0052, Staging on one machine. It supersedes ADR-0037 whole, and narrows one 
 3. **The host:** `api.staging.<domain>`? It is hard to change later (3.13).
 4. **The email service for staging:** Mailtrap, as decided before? It needs its SMTP URL typed in on the machine.
 
-The owner's own steps, which the guide will give one by one: the DNS record; the four values of the GitHub environment (the SSH key, the host's key, the machine's address and `API_HOST`); making the two packages public; the secrets of other services; and `STAGING_DEPLOY`.
+The owner's own steps, which the guide will give one by one: the DNS record; the four values of the GitHub environment (the SSH key, the host's key, the machine's address and `API_HOST`); the secrets of other services; `STAGING_DEPLOY`; and, after the first push of the images, making the two packages public.
 
 ## 10. Left to the plan
 
