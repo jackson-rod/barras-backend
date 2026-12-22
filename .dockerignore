@@ -1,8 +1,7 @@
-# An allowlist: the build context holds only what `cargo build --release --locked` reads, and the
-# RDS certificate bundle that the runtime carries (BAR-12 spec §3.9). So target/, .env, .git,
-# seeds/ and the rest of infra/ stay out, and seeds never reach a deployed environment
-# (ADR-0030). crates/testkit and crates/xtask come in too: cargo loads every member's manifest,
-# though the image builds neither.
+# An allowlist: the build context holds only what `cargo build --release --locked` reads. So target/,
+# .env, .git, seeds/ and infra/ stay out, and seeds never reach a deployed environment (ADR-0030).
+# crates/testkit and crates/xtask come in too: cargo loads every member's manifest, though the image
+# builds neither.
 *
 !Cargo.toml
 !Cargo.lock
@@ -12,7 +11,6 @@
 !crates/
 !migrations/
 !.sqlx/
-!infra/certs/
 
 # What git ignores inside the folders let in above.
 **/target
