@@ -44,7 +44,7 @@ When something is not covered: if the decision for an area does not exist, stop 
 | [0034](0034-agent-skills-and-local-quality-tools.md) | Agent skills and local quality tools | Accepted |
 | [0035](0035-the-ingest-foundation.md) | The ingest foundation | Accepted |
 | [0036](0036-tls-to-the-data-stores-and-the-clients-address.md) | TLS to the data stores and the client's address | Accepted |
-| [0037](0037-hosting-and-the-deploy.md) | Hosting and the deploy | Proposed |
+| [0037](0037-hosting-and-the-deploy.md) | Hosting and the deploy | Superseded by ADR-0052 |
 | [0038](0038-sign-in-without-passwords.md) | Sign-in without passwords | Accepted |
 | [0039](0039-identity-consent-codes-tokens-sessions-and-access.md) | Identity: the consent, the email code, the tokens, the sessions and the access | Accepted |
 | [0040](0040-email-over-smtp-and-the-providers-adapter-in-barras-api.md) | Email over SMTP, and the providers adapter in barras-api | Accepted |
@@ -59,3 +59,4 @@ When something is not covered: if the decision for an area does not exist, stop 
 | [0049](0049-an-investment-valued-at-its-market-price.md) | An investment valued at its market price | Proposed |
 | [0050](0050-the-market-data-sources-as-tried.md) | The market data sources, as tried | Superseded by ADR-0051 |
 | [0051](0051-bitstamp-for-crypto.md) | Bitstamp for crypto | Proposed |
+| [0052](0052-staging-on-one-machine.md) | Staging on one machine | Proposed |
