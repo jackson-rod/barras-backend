@@ -11,8 +11,8 @@ use reqwest::{Client, RequestBuilder, Response, redirect};
 use rustls::crypto::ring;
 use rustls::{ClientConfig, ConfigBuilder, WantsVerifier};
 use rustls_platform_verifier::BuilderVerifierExt;
-use serde::Serialize;
 use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
 use serde_json::error::Category;
 use thiserror::Error;
 use url::{Host, Url};
@@ -20,6 +20,7 @@ use url::{Host, Url};
 use crate::bearer::{BearerToken, NotABearerToken};
 use crate::error::{Cause, Kind, ProviderError, error_of_status};
 use crate::metrics::{ProviderMetrics, Series};
+use crate::pace::Pace;
 use crate::retry::{RandomJitter, Retry, retrying};
 
 /// What a provider's client sends as its user agent: the binary that runs it and the binary's
@@ -92,6 +93,7 @@ pub struct ProviderClient {
     http: Client,
     settings: ClientSettings,
     series: Series,
+    pace: Option<Pace>,
 }
 
 impl ProviderClient {
@@ -125,7 +127,15 @@ impl ProviderClient {
             http,
             settings,
             series,
+            pace: None,
         })
+    }
+
+    /// The same client, whose every attempt waits for its turn of `pace` first: a request made
+    /// again counts against its source's limit as any other does.
+    pub(crate) fn paced(mut self, pace: Pace) -> Self {
+        self.pace = Some(pace);
+        self
     }
 
     /// Gets `url` and reads its body as a JSON document of the type `T`, making the attempts the
@@ -196,12 +206,15 @@ impl ProviderClient {
         .await
     }
 
-    /// One attempt: the exchange of `request`, counted and timed.
+    /// One attempt: the exchange of `request`, counted and timed from its turn.
     async fn attempt<T>(
         &self,
         request: RequestBuilder,
         decode: &impl Fn(&[u8]) -> Result<T, Cause>,
     ) -> Result<T, ProviderError> {
+        if let Some(pace) = &self.pace {
+            pace.turn().await;
+        }
         self.series.time(self.exchange(request, decode)).await
     }
 
@@ -376,6 +389,11 @@ pub(crate) fn is_loopback(host: Host<&str>) -> bool {
 /// Reads `body` as a JSON document of the type `T`. A failure keeps where in the body it happened,
 /// never what the body holds, which serde_json's message quotes.
 pub(crate) fn json<T: DeserializeOwned>(body: &[u8]) -> Result<T, Cause> {
+    document(body)
+}
+
+/// Reads `body` as `json` does, into a type that may borrow from it.
+pub(crate) fn document<'a, T: Deserialize<'a>>(body: &'a [u8]) -> Result<T, Cause> {
     serde_json::from_slice(body).map_err(|error| {
         let (line, column) = (error.line(), error.column());
         Cause::new(match error.classify() {
@@ -411,7 +429,6 @@ mod tests {
     use std::net::Ipv4Addr;
 
     use prometheus::{Encoder as _, Registry, TextEncoder};
-    use serde::Deserialize;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::TcpListener;
     use tokio::task::JoinHandle;

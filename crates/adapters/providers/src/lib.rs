@@ -51,6 +51,13 @@
 //!   the document of ExchangeRate-API at its [`SourceUrl`]: [`UsdRates`], the document's time and
 //!   the units per dollar of each currency asked for that it carries, each read from its text into
 //!   a decimal, never through a float.
+//! - [`BitstampRest`] reads the prices of crypto from Bitstamp's REST API at its [`SourceUrl`], as
+//!   the provider `bitstamp_rest`: the ticker, a [`BitstampTicker`] for every pair, and a pair's
+//!   bars by the page, [`BitstampBars`], of which a 404 is an answer, the pair unknown. Its
+//!   attempts start at least 250 ms apart, whoever shares it.
+//! - [`BitstampStream`] reads the trades from Bitstamp's websocket at its [`StreamUrl`], as the
+//!   provider `bitstamp_stream`: each connection's [`BitstampTrades`], whose own task sends the
+//!   source's heartbeat every 10 seconds. Both hand every number over as the text the source wrote.
 //! - [`ExpoPushSender`] is settings' `PushSender`, as the provider `expo_push`: it posts the
 //!   notifications to Expo's push service at its [`SourceUrl`], with the robot user's access token
 //!   as a [`BearerToken`], in requests of at most 100 messages, one after the other, and reads each
@@ -63,11 +70,13 @@
 
 mod attribution;
 mod bearer;
+mod bitstamp;
 mod client;
 mod error;
 mod expo_push;
 mod key_sets;
 mod metrics;
+mod pace;
 mod retry;
 #[cfg(any(test, feature = "testing"))]
 pub mod sample;
@@ -79,6 +88,10 @@ mod usd_pairs;
 
 pub use attribution::Attribution;
 pub use bearer::{BearerToken, NotABearerToken};
+pub use bitstamp::{
+    ATTRIBUTION as BITSTAMP_ATTRIBUTION, BitstampBar, BitstampBars, BitstampFrame, BitstampRest,
+    BitstampStep, BitstampStream, BitstampTicker, BitstampTrade, BitstampTrades,
+};
 pub use client::{BuildError, ClientSettings, NotAUserAgent, ProviderClient, UserAgent};
 pub use error::{Cause, ProviderError};
 pub use expo_push::ExpoPushSender;

@@ -45,8 +45,9 @@ serde_json = { workspace = true, features = ["raw_value"] }
 thiserror.workspace = true
 # The TRM's days, parsed from their text by a format checked at compile time; the pairs' time.
 time = { workspace = true, features = ["macros", "parsing"] }
-# The waits between the attempts at a request; `net` for the stream's connection.
-tokio = { workspace = true, features = ["net", "time"] }
+# The waits between the attempts at a request; `net` for the stream's connection; `rt`, `macros`
+# and `sync` for the task that holds a connection of Bitstamp's stream, and hands its trades over.
+tokio = { workspace = true, features = ["macros", "net", "rt", "sync", "time"] }
 # The stream's TLS, on the configuration the client is handed (ADR-0048).
 tokio-rustls.workspace = true
 # The stream of a source: a websocket over a connection the adapter opens itself, so without the
