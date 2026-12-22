@@ -91,7 +91,7 @@ It adds:
 - So every minute, 10 seconds after a minute closes, the feed's run asks REST for each pair's last 3 closed minutes: `step=60&limit=3&exclude_current_candle=true`. In the spike, a closed minute was missing 1.5 seconds after its close, and present from 4 seconds after it.
 - That is 40 requests a minute. Bitstamp allows 400 a second and 10,000 in 10 minutes.
 - Each bar has one writer, and one shape. The 3 minutes heal a request that failed.
-- The chart's newest minute is at most about 70 seconds old. The live price is the tick.
+- The pairs are asked one after another and written in one statement, which takes about 20 seconds for 40 pairs. So the chart's newest minute is at most about 90 seconds old. The live price is the tick.
 
 **R5. The hour and the Bogotá day come from REST's hours.**
 
@@ -255,9 +255,9 @@ It adds:
 - `QuoteStore`: `save(quotes)`, one call for the quotes that changed. BAR-36 adds its reads.
 - `BarStore` has four calls:
   - `save(bars)`;
-  - `coverage(instruments)`, of each instrument and interval, the count up to 1,000, the oldest, and the newest before a recent hole (R6), in one query;
+  - `coverage(instruments, now)`, of each instrument and interval, the count up to 1,000, the oldest, and the newest before a recent hole (R6), in one query;
   - `prune(instrument, interval, before)`;
-  - `hours(instrument, from, to)`, for the days that R5 builds again.
+  - `instruments()`, every instrument that has bars, so that the prune reaches a delisted one too.
 - `MarketSource`, the source's REST API and its stream:
   - `ticker()`, every pair;
   - `bars(pair, interval, end, limit)`;
