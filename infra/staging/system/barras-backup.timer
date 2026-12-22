@@ -1,0 +1,10 @@
+[Unit]
+Description=Every night at 03:45 in Bogotá, after the jobs of barras-ingest that delete rows
+
+[Timer]
+OnCalendar=*-*-* 08:45:00 UTC
+# A night the machine was stopped is made up for when it starts.
+Persistent=true
+
+[Install]
+WantedBy=timers.target

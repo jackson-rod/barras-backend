@@ -95,7 +95,7 @@ Tests: it passes on the repository's files; it fails, naming the reason, on a co
 - a rollback runs neither the roles nor `migrate`, and leaves the files as they were;
 - a second run while one holds the lock is refused.
 
-**3. The machine's scripts**: `setup.sh` (S1, S5, S6, S11), `secrets.sh` (S10), `backup.sh` with its systemd units (S9). `setup.sh` can run again without harm. Tests: `secrets.sh` writes the four files with every variable of `.env.example` that the Compose file does not set, a second run changes none, and `barras-api` and `barras-ingest` read their configuration from them.
+**3. The machine's scripts**: `setup.sh` (S1, S5, S6, S11), `secrets.sh` (S10), `backup.sh` with its systemd units (S9). `setup.sh` can run again without harm. Tests: `secrets.sh` writes the four files with every variable of `.env.example` that the Compose file does not set, so that a new variable fails the test until staging has it; and a second run changes none. That the binaries accept the values is task 4's.
 
 **4. The stack on a developer machine**, once, by hand (spec §6), with Caddy's internal authority and the images built from this branch. It must show:
 
