@@ -9,6 +9,7 @@ mod key_sets;
 mod post;
 mod sample;
 mod smtp;
+mod stream;
 mod trm;
 mod usd_pairs;
 

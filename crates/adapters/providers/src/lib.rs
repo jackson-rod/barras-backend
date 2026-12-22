@@ -20,6 +20,12 @@
 //!   `PROVIDER_UNAVAILABLE`, `PROVIDER_RATE_LIMITED`, `PROVIDER_REJECTED`,
 //!   `PROVIDER_UNEXPECTED_RESPONSE` or `PROVIDER_INSECURE_ORIGIN`. Its sentence quotes no body, no
 //!   query, no header and no URL.
+//! - [`StreamClient`] is the template's stream: a websocket over the same TLS, which a source that
+//!   speaks 1.2 alone joins too; only `wss` URLs ([`StreamUrl`]), or `ws` ones on a loopback host;
+//!   a connect timeout of 2 seconds and 10 for the handshake; a message of at most 64 KiB; and an
+//!   end after 30 seconds without a frame, `PROVIDER_TIMEOUT`, unless the provider sets its own
+//!   ([`StreamSettings`]). Each connection counts once in the metrics, and connecting again is the
+//!   caller's.
 //! - Each provider declares the [`Attribution`] its source requires. Those of the rates,
 //!   [`TRM_ATTRIBUTION`] and [`USD_PAIRS_ATTRIBUTION`], are read without a provider too, by the app
 //!   that shows the figures and fetches no rate.
@@ -67,6 +73,7 @@ mod retry;
 pub mod sample;
 mod smtp;
 mod source_url;
+mod stream;
 mod trm;
 mod usd_pairs;
 
@@ -80,7 +87,8 @@ pub use metrics::ProviderMetrics;
 pub use smtp::{
     NotAnAddress, OutgoingEmail, SmtpBuildError, SmtpMailer, SmtpSettings, SmtpUrl, SmtpUrlError,
 };
-pub use source_url::{SourceUrl, SourceUrlError};
+pub use source_url::{SourceUrl, SourceUrlError, StreamUrl};
+pub use stream::{StreamClient, StreamConnection, StreamMessage, StreamSettings};
 pub use trm::{ATTRIBUTION as TRM_ATTRIBUTION, TrmProvider};
 pub use usd_pairs::{ATTRIBUTION as USD_PAIRS_ATTRIBUTION, UsdPairsProvider, UsdRates};
 

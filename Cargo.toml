@@ -111,8 +111,11 @@ reqwest = { version = "0.13.5", default-features = false, features = ["rustls-no
 rlimit = "0.12.0"
 rust_decimal = { version = "1.43.0", default-features = false }
 # The TLS of reqwest, at the version it takes, for the configuration the providers adapter hands
-# it: `ring` as its crypto provider.
-rustls = { version = "0.23.46", default-features = false, features = ["ring"] }
+# it: `ring` as its crypto provider. `tls12` for the sources that speak nothing newer, as
+# Bitstamp's stream: cargo unifies it into every rustls client, Postgres's and Valkey's included,
+# each of which still prefers 1.3, and over 1.2 rustls offers only suites that are forward-secret
+# and AEAD (ADR-0048).
+rustls = { version = "0.23.46", default-features = false, features = ["ring", "tls12"] }
 # The operating system's root certificates, for that configuration, at the version reqwest takes.
 # On Linux it reads them where OpenSSL would, `SSL_CERT_FILE` and `SSL_CERT_DIR` included: the
 # system's own configuration of its roots.
@@ -135,8 +138,14 @@ tempfile = "3.27.0"
 testcontainers = { version = "=0.28.0", default-features = false, features = ["watchdog"] }
 time = "0.3.55"
 tokio = "1.54.1"
+# rustls on tokio's sockets, at the version reqwest, sqlx and redis take: the TLS under the
+# providers' stream, and that of the testkit's recorded stream. No feature of its own: it takes
+# the workspace's rustls as it is.
+tokio-rustls = { version = "0.26.6", default-features = false }
 # The websocket protocol under axum's `ws` feature, at the version axum 0.8.9 takes: tungstenite's
-# error type for the realtime adapter, and the client of the tests in the testkit.
+# error type for the realtime adapter, the providers' stream, and the client and the recorded
+# stream of the tests in the testkit. Never its own TLS features, which would bring a second
+# configuration of TLS (ADR-0048).
 tokio-tungstenite = { version = "0.29.0", default-features = false }
 # The task tracker of the realtime gateway's sessions.
 tokio-util = { version = "0.7.20", default-features = false }

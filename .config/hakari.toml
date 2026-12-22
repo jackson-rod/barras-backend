@@ -69,4 +69,8 @@ third-party = [
     # `test-util`, which pauses the clock in the HTTP adapter's tests; tokio itself treats it in
     # a release build as an accident.
     { name = "tokio" },
+    # Banned outside its wrappers (`deny.toml`): the realtime and the providers adapters, which take
+    # it with different features. Left out so that the generated crate never takes it directly, which
+    # would make the generated crate one of its wrappers (ADR-0048).
+    { name = "tokio-tungstenite" },
 ]

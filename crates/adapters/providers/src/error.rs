@@ -40,9 +40,12 @@ pub enum ProviderError {
     /// attempt, so that it needs no code of its own.
     #[error("the provider answered what the adapter cannot read")]
     UnexpectedResponse(#[source] Cause),
-    /// The URL is not `https`, nor `http` on a loopback host: refused before any attempt, since
-    /// plain HTTP would carry the request, a key in its query included, in the clear.
-    #[error("the request was not sent: its URL is not https, nor http on a loopback host")]
+    /// The URL is not `https`, or `wss` for a stream, nor `http` or `ws` on a loopback host: refused
+    /// before any attempt, since it would carry the request, a key in its query included, in the
+    /// clear.
+    #[error(
+        "the request was not sent: its URL is not https or wss, nor http or ws on a loopback host"
+    )]
     InsecureOrigin,
 }
 
@@ -99,6 +102,14 @@ pub(crate) enum Kind {
     /// JSON, but its results do not count the messages of the request: one result per message,
     /// in order, is the document a sender reads.
     ResultsMiscounted,
+    /// A stream that sent no frame for this long, the limit.
+    SilentFor(Duration),
+    /// A stream's message, or a frame of one, longer than this many bytes, the limit.
+    MessageTooLong(usize),
+    /// A stream's message that is not text.
+    NotText,
+    /// An answer or a frame that is not the websocket protocol's.
+    NotAWebSocket,
 }
 
 impl Cause {
@@ -137,6 +148,12 @@ impl fmt::Display for Cause {
             Kind::ResultsMiscounted => f.write_str(
                 "the body is not the document expected: its results do not count the messages sent",
             ),
+            Kind::SilentFor(limit) => write!(f, "no frame within {limit:?}"),
+            Kind::MessageTooLong(limit) => {
+                write!(f, "a message is longer than {limit} bytes")
+            }
+            Kind::NotText => f.write_str("a message is not text"),
+            Kind::NotAWebSocket => f.write_str("the source does not speak the websocket protocol"),
             Kind::SessionEnded => {
                 f.write_str("the session ended before the server took the message")
             }
@@ -408,7 +425,7 @@ mod tests {
                 "the provider refused the request with the status 404",
                 "the provider answered what the adapter cannot read: the body is longer than 1024 \
                  bytes",
-                "the request was not sent: its URL is not https, nor http on a loopback host",
+                "the request was not sent: its URL is not https or wss, nor http or ws on a loopback host",
             ]
         );
     }

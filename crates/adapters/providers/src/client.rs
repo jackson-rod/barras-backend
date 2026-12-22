@@ -8,8 +8,8 @@ use std::time::{Duration, SystemTime};
 
 use reqwest::header::{ACCEPT, AUTHORIZATION, CONTENT_TYPE, HeaderValue};
 use reqwest::{Client, RequestBuilder, Response, redirect};
-use rustls::ClientConfig;
 use rustls::crypto::ring;
+use rustls::{ClientConfig, ConfigBuilder, WantsVerifier};
 use rustls_platform_verifier::BuilderVerifierExt;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -308,23 +308,53 @@ pub enum BuildError {
 
 /// The TLS configuration of every client: rustls on `ring`, so that neither OpenSSL nor aws-lc is
 /// built, with the operating system's root certificates, offering HTTP/1.1 alone.
-fn tls_configuration() -> Result<ClientConfig, rustls::Error> {
-    let mut configuration = ClientConfig::builder_with_provider(Arc::new(ring::default_provider()))
-        .with_safe_default_protocol_versions()?
-        .with_platform_verifier()?
-        .with_no_client_auth();
+pub(crate) fn tls_configuration() -> Result<ClientConfig, rustls::Error> {
+    Ok(offering_http_1(
+        tls_versions()?
+            .with_platform_verifier()?
+            .with_no_client_auth(),
+    ))
+}
+
+/// The same configuration, trusting `roots` alone in place of the operating system's: the root of a
+/// test's own authority.
+#[cfg(any(test, feature = "testing"))]
+pub(crate) fn tls_configuration_trusting(
+    roots: rustls::RootCertStore,
+) -> Result<ClientConfig, rustls::Error> {
+    Ok(offering_http_1(
+        tls_versions()?
+            .with_root_certificates(roots)
+            .with_no_client_auth(),
+    ))
+}
+
+fn tls_versions() -> Result<ConfigBuilder<ClientConfig, WantsVerifier>, rustls::Error> {
+    ClientConfig::builder_with_provider(Arc::new(ring::default_provider()))
+        .with_safe_default_protocol_versions()
+}
+
+fn offering_http_1(mut configuration: ClientConfig) -> ClientConfig {
     configuration.alpn_protocols = vec![b"http/1.1".to_vec()];
-    Ok(configuration)
+    configuration
 }
 
 /// Whether a request may go to `url`: an `https` URL, or an `http` one whose host is loopback, as a
 /// recorded source's is.
 pub(crate) fn is_allowed_origin(url: &Url) -> bool {
-    match (url.scheme(), url.host()) {
-        ("https", Some(_)) => true,
-        ("http", Some(host)) => is_loopback(host),
-        _ => false,
-    }
+    is_encrypted_or_loopback(url, "https", "http")
+}
+
+/// Whether a stream may be opened at `url`: a `wss` URL, or a `ws` one whose host is loopback, as a
+/// recorded stream's is.
+pub(crate) fn is_allowed_stream(url: &Url) -> bool {
+    is_encrypted_or_loopback(url, "wss", "ws")
+}
+
+fn is_encrypted_or_loopback(url: &Url, encrypted: &str, plain: &str) -> bool {
+    url.host().is_some_and(|host| {
+        url.scheme() == encrypted || (url.scheme() == plain && is_loopback(host))
+    })
 }
 
 /// Whether `host` is the machine itself: `127.0.0.0/8`, `::1` or `localhost`, in any case. Under a
@@ -366,7 +396,7 @@ fn is_token(part: &str) -> bool {
 
 /// Lower-case ASCII letters and digits, in words joined by single underscores, the first word
 /// starting with a letter.
-fn is_snake_case(name: &str) -> bool {
+pub(crate) fn is_snake_case(name: &str) -> bool {
     name.starts_with(|first: char| first.is_ascii_lowercase())
         && name.split('_').all(|word| {
             !word.is_empty()
@@ -603,7 +633,7 @@ mod tests {
         assert_eq!(error.code(), "PROVIDER_INSECURE_ORIGIN");
         assert_eq!(
             error.to_string(),
-            "the request was not sent: its URL is not https, nor http on a loopback host"
+            "the request was not sent: its URL is not https or wss, nor http or ws on a loopback host"
         );
         let mut text = Vec::new();
         TextEncoder::new()

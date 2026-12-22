@@ -434,6 +434,7 @@ dependencies = [
  "barras-kernel",
  "barras-settings",
  "barras-testkit",
+ "futures-util",
  "httpdate",
  "lettre",
  "percent-encoding",
@@ -447,6 +448,8 @@ dependencies = [
  "thiserror 2.0.21",
  "time",
  "tokio",
+ "tokio-rustls",
+ "tokio-tungstenite",
  "tracing",
  "url",
  "uuid",
@@ -644,11 +647,13 @@ version = "0.1.0"
 dependencies = [
  "futures-util",
  "rcgen",
+ "rustls",
  "serde",
  "serde_json",
  "tempfile",
  "testcontainers",
  "tokio",
+ "tokio-rustls",
  "tokio-tungstenite",
  "wiremock",
 ]
@@ -5352,7 +5357,6 @@ dependencies = [
  "tracing-core",
  "url",
  "uuid",
- "zerocopy",
  "zeroize",
 ]
 
