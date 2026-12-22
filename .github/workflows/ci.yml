@@ -69,27 +69,6 @@ jobs:
       # which sqlx-cli refuses to run beside the repository's sqlx.toml.
       - name: Install sqlx-cli
         run: cargo install --locked sqlx-cli@0.9.1 --no-default-features --features postgres,sqlx-toml
-      # For `just infra-check`: the version `just setup` installs, its archive refused
-      # unless it has one of these SHA-256s, the release's own for the Linux zips. The
-      # wrapper is off, so that tofu's exit code and output reach the recipe unchanged.
-      - name: Install OpenTofu
-        uses: opentofu/setup-opentofu@a1320f892987e89d278cc92dc5adc984fb93aca4 # v2.0.2
-        with:
-          tofu_version: 1.13.11
-          tofu_wrapper: "false"
-          checksums: |
-            3bbd03884e96daa05e11c94ae3d785ba4506d945993c636868eb9b847e3298ba
-            9ac9aba534832edfa9d667a818841374ec04c3355dd22d746fc3ca66a50f4c6a
-      # The providers `just infra-check` downloads, kept under target/ as the recipe
-      # keeps them. Read on every run, written only by a push (the last step), as the
-      # sccache cache is. tofu checks each provider it takes from here against the
-      # hashes of the lock files, so a provider that differs fails the check.
-      - name: Restore the OpenTofu providers
-        id: providers
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: target/tofu/plugin-cache
-          key: opentofu-providers-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('infra/bootstrap/.terraform.lock.hcl', 'infra/staging/.terraform.lock.hcl') }}
       # Docker Hub limits the pulls of an anonymous address, and a runner shares its
       # address. So the runner's Docker pulls every Docker Hub image through
       # mirror.gcr.io, Google's cache of Docker Hub, which sets no such limit: dockerd
@@ -118,14 +97,14 @@ jobs:
             echo "dockerd does not list $MIRROR among its registry mirrors after the restart" >&2
             exit 1
           fi
-      # The image of compose.yaml's postgres service, read from that file alone, without
-      # a .env, as the throwaway database of `just db-check` reads it. In a step of its
-      # own, with its own bound, so that a slow pull is charged to no check.
-      - name: Pull the Postgres image
+      # The images the checks run: compose.yaml's Postgres, for `just db-check`, and staging's
+      # Caddy, for `just infra-check`, each read from its file. In a step of its own, with its own
+      # bound, so that a slow pull is charged to no check.
+      - name: Pull the images of the checks
         timeout-minutes: 5
         run: |
-          image="$(docker compose --file compose.yaml --env-file /dev/null config --images postgres)"
-          docker pull "$image"
+          docker pull "$(docker compose --file compose.yaml --env-file /dev/null config --images postgres)"
+          docker pull "$(awk '$1 == "image:" && $2 ~ /^caddy:/ { print $2 }' infra/staging/compose.yaml)"
       # Every check runs even when a step above it failed, so one finding never
       # hides another.
       #
@@ -173,16 +152,13 @@ jobs:
         run: |
           printf '%s\n\n%s\n' "$PR_TITLE" "$PR_BODY" > "$RUNNER_TEMP/pull-request.txt"
           cargo xtask check-pr "$RUNNER_TEMP/pull-request.txt"
-      # The steps that run code the change chooses come last: validate starts the
-      # providers the lock files pin, and the steps after it compile the members, and
-      # so run their build scripts.
-      #
-      # tofu fmt and validate on both roots of infra/, with no account and no
-      # backend; init downloads the providers, unless the cache above holds them.
-      - name: Infrastructure code
-        id: infra-check
+      # infra/: the images staging runs, its Compose file and its Caddyfile, checked in the pinned
+      # Caddy image, with no account and no network.
+      - name: Infrastructure
         if: ${{ !cancelled() }}
         run: just infra-check
+      # The steps that run code the change chooses come last: they compile the members, and so run
+      # their build scripts.
       - name: Lint
         if: ${{ !cancelled() }}
         run: just lint
@@ -212,15 +188,6 @@ jobs:
             printf 'The steps above changed the tree:\n%s\n' "$changes"
             exit 1
           fi
-      # Only a push writes the providers' cache, after every check, never a pull
-      # request, and only the providers of an infra-check that passed, when the
-      # restore found no entry for the lock files.
-      - name: Save the OpenTofu providers
-        if: ${{ !cancelled() && github.event_name == 'push' && steps.infra-check.outcome == 'success' && steps.providers.outputs.cache-hit != 'true' }}
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: target/tofu/plugin-cache
-          key: opentofu-providers-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('infra/bootstrap/.terraform.lock.hcl', 'infra/staging/.terraform.lock.hcl') }}
 
   test:
     runs-on: ubuntu-latest
@@ -340,8 +307,8 @@ jobs:
             exit 1
           fi
 
-  # The images of barras-api and barras-ingest, from the Dockerfile, on arm64 like the tasks
-  # that run them, each started once. Nothing is pushed.
+  # The images of barras-api and barras-ingest, from the Dockerfile, on arm64 like the machine
+  # that runs them, each started once. Nothing is pushed.
   image:
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 20
@@ -463,12 +430,14 @@ jobs:
   # Staging, on a push to develop once the four jobs above pass: .github/workflows/deploy-staging.yml,
   # whose deploy job runs in the environment staging. Off until the repository variable
   # STAGING_DEPLOY is `on`, which the owner sets once staging exists. A called workflow can take
-  # no permission its caller lacks, so this job grants the OIDC token that the deploy job alone
-  # asks for.
+  # no permission its caller lacks, so this job grants the one to write packages, which the deploy
+  # job alone asks for. Without `inherit`, a called workflow may find its own environment's secret
+  # empty.
   deploy-staging:
     needs: [checks, test, build, image]
     if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/develop' && vars.STAGING_DEPLOY == 'on' }}
     permissions:
       contents: read
-      id-token: write
+      packages: write
     uses: ./.github/workflows/deploy-staging.yml
+    secrets: inherit
