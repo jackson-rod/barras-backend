@@ -4,11 +4,14 @@
 
 use prometheus::{Encoder as _, Registry, TextEncoder};
 
+mod bitstamp_rest;
+mod bitstamp_stream;
 mod expo_push;
 mod key_sets;
 mod post;
 mod sample;
 mod smtp;
+mod stream;
 mod trm;
 mod usd_pairs;
 

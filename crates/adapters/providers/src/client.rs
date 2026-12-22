@@ -8,11 +8,11 @@ use std::time::{Duration, SystemTime};
 
 use reqwest::header::{ACCEPT, AUTHORIZATION, CONTENT_TYPE, HeaderValue};
 use reqwest::{Client, RequestBuilder, Response, redirect};
-use rustls::ClientConfig;
 use rustls::crypto::ring;
+use rustls::{ClientConfig, ConfigBuilder, WantsVerifier};
 use rustls_platform_verifier::BuilderVerifierExt;
-use serde::Serialize;
 use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
 use serde_json::error::Category;
 use thiserror::Error;
 use url::{Host, Url};
@@ -20,6 +20,7 @@ use url::{Host, Url};
 use crate::bearer::{BearerToken, NotABearerToken};
 use crate::error::{Cause, Kind, ProviderError, error_of_status};
 use crate::metrics::{ProviderMetrics, Series};
+use crate::pace::Pace;
 use crate::retry::{RandomJitter, Retry, retrying};
 
 /// What a provider's client sends as its user agent: the binary that runs it and the binary's
@@ -92,6 +93,7 @@ pub struct ProviderClient {
     http: Client,
     settings: ClientSettings,
     series: Series,
+    pace: Option<Pace>,
 }
 
 impl ProviderClient {
@@ -125,7 +127,15 @@ impl ProviderClient {
             http,
             settings,
             series,
+            pace: None,
         })
+    }
+
+    /// The same client, whose every attempt waits for its turn of `pace` first: a request made
+    /// again counts against its source's limit as any other does.
+    pub(crate) fn paced(mut self, pace: Pace) -> Self {
+        self.pace = Some(pace);
+        self
     }
 
     /// Gets `url` and reads its body as a JSON document of the type `T`, making the attempts the
@@ -196,12 +206,15 @@ impl ProviderClient {
         .await
     }
 
-    /// One attempt: the exchange of `request`, counted and timed.
+    /// One attempt: the exchange of `request`, counted and timed from its turn.
     async fn attempt<T>(
         &self,
         request: RequestBuilder,
         decode: &impl Fn(&[u8]) -> Result<T, Cause>,
     ) -> Result<T, ProviderError> {
+        if let Some(pace) = &self.pace {
+            pace.turn().await;
+        }
         self.series.time(self.exchange(request, decode)).await
     }
 
@@ -308,23 +321,53 @@ pub enum BuildError {
 
 /// The TLS configuration of every client: rustls on `ring`, so that neither OpenSSL nor aws-lc is
 /// built, with the operating system's root certificates, offering HTTP/1.1 alone.
-fn tls_configuration() -> Result<ClientConfig, rustls::Error> {
-    let mut configuration = ClientConfig::builder_with_provider(Arc::new(ring::default_provider()))
-        .with_safe_default_protocol_versions()?
-        .with_platform_verifier()?
-        .with_no_client_auth();
+pub(crate) fn tls_configuration() -> Result<ClientConfig, rustls::Error> {
+    Ok(offering_http_1(
+        tls_versions()?
+            .with_platform_verifier()?
+            .with_no_client_auth(),
+    ))
+}
+
+/// The same configuration, trusting `roots` alone in place of the operating system's: the root of a
+/// test's own authority.
+#[cfg(any(test, feature = "testing"))]
+pub(crate) fn tls_configuration_trusting(
+    roots: rustls::RootCertStore,
+) -> Result<ClientConfig, rustls::Error> {
+    Ok(offering_http_1(
+        tls_versions()?
+            .with_root_certificates(roots)
+            .with_no_client_auth(),
+    ))
+}
+
+fn tls_versions() -> Result<ConfigBuilder<ClientConfig, WantsVerifier>, rustls::Error> {
+    ClientConfig::builder_with_provider(Arc::new(ring::default_provider()))
+        .with_safe_default_protocol_versions()
+}
+
+fn offering_http_1(mut configuration: ClientConfig) -> ClientConfig {
     configuration.alpn_protocols = vec![b"http/1.1".to_vec()];
-    Ok(configuration)
+    configuration
 }
 
 /// Whether a request may go to `url`: an `https` URL, or an `http` one whose host is loopback, as a
 /// recorded source's is.
 pub(crate) fn is_allowed_origin(url: &Url) -> bool {
-    match (url.scheme(), url.host()) {
-        ("https", Some(_)) => true,
-        ("http", Some(host)) => is_loopback(host),
-        _ => false,
-    }
+    is_encrypted_or_loopback(url, "https", "http")
+}
+
+/// Whether a stream may be opened at `url`: a `wss` URL, or a `ws` one whose host is loopback, as a
+/// recorded stream's is.
+pub(crate) fn is_allowed_stream(url: &Url) -> bool {
+    is_encrypted_or_loopback(url, "wss", "ws")
+}
+
+fn is_encrypted_or_loopback(url: &Url, encrypted: &str, plain: &str) -> bool {
+    url.host().is_some_and(|host| {
+        url.scheme() == encrypted || (url.scheme() == plain && is_loopback(host))
+    })
 }
 
 /// Whether `host` is the machine itself: `127.0.0.0/8`, `::1` or `localhost`, in any case. Under a
@@ -346,6 +389,11 @@ pub(crate) fn is_loopback(host: Host<&str>) -> bool {
 /// Reads `body` as a JSON document of the type `T`. A failure keeps where in the body it happened,
 /// never what the body holds, which serde_json's message quotes.
 pub(crate) fn json<T: DeserializeOwned>(body: &[u8]) -> Result<T, Cause> {
+    document(body)
+}
+
+/// Reads `body` as `json` does, into a type that may borrow from it.
+pub(crate) fn document<'a, T: Deserialize<'a>>(body: &'a [u8]) -> Result<T, Cause> {
     serde_json::from_slice(body).map_err(|error| {
         let (line, column) = (error.line(), error.column());
         Cause::new(match error.classify() {
@@ -366,7 +414,7 @@ fn is_token(part: &str) -> bool {
 
 /// Lower-case ASCII letters and digits, in words joined by single underscores, the first word
 /// starting with a letter.
-fn is_snake_case(name: &str) -> bool {
+pub(crate) fn is_snake_case(name: &str) -> bool {
     name.starts_with(|first: char| first.is_ascii_lowercase())
         && name.split('_').all(|word| {
             !word.is_empty()
@@ -381,7 +429,6 @@ mod tests {
     use std::net::Ipv4Addr;
 
     use prometheus::{Encoder as _, Registry, TextEncoder};
-    use serde::Deserialize;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::TcpListener;
     use tokio::task::JoinHandle;
@@ -603,7 +650,7 @@ mod tests {
         assert_eq!(error.code(), "PROVIDER_INSECURE_ORIGIN");
         assert_eq!(
             error.to_string(),
-            "the request was not sent: its URL is not https, nor http on a loopback host"
+            "the request was not sent: its URL is not https or wss, nor http or ws on a loopback host"
         );
         let mut text = Vec::new();
         TextEncoder::new()

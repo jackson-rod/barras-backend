@@ -1,0 +1,47 @@
+//! `BarStore`: where the bars are kept (BAR-34 plan R6, S1, S3).
+
+use async_trait::async_trait;
+use barras_kernel::InstrumentId;
+use time::OffsetDateTime;
+
+use crate::domain::bar::InstrumentBar;
+use crate::domain::bar_coverage::StoredBars;
+use crate::domain::bar_interval::BarInterval;
+use crate::domain::errors::MarketsError;
+
+/// What is stored of an instrument's bars of an interval.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct StoredCoverage {
+    pub instrument: InstrumentId,
+    pub interval: BarInterval,
+    pub stored: StoredBars,
+}
+
+/// The bars, each keyed by its instrument, its interval and its start. Every failure is
+/// `Unavailable`.
+#[async_trait]
+pub trait BarStore: Send + Sync {
+    /// Keeps each bar, in place of the one of its key when there is one. All in one step, or none.
+    /// No two are of one key.
+    async fn save(&self, bars: &[InstrumentBar]) -> Result<(), MarketsError>;
+
+    /// What is stored of each instrument and interval; one with no bar is left out. A hole is
+    /// recent when the bar that ends it starts within the interval's `mended_for` before `now`.
+    async fn coverage(
+        &self,
+        instruments: &[InstrumentId],
+        now: OffsetDateTime,
+    ) -> Result<Vec<StoredCoverage>, MarketsError>;
+
+    /// The instruments that have a bar, delisted ones included, whose bars grow old too.
+    async fn instruments(&self) -> Result<Vec<InstrumentId>, MarketsError>;
+
+    /// Deletes the instrument's bars of the interval that start before the time, and answers how
+    /// many they were.
+    async fn prune(
+        &self,
+        instrument: InstrumentId,
+        interval: BarInterval,
+        before: OffsetDateTime,
+    ) -> Result<u64, MarketsError>;
+}

@@ -11,6 +11,9 @@ futures-util = { workspace = true, features = ["sink"] }
 # The certificate authority of a test, and the certificates it signs for the servers of its
 # containers.
 rcgen.workspace = true
+# The TLS of the recorded stream, held to version 1.2, with a certificate of the test's authority.
+rustls.workspace = true
+tokio-rustls.workspace = true
 # The recordings of the providers' contract tests, read into their types.
 serde = { workspace = true, features = ["derive"] }
 # The JSON lines a binary logs outside `local`, parsed; and the recordings.
@@ -25,7 +28,8 @@ testcontainers.workspace = true
 # connection and its deadlines; `rt` for the relay on the test's own thread.
 tokio = { workspace = true, features = ["io-util", "net", "rt", "time"] }
 # The websocket client of the tests and the load smoke (BAR-5 spec §4.6): `connect` opens a
-# `ws://` URL over TCP. No TLS: every test serves on loopback.
+# `ws://` URL over TCP. No TLS of its own. The recorded stream of the providers' contract tests
+# serves with it too, over `tokio-rustls` when a test asks for TLS.
 tokio-tungstenite = { workspace = true, features = ["connect"] }
 # The recorded source of the providers' contract tests (BAR-6 spec §4.4): a server that answers
 # the exchanges of a recording, and checks, when it is dropped, that it was asked for each of them

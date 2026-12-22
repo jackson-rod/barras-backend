@@ -114,7 +114,7 @@ Edit its file with `sudoedit`, in `/etc/barras`, then deploy by hand the commit 
 | `API_HMAC_KEY` | Edit it: the email codes on their way stop working |
 | `API_RETENTION_KEY` | **Never**: a new key makes every digest kept useless |
 | The password of a role of Postgres | The same new value, of letters and digits, in `roles.env` and in the URL of `api.env`, `ingest.env` or `migrate.env`; the deploy sets it |
-| Valkey's | The new value in the URL of `api.env`, and its SHA-256 in `valkey/users.acl`; then `sudo docker restart barras-staging-valkey-1`, and deploy |
+| A password of Valkey | The new value in the URL of `api.env` or `ingest.env`, and its SHA-256, in that user's line, in `valkey/users.acl`; then `sudo docker restart barras-staging-valkey-1`, and deploy |
 | GitHub's deploy key | Step 3 again, then `setup.sh` with the new public half, then the secret `DEPLOY_SSH_KEY` |
 
 ### A dump, and its restore

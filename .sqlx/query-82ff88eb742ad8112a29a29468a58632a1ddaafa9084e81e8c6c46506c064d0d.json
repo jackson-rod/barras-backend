@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM barras.market_bars AS bar\n             WHERE bar.instrument_id = $1 AND bar.interval = $2 AND bar.starts_at < $3",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "82ff88eb742ad8112a29a29468a58632a1ddaafa9084e81e8c6c46506c064d0d"
+}

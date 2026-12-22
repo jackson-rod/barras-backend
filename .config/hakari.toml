@@ -47,6 +47,9 @@ third-party = [
     # it directly, which would make the generated crate one of its wrappers (BAR-5 plan,
     # appendix A.9).
     { name = "axum" },
+    # The benchmarks alone take it (BAR-34 plan S12): left out so that no feature it asks of
+    # another crate reaches a release build.
+    { name = "criterion" },
     # `derive` and `email`: only the HTTP adapter's test fixtures derive their rules.
     { name = "garde" },
     # Banned outside the HTTP and realtime adapters (`deny.toml`): left out so that the generated
@@ -69,4 +72,8 @@ third-party = [
     # `test-util`, which pauses the clock in the HTTP adapter's tests; tokio itself treats it in
     # a release build as an accident.
     { name = "tokio" },
+    # Banned outside its wrappers (`deny.toml`): the realtime and the providers adapters, which take
+    # it with different features. Left out so that the generated crate never takes it directly, which
+    # would make the generated crate one of its wrappers (ADR-0048).
+    { name = "tokio-tungstenite" },
 ]

@@ -138,6 +138,7 @@ Task 4, on 2026-12-22, on a developer's machine with arm64 images, a registry of
 - On Ubuntu 24.04, in a container, the deploy key ran its one command as root, with whatever was asked as one argument; `sftp`, forwarding and any other `sudo` were refused.
 - The review found what macOS hides: on Linux, Valkey's own user could not read its ACL file, and Caddy logged a failed request whole. Both are fixed, the first tried on a Linux file system.
 - After the security audit's fixes, the stack was brought up again from nothing: the health `ok`, the websocket as before, both rates stored by `ingest` through its own way out, and none for `postgres`.
+- Once BAR-34 was on `develop`, task 8 was done here and the stack brought up again: the 40 quotes of Bitstamp reached Valkey through the user `ingest`, which could neither read them, nor write another key, nor publish on another channel.
 - Caddy offered HTTP/3, on a port no one publishes: the Caddyfile now keeps to HTTP/1.1 and HTTP/2.
 
 Not tried there: a restart of Docker, which would have stopped the other containers of that machine, so item 10 of §7 is its only proof; and `setup.sh` whole, which needs a real machine.

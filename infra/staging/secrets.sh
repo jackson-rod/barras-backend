@@ -49,6 +49,7 @@ owner="$(password)"
 api="$(password)"
 ingest="$(password)"
 valkey="$(password)"
+ingest_valkey="$(password)"
 token_key="$(openssl genpkey -algorithm ed25519 -outform DER | openssl base64 -A)"
 hmac_key="$(openssl rand -base64 32)"
 retention_key="$(openssl rand -base64 32)"
@@ -67,19 +68,26 @@ EOF
 
 cat >"$etc/ingest.env" <<EOF
 INGEST_DATABASE_URL=postgres://barras_ingest:$ingest@postgres:5432/barras
+INGEST_VALKEY_URL=redis://ingest:$ingest_valkey@valkey:6379
 INGEST_SMTP_URL=$smtp_url
 INGEST_EMAIL_FROM=$email_from
 INGEST_EXPO_ACCESS_TOKEN=$expo_token
 EOF
 
-# Every command but the dangerous ones, on the keys and channels under `barras:` alone.
-digest="$(printf '%s' "$valkey" | openssl dgst -sha256 -r)"
+# barras-api has every command but the dangerous ones, on the keys and channels under `barras:` alone.
+# barras-ingest publishes the ticks, writes the latest quotes and answers its probe, no more.
+digest() {
+    local line
+    line="$(printf '%s' "$1" | openssl dgst -sha256 -r)"
+    printf '%s' "${line%% *}"
+}
 cat >"$etc/valkey/users.acl" <<EOF
 user default off
-user barras on #${digest%% *} ~barras:* &barras:* +@all -@dangerous
+user barras on #$(digest "$valkey") ~barras:* &barras:* +@all -@dangerous
+user ingest on #$(digest "$ingest_valkey") %W~barras:rt:quote:* &barras:rt:ticks -@all +ping +publish +set
 EOF
 # The image runs its server as a user of its own, which must read this file. /etc/barras itself lets
-# in root alone, and the file holds only the digest of a password drawn at random.
+# in root alone, and the file holds only the digests of passwords drawn at random.
 chmod 0755 "$etc/valkey"
 chmod 0644 "$etc/valkey/users.acl"
 

@@ -79,6 +79,9 @@ services:
       INGEST_DATABASE_POOL_SIZE: "4"
       INGEST_TRM_URL: https://www.datos.gov.co/resource/32sa-8pi3.json
       INGEST_FX_PAIRS_URL: https://open.er-api.com/v6/latest/USD
+      INGEST_SOURCES: bitstamp
+      INGEST_BITSTAMP_STREAM_URL: wss://ws.bitstamp.net
+      INGEST_BITSTAMP_REST_URL: https://www.bitstamp.net
       INGEST_EXPO_PUSH_URL: https://exp.host/--/api/v2/push/send
     networks: [data, egress]
     mem_limit: 512m

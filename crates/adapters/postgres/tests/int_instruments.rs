@@ -10,7 +10,7 @@ use std::num::NonZeroU32;
 
 use barras_adapter_postgres::{DatabaseUrl, MarketsInstrumentRepository, Pools, migrate};
 use barras_kernel::{AppError, Currency, InstrumentId, Page, PageLimit};
-use barras_markets::domain::instrument::{Instrument, InstrumentFilter};
+use barras_markets::domain::instrument::{Instrument, InstrumentFilter, SourcedInstrument};
 use barras_markets::domain::instrument_class::InstrumentClass;
 use barras_markets::domain::search_text::SearchText;
 use barras_markets::domain::symbol::Symbol;
@@ -404,6 +404,27 @@ async fn a_delisted_instrument_is_neither_listed_nor_read() {
 }
 
 #[tokio::test]
+async fn a_source_s_listed_instruments_come_by_symbol_with_its_own_name_of_each() {
+    let stored = Stored::start().await;
+    stored.delist("ETH-USD").await;
+
+    let sourced = stored.instruments.sourced("bitstamp").await.unwrap();
+
+    let symbols: Vec<&str> = sourced.iter().map(|one| one.symbol.as_str()).collect();
+    assert!(symbols.is_sorted(), "{symbols:?}");
+    assert_eq!(symbols.len(), 39);
+    assert!(!symbols.contains(&"ETH-USD"));
+    let bitcoin = SourcedInstrument {
+        id: stored.id_of("BTC-USD").await,
+        symbol: Symbol::new("BTC-USD").unwrap(),
+        currency: Currency::USD,
+        pair: "btcusd".into(),
+    };
+    assert!(sourced.contains(&bitcoin));
+    assert_eq!(stored.instruments.sourced("another").await.unwrap(), []);
+}
+
+#[tokio::test]
 async fn the_tables_refuse_what_breaks_their_rules() {
     let stored = Stored::start().await;
     let check = |constraint: &str| Some(("23514".to_owned(), constraint.to_owned()));
@@ -532,10 +553,12 @@ async fn the_catalog_is_read_on_the_read_pool() {
     );
 
     let read_alone = MarketsInstrumentRepository::new(&pools(&out_of_reach(), &stored.url()));
-    let (listed, page) = tokio::join!(
+    let (listed, page, sourced) = tokio::join!(
         read_alone.listed(btc),
         read_alone.page(&its_symbol, None, limit),
+        read_alone.sourced("bitstamp"),
     );
+    assert_eq!(sourced.unwrap().len(), 40);
     assert_eq!(listed.unwrap().map(|instrument| instrument.id), Some(btc));
     assert_eq!(ids(&page.unwrap()), [btc]);
 
@@ -554,11 +577,16 @@ async fn a_database_out_of_reach_is_an_outage_for_every_method() {
     let instruments = MarketsInstrumentRepository::new(&pools(&url, &url));
     let every = every_class();
 
-    let (listed, page) = tokio::join!(
+    let (listed, page, sourced) = tokio::join!(
         instruments.listed(InstrumentId::generate()),
         instruments.page(&every, None, PageLimit::new(20).unwrap()),
+        instruments.sourced("bitstamp"),
     );
 
-    let codes = [listed.unwrap_err().code(), page.unwrap_err().code()];
-    assert_eq!(codes, [UNAVAILABLE; 2]);
+    let codes = [
+        listed.unwrap_err().code(),
+        page.unwrap_err().code(),
+        sourced.unwrap_err().code(),
+    ];
+    assert_eq!(codes, [UNAVAILABLE; 3]);
 }

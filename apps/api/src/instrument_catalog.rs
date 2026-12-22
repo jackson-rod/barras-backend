@@ -26,7 +26,7 @@ impl InstrumentCatalog for ListedInstruments {
             })),
             // Markets answers a delisted instrument as one no instrument has: neither is listed.
             Err(MarketsError::InstrumentNotFound) => Ok(None),
-            Err(error @ MarketsError::Unavailable(_)) => {
+            Err(error @ (MarketsError::Unavailable(_) | MarketsError::SourceFailed(_))) => {
                 Err(CapitalError::Unavailable(Box::new(error)))
             }
         }

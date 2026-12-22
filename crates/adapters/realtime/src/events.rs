@@ -204,10 +204,44 @@ pub enum TickEventType {
 /// What a [`TickEvent`] says.
 #[derive(Debug, Clone, PartialEq, Serialize, ToSchema)]
 pub struct TickEventData {
-    /// The instrument, as its channel names it: `BTC-COP` for `market:BTC-COP`.
+    /// The instrument, as its channel names it: `BTC-USD` for `market:BTC-USD`.
     pub symbol: String,
     /// The quote, as its producer wrote it.
+    #[schema(value_type = MarketQuote)]
     pub quote: Value,
+}
+
+/// An instrument's quote: its last price and its figures over the last 24 hours. Every number is a
+/// decimal string.
+// The document's shape alone: the gateway hands the producer's value over unread, and a test of the
+// producer, `barras-ingest`'s `QuotePublisher`, holds it to these fields (BAR-34 plan R15).
+#[derive(Debug, ToSchema)]
+#[schema(rename_all = "camelCase")]
+pub struct MarketQuote {
+    /// The last price, in `currency`.
+    #[schema(example = "88250.5")]
+    pub price: String,
+    /// The currency of the prices and of `quoteVolume24h`, by its ISO 4217 code.
+    #[schema(example = "USD")]
+    pub currency: String,
+    /// The change of the price over 24 hours, in percent, with 2 decimals.
+    #[schema(example = "-1.25")]
+    pub change24h: String,
+    /// The highest price of the last 24 hours.
+    #[schema(example = "89900")]
+    pub high24h: String,
+    /// The lowest price of the last 24 hours.
+    #[schema(example = "87010.25")]
+    pub low24h: String,
+    /// What was traded in the last 24 hours, in the instrument, such as bitcoins.
+    #[schema(example = "1204.55")]
+    pub volume24h: String,
+    /// What was traded in the last 24 hours, in `currency`.
+    #[schema(example = "106301244.12")]
+    pub quote_volume24h: String,
+    /// When the source gave the quote. RFC 3339, UTC.
+    #[schema(format = DateTime)]
+    pub at: String,
 }
 
 /// An instrument's latest quote, on `market:{symbol}`: the current one first on subscribing,
@@ -435,6 +469,12 @@ mod tests {
         at.to_offset(UtcOffset::from_hms(hours, 0, 0).unwrap())
     }
 
+    #[test]
+    fn a_text_of_32_kib_is_sent_and_a_longer_one_is_dropped() {
+        assert_eq!(sendable("a".repeat(32 * 1024)).unwrap().len(), 32 * 1024);
+        assert!(sendable("a".repeat(32 * 1024 + 1)).is_none());
+    }
+
     /// The frame `event` encodes to, parsed back.
     fn encoded(event: impl Into<RealtimeEvent>) -> Map<String, Value> {
         let text = event.into().encode().unwrap();
@@ -513,9 +553,9 @@ mod tests {
     #[test]
     fn a_tick_event_carries_the_symbol_and_the_quote_at_the_time_of_the_quote() {
         let tick = Tick {
-            symbol: "BTC-COP".to_owned(),
+            symbol: "BTC-USD".to_owned(),
             at: utc((2026, 11, 28), (16, 59, 58, 250_000_000)),
-            data: json!({ "price": "412000000.00" }),
+            data: json!({ "price": "88250.5" }),
         };
 
         let fields = encoded(TickEvent::of(&tick));
@@ -525,7 +565,7 @@ mod tests {
         assert_eq!(fields["ts"], "2026-11-28T16:59:58.250Z");
         assert_eq!(
             fields["data"],
-            json!({ "symbol": "BTC-COP", "quote": { "price": "412000000.00" } })
+            json!({ "symbol": "BTC-USD", "quote": { "price": "88250.5" } })
         );
     }
 

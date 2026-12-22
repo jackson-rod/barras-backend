@@ -1,0 +1,114 @@
+{
+  "origin": "Captured from wss://ws.bitstamp.net on 2026-12-22 (UTC): the first 17 seconds of a connection subscribed to 40 pairs, trimmed to the frames of 3 of them and the answer to a heartbeat, each whole. The close is the recording's.",
+  "connections": [
+    {
+      "steps": [
+        {
+          "expect": {
+            "event": "bts:subscribe",
+            "data": {
+              "channel": "live_trades_btcusd"
+            }
+          }
+        },
+        {
+          "expect": {
+            "event": "bts:subscribe",
+            "data": {
+              "channel": "live_trades_hypeusd"
+            }
+          }
+        },
+        {
+          "expect": {
+            "event": "bts:subscribe",
+            "data": {
+              "channel": "live_trades_ondousd"
+            }
+          }
+        },
+        {
+          "send": "{\"event\":\"bts:subscription_succeeded\",\"channel\":\"live_trades_btcusd\",\"data\":{}}"
+        },
+        {
+          "send": "{\"event\":\"bts:subscription_succeeded\",\"channel\":\"live_trades_hypeusd\",\"data\":{}}"
+        },
+        {
+          "send": "{\"event\":\"bts:subscription_succeeded\",\"channel\":\"live_trades_ondousd\",\"data\":{}}"
+        },
+        {
+          "send": "{\"data\":{\"id\":710204315,\"timestamp\":\"1797911456\",\"amount\":10773.98,\"amount_str\":\"10773.98\",\"price\":0.15081,\"price_str\":\"0.15081\",\"type\":1,\"microtimestamp\":\"1797911456088000\",\"buy_order_id\":2085177260314626,\"sell_order_id\":2085177267937281},\"channel\":\"live_trades_ondousd\",\"event\":\"trade\"}"
+        },
+        {
+          "send": "{\"data\":{\"id\":710204316,\"timestamp\":\"1797911456\",\"amount\":398,\"amount_str\":\"398.00\",\"price\":0.15081,\"price_str\":\"0.15081\",\"type\":1,\"microtimestamp\":\"1797911456088000\",\"buy_order_id\":2085177262800898,\"sell_order_id\":2085177267937281},\"channel\":\"live_trades_ondousd\",\"event\":\"trade\"}"
+        },
+        {
+          "send": "{\"data\":{\"id\":710204317,\"timestamp\":\"1797911456\",\"amount\":1,\"amount_str\":\"1.00\",\"price\":0.1508,\"price_str\":\"0.15080\",\"type\":1,\"microtimestamp\":\"1797911456088000\",\"buy_order_id\":2085148360245248,\"sell_order_id\":2085177267937281},\"channel\":\"live_trades_ondousd\",\"event\":\"trade\"}"
+        },
+        {
+          "send": "{\"data\":{\"id\":710204318,\"timestamp\":\"1797911456\",\"amount\":10773.98,\"amount_str\":\"10773.98\",\"price\":0.15073,\"price_str\":\"0.15073\",\"type\":1,\"microtimestamp\":\"1797911456088000\",\"buy_order_id\":2085177258811393,\"sell_order_id\":2085177267937281},\"channel\":\"live_trades_ondousd\",\"event\":\"trade\"}"
+        },
+        {
+          "send": "{\"data\":{\"id\":710204319,\"timestamp\":\"1797911456\",\"amount\":527.18,\"amount_str\":\"527.18\",\"price\":0.15069,\"price_str\":\"0.15069\",\"type\":1,\"microtimestamp\":\"1797911456088000\",\"buy_order_id\":2085177266839553,\"sell_order_id\":2085177267937281},\"channel\":\"live_trades_ondousd\",\"event\":\"trade\"}"
+        },
+        {
+          "send": "{\"data\":{\"id\":710204320,\"timestamp\":\"1797911456\",\"amount\":2.8618,\"amount_str\":\"2.8618\",\"price\":65.286,\"price_str\":\"65.286\",\"type\":0,\"microtimestamp\":\"1797911456615000\",\"buy_order_id\":2085177270095873,\"sell_order_id\":2085177266597889},\"channel\":\"live_trades_hypeusd\",\"event\":\"trade\"}"
+        },
+        {
+          "send": "{\"data\":{\"id\":710204321,\"timestamp\":\"1797911456\",\"amount\":3.2083,\"amount_str\":\"3.2083\",\"price\":65.286,\"price_str\":\"65.286\",\"type\":0,\"microtimestamp\":\"1797911456655000\",\"buy_order_id\":2085177270259716,\"sell_order_id\":2085177266597889},\"channel\":\"live_trades_hypeusd\",\"event\":\"trade\"}"
+        },
+        {
+          "send": "{\"data\":{\"id\":710204322,\"timestamp\":\"1797911456\",\"amount\":5.5569,\"amount_str\":\"5.5569\",\"price\":65.286,\"price_str\":\"65.286\",\"type\":0,\"microtimestamp\":\"1797911456816000\",\"buy_order_id\":2085177270923265,\"sell_order_id\":2085177266597889},\"channel\":\"live_trades_hypeusd\",\"event\":\"trade\"}"
+        },
+        {
+          "send": "{\"data\":{\"id\":710204323,\"timestamp\":\"1797911457\",\"amount\":0.00011035,\"amount_str\":\"0.00011035\",\"price\":45779.99,\"price_str\":\"45779.99\",\"type\":1,\"microtimestamp\":\"1797911457608000\",\"buy_order_id\":2085177269784578,\"sell_order_id\":2085177274167296},\"channel\":\"live_trades_btcusd\",\"event\":\"trade\"}"
+        },
+        {
+          "send": "{\"data\":{\"id\":710204327,\"timestamp\":\"1797911458\",\"amount\":0.00218435,\"amount_str\":\"0.00218435\",\"price\":45780,\"price_str\":\"45780.00\",\"type\":0,\"microtimestamp\":\"1797911458859000\",\"buy_order_id\":2085177279287297,\"sell_order_id\":2085156697333762},\"channel\":\"live_trades_btcusd\",\"event\":\"trade\"}"
+        },
+        {
+          "send": "{\"data\":{\"id\":710204328,\"timestamp\":\"1797911458\",\"amount\":0.0003154,\"amount_str\":\"0.00031540\",\"price\":45781.49,\"price_str\":\"45781.49\",\"type\":0,\"microtimestamp\":\"1797911458859000\",\"buy_order_id\":2085177279287297,\"sell_order_id\":2084891365707779},\"channel\":\"live_trades_btcusd\",\"event\":\"trade\"}"
+        },
+        {
+          "send": "{\"data\":{\"id\":710204329,\"timestamp\":\"1797911458\",\"amount\":0.00249975,\"amount_str\":\"0.00249975\",\"price\":45783.42,\"price_str\":\"45783.42\",\"type\":0,\"microtimestamp\":\"1797911458993000\",\"buy_order_id\":2085177279840257,\"sell_order_id\":2085177279442947},\"channel\":\"live_trades_btcusd\",\"event\":\"trade\"}"
+        },
+        {
+          "send": "{\"data\":{\"id\":710204330,\"timestamp\":\"1797911459\",\"amount\":0.00249975,\"amount_str\":\"0.00249975\",\"price\":45783.39,\"price_str\":\"45783.39\",\"type\":0,\"microtimestamp\":\"1797911459127000\",\"buy_order_id\":2085177280389120,\"sell_order_id\":2085177280323586},\"channel\":\"live_trades_btcusd\",\"event\":\"trade\"}"
+        },
+        {
+          "send": "{\"data\":{\"id\":710204331,\"timestamp\":\"1797911459\",\"amount\":1,\"amount_str\":\"1.00\",\"price\":0.1506,\"price_str\":\"0.15060\",\"type\":1,\"microtimestamp\":\"1797911459139000\",\"buy_order_id\":2085148546412544,\"sell_order_id\":2085177280438272},\"channel\":\"live_trades_ondousd\",\"event\":\"trade\"}"
+        },
+        {
+          "send": "{\"data\":{\"id\":710204332,\"timestamp\":\"1797911459\",\"amount\":0.00250075,\"amount_str\":\"0.00250075\",\"price\":45781.48,\"price_str\":\"45781.48\",\"type\":0,\"microtimestamp\":\"1797911459594000\",\"buy_order_id\":2085177282301954,\"sell_order_id\":2085177281847296},\"channel\":\"live_trades_btcusd\",\"event\":\"trade\"}"
+        },
+        {
+          "send": "{\"data\":{\"id\":710204334,\"timestamp\":\"1797911460\",\"amount\":0.017,\"amount_str\":\"0.01700000\",\"price\":45777.63,\"price_str\":\"45777.63\",\"type\":0,\"microtimestamp\":\"1797911460947000\",\"buy_order_id\":2085177287839752,\"sell_order_id\":2085177285881857},\"channel\":\"live_trades_btcusd\",\"event\":\"trade\"}"
+        },
+        {
+          "send": "{\"data\":{\"id\":710204336,\"timestamp\":\"1797911462\",\"amount\":0.00064912,\"amount_str\":\"0.00064912\",\"price\":45781.48,\"price_str\":\"45781.48\",\"type\":0,\"microtimestamp\":\"1797911462574000\",\"buy_order_id\":2085177294508032,\"sell_order_id\":2085177283477504},\"channel\":\"live_trades_btcusd\",\"event\":\"trade\"}"
+        },
+        {
+          "expect": {
+            "event": "bts:heartbeat"
+          }
+        },
+        {
+          "send": "{\"event\":\"bts:heartbeat\",\"channel\":\"\",\"data\":{\"status\":\"success\"}}"
+        },
+        {
+          "send": "{\"data\":{\"id\":710204343,\"timestamp\":\"1797911466\",\"amount\":0.001,\"amount_str\":\"0.00100000\",\"price\":45776.6,\"price_str\":\"45776.60\",\"type\":0,\"microtimestamp\":\"1797911466686000\",\"buy_order_id\":2085177311346688,\"sell_order_id\":2085177310162944},\"channel\":\"live_trades_btcusd\",\"event\":\"trade\"}"
+        },
+        {
+          "send": "{\"data\":{\"id\":710204344,\"timestamp\":\"1797911466\",\"amount\":0.009,\"amount_str\":\"0.00900000\",\"price\":45776.6,\"price_str\":\"45776.60\",\"type\":0,\"microtimestamp\":\"1797911466703000\",\"buy_order_id\":2085177311420418,\"sell_order_id\":2085177310162944},\"channel\":\"live_trades_btcusd\",\"event\":\"trade\"}"
+        },
+        {
+          "send": "{\"data\":{\"id\":710204347,\"timestamp\":\"1797911468\",\"amount\":0.005,\"amount_str\":\"0.00500000\",\"price\":45776.81,\"price_str\":\"45776.81\",\"type\":0,\"microtimestamp\":\"1797911468689000\",\"buy_order_id\":2085177319550977,\"sell_order_id\":2085177310965760},\"channel\":\"live_trades_btcusd\",\"event\":\"trade\"}"
+        },
+        {
+          "send": "{\"data\":{\"id\":710204350,\"timestamp\":\"1797911469\",\"amount\":0.00002162,\"amount_str\":\"0.00002162\",\"price\":45776.81,\"price_str\":\"45776.81\",\"type\":0,\"microtimestamp\":\"1797911469154000\",\"buy_order_id\":2085177321455617,\"sell_order_id\":2085177310965760},\"channel\":\"live_trades_btcusd\",\"event\":\"trade\"}"
+        }
+      ],
+      "end": "close"
+    }
+  ]
+}

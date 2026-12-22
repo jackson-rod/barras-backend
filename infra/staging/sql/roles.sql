@@ -8,8 +8,9 @@
 --                  the deploy's `migrate` logs in as it
 --   barras_api,    read and write the tables of those schemas through default privileges, and
 --   barras_ingest  own nothing; neither writes barras.instruments nor barras.instrument_aliases,
---                  which both read, and barras_ingest reads neither barras.refresh_tokens nor
---                  barras.passkeys
+--                  which both read; barras_api reads barras.quotes_latest and
+--                  barras.market_bars, which barras_ingest alone writes; and barras_ingest reads
+--                  neither barras.refresh_tokens nor barras.passkeys
 
 \set ON_ERROR_STOP on
 -- An error names no statement, and so no password.
@@ -77,6 +78,14 @@ WHERE to_regclass(format('barras.%I', name)) IS NOT NULL
 -- migrations that make the tables revokes nothing.
 SELECT format('REVOKE INSERT, UPDATE, DELETE ON TABLE barras.%I FROM barras_api, barras_ingest', name)
 FROM unnest(ARRAY['instruments', 'instrument_aliases']) AS name
+WHERE to_regclass(format('barras.%I', name)) IS NOT NULL
+\gexec
+
+-- Only the feed and the jobs of barras-ingest write the quotes and the bars (BAR-34 plan S1), so
+-- barras_api loses its writes on them, and keeps reading them. As above, a run before the
+-- migrations that make the tables revokes nothing.
+SELECT format('REVOKE INSERT, UPDATE, DELETE ON TABLE barras.%I FROM barras_api', name)
+FROM unnest(ARRAY['quotes_latest', 'market_bars']) AS name
 WHERE to_regclass(format('barras.%I', name)) IS NOT NULL
 \gexec
 

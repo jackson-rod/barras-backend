@@ -112,8 +112,8 @@ pub use description::{
     ChannelDescription, CloseCodeDescription, GatewayDescription, PATH, description, schemas,
 };
 pub use events::{
-    ErrorEvent, ErrorEventData, ErrorEventType, RESERVED_EVENT_TYPES, ReadyEvent, ReadyEventData,
-    ReadyEventType, RealtimeErrorCode, RealtimeEvent, ResyncEvent, ResyncEventData,
+    ErrorEvent, ErrorEventData, ErrorEventType, MarketQuote, RESERVED_EVENT_TYPES, ReadyEvent,
+    ReadyEventData, ReadyEventType, RealtimeErrorCode, RealtimeEvent, ResyncEvent, ResyncEventData,
     ResyncEventType, TickEvent, TickEventData, TickEventType, Timestamp, TrendEvent,
     TrendEventType, UserEventFrame,
 };
