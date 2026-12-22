@@ -1,6 +1,6 @@
 # ADR-0052: Staging on one machine
 
-Status: Proposed
+Status: Accepted
 Date: 2026-12-21
 
 ## Context
@@ -38,7 +38,7 @@ This record supersedes ADR-0037 whole. It is about staging: production's hosting
 
 - Both run the images of the root `compose.yaml`, which `just infra-check` holds equal. `infra/` never names the setting that marks the local database (ADR-0030).
 - Postgres has the roles `barras_owner`, `barras_api` and `barras_ingest`, with SCRAM passwords and the rights of `infra/staging/sql/roles.sql`, which each deploy runs before the migrations and again after them.
-- Valkey has one user, which reaches `barras:` alone, and keeps nothing on disk.
+- Valkey keeps nothing on disk. Its default user is off, and each binary that speaks to it has a user of its own: `barras-api`'s reaches the keys and channels under `barras:` alone, without the dangerous commands; `barras-ingest`'s, from the ticket that gives it a Valkey URL, only what it writes there.
 - The binaries reach both in plaintext. ADR-0036's rule, that the server refuses plaintext, holds for every server reached over a network, and not for one on the private Compose network of the same host.
 - A dump every night, kept 7 days on the machine.
 
@@ -79,5 +79,4 @@ This record supersedes ADR-0037 whole. It is about staging: production's hosting
 - Losing the machine loses staging's data. No real person's data belongs there.
 - Staging does not rehearse TLS to the data stores, nor a managed database. Production's record has to.
 - Expected, not confirmed until staging runs: the client's address that Caddy sees behind Docker's published ports, the certificate from a public authority, the wait of requests during a deploy, and Bitstamp's answer to the machine's address. If the first fails, Caddy moves to the host's network.
-- Until the implementation removes it, the AWS code stays, inert, with `STAGING_DEPLOY` off.
-- ADR-0029, ADR-0031 and ADR-0036 keep their Decisions but for the narrowing above; their pointers to ADR-0037 change with the code.
+- ADR-0029, ADR-0031 and ADR-0036 keep their Decisions but for the narrowing above; their pointers name this record.

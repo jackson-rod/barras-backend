@@ -1,0 +1,154 @@
+# Staging, whole, on one machine (ADR-0052; BAR-105 spec §3.3). infra/staging/deploy.sh runs it there,
+# and gives it the four variables without a default: API_HOST, IMAGES, API_SHA and INGEST_SHA.
+#
+# Only caddy publishes ports. Postgres and Valkey speak plaintext, so that is their whole protection:
+# give no other service a `ports` (spec §3.4, §3.6).
+name: barras-staging
+
+x-service: &service
+  restart: unless-stopped
+  # Above the 10 seconds the binaries take to drain: Docker's default would kill them at its edge.
+  stop_grace_period: 30s
+
+# The binaries need nothing from the system: distroless, as nonroot, they write no file.
+x-binary: &binary
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+
+services:
+  caddy:
+    <<: *service
+    # The one container the internet reaches: it writes to its volumes alone.
+    read_only: true
+    cap_drop: [ALL]
+    cap_add: [NET_BIND_SERVICE]
+    security_opt: ["no-new-privileges:true"]
+    # To refresh it, take the newest release and the digest that
+    # `docker buildx imagetools inspect caddy:<version>` prints first.
+    image: caddy:2.11.9@sha256:ba5419d52b77fc3e52d78418342ed27f009d9d36dbae790d12a5dfbbde1b4ab7
+    # IPv4 alone: Docker may proxy an IPv6 connection to an IPv4 container, which hides its address.
+    ports:
+      - "0.0.0.0:80:80"
+      - "0.0.0.0:443:443"
+    environment:
+      API_HOST: ${API_HOST:?}
+    volumes:
+      # The folder, not the file: a deploy that replaces the file is then seen inside.
+      - ./caddy:/etc/caddy:ro
+      # The certificates and the ACME account, so that a restart asks for no new certificate.
+      - caddy-data:/data
+      - caddy-config:/config
+    networks: [edge]
+    mem_limit: 256m
+
+  api:
+    <<: [*service, *binary]
+    image: ${IMAGES:?}/barras-api:${API_SHA:?}
+    env_file:
+      - path: ${BARRAS_ETC:-/etc/barras}/api.env
+        # As written: Compose would otherwise read a `$`, a `#` or a quote of a secret as its own.
+        format: raw
+    environment:
+      APP_ENV: staging
+      LOG_LEVEL: info
+      API_BIND_ADDR: 0.0.0.0:8080
+      API_INTERNAL_BIND_ADDR: 0.0.0.0:9080
+      API_DATABASE_POOL_SIZE: "10"
+      # Caddy, which alone reaches the port.
+      API_PROXY_HOPS: "1"
+      API_APPLE_KEYS_URL: https://appleid.apple.com/auth/keys
+      API_GOOGLE_KEYS_URL: https://www.googleapis.com/oauth2/v3/certs
+      # Staging's passkeys are bound to the API's own host (BAR-95 plan Q3): changing it makes every
+      # one of them useless.
+      API_PASSKEY_RP_ID: ${API_HOST:?}
+      API_PASSKEY_ORIGINS: https://${API_HOST:?}
+    networks: [edge, data]
+    mem_limit: 1g
+
+  ingest:
+    <<: [*service, *binary]
+    image: ${IMAGES:?}/barras-ingest:${INGEST_SHA:?}
+    env_file:
+      - path: ${BARRAS_ETC:-/etc/barras}/ingest.env
+        format: raw
+    environment:
+      APP_ENV: staging
+      LOG_LEVEL: info
+      INGEST_INTERNAL_BIND_ADDR: 0.0.0.0:9081
+      INGEST_DATABASE_POOL_SIZE: "4"
+      INGEST_TRM_URL: https://www.datos.gov.co/resource/32sa-8pi3.json
+      INGEST_FX_PAIRS_URL: https://open.er-api.com/v6/latest/USD
+      INGEST_SOURCES: bitstamp
+      INGEST_BITSTAMP_STREAM_URL: wss://ws.bitstamp.net
+      INGEST_BITSTAMP_REST_URL: https://www.bitstamp.net
+      INGEST_EXPO_PUSH_URL: https://exp.host/--/api/v2/push/send
+    networks: [data, egress]
+    mem_limit: 512m
+
+  # Run once by each deploy, never by a plain `up`: the api image applies the pending migrations as
+  # barras_owner, whose URL no other service is given.
+  migrate:
+    <<: *binary
+    profiles: [deploy]
+    image: ${IMAGES:?}/barras-api:${API_SHA:?}
+    command: ["migrate"]
+    env_file:
+      - path: ${BARRAS_ETC:-/etc/barras}/migrate.env
+        format: raw
+    networks: [data]
+    mem_limit: 512m
+
+  postgres:
+    <<: *service
+    # The image of the root compose.yaml, which `just infra-check` holds equal, so that staging runs
+    # what the tests run. Never its command, which marks the local database (ADR-0030).
+    image: postgres:18.7-trixie@sha256:2ea8630df176ad090ec92136dee850397c5af8781e4bcf2e4162593691c61bbc
+    # The superuser's password, which the image wants on its first start, and the three roles',
+    # which roles.sql reads from this container's environment (BAR-105 plan R1).
+    env_file:
+      - path: ${BARRAS_ETC:-/etc/barras}/roles.env
+        format: raw
+    environment:
+      POSTGRES_DB: barras
+    volumes:
+      - postgres-data:/var/lib/postgresql
+    networks: [data]
+    mem_limit: 3g
+    # Docker's 64 MB is too little for a parallel query.
+    shm_size: 256m
+
+  valkey:
+    <<: *service
+    # The image of the root compose.yaml, as above. It keeps nothing on disk. At its limit it refuses
+    # a write, rather than being killed by the container's.
+    image: valkey/valkey:9.2.1-trixie@sha256:169567d6288e5f08aa141847c0c3e0864a32e727682ca6f052a20567c7103ef8
+    command:
+      - valkey-server
+      - --save
+      - ""
+      - --appendonly
+      - "no"
+      - --maxmemory
+      - 384mb
+      - --maxmemory-policy
+      - noeviction
+      - --aclfile
+      - /etc/valkey/users.acl
+    volumes:
+      - ${BARRAS_ETC:-/etc/barras}/valkey:/etc/valkey:ro
+    networks: [data]
+    mem_limit: 512m
+
+networks:
+  edge:
+  # Postgres and Valkey have no way out to the internet, nor any need of one.
+  data:
+    internal: true
+  # By which ingest calls its sources; the API's way out is `edge`.
+  egress:
+
+volumes:
+  caddy-data:
+  caddy-config:
+  postgres-data:

@@ -1,6 +1,6 @@
 //! The rights of the database's roles, from the real `infra/staging/sql/roles.sql` (BAR-112 plan
-//! S16): run once before the migrations, which run as `barras_owner`, as the deploy's migrate task
-//! runs them, and once after them, as `infra/README.md` tells the owner. Then `barras_ingest` reads
+//! S16): run once before the migrations, which run as `barras_owner`, as the deploy's `migrate`
+//! runs them, and once after them, as `infra/staging/deploy.sh` does. Then `barras_ingest` reads
 //! neither the refresh tokens' digests nor the passkeys, which no job needs, and still reads the
 //! sessions; a purge as `barras_ingest` deletes a person whole, since Postgres runs a cascade with
 //! the rights of the table's owner; the snapshots' `record`, whose `FOR KEY SHARE` asks for
@@ -25,8 +25,8 @@ use time::OffsetDateTime;
 use time::macros::date;
 use uuid::Uuid;
 
-/// The password of each role, by the variable through which the roles task hands it to
-/// `roles.sql`: letters and digits, as `infra/` draws them.
+/// The password of each role, by the variable through which `roles.env` hands it to
+/// `roles.sql`: letters and digits, as `infra/staging/secrets.sh` draws them.
 const PASSWORDS: [(&str, &str, &str); 3] = [
     ("barras_owner", "BARRAS_OWNER_PASSWORD", "ownerpassword1"),
     ("barras_api", "BARRAS_API_PASSWORD", "apipassword1"),
@@ -89,8 +89,7 @@ impl Staged {
         staged
     }
 
-    /// `roles.sql` as the roles task runs it, by the container's superuser, the RDS master's
-    /// part.
+    /// `roles.sql` as a deploy runs it, by the container's superuser.
     fn roles(&self) {
         let script = fs::read_to_string(repository_file("infra/staging/sql/roles.sql")).unwrap();
         let env: Vec<(&str, &str)> = PASSWORDS

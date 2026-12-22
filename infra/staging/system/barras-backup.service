@@ -1,0 +1,8 @@
+[Unit]
+Description=Dump of staging's database
+Requires=docker.service
+After=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/barras-backup

@@ -237,9 +237,9 @@ impl PostgresContainer {
     }
 
     /// What `psql`, run inside the container as its user on the database `barras`, prints for
-    /// `script`, which it reads on its standard input, as the roles task of `infra/staging` hands
+    /// `script`, which it reads on its standard input, as `infra/staging/deploy.sh` hands
     /// it `roles.sql`: its rows, without headers or alignment, trimmed. Each of `env` reaches
-    /// psql's environment by its name alone, its value never on a command line, as the task's
+    /// psql's environment by its name alone, its value never on a command line, as the roles'
     /// passwords reach it: `\getenv` reads them there, and `--command` runs no `\getenv`. psql
     /// stops at the first error, and the test fails when it does.
     pub fn psql_script(&self, script: &str, env: &[(&str, &str)]) -> String {

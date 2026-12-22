@@ -4,8 +4,8 @@
 #   docker build --target ingest --tag barras-ingest .
 #
 # cargo-chef builds the dependencies in a layer of their own, which a change to the workspace's
-# code leaves cached; then the workspace builds on it. The context is what .dockerignore lets in:
-# the workspace, and from infra/ the RDS certificate bundle alone, which the runtime carries.
+# code leaves cached; then the workspace builds on it. The context is what .dockerignore lets in,
+# the workspace alone.
 
 # The builder: the Rust of rust-toolchain.toml on Debian 13 (trixie), pinned by the digest of the
 # tag's multi-platform index. To refresh it, or when rust-toolchain.toml moves to another
@@ -45,12 +45,6 @@ RUN cargo build --release --locked
 # refresh it, set the digest to the one
 # `docker buildx imagetools inspect gcr.io/distroless/cc-debian13:nonroot` prints first.
 FROM gcr.io/distroless/cc-debian13:nonroot@sha256:147226966a55b5d45e282d5c504872f2b0abcc2ef2a3a7eba44f8e175f872bdd AS runtime
-# The root certificates of Amazon RDS, from AWS's trust store, at the path that the deployed
-# database URLs name as their `sslrootcert`, so that each connection verifies RDS (BAR-12 spec
-# §3.6, §3.9). Owned by root, with the mode git gives it, 0644, so nonroot reads it and cannot
-# change it. No --chmod: BuildKit applies it to the folder it creates too, which then has no
-# execute bit, and nonroot could not reach the file.
-COPY infra/certs/rds-global-bundle.pem /etc/barras/rds-global-bundle.pem
 # The user `nonroot` of the image, by number, stated here so that no base image can change it.
 USER 65532:65532
 

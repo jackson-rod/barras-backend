@@ -1,0 +1,47 @@
+# Staging's front door (BAR-105 spec §3.5): it gets and renews the certificate of API_HOST by itself.
+{
+	# Every log but the site's own, below: a request that fails is logged here, whole unless filtered.
+	log {
+		output stderr
+		format filter {
+			request>uri delete
+			request>headers delete
+			resp_headers delete
+		}
+	}
+	servers {
+		# No HTTP/3: Caddy would offer it on 443 over UDP, which no one publishes.
+		protocols h1 h2
+		timeouts {
+			# A client slow to send a request's head is cut here: hyper's own limit is the binary's,
+			# and ADR-0029 and ADR-0031 left this one to the proxy.
+			read_header 10s
+		}
+	}
+}
+
+{$API_HOST} {
+	# The client's address, the method, the status and the duration. Never the URI, whose query
+	# string stays out of every log, nor a header (ADR-0015).
+	log {
+		output stdout
+		format filter {
+			request>uri delete
+			request>headers delete
+			resp_headers delete
+		}
+	}
+
+	# trusted_proxies stays unset, so Caddy replaces the X-Forwarded-For a client sends with the
+	# address it saw: one entry, which API_PROXY_HOPS=1 reads.
+	reverse_proxy api:8080 {
+		# A request that finds the API being replaced waits for the next one.
+		lb_try_duration 15s
+		# Reloading this file does not drop every websocket at once.
+		stream_close_delay 5m
+		transport http {
+			# Otherwise Caddy asks for gzip on behalf of a client that did not.
+			compression off
+		}
+	}
+}

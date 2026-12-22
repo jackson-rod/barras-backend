@@ -1,10 +1,11 @@
--- The database's roles (BAR-12 spec §3.6), made by the roles task as the RDS master, which owns
--- the database `barras` until this script hands it to barras_owner. Running it again changes
--- nothing but the passwords, which it sets to those of the secret each time, and the rights of
--- barras_api and barras_ingest on the tables the migrations have made since its last run.
+-- The database's roles (BAR-105 spec §3.7), made by each deploy as the superuser, which owns the
+-- database `barras` until this script hands it to barras_owner: once before the migrations and once
+-- after them. Running it again changes nothing but the passwords, which it sets to those of
+-- roles.env each time, and the rights of barras_api and barras_ingest on the tables the migrations
+-- have made since its last run.
 --
 --   barras_owner   owns the database, and so the schemas and tables the migrations create; only
---                  the deploy's migrate task logs in as it
+--                  the deploy's `migrate` logs in as it
 --   barras_api,    read and write the tables of those schemas through default privileges, and
 --   barras_ingest  own nothing; neither writes barras.instruments nor barras.instrument_aliases,
 --                  which both read; barras_api reads barras.quotes_latest and
@@ -20,7 +21,7 @@
 \getenv api_password BARRAS_API_PASSWORD
 \getenv ingest_password BARRAS_INGEST_PASSWORD
 
--- A password the task was not given stops the script, by its variable's name, before it changes
+-- A password the container was not given stops the script, by its variable's name, before it changes
 -- anything.
 \if :{?owner_password}
 \else
@@ -46,7 +47,7 @@ ALTER ROLE barras_owner LOGIN PASSWORD :'owner_password';
 ALTER ROLE barras_api LOGIN PASSWORD :'api_password';
 ALTER ROLE barras_ingest LOGIN PASSWORD :'ingest_password';
 
--- The master may act as barras_owner when it says so, which handing over the database needs, and
+-- The superuser may act as barras_owner when it says so, which handing over the database needs, and
 -- never holds its privileges otherwise.
 GRANT barras_owner TO CURRENT_USER WITH INHERIT FALSE, SET TRUE;
 ALTER DATABASE barras OWNER TO barras_owner;
@@ -66,7 +67,7 @@ REVOKE ALL ON SCHEMA public FROM PUBLIC;
 -- what the default privileges gave it on them (BAR-97 spec §3.11). Its deletion of a person still
 -- reaches both, since Postgres runs a cascade with the rights of the table's owner. The tables
 -- come with the migrations, which the first run of this script precedes: it runs again after them
--- (infra/README.md), and a run before them revokes nothing.
+-- (infra/staging/deploy.sh), and a run before them revokes nothing.
 SELECT format('REVOKE ALL ON TABLE barras.%I FROM barras_ingest', name)
 FROM unnest(ARRAY['refresh_tokens', 'passkeys']) AS name
 WHERE to_regclass(format('barras.%I', name)) IS NOT NULL

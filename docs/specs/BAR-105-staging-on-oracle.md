@@ -1,8 +1,8 @@
 # BAR-105: Staging on one machine at Oracle
 
-Date: 2026-12-21. Status: proposed.
+Date: 2026-12-21. Status: approved by the owner on 2026-12-22 (UTC), with every Call, the host `api.staging.<domain>` and Mailtrap for the email. The approval covers creating nothing at Oracle: question 2 of §9 stays open. The [plan](../plans/BAR-105-staging-on-one-machine.md) refines it.
 
-Ticket: BAR-105 (F-20), <https://trello.com/c/9J1LfAVQ>, part B of BAR-12. Design: [foundation design](2026-11-15-barras-foundation-design.md) §6.1; [BAR-12 spec](BAR-12-hosting-and-staging.md); [ADR-0052](../adr/0052-staging-on-one-machine.md), proposed with this spec.
+Ticket: BAR-105 (F-20), <https://trello.com/c/9J1LfAVQ>, part B of BAR-12. Design: [foundation design](2026-11-15-barras-foundation-design.md) §6.1; [BAR-12 spec](BAR-12-hosting-and-staging.md); [ADR-0052](../adr/0052-staging-on-one-machine.md), accepted with this spec.
 
 **Call** marks a decision of this spec that the owner has not confirmed one by one. Approving the spec accepts them.
 

@@ -1,0 +1,2 @@
+# Installed by infra/staging/setup.sh: the script checks its own argument.
+deploy ALL=(root) NOPASSWD: /usr/local/sbin/barras-deploy

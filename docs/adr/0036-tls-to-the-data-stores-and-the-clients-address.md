@@ -8,7 +8,7 @@ Date: 2026-12-12
 - ADR-0030 left TLS to the database to BAR-12: no TLS backend of sqlx was compiled, and the URL rule refused any query string, `sslmode` included. ADR-0032 left `rediss://` and a managed Valkey's password to it. ADR-0033 left the client's address behind a proxy, by which the limit on upgrades counts.
 - BAR-12 deploys staging: a managed Postgres and a managed Valkey, reached over a network, and the tasks of `barras-api` behind a load balancer, whose address every request would otherwise carry as its peer's (BAR-12 spec §3.4 to §3.7).
 - The owner approved the spec on 2026-12-12. Its **Calls** are accepted with it, and this record with them (spec §8). Two of the plan's refinements shape it: the test of TLS to Valkey runs the binary as a process, and the realtime adapter does not change (plan, refinements 2 and 4).
-- Hosting itself, the provider, the network, the servers' settings and the deploy, is ADR-0037's.
+- Hosting itself, the provider, the network, the servers' settings and the deploy, was ADR-0037's, and is ADR-0052's for staging.
 
 ## Decision
 
@@ -79,4 +79,4 @@ Date: 2026-12-12
 - The `image` job adds an arm64 build to every pull request. Nothing deploys its images yet.
 - Of what ADR-0030 left to BAR-12, the TLS backend and the URL rule are settled here. sqlx still answers a server that asks for a cleartext password: over verified TLS it crosses encrypted, and the deployed server's SCRAM is ADR-0037's. Which HTTP versions `barras-api` answers does not change.
 - ADR-0030, ADR-0032 and ADR-0033 keep their Decisions; each points here.
-- Pointer: ADR-0052, proposed, keeps the rule that a deployed server refuses plaintext for every server reached over a network, and leaves out one on the private Compose network of the same host.
+- Pointer: ADR-0052 takes the RDS certificate bundle out of the images, and `infra/certs/` with it. It keeps the rule that a deployed server refuses plaintext for every server reached over a network, and leaves out one on the private Compose network of the same host.
