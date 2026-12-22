@@ -8,7 +8,6 @@ use std::sync::Mutex;
 use barras_markets::domain::bar_coverage::BarPage;
 use barras_markets::domain::instrument::Instrument;
 use barras_markets::domain::instrument_class::InstrumentClass::Crypto;
-use barras_markets::domain::market_quote::MarketQuote;
 use barras_markets::domain::ticker_entry::{TickerEntry, TickerTexts};
 use barras_markets::domain::trade::Trade;
 use barras_markets::ports::{SourceBars, SourceTicker, StreamedTrade};
@@ -33,6 +32,17 @@ struct TestClock(Instant);
 impl Clock for TestClock {
     fn now(&self) -> OffsetDateTime {
         START + self.0.elapsed()
+    }
+}
+
+/// A clock that breaks a second after the start: for the desk's first trade, since the minutes read
+/// it at the start and then after 10 seconds alone.
+struct BreakingClock(Instant);
+
+impl Clock for BreakingClock {
+    fn now(&self) -> OffsetDateTime {
+        assert!(self.0.elapsed() < seconds(1), "the clock breaks");
+        START
     }
 }
 
@@ -184,6 +194,16 @@ impl TradeStream for Playing {
 enum Broken {
     Hangs,
     Panics,
+    /// Never answers, and panics as its call is dropped.
+    PanicsOnceDropped,
+}
+
+struct PanicsOnDrop;
+
+impl Drop for PanicsOnDrop {
+    fn drop(&mut self) {
+        panic!("the adapter breaks as it is dropped");
+    }
 }
 
 impl Broken {
@@ -191,6 +211,10 @@ impl Broken {
         match self {
             Self::Hangs => pending().await,
             Self::Panics => panic!("the adapter breaks"),
+            Self::PanicsOnceDropped => {
+                let _breaks = PanicsOnDrop;
+                pending().await
+            }
         }
     }
 }
@@ -209,6 +233,17 @@ impl QuoteStore for Broken {
     }
 }
 
+/// A Postgres that takes a second to write.
+struct Slow(Arc<FakeQuotes>);
+
+#[async_trait]
+impl QuoteStore for Slow {
+    async fn save(&self, quotes: &[MarketQuote]) -> Result<(), MarketsError> {
+        sleep(seconds(1)).await;
+        self.0.save(quotes).await
+    }
+}
+
 /// A feed of Bitcoin and Ether on fakes. A test changes what it needs before it runs it.
 struct Fixture {
     bitcoin: Instrument,
@@ -218,6 +253,7 @@ struct Fixture {
     published: Arc<FakeQuotePublisher>,
     quotes: Arc<FakeQuotes>,
     bars: Arc<FakeBars>,
+    clock_breaks: bool,
 }
 
 fn fixture(connections: impl IntoIterator<Item = Vec<Step>>) -> Fixture {
@@ -239,6 +275,7 @@ fn fixture(connections: impl IntoIterator<Item = Vec<Step>>) -> Fixture {
         published: Arc::default(),
         quotes: Arc::default(),
         bars: Arc::default(),
+        clock_breaks: false,
     }
 }
 
@@ -260,9 +297,15 @@ impl Fixture {
     ) -> Built {
         let blank = fixture([]).source;
         let source = Arc::new(std::mem::replace(&mut self.source, blank));
+        let start = source.clock.0;
+        let clock: Arc<dyn Clock> = if self.clock_breaks {
+            Arc::new(BreakingClock(start))
+        } else {
+            Arc::new(TestClock(start))
+        };
         let ports = FeedPorts {
             instruments: self.instruments.clone(),
-            clock: Arc::new(TestClock(source.clock.0)),
+            clock,
             source: source.clone(),
             publisher,
             quotes,
@@ -393,7 +436,8 @@ async fn a_ticker_that_fails_is_a_warning_and_the_next_read_30_seconds_later_men
     let (ran, _, lines) = logged(built.run_for(100)).await;
 
     ran.unwrap();
-    assert_eq!(fixture.prices(&fixture.bitcoin), ["200", "300"]);
+    // The second is the first again, a minute after the start.
+    assert_eq!(fixture.prices(&fixture.bitcoin), ["200", "200", "300"]);
     let warned = lines_of(&lines, "the ticker was not read");
     assert_eq!(warned.len(), 2, "{lines:?}");
     for line in warned {
@@ -491,6 +535,57 @@ async fn a_publish_that_fails_is_said_once_a_minute_and_stops_no_write() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_publish_that_fails_is_tried_again_a_second_later_unless_a_newer_quote_came() {
+    let mut fixture = fixture([vec![Step::Wait(2), Step::Trade("201")]]);
+    let built = fixture.build();
+    let published = fixture.published.clone();
+    published.outage.set(true);
+
+    let meanwhile = async {
+        sleep(Duration::from_millis(3_500)).await;
+        published.outage.set(false);
+        // Less than two pauses, and long before the quotes are published again.
+        sleep(Duration::from_millis(1_900)).await;
+    };
+    let started = Instant::now();
+    built.run_during(meanwhile).await.unwrap();
+
+    assert_eq!(fixture.prices(&fixture.bitcoin), ["201"]);
+    assert_eq!(fixture.prices(&fixture.ether), ["50"]);
+    assert!(started.elapsed() < Duration::from_millis(5_500));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_run_cancelled_between_two_tries_to_publish_waits_for_neither() {
+    let mut fixture = fixture([]);
+    fixture.published.outage.set(true);
+    let built = fixture.build();
+    let started = Instant::now();
+
+    built
+        .run_during(sleep(Duration::from_millis(1_500)))
+        .await
+        .unwrap();
+
+    assert!(started.elapsed() < Duration::from_millis(1_600));
+    assert!(built.no_task_is_left().await);
+}
+
+#[tokio::test(start_paused = true)]
+async fn every_quote_is_published_again_each_minute_as_it_was_last() {
+    let mut fixture = fixture([vec![Step::Wait(70), Step::Trade("201")]]);
+
+    fixture.build().run_for(130).await.unwrap();
+
+    // At the start, at 60 seconds, at the trade and at 120.
+    assert_eq!(
+        fixture.prices(&fixture.bitcoin),
+        ["200", "200", "201", "201"]
+    );
+    assert_eq!(fixture.prices(&fixture.ether), ["50", "50", "50"]);
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_write_that_fails_keeps_its_quotes_unless_a_newer_one_came() {
     let mut fixture = fixture([vec![Step::Wait(7), Step::Trade("201")]]);
     let built = fixture.build();
@@ -564,8 +659,39 @@ async fn a_cancelled_run_writes_what_it_holds_the_quotes_of_an_open_window_too()
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_task_that_panics_as_the_run_is_cancelled_fails_it_once_the_quotes_are_written() {
+    let mut fixture = fixture([]);
+    // The last write is still going when the publisher breaks.
+    let quotes = Arc::new(Slow(fixture.quotes.clone()));
+    let built = fixture.build_with(Arc::new(Broken::PanicsOnceDropped), quotes);
+
+    let error = built.run_for(1).await.unwrap_err();
+
+    assert_eq!(error.code(), "MARKET_FEED_FAILED");
+    assert_eq!(fixture.stored(&fixture.bitcoin).unwrap(), "200");
+    assert_eq!(fixture.stored(&fixture.ether).unwrap(), "50");
+    assert!(built.no_task_is_left().await);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_task_that_ends_by_itself_fails_the_run_and_ends_the_others() {
+    let mut tasks = JoinSet::new();
+    let (held, mut dropped) = mpsc::channel::<()>(1);
+    tasks.spawn(async {});
+    tasks.spawn(async move {
+        let _held = held;
+        pending().await
+    });
+
+    let ended = join(tasks, &CancellationToken::new()).await;
+
+    assert_eq!(ended.unwrap_err().code(), "MARKET_FEED_FAILED");
+    assert!(dropped.recv().await.is_none());
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_task_that_panics_fails_the_run_and_leaves_no_other_running() {
-    let breaks: [(&str, Break); 5] = [
+    let breaks: [(&str, Break); 6] = [
         ("stream", |fixture| {
             fixture.source.connections = Mutex::new([Some(vec![Step::Panic])].into());
             fixture.build()
@@ -576,6 +702,12 @@ async fn a_task_that_panics_fails_the_run_and_leaves_no_other_running() {
         }),
         ("minutes", |fixture| {
             fixture.source.bars = Bars::Panic;
+            fixture.build()
+        }),
+        ("desk", |fixture| {
+            let steps = vec![Step::Wait(2), Step::Trade("201")];
+            fixture.source.connections = Mutex::new([Some(steps)].into());
+            fixture.clock_breaks = true;
             fixture.build()
         }),
         ("publisher", |fixture| {
@@ -680,8 +812,12 @@ async fn a_pair_missing_from_the_ticker_or_refused_is_logged_once_and_no_line_na
     let steps = vec![
         Step::Refused,
         Step::Refused,
-        // Read again, then refused again.
+        // Read again, then refused again: at once, and a minute after the first line.
         Step::Trade("201.75"),
+        Step::Refused,
+        Step::Trade("201.75"),
+        Step::Wait(60),
+        Step::Refused,
         Step::Refused,
     ];
     let mut fixture = fixture([steps]);
@@ -796,5 +932,7 @@ fn the_times_of_the_binary_are_the_plans() {
     assert_eq!(settings.between_writes, seconds(5));
     assert_eq!(settings.first_reconnection, seconds(1));
     assert_eq!(settings.longest_reconnection, seconds(30));
+    assert_eq!(settings.before_publishing_again, seconds(1));
+    assert_eq!(settings.between_republishes, seconds(60));
     assert_eq!(settings.between_publish_warnings, seconds(60));
 }

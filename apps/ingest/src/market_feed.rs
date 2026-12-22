@@ -1,6 +1,6 @@
 //! The feed `bitstamp_market` (BAR-34 plan R1 to R4, S5): each crypto's live quote, from Bitstamp's
-//! trades and its ticker, published to Valkey as it changes and written to Postgres every 5 seconds,
-//! and the bars of the minutes that closed.
+//! trades and its ticker, published to Valkey as it changes, and again each minute, and written to
+//! Postgres every 5 seconds, and the bars of the minutes that closed.
 //!
 //! A run is a task for each thing that waits, so that none waits on another's network: the stream,
 //! the ticker, the minutes, the desk, which holds the book, the publisher and the writer. The
@@ -26,16 +26,17 @@ use barras_markets::application::{
 use barras_markets::domain::bar_interval::BarInterval;
 use barras_markets::domain::errors::MarketsError;
 use barras_markets::domain::instrument::SourcedInstrument;
+use barras_markets::domain::market_quote::MarketQuote;
 use barras_markets::ports::{
     BarStore, InstrumentStore, MarketSource, QuotePublisher, QuoteStore, TradeStream,
 };
 use time::OffsetDateTime;
 use tokio::sync::mpsc;
-use tokio::task::JoinSet;
+use tokio::task::{JoinError, JoinSet};
 use tokio::time::{Instant, MissedTickBehavior, interval_at, sleep};
 use tokio_util::sync::CancellationToken;
 
-use crate::market_log::{LeftOut, NUMBER_REFUSED, PAIR_MISSING, warn_failed};
+use crate::market_log::{AtMostEvery, LeftOut, NUMBER_REFUSED, PAIR_MISSING, warn_failed};
 use desk::{Desk, StreamEvent};
 use waiting::WaitingQuotes;
 
@@ -75,6 +76,11 @@ pub struct FeedSettings {
     pub longest_reconnection: Duration,
     /// A connection that lived this long starts those waits over.
     pub healthy_connection: Duration,
+    /// The wait after a quote that was not published, before it or another is tried.
+    pub before_publishing_again: Duration,
+    /// From one time every quote is published again to the next: Valkey keeps nothing on disk, so
+    /// one that restarted lacks the quote of each pair that has not moved since.
+    pub between_republishes: Duration,
     /// The least time between two lines that say a quote was not published.
     pub between_publish_warnings: Duration,
 }
@@ -88,6 +94,8 @@ impl Default for FeedSettings {
             first_reconnection: Duration::from_secs(1),
             longest_reconnection: Duration::from_secs(30),
             healthy_connection: Duration::from_secs(60),
+            before_publishing_again: Duration::from_secs(1),
+            between_republishes: Duration::from_secs(60),
             between_publish_warnings: Duration::from_secs(60),
         }
     }
@@ -179,20 +187,24 @@ impl Run {
         } = self;
         let (events, stream_events) = mpsc::channel(EVENTS_WAITING);
         let (reads, ticker_reads) = mpsc::channel(1);
-        // Cancelled once the desk has handed over its last quotes, which the last write takes.
+        // Cancelled once the desk has ended, by a panic too: the last write takes the quotes it
+        // handed over.
         let last_write = CancellationToken::new();
+        let desk_ended = last_write.clone().drop_guard();
 
         let mut tasks = JoinSet::new();
-        let desk = tasks
-            .spawn(desk.run(stream_events, ticker_reads, cancel.clone()))
-            .id();
+        let desk = desk.run(stream_events, ticker_reads, cancel.clone());
+        tasks.spawn(async move {
+            let _desk_ended = desk_ended;
+            desk.await;
+        });
         tasks.spawn(write(
             SaveQuotes {
                 quotes: ports.quotes,
             },
             to_write,
             settings.between_writes,
-            last_write.clone(),
+            last_write,
         ));
         let stream = follow_stream(
             Arc::clone(&ports.source),
@@ -219,24 +231,28 @@ impl Run {
         let publish = publish_quotes(publish, instruments, to_publish, settings);
         tasks.spawn(until(cancel.clone(), publish));
 
-        while let Some(ended) = tasks.join_next_with_id().await {
-            match ended {
-                Ok((task, ())) if cancel.is_cancelled() => {
-                    if task == desk {
-                        last_write.cancel();
-                    }
-                }
-                ended => {
-                    tasks.shutdown().await;
-                    return Err(match ended {
-                        Ok(_) => JobError::new(MARKET_FEED_FAILED),
-                        Err(panicked) => JobError::with_source(MARKET_FEED_FAILED, panicked),
-                    });
-                }
-            }
-        }
-        Ok(())
+        join(tasks, &cancel).await
     }
+}
+
+/// Waits for every task to end. One that ends before `cancel` ends the others and fails the run. One
+/// that panics after it fails the run too, but only once the others ended, so that the quotes are
+/// still written.
+async fn join(mut tasks: JoinSet<()>, cancel: &CancellationToken) -> Result<(), JobError> {
+    let mut panicked = None;
+    while let Some(ended) = tasks.join_next().await {
+        let ended = ended.err();
+        if !cancel.is_cancelled() {
+            tasks.shutdown().await;
+            return Err(ended.map_or_else(|| JobError::new(MARKET_FEED_FAILED), run_failed));
+        }
+        panicked = panicked.or(ended);
+    }
+    panicked.map_or(Ok(()), |error| Err(run_failed(error)))
+}
+
+fn run_failed(panicked: JoinError) -> JobError {
+    JobError::with_source(MARKET_FEED_FAILED, panicked)
 }
 
 /// Runs `task` until it ends or `cancel` is cancelled, which drops it at its next await.
@@ -415,8 +431,9 @@ fn next_minute_read(
     due
 }
 
-/// Publishes each quote as it comes. One that fails is let go, since the instrument's next takes its
-/// place, and said at most once in a while: a Valkey that is down fails them all.
+/// Publishes each quote as it comes, and every one again once in a while. One that fails waits again,
+/// unless a newer one came, and the next try comes after a pause; it is said at most once in a
+/// while, since a Valkey that is down fails them all.
 async fn publish_quotes(
     publish: PublishQuote,
     instruments: Arc<[SourcedInstrument]>,
@@ -425,16 +442,28 @@ async fn publish_quotes(
 ) {
     let instruments: HashMap<InstrumentId, &SourcedInstrument> =
         instruments.iter().map(|one| (one.id, one)).collect();
-    let mut warned: Option<Instant> = None;
+    let mut warnings = AtMostEvery::new(settings.between_publish_warnings);
+    let mut published: HashMap<InstrumentId, MarketQuote> = HashMap::new();
+    let period = settings.between_republishes;
+    let mut again = interval_at(Instant::now() + period, period);
+    again.set_missed_tick_behavior(MissedTickBehavior::Delay);
     loop {
-        let quote = waiting.next().await;
+        let quote = tokio::select! {
+            biased;
+            _ = again.tick() => {
+                waiting.put_back(published.values().copied().collect());
+                continue;
+            }
+            quote = waiting.next() => quote,
+        };
         let Some(instrument) = instruments.get(&quote.instrument) else {
             continue;
         };
-        if let Err(error) = publish.execute(instrument, &quote).await
-            && warned.is_none_or(|at| at.elapsed() >= settings.between_publish_warnings)
-        {
-            warned = Some(Instant::now());
+        let Err(error) = publish.execute(instrument, &quote).await else {
+            published.insert(quote.instrument, quote);
+            continue;
+        };
+        if warnings.allows() {
             tracing::warn!(
                 symbol = instrument.symbol.as_str(),
                 code = error.code(),
@@ -442,6 +471,8 @@ async fn publish_quotes(
                 "a quote was not published"
             );
         }
+        waiting.put_back(vec![quote]);
+        sleep(settings.before_publishing_again).await;
     }
 }
 
