@@ -107,7 +107,10 @@ It adds:
 
 **R6. Gaps and the first fill.** The job `market_bars` also mends what is missing, each pair and interval at a time:
 
-- **Forward.** When the newest stored bar is older than its interval allows, the job reads back from now, by pages of 1,000 with `end`. It stops at the newest stored bar, at 30 days back for the minutes (spec line 134), or at an empty page. In the spike, a `start` far back answered an empty list, so the job pages with `end` alone.
+- **Forward.** The job reads from the newest stored bar up to now, by pages of 1,000 with `end`, the oldest page first, so that a run cut by its deadline leaves a gap the next one still sees. It never reads past what an interval keeps: 30 days back for the minutes (spec line 134). In the spike, a `start` far back answered an empty list, so the job pages with `end` alone.
+- **Holes.** After an outage the feed writes the last 3 minutes before the job runs, so the newest bar alone would hide the gap. So the job starts from the last bar before the oldest recent hole, when there is one.
+  - A hole is two neighbouring bars more than one interval apart. REST writes a flat bar for a minute with no trade (R4), so a quiet pair has none.
+  - It is recent when the bar that ends it started within the last 2 days, or 7 for the bars of a day. The job has that long to mend it. A hole the source has too is then left alone, rather than read again every hour for ever.
 - **Backward.** An instrument with fewer than 1,000 bars of an interval gets the bars before its oldest, by the same pages, up to 1,000 bars, or until a page is empty, which means the pair was not yet listed.
 - **Days.** Days are read as hours, by pages of 960 hours, 40 Bogotá days, each page ending on the last hour of a Bogotá day. So no day is split between two pages, and only the days are written. A day is built from the hours the source has for it: the day of a pair's listing has fewer.
 - **A pair the source no longer knows** answers 404. It logs a `warn` with `MARKET_PAIR_MISSING`, and the job goes on: one delisted pair never fails the run.
@@ -116,7 +119,7 @@ It adds:
   - first every pair's minutes and hours, 80 requests, so that every chart has its day and its week; then the days;
   - the job paces them at 4 a second at most. With Bitstamp's answer of about half a second, the fill takes about 10 minutes, which is the deadline;
   - so the first run may end `JOB_TIMED_OUT`. It then keeps what it wrote, and its retry goes on from there (ADR-0035).
-- One query reads, for every instrument and interval, how many bars there are, and the oldest and the newest.
+- One query reads, for every instrument and interval, how many bars there are, counted up to 1,000 since no decision needs more, the oldest, and the newest before a recent hole. It runs before the run writes anything, so that what the run writes hides no gap.
 
 **R7. TLS 1.2, as ADR-0048 says.**
 
@@ -252,7 +255,7 @@ It adds:
 - `QuoteStore`: `save(quotes)`, one call for the quotes that changed. BAR-36 adds its reads.
 - `BarStore` has four calls:
   - `save(bars)`;
-  - `coverage(instruments)`, the count, oldest and newest of each instrument and interval, in one query;
+  - `coverage(instruments)`, of each instrument and interval, the count up to 1,000, the oldest, and the newest before a recent hole (R6), in one query;
   - `prune(instrument, interval, before)`;
   - `hours(instrument, from, to)`, for the days that R5 builds again.
 - `MarketSource`, the source's REST API and its stream:
@@ -298,7 +301,7 @@ Each is tested with fake ports.
 
 **S6. The job `market_bars`**: `Every(1h)`, with `RetryPolicy::STANDARD` and `STANDARD_DEADLINE` (§3.16, line 290).
 
-- Each run does three things:
+- Each run reads the coverage first (R6), then does three things:
   1. It writes the last 3 hours and the last 2 Bogotá days of each pair (R5).
   2. It mends the gaps (R6): first the minutes and the hours of every pair, in the order of their symbols, then the days of every pair.
   3. A run that its deadline cuts keeps what it wrote, and the next one goes on.
