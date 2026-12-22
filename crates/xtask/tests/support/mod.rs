@@ -3,6 +3,7 @@
 #![allow(dead_code)] // each test crate that declares this module uses a part of it
 
 use std::fs;
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -85,6 +86,46 @@ impl Repo {
     /// A path in the temporary folder, outside the repository.
     pub fn outside(&self, name: &str) -> PathBuf {
         self.root.path().join(name)
+    }
+
+    /// A path in the repository.
+    pub fn path(&self, name: &str) -> PathBuf {
+        self.root.path().join("repo").join(name)
+    }
+
+    /// Copies a file of this workspace to the same place in the repository, its mode included.
+    pub fn copy_from_workspace(&self, file: &str) {
+        let workspace = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let copy = self.path(file);
+        fs::create_dir_all(copy.parent().unwrap()).unwrap();
+        fs::copy(workspace.join(file), copy).unwrap();
+    }
+
+    /// Puts a bash script of this body before every other `name` on the `PATH` of `script`.
+    pub fn stand_in(&self, name: &str, body: &str) {
+        let folder = self.outside("bin");
+        fs::create_dir_all(&folder).unwrap();
+        let file = folder.join(name);
+        fs::write(&file, format!("#!/usr/bin/env bash\n{body}\n")).unwrap();
+        fs::set_permissions(&file, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+
+    /// Runs a script of the repository with `args`: its exit code and its standard error.
+    pub fn script(&self, script: &str, args: &[&str]) -> (Option<i32>, String) {
+        let mut path = self.outside("bin").into_os_string();
+        path.push(":");
+        // The one cargo ran with: the repository reads no variable at run time (ADR-0016).
+        path.push(env!("PATH"));
+        let output = self
+            .command(&self.path(script))
+            .args(args)
+            .env("PATH", path)
+            .output()
+            .unwrap();
+        (
+            output.status.code(),
+            String::from_utf8_lossy(&output.stderr).into_owned(),
+        )
     }
 
     fn command(&self, program: &Path) -> Command {

@@ -246,18 +246,7 @@ hakari-check:
 infra-check:
     #!/usr/bin/env bash
     set -euo pipefail
-    found=0
-    # git grep reads the files git tracks or would track, so it skips what .gitignore keeps out: the
-    # .terraform/ folders of an owner's init, whose provider binaries hold the word, and local state.
-    git grep -n --untracked cluster_name -- infra || found=$?
-    case "$found" in
-        0)
-            echo "infra/ names the setting that marks the local Postgres: a deployed server must never carry it" >&2
-            exit 1
-            ;;
-        1) ;;
-        *) exit "$found" ;;
-    esac
+    infra/check.sh
     tofu fmt -check -recursive infra
     export TF_IN_AUTOMATION=1
     export TF_PLUGIN_CACHE_DIR="{{justfile_directory()}}/target/tofu/plugin-cache"
