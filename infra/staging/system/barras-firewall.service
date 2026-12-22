@@ -1,0 +1,20 @@
+[Unit]
+Description=Keep the containers from the provider's link-local services
+# With Docker, and again whenever it restarts: the chain is Docker's, which leaves it to the owner.
+After=docker.service
+Requires=docker.service
+PartOf=docker.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+# At Oracle, 169.254.0.0/16 holds the machine's metadata and its boot volume. The image's own rules
+# guard them from the host's users, not from a container, whose traffic is forwarded. Names alone are
+# asked there.
+ExecStart=/usr/sbin/iptables --wait --flush DOCKER-USER
+ExecStart=/usr/sbin/iptables --wait --append DOCKER-USER --destination 169.254.169.254 --protocol udp --dport 53 --jump RETURN
+ExecStart=/usr/sbin/iptables --wait --append DOCKER-USER --destination 169.254.169.254 --protocol tcp --dport 53 --jump RETURN
+ExecStart=/usr/sbin/iptables --wait --append DOCKER-USER --destination 169.254.0.0/16 --jump DROP
+
+[Install]
+WantedBy=docker.service

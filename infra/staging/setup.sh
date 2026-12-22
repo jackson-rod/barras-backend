@@ -5,8 +5,9 @@
 #
 #   sudo infra/staging/setup.sh <the API's host> <the registry and its owner> <file of the deploy key>
 #
-# It leaves the firewall alone. Oracle's images bring rules that let in SSH, refuse the rest and guard
-# the boot volume; Docker puts those of a published port ahead of them (BAR-105 plan S5).
+# It leaves the firewall's own rules alone. Oracle's images bring some that let in SSH, refuse the rest
+# and guard the boot volume; Docker puts those of a published port ahead of them. It adds only what
+# keeps the containers from the provider's link-local services (BAR-105 plan S5).
 set -euo pipefail
 
 fail() {
@@ -35,11 +36,15 @@ origin="$(git -c safe.directory='*' -C "$here" remote get-url origin)"
 
 export DEBIAN_FRONTEND=noninteractive
 apt-get update --quiet
-apt-get install --yes --quiet ca-certificates curl git unattended-upgrades
+apt-get install --yes --quiet ca-certificates curl git gnupg iptables unattended-upgrades
 install -d -m 0755 /etc/apt/keyrings
 curl --fail --silent --show-error --location --proto '=https' \
-    --output /etc/apt/keyrings/docker.asc https://download.docker.com/linux/ubuntu/gpg
-chmod 0644 /etc/apt/keyrings/docker.asc
+    --output /etc/apt/keyrings/docker.asc.new https://download.docker.com/linux/ubuntu/gpg
+# The one key Docker's install guide names: its packages run as root.
+fingerprints="$(gpg --show-keys --with-colons /etc/apt/keyrings/docker.asc.new | awk -F: '$1 == "pub" { want = 1 } $1 == "fpr" && want { print $10; want = 0 }')"
+[ "$fingerprints" = 9DC858229FC7DD38854AE2D88D81803C0EBFCD88 ] || fail "Docker's apt key is not the one this script knows"
+install -m 0644 /etc/apt/keyrings/docker.asc.new /etc/apt/keyrings/docker.asc
+rm /etc/apt/keyrings/docker.asc.new
 cat >/etc/apt/sources.list.d/docker.sources <<EOF
 Types: deb
 URIs: https://download.docker.com/linux/ubuntu
@@ -67,9 +72,11 @@ fi
 git -C /var/lib/barras/repository remote set-url origin "$origin"
 install -m 0755 "$here/deploy.sh" /usr/local/sbin/barras-deploy
 install -m 0755 "$here/backup.sh" /usr/local/sbin/barras-backup
-install -m 0644 "$here/system/barras-backup.service" "$here/system/barras-backup.timer" /etc/systemd/system/
+install -m 0644 "$here/system/barras-backup.service" "$here/system/barras-backup.timer" "$here/system/barras-firewall.service" /etc/systemd/system/
 systemctl daemon-reload
 systemctl enable --now barras-backup.timer
+systemctl enable barras-firewall.service
+systemctl restart barras-firewall.service
 
 id deploy >/dev/null 2>&1 || useradd --create-home --shell /bin/sh deploy
 passwd --lock deploy >/dev/null

@@ -7,6 +7,8 @@
 # It runs as root on input from the network: everything it is asked is in that one argument, matched
 # whole before anything else happens.
 set -euo pipefail
+# sshd and sudo let a client choose the locale, on which the ranges of a pattern depend.
+export LC_ALL=C
 
 # sudo hands on neither variable, so on the machine these are always the defaults; a test sets them.
 export BARRAS_ETC="${BARRAS_ETC:-/etc/barras}"

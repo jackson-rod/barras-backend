@@ -46,13 +46,16 @@ It adds no migration, no route and no dependency, and changes no production code
 - `BARRAS_ETC` names their folder, `/etc/barras` unless set, so that the file runs on a developer machine too.
 - `API_HOST`, `IMAGES` (the registry and its owner), `API_SHA` and `INGEST_SHA` are required variables: none has a default, and the repository names no account.
 - `api`, `ingest` and `migrate` run with a read-only file system, no capability and no way to gain one.
-- `data` is not an internal network, since `ingest` calls its sources from it.
+- `data` is an internal network, so `postgres` and `valkey` cannot reach the internet; `ingest` calls its sources by a third one, `egress`, and `api` by `edge`.
+- `caddy` has a read-only file system too, and only the capability to bind its ports.
 
 **S3. Memory limits**, of 12 GB: `postgres` 3 GB, `api` 1 GB, `ingest` 512 MB, `valkey` 512 MB, with its own `maxmemory` at 384 MB and no eviction, so that it refuses a write rather than being killed, and `caddy` 256 MB. The rest is the system's and its cache. `postgres` gets 256 MB of shared memory, since Docker's 64 MB is too little for a parallel query.
 
 **S4. Images kept**: the one each service runs and the one before. A rollback further back pulls again, since the registry keeps them all.
 
-**S5. The firewall of Oracle's Ubuntu images.** They come with rules of their own, which let in port 22, refuse the rest, and guard the boot volume's network. The setup script neither removes nor adds to them, and installs no other firewall: Docker puts the rules of a published port ahead of them. This cannot be tried without the machine: items 2, 9 and 10 of §7 prove it, item 10 because a restart loads both sets of rules again. If Caddy has to move to the host's network (spec §3.5), 80 and 443 need a rule there, and the guide says which.
+**S5. The firewall of Oracle's Ubuntu images.** They come with rules of their own, which let in port 22, refuse the rest, and guard the boot volume's network. The setup script leaves them as they are, and installs no other firewall: Docker puts the rules of a published port ahead of them. This cannot be tried without the machine: items 2, 9 and 10 of §7 prove it, item 10 because a restart loads both sets of rules again. If Caddy has to move to the host's network (spec §3.5), 80 and 443 need a rule there, and the guide says which.
+
+At Oracle, the link-local range `169.254.0.0/16` holds the machine's metadata and can hold its boot volume, and those rules guard them from the host's users, not from a container. So `barras-firewall.service` drops the containers' traffic to it, name resolution aside, in the chain Docker leaves to the owner. The guide checks it from a container.
 
 **S6. SSH.** The user `deploy` has no password. A `Match User deploy` block of a file in `/etc/ssh/sshd_config.d/` names its key file, owned by root, and forces its one command, with no terminal and no forwarding. That command is `sudo` on `/usr/local/sbin/barras-deploy`, the only thing its rule in `sudoers` allows, with what the client asked for as one quoted argument. Root logins and passwords are off for everyone.
 
@@ -134,6 +137,7 @@ Task 4, on 2026-12-22, on a developer's machine with arm64 images, a registry of
 - A dump restored into an empty database, with its rows, its history of migrations and its rights.
 - On Ubuntu 24.04, in a container, the deploy key ran its one command as root, with whatever was asked as one argument; `sftp`, forwarding and any other `sudo` were refused.
 - The review found what macOS hides: on Linux, Valkey's own user could not read its ACL file, and Caddy logged a failed request whole. Both are fixed, the first tried on a Linux file system.
+- After the security audit's fixes, the stack was brought up again from nothing: the health `ok`, the websocket as before, both rates stored by `ingest` through its own way out, and none for `postgres`.
 - Caddy offered HTTP/3, on a port no one publishes: the Caddyfile now keeps to HTTP/1.1 and HTTP/2.
 
 Not tried there: a restart of Docker, which would have stopped the other containers of that machine, so item 10 of §7 is its only proof; and `setup.sh` whole, which needs a real machine.

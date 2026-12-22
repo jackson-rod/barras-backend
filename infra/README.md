@@ -24,7 +24,7 @@ In Oracle's console, in the home region, Bogotá. Stay inside Always Free: **nev
 
 1. A virtual network, with the wizard that gives it internet access.
 2. In the security list of its public subnet, ingress from `0.0.0.0/0` over TCP to 22, 80 and 443, and nothing else.
-3. An instance `VM.Standard.A1.Flex`, 2 OCPU and 12 GB, with Canonical Ubuntu 24.04 for arm64, a boot volume of 100 GB, in that subnet, with your own SSH key and no public address yet.
+3. An instance `VM.Standard.A1.Flex`, 2 OCPU and 12 GB, with Canonical Ubuntu 24.04 for arm64, a boot volume of 100 GB, in that subnet, with your own SSH key and no public address yet. Among its advanced options, require an authorization header for the metadata service (IMDSv2 alone).
 4. A **reserved** public IPv4 address, assigned to the instance's private one. An ephemeral address is lost with its machine.
 
 "Out of capacity" is Oracle's answer when it has no free machine: try again on other days. After 7 days, see "Move to another provider".
@@ -86,6 +86,7 @@ sudo journalctl CONTAINER_NAME=barras-staging-ingest-1 | grep 'a run succeeded'
 sudo journalctl CONTAINER_NAME=barras-staging-caddy-1 -n 5              # remote_ip is your own address
 curl https://www.bitstamp.net/api/v2/ticker/btcusd/                     # from the machine
 ssh -i barras-deploy deploy@<address> id                                # refused, exit 2
+sudo docker run --rm --network barras-staging_egress busybox sh -c 'nc -w 3 169.254.169.254 80 </dev/null && echo OPEN; nc -w 3 169.254.0.2 3260 </dev/null && echo OPEN; nslookup www.bitstamp.net'   # never OPEN, and the name resolves
 sudo reboot                                                             # then the health again, with no hands
 ```
 
