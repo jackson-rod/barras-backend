@@ -64,6 +64,9 @@ barras-testkit = { path = "crates/testkit" }
 # `API_HMAC_KEY` and `API_RETENTION_KEY`, and the refresh tokens in base64url.
 base64 = { version = "0.22.1", default-features = false, features = ["alloc"] }
 cargo_metadata = "0.23.1"
+# The benchmarks of the hot paths (ADR-0014), run by `cargo bench`: no plots, and no threads of its
+# own (BAR-34 plan S12).
+criterion = { version = "0.8.2", default-features = false, features = ["cargo_bench_support"] }
 form_urlencoded = { version = "1.2.2", default-features = false }
 futures-util = { version = "0.3.34", default-features = false }
 garde = { version = "0.23.0", default-features = false }

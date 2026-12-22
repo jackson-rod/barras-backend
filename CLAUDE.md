@@ -29,7 +29,7 @@ Valkey 9, the BSD-licensed fork of Redis, takes the place of Redis 8, which the 
 - Server time: `GET /api/v1/dashboard` p95 ≤ 80 ms and p99 ≤ 200 ms; any other read p95 ≤ 150 ms; any write p95 ≤ 200 ms.
 - Response body ≤ 64 KB compressed. Tick from source to phone p95 ≤ 1 s.
 - Feedback loop: incremental `cargo check` after a one-line change in a module ≤ 5 s; `just test` ≤ 30 s; `just verify` and CI ≤ 10 min.
-- Release builds use thin LTO and one codegen unit (`[profile.release]` in `Cargo.toml`). A hot path has a criterion benchmark.
+- Release builds use thin LTO and one codegen unit (`[profile.release]` in `Cargo.toml`). A hot path has a criterion benchmark, in its crate's `benches/`, which `cargo bench -p <crate> --bench <name>` runs and no check does: `trade_frames` of the providers adapter reads 1,000 of Bitstamp's trades (BAR-34 plan R13).
 
 **Never ship** what makes Barras a failure even if it works (spec §2):
 
