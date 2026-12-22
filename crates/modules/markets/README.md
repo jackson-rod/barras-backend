@@ -65,13 +65,33 @@ names on which the two agree; its `Outage`; and `sample`, an instrument under a 
 - `instrument::page_of`: the page that a store's read makes, with the cursor of the next when one
   instrument more was read.
 
+The quotes and the bars (BAR-34 plan S2), all pure, none of them reading a clock:
+
+- `MarketNumber`: a volume or a figure of 24 hours, 0 or more, under 10^18, with at most 18
+  decimals and 28 significant digits; and `MarketPrice`, the same over 0 (R12).
+- `MarketChange`: a signed percent, always at 2 places, a tie rounded away from zero (R2).
+- `MarketQuote`: an instrument's price, its change, high, low and two volumes over 24 hours, and
+  its time. It names its instrument by id alone. `MarketQuote::quote_volume` is the volume times its
+  average price, through the kernel's `round_money`.
+- `Trade` and `TickerEntry`: what the source says, read from its texts.
+- `QuoteBook`: a feed run's quotes. It takes a trade or a ticker's entry, and answers the quote only
+  when a figure other than its time changed. The price is the last trade of the current connection,
+  else the ticker's; the trades since the ticker's read widen its high and low (R2, R3).
+- `Throttle`: at most one quote of an instrument every 250 ms, the newest (R11).
+- `BarInterval`: `1m`, `1h` and `1d`, with how long each is kept; and `Bar`, whose open and close
+  are between its low and its high.
+- `bogota_days`: the bars of Bogotá's days, built from hours (R5).
+- `BarCoverage`: from the count, the oldest and the newest of the stored bars, the pages of the
+  source that bring the missing ones (R6).
+
 ## Errors
 
-`MarketsError`, in `src/domain/errors.rs`: `INSTRUMENT_NOT_FOUND`, and the store's,
-`MARKETS_UNAVAILABLE`.
+`MarketsError`, in `src/domain/errors.rs`: `INSTRUMENT_NOT_FOUND`; the store's,
+`MARKETS_UNAVAILABLE`; and the source's, `MARKET_SOURCE_FAILED`, which no route returns.
 
 A domain type's constructor returns its own error, with no code, naming the rule broken and never
-the input: `Symbol`'s is `SymbolError`, and `SearchText`'s `SearchTextError`.
+the input: `Symbol`'s is `SymbolError`, `SearchText`'s `SearchTextError`, a number's
+`MarketNumberError`, `Bar`'s `BarError` and `BarInterval`'s `BarIntervalError`.
 
 ## Tables
 
