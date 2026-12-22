@@ -9,9 +9,11 @@ The spec says what BAR-34 builds, the second ticket of stage 5:
 - In `barras-ingest`, the feed of crypto prices and the jobs of its bars (§3.5, §3.6, §3.16), with Valkey and its probe (§3.14).
 - The stream of the providers' template, the testkit's `RecordedStream` and TLS 1.2 (§3.15; ADR-0048).
 - The tick's quote, documented as `MarketQuote` in `x-realtime` (§3.7, §3.22).
-- The variables of §5 that these read, the changes to staging (§3.14), and the tests of §6 that touch them.
+- The variables of §5 that these read, and the tests of §6 that touch them.
 
-The spec wrote the feed for Binance. ADR-0051 put Bitstamp in its place, and the spec's dated note (line 58) leaves the rewrite of those sections to this plan, after a spike. The spike ran on 2026-12-21, from Bogotá, outside the repository, against Bitstamp's websocket and REST API. Its findings are the refinements below, and task 1 rewrites the spec to follow them.
+The spec wrote the feed for Binance. ADR-0051 put Bitstamp in its place, and the spec left the rewrite of those sections to this plan, after a spike. The spike ran on 2026-12-21, from a home connection in Bogotá, outside the repository, against Bitstamp's websocket and REST API, on the 50 pairs most traded there. Its findings are the refinements below, and task 1 rewrites the spec to follow them.
+
+The catalog that merged lists 40 of those pairs, without the tokens of a meme or of politics (BAR-33 plan R1). So a figure the spike measured is of 50 pairs, and a load this plan computes is of 40. The code holds to the catalog's cap, 50.
 
 Left to later tickets:
 
@@ -40,10 +42,10 @@ It adds:
 
 ## How the work runs
 
-- **One pull request**, `feat/BAR-34-live-quotes-and-bars`. While PR #40 (BAR-33) is open, it starts from that branch at `9425426`, since ADR-0051 and the corrected spec exist only there. After #40's squash merge, it moves to `develop` with `git rebase --onto origin/develop 9425426`.
+- **One pull request**, `feat/BAR-34-live-quotes-and-bars`, from `develop` with the catalog (#40) and BAR-105's spec (#41) in it. It needs no ADR of its own; the next free number is 0053.
 - **One task at a time, test first** (`ub-mode`). Errors are asserted by `code`, never by message (ADR-0017).
 - **Every commit compiles and passes the hooks.** A query's `.sqlx/` file is committed with it (`just db-prepare`), a change of the document with `openapi.json` (`just openapi`), and a change of dependencies or features with what `just hakari` writes.
-- **The feed waits for the check from AWS** (R9). The tables, the domain, the stream, the providers and ingest's Valkey come first, and need nothing from it.
+- **Nothing waits for staging** (R9): no code depends on where the feed will run.
 - **Docs move with the code**: the markets README with each port, and `CLAUDE.md`, the schema and the glossary with the change they describe.
 - **The card** is in `EN PROCESO`. It goes to `EN PRUEBA` when the branch is pushed (ADR-0025). The card's text predates the spec: it names Binance, Buda, partitions and Redis. The spec and ADR-0051 are newer and win.
 
@@ -87,14 +89,14 @@ It adds:
   - a minute with no trade, which REST writes as a flat bar of volume 0;
   - a trade that arrives after its minute has closed.
 - So every minute, 10 seconds after a minute closes, the feed's run asks REST for each pair's last 3 closed minutes: `step=60&limit=3&exclude_current_candle=true`. In the spike, a closed minute was missing 1.5 seconds after its close, and present from 4 seconds after it.
-- That is 50 requests a minute. Bitstamp allows 400 a second and 10,000 in 10 minutes.
+- That is 40 requests a minute. Bitstamp allows 400 a second and 10,000 in 10 minutes.
 - Each bar has one writer, and one shape. The 3 minutes heal a request that failed.
 - The chart's newest minute is at most about 70 seconds old. The live price is the tick.
 
 **R5. The hour and the Bogotá day come from REST's hours.**
 
 - Bitstamp's REST takes no time zone. Its `86400` bars start at midnight UTC, five hours before Bogotá's midnight.
-- Each run of the job `market_bars` reads each pair's last 50 hours, the current hour included: `step=3600&limit=50`. That is 50 requests.
+- Each run of the job `market_bars` reads each pair's last 50 hours, the current hour included: `step=3600&limit=50`. That is 40 requests.
 - It writes the last 3 hours of each pair. So an hour read just as it closed is written again, whole, by the next run.
 - It builds each pair's last 2 Bogotá days from those hours:
   - the open of the first hour, and the close of the last;
@@ -109,11 +111,11 @@ It adds:
 - **Backward.** An instrument with fewer than 1,000 bars of an interval gets the bars before its oldest, by the same pages, up to 1,000 bars, or until a page is empty, which means the pair was not yet listed.
 - **Days.** Days are read as hours, by pages of 960 hours, 40 Bogotá days, each page ending on the last hour of a Bogotá day. So no day is split between two pages, and only the days are written. A day is built from the hours the source has for it: the day of a pair's listing has fewer.
 - **A pair the source no longer knows** answers 404. It logs a `warn` with `MARKET_PAIR_MISSING`, and the job goes on: one delisted pair never fails the run.
-- **The first fill of the 50 pairs** is about 1,350 requests:
+- **The first fill of the 40 pairs** is about 1,080 requests:
   - per pair, 1 page of minutes, 1 page of hours, and 25 pages of hours for 1,000 days;
-  - first every pair's minutes and hours, 100 requests, so that every chart has its day and its week; then the days;
-  - the job paces them at 4 a second at most. With Bitstamp's answer of about half a second, the fill takes about 12 minutes, past the deadline of 10;
-  - so the first run is expected to end `JOB_TIMED_OUT`. It keeps what it wrote, and its retry goes on from there (ADR-0035).
+  - first every pair's minutes and hours, 80 requests, so that every chart has its day and its week; then the days;
+  - the job paces them at 4 a second at most. With Bitstamp's answer of about half a second, the fill takes about 10 minutes, which is the deadline;
+  - so the first run may end `JOB_TIMED_OUT`. It then keeps what it wrote, and its retry goes on from there (ADR-0035).
 - One query reads, for every instrument and interval, how many bars there are, and the oldest and the newest.
 
 **R7. TLS 1.2, as ADR-0048 says.**
@@ -139,16 +141,15 @@ It adds:
 - These end the connection like any failure, and the run connects again after its backoff:
   - a `bts:request_reconnect` event, which the spike never saw;
   - a close by the server.
-- A `bts:error` logs a `warn` with the code `MARKET_STREAM_ERROR`, and the connection stays. In the spike it answered a channel name in upper case, with an empty channel, so it does not say which subscription failed. Ending the connection would make one bad name a loop of reconnections for all 50 pairs. The ticker still moves every quote (R2). The provider subscribes only to pairs of lower-case letters and digits, the form of every pair the catalog lists (`migrations/20261221081033_list_bitstamp_cryptos.sql`), and leaves out any other with `MARKET_PAIR_MISSING`.
+- A `bts:error` logs a `warn` with the code `MARKET_STREAM_ERROR`, and the connection stays. In the spike it answered a channel name in upper case, with an empty channel, so it does not say which subscription failed. Ending the connection would make one bad name a loop of reconnections for every pair. The ticker still moves every quote (R2). The provider subscribes only to pairs of lower-case letters and digits, the form of every pair the catalog lists (`migrations/20261221081033_list_bitstamp_cryptos.sql`), and leaves out any other with `MARKET_PAIR_MISSING`.
 - A unit test of the frames and a recording that closes hold this rule. Bitstamp's websocket documentation could not be read: its page is closed to automated reading.
 
-**R9. The check from AWS comes first** (§10, line 533).
+**R9. The check of the source from staging comes with staging** (§10, line 533).
 
-- The spec asks for a check that the source answers from AWS, before any code of the feed. Binance refuses some regions. Nothing known says that Bitstamp does, but staging runs in us-east-1, and the spike ran from Bogotá.
-- The agent has no AWS account, so the owner runs the check from AWS CloudShell in us-east-1:
-  - a GET of `https://www.bitstamp.net/api/v2/ticker/btcusd/`, which must answer 200;
-  - a websocket upgrade to `https://ws.bitstamp.net/`, which must answer `101 Switching Protocols`.
-- Task 7, the feed, waits for it. If either answer is refused, the work stops, and the owner decides where the feed runs (§10).
+- The spec asked for a check from AWS before any code of the feed, since Binance refuses some regions. There is no AWS account, and staging moves to one machine (ADR-0052).
+- Nothing known says that Bitstamp refuses a region. It answered from a home connection, which says nothing about a cloud's address.
+- So the check runs from staging's machine once it exists, as one of the checks of BAR-105's spec. No task of this plan waits for it.
+- Should Bitstamp refuse that address, `INGEST_SOURCES` leaves it out there, and the owner decides where the feed runs. The code stays as it is.
 
 **R10. The variables.**
 
@@ -157,14 +158,14 @@ It adds:
 - `INGEST_SOURCES` already takes the whole set of §3.1 (line 77): `bitstamp`, `el_espectador` and `oecd`, or `none`.
   - A name has no effect until its ticket gives it a feed or a job.
   - `.env.example` holds `none`.
-  - Staging holds `bitstamp` until the other two come.
+  - What staging holds is set with its files (S16).
 
 **R11. At most 4 ticks a second per instrument** (§10, line 540).
 
 - Each change of a quote publishes its tick and keeps the latest quote in Valkey, for 7 days (spec line 116). Each instrument does so at most once every 250 ms:
   - the first change after 250 quiet ms goes at once;
   - in a burst, only the newest goes, at the end of its window.
-- So a burst of trades costs Valkey at most 200 publishes a second for the 50 pairs. It adds at most 250 ms to the second the tick has from source to phone (ADR-0014).
+- So a burst of trades costs Valkey at most 160 publishes a second for the 40 pairs. It adds at most 250 ms to the second the tick has from source to phone (ADR-0014).
 - The gateway sends each connection one tick a second at most anyway (ADR-0033).
 - Postgres gets one statement every 5 seconds for the quotes that changed (line 117), and one a minute for the bars (R4). The job writes one statement per page.
 - The tick is published before the Postgres write (line 399).
@@ -218,8 +219,8 @@ It adds:
   - A check holds `low` ≤ `open`, `close` ≤ `high`, and `volume` ≥ 0.
 - One table, not partitioned (line 132). The key serves every read, which is one instrument's bars of one interval in a range of time, so there is no second index.
 - Each write is one statement, from arrays of values with `UNNEST` (§10, line 540):
-  - The quotes that changed: at most 50 rows, every 5 seconds. A conflict updates the row only when its `at` is not newer than the one written. So a write that lands late never moves a quote back.
-  - The bars: 150 rows a minute (R4), and at most 1,000 a page in the job (R6). A conflict updates every value.
+  - The quotes that changed: at most a row per instrument, every 5 seconds. A conflict updates the row only when its `at` is not newer than the one written. So a write that lands late never moves a quote back.
+  - The bars: 120 rows a minute (R4), and at most 1,000 a page in the job (R6). A conflict updates every value.
   - An `int_` test writes 1,000 bars and 50 quotes, each in one statement. A statement has 5 seconds (ADR-0030), and these take milliseconds.
 - `infra/staging/sql/roles.sql` takes from `barras_api` its writes on both tables, as BAR-33 did for the catalog: only `barras-ingest` writes them. `int_roles` holds it.
 
@@ -307,7 +308,7 @@ Each is tested with fake ports.
 **S7. The job `prune_market_bars`**: daily at 03:30, as line 284 says, with no switch (R14).
 
 - 03:30 is half an hour after `prune_ingest_runs`, at 03:00 (§10, line 539). The purge also runs at 03:30, and both are light.
-- It deletes each instrument's minutes and hours apart. Each `DELETE` reads a range of the key: one statement per instrument and interval, 100 a day.
+- It deletes each instrument's minutes and hours apart. Each `DELETE` reads a range of the key: one statement per instrument and interval, 80 a day.
 - It fails with `MARKET_BARS_FAILED`.
 - `market_bars` runs on the hour, with the purge. Both are light once the first fill is done, and they share nothing but the pool. So no job of the plan needs a minute of its own.
 
@@ -399,13 +400,11 @@ Each is tested with fake ports.
 
 **S16. Staging** (§3.14, line 255).
 
-- `infra/staging/main.tf`'s ingest service (`:127-157`) gains:
-  - the secret `INGEST_VALKEY_URL`, from the API's `valkey-url`, since both read one Valkey. The execution role reads that secret already (`infra/staging/iam.tf:57`).
-  - `INGEST_SOURCES=bitstamp`, and Bitstamp's two URLs.
-- Valkey's security group admits ingest's tasks already (`infra/modules/network/main.tf:205-208`).
-- `just infra-check` holds the change. `infra/README.md` names the owner's step.
+- This plan writes nothing of staging's infrastructure. BAR-105 deletes the OpenTofu of `infra/` and puts one machine in its place (ADR-0052).
+- Of this pull request and BAR-105's code, the one that merges second gives staging's `barras-ingest` the four variables: `INGEST_VALKEY_URL`, `INGEST_SOURCES=bitstamp` and Bitstamp's two URLs.
+- `infra/staging/sql/roles.sql` stays under BAR-105, so its change of S1 stands, with `int_roles`.
 - **Merge danger:**
-  - `barras-ingest` refuses to start without the new variables, and `deploy-staging` rolls it out on the merge. So the owner applies `infra/staging` before merging.
+  - `barras-ingest` refuses to start without the new variables, so no deploy may follow the merge until staging's files hold them. None does today: `deploy-staging` runs only while `STAGING_DEPLOY` is `on`.
   - Production keeps `bitstamp` off until the Data License Agreement is signed (ADR-0051).
 
 **S17. The codes.**
@@ -420,7 +419,9 @@ Each is tested with fake ports.
 ### Task 1: the spec and this plan
 
 - The spec's mentions of Binance take Bitstamp's terms, by R1 to R15. That covers §1, §2, §3.5, §3.6, §3.7, §3.9, §3.15, §3.16, §3.23, §4, §5, §6, §8 and §9 to §11, among them `INGEST_BINANCE_*`, the mini ticker, `timeZone` and the weight.
-- The dated note of line 58 gains a line, which names this plan.
+- The dated note of line 58 says so, and names this plan.
+- ADR-0051 becomes `Accepted`, by the owner on 2026-12-21, with its row of the index, `CLAUDE.md` and the glossary.
+- What Barras is, by the owner on 2026-12-21: an app to organize personal finances, where investing is one part. The first lines of `CLAUDE.md`, the two `README.md` files and the design's Intent say so.
 - §9's answers keep what the owner approved: the source's name changes, and ADR-0051 is cited.
 - §10's lines 533, 536, 537, 539 and 540 point to R9, S8, R12, S7, and R11 with S1.
 - Commit: `docs(BAR-34): …`.
@@ -460,14 +461,13 @@ Each is tested with fake ports.
 
 ### Task 6: Valkey, the configuration and the tick's quote
 
-- S14, S15, R15 and S16.
+- S14, S15 and R15.
 - The four variables, `.env.example`, the Valkey adapter in `barras-ingest` and its probe, the bridge `QuotePublisher`, and `MarketQuote` in the realtime adapter.
-- Then `just openapi`, and `infra/staging` with `just infra-check`.
+- Then `just openapi`.
 - The process tests hand the binary its new variables.
 
 ### Task 7: the feed and the jobs
 
-- It waits for R9's answer.
 - S5, S6, S7 and R14, in `apps/ingest`: the feed `bitstamp_market`, the jobs `market_bars` and `prune_market_bars`, the bridge `MarketSource`, and the switch.
 - An `e2e_` test runs the feed in process against containers of Postgres and Valkey, a `RecordedStream` and a `RecordedSource`. Line 459's tests are among them. It checks:
   - the ticker's seed;

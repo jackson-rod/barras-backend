@@ -8,7 +8,7 @@ Throughout this document, **Decided** marks what the product owner said. **Call*
 
 ## 1. Intent
 
-Barras is a mobile app for people in Colombia who invest. It shows their money and the market in one place: capital in the user's display currency with a switch to other currencies, trends for crypto and stocks with news and official figures, income and expense records, budgets per category, and savings goals.
+Barras is a mobile app for people in Colombia who invest. It shows their money and the market in one place: capital in the user's display currency with a switch to other currencies, trends for crypto and stocks with news and official figures, income and expense records, budgets per category, and savings goals. 2026-12-21, the owner changes whom it is for: Barras is an app with which people in Colombia organize their personal finances, accounts, spending, budgets, goals and, for those who have them, investments; prices, official figures and headlines come beside them.
 
 **Call (the why):** Barras is a product to launch and charge for through two plans, Lite and Pro. The owner was asked and did not answer; this is the working assumption.
 

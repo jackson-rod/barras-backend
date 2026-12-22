@@ -1,6 +1,6 @@
 # barras-backend
 
-Barras is a mobile app for people in Colombia who invest: their money and the market in one place. This repository is its backend, one Rust Cargo workspace whose hexagonal layers are separate crates. It builds two binaries: `barras-api` serves the app over HTTP and websockets, and `barras-ingest` reads the outside data sources. The [work plan](docs/backlog/work-plan.md) lists the tickets that build it, in order. The rules every contributor follows are in [CLAUDE.md](CLAUDE.md), and how we work day to day is in [CONTRIBUTING.md](CONTRIBUTING.md).
+Barras is a mobile app with which people in Colombia organize their personal finances: accounts, spending, budgets, goals and, for those who have them, investments. It also shows prices, official figures and headlines. This repository is its backend, one Rust Cargo workspace whose hexagonal layers are separate crates. It builds two binaries: `barras-api` serves the app over HTTP and websockets, and `barras-ingest` reads the outside data sources. The [work plan](docs/backlog/work-plan.md) lists the tickets that build it, in order. The rules every contributor follows are in [CLAUDE.md](CLAUDE.md), and how we work day to day is in [CONTRIBUTING.md](CONTRIBUTING.md).
 
 > **Keep this file current.** A new developer must be able to run the project on the first try from this README. Whenever a step, a service, a port or a command changes, change this README in the same pull request.
 

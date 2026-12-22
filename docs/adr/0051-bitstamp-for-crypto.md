@@ -1,6 +1,6 @@
 # ADR-0051: Bitstamp for crypto
 
-Status: Proposed
+Status: Accepted
 Date: 2026-12-21
 
 ## Context

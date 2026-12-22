@@ -12,9 +12,9 @@ Stages 1 to 4 left a person with an account, a Home that values what they hold a
 
 This spec settles:
 
-- which sources feed Barras now, which wait, and how a source without a licence stays out of production (ADR-0050);
+- which sources feed Barras now, which wait, and how a source without a licence stays out of production (ADR-0051);
 - the catalog of instruments, and how a symbol is written;
-- how a live price travels from Binance to the phone and to Postgres, and which bars are kept, and for how long;
+- how a live price travels from Bitstamp to the phone and to Postgres, and which bars are kept, and for how long;
 - the routes of Mercados, favourites, news, trends and official figures, with the limits of Lite;
 - how Home and the daily capital value an investment linked to an instrument (ADR-0049);
 - how a trend is scored, the same for everyone, and never as advice (ADR-0022);
@@ -22,7 +22,7 @@ This spec settles:
 
 After this stage:
 
-- A person opens Tendencias and sees crypto prices that move every second, each with its chart, its latest headlines and a star.
+- A person opens Tendencias and sees crypto prices that move as they trade, each with its chart, its latest headlines and a star.
 - They see what is trending, marked as informative only, the latest economy headlines, the TRM, inflation, unemployment and the CDT rates of their banks.
 - An investment linked to an instrument is worth its quantity at the latest price, on Home and in the daily capital.
 - Lite sees 8 trends, 8 headlines and 7 days of bars; Pro sees all of them.
@@ -55,7 +55,7 @@ After this stage:
 
 ADR-0020 named the sources before any was tried. This stage's spikes tried each one (Sources), and three things change. ADR-0050 supersedes ADR-0020 and restates what stays.
 
-2026-12-21: ADR-0051 supersedes ADR-0050 for crypto; every other mention of Binance as the crypto source, in §2, §3.5, §3.6, §3.15, §3.16, §4, §5, §6 and §9 to §11, `INGEST_SOURCES`'s `binance` and the `INGEST_BINANCE_*` variables included, is rewritten by BAR-34's plan after its spike, on Bitstamp's terms.
+2026-12-21: ADR-0051 supersedes ADR-0050 for crypto. This spec first wrote the feed, the bars and the variables for Binance. 2026-12-22: [BAR-34's plan](../plans/BAR-34-live-quotes-and-bars.md) rewrote them on Bitstamp's terms, after its spike: §1, §3.5 to §3.7, §3.14 to §3.16, §3.23, §4 to §6 and §8 to §11.
 
 | Data | Source | How | Its terms, as read |
 | --- | --- | --- | --- |
@@ -112,11 +112,11 @@ A symbol names an instrument in a channel, `market:{symbol}`, and on the screen.
 
 ### 3.5 Live quotes (BAR-34)
 
-- **One feed.** `binance_market`, a feed of the runner (ADR-0035), holds one websocket to Binance's combined streams: `<pair>@miniTicker` and `<pair>@kline_1m` of every listed crypto, at most 100 of the 1,024 streams a connection takes. Binance sends a mini ticker each second, with the last price, the price, the high and the low of 24 hours ago, and the volume in the base and in the quote currency.
-- **Each mini ticker** becomes a `MarketQuote` (§3.7). The feed publishes it as a tick (`crates/adapters/redis/src/client.rs:113`) and keeps it as the instrument's latest quote in Valkey for 7 days (`crates/adapters/redis/src/latest_values.rs:27`), so that a person who subscribes gets it first (ADR-0011).
+- **One feed.** `bitstamp_market`, a feed of the runner (ADR-0035), holds one websocket to Bitstamp, subscribed to the channel `live_trades_<pair>` of every listed crypto. Bitstamp's websocket has no channel of a ticker or of candles, so each trade moves its instrument's price, and the figures of 24 hours come from `GET /api/v2/ticker/`, which answers every pair at once: read at the start of a run, then every 30 seconds. A pair that trades nothing takes its quote from that ticker, so every listed crypto has one from the start (BAR-34 plan R1 to R3).
+- **Each change of a quote** becomes a `MarketQuote` (§3.7), at most one every 250 ms for an instrument, the newest (BAR-34 plan R11). The feed publishes it as a tick (`crates/adapters/redis/src/client.rs:113`) and keeps it as the instrument's latest quote in Valkey for 7 days (`crates/adapters/redis/src/latest_values.rs:27`), so that a person who subscribes gets it first (ADR-0011).
 - **Postgres keeps the latest quote too,** in `barras.quotes_latest`, written every 5 seconds in one statement for the instruments that changed. The routes and Home read Postgres, where the quote joins the catalog in one query (ADR-0007); Valkey serves the gateway alone.
 - **A quote is in force** for 7 days after its time (**Call**). An older one still shows, with its time, but values nothing (§3.9).
-- **Binance closes each connection after 24 hours,** and pings every 20 seconds. A close, 30 seconds without a message or an error makes the feed connect again within its run, after a wait from 1 second, doubling up to 30. The bars missed meanwhile come from REST (§3.6).
+- **The connection.** The feed sends Bitstamp's heartbeat every 10 seconds, which the server answers, since a connection of quiet pairs carries nothing else for minutes. A close, a request to reconnect, 30 seconds without a frame or an error makes the feed connect again within its run, after a wait from 1 second, doubling up to 30 (BAR-34 plan R8). The bars never depend on the connection: they come from REST (§3.6).
 - **A source turned off** (§3.1) means no feed: the latest quotes age out of force, and the app shows them with their time.
 
 ### 3.6 Bars (BAR-34)
@@ -125,14 +125,14 @@ A bar is an interval's open, high, low and close, and the volume traded in it. T
 
 | Interval | From | Kept | Rows at 50 instruments |
 | --- | --- | --- | --- |
-| `1m` | the feed's `kline_1m`, as each closes; REST after a gap | 30 days | 50 × 1,440 × 30 = 2,160,000 |
+| `1m` | REST, every minute, 10 seconds after it closes | 30 days | 50 × 1,440 × 30 = 2,160,000 |
 | `1h` | REST, every hour | 2 years | 50 × 24 × 730 = 876,000 |
-| `1d` | REST, every hour, the Bogotá day | always | 18,250 more a year |
+| `1d` | built every hour from REST's hours, the Bogotá day | always | 18,250 more a year |
 
 - **One table,** `barras.market_bars`, keyed by instrument, interval and start, not partitioned (**Call**). The design partitioned it by month (design line 418), but a monthly partition is DDL, and `barras_ingest` owns no table and runs none (`infra/staging/sql/roles.sql`): a partition would need a migration a month or a role with more rights. The table holds about 3 million rows, some 400 MB with its key; a daily `DELETE` of the 72,000 rows of 1-minute bars that leave the window is small work for autovacuum. A partition becomes worth it above a hundred instruments or a longer window; then its own ADR.
-- **Bogotá days.** Binance's REST takes a time zone for the bars of a day: with `timeZone=-5:00`, a `1d` bar starts at 05:00 UTC, Bogotá's midnight, which the spike confirmed. Its `1h` bars need none.
-- **Gaps.** After a reconnection the feed asks REST for the 1-minute bars it missed, 1,000 a request, up to the window's 30 days. The hourly job `market_bars` writes the last two hours and days, and, for an instrument with none, its first 1,000 of each interval, older ones in later runs. Binance gives 6,000 of weight a minute to each address and a request of bars weighs 2, so a full back-fill of the catalog, some 2,200 requests, is paced over minutes, at most half the weight (plan).
-- **Upserts by the key,** so a bar written twice, by the feed and by REST, is the same row (ADR-0013's idempotence).
+- **Bogotá days.** Bitstamp's REST takes no time zone, and its bars of a day start at midnight UTC. So a `1d` bar is built from the hours of its Bogotá day, which starts at 05:00 UTC: the first open, the last close, the highest high, the lowest low and the sum of the volumes. The spike built Bitstamp's own bar of a UTC day so, exactly (BAR-34 plan R5).
+- **Gaps.** Every minute the feed's run asks REST for the last 3 closed minutes of each pair, so that a request that failed is mended by the next. The hourly job `market_bars` writes the last 3 hours and the last 2 Bogotá days, reads back what is missing by pages of 1,000 with `end`, up to the window's 30 days for the minutes, and gives an instrument with fewer than 1,000 bars of an interval the ones before its oldest. The first fill of the catalog, some 1,080 requests for 40 pairs, is paced at 4 a second at most, of the 400 a second and 10,000 in 10 minutes that Bitstamp allows (BAR-34 plan R4, R6, S8).
+- **Upserts by the key,** so a bar written twice, by the feed's run and by the job, is the same row (ADR-0013's idempotence).
 - **Pruning.** `prune_market_bars`, daily at 03:30, deletes the 1-minute bars older than 30 days and the hourly ones older than two years.
 - Quantities and prices are `numeric(38,18)` (ADR-0008).
 
@@ -147,10 +147,10 @@ What a person reads of an instrument's price, the same on a route, in a `tick` a
 | `change24h` | the change over 24 hours, in percent, a string with 2 decimals, rounded half away from zero |
 | `high24h`, `low24h` | over 24 hours |
 | `volume24h` | in the base, such as bitcoins |
-| `quoteVolume24h` | in the currency |
+| `quoteVolume24h` | in the currency: Bitstamp's volume times its average price weighted by volume, rounded once to 2 decimals |
 | `at` | when the source gave it, RFC 3339 in UTC |
 
-- Every number is a decimal string (ADR-0005, ADR-0008), as the source gave it, without trailing zeros.
+- Every number is a decimal string (ADR-0005, ADR-0008), as the source gave it or as computed from it, without trailing zeros.
 - The OpenAPI schema is `MarketQuote`, of the HTTP routes. The `tick` event carries the producer's value as its `quote`, which its schema leaves free (`crates/adapters/realtime/src/events.rs:206-211`); this stage documents it as `MarketQuote`, handed to the realtime door with the gateway's schemas, so that the app reads one shape in both places (§3.22). The doc's example, `BTC-COP`, becomes `BTC-USD`.
 - A quote out of force (§3.5) still travels, with its `at`; the app greys it.
 
@@ -252,17 +252,17 @@ What the plans call suggestions (design §4) are the trends: the instruments ran
 - `barras-ingest` takes the Valkey adapter to publish ticks and trends and to keep the latest quotes, at `INGEST_VALKEY_URL`, by the rule and as a `Secret` like `API_VALKEY_URL` (ADR-0032, ADR-0036).
 - Markets declares the port `QuotePublisher`: publish a tick, keep a latest quote, publish the trends. `apps/ingest` bridges it to the Valkey adapter, call for call (CLAUDE.md, Ports and wiring).
 - Its internal `GET /health` gains an optional probe, `valkey`: without Valkey it answers `degraded`, and the jobs go on. A publish that fails loses that tick or that event, which only delays freshness (ADR-0011); the feed still writes Postgres, and logs the failure at `warn` at most once a minute, with its code.
-- Staging gives the ingest service the Valkey URL and a way to it: `infra/staging` changes with BAR-34 (ADR-0037, which says only the services reach Valkey).
+- 2026-12-22: BAR-34 writes nothing of staging's infrastructure, since BAR-105 replaces it (ADR-0052). Of BAR-34 and BAR-105's code, the one that merges second adds the variables of §5 to the new files of staging.
 
 ### 3.15 The providers template gains a stream and XML (BAR-34, BAR-37; ADR-0048)
 
 The template of `barras-adapter-providers` has one shape for a source, a GET of a JSON document (`crates/adapters/providers/src/client.rs:129`), and one for email. This stage adds two, under the same rules: a timeout, retries with backoff and jitter, typed errors, the source's attribution, and a contract test against a recording (ADR-0012, ADR-0035).
 
-**A stream: `StreamClient`, for Binance's websocket.**
+**A stream: `StreamClient`, for Bitstamp's websocket.**
 
 - tokio-tungstenite's client over the template's TLS, rustls on `ring` with the system's roots (`crates/adapters/providers/src/client.rs:250-259`), without its own TLS features, so that no second TLS stack or crypto provider is built (ADR-0039). Only a `wss` URL, or `ws` on a loopback host, as a recorded stream's, is opened; any other is `PROVIDER_INSECURE_ORIGIN`, before a connection, and a provider refuses such a base URL when built.
-- **TLS 1.2 joins.** `data-stream.binance.vision` answered TLS 1.2 alone in the spike, and the workspace's rustls has only 1.3, since its `tls12` feature is off (`Cargo.toml:112`). ADR-0048 turns `tls12` on for every rustls client, HTTP, Postgres and Valkey included: rustls's 1.2 offers only forward-secret AEAD suites, and every client still prefers 1.3.
-- A connect timeout of 2 seconds and 10 for the handshake. A message or a frame over 64 KiB ends the connection, `PROVIDER_UNEXPECTED_RESPONSE`; a mini ticker of 100 symbols weighs about 20 KB. The stream answers the server's pings, and ends after 30 seconds without a frame, `PROVIDER_TIMEOUT`.
+- **TLS 1.2 joins.** `ws.bitstamp.net` answered TLS 1.2 alone in BAR-34's spike, and the workspace's rustls has only 1.3, since its `tls12` feature is off (`Cargo.toml:112`). ADR-0048 turns `tls12` on for every rustls client, HTTP, Postgres and Valkey included: rustls's 1.2 offers only forward-secret AEAD suites, and every client still prefers 1.3.
+- A connect timeout of 2 seconds and 10 for the handshake. A message or a frame over 64 KiB ends the connection, `PROVIDER_UNEXPECTED_RESPONSE`; the largest trade frame of the spike weighed 297 bytes. The stream answers the server's pings, and ends after 30 seconds without a frame, `PROVIDER_TIMEOUT`; the provider keeps a quiet connection alive with its source's heartbeat (§3.5).
 - A connection that fails or ends is the feed's to make again (§3.5), after full jitter from 1 second, doubling to 30. Each attempt counts in `provider_requests_total`, by outcome, as a GET's does.
 - `deny.toml` adds `barras-adapter-providers` to the wrappers of `tokio-tungstenite` (`deny.toml:146`), so that only it, the realtime adapter and the testkit open a websocket. tokio-tungstenite joins the third-party crates of `[traversal-excludes]` in `.config/hakari.toml`, as `axum` and `hyper` do, so that the generated crate never becomes one of its wrappers.
 - **Its contract test** runs it against the testkit's new `RecordedStream`: a websocket server on `127.0.0.1` that plays a recording's frames in order, as `RecordedSource` plays exchanges, with its `origin`, and that can drop the connection or go silent where the recording says, so that the reconnection and the silence are tested. The recording is captured by hand and scrubbed.
@@ -279,8 +279,8 @@ Each in `barras-ingest`, under the runner (ADR-0013, ADR-0035), whose list grows
 
 | Job | Kind | When (Bogotá) | Source switch | What it does |
 | --- | --- | --- | --- | --- |
-| `binance_market` | feed | always | `binance` | the live quotes and the 1-minute bars (§3.5) |
-| `market_bars` | job | every hour | `binance` | fills the bars' gaps from REST, and the hourly and daily bars (§3.6) |
+| `bitstamp_market` | feed | always | `bitstamp` | the live quotes and the 1-minute bars (§3.5, §3.6) |
+| `market_bars` | job | every hour | `bitstamp` | fills the bars' gaps from REST, and the hourly and daily bars (§3.6) |
 | `prune_market_bars` | job | daily, 03:30 | none | deletes the bars, the trend history and the bank rates past their keeping (§3.6, §3.11, §3.13) |
 | `trend_scores` | job | every minute | none | scores and ranks (§3.11); scores nothing without quotes in force |
 | `news_el_espectador` | job | every 5 minutes | `el_espectador` | reads the headlines and tags them (§3.10) |
@@ -395,8 +395,8 @@ All in the schema `barras`, by migrations (ADR-0007); markets', news' and indica
 - Every route here is a read of at most two statements, or a write of one transaction, under the budgets of ADR-0014: p95 ≤ 150 ms for a read, ≤ 200 ms for a write. Each list is at most 50 items and its own query (ADR-0007). A sparkline is read in the list's statement, never per row.
 - **The bars' answers** are under 35 KB gzipped at their largest (§3.8), under the 64 KB budget.
 - **Home** gains one batch, §3.9's, which the nightly load test holds at its p95 ≤ 80 ms and p99 ≤ 200 ms.
-- **The feed's writes**: one statement every 5 seconds for the quotes, and one a minute for the bars, at 100 instruments, about 1,500 rows a minute. A criterion benchmark holds the parsing of a mini ticker of 100 symbols, the path every tick takes.
-- **Ticks** keep ADR-0014's budget, source to phone p95 ≤ 1 s: the feed publishes each as it parses it, before it writes Postgres.
+- **The feed's writes**: one statement every 5 seconds for the quotes that changed, and one a minute for the bars, 150 rows at the catalog's cap of 50 cryptos. A criterion benchmark holds the parsing of a burst of 1,000 trade frames, the path every tick takes.
+- **Ticks** keep ADR-0014's budget, source to phone p95 ≤ 1 s: the feed publishes each within 250 ms of its trade (§3.5), before it writes Postgres.
 
 ## 4. Changes by crate
 
@@ -408,7 +408,7 @@ All in the schema `barras`, by migrations (ADR-0007); markets', news' and indica
 | `crates/modules/indicators` | BAR-39: the series and their observations, the bank rates, their stores and sources, the use cases of §3.13; `IndicatorsError` gains what its routes answer |
 | `crates/modules/capital` | BAR-33: an investment's `instrumentId` and `INSTRUMENT_NOT_LINKABLE`; the port `InstrumentCatalog`. BAR-36: the port `MarketPrices`, the valuing of §3.9 in `GetDashboard`, the holdings and `RecordSnapshots` |
 | `crates/adapters/postgres` | The migrations of §3.21 and of the permissions; the repositories of markets, news and the new indicators' stores, and their mappers; capital's statements that read the instrument and the prices |
-| `crates/adapters/providers` | `StreamClient` and `get_bytes` (§3.15); the providers `binance_stream`, `binance_rest`, `el_espectador`, `oecd` and `bank_rates`, each with its `Attribution` and its contract tests |
+| `crates/adapters/providers` | `StreamClient` and `get_bytes` (§3.15); the providers `bitstamp_stream`, `bitstamp_rest`, `el_espectador`, `oecd` and `bank_rates`, each with its `Attribution` and its contract tests |
 | `crates/adapters/redis` | Nothing new: `publish_tick`, `publish_trend` and `set_quote` exist (`crates/adapters/redis/src/client.rs:113-118`, `crates/adapters/redis/src/latest_values.rs:27`) |
 | `crates/adapters/realtime` | The schemas `MarketQuote` and `TrendsTop` in `x-realtime` (§3.22) |
 | `crates/adapters/http` | `crates/adapters/http/src/markets/`, `news/` and `indicators/`, with `routes.rs` and a DTO per action; capital's DTOs gain `instrumentId`, `valuedBy` and `quoteAt` |
@@ -416,7 +416,7 @@ All in the schema `barras`, by migrations (ADR-0007); markets', news' and indica
 | `apps/api` | The wiring of markets, news and indicators' new use cases, offline ones included; the bridges `LatestHeadlines`, `InstrumentCatalog` and `MarketPrices` (§3.2); the load test links investments (§3.9) |
 | `apps/ingest` | The jobs of §3.16, gated by `INGEST_SOURCES`; Valkey and its probe (§3.14); the bridges `HeadlineCounts`, `InstrumentAliases`, `QuotePublisher` and `MarketPrices` |
 | `Cargo.toml`, `deny.toml`, `.config/hakari.toml` | rustls's `tls12`, tokio-tungstenite in the providers adapter and quick-xml (§3.15) |
-| `infra/staging`, `infra/staging/sql/roles.sql` | `barras-ingest`'s Valkey and its new variables; `favorites` revoked from `barras_ingest` |
+| `infra/staging/sql/roles.sql` | `favorites` revoked from `barras_ingest`; the writes on `quotes_latest` and `market_bars` revoked from `barras_api`. `barras-ingest`'s new variables reach staging as §3.14 says |
 | `seeds/` | The demo user's investments linked, a few favourites, and a day of quotes, bars, headlines, figures and bank rates, so that every screen shows something after `just db-reset` without a source |
 | `openapi.json`, `.sqlx/` | From `just openapi` and `just db-prepare` |
 
@@ -427,9 +427,9 @@ Seven variables, read by `barras-ingest` alone, so each takes its prefix (CLAUDE
 | Variable | What | `.env.example` |
 | --- | --- | --- |
 | `INGEST_VALKEY_URL` | Valkey, by `API_VALKEY_URL`'s rule, a `Secret` (§3.14) | `redis://127.0.0.1:6380` |
-| `INGEST_SOURCES` | the sources read, comma-separated, from `binance`, `el_espectador` and `oecd`, or `none` (§3.1); one named twice, unknown, or beside `none` is refused | `none` |
-| `INGEST_BINANCE_STREAM_URL` | the stream's base, `wss` or `ws` on loopback | `wss://data-stream.binance.vision` |
-| `INGEST_BINANCE_REST_URL` | the bars' base | `https://data-api.binance.vision` |
+| `INGEST_SOURCES` | the sources read, comma-separated, from `bitstamp`, `el_espectador` and `oecd`, or `none` (§3.1); one named twice, unknown, or beside `none` is refused | `none` |
+| `INGEST_BITSTAMP_STREAM_URL` | the stream's base, `wss` or `ws` on loopback | `wss://ws.bitstamp.net` |
+| `INGEST_BITSTAMP_REST_URL` | the base of the ticker and the bars | `https://www.bitstamp.net` |
 | `INGEST_EL_ESPECTADOR_URL` | the feed, design §3's | `https://www.elespectador.com/arc/outboundfeeds/discover/category/economia/` |
 | `INGEST_OECD_URL` | the SDMX API's base | `https://sdmx.oecd.org/public/rest/data` |
 | `INGEST_BANK_RATES_URL` | the dataset `axk9-g2nh` | `https://www.datos.gov.co/resource/axk9-g2nh.json` |
@@ -459,8 +459,8 @@ By layer (ADR-0017):
   - The feed: a reconnection after a close, after silence, and after an error; each tick published before it is written; a publish that fails still writes.
   - Each store failing answers its module's `*_UNAVAILABLE`.
 - **Mappers.** A round trip in both directions for each table, every `null` included.
-- **The providers' contract tests**, against `RecordedSource` and `RecordedStream`: Binance's mini ticker and kline frames, a dropped connection, silence, a frame over the cap, the klines of a day; El Espectador's feed, an item with `content:encoded` whose text is nowhere in what the provider answers, an item of each refusal; the OECD's two series and a period that does not parse; `axk9-g2nh`'s latest cut and an entity outside the list; a 5xx then a success for each.
-- **Criterion benchmarks:** `trend::score` at the catalog's size and ten times it; the mini ticker's parsing at 100 symbols.
+- **The providers' contract tests**, against `RecordedSource` and `RecordedStream`: Bitstamp's trade frames, its ticker, a page of bars of each step, a dropped connection, silence, a frame over the cap; El Espectador's feed, an item with `content:encoded` whose text is nowhere in what the provider answers, an item of each refusal; the OECD's two series and a period that does not parse; `axk9-g2nh`'s latest cut and an entity outside the list; a 5xx then a success for each.
+- **Criterion benchmarks:** `trend::score` at the catalog's size and ten times it; the parsing of 1,000 trade frames.
 - **`int_` tests, against Postgres and Valkey containers:** each repository's writes and reads; the bars' upsert run twice; the prune; two `PUT`s at once never passing 50; `int_permissions` with the four new permissions; deleting a user deletes their favourites; the trends replaced whole; `QuotePublisher` against Valkey.
 - **`e2e_` tests:**
   - through `TestClient`: every route of §3.19, its success, each of its codes, Lite and Pro on each limit, a path segment that is no UUID answering `ROUTE_NOT_FOUND`, every route listing its codes and documenting their statuses;
@@ -491,16 +491,16 @@ In this pull request, with the spec, each ADR `Proposed` until the owner accepts
 - `docs/schema/barras-schema.md`: the markets, news and indicators sections as §3.21 has them; the watchlists stay as they are, for BAR-57.
 - `docs/glossary.md`: instrument, quote, tick, bar, symbol, trend, indicator and headline, as §3 settles them; new terms: alias, bank rate, favourite, popular, quote in force, source switch, sparkline and suggestion.
 - The foundation design, each line marked as changed by this spec:
-  - line 70: Binance's market-data hosts, its REST for the bars; Buda waits (§3.1);
+  - line 70: Bitstamp's websocket and its REST (ADR-0051); Buda waits (§3.1);
   - line 154, under the diagram of §6.1: the sources it names (§3.1);
   - line 71: DANE's figures through the OECD's SDMX, not the XLSX files (§3.1);
-  - lines 277 and 282 of §6.11: Binance alone, and the OECD monthly, read daily (§3.16);
-  - line 311: at most 50 of Binance's USDT pairs, none of Buda's (§3.1, §3.3);
+  - lines 277 and 282 of §6.11: Bitstamp alone, and the OECD monthly, read daily (§3.16);
+  - line 311: at most 50 of Bitstamp's dollar pairs, none of Buda's (§3.1, §3.3);
   - line 418: `market_bars` not partitioned (§3.6);
   - line 419: news' tables as §3.21 names them;
   - §14, risks 3 and 4: what §11 now says of them.
 - `docs/standards/performance.md`: its catalog line, as line 311 of the design.
-- `CLAUDE.md`, which restates ADR-0020 and so is fixed with it (ADR-0001): its diagram's sources, and its line on the sources, which now cites ADR-0050.
+- `CLAUDE.md`, which restates ADR-0020 and so is fixed with it (ADR-0001): its diagram's sources, and its line on the sources, which now cites ADR-0051.
 
 With BAR-33, BAR-34, BAR-36, BAR-37, BAR-38 and BAR-39, each its own part:
 
@@ -511,42 +511,42 @@ With BAR-33, BAR-34, BAR-36, BAR-37, BAR-38 and BAR-39, each its own part:
 
 Product, money and licence choices only; the rest is decided above. Each has a recommendation, which the spec already follows.
 
-1. **The licences, and what production shows without them** (BAR-10; work plan, line 98). Binance Vision's terms allow non-commercial use; El Espectador's and Buda's ask for written authorization (Sources). Barras is a commercial app, so each needs the source's written yes, or a vendor's licence, before production reads it. The switch of §3.1 keeps a source out of production until then, with no release:
-   - **Without Binance:** no live price, chart, trend or market value. Mercados lists the catalog, a linked investment is worth the price the person typed, and Home is what BAR-22 shipped.
+1. **The licences, and what production shows without them** (BAR-10; work plan, line 98). Bitstamp allows commercial use under a signed Data License Agreement (ADR-0051, which took the place of Binance, whose terms allow non-commercial use alone); El Espectador's and Buda's ask for written authorization (Sources). Barras is a commercial app, so each needs the source's written yes, or a vendor's licence, before production reads it. The switch of §3.1 keeps a source out of production until then, with no release:
+   - **Without Bitstamp:** no live price, chart, trend or market value. Mercados lists the catalog, a linked investment is worth the price the person typed, and Home is what BAR-22 shipped.
    - **Without El Espectador:** no headline; an instrument's page and the news screen are empty, and the trends score on move and volume, the news signal the same for all.
    - **With neither:** Tendencias shows the official figures, the bank rates and the catalog.
 
-   A lawyer also reads article 33 of Ley 23 de 1982, which lets the press's current-affairs articles be reproduced unless expressly reserved: whether a headline and its link alone fall under it when the paper's terms reserve its content (design §3, line 67, asks for a lawyer before launch). Recommended: write to Binance and El Espectador now for a written yes, and to a lawyer with that question; staging reads all three sources, production only those cleared.
+   A lawyer also reads article 33 of Ley 23 de 1982, which lets the press's current-affairs articles be reproduced unless expressly reserved: whether a headline and its link alone fall under it when the paper's terms reserve its content (design §3, line 67, asks for a lawyer before launch). Recommended: write to Bitstamp and El Espectador now for a written yes, and to a lawyer with that question; staging reads all three sources, production only those cleared.
 2. **Buda waits.** Its peso books are thin, its public API documents no bars, and its terms ask for written authorization. Recommended: leave it out of this stage; its own ticket once BAR-10 answers.
-3. **Crypto in dollars.** Binance's deep books are against USDT, taken as one dollar. The app shows a crypto's price in dollars, as the source gives it, under its symbol, as `BTC-USD`, and says USDT where it names the source; the wireframe draws «/COP». Converting to pesos at the TRM would show a price no exchange quoted. Recommended: dollars; Home already converts the value of what a person holds into their display currency (ADR-0043).
+3. **Crypto in dollars.** Bitstamp's pairs are against the dollar itself (ADR-0051). The app shows a crypto's price in dollars, as the source gives it, under its symbol, as `BTC-USD`; the wireframe draws «/COP». Converting to pesos at the TRM would show a price no exchange quoted. Recommended: dollars; Home already converts the value of what a person holds into their display currency (ADR-0043).
 4. **DANE through the OECD.** One JSON source in place of DANE's spreadsheets, whose layout changes; the figures matched DANE's to the second decimal. The OECD's page of terms did not load in the spike, so they are not read yet. Recommended: the OECD, cited «Fuente: DANE, vía OCDE», its terms read before production reads it; an adapter of DANE's files only if the OECD stops.
 5. **How a trend is weighed.** 40% the move, 40% the volume surge, 20% the news; the reasons at a 5% move, a doubled volume and one headline. Recommended: these, tuned once staging has a month of scores; each change is a line of the plan, never a person's data.
 6. **CC BY-SA 4.0.** The TRM and the bank rates are published under it. Barras shows them as published, with the source, the licence and a link, which the licence asks. ShareAlike binds what adapts the data, and a holding's value at the TRM is no published dataset. Recommended: show them so, and add the question to the lawyer's of Q1.
 7. **Lite's limits.** The top 8 trends and the 8 newest headlines (design §4); bars of a day and a week; the latest official figures and a year of each series, the full history Pro, as the wireframe says. The rest of Tendencias is the same for both plans. Recommended: these.
 8. **Figures without a source this stage.** The wireframe's cards also show the BanRep rate, the UVR and the COLCAP. The first two are published by the Banco de la República, whose sources were not tried; the COLCAP is the stock exchange's, under BAR-10's licence. Recommended: TRM, inflation and unemployment now; a ticket of its own tries the Banco de la República's, and the COLCAP waits for BAR-10.
-9. **Divisas and the dollar.** The wireframe's filter «Divisas» and the dollar among the trends need a live peso price, which no source of this stage gives: the TRM is a day's rate. Recommended: «Divisas» shows the TRM of the day, from `GET /api/v1/indicators`, and the dollar is not a trend; USDT-COP, the one live peso pair, is a crypto.
+9. **Divisas and the dollar.** The wireframe's filter «Divisas» and the dollar among the trends need a live peso price, which no source of this stage gives: the TRM is a day's rate. Recommended: «Divisas» shows the TRM of the day, from `GET /api/v1/indicators`, and the dollar is not a trend; USDT, priced from its pair against the dollar, is a crypto.
 10. **The news screen.** The wireframe's detail shows a «resumen»: ADR-0021 keeps no article's text, so the app shows the headline, the source, the time and the assets it touches, and opens the link. The filters «Cripto», «Bolsa», «Divisas» and «Economía» need more than the economy section of one paper, so `GET /api/v1/news` takes no filter but the instrument. Recommended: no summary; «Todo» alone now, the filters when a second source or section comes.
 11. **Favourites.** At most 50, the same for Lite and Pro; the wireframe's own lists and alerts are Pro, BAR-57's. Recommended: 50 for everyone.
 
 ## 10. Left to the plan
 
-- **Binance from AWS.** ADR-0037 left a probe pending: whether Binance's market-data hosts answer from us-east-1. BAR-34's plan runs it first; if they refuse, the feed runs elsewhere, and the plan says where, before any code of the feed.
+- **Bitstamp from staging.** Whether Bitstamp answers a cloud's address is not known: the spike ran from a home connection. No AWS account stands, so the check runs from staging's machine once BAR-105 makes it, and no code of the feed waits for it (BAR-34 plan R9). If Bitstamp refuses, the owner decides where the feed runs.
 - The catalog's members, by 30-day volume, and their aliases (§3.3).
 - The mapping of each institution of the kernel to its type and code in `axk9-g2nh`, and whether the dataset carries savings rates per entity (§3.13).
-- The pacing of the bars' back-fill under Binance's weight, and the order of instruments (§3.6).
-- The bounds of a price and a volume, so that each reads back into `rust_decimal`, and their products are exact to the cent, with a test of the extremes, as BAR-22's were (§3.7).
+- The pacing of the bars' back-fill under Bitstamp's limits, and the order of instruments (§3.6): BAR-34 plan R6, S8.
+- The bounds of a price and a volume, so that each reads back into `rust_decimal`, and their products are exact to the cent, with a test of the extremes, as BAR-22's were (§3.7): BAR-34 plan R12.
 - The cursors' encoding, and the SQL of Mercados' page with its sparklines in one statement (§3.8).
-- The exact minutes of the jobs, so that no two heavy ones start together (§3.16).
-- How the feed's writes are batched, measured against Postgres's statement timeout and the feed's second (§3.5, §3.23).
+- The exact minutes of the jobs, so that no two heavy ones start together (§3.16): BAR-34 plan S7, for the bars'.
+- How the feed's writes are batched, measured against Postgres's statement timeout and the feed's second (§3.5, §3.23): BAR-34 plan R11, S1.
 - The words of the app for each reason and for `INFORMATIONAL_ONLY`, with the frontend.
 
 ## 11. Risks
 
-- **A source says no.** Binance, El Espectador or both may refuse, or ask for money: production then runs without them, as §9 Q1 says, and the owner decides whether to buy a vendor's feed. The switch makes that a configuration change, not a release.
-- **Binance blocks the region or the address.** The probe of §10; a block found later stops the feed, which logs it, and the quotes age out of force, so Home falls back to the typed prices (§3.9).
+- **A source says no.** Bitstamp, El Espectador or both may refuse, or ask for money: production then runs without them, as §9 Q1 says, and the owner decides whether to buy a vendor's feed. The switch makes that a configuration change, not a release.
+- **Bitstamp blocks the region or the address.** The check of §10; a block found later stops the feed, which logs it, and the quotes age out of force, so Home falls back to the typed prices (§3.9).
 - **A source changes its format.** The feed's frames, the RSS or the SDMX-JSON: each provider's contract test is a recording of the real answer, and an answer that no longer reads is `PROVIDER_UNEXPECTED_RESPONSE`, logged by code and counted, never a crash. The last data in force stays.
 - **The OECD stops republishing DANE**, or lags: the figures stop moving, and an adapter of DANE's files becomes a ticket (design §14, risk 4).
-- **USDT leaves the dollar.** A depeg would move every crypto price in dollars; the app's label says USDT (§9 Q3).
+- **USDT leaves the dollar.** Its own price shows it, since it is priced from its pair against the dollar, and no other crypto's price depends on it (ADR-0051).
 - **The trends read as advice.** The disclaimer, the reasons that name facts, and one list for everyone keep them informative (ADR-0022); the lawyer of §9 Q1 reads the screen before launch (design §3, line 67).
 - **The bars outgrow one table** past a hundred instruments: a partition then, by its own ADR (§3.6).
 
@@ -554,6 +554,7 @@ Product, money and licence choices only; the rest is decided above. Each has a r
 
 Read on 2026-12-20 and 2026-12-21:
 
+- Bitstamp's websocket and REST API, tried by BAR-34's spike on 2026-12-21: `wss://ws.bitstamp.net` and `https://www.bitstamp.net/api/v2/`; what it found is in [BAR-34's plan](../plans/BAR-34-live-quotes-and-bars.md).
 - Binance's market-data streams and REST, tried from a developer machine: `wss://data-stream.binance.vision` and `https://data-api.binance.vision`; the streams' documentation, `https://github.com/binance/binance-spot-api-docs/blob/master/web-socket-streams.md`; Binance Vision's terms of use, `https://data.binance.vision/Binance_Vision-Terms_of_Use.pdf`.
 - Buda's public API, `https://www.buda.com/api/v2/markets`, and its terms, `https://www.buda.com/terminos-y-condiciones`.
 - El Espectador's economy feed, `https://www.elespectador.com/arc/outboundfeeds/discover/category/economia/`, and its terms, `https://www.elespectador.com/terminos/terminos-y-condiciones/`.
