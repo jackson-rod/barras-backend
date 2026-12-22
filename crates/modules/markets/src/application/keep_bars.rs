@@ -440,6 +440,10 @@ mod tests {
                     stored.ends_with(&expected),
                     "{interval:?} after {awaits} awaits"
                 );
+                let next_to_each_other = stored
+                    .windows(2)
+                    .all(|pair| pair[1].starts_at() - pair[0].starts_at() == interval.duration());
+                assert!(next_to_each_other, "{interval:?} after {awaits} awaits");
             }
             if is_done {
                 break;

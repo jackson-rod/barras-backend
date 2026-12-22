@@ -79,7 +79,7 @@ impl BarStore for MarketsBarRepository {
     ) -> Result<Vec<StoredCoverage>, MarketsError> {
         let ids: Vec<Uuid> = instruments.iter().map(|id| id.as_uuid()).collect();
         let codes = BarInterval::ALL.map(|interval| interval.code().to_owned());
-        let lengths = BarInterval::ALL.map(|interval| interval.duration().as_seconds_f64());
+        let lengths = BarInterval::ALL.map(|interval| interval.duration().whole_seconds());
         let recent = BarInterval::ALL.map(|interval| now - interval.mended_for());
         // Each part steps through the key of one instrument and interval, and stops: at its first
         // or last row, at the count no decision looks past, or at the start of the recent bars. So
@@ -96,7 +96,7 @@ impl BarStore for MarketsBarRepository {
                       oldest.starts_at AS "oldest!",
                       COALESCE(hole.starts_after, newest.starts_at) AS "newest!"
                FROM UNNEST($1::uuid[]) AS asked (id)
-               CROSS JOIN UNNEST($2::text[], $3::float8[], $4::timestamptz[])
+               CROSS JOIN UNNEST($2::text[], $3::int8[], $4::timestamptz[])
                     AS span (interval, seconds, recent_from)
                CROSS JOIN LATERAL (
                    SELECT bar.starts_at

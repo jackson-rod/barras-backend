@@ -177,9 +177,19 @@ async fn the_figures_of_a_quote_at_their_bounds_read_back_each_in_its_column() {
     // 10^18 less one hundredth, the largest change.
     let largest_change = Decimal::from_i128_with_scale(99_999_999_999_999_999_999, 2);
 
-    for (change, price, high, low, volume) in [
-        (largest_change, LARGEST, LARGEST, SMALLEST, "0"),
-        (-largest_change, SMALLEST, SMALLEST, "0", LARGEST),
+    // The second takes the first's place, every figure and the time with it.
+    let later = NOW + Duration::SECOND;
+    for (at, change, price, high, low, volume, quote_volume) in [
+        (NOW, largest_change, LARGEST, LARGEST, SMALLEST, "0", "0"),
+        (
+            later,
+            -largest_change,
+            SMALLEST,
+            SMALLEST,
+            "0",
+            LARGEST,
+            LARGEST,
+        ),
     ] {
         let given = MarketQuote {
             price: MarketPrice::parse(price).unwrap(),
@@ -187,12 +197,12 @@ async fn the_figures_of_a_quote_at_their_bounds_read_back_each_in_its_column() {
             high_24h: number(high),
             low_24h: number(low),
             volume_24h: number(volume),
-            quote_volume_24h: number("999999999999999999.99"),
-            ..quote(instrument, "1", NOW)
+            quote_volume_24h: number(quote_volume),
+            ..quote(instrument, "1", at)
         };
         stored.quotes.save(&[given]).await.unwrap();
 
-        let (read, at): (QuoteNumbers, OffsetDateTime) = {
+        let (read, read_at): (QuoteNumbers, OffsetDateTime) = {
             let row: (
                 Decimal,
                 Decimal,
@@ -218,7 +228,7 @@ async fn the_figures_of_a_quote_at_their_bounds_read_back_each_in_its_column() {
             given.volume_24h.decimal(),
             given.quote_volume_24h.decimal(),
         );
-        assert_eq!((read, at), (expected, NOW));
+        assert_eq!((read, read_at), (expected, at));
     }
 }
 
