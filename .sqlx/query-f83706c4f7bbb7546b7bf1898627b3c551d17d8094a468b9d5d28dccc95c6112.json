@@ -1,0 +1,21 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO barras.quotes_latest AS kept\n                 (instrument_id, price, change_24h, high_24h, low_24h, volume_24h,\n                  quote_volume_24h, at)\n             SELECT given.instrument_id, given.price, given.change_24h, given.high_24h,\n                    given.low_24h, given.volume_24h, given.quote_volume_24h, given.at\n             FROM UNNEST($1::uuid[], $2::numeric[], $3::numeric[], $4::numeric[], $5::numeric[],\n                         $6::numeric[], $7::numeric[], $8::timestamptz[])\n                  AS given (instrument_id, price, change_24h, high_24h, low_24h, volume_24h,\n                            quote_volume_24h, at)\n             ON CONFLICT (instrument_id) DO UPDATE\n             SET price = excluded.price,\n                 change_24h = excluded.change_24h,\n                 high_24h = excluded.high_24h,\n                 low_24h = excluded.low_24h,\n                 volume_24h = excluded.volume_24h,\n                 quote_volume_24h = excluded.quote_volume_24h,\n                 at = excluded.at\n             WHERE kept.at <= excluded.at",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "UuidArray",
+        "NumericArray",
+        "NumericArray",
+        "NumericArray",
+        "NumericArray",
+        "NumericArray",
+        "NumericArray",
+        "TimestamptzArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "f83706c4f7bbb7546b7bf1898627b3c551d17d8094a468b9d5d28dccc95c6112"
+}

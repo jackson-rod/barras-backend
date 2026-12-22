@@ -1,0 +1,387 @@
+//! `BarStore` on `barras.market_bars`. Each method is one statement. The bars are written in one
+//! upsert of arrays, keyed by instrument, interval and start. One upsert takes each key once, as
+//! the port says: one given twice makes Postgres refuse the statement, which answers as an outage.
+//! Every read is on the primary, since a run reads what the one before it wrote.
+
+use async_trait::async_trait;
+use barras_kernel::InstrumentId;
+use barras_markets::domain::bar::{Bar, BarError, BarFigures, InstrumentBar};
+use barras_markets::domain::bar_coverage::{FILLED, StoredBars};
+use barras_markets::domain::bar_interval::BarInterval;
+use barras_markets::domain::errors::MarketsError;
+use barras_markets::domain::market_number::{MarketNumber, MarketPrice};
+use barras_markets::ports::{BarStore, StoredCoverage};
+use rust_decimal::Decimal;
+use sqlx::PgPool;
+use time::OffsetDateTime;
+use uuid::Uuid;
+
+use super::{StoreError, database};
+use crate::Pools;
+
+/// The table the repository holds, as its unreadable rows name it.
+const TABLE: &str = "market_bars";
+
+/// The bars of each instrument.
+#[derive(Debug, Clone)]
+pub struct MarketsBarRepository {
+    primary: PgPool,
+}
+
+impl MarketsBarRepository {
+    pub fn new(pools: &Pools) -> Self {
+        Self {
+            primary: pools.primary().clone(),
+        }
+    }
+}
+
+#[async_trait]
+impl BarStore for MarketsBarRepository {
+    async fn save(&self, bars: &[InstrumentBar]) -> Result<(), MarketsError> {
+        let mut columns = BarColumns::default();
+        for row in bars.iter().copied().map(BarRow::from) {
+            columns.push(row);
+        }
+        sqlx::query!(
+            "INSERT INTO barras.market_bars
+                 (instrument_id, interval, starts_at, open, high, low, close, volume)
+             SELECT given.instrument_id, given.interval, given.starts_at, given.open, given.high,
+                    given.low, given.close, given.volume
+             FROM UNNEST($1::uuid[], $2::text[], $3::timestamptz[], $4::numeric[], $5::numeric[],
+                         $6::numeric[], $7::numeric[], $8::numeric[])
+                  AS given (instrument_id, interval, starts_at, open, high, low, close, volume)
+             ON CONFLICT (instrument_id, interval, starts_at) DO UPDATE
+             SET open = excluded.open,
+                 high = excluded.high,
+                 low = excluded.low,
+                 close = excluded.close,
+                 volume = excluded.volume",
+            &columns.instruments,
+            &columns.intervals,
+            &columns.starts,
+            &columns.opens,
+            &columns.highs,
+            &columns.lows,
+            &columns.closes,
+            &columns.volumes,
+        )
+        .execute(&self.primary)
+        .await
+        .map_err(database)?;
+        Ok(())
+    }
+
+    async fn coverage(
+        &self,
+        instruments: &[InstrumentId],
+        now: OffsetDateTime,
+    ) -> Result<Vec<StoredCoverage>, MarketsError> {
+        let ids: Vec<Uuid> = instruments.iter().map(|id| id.as_uuid()).collect();
+        let codes = BarInterval::ALL.map(|interval| interval.code().to_owned());
+        let lengths = BarInterval::ALL.map(|interval| interval.duration().as_seconds_f64());
+        let recent = BarInterval::ALL.map(|interval| now - interval.mended_for());
+        // Each part steps through the key of one instrument and interval, and stops: at its first
+        // or last row, at the count no decision looks past, or at the start of the recent bars. So
+        // the 43,200 minutes of an instrument are never read whole. The count asks for an order too,
+        // though it needs none: without it the planner reads every row's place before the limit.
+        //
+        // The recent bars are read from the last one before them, since a hole that ends among
+        // them may have begun long before; that one bar is where `lag` has no bar to give.
+        let rows = sqlx::query_as!(
+            CoverageRow,
+            r#"SELECT asked.id AS "instrument_id!",
+                      span.interval AS "interval!",
+                      counted.bars AS "bars!",
+                      oldest.starts_at AS "oldest!",
+                      COALESCE(hole.starts_after, newest.starts_at) AS "newest!"
+               FROM UNNEST($1::uuid[]) AS asked (id)
+               CROSS JOIN UNNEST($2::text[], $3::float8[], $4::timestamptz[])
+                    AS span (interval, seconds, recent_from)
+               CROSS JOIN LATERAL (
+                   SELECT bar.starts_at
+                   FROM barras.market_bars AS bar
+                   WHERE bar.instrument_id = asked.id AND bar.interval = span.interval
+                   ORDER BY bar.starts_at
+                   LIMIT 1
+               ) AS oldest
+               CROSS JOIN LATERAL (
+                   SELECT bar.starts_at
+                   FROM barras.market_bars AS bar
+                   WHERE bar.instrument_id = asked.id AND bar.interval = span.interval
+                   ORDER BY bar.starts_at DESC
+                   LIMIT 1
+               ) AS newest
+               CROSS JOIN LATERAL (
+                   SELECT count(*) AS bars
+                   FROM (
+                       SELECT
+                       FROM barras.market_bars AS bar
+                       WHERE bar.instrument_id = asked.id AND bar.interval = span.interval
+                       ORDER BY bar.starts_at
+                       LIMIT $5
+                   ) AS some_bars
+               ) AS counted
+               LEFT JOIN LATERAL (
+                   SELECT recent.starts_after
+                   FROM (
+                       SELECT bar.starts_at,
+                              lag(bar.starts_at) OVER (ORDER BY bar.starts_at) AS starts_after
+                       FROM barras.market_bars AS bar
+                       WHERE bar.instrument_id = asked.id AND bar.interval = span.interval
+                         AND bar.starts_at >= COALESCE(
+                             (SELECT before.starts_at
+                              FROM barras.market_bars AS before
+                              WHERE before.instrument_id = asked.id
+                                AND before.interval = span.interval
+                                AND before.starts_at < span.recent_from
+                              ORDER BY before.starts_at DESC
+                              LIMIT 1),
+                             span.recent_from)
+                   ) AS recent
+                   WHERE recent.starts_at
+                         > recent.starts_after + make_interval(secs => span.seconds)
+                   ORDER BY recent.starts_at
+                   LIMIT 1
+               ) AS hole ON true"#,
+            &ids,
+            &codes,
+            &lengths,
+            &recent,
+            i64::from(FILLED),
+        )
+        .fetch_all(&self.primary)
+        .await
+        .map_err(database)?;
+        rows.into_iter().map(StoredCoverage::try_from).collect()
+    }
+
+    async fn instruments(&self) -> Result<Vec<InstrumentId>, MarketsError> {
+        // The first bar of each of the catalog's few instruments, found in the key's order. DISTINCT
+        // over the bars would read every one of them, and an EXISTS, which has no order, can too
+        // for an instrument that has none.
+        let ids = sqlx::query_scalar!(
+            "SELECT instrument.id
+             FROM barras.instruments AS instrument
+             CROSS JOIN LATERAL (
+                 SELECT
+                 FROM barras.market_bars AS bar
+                 WHERE bar.instrument_id = instrument.id
+                 ORDER BY bar.interval, bar.starts_at
+                 LIMIT 1
+             ) AS first_bar
+             ORDER BY instrument.id",
+        )
+        .fetch_all(&self.primary)
+        .await
+        .map_err(database)?;
+        Ok(ids.into_iter().map(InstrumentId::from_uuid).collect())
+    }
+
+    async fn prune(
+        &self,
+        instrument: InstrumentId,
+        interval: BarInterval,
+        before: OffsetDateTime,
+    ) -> Result<u64, MarketsError> {
+        let deleted = sqlx::query!(
+            "DELETE FROM barras.market_bars AS bar
+             WHERE bar.instrument_id = $1 AND bar.interval = $2 AND bar.starts_at < $3",
+            instrument.as_uuid(),
+            interval.code(),
+            before,
+        )
+        .execute(&self.primary)
+        .await
+        .map_err(database)?;
+        Ok(deleted.rows_affected())
+    }
+}
+
+fn unreadable() -> StoreError {
+    StoreError::Unreadable { table: TABLE }
+}
+
+/// What `coverage` reads of an instrument and an interval.
+#[derive(Debug, Clone)]
+struct CoverageRow {
+    instrument_id: Uuid,
+    interval: String,
+    bars: i64,
+    oldest: OffsetDateTime,
+    newest: OffsetDateTime,
+}
+
+impl TryFrom<CoverageRow> for StoredCoverage {
+    type Error = MarketsError;
+
+    fn try_from(row: CoverageRow) -> Result<Self, Self::Error> {
+        Ok(Self {
+            instrument: InstrumentId::from_uuid(row.instrument_id),
+            interval: BarInterval::parse(&row.interval).map_err(|_| unreadable())?,
+            stored: StoredBars {
+                count: u32::try_from(row.bars).map_err(|_| unreadable())?,
+                oldest: row.oldest,
+                newest: row.newest,
+            },
+        })
+    }
+}
+
+/// The columns of many rows, as the upsert takes them.
+#[derive(Default)]
+struct BarColumns {
+    instruments: Vec<Uuid>,
+    intervals: Vec<String>,
+    starts: Vec<OffsetDateTime>,
+    opens: Vec<Decimal>,
+    highs: Vec<Decimal>,
+    lows: Vec<Decimal>,
+    closes: Vec<Decimal>,
+    volumes: Vec<Decimal>,
+}
+
+impl BarColumns {
+    fn push(&mut self, row: BarRow) {
+        self.instruments.push(row.instrument_id);
+        self.intervals.push(row.interval);
+        self.starts.push(row.starts_at);
+        self.opens.push(row.open);
+        self.highs.push(row.high);
+        self.lows.push(row.low);
+        self.closes.push(row.close);
+        self.volumes.push(row.volume);
+    }
+}
+
+/// A row of `barras.market_bars`.
+#[derive(Debug, Clone, PartialEq)]
+struct BarRow {
+    instrument_id: Uuid,
+    interval: String,
+    starts_at: OffsetDateTime,
+    open: Decimal,
+    high: Decimal,
+    low: Decimal,
+    close: Decimal,
+    volume: Decimal,
+}
+
+impl From<InstrumentBar> for BarRow {
+    fn from(InstrumentBar { instrument, bar }: InstrumentBar) -> Self {
+        let figures = bar.figures();
+        Self {
+            instrument_id: instrument.as_uuid(),
+            interval: bar.interval().code().to_owned(),
+            starts_at: bar.starts_at(),
+            open: figures.open.decimal(),
+            high: figures.high.decimal(),
+            low: figures.low.decimal(),
+            close: figures.close.decimal(),
+            volume: figures.volume.decimal(),
+        }
+    }
+}
+
+impl TryFrom<BarRow> for InstrumentBar {
+    type Error = MarketsError;
+
+    fn try_from(row: BarRow) -> Result<Self, Self::Error> {
+        let interval = BarInterval::parse(&row.interval).map_err(|_| unreadable())?;
+        let bar = figures(&row).and_then(|figures| Bar::new(interval, row.starts_at, figures));
+        Ok(Self {
+            instrument: InstrumentId::from_uuid(row.instrument_id),
+            bar: bar.map_err(|_| unreadable())?,
+        })
+    }
+}
+
+fn figures(row: &BarRow) -> Result<BarFigures, BarError> {
+    Ok(BarFigures {
+        open: MarketPrice::new(row.open)?,
+        high: MarketPrice::new(row.high)?,
+        low: MarketPrice::new(row.low)?,
+        close: MarketPrice::new(row.close)?,
+        volume: MarketNumber::new(row.volume)?,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use barras_kernel::AppError;
+
+    use super::*;
+
+    fn row(interval: &str) -> BarRow {
+        BarRow {
+            instrument_id: Uuid::from_u128(0x01a2_95e5_e000_7000_8000_0000_000a_0001),
+            interval: interval.to_owned(),
+            starts_at: OffsetDateTime::UNIX_EPOCH,
+            open: Decimal::from(2),
+            high: Decimal::from(4),
+            low: Decimal::from(1),
+            close: Decimal::from(3),
+            volume: Decimal::new(5, 1),
+        }
+    }
+
+    #[test]
+    fn a_bar_of_each_interval_round_trips_through_its_row_each_figure_in_its_place() {
+        for interval in BarInterval::ALL {
+            let given = InstrumentBar::try_from(row(interval.code())).unwrap();
+            assert_eq!(given.bar.interval(), interval);
+            let figures = given.bar.figures();
+            let prices = [figures.open, figures.high, figures.low, figures.close];
+            assert_eq!(
+                prices.map(MarketPrice::decimal),
+                [2, 4, 1, 3].map(Decimal::from)
+            );
+            assert_eq!(BarRow::from(given), row(interval.code()));
+        }
+    }
+
+    #[test]
+    fn a_row_that_is_no_bar_is_unreadable() {
+        let broken: [fn(&mut BarRow); 7] = [
+            |row| row.interval = "5m".to_owned(),
+            |row| row.open = Decimal::ZERO,
+            |row| row.high = Decimal::MAX,
+            |row| row.low = Decimal::ZERO,
+            |row| row.close = Decimal::ZERO,
+            |row| row.volume = Decimal::NEGATIVE_ONE,
+            |row| row.close = Decimal::from(5),
+        ];
+        for breaks in broken {
+            let mut row = row("1h");
+            breaks(&mut row);
+            let error = InstrumentBar::try_from(row).unwrap_err();
+            assert_eq!(error.code(), "MARKETS_UNAVAILABLE");
+        }
+    }
+
+    #[test]
+    fn a_coverage_of_an_unknown_interval_or_a_negative_count_is_unreadable() {
+        let row = CoverageRow {
+            instrument_id: Uuid::nil(),
+            interval: "1m".to_owned(),
+            bars: 7,
+            oldest: OffsetDateTime::UNIX_EPOCH,
+            newest: OffsetDateTime::UNIX_EPOCH,
+        };
+        assert_eq!(
+            StoredCoverage::try_from(row.clone()).unwrap().stored.count,
+            7
+        );
+        let interval = "5m".to_owned();
+        for row in [
+            CoverageRow {
+                interval,
+                ..row.clone()
+            },
+            CoverageRow { bars: -1, ..row },
+        ] {
+            let error = StoredCoverage::try_from(row).unwrap_err();
+            assert_eq!(error.code(), "MARKETS_UNAVAILABLE");
+        }
+    }
+}

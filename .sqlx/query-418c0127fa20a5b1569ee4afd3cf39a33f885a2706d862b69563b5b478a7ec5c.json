@@ -1,0 +1,26 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT instrument.id\n             FROM barras.instruments AS instrument\n             CROSS JOIN LATERAL (\n                 SELECT\n                 FROM barras.market_bars AS bar\n                 WHERE bar.instrument_id = instrument.id\n                 ORDER BY bar.interval, bar.starts_at\n                 LIMIT 1\n             ) AS first_bar\n             ORDER BY instrument.id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "instruments",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "418c0127fa20a5b1569ee4afd3cf39a33f885a2706d862b69563b5b478a7ec5c"
+}

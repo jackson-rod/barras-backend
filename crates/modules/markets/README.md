@@ -135,11 +135,15 @@ the input: `Symbol`'s is `SymbolError`, `SearchText`'s `SearchTextError`, a numb
 
 ## Tables
 
-It owns two, which the Postgres adapter reaches on the read pool, and which the migrations alone
-write. It reads no other module's table:
+It owns four, and reads no other module's. The first two are the catalog, which the migrations
+alone write and the Postgres adapter reads on the read pool; the last two, `barras-ingest` alone
+writes, on the primary (BAR-34 plan S1):
 
 - `barras.instruments`: one row per instrument, delisted ones included: its symbol, name, class and
   currency; the source that prices it and its symbol there, for a crypto alone (R3); its code in
   onboarding, for the five onboarding offers; and `delisted_at` once it leaves its source.
 - `barras.instrument_aliases`: the names by which a headline may mention an instrument, which the
   news feed's matching will read (BAR-37). Nothing here reads them yet.
+- `barras.quotes_latest`: one row per instrument: its price, its change, high, low and two volumes
+  over 24 hours, and the time the source gave them.
+- `barras.market_bars`: one row per instrument, interval and start: the four prices and the volume.

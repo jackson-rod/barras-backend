@@ -187,11 +187,11 @@ The words that tag a headline with an instrument, such as `bitcoin` for `BTC-USD
 
 ### market_bars
 
-Price bars: an instrument's open, high, low, close and volume over an interval, `1m`, `1h` or `1d`, which a CHECK holds, from its start; a `1d` bar starts at Bogotá's midnight. Keyed by instrument, interval and start, which the upserts of the feed and of the job `market_bars` are keyed by. Not partitioned: `prune_market_bars` deletes the 1-minute bars after 30 days and the hourly ones after two years; the daily ones are kept.
+Price bars: an instrument's open, high, low, close and volume over an interval, `1m`, `1h` or `1d`, which a CHECK holds, from its start; a `1d` bar starts at Bogotá's midnight. Keyed by instrument, interval and start, which the upserts of the feed and of the job `market_bars` are keyed by. Not partitioned: `prune_market_bars` deletes the 1-minute bars after 30 days and the hourly ones after two years; the daily ones are kept. CHECKs hold the open and the close between the low and the high, and the volume at 0 or more. Only `barras-ingest` writes it.
 
 ### quotes_latest
 
-The latest quote of each instrument: its price, its change, high and low over 24 hours, its volumes in the base and in the currency, and the time the source gave it, written by the feed every 5 seconds for the instruments that changed. One row per instrument, its key.
+The latest quote of each instrument: its price, its change, high and low over 24 hours, its volumes in the base and in the currency, and the time the source gave it, written by the feed every 5 seconds for the instruments that changed; a write older than the quote kept changes nothing. A CHECK holds the price above 0. One row per instrument, its key. Only `barras-ingest` writes it.
 
 ### trends
 
