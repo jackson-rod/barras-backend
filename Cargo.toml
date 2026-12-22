@@ -115,9 +115,10 @@ rlimit = "0.12.0"
 rust_decimal = { version = "1.43.0", default-features = false }
 # The TLS of reqwest, at the version it takes, for the configuration the providers adapter hands
 # it: `ring` as its crypto provider. `tls12` for the sources that speak nothing newer, as
-# Bitstamp's stream: cargo unifies it into every rustls client, Postgres's and Valkey's included,
-# each of which still prefers 1.3, and over 1.2 rustls offers only suites that are forward-secret
-# and AEAD (ADR-0048).
+# Bitstamp's stream. sqlx, reqwest and lettre turn it on already, and cargo unifies it into every
+# rustls client, Postgres's and Valkey's included; it is named here so that it stays by decision,
+# not by accident. Each client still prefers 1.3, and over 1.2 rustls offers only suites that are
+# forward-secret and AEAD (ADR-0048).
 rustls = { version = "0.23.46", default-features = false, features = ["ring", "tls12"] }
 # The operating system's root certificates, for that configuration, at the version reqwest takes.
 # On Linux it reads them where OpenSSL would, `SSL_CERT_FILE` and `SSL_CERT_DIR` included: the

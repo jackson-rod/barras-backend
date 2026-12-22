@@ -38,7 +38,7 @@ It adds:
 - one shape of the providers' template, the stream;
 - `tokio-rustls` as a direct dependency of the providers adapter.
 
-`tokio-rustls` 0.26.6, `tokio-tungstenite` 0.29.0 and `tungstenite` 0.29.0 are in `Cargo.lock` already. rustls gains a feature, `tls12`. The one new crate is criterion, with its tree, for the benchmark (S12).
+`tokio-rustls` 0.26.6, `tokio-tungstenite` 0.29.0 and `tungstenite` 0.29.0 are in `Cargo.lock` already. rustls's feature `tls12`, on already through sqlx, reqwest and lettre, is now named (R7). The one new crate is criterion, with its tree, for the benchmark (S12).
 
 ## How the work runs
 
@@ -64,21 +64,22 @@ It adds:
 - `GET /api/v2/ticker/` answers every pair in one document: in the spike, 278 pairs, 81.6 KB, in about 0.8 seconds. It gives `last`, `open_24`, `high`, `low`, `volume` and `vwap`, over the last 24 hours.
 - The feed's run reads it once at start, then every 30 seconds: 20 requests in 10 minutes.
 - A quote takes each figure as follows:
-  - `price`: the last trade received on the current connection. A pair with no trade on it takes the ticker's `last`, so a trade missed while the feed reconnected is mended at the next read.
+  - `price`: the last trade received on the current connection. A pair with no trade on it takes the ticker's `last`, so a trade missed while the feed reconnected is mended at the next read. A trade of an earlier connection still gives the price while it is later than the ticker's read, so that no price steps back.
   - `at`: the time the source last vouched for the figures, the trade's `microtimestamp` or the ticker's `timestamp`. On 2026-12-21 the ticker's `timestamp` was the time of the answer, not of the last trade: a quiet pair's moved 3 seconds in 3 seconds, while its last trade was 1.7 hours old. So the ticker never gives a price over a trade of the same connection.
   - `change24h`: (price − `open_24`) / `open_24` × 100, to 2 places, a tie away from zero (§3.7), with checked arithmetic. An `open_24` that is not above zero is refused (R12).
-  - `high24h` and `low24h`: the ticker's, widened by the trades since its read.
+  - `high24h` and `low24h`: the ticker's, widened by the trades since its read. At most 64 trades are kept for each, those that may still be the extreme after the next read. Past them the oldest takes the time of the next, whose place it takes.
+- An event dated more than 5 minutes ahead of the feed's clock, or more than 7 days behind it, is refused like a number (R12): one absurd time would win over every true quote after it, in memory, in Postgres and in Valkey. A quiet pair's last trade can be days old, and 7 days is how long Valkey keeps a quote. So a clock of ours more than 5 minutes slow refuses every event, and logs it.
   - `volume24h`: the ticker's `volume`, in the base asset.
   - `quoteVolume24h`: `volume` × `vwap`, rounded with `round_money`. Bitstamp gives no quote volume. The two together are what the 24 hours traded in dollars, so §3.7's field keeps its meaning, and `GET /api/v1/markets/popular` ranks by it (§3.8).
 - A subscription to a name that trades nothing is acknowledged like any other (spike), so the ticker is the check. A listed pair missing from it logs a `warn` with the code `MARKET_PAIR_MISSING`, and keeps the quote it had.
-- A figure that changes only its `at` is no change: a quiet pair publishes nothing until a figure moves.
+- A figure that changes only its `at` is no change. A quiet pair's quote is published again only once a minute, as it was (S5).
 
 **R3. A quiet pair has a quote from the start.**
 
 - In 4 minutes of the spike, 21 of the 50 pairs traded nothing.
 - The gateway answers `UNKNOWN_CHANNEL` for a symbol without a latest quote (§3.22).
 - So the ticker's first read gives every pair its quote, and each later read refreshes it.
-- What the app sees: a quiet pair ticks only when it trades, or when the ticker moves one of its figures, at most every 30 seconds.
+- What the app sees: a quiet pair ticks when it trades, when the ticker moves one of its figures, at most every 30 seconds, and once a minute with the quote it had (S5).
 
 **R4. The bars of a minute come from REST, not from the trades.**
 
@@ -124,7 +125,7 @@ It adds:
 **R7. TLS 1.2, as ADR-0048 says.**
 
 - `ws.bitstamp.net` refuses TLS 1.3 and speaks 1.2 alone, with ECDHE and AES-128-GCM (spike). Bitstamp's REST host speaks both.
-- ADR-0048 turns rustls's `tls12` feature on for every rustls client of the workspace. That cannot be held to fewer clients:
+- ADR-0048 has every rustls client of the workspace speak 1.2 too. rustls's `tls12` feature was on before this branch, through sqlx, reqwest and lettre; naming it makes it deliberate. It cannot be held to fewer clients:
   - cargo unifies a crate's features across the workspace;
   - sqlx builds its own client configuration from the versions rustls is built with (`sqlx-core` 0.9.1, `src/net/tls/tls_rustls.rs:126`);
   - redis-rs does too (`redis` 1.8.3, `src/connection.rs:1227`).
@@ -144,7 +145,7 @@ It adds:
 - These end the connection like any failure, and the run connects again after its backoff:
   - a `bts:request_reconnect` event, which the spike never saw;
   - a close by the server.
-- A `bts:error` logs a `warn` with the code `MARKET_STREAM_ERROR`, and the connection stays. In the spike it answered a channel name in upper case, with an empty channel, so it does not say which subscription failed. Ending the connection would make one bad name a loop of reconnections for every pair. The ticker still moves every quote (R2). The provider subscribes only to pairs of lower-case letters and digits, the form of every pair the catalog lists (`migrations/20261221081033_list_bitstamp_cryptos.sql`), and leaves out any other with `MARKET_PAIR_MISSING`.
+- A `bts:error` logs a `warn` with the code `MARKET_STREAM_ERROR`, once a connection, and the connection stays. In the spike it answered a channel name in upper case, with an empty channel, so it does not say which subscription failed. Ending the connection would make one bad name a loop of reconnections for every pair. The ticker still moves every quote (R2). The provider subscribes only to pairs of lower-case letters and digits, the form of every pair the catalog lists (`migrations/20261221081033_list_bitstamp_cryptos.sql`), and leaves out any other with `MARKET_PAIR_MISSING`.
 - A unit test of the frames and a recording that closes hold this rule. Bitstamp's websocket documentation could not be read: its page is closed to automated reading.
 
 **R9. The check of the source from staging comes with staging** (§10, line 533).
@@ -179,7 +180,7 @@ It adds:
   - It is under 10^18, with at most 18 places and at most 28 significant digits.
   - A price is above zero. A volume is zero or more.
 - Markets cannot take capital's type (ADR-0003), so it has its own, `MarketNumber`. If dryer pairs the two at 0.8 or above, the rule moves to the kernel.
-- A number outside the bounds is refused when it is read. Its trade, bar or quote is left out, and a `warn` is logged with `MARKET_NUMBER_REFUSED`, a code of the log alone.
+- A number outside the bounds is refused when it is read. Its trade, bar or quote is left out, and a `warn` is logged with `MARKET_NUMBER_REFUSED`, a code of the log alone. So is a line of the ticker or a bar that cannot be read, each alone, and a bar that starts between two of its interval's. A bar whose start cannot be read refuses its page.
 - The product `volume` × `vwap` is checked. One that rust_decimal cannot hold leaves that pair's quote as it was, and logs the same code.
 - Tests:
   - an `int_` test reads the extremes back from Postgres;
@@ -236,7 +237,9 @@ It adds:
 - `QuoteBook`, which holds each instrument's quote between a run's events:
   - It takes a trade or a ticker's entry, and answers the quote when it changed (R2).
   - It computes `change24h` with checked arithmetic and `round_dp_with_strategy(2, MidpointAwayFromZero)`, as indicators rounds a rate (`crates/modules/indicators/src/domain/cross.rs:14`). A percent is not money, so `round_money` is not its rounding.
-  - It keeps each pair's last trade with the connection it came on (R2).
+  - It keeps each pair's last trade with its time and the connection it came on (R2).
+  - It is given the time an event comes at, and refuses one whose own time cannot be (R2).
+- `ExtremePrice`: the highest or the lowest of the trades that may still widen the ticker's figures (R2).
 - `MarketChange`: the signed percent, 2 places, its magnitude under 10^18 (R12).
 - `Throttle`: R11's rule.
   - It is offered a quote at an instant, and answers whether it goes now or when it is due.
@@ -244,7 +247,7 @@ It adds:
 - `bogota_days`: R5's rule, from a pair's hours to its Bogotá days.
 - `BarCoverage`: R6's decision.
   - From an instrument's count, oldest and newest bar of an interval, and the time, it answers which pages to read.
-  - It returns nothing to read once the source has answered an empty page before the oldest bar.
+  - It says whether the stored bars end before the ones each run writes again (S6).
 - Each type has its tests. The module's coverage stays at 95%.
 
 **S3. The ports** (§4, line 406).
@@ -281,28 +284,29 @@ Each is tested with fake ports.
 **S5. The feed's run** lives in `apps/ingest/src/market_feed.rs`, as the rates' jobs live in `rates.rs`.
 
 - A module cannot hold tokio's timers, so the run owns the timers and the tasks. Every decision is the domain's or a use case's (S2, S4).
-- No step waits on another's network. One request to Bitstamp can take up to 30 seconds (three attempts of 10), and a Valkey that is down makes each publish wait 1 second. So the run is five tasks, each with its own job:
+- No step waits on another's network. One request to Bitstamp can take up to 30 seconds (three attempts of 10), and a Valkey that is down makes each publish wait 1 second. So the run is six tasks, each with its own job:
   - **the stream**: it owns the connection, reads the trades, and sends them to the book. It sends the heartbeat every 10 seconds (R8). It connects again after a close, a silence or a drop, after full jitter from 1 second doubling to 30 (line 119), and its backoff starts over after a connection that lived 60 seconds.
   - **the ticker**: a read every 30 seconds, whose entries go to the book.
   - **the minutes**: at 10 seconds past each minute, `RecordMinuteBars` for every pair (R4).
   - **the book**: one `tokio::select!` over the channels of the stream and the ticker, the throttle's next due quote, and the run's cancellation. It does only work in memory, `QuoteBook` and `Throttle`, and hands each quote that is due to the publisher and to the writer.
   - **the publisher and the writer**: each holds at most the newest quote of each instrument, waiting. The publisher sends each through `PublishQuote` as it comes. The writer saves those that changed every 5 seconds through `SaveQuotes`. A slow Valkey or Postgres delays its own work alone, and never holds more than one quote per instrument.
+- Every quote is published again each minute, unless a newer one waits: Valkey keeps nothing on disk, so one that restarted would lack every pair that has not moved since.
 - Every channel is bounded. A trade never waits on a publish, a write or a request.
 - Each run lists its instruments, reads the ticker, hands each pair's quote to the publisher (R3), then starts the stream.
 - The run fails with `MARKET_FEED_FAILED` only when its start cannot read the instruments, or when one of its tasks ends unexpectedly, as a panic. The runner then starts it again (ADR-0035).
 - Other failures keep the run going:
   - A ticker that fails logs a `warn` with its code, and the quotes keep their figures.
   - A Postgres write that fails logs a `warn`, and its quotes wait for the next write, the newest of each kept.
-  - A publish that fails logs `a quote was not published` at `warn` with its code, at most once a minute (§3.14, line 254).
+  - A publish that fails logs `a quote was not published` at `warn` with its code, at most once a minute (§3.14, line 254). Its quote waits again, unless a newer one came, and the next try is a second later.
   - A minute's bars that fail log a `warn`. The next minute reads the last 3 again (R4).
-- On cancellation each task stops, and the writer saves what it holds within the runner's grace.
+- On cancellation each task stops, and the writer saves what it holds within the runner's grace. A task that panics then fails the run only after that write.
 - A source switched off registers no feed (line 120).
 - No log line names a price.
 
 **S6. The job `market_bars`**: `Every(1h)`, with `RetryPolicy::STANDARD` and `STANDARD_DEADLINE` (§3.16, line 290).
 
 - Each run reads the coverage first (R6), then does three things:
-  1. It writes the last 3 hours and the last 2 Bogotá days of each pair (R5).
+  1. It writes the last 3 hours and the last 2 Bogotá days of each pair (R5), but for an interval whose stored bars end before them. Its last bar may be partial, and with these next to it no later run would see that, so step 2 brings them in order.
   2. It mends the gaps (R6): first the minutes and the hours of every pair, in the order of their symbols, then the days of every pair.
   3. A run that its deadline cuts keeps what it wrote, and the next one goes on.
 - Its first run is at the first whole hour after the deploy: a job on `Every` has no catch-up at start (ADR-0035).
@@ -330,6 +334,7 @@ Each is tested with fake ports.
   - `send(text)` sends a text frame.
   - `next()` answers the next text message, or `Closed`. A binary message is `PROVIDER_UNEXPECTED_RESPONSE`.
   - tungstenite answers each ping.
+  - It keeps at most 64 KiB for writing. A text past that is `PROVIDER_UNAVAILABLE`.
   - A message or frame over 64 KiB is `PROVIDER_UNEXPECTED_RESPONSE`. 30 seconds without a frame is `PROVIDER_TIMEOUT`.
 - Each connection attempt counts once in `provider_requests_total`, with its outcome, and in `provider_request_seconds` for its time to the upgrade.
 - Its `Debug` names the host alone.
@@ -377,7 +382,7 @@ Each is tested with fake ports.
 
 **S13. The dependencies** (ADR-0048).
 
-- `rustls` gains `tls12` in `[workspace.dependencies]` (`Cargo.toml:115`).
+- `rustls` names `tls12` (R7) in `[workspace.dependencies]` (`Cargo.toml:115`).
 - `tokio-rustls` 0.26.6 joins it with `default-features = false`.
 - The providers adapter takes `tokio-tungstenite` with `handshake` alone.
 - In `deny.toml`, `barras-adapter-providers` joins `tokio-tungstenite`'s wrappers (`deny.toml:146`).
