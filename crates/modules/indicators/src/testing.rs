@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use async_trait::async_trait;
-use barras_kernel::{Currency, FixedClock};
+use barras_kernel::{Currency, FixedClock, Institution};
 use rust_decimal::Decimal;
 use thiserror::Error;
 use time::{Date, OffsetDateTime};
@@ -349,15 +349,21 @@ impl BankRateStore for FakeBankRates {
 }
 
 /// A source that answers the rates a test gave it, all of them whatever is asked, and records each
-/// call.
+/// call. It reads no bank in particular until a test names some.
 #[derive(Debug, Default)]
 pub struct FakeBankRateSource {
+    institutions: Mutex<Vec<Institution>>,
     rates: Mutex<Vec<PublishedRate>>,
     asked: Mutex<Vec<Date>>,
     pub outage: Outage,
 }
 
 impl FakeBankRateSource {
+    /// Names the banks it reads.
+    pub fn reads(&self, institutions: impl IntoIterator<Item = Institution>) {
+        *lock(&self.institutions) = institutions.into_iter().collect();
+    }
+
     pub fn answer(&self, rates: Vec<PublishedRate>) {
         *lock(&self.rates) = rates;
     }
@@ -370,6 +376,10 @@ impl FakeBankRateSource {
 
 #[async_trait]
 impl BankRateSource for FakeBankRateSource {
+    fn institutions(&self) -> Vec<Institution> {
+        lock(&self.institutions).clone()
+    }
+
     async fn rates(&self, from: Date) -> Result<Vec<PublishedRate>, IndicatorsError> {
         self.outage.check_as(IndicatorsError::BankRatesFailed)?;
         lock(&self.asked).push(from);

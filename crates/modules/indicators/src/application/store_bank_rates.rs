@@ -1,8 +1,9 @@
 //! `StoreBankRates`: a run of the banks' rates (BAR-39 plan R9, R10).
 
+use std::collections::HashSet;
 use std::sync::Arc;
 
-use barras_kernel::{Clock, bogota_date};
+use barras_kernel::{Clock, Institution, bogota_date};
 use time::Duration;
 
 use super::nothing_kept::NothingKept;
@@ -15,11 +16,14 @@ use crate::ports::{BankRateSource, BankRateStore};
 const DAYS_BACK: Duration = Duration::days(10);
 
 /// How many rates were written, and those left out, in the order the source gave them. A rate of 0
-/// is in neither: it means that nothing was taken.
+/// is in neither: it means that nothing was taken. And the banks the source gave no row of in the
+/// days read, whatever a row's rate: one that is gone from the source would otherwise be missed only
+/// when its last cut is no longer shown (R8).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StoreBankRatesOutput {
     pub written: usize,
     pub left_out: Vec<LeftOutRate>,
+    pub missing: Vec<Institution>,
 }
 
 /// Reads the cuts of the last 10 days and writes their rates. Done twice, it changes nothing.
@@ -35,7 +39,11 @@ impl StoreBankRates {
         let from = today.saturating_sub(DAYS_BACK);
         let mut rates = Vec::new();
         let mut left_out = Vec::new();
+        let mut reported = HashSet::new();
         for published in self.source.rates(from).await? {
+            if (from..=today).contains(&published.cut_date) {
+                reported.insert(published.institution);
+            }
             match BankRate::read(&published, from, today) {
                 Ok(rate) => rates.extend(rate),
                 Err(rate) => left_out.push(rate),
@@ -48,16 +56,18 @@ impl StoreBankRates {
             )));
         }
         self.rates.upsert(&rates).await?;
+        let mut missing = self.source.institutions();
+        missing.retain(|institution| !reported.contains(institution));
         Ok(StoreBankRatesOutput {
             written: rates.len(),
             left_out,
+            missing,
         })
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use barras_kernel::Institution;
     use time::macros::{date, datetime};
     use time::{Date, OffsetDateTime};
 
@@ -118,6 +128,36 @@ mod tests {
         );
         let kept = bank_rate(Institution::Bancolombia, cdt(90), CUT, "9.1");
         assert_eq!(fakes.bank_rates.kept(), [kept]);
+    }
+
+    #[tokio::test]
+    async fn it_tells_the_banks_that_had_no_row_in_its_days_whatever_the_others_rates() {
+        let of = |institution, cut_date, rate| PublishedRate {
+            institution,
+            ..published(90, cut_date, rate)
+        };
+        let fakes = fakes_answering(vec![
+            of(Institution::Bancolombia, CUT, "9.1"),
+            of(Institution::Nu, CUT, "0"),
+            of(Institution::Bbva, CUT, "940"),
+            // The day before the first of the ten.
+            of(Institution::LuloBank, date!(2026 - 12 - 11), "9.2"),
+        ]);
+        fakes.bank_source.reads([
+            Institution::Bancolombia,
+            Institution::Nu,
+            Institution::Bbva,
+            Institution::LuloBank,
+            Institution::ScotiabankColpatria,
+        ]);
+
+        let output = fakes.store_bank_rates().execute().await.unwrap();
+
+        assert_eq!(
+            output.missing,
+            [Institution::LuloBank, Institution::ScotiabankColpatria]
+        );
+        assert_eq!(output.written, 1);
     }
 
     #[tokio::test]

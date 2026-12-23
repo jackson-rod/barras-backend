@@ -136,8 +136,16 @@ async fn the_rates_of_the_banks_last_cuts_are_kept() {
     let source = source(CAPTURED, "bank_rates/success.json").await;
 
     let job = fixture.bank_rates(&source);
-    job.run(CancellationToken::new()).await.unwrap();
+    let (run, lines) = logged(job.run(CancellationToken::new())).await;
+    run.unwrap();
 
+    // The recording holds four of the nine banks the provider reads.
+    let missing = lines.iter().find(|line| line["level"] == "WARN").unwrap();
+    assert_eq!(missing["fields"]["code"], "BANK_MISSING");
+    assert_eq!(
+        missing["fields"]["institutions"],
+        "davivienda,banco_de_bogota,scotiabank_colpatria,lulo_bank,rappipay"
+    );
     let kept = fixture.database.psql(
         "SELECT institution, product, count(*), max(cut_date) FROM barras.bank_rates \
          GROUP BY institution, product ORDER BY institution, product",

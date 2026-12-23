@@ -16,7 +16,7 @@ use barras_indicators::domain::observation::LeftOutMonth;
 use barras_indicators::domain::series::Series;
 use barras_indicators::ports::{BankRateSource, BankRateStore, ObservationStore, SeriesSource};
 use barras_kernel::fixed_code::FixedCode as _;
-use barras_kernel::{AppError as _, Clock};
+use barras_kernel::{AppError as _, Clock, Institution};
 use time::macros::time;
 use tokio_util::sync::CancellationToken;
 
@@ -106,6 +106,9 @@ fn warn_left_out_months(series: Series, left_out: &[LeftOutMonth]) {
     }
 }
 
+/// The code of a bank the source gave no row of, a code of the log alone.
+const BANK_MISSING: &str = "BANK_MISSING";
+
 /// Keeps the rates of the cuts of the last 10 days, each day at 07:00 in Bogotá. No switch turns it
 /// off, as none does the TRM's, whose source it shares.
 pub struct BankRates {
@@ -147,6 +150,7 @@ impl Job for BankRates {
                 JobError::with_source(IndicatorsError::BANK_RATES_FAILED, error)
             })?;
         warn_left_out_rates(&stored.left_out);
+        warn_missing_banks(&stored.missing);
         tracing::info!(rates = stored.written, "the bank rates were stored");
         Ok(())
     }
@@ -166,6 +170,19 @@ fn warn_left_out_rates(left_out: &[LeftOutRate]) {
     }
 }
 
+/// One line that names the banks without a row, or none.
+fn warn_missing_banks(missing: &[Institution]) {
+    if missing.is_empty() {
+        return;
+    }
+    let codes: Vec<_> = missing.iter().map(|bank| bank.code()).collect();
+    tracing::warn!(
+        code = BANK_MISSING,
+        institutions = codes.join(","),
+        "banks had no row in the cuts read"
+    );
+}
+
 #[cfg(test)]
 mod tests {
     use std::error::Error as _;
@@ -173,7 +190,6 @@ mod tests {
     use barras_adapter_jobs::{RetryPolicy, STANDARD_DEADLINE};
     use barras_indicators::domain::bank_rate::{BankProduct, PublishedRate};
     use barras_indicators::testing::{Fakes, published};
-    use barras_kernel::Institution;
     use serde_json::{Value, json};
     use time::macros::{date, datetime};
 
@@ -323,6 +339,39 @@ mod tests {
                     "code": "RATE_NOT_VALID",
                     "count": 3,
                     "institutions": "bbva,nu",
+                }]),
+                json!(["INFO", { "message": "the bank rates were stored", "rates": 1 }]),
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn the_banks_without_a_row_are_one_line_and_fail_nothing() {
+        let fakes = Fakes::default();
+        fakes.clock.set(datetime!(2026-12-23 12:00 UTC));
+        fakes.bank_source.reads([
+            Institution::Davivienda,
+            Institution::Nequi,
+            Institution::Bbva,
+        ]);
+        fakes.bank_source.answer(vec![PublishedRate {
+            institution: Institution::Nequi,
+            product: BankProduct::Savings,
+            cut_date: date!(2026 - 12 - 21),
+            rate: Some(8.into()),
+        }]);
+
+        let job = bank_rates(&fakes);
+        let (run, _, lines) = logged(job.run(CancellationToken::new())).await;
+
+        run.unwrap();
+        assert_eq!(
+            told(&lines),
+            [
+                json!(["WARN", {
+                    "message": "banks had no row in the cuts read",
+                    "code": "BANK_MISSING",
+                    "institutions": "davivienda,bbva",
                 }]),
                 json!(["INFO", { "message": "the bank rates were stored", "rates": 1 }]),
             ]

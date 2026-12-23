@@ -1,12 +1,13 @@
 -- The official figures and the banks' rates of a fresh local database (BAR-39 plan, task 6): 24
 -- months of inflation and of unemployment, so that Lite, which gets 12, is told there are more, and
--- one cut of each bank the provider knows. Local development data alone: seeds never reach
--- production (ADR-0030).
+-- one cut of each bank the provider reads but Scotiabank Colpatria, of which the source has given
+-- nothing since October, so that no rate would take the invented one's place. Local
+-- development data alone: seeds never reach production (ADR-0030).
 -- Every figure and every rate is invented, and round: none is DANE's, nor what a bank pays.
 -- The dates go back from the run's Bogotá day. The months end with the one before it. The cut is 11
 -- days old: `bank_rates` reads the last 10, so a cut it stores of a bank's product is newer and shows
 -- in its place. That job has no switch: beside its rates, the invented ones of a product it finds no
--- cut of, as Scotiabank Colpatria's, show until they are more than 30 days old (R10).
+-- cut of show until they are more than 30 days old (R10).
 -- A series with a month kept already gets none, and neither do the banks with a rate kept already,
 -- so that `just db-seed` can run again and an invented figure never lands among those of a source.
 -- With `oecd` switched on, `indicators_oecd` reads the whole history each day, and its months take the
@@ -51,8 +52,6 @@ bank AS (
             4.2, NULL, NULL, 5.1, 5.7, 7.7, 7.9, 8.2, 8.3, 8.8, 8.9, 9.2, 9.3]),
         ('bbva', 0.1, ARRAY[
             NULL, NULL, NULL, 5.0, NULL, 7.4, 7.5, NULL, 8.0, 8.6, 8.7, 9.0, NULL]),
-        ('scotiabank_colpatria', 0.5, ARRAY[
-            4.0, NULL, NULL, 5.3, NULL, 7.8, NULL, 8.3, 8.4, 8.9, NULL, 9.3, 9.4]),
         ('nu', 8.5, ARRAY[
             NULL, NULL, NULL, NULL, NULL, 9.0, 9.1, 9.3, 9.4, 9.8, 9.9, 10.0, 10.1]),
         ('nequi', 0.4, NULL),

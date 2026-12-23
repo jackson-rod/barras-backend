@@ -126,6 +126,10 @@ impl BankRatesProvider {
 
 #[async_trait]
 impl BankRateSource for BankRatesProvider {
+    fn institutions(&self) -> Vec<Institution> {
+        ENTITIES.map(|(_, _, institution)| institution).to_vec()
+    }
+
     async fn rates(&self, from: Date) -> Result<Vec<PublishedRate>, IndicatorsError> {
         let read = self.fetch(from).await;
         read.map_err(|error| IndicatorsError::BankRatesFailed(error.into()))

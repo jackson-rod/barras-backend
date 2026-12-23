@@ -81,7 +81,9 @@ the port:
   read. `more` says for both whether older months exist.
 - `StoreBankRates`: reads the cuts of the last 10 days and writes their rates, so that a run missed
   or a cut corrected is mended by the next. A rate of 0 means that nothing was taken: it is neither
-  written nor told. A source of which nothing is kept is `BANK_RATES_FAILED`, as above.
+  written nor told. It answers too the banks of the source's own list that had no row in those days,
+  a row of 0 or one left out for its rate counting as one: they fail nothing, and the job names them.
+  A source of which nothing is kept is `BANK_RATES_FAILED`, as above.
   The job `bank_rates` runs it, daily at 07:00.
 - `ListBankRates`: the latest cut of each bank for its savings and for its CDTs, each of its own day
   and at most 30 days old, in the order of the kernel's list. A bank with neither is left out.
@@ -106,9 +108,9 @@ the figures the reads of each series given to `fail`.
   `OecdProvider` implements it on the OECD's SDMX service.
 - `BankRateStore`: `upsert`, rates in one step, one kept already taking its new value; `latest`, the
   rates of the latest cut of each bank for its savings and for its CDTs, none before a day; `prune`.
-- `BankRateSource`: `rates`, those of the cuts from a day on, as published. The providers adapter's
-  `BankRatesProvider` implements it on the dataset `axk9-g2nh` of datos.gov.co, and knows which
-  entity is which bank.
+- `BankRateSource`: `institutions`, the banks it reads; `rates`, those of the cuts from a day on,
+  as published. The providers adapter's `BankRatesProvider` implements it on the dataset `axk9-g2nh`
+  of datos.gov.co, and knows which entity is which bank.
 
 ## Domain
 

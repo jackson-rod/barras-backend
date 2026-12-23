@@ -1574,7 +1574,7 @@ async fn the_seeds_give_two_years_of_each_official_figure_up_to_the_month_before
 }
 
 #[tokio::test]
-async fn the_seeds_give_a_cut_of_each_bank_that_the_app_shows_and_any_the_job_reads_replaces() {
+async fn the_seeds_give_a_cut_of_each_bank_that_still_reports_and_any_the_job_reads_replaces() {
     let container = PostgresContainer::start().await;
     migrate(&url_of(&container)).await.unwrap();
 
@@ -1606,7 +1606,6 @@ async fn the_seeds_give_a_cut_of_each_bank_that_the_app_shows_and_any_the_job_re
             (Institution::Davivienda, true, true),
             (Institution::BancoDeBogota, true, true),
             (Institution::Bbva, true, true),
-            (Institution::ScotiabankColpatria, true, true),
             (Institution::Nu, true, true),
             (Institution::Nequi, true, false),
             (Institution::LuloBank, true, true),
