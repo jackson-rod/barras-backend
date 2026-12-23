@@ -3,9 +3,10 @@
 //! that it can serve TLS alone, and that it goes away with the test.
 #![allow(clippy::unwrap_used, clippy::expect_used)] // an integration test: a step that fails must fail the test
 
+use std::net::{Ipv4Addr, TcpListener};
 use std::process::Command;
 
-use barras_testkit::{TestAuthority, ValkeyContainer};
+use barras_testkit::{TestAuthority, ValkeyContainer, restart_port};
 
 /// What `docker` printed, trimmed; the test fails when the command does.
 fn docker(args: &[&str]) -> String {
@@ -106,6 +107,24 @@ async fn a_restartable_container_keeps_its_port_across_a_stop_and_a_start() {
     assert_eq!(container.cli(&["PING"]), "PONG");
     // Started again empty, as a server without persistence is.
     assert_eq!(container.cli(&["EXISTS", "barras:test"]), "0");
+}
+
+#[tokio::test]
+async fn a_restartable_container_whose_port_is_taken_starts_on_the_next_one() {
+    let holder = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let taken = holder.local_addr().unwrap().port();
+    let free = restart_port();
+
+    let container = ValkeyContainer::start_restartable_at([taken, free]).await;
+
+    assert_eq!(container.url(), format!("redis://127.0.0.1:{free}"));
+    assert_eq!(container.cli(&["PING"]), "PONG");
+    // Docker creates a container before it finds its port taken: the one of the first try is gone.
+    let left_behind = format!("name=barras-test-{}-{taken}", std::process::id());
+    assert_eq!(
+        docker(&["ps", "--all", "--quiet", "--filter", &left_behind]),
+        ""
+    );
 }
 
 #[tokio::test]
