@@ -333,18 +333,16 @@ mod tests {
     async fn a_store_that_is_down_fails_either_run_by_its_own_code_and_keeps_why() {
         let fakes = Fakes::default();
         fakes.observations.outage.set(true);
-        // Its source answers nothing, so nothing is kept.
-        for (job, code, cause) in [
-            (
-                &figures(&fakes) as &dyn Job,
-                "INDICATORS_FAILED",
-                "INDICATORS_UNAVAILABLE",
-            ),
-            (
-                &bank_rates(&fakes),
-                "BANK_RATES_FAILED",
-                "BANK_RATES_FAILED",
-            ),
+        fakes.bank_rates.outage.set(true);
+        fakes.bank_source.answer(vec![PublishedRate {
+            institution: Institution::Nu,
+            product: BankProduct::Savings,
+            cut_date: date!(2026 - 12 - 21),
+            rate: 8.into(),
+        }]);
+        for (job, code) in [
+            (&figures(&fakes) as &dyn Job, "INDICATORS_FAILED"),
+            (&bank_rates(&fakes), "BANK_RATES_FAILED"),
         ] {
             // Logged, though no line is read: a run without a subscriber can turn its line off for
             // the test beside it that reads one.
@@ -353,7 +351,7 @@ mod tests {
             let error = run.unwrap_err();
             assert_eq!(error.code(), code);
             let kept = error.source().unwrap().downcast_ref::<IndicatorsError>();
-            assert_eq!(kept.unwrap().code(), cause);
+            assert_eq!(kept.unwrap().code(), "INDICATORS_UNAVAILABLE");
         }
     }
 }
