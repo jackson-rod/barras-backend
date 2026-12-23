@@ -251,6 +251,7 @@ What the plans call suggestions (design §4) are the trends: the instruments ran
 - **`GET /api/v1/bank-rates`**: the latest cut of each bank, by institution, each with its terms and rates and the cut's day, with the Superintendencia Financiera's attribution and its licence (§9 Q6). At most one entry per institution of the kernel's list, so no cursor.
 - **What Lite reads** (**Call**; §9 Q7): the latest figures and each series' last 12 months; the observations route answers them with `more`, and a cursor needs `FULL_HISTORY`, else 403 `PLAN_REQUIRED`, since the owner's wireframe makes the full history of the figures Pro. The bank rates are the latest cut, for everyone.
 - A series with no month stored is read back to January 2010 on its first run, so that the full history holds years (**Call**).
+- 2026-12-23: [BAR-39's plan](../plans/BAR-39-official-figures.md) refined this section. A value is read from the number's text and rounded to 2 decimals (R2b). Savings rates join, those of the money already there, not an offer (R5). A CDT's term is read from its account's number, never its label, and the account 40, whose label is another's, is left out (R6). A term is stored as its shortest and its longest day (R7). The latest cut is each bank's own, for each product, one more than 30 days old is not shown, and a rate of 0 is left out (R10).
 
 ### 3.14 Valkey in barras-ingest (BAR-34)
 
@@ -388,6 +389,7 @@ All in the schema `barras`, by migrations (ADR-0007); markets', news' and indica
 - No table of one module has a foreign key to another's: a module owns its tables, and a key would tie two modules' migrations (ADR-0003). A link to an instrument that is delisted stays valid, since an instrument is never deleted (§3.3).
 - `favorites` keys the person, so its rows go with them, by cascade, as every person's rows (BAR-112). `infra/staging/sql/roles.sql` takes from `barras_ingest` its rights on it, as on the refresh tokens and the passkeys (`infra/staging/sql/roles.sql:63-71`), since no job reads it.
 - A percent is `numeric` too, never a float (ADR-0008).
+- 2026-12-23: `bank_rates` has `min_days` smallint and `max_days` smallint null in place of `term_days` and `term_label`, and its key is `(institution, product, cut_date, min_days)`; savings have 0 and null ([BAR-39 plan](../plans/BAR-39-official-figures.md) R7).
 - News' tables are `headlines` and `headline_instruments` (**Call**), where the design named `news_sources`, `news_articles` and `news_article_instruments` (design §8, line 419): Barras keeps a headline, never an article (ADR-0021), and one source needs no table; a second one adds it.
 
 ### 3.22 Realtime
