@@ -6,8 +6,9 @@
 //! a demo user seeded before BAR-19, and a second run that changes nothing; its investments, whose
 //! stored figures are those their movements give, and the listed instruments two of them follow,
 //! a link the person changed kept; its snapshots and their rates, of the days before the one
-//! the seeds run on; the headlines, dated back from the run and tagged by the job's rule; and the
-//! quotes, their bars and the trends, ranked as the domain ranks them.
+//! the seeds run on; the headlines, dated back from the run and tagged by the job's rule; the
+//! quotes, their bars and the trends, ranked as the domain ranks them; and the official figures and
+//! the banks' rates, a figure a job stored kept.
 #![allow(clippy::unwrap_used, clippy::expect_used)] // an integration test: a step that fails must fail the test
 
 use std::fs;
@@ -17,10 +18,11 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use barras_adapter_postgres::{
-    AccountRepository, AppliedSeed, CapitalAccountRepository, CapitalInvestmentRepository,
-    CapitalSnapshotRepository, DatabaseUnavailable, DatabaseUrl, ErrorPosition, HeadlineRepository,
-    MarketsInstrumentRepository, MarketsTrendRepository, NotLocal, OnboardingRepository, Pools,
-    SeedError, SeedFailure, SettingsRepository, migrate, seed,
+    AccountRepository, AppliedSeed, BankRateRepository, CapitalAccountRepository,
+    CapitalInvestmentRepository, CapitalSnapshotRepository, DatabaseUnavailable, DatabaseUrl,
+    ErrorPosition, HeadlineRepository, MarketsInstrumentRepository, MarketsTrendRepository,
+    NotLocal, ObservationRepository, OnboardingRepository, Pools, SeedError, SeedFailure,
+    SettingsRepository, migrate, seed,
 };
 use barras_capital::domain::account::{Account as CapitalAccount, AccountId};
 use barras_capital::domain::account_kind::AccountKind;
@@ -34,6 +36,11 @@ use barras_capital::domain::name::Name;
 use barras_capital::ports::{AccountStore as _, InvestmentStore as _, SnapshotStore as _};
 use barras_identity::domain::account::Account;
 use barras_identity::ports::AccountStore;
+use barras_indicators::domain::bank_rate::{BankProduct, CDT_TERMS, by_institution, oldest_shown};
+use barras_indicators::domain::period::Period;
+use barras_indicators::domain::series::Series;
+use barras_indicators::ports::{BankRateStore as _, ObservationStore as _};
+use barras_kernel::fixed_code::FixedCode as _;
 use barras_kernel::{
     Currency, Institution, InstrumentId, PageLimit, PersonName, PhoneNumber, UserId, bogota_date,
 };
@@ -1520,4 +1527,161 @@ async fn the_seeds_add_nothing_to_a_market_that_has_a_quote() {
 
     let (_, quotes, bars, trends) = market_rows(&container).await;
     assert_eq!((quotes, bars, trends), (1, 0, 0));
+}
+
+/// The official figures and the banks' rates kept, as one text, and how many of each.
+async fn figure_rows(container: &PostgresContainer) -> (String, i64, i64) {
+    sqlx::query_as(
+        "SELECT concat_ws(' | ',
+             (SELECT json_agg(o ORDER BY o.series_code, o.period)::text
+              FROM barras.indicator_observations o),
+             (SELECT json_agg(b ORDER BY b.institution, b.product, b.cut_date, b.min_days)::text
+              FROM barras.bank_rates b)),
+             (SELECT count(*) FROM barras.indicator_observations),
+             (SELECT count(*) FROM barras.bank_rates)",
+    )
+    .fetch_one(&mut connect(container).await)
+    .await
+    .unwrap()
+}
+
+#[tokio::test]
+async fn the_seeds_give_two_years_of_each_official_figure_up_to_the_month_before() {
+    let container = PostgresContainer::start().await;
+    migrate(&url_of(&container)).await.unwrap();
+
+    let before = Period::containing(bogota_date(OffsetDateTime::now_utc())).back(1);
+    seed(&url_of(&container), &repository_seeds())
+        .await
+        .unwrap();
+    let after = Period::containing(bogota_date(OffsetDateTime::now_utc())).back(1);
+
+    let url = url_of(&container);
+    let pools = Pools::new("int_seed", &url, &url, NonZeroU32::new(2).unwrap());
+    let observations = ObservationRepository::new(&pools);
+    for &series in Series::ALL {
+        let months = observations.newest(series, None, 50).await.unwrap();
+        let last = months[0].period;
+        assert!([before, after].contains(&last), "{last}");
+        let periods: Vec<_> = months.iter().map(|month| month.period).collect();
+        // More than the 12 of Lite.
+        let in_a_row: Vec<_> = (0..24).map(|back| last.back(back)).collect();
+        assert_eq!(periods, in_a_row, "{series:?}");
+    }
+    let latest = observations.latest().await.unwrap();
+    assert_eq!(latest.len(), Series::ALL.len());
+    assert!(latest.iter().all(|figures| figures.previous.is_some()));
+}
+
+#[tokio::test]
+async fn the_seeds_give_a_cut_of_each_bank_that_the_app_shows_and_any_the_job_reads_replaces() {
+    let container = PostgresContainer::start().await;
+    migrate(&url_of(&container)).await.unwrap();
+
+    let before = bogota_date(OffsetDateTime::now_utc());
+    seed(&url_of(&container), &repository_seeds())
+        .await
+        .unwrap();
+    let after = bogota_date(OffsetDateTime::now_utc());
+
+    let url = url_of(&container);
+    let pools = Pools::new("int_seed", &url, &url, NonZeroU32::new(2).unwrap());
+    let rates = BankRateRepository::new(&pools)
+        .latest(oldest_shown(after))
+        .await
+        .unwrap();
+    // One day before the 10 that `bank_rates` reads.
+    let cut = rates[0].cut_date;
+    let eleven = time::Duration::days(11);
+    assert!([before - eleven, after - eleven].contains(&cut), "{cut}");
+    assert!(rates.iter().all(|rate| rate.cut_date == cut));
+    let banks: Vec<_> = by_institution(&rates)
+        .into_iter()
+        .map(|bank| (bank.institution, bank.savings.is_some(), bank.cdt.is_some()))
+        .collect();
+    assert_eq!(
+        banks,
+        [
+            (Institution::Bancolombia, true, true),
+            (Institution::Davivienda, true, true),
+            (Institution::BancoDeBogota, true, true),
+            (Institution::Bbva, true, true),
+            (Institution::ScotiabankColpatria, true, true),
+            (Institution::Nu, true, true),
+            (Institution::Nequi, true, false),
+            (Institution::LuloBank, true, true),
+            (Institution::Rappipay, true, false),
+        ]
+    );
+
+    // The repository reads a term by its shortest day alone, so the longest is compared here.
+    let terms: Vec<(i16, Option<i16>)> = sqlx::query_as(
+        "SELECT DISTINCT min_days, max_days FROM barras.bank_rates
+         WHERE product = 'cdt' ORDER BY min_days",
+    )
+    .fetch_all(&mut connect(&container).await)
+    .await
+    .unwrap();
+    let days = |days: u16| i16::try_from(days).unwrap();
+    let expected = CDT_TERMS.map(|term| (days(term.min_days()), term.max_days().map(days)));
+    assert_eq!(terms, expected);
+}
+
+#[tokio::test]
+async fn a_second_run_a_month_later_changes_no_official_figure_and_no_bank_rate() {
+    let container = PostgresContainer::start().await;
+    migrate(&url_of(&container)).await.unwrap();
+    // The last second of November in Bogotá: the months end with October.
+    seed_at(&container, "2026-12-01 04:59:59+00").await;
+    let rows = figure_rows(&container).await;
+    assert_eq!(rows.1, 48);
+    let last: Date = sqlx::query_scalar("SELECT max(period) FROM barras.indicator_observations")
+        .fetch_one(&mut connect(&container).await)
+        .await
+        .unwrap();
+    assert_eq!(last, date!(2026 - 10 - 01));
+
+    seed_at(&container, "2027-01-02 12:00:00+00").await;
+
+    assert_eq!(figure_rows(&container).await, rows);
+}
+
+/// A figure a job stored owns its series, and a rate it stored the banks'.
+#[tokio::test]
+async fn the_seeds_add_nothing_to_a_series_or_to_bank_rates_that_a_job_wrote() {
+    let container = PostgresContainer::start().await;
+    migrate(&url_of(&container)).await.unwrap();
+    execute(
+        &container,
+        "INSERT INTO barras.indicator_observations (series_code, period, value, fetched_at)
+         VALUES ('inflation', '2026-11-01', 6.62, now());
+         INSERT INTO barras.bank_rates (institution, product, min_days, rate, cut_date)
+         VALUES ('nu', 'savings', 0, 8.25, '2026-12-21')",
+    )
+    .await;
+
+    seed(&url_of(&container), &repository_seeds())
+        .await
+        .unwrap();
+
+    let url = url_of(&container);
+    let pools = Pools::new("int_seed", &url, &url, NonZeroU32::new(2).unwrap());
+    let observations = ObservationRepository::new(&pools);
+    let kept = observations.newest(Series::Inflation, None, 50).await;
+    let kept: Vec<_> = kept.unwrap().iter().map(|of| of.value.value()).collect();
+    assert_eq!(kept, [Decimal::new(662, 2)]);
+    let seeded = observations.newest(Series::Unemployment, None, 50).await;
+    assert_eq!(seeded.unwrap().len(), 24);
+    let rates = BankRateRepository::new(&pools)
+        .latest(date!(2026 - 12 - 01))
+        .await;
+    let rates: Vec<_> = rates
+        .unwrap()
+        .iter()
+        .map(|rate| (rate.institution, rate.product, rate.rate.value()))
+        .collect();
+    assert_eq!(
+        rates,
+        [(Institution::Nu, BankProduct::Savings, Decimal::new(825, 2))]
+    );
 }
