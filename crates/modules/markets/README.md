@@ -74,6 +74,8 @@ publisher is `MARKETS_UNAVAILABLE`, and every failure of the source `MARKET_SOUR
   currency. It judges the plan before it reads anything.
 - `GetPrices`: of each instrument given, its price in force, if any, and what it closed each day
   given at, in one read. No route calls it: capital values with it what a person holds (ADR-0049).
+- `GetDayCloses`: what each instrument closed a day of Bogotá at, by its last minute bar of that day.
+  Capital's job records a day with it, just after it ends (ADR-0049).
 - `ListFavorites`: the instruments the person starred, the newest star first, delisted ones included.
 - `StarInstrument`: stars a listed instrument at the clock's time, 50 a person at most. One starred
   already stays as it is, at the limit and delisted too.
@@ -127,7 +129,9 @@ for whole.
 - `BarStore`: `save`, many bars in one step, each in place of the one of its key; `coverage`, of
   each instrument and interval the count up to 1,000, the oldest, and the newest before a recent
   hole (R6), in one query; `series`, an instrument's bars of an interval after a time, with its
-  currency, or none when no instrument has the id; `instruments`, those that have a bar; and `prune`, an instrument's bars
+  currency, or none when no instrument has the id; `closes`, the
+  close of each instrument's last bar of an interval within a day of Bogotá, in one query on the
+  primary; `instruments`, those that have a bar; and `prune`, an instrument's bars
   of an interval before a time.
 - `MarketSource`: `ticker`, every pair of the source; `bars`, a page of a pair's, or that the
   source has no such pair, which is an answer and no failure; and `connect`, a `TradeStream` whose

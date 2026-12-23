@@ -31,6 +31,13 @@ pub struct InstrumentPrice {
     pub closes: Vec<DayClose>,
 }
 
+/// What an instrument closed at, on the day being recorded, in its own currency.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct InstrumentClose {
+    pub instrument: InstrumentId,
+    pub price: UnitPrice,
+}
+
 /// What values an investment.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Valuation {

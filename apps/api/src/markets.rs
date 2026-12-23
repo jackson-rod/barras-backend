@@ -19,7 +19,7 @@ use barras_markets::application::{
     GetBars, GetInstrument, GetMarket, GetPrices, ListFavorites, ListInstruments, ListMarkets,
     ListPopular, StarInstrument, UnstarInstrument,
 };
-use barras_markets::domain::bar::{BarSeries, InstrumentBar};
+use barras_markets::domain::bar::{BarSeries, InstrumentBar, InstrumentClose};
 use barras_markets::domain::bar_interval::BarInterval;
 use barras_markets::domain::errors::MarketsError;
 use barras_markets::domain::instrument::{Instrument, InstrumentFilter, SourcedInstrument};
@@ -214,6 +214,14 @@ impl BarStore for Unwired {
         Err(unavailable())
     }
 
+    async fn closes(
+        &self,
+        _interval: BarInterval,
+        _day: Date,
+    ) -> Result<Vec<InstrumentClose>, MarketsError> {
+        Err(unavailable())
+    }
+
     async fn instruments(&self) -> Result<Vec<InstrumentId>, MarketsError> {
         Err(unavailable())
     }
@@ -322,8 +330,9 @@ mod tests {
                 .prune(InstrumentId::generate(), BarInterval::Hour, now)
                 .await,
         );
-        let (coverage, barred) = (
+        let (coverage, closes, barred) = (
             Unwired.coverage(&[], now).await,
+            Unwired.closes(BarInterval::Minute, now.date()).await,
             Unwired.instruments().await,
         );
 
@@ -340,6 +349,7 @@ mod tests {
         assert_eq!(saved.unwrap_err().code(), MarketsError::UNAVAILABLE);
         assert_eq!(pruned.unwrap_err().code(), MarketsError::UNAVAILABLE);
         assert_eq!(coverage.unwrap_err().code(), MarketsError::UNAVAILABLE);
+        assert_eq!(closes.unwrap_err().code(), MarketsError::UNAVAILABLE);
         assert_eq!(barred.unwrap_err().code(), MarketsError::UNAVAILABLE);
         assert_eq!(list.unwrap_err().code(), MarketsError::UNAVAILABLE);
         assert_eq!(sourced.unwrap_err().code(), MarketsError::UNAVAILABLE);

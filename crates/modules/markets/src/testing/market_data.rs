@@ -11,7 +11,7 @@ use rust_decimal::Decimal;
 use time::{Date, OffsetDateTime};
 
 use super::{Down, Outage};
-use crate::domain::bar::{Bar, BarFigures, BarSeries, DayClose, InstrumentBar};
+use crate::domain::bar::{Bar, BarFigures, BarSeries, DayClose, InstrumentBar, InstrumentClose};
 use crate::domain::bar_coverage::{BarPage, FILLED, StoredBars};
 use crate::domain::bar_interval::BarInterval;
 use crate::domain::bogota_days::span_of;
@@ -266,6 +266,19 @@ impl BarStore for FakeBars {
             interval,
             bars,
         }))
+    }
+
+    async fn closes(
+        &self,
+        interval: BarInterval,
+        day: Date,
+    ) -> Result<Vec<InstrumentClose>, MarketsError> {
+        let instruments = self.instruments().await?.into_iter();
+        let closes = instruments.filter_map(|instrument| {
+            let close = self.last_close(instrument, interval, day)?;
+            Some(InstrumentClose { instrument, close })
+        });
+        Ok(closes.collect())
     }
 
     async fn instruments(&self) -> Result<Vec<InstrumentId>, MarketsError> {

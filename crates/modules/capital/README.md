@@ -116,7 +116,9 @@ once and hands the time to the store.
   baseline days, through the one service, `services::followed_prices` (BAR-36 plan R8). A total that no `Figure` holds
   is `CAPITAL_UNAVAILABLE` too, its cause in the log (BAR-26 plan R1, S7).
 - `RecordSnapshots`: the capital everyone holds now, as that of the day before the one it is given,
-  the run's in Bogotá. No route calls it: `barras-ingest` does, as its job `capital_snapshots`,
+  the run's in Bogotá, an investment that follows an instrument at what it closed that day at. The
+  closes are read once, before the first batch; when they cannot be, nothing is written and the
+  run fails, to be retried (ADR-0049). No route calls it: `barras-ingest` does, as its job `capital_snapshots`,
   just after midnight. It walks the people batch by batch until one has no one, and answers the
   day, the rows written and the people left out. A batch that fails ends the run and keeps those
   before it; a second run of the same day adds only the people without a row (BAR-25 plan S3, S5).
@@ -145,7 +147,9 @@ are out of reach with it.
   which `movement_key::page_of` turns into the kernel's `Page`.
 - `SnapshotStore`: `record`, one batch of people by id in one step, after the last person of the
   batch before: a row per class and currency each holds, account balances counting in `bank`,
-  archived accounts and investments left out. It reads the stored balances and values as they are.
+  archived accounts and investments left out. It reads the stored balances and values as they are,
+  but for an investment whose instrument is among the closes it is given: its quantity at that
+  close, to the cent `holding::value` gives, or its stored value when no value holds that.
   A person who has a row that day gains none, and one whose sum in any class fits no amount, at
   10^18, is left out whole and counted (BAR-25 plan R1, R2). It answers `SnapshotBatch`, whose
   `last` is `None` when no one was left.
@@ -161,6 +165,8 @@ are out of reach with it.
   time of its quote and its closes of the days asked for, as `InstrumentPrice`s. Markets owns the
   quotes and says which are in force, so the composition root bridges the two,
   `apps/api/src/market_prices.rs` on markets' `GetPrices` (ADR-0049).
+- `DayCloses`: `closes_of`, what each instrument that traded on a day closed it at. `barras-ingest`
+  alone asks for it, bridged by `apps/ingest/src/day_closes.rs` to markets' `GetDayCloses`.
 - `InstrumentCatalog`: `listed`, the class and the currency of a listed instrument, as a
   `ListedInstrument`, or none for an id the catalog does not list, a delisted one included. Markets
   owns the catalog, so the composition root bridges the two, `apps/api/src/instrument_catalog.rs` on
@@ -170,8 +176,8 @@ The fakes, in memory and able to fail, are in `src/testing.rs` and `src/testing/
 behind the `testing` feature: `FakeAccountStore` and `FakeInvestmentStore`, which keep every
 person's rows, archived ones included, and decide with the domain's functions as the adapter does;
 `FakeSnapshotStore`, over what the other two hold, two people a batch; `FakeDashboardStore`, over
-what all three hold; `FakeExchangeRates` and `FakeMarketPrices`, the rates and the prices a test
-puts in; `FakeInstrumentCatalog`, the
+what all three hold; `FakeExchangeRates`, `FakeMarketPrices` and `FakeDayCloses`, the rates, the
+prices and the closes a test puts in; `FakeInstrumentCatalog`, the
 instruments a test lists and delists; the `Outage` of each; and
 `Fakes`, which builds the use cases on them and on a `FixedClock` at the Unix epoch.
 
@@ -304,7 +310,7 @@ writes the snapshots:
 - `barras.investment_movements`: one row per movement, with the figures of its kind and nulls for
   the others, going with its investment and its person. An archived investment keeps its own.
 - `barras.capital_snapshots`: one row per person, day, class and currency, what they held when the
-  day ended, going with their account. The job `capital_snapshots` writes a person's day once, and
+  day ended, a linked investment at the market's close, going with their account. The job `capital_snapshots` writes a person's day once, and
   no read writes one (ADR-0043).
 
 Locally, `seeds/20261218071731_demo_accounts.sql` gives the demo user three accounts: a bank

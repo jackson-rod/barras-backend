@@ -270,7 +270,10 @@ async fn the_snapshots_record_as_barras_ingest_still_takes_its_people_and_writes
     staged.ana();
     let snapshots = CapitalSnapshotRepository::new(&staged.pools_as("barras_ingest"));
 
-    snapshots.record(date!(2026 - 12 - 18), None).await.unwrap();
+    snapshots
+        .record(date!(2026 - 12 - 18), &[], None)
+        .await
+        .unwrap();
 
     assert_eq!(
         staged.container.psql(

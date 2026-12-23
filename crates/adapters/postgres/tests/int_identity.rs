@@ -3650,7 +3650,7 @@ async fn of_a_snapshot_batch_and_a_purge_at_once_the_purge_first_leaves_the_pers
     let both = async {
         tokio::join!(identity.deletions.purge(ana.user, due(30)), async {
             identity.wait_for_a_lock().await;
-            let batch = identity.snapshots.record(SNAPSHOT_DAY, None);
+            let batch = identity.snapshots.record(SNAPSHOT_DAY, &[], None);
             let release = async {
                 identity.wait_for_locks(2).await;
                 held.rollback().await.unwrap();
@@ -3708,7 +3708,7 @@ async fn of_a_snapshot_batch_and_a_purge_at_once_the_batch_first_keeps_the_perso
 
     // The batch holds the first person and waits on the second; the purge passes the first.
     let both = async {
-        tokio::join!(identity.snapshots.record(SNAPSHOT_DAY, None), async {
+        tokio::join!(identity.snapshots.record(SNAPSHOT_DAY, &[], None), async {
             identity.wait_for_a_lock().await;
             let purge = identity.deletions.purge(first.user, due(30)).await;
             held.rollback().await.unwrap();

@@ -3,6 +3,7 @@
 
 mod bars_report;
 mod get_bars;
+mod get_day_closes;
 mod get_instrument;
 mod get_market;
 mod get_prices;
@@ -22,6 +23,7 @@ mod unstar_instrument;
 
 pub use bars_report::{BarsReport, FailedPair};
 pub use get_bars::{GetBars, GetBarsInput};
+pub use get_day_closes::GetDayCloses;
 pub use get_instrument::GetInstrument;
 pub use get_market::{GetMarket, GetMarketOutput};
 pub use get_prices::{GetPrices, GetPricesInput};

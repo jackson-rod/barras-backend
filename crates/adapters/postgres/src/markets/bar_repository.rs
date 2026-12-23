@@ -6,15 +6,18 @@
 
 use async_trait::async_trait;
 use barras_kernel::{Currency, InstrumentId};
-use barras_markets::domain::bar::{Bar, BarError, BarFigures, BarSeries, InstrumentBar};
+use barras_markets::domain::bar::{
+    Bar, BarError, BarFigures, BarSeries, InstrumentBar, InstrumentClose,
+};
 use barras_markets::domain::bar_coverage::{FILLED, StoredBars};
 use barras_markets::domain::bar_interval::BarInterval;
+use barras_markets::domain::bogota_days::span_of;
 use barras_markets::domain::errors::MarketsError;
 use barras_markets::domain::market_number::{MarketNumber, MarketPrice};
 use barras_markets::ports::{BarStore, StoredCoverage};
 use rust_decimal::Decimal;
 use sqlx::PgPool;
-use time::OffsetDateTime;
+use time::{Date, OffsetDateTime};
 use uuid::Uuid;
 
 use super::{StoreError, database};
@@ -187,6 +190,41 @@ impl BarStore for MarketsBarRepository {
         .await
         .map_err(database)?;
         series(rows, interval)
+    }
+
+    async fn closes(
+        &self,
+        interval: BarInterval,
+        day: Date,
+    ) -> Result<Vec<InstrumentClose>, MarketsError> {
+        let span = span_of(day);
+        // One step back from the end of the day for each of the catalog's few instruments, through
+        // the bars' key.
+        let rows = sqlx::query!(
+            "SELECT instrument.id, last_bar.close
+             FROM barras.instruments AS instrument
+             CROSS JOIN LATERAL (
+                 SELECT bar.close
+                 FROM barras.market_bars AS bar
+                 WHERE bar.instrument_id = instrument.id AND bar.interval = $1
+                   AND bar.starts_at >= $2 AND bar.starts_at < $3
+                 ORDER BY bar.starts_at DESC
+                 LIMIT 1
+             ) AS last_bar",
+            interval.code(),
+            span.start,
+            span.end,
+        )
+        .fetch_all(&self.primary)
+        .await
+        .map_err(database)?;
+        let closes = rows.into_iter().map(|row| {
+            Ok(InstrumentClose {
+                instrument: InstrumentId::from_uuid(row.id),
+                close: MarketPrice::new(row.close).map_err(|_| unreadable())?,
+            })
+        });
+        closes.collect()
     }
 
     async fn instruments(&self) -> Result<Vec<InstrumentId>, MarketsError> {

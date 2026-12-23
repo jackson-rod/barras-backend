@@ -1,7 +1,8 @@
 //! Everyone's capital at the end of a day in Postgres, against a real one in a container of each
 //! test's own: the sums of each person by class and currency, archived holdings left out; a day
 //! written once per person, whatever they open after it; the people walked a thousand at a time;
-//! a person whose sum fits no amount left out whole, alone; the CHECKs and the references of the
+//! a person whose sum fits no amount left out whole, alone; a linked investment at the day's close,
+//! to the cent that capital's own arithmetic gives; the CHECKs and the references of the
 //! table; the rows gone with their person; and a failure the one code of an outage.
 #![allow(clippy::unwrap_used, clippy::expect_used)] // an integration test: a step that fails must fail the test
 
@@ -9,9 +10,12 @@ use std::num::NonZeroU32;
 
 use barras_adapter_postgres::{CapitalSnapshotRepository, DatabaseUrl, Pools, migrate};
 use barras_capital::domain::asset_class::AssetClass;
+use barras_capital::domain::holding;
+use barras_capital::domain::quantity::{HeldQuantity, UnitPrice};
+use barras_capital::domain::valuation::InstrumentClose;
 use barras_capital::ports::{SnapshotBatch, SnapshotStore};
 use barras_kernel::fixed_code::FixedCode;
-use barras_kernel::{AppError, UserId};
+use barras_kernel::{AppError, InstrumentId, UserId};
 use barras_testkit::{PostgresContainer, closed_port};
 use rust_decimal::Decimal;
 use sqlx::{Connection, PgConnection};
@@ -100,6 +104,23 @@ impl Stored {
         .unwrap();
     }
 
+    /// Crypto of `person` that follows the instrument, `quantity` of it, its stored value 7.
+    async fn linked(&self, person: UserId, instrument: InstrumentId, quantity: &str) {
+        sqlx::query(
+            "INSERT INTO barras.investments \
+                 (id, user_id, name, class, institution, currency, instrument_id, quantity, \
+                  last_price, value, created_at, updated_at) \
+             VALUES (uuidv7(), $1, 'Cripto', 'crypto', 'other', 'USD', $2, $3::numeric, 1, 7, \
+                     now(), now())",
+        )
+        .bind(person.as_uuid())
+        .bind(instrument.as_uuid())
+        .bind(quantity)
+        .execute(&mut self.connect().await)
+        .await
+        .unwrap();
+    }
+
     /// Archives everything `person` holds, its figures left as they are.
     async fn archive_all(&self, person: UserId) {
         for table in ["accounts", "investments"] {
@@ -115,7 +136,7 @@ impl Stored {
 
     /// The batch after `after`, for `DAY`.
     async fn record(&self, after: Option<UserId>) -> SnapshotBatch {
-        self.snapshots.record(DAY, after).await.unwrap()
+        self.snapshots.record(DAY, &[], after).await.unwrap()
     }
 
     /// The rows of `day`, in the order of the key.
@@ -269,7 +290,7 @@ async fn a_day_is_written_once_per_person_and_each_day_on_its_own() {
     assert_eq!(stored.rows(DAY).await, [first[0].clone(), late.clone()]);
 
     let next = DAY.next_day().unwrap();
-    let recorded = stored.snapshots.record(next, None).await.unwrap();
+    let recorded = stored.snapshots.record(next, &[], None).await.unwrap();
 
     assert_eq!(recorded.rows, 3);
     let crypto = row(people[0], AssetClass::Crypto, "USD", "5");
@@ -332,6 +353,87 @@ async fn a_person_whose_sum_fits_no_amount_is_left_out_of_every_class_and_the_ot
             row(other, AssetClass::Bank, "COP", "1"),
         ]
     );
+}
+
+fn closed(instrument: InstrumentId, price: &str) -> InstrumentClose {
+    InstrumentClose {
+        instrument,
+        price: UnitPrice::new(price.parse().unwrap()).unwrap(),
+    }
+}
+
+#[tokio::test]
+async fn a_linked_investment_counts_at_the_close_of_its_instrument_and_a_day_written_stays() {
+    let stored = Stored::start().await;
+    let [linked, unclosed] = stored.people(2).await[..] else {
+        panic!("two people");
+    };
+    let [bitcoin, ether, other] = [(); 3].map(|()| InstrumentId::generate());
+    // Two on one instrument, one on another, one on none, and one archived.
+    stored.linked(linked, bitcoin, "0.1").await;
+    stored.linked(linked, bitcoin, "0.3").await;
+    stored.linked(linked, ether, "2").await;
+    stored
+        .investment(linked, AssetClass::Crypto, "USD", "0.05")
+        .await;
+    stored.linked(unclosed, other, "0").await;
+    stored.archive_all(unclosed).await;
+    stored.linked(unclosed, other, "9").await;
+    let closes = [closed(bitcoin, "88250.55"), closed(ether, "3000")];
+
+    let recorded = stored.snapshots.record(DAY, &closes, None).await.unwrap();
+
+    assert_eq!(recorded, batch(Some(unclosed), 2, 0));
+    // 8825.06 + 26475.17 + 6000 + 0.05.
+    let written = [
+        row(linked, AssetClass::Crypto, "USD", "41300.28"),
+        row(unclosed, AssetClass::Crypto, "USD", "7"),
+    ];
+    assert_eq!(stored.rows(DAY).await, written);
+
+    let later = [closed(bitcoin, "1"), closed(other, "1")];
+    let again = stored.snapshots.record(DAY, &later, None).await.unwrap();
+
+    assert_eq!(again, batch(Some(unclosed), 0, 0));
+    assert_eq!(stored.rows(DAY).await, written);
+}
+
+// The product is worked out twice, here in SQL and in `holding::value` for Home, and the two must
+// agree to the cent: on a tie over an odd cent and over an even one, on the least to each side of
+// it, on the widest products, and on where a product stops being a value.
+#[tokio::test]
+async fn a_close_values_a_holding_in_sql_as_capital_does_in_rust() {
+    let cases = [
+        ("0.5", "0.03", "0.02"),
+        ("0.5", "0.05", "0.03"),
+        ("0.499999999999999999", "0.05", "0.02"),
+        ("0.500000000000000001", "0.05", "0.03"),
+        ("1234567890.123456789", "0.000000000000000001", "0.00"),
+        ("0", "88250.5", "0.00"),
+        ("999999999999999999.99", "1", "999999999999999999.99"),
+        // 10^18 once rounded, and far past it: the stored value.
+        ("999999999999999999.995", "1", "7"),
+        ("999999999999999999", "999999999999999999", "7"),
+    ];
+    let stored = Stored::start().await;
+    let people = stored.people(cases.len().try_into().unwrap()).await;
+    let mut closes = Vec::new();
+    let mut expected = Vec::new();
+    for (person, (quantity, price, amount)) in people.into_iter().zip(cases) {
+        let instrument = InstrumentId::generate();
+        stored.linked(person, instrument, quantity).await;
+        let close = closed(instrument, price);
+        let held = HeldQuantity::new(quantity.parse().unwrap()).unwrap();
+        let in_rust = holding::value(held, close.price).map(|value| value.amount());
+        let amount: Decimal = amount.parse().unwrap();
+        assert_eq!(in_rust.unwrap_or(Decimal::from(7)), amount, "{quantity}");
+        closes.push(close);
+        expected.push((person, "crypto".to_owned(), "USD".to_owned(), amount));
+    }
+
+    stored.snapshots.record(DAY, &closes, None).await.unwrap();
+
+    assert_eq!(stored.rows(DAY).await, expected);
 }
 
 #[tokio::test]
@@ -448,7 +550,7 @@ async fn a_database_out_of_reach_is_an_outage() {
     let pools = Pools::new("barras-ingest", &url, &url, NonZeroU32::new(2).unwrap());
 
     let refused = CapitalSnapshotRepository::new(&pools)
-        .record(DAY, None)
+        .record(DAY, &[], None)
         .await;
 
     assert_eq!(refused.unwrap_err().code(), "CAPITAL_UNAVAILABLE");

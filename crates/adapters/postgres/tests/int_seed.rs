@@ -1187,7 +1187,7 @@ async fn the_seeds_give_the_demo_user_the_days_before_today_in_the_classes_they_
     let url = url_of(&container);
     let pools = Pools::new("barras-ingest", &url, &url, NonZeroU32::new(2).unwrap());
     let written = CapitalSnapshotRepository::new(&pools)
-        .record(today, None)
+        .record(today, &[], None)
         .await
         .unwrap();
     assert_eq!(written.rows, 4);

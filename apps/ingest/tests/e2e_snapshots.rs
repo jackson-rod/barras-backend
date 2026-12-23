@@ -1,6 +1,6 @@
 //! The job of the capital snapshots, run in process against a Postgres container of each test's own
 //! and a clock the test sets (BAR-25 plan S4, S6): the day a run writes, whatever the hour, and
-//! what it logs. What a row holds is the repository's tests', and the runner's part, the lock, the
+//! what it logs; and a linked investment at the market's close of that day. What a row holds is the repository's tests', and the runner's part, the lock, the
 //! record and the retries, the sample job's.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)] // integration test crate: every item is test code
 
@@ -10,7 +10,9 @@ use std::num::NonZeroU32;
 use std::sync::Arc;
 
 use barras_adapter_jobs::Job;
-use barras_adapter_postgres::{CapitalSnapshotRepository, DatabaseUrl, Pools, migrate};
+use barras_adapter_postgres::{
+    CapitalSnapshotRepository, DatabaseUrl, MarketsBarRepository, Pools, migrate,
+};
 use barras_ingest::snapshots::CapitalSnapshots;
 use barras_kernel::FixedClock;
 use barras_testkit::PostgresContainer;
@@ -42,6 +44,7 @@ impl Capital {
         let clock = Arc::new(FixedClock::new(OffsetDateTime::UNIX_EPOCH));
         let job = CapitalSnapshots::new(
             Arc::new(CapitalSnapshotRepository::new(&pools)),
+            Arc::new(MarketsBarRepository::new(&pools)),
             Arc::clone(&clock) as _,
         );
         let capital = Self {
@@ -100,6 +103,37 @@ async fn a_run_writes_the_day_before_its_own_in_bogota_whatever_the_hour() {
     assert_eq!(capital.days(), ["2026-12-09", "2026-12-11"]);
     capital.run_at(datetime!(2026-12-14 00:02 -5)).await;
     assert_eq!(capital.days(), ["2026-12-09", "2026-12-11", "2026-12-13"]);
+}
+
+// The run is 10 hours late: the bar of the minute before midnight closes the day it writes, not the
+// newest one.
+#[tokio::test]
+async fn a_linked_investment_is_recorded_at_the_market_s_close_of_the_day() {
+    let capital = Capital::start().await;
+    capital.database.psql(&format!(
+        "INSERT INTO barras.market_bars
+         SELECT id, '1m', starts_at::timestamptz, close, close, close, close, 1
+         FROM barras.instruments,
+              (VALUES ('2026-12-18 23:59-05', 88250.55), ('2026-12-19 00:00-05', 1))
+              AS bar (starts_at, close)
+         WHERE symbol = 'BTC-USD';
+         INSERT INTO barras.investments
+             (id, user_id, name, class, institution, currency, instrument_id, quantity, last_price,
+              value, created_at, updated_at)
+         SELECT uuidv7(), '{PERSON}', 'Bitcoin', 'crypto', 'binance', 'USD', id, 0.1, 50000, 5000,
+                now(), now()
+         FROM barras.instruments WHERE symbol = 'BTC-USD'"
+    ));
+
+    capital.run_at(datetime!(2026-12-19 10:00 -5)).await;
+
+    let rows = capital
+        .database
+        .psql("SELECT day, class, amount FROM barras.capital_snapshots ORDER BY class");
+    assert_eq!(
+        rows.lines().collect::<Vec<_>>(),
+        ["2026-12-18|bank|1000.50", "2026-12-18|crypto|8825.06"]
+    );
 }
 
 #[tokio::test]

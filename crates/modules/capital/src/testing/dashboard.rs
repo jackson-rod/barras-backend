@@ -1,5 +1,5 @@
 //! Fakes of the three ports Home reads: the store over what the module's other fakes hold, and the
-//! market prices and the rates a test hands in.
+//! market prices and the rates a test hands in; and of the closes a day's snapshots read.
 
 use std::cmp::Reverse;
 use std::sync::{Arc, Mutex};
@@ -23,8 +23,8 @@ use crate::domain::movement_key::MovementKey;
 use crate::domain::movement_kind::MovementKind;
 use crate::domain::periods::{Periods, end_of};
 use crate::domain::quantity::UnitPrice;
-use crate::domain::valuation::{DayClose, InstrumentPrice};
-use crate::ports::{AccountStore, DashboardStore, ExchangeRates, MarketPrices};
+use crate::domain::valuation::{DayClose, InstrumentClose, InstrumentPrice};
+use crate::ports::{AccountStore, DashboardStore, DayCloses, ExchangeRates, MarketPrices};
 
 /// What the other fakes hold, as Home reads it.
 #[derive(Debug, Default)]
@@ -217,5 +217,31 @@ impl MarketPrices for FakeMarketPrices {
             price.closes.retain(|close| baselines.contains(&close.day));
         }
         Ok(prices)
+    }
+}
+
+/// The closes of each day a test hands in.
+#[derive(Debug, Default)]
+pub struct FakeDayCloses {
+    closes: Mutex<Vec<(Date, InstrumentClose)>>,
+    pub outage: Outage,
+}
+
+impl FakeDayCloses {
+    /// Closes the day at a price. It panics on a text that is no unit price.
+    #[allow(clippy::expect_used)] // test support: a price a test writes must be a unit price
+    pub fn close(&self, instrument: InstrumentId, day: Date, price: &str) {
+        let price = UnitPrice::new(number(price)).expect("a test's price is a unit price");
+        lock(&self.closes).push((day, InstrumentClose { instrument, price }));
+    }
+}
+
+#[async_trait]
+impl DayCloses for FakeDayCloses {
+    async fn closes_of(&self, day: Date) -> Result<Vec<InstrumentClose>, CapitalError> {
+        self.outage.check()?;
+        let closes = lock(&self.closes);
+        let of_day = closes.iter().filter(|(closed, _)| *closed == day);
+        Ok(of_day.map(|(_, close)| *close).collect())
     }
 }

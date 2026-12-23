@@ -1,0 +1,40 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH people AS MATERIALIZED (\n                   SELECT id FROM barras.users WHERE id > $1 ORDER BY id LIMIT 1000 FOR KEY SHARE\n               ), due AS (\n                   SELECT id FROM people\n                   WHERE NOT EXISTS (\n                       SELECT FROM barras.capital_snapshots AS written\n                       WHERE written.user_id = people.id AND written.day = $2\n                   )\n               ), held AS (\n                   SELECT account.user_id, 'bank' AS class, account.currency,\n                          account.balance AS amount\n                   FROM due JOIN barras.accounts AS account ON account.user_id = due.id\n                   WHERE account.archived_at IS NULL\n                   UNION ALL\n                   SELECT investment.user_id, investment.class, investment.currency,\n                          CASE WHEN round(investment.quantity * closed.price, 2) < 1e18\n                               THEN round(investment.quantity * closed.price, 2)\n                               ELSE investment.value\n                          END\n                   FROM due JOIN barras.investments AS investment ON investment.user_id = due.id\n                   LEFT JOIN UNNEST($3::uuid[], $4::numeric[]) AS closed (instrument_id, price)\n                        ON closed.instrument_id = investment.instrument_id\n                   WHERE investment.archived_at IS NULL\n               ), sums AS (\n                   SELECT user_id, class, currency, sum(amount) AS amount\n                   FROM held GROUP BY user_id, class, currency\n               ), judged AS (\n                   SELECT *, bool_and(amount < 1e18) OVER (PARTITION BY user_id) AS fits FROM sums\n               ), written AS (\n                   INSERT INTO barras.capital_snapshots (user_id, day, class, currency, amount)\n                   SELECT user_id, $2, class, currency, amount FROM judged WHERE fits\n                   ON CONFLICT DO NOTHING\n                   RETURNING user_id\n               )\n               SELECT (SELECT id FROM people ORDER BY id DESC LIMIT 1) AS last,\n                      (SELECT count(*) FROM written) AS \"rows!\",\n                      (SELECT count(DISTINCT user_id) FROM judged WHERE NOT fits) AS \"left_out!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "last",
+        "type_info": "Uuid",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "rows!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 2,
+        "name": "left_out!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Date",
+        "UuidArray",
+        "NumericArray"
+      ]
+    },
+    "nullable": [
+      null,
+      null,
+      null
+    ]
+  },
+  "hash": "de0ee2a41e1aa851c1cbcb9684052b0e2516628106e4f9f566dd3ea4d7472ef4"
+}
