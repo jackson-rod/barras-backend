@@ -11,6 +11,10 @@ use crate::domain::headline::{Headline, HeadlineRefused, TaggedHeadline};
 use crate::domain::tagging::instruments_in;
 use crate::ports::{HeadlineSource, HeadlineStore, InstrumentAliases};
 
+/// The most items a run reads of a feed. El Espectador's has 20; one of thousands is broken or
+/// hostile, and would fill the table (BAR-38 plan R14).
+const MOST_ITEMS: usize = 200;
+
 /// How many items were left out for each reason; a reason that left none out is absent.
 pub type Refusals = BTreeMap<HeadlineRefused, u64>;
 
@@ -20,6 +24,8 @@ pub struct RecordHeadlinesOutput {
     /// The headlines that were new.
     pub stored: u64,
     pub refused: Refusals,
+    /// How many items came after the most a run reads, and were not looked at.
+    pub unread: usize,
 }
 
 /// Why a run fails when its feed answered: a feed whose every item is refused changed its shape, and
@@ -33,7 +39,7 @@ fn listed(refusals: &Refusals) -> String {
     refusals.iter().map(each).collect::<Vec<_>>().join(", ")
 }
 
-/// Reads the feed once, and keeps each headline whose link is new, tagged with the instruments its
+/// Reads the feed once, its first 200 items at most, and keeps each headline whose link is new, tagged with the instruments its
 /// title names. Done twice, it changes nothing.
 pub struct RecordHeadlines {
     pub source: Arc<dyn HeadlineSource>,
@@ -50,7 +56,8 @@ impl RecordHeadlines {
         let now = self.clock.now();
         let mut read = Vec::new();
         let mut refused = Refusals::new();
-        for item in &items {
+        let unread = items.len().saturating_sub(MOST_ITEMS);
+        for item in items.iter().take(MOST_ITEMS) {
             match Headline::read(item, now) {
                 Ok(headline) => read.push(headline),
                 Err(reason) => *refused.entry(reason).or_default() += 1,
@@ -58,7 +65,11 @@ impl RecordHeadlines {
         }
         if read.is_empty() {
             return if refused.is_empty() {
-                Ok(RecordHeadlinesOutput { stored: 0, refused })
+                Ok(RecordHeadlinesOutput {
+                    stored: 0,
+                    refused,
+                    unread,
+                })
             } else {
                 Err(NewsError::FeedFailed(Box::new(EveryItemRefused(refused))))
             };
@@ -74,7 +85,11 @@ impl RecordHeadlines {
             })
             .collect();
         let stored = self.headlines.record(&tagged, now).await?;
-        Ok(RecordHeadlinesOutput { stored, refused })
+        Ok(RecordHeadlinesOutput {
+            stored,
+            refused,
+            unread,
+        })
     }
 }
 
@@ -201,6 +216,18 @@ mod tests {
             )
         );
         assert_code::<()>(Err(error), NewsError::FEED_FAILED);
+    }
+
+    #[tokio::test]
+    async fn past_200_items_a_feed_is_not_read_and_the_output_counts_the_rest() {
+        for (items, stored, unread) in [(200, 200, 0), (201, 200, 1)] {
+            let each = |n| item(&format!("Titular {n}"), &format!("economia/{n}/"), TODAY);
+            let run = Run::over((0..items).map(each));
+
+            let output = run.execute().await.unwrap();
+
+            assert_eq!((output.stored, output.unread), (stored, unread), "{items}");
+        }
     }
 
     /// A feed that takes ten minutes to answer.

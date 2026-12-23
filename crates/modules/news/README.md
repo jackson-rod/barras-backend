@@ -29,12 +29,13 @@ bridges markets' port `LatestHeadlines` to `ListHeadlines` (R7).
 Each holds its ports as public fields and has one `execute`.
 
 - `RecordHeadlines`: a run of the feed, for the job `news_el_espectador` of `barras-ingest`, every 5
-  minutes while `INGEST_SOURCES` names `el_espectador`. It reads the feed once, tags each
-  headline with the instruments its title names, and keeps those whose link is new. It answers how
-  many it stored and how many items it left out for each reason, and logs nothing: its caller logs
-  them by code. A feed without items is a success that stores nothing; one whose every item is
-  refused fails with `NEWS_FEED_FAILED`, its cause counting them by code (R5). When the aliases
-  cannot be read nothing is kept, since a headline is tagged only when it is new.
+  minutes while `INGEST_SOURCES` names `el_espectador`. It reads the feed once, its first 200 items
+  at most (BAR-38 plan R14), tags each headline with the instruments its title names, and keeps
+  those whose link is new. It answers how many it stored, how many items it left out for each reason
+  and how many it left unread, and logs nothing: its caller logs them, by code and by count. A feed
+  without items is a success that stores nothing; one whose every item is refused fails with
+  `NEWS_FEED_FAILED`, its cause counting them by code (R5). When the aliases cannot be read nothing
+  is kept, since a headline is tagged only when it is new.
 - `ListHeadlines`: the headlines, the newest first, whole or of one instrument. With `ALL_NEWS`, 50 a
   page, and `next`, the id the next page comes after; without it, the 8 newest and never a `next`.
   `more` says for both whether older ones exist (R8), and `attribution` whom they are owed to. A plan that lacks `ALL_NEWS` and asks for what

@@ -197,6 +197,7 @@ Until now an investment is worth what its movements stored: its value, `quantity
 - **`GET /api/v1/news?instrumentId=&cursor=`**: the newest first, of every source or of one instrument. Each item is its id, `title`, `link`, `publishedAt`, `section`, `source` and `instrumentIds`, the instruments it is tagged with, which the app shows as the assets it touches (§9 Q10); the answer carries each source's attribution: its name, "Fuente: El Espectador", and its link.
   - Lite gets the 8 newest and `more`, true when there are others, with no cursor; a Lite request that sends a cursor answers 403 `PLAN_REQUIRED`. Pro, with `ALL_NEWS`, gets pages of 50 with a cursor (design §4; ADR-0021).
 - 2026-12-23: [BAR-37's plan](../plans/BAR-37-news.md) refined this. A headline dated more than 5 minutes ahead is left out too (R4). A run whose every item is refused fails, `NEWS_FEED_FAILED` (R5). `CountTaggedHeadlines` and `HeadlineCounts` (§3.2) come with BAR-38, their one caller (R2).
+- 2026-12-23: a run reads at most the first 200 items of the feed, and logs how many it left unread ([BAR-38 plan](../plans/BAR-38-trends.md) R14).
 - **The app opens the link** in the browser: Barras never shows an article (ADR-0021).
 ### 3.11 Trends (BAR-38; ADR-0022)
 

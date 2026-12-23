@@ -71,6 +71,12 @@ impl Job for ElEspectadorNews {
             .execute()
             .await
             .map_err(|error| JobError::with_source(error.code(), error))?;
+        if recorded.unread > 0 {
+            tracing::warn!(
+                count = recorded.unread,
+                "items of the feed were left unread"
+            );
+        }
         for (reason, count) in recorded.refused {
             tracing::warn!(code = reason.code(), count, "headlines were left out");
         }
@@ -107,22 +113,29 @@ mod tests {
     use barras_markets::domain::instrument_class::InstrumentClass::Crypto;
     use barras_markets::testing::{FakeInstruments, alias, sample};
     use barras_news::testing::{FakeFeed, FakeHeadlines, item};
+    use serde_json::json;
     use time::OffsetDateTime;
     use time::macros::datetime;
 
     use super::*;
+    use crate::tests::support::logged;
 
     const NOW: OffsetDateTime = datetime!(2026-12-23 15:00 UTC);
     const TODAY: &str = "Wed, 23 Dec 2026 14:00:00 +0000";
 
     /// The job over a feed of one headline, which names Bitcoin.
     fn job(instruments: FakeInstruments, headlines: &Arc<FakeHeadlines>) -> ElEspectadorNews {
+        let feed = FakeFeed::with([item("¿Bitcóin?", "economia/bitcoin/", TODAY)]);
+        job_over(feed, instruments, headlines)
+    }
+
+    fn job_over(
+        feed: FakeFeed,
+        instruments: FakeInstruments,
+        headlines: &Arc<FakeHeadlines>,
+    ) -> ElEspectadorNews {
         ElEspectadorNews::new(
-            Arc::new(FakeFeed::with([item(
-                "¿Bitcóin?",
-                "economia/bitcoin/",
-                TODAY,
-            )])),
+            Arc::new(feed),
             Arc::new(instruments),
             headlines.clone(),
             Arc::new(FixedClock::new(NOW)),
@@ -147,16 +160,39 @@ mod tests {
             .and_aliases([alias(&bitcoin, "bitcoin"), alias(&ether, "ether")]);
         let headlines = Arc::default();
 
-        job(catalog, &headlines)
-            .run(CancellationToken::new())
-            .await
-            .unwrap();
+        // Logged, though no line is read: under `cargo test`, a run without a subscriber can turn
+        // its line off for the test beside it that reads one.
+        let job = job(catalog, &headlines);
+        let (run, _, _) = logged(job.run(CancellationToken::new())).await;
+        run.unwrap();
 
         let kept = headlines.newest(None, None, 2).await.unwrap();
         let [headline] = kept.as_slice() else {
             panic!("not one headline: {kept:?}");
         };
         assert_eq!(headline.instruments, [bitcoin.id]);
+    }
+
+    #[tokio::test]
+    async fn the_items_past_the_most_a_run_reads_are_told_by_their_count_alone() {
+        let each = |n| item(&format!("Titular {n}"), &format!("economia/{n}/"), TODAY);
+        let feed = FakeFeed::with((0..203).map(each));
+        let job = job_over(feed, FakeInstruments::default(), &Arc::default());
+
+        let (run, _, lines) = logged(job.run(CancellationToken::new())).await;
+
+        run.unwrap();
+        let told = lines
+            .iter()
+            .map(|line| json!([line["level"], line["fields"]]));
+        let unread = "items of the feed were left unread";
+        assert_eq!(
+            told.collect::<Vec<_>>(),
+            [
+                json!(["WARN", { "message": unread, "count": 3 }]),
+                json!(["INFO", { "message": "the new headlines were stored", "stored": 200 }]),
+            ]
+        );
     }
 
     #[tokio::test]
