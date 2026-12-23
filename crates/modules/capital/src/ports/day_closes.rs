@@ -10,6 +10,6 @@ use crate::domain::valuation::InstrumentClose;
 /// What the catalog's instruments closed a day at. Every failure is `Unavailable`.
 #[async_trait]
 pub trait DayCloses: Send + Sync {
-    /// The close of each instrument that traded on the day of Bogotá, none given twice.
+    /// The close of each instrument that has one for the day of Bogotá, none given twice.
     async fn closes_of(&self, day: Date) -> Result<Vec<InstrumentClose>, CapitalError>;
 }

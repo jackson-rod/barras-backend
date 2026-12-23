@@ -15,8 +15,9 @@ Date: 2026-12-21
 - **Read, never written.** A linked investment whose instrument has a quote in force is worth its quantity at the quote's price, in the instrument's currency, which is the investment's, when it is read; the product is rounded once, at the end, with `round_money` (ADR-0043). Without a quote in force it keeps its stored value, which stays the fallback. A market price never becomes a movement or a price update.
 - **Each holding says which.** `valuedBy` is `market` or `entered`, with `quoteAt` for a market one.
 - **One batch.** Capital declares the port `MarketPrices`, which the composition root bridges to markets' use case: in one query, each instrument's price in force and its closes on the baseline days. Home reads it as one more explicit batch, beside the rates.
-- **The change** of a linked investment compares the market price now with the close of the instrument's last hourly bar of the baseline day, or with its unit price there when the instrument has no bar that day.
-- **The capital of a day** values a linked investment at the close of its instrument's last 1-minute bar of that Bogotá day, or at its stored value when there is none. A day already written stays as it is.
+- **The change** of a linked investment compares the market price now with the instrument's close of the baseline day, from its hourly bars, or with its unit price there when the instrument has no close that day.
+- **The capital of a day** values a linked investment at its instrument's close of that Bogotá day, from its 1-minute bars, or at its stored value when there is none. A day already written stays as it is.
+- **The close of a day** is that of the last bar that starts in the 7 days that end with the day, as long as a quote is in force. So a day without a bar, as when the source or the feed is down, closes at the price before it: Home still values the holding at the market that day, and a snapshot at the entered value would show a gain or a loss that never happened.
 
 ## Consequences
 

@@ -449,6 +449,13 @@ async fn a_price_comes_with_the_close_of_the_last_hour_of_each_day_in_bogota() {
         ),
         (bitcoin, BarInterval::Day, edge - Duration::DAY, &["17"]),
         (ether, BarInterval::Hour, edge - Duration::HOUR, &["18"]),
+        // The 15th has none of its own: it closes at the last of the 7 days that end with it.
+        (
+            ether,
+            BarInterval::Hour,
+            datetime!(2026-12-09 05:00 UTC),
+            &["19", "20"],
+        ),
     ] {
         stored.store(instrument, interval, last, closes).await;
     }
@@ -469,7 +476,7 @@ async fn a_price_comes_with_the_close_of_the_last_hour_of_each_day_in_bogota() {
             instrument: ether,
             source: Some("bitstamp".to_owned()),
             in_force: None,
-            closes: vec![close(BASELINES[0], "18")],
+            closes: vec![close(BASELINES[0], "18"), close(BASELINES[1], "20")],
         },
         InstrumentPrices {
             instrument: bitcoin,

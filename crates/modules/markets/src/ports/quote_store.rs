@@ -16,8 +16,8 @@ pub trait QuoteStore: Send + Sync {
     async fn save(&self, quotes: &[MarketQuote]) -> Result<(), MarketsError>;
 
     /// The prices of each instrument, in one read: its quote's when it is of after `quoted_after`,
-    /// and, for each of `days`, the close of its last hourly bar that starts within that day of
-    /// Bogotá, a day with no such bar left out. Each instrument asked for has its answer, one with
+    /// and, for each of `days`, the close of its last hourly bar in the 7 days that end with that
+    /// day of Bogotá (`closing_span_of`), a day with no such bar left out. Each instrument asked for has its answer, one with
     /// neither too. No instrument and no day is given twice.
     async fn prices(
         &self,

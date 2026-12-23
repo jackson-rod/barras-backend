@@ -25,8 +25,8 @@ pub struct MarketQuote {
     pub at: OffsetDateTime,
 }
 
-/// How long after its time a quote is in force.
-const IN_FORCE_FOR: Duration = Duration::days(7);
+/// How long after its time a quote is in force, and a bar closes the days after its own.
+pub(super) const IN_FORCE_FOR: Duration = Duration::days(7);
 
 impl MarketQuote {
     /// Whether the quote is in force: its time is less than 7 days before `now` (BAR-36 plan R7).

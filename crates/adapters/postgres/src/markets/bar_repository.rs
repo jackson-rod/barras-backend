@@ -11,7 +11,7 @@ use barras_markets::domain::bar::{
 };
 use barras_markets::domain::bar_coverage::{FILLED, StoredBars};
 use barras_markets::domain::bar_interval::BarInterval;
-use barras_markets::domain::bogota_days::span_of;
+use barras_markets::domain::bogota_days::closing_span_of;
 use barras_markets::domain::errors::MarketsError;
 use barras_markets::domain::market_number::{MarketNumber, MarketPrice};
 use barras_markets::ports::{BarStore, StoredCoverage};
@@ -197,8 +197,8 @@ impl BarStore for MarketsBarRepository {
         interval: BarInterval,
         day: Date,
     ) -> Result<Vec<InstrumentClose>, MarketsError> {
-        let span = span_of(day);
-        // One step back from the end of the day for each of the catalog's few instruments, through
+        let span = closing_span_of(day);
+        // One step back from the end of the day, 7 days at most, for each of the catalog's few instruments, through
         // the bars' key.
         let rows = sqlx::query!(
             "SELECT instrument.id, last_bar.close

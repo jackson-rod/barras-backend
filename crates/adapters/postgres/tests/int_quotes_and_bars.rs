@@ -435,9 +435,9 @@ async fn the_newest_is_the_last_bar_before_the_oldest_recent_hole_of_each_interv
 // The day of Bogotá runs from 05:00 UTC to the next: the minute before it and the first of the next
 // day are of neither, and a bar of another interval is no minute.
 #[tokio::test]
-async fn a_day_closes_at_each_instrument_s_last_minute_within_it() {
+async fn a_day_closes_at_each_instrument_s_last_minute_of_the_7_days_that_end_with_it() {
     let stored = Stored::start().await;
-    let [traded, at_the_start, around] = stored.catalog().await[..3] else {
+    let [traded, a_week_before, around] = stored.catalog().await[..3] else {
         panic!("three instruments");
     };
     let minute = BarInterval::Minute;
@@ -452,12 +452,12 @@ async fn a_day_closes_at_each_instrument_s_last_minute_within_it() {
             "4",
         ),
         bar(
-            at_the_start,
+            a_week_before,
             minute,
-            datetime!(2026-12-20 05:00 UTC),
+            datetime!(2026-12-14 05:00 UTC),
             SMALLEST,
         ),
-        bar(around, minute, datetime!(2026-12-20 04:59 UTC), "5"),
+        bar(around, minute, datetime!(2026-12-14 04:59 UTC), "5"),
         bar(around, minute, datetime!(2026-12-21 05:00 UTC), "6"),
     ];
     stored.bars.save(&bars).await.unwrap();
@@ -467,7 +467,7 @@ async fn a_day_closes_at_each_instrument_s_last_minute_within_it() {
     let mut closes = closes.unwrap();
     closes.sort_by_key(|closed| closed.instrument);
     let expected =
-        [(traded, LARGEST), (at_the_start, SMALLEST)].map(|(instrument, close)| InstrumentClose {
+        [(traded, LARGEST), (a_week_before, SMALLEST)].map(|(instrument, close)| InstrumentClose {
             instrument,
             close: MarketPrice::parse(close).unwrap(),
         });

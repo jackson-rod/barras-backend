@@ -74,7 +74,8 @@ publisher is `MARKETS_UNAVAILABLE`, and every failure of the source `MARKET_SOUR
   currency. It judges the plan before it reads anything.
 - `GetPrices`: of each instrument given, its source, its price in force, if any, and what it closed each day
   given at, in one read. No route calls it: capital values with it what a person holds (ADR-0049).
-- `GetDayCloses`: what each instrument closed a day of Bogotá at, by its last minute bar of that day.
+- `GetDayCloses`: what each instrument closed a day of Bogotá at, by its last minute bar of the 7 days that end with
+  it.
   Capital's job records a day with it, just after it ends (ADR-0049).
 - `ListFavorites`: the instruments the person starred, the newest star first, delisted ones included.
 - `StarInstrument`: stars a listed instrument at the clock's time, 50 a person at most. One starred
@@ -119,7 +120,7 @@ for whole.
   source prices, by symbol, each a `SourcedInstrument`.
 - `QuoteStore`: `save`, the latest quotes in one step; one older than the quote kept changes
   nothing. `prices`, for each instrument asked for, its quote's price when it is of after a time,
-  and the close of its last hourly bar that starts within each day of Bogotá asked for: one query,
+  and its close of each day of Bogotá asked for, that of its last hourly bar of the 7 days that end with it: one query,
   on the read pool, which steps back from the end of each day through the bars' key.
 - `MarketStore`: Mercados' reads, each in one query over the catalog, the quotes and the bars: `page`;
   `popular`, given the time a quote must be after; and `one`, listed or delisted.
@@ -184,7 +185,7 @@ The quotes and the bars (BAR-34 plan S2), all pure, none of them reading a clock
   while its time is less than 7 days before now: `in_force_at`, and `in_force_after`, the time a store
   compares with (BAR-36 plan R7).
 - `InstrumentPrices`: an instrument's source, its `PriceInForce`, if any, and its `DayClose`s, one for each day
-  asked for on which it has an hourly bar.
+  asked for that closed by its hourly bars.
 - `Trade` and `TickerEntry`: what the source says, read from its texts.
 - `QuoteBook`: a feed run's quotes. It takes a trade or a ticker's entry, and answers the quote only
   when a figure other than its time changed. The price is the last trade of the current connection,

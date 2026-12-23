@@ -42,8 +42,8 @@ pub trait BarStore: Send + Sync {
         after: OffsetDateTime,
     ) -> Result<Option<BarSeries>, MarketsError>;
 
-    /// The close of each instrument's last bar of the interval that starts within the day of Bogotá,
-    /// a delisted one's too. An instrument with no such bar is left out, and none is given twice.
+    /// The close of each instrument's last bar of the interval in the 7 days that end with the day of
+    /// Bogotá (`closing_span_of`), a delisted one's too. An instrument with no such bar is left out, and none is given twice.
     async fn closes(
         &self,
         interval: BarInterval,

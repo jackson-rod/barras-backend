@@ -169,7 +169,7 @@ are out of reach with it.
   `InstrumentPrice`s. Markets owns the
   quotes and says which are in force, so the composition root bridges the two,
   `apps/api/src/market_prices.rs` on markets' `GetPrices` (ADR-0049).
-- `DayCloses`: `closes_of`, what each instrument that traded on a day closed it at. `barras-ingest`
+- `DayCloses`: `closes_of`, what each instrument closed a day at, when it did. `barras-ingest`
   alone asks for it, bridged by `apps/ingest/src/day_closes.rs` to markets' `GetDayCloses`.
 - `InstrumentCatalog`: `listed`, the class and the currency of a listed instrument, as a
   `ListedInstrument`, or none for an id the catalog does not list, a delisted one included. Markets

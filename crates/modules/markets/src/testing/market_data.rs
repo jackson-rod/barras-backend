@@ -14,7 +14,7 @@ use super::{Down, FAKE_SOURCE, Outage};
 use crate::domain::bar::{Bar, BarFigures, BarSeries, DayClose, InstrumentBar, InstrumentClose};
 use crate::domain::bar_coverage::{BarPage, FILLED, StoredBars};
 use crate::domain::bar_interval::BarInterval;
-use crate::domain::bogota_days::span_of;
+use crate::domain::bogota_days::closing_span_of;
 use crate::domain::errors::MarketsError;
 use crate::domain::instrument::{Instrument, SourcedInstrument};
 use crate::domain::market_change::MarketChange;
@@ -178,14 +178,14 @@ impl FakeBars {
             .collect()
     }
 
-    /// The close of the instrument's last bar of the interval that starts within the day of Bogotá.
+    /// The close of the instrument's last bar of the interval among those that close the day of Bogotá.
     fn last_close(
         &self,
         instrument: InstrumentId,
         interval: BarInterval,
         day: Date,
     ) -> Option<MarketPrice> {
-        let span = span_of(day);
+        let span = closing_span_of(day);
         let bars = self.of(instrument, interval);
         let last = bars.iter().rfind(|bar| span.contains(&bar.starts_at()));
         last.map(|bar| bar.figures().close)

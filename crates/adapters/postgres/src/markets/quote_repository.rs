@@ -8,7 +8,7 @@ use async_trait::async_trait;
 use barras_kernel::InstrumentId;
 use barras_markets::domain::bar::DayClose;
 use barras_markets::domain::bar_interval::BarInterval;
-use barras_markets::domain::bogota_days::span_of;
+use barras_markets::domain::bogota_days::closing_span_of;
 use barras_markets::domain::errors::MarketsError;
 use barras_markets::domain::market_change::MarketChange;
 use barras_markets::domain::market_number::{MarketNumber, MarketNumberError, MarketPrice};
@@ -92,10 +92,11 @@ impl QuoteStore for MarketsQuoteRepository {
         quoted_after: OffsetDateTime,
     ) -> Result<Vec<InstrumentPrices>, MarketsError> {
         let ids: Vec<Uuid> = instruments.iter().map(|id| id.as_uuid()).collect();
-        let spans = days.iter().map(|day| span_of(*day));
+        let spans = days.iter().map(|day| closing_span_of(*day));
         let (starts, ends): (Vec<_>, Vec<_>) = spans.map(|span| (span.start, span.end)).unzip();
         // Each close is one step backwards from the end of its day, through the bars' key. The two
-        // arrays keep one order, and a day without a bar is in neither.
+        // arrays keep one order, and a day with no bar in the 7 that end with it
+        // is in neither.
         let rows = sqlx::query_as!(
             PricesRow,
             r#"SELECT asked.id AS "instrument_id!", instrument.source AS "source?", quote.price AS "price?", quote.at AS "at?",

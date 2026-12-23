@@ -26,6 +26,8 @@ One pull request, one task at a time, test first. Every commit compiles and pass
 
 **R10. A market value credits its source.** Home and the list of investments now show values made of Bitstamp's quotes, and ADR-0012 asks a source shown to carry its attribution. The price in force that capital reads carries whom it is owed to, by the instrument's source, from the one mapping of the composition root that a market's page uses too. Home's `sources` holds the rates' attributions, then those behind each holding valued at `market`, each once; `GET /api/v1/investments` answers `sources` the same way, without rates. A price in force that values nothing (R6) credits nobody. The schema `RateAttribution` becomes `CapitalAttribution`, since it no longer speaks of rates alone.
 
+**R11. A day without a bar closes at the last one before it, up to 7 days back.** The review found that a day the source or the feed was down would be recorded at the entered values while Home still showed the market's, and the days after would show a gain that never happened. The owner decided on 2026-12-22 to use the last close within the 7 days that end with the day, as long as a quote is in force. Both statements take their bounds from one function, `bogota_days::closing_span_of`.
+
 ## Shapes
 
 - **markets, domain:** `MarketListing` (instrument, `delisted_at`, quote or none, sparkline of at most 24 closes); `BarRange` (`day`, `week`, `month`, `year`; its interval, its window, whether every plan has it); `FAVORITE_LIMIT` 50; `Attribution` (source, text, link); `InstrumentPrices` (instrument, its source, the price in force with its time or none, the closes asked for).
@@ -54,4 +56,5 @@ Then the review, `just quality` on the change, and `just verify` in the pre-push
 ## Risks
 
 - **A one-time jump.** The snapshots written before this change hold entered values, so the capital's change over 1, 7 and 30 days of a person with a linked investment compares a market value with an entered one until those days pass. The change of a holding does not: it compares prices.
+- **An outage across midnight.** A run of `capital_snapshots` that catches up before the hourly job mends the minutes records the last close it finds, some hours old at most in a short outage, and the day stays so. Waiting for the mend would need one job to know of another, for a difference of hours of price.
 - **The list's sparklines** read 24 rows per instrument through the bars' primary key, 1,200 for a page. Task 1 reads the plan of the statement on a filled table.

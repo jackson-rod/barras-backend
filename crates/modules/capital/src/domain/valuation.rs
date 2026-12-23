@@ -28,7 +28,7 @@ pub struct InstrumentPrice {
     pub price: Decimal,
     /// When the quote is of.
     pub quote_at: OffsetDateTime,
-    /// One for each baseline day asked for on which the instrument traded, in any order.
+    /// One for each baseline day asked for that the instrument closed, in any order.
     pub closes: Vec<DayClose>,
     /// Whom the price and the closes are owed to.
     pub attributions: Vec<Attribution>,
@@ -103,7 +103,7 @@ impl<'a> AtMarket<'a> {
         })
     }
 
-    /// What the instrument closed the day at; `None` when it did not trade that day.
+    /// What the instrument closed the day at; `None` when it has no close for it.
     pub(super) fn close_of(&self, day: Date) -> Option<UnitPrice> {
         let close = self.quoted.closes.iter().find(|close| close.day == day)?;
         UnitPrice::new(close.price).ok()
