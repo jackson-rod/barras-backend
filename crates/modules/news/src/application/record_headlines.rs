@@ -203,6 +203,40 @@ mod tests {
         assert_code::<()>(Err(error), NewsError::FEED_FAILED);
     }
 
+    /// A feed that takes ten minutes to answer.
+    struct SlowFeed {
+        clock: Arc<FixedClock>,
+        feed: FakeFeed,
+    }
+
+    #[async_trait::async_trait]
+    impl HeadlineSource for SlowFeed {
+        async fn items(&self) -> Result<Vec<FeedItem>, NewsError> {
+            self.clock.advance(time::Duration::minutes(10));
+            self.feed.items().await
+        }
+    }
+
+    // Dated 9 minutes after the run began, and a minute before the feed answered.
+    #[tokio::test]
+    async fn a_headline_published_while_the_feed_answers_is_not_dated_ahead() {
+        let published = item("Uno", "economia/uno/", "Wed, 23 Dec 2026 15:09:00 +0000");
+        let run = Run::over([]);
+        let use_case = RecordHeadlines {
+            source: Arc::new(SlowFeed {
+                clock: run.clock.clone(),
+                feed: FakeFeed::with([published]),
+            }),
+            aliases: run.aliases.clone(),
+            headlines: run.headlines.clone(),
+            clock: run.clock.clone(),
+        };
+
+        let output = use_case.execute().await.unwrap();
+
+        assert_eq!((output.stored, output.refused.len()), (1, 0));
+    }
+
     #[tokio::test]
     async fn a_feed_that_does_not_answer_fails_the_run() {
         let run = Run::over([]);
