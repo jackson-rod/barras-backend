@@ -2,19 +2,22 @@
 
 use std::error::Error as StdError;
 
-use barras_kernel::{AppError, ErrorKind};
+use barras_kernel::{AccessError, AppError, ErrorKind};
 use thiserror::Error;
 
 use super::trm::LeftOutPeriod;
 
-/// What lay behind a failure of the store, for the logs alone.
+/// What lay behind a failure of the store or of a source, for the logs alone.
 pub type Cause = Box<dyn StdError + Send + Sync + 'static>;
 
-/// A failure of the indicators module. Every one is of the kind `Unavailable`: the module's
-/// failures stop a job's run, which is tried again, and none reaches a route in BAR-21. Its
-/// `Display` never quotes the cause of a failure.
+/// A failure of the indicators module. Every one but `PlanRequired` is of the kind `Unavailable`:
+/// it stops a job's run, which is tried again, or a route's read. Its `Display` never quotes the
+/// cause of a failure.
 #[derive(Debug, Error)]
 pub enum IndicatorsError {
+    /// The person's plan does not include the months past the newest ones.
+    #[error("the user's plan does not include these months")]
+    PlanRequired,
     /// Postgres did not answer, or answered a row the module cannot read.
     #[error("the indicators store is unavailable")]
     Unavailable(#[source] Cause),
@@ -31,30 +34,52 @@ pub enum IndicatorsError {
     /// The pairs' document is dated more than 5 minutes after the run.
     #[error("the pairs' document is dated after the run")]
     PairsDatedAhead,
+    /// The source of a series did not answer, or none of what it answered makes a month of it.
+    #[error("the source of the official figures failed")]
+    SeriesFailed(#[source] Cause),
+    /// The source of the bank rates did not answer, or none of what it answered makes a rate.
+    #[error("the source of the bank rates failed")]
+    BankRatesFailed(#[source] Cause),
 }
 
-// The codes as constants too, for the jobs that record them.
+// The codes as constants too, for the jobs that record them and the routes that list them.
 impl IndicatorsError {
+    /// The kernel's, so that the app's paywall answers it as the bearer guard's.
+    pub const PLAN_REQUIRED: &'static str = AccessError::PLAN_REQUIRED;
     pub const UNAVAILABLE: &'static str = "INDICATORS_UNAVAILABLE";
     pub const TRM_NOT_PUBLISHED: &'static str = "TRM_NOT_PUBLISHED";
     pub const TRM_MISSING: &'static str = "TRM_MISSING";
     pub const PAIRS_STALE: &'static str = "PAIRS_STALE";
     pub const PAIRS_DATED_AHEAD: &'static str = "PAIRS_DATED_AHEAD";
+    pub const SERIES_FAILED: &'static str = "INDICATORS_FAILED";
+    pub const BANK_RATES_FAILED: &'static str = "BANK_RATES_FAILED";
 }
 
 impl AppError for IndicatorsError {
     fn code(&self) -> &'static str {
         match self {
+            Self::PlanRequired => Self::PLAN_REQUIRED,
             Self::Unavailable(_) => Self::UNAVAILABLE,
             Self::TrmNotPublished { .. } => Self::TRM_NOT_PUBLISHED,
             Self::TrmMissing => Self::TRM_MISSING,
             Self::PairsStale => Self::PAIRS_STALE,
             Self::PairsDatedAhead => Self::PAIRS_DATED_AHEAD,
+            Self::SeriesFailed(_) => Self::SERIES_FAILED,
+            Self::BankRatesFailed(_) => Self::BANK_RATES_FAILED,
         }
     }
 
     fn kind(&self) -> ErrorKind {
-        ErrorKind::Unavailable
+        match self {
+            Self::PlanRequired => ErrorKind::Forbidden,
+            Self::Unavailable(_)
+            | Self::TrmNotPublished { .. }
+            | Self::TrmMissing
+            | Self::PairsStale
+            | Self::PairsDatedAhead
+            | Self::SeriesFailed(_)
+            | Self::BankRatesFailed(_) => ErrorKind::Unavailable,
+        }
     }
 }
 
@@ -65,7 +90,7 @@ mod tests {
     use super::*;
     use crate::domain::left_out::LeftOut;
 
-    fn every_error() -> [(IndicatorsError, &'static str); 5] {
+    fn every_outage() -> [(IndicatorsError, &'static str); 7] {
         [
             (
                 IndicatorsError::Unavailable("postgres did not answer".into()),
@@ -78,13 +103,27 @@ mod tests {
             (IndicatorsError::TrmMissing, "TRM_MISSING"),
             (IndicatorsError::PairsStale, "PAIRS_STALE"),
             (IndicatorsError::PairsDatedAhead, "PAIRS_DATED_AHEAD"),
+            (
+                IndicatorsError::SeriesFailed("the source did not answer".into()),
+                "INDICATORS_FAILED",
+            ),
+            (
+                IndicatorsError::BankRatesFailed("the source did not answer".into()),
+                "BANK_RATES_FAILED",
+            ),
         ]
     }
 
     #[test]
-    fn each_error_has_its_code_the_kind_unavailable_and_a_message() {
-        for (error, code) in every_error() {
-            assert_eq!((error.code(), error.kind()), (code, ErrorKind::Unavailable));
+    fn each_error_has_its_code_its_kind_and_a_message() {
+        let outages = every_outage().map(|(error, code)| (error, code, ErrorKind::Unavailable));
+        let refused = (
+            IndicatorsError::PlanRequired,
+            "PLAN_REQUIRED",
+            ErrorKind::Forbidden,
+        );
+        for (error, code, kind) in outages.into_iter().chain([refused]) {
+            assert_eq!((error.code(), error.kind()), (code, kind));
             assert!(!error.to_string().is_empty(), "{code} has no message");
         }
     }
