@@ -195,11 +195,11 @@ The latest quote of each instrument: its price, its change, high and low over 24
 
 ### trends
 
-The current trend scores: one row per instrument scored, with its score from 0 to 100, its rank, unique, its reasons and the time of the run, replaced whole by each run of `trend_scores`.
+The last ranking of the instruments by what is happening to them, the same for everyone: one row per instrument ranked, its key, with its score, from 0 to 100; its rank, from 1, unique; its reasons, a list of the codes `PRICE_UP`, `PRICE_DOWN`, `VOLUME_SURGE` and `IN_THE_NEWS`, which a CHECK holds, empty when nothing notable happened; and the time of the run, the same in every row. Each run of `trend_scores` deletes the ranking and inserts its own in one transaction, since an update that swaps two ranks would break the unique one ([BAR-38 plan](../plans/BAR-38-trends.md) R5). Only `barras-ingest` writes it.
 
 ### trend_history
 
-Each hour's rank and score of each instrument scored, keyed by instrument and hour, kept 400 days.
+The score and the rank of each instrument in the ranking of each hour, for Pro's trend history (BAR-56). The first run of an hour that ends well writes it ([BAR-38 plan](../plans/BAR-38-trends.md) R6). Keyed by instrument and hour, the start of the hour, which a CHECK holds. `prune_market_bars` deletes the hours after 400 days. Only `barras-ingest` writes it.
 
 ### favorites
 
@@ -275,6 +275,6 @@ Every column but `finished_at` and `error_code` is `NOT NULL`. The index `ingest
 
 ## Reference data and seeds
 
-Seeds are local development data, such as the demo user: SQL files in `seeds/` that `just db-seed` and `just db-reset` apply to the local database alone, and that never reach production ([ADR-0030](../adr/0030-database-foundation.md)). They hold the demo user, with their settings, their accounts and their investments, and, for each of the 35 days before the one they run on, a rate of USD, EUR and VES and the demo user's capital snapshot. They hold 12 invented headlines too, dated back from the run, some tagged with instruments.
+Seeds are local development data, such as the demo user: SQL files in `seeds/` that `just db-seed` and `just db-reset` apply to the local database alone, and that never reach production ([ADR-0030](../adr/0030-database-foundation.md)). They hold the demo user, with their settings, their accounts and their investments, and, for each of the 35 days before the one they run on, a rate of USD, EUR and VES and the demo user's capital snapshot. They hold 12 invented headlines too, dated back from the run, some tagged with instruments; and, for 12 of the listed cryptos, an invented quote, the last 24 closed hourly bars and the trends they give, written only while no quote, bar or trend is kept.
 
-Reference data that every environment needs never goes in a seed: it comes in a migration or from its module's code. That is the role `trader` and the permission catalog; the plans; the currency list; Bancolombia, Davivienda and Nu; Binance, Buda and the Colombian stock exchange.
+Reference data that every environment needs never goes in a seed: it comes in a migration or from its module's code. That is the role `trader` and the permission catalog; the plans; the currency list; the institutions a person picks from, in the kernel's code alone; and the catalog of instruments with their aliases, Bitstamp's cryptos and the COLCAP's shares ([ADR-0051](../adr/0051-bitstamp-for-crypto.md)).

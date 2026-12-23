@@ -214,6 +214,7 @@ What the plans call suggestions (design §4) are the trends: the instruments ran
 - **`GET /api/v1/trends`**: the ranked list, each item the instrument, its quote, its sparkline (§3.8), `score`, `rank` and `reasons`; the answer carries `computedAt` and `disclaimer`, the code `INFORMATIONAL_ONLY`, by which the app shows "informativo, no constituye asesoría" (design §3, line 67). Lite gets the top 8 and `more`; Pro, with `ALL_SUGGESTIONS`, every instrument scored, at most 50, the catalog's crypto cap, with no cursor. When BAR-35 scores stocks too, it revisits the 50.
 - **The `trends` channel** (ADR-0011): when a run changes the top 8's order, the job publishes the new top 8, each `instrumentId`, `symbol`, `score` and `rank`, with `computedAt`, through Valkey (`crates/adapters/redis/src/client.rs:118`). The app refetches for more.
 - Neither the list nor the chatbot ever says to buy or sell (ADR-0022). No reason is a call to act; each names what happened.
+- 2026-12-23: [BAR-38's plan](../plans/BAR-38-trends.md) refined this. The surge compares volumes in the base, not the quote volume, since a bar keeps no other (R1). Its 30 days are the Bogotá days from 31 to 2 days before the run's (R2). The hour's ranking is that of the first run of the hour that ends well, not only of its first minute (R6).
 
 ### 3.12 Favourites (BAR-36)
 
