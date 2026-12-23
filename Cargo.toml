@@ -60,6 +60,7 @@ barras-identity = { path = "crates/modules/identity" }
 barras-indicators = { path = "crates/modules/indicators" }
 barras-kernel = { path = "crates/kernel" }
 barras-markets = { path = "crates/modules/markets" }
+barras-news = { path = "crates/modules/news" }
 barras-settings = { path = "crates/modules/settings" }
 barras-testkit = { path = "crates/testkit" }
 # Standard base64, at the version sqlx and axum take: the keys of `API_ACCESS_TOKEN_KEYS`,

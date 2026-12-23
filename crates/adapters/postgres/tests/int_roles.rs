@@ -6,8 +6,8 @@
 //! the rights of the table's owner; the snapshots' `record`, whose `FOR KEY SHARE` asks for
 //! `UPDATE` on `barras.users`, still writes; and neither `barras_api` nor `barras_ingest` writes
 //! the instrument catalog, which only the migrations write, while both still read it (BAR-33 plan);
-//! and `barras_ingest` alone writes the latest quotes and the bars, which `barras_api` still reads
-//! (BAR-34 plan S1).
+//! and `barras_ingest` alone writes the latest quotes and the bars (BAR-34 plan S1), and the
+//! headlines and their tags (BAR-37 plan, task 3), all of which `barras_api` still reads.
 #![allow(clippy::unwrap_used, clippy::expect_used)] // an integration test: a step that fails must fail the test
 
 use std::fs;
@@ -69,6 +69,21 @@ const MARKET_WRITES: [&str; 6] = [
          VALUES ('01a295e5-e000-7000-8000-0000000a0001', '1m', now(), 1, 1, 1, 1, 1)",
     "UPDATE barras.market_bars SET volume = 2",
     "DELETE FROM barras.market_bars",
+];
+
+/// Each write of the two tables of the headlines, in an order in which every one succeeds with the
+/// right to make it.
+const NEWS_WRITES: [&str; 6] = [
+    "INSERT INTO barras.headlines (id, source, title, link, published_at, fetched_at) \
+         VALUES ('01900000-0000-7000-8000-0000000000b1', 'el_espectador', 'El dólar baja', \
+                 'https://www.elespectador.com/economia/el-dolar-baja/', now(), now())",
+    "UPDATE barras.headlines SET section = 'economia'",
+    "INSERT INTO barras.headline_instruments (headline_id, instrument_id) \
+         VALUES ('01900000-0000-7000-8000-0000000000b1', '01a295e5-e000-7000-8000-0000000a0001')",
+    "UPDATE barras.headline_instruments \
+         SET instrument_id = '01a295e5-e000-7000-8000-0000000a0003'",
+    "DELETE FROM barras.headline_instruments",
+    "DELETE FROM barras.headlines",
 ];
 
 /// A database set up as staging's: the roles, every migration as `barras_owner`, the roles again.
@@ -214,16 +229,21 @@ async fn both_roles_read_the_instrument_catalog_and_neither_writes_it() {
 }
 
 #[tokio::test]
-async fn both_roles_read_the_quotes_and_the_bars_and_barras_ingest_alone_writes_them() {
+async fn both_roles_read_the_prices_and_the_headlines_and_barras_ingest_alone_writes_them() {
     let staged = Staged::start().await;
 
     for (role, refusal) in [("barras_api", Some(REFUSED)), ("barras_ingest", None)] {
         let mut connection = staged.connect_as(role).await;
-        for table in ["quotes_latest", "market_bars"] {
+        for table in [
+            "quotes_latest",
+            "market_bars",
+            "headlines",
+            "headline_instruments",
+        ] {
             let read = reading(&mut connection, table).await;
             assert_eq!(read, None, "{role} {table}");
         }
-        for write in MARKET_WRITES {
+        for write in MARKET_WRITES.into_iter().chain(NEWS_WRITES) {
             let written = running(&mut connection, write).await;
             assert_eq!(written.as_deref(), refusal, "{role} {write}");
         }

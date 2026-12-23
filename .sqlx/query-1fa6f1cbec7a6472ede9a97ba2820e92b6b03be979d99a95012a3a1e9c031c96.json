@@ -1,0 +1,72 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT page.id, page.title, page.link, page.published_at,\n                              tags.ids AS \"instruments!\"\n                       FROM (\n                           SELECT headline.id, headline.title, headline.link, headline.published_at\n                           FROM barras.headlines AS headline\n                           WHERE $1::uuid IS NULL\n                              OR (headline.published_at, headline.id)\n                                 < (SELECT start.published_at, start.id\n                                    FROM barras.headlines AS start\n                                    WHERE start.id = $1)\n                           ORDER BY headline.published_at DESC, headline.id DESC\n                           LIMIT $2\n                       ) AS page\n                       CROSS JOIN LATERAL (\n                           SELECT COALESCE(array_agg(tag.instrument_id ORDER BY tag.instrument_id),\n                                           '{}') AS ids\n                           FROM barras.headline_instruments AS tag\n                           WHERE tag.headline_id = page.id\n                       ) AS tags\n                       ORDER BY page.published_at DESC, page.id DESC",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "headlines",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "title",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "headlines",
+            "name": "title"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "link",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "headlines",
+            "name": "link"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "published_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "headlines",
+            "name": "published_at"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "instruments!",
+        "type_info": "UuidArray",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      null
+    ]
+  },
+  "hash": "1fa6f1cbec7a6472ede9a97ba2820e92b6b03be979d99a95012a3a1e9c031c96"
+}

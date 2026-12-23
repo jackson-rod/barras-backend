@@ -72,5 +72,7 @@ the store's or the aliases'; and `NEWS_FEED_FAILED`, the feed's, which no route 
 
 ## Tables
 
-It will own `barras.headlines` and `barras.headline_instruments` (BAR-32 spec §3.21), which come with
-their repository (BAR-37 plan, task 3). It reads no other module's.
+It owns `barras.headlines` and `barras.headline_instruments` (BAR-32 spec §3.21), whose rows
+`barras-ingest` alone writes and none deletes: `HeadlineRepository` of the Postgres adapter is its
+`HeadlineStore`. The second names an instrument by its id, with no foreign key to markets' table. It
+reads no other module's.
