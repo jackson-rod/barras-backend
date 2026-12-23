@@ -218,17 +218,31 @@ async fn the_seeded_person_sees_what_they_hold_and_their_latest_activity() {
         .as_array()
         .unwrap()
         .iter()
-        .map(|held| json!([held["name"], held["class"], held["value"], held["quantity"]]))
+        .map(|held| {
+            json!([
+                held["name"],
+                held["class"],
+                held["value"],
+                held["quantity"],
+                held["valuedBy"]
+            ])
+        })
         .collect();
     assert_eq!(
         json!(held),
         json!([
-            ["BTC", "crypto", "528.89", "0.006"],
-            ["Ecopetrol", "stocks", "694750.00", "350"],
-            ["Trading", "bank", "1200.50", null],
-            ["Savings", "bank", "3250000.00", null],
-            ["CDT Bancolombia", "bank", "2042953.34", "2042953.34"],
-            ["Wallet", "bank", "180000.00", null]
+            ["BTC", "crypto", "528.89", "0.006", "market"],
+            ["Ecopetrol", "stocks", "694750.00", "350", "entered"],
+            ["Trading", "bank", "1200.50", null, "entered"],
+            ["Savings", "bank", "3250000.00", null, "entered"],
+            [
+                "CDT Bancolombia",
+                "bank",
+                "2042953.34",
+                "2042953.34",
+                "entered"
+            ],
+            ["Wallet", "bank", "180000.00", null, "entered"]
         ])
     );
     let activity: Vec<Value> = data["activity"]
@@ -267,7 +281,8 @@ async fn the_seeded_person_sees_what_they_hold_and_their_latest_activity() {
         sources,
         [
             "Superintendencia Financiera de Colombia",
-            "ExchangeRate-API"
+            "ExchangeRate-API",
+            "Bitstamp"
         ]
     );
 }

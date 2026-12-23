@@ -6,7 +6,8 @@
 //! a demo user seeded before BAR-19, and a second run that changes nothing; its investments, whose
 //! stored figures are those their movements give, and the listed instruments two of them follow,
 //! a link the person changed kept; its snapshots and their rates, of the days before the one
-//! the seeds run on; and the headlines, dated back from the run and tagged by the job's rule.
+//! the seeds run on; the headlines, dated back from the run and tagged by the job's rule; and the
+//! quotes, their bars and the trends, ranked as the domain ranks them.
 #![allow(clippy::unwrap_used, clippy::expect_used)] // an integration test: a step that fails must fail the test
 
 use std::fs;
@@ -18,8 +19,8 @@ use std::time::{Duration, Instant};
 use barras_adapter_postgres::{
     AccountRepository, AppliedSeed, CapitalAccountRepository, CapitalInvestmentRepository,
     CapitalSnapshotRepository, DatabaseUnavailable, DatabaseUrl, ErrorPosition, HeadlineRepository,
-    MarketsInstrumentRepository, NotLocal, OnboardingRepository, Pools, SeedError, SeedFailure,
-    SettingsRepository, migrate, seed,
+    MarketsInstrumentRepository, MarketsTrendRepository, NotLocal, OnboardingRepository, Pools,
+    SeedError, SeedFailure, SettingsRepository, migrate, seed,
 };
 use barras_capital::domain::account::{Account as CapitalAccount, AccountId};
 use barras_capital::domain::account_kind::AccountKind;
@@ -36,7 +37,9 @@ use barras_identity::ports::AccountStore;
 use barras_kernel::{
     Currency, Institution, InstrumentId, PageLimit, PersonName, PhoneNumber, UserId, bogota_date,
 };
-use barras_markets::ports::InstrumentStore as _;
+use barras_markets::domain::market_quote::MarketQuote;
+use barras_markets::domain::trend::{self, TrendReason, TrendSignals};
+use barras_markets::ports::{InstrumentStore as _, TrendStore as _};
 use barras_news::domain::tagging::{InstrumentAlias, instruments_in};
 use barras_news::ports::HeadlineStore as _;
 use barras_settings::domain::budget_plan::BudgetPlan;
@@ -1396,4 +1399,126 @@ async fn the_seeds_give_headlines_tagged_as_the_job_would_and_a_second_run_chang
         .await
         .unwrap();
     assert_eq!(headline_rows(&container).await, rows);
+}
+
+/// Every quote, bar and trend kept, as one text, and how many of each.
+async fn market_rows(container: &PostgresContainer) -> (String, i64, i64, i64) {
+    sqlx::query_as(
+        "SELECT concat_ws(' | ',
+             (SELECT json_agg(q ORDER BY q.instrument_id)::text FROM barras.quotes_latest q),
+             (SELECT json_agg(b ORDER BY b.instrument_id, b.interval, b.starts_at)::text
+              FROM barras.market_bars b),
+             (SELECT json_agg(t ORDER BY t.rank)::text FROM barras.trends t)),
+             (SELECT count(*) FROM barras.quotes_latest),
+             (SELECT count(*) FROM barras.market_bars),
+             (SELECT count(*) FROM barras.trends)",
+    )
+    .fetch_one(&mut connect(container).await)
+    .await
+    .unwrap()
+}
+
+#[tokio::test]
+async fn the_seeds_give_the_trends_the_domain_scores_for_their_quotes_and_headlines() {
+    let container = PostgresContainer::start().await;
+    migrate(&url_of(&container)).await.unwrap();
+    let started = OffsetDateTime::now_utc();
+
+    seed(&url_of(&container), &repository_seeds())
+        .await
+        .unwrap();
+
+    let url = url_of(&container);
+    let pools = Pools::new("int_seed", &url, &url, NonZeroU32::new(2).unwrap());
+    let trends = MarketsTrendRepository::new(&pools);
+    let listed = trends.list(50).await.unwrap();
+    assert_eq!(listed.len(), 12, "more than the 8 of Lite");
+    let at = listed[0].trend.computed_at;
+    assert!(started - at < time::Duration::minutes(5), "{at}");
+
+    // What a run of the job reads, at the time the seed gives its ranking.
+    let activity = trends
+        .activity(MarketQuote::in_force_after(at), trend::surge_days(at))
+        .await
+        .unwrap();
+    let headlines = HeadlineRepository::new(&pools)
+        .tagged_counts(at - time::Duration::DAY)
+        .await
+        .unwrap();
+    let signals = activity.into_iter().map(|activity| TrendSignals {
+        headlines: headlines
+            .get(&activity.instrument)
+            .copied()
+            .unwrap_or_default(),
+        activity,
+    });
+    let scored = trend::score(signals.collect(), at);
+    let expected: Vec<_> = scored
+        .items
+        .iter()
+        .map(|one| {
+            let symbol = one.symbol.as_str();
+            (symbol, one.rank, one.score, one.reasons.as_slice(), at)
+        })
+        .collect();
+    let seeded: Vec<_> = listed
+        .iter()
+        .map(|one| {
+            let symbol = one.listing.market.instrument.symbol.as_str();
+            let trend = &one.trend;
+            let reasons = trend.reasons.as_slice();
+            (symbol, trend.rank, trend.score, reasons, trend.computed_at)
+        })
+        .collect();
+    assert_eq!(seeded, expected);
+    for reason in [
+        TrendReason::PriceUp,
+        TrendReason::PriceDown,
+        TrendReason::InTheNews,
+    ] {
+        let shown = listed.iter().any(|one| one.trend.reasons.contains(&reason));
+        assert!(shown, "{reason:?}");
+    }
+
+    // Each quote says what its 24 bars do.
+    for one in &listed {
+        let quote = one.listing.market.quote.unwrap();
+        let closes = &one.listing.sparkline;
+        assert_eq!(closes.len(), 24);
+        assert_eq!(closes[23].decimal(), quote.price.decimal());
+        assert!(started - quote.at < time::Duration::minutes(5));
+    }
+}
+
+#[tokio::test]
+async fn a_second_run_hours_later_changes_no_quote_no_bar_and_no_trend() {
+    let container = PostgresContainer::start().await;
+    migrate(&url_of(&container)).await.unwrap();
+    seed_at(&container, "2026-12-19 12:30:00+00").await;
+    let rows = market_rows(&container).await;
+    assert_eq!((rows.1, rows.2, rows.3), (12, 288, 12));
+
+    seed_at(&container, "2026-12-19 15:30:00+00").await;
+
+    assert_eq!(market_rows(&container).await, rows);
+}
+
+/// A feed that wrote a quote owns the market: an invented figure never lands among a source's.
+#[tokio::test]
+async fn the_seeds_add_nothing_to_a_market_that_has_a_quote() {
+    let container = PostgresContainer::start().await;
+    migrate(&url_of(&container)).await.unwrap();
+    execute(
+        &container,
+        "INSERT INTO barras.quotes_latest
+         VALUES ('01a295e5-e000-7000-8000-0000000a0003', 3000, 1, 3100, 2900, 5, 15000, now())",
+    )
+    .await;
+
+    seed(&url_of(&container), &repository_seeds())
+        .await
+        .unwrap();
+
+    let (_, quotes, bars, trends) = market_rows(&container).await;
+    assert_eq!((quotes, bars, trends), (1, 0, 0));
 }
