@@ -4978,7 +4978,7 @@
         "type": "object"
       },
       "TrendsTop": {
-        "description": "The first of the trends, sent when the instruments there, or their order, change: the same for\neveryone and informative only. The app reads the whole list from `GET /api/v1/trends`.",
+        "description": "The first of the trends, sent when the instruments there, or their order, change, and now and\nthen again unchanged, as after a restart: the same for everyone and informative only. The app\nreads the whole list from `GET /api/v1/trends`.",
         "properties": {
           "computedAt": {
             "description": "When the ranking was made. RFC 3339, UTC.",

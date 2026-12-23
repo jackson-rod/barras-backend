@@ -68,8 +68,9 @@ capital's creates answer them.
 
 ## Use cases
 
-Each holds its ports as public fields and has one `execute`. Every failure of a store or of the
-publisher is `MARKETS_UNAVAILABLE`, and every failure of the source `MARKET_SOURCE_FAILED`.
+Each holds its ports as public fields, `ScoreTrends` aside, which `new` makes, and has one
+`execute`. Every failure of a store or of the publisher is `MARKETS_UNAVAILABLE`, and every failure
+of the source `MARKET_SOURCE_FAILED`.
 
 - `ListInstruments`: a page of the listed instruments that pass the filter, by name then id, with
   the cursor of the next page when there is one.
@@ -124,9 +125,9 @@ answers what was left out, for its caller to log by its code.
   trends past 400 days, and answers how many of each there were.
 - `ScoreTrends`: a run of the trends. It ranks every listed instrument quoted in the last 24 hours, by its
   move, its volume and its news of 24 hours, keeps the ranking in place of the last one, and
-  publishes the top 8 when the instruments there, or their order, changed. A read that fails leaves
-  the last ranking whole. A publish that fails does not fail the run: the answer says so, with the
-  error (BAR-38 plan R7). The job `trend_scores` runs it every minute.
+  publishes the top 8 when the instruments there, or their order, changed, on its first run, and while
+  the last top is untold. A read that fails leaves the last ranking whole. A publish that fails does
+  not fail the run: the answer says so, with the error, and the next run tells the top (BAR-38 plan R7). The job `trend_scores` runs it every minute.
 
 The two that read bars answer a `BarsReport`: the pairs the source no longer knows, which fail
 nothing; those of which a bar was left out, a number of it being refused, or its start between two

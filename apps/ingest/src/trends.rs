@@ -44,12 +44,12 @@ impl TrendScores {
         clock: Arc<dyn Clock>,
     ) -> Self {
         Self {
-            score: ScoreTrends {
+            score: ScoreTrends::new(
                 trends,
-                headlines: Arc::new(NewsCounts(CountTaggedHeadlines { headlines })),
+                Arc::new(NewsCounts(CountTaggedHeadlines { headlines })),
                 publisher,
                 clock,
-            },
+            ),
         }
     }
 }
@@ -75,7 +75,7 @@ impl Job for TrendScores {
 
     /// Two reads, one transaction and one publish, which the shutdown does not cut: they get the
     /// runner's grace, and an abort leaves the ranking whole or as it was. A top that could not be
-    /// published fails no run (BAR-38 plan R7).
+    /// published fails no run, and the next one tells it (BAR-38 plan R7).
     async fn run(&self, _cancel: CancellationToken) -> Result<(), JobError> {
         let output = self
             .score

@@ -1,21 +1,26 @@
 //! `ScoreTrends`: a run of the trends (BAR-32 spec §3.11).
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use barras_kernel::{Clock, both};
 
 use crate::domain::errors::MarketsError;
 use crate::domain::trend::{self, TrendSignals};
 use crate::ports::{HeadlineCounts, TrendPublisher, TrendStore};
-use barras_kernel::{Clock, both};
 
 /// Ranks every listed instrument with a quote of the last 24 hours, keeps the ranking in place of the
-/// last one, and publishes its top when the instruments there, or their order, changed. Without such
-/// a quote the ranking is empty. When anything cannot be read, or the ranking cannot be kept, the
-/// last one stays whole.
+/// last one, and publishes its top when the instruments there, or their order, changed, or while the
+/// last top is untold. Without such a quote the ranking is empty. When anything cannot be read, or
+/// the ranking cannot be kept, the last one stays whole. Its runs go one after the other.
 pub struct ScoreTrends {
-    pub trends: Arc<dyn TrendStore>,
-    pub headlines: Arc<dyn HeadlineCounts>,
-    pub publisher: Arc<dyn TrendPublisher>,
-    pub clock: Arc<dyn Clock>,
+    trends: Arc<dyn TrendStore>,
+    headlines: Arc<dyn HeadlineCounts>,
+    publisher: Arc<dyn TrendPublisher>,
+    clock: Arc<dyn Clock>,
+    /// Whether the apps may not have been told of the last top: at start, when nobody here knows,
+    /// and after a run that did not publish the one it changed (BAR-38 plan R7).
+    untold: AtomicBool,
 }
 
 /// What a run did, for its caller to log.
@@ -32,12 +37,27 @@ pub enum TopChange {
     /// Nothing: it is as it was.
     Unchanged,
     Published,
-    /// It changed and the apps were not told, which fails no run: the ranking is kept, and an app
-    /// reads it when it opens the list (BAR-38 plan R7).
+    /// The apps were not told, which fails no run: the ranking is kept, an app reads it when it
+    /// opens the list, and the next run tells them (BAR-38 plan R7).
     Unpublished(MarketsError),
 }
 
 impl ScoreTrends {
+    pub fn new(
+        trends: Arc<dyn TrendStore>,
+        headlines: Arc<dyn HeadlineCounts>,
+        publisher: Arc<dyn TrendPublisher>,
+        clock: Arc<dyn Clock>,
+    ) -> Self {
+        Self {
+            trends,
+            headlines,
+            publisher,
+            clock,
+            untold: AtomicBool::new(true),
+        }
+    }
+
     pub async fn execute(&self) -> Result<ScoreTrendsOutput, MarketsError> {
         let now = self.clock.now();
         let since = trend::current_after(now);
@@ -53,17 +73,22 @@ impl ScoreTrends {
         });
         let ranking = trend::score(signals.collect(), now);
 
+        // From before the ranking is kept until its top is told, so that a run cut short in between
+        // leaves the top to the next.
+        let was_untold = self.untold.swap(true, Ordering::Relaxed);
         let last_top = self.trends.replace(&ranking).await?;
 
         let top = ranking.top();
         let changed = !top.items.iter().map(|one| one.instrument).eq(last_top);
-        let top = if !changed {
+        let top = if !changed && !was_untold {
             TopChange::Unchanged
         } else if let Err(error) = self.publisher.publish(&top).await {
             TopChange::Unpublished(error)
         } else {
             TopChange::Published
         };
+        let untold = matches!(top, TopChange::Unpublished(_));
+        self.untold.store(untold, Ordering::Relaxed);
         Ok(ScoreTrendsOutput {
             scored: ranking.items.len(),
             top,
@@ -84,7 +109,7 @@ mod tests {
     use crate::domain::instrument::Instrument;
     use crate::domain::instrument_class::InstrumentClass::Crypto;
     use crate::domain::market_change::MarketChange;
-    use crate::domain::trend::TrendReason;
+    use crate::domain::trend::{TrendReason, TrendsTop};
     use crate::ports::{BarStore, QuoteStore};
     use crate::testing::{
         FakeHeadlineCounts, FakeInstruments, FakeMarkets, FakeTrendPublisher, sample, sample_bar,
@@ -97,15 +122,33 @@ mod tests {
         markets: Arc<FakeMarkets>,
         headlines: Arc<FakeHeadlineCounts>,
         publisher: Arc<FakeTrendPublisher>,
+        clock: Arc<FixedClock>,
+        /// One for every run, as the job keeps one.
+        use_case: ScoreTrends,
     }
 
     impl Held {
         fn of(listed: &[Instrument], delisted: &[Instrument]) -> Self {
             let catalog = FakeInstruments::with(listed.to_vec()).and_delisted(delisted.to_vec());
+            Self::over(Arc::new(FakeMarkets::of(catalog)))
+        }
+
+        /// A process that has just started, over what these markets hold.
+        fn over(markets: Arc<FakeMarkets>) -> Self {
+            let headlines = Arc::<FakeHeadlineCounts>::default();
+            let publisher = Arc::<FakeTrendPublisher>::default();
+            let clock = Arc::new(FixedClock::new(NOW));
             Self {
-                markets: Arc::new(FakeMarkets::of(catalog)),
-                headlines: Arc::default(),
-                publisher: Arc::default(),
+                use_case: ScoreTrends::new(
+                    markets.clone(),
+                    headlines.clone(),
+                    publisher.clone(),
+                    clock.clone(),
+                ),
+                markets,
+                headlines,
+                publisher,
+                clock,
             }
         }
 
@@ -116,13 +159,8 @@ mod tests {
         }
 
         async fn run_at(&self, now: OffsetDateTime) -> Result<ScoreTrendsOutput, MarketsError> {
-            let use_case = ScoreTrends {
-                trends: self.markets.clone(),
-                headlines: self.headlines.clone(),
-                publisher: self.publisher.clone(),
-                clock: Arc::new(FixedClock::new(now)),
-            };
-            use_case.execute().await
+            self.clock.set(now);
+            self.use_case.execute().await
         }
 
         /// The instruments of the list, in its order, each with its rank.
@@ -206,6 +244,8 @@ mod tests {
         let [bitcoin, ether] = ["BTC-USD", "ETH-USD"].map(crypto);
         let held = Held::of(&[bitcoin.clone(), ether.clone()], &[]);
 
+        // Its first run tells the apps, though there is nothing to rank.
+        held.run_at(NOW).await.unwrap();
         let nothing = held.run_at(NOW).await.unwrap();
         assert!(matches!(nothing.top, TopChange::Unchanged), "{nothing:?}");
 
@@ -223,6 +263,7 @@ mod tests {
         held.run_at(NOW + Duration::DAY).await.unwrap();
 
         let expected = [
+            vec![],
             vec![bitcoin.id, ether.id],
             vec![ether.id, bitcoin.id],
             vec![],
@@ -232,7 +273,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_top_that_cannot_be_published_fails_no_run() {
+    async fn a_top_that_cannot_be_published_fails_no_run_and_the_next_run_tells_it_once() {
         let bitcoin = crypto("BTC-USD");
         let held = Held::of(std::slice::from_ref(&bitcoin), &[]);
         held.quote(&bitcoin, 2, NOW).await;
@@ -245,6 +286,59 @@ mod tests {
         };
         assert_code::<()>(Err(error), MarketsError::UNAVAILABLE);
         assert_eq!(held.ranked().await, [(bitcoin.id, 1)]);
+
+        // Nothing changes from here on, and it is still untold after a second failure.
+        held.run_at(NOW).await.unwrap();
+        held.publisher.outage.set(false);
+        let next = held.run_at(NOW).await.unwrap();
+        assert!(matches!(next.top, TopChange::Published), "{next:?}");
+        let third = held.run_at(NOW).await.unwrap();
+        assert!(matches!(third.top, TopChange::Unchanged), "{third:?}");
+        assert_eq!(held.published(), [[bitcoin.id]]);
+    }
+
+    #[tokio::test]
+    async fn a_process_that_starts_tells_the_top_it_finds_once() {
+        let bitcoin = crypto("BTC-USD");
+        let held = Held::of(std::slice::from_ref(&bitcoin), &[]);
+        held.quote(&bitcoin, 2, NOW).await;
+        held.run_at(NOW).await.unwrap();
+
+        let restarted = Held::over(held.markets.clone());
+        restarted.run_at(NOW).await.unwrap();
+        restarted.run_at(NOW).await.unwrap();
+
+        assert_eq!(restarted.published(), [[bitcoin.id]]);
+    }
+
+    /// A publisher that never answers.
+    struct Stuck;
+
+    #[async_trait::async_trait]
+    impl TrendPublisher for Stuck {
+        async fn publish(&self, _: &TrendsTop) -> Result<(), MarketsError> {
+            std::future::pending().await
+        }
+    }
+
+    #[tokio::test]
+    async fn a_run_cut_short_as_it_publishes_leaves_its_top_to_the_next() {
+        let bitcoin = crypto("BTC-USD");
+        let mut held = Held::of(std::slice::from_ref(&bitcoin), &[]);
+        held.run_at(NOW).await.unwrap();
+        held.quote(&bitcoin, 2, NOW).await;
+
+        held.use_case.publisher = Arc::new(Stuck);
+        tokio::select! {
+            biased;
+            output = held.use_case.execute() => panic!("it was not cut short: {output:?}"),
+            () = std::future::ready(()) => {}
+        }
+        assert_eq!(held.ranked().await, [(bitcoin.id, 1)]);
+        held.use_case.publisher = held.publisher.clone();
+        held.run_at(NOW).await.unwrap();
+
+        assert_eq!(held.published(), [vec![], vec![bitcoin.id]]);
     }
 
     #[tokio::test]

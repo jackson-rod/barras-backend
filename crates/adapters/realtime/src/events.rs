@@ -293,8 +293,9 @@ pub struct TrendEvent {
     pub data: Value,
 }
 
-/// The first of the trends, sent when the instruments there, or their order, change: the same for
-/// everyone and informative only. The app reads the whole list from `GET /api/v1/trends`.
+/// The first of the trends, sent when the instruments there, or their order, change, and now and
+/// then again unchanged, as after a restart: the same for everyone and informative only. The app
+/// reads the whole list from `GET /api/v1/trends`.
 // The document's shape alone, as `MarketQuote`'s: a test of the producer, `barras-ingest`'s
 // `TrendPublisher`, holds it to these fields.
 #[derive(Debug, ToSchema)]

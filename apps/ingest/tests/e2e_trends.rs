@@ -44,6 +44,7 @@ const RANKED: &str = "SELECT rank, symbol, score, reasons \
 struct Trends {
     database: PostgresContainer,
     pools: Pools,
+    clock: Arc<FixedClock>,
 }
 
 impl Trends {
@@ -66,7 +67,11 @@ impl Trends {
              FROM barras.instruments WHERE symbol = 'ETH-USD'",
         );
         let pools = Pools::new("e2e_trends", &url, &url, NonZeroU32::new(2).unwrap());
-        Self { database, pools }
+        Self {
+            database,
+            pools,
+            clock: Arc::new(FixedClock::new(NOW)),
+        }
     }
 
     /// Moves the instrument's price by `percent`.
@@ -77,14 +82,19 @@ impl Trends {
         ));
     }
 
-    /// A run at `now`, which succeeds: the level and the fields of each line it logs.
-    async fn run_at(&self, now: OffsetDateTime, valkey: &Valkey) -> Vec<Value> {
-        let job = TrendScores::new(
+    /// The job as a process that starts makes it, publishing on `valkey`.
+    fn job(&self, valkey: &Valkey) -> TrendScores {
+        TrendScores::new(
             Arc::new(MarketsTrendRepository::new(&self.pools)),
             Arc::new(HeadlineRepository::new(&self.pools)),
             Arc::new(ValkeyTrendPublisher::new(valkey.clone())),
-            Arc::new(FixedClock::new(now)),
-        );
+            self.clock.clone(),
+        )
+    }
+
+    /// A run at `now`, which succeeds: the level and the fields of each line it logs.
+    async fn run_at(&self, now: OffsetDateTime, job: &TrendScores) -> Vec<Value> {
+        self.clock.set(now);
         let (run, lines) = logged(job.run(CancellationToken::new())).await;
         run.unwrap();
         let told = |line: &Value| json!([line["level"], line["fields"]]);
@@ -126,16 +136,17 @@ async fn a_run_keeps_the_ranking_and_publishes_its_top_only_when_the_order_chang
         .database
         .psql("SELECT id FROM barras.instruments WHERE symbol = 'ETH-USD'");
     let minutes = |count| NOW + time::Duration::minutes(count);
+    let job = trends.job(&valkey);
 
-    assert_eq!(trends.run_at(NOW, &valkey).await, [scored(true)]);
+    assert_eq!(trends.run_at(NOW, &job).await, [scored(true)]);
     assert_eq!(
         trends.database.psql(RANKED),
         "1|BTC-USD|60|{PRICE_UP}\n2|ETH-USD|40|{IN_THE_NEWS}"
     );
     trends.moves("BTC-USD", 7);
-    assert_eq!(trends.run_at(minutes(1), &valkey).await, [scored(false)]);
+    assert_eq!(trends.run_at(minutes(1), &job).await, [scored(false)]);
     trends.moves("ETH-USD", -9);
-    assert_eq!(trends.run_at(minutes(2), &valkey).await, [scored(true)]);
+    assert_eq!(trends.run_at(minutes(2), &job).await, [scored(true)]);
     assert_eq!(
         trends.database.psql(RANKED),
         "1|ETH-USD|80|{PRICE_DOWN,IN_THE_NEWS}\n2|BTC-USD|20|{PRICE_UP}"
@@ -175,7 +186,7 @@ async fn with_valkey_down_the_run_succeeds_and_keeps_the_ranking_with_a_warning(
     let trends = Trends::start().await;
     let valkey = valkey_at(&format!("redis://127.0.0.1:{}", closed_port()));
 
-    let lines = trends.run_at(NOW, &valkey).await;
+    let lines = trends.run_at(NOW, &trends.job(&valkey)).await;
 
     let [warning, told] = lines.as_slice() else {
         panic!("not two lines: {lines:?}");
