@@ -62,8 +62,9 @@ impl ElEspectadorProvider {
         ATTRIBUTION
     }
 
-    /// Reads every item the feed holds now, in its order. A text an item lacks is empty, so that the
-    /// item alone is refused. A document that is not XML, has no channel or is cut short is
+    /// Reads every item the feed holds now, in its order. A text an item lacks, or one
+    /// that names an entity XML does not define, as `&nbsp;`, is empty, so that the module refuses
+    /// that item alone. A document that is not XML, has no channel or is cut short is
     /// `PROVIDER_UNEXPECTED_RESPONSE`.
     pub async fn fetch(&self) -> Result<Vec<FeedItem>, ProviderError> {
         self.client.get(&self.feed, items_of).await
@@ -124,7 +125,10 @@ fn items_of(body: &[u8]) -> Result<Vec<FeedItem>, Cause> {
             Event::GeneralRef(reference) => {
                 if let Some(kept) = feed.kept() {
                     let position = reader.buffer_position();
-                    kept.push(character(&reference).ok_or_else(|| not_xml(position))?);
+                    match character(&reference).ok_or_else(|| not_xml(position))? {
+                        Some(character) => kept.push(character),
+                        None => feed.give_up(),
+                    }
                 }
             }
             Event::Eof => return feed.end(),
@@ -137,15 +141,15 @@ fn not_xml(byte: u64) -> Cause {
     Cause::new(Kind::NotXml { byte })
 }
 
-/// The character a reference stands for: by its number, or by one of the five names XML defines.
-/// Another name, as HTML's `&nbsp;`, has no meaning without a DTD, which the reader never follows.
-fn character(reference: &BytesRef<'_>) -> Option<char> {
+/// The character a reference stands for: by its number, none when XML has no such character; or by
+/// one of the five names XML defines, `Some(None)` for another, as HTML's `&nbsp;`, which has no
+/// meaning without a DTD, and the reader follows none.
+fn character(reference: &BytesRef<'_>) -> Option<Option<char>> {
     if reference.is_char_ref() {
-        reference.resolve_char_ref().ok()?
+        reference.resolve_char_ref().ok()?.map(Some)
     } else {
-        resolve_xml_entity(&reference.xml10_content())?
-            .chars()
-            .next()
+        let named = resolve_xml_entity(&reference.xml10_content());
+        Some(named.and_then(|text| text.chars().next()))
     }
 }
 
@@ -222,6 +226,18 @@ impl Feed {
         }
     }
 
+    /// Empties the text the innermost open element adds to, and keeps nothing more of that element:
+    /// one of its characters is unknown. An empty text makes the module refuse its item, while the
+    /// document refused whole would stop every headline for as long as the feed carries that item.
+    fn give_up(&mut self) {
+        if let Some(kept) = self.kept() {
+            kept.clear();
+        }
+        if let Some(element) = self.open.last_mut() {
+            *element = Element::Other;
+        }
+    }
+
     /// The items, once the document ended. The reader takes an end with elements still open.
     fn end(mut self) -> Result<Vec<FeedItem>, Cause> {
         if !self.open.is_empty() {
@@ -289,13 +305,36 @@ mod tests {
     }
 
     #[test]
-    fn an_entity_xml_does_not_define_refuses_the_document_only_in_a_text_it_keeps() {
-        for inside in ["a&nbsp;b", "&oacute;", "&#0;", "&#xD800;", "&#x;", "a & b"] {
+    fn an_entity_xml_does_not_define_empties_the_text_that_holds_it_and_no_other() {
+        for inside in [
+            "a&nbsp;b",
+            "&oacute;",
+            "a&nbsp;<![CDATA[b]]>&amp;c",
+            "a&nbsp;<i>b</i>c",
+        ] {
+            assert_eq!(title_of(inside).as_deref(), Ok(""), "{inside}");
+        }
+        let items = items_in(
+            "<item><title>a</title><link>b&nbsp;b</link><pubDate>c</pubDate></item>\
+             <item><title>a</title><link>b</link><pubDate>c&nbsp;c</pubDate></item>\
+             <item><title>a&nbsp;a</title><title>a</title><link>b</link></item>\
+             <item><description>d&nbsp;d</description><title>a</title></item>",
+        );
+        let expected = vec![
+            item("a", "", "c"),
+            item("a", "b", ""),
+            item("a", "b", ""),
+            item("a", "", ""),
+        ];
+        assert_eq!(items, Ok(expected));
+    }
+
+    #[test]
+    fn a_reference_that_is_not_well_formed_refuses_the_document() {
+        for inside in ["&#0;", "&#xD800;", "&#x;", "a & b"] {
             let refused = title_of(inside).unwrap_err();
             assert!(matches!(refused, Kind::NotXml { .. }), "{inside}");
         }
-        let elsewhere = "<item><description>a&nbsp;b</description><title>a</title></item>";
-        assert_eq!(items_in(elsewhere), Ok(vec![item("a", "", "")]));
     }
 
     #[test]
