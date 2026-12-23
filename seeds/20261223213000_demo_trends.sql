@@ -5,7 +5,8 @@
 -- Every price, volume and bar is invented. Bitcoin's price is one at which the demo user's 0.006
 -- are worth the 528.89 they entered, so that Home's totals agree with the seeded snapshots.
 -- Each quote is made from its own bars: its price is their last close, its range and its volumes
--- are theirs. The dates go back from the run's.
+-- are theirs. The dates go back from the run's, so the trends show for a day: a ranking 24 hours old
+-- counts as none (R12).
 -- No seed runs the job, so each rank, score and list of reasons is written here as `trend::score`
 -- gives it for these quotes and the seeded headlines, two of the last 24 hours that name Bitcoin and
 -- one of them Ethereum; `int_seed` ranks them again and compares. No day bar is seeded, so no volume

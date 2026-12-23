@@ -18,7 +18,7 @@ use barras_markets::domain::market_number::{MarketNumber, MarketPrice};
 use barras_markets::domain::market_quote::MarketQuote;
 use barras_markets::domain::symbol::Symbol;
 use barras_markets::domain::trend::{
-    RankedInstrument, Trend, TrendActivity, TrendListing, TrendRanking, TrendReason,
+    RankedInstrument, Trend, TrendActivity, TrendListing, TrendRanking, TrendReason, current_after,
     oldest_hour_kept, surge_days,
 };
 use barras_markets::ports::{BarStore, MarketStore, QuoteStore, TrendStore};
@@ -176,7 +176,7 @@ async fn a_run_reads_the_listed_instruments_quoted_after_the_time_with_their_day
     let stored = Stored::start().await;
     let cryptos = stored.cryptos().await;
     let [whole, dayless, old, gone] = [&cryptos[0], &cryptos[1], &cryptos[2], &cryptos[3]];
-    let after = MarketQuote::in_force_after(NOW);
+    let after = current_after(NOW);
     let mut quote = sample_quote(whole.0, 5, NOW);
     // Its two volumes differ, so that one in the place of the other shows.
     quote.volume_24h = number("12.5");
@@ -389,9 +389,18 @@ async fn an_hour_keeps_its_first_ranking_alone_until_it_is_pruned() {
     assert_eq!(stored.hours(), "23 21:00:00|70 70");
 }
 
-/// How many times each of the two tables that grow was read whole, once the pools closed: when a
-/// session ends, Postgres has counted all it did.
-async fn whole_reads(stored: &Stored, pools: &Pools) -> Vec<(String, i64)> {
+/// What the statements read of the two tables that grow.
+struct Reads {
+    /// How many times each table was read whole.
+    whole: Vec<(String, i64)>,
+    /// How many pages were read of the history's index, all of which a scan of the whole index reads,
+    /// and `whole` does not count. Its `idx_tup_read` would not tell: it counts the entries a scan
+    /// answers, not those it passes over.
+    history_pages: i64,
+}
+
+/// What was read, once the pools closed: when a session ends, Postgres has counted all it did.
+async fn reads(stored: &Stored, pools: &Pools) -> Reads {
     pools.close().await;
     let mut watcher = stored.connect().await;
     let mut sessions = 0_i64;
@@ -408,13 +417,18 @@ async fn whole_reads(stored: &Stored, pools: &Pools) -> Vec<(String, i64)> {
         tokio::time::sleep(std::time::Duration::from_millis(10)).await;
     }
     assert_eq!(sessions, 0, "the sessions that did not end");
-    sqlx::query_as(
+    let whole = sqlx::query_as(
         "SELECT relname::text, seq_scan FROM pg_stat_user_tables \
          WHERE relname IN ('market_bars', 'trend_history') ORDER BY relname",
-    )
-    .fetch_all(&mut watcher)
-    .await
-    .unwrap()
+    );
+    let history_pages = sqlx::query_scalar(
+        "SELECT sum(idx_blks_read + idx_blks_hit)::int8 FROM pg_statio_user_indexes \
+         WHERE relname = 'trend_history'",
+    );
+    Reads {
+        whole: whole.fetch_all(&mut watcher).await.unwrap(),
+        history_pages: history_pages.fetch_one(&mut watcher).await.unwrap(),
+    }
 }
 
 /// The name of the sessions of the pools whose reads are counted.
@@ -453,13 +467,13 @@ async fn at_a_full_catalog_no_statement_reads_the_bars_or_the_history_whole() {
          WHERE class = 'crypto'; \
          ANALYZE",
     );
-    let before = whole_reads(&stored, &counted_pools(&stored.url)).await;
+    let before = reads(&stored, &counted_pools(&stored.url)).await;
     let pools = counted_pools(&stored.url);
     let trends = MarketsTrendRepository::new(&pools);
 
     let all: Vec<_> = cryptos.iter().collect();
     let run = trends
-        .activity(MarketQuote::in_force_after(NOW), surge_days(NOW))
+        .activity(current_after(NOW), surge_days(NOW))
         .await
         .unwrap();
     assert_eq!(run.len(), 40);
@@ -478,7 +492,11 @@ async fn at_a_full_catalog_no_statement_reads_the_bars_or_the_history_whole() {
     let oldest = oldest_hour_kept(NOW) + Duration::DAY;
     assert_eq!(trends.prune_history(oldest).await.unwrap(), 24 * 40);
 
-    assert_eq!(whole_reads(&stored, &pools).await, before);
+    let after = reads(&stored, &pools).await;
+    assert_eq!(after.whole, before.whole);
+    let pages = after.history_pages - before.history_pages;
+    // Some 400, most of them the prune's; the whole index is some 3,400.
+    assert!(pages < 1_000, "{pages} pages of the history's index");
 }
 
 #[tokio::test]

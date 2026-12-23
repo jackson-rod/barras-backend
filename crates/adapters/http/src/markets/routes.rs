@@ -212,7 +212,8 @@ async fn list_popular(State(use_cases): UseCases, _: Bearer) -> ApiResult<Popula
 /// The instruments ranked by how much is happening to them over 24 hours, by their move, their
 /// volume and their news, every minute. The list is the same for everyone and informative only:
 /// `disclaimer` says so on every answer. Every plan sees the 8 first, and one with the feature
-/// `ALL_SUGGESTIONS` 50 at most, so with no cursor; `more` says whether others are ranked.
+/// `ALL_SUGGESTIONS` 50 at most, so with no cursor; `more` says whether others are ranked. A ranking 24 hours
+/// old or older is not shown: the list is empty.
 #[utoipa::path(
     get,
     path = "/trends",

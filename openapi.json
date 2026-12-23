@@ -1427,7 +1427,7 @@
             "oneOf": [
               {
                 "$ref": "#/components/schemas/InstrumentTrend",
-                "description": "Its place in the trends; `null` when it was not ranked, as one without a recent quote, or was\ndelisted."
+                "description": "Its place in the trends; `null` when it was not ranked in the last 24 hours, as one without a\nquote of them, or was delisted."
               },
               {
                 "type": "null"
@@ -3889,7 +3889,7 @@
                 "oneOf": [
                   {
                     "$ref": "#/components/schemas/InstrumentTrend",
-                    "description": "Its place in the trends; `null` when it was not ranked, as one without a recent quote, or was\ndelisted."
+                    "description": "Its place in the trends; `null` when it was not ranked in the last 24 hours, as one without a\nquote of them, or was delisted."
                   },
                   {
                     "type": "null"
@@ -10157,7 +10157,7 @@
     },
     "/api/v1/trends": {
       "get": {
-        "description": "The instruments ranked by how much is happening to them over 24 hours, by their move, their\nvolume and their news, every minute. The list is the same for everyone and informative only:\n`disclaimer` says so on every answer. Every plan sees the 8 first, and one with the feature\n`ALL_SUGGESTIONS` 50 at most, so with no cursor; `more` says whether others are ranked.",
+        "description": "The instruments ranked by how much is happening to them over 24 hours, by their move, their\nvolume and their news, every minute. The list is the same for everyone and informative only:\n`disclaimer` says so on every answer. Every plan sees the 8 first, and one with the feature\n`ALL_SUGGESTIONS` 50 at most, so with no cursor; `more` says whether others are ranked. A ranking 24 hours\nold or older is not shown: the list is empty.",
         "operationId": "list_trends",
         "responses": {
           "200": {

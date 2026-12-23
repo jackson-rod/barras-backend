@@ -215,6 +215,7 @@ What the plans call suggestions (design §4) are the trends: the instruments ran
 - **The `trends` channel** (ADR-0011): when a run changes the top 8's order, the job publishes the new top 8, each `instrumentId`, `symbol`, `score` and `rank`, with `computedAt`, through Valkey (`crates/adapters/redis/src/client.rs:118`). The app refetches for more.
 - Neither the list nor the chatbot ever says to buy or sell (ADR-0022). No reason is a call to act; each names what happened.
 - 2026-12-23: [BAR-38's plan](../plans/BAR-38-trends.md) refined this. The surge compares volumes in the base, not the quote volume, since a bar keeps no other (R1). Its 30 days are the Bogotá days from 31 to 2 days before the run's (R2). The hour's ranking is that of the first run of the hour that ends well, not only of its first minute (R6).
+- 2026-12-23: the review of BAR-38 changed two rules more ([plan](../plans/BAR-38-trends.md) R12). Only an instrument whose quote is less than 24 hours old is scored, not every one with a quote in force, since each signal is over the last 24 hours. And a ranking 24 hours old or older counts as none: the list is empty, with `computedAt` `null`, and a page's `trend` is `null`.
 
 ### 3.12 Favourites (BAR-36)
 

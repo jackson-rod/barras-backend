@@ -11,7 +11,8 @@ use crate::domain::trend::{TOP, TrendListing};
 use crate::ports::TrendStore;
 
 /// The first of the ranking: 50 at most with `AllSuggestions`, and the top without it. The plan
-/// decides how much of the list is seen, never what it says (ADR-0022).
+/// decides how much of the list is seen, never what it says (ADR-0022). A ranking 24 hours old or
+/// older, which a job that stopped left, counts as none (BAR-38 plan R12).
 pub struct ListTrends {
     pub trends: Arc<dyn TrendStore>,
     pub attributions: SourceAttributions,
@@ -34,10 +35,13 @@ impl ListTrends {
         &self,
         entitlements: Entitlements,
     ) -> Result<ListTrendsOutput, MarketsError> {
-        let sees_all = entitlements.allows(Feature::AllSuggestions, self.clock.now());
+        let now = self.clock.now();
+        let sees_all = entitlements.allows(Feature::AllSuggestions, now);
         let limit = if sees_all { PageLimit::MAX } else { TOP };
         // One past the limit, to know whether others follow.
         let mut items = self.trends.list(limit + 1).await?;
+        // The instruments of a ranking share its time, so all are kept or none.
+        items.retain(|one| one.trend.is_current_at(now));
         let more = items.len() > limit as usize;
         items.truncate(limit as usize);
         let sources = items.iter().map(|one| one.listing.market.source.as_deref());
@@ -127,6 +131,29 @@ mod tests {
             attributions: vec![],
         };
         assert_eq!(output, empty);
+    }
+
+    #[tokio::test]
+    async fn a_ranking_24_hours_old_counts_as_none() {
+        let last_seen = NOW + time::Duration::DAY - time::Duration::SECOND;
+        for (now, seen, computed_at) in [
+            (last_seen, 8, Some(NOW)),
+            (NOW + time::Duration::DAY, 0, None),
+        ] {
+            let (_, use_case) = ranked(9).await;
+            let use_case = ListTrends {
+                clock: Arc::new(FixedClock::new(now)),
+                ..use_case
+            };
+
+            let output = use_case.execute(Entitlements::lite()).await.unwrap();
+
+            assert_eq!(output.items.len(), seen);
+            assert_eq!(output.computed_at, computed_at);
+            // Nobody is told of others, nor of a source, beside an empty list.
+            assert_eq!(output.more, seen > 0);
+            assert_eq!(output.attributions.len(), usize::from(seen > 0));
+        }
     }
 
     #[tokio::test]

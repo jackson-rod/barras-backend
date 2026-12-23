@@ -386,16 +386,21 @@ async fn a_chart_is_read_by_range_with_the_month_and_the_year_for_pro_alone() {
     }
 }
 
-/// Ranks 51 of the listed instruments, Bitcoin first.
-fn rank_51(postgres: &PostgresContainer) {
+/// Ranks 51 of the listed instruments, Bitcoin first, a minute ago, since a ranking 24 hours old
+/// counts as none. Answers its time as the API writes it, the microseconds cut.
+fn rank_51(postgres: &PostgresContainer) -> String {
     postgres.psql(&format!(
         "INSERT INTO barras.trends (instrument_id, rank, score, reasons, computed_at) \
          SELECT id, rank, 101 - rank, ARRAY['PRICE_UP', 'IN_THE_NEWS'], \
-                '2026-12-23 20:05:00.123456Z' \
+                date_trunc('second', now()) - interval '59.876544 seconds' \
          FROM (SELECT id, row_number() OVER (ORDER BY id <> '{BITCOIN}', symbol) AS rank \
                FROM barras.instruments WHERE delisted_at IS NULL) AS ranked \
          WHERE rank <= 51"
     ));
+    postgres.psql(
+        "SELECT to_char(computed_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.\"123Z\"') \
+         FROM barras.trends WHERE rank = 1",
+    )
 }
 
 fn ranks(trends: &Value) -> Vec<u64> {
@@ -410,7 +415,7 @@ async fn the_trends_are_the_8_first_on_lite_and_50_on_pro_and_empty_before_any_r
 
     let empty = data(&get(client, "/trends").await);
     price_bitcoin(&catalog.postgres);
-    rank_51(&catalog.postgres);
+    let computed_at = rank_51(&catalog.postgres);
     let lite = data(&get(client, "/trends").await);
     let pro = data(&get_as(client, PRO_TOKEN, "/trends").await);
     catalog
@@ -437,7 +442,7 @@ async fn the_trends_are_the_8_first_on_lite_and_50_on_pro_and_empty_before_any_r
         (&json!(true), &json!(true), &json!(false))
     );
     for list in [&lite, &pro] {
-        assert_eq!(list["computedAt"], "2026-12-23T20:05:00.123Z");
+        assert_eq!(list["computedAt"], computed_at.as_str());
         assert_eq!(list["disclaimer"], "INFORMATIONAL_ONLY");
         assert_eq!(list["sources"][0]["source"], "Bitstamp");
     }
@@ -461,7 +466,7 @@ async fn an_instruments_page_has_its_trend_until_it_is_delisted_and_leaves_the_l
     let catalog = Catalog::start().await;
     let page = format!("/markets/{BITCOIN}");
     let unranked = data(&get(&catalog.client, &page).await);
-    rank_51(&catalog.postgres);
+    let computed_at = rank_51(&catalog.postgres);
 
     let ranked = data(&get(&catalog.client, &page).await);
     catalog.postgres.psql(&format!(
@@ -478,7 +483,7 @@ async fn an_instruments_page_has_its_trend_until_it_is_delisted_and_leaves_the_l
             "rank": 1,
             "score": 100,
             "reasons": ["PRICE_UP", "IN_THE_NEWS"],
-            "computedAt": "2026-12-23T20:05:00.123Z",
+            "computedAt": computed_at,
         })
     );
     assert_eq!(delisted["trend"], Value::Null);

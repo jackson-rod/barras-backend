@@ -113,6 +113,7 @@ impl MarketsPorts {
                 favorites: Arc::clone(&self.favorites),
                 headlines: Arc::clone(&self.headlines),
                 attributions: attributions(),
+                clock: Arc::clone(&self.clock),
             },
             get_bars: GetBars {
                 bars: Arc::clone(&self.bars),

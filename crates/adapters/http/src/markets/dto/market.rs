@@ -97,8 +97,8 @@ pub(crate) struct MarketPage {
     delisted_at: Option<Timestamp>,
     /// Its latest quote, however old: `at` says when it was given. `null` when it has none.
     quote: Option<MarketQuote>,
-    /// Its place in the trends; `null` when it was not ranked, as one without a recent quote, or was
-    /// delisted.
+    /// Its place in the trends; `null` when it was not ranked in the last 24 hours, as one without a
+    /// quote of them, or was delisted.
     trend: Option<InstrumentTrend>,
     /// Whether the person starred it.
     favorite: bool,

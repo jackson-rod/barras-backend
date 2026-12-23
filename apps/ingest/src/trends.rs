@@ -27,8 +27,8 @@ const EVERY: Duration = Duration::from_secs(60);
 /// The most a run takes, inside its minute.
 const DEADLINE: Duration = Duration::from_secs(50);
 
-/// Ranks the instruments every minute, whatever sources are switched on: without a quote in force
-/// the ranking is empty (BAR-38 plan R10). A run replaces the ranking of the one before, so one
+/// Ranks the instruments every minute, whatever sources are switched on: without a quote of the
+/// last 24 hours the ranking is empty (BAR-38 plan R10, R12). A run replaces the ranking of the one before, so one
 /// done twice is harmless.
 pub struct TrendScores {
     score: ScoreTrends,

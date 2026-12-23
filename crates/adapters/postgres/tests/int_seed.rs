@@ -37,7 +37,6 @@ use barras_identity::ports::AccountStore;
 use barras_kernel::{
     Currency, Institution, InstrumentId, PageLimit, PersonName, PhoneNumber, UserId, bogota_date,
 };
-use barras_markets::domain::market_quote::MarketQuote;
 use barras_markets::domain::trend::{self, TrendReason, TrendSignals};
 use barras_markets::ports::{InstrumentStore as _, TrendStore as _};
 use barras_news::domain::tagging::{InstrumentAlias, instruments_in};
@@ -1438,11 +1437,11 @@ async fn the_seeds_give_the_trends_the_domain_scores_for_their_quotes_and_headli
 
     // What a run of the job reads, at the time the seed gives its ranking.
     let activity = trends
-        .activity(MarketQuote::in_force_after(at), trend::surge_days(at))
+        .activity(trend::current_after(at), trend::surge_days(at))
         .await
         .unwrap();
     let headlines = HeadlineRepository::new(&pools)
-        .tagged_counts(at - time::Duration::DAY)
+        .tagged_counts(trend::current_after(at))
         .await
         .unwrap();
     let signals = activity.into_iter().map(|activity| TrendSignals {

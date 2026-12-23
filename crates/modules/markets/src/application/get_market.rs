@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use barras_kernel::{InstrumentId, UserId, both};
+use barras_kernel::{Clock, InstrumentId, UserId, both};
 
 use crate::domain::errors::MarketsError;
 use crate::domain::market_headline::{MarketHeadline, credit};
@@ -17,6 +17,7 @@ pub struct GetMarket {
     pub favorites: Arc<dyn FavoriteStore>,
     pub headlines: Arc<dyn LatestHeadlines>,
     pub attributions: SourceAttributions,
+    pub clock: Arc<dyn Clock>,
 }
 
 /// An instrument's page, and whom what it shows is owed to: the source that
@@ -24,7 +25,8 @@ pub struct GetMarket {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GetMarketOutput {
     pub market: QuotedInstrument,
-    /// None when the last ranking lacks the instrument, as a delisted one.
+    /// None when the last ranking lacks the instrument, as a delisted one, or is 24 hours old or
+    /// older (BAR-38 plan R12).
     pub trend: Option<Trend>,
     pub favorite: bool,
     pub headlines: Vec<MarketHeadline>,
@@ -49,9 +51,10 @@ impl GetMarket {
         let ((TrendingInstrument { market, trend }, favorite), headlines) = (market?, headlines?);
         let mut attributions = self.attributions.of(market.source.as_deref());
         credit(&mut attributions, &headlines);
+        let now = self.clock.now();
         Ok(GetMarketOutput {
             market,
-            trend,
+            trend: trend.filter(|trend| trend.is_current_at(now)),
             favorite,
             headlines,
             attributions,
@@ -61,7 +64,8 @@ impl GetMarket {
 
 #[cfg(test)]
 mod tests {
-    use time::OffsetDateTime;
+    use barras_kernel::FixedClock;
+    use time::{Duration, OffsetDateTime};
 
     use super::*;
     use crate::application::tests::assert_code;
@@ -94,6 +98,7 @@ mod tests {
             favorites,
             headlines: Arc::new(FakeLatestHeadlines::default()),
             attributions: SourceAttributions(vec![("another", another), (FAKE_SOURCE, OWED)]),
+            clock: Arc::new(FixedClock::new(OffsetDateTime::UNIX_EPOCH)),
         }
     }
 
@@ -176,6 +181,36 @@ mod tests {
             let page = use_case.execute(user, unranked).await.unwrap();
             assert_eq!(page.trend, None);
         }
+    }
+
+    #[tokio::test]
+    async fn a_page_has_no_trend_of_a_ranking_24_hours_old() {
+        let bitcoin = sample("BTC-USD", "Bitcoin", Crypto);
+        let markets = FakeMarkets::of(FakeInstruments::with([bitcoin.clone()]));
+        let ranking = TrendRanking {
+            computed_at: OffsetDateTime::UNIX_EPOCH,
+            items: vec![RankedInstrument {
+                instrument: bitcoin.id,
+                symbol: bitcoin.symbol.clone(),
+                rank: 1,
+                score: 50,
+                reasons: vec![],
+            }],
+        };
+        markets.replace(&ranking).await.unwrap();
+        let clock = Arc::new(FixedClock::new(OffsetDateTime::UNIX_EPOCH));
+        let use_case = GetMarket {
+            clock: clock.clone(),
+            ..page_on(markets)
+        };
+        let user = UserId::generate();
+
+        clock.advance(Duration::DAY - Duration::SECOND);
+        let page = use_case.execute(user, bitcoin.id).await.unwrap();
+        assert!(page.trend.is_some());
+        clock.advance(Duration::SECOND);
+        let page = use_case.execute(user, bitcoin.id).await.unwrap();
+        assert_eq!(page.trend, None);
     }
 
     #[tokio::test]

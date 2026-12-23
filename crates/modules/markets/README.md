@@ -48,7 +48,8 @@ person starred it, `headlines`, its 3 newest, and `sources`: whom its prices and
 owed to, which the composition root takes from the providers. A headline is its `title`, `link`,
 `publishedAt`, `section` or `null`, and `source`, the name `sources` gives it; the source is credited
 only when the page shows one (BAR-37 plan R7). Its `trend` is `{ rank, score, reasons, computedAt }`,
-or `null` when the last ranking lacks the instrument or it was delisted since (BAR-38 plan R11).
+or `null` when the last ranking lacks the instrument or is 24 hours old, or it was delisted since
+(BAR-38 plan R11, R12).
 
 The bars take `range`, required: `day`, 1 minute each; `week` and `month`, 1 hour; `year`, 1 day.
 They answer the `currency`, the `interval` and every bar of the range at once, with no cursor.
@@ -57,7 +58,7 @@ the instrument exists (BAR-36 plan R4).
 
 The trends answer `items`, each the `instrument`, its `quote` and its `sparkline` as Mercados' list has
 them, with its `rank`, its `score` and its `reasons`; `more`; `computedAt`, `null` when nothing is
-ranked; `sources`; and always `disclaimer`, `INFORMATIONAL_ONLY` (ADR-0022; BAR-38 plan R8). The realtime
+ranked or the last ranking is 24 hours old (BAR-38 plan R12); `sources`; and always `disclaimer`, `INFORMATIONAL_ONLY` (ADR-0022; BAR-38 plan R8). The realtime
 gateway sends the top 8 on `trends` when their order changes.
 
 The favourites answer `items` in the shape of Mercados' list, the newest star first, 50 at most and
@@ -80,7 +81,7 @@ publisher is `MARKETS_UNAVAILABLE`, and every failure of the source `MARKET_SOUR
   force. The volumes are compared as they stand, since every listed crypto is priced in dollars, which
   a test of the migrated catalog holds (BAR-36 plan R2).
 - `GetMarket`: one instrument, listed or delisted, with its latest quote, its trend, none when the
-  last ranking lacks it or it was delisted, whether the person starred
+  last ranking lacks it or is 24 hours old, or it was delisted, whether the person starred
   it, its newest headlines, and the attributions of what it shows. The headlines are read beside the
   rest, and a read of them that fails is `MARKETS_UNAVAILABLE`; an unknown id is not found all the same.
 - `GetBars`: the bars of an instrument, listed or delisted, over a range back from now, in its
@@ -97,7 +98,8 @@ publisher is `MARKETS_UNAVAILABLE`, and every failure of the source `MARKET_SOUR
 - `ListTrends`: the trends, the same list for everyone: the 8 first of the last ranking, and with
   `ALL_SUGGESTIONS` 50 at most, each instrument with its quote, its sparkline, its rank, its score
   and its reasons. `more` says for both whether others were ranked. It answers when the ranking was
-  computed, none when it is empty, and the attributions of the prices (BAR-32 spec §3.11).
+  computed, none when it is empty, and the attributions of the prices (BAR-32 spec §3.11). A ranking
+  24 hours old or older counts as none (BAR-38 plan R12).
 
 Those of the quotes and the bars (BAR-34 plan S4), `ListAliases` and `ScoreTrends` are for `barras-ingest`. They log nothing: each
 answers what was left out, for its caller to log by its code.
@@ -119,7 +121,7 @@ answers what was left out, for its caller to log by its code.
   interval for the run, never skipped, so a run cut anywhere leaves what the next one goes on from.
 - `PruneBars`: deletes the bars too old to be kept, a delisted instrument's too, then the hours of the
   trends past 400 days, and answers how many of each there were.
-- `ScoreTrends`: a run of the trends. It ranks every listed instrument with a quote in force, by its
+- `ScoreTrends`: a run of the trends. It ranks every listed instrument quoted in the last 24 hours, by its
   move, its volume and its news of 24 hours, keeps the ranking in place of the last one, and
   publishes the top 8 when the instruments there, or their order, changed. A read that fails leaves
   the last ranking whole. A publish that fails does not fail the run: the answer says so, with the
@@ -258,6 +260,8 @@ The trends (BAR-32 spec §3.11; BAR-38 plan R1 to R4), pure too, and of no perso
 - `Trend`: an instrument's rank, score and reasons as the last run left them, with its time; and
   `TrendListing`, a `MarketListing` with its trend, an item of the list; and `TrendingInstrument`, a
   `QuotedInstrument` with its trend, if any, as its page shows it.
+- `trend::current_after`: 24 hours before now, after which a quote, a headline or a ranking counts
+  (R12).
 - `trend::oldest_hour_kept`: the hour 400 days before now, before which the history is pruned.
 
 ## Errors

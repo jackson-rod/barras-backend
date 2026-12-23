@@ -2,20 +2,14 @@
 
 use std::sync::Arc;
 
-use barras_kernel::{Clock, both};
-use time::Duration;
-
 use crate::domain::errors::MarketsError;
-use crate::domain::market_quote::MarketQuote;
 use crate::domain::trend::{self, TrendSignals};
 use crate::ports::{HeadlineCounts, TrendPublisher, TrendStore};
+use barras_kernel::{Clock, both};
 
-/// How far back a headline counts.
-const NEWS_FOR: Duration = Duration::DAY;
-
-/// Ranks every listed instrument with a quote in force, keeps the ranking in place of the last
-/// one, and publishes its top when the instruments there, or their order, changed. Without a quote
-/// in force the ranking is empty. When anything cannot be read, or the ranking cannot be kept, the
+/// Ranks every listed instrument with a quote of the last 24 hours, keeps the ranking in place of the
+/// last one, and publishes its top when the instruments there, or their order, changed. Without such
+/// a quote the ranking is empty. When anything cannot be read, or the ranking cannot be kept, the
 /// last one stays whole.
 pub struct ScoreTrends {
     pub trends: Arc<dyn TrendStore>,
@@ -46,10 +40,9 @@ pub enum TopChange {
 impl ScoreTrends {
     pub async fn execute(&self) -> Result<ScoreTrendsOutput, MarketsError> {
         let now = self.clock.now();
-        let activity = self
-            .trends
-            .activity(MarketQuote::in_force_after(now), trend::surge_days(now));
-        let (activity, headlines) = both(activity, self.headlines.since(now - NEWS_FOR)).await;
+        let since = trend::current_after(now);
+        let activity = self.trends.activity(since, trend::surge_days(now));
+        let (activity, headlines) = both(activity, self.headlines.since(since)).await;
         let (activity, headlines) = (activity?, headlines?);
         let signals = activity.into_iter().map(|activity| TrendSignals {
             headlines: headlines
@@ -81,8 +74,8 @@ impl ScoreTrends {
 #[cfg(test)]
 mod tests {
     use barras_kernel::{FixedClock, InstrumentId};
-    use time::OffsetDateTime;
     use time::macros::datetime;
+    use time::{Duration, OffsetDateTime};
 
     use super::*;
     use crate::application::tests::assert_code;
@@ -153,14 +146,15 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn it_ranks_the_listed_instruments_with_a_quote_in_force() {
+    async fn it_ranks_the_listed_instruments_quoted_in_the_last_24_hours() {
         let [bitcoin, ether, old, unquoted, gone] =
             ["BTC-USD", "ETH-USD", "OLD-USD", "NEW-USD", "DOGE-USD"].map(crypto);
         let listed = [&bitcoin, &ether, &old, &unquoted].map(Clone::clone);
         let held = Held::of(&listed, std::slice::from_ref(&gone));
         held.quote(&bitcoin, 1, NOW).await;
-        held.quote(&ether, -6, NOW).await;
-        held.quote(&old, 9, NOW - Duration::days(7)).await;
+        let oldest = NOW - Duration::DAY;
+        held.quote(&ether, -6, oldest + Duration::SECOND).await;
+        held.quote(&old, 9, oldest).await;
         held.quote(&gone, 9, NOW).await;
 
         let output = held.run_at(NOW).await.unwrap();
@@ -225,8 +219,8 @@ mod tests {
         assert!(matches!(same.top, TopChange::Unchanged), "{same:?}");
         held.quote(&ether, 4, NOW).await;
         held.run_at(NOW).await.unwrap();
-        // The quotes fall out of force: the list is empty, and the apps hear of it.
-        held.run_at(NOW + Duration::days(7)).await.unwrap();
+        // The quotes are a day old: the list is empty, and the apps hear of it.
+        held.run_at(NOW + Duration::DAY).await.unwrap();
 
         let expected = [
             vec![bitcoin.id, ether.id],

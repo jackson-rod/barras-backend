@@ -23,6 +23,10 @@ const NOTABLE_MOVE: Decimal = Decimal::from_parts(5, 0, 0, false, 0);
 /// The surge that is a reason: twice the volume of an average day.
 const NOTABLE_SURGE: Decimal = Decimal::TWO;
 
+/// How long a quote and a headline count for a ranking, and a ranking for its readers: each signal is
+/// over the last 24 hours, so what is older says nothing of them (BAR-38 plan R12).
+const CURRENT_FOR: Duration = Duration::DAY;
+
 /// The fewest days an average volume is made of.
 const FEWEST_DAYS: usize = 7;
 
@@ -142,7 +146,7 @@ impl TrendRanking {
     }
 }
 
-/// An instrument's trend, as the last run that ended well left it.
+/// An instrument's trend, as the last run that ended well left it, however long ago.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Trend {
     pub rank: u32,
@@ -151,6 +155,13 @@ pub struct Trend {
     pub reasons: Vec<TrendReason>,
     /// The same for every instrument of a ranking.
     pub computed_at: OffsetDateTime,
+}
+
+impl Trend {
+    /// Whether its ranking is still one of the last 24 hours at `now`: an older one is none.
+    pub fn is_current_at(&self, now: OffsetDateTime) -> bool {
+        self.computed_at > current_after(now)
+    }
 }
 
 /// An item of the list of trends.
@@ -166,6 +177,11 @@ pub struct TrendListing {
 pub struct TrendingInstrument {
     pub market: QuotedInstrument,
     pub trend: Option<Trend>,
+}
+
+/// The time after which a quote, a headline or a ranking is one of the last 24 hours at `now`.
+pub fn current_after(now: OffsetDateTime) -> OffsetDateTime {
+    now - CURRENT_FOR
 }
 
 /// The start of the oldest hour whose ranking is kept, 400 days before the one of `now`.

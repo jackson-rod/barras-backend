@@ -112,6 +112,7 @@ impl Fixture {
                 favorites: favorites.clone(),
                 headlines: headlines.clone(),
                 attributions: SourceAttributions(vec![(FAKE_SOURCE, OWED)]),
+                clock: Arc::new(FixedClock::new(NOW)),
             },
             get_bars: GetBars {
                 bars: markets.bars.clone(),
