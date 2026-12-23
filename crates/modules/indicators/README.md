@@ -68,9 +68,11 @@ the port:
 
 - `StoreObservations`: takes a series, reads it from its source, since January 2010 on every run, and
   writes the months it can read, so that a month DANE revised, or one an earlier answer lacked, is
-  mended by the next run. It answers how many months were written, and those left out. Its caller runs it for each series, so that one that fails does not
-  stop the other: that is the job `indicators_oecd`, daily at 08:00. A source of which no month is
-  kept is `INDICATORS_FAILED`, whose cause counts what was left out by code.
+  mended by the next run. The last month it takes is the one before the run's: none is official
+  before it ends. It answers how many months were written, and those left out. Its caller runs it for
+  each series, so that one that fails does not stop the other: that is the job `indicators_oecd`,
+  daily at 08:00. A source of which no month is kept is `INDICATORS_FAILED`, whose cause counts what
+  was left out by code.
 - `GetIndicators`: takes nothing, and answers each series' newest month and the calendar month
   before it, the dollar's rate in force today with its own day, and whom the figures shown are owed
   to. A figure that is missing is none, and never hides the others.

@@ -469,7 +469,7 @@ use workspace_hack as _;
 - `OecdProvider`, the provider `oecd`, indicators' `SeriesSource`, reads one of DANE's series a request from the OECD's SDMX API, as SDMX-JSON (BAR-39 plan R1 to R3):
   - `INGEST_OECD_URL` is the API's base; the provider writes the path of the series and the query.
   - A document that is not the one series asked for, by the ids of its dimensions, or in which a value names no period or two name one, is refused whole, `PROVIDER_UNEXPECTED_RESPONSE`. A period without data is the source's 404, `PROVIDER_REJECTED`.
-  - A value is read from the number's text, never through a float. Indicators rounds it to 2 decimals with `round_money`, and leaves out a period that is no month, a value missing or one out of range.
+  - A value is read from the number's text, never through a float. Indicators rounds it to 2 decimals with `round_money`, and leaves out a period that is no month, one that has not ended in Bogotá, a value missing or one out of range.
 - `BankRatesProvider`, the provider `bank_rates`, indicators' `BankRateSource`, reads the dataset `axk9-g2nh` of datos.gov.co, in which the Superintendencia Financiera publishes what each bank reports (BAR-39 plan R5 to R9):
   - It asks for the days, the nine entities and the accounts it keeps, in one request of at most 2,000 rows. A row of another entity or account is passed over.
   - Which entity is which bank is its own list, `ENTITIES`; which account is which term is indicators' `CDT_TERMS`, by the account's number. The account 40 is left out, since the source gives it the label of the 10.

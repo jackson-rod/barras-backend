@@ -39,8 +39,8 @@ pub struct LatestFigures {
 }
 
 impl Observation {
-    /// Reads a published month, which must be one of those asked for: from `from` to `to`. One
-    /// after the run's would stand as the latest until the calendar reached it.
+    /// Reads a published month, which must be one of those asked for: from `from` to `to`, the
+    /// last that has ended. A later one would stand as the latest until the calendar passed it.
     pub fn read(
         published: &PublishedMonth,
         from: Period,

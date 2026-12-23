@@ -30,12 +30,13 @@ impl StoreObservations {
     /// One series alone, so that a caller that wants them all goes on past one that fails (R4).
     pub async fn execute(&self, series: Series) -> Result<StoredMonths, IndicatorsError> {
         let now = self.clock.now();
-        let this_month = Period::containing(bogota_date(now));
+        // No official month exists before it ends.
+        let last_month = Period::containing(bogota_date(now)).back(1);
         let from = Period::EARLIEST;
         let mut observations = Vec::new();
         let mut left_out = Vec::new();
         for month in self.source.months(series, from).await? {
-            match Observation::read(&month, from, this_month) {
+            match Observation::read(&month, from, last_month) {
                 Ok(observation) => observations.push(observation),
                 Err(month) => left_out.push(month),
             }
@@ -101,6 +102,30 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_month_is_kept_once_it_has_ended_in_bogota() {
+        // The last second of October there, then the first of November.
+        for (now, kept) in [
+            (datetime!(2026-11-01 04:59:59 UTC), vec!["2026-09"]),
+            (datetime!(2026-11-01 05:00 UTC), vec!["2026-10", "2026-09"]),
+        ] {
+            let fakes = fakes();
+            fakes.clock.set(now);
+            let months = ["2026-09", "2026-10", "2026-11"].map(|month| published(month, "6.1"));
+            fakes.series.answer(Series::Inflation, months);
+
+            let stored = fakes.store_observations().execute(Series::Inflation).await;
+
+            let left_out = stored.unwrap().left_out;
+            assert_eq!(left_out.len(), 3 - kept.len());
+            let reasons = left_out.iter().map(|month| month.reason);
+            assert!(reasons.eq(vec![LeftOut::PeriodOutOfRange; left_out.len()]));
+            let written = fakes.observations.kept(Series::Inflation);
+            let written: Vec<_> = written.iter().map(|(one, _)| one.period).collect();
+            assert_eq!(written, kept.into_iter().map(period).collect::<Vec<_>>());
+        }
+    }
+
+    #[tokio::test]
     async fn it_writes_the_months_it_can_read_and_answers_the_others() {
         let fakes = fakes();
         fakes
@@ -109,9 +134,9 @@ mod tests {
         fakes.series.answer(
             Series::Inflation,
             [
-                published("2026-10", "6.3"),
+                published("2026-09", "6.3"),
                 published("2026-Q3", "6.2"),
-                published("2026-11", "6.6"),
+                published("2026-10", "6.6"),
                 published("2026-08", "6.0171"),
             ],
         );
@@ -120,7 +145,7 @@ mod tests {
 
         let left_out = [
             (None, LeftOut::PeriodNotAMonth),
-            (Some(period("2026-11")), LeftOut::PeriodOutOfRange),
+            (Some(period("2026-10")), LeftOut::PeriodOutOfRange),
         ]
         .map(|(period, reason)| LeftOutMonth { period, reason });
         assert_eq!(
@@ -134,7 +159,7 @@ mod tests {
         assert_eq!(
             fakes.observations.kept(Series::Inflation),
             [
-                (observation("2026-10", "6.30"), NOW),
+                (observation("2026-09", "6.30"), NOW),
                 (observation("2026-08", "6.02"), NOW)
             ]
         );
