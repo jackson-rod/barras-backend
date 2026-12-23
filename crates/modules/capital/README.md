@@ -10,7 +10,9 @@ It also holds their investments and the movements of each, from which an investm
 (BAR-22 spec §3.9; BAR-25 plan). From all of it, and the rates in force, it puts together what
 Home shows: the capital in every currency with a rate, and how it changed (BAR-22 spec §3.8 to
 §3.11; BAR-26 plan). An investment of crypto or stocks may follow a listed instrument of markets'
-catalog, of its class and its currency (BAR-33 plan R8).
+catalog, of its class and its currency (BAR-33 plan R8). While that instrument has a quote in
+force, Home and the list of investments show it at the market's price: `valuedBy` says so, and
+`sources` whom the price is owed to (ADR-0049; BAR-36 plan R5, R10).
 
 ## Routes
 

@@ -217,7 +217,7 @@ What the plans call suggestions (design §4) are the trends: the instruments ran
 ### 3.12 Favourites (BAR-36)
 
 - A person stars an instrument, and Favoritos lists the starred ones, newest first, in the shape of the markets list (§3.8). Both plans.
-- **At most 50** (**Call**), as the active accounts and investments are (BAR-22 spec, lines 95 and 108), so the list has no cursor; the 51st answers 409 `FAVORITE_LIMIT_REACHED`. The count and the insert run in one transaction under a lock of the person's own, `pg_advisory_xact_lock` in a namespace of favourites, as capital's creates count theirs (`crates/adapters/postgres/src/capital/mod.rs:62-79`), so two stars at once never pass 50.
+- **At most 50** (**Call**), as the active accounts and investments are (BAR-22 spec, lines 95 and 108), so the list has no cursor; the 51st answers 409 `FAVORITE_LIMIT_REACHED`. The count and the insert run in one transaction under a lock of the person's own, `pg_advisory_xact_lock` in a namespace of favourites, as capital's creates count theirs (`crates/adapters/postgres/src/person_lock.rs:31-46`), so two stars at once never pass 50.
 - **`GET /api/v1/me/favorites`**, **`PUT /api/v1/me/favorites/{instrumentId}`** and **`DELETE /api/v1/me/favorites/{instrumentId}`**. `PUT` and `DELETE` answer 200 with `data: null` and are idempotent: starring a starred one or removing one not starred changes nothing and answers the same (ADR-0029). `PUT` of an id no listed instrument has answers 404 `INSTRUMENT_NOT_FOUND`. A delisted instrument stays in the list until removed.
 - The rows go with the person's account, by cascade, as every row of a person does since BAR-112 (`migrations/20261221000911_cascade_a_person_s_rows.sql`).
 
