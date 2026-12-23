@@ -52,7 +52,12 @@ impl ElEspectadorProvider {
         metrics: &ProviderMetrics,
     ) -> Result<Self, BuildError> {
         Ok(Self {
-            client: ProviderClient::new(NAME, user_agent, capped(settings), metrics)?,
+            client: ProviderClient::new(
+                NAME,
+                user_agent,
+                settings.reading_at_most(LONGEST_FEED),
+                metrics,
+            )?,
             feed: source.url().clone(),
         })
     }
@@ -85,13 +90,6 @@ impl fmt::Debug for ElEspectadorProvider {
         f.debug_struct("ElEspectadorProvider")
             .field("host", &self.feed.host_str().unwrap_or_default())
             .finish_non_exhaustive()
-    }
-}
-
-fn capped(settings: ClientSettings) -> ClientSettings {
-    ClientSettings {
-        max_body_bytes: settings.max_body_bytes.min(LONGEST_FEED),
-        ..settings
     }
 }
 
@@ -426,18 +424,5 @@ mod tests {
         // Latin-1, which no declaration makes UTF-8.
         let latin = items_of(b"<rss><channel>caf\xe9</channel></rss>").unwrap_err();
         assert_eq!(latin.to_string(), "the body is not XML, from byte 17");
-    }
-
-    #[test]
-    fn a_feed_has_at_most_2_mib_whatever_the_settings_allow() {
-        let most = |max_body_bytes| {
-            let settings = ClientSettings {
-                max_body_bytes,
-                ..ClientSettings::default()
-            };
-            capped(settings).max_body_bytes
-        };
-        assert_eq!(most(ClientSettings::default().max_body_bytes), 2_097_152);
-        assert_eq!(most(10), 10);
     }
 }

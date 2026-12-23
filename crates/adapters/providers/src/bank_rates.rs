@@ -42,6 +42,10 @@ pub const ATTRIBUTION: Attribution = Attribution {
 /// answer that reaches it holds something else, and may lack some rows.
 const ROWS: usize = 2_000;
 
+/// The longest answer read: over three times what as many rows weigh, at the 160 bytes of each of
+/// those read on 2026-12-23.
+const LONGEST_ANSWER: usize = 1024 * 1024;
+
 /// The entity each bank reports as, by its type and its code. Daviplata is a product of Davivienda,
 /// and the exchanges and the broker are no entity of the Superintendencia's (R8).
 const ENTITIES: [(u16, u16, Institution); 9] = [
@@ -78,7 +82,7 @@ pub struct BankRatesProvider {
 impl BankRatesProvider {
     /// The provider of the dataset at `source`, its whole URL, as
     /// `https://www.datos.gov.co/resource/axk9-g2nh.json`, whose query is the provider's own; its
-    /// requests name `user_agent`.
+    /// requests name `user_agent`. It reads at most 1 MiB, or less when `settings` say so.
     pub fn new(
         source: &SourceUrl,
         user_agent: &UserAgent,
@@ -86,7 +90,12 @@ impl BankRatesProvider {
         metrics: &ProviderMetrics,
     ) -> Result<Self, BuildError> {
         Ok(Self {
-            client: ProviderClient::new(NAME, user_agent, settings, metrics)?,
+            client: ProviderClient::new(
+                NAME,
+                user_agent,
+                settings.reading_at_most(LONGEST_ANSWER),
+                metrics,
+            )?,
             rows: source.url().clone(),
         })
     }

@@ -466,12 +466,12 @@ use workspace_hack as _;
   - A kept text that names an entity XML does not define, as `&nbsp;`, comes out empty, so that news refuses that item alone: refused whole, the document would stop the news for as long as the feed carries the item.
   - A document that is not XML, has no `channel` or is cut short is refused whole. The error gives a place at most, never the document's text.
   - Its recordings are written by hand on the structure of the real feed, with every text invented, since the real one holds whole articles.
-- `OecdProvider`, the provider `oecd`, indicators' `SeriesSource`, reads one of DANE's series a request from the OECD's SDMX API, as SDMX-JSON (BAR-39 plan R1 to R3):
+- `OecdProvider`, the provider `oecd`, indicators' `SeriesSource`, reads one of DANE's series a request from the OECD's SDMX API, as SDMX-JSON, of at most 1 MiB (BAR-39 plan R1 to R3, R13):
   - `INGEST_OECD_URL` is the API's base; the provider writes the path of the series and the query.
   - A document that is not the one series asked for, by the ids of its dimensions, or in which a value names no period or two name one, is refused whole, `PROVIDER_UNEXPECTED_RESPONSE`. A period without data is the source's 404, `PROVIDER_REJECTED`.
   - A value is read from the number's text, never through a float. Indicators rounds it to 2 decimals with `round_money`, and leaves out a period that is no month, one that has not ended in Bogotá, a value missing or one out of range.
 - `BankRatesProvider`, the provider `bank_rates`, indicators' `BankRateSource`, reads the dataset `axk9-g2nh` of datos.gov.co, in which the Superintendencia Financiera publishes what each bank reports (BAR-39 plan R5 to R9):
-  - It asks for the days, the nine entities and the accounts it keeps, in one request of at most 2,000 rows. A row of another entity or account is passed over.
+  - It asks for the days, the nine entities and the accounts it keeps, in one request of at most 2,000 rows and 1 MiB (R13). A row of another entity or account is passed over.
   - Which entity is which bank is its own list, `ENTITIES`; which account is which term is indicators' `CDT_TERMS`, by the account's number. The account 40 is left out, since the source gives it the label of the 10.
   - An answer of 2,000 rows, an account under another label or a rate given twice refuses the document, `PROVIDER_UNEXPECTED_RESPONSE`.
 - Email is the template's second shape, `SmtpMailer` of `barras-adapter-providers`, on lettre (ADR-0040):

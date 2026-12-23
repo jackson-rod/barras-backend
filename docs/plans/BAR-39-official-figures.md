@@ -27,6 +27,10 @@ Both sources were read by hand on 2026-12-23.
 - **R9. A run reads the cuts of the last 10 days,** in one request, of these entities and accounts alone. The dataset has a cut each working day, so a run missed, or a cut corrected, is mended by the next. Read by hand without the account 40, the days from 13 to 23 December came as 436 rows, 69 KB; the same days with it, 71 KB, took 2.7 seconds, inside the template's 10. At most 14 rows an entity and a day: under 1,400, under the request's limit of 2,000; an answer that reaches the limit is refused. A query without the days takes over half a minute, so none is made. No row comes twice; one that did would refuse the document, since one statement cannot write a key twice. A row of an entity or an account not asked for is passed over, as the spec says, and never stored.
 - **R10. The latest cut is each bank's own, for each product, and one older than 30 days is not shown.** BBVA does not sell every term every day, so a bank's last day is its own. Scotiabank Colpatria has reported nothing since October: a rate that old would look like today's beside the others, as a frozen price did in BAR-38 (R12 there). Each entry carries its `cutDate`. Rows of zero are left out: they mean that nothing was taken.
 
+**Both**
+
+- **R13. Each provider reads at most 1 MiB,** not the template's 8, through a decoder of its own handed to `ProviderClient::get`, as the news feed's is. A whole history weighs 35 KB, and 2,000 rows of the banks some 320 KB, so a longer body is another document.
+
 **The API**
 
 - **R11. The TRM is that of the Bogotá day,** the rate in force as `GetRatesInForce` reads it, from the same `RateStore`, with its own day. A TRM not stored is `null`, and so is a series without months: a figure that is missing never hides the others. `previous` is the calendar month before the latest, `null` when it is not stored, so that the two always compare a month with the one before.

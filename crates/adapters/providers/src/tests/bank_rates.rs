@@ -13,6 +13,7 @@ use time::Date;
 use time::macros::date;
 
 use super::attempts;
+use crate::client::tests::answering_once;
 use crate::{BankRatesProvider, ClientSettings, ProviderMetrics, SourceUrl, UserAgent};
 
 /// The first day the recordings are asked for.
@@ -141,6 +142,23 @@ async fn asks_again_after_an_outage() {
         attempts(&registry, "bank_rates"),
         ["succeeded 1", "unavailable 1"]
     );
+}
+
+#[tokio::test]
+async fn a_body_over_1_mib_is_refused_unread_and_not_asked_for_again() {
+    let (url, server) = answering_once(b"HTTP/1.1 200 OK\r\ncontent-length: 1048577\r\n\r\n").await;
+    let registry = Registry::new();
+
+    let error = provider_at(url.as_str(), &registry).fetch(FROM).await;
+
+    let error = error.unwrap_err();
+    assert_eq!(error.code(), "PROVIDER_UNEXPECTED_RESPONSE");
+    assert_eq!(
+        std::error::Error::source(&error).unwrap().to_string(),
+        "the body is longer than 1048576 bytes"
+    );
+    assert_eq!(attempts(&registry, "bank_rates"), ["unexpected_response 1"]);
+    server.await.unwrap();
 }
 
 #[test]

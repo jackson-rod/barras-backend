@@ -12,6 +12,7 @@ use barras_testkit::RecordedSource;
 use prometheus::Registry;
 
 use super::attempts;
+use crate::client::tests::answering_once;
 use crate::{
     ClientSettings, EL_ESPECTADOR_ATTRIBUTION, ElEspectadorProvider, ProviderError,
     ProviderMetrics, SourceUrl, UserAgent,
@@ -109,6 +110,26 @@ async fn refuses_a_feed_cut_short_and_a_page_that_is_none_and_asks_for_neither_a
         attempts(&registry, "el_espectador"),
         ["unexpected_response 2"]
     );
+}
+
+#[tokio::test]
+async fn a_feed_over_2_mib_is_refused_unread_and_not_asked_for_again() {
+    let (url, server) = answering_once(b"HTTP/1.1 200 OK\r\ncontent-length: 2097153\r\n\r\n").await;
+    let registry = Registry::new();
+
+    let error = provider_at(url.as_str(), &registry).fetch().await;
+
+    let error = error.unwrap_err();
+    assert_eq!(error.code(), "PROVIDER_UNEXPECTED_RESPONSE");
+    assert_eq!(
+        error.source().unwrap().to_string(),
+        "the body is longer than 2097152 bytes"
+    );
+    assert_eq!(
+        attempts(&registry, "el_espectador"),
+        ["unexpected_response 1"]
+    );
+    server.await.unwrap();
 }
 
 #[test]

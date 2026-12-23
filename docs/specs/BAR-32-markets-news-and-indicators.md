@@ -279,6 +279,7 @@ The template of `barras-adapter-providers` has one shape for a source, a GET of 
 - quick-xml 0.43 (MIT) reads it as a stream, in the news provider, so that an item's `content:encoded`, the article's text, is skipped without being kept (ADR-0021). A document that is not XML, or has no `channel`, is `PROVIDER_UNEXPECTED_RESPONSE`.
 - 2026-12-23: there is no `get_bytes`. `ProviderClient::get` reads the body under the provider's cap with the provider's own decoder, so that a document refused counts as `PROVIDER_UNEXPECTED_RESPONSE` ([BAR-37 plan](../plans/BAR-37-news.md) R1).
 - The OECD's SDMX-JSON and datos.gov.co's rates stay on `get_json`.
+- 2026-12-23: neither provider of BAR-39 is on `get_json`. The OECD's figures and datos.gov.co's bank rates are each read with `ProviderClient::get` and a decoder of the provider's own, at most 1 MiB ([BAR-39 plan](../plans/BAR-39-official-figures.md) R13).
 
 ### 3.16 The jobs
 

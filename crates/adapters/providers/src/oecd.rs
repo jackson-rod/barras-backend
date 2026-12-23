@@ -37,6 +37,9 @@ pub const ATTRIBUTION: Attribution = Attribution {
     link: "https://data-explorer.oecd.org/",
 };
 
+/// The longest document read: some thirty times a whole history, of 35 KB on 2026-12-23.
+const LONGEST_DOCUMENT: usize = 1024 * 1024;
+
 /// The dimension of the periods.
 const TIME: &str = "TIME_PERIOD";
 
@@ -92,7 +95,8 @@ pub struct OecdProvider {
 
 impl OecdProvider {
     /// The provider of the API at `source`, as `https://sdmx.oecd.org/public/rest/data`, with or
-    /// without a final slash; its requests name `user_agent`.
+    /// without a final slash; its requests name `user_agent`. It reads at most 1 MiB, or less when
+    /// `settings` say so.
     pub fn new(
         source: &SourceUrl,
         user_agent: &UserAgent,
@@ -100,7 +104,13 @@ impl OecdProvider {
         metrics: &ProviderMetrics,
     ) -> Result<Self, BuildError> {
         Ok(Self {
-            client: ProviderClient::new(NAME, user_agent, settings, metrics)?.accepting_json(),
+            client: ProviderClient::new(
+                NAME,
+                user_agent,
+                settings.reading_at_most(LONGEST_DOCUMENT),
+                metrics,
+            )?
+            .accepting_json(),
             base: source.url().clone(),
         })
     }
