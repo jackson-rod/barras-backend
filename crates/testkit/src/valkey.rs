@@ -2,17 +2,18 @@
 //! `compose.yaml`, in plaintext or serving TLS alone.
 
 use std::borrow::Cow;
+use std::iter::repeat_with;
 use std::process::Command;
 use std::time::{Duration, Instant};
 
 use testcontainers::core::{ContainerPort, WaitFor};
 use testcontainers::runners::AsyncRunner;
-use testcontainers::{ContainerAsync, Image, ImageExt};
+use testcontainers::{ContainerAsync, Image, ImageExt, TestcontainersError};
 
 use crate::authority::ServerCertificate;
-use crate::closed_port;
 use crate::compose::{compose_command, compose_image};
-use crate::container::{LABEL, publish_on_loopback, start_failure};
+use crate::container::{LABEL, publish_on_loopback, start_at_the_first_free_port, start_failure};
+use crate::restart_port;
 
 /// Where Valkey listens inside the container.
 const PORT: ContainerPort = ContainerPort::Tcp(6379);
@@ -35,6 +36,10 @@ const START_LIMIT: Duration = Duration::from_secs(30);
 
 /// How often the start is checked for.
 const POLL_INTERVAL: Duration = Duration::from_millis(20);
+
+/// How many ports a restartable container is tried at. One is nearly always enough: the next is
+/// for two tests that pick the same at once, or a program that holds the port.
+const PORTS_TRIED: usize = 5;
 
 /// A Valkey container that one test started, empty and without persistence. Each test starts
 /// its own, so no test sees another's keys or messages, and a container held in a `static` would
@@ -61,22 +66,37 @@ impl ValkeyContainer {
     /// Its port is published on `127.0.0.1` only, at a port Docker picks. The test fails when
     /// Docker is not running: a test that skipped itself would hide a failure.
     pub async fn start() -> Self {
-        Self::start_on(None).await
+        Self::start_with_arguments(&[]).await
     }
 
     /// [`start`](Self::start), with its port published at a free port of `127.0.0.1` that this
     /// testkit picks, so that [`stop`](Self::stop) and [`start_again`](Self::start_again) keep
     /// it: Docker gives a container a new port each time it starts again, and the client's URL
-    /// would then lead nowhere. Another process could take the port while the container is
-    /// stopped, so only the tests that restart Valkey use it.
+    /// would then lead nowhere. The port is a [`restart_port`], which nothing is given by itself,
+    /// so it stays free while the container is stopped, unless a process asks for that very port.
     pub async fn start_restartable() -> Self {
-        Self::start_on(Some(closed_port())).await
+        Self::start_restartable_at(repeat_with(restart_port).take(PORTS_TRIED)).await
+    }
+
+    /// [`start_restartable`](Self::start_restartable), at the first of `ports` that is not taken
+    /// when Docker publishes it. The test fails when every one is, and at once on any other
+    /// failure.
+    pub async fn start_restartable_at(ports: impl IntoIterator<Item = u16>) -> Self {
+        start_at_the_first_free_port(ports, async |port| {
+            let started = Self::try_start(Server::Plaintext, Some(port), &[]).await;
+            if started.is_err() {
+                remove_left_behind(port);
+            }
+            started
+        })
+        .await
+        .unwrap_or_else(|error| panic!("{}", start_failure("a Valkey container", &error)))
     }
 
     /// [`start`](Self::start), with `arguments` after the service's command, such as
     /// `["--rename-command", "HELLO", ""]`, for a server set up otherwise.
     pub async fn start_with_arguments(arguments: &[&str]) -> Self {
-        Self::start_on_with(None, arguments).await
+        Self::start_as(Server::Plaintext, arguments).await
     }
 
     /// [`start`](Self::start), with a server that serves TLS with `certificate`, which a
@@ -84,18 +104,21 @@ impl ValkeyContainer {
     /// Valkey does: a client that connects in plaintext is cut off. It asks no certificate of
     /// its clients. Its URL is `rediss://`.
     pub async fn start_tls(certificate: &ServerCertificate) -> Self {
-        Self::start_as(Server::Tls(certificate), None, &[]).await
+        Self::start_as(Server::Tls(certificate), &[]).await
     }
 
-    async fn start_on(fixed_port: Option<u16>) -> Self {
-        Self::start_on_with(fixed_port, &[]).await
+    /// Starts one at a port Docker picks.
+    async fn start_as(server: Server<'_>, arguments: &[&str]) -> Self {
+        Self::try_start(server, None, arguments)
+            .await
+            .unwrap_or_else(|error| panic!("{}", start_failure("a Valkey container", &error)))
     }
 
-    async fn start_on_with(fixed_port: Option<u16>, arguments: &[&str]) -> Self {
-        Self::start_as(Server::Plaintext, fixed_port, arguments).await
-    }
-
-    async fn start_as(server: Server<'_>, fixed_port: Option<u16>, arguments: &[&str]) -> Self {
+    async fn try_start(
+        server: Server<'_>,
+        fixed_port: Option<u16>,
+        arguments: &[&str],
+    ) -> Result<Self, TestcontainersError> {
         let (name, tag) = compose_image("valkey");
         let mut command = compose_command("valkey");
         command.extend(arguments.iter().map(|&argument| argument.to_owned()));
@@ -135,21 +158,21 @@ impl ValkeyContainer {
                     certificate.key_pem().as_bytes().to_vec(),
                 );
         }
-        let container = request
-            .start()
-            .await
-            .unwrap_or_else(|error| panic!("{}", start_failure("a Valkey container", &error)));
+        if let Some(port) = fixed_port {
+            request = request.with_container_name(name_at(port));
+        }
+        let container = request.start().await?;
         let port = container
             .get_host_port_ipv4(PORT)
             .await
             .unwrap_or_else(|error| panic!("the container publishes no port for {PORT}: {error}"));
         let scheme = if tls { "rediss" } else { "redis" };
-        Self {
+        Ok(Self {
             container,
             url: format!("{scheme}://127.0.0.1:{port}"),
             fixed_port,
             tls,
-        }
+        })
     }
 
     /// The URL of the server: `redis://127.0.0.1:<port>`, or `rediss://` from
@@ -271,6 +294,20 @@ impl ValkeyContainer {
             )
         })
     }
+}
+
+/// The name of this process's container at `port`, by which [`remove_left_behind`] finds it.
+fn name_at(port: u16) -> String {
+    format!("barras-test-{}-{port}", std::process::id())
+}
+
+/// Removes the container that Docker created at `port` and could not start: testcontainers fails
+/// before it holds one to remove. When Docker created none there is nothing to remove, and the
+/// failure to tell is the start's, so this one's is let go.
+fn remove_left_behind(port: u16) {
+    let _ = Command::new("docker")
+        .args(["rm", "--force", "--volumes", &name_at(port)])
+        .output();
 }
 
 /// How a container's server listens.
