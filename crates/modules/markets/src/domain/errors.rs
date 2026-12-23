@@ -2,7 +2,7 @@
 
 use std::error::Error as StdError;
 
-use barras_kernel::{AppError, ErrorKind};
+use barras_kernel::{AccessError, AppError, ErrorKind};
 use thiserror::Error;
 
 /// What lay behind a failure of a store or of a source, for the logs alone.
@@ -17,6 +17,9 @@ pub enum MarketsError {
     /// answers.
     #[error("the instrument was not found")]
     InstrumentNotFound,
+    /// The person's plan does not include the range of bars asked for.
+    #[error("the user's plan does not include this range")]
+    PlanRequired,
     /// Postgres or Valkey did not answer, or answered what cannot be read.
     #[error("the markets store is unavailable")]
     Unavailable(#[source] Cause),
@@ -28,6 +31,8 @@ pub enum MarketsError {
 // The codes as constants too, for the routes that list them.
 impl MarketsError {
     pub const INSTRUMENT_NOT_FOUND: &'static str = "INSTRUMENT_NOT_FOUND";
+    /// The kernel's, so that the app's paywall answers it as the bearer guard's.
+    pub const PLAN_REQUIRED: &'static str = AccessError::PLAN_REQUIRED;
     pub const UNAVAILABLE: &'static str = "MARKETS_UNAVAILABLE";
     pub const SOURCE_FAILED: &'static str = "MARKET_SOURCE_FAILED";
 }
@@ -36,6 +41,7 @@ impl AppError for MarketsError {
     fn code(&self) -> &'static str {
         match self {
             Self::InstrumentNotFound => Self::INSTRUMENT_NOT_FOUND,
+            Self::PlanRequired => Self::PLAN_REQUIRED,
             Self::Unavailable(_) => Self::UNAVAILABLE,
             Self::SourceFailed(_) => Self::SOURCE_FAILED,
         }
@@ -44,6 +50,7 @@ impl AppError for MarketsError {
     fn kind(&self) -> ErrorKind {
         match self {
             Self::InstrumentNotFound => ErrorKind::NotFound,
+            Self::PlanRequired => ErrorKind::Forbidden,
             Self::Unavailable(_) | Self::SourceFailed(_) => ErrorKind::Unavailable,
         }
     }
@@ -53,12 +60,17 @@ impl AppError for MarketsError {
 mod tests {
     use super::*;
 
-    fn every_error() -> [(MarketsError, &'static str, ErrorKind); 3] {
+    fn every_error() -> [(MarketsError, &'static str, ErrorKind); 4] {
         [
             (
                 MarketsError::InstrumentNotFound,
                 "INSTRUMENT_NOT_FOUND",
                 ErrorKind::NotFound,
+            ),
+            (
+                MarketsError::PlanRequired,
+                "PLAN_REQUIRED",
+                ErrorKind::Forbidden,
             ),
             (
                 MarketsError::Unavailable("postgres did not answer".into()),

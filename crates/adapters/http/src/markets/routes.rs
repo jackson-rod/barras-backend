@@ -6,12 +6,15 @@ use std::sync::Arc;
 use axum::extract::State;
 use barras_kernel::{InstrumentId, PageLimit, Permission};
 use barras_markets::application::{
-    GetInstrument, GetMarket, ListInstruments, ListMarkets, ListPopular,
+    GetBars, GetBarsInput, GetInstrument, GetMarket, ListInstruments, ListMarkets, ListPopular,
 };
 use barras_markets::domain::errors::MarketsError as E;
 use utoipa_axum::routes;
 
-use super::dto::{Instrument, InstrumentPage, Instruments, MarketPage, Markets, PopularMarkets};
+use super::dto::{
+    BarsQuery, Instrument, InstrumentPage, Instruments, MarketBars, MarketPage, Markets,
+    PopularMarkets,
+};
 use crate::auth::SignedIn as Bearer;
 use crate::envelope::{ApiResult, ApiSuccess, ErrorEnvelope, SuccessEnvelope};
 use crate::error::ApiError;
@@ -25,6 +28,7 @@ pub struct MarketsUseCases {
     pub list_markets: ListMarkets,
     pub list_popular: ListPopular,
     pub get_market: GetMarket,
+    pub get_bars: GetBars,
 }
 
 type UseCases = State<Arc<MarketsUseCases>>;
@@ -53,6 +57,16 @@ pub fn markets_routes(use_cases: MarketsUseCases) -> ApiRouter {
             routes!(get_market),
             read(),
             &[E::INSTRUMENT_NOT_FOUND, E::UNAVAILABLE],
+        )
+        .route(
+            routes!(get_bars),
+            read(),
+            &[
+                ApiError::VALIDATION_FAILED,
+                E::INSTRUMENT_NOT_FOUND,
+                E::PLAN_REQUIRED,
+                E::UNAVAILABLE,
+            ],
         )
         .with_state(Arc::new(use_cases))
 }
@@ -199,4 +213,43 @@ async fn get_market(
         .execute(InstrumentId::from_uuid(id))
         .await?;
     Ok(ApiSuccess::ok("Market read", market.into()))
+}
+
+/// An instrument's chart.
+///
+/// Every bar that starts within the range, back from now, the oldest first, in one answer. A
+/// delisted instrument keeps its chart. Every plan sees `day` and `week`; `month` and `year` need
+/// the feature `FULL_HISTORY`.
+#[utoipa::path(
+    get,
+    path = "/markets/{instrumentId}/bars",
+    tag = "markets",
+    params(
+        ("instrumentId" = String, Path, format = "uuid", description = "The instrument's id"),
+        ("range" = String, Query, description = "`day`, the last 24 hours by minutes; `week`, 7 days by hours; `month`, 30 \
+                       days by hours; or `year`, 366 days by days of Bogotá"),
+    ),
+    responses(
+        (status = 200, description = "The chart", body = SuccessEnvelope<MarketBars>),
+        (status = 403, description = "`PERMISSION_DENIED`: the token's role does not grant the permission this needs; or \
+                       `PLAN_REQUIRED`: the token's plan does not include `month` nor `year`, whether or not the \
+                       instrument exists", body = ErrorEnvelope),
+        (status = 404, description = "`INSTRUMENT_NOT_FOUND`: no instrument, listed or delisted, has that id", body = ErrorEnvelope),
+        (status = 422, description = "`VALIDATION_FAILED`: `range` is missing, or is none of the four", body = ErrorEnvelope),
+        (status = 503, description = "`MARKETS_UNAVAILABLE`: try again later", body = ErrorEnvelope),
+    ),
+)]
+async fn get_bars(
+    State(use_cases): UseCases,
+    Bearer(principal): Bearer,
+    PathIds([id]): PathIds<1>,
+    ValidatedQuery(query): ValidatedQuery<BarsQuery>,
+) -> ApiResult<MarketBars> {
+    let input = GetBarsInput {
+        instrument: InstrumentId::from_uuid(id),
+        range: query.into_range()?,
+        entitlements: principal.entitlements,
+    };
+    let series = use_cases.get_bars.execute(input).await?;
+    Ok(ApiSuccess::ok("Bars read", series.into()))
 }

@@ -3,6 +3,7 @@
 pub mod bar;
 pub mod bar_coverage;
 pub mod bar_interval;
+pub mod bar_range;
 pub mod bogota_days;
 pub mod errors;
 mod extreme_price;

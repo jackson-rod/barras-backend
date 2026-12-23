@@ -8,16 +8,20 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use barras_adapter_http::MarketsUseCases;
-use barras_adapter_postgres::{MarketsInstrumentRepository, MarketsMarketRepository, Pools};
+use barras_adapter_postgres::{
+    MarketsBarRepository, MarketsInstrumentRepository, MarketsMarketRepository, Pools,
+};
 use barras_adapter_providers::BITSTAMP_ATTRIBUTION;
 use barras_kernel::{Clock, InstrumentId, Page, PageLimit, SystemClock};
 use barras_markets::application::{
-    GetInstrument, GetMarket, ListInstruments, ListMarkets, ListPopular,
+    GetBars, GetInstrument, GetMarket, ListInstruments, ListMarkets, ListPopular,
 };
+use barras_markets::domain::bar::{BarSeries, InstrumentBar};
+use barras_markets::domain::bar_interval::BarInterval;
 use barras_markets::domain::errors::MarketsError;
 use barras_markets::domain::instrument::{Instrument, InstrumentFilter, SourcedInstrument};
 use barras_markets::domain::market_listing::{Attribution, MarketListing, QuotedInstrument};
-use barras_markets::ports::{InstrumentStore, MarketStore};
+use barras_markets::ports::{BarStore, InstrumentStore, MarketStore, StoredCoverage};
 use time::OffsetDateTime;
 
 /// The catalog's code of the source whose attribution the providers adapter gives.
@@ -27,6 +31,7 @@ const BITSTAMP: &str = "bitstamp";
 pub struct MarketsPorts {
     instruments: Arc<dyn InstrumentStore>,
     markets: Arc<dyn MarketStore>,
+    bars: Arc<dyn BarStore>,
     clock: Arc<dyn Clock>,
 }
 
@@ -37,6 +42,7 @@ impl MarketsPorts {
         Self {
             instruments: Arc::new(MarketsInstrumentRepository::new(pools)),
             markets: Arc::new(MarketsMarketRepository::new(pools)),
+            bars: Arc::new(MarketsBarRepository::new(pools)),
             clock,
         }
     }
@@ -47,6 +53,7 @@ impl MarketsPorts {
         Self {
             instruments: Arc::new(Unwired),
             markets: Arc::new(Unwired),
+            bars: Arc::new(Unwired),
             clock: Arc::new(SystemClock),
         }
     }
@@ -69,6 +76,10 @@ impl MarketsPorts {
             get_market: GetMarket {
                 markets: Arc::clone(&self.markets),
                 attributions: vec![(BITSTAMP, owed_to(BITSTAMP_ATTRIBUTION))],
+            },
+            get_bars: GetBars {
+                bars: Arc::clone(&self.bars),
+                clock: Arc::clone(&self.clock),
             },
         }
     }
@@ -149,15 +160,54 @@ impl MarketStore for Unwired {
     }
 }
 
+#[async_trait]
+impl BarStore for Unwired {
+    async fn save(&self, _bars: &[InstrumentBar]) -> Result<(), MarketsError> {
+        Err(unavailable())
+    }
+
+    async fn coverage(
+        &self,
+        _instruments: &[InstrumentId],
+        _now: OffsetDateTime,
+    ) -> Result<Vec<StoredCoverage>, MarketsError> {
+        Err(unavailable())
+    }
+
+    async fn series(
+        &self,
+        _instrument: InstrumentId,
+        _interval: BarInterval,
+        _after: OffsetDateTime,
+    ) -> Result<Option<BarSeries>, MarketsError> {
+        Err(unavailable())
+    }
+
+    async fn instruments(&self) -> Result<Vec<InstrumentId>, MarketsError> {
+        Err(unavailable())
+    }
+
+    async fn prune(
+        &self,
+        _instrument: InstrumentId,
+        _interval: BarInterval,
+        _before: OffsetDateTime,
+    ) -> Result<u64, MarketsError> {
+        Err(unavailable())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use barras_kernel::AppError;
-    use barras_markets::application::ListInstrumentsInput;
+    use barras_kernel::Entitlements;
+    use barras_markets::application::{GetBarsInput, ListInstrumentsInput};
+    use barras_markets::domain::bar_range::BarRange;
 
     use super::*;
 
-    // Each use case reaches a different method of the store. `sourced`, which only barras-ingest
-    // asks, is asked here straight, so each method answers unavailable.
+    // Each use case reaches a different method of the stores. Those which only barras-ingest asks
+    // are asked here straight, so each method answers unavailable.
     #[tokio::test]
     async fn every_offline_use_case_answers_unavailable() {
         let use_cases = MarketsPorts::offline().use_cases();
@@ -178,6 +228,29 @@ mod tests {
         let popular = use_cases.list_popular.execute().await;
         let market = use_cases.get_market.execute(InstrumentId::generate()).await;
 
+        let bars = GetBarsInput {
+            instrument: InstrumentId::generate(),
+            range: BarRange::Day,
+            entitlements: Entitlements::lite(),
+        };
+        let bars = use_cases.get_bars.execute(bars).await;
+        let now = OffsetDateTime::UNIX_EPOCH;
+        let (saved, pruned) = (
+            Unwired.save(&[]).await,
+            Unwired
+                .prune(InstrumentId::generate(), BarInterval::Hour, now)
+                .await,
+        );
+        let (coverage, barred) = (
+            Unwired.coverage(&[], now).await,
+            Unwired.instruments().await,
+        );
+
+        assert_eq!(bars.unwrap_err().code(), MarketsError::UNAVAILABLE);
+        assert_eq!(saved.unwrap_err().code(), MarketsError::UNAVAILABLE);
+        assert_eq!(pruned.unwrap_err().code(), MarketsError::UNAVAILABLE);
+        assert_eq!(coverage.unwrap_err().code(), MarketsError::UNAVAILABLE);
+        assert_eq!(barred.unwrap_err().code(), MarketsError::UNAVAILABLE);
         assert_eq!(list.unwrap_err().code(), MarketsError::UNAVAILABLE);
         assert_eq!(sourced.unwrap_err().code(), MarketsError::UNAVAILABLE);
         assert_eq!(read.unwrap_err().code(), MarketsError::UNAVAILABLE);

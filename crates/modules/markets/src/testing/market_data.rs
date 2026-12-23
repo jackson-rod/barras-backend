@@ -6,16 +6,16 @@ use std::sync::{Mutex, MutexGuard};
 use std::task::Poll;
 
 use async_trait::async_trait;
-use barras_kernel::InstrumentId;
+use barras_kernel::{Currency, InstrumentId};
 use rust_decimal::Decimal;
 use time::OffsetDateTime;
 
 use super::{Down, Outage};
-use crate::domain::bar::{Bar, BarFigures, InstrumentBar};
+use crate::domain::bar::{Bar, BarFigures, BarSeries, InstrumentBar};
 use crate::domain::bar_coverage::{BarPage, FILLED, StoredBars};
 use crate::domain::bar_interval::BarInterval;
 use crate::domain::errors::MarketsError;
-use crate::domain::instrument::SourcedInstrument;
+use crate::domain::instrument::{Instrument, SourcedInstrument};
 use crate::domain::market_change::MarketChange;
 use crate::domain::market_number::{MarketNumber, MarketPrice};
 use crate::domain::market_quote::MarketQuote;
@@ -111,6 +111,8 @@ impl QuotePublisher for FakeQuotePublisher {
 /// The bars in memory, and the writes that brought them.
 #[derive(Debug, Default)]
 pub struct FakeBars {
+    /// The currency of each instrument of the catalog the bars are over.
+    currencies: HashMap<InstrumentId, Currency>,
     kept: Mutex<BTreeMap<(InstrumentId, BarInterval, OffsetDateTime), Bar>>,
     saves: Mutex<Vec<Vec<InstrumentBar>>>,
     pub outage: Outage,
@@ -119,6 +121,16 @@ pub struct FakeBars {
 }
 
 impl FakeBars {
+    /// No bar yet of a catalog of these instruments, whose series are asked for. The other
+    /// methods need no catalog.
+    pub fn over<'a>(instruments: impl IntoIterator<Item = &'a Instrument>) -> Self {
+        let currency = |instrument: &Instrument| (instrument.id, instrument.currency);
+        Self {
+            currencies: instruments.into_iter().map(currency).collect(),
+            ..Self::default()
+        }
+    }
+
     /// The bars of an instrument and an interval, the oldest first.
     pub fn of(&self, instrument: InstrumentId, interval: BarInterval) -> Vec<Bar> {
         lock(&self.kept)
@@ -187,6 +199,23 @@ impl BarStore for FakeBars {
             }
         }
         Ok(coverage)
+    }
+
+    async fn series(
+        &self,
+        instrument: InstrumentId,
+        interval: BarInterval,
+        after: OffsetDateTime,
+    ) -> Result<Option<BarSeries>, MarketsError> {
+        self.outage.check()?;
+        let mut bars = self.of(instrument, interval);
+        bars.retain(|bar| bar.starts_at() > after);
+        let currency = self.currencies.get(&instrument);
+        Ok(currency.map(|&currency| BarSeries {
+            currency,
+            interval,
+            bars,
+        }))
     }
 
     async fn instruments(&self) -> Result<Vec<InstrumentId>, MarketsError> {

@@ -14,7 +14,8 @@ Mercados, `/markets`, as the BAR-32 spec §3.8 and the BAR-36 plan R1 to R4 do; 
 their bodies and answers. Each handler calls one use case. Every route is
 signed in: each names `markets:read` of the kernel's catalog and sits behind the bearer guard, which
 answers 401 `UNAUTHENTICATED` or `TOKEN_EXPIRED` unless the token is accepted, then 403
-`PERMISSION_DENIED` unless the token's role grants the permission. None needs a plan feature.
+`PERMISSION_DENIED` unless the token's role grants the permission. None needs a plan
+feature to be reached; the bars judge the plan by the range.
 
 | Route | Access | Use case | Error codes |
 | --- | --- | --- | --- |
@@ -23,6 +24,7 @@ answers 401 `UNAUTHENTICATED` or `TOKEN_EXPIRED` unless the token is accepted, t
 | `GET /api/v1/markets` | `markets:read` | `ListMarkets` | `MARKETS_UNAVAILABLE`, `PERMISSION_DENIED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED`, `VALIDATION_FAILED` |
 | `GET /api/v1/markets/popular` | `markets:read` | `ListPopular` | `MARKETS_UNAVAILABLE`, `PERMISSION_DENIED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED` |
 | `GET /api/v1/markets/{instrumentId}` | `markets:read` | `GetMarket` | `INSTRUMENT_NOT_FOUND`, `MARKETS_UNAVAILABLE`, `PERMISSION_DENIED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED` |
+| `GET /api/v1/markets/{instrumentId}/bars` | `markets:read` | `GetBars` | `INSTRUMENT_NOT_FOUND`, `MARKETS_UNAVAILABLE`, `PERMISSION_DENIED`, `PLAN_REQUIRED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED`, `VALIDATION_FAILED` |
 
 The list takes `class`, `crypto` or `stocks`; `q`, a `SearchText`; `limit`, 1 to 50, 20 by
 default; and `after`, the cursor of the page before. A `q` or a `class` that breaks its rule, or an
@@ -34,6 +36,11 @@ ones, is the `instrument`, its `delistedAt`, `null` while listed, its `quote` or
 `sparkline`. A quote is the `MarketQuote` of the realtime gateway, field for field, and shows however
 old it is, with its `at`. An instrument's page has no sparkline, and `sources`: whom its prices are
 owed to, which the composition root takes from the provider.
+
+The bars take `range`, required: `day`, 1 minute each; `week` and `month`, 1 hour; `year`, 1 day.
+They answer the `currency`, the `interval` and every bar of the range at once, with no cursor.
+`month` and `year` need `FULL_HISTORY`, without which the answer is `PLAN_REQUIRED`, whether or not
+the instrument exists (BAR-36 plan R4).
 
 ## Use cases
 
@@ -51,6 +58,8 @@ publisher is `MARKETS_UNAVAILABLE`, and every failure of the source `MARKET_SOUR
   a test of the migrated catalog holds (BAR-36 plan R2).
 - `GetMarket`: one instrument, listed or delisted, with its latest quote and the attributions of the
   source that prices it.
+- `GetBars`: the bars of an instrument, listed or delisted, over a range back from now, in its
+  currency. It judges the plan before it reads anything.
 
 Those of the quotes and the bars (BAR-34 plan S4) are for `barras-ingest`. They log nothing: each
 answers what was left out, for its caller to log by its code.
@@ -94,7 +103,8 @@ for whole.
   `popular`, given the time a quote must be after; and `one`, listed or delisted.
 - `BarStore`: `save`, many bars in one step, each in place of the one of its key; `coverage`, of
   each instrument and interval the count up to 1,000, the oldest, and the newest before a recent
-  hole (R6), in one query; `instruments`, those that have a bar; and `prune`, an instrument's bars
+  hole (R6), in one query; `series`, an instrument's bars of an interval after a time, with its
+  currency, or none when no instrument has the id; `instruments`, those that have a bar; and `prune`, an instrument's bars
   of an interval before a time.
 - `MarketSource`: `ticker`, every pair of the source; `bars`, a page of a pair's, or that the
   source has no such pair, which is an answer and no failure; and `connect`, a `TradeStream` whose
@@ -150,14 +160,18 @@ The quotes and the bars (BAR-34 plan S2), all pure, none of them reading a clock
   dated more than 5 minutes ahead of now, which it is given, or more than 7 days behind it.
 - `Throttle`: at most one quote of an instrument every 250 ms, the newest (R11).
 - `BarInterval`: `1m`, `1h` and `1d`, with how long each is kept; and `Bar`, whose open and close
-  are between its low and its high; `InstrumentBar` is one with its instrument's id.
+  are between its low and its high; `InstrumentBar` is one with its instrument's id, and `BarSeries`
+  many of one interval, with their currency.
+- `BarRange`: `day`, `week`, `month` and `year`, each with its interval, the time its bars start
+  after, and the feature it needs, if any (BAR-36 plan R4).
 - `bogota_days`: the bars of Bogotá's days, built from hours (R5).
 - `BarCoverage`: from the count, the oldest and the newest of the stored bars, the pages of the
   source that bring the missing ones (R6).
 
 ## Errors
 
-`MarketsError`, in `src/domain/errors.rs`: `INSTRUMENT_NOT_FOUND`; the store's,
+`MarketsError`, in `src/domain/errors.rs`: `INSTRUMENT_NOT_FOUND`; `PLAN_REQUIRED`, the kernel's
+code, of a range the plan lacks; the store's,
 `MARKETS_UNAVAILABLE`; and the source's, `MARKET_SOURCE_FAILED`, which no route returns.
 
 A domain type's constructor returns its own error, with no code, naming the rule broken and never
@@ -168,7 +182,7 @@ the input: `Symbol`'s is `SymbolError`, `SearchText`'s `SearchTextError`, a numb
 
 It owns four, and reads no other module's. The first two are the catalog, which the migrations
 alone write and the Postgres adapter reads on the read pool; the last two, `barras-ingest` alone
-writes, on the primary (BAR-34 plan S1), and Mercados reads on the read pool:
+writes, on the primary (BAR-34 plan S1), and Mercados and the charts read on the read pool:
 
 - `barras.instruments`: one row per instrument, delisted ones included: its symbol, name, class and
   currency; the source that prices it and its symbol there, for a crypto alone (R3); its code in

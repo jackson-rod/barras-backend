@@ -1,5 +1,5 @@
 //! The routes of the catalog of instruments of `barras-api` (BAR-33 plan, task 5) and of Mercados
-//! (BAR-36 plan, task 1), in-process
+//! (BAR-36 plan, tasks 1 and 2), in-process
 //! through `TestClient`, on the app `build_app` wires with markets' ports as the binary wires them:
 //! each test with a Postgres container of its own, every migration applied, so the catalog holds
 //! what the migrations list. A token the test's verifier knows signs in; the catalog asks nothing
@@ -12,12 +12,18 @@ use std::sync::Arc;
 use barras_adapter_http::testing::{TestClient, TestRequest, TestResponse};
 use barras_adapter_postgres::{DatabaseUrl, Pools, migrate};
 use barras_api::{Dependencies, MarketsPorts, build_app};
-use barras_kernel::{Entitlements, FixedTokens, Principal, Role, SessionId, SystemClock, UserId};
+use barras_kernel::{
+    Entitlements, FixedTokens, Plan, Principal, Role, SessionId, SystemClock, UserId,
+};
 use barras_testkit::PostgresContainer;
 use serde_json::{Value, json};
 use time::{Duration, OffsetDateTime};
 
 const TOKEN: &str = "token-of-the-test";
+
+/// The tokens of a person on Pro, and of one whose token has expired.
+const PRO_TOKEN: &str = "token-of-a-person-on-pro";
+const EXPIRED_TOKEN: &str = "token-that-expired";
 
 /// Bitcoin's id, as the migration that lists Bitstamp's cryptos gives it.
 const BITCOIN: &str = "01a295e5-e000-7000-8000-0000000a0001";
@@ -39,8 +45,20 @@ fn app(dependencies: Dependencies) -> TestClient {
         expires_at: now + Duration::minutes(15),
         signed_in_at: Some(now),
     };
+    let on_pro = Principal {
+        entitlements: Entitlements::new(Plan::Pro, None),
+        ..principal
+    };
+    let expired = Principal {
+        expires_at: now - Duration::SECOND,
+        ..principal
+    };
+    let tokens = FixedTokens::new()
+        .with(TOKEN, principal)
+        .with(PRO_TOKEN, on_pro)
+        .with(EXPIRED_TOKEN, expired);
     let dependencies = Dependencies {
-        verifier: Arc::new(FixedTokens::new().with(TOKEN, principal)),
+        verifier: Arc::new(tokens),
         ..dependencies
     };
     TestClient::new(build_app(dependencies).unwrap().http())
@@ -90,8 +108,12 @@ fn price_bitcoin(postgres: &PostgresContainer) {
 }
 
 async fn get(client: &TestClient, path: &str) -> TestResponse {
+    get_as(client, TOKEN, path).await
+}
+
+async fn get_as(client: &TestClient, token: &str, path: &str) -> TestResponse {
     let request = TestRequest::new("GET", &format!("/api/v1{path}"))
-        .header("authorization", &format!("Bearer {TOKEN}"));
+        .header("authorization", &format!("Bearer {token}"));
     client.send(request).await
 }
 
@@ -229,6 +251,7 @@ async fn each_route_answers_markets_unavailable_on_the_offline_app() {
         "/markets".to_owned(),
         "/markets/popular".to_owned(),
         format!("/markets/{BITCOIN}"),
+        format!("/markets/{BITCOIN}/bars?range=day"),
     ] {
         let response = get(&client, &path).await;
 
@@ -312,13 +335,47 @@ async fn mercados_refuses_a_query_that_breaks_its_rules_and_a_request_without_a_
         refused.json()["error"]["fields"],
         json!({ "class": [IS_NOT_ACCEPTED], "limit": [IS_NOT_VALID] })
     );
-    for path in [
-        "/markets",
-        "/markets/popular",
-        &format!("/markets/{BITCOIN}"),
-    ] {
+    let page = format!("/markets/{BITCOIN}");
+    let bars = format!("{page}/bars?range=day");
+    for path in ["/markets", "/markets/popular", &page, &bars] {
         let request = TestRequest::new("GET", &format!("/api/v1{path}"));
 
         assert_error(&client.send(request).await, 401, "UNAUTHENTICATED");
+        assert_error(
+            &get_as(&client, EXPIRED_TOKEN, path).await,
+            401,
+            "TOKEN_EXPIRED",
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_chart_is_read_by_range_with_the_month_and_the_year_for_pro_alone() {
+    let catalog = Catalog::start().await;
+    price_bitcoin(&catalog.postgres);
+    let bars = |range: &str| format!("/markets/{BITCOIN}/bars{range}");
+    let client = &catalog.client;
+
+    let week = data(&get(client, &bars("?range=week")).await);
+    let day = data(&get(client, &bars("?range=day")).await);
+    let unranged = get(client, &bars("")).await;
+    let unknown = format!("/markets/{}/bars", UserId::generate());
+    let not_found = get(client, &format!("{unknown}?range=day")).await;
+    let refused_first = get(client, &format!("{unknown}?range=year")).await;
+
+    assert_eq!(
+        (&week["currency"], &week["interval"]),
+        (&json!("USD"), &json!("1h"))
+    );
+    let closes: Vec<String> = (1..=26).map(|close| close.to_string()).collect();
+    assert_eq!(field_of(&week["bars"], "close"), closes);
+    assert_eq!((&day["interval"], &day["bars"]), (&json!("1m"), &json!([])));
+    assert_error(&unranged, 422, "VALIDATION_FAILED");
+    assert_error(&not_found, 404, "INSTRUMENT_NOT_FOUND");
+    assert_error(&refused_first, 403, "PLAN_REQUIRED");
+    for (range, interval) in [("?range=month", "1h"), ("?range=year", "1d")] {
+        assert_error(&get(client, &bars(range)).await, 403, "PLAN_REQUIRED");
+        let seen = data(&get_as(client, PRO_TOKEN, &bars(range)).await);
+        assert_eq!(seen["interval"], interval);
     }
 }

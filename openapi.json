@@ -1064,6 +1064,75 @@
         ],
         "type": "object"
       },
+      "MarketBar": {
+        "description": "What a price did in an interval. Every number is a decimal string.",
+        "properties": {
+          "close": {
+            "example": "88275.75",
+            "type": "string"
+          },
+          "high": {
+            "example": "88290",
+            "type": "string"
+          },
+          "low": {
+            "example": "88241.25",
+            "type": "string"
+          },
+          "open": {
+            "example": "88250.5",
+            "type": "string"
+          },
+          "startsAt": {
+            "description": "When the interval starts. RFC 3339, UTC.",
+            "format": "date-time",
+            "type": "string"
+          },
+          "volume": {
+            "description": "What was traded, in the instrument, such as bitcoins.",
+            "example": "0.38729419",
+            "type": "string"
+          }
+        },
+        "required": [
+          "startsAt",
+          "open",
+          "high",
+          "low",
+          "close",
+          "volume"
+        ],
+        "type": "object"
+      },
+      "MarketBars": {
+        "description": "An instrument's chart: every bar of its range at once.",
+        "properties": {
+          "bars": {
+            "description": "The bars, the oldest first. An interval without trades may have none.",
+            "items": {
+              "$ref": "#/components/schemas/MarketBar"
+            },
+            "maxItems": 1440,
+            "type": "array"
+          },
+          "currency": {
+            "description": "The currency of the prices.",
+            "pattern": "^[A-Z]{3}$",
+            "type": "string"
+          },
+          "interval": {
+            "description": "How long each bar lasts: `1m`, `1h` or `1d`, a day of Bogotá.",
+            "pattern": "^1[mhd]$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "currency",
+          "interval",
+          "bars"
+        ],
+        "type": "object"
+      },
       "MarketPage": {
         "description": "An instrument's page.",
         "properties": {
@@ -3296,6 +3365,58 @@
             "required": [
               "nonce",
               "expiresAt"
+            ],
+            "type": "object"
+          },
+          "message": {
+            "type": "string"
+          },
+          "success": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "success",
+          "message",
+          "data",
+          "code"
+        ],
+        "type": "object"
+      },
+      "SuccessEnvelope_MarketBars": {
+        "description": "The body of every successful response. `success` is always true and `code` is always the\nHTTP status of the response.",
+        "properties": {
+          "code": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "data": {
+            "description": "An instrument's chart: every bar of its range at once.",
+            "properties": {
+              "bars": {
+                "description": "The bars, the oldest first. An interval without trades may have none.",
+                "items": {
+                  "$ref": "#/components/schemas/MarketBar"
+                },
+                "maxItems": 1440,
+                "type": "array"
+              },
+              "currency": {
+                "description": "The currency of the prices.",
+                "pattern": "^[A-Z]{3}$",
+                "type": "string"
+              },
+              "interval": {
+                "description": "How long each bar lasts: `1m`, `1h` or `1d`, a day of Bogotá.",
+                "pattern": "^1[mhd]$",
+                "type": "string"
+              }
+            },
+            "required": [
+              "currency",
+              "interval",
+              "bars"
             ],
             "type": "object"
           },
@@ -6844,6 +6965,110 @@
           "PERMISSION_DENIED",
           "TOKEN_EXPIRED",
           "UNAUTHENTICATED"
+        ],
+        "x-permission": "markets:read",
+        "x-plan-feature": "none"
+      }
+    },
+    "/api/v1/markets/{instrumentId}/bars": {
+      "get": {
+        "description": "Every bar that starts within the range, back from now, the oldest first, in one answer. A\ndelisted instrument keeps its chart. Every plan sees `day` and `week`; `month` and `year` need\nthe feature `FULL_HISTORY`.",
+        "operationId": "get_bars",
+        "parameters": [
+          {
+            "description": "The instrument's id",
+            "in": "path",
+            "name": "instrumentId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "`day`, the last 24 hours by minutes; `week`, 7 days by hours; `month`, 30 days by hours; or `year`, 366 days by days of Bogotá",
+            "in": "query",
+            "name": "range",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuccessEnvelope_MarketBars"
+                }
+              }
+            },
+            "description": "The chart"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The access token is missing, not valid or expired"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`PERMISSION_DENIED`: the token's role does not grant the permission this needs; or `PLAN_REQUIRED`: the token's plan does not include `month` nor `year`, whether or not the instrument exists"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`INSTRUMENT_NOT_FOUND`: no instrument, listed or delisted, has that id"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`VALIDATION_FAILED`: `range` is missing, or is none of the four"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`MARKETS_UNAVAILABLE`: try again later"
+          }
+        },
+        "summary": "An instrument's chart.",
+        "tags": [
+          "markets"
+        ],
+        "x-error-codes": [
+          "INSTRUMENT_NOT_FOUND",
+          "MARKETS_UNAVAILABLE",
+          "PERMISSION_DENIED",
+          "PLAN_REQUIRED",
+          "TOKEN_EXPIRED",
+          "UNAUTHENTICATED",
+          "VALIDATION_FAILED"
         ],
         "x-permission": "markets:read",
         "x-plan-feature": "none"

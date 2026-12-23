@@ -1,7 +1,7 @@
 //! What Mercados reads in Postgres, against a real one in a container of each test's own, on the
 //! catalog the migrations list: a page of instruments with their quotes and the closes of their
-//! last 24 hours, page after page; the most traded cryptos; one instrument, delisted or not; the
-//! pool of every method; and every failure the one code of an outage.
+//! last 24 hours, page after page; the most traded cryptos; one instrument, delisted or not; its
+//! bars over a time; the pool of every method; and every failure the one code of an outage.
 #![allow(clippy::unwrap_used, clippy::expect_used)] // an integration test: a step that fails must fail the test
 
 use std::num::NonZeroU32;
@@ -36,6 +36,7 @@ struct Stored {
     markets: MarketsMarketRepository,
     quotes: MarketsQuoteRepository,
     bars: MarketsBarRepository,
+    charts: MarketsBarRepository,
 }
 
 impl Stored {
@@ -46,8 +47,10 @@ impl Stored {
         // The primary reaches nothing for Mercados, so every test shows that it reads on the read
         // pool.
         let written = pools(&url, &out_of_reach());
+        let read = pools(&out_of_reach(), &url);
         Self {
-            markets: MarketsMarketRepository::new(&pools(&out_of_reach(), &url)),
+            markets: MarketsMarketRepository::new(&read),
+            charts: MarketsBarRepository::new(&read),
             quotes: MarketsQuoteRepository::new(&written),
             bars: MarketsBarRepository::new(&written),
             container,
@@ -346,22 +349,67 @@ async fn one_instrument_is_read_listed_or_delisted_and_an_id_of_none_is_none() {
 }
 
 #[tokio::test]
+async fn a_series_holds_the_bars_of_its_interval_after_the_time_oldest_first() {
+    let stored = Stored::start().await;
+    let (bitcoin, stock) = (
+        stored.id_of("BTC-USD").await,
+        stored.id_of("PFCIBEST").await,
+    );
+    stored
+        .store(bitcoin, BarInterval::Hour, HOUR, &["5", "6.10", "7"])
+        .await;
+    stored
+        .store(bitcoin, BarInterval::Minute, HOUR, &["8"])
+        .await;
+    let ether = stored.id_of("ETH-USD").await;
+    stored.store(ether, BarInterval::Hour, HOUR, &["9"]).await;
+    stored.delist(bitcoin).await;
+    let after = HOUR - Duration::hours(2);
+
+    let series = stored.charts.series(bitcoin, BarInterval::Hour, after);
+    let series = series.await.unwrap().unwrap();
+    assert_eq!(
+        (series.currency, series.interval),
+        (Currency::USD, BarInterval::Hour)
+    );
+    let expected = [
+        bar(bitcoin, BarInterval::Hour, HOUR - Duration::HOUR, "6.1").bar,
+        bar(bitcoin, BarInterval::Hour, HOUR, "7").bar,
+    ];
+    assert_eq!(series.bars, expected);
+
+    let empty = stored.charts.series(stock, BarInterval::Hour, after).await;
+    let empty = empty.unwrap().unwrap();
+    assert_eq!((empty.currency, empty.bars), (Currency::COP, vec![]));
+
+    let unknown = InstrumentId::generate();
+    let none = stored
+        .charts
+        .series(unknown, BarInterval::Hour, after)
+        .await;
+    assert_eq!(none.unwrap(), None);
+}
+
+#[tokio::test]
 async fn a_read_pool_out_of_reach_is_an_outage_for_every_method() {
     let stored = Stored::start().await;
     let url = DatabaseUrl::parse(stored.container.url()).unwrap();
     let markets = MarketsMarketRepository::new(&pools(&url, &out_of_reach()));
     let every = InstrumentFilter::default();
 
-    let (page, popular, one) = tokio::join!(
+    let charts = MarketsBarRepository::new(&pools(&url, &out_of_reach()));
+    let (page, popular, one, series) = tokio::join!(
         markets.page(&every, None, limit(50)),
         markets.popular(NOW, 10),
         markets.one(InstrumentId::generate()),
+        charts.series(InstrumentId::generate(), BarInterval::Hour, NOW),
     );
 
     let codes = [
         page.unwrap_err().code(),
         popular.unwrap_err().code(),
         one.unwrap_err().code(),
+        series.unwrap_err().code(),
     ];
-    assert_eq!(codes, ["MARKETS_UNAVAILABLE"; 3]);
+    assert_eq!(codes, ["MARKETS_UNAVAILABLE"; 4]);
 }

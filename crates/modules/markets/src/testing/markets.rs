@@ -25,9 +25,11 @@ pub struct FakeMarkets {
 impl FakeMarkets {
     /// Mercados over the catalog, with no quote and no bar yet.
     pub fn of(instruments: FakeInstruments) -> Self {
+        let every = instruments.entries.iter().map(|entry| &entry.instrument);
         Self {
+            bars: Arc::new(FakeBars::over(every)),
+            quotes: Arc::default(),
             instruments: Arc::new(instruments),
-            ..Self::default()
         }
     }
 

@@ -3,19 +3,23 @@
 //! `next` give every instrument once, a query that breaks a rule names every parameter it breaks at
 //! once, each of the module's codes answers its status, and each operation lists its codes and the
 //! permission it needs. And those of Mercados (BAR-32 spec §3.7, §3.8): each instrument with its quote
-//! and its sparkline, the most traded, and an instrument's page.
+//! and its sparkline, the most traded, an instrument's page,
+//! and its chart, whose largest answer stays under 64 KB compressed.
 
 use std::sync::Arc;
 
-use barras_kernel::{Entitlements, FixedClock, FixedTokens, Principal, Role, SessionId, UserId};
-use barras_markets::application::{
-    GetInstrument, GetMarket, ListInstruments, ListMarkets, ListPopular,
+use barras_kernel::{
+    Entitlements, FixedClock, FixedTokens, Plan, Principal, Role, SessionId, UserId,
 };
-use barras_markets::domain::bar::InstrumentBar;
+use barras_markets::application::{
+    GetBars, GetInstrument, GetMarket, ListInstruments, ListMarkets, ListPopular,
+};
+use barras_markets::domain::bar::{Bar, BarFigures, InstrumentBar};
 use barras_markets::domain::bar_interval::BarInterval;
 use barras_markets::domain::instrument::Instrument;
 use barras_markets::domain::instrument_class::InstrumentClass;
 use barras_markets::domain::market_listing::Attribution;
+use barras_markets::domain::market_number::{MarketNumber, MarketPrice};
 use barras_markets::ports::{BarStore, InstrumentStore, MarketStore, QuoteStore};
 use barras_markets::testing::{
     FAKE_SOURCE, FakeInstruments, FakeMarkets, sample, sample_bar, sample_quote,
@@ -32,6 +36,9 @@ use crate::{HttpApp, MarketsUseCases, markets_routes, metadata_problems};
 
 /// The token of the fixture's person.
 const TOKEN: &str = "token-of-the-fixture";
+
+/// The token of a person on Pro.
+const PRO_TOKEN: &str = "token-of-a-person-on-pro";
 
 /// The session the token names.
 const SESSION: &str = "0193a5b8-7c2e-7d4f-8a1b-000000000001";
@@ -82,6 +89,10 @@ impl Fixture {
                 markets: priced,
                 attributions: vec![(FAKE_SOURCE, OWED)],
             },
+            get_bars: GetBars {
+                bars: markets.bars.clone(),
+                clock: Arc::new(FixedClock::new(NOW)),
+            },
         };
         let principal = Principal {
             user_id: UserId::generate(),
@@ -91,12 +102,16 @@ impl Fixture {
             expires_at: NOW + Duration::minutes(15),
             signed_in_at: None,
         };
+        let on_pro = Principal {
+            entitlements: Entitlements::new(Plan::Pro, None),
+            ..principal
+        };
+        let tokens = FixedTokens::new()
+            .with(TOKEN, principal)
+            .with(PRO_TOKEN, on_pro);
         let app = HttpApp::builder(fixture_metrics())
             .routes(markets_routes(use_cases))
-            .authentication(
-                Arc::new(FixedTokens::new().with(TOKEN, principal)),
-                Arc::new(FixedClock::new(NOW)),
-            )
+            .authentication(Arc::new(tokens), Arc::new(FixedClock::new(NOW)))
             .build()
             .unwrap();
         let client = TestClient::new(&app);
@@ -111,6 +126,14 @@ impl Fixture {
     async fn get(&self, path: &str) -> TestResponse {
         let request =
             TestRequest::new("GET", path).header("authorization", &format!("Bearer {TOKEN}"));
+        self.client.send(request).await
+    }
+
+    async fn chart(&self, token: &str, id: &str, query: &str) -> TestResponse {
+        let path = format!("/api/v1/markets/{id}/bars{query}");
+        let request = TestRequest::new("GET", &path)
+            .header("authorization", &format!("Bearer {token}"))
+            .header("accept-encoding", "gzip");
         self.client.send(request).await
     }
 
@@ -367,6 +390,7 @@ async fn an_outage_answers_markets_unavailable_on_each_route() {
     let id = bitcoin.id.to_string();
     let fixture = Fixture::with(FakeInstruments::with([bitcoin]));
     fixture.instruments.outage.set(true);
+    fixture.markets.bars.outage.set(true);
 
     for response in [
         fixture.list("").await,
@@ -374,6 +398,7 @@ async fn an_outage_answers_markets_unavailable_on_each_route() {
         fixture.get("/api/v1/markets").await,
         fixture.get("/api/v1/markets/popular").await,
         fixture.get(&format!("/api/v1/markets/{id}")).await,
+        fixture.chart(TOKEN, &id, "?range=day").await,
     ] {
         assert_error(&response, 503, "MARKETS_UNAVAILABLE");
     }
@@ -389,6 +414,7 @@ async fn each_route_answers_unauthenticated_without_a_token() {
         "/api/v1/markets".to_owned(),
         "/api/v1/markets/popular".to_owned(),
         format!("/api/v1/markets/{UNKNOWN_ID}"),
+        format!("/api/v1/markets/{UNKNOWN_ID}/bars?range=day"),
     ] {
         let response = fixture.client.send(TestRequest::new("GET", &path)).await;
 
@@ -464,6 +490,22 @@ fn each_route_lists_its_codes_and_documents_their_statuses() {
         codes_and_statuses(document, "/api/v1/markets/{instrumentId}"),
         codes_and_statuses(document, "/api/v1/instruments/{instrumentId}"),
     );
+    assert_eq!(
+        codes_and_statuses(document, "/api/v1/markets/{instrumentId}/bars"),
+        json!({
+            "codes": [
+                "INSTRUMENT_NOT_FOUND",
+                "MARKETS_UNAVAILABLE",
+                "PERMISSION_DENIED",
+                "PLAN_REQUIRED",
+                "TOKEN_EXPIRED",
+                "UNAUTHENTICATED",
+                "VALIDATION_FAILED",
+            ],
+            "tag": ["markets"],
+            "statuses": ["200", "401", "403", "404", "422", "503"],
+        })
+    );
     assert_eq!(metadata_problems(document), Vec::<String>::new());
 }
 
@@ -482,7 +524,7 @@ fn each_route_needs_the_permission_to_read_markets() {
             operations += 1;
         }
     }
-    assert_eq!(operations, 5);
+    assert_eq!(operations, 6);
     let instrument = &document["components"]["schemas"]["Instruments"];
     assert_eq!(
         instrument["properties"]["items"]["items"]["$ref"],
@@ -625,4 +667,142 @@ async fn an_instruments_page_says_whom_its_prices_are_owed_to_and_when_it_was_de
     assert_eq!(stock["data"]["sources"], json!([]));
     assert_error(&page(UNKNOWN_ID).await, 404, "INSTRUMENT_NOT_FOUND");
     assert_error(&page("BTC-USD").await, 404, "ROUTE_NOT_FOUND");
+}
+
+#[tokio::test]
+async fn a_chart_answers_its_currency_its_interval_and_every_bar_of_its_range() {
+    let bitcoin = bitcoin();
+    let id = bitcoin.id.to_string();
+    let fixture = Fixture::with(FakeInstruments::with([bitcoin.clone()]));
+    let at = |interval, start| InstrumentBar {
+        instrument: bitcoin.id,
+        bar: sample_bar(interval, start),
+    };
+    let bars = [
+        at(BarInterval::Hour, NOW - Duration::days(7)),
+        at(BarInterval::Hour, NOW - Duration::hours(1)),
+        at(BarInterval::Hour, NOW),
+        at(BarInterval::Minute, NOW),
+    ];
+    fixture.markets.bars.save(&bars).await.unwrap();
+
+    let week = fixture.chart(TOKEN, &id, "?range=week").await;
+
+    let price = |price: &str, start: &str| {
+        json!({
+            "startsAt": start,
+            "open": price,
+            "high": price,
+            "low": price,
+            "close": price,
+            "volume": "1",
+        })
+    };
+    assert_eq!(
+        week.json()["data"],
+        json!({
+            "currency": "USD",
+            "interval": "1h",
+            "bars": [
+                price("17", "2026-12-21T16:00:00.000Z"),
+                price("18", "2026-12-21T17:00:00.000Z"),
+            ],
+        })
+    );
+}
+
+#[tokio::test]
+async fn lite_is_refused_the_month_and_the_year_of_any_id_and_pro_sees_them() {
+    let gone = bitcoin();
+    let id = gone.id.to_string();
+    let fixture = Fixture::with(FakeInstruments::default().and_delisted([gone]));
+
+    for (range, interval) in [
+        ("day", "1m"),
+        ("week", "1h"),
+        ("month", "1h"),
+        ("year", "1d"),
+    ] {
+        let query = format!("?range={range}");
+        let seen = fixture.chart(PRO_TOKEN, &id, &query).await.json();
+        assert_eq!(seen["data"]["interval"], interval, "{seen}");
+        let unknown = fixture.chart(PRO_TOKEN, UNKNOWN_ID, &query).await;
+        assert_error(&unknown, 404, "INSTRUMENT_NOT_FOUND");
+    }
+    for query in ["?range=month", "?range=year"] {
+        for id in [id.as_str(), UNKNOWN_ID] {
+            let refused = fixture.chart(TOKEN, id, query).await;
+            assert_error(&refused, 403, "PLAN_REQUIRED");
+        }
+    }
+    for query in ["?range=day", "?range=week"] {
+        assert_eq!(fixture.chart(TOKEN, &id, query).await.status, 200);
+    }
+}
+
+#[tokio::test]
+async fn a_range_missing_or_unknown_is_refused() {
+    let fixture = Fixture::with(FakeInstruments::default());
+
+    for (query, message) in [
+        ("", "is required"),
+        ("?range=decade", IS_NOT_ACCEPTED),
+        ("?range=Day", IS_NOT_ACCEPTED),
+    ] {
+        let refused = fixture.chart(TOKEN, UNKNOWN_ID, query).await;
+        assert_fields(&refused, &json!({ "range": [message] }));
+    }
+}
+
+/// A minute of a price that wanders as Bitcoin's does, its numbers as long as Bitstamp writes them:
+/// prices in cents and a volume of 8 decimals. `state` makes the numbers, the same in every run.
+fn busy_minute(start: OffsetDateTime, cents: &mut i64, state: &mut u64) -> Bar {
+    let mut up_to = |most: i64| {
+        // Knuth's MMIX generator, whose high bits vary enough.
+        *state = state
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        i64::try_from(*state >> 33).unwrap() % most
+    };
+    let open = *cents;
+    let close = open + up_to(8_001) - 4_000;
+    *cents = close;
+    let price = |cents: i64| MarketPrice::parse(&format!("{}.{:02}", cents / 100, cents % 100));
+    let figures = BarFigures {
+        open: price(open).unwrap(),
+        high: price(open.max(close) + up_to(2_000)).unwrap(),
+        low: price(open.min(close) - up_to(2_000)).unwrap(),
+        close: price(close).unwrap(),
+        volume: MarketNumber::parse(&format!("{}.{:08}", up_to(12), up_to(100_000_000))).unwrap(),
+    };
+    Bar::new(BarInterval::Minute, start, figures).unwrap()
+}
+
+// The largest answer of the API is a day of minutes, which ADR-0014 holds to 64 KB compressed.
+#[tokio::test]
+async fn a_whole_day_of_the_busiest_instrument_stays_under_64_kb_compressed() {
+    let bitcoin = bitcoin();
+    let fixture = Fixture::with(FakeInstruments::with([bitcoin.clone()]));
+    let (mut cents, mut state) = (8_825_050, 7);
+    let bars: Vec<_> = (0..1_440)
+        .rev()
+        .map(|back| InstrumentBar {
+            instrument: bitcoin.id,
+            bar: busy_minute(NOW - Duration::minutes(back), &mut cents, &mut state),
+        })
+        .collect();
+    fixture.markets.bars.save(&bars).await.unwrap();
+
+    let day = fixture
+        .chart(TOKEN, &bitcoin.id.to_string(), "?range=day")
+        .await;
+
+    assert_eq!(
+        (day.status, day.header("content-encoding")),
+        (200, Some("gzip"))
+    );
+    let compressed = day.bytes().len();
+    println!("a day of minutes is {compressed} bytes in gzip");
+    // Over 30 KB, so that the numbers are not ones that compress to nothing.
+    assert!((30_000..=64 * 1024).contains(&compressed), "{compressed}");
 }

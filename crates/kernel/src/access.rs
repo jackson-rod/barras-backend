@@ -77,11 +77,17 @@ pub enum AccessError {
     PlanRequired,
 }
 
+// The codes as constants too, for a module that answers one of its own and the routes that list it.
+impl AccessError {
+    pub const PERMISSION_DENIED: &'static str = "PERMISSION_DENIED";
+    pub const PLAN_REQUIRED: &'static str = "PLAN_REQUIRED";
+}
+
 impl AppError for AccessError {
     fn code(&self) -> &'static str {
         match self {
-            Self::PermissionDenied => "PERMISSION_DENIED",
-            Self::PlanRequired => "PLAN_REQUIRED",
+            Self::PermissionDenied => Self::PERMISSION_DENIED,
+            Self::PlanRequired => Self::PLAN_REQUIRED,
         }
     }
 

@@ -1,11 +1,12 @@
 //! `BarStore` on `barras.market_bars`. Each method is one statement. The bars are written in one
 //! upsert of arrays, keyed by instrument, interval and start. One upsert takes each key once, as
 //! the port says: one given twice makes Postgres refuse the statement, which answers as an outage.
-//! Every read is on the primary, since a run reads what the one before it wrote.
+//! The reads of `barras-ingest` are on the primary, since a run reads what the one before it wrote;
+//! a chart's, `series`, is on the read pool.
 
 use async_trait::async_trait;
-use barras_kernel::InstrumentId;
-use barras_markets::domain::bar::{Bar, BarError, BarFigures, InstrumentBar};
+use barras_kernel::{Currency, InstrumentId};
+use barras_markets::domain::bar::{Bar, BarError, BarFigures, BarSeries, InstrumentBar};
 use barras_markets::domain::bar_coverage::{FILLED, StoredBars};
 use barras_markets::domain::bar_interval::BarInterval;
 use barras_markets::domain::errors::MarketsError;
@@ -26,12 +27,14 @@ const TABLE: &str = "market_bars";
 #[derive(Debug, Clone)]
 pub struct MarketsBarRepository {
     primary: PgPool,
+    read: PgPool,
 }
 
 impl MarketsBarRepository {
     pub fn new(pools: &Pools) -> Self {
         Self {
             primary: pools.primary().clone(),
+            read: pools.read().clone(),
         }
     }
 }
@@ -156,6 +159,36 @@ impl BarStore for MarketsBarRepository {
         rows.into_iter().map(StoredCoverage::try_from).collect()
     }
 
+    async fn series(
+        &self,
+        instrument: InstrumentId,
+        interval: BarInterval,
+        after: OffsetDateTime,
+    ) -> Result<Option<BarSeries>, MarketsError> {
+        // An instrument with no bar in the range is one row, whose bar is null: no row at all is an
+        // id no instrument has.
+        let rows = sqlx::query_as!(
+            SeriesRow,
+            r#"SELECT instrument.id, instrument.currency,
+                      bar.starts_at AS "starts_at?", bar.open AS "open?", bar.high AS "high?",
+                      bar.low AS "low?", bar.close AS "close?", bar.volume AS "volume?"
+               FROM barras.instruments AS instrument
+               LEFT JOIN barras.market_bars AS bar
+                    ON bar.instrument_id = instrument.id
+                   AND bar.interval = $2
+                   AND bar.starts_at > $3
+               WHERE instrument.id = $1
+               ORDER BY bar.starts_at"#,
+            instrument.as_uuid(),
+            interval.code(),
+            after,
+        )
+        .fetch_all(&self.read)
+        .await
+        .map_err(database)?;
+        series(rows, interval)
+    }
+
     async fn instruments(&self) -> Result<Vec<InstrumentId>, MarketsError> {
         // The first bar of each of the catalog's few instruments, found in the key's order. DISTINCT
         // over the bars would read every one of them, and an EXISTS, which has no order, can too
@@ -226,6 +259,55 @@ impl TryFrom<CoverageRow> for StoredCoverage {
             },
         })
     }
+}
+
+/// What `series` reads: the instrument, and a bar of it, whose columns are null together when it
+/// has none.
+#[derive(Debug, Clone)]
+struct SeriesRow {
+    id: Uuid,
+    currency: String,
+    starts_at: Option<OffsetDateTime>,
+    open: Option<Decimal>,
+    high: Option<Decimal>,
+    low: Option<Decimal>,
+    close: Option<Decimal>,
+    volume: Option<Decimal>,
+}
+
+impl SeriesRow {
+    fn bar(self, interval: BarInterval) -> Option<BarRow> {
+        Some(BarRow {
+            instrument_id: self.id,
+            interval: interval.code().to_owned(),
+            starts_at: self.starts_at?,
+            open: self.open?,
+            high: self.high?,
+            low: self.low?,
+            close: self.close?,
+            volume: self.volume?,
+        })
+    }
+}
+
+/// The series the rows make; none when there is no row.
+fn series(rows: Vec<SeriesRow>, interval: BarInterval) -> Result<Option<BarSeries>, MarketsError> {
+    let Some(first) = rows.first() else {
+        return Ok(None);
+    };
+    let currency = Currency::new(&first.currency).map_err(|_| StoreError::Unreadable {
+        table: "instruments",
+    })?;
+    let bars = rows
+        .into_iter()
+        .filter_map(|row| row.bar(interval))
+        .map(|row| InstrumentBar::try_from(row).map(|given| given.bar))
+        .collect::<Result<_, _>>()?;
+    Ok(Some(BarSeries {
+        currency,
+        interval,
+        bars,
+    }))
 }
 
 /// The columns of many rows, as the upsert takes them.
@@ -355,6 +437,36 @@ mod tests {
             let mut row = row("1h");
             breaks(&mut row);
             let error = InstrumentBar::try_from(row).unwrap_err();
+            assert_eq!(error.code(), "MARKETS_UNAVAILABLE");
+        }
+    }
+
+    #[test]
+    fn a_series_keeps_its_bars_and_a_value_its_type_refuses_is_unreadable() {
+        let stored = SeriesRow {
+            id: Uuid::nil(),
+            currency: "USD".to_owned(),
+            starts_at: Some(OffsetDateTime::UNIX_EPOCH),
+            open: Some(Decimal::from(2)),
+            high: Some(Decimal::from(4)),
+            low: Some(Decimal::from(1)),
+            close: Some(Decimal::from(3)),
+            volume: Some(Decimal::new(5, 1)),
+        };
+        let held = series(vec![stored.clone()], BarInterval::Hour)
+            .unwrap()
+            .unwrap();
+        let its_bar = InstrumentBar::try_from(row("1h")).unwrap().bar;
+        assert_eq!((held.currency, held.bars), (Currency::USD, vec![its_bar]));
+
+        let broken: [fn(&mut SeriesRow); 2] = [
+            |row| row.currency = "dollar".to_owned(),
+            |row| row.close = Some(Decimal::ZERO),
+        ];
+        for breaks in broken {
+            let mut row = stored.clone();
+            breaks(&mut row);
+            let error = series(vec![row], BarInterval::Hour).unwrap_err();
             assert_eq!(error.code(), "MARKETS_UNAVAILABLE");
         }
     }

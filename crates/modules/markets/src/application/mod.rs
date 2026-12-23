@@ -2,6 +2,7 @@
 //! fields, so that the composition root builds it with a struct literal.
 
 mod bars_report;
+mod get_bars;
 mod get_instrument;
 mod get_market;
 mod keep_bars;
@@ -16,6 +17,7 @@ mod record_minute_bars;
 mod save_quotes;
 
 pub use bars_report::{BarsReport, FailedPair};
+pub use get_bars::{GetBars, GetBarsInput};
 pub use get_instrument::GetInstrument;
 pub use get_market::{GetMarket, GetMarketOutput};
 pub use keep_bars::KeepBars;
