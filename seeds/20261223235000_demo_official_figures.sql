@@ -9,8 +9,8 @@
 -- cut of, as Scotiabank Colpatria's, show until they are more than 30 days old (R10).
 -- A series with a month kept already gets none, and neither do the banks with a rate kept already,
 -- so that `just db-seed` can run again and an invented figure never lands among those of a source.
--- `indicators_oecd` reads the history since 2010 only for a series without months: before switching
--- `oecd` on, delete the rows of `barras.indicator_observations`.
+-- With `oecd` switched on, `indicators_oecd` reads the whole history each day, and its months take the
+-- place of the invented ones; one newer than the source's newest shows until the source has it.
 INSERT INTO barras.indicator_observations (series_code, period, value, fetched_at)
 SELECT demo.series_code,
        (date_trunc('month', now() AT TIME ZONE 'America/Bogota')

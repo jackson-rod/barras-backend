@@ -332,6 +332,9 @@ mod tests {
     #[tokio::test]
     async fn a_store_that_is_down_fails_either_run_by_its_own_code_and_keeps_why() {
         let fakes = Fakes::default();
+        for &series in Series::ALL {
+            fakes.series.answer(series, [published("2026-11", "6.62")]);
+        }
         fakes.observations.outage.set(true);
         fakes.bank_rates.outage.set(true);
         fakes.bank_source.answer(vec![PublishedRate {

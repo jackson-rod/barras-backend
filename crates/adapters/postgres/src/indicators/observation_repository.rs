@@ -23,8 +23,7 @@ const TABLE: &str = "indicator_observations";
 /// The value of each official figure, month by month.
 #[derive(Debug, Clone)]
 pub struct ObservationRepository {
-    /// For the writes, and for whether a series has a month, which follows the write of the run
-    /// before.
+    /// For the writes.
     primary: PgPool,
     /// For what the app reads.
     read: PgPool,
@@ -41,18 +40,6 @@ impl ObservationRepository {
 
 #[async_trait]
 impl ObservationStore for ObservationRepository {
-    async fn holds(&self, series: Series) -> Result<bool, IndicatorsError> {
-        sqlx::query_scalar!(
-            r#"SELECT EXISTS (
-                   SELECT FROM barras.indicator_observations WHERE series_code = $1
-               ) AS "holds!""#,
-            series.code(),
-        )
-        .fetch_one(&self.primary)
-        .await
-        .map_err(database)
-    }
-
     async fn upsert(
         &self,
         series: Series,

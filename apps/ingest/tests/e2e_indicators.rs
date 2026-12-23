@@ -111,7 +111,7 @@ async fn the_figures_are_kept_since_2010_then_corrected_though_the_other_series_
     assert!(kept.contains("inflation|2026-11-01|6.62"), "{kept}");
     assert!(kept.contains("unemployment|2026-10-01|8.39"), "{kept}");
 
-    // The next run asks for the last 24 months: a correction, and a series the source refuses.
+    // The next run asks for the whole history again: a correction, and a series the source refuses.
     let second = source(WRITTEN, "oecd/corrected_then_no_data.json").await;
     let job = fixture.official_figures(&second);
     let (run, lines) = logged(job.run(CancellationToken::new())).await;

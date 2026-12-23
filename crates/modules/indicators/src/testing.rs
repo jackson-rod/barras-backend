@@ -206,11 +206,6 @@ impl FakeObservations {
 
 #[async_trait]
 impl ObservationStore for FakeObservations {
-    async fn holds(&self, series: Series) -> Result<bool, IndicatorsError> {
-        self.outage.check()?;
-        Ok(!self.kept(series).is_empty())
-    }
-
     async fn upsert(
         &self,
         series: Series,

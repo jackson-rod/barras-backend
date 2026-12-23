@@ -11,9 +11,6 @@ use crate::domain::series::Series;
 /// The months of each series, one value a month. Every failure is `Unavailable`.
 #[async_trait]
 pub trait ObservationStore: Send + Sync {
-    /// Whether any month of the series is kept.
-    async fn holds(&self, series: Series) -> Result<bool, IndicatorsError>;
-
     /// Writes the months of the series in one step, each given once: one kept already takes the new
     /// value and `fetched_at`, since DANE revises.
     async fn upsert(

@@ -11,9 +11,6 @@ use crate::domain::period::Period;
 use crate::domain::series::Series;
 use crate::ports::{ObservationStore, SeriesSource};
 
-/// How many months before the run's a series is read again, since DANE revises.
-const MONTHS_BACK: u16 = 24;
-
 /// How many months were written, and those left out, in the order the source gave them.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StoredMonths {
@@ -21,8 +18,8 @@ pub struct StoredMonths {
     pub left_out: Vec<LeftOutMonth>,
 }
 
-/// Reads a series' last 24 months, or its months since January 2010 while none is kept, and writes
-/// them. Done twice, it changes nothing.
+/// Reads a series' months since January 2010 and writes them, so that a month DANE revised takes its
+/// new value and one an earlier answer lacked is kept (R3). Done twice, it changes nothing.
 pub struct StoreObservations {
     pub source: Arc<dyn SeriesSource>,
     pub observations: Arc<dyn ObservationStore>,
@@ -34,11 +31,7 @@ impl StoreObservations {
     pub async fn execute(&self, series: Series) -> Result<StoredMonths, IndicatorsError> {
         let now = self.clock.now();
         let this_month = Period::containing(bogota_date(now));
-        let from = if self.observations.holds(series).await? {
-            this_month.back(MONTHS_BACK)
-        } else {
-            Period::EARLIEST
-        };
+        let from = Period::EARLIEST;
         let mut observations = Vec::new();
         let mut left_out = Vec::new();
         for month in self.source.months(series, from).await? {
@@ -83,25 +76,28 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_first_run_reads_from_2010_and_the_next_24_months_back_from_bogotas_month() {
+    async fn every_run_reads_from_2010_so_that_the_next_mends_a_short_first_answer() {
         let fakes = fakes();
-        // The other series' months say nothing of this one's.
         fakes
-            .observations
-            .hold(Series::Unemployment, &[observation("2026-08", "9.36")]);
+            .store_observations()
+            .execute(Series::Inflation)
+            .await
+            .unwrap();
+        let whole = [published("2010-01", "2.1"), published("2026-09", "6.1")];
+        fakes.series.answer(Series::Inflation, whole);
 
-        for _ in 0..2 {
-            let stored = fakes.store_observations().execute(Series::Inflation).await;
-            assert_eq!(stored.unwrap().written, 1);
-        }
+        let stored = fakes.store_observations().execute(Series::Inflation).await;
 
+        assert_eq!(stored.unwrap().written, 2);
         assert_eq!(
-            fakes.series.asked(),
+            fakes.observations.kept(Series::Inflation),
             [
-                (Series::Inflation, Period::EARLIEST),
-                (Series::Inflation, period("2024-10")),
+                (observation("2026-09", "6.10"), NOW),
+                (observation("2010-01", "2.10"), NOW)
             ]
         );
+        let whole_history = (Series::Inflation, Period::EARLIEST);
+        assert_eq!(fakes.series.asked(), [whole_history; 2]);
     }
 
     #[tokio::test]
@@ -164,13 +160,12 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn without_its_store_it_asks_the_source_for_nothing() {
+    async fn without_its_store_it_is_unavailable() {
         let fakes = fakes();
         fakes.observations.outage.set(true);
 
         let stored = fakes.store_observations().execute(Series::Inflation).await;
 
         assert_unavailable(stored);
-        assert_eq!(fakes.series.asked(), []);
     }
 }

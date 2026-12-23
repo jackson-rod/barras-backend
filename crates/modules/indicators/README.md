@@ -66,9 +66,9 @@ store; the two that write write nothing when they fail.
 The others judge every day and month by the Bogotá day of the kernel's `Clock`, and hand the bound to
 the port:
 
-- `StoreObservations`: takes a series, reads it from its source, the last 24 months, or since January
-  2010 while the store holds none, and writes the months it can read. It answers how many months were
-  written, and those left out. Its caller runs it for each series, so that one that fails does not
+- `StoreObservations`: takes a series, reads it from its source, since January 2010 on every run, and
+  writes the months it can read, so that a month DANE revised, or one an earlier answer lacked, is
+  mended by the next run. It answers how many months were written, and those left out. Its caller runs it for each series, so that one that fails does not
   stop the other: that is the job `indicators_oecd`, daily at 08:00. A source of which no month is
   kept is `INDICATORS_FAILED`, whose cause counts what was left out by code.
 - `GetIndicators`: takes nothing, and answers each series' newest month and the calendar month
@@ -97,9 +97,9 @@ the figures the reads of each series given to `fail`.
   taking the new value, source and `fetched_at`, so a run done twice is harmless; `rate_on`, a
   currency's row of that exact day, or none; `in_force`, the rate in force of each currency on
   each day, in one statement, as `in_force::pick` gives it.
-- `ObservationStore`: `holds`, whether a series has any month; `upsert`, its months in one step, one
-  kept already taking its new value, since DANE revises; `latest`, the newest month of every series
-  with the calendar month before it, at once; `newest`, a series' months before one, the newest first.
+- `ObservationStore`: `upsert`, a series' months in one step, one kept already taking its new value,
+  since DANE revises; `latest`, the newest month of every series with the calendar month before it, at
+  once; `newest`, a series' months before one, the newest first.
 - `SeriesSource`: `months`, a series' months from one on, as published. The providers adapter's
   `OecdProvider` implements it on the OECD's SDMX service.
 - `BankRateStore`: `upsert`, rates in one step, one kept already taking its new value; `latest`, the
@@ -172,8 +172,8 @@ The migration `create_official_figures` makes the other three:
 - `barras.indicator_series`: the two series, by code, with their unit and the provider they are read
   from. The migration writes its rows, which no role of the binaries changes.
 - `barras.indicator_observations`: one row per series and month, its value and the time it was
-  fetched. `ObservationRepository` implements `ObservationStore` on it: the writes and `holds` on the
-  primary pool, the rest on the read pool.
+  fetched. `ObservationRepository` implements `ObservationStore` on it: the writes on the primary
+  pool, the rest on the read pool.
 - `barras.bank_rates`: one row per bank, product, cut and shortest term, with the longest term and
   the rate; savings have 0 and none for their term. `BankRateRepository` implements `BankRateStore`
   on it: the writes on the primary pool, `latest` on the read pool.

@@ -127,7 +127,6 @@ async fn the_migration_lists_every_series_of_the_module_and_no_other() {
 async fn a_run_done_twice_keeps_the_months_once_and_a_month_revised_takes_its_new_value() {
     let stored = Stored::start().await;
     let (runs, lists) = (&stored.written.0, &stored.read.0);
-    assert!(!runs.holds(Series::Inflation).await.unwrap());
     let months = [
         observation("2026-10", "6.30"),
         observation("2026-11", "-0.40"),
@@ -135,8 +134,6 @@ async fn a_run_done_twice_keeps_the_months_once_and_a_month_revised_takes_its_ne
     for _ in 0..2 {
         stored.months(Series::Inflation, &months).await;
     }
-    assert!(runs.holds(Series::Inflation).await.unwrap());
-    assert!(!runs.holds(Series::Unemployment).await.unwrap());
 
     let revised = observation("2026-10", "1000");
     let later = NOW + time::Duration::DAY;
@@ -340,8 +337,7 @@ async fn every_method_answers_unavailable_when_its_pool_is_out_of_reach_and_writ
     let months = [observation("2026-11", "6.62")];
     let rates = [rate(Institution::Nu, BankProduct::Savings, day, "9")];
 
-    let (holds, upsert, latest, newest) = tokio::join!(
-        figures.holds(Series::Inflation),
+    let (upsert, latest, newest) = tokio::join!(
         figures.upsert(Series::Inflation, &months, NOW),
         figures.latest(),
         figures.newest(Series::Inflation, None, 1),
@@ -350,7 +346,6 @@ async fn every_method_answers_unavailable_when_its_pool_is_out_of_reach_and_writ
         tokio::join!(banks.upsert(&rates), banks.latest(day), banks.prune(day));
 
     let codes = [
-        holds.unwrap_err().code(),
         upsert.unwrap_err().code(),
         latest.unwrap_err().code(),
         newest.unwrap_err().code(),
@@ -358,7 +353,7 @@ async fn every_method_answers_unavailable_when_its_pool_is_out_of_reach_and_writ
         read.unwrap_err().code(),
         pruned.unwrap_err().code(),
     ];
-    assert_eq!(codes, ["INDICATORS_UNAVAILABLE"; 7]);
+    assert_eq!(codes, ["INDICATORS_UNAVAILABLE"; 6]);
 
     // Without a row, no statement.
     figures.upsert(Series::Inflation, &[], NOW).await.unwrap();

@@ -108,10 +108,6 @@ impl Error for Unwired {}
 
 #[async_trait]
 impl ObservationStore for Unwired {
-    async fn holds(&self, _series: Series) -> Result<bool, IndicatorsError> {
-        Self::unavailable()
-    }
-
     async fn upsert(
         &self,
         _series: Series,
@@ -193,7 +189,6 @@ mod tests {
         let (months, rates, banks) = (ports.observations, ports.rates, ports.bank_rates);
 
         let answers = [
-            months.holds(Series::Inflation).await.err(),
             months.upsert(Series::Inflation, &[], now).await.err(),
             months.latest().await.err(),
             months.newest(Series::Inflation, None, 1).await.err(),
