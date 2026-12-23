@@ -22,6 +22,7 @@ Refinements of the spec. None changes the contract the owner approved.
 - **R10. The job has no switch,** as the spec's table says. Without quotes of the last 24 hours it leaves the list empty, so the seeds bring quotes with the trends.
 - **R11. A page's trend is read beside its quote,** by `MarketStore::one`, in the same statement, so an instrument's page costs no other read. A delisted instrument has none, though the last ranking may still hold it.
 - **R12. What is 24 hours old counts for nothing.** Every signal is over the last 24 hours, so a quote as old is not ranked: one in force, up to 7 days old, would rank a frozen price as if it had just moved. For the same reason a ranking as old is none, for the list, which answers as an empty one, and for the page: a job that stopped would leave its last ranking served for ever. One constant of the domain, `trend::current_after`, decides both, and the headlines', by the use cases' clock. So the seeds show their trends for a day. Found by the review of the branch.
+- **R13. A page tells no more of the ranking than the list.** Without `ALL_SUGGESTIONS`, the `trend` of an instrument ranked past the 8 first is `null`: else Lite would read the whole ranking, page by page, and ADR-0022 gives it the top 8. `null` does not say which of the two it is. `GetMarket` takes the entitlements, as `ListTrends` does.
 
 ## Contract
 
@@ -46,7 +47,7 @@ Refinements of the spec. None changes the contract the owner approved.
 - Lite gets the 8 first. Pro, with `ALL_SUGGESTIONS`, gets at most 50. `more` says whether others were scored. No parameter, no cursor.
 - An instrument delisted since the last run is left out.
 - `MARKETS_UNAVAILABLE` is the route's one code of its own.
-- `GET /api/v1/markets/{instrumentId}` gains `trend`: `{ rank, score, reasons, computedAt }`, or `null`.
+- `GET /api/v1/markets/{instrumentId}` gains `trend`: `{ rank, score, reasons, computedAt }`, or `null`, when it is unranked or ranked past what the plan shows.
 - `trend`'s data on the channel `trends` is `TrendsTop`: `{ computedAt, items: [{ instrumentId, symbol, score, rank }] }`, at most 8.
 
 ## Tasks

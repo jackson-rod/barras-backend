@@ -1131,3 +1131,21 @@ async fn lite_sees_the_8_first_trends_and_pro_50_each_told_whether_others_follow
         assert_eq!(list["data"]["more"], more, "{ranked}");
     }
 }
+
+#[tokio::test]
+async fn an_instrument_ranked_ninth_shows_its_trend_on_its_page_to_pro_alone() {
+    let coin = |index| sample(&format!("C{index}"), "Coin", InstrumentClass::Crypto);
+    let coins: Vec<Instrument> = (0..9).map(coin).collect();
+    let fixture = Fixture::with(FakeInstruments::with(coins.clone()));
+    rank(&fixture, &coins, &[]).await;
+
+    for (place, token, seen) in [
+        (8, TOKEN, json!(8)),
+        (9, TOKEN, json!(null)),
+        (9, PRO_TOKEN, json!(9)),
+    ] {
+        let page = format!("/api/v1/markets/{}", coins[place - 1].id);
+        let page = fixture.send("GET", token, &page).await.json();
+        assert_eq!(page["data"]["trend"]["rank"], seen, "{place}");
+    }
+}

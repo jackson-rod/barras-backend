@@ -1427,7 +1427,7 @@
             "oneOf": [
               {
                 "$ref": "#/components/schemas/InstrumentTrend",
-                "description": "Its place in the trends; `null` when it was not ranked in the last 24 hours, as one without a\nquote of them, or was delisted."
+                "description": "Its place in the trends; `null` when it was not ranked in the last 24 hours, as one without a\nquote of them, was delisted, or is ranked past the 8 first and the plan lacks\n`ALL_SUGGESTIONS`."
               },
               {
                 "type": "null"
@@ -3889,7 +3889,7 @@
                 "oneOf": [
                   {
                     "$ref": "#/components/schemas/InstrumentTrend",
-                    "description": "Its place in the trends; `null` when it was not ranked in the last 24 hours, as one without a\nquote of them, or was delisted."
+                    "description": "Its place in the trends; `null` when it was not ranked in the last 24 hours, as one without a\nquote of them, was delisted, or is ranked past the 8 first and the plan lacks\n`ALL_SUGGESTIONS`."
                   },
                   {
                     "type": "null"
@@ -7542,7 +7542,7 @@
     },
     "/api/v1/markets/{instrumentId}": {
       "get": {
-        "description": "The instrument, its latest quote, its place in the trends and its 3 newest headlines, with whom\nthey are owed to, and whether the person starred it. A delisted instrument keeps its page, with `delistedAt`.",
+        "description": "The instrument, its latest quote, its place in the trends and its 3 newest headlines, with whom\nthey are owed to, and whether the person starred it. A delisted instrument keeps its page, with\n`delistedAt`. `trend` is `null` when the instrument is not ranked, or is ranked past what the\nplan shows of the trends: the 8 first, and with the feature `ALL_SUGGESTIONS` every one.",
         "operationId": "get_market",
         "parameters": [
           {

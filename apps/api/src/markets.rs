@@ -375,7 +375,8 @@ mod tests {
         let markets = use_cases.list_markets.execute(every).await;
         let popular = use_cases.list_popular.execute().await;
         let (user, instrument) = (UserId::generate(), InstrumentId::generate());
-        let market = use_cases.get_market.execute(user, instrument).await;
+        let (get_market, lite) = (&use_cases.get_market, Entitlements::lite());
+        let market = get_market.execute(user, instrument, lite).await;
         let favorites = use_cases.list_favorites.execute(user).await;
         let starred = use_cases.star_instrument.execute(user, instrument).await;
         let unstarred = use_cases.unstar_instrument.execute(user, instrument).await;

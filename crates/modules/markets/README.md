@@ -17,8 +17,8 @@ their bodies and answers. Each handler calls one use case. Every route is
 signed in: each names `markets:read` of the kernel's catalog, or `markets:write`, and sits behind the bearer guard, which
 answers 401 `UNAUTHENTICATED` or `TOKEN_EXPIRED` unless the token is accepted, then 403
 `PERMISSION_DENIED` unless the token's role grants the permission. None needs a plan
-feature to be reached; the bars judge the plan by the range, and the trends show more or less of the
-list by it.
+feature to be reached; the bars judge the plan by the range, and the trends, with
+the `trend` of a page, show more or less of the ranking by it.
 
 | Route | Access | Use case | Error codes |
 | --- | --- | --- | --- |
@@ -48,8 +48,8 @@ person starred it, `headlines`, its 3 newest, and `sources`: whom its prices and
 owed to, which the composition root takes from the providers. A headline is its `title`, `link`,
 `publishedAt`, `section` or `null`, and `source`, the name `sources` gives it; the source is credited
 only when the page shows one (BAR-37 plan R7). Its `trend` is `{ rank, score, reasons, computedAt }`,
-or `null` when the last ranking lacks the instrument or is 24 hours old, or it was delisted since
-(BAR-38 plan R11, R12).
+or `null` when the last ranking lacks the instrument or is 24 hours old, it was delisted since, or
+it is ranked past the 8 first and the plan lacks `ALL_SUGGESTIONS` (BAR-38 plan R11 to R13).
 
 The bars take `range`, required: `day`, 1 minute each; `week` and `month`, 1 hour; `year`, 1 day.
 They answer the `currency`, the `interval` and every bar of the range at once, with no cursor.
@@ -81,7 +81,8 @@ publisher is `MARKETS_UNAVAILABLE`, and every failure of the source `MARKET_SOUR
   force. The volumes are compared as they stand, since every listed crypto is priced in dollars, which
   a test of the migrated catalog holds (BAR-36 plan R2).
 - `GetMarket`: one instrument, listed or delisted, with its latest quote, its trend, none when the
-  last ranking lacks it or is 24 hours old, or it was delisted, whether the person starred
+  last ranking lacks it or is 24 hours old, it was delisted, or its rank is past
+  what the plan shows, whether the person starred
   it, its newest headlines, and the attributions of what it shows. The headlines are read beside the
   rest, and a read of them that fails is `MARKETS_UNAVAILABLE`; an unknown id is not found all the same.
 - `GetBars`: the bars of an instrument, listed or delisted, over a range back from now, in its

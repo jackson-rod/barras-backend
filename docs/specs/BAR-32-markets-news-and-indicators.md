@@ -310,6 +310,7 @@ The design's plans table (design §4, lines 111-123), as this spec reads it:
 
 - A limit is decided per route by the token's entitlements as the bearer guard read them, which the guard verified and `SignedIn` hands over (`crates/kernel/src/auth.rs:62`), judged with `Entitlements::allows` (`crates/kernel/src/entitlements.rs:103`) at the use case's clock. No route reads the database to decide a plan (ADR-0010).
 - A route that cuts the list answers 200 with `more: true` and never names the plan; the app words the upsell. Only a request for what the plan lacks, a bar range, a news cursor or a series' cursor, answers 403 `PLAN_REQUIRED` (`crates/kernel/src/access.rs:68`), which those three routes list among their codes, since their access names no feature: Lite reaches the route.
+- 2026-12-23: two limits this section did not say. The `trend` of an instrument's page follows the list's: on Lite it is `null` for one ranked past the 8 first ([BAR-38 plan](../plans/BAR-38-trends.md) R13). And `GET /api/v1/news` with `instrumentId` gives Lite the 8 newest headlines of that instrument, with `more`, as BAR-37 built it.
 
 ### 3.18 Permissions
 

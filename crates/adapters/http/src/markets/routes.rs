@@ -234,7 +234,9 @@ async fn list_trends(State(use_cases): UseCases, Bearer(principal): Bearer) -> A
 /// An instrument's page.
 ///
 /// The instrument, its latest quote, its place in the trends and its 3 newest headlines, with whom
-/// they are owed to, and whether the person starred it. A delisted instrument keeps its page, with `delistedAt`.
+/// they are owed to, and whether the person starred it. A delisted instrument keeps its page, with
+/// `delistedAt`. `trend` is `null` when the instrument is not ranked, or is ranked past what the
+/// plan shows of the trends: the 8 first, and with the feature `ALL_SUGGESTIONS` every one.
 #[utoipa::path(
     get,
     path = "/markets/{instrumentId}",
@@ -253,7 +255,11 @@ async fn get_market(
 ) -> ApiResult<MarketPage> {
     let market = use_cases
         .get_market
-        .execute(principal.user_id, InstrumentId::from_uuid(id))
+        .execute(
+            principal.user_id,
+            InstrumentId::from_uuid(id),
+            principal.entitlements,
+        )
         .await?;
     Ok(ApiSuccess::ok("Market read", market.into()))
 }
