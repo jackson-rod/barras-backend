@@ -94,6 +94,10 @@ pub(crate) enum Kind {
     NotAnExactDecimal,
     /// A body that ends before the document does.
     CutShort,
+    /// A body that is not XML, from this byte, or that names there an entity XML does not define.
+    NotXml { byte: u64 },
+    /// XML, but not an RSS feed: it has no channel.
+    NotAFeed,
     /// An SMTP session that ended before the server took the message, with no reply to say why:
     /// no connection, no TLS, no STARTTLS where it is required, or the connection lost.
     SessionEnded,
@@ -144,6 +148,10 @@ impl fmt::Display for Cause {
                 "the body is not the document expected: a value asked for is not an exact decimal",
             ),
             Kind::CutShort => f.write_str("the body ends before the document does"),
+            Kind::NotXml { byte } => write!(f, "the body is not XML, from byte {byte}"),
+            Kind::NotAFeed => {
+                f.write_str("the body is not the document expected: it is no RSS feed")
+            }
             Kind::BodyNotJson => f.write_str("the request's body could not be written as JSON"),
             Kind::ResultsMiscounted => f.write_str(
                 "the body is not the document expected: its results do not count the messages sent",
@@ -378,6 +386,8 @@ mod tests {
             Kind::NotTheDocument { line: 3, column: 4 },
             Kind::NotAnExactDecimal,
             Kind::CutShort,
+            Kind::NotXml { byte: 5 },
+            Kind::NotAFeed,
             Kind::BodyNotJson,
             Kind::ResultsMiscounted,
         ]
@@ -396,6 +406,8 @@ mod tests {
                 "the body is not the document expected, from line 3, column 4",
                 "the body is not the document expected: a value asked for is not an exact decimal",
                 "the body ends before the document does",
+                "the body is not XML, from byte 5",
+                "the body is not the document expected: it is no RSS feed",
                 "the request's body could not be written as JSON",
                 "the body is not the document expected: its results do not count the messages sent",
             ]

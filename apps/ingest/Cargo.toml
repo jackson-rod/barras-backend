@@ -29,6 +29,8 @@ barras-identity.workspace = true
 barras-indicators.workspace = true
 # The use cases of the quotes and the bars, which the feed and their jobs call, and their ports.
 barras-markets.workspace = true
+# The use case that keeps the headlines, which their job calls, and its port of the aliases.
+barras-news.workspace = true
 # The use cases that delete the push tokens of the sessions ended, which its job calls, and that
 # send a notification, which `notify` calls.
 barras-settings.workspace = true
@@ -61,6 +63,8 @@ barras-identity = { workspace = true, features = ["testing"] }
 barras-kernel = { workspace = true, features = ["testing"] }
 # Markets' fakes and samples; `testing` is on only here.
 barras-markets = { workspace = true, features = ["testing"] }
+# News' fakes and samples; `testing` is on only here.
+barras-news = { workspace = true, features = ["testing"] }
 barras-testkit.workspace = true
 # The runtime a process test runs `fetch` on, the tests that start a container on theirs, the
 # channels a test's job reports on, and the limits a test waits within; `test-util` pauses the

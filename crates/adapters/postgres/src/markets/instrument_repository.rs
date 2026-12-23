@@ -1,4 +1,4 @@
-//! `InstrumentStore` on `barras.instruments`. Each method is one statement on the read pool. A
+//! `InstrumentStore` on `barras.instruments` and `barras.instrument_aliases`. Each method is one statement on the read pool. A
 //! page is read one instrument past its limit, so that `page_of` knows whether another follows;
 //! it starts after the `(name, id)` of the instrument `after` names, read in the same statement
 //! among every instrument, a delisted one included, since a page may end on an instrument that is
@@ -7,6 +7,7 @@
 use async_trait::async_trait;
 use barras_kernel::fixed_code::{self, FixedCode};
 use barras_kernel::{Currency, InstrumentId, Page, PageLimit};
+use barras_markets::domain::alias::{Alias, InstrumentAlias};
 use barras_markets::domain::errors::MarketsError;
 use barras_markets::domain::instrument::{self, Instrument, InstrumentFilter, SourcedInstrument};
 use barras_markets::domain::instrument_class::InstrumentClass;
@@ -19,8 +20,9 @@ use uuid::Uuid;
 use super::{StoreError, database};
 use crate::Pools;
 
-/// The table the repository reads, as its unreadable rows name it.
+/// The tables the repository reads, as their unreadable rows name them.
 const TABLE: &str = "instruments";
+const ALIASES: &str = "instrument_aliases";
 
 /// The catalog of instruments, which only the migrations write.
 #[derive(Debug, Clone)]
@@ -107,6 +109,22 @@ impl InstrumentStore for MarketsInstrumentRepository {
         .map_err(database)?;
         rows.into_iter().map(SourcedInstrument::try_from).collect()
     }
+
+    async fn aliases(&self) -> Result<Vec<InstrumentAlias>, MarketsError> {
+        // By bytes, as the port says, whatever the database's collation.
+        let rows = sqlx::query_as!(
+            AliasRow,
+            r#"SELECT names.instrument_id, names.alias
+               FROM barras.instrument_aliases AS names
+               JOIN barras.instruments AS named ON named.id = names.instrument_id
+               WHERE named.delisted_at IS NULL
+               ORDER BY names.instrument_id, names.alias COLLATE "C""#,
+        )
+        .fetch_all(&self.read)
+        .await
+        .map_err(database)?;
+        rows.into_iter().map(InstrumentAlias::try_from).collect()
+    }
 }
 
 fn unreadable() -> StoreError {
@@ -143,6 +161,33 @@ impl TryFrom<SourcedRow> for SourcedInstrument {
             symbol: Symbol::new(&row.symbol).map_err(|_| unreadable())?,
             currency: Currency::new(&row.currency).map_err(|_| unreadable())?,
             pair: row.source_symbol,
+        })
+    }
+}
+
+/// A row of `barras.instrument_aliases`.
+#[derive(Debug, Clone, PartialEq)]
+struct AliasRow {
+    instrument_id: Uuid,
+    alias: String,
+}
+
+impl From<InstrumentAlias> for AliasRow {
+    fn from(named: InstrumentAlias) -> Self {
+        Self {
+            instrument_id: named.instrument.as_uuid(),
+            alias: named.alias.as_str().to_owned(),
+        }
+    }
+}
+
+impl TryFrom<AliasRow> for InstrumentAlias {
+    type Error = MarketsError;
+
+    fn try_from(row: AliasRow) -> Result<Self, Self::Error> {
+        Ok(Self {
+            instrument: InstrumentId::from_uuid(row.instrument_id),
+            alias: Alias::new(&row.alias).map_err(|_| StoreError::Unreadable { table: ALIASES })?,
         })
     }
 }
@@ -255,6 +300,29 @@ mod tests {
             let error = SourcedInstrument::try_from(row).unwrap_err();
             assert_eq!(error.code(), "MARKETS_UNAVAILABLE");
         }
+    }
+
+    #[test]
+    fn an_alias_round_trips_through_its_row_and_one_refused_is_unreadable() {
+        let row = AliasRow {
+            instrument_id: Uuid::from_u128(0x01a2_95e5_e000_7000_8000_0000_000a_0121),
+            alias: "grupo exito".to_owned(),
+        };
+        let named = InstrumentAlias::try_from(row.clone()).unwrap();
+        assert_eq!(named.alias.as_str(), "grupo exito");
+        assert_eq!(AliasRow::from(named), row);
+
+        let broken = AliasRow {
+            alias: "Éxito".to_owned(),
+            ..row
+        };
+        let error = InstrumentAlias::try_from(broken).unwrap_err();
+        assert_eq!(error.code(), "MARKETS_UNAVAILABLE");
+        let cause = std::error::Error::source(&error).map(ToString::to_string);
+        assert_eq!(
+            cause.as_deref(),
+            Some("a row of barras.instrument_aliases cannot be read")
+        );
     }
 
     #[test]

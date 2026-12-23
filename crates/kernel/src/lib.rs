@@ -5,6 +5,7 @@ use workspace_hack as _;
 
 mod access;
 mod auth;
+mod both;
 mod clock;
 pub mod currencies;
 mod currency;
@@ -24,6 +25,7 @@ pub use access::{AccessError, Permission, authorize};
 #[cfg(any(test, feature = "testing"))]
 pub use auth::FixedTokens;
 pub use auth::{AccessTokenVerifier, AuthError, Principal, RefuseEveryToken, Role};
+pub use both::both;
 #[cfg(any(test, feature = "testing"))]
 pub use clock::FixedClock;
 pub use clock::{BOGOTA, Clock, SystemClock, bogota_date, bogota_midnight};

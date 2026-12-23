@@ -13,6 +13,7 @@ mod health;
 mod http_metrics;
 mod identity;
 mod markets;
+mod news;
 mod path_ids;
 mod realtime;
 mod request_log;

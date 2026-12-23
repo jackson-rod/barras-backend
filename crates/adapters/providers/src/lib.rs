@@ -27,8 +27,9 @@
 //!   ([`StreamSettings`]). Each connection counts once in the metrics, and connecting again is the
 //!   caller's.
 //! - Each provider declares the [`Attribution`] its source requires. Those of the rates,
-//!   [`TRM_ATTRIBUTION`] and [`USD_PAIRS_ATTRIBUTION`], are read without a provider too, by the app
-//!   that shows the figures and fetches no rate.
+//!   [`TRM_ATTRIBUTION`] and [`USD_PAIRS_ATTRIBUTION`], and the headlines',
+//!   [`EL_ESPECTADOR_ATTRIBUTION`], are read without a provider too, by the app that shows them and
+//!   fetches none.
 //! - The metrics live in the registry the composition root hands in ([`ProviderMetrics`]):
 //!   `provider_requests_total`, by provider and outcome, and `provider_request_seconds`, by
 //!   provider. Each attempt counts as a request.
@@ -51,6 +52,9 @@
 //!   the document of ExchangeRate-API at its [`SourceUrl`]: [`UsdRates`], the document's time and
 //!   the units per dollar of each currency asked for that it carries, each read from its text into
 //!   a decimal, never through a float.
+//! - [`ElEspectadorProvider`] is news' `HeadlineSource`, as the provider `el_espectador`: it reads the
+//!   RSS feed of El Espectador at its [`SourceUrl`], in XML, a body of at most 2 MiB, and keeps the
+//!   title, the link and the date of each item, never the text of an article (ADR-0021).
 //! - [`BitstampRest`] reads the prices of crypto from Bitstamp's REST API at its [`SourceUrl`], as
 //!   the provider `bitstamp_rest`: the ticker, a [`BitstampTicker`] for every pair, and a pair's
 //!   bars by the page, [`BitstampBars`], of which a 404 is an answer, the pair unknown. Its
@@ -72,6 +76,7 @@ mod attribution;
 mod bearer;
 mod bitstamp;
 mod client;
+mod el_espectador;
 mod error;
 mod expo_push;
 mod key_sets;
@@ -93,6 +98,7 @@ pub use bitstamp::{
     BitstampStep, BitstampStream, BitstampTicker, BitstampTickers, BitstampTrade, BitstampTrades,
 };
 pub use client::{BuildError, ClientSettings, NotAUserAgent, ProviderClient, UserAgent};
+pub use el_espectador::{ATTRIBUTION as EL_ESPECTADOR_ATTRIBUTION, ElEspectadorProvider};
 pub use error::{Cause, ProviderError};
 pub use expo_push::ExpoPushSender;
 pub use key_sets::{JsonWebKey, KeySetSource, PublishedKeys};

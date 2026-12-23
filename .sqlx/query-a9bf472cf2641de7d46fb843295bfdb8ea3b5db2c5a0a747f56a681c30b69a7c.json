@@ -1,0 +1,31 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH stored AS (\n                   INSERT INTO barras.headlines\n                       (id, source, title, link, section, published_at, fetched_at)\n                   SELECT given.id, given.source, given.title, given.link, given.section,\n                          given.published_at, $7\n                   FROM UNNEST($1::uuid[], $2::text[], $3::text[], $4::text[], $5::text[],\n                               $6::timestamptz[]) WITH ORDINALITY\n                        AS given (id, source, title, link, section, published_at, place)\n                   ORDER BY given.link, given.place\n                   ON CONFLICT (link) DO NOTHING\n                   RETURNING id\n               ), tagged AS (\n                   INSERT INTO barras.headline_instruments (headline_id, instrument_id)\n                   SELECT tag.headline_id, tag.instrument_id\n                   FROM UNNEST($8::uuid[], $9::uuid[]) AS tag (headline_id, instrument_id)\n                   JOIN stored ON stored.id = tag.headline_id\n               )\n               SELECT count(*) AS \"stored!\" FROM stored",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "stored!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "UuidArray",
+        "TextArray",
+        "TextArray",
+        "TextArray",
+        "TextArray",
+        "TimestamptzArray",
+        "Timestamptz",
+        "UuidArray",
+        "UuidArray"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "a9bf472cf2641de7d46fb843295bfdb8ea3b5db2c5a0a747f56a681c30b69a7c"
+}

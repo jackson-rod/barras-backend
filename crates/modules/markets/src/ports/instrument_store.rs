@@ -3,6 +3,7 @@
 use async_trait::async_trait;
 use barras_kernel::{InstrumentId, Page, PageLimit};
 
+use crate::domain::alias::InstrumentAlias;
 use crate::domain::errors::MarketsError;
 use crate::domain::instrument::{Instrument, InstrumentFilter, SourcedInstrument};
 
@@ -32,4 +33,8 @@ pub trait InstrumentStore: Send + Sync {
 
     /// The listed instruments the source prices, by symbol, in the order of its bytes.
     async fn sourced(&self, source: &str) -> Result<Vec<SourcedInstrument>, MarketsError>;
+
+    /// Every alias of every listed instrument, by the instrument's id, then by the alias, in the
+    /// order of its bytes.
+    async fn aliases(&self) -> Result<Vec<InstrumentAlias>, MarketsError>;
 }

@@ -44,7 +44,7 @@ use barras_adapter_crypto::{AccessTokenKeys, AccessTokens};
 use barras_adapter_http::bind;
 use barras_adapter_http::testing::{HttpClient, TestRequest, TestResponse, fetch};
 use barras_adapter_postgres::{DatabaseUrl, Pools, migrate};
-use barras_api::{CapitalPorts, Dependencies, MarketsPorts, build_app, serve};
+use barras_api::{CapitalPorts, Dependencies, MarketsPorts, NewsPorts, build_app, serve};
 use barras_bootstrap::{
     AppEnv, LogLevel, ShutdownSignal, build_runtime, init_logging, install_panic_hook,
     report_failure, report_usage, with_sources,
@@ -151,7 +151,8 @@ async fn serve_node(database_url: &str, keys: &str) -> Result<(), String> {
     install_panic_hook();
     let url = DatabaseUrl::parse(database_url).map_err(whole)?;
     let pools = Pools::new("barras-api", &url, &url, POOL_SIZE);
-    let markets = MarketsPorts::wire(&pools, Arc::new(SystemClock));
+    let news = NewsPorts::wire(&pools, Arc::new(SystemClock));
+    let markets = MarketsPorts::wire(&pools, Arc::new(SystemClock), &news);
     let dependencies = Dependencies {
         verifier: Arc::new(tokens_of(keys)?),
         capital: CapitalPorts::wire(&pools, Arc::new(SystemClock), &markets),

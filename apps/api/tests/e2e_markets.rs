@@ -11,7 +11,7 @@ use std::sync::Arc;
 
 use barras_adapter_http::testing::{TestClient, TestRequest, TestResponse};
 use barras_adapter_postgres::{DatabaseUrl, Pools, migrate};
-use barras_api::{Dependencies, MarketsPorts, build_app};
+use barras_api::{Dependencies, MarketsPorts, NewsPorts, build_app};
 use barras_kernel::{
     Entitlements, FixedTokens, Plan, Principal, Role, SessionId, SystemClock, UserId,
 };
@@ -76,8 +76,9 @@ impl Catalog {
         let url = DatabaseUrl::parse(postgres.url()).unwrap();
         migrate(&url).await.unwrap();
         let pools = Pools::new("barras-api", &url, &url, NonZeroU32::new(4).unwrap());
+        let news = NewsPorts::wire(&pools, Arc::new(SystemClock));
         let client = app(Dependencies {
-            markets: MarketsPorts::wire(&pools, Arc::new(SystemClock)),
+            markets: MarketsPorts::wire(&pools, Arc::new(SystemClock), &news),
             ..Dependencies::offline().unwrap()
         });
         Self { client, postgres }

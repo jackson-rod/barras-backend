@@ -1,26 +1,30 @@
-//! `GetMarket`: an instrument's page (BAR-32 spec §3.8; BAR-36 plan R3).
+//! `GetMarket`: an instrument's page (BAR-32 spec §3.8; BAR-36 plan R3; BAR-37 plan R7).
 
 use std::sync::Arc;
 
-use barras_kernel::{InstrumentId, UserId};
+use barras_kernel::{InstrumentId, UserId, both};
 
 use crate::domain::errors::MarketsError;
+use crate::domain::market_headline::{MarketHeadline, credit};
 use crate::domain::market_listing::{Attribution, QuotedInstrument, SourceAttributions};
-use crate::ports::{FavoriteStore, MarketStore};
+use crate::ports::{FavoriteStore, LatestHeadlines, MarketStore};
 
-/// The instrument with an id, delisted or not, its quote, in force or not, and whether the person
-/// starred it.
+/// The instrument with an id, delisted or not, its quote, in force or not, whether the person
+/// starred it, and its newest headlines.
 pub struct GetMarket {
     pub markets: Arc<dyn MarketStore>,
     pub favorites: Arc<dyn FavoriteStore>,
+    pub headlines: Arc<dyn LatestHeadlines>,
     pub attributions: SourceAttributions,
 }
 
-/// An instrument's page, and whom what it shows is owed to: nobody, when no source prices it.
+/// An instrument's page, and whom what it shows is owed to: the source that
+/// prices it, and that of its headlines when it has one; nobody without either.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GetMarketOutput {
     pub market: QuotedInstrument,
     pub favorite: bool,
+    pub headlines: Vec<MarketHeadline>,
     pub attributions: Vec<Attribution>,
 }
 
@@ -30,16 +34,22 @@ impl GetMarket {
         user: UserId,
         id: InstrumentId,
     ) -> Result<GetMarketOutput, MarketsError> {
-        let market = self
-            .markets
-            .one(id)
-            .await?
-            .ok_or(MarketsError::InstrumentNotFound)?;
-        let favorite = self.favorites.is_starred(user, id).await?;
-        let attributions = self.attributions.of(market.source.as_deref());
+        let market = async {
+            let market = self.markets.one(id).await?;
+            let market = market.ok_or(MarketsError::InstrumentNotFound)?;
+            let favorite = self.favorites.is_starred(user, id).await?;
+            Ok::<_, MarketsError>((market, favorite))
+        };
+        // Neither needs the other's answer, so the page waits only for the slower.
+        let (market, headlines) = both(market, self.headlines.of(id)).await;
+        // The market's first, so that an id of none is not found whatever the headlines answer.
+        let ((market, favorite), headlines) = (market?, headlines?);
+        let mut attributions = self.attributions.of(market.source.as_deref());
+        credit(&mut attributions, &headlines);
         Ok(GetMarketOutput {
             market,
             favorite,
+            headlines,
             attributions,
         })
     }
@@ -54,8 +64,8 @@ mod tests {
     use crate::domain::instrument_class::InstrumentClass::{Crypto, Stocks};
     use crate::ports::QuoteStore;
     use crate::testing::{
-        FAKE_DELISTED_AT, FAKE_SOURCE, FakeFavorites, FakeInstruments, FakeMarkets, sample,
-        sample_quote,
+        FAKE_DELISTED_AT, FAKE_SOURCE, FakeFavorites, FakeInstruments, FakeLatestHeadlines,
+        FakeMarkets, sample, sample_headline, sample_quote,
     };
 
     const OWED: Attribution = Attribution {
@@ -77,6 +87,7 @@ mod tests {
         GetMarket {
             markets: Arc::new(markets),
             favorites,
+            headlines: Arc::new(FakeLatestHeadlines::default()),
             attributions: SourceAttributions(vec![("another", another), (FAKE_SOURCE, OWED)]),
         }
     }
@@ -149,5 +160,34 @@ mod tests {
         favorites.outage.set(true);
         let result = use_case.execute(user, bitcoin.id).await;
         assert_code(result, MarketsError::UNAVAILABLE);
+    }
+
+    #[tokio::test]
+    async fn a_page_has_its_newest_headlines_and_credits_their_source_when_it_has_one() {
+        let bitcoin = sample("BTC-USD", "Bitcoin", Crypto);
+        let stock = sample("ECOPETROL", "Ecopetrol", Stocks);
+        let catalog = FakeInstruments::with([bitcoin.clone(), stock.clone()]);
+        let headlines = Arc::new(FakeLatestHeadlines::default());
+        let of = |minutes| sample_headline("Titular", minutes);
+        headlines.publish(bitcoin.id, vec![of(1), of(4), of(3), of(2)]);
+        headlines.publish(stock.id, vec![of(5)]);
+        let use_case = GetMarket {
+            headlines: headlines.clone(),
+            ..page_on(FakeMarkets::of(catalog))
+        };
+        let user = UserId::generate();
+
+        let page = use_case.execute(user, bitcoin.id).await.unwrap();
+        assert_eq!(page.headlines, [of(4), of(3), of(2)]);
+        assert_eq!(page.attributions, [OWED, of(1).attribution]);
+        let page = use_case.execute(user, stock.id).await.unwrap();
+        assert_eq!(page.attributions, [of(5).attribution]);
+
+        // No page says it has no headlines when it could not look (BAR-37 plan R7).
+        headlines.outage.set(true);
+        let result = use_case.execute(user, bitcoin.id).await;
+        assert_code(result, MarketsError::UNAVAILABLE);
+        let unknown = use_case.execute(user, InstrumentId::generate()).await;
+        assert_code(unknown, MarketsError::INSTRUMENT_NOT_FOUND);
     }
 }

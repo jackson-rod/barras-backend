@@ -1,8 +1,9 @@
 //! The fakes of the module's ports, in memory, for its own tests and for the tests of the crates
 //! that wire it. Each keeps to its port's contract as its adapter does.
-#![allow(clippy::expect_used)] // test support: a sample's symbol is a value of the test, which must be one
+#![allow(clippy::expect_used)] // test support: a sample's symbol or alias is a value of the test, which must be one
 
 mod favorites;
+mod headlines;
 mod market_data;
 mod markets;
 
@@ -13,6 +14,7 @@ use barras_kernel::{Currency, InstrumentId, Page, PageLimit};
 use thiserror::Error;
 use time::OffsetDateTime;
 
+use crate::domain::alias::{Alias, InstrumentAlias};
 use crate::domain::errors::MarketsError;
 use crate::domain::instrument::{self, Instrument, InstrumentFilter, SourcedInstrument};
 use crate::domain::instrument_class::InstrumentClass;
@@ -21,6 +23,7 @@ use crate::domain::symbol::Symbol;
 use crate::ports::InstrumentStore;
 
 pub use favorites::FakeFavorites;
+pub use headlines::{FakeLatestHeadlines, sample_headline};
 pub use market_data::{
     FakeBars, FakePair, FakeQuotePublisher, FakeQuotes, FakeSource, sample_bar, sample_quote,
 };
@@ -62,6 +65,7 @@ struct Entry {
 #[derive(Debug, Default)]
 pub struct FakeInstruments {
     entries: Vec<Entry>,
+    aliases: Vec<InstrumentAlias>,
     pub outage: Outage,
 }
 
@@ -75,6 +79,12 @@ impl FakeInstruments {
     /// after one.
     pub fn and_delisted(self, delisted: impl IntoIterator<Item = Instrument>) -> Self {
         self.holding(delisted, Some(FAKE_DELISTED_AT))
+    }
+
+    /// The catalog with these aliases too, each of an instrument it holds.
+    pub fn and_aliases(mut self, aliases: impl IntoIterator<Item = InstrumentAlias>) -> Self {
+        self.aliases.extend(aliases);
+        self
     }
 
     fn holding(
@@ -178,6 +188,22 @@ impl InstrumentStore for FakeInstruments {
         sourced.sort_by(|one, other| one.symbol.as_str().cmp(other.symbol.as_str()));
         Ok(sourced)
     }
+
+    async fn aliases(&self) -> Result<Vec<InstrumentAlias>, MarketsError> {
+        self.outage.check()?;
+        let of_a_listed_one = |one: &&InstrumentAlias| self.lists(one.instrument);
+        let mut aliases: Vec<_> = self
+            .aliases
+            .iter()
+            .filter(of_a_listed_one)
+            .cloned()
+            .collect();
+        aliases.sort_by(|one, other| {
+            let by_instrument = one.instrument.cmp(&other.instrument);
+            by_instrument.then_with(|| one.alias.as_str().cmp(other.alias.as_str()))
+        });
+        Ok(aliases)
+    }
 }
 
 /// When every delisted instrument of a fake catalog was delisted.
@@ -198,6 +224,14 @@ pub fn sourced(instrument: &Instrument) -> SourcedInstrument {
             .as_str()
             .replace('-', "")
             .to_ascii_lowercase(),
+    }
+}
+
+/// A name of the instrument.
+pub fn alias(instrument: &Instrument, text: &str) -> InstrumentAlias {
+    InstrumentAlias {
+        instrument: instrument.id,
+        alias: Alias::new(text).expect("a sample's alias is an alias"),
     }
 }
 

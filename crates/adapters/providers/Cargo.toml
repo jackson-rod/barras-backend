@@ -17,6 +17,8 @@ async-trait.workspace = true
 barras-indicators.workspace = true
 # The currencies of the dollar's pairs.
 barras-kernel.workspace = true
+# The news feed's adapter: news' `HeadlineSource` and the items it answers.
+barras-news.workspace = true
 # The push service's adapter: settings' `PushSender`, its messages and their deliveries.
 barras-settings.workspace = true
 # The stream's socket is a `Sink` and a `Stream`.
@@ -29,6 +31,8 @@ lettre.workspace = true
 percent-encoding.workspace = true
 # The template's metrics, in the registry the composition root hands in.
 prometheus.workspace = true
+# The news feed, in XML, read as a stream so that an article's text is never kept.
+quick-xml.workspace = true
 # The HTTP client of every provider.
 reqwest.workspace = true
 # The rates, read exactly from the text of their documents, never through a float.

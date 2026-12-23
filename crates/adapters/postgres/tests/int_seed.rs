@@ -5,8 +5,8 @@
 //! the demo user's name, phone number, settings, completed onboarding and accounts, given too to
 //! a demo user seeded before BAR-19, and a second run that changes nothing; its investments, whose
 //! stored figures are those their movements give, and the listed instruments two of them follow,
-//! a link the person changed kept; and its snapshots and their rates, of the days before the one
-//! the seeds run on.
+//! a link the person changed kept; its snapshots and their rates, of the days before the one
+//! the seeds run on; and the headlines, dated back from the run and tagged by the job's rule.
 #![allow(clippy::unwrap_used, clippy::expect_used)] // an integration test: a step that fails must fail the test
 
 use std::fs;
@@ -17,8 +17,9 @@ use std::time::{Duration, Instant};
 
 use barras_adapter_postgres::{
     AccountRepository, AppliedSeed, CapitalAccountRepository, CapitalInvestmentRepository,
-    CapitalSnapshotRepository, DatabaseUnavailable, DatabaseUrl, ErrorPosition, NotLocal,
-    OnboardingRepository, Pools, SeedError, SeedFailure, SettingsRepository, migrate, seed,
+    CapitalSnapshotRepository, DatabaseUnavailable, DatabaseUrl, ErrorPosition, HeadlineRepository,
+    MarketsInstrumentRepository, NotLocal, OnboardingRepository, Pools, SeedError, SeedFailure,
+    SettingsRepository, migrate, seed,
 };
 use barras_capital::domain::account::{Account as CapitalAccount, AccountId};
 use barras_capital::domain::account_kind::AccountKind;
@@ -35,6 +36,9 @@ use barras_identity::ports::AccountStore;
 use barras_kernel::{
     Currency, Institution, InstrumentId, PageLimit, PersonName, PhoneNumber, UserId, bogota_date,
 };
+use barras_markets::ports::InstrumentStore as _;
+use barras_news::domain::tagging::{InstrumentAlias, instruments_in};
+use barras_news::ports::HeadlineStore as _;
 use barras_settings::domain::budget_plan::BudgetPlan;
 use barras_settings::domain::crypto::Crypto;
 use barras_settings::domain::expense_kind::ExpenseKind;
@@ -1334,4 +1338,62 @@ async fn a_day_the_job_wrote_and_a_rate_it_stored_are_left_as_they_are() {
     .await
     .unwrap();
     assert_eq!(kept, (Decimal::from(7), Decimal::from(4000)));
+}
+
+/// Every headline kept, with its tags, as one text.
+async fn headline_rows(container: &PostgresContainer) -> String {
+    sqlx::query_scalar(
+        "SELECT string_agg(kept::text || COALESCE(tag::text, ''), E'\\n'
+                           ORDER BY kept.id, tag.instrument_id)
+         FROM barras.headlines AS kept
+         LEFT JOIN barras.headline_instruments AS tag ON tag.headline_id = kept.id",
+    )
+    .fetch_one(&mut connect(container).await)
+    .await
+    .unwrap()
+}
+
+#[tokio::test]
+async fn the_seeds_give_headlines_tagged_as_the_job_would_and_a_second_run_changes_nothing() {
+    let container = PostgresContainer::start().await;
+    migrate(&url_of(&container)).await.unwrap();
+    let started = OffsetDateTime::now_utc();
+
+    seed(&url_of(&container), &repository_seeds())
+        .await
+        .unwrap();
+
+    let url = url_of(&container);
+    let pools = Pools::new("int_seed", &url, &url, NonZeroU32::new(2).unwrap());
+    let aliases: Vec<InstrumentAlias> = MarketsInstrumentRepository::new(&pools)
+        .aliases()
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|named| InstrumentAlias {
+            instrument: named.instrument,
+            alias: named.alias.as_str().to_owned(),
+        })
+        .collect();
+    let kept = HeadlineRepository::new(&pools)
+        .newest(None, None, 50)
+        .await
+        .unwrap();
+    assert_eq!(kept.len(), 12, "more than the 8 of Lite");
+    assert!(started - kept[0].headline.published_at() < time::Duration::hours(1));
+    for one in &kept {
+        let title = one.headline.title();
+        let mut named = instruments_in(title, &aliases);
+        named.sort_by_key(InstrumentId::as_uuid);
+        assert_eq!(one.instruments, named, "{title}");
+        assert_eq!(one.headline.section(), Some("economia"), "{title}");
+    }
+    let tagged = kept.iter().filter(|one| !one.instruments.is_empty());
+    assert_eq!(tagged.count(), 5);
+
+    let rows = headline_rows(&container).await;
+    seed(&url_of(&container), &repository_seeds())
+        .await
+        .unwrap();
+    assert_eq!(headline_rows(&container).await, rows);
 }

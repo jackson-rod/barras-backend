@@ -1,9 +1,5 @@
-use std::cell::Cell;
 use std::error::Error;
-use std::future::poll_fn;
-use std::pin::pin;
 use std::sync::Arc;
-use std::task::{Context, Poll, Waker};
 
 use async_trait::async_trait;
 use barras_kernel::{AppError, Currency, InstrumentId, UserId};
@@ -11,7 +7,6 @@ use rust_decimal::Decimal;
 use time::macros::{date, datetime};
 use time::{Date, Duration, OffsetDateTime};
 
-use super::both;
 use crate::application::tests::{
     assert_unavailable, balance, bank, buy, cash, cdt, coins, crypto, invest, money, name, open,
     price_update, record, sell,
@@ -702,54 +697,4 @@ async fn it_is_unavailable_when_a_total_passes_every_figure() {
         error.source().unwrap().to_string(),
         FigureTooLarge.to_string()
     );
-}
-
-/// A future that answers once it has been polled `waits` times, and panics if polled again.
-async fn after<T>(waits: usize, answer: T) -> T {
-    let mut left = waits;
-    poll_fn(|_| {
-        if left == 0 {
-            return Poll::Ready(());
-        }
-        left -= 1;
-        Poll::Pending
-    })
-    .await;
-    answer
-}
-
-/// How many polls the future took, and its answer.
-fn polls<T>(future: impl Future<Output = T>) -> (usize, T) {
-    let mut future = pin!(future);
-    let mut context = Context::from_waker(Waker::noop());
-    for polls in 1..=10 {
-        if let Poll::Ready(answer) = future.as_mut().poll(&mut context) {
-            return (polls, answer);
-        }
-    }
-    panic!("no answer in ten polls");
-}
-
-#[test]
-fn both_reads_run_at_once_and_both_end() {
-    for (first, second, expected) in [(0, 0, 1), (3, 0, 4), (0, 3, 4), (2, 3, 4), (3, 2, 4)] {
-        assert_eq!(
-            polls(both(after(first, 'a'), after(second, 'b'))),
-            (expected, ('a', 'b'))
-        );
-    }
-}
-
-#[test]
-fn neither_read_waits_for_the_other_to_start() {
-    let started = Cell::new(false);
-    let waits_for_it = poll_fn(|_| {
-        if started.get() {
-            Poll::Ready(())
-        } else {
-            Poll::Pending
-        }
-    });
-    let starts = async { started.set(true) };
-    assert_eq!(polls(both(waits_for_it, starts)).0, 2);
 }

@@ -9,6 +9,7 @@ members = [
   "crates/modules/capital",
   "crates/modules/indicators",
   "crates/modules/markets",
+  "crates/modules/news",
   "crates/adapters/postgres", "crates/adapters/http", "crates/adapters/realtime",
   "crates/adapters/redis", "crates/adapters/providers", "crates/adapters/jobs",
   "crates/adapters/crypto",
@@ -29,6 +30,7 @@ default-members = [
   "crates/modules/capital",
   "crates/modules/indicators",
   "crates/modules/markets",
+  "crates/modules/news",
   "crates/adapters/postgres", "crates/adapters/http", "crates/adapters/realtime",
   "crates/adapters/redis", "crates/adapters/providers", "crates/adapters/jobs",
   "crates/adapters/crypto",
@@ -58,6 +60,7 @@ barras-identity = { path = "crates/modules/identity" }
 barras-indicators = { path = "crates/modules/indicators" }
 barras-kernel = { path = "crates/kernel" }
 barras-markets = { path = "crates/modules/markets" }
+barras-news = { path = "crates/modules/news" }
 barras-settings = { path = "crates/modules/settings" }
 barras-testkit = { path = "crates/testkit" }
 # Standard base64, at the version sqlx and axum take: the keys of `API_ACCESS_TOKEN_KEYS`,
@@ -91,6 +94,9 @@ log = { version = "0.4.35", default-features = false }
 percent-encoding = "2.3.2"
 proc-macro2 = { version = "1.0.107", default-features = false }
 prometheus = { version = "0.14.0", default-features = false }
+# The news feed's XML, read as a stream of events (ADR-0048). No default feature is on: neither serde
+# nor another encoding than UTF-8.
+quick-xml = { version = "0.43.0", default-features = false }
 # The certificate authority made per test, in the testkit alone (BAR-12 plan, Task 1), so that no
 # key is committed. On `ring`, the one crypto provider of the tree, never aws-lc.
 rcgen = { version = "0.14.12", default-features = false, features = ["crypto", "pem", "ring"] }

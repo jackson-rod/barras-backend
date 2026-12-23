@@ -207,8 +207,8 @@ async fn list_popular(State(use_cases): UseCases, _: Bearer) -> ApiResult<Popula
 
 /// An instrument's page.
 ///
-/// The instrument and its latest quote, with whom its prices are owed to, and whether the person
-/// starred it. A delisted instrument keeps its page, with `delistedAt`.
+/// The instrument, its latest quote and its 3 newest headlines, with whom they are owed to, and
+/// whether the person starred it. A delisted instrument keeps its page, with `delistedAt`.
 #[utoipa::path(
     get,
     path = "/markets/{instrumentId}",

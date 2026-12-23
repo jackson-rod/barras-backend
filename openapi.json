@@ -751,6 +751,92 @@
         ],
         "type": "object"
       },
+      "Headline": {
+        "description": "The headline of an article, which its link opens. Barras keeps nothing of the article's text.",
+        "properties": {
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "instrumentIds": {
+            "description": "The ids of the instruments its title names; often none.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "link": {
+            "format": "uri",
+            "type": "string"
+          },
+          "publishedAt": {
+            "description": "When the source published it. RFC 3339, UTC.",
+            "format": "date-time",
+            "type": "string"
+          },
+          "section": {
+            "description": "The section it was published in, as the source writes it in the link; `null` when it names\nnone.",
+            "example": "economia",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "source": {
+            "description": "The source, by its name in `sources`.",
+            "example": "El Espectador",
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "link",
+          "publishedAt",
+          "source",
+          "instrumentIds"
+        ],
+        "type": "object"
+      },
+      "Headlines": {
+        "description": "A page of the headlines, the newest first.",
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/Headline"
+            },
+            "maxItems": 50,
+            "type": "array"
+          },
+          "more": {
+            "description": "Whether older headlines exist, whether or not the person's plan lets them be read.",
+            "type": "boolean"
+          },
+          "nextCursor": {
+            "description": "What `cursor` takes to read the next page; `null` on the last, and always without the\nfeature `ALL_NEWS`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "sources": {
+            "description": "Whom the headlines are owed to, which the screen that shows them must say; empty when there\nare none.",
+            "items": {
+              "$ref": "#/components/schemas/NewsAttribution"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "items",
+          "more",
+          "sources"
+        ],
+        "type": "object"
+      },
       "HealthStatus": {
         "description": "How the service stands.",
         "properties": {
@@ -1123,7 +1209,7 @@
         "type": "object"
       },
       "MarketAttribution": {
-        "description": "Whom the prices are owed to.",
+        "description": "Whom the prices or the headlines are owed to.",
         "properties": {
           "link": {
             "description": "The page the sentence links to.",
@@ -1135,7 +1221,7 @@
             "type": "string"
           },
           "text": {
-            "description": "The sentence to show beside the prices.",
+            "description": "The sentence to show beside the prices or the headlines.",
             "type": "string"
           }
         },
@@ -1215,6 +1301,43 @@
         ],
         "type": "object"
       },
+      "MarketHeadline": {
+        "description": "The headline of an article that names the instrument, which its link opens.",
+        "properties": {
+          "link": {
+            "format": "uri",
+            "type": "string"
+          },
+          "publishedAt": {
+            "description": "When the source published it. RFC 3339, UTC.",
+            "format": "date-time",
+            "type": "string"
+          },
+          "section": {
+            "description": "The section it was published in, as the source writes it in the link; `null` when it names\nnone.",
+            "example": "economia",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "source": {
+            "description": "The source, by its name in `sources`.",
+            "example": "El Espectador",
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "title",
+          "link",
+          "publishedAt",
+          "source"
+        ],
+        "type": "object"
+      },
       "MarketPage": {
         "description": "An instrument's page.",
         "properties": {
@@ -1229,6 +1352,14 @@
           "favorite": {
             "description": "Whether the person starred it.",
             "type": "boolean"
+          },
+          "headlines": {
+            "description": "Its newest headlines, the newest first, 3 at most; often none.",
+            "items": {
+              "$ref": "#/components/schemas/MarketHeadline"
+            },
+            "maxItems": 3,
+            "type": "array"
           },
           "instrument": {
             "$ref": "#/components/schemas/Instrument"
@@ -1245,7 +1376,7 @@
             ]
           },
           "sources": {
-            "description": "Whom its prices are owed to, which the screen that shows them must say; empty when no\nsource prices it.",
+            "description": "Whom its prices and its headlines are owed to, which the screen that shows them must say;\nempty when no source prices it and it has no headline.",
             "items": {
               "$ref": "#/components/schemas/MarketAttribution"
             },
@@ -1255,6 +1386,7 @@
         "required": [
           "instrument",
           "favorite",
+          "headlines",
           "sources"
         ],
         "type": "object"
@@ -1629,6 +1761,30 @@
         "required": [
           "kind",
           "occurredAt"
+        ],
+        "type": "object"
+      },
+      "NewsAttribution": {
+        "description": "Whom the headlines are owed to.",
+        "properties": {
+          "link": {
+            "description": "The page the sentence links to.",
+            "format": "uri",
+            "type": "string"
+          },
+          "source": {
+            "description": "The source, named as it asks to be.",
+            "type": "string"
+          },
+          "text": {
+            "description": "The sentence to show beside the headlines.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "source",
+          "text",
+          "link"
         ],
         "type": "object"
       },
@@ -3176,6 +3332,65 @@
         ],
         "type": "object"
       },
+      "SuccessEnvelope_Headlines": {
+        "description": "The body of every successful response. `success` is always true and `code` is always the\nHTTP status of the response.",
+        "properties": {
+          "code": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "data": {
+            "description": "A page of the headlines, the newest first.",
+            "properties": {
+              "items": {
+                "items": {
+                  "$ref": "#/components/schemas/Headline"
+                },
+                "maxItems": 50,
+                "type": "array"
+              },
+              "more": {
+                "description": "Whether older headlines exist, whether or not the person's plan lets them be read.",
+                "type": "boolean"
+              },
+              "nextCursor": {
+                "description": "What `cursor` takes to read the next page; `null` on the last, and always without the\nfeature `ALL_NEWS`.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "sources": {
+                "description": "Whom the headlines are owed to, which the screen that shows them must say; empty when there\nare none.",
+                "items": {
+                  "$ref": "#/components/schemas/NewsAttribution"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "items",
+              "more",
+              "sources"
+            ],
+            "type": "object"
+          },
+          "message": {
+            "type": "string"
+          },
+          "success": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "success",
+          "message",
+          "data",
+          "code"
+        ],
+        "type": "object"
+      },
       "SuccessEnvelope_HealthStatus": {
         "description": "The body of every successful response. `success` is always true and `code` is always the\nHTTP status of the response.",
         "properties": {
@@ -3589,6 +3804,14 @@
                 "description": "Whether the person starred it.",
                 "type": "boolean"
               },
+              "headlines": {
+                "description": "Its newest headlines, the newest first, 3 at most; often none.",
+                "items": {
+                  "$ref": "#/components/schemas/MarketHeadline"
+                },
+                "maxItems": 3,
+                "type": "array"
+              },
               "instrument": {
                 "$ref": "#/components/schemas/Instrument"
               },
@@ -3604,7 +3827,7 @@
                 ]
               },
               "sources": {
-                "description": "Whom its prices are owed to, which the screen that shows them must say; empty when no\nsource prices it.",
+                "description": "Whom its prices and its headlines are owed to, which the screen that shows them must say;\nempty when no source prices it and it has no headline.",
                 "items": {
                   "$ref": "#/components/schemas/MarketAttribution"
                 },
@@ -3614,6 +3837,7 @@
             "required": [
               "instrument",
               "favorite",
+              "headlines",
               "sources"
             ],
             "type": "object"
@@ -7026,7 +7250,7 @@
     },
     "/api/v1/markets/{instrumentId}": {
       "get": {
-        "description": "The instrument and its latest quote, with whom its prices are owed to, and whether the person\nstarred it. A delisted instrument keeps its page, with `delistedAt`.",
+        "description": "The instrument, its latest quote and its 3 newest headlines, with whom they are owed to, and\nwhether the person starred it. A delisted instrument keeps its page, with `delistedAt`.",
         "operationId": "get_market",
         "parameters": [
           {
@@ -8136,6 +8360,100 @@
           "UNAUTHENTICATED"
         ],
         "x-permission": "account:write",
+        "x-plan-feature": "none"
+      }
+    },
+    "/api/v1/news": {
+      "get": {
+        "description": "Of every instrument and of none, or of one alone. Each is a title and the link of its article,\nnever the article's text. Every plan sees the 8 newest, and `more` says whether older ones\nexist; with the feature `ALL_NEWS` a page holds 50, and `nextCursor` reads the one after.",
+        "operationId": "list_headlines",
+        "parameters": [
+          {
+            "description": "The headlines that name this instrument alone; every one when left out. An id no instrument has gives an empty page",
+            "in": "query",
+            "name": "instrumentId",
+            "required": false,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The `nextCursor` of the page before, as it was given; the first page when left out. An id no headline has gives an empty page. It needs `ALL_NEWS`",
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuccessEnvelope_Headlines"
+                }
+              }
+            },
+            "description": "The page"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The access token is missing, not valid or expired"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`PERMISSION_DENIED`: the token's role does not grant the permission this needs; or `PLAN_REQUIRED`: the token's plan does not include the headlines after a `cursor`"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`VALIDATION_FAILED`: `instrumentId` or `cursor` is not a canonical UUID"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`NEWS_UNAVAILABLE`: try again later"
+          }
+        },
+        "summary": "The headlines, the newest first.",
+        "tags": [
+          "news"
+        ],
+        "x-error-codes": [
+          "NEWS_UNAVAILABLE",
+          "PERMISSION_DENIED",
+          "PLAN_REQUIRED",
+          "TOKEN_EXPIRED",
+          "UNAUTHENTICATED",
+          "VALIDATION_FAILED"
+        ],
+        "x-permission": "news:read",
         "x-plan-feature": "none"
       }
     },

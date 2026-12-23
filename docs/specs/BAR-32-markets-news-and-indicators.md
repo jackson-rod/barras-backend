@@ -196,6 +196,7 @@ Until now an investment is worth what its movements stored: its value, `quantity
 - **Tags.** A new headline is tagged with every instrument one of whose aliases (§3.3) its title holds as a whole word: compared in lower case, with the accents of Spanish folded by a fixed table, so the module takes no new crate. News reads the aliases through its port `InstrumentAliases` (§3.2). An alias added later tags only the headlines that come after it (**Call**).
 - **`GET /api/v1/news?instrumentId=&cursor=`**: the newest first, of every source or of one instrument. Each item is its id, `title`, `link`, `publishedAt`, `section`, `source` and `instrumentIds`, the instruments it is tagged with, which the app shows as the assets it touches (§9 Q10); the answer carries each source's attribution: its name, "Fuente: El Espectador", and its link.
   - Lite gets the 8 newest and `more`, true when there are others, with no cursor; a Lite request that sends a cursor answers 403 `PLAN_REQUIRED`. Pro, with `ALL_NEWS`, gets pages of 50 with a cursor (design §4; ADR-0021).
+- 2026-12-23: [BAR-37's plan](../plans/BAR-37-news.md) refined this. A headline dated more than 5 minutes ahead is left out too (R4). A run whose every item is refused fails, `NEWS_FEED_FAILED` (R5). `CountTaggedHeadlines` and `HeadlineCounts` (§3.2) come with BAR-38, their one caller (R2).
 - **The app opens the link** in the browser: Barras never shows an article (ADR-0021).
 ### 3.11 Trends (BAR-38; ADR-0022)
 
@@ -271,6 +272,7 @@ The template of `barras-adapter-providers` has one shape for a source, a GET of 
 
 - `ProviderClient::get_bytes`: a GET whose body is handed over whole, under its provider's own cap, set through `ClientSettings`: 2 MiB for El Espectador, whose feed weighed about 240 KB in the spike.
 - quick-xml 0.43 (MIT) reads it as a stream, in the news provider, so that an item's `content:encoded`, the article's text, is skipped without being kept (ADR-0021). A document that is not XML, or has no `channel`, is `PROVIDER_UNEXPECTED_RESPONSE`.
+- 2026-12-23: there is no `get_bytes`. `ProviderClient::get` reads the body under the provider's cap with the provider's own decoder, so that a document refused counts as `PROVIDER_UNEXPECTED_RESPONSE` ([BAR-37 plan](../plans/BAR-37-news.md) R1).
 - The OECD's SDMX-JSON and datos.gov.co's rates stay on `get_json`.
 
 ### 3.16 The jobs

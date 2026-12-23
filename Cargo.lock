@@ -379,6 +379,7 @@ dependencies = [
  "barras-identity",
  "barras-kernel",
  "barras-markets",
+ "barras-news",
  "barras-settings",
  "base64 0.22.1",
  "form_urlencoded",
@@ -431,6 +432,7 @@ dependencies = [
  "barras-indicators",
  "barras-kernel",
  "barras-markets",
+ "barras-news",
  "barras-settings",
  "barras-testkit",
  "log",
@@ -453,6 +455,7 @@ dependencies = [
  "async-trait",
  "barras-indicators",
  "barras-kernel",
+ "barras-news",
  "barras-settings",
  "barras-testkit",
  "criterion",
@@ -461,6 +464,7 @@ dependencies = [
  "lettre",
  "percent-encoding",
  "prometheus",
+ "quick-xml",
  "reqwest",
  "rust_decimal",
  "rustls",
@@ -535,6 +539,7 @@ dependencies = [
  "barras-indicators",
  "barras-kernel",
  "barras-markets",
+ "barras-news",
  "barras-settings",
  "barras-testkit",
  "base64 0.22.1",
@@ -615,6 +620,7 @@ dependencies = [
  "barras-indicators",
  "barras-kernel",
  "barras-markets",
+ "barras-news",
  "barras-settings",
  "barras-testkit",
  "serde_json",
@@ -646,6 +652,18 @@ dependencies = [
  "async-trait",
  "barras-kernel",
  "rust_decimal",
+ "thiserror 2.0.21",
+ "time",
+ "tokio",
+ "workspace-hack",
+]
+
+[[package]]
+name = "barras-news"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "barras-kernel",
  "thiserror 2.0.21",
  "time",
  "tokio",
@@ -3278,6 +3296,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f29a7c4c7a84cef41a53d338a2d10d4f1b043ea5c3dde26db22ee2c9c1b1c75b"
 dependencies = [
  "prost",
+]
+
+[[package]]
+name = "quick-xml"
+version = "0.43.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d2163a4eb88ec81db00536d33b0a98bc395555c95c6df9da1e5e12b9733b40d7"
+dependencies = [
+ "memchr",
 ]
 
 [[package]]

@@ -1,5 +1,6 @@
 //! The module's domain: its types, each owning its invariants, and its error.
 
+pub mod alias;
 pub mod bar;
 pub mod bar_coverage;
 pub mod bar_interval;
@@ -11,6 +12,7 @@ pub mod favorite;
 pub mod instrument;
 pub mod instrument_class;
 pub mod market_change;
+pub mod market_headline;
 pub mod market_listing;
 pub mod market_number;
 pub mod market_quote;

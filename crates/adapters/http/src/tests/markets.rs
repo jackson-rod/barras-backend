@@ -20,12 +20,14 @@ use barras_markets::domain::bar::{Bar, BarFigures, InstrumentBar};
 use barras_markets::domain::bar_interval::BarInterval;
 use barras_markets::domain::instrument::Instrument;
 use barras_markets::domain::instrument_class::InstrumentClass;
+use barras_markets::domain::market_headline::MarketHeadline;
 use barras_markets::domain::market_listing::{Attribution, SourceAttributions};
 use barras_markets::domain::market_number::{MarketNumber, MarketPrice};
 use barras_markets::domain::onboarding_code::OnboardingCode;
 use barras_markets::ports::{BarStore, InstrumentStore, MarketStore, QuoteStore};
 use barras_markets::testing::{
-    FAKE_SOURCE, FakeFavorites, FakeInstruments, FakeMarkets, sample, sample_bar, sample_quote,
+    FAKE_SOURCE, FakeFavorites, FakeInstruments, FakeLatestHeadlines, FakeMarkets, sample,
+    sample_bar, sample_headline, sample_quote,
 };
 use serde_json::{Value, json};
 use time::macros::datetime;
@@ -70,6 +72,7 @@ struct Fixture {
     instruments: Arc<FakeInstruments>,
     markets: Arc<FakeMarkets>,
     favorites: Arc<FakeFavorites>,
+    headlines: Arc<FakeLatestHeadlines>,
     app: HttpApp,
     client: TestClient,
 }
@@ -78,6 +81,7 @@ impl Fixture {
     fn with(instruments: FakeInstruments) -> Self {
         let markets = Arc::new(FakeMarkets::of(instruments));
         let favorites = Arc::new(FakeFavorites::over(Arc::clone(&markets)));
+        let headlines = Arc::new(FakeLatestHeadlines::default());
         let priced: Arc<dyn MarketStore> = markets.clone();
         let instruments = Arc::clone(&markets.instruments);
         let store: Arc<dyn InstrumentStore> = instruments.clone();
@@ -96,6 +100,7 @@ impl Fixture {
             get_market: GetMarket {
                 markets: priced,
                 favorites: favorites.clone(),
+                headlines: headlines.clone(),
                 attributions: SourceAttributions(vec![(FAKE_SOURCE, OWED)]),
             },
             get_bars: GetBars {
@@ -139,6 +144,7 @@ impl Fixture {
             instruments,
             markets,
             favorites,
+            headlines,
             app,
             client,
         }
@@ -723,6 +729,7 @@ async fn an_instruments_page_says_whom_its_prices_are_owed_to_and_when_it_was_de
             "delistedAt": null,
             "quote": quote_of("88250"),
             "favorite": false,
+            "headlines": [],
             "sources": owed,
         })
     );
@@ -733,6 +740,7 @@ async fn an_instruments_page_says_whom_its_prices_are_owed_to_and_when_it_was_de
             "delistedAt": "1970-01-01T00:00:00.000Z",
             "quote": null,
             "favorite": false,
+            "headlines": [],
             "sources": owed,
         })
     );
@@ -740,6 +748,51 @@ async fn an_instruments_page_says_whom_its_prices_are_owed_to_and_when_it_was_de
     assert_eq!(stock["data"]["sources"], json!([]));
     assert_error(&page(UNKNOWN_ID).await, 404, "INSTRUMENT_NOT_FOUND");
     assert_error(&page("BTC-USD").await, 404, "ROUTE_NOT_FOUND");
+}
+
+#[tokio::test]
+async fn an_instruments_page_shows_its_newest_headlines_and_credits_their_source() {
+    let stock = ecopetrol();
+    let path = format!("/api/v1/markets/{}", stock.id);
+    let fixture = Fixture::with(FakeInstruments::with([stock.clone()]));
+    let unsectioned = MarketHeadline {
+        section: None,
+        ..sample_headline("Uno", 1)
+    };
+    let published = vec![unsectioned, sample_headline("Dos", 2)];
+    fixture.headlines.publish(stock.id, published);
+
+    let page = fixture.get(&path).await.json();
+
+    assert_eq!(
+        page["data"]["headlines"],
+        json!([
+            {
+                "title": "Dos",
+                "link": "https://www.elespectador.com/economia/2/",
+                "publishedAt": "1970-01-01T00:02:00.000Z",
+                "section": "economia",
+                "source": "El Espectador",
+            },
+            {
+                "title": "Uno",
+                "link": "https://www.elespectador.com/economia/1/",
+                "publishedAt": "1970-01-01T00:01:00.000Z",
+                "section": null,
+                "source": "El Espectador",
+            },
+        ])
+    );
+    assert_eq!(
+        page["data"]["sources"],
+        json!([{
+            "source": "El Espectador",
+            "text": "Fuente: El Espectador",
+            "link": "https://www.elespectador.com/",
+        }])
+    );
+    fixture.headlines.outage.set(true);
+    assert_error(&fixture.get(&path).await, 503, "MARKETS_UNAVAILABLE");
 }
 
 #[tokio::test]
