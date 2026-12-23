@@ -155,13 +155,13 @@ impl fmt::Display for AnnualRate {
 }
 
 /// A rate as its source publishes it, of a bank and a product Barras keeps: the day of its cut, and
-/// the value, 0 when nothing was taken that day.
+/// the value, 0 when nothing was taken that day, which the source may leave out.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PublishedRate {
     pub institution: Institution,
     pub product: BankProduct,
     pub cut_date: Date,
-    pub rate: Decimal,
+    pub rate: Option<Decimal>,
 }
 
 /// What a bank paid for a product on the day of a cut.
@@ -206,6 +206,7 @@ impl BankRate {
         if cut_date < from || cut_date > to {
             return Err(left_out(LeftOut::CutOutOfRange));
         }
+        let rate = rate.ok_or_else(|| left_out(LeftOut::ValueMissing))?;
         if rate.is_zero() {
             return Ok(None);
         }
@@ -399,7 +400,7 @@ pub(crate) mod tests {
             institution: Institution::Bbva,
             product: cdt(90),
             cut_date,
-            rate: decimal(rate),
+            rate: Some(decimal(rate)),
         };
         let from = date!(2026 - 12 - 13);
         let to = date!(2026 - 12 - 23);
@@ -424,6 +425,17 @@ pub(crate) mod tests {
             };
             assert_eq!(read(cut_date, rate), Err(left_out), "{cut_date} {rate}");
         }
+        let valueless = PublishedRate {
+            rate: None,
+            ..published(CUT, "9.25")
+        };
+        let left_out = LeftOutRate {
+            institution: Institution::Bbva,
+            product: cdt(90),
+            cut_date: CUT,
+            reason: LeftOut::ValueMissing,
+        };
+        assert_eq!(BankRate::read(&valueless, from, to), Err(left_out));
     }
 
     #[test]

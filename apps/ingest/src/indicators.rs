@@ -302,7 +302,7 @@ mod tests {
             institution,
             product: BankProduct::Savings,
             cut_date: date!(2026 - 12 - 21),
-            rate: rate.into(),
+            rate: Some(rate.into()),
         };
         fakes.bank_source.answer(vec![
             rate(Institution::Nu, 940),
@@ -341,7 +341,7 @@ mod tests {
             institution: Institution::Nu,
             product: BankProduct::Savings,
             cut_date: date!(2026 - 12 - 21),
-            rate: 8.into(),
+            rate: Some(8.into()),
         }]);
         for (job, code) in [
             (&figures(&fakes) as &dyn Job, "INDICATORS_FAILED"),

@@ -21,7 +21,7 @@ pub enum LeftOut {
     PairMissing,
     /// A published period that is no calendar month.
     PeriodNotAMonth,
-    /// A month its source publishes without a value.
+    /// A month, or a bank's rate, its source publishes without a value.
     ValueMissing,
     /// A month whose value is not a `Percent`.
     ValueOutOfRange,

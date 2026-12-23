@@ -133,7 +133,7 @@ the figures the reads of each series given to `fail`.
   `PERIOD_REVERSED`, `PERIOD_TOO_LONG`, `PERIOD_OUT_OF_RANGE`, `RATE_NOT_VALID`,
   `DAYS_IN_CONFLICT` and `PAIR_MISSING`; for a month of a series, `PERIOD_NOT_A_MONTH`,
   `PERIOD_OUT_OF_RANGE`, `VALUE_MISSING` and `VALUE_OUT_OF_RANGE`; for a bank's rate,
-  `CUT_OUT_OF_RANGE` and `RATE_NOT_VALID`. What is left out does not fail the run.
+  `CUT_OUT_OF_RANGE`, `VALUE_MISSING` and `RATE_NOT_VALID`. What is left out does not fail the run.
 - `series`: `Series`, `inflation` and `unemployment`, by code, each in `percent`.
 - `period`: `Period`, a calendar month, `2026-11`; `EARLIEST`, January 2010.
 - `percent`: `Percent`, from -100 to 1,000, rounded by the kernel's `round_money` to the 2 decimals

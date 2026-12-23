@@ -78,7 +78,7 @@ mod tests {
             institution: Institution::Bancolombia,
             product: cdt(min_days),
             cut_date,
-            rate: decimal(rate),
+            rate: Some(decimal(rate)),
         }
     }
 
@@ -141,6 +141,11 @@ mod tests {
             vec![],
             vec![published(90, CUT, "0")],
             vec![published(90, CUT, "940")],
+            // The source stopped giving any.
+            vec![PublishedRate {
+                rate: None,
+                ..published(90, CUT, "9.1")
+            }],
         ] {
             let fakes = fakes_answering(rates);
             let result = fakes.store_bank_rates().execute().await;

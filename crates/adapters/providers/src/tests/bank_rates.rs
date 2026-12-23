@@ -59,7 +59,7 @@ fn rate_of(
     let of = |rate: &&PublishedRate| {
         (rate.institution, rate.product, rate.cut_date) == (institution, product, cut_date)
     };
-    rates.iter().find(of).unwrap().rate
+    rates.iter().find(of).unwrap().rate.unwrap()
 }
 
 #[tokio::test]
