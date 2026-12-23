@@ -156,8 +156,8 @@ fn valkeys_own_user_can_read_its_acl_which_knows_each_binarys_password() {
             "user default off".to_owned(),
             format!("user barras on #{api} ~barras:* &barras:* +@all -@dangerous"),
             format!(
-                "user ingest on #{ingest} %W~barras:rt:quote:* &barras:rt:ticks -@all +ping \
-                 +publish +set"
+                "user ingest on #{ingest} %W~barras:rt:quote:* &barras:rt:ticks \
+                 &barras:rt:trends -@all +ping +publish +set"
             ),
         ]
     );

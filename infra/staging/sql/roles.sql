@@ -84,7 +84,8 @@ WHERE to_regclass(format('barras.%I', name)) IS NOT NULL
 
 -- Only the feed and the jobs of barras-ingest write the quotes and the bars (BAR-34 plan S1), the
 -- headlines with their tags (BAR-37 plan, task 3), and the trends with their history (BAR-38 plan,
--- task 3), so barras_api loses its writes on them, and keeps reading them. As above, a run before the migrations that make the tables revokes nothing.
+-- task 3), so barras_api loses its writes on them, and keeps reading them. As above, a run before
+-- the migrations that make the tables revokes nothing.
 SELECT format('REVOKE INSERT, UPDATE, DELETE ON TABLE barras.%I FROM barras_api', name)
 FROM unnest(ARRAY['quotes_latest', 'market_bars', 'headlines', 'headline_instruments', 'trends',
                   'trend_history']) AS name
