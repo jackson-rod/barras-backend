@@ -1,0 +1,13 @@
+{
+  "origin": "Written by hand for the job of the headlines on 2026-12-23: the feed read by two runs, of five items, every text and link invented: two make a headline, one names an entity XML does not define, one has no title and one links to another site.",
+  "exchanges": [
+    {
+      "request": { "method": "GET", "path": "/arc/outboundfeeds/discover/category/economia/" },
+      "response": { "status": 200, "headers": { "content-type": "application/xml" }, "body": "feed.xml" }
+    },
+    {
+      "request": { "method": "GET", "path": "/arc/outboundfeeds/discover/category/economia/" },
+      "response": { "status": 200, "headers": { "content-type": "application/xml" }, "body": "feed.xml" }
+    }
+  ]
+}

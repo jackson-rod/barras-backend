@@ -22,6 +22,7 @@ const INGEST_VALKEY_URL: &str = "INGEST_VALKEY_URL";
 const INGEST_SOURCES: &str = "INGEST_SOURCES";
 const INGEST_BITSTAMP_STREAM_URL: &str = "INGEST_BITSTAMP_STREAM_URL";
 const INGEST_BITSTAMP_REST_URL: &str = "INGEST_BITSTAMP_REST_URL";
+const INGEST_EL_ESPECTADOR_URL: &str = "INGEST_EL_ESPECTADOR_URL";
 
 /// Every setting of the binary. Each one is required: a default in code would be a second
 /// place where the configuration lives. Its `Debug` shows no URL, since it holds a password.
@@ -53,6 +54,8 @@ pub struct IngestConfig {
     pub bitstamp_stream_url: StreamUrlValue,
     /// Bitstamp's REST API, which that feed and the job `market_bars` read.
     pub bitstamp_rest_url: ApiUrlValue,
+    /// El Espectador's economy feed, which the job `news_el_espectador` reads (BAR-37 plan, task 5).
+    pub el_espectador_url: SourceUrlValue,
 }
 
 impl IngestConfig {
@@ -71,6 +74,7 @@ impl IngestConfig {
         INGEST_SOURCES,
         INGEST_BITSTAMP_STREAM_URL,
         INGEST_BITSTAMP_REST_URL,
+        INGEST_EL_ESPECTADOR_URL,
     ];
 
     /// The configuration `env` holds, or every variable that is missing or not valid, at once.
@@ -88,6 +92,7 @@ impl IngestConfig {
         let sources = env.required(INGEST_SOURCES);
         let bitstamp_stream_url = env.required(INGEST_BITSTAMP_STREAM_URL);
         let bitstamp_rest_url = env.required(INGEST_BITSTAMP_REST_URL);
+        let el_espectador_url = env.required(INGEST_EL_ESPECTADOR_URL);
         let config = (|| {
             Some(Self {
                 env: app_env?,
@@ -103,6 +108,7 @@ impl IngestConfig {
                 sources: sources?,
                 bitstamp_stream_url: bitstamp_stream_url?,
                 bitstamp_rest_url: bitstamp_rest_url?,
+                el_espectador_url: el_espectador_url?,
             })
         })();
         env.finish(config)
@@ -332,6 +338,9 @@ mod tests {
     /// What the tests keep secret; no output may show it.
     const PASSWORD: &str = "hunter2-secret";
 
+    const EL_ESPECTADOR: &str =
+        "https://www.elespectador.com/arc/outboundfeeds/discover/category/economia/";
+
     fn summary(error: &ConfigError) -> Vec<(&'static str, ProblemKind)> {
         error
             .problems()
@@ -373,6 +382,7 @@ mod tests {
             ("INGEST_SOURCES", "bitstamp"),
             ("INGEST_BITSTAMP_STREAM_URL", "wss://ws.bitstamp.net"),
             ("INGEST_BITSTAMP_REST_URL", "https://www.bitstamp.net"),
+            ("INGEST_EL_ESPECTADOR_URL", EL_ESPECTADOR),
         ];
         let pairs: Vec<(&str, String)> = valid
             .iter()
@@ -383,7 +393,7 @@ mod tests {
     }
 
     #[test]
-    fn the_thirteen_variables_are_read_into_their_types() {
+    fn the_fourteen_variables_are_read_into_their_types() {
         let config = IngestConfig::from_env(environment(&[])).unwrap();
 
         assert_eq!(config.env, AppEnv::Production);
@@ -412,6 +422,7 @@ mod tests {
             config.bitstamp_rest_url.get().url().as_str(),
             "https://www.bitstamp.net/"
         );
+        assert_eq!(config.el_espectador_url.get().url().as_str(), EL_ESPECTADOR);
     }
 
     #[test]
@@ -456,6 +467,7 @@ mod tests {
                 "INGEST_SOURCES",
                 "INGEST_BITSTAMP_STREAM_URL",
                 "INGEST_BITSTAMP_REST_URL",
+                "INGEST_EL_ESPECTADOR_URL",
             ]
         );
     }
@@ -560,7 +572,11 @@ mod tests {
 
     #[test]
     fn a_source_url_that_breaks_the_providers_rule_is_named() {
-        for name in ["INGEST_TRM_URL", "INGEST_FX_PAIRS_URL"] {
+        for name in [
+            "INGEST_TRM_URL",
+            "INGEST_FX_PAIRS_URL",
+            "INGEST_EL_ESPECTADOR_URL",
+        ] {
             for refused in [
                 "http://open.er-api.com/v6/latest/USD",
                 "ftp://127.0.0.1/v6/latest/USD",

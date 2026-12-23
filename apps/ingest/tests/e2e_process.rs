@@ -91,7 +91,7 @@ fn unreachable_database() -> String {
 }
 
 /// The binary with the values of `.env.example`, its database at `database` instead of the local
-/// one the file names, the sources of its rates and Bitstamp at closed ports instead of the
+/// one the file names, the sources of its rates, Bitstamp and El Espectador at closed ports instead of the
 /// internet, and its mail server and its Valkey at closed ports instead of the local ones: a run of `fx_trm` fails there, and
 /// so does one of `fx_pairs` that finds the day's TRM, and each is tried again.
 fn with_database(database: &str) -> BinaryCommand {
@@ -120,6 +120,10 @@ fn with_database(database: &str) -> BinaryCommand {
         .env(
             "INGEST_BITSTAMP_REST_URL",
             format!("http://127.0.0.1:{}", closed_port()),
+        )
+        .env(
+            "INGEST_EL_ESPECTADOR_URL",
+            format!("http://127.0.0.1:{}/economia/", closed_port()),
         )
 }
 
@@ -317,11 +321,15 @@ async fn with_the_database_and_valkey_up_the_binary_is_ready_and_prunes_the_runs
     assert_eq!(abandoned, "0");
 }
 
-/// The series that only the feed and the job of a source switched on have.
-const SWITCHED: [&str; 2] = [
+/// The series that only the feed and the job of Bitstamp have, while it is switched on.
+const OF_BITSTAMP: [&str; 2] = [
     r#"ingest_feed_connected{job="bitstamp_market"}"#,
     r#"ingest_job_runs_total{job="market_bars",outcome="succeeded"}"#,
 ];
+
+/// And that only El Espectador's job has.
+const OF_EL_ESPECTADOR: &str =
+    r#"ingest_job_runs_total{job="news_el_espectador",outcome="succeeded"}"#;
 
 // Bitstamp is at closed ports, so what it brings is the in-process tests' of `e2e_market_data`. A
 // runtime of the test's own, which the container must be dropped in.
@@ -342,9 +350,10 @@ async fn a_source_switched_on_runs_its_feed_and_registers_its_job() {
     let output = serving.binary.terminate(PATIENCE);
 
     assert!(running, "the feed did not run: {}", describe(&output));
-    for series in SWITCHED {
+    for series in OF_BITSTAMP {
         assert!(metrics.contains(series), "{series}: {metrics}");
     }
+    assert!(!metrics.contains(OF_EL_ESPECTADOR), "{metrics}");
     for provider in ["bitstamp_rest", "bitstamp_stream"] {
         let series =
             format!(r#"provider_requests_total{{outcome="succeeded",provider="{provider}"}}"#);
@@ -357,14 +366,33 @@ async fn a_source_switched_on_runs_its_feed_and_registers_its_job() {
 }
 
 #[test]
-fn with_no_source_neither_the_feed_nor_its_job_is_registered_and_the_pruning_of_the_bars_is() {
+fn el_espectador_switched_on_registers_the_job_of_the_headlines_and_nothing_of_bitstamp() {
+    let sources = [("INGEST_SOURCES", "el_espectador")];
+    let serving = serve(&unreachable_database(), &sources);
+
+    let metrics = get(serving.internal, "/metrics");
+    let output = serving.binary.terminate(PATIENCE);
+
+    let metrics = text(metrics.bytes());
+    let provider = r#"provider_requests_total{outcome="succeeded",provider="el_espectador"}"#;
+    for series in [OF_EL_ESPECTADOR, provider] {
+        assert!(metrics.contains(series), "{series}: {metrics}");
+    }
+    for series in OF_BITSTAMP {
+        assert!(!metrics.contains(series), "{series}: {metrics}");
+    }
+    assert_eq!(output.status.code(), Some(0), "{}", describe(&output));
+}
+
+#[test]
+fn with_no_source_no_feed_nor_job_of_one_is_registered_and_the_pruning_of_the_bars_is() {
     let serving = serve(&unreachable_database(), &[("INGEST_SOURCES", "none")]);
 
     let metrics = get(serving.internal, "/metrics");
     let output = serving.binary.terminate(PATIENCE);
 
     let metrics = text(metrics.bytes());
-    for series in SWITCHED {
+    for series in OF_BITSTAMP.into_iter().chain([OF_EL_ESPECTADOR]) {
         assert!(!metrics.contains(series), "{series}: {metrics}");
     }
     let pruning = r#"ingest_job_runs_total{job="prune_market_bars",outcome="succeeded"}"#;

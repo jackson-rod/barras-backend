@@ -8,9 +8,10 @@
 //! capital snapshots, `capital_snapshots` (BAR-25 plan S6), the one that warns and deletes
 //! accounts, `purge_accounts` (BAR-112 plan S6), the one that deletes the push tokens of the
 //! sessions ended, `prune_device_tokens` (BAR-31 plan S10), and those of the bars, `market_bars` and
-//! `prune_market_bars`, and the feed of the live quotes, `bitstamp_market` (BAR-34 plan R14), are
-//! those [`run`] hands in through [`Dependencies`], as a test hands in its own. The feed and
-//! `market_bars` run only while `INGEST_SOURCES` names `bitstamp`.
+//! `prune_market_bars`, the one of the headlines, `news_el_espectador` (BAR-37 plan, task 5), and the
+//! feed of the live quotes, `bitstamp_market` (BAR-34 plan R14), are those [`run`] hands in through
+//! [`Dependencies`], as a test hands in its own. The feed and `market_bars` run only while
+//! `INGEST_SOURCES` names `bitstamp`, and `news_el_espectador` while it names `el_espectador`.
 
 // Taken for its features, not code; named so that cargo never reports it as an unused dependency.
 use workspace_hack as _;
@@ -25,6 +26,7 @@ pub mod market_bars;
 pub mod market_feed;
 mod market_log;
 pub mod market_source;
+pub mod news;
 mod notify;
 mod pruning;
 pub mod purge;
@@ -47,12 +49,13 @@ use barras_adapter_http::{
 };
 use barras_adapter_jobs::{Feed, Job, Runner, RunnerError};
 use barras_adapter_postgres::{
-    CapitalSnapshotRepository, DeviceTokenRepository, IngestRuns, MarketsBarRepository,
-    MarketsInstrumentRepository, MarketsQuoteRepository, Pools, RateRepository,
+    CapitalSnapshotRepository, DeviceTokenRepository, HeadlineRepository, IngestRuns,
+    MarketsBarRepository, MarketsInstrumentRepository, MarketsQuoteRepository, Pools,
+    RateRepository,
 };
 use barras_adapter_providers::{
-    BitstampRest, BitstampStream, BuildError, ClientSettings, ProviderMetrics, SmtpMailer,
-    SmtpSettings, StreamSettings, UserAgent,
+    BitstampRest, BitstampStream, BuildError, ClientSettings, ElEspectadorProvider,
+    ProviderMetrics, SmtpMailer, SmtpSettings, StreamSettings, UserAgent,
 };
 use barras_adapter_redis::{Valkey, ValkeyError};
 use barras_bootstrap::{LoggingError, ShutdownSignal, init_logging, install_panic_hook};
@@ -64,6 +67,7 @@ use crate::device_tokens::PrunePushTokens;
 use crate::market_bars::{KeepMarketBars, PruneMarketBars};
 use crate::market_feed::{BitstampMarket, FeedPorts, FeedSettings};
 use crate::market_source::BitstampSource;
+use crate::news::ElEspectadorNews;
 use crate::pruning::PruneIngestRuns;
 use crate::purge::PurgeAccounts;
 use crate::quote_publisher::ValkeyQuotePublisher;
@@ -108,8 +112,8 @@ pub struct Dependencies {
     pub valkey: Option<Valkey>,
     /// The jobs the runner runs besides the one that prunes the old runs: in the binary, those of
     /// the rates, the one of the capital snapshots, the one that warns and deletes accounts, the
-    /// one that deletes the push tokens of the sessions ended and those of the bars, which [`run`]
-    /// wires; a test hands in its own.
+    /// one that deletes the push tokens of the sessions ended, those of the bars and the one of the
+    /// headlines, which [`run`] wires; a test hands in its own.
     pub jobs: Vec<Arc<dyn Job>>,
     /// The feeds the runner keeps connected: in the binary, the one of the live quotes, unless its
     /// source is switched off.
@@ -219,9 +223,9 @@ struct Work {
 /// rates' (BAR-21 plan S9), the capital snapshots' (BAR-25 plan S6), the one that warns and
 /// deletes accounts, through the mail server of `INGEST_SMTP_URL` (BAR-112 plan S6), the one that
 /// deletes the push tokens of the sessions ended, a session judged live by identity's lifetimes
-/// (BAR-31 plan S4, S10), and those of the bars; and its feed (BAR-34 plan R14). The providers'
-/// metrics, the sources' and the mail server's, `smtp`, are registered here, once, in the app's
-/// registry, which refuses a second registration.
+/// (BAR-31 plan S4, S10), those of the bars and the one of the headlines (BAR-37 plan, task 5); and
+/// its feed (BAR-34 plan R14). The providers' metrics, the sources' and the mail server's, `smtp`,
+/// are registered here, once, in the app's registry, which refuses a second registration.
 fn binary_work(
     config: &IngestConfig,
     pools: &Pools,
@@ -288,6 +292,20 @@ fn binary_work(
         feeds.push(Arc::new(BitstampMarket::new(
             ports,
             FeedSettings::default(),
+        )));
+    }
+    if config.sources.includes(MarketDataSource::ElEspectador) {
+        let feed = ElEspectadorProvider::new(
+            config.el_espectador_url.get(),
+            &user_agent,
+            ClientSettings::default(),
+            &provider_metrics,
+        )?;
+        jobs.push(Arc::new(ElEspectadorNews::new(
+            Arc::new(feed),
+            Arc::new(MarketsInstrumentRepository::new(pools)),
+            Arc::new(HeadlineRepository::new(pools)),
+            Arc::new(SystemClock),
         )));
     }
     Ok(Work { jobs, feeds })

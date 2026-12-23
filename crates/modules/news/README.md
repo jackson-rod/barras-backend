@@ -12,7 +12,8 @@ None yet: `GET /api/v1/news` comes with its adapter (BAR-37 plan, task 6).
 
 Each holds its ports as public fields and has one `execute`.
 
-- `RecordHeadlines`: a run of the feed, for `barras-ingest`. It reads the feed once, tags each
+- `RecordHeadlines`: a run of the feed, for the job `news_el_espectador` of `barras-ingest`, every 5
+  minutes while `INGEST_SOURCES` names `el_espectador`. It reads the feed once, tags each
   headline with the instruments its title names, and keeps those whose link is new. It answers how
   many it stored and how many items it left out for each reason, and logs nothing: its caller logs
   them by code. A feed without items is a success that stores nothing; one whose every item is
