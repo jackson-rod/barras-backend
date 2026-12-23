@@ -11,6 +11,8 @@ axum = { workspace = true, features = ["http1", "matched-path", "tokio"] }
 # The routes of accounts and of investments call its use cases (BAR-23 plan S8, BAR-24 plan S11).
 barras-capital.workspace = true
 barras-identity.workspace = true
+# The routes of the official figures and of the bank rates call its use cases (BAR-39 plan, task 5).
+barras-indicators.workspace = true
 barras-kernel.workspace = true
 # The routes of the catalog of instruments call its use cases (BAR-33 plan S5).
 barras-markets.workspace = true
@@ -63,6 +65,8 @@ barras-identity = { workspace = true, features = ["testing"] }
 barras-kernel = { workspace = true, features = ["testing"] }
 # The fakes of markets' ports, which the tests of its routes run the use cases on.
 barras-markets = { workspace = true, features = ["testing"] }
+# The fakes of indicators' stores, which the tests of its routes run the use cases on.
+barras-indicators = { workspace = true, features = ["testing"] }
 # The fake of news' store, which the tests of its route run the use case on.
 barras-news = { workspace = true, features = ["testing"] }
 # The fakes of settings' ports, which the tests of its routes run the use cases on.

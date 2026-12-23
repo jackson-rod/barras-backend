@@ -377,6 +377,7 @@ dependencies = [
  "axum",
  "barras-capital",
  "barras-identity",
+ "barras-indicators",
  "barras-kernel",
  "barras-markets",
  "barras-news",

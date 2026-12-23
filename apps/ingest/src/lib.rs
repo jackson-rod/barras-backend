@@ -10,9 +10,9 @@
 //! sessions ended, `prune_device_tokens` (BAR-31 plan S10), and those of the bars, `market_bars` and
 //! `prune_market_bars`, the one of the trends, `trend_scores` (BAR-38 plan, task 4), the one of the
 //! headlines, `news_el_espectador` (BAR-37 plan, task 5), those of the official figures,
-//! `indicators_oecd`, and of the banks' rates, `bank_rates` (BAR-39 plan, task 4), and the feed of the live quotes,
-//! `bitstamp_market` (BAR-34 plan R14), are those [`run`] hands in through [`Dependencies`], as a
-//! test hands in its own. The feed and `market_bars` run only while
+//! `indicators_oecd`, and of the banks' rates, `bank_rates` (BAR-39 plan, task 4), and the feed of
+//! the live quotes, `bitstamp_market` (BAR-34 plan R14), are those [`run`] hands in through
+//! [`Dependencies`], as a test hands in its own. The feed and `market_bars` run only while
 //! `INGEST_SOURCES` names `bitstamp`, `news_el_espectador` while it names `el_espectador`, and
 //! `indicators_oecd` while it names `oecd`.
 

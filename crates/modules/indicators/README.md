@@ -19,7 +19,21 @@ Barras calls none the best (ADR-0022).
 
 ## Routes
 
-None yet. The currencies reach the app through the screens that convert money, such as Home.
+The HTTP adapter serves them, and `openapi.json` holds their answers. Each is signed in: it names
+`indicators:read` of the kernel's catalog, and sits behind the bearer guard, which answers 401
+`UNAUTHENTICATED` or `TOKEN_EXPIRED` unless the token is accepted, then 403 `PERMISSION_DENIED` unless
+the token's role grants the permission.
+
+| Route | Access | Use case | Error codes besides the guard's |
+| --- | --- | --- | --- |
+| `GET /api/v1/indicators` | `indicators:read` | `GetIndicators` | `INDICATORS_UNAVAILABLE` |
+| `GET /api/v1/indicators/observations` | `indicators:read` | `ListObservations` | `INDICATORS_UNAVAILABLE`, `PLAN_REQUIRED`, `VALIDATION_FAILED` |
+| `GET /api/v1/bank-rates` | `indicators:read` | `ListBankRates` | `INDICATORS_UNAVAILABLE` |
+
+`observations` takes `series`, the code of one, and `cursor`, the `nextCursor` of the page before, a
+month `YYYY-MM`; either wrong is a field of `VALIDATION_FAILED`. A figure that is missing is `null`, and
+every answer credits in `sources` whom what it shows is owed to. The currencies reach the app through
+the screens that convert money, such as Home.
 
 ## Use cases
 

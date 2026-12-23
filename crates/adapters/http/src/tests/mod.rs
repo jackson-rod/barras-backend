@@ -12,6 +12,7 @@ mod field_guard;
 mod health;
 mod http_metrics;
 mod identity;
+mod indicators;
 mod markets;
 mod news;
 mod path_ids;

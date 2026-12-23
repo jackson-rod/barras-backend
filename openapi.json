@@ -275,6 +275,30 @@
         ],
         "type": "object"
       },
+      "BankRates": {
+        "description": "What the banks pay for savings and for CDTs, as each reported it last.",
+        "properties": {
+          "items": {
+            "description": "In the order of the institutions of `GET /api/v1/options`. A bank that reported nothing in\nthe last 30 days is not among them.",
+            "items": {
+              "$ref": "#/components/schemas/InstitutionBankRates"
+            },
+            "type": "array"
+          },
+          "sources": {
+            "description": "Whom the rates are owed to, which the screen that shows them must say; empty when there are\nnone.",
+            "items": {
+              "$ref": "#/components/schemas/IndicatorsAttribution"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "items",
+          "sources"
+        ],
+        "type": "object"
+      },
       "CapitalAttribution": {
         "description": "Whom the rates, or the market prices, behind the figures of a person's capital are owed to.",
         "properties": {
@@ -374,6 +398,60 @@
           "change",
           "classes",
           "holdings"
+        ],
+        "type": "object"
+      },
+      "CdtRates": {
+        "description": "What a bank's CDTs pay, by their term.",
+        "properties": {
+          "cutDate": {
+            "description": "The day the bank reported them for.",
+            "format": "date",
+            "type": "string"
+          },
+          "terms": {
+            "description": "The shortest first. A term of which the bank took nothing that day is not among them.",
+            "items": {
+              "$ref": "#/components/schemas/CdtTermRate"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "cutDate",
+          "terms"
+        ],
+        "type": "object"
+      },
+      "CdtTermRate": {
+        "description": "What a bank's CDTs of a term pay.",
+        "properties": {
+          "maxDays": {
+            "description": "The longest, in days, the same as `minDays` for a term of one length; `null` for one with\nno end.",
+            "example": 90,
+            "format": "int32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "minDays": {
+            "description": "The shortest term, in days.",
+            "example": 90,
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "rate": {
+            "example": "9.10",
+            "pattern": "^\\d+\\.\\d{2}$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "minDays",
+          "rate"
         ],
         "type": "object"
       },
@@ -953,6 +1031,109 @@
         },
         "required": [
           "id"
+        ],
+        "type": "object"
+      },
+      "Indicators": {
+        "description": "The official figures of today. One that Barras does not have is `null`, and never hides the\nothers.",
+        "properties": {
+          "series": {
+            "description": "Always `inflation` and `unemployment`, in that order.",
+            "items": {
+              "$ref": "#/components/schemas/OfficialFigure"
+            },
+            "type": "array"
+          },
+          "sources": {
+            "description": "Whom the figures shown are owed to, which the screen that shows them must say; empty when\nthere are none.",
+            "items": {
+              "$ref": "#/components/schemas/IndicatorsAttribution"
+            },
+            "type": "array"
+          },
+          "trm": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Trm",
+                "description": "The dollar's rate of today in Bogotá; `null` when Barras has none."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "series",
+          "sources"
+        ],
+        "type": "object"
+      },
+      "IndicatorsAttribution": {
+        "description": "Whom the figures or the rates are owed to.",
+        "properties": {
+          "link": {
+            "description": "The page the sentence links to.",
+            "format": "uri",
+            "type": "string"
+          },
+          "source": {
+            "description": "The source, named as it asks to be.",
+            "type": "string"
+          },
+          "text": {
+            "description": "The sentence to show beside the figures.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "source",
+          "text",
+          "link"
+        ],
+        "type": "object"
+      },
+      "InstitutionBankRates": {
+        "description": "The rates of a bank, each effective annual, in percent.",
+        "properties": {
+          "cdt": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/CdtRates",
+                "description": "What its CDTs pay; `null` when it reported none."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "institution": {
+            "description": "The bank's code, one of the institutions of `GET /api/v1/options`.",
+            "example": "nu",
+            "type": "string"
+          },
+          "name": {
+            "description": "Its name, which the app shows as it is.",
+            "example": "Nu",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "savings": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SavingsRate",
+                "description": "What its savings accounts pay; `null` when it reported none."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "institution"
         ],
         "type": "object"
       },
@@ -1605,6 +1786,28 @@
         ],
         "type": "object"
       },
+      "MonthlyValue": {
+        "description": "The value of an official figure in a month.",
+        "properties": {
+          "period": {
+            "description": "The month, `YYYY-MM`.",
+            "example": "2026-11",
+            "pattern": "^\\d{4}-\\d{2}$",
+            "type": "string"
+          },
+          "value": {
+            "description": "In the figure's unit, with two decimals; below zero when prices fell.",
+            "example": "6.62",
+            "pattern": "^-?\\d+\\.\\d{2}$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "period",
+          "value"
+        ],
+        "type": "object"
+      },
       "Movement": {
         "description": "A movement of an investment. Its kind says which figures it carries: `buy` and `sell` a\nquantity and a unit price, `price_update` a unit price, and any other an amount. The figures\nit does not carry are `null`.",
         "properties": {
@@ -1858,6 +2061,97 @@
         "required": [
           "kind",
           "enabled"
+        ],
+        "type": "object"
+      },
+      "Observations": {
+        "description": "A page of the months of an official figure, the newest first.",
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/MonthlyValue"
+            },
+            "maxItems": 50,
+            "type": "array"
+          },
+          "more": {
+            "description": "Whether older months exist, whether or not the person's plan lets them be read.",
+            "type": "boolean"
+          },
+          "nextCursor": {
+            "description": "What `cursor` takes to read the next page; `null` on the last, and always without the\nfeature `FULL_HISTORY`.",
+            "example": "2022-10",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "series": {
+            "description": "The figure asked for.",
+            "example": "inflation",
+            "type": "string"
+          },
+          "sources": {
+            "description": "Whom the months are owed to, which the screen that shows them must say; empty when there\nare none.",
+            "items": {
+              "$ref": "#/components/schemas/IndicatorsAttribution"
+            },
+            "type": "array"
+          },
+          "unit": {
+            "description": "What its values count: `percent`.",
+            "example": "percent",
+            "type": "string"
+          }
+        },
+        "required": [
+          "series",
+          "unit",
+          "items",
+          "more",
+          "sources"
+        ],
+        "type": "object"
+      },
+      "OfficialFigure": {
+        "description": "An official figure, published once a month.",
+        "properties": {
+          "code": {
+            "description": "`inflation`, the yearly change of the consumer prices, or `unemployment`.",
+            "example": "inflation",
+            "type": "string"
+          },
+          "latest": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/MonthlyValue",
+                "description": "Its newest month; `null` when Barras has none."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "previous": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/MonthlyValue",
+                "description": "The calendar month before `latest`; `null` when Barras does not have that one."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "unit": {
+            "description": "What its values count: `percent`.",
+            "example": "percent",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "unit"
         ],
         "type": "object"
       },
@@ -2709,6 +3003,26 @@
         ],
         "type": "string"
       },
+      "SavingsRate": {
+        "description": "What a bank's savings accounts pay.",
+        "properties": {
+          "cutDate": {
+            "description": "The day the bank reported it for.",
+            "format": "date",
+            "type": "string"
+          },
+          "rate": {
+            "example": "8.65",
+            "pattern": "^\\d+\\.\\d{2}$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "rate",
+          "cutDate"
+        ],
+        "type": "object"
+      },
       "Session": {
         "description": "One of the signed-in person's live sessions: a device that is signed in.",
         "properties": {
@@ -3162,6 +3476,53 @@
         ],
         "type": "object"
       },
+      "SuccessEnvelope_BankRates": {
+        "description": "The body of every successful response. `success` is always true and `code` is always the\nHTTP status of the response.",
+        "properties": {
+          "code": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "data": {
+            "description": "What the banks pay for savings and for CDTs, as each reported it last.",
+            "properties": {
+              "items": {
+                "description": "In the order of the institutions of `GET /api/v1/options`. A bank that reported nothing in\nthe last 30 days is not among them.",
+                "items": {
+                  "$ref": "#/components/schemas/InstitutionBankRates"
+                },
+                "type": "array"
+              },
+              "sources": {
+                "description": "Whom the rates are owed to, which the screen that shows them must say; empty when there are\nnone.",
+                "items": {
+                  "$ref": "#/components/schemas/IndicatorsAttribution"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "items",
+              "sources"
+            ],
+            "type": "object"
+          },
+          "message": {
+            "type": "string"
+          },
+          "success": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "success",
+          "message",
+          "data",
+          "code"
+        ],
+        "type": "object"
+      },
       "SuccessEnvelope_CeremonyStarted": {
         "description": "The body of every successful response. `success` is always true and `code` is always the\nHTTP status of the response.",
         "properties": {
@@ -3465,6 +3826,64 @@
             },
             "required": [
               "status"
+            ],
+            "type": "object"
+          },
+          "message": {
+            "type": "string"
+          },
+          "success": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "success",
+          "message",
+          "data",
+          "code"
+        ],
+        "type": "object"
+      },
+      "SuccessEnvelope_Indicators": {
+        "description": "The body of every successful response. `success` is always true and `code` is always the\nHTTP status of the response.",
+        "properties": {
+          "code": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "data": {
+            "description": "The official figures of today. One that Barras does not have is `null`, and never hides the\nothers.",
+            "properties": {
+              "series": {
+                "description": "Always `inflation` and `unemployment`, in that order.",
+                "items": {
+                  "$ref": "#/components/schemas/OfficialFigure"
+                },
+                "type": "array"
+              },
+              "sources": {
+                "description": "Whom the figures shown are owed to, which the screen that shows them must say; empty when\nthere are none.",
+                "items": {
+                  "$ref": "#/components/schemas/IndicatorsAttribution"
+                },
+                "type": "array"
+              },
+              "trm": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/Trm",
+                    "description": "The dollar's rate of today in Bogotá; `null` when Barras has none."
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "series",
+              "sources"
             ],
             "type": "object"
           },
@@ -4166,6 +4585,78 @@
           },
           "data": {
             "type": "null"
+          },
+          "message": {
+            "type": "string"
+          },
+          "success": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "success",
+          "message",
+          "data",
+          "code"
+        ],
+        "type": "object"
+      },
+      "SuccessEnvelope_Observations": {
+        "description": "The body of every successful response. `success` is always true and `code` is always the\nHTTP status of the response.",
+        "properties": {
+          "code": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "data": {
+            "description": "A page of the months of an official figure, the newest first.",
+            "properties": {
+              "items": {
+                "items": {
+                  "$ref": "#/components/schemas/MonthlyValue"
+                },
+                "maxItems": 50,
+                "type": "array"
+              },
+              "more": {
+                "description": "Whether older months exist, whether or not the person's plan lets them be read.",
+                "type": "boolean"
+              },
+              "nextCursor": {
+                "description": "What `cursor` takes to read the next page; `null` on the last, and always without the\nfeature `FULL_HISTORY`.",
+                "example": "2022-10",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "series": {
+                "description": "The figure asked for.",
+                "example": "inflation",
+                "type": "string"
+              },
+              "sources": {
+                "description": "Whom the months are owed to, which the screen that shows them must say; empty when there\nare none.",
+                "items": {
+                  "$ref": "#/components/schemas/IndicatorsAttribution"
+                },
+                "type": "array"
+              },
+              "unit": {
+                "description": "What its values count: `percent`.",
+                "example": "percent",
+                "type": "string"
+              }
+            },
+            "required": [
+              "series",
+              "unit",
+              "items",
+              "more",
+              "sources"
+            ],
+            "type": "object"
           },
           "message": {
             "type": "string"
@@ -5032,6 +5523,33 @@
           "symbol",
           "score",
           "rank"
+        ],
+        "type": "object"
+      },
+      "Trm": {
+        "description": "The TRM, the dollar's official rate.",
+        "properties": {
+          "currency": {
+            "description": "Always `COP`.",
+            "example": "COP",
+            "type": "string"
+          },
+          "date": {
+            "description": "The day it is of: today in Bogotá, or an earlier one while today's is missing.",
+            "format": "date",
+            "type": "string"
+          },
+          "value": {
+            "description": "The pesos a dollar is worth, with two decimals.",
+            "example": "4012.35",
+            "pattern": "^\\d+\\.\\d{2}$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "value",
+          "currency",
+          "date"
         ],
         "type": "object"
       },
@@ -6325,6 +6843,66 @@
         "x-plan-feature": "none"
       }
     },
+    "/api/v1/bank-rates": {
+      "get": {
+        "description": "The rates each bank reported last to the Superintendencia Financiera, of its own day and at most\n30 days old. They inform, and recommend no bank. The same for every plan.",
+        "operationId": "list_bank_rates",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuccessEnvelope_BankRates"
+                }
+              }
+            },
+            "description": "The rates"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The access token is missing, not valid or expired"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The user's role or plan does not allow this"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`INDICATORS_UNAVAILABLE`: try again later"
+          }
+        },
+        "summary": "What each bank pays for savings and for CDTs.",
+        "tags": [
+          "indicators"
+        ],
+        "x-error-codes": [
+          "INDICATORS_UNAVAILABLE",
+          "PERMISSION_DENIED",
+          "TOKEN_EXPIRED",
+          "UNAUTHENTICATED"
+        ],
+        "x-permission": "indicators:read",
+        "x-plan-feature": "none"
+      }
+    },
     "/api/v1/consent": {
       "get": {
         "description": "A person accepts it before a code is sent, and again when a new version is published.",
@@ -6481,6 +7059,158 @@
         ],
         "x-error-codes": [],
         "x-permission": "public",
+        "x-plan-feature": "none"
+      }
+    },
+    "/api/v1/indicators": {
+      "get": {
+        "description": "Inflation and unemployment, each with its newest month and the one before, and the TRM of the\nday. The same for every plan.",
+        "operationId": "get_indicators",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuccessEnvelope_Indicators"
+                }
+              }
+            },
+            "description": "The figures"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The access token is missing, not valid or expired"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The user's role or plan does not allow this"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`INDICATORS_UNAVAILABLE`: try again later"
+          }
+        },
+        "summary": "The official figures of today.",
+        "tags": [
+          "indicators"
+        ],
+        "x-error-codes": [
+          "INDICATORS_UNAVAILABLE",
+          "PERMISSION_DENIED",
+          "TOKEN_EXPIRED",
+          "UNAUTHENTICATED"
+        ],
+        "x-permission": "indicators:read",
+        "x-plan-feature": "none"
+      }
+    },
+    "/api/v1/indicators/observations": {
+      "get": {
+        "description": "Every plan sees the 12 newest, and `more` says whether older ones exist; with the feature\n`FULL_HISTORY` a page holds 50, and `nextCursor` reads the one after.",
+        "operationId": "list_observations",
+        "parameters": [
+          {
+            "description": "The figure: `inflation` or `unemployment`",
+            "in": "query",
+            "name": "series",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The `nextCursor` of the page before, as it was given, a month `YYYY-MM`; the first page when left out. It needs `FULL_HISTORY`",
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuccessEnvelope_Observations"
+                }
+              }
+            },
+            "description": "The page"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The access token is missing, not valid or expired"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`PERMISSION_DENIED`: the token's role does not grant the permission this needs; or `PLAN_REQUIRED`: the token's plan does not include the months before a `cursor`"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`VALIDATION_FAILED`: `series` is missing or is not a figure's code, or `cursor` is not a month"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`INDICATORS_UNAVAILABLE`: try again later"
+          }
+        },
+        "summary": "The months of an official figure, the newest first.",
+        "tags": [
+          "indicators"
+        ],
+        "x-error-codes": [
+          "INDICATORS_UNAVAILABLE",
+          "PERMISSION_DENIED",
+          "PLAN_REQUIRED",
+          "TOKEN_EXPIRED",
+          "UNAUTHENTICATED",
+          "VALIDATION_FAILED"
+        ],
+        "x-permission": "indicators:read",
         "x-plan-feature": "none"
       }
     },
