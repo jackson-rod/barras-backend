@@ -1,4 +1,5 @@
-//! The routes of the catalog of instruments of `barras-api` (BAR-33 plan, task 5), in-process
+//! The routes of the catalog of instruments of `barras-api` (BAR-33 plan, task 5) and of Mercados
+//! (BAR-36 plan, task 1), in-process
 //! through `TestClient`, on the app `build_app` wires with markets' ports as the binary wires them:
 //! each test with a Postgres container of its own, every migration applied, so the catalog holds
 //! what the migrations list. A token the test's verifier knows signs in; the catalog asks nothing
@@ -11,7 +12,7 @@ use std::sync::Arc;
 use barras_adapter_http::testing::{TestClient, TestRequest, TestResponse};
 use barras_adapter_postgres::{DatabaseUrl, Pools, migrate};
 use barras_api::{Dependencies, MarketsPorts, build_app};
-use barras_kernel::{Entitlements, FixedTokens, Principal, Role, SessionId, UserId};
+use barras_kernel::{Entitlements, FixedTokens, Principal, Role, SessionId, SystemClock, UserId};
 use barras_testkit::PostgresContainer;
 use serde_json::{Value, json};
 use time::{Duration, OffsetDateTime};
@@ -27,7 +28,7 @@ const LISTED: usize = 62;
 const IS_NOT_VALID: &str = "is not valid";
 const IS_NOT_ACCEPTED: &str = "is not one of the accepted values";
 
-/// The app whose verifier knows `TOKEN`, with `dependencies` for the rest.
+/// The app whose verifier knows `TOKEN`, of a person on Lite, with `dependencies` for the rest.
 fn app(dependencies: Dependencies) -> TestClient {
     let now = OffsetDateTime::now_utc();
     let principal = Principal {
@@ -58,7 +59,7 @@ impl Catalog {
         migrate(&url).await.unwrap();
         let pools = Pools::new("barras-api", &url, &url, NonZeroU32::new(4).unwrap());
         let client = app(Dependencies {
-            markets: MarketsPorts::wire(&pools),
+            markets: MarketsPorts::wire(&pools, Arc::new(SystemClock)),
             ..Dependencies::offline().unwrap()
         });
         Self { client, postgres }
@@ -71,6 +72,21 @@ impl Catalog {
             .psql("SELECT id FROM barras.instruments WHERE delisted_at IS NULL ORDER BY name, id");
         ids.lines().map(str::to_owned).collect()
     }
+}
+
+/// Writes a quote of Bitcoin given an hour ago and its closes of the last 26 hours, 1 to 26.
+fn price_bitcoin(postgres: &PostgresContainer) {
+    postgres.psql(&format!(
+        "INSERT INTO barras.quotes_latest \
+         VALUES ('{BITCOIN}', 88250.5, -1.25, 89900, 87010.25, 1204.55, 106301244.12, \
+                 now() - interval '1 hour')"
+    ));
+    postgres.psql(&format!(
+        "INSERT INTO barras.market_bars \
+         SELECT '{BITCOIN}', '1h', date_trunc('hour', now()) - (26 - n) * interval '1 hour', \
+                n, n, n, n, 1 \
+         FROM generate_series(1, 26) AS n"
+    ));
 }
 
 async fn get(client: &TestClient, path: &str) -> TestResponse {
@@ -207,9 +223,102 @@ async fn an_instrument_path_without_a_canonical_uuid_answers_route_not_found() {
 async fn each_route_answers_markets_unavailable_on_the_offline_app() {
     let client = app(Dependencies::offline().unwrap());
 
-    for path in ["/instruments".to_owned(), format!("/instruments/{BITCOIN}")] {
+    for path in [
+        "/instruments".to_owned(),
+        format!("/instruments/{BITCOIN}"),
+        "/markets".to_owned(),
+        "/markets/popular".to_owned(),
+        format!("/markets/{BITCOIN}"),
+    ] {
         let response = get(&client, &path).await;
 
         assert_error(&response, 503, "MARKETS_UNAVAILABLE");
+    }
+}
+
+#[tokio::test]
+async fn mercados_lists_every_instrument_in_pages_of_50_with_its_prices() {
+    let catalog = Catalog::start().await;
+    price_bitcoin(&catalog.postgres);
+
+    let first = data(&get(&catalog.client, "/markets").await);
+    let next = first["next"].as_str().unwrap();
+    let last = data(&get(&catalog.client, &format!("/markets?after={next}")).await);
+    let bitcoin = data(&get(&catalog.client, "/markets?class=crypto&q=btc").await);
+
+    let mut ids = Vec::new();
+    for page in [&first, &last] {
+        let items = page["items"].as_array().unwrap();
+        ids.extend(
+            items
+                .iter()
+                .map(|item| item["instrument"]["id"].as_str().unwrap()),
+        );
+    }
+    assert_eq!(first["items"].as_array().unwrap().len(), 50);
+    assert_eq!(ids, catalog.ids_by_name());
+    assert_eq!(last["next"], Value::Null);
+    let item = &bitcoin["items"][0];
+    assert_eq!(item["instrument"]["id"], BITCOIN);
+    assert_eq!(item["quote"]["price"], "88250.5");
+    assert_eq!(item["quote"]["change24h"], "-1.25");
+    let closes: Vec<String> = (3..=26).map(|close| close.to_string()).collect();
+    assert_eq!(item["sparkline"], json!(closes));
+    let unpriced = first["items"].as_array().unwrap().iter();
+    let unpriced = unpriced.filter(|item| item["quote"].is_null());
+    assert!(unpriced.count() > 0);
+}
+
+#[tokio::test]
+async fn the_popular_hold_the_quoted_cryptos_and_a_page_its_attribution_delisted_or_not() {
+    let catalog = Catalog::start().await;
+    price_bitcoin(&catalog.postgres);
+
+    let popular = data(&get(&catalog.client, "/markets/popular").await);
+    let listed = data(&get(&catalog.client, &format!("/markets/{BITCOIN}")).await);
+    catalog.postgres.psql(&format!(
+        "UPDATE barras.instruments SET delisted_at = listed_at + interval '1 day' \
+         WHERE id = '{BITCOIN}'"
+    ));
+    let delisted = data(&get(&catalog.client, &format!("/markets/{BITCOIN}")).await);
+    let none_popular = data(&get(&catalog.client, "/markets/popular").await);
+    let unknown = get(&catalog.client, &format!("/markets/{}", UserId::generate())).await;
+
+    assert_eq!(popular["items"].as_array().unwrap().len(), 1);
+    assert_eq!(popular["items"][0]["instrument"]["id"], BITCOIN);
+    assert_eq!(listed["delistedAt"], Value::Null);
+    assert_eq!(
+        listed["sources"],
+        json!([{
+            "source": "Bitstamp",
+            "text": "Market data by Bitstamp",
+            "link": "https://www.bitstamp.net",
+        }])
+    );
+    assert!(delisted["delistedAt"].is_string());
+    assert_eq!(delisted["quote"], listed["quote"]);
+    assert_eq!(none_popular["items"], json!([]));
+    assert_error(&unknown, 404, "INSTRUMENT_NOT_FOUND");
+}
+
+#[tokio::test]
+async fn mercados_refuses_a_query_that_breaks_its_rules_and_a_request_without_a_token() {
+    let client = app(Dependencies::offline().unwrap());
+
+    let refused = get(&client, "/markets?limit=51&class=bonds").await;
+
+    assert_error(&refused, 422, "VALIDATION_FAILED");
+    assert_eq!(
+        refused.json()["error"]["fields"],
+        json!({ "class": [IS_NOT_ACCEPTED], "limit": [IS_NOT_VALID] })
+    );
+    for path in [
+        "/markets",
+        "/markets/popular",
+        &format!("/markets/{BITCOIN}"),
+    ] {
+        let request = TestRequest::new("GET", &format!("/api/v1{path}"));
+
+        assert_error(&client.send(request).await, 401, "UNAUTHENTICATED");
     }
 }

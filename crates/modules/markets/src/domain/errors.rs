@@ -13,7 +13,8 @@ pub type Cause = Box<dyn StdError + Send + Sync + 'static>;
 /// what the caller sent, nor the cause of a failure.
 #[derive(Debug, Error)]
 pub enum MarketsError {
-    /// No listed instrument has that id: none has it, or the one that has it was delisted.
+    /// No instrument has that id, or the one that has it was delisted and only a listed one
+    /// answers.
     #[error("the instrument was not found")]
     InstrumentNotFound,
     /// Postgres or Valkey did not answer, or answered what cannot be read.

@@ -86,7 +86,7 @@ impl App {
         )
         .unwrap();
         // On identity's clock and markets' catalog, as the binary wires it.
-        let markets = MarketsPorts::wire(&pools);
+        let markets = MarketsPorts::wire(&pools, Arc::clone(&clock) as _);
         let capital = CapitalPorts::wire(&pools, clock, &markets);
         let dependencies = Dependencies {
             verifier: tokens,

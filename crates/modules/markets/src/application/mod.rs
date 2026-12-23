@@ -3,8 +3,11 @@
 
 mod bars_report;
 mod get_instrument;
+mod get_market;
 mod keep_bars;
 mod list_instruments;
+mod list_markets;
+mod list_popular;
 mod list_sourced_instruments;
 mod prune_bars;
 mod publish_quote;
@@ -14,8 +17,11 @@ mod save_quotes;
 
 pub use bars_report::{BarsReport, FailedPair};
 pub use get_instrument::GetInstrument;
+pub use get_market::{GetMarket, GetMarketOutput};
 pub use keep_bars::KeepBars;
 pub use list_instruments::{ListInstruments, ListInstrumentsInput};
+pub use list_markets::ListMarkets;
+pub use list_popular::ListPopular;
 pub use list_sourced_instruments::ListSourcedInstruments;
 pub use prune_bars::PruneBars;
 pub use publish_quote::PublishQuote;

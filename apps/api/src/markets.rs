@@ -1,5 +1,6 @@
 //! Markets' ports as `barras-api` wires them (BAR-33 plan S5): Postgres keeps the catalog of
-//! instruments, read on the read pool.
+//! instruments, read on the read pool, and with it the prices `barras-ingest` writes. Whom those are
+//! owed to comes from the provider that brings them (BAR-36 plan, task 1).
 
 use std::error::Error;
 use std::fmt;
@@ -7,23 +8,36 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use barras_adapter_http::MarketsUseCases;
-use barras_adapter_postgres::{MarketsInstrumentRepository, Pools};
-use barras_kernel::{InstrumentId, Page, PageLimit};
-use barras_markets::application::{GetInstrument, ListInstruments};
+use barras_adapter_postgres::{MarketsInstrumentRepository, MarketsMarketRepository, Pools};
+use barras_adapter_providers::BITSTAMP_ATTRIBUTION;
+use barras_kernel::{Clock, InstrumentId, Page, PageLimit, SystemClock};
+use barras_markets::application::{
+    GetInstrument, GetMarket, ListInstruments, ListMarkets, ListPopular,
+};
 use barras_markets::domain::errors::MarketsError;
 use barras_markets::domain::instrument::{Instrument, InstrumentFilter, SourcedInstrument};
-use barras_markets::ports::InstrumentStore;
+use barras_markets::domain::market_listing::{Attribution, MarketListing, QuotedInstrument};
+use barras_markets::ports::{InstrumentStore, MarketStore};
+use time::OffsetDateTime;
 
-/// Every port markets' use cases take.
+/// The catalog's code of the source whose attribution the providers adapter gives.
+const BITSTAMP: &str = "bitstamp";
+
+/// Every port markets' use cases take, and the clock they read.
 pub struct MarketsPorts {
     instruments: Arc<dyn InstrumentStore>,
+    markets: Arc<dyn MarketStore>,
+    clock: Arc<dyn Clock>,
 }
 
 impl MarketsPorts {
-    /// The catalog on the read pool of `pools`. Nothing connects until it is used.
-    pub fn wire(pools: &Pools) -> Self {
+    /// The catalog and its prices on the read pool of `pools`, at the time `clock` gives:
+    /// identity's own, in the binary. Nothing connects until one is used.
+    pub fn wire(pools: &Pools, clock: Arc<dyn Clock>) -> Self {
         Self {
             instruments: Arc::new(MarketsInstrumentRepository::new(pools)),
+            markets: Arc::new(MarketsMarketRepository::new(pools)),
+            clock,
         }
     }
 
@@ -32,6 +46,8 @@ impl MarketsPorts {
     pub fn offline() -> Self {
         Self {
             instruments: Arc::new(Unwired),
+            markets: Arc::new(Unwired),
+            clock: Arc::new(SystemClock),
         }
     }
 
@@ -43,6 +59,17 @@ impl MarketsPorts {
                 instruments: Arc::clone(&self.instruments),
             },
             get_instrument: self.get_instrument(),
+            list_markets: ListMarkets {
+                markets: Arc::clone(&self.markets),
+            },
+            list_popular: ListPopular {
+                markets: Arc::clone(&self.markets),
+                clock: Arc::clone(&self.clock),
+            },
+            get_market: GetMarket {
+                markets: Arc::clone(&self.markets),
+                attributions: vec![(BITSTAMP, owed_to(BITSTAMP_ATTRIBUTION))],
+            },
         }
     }
 
@@ -54,7 +81,15 @@ impl MarketsPorts {
     }
 }
 
-/// The catalog of the offline app: each call answers unavailable.
+fn owed_to(provider: barras_adapter_providers::Attribution) -> Attribution {
+    Attribution {
+        source: provider.source,
+        text: provider.text,
+        link: provider.link,
+    }
+}
+
+/// The stores of the offline app: each call answers unavailable.
 #[derive(Debug)]
 struct Unwired;
 
@@ -90,6 +125,30 @@ impl InstrumentStore for Unwired {
     }
 }
 
+#[async_trait]
+impl MarketStore for Unwired {
+    async fn page(
+        &self,
+        _filter: &InstrumentFilter,
+        _after: Option<InstrumentId>,
+        _limit: PageLimit,
+    ) -> Result<Page<MarketListing>, MarketsError> {
+        Err(unavailable())
+    }
+
+    async fn popular(
+        &self,
+        _quoted_after: OffsetDateTime,
+        _limit: u32,
+    ) -> Result<Vec<MarketListing>, MarketsError> {
+        Err(unavailable())
+    }
+
+    async fn one(&self, _id: InstrumentId) -> Result<Option<QuotedInstrument>, MarketsError> {
+        Err(unavailable())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use barras_kernel::AppError;
@@ -103,23 +162,27 @@ mod tests {
     async fn every_offline_use_case_answers_unavailable() {
         let use_cases = MarketsPorts::offline().use_cases();
 
-        let list = use_cases
-            .list_instruments
-            .execute(ListInstrumentsInput {
-                filter: InstrumentFilter::default(),
-                limit: PageLimit::DEFAULT,
-                after: None,
-            })
-            .await;
+        let every = ListInstrumentsInput {
+            filter: InstrumentFilter::default(),
+            limit: PageLimit::DEFAULT,
+            after: None,
+        };
+        let list = use_cases.list_instruments.execute(every.clone()).await;
         let read = use_cases
             .get_instrument
             .execute(InstrumentId::generate())
             .await;
 
         let sourced = Unwired.sourced("bitstamp").await;
+        let markets = use_cases.list_markets.execute(every).await;
+        let popular = use_cases.list_popular.execute().await;
+        let market = use_cases.get_market.execute(InstrumentId::generate()).await;
 
         assert_eq!(list.unwrap_err().code(), MarketsError::UNAVAILABLE);
         assert_eq!(sourced.unwrap_err().code(), MarketsError::UNAVAILABLE);
         assert_eq!(read.unwrap_err().code(), MarketsError::UNAVAILABLE);
+        assert_eq!(markets.unwrap_err().code(), MarketsError::UNAVAILABLE);
+        assert_eq!(popular.unwrap_err().code(), MarketsError::UNAVAILABLE);
+        assert_eq!(market.unwrap_err().code(), MarketsError::UNAVAILABLE);
     }
 }

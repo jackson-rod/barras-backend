@@ -1,0 +1,179 @@
+//! `Market`, `Markets`, `PopularMarkets` and `MarketPage`: the instruments with their prices as the
+//! routes of Mercados answer them (BAR-32 spec §3.7, §3.8).
+
+use barras_kernel::{Currency, Page};
+use barras_markets::application::GetMarketOutput;
+use barras_markets::domain::market_listing::{self, MarketListing};
+use barras_markets::domain::market_quote;
+use serde::Serialize;
+use utoipa::ToSchema;
+
+use super::Instrument;
+use crate::timestamp::Timestamp;
+
+/// An instrument's quote: its last price and its figures over the last 24 hours. Every number is a
+/// decimal string.
+// The realtime adapter's `MarketQuote`, field for field and word for word: the app refuses to build
+// when the two schemas differ (ADR-0033).
+#[derive(Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct MarketQuote {
+    /// The last price, in `currency`.
+    #[schema(example = "88250.5")]
+    price: String,
+    /// The currency of the prices and of `quoteVolume24h`, by its ISO 4217 code.
+    #[schema(example = "USD")]
+    currency: String,
+    /// The change of the price over 24 hours, in percent, with 2 decimals.
+    #[schema(example = "-1.25")]
+    change24h: String,
+    /// The highest price of the last 24 hours.
+    #[schema(example = "89900")]
+    high24h: String,
+    /// The lowest price of the last 24 hours.
+    #[schema(example = "87010.25")]
+    low24h: String,
+    /// What was traded in the last 24 hours, in the instrument, such as bitcoins.
+    #[schema(example = "1204.55")]
+    volume24h: String,
+    /// What was traded in the last 24 hours, in `currency`.
+    #[schema(example = "106301244.12")]
+    quote_volume24h: String,
+    /// When the source gave the quote. RFC 3339, UTC.
+    #[schema(value_type = String, format = DateTime)]
+    at: Timestamp,
+}
+
+/// An instrument in a list of Mercados.
+#[derive(Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct Market {
+    instrument: Instrument,
+    /// When the instrument left the catalog's lists; `null` while it is listed.
+    #[schema(value_type = Option<String>, format = DateTime)]
+    delisted_at: Option<Timestamp>,
+    /// Its latest quote, however old: `at` says when it was given. `null` when it has none.
+    quote: Option<MarketQuote>,
+    /// The closes of its last 24 hourly bars, the oldest first, in the instrument's currency, each
+    /// a decimal string: fewer when fewer exist, and the last of the hour under way.
+    #[schema(max_items = 24)]
+    sparkline: Vec<String>,
+}
+
+/// A page of Mercados, by name.
+#[derive(Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct Markets {
+    items: Vec<Market>,
+    /// What `after` takes to read the next page; `null` on the last.
+    next: Option<String>,
+}
+
+/// The most traded cryptos, the most first.
+#[derive(Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct PopularMarkets {
+    #[schema(max_items = 10)]
+    items: Vec<Market>,
+}
+
+/// An instrument's page.
+#[derive(Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct MarketPage {
+    instrument: Instrument,
+    /// When the instrument left the catalog's lists; `null` while it is listed.
+    #[schema(value_type = Option<String>, format = DateTime)]
+    delisted_at: Option<Timestamp>,
+    /// Its latest quote, however old: `at` says when it was given. `null` when it has none.
+    quote: Option<MarketQuote>,
+    /// Whom its prices are owed to, which the screen that shows them must say; empty when no
+    /// source prices it.
+    sources: Vec<MarketAttribution>,
+}
+
+/// Whom the prices are owed to.
+#[derive(Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct MarketAttribution {
+    /// The source, named as it asks to be.
+    source: String,
+    /// The sentence to show beside the prices.
+    text: String,
+    /// The page the sentence links to.
+    #[schema(format = "uri")]
+    link: String,
+}
+
+impl MarketQuote {
+    fn of(quote: &market_quote::MarketQuote, currency: Currency) -> Self {
+        Self {
+            price: quote.price.decimal().to_string(),
+            currency: currency.as_str().to_owned(),
+            change24h: quote.change_24h.decimal().to_string(),
+            high24h: quote.high_24h.decimal().to_string(),
+            low24h: quote.low_24h.decimal().to_string(),
+            volume24h: quote.volume_24h.decimal().to_string(),
+            quote_volume24h: quote.quote_volume_24h.decimal().to_string(),
+            at: quote.at.into(),
+        }
+    }
+}
+
+impl From<MarketListing> for Market {
+    fn from(MarketListing { market, sparkline }: MarketListing) -> Self {
+        let currency = market.instrument.currency;
+        Self {
+            instrument: market.instrument.into(),
+            delisted_at: market.delisted_at.map(Timestamp::from),
+            quote: market.quote.map(|quote| MarketQuote::of(&quote, currency)),
+            sparkline: sparkline
+                .into_iter()
+                .map(|close| close.decimal().to_string())
+                .collect(),
+        }
+    }
+}
+
+impl From<Page<MarketListing>> for Markets {
+    fn from(page: Page<MarketListing>) -> Self {
+        let page = page.map(Market::from);
+        Self {
+            items: page.items,
+            next: page.next.map(|next| next.as_str().to_owned()),
+        }
+    }
+}
+
+impl From<Vec<MarketListing>> for PopularMarkets {
+    fn from(listings: Vec<MarketListing>) -> Self {
+        Self {
+            items: listings.into_iter().map(Market::from).collect(),
+        }
+    }
+}
+
+impl From<GetMarketOutput> for MarketPage {
+    fn from(page: GetMarketOutput) -> Self {
+        let currency = page.market.instrument.currency;
+        Self {
+            instrument: page.market.instrument.into(),
+            delisted_at: page.market.delisted_at.map(Timestamp::from),
+            quote: page
+                .market
+                .quote
+                .map(|quote| MarketQuote::of(&quote, currency)),
+            sources: page.attributions.into_iter().map(Into::into).collect(),
+        }
+    }
+}
+
+impl From<market_listing::Attribution> for MarketAttribution {
+    fn from(attribution: market_listing::Attribution) -> Self {
+        Self {
+            source: attribution.source.to_owned(),
+            text: attribution.text.to_owned(),
+            link: attribution.link.to_owned(),
+        }
+    }
+}

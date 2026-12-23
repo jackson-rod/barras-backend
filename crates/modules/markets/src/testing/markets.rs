@@ -1,0 +1,102 @@
+//! The fake of Mercados' reads, over the fakes of the catalog, the quotes and the bars.
+
+use std::sync::Arc;
+
+use async_trait::async_trait;
+use barras_kernel::{InstrumentId, Page, PageLimit};
+use time::OffsetDateTime;
+
+use super::{FAKE_SOURCE, FakeBars, FakeInstruments, FakeQuotes};
+use crate::domain::bar_interval::BarInterval;
+use crate::domain::errors::MarketsError;
+use crate::domain::instrument::{Instrument, InstrumentFilter};
+use crate::domain::instrument_class::InstrumentClass;
+use crate::domain::market_listing::{MarketListing, QuotedInstrument, SPARKLINE_CLOSES};
+use crate::ports::{InstrumentStore, MarketStore};
+
+/// Mercados in memory: what the three stores hold, joined. The catalog's outage is its own.
+#[derive(Debug, Default)]
+pub struct FakeMarkets {
+    pub instruments: Arc<FakeInstruments>,
+    pub quotes: Arc<FakeQuotes>,
+    pub bars: Arc<FakeBars>,
+}
+
+impl FakeMarkets {
+    /// Mercados over the catalog, with no quote and no bar yet.
+    pub fn of(instruments: FakeInstruments) -> Self {
+        Self {
+            instruments: Arc::new(instruments),
+            ..Self::default()
+        }
+    }
+
+    fn quoted(
+        &self,
+        instrument: Instrument,
+        delisted_at: Option<OffsetDateTime>,
+    ) -> QuotedInstrument {
+        QuotedInstrument {
+            delisted_at,
+            source: (instrument.class == InstrumentClass::Crypto).then(|| FAKE_SOURCE.to_owned()),
+            quote: self.quotes.of(instrument.id),
+            instrument,
+        }
+    }
+
+    /// The listing of a listed instrument.
+    fn listing(&self, instrument: Instrument) -> MarketListing {
+        let hours = self.bars.of(instrument.id, BarInterval::Hour);
+        let older = hours.len().saturating_sub(SPARKLINE_CLOSES as usize);
+        MarketListing {
+            sparkline: hours[older..]
+                .iter()
+                .map(|bar| bar.figures().close)
+                .collect(),
+            market: self.quoted(instrument, None),
+        }
+    }
+}
+
+#[async_trait]
+impl MarketStore for FakeMarkets {
+    async fn page(
+        &self,
+        filter: &InstrumentFilter,
+        after: Option<InstrumentId>,
+        limit: PageLimit,
+    ) -> Result<Page<MarketListing>, MarketsError> {
+        let page = self.instruments.page(filter, after, limit).await?;
+        Ok(page.map(|instrument| self.listing(instrument)))
+    }
+
+    async fn popular(
+        &self,
+        quoted_after: OffsetDateTime,
+        limit: u32,
+    ) -> Result<Vec<MarketListing>, MarketsError> {
+        self.instruments.outage.check()?;
+        let mut ranked: Vec<_> = self
+            .instruments
+            .listed_ones()
+            .filter(|instrument| instrument.class == InstrumentClass::Crypto)
+            .filter_map(|instrument| Some((self.quotes.of(instrument.id)?, instrument)))
+            .filter(|(quote, _)| quote.at > quoted_after)
+            .collect();
+        ranked.sort_by(|(one, _), (other, _)| {
+            let by_volume = other.quote_volume_24h.cmp(&one.quote_volume_24h);
+            by_volume.then(one.instrument.cmp(&other.instrument))
+        });
+        ranked.truncate(limit as usize);
+        Ok(ranked
+            .into_iter()
+            .map(|(_, instrument)| self.listing(instrument.clone()))
+            .collect())
+    }
+
+    async fn one(&self, id: InstrumentId) -> Result<Option<QuotedInstrument>, MarketsError> {
+        self.instruments.outage.check()?;
+        let entry = self.instruments.entry(id);
+        Ok(entry.map(|entry| self.quoted(entry.instrument.clone(), entry.delisted_at)))
+    }
+}

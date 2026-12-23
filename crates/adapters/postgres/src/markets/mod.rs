@@ -2,13 +2,15 @@
 //! instruments, in `barras.instruments`, the latest quotes, in `barras.quotes_latest`, and the bars,
 //! in `barras.market_bars`. Only the migrations write the catalog, so no write of a caller ever
 //! precedes a read, and every read of it goes to the read pool (BAR-33 plan S5). The quotes and the
-//! bars are written, and the bars read back, on the primary (BAR-34 plan S1).
+//! bars are written, and what is stored of the bars read back, on the primary (BAR-34 plan S1).
+//! Mercados reads the three together on the read pool (BAR-36 plan, Shapes).
 //!
 //! Every failure answers `MarketsError::Unavailable`, whose cause is a sentence of a fixed set
 //! ([`StoreError`]): never sqlx's text, a value read or a value bound.
 
 mod bar_repository;
 mod instrument_repository;
+mod market_repository;
 mod quote_repository;
 
 use std::fmt;
@@ -19,6 +21,7 @@ use crate::DatabaseUnavailable;
 
 pub use bar_repository::MarketsBarRepository;
 pub use instrument_repository::MarketsInstrumentRepository;
+pub use market_repository::MarketsMarketRepository;
 pub use quote_repository::MarketsQuoteRepository;
 
 /// Why a markets table could not answer: the cause of `MarketsError::Unavailable`.

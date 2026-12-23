@@ -14,8 +14,9 @@
 //! ([`OnboardingRepository`]); capital's accounts ([`CapitalAccountRepository`]), investments
 //! with their movements ([`CapitalInvestmentRepository`]) and daily snapshots
 //! ([`CapitalSnapshotRepository`]); indicators' rates ([`RateRepository`]); and markets' catalog
-//! of instruments ([`MarketsInstrumentRepository`]), latest quotes ([`MarketsQuoteRepository`]) and
-//! bars ([`MarketsBarRepository`]).
+//! of instruments ([`MarketsInstrumentRepository`]), latest quotes ([`MarketsQuoteRepository`]),
+//! bars ([`MarketsBarRepository`]) and the reads of Mercados over the three
+//! ([`MarketsMarketRepository`]).
 //!
 //! Its SQL is checked at compile time against the metadata committed in `.sqlx/`, which `just
 //! db-prepare` rewrites and `just db-check` holds to the queries and the migrations.
@@ -53,7 +54,10 @@ pub use ingest::{
     IngestRun, IngestRuns, IngestRunsError, JobLock, JobLockError, JobLocks, Keepalives, NewRun,
     RunEnd, RunState,
 };
-pub use markets::{MarketsBarRepository, MarketsInstrumentRepository, MarketsQuoteRepository};
+pub use markets::{
+    MarketsBarRepository, MarketsInstrumentRepository, MarketsMarketRepository,
+    MarketsQuoteRepository,
+};
 pub use migrate::{AppliedMigration, MigrateError, MigrationFailure, migrate, migrate_with};
 pub use pools::Pools;
 pub use reset::{Reset, ResetError, reset};

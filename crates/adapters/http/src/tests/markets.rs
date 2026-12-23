@@ -2,16 +2,24 @@
 //! module's use cases on its fake: each answers its shape in camelCase, the pages followed through
 //! `next` give every instrument once, a query that breaks a rule names every parameter it breaks at
 //! once, each of the module's codes answers its status, and each operation lists its codes and the
-//! permission it needs.
+//! permission it needs. And those of Mercados (BAR-32 spec §3.7, §3.8): each instrument with its quote
+//! and its sparkline, the most traded, and an instrument's page.
 
 use std::sync::Arc;
 
 use barras_kernel::{Entitlements, FixedClock, FixedTokens, Principal, Role, SessionId, UserId};
-use barras_markets::application::{GetInstrument, ListInstruments};
+use barras_markets::application::{
+    GetInstrument, GetMarket, ListInstruments, ListMarkets, ListPopular,
+};
+use barras_markets::domain::bar::InstrumentBar;
+use barras_markets::domain::bar_interval::BarInterval;
 use barras_markets::domain::instrument::Instrument;
 use barras_markets::domain::instrument_class::InstrumentClass;
-use barras_markets::ports::InstrumentStore;
-use barras_markets::testing::{FakeInstruments, sample};
+use barras_markets::domain::market_listing::Attribution;
+use barras_markets::ports::{BarStore, InstrumentStore, MarketStore, QuoteStore};
+use barras_markets::testing::{
+    FAKE_SOURCE, FakeInstruments, FakeMarkets, sample, sample_bar, sample_quote,
+};
 use serde_json::{Value, json};
 use time::macros::datetime;
 use time::{Duration, OffsetDateTime};
@@ -34,25 +42,46 @@ const UNKNOWN_ID: &str = "0193a5b8-7c2e-7d4f-8a1b-3c5d7e9f0a1b";
 /// The time of the fixture's clock.
 const NOW: OffsetDateTime = datetime!(2026-12-21 17:00 UTC);
 
+/// Whom the prices of the fake catalog are owed to.
+const OWED: Attribution = Attribution {
+    source: "Bitstamp",
+    text: "Market data by Bitstamp",
+    link: "https://www.bitstamp.net",
+};
+
 const IS_NOT_VALID: &str = "is not valid";
 const IS_NOT_ACCEPTED: &str = "is not one of the accepted values";
 
 /// The app of the markets routes over the fake catalog, which a test steers.
 struct Fixture {
     instruments: Arc<FakeInstruments>,
+    markets: Arc<FakeMarkets>,
     app: HttpApp,
     client: TestClient,
 }
 
 impl Fixture {
     fn with(instruments: FakeInstruments) -> Self {
-        let instruments = Arc::new(instruments);
+        let markets = Arc::new(FakeMarkets::of(instruments));
+        let priced: Arc<dyn MarketStore> = markets.clone();
+        let instruments = Arc::clone(&markets.instruments);
         let store: Arc<dyn InstrumentStore> = instruments.clone();
         let use_cases = MarketsUseCases {
             list_instruments: ListInstruments {
                 instruments: Arc::clone(&store),
             },
             get_instrument: GetInstrument { instruments: store },
+            list_markets: ListMarkets {
+                markets: Arc::clone(&priced),
+            },
+            list_popular: ListPopular {
+                markets: Arc::clone(&priced),
+                clock: Arc::new(FixedClock::new(NOW)),
+            },
+            get_market: GetMarket {
+                markets: priced,
+                attributions: vec![(FAKE_SOURCE, OWED)],
+            },
         };
         let principal = Principal {
             user_id: UserId::generate(),
@@ -73,6 +102,7 @@ impl Fixture {
         let client = TestClient::new(&app);
         Self {
             instruments,
+            markets,
             app,
             client,
         }
@@ -338,7 +368,13 @@ async fn an_outage_answers_markets_unavailable_on_each_route() {
     let fixture = Fixture::with(FakeInstruments::with([bitcoin]));
     fixture.instruments.outage.set(true);
 
-    for response in [fixture.list("").await, fixture.read(&id).await] {
+    for response in [
+        fixture.list("").await,
+        fixture.read(&id).await,
+        fixture.get("/api/v1/markets").await,
+        fixture.get("/api/v1/markets/popular").await,
+        fixture.get(&format!("/api/v1/markets/{id}")).await,
+    ] {
         assert_error(&response, 503, "MARKETS_UNAVAILABLE");
     }
 }
@@ -350,6 +386,9 @@ async fn each_route_answers_unauthenticated_without_a_token() {
     for path in [
         "/api/v1/instruments".to_owned(),
         format!("/api/v1/instruments/{UNKNOWN_ID}"),
+        "/api/v1/markets".to_owned(),
+        "/api/v1/markets/popular".to_owned(),
+        format!("/api/v1/markets/{UNKNOWN_ID}"),
     ] {
         let response = fixture.client.send(TestRequest::new("GET", &path)).await;
 
@@ -404,6 +443,27 @@ fn each_route_lists_its_codes_and_documents_their_statuses() {
             "statuses": ["200", "401", "403", "404", "503"],
         })
     );
+    assert_eq!(
+        codes_and_statuses(document, "/api/v1/markets"),
+        codes_and_statuses(document, "/api/v1/instruments"),
+    );
+    assert_eq!(
+        codes_and_statuses(document, "/api/v1/markets/popular"),
+        json!({
+            "codes": [
+                "MARKETS_UNAVAILABLE",
+                "PERMISSION_DENIED",
+                "TOKEN_EXPIRED",
+                "UNAUTHENTICATED",
+            ],
+            "tag": ["markets"],
+            "statuses": ["200", "401", "403", "503"],
+        })
+    );
+    assert_eq!(
+        codes_and_statuses(document, "/api/v1/markets/{instrumentId}"),
+        codes_and_statuses(document, "/api/v1/instruments/{instrumentId}"),
+    );
     assert_eq!(metadata_problems(document), Vec::<String>::new());
 }
 
@@ -422,10 +482,147 @@ fn each_route_needs_the_permission_to_read_markets() {
             operations += 1;
         }
     }
-    assert_eq!(operations, 2);
+    assert_eq!(operations, 5);
     let instrument = &document["components"]["schemas"]["Instruments"];
     assert_eq!(
         instrument["properties"]["items"]["items"]["$ref"],
         "#/components/schemas/Instrument"
     );
+}
+
+/// A sample's quote as a route writes it.
+fn quote_of(price: &str) -> Value {
+    json!({
+        "price": price,
+        "currency": "USD",
+        "change24h": "1.00",
+        "high24h": "1000",
+        "low24h": "1",
+        "volume24h": "10",
+        "quoteVolume24h": "500",
+        "at": "2026-12-21T17:00:00.000Z",
+    })
+}
+
+fn instrument_of(instrument: &Instrument) -> Value {
+    json!({
+        "id": instrument.id.to_string(),
+        "symbol": instrument.symbol.as_str(),
+        "name": instrument.name,
+        "class": "crypto",
+        "currency": "USD",
+    })
+}
+
+#[tokio::test]
+async fn a_listing_answers_its_instrument_its_quote_and_its_sparkline() {
+    let bitcoin = bitcoin();
+    let fixture = Fixture::with(FakeInstruments::with([bitcoin.clone(), ecopetrol()]));
+    let quote = sample_quote(bitcoin.id, 88_250, NOW);
+    fixture.markets.quotes.save(&[quote]).await.unwrap();
+    let hour = |back| InstrumentBar {
+        instrument: bitcoin.id,
+        bar: sample_bar(BarInterval::Hour, NOW - Duration::hours(back)),
+    };
+    fixture
+        .markets
+        .bars
+        .save(&[hour(1), hour(0)])
+        .await
+        .unwrap();
+
+    let list = fixture.get("/api/v1/markets").await.json();
+    let popular = fixture.get("/api/v1/markets/popular").await.json();
+
+    let listing = json!({
+        "instrument": instrument_of(&bitcoin),
+        "delistedAt": null,
+        "quote": quote_of("88250"),
+        "sparkline": ["17", "18"],
+    });
+    assert_eq!(list["data"]["items"][0], listing);
+    let stock = &list["data"]["items"][1];
+    assert_eq!(stock["instrument"]["symbol"], "ECOPETROL");
+    assert_eq!(
+        (&stock["quote"], &stock["sparkline"]),
+        (&Value::Null, &json!([]))
+    );
+    assert_eq!(list["data"]["next"], Value::Null);
+    assert_eq!(popular["data"], json!({ "items": [listing] }));
+}
+
+#[tokio::test]
+async fn a_page_of_mercados_holds_50_and_its_query_is_the_catalogs() {
+    let coin = |index| sample(&format!("C{index}"), "Coin", InstrumentClass::Crypto);
+    let fixture = Fixture::with(FakeInstruments::with(
+        (0..51).map(coin).chain([ecopetrol()]),
+    ));
+
+    let first = fixture.get("/api/v1/markets").await.json();
+    let next = first["data"]["next"].as_str().unwrap();
+    let last = fixture
+        .get(&format!("/api/v1/markets?after={next}"))
+        .await
+        .json();
+    let two = fixture.get("/api/v1/markets?limit=2").await.json();
+    let stocks = fixture
+        .get("/api/v1/markets?class=stocks&q=eco")
+        .await
+        .json();
+    let refused = fixture
+        .get("/api/v1/markets?limit=51&after=x&class=bonds&q=%20")
+        .await;
+
+    let held = |page: &Value| page["data"]["items"].as_array().unwrap().len();
+    assert_eq!((held(&first), held(&last), held(&two)), (50, 2, 2));
+    assert_eq!(last["data"]["next"], Value::Null);
+    assert_eq!(held(&stocks), 1);
+    assert_fields(
+        &refused,
+        &json!({
+            "after": [IS_NOT_VALID],
+            "class": [IS_NOT_ACCEPTED],
+            "limit": [IS_NOT_VALID],
+            "q": [IS_NOT_VALID],
+        }),
+    );
+}
+
+#[tokio::test]
+async fn an_instruments_page_says_whom_its_prices_are_owed_to_and_when_it_was_delisted() {
+    let (bitcoin, stock) = (bitcoin(), ecopetrol());
+    let gone = sample("DOGE-USD", "Dogecoin", InstrumentClass::Crypto);
+    let catalog = FakeInstruments::with([bitcoin.clone(), stock.clone()]);
+    let fixture = Fixture::with(catalog.and_delisted([gone.clone()]));
+    let quote = sample_quote(bitcoin.id, 88_250, NOW);
+    fixture.markets.quotes.save(&[quote]).await.unwrap();
+    let page = async |id: &str| fixture.get(&format!("/api/v1/markets/{id}")).await;
+    let owed = json!([{
+        "source": "Bitstamp",
+        "text": "Market data by Bitstamp",
+        "link": "https://www.bitstamp.net",
+    }]);
+
+    assert_eq!(
+        page(&bitcoin.id.to_string()).await.json()["data"],
+        json!({
+            "instrument": instrument_of(&bitcoin),
+            "delistedAt": null,
+            "quote": quote_of("88250"),
+            "sources": owed,
+        })
+    );
+    assert_eq!(
+        page(&gone.id.to_string()).await.json()["data"],
+        json!({
+            "instrument": instrument_of(&gone),
+            "delistedAt": "1970-01-01T00:00:00.000Z",
+            "quote": null,
+            "sources": owed,
+        })
+    );
+    let stock = page(&stock.id.to_string()).await.json();
+    assert_eq!(stock["data"]["sources"], json!([]));
+    assert_error(&page(UNKNOWN_ID).await, 404, "INSTRUMENT_NOT_FOUND");
+    assert_error(&page("BTC-USD").await, 404, "ROUTE_NOT_FOUND");
 }

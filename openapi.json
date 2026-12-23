@@ -1000,6 +1000,109 @@
         ],
         "type": "object"
       },
+      "Market": {
+        "description": "An instrument in a list of Mercados.",
+        "properties": {
+          "delistedAt": {
+            "description": "When the instrument left the catalog's lists; `null` while it is listed.",
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "instrument": {
+            "$ref": "#/components/schemas/Instrument"
+          },
+          "quote": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/MarketQuote",
+                "description": "Its latest quote, however old: `at` says when it was given. `null` when it has none."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "sparkline": {
+            "description": "The closes of its last 24 hourly bars, the oldest first, in the instrument's currency, each\na decimal string: fewer when fewer exist, and the last of the hour under way.",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 24,
+            "type": "array"
+          }
+        },
+        "required": [
+          "instrument",
+          "sparkline"
+        ],
+        "type": "object"
+      },
+      "MarketAttribution": {
+        "description": "Whom the prices are owed to.",
+        "properties": {
+          "link": {
+            "description": "The page the sentence links to.",
+            "format": "uri",
+            "type": "string"
+          },
+          "source": {
+            "description": "The source, named as it asks to be.",
+            "type": "string"
+          },
+          "text": {
+            "description": "The sentence to show beside the prices.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "source",
+          "text",
+          "link"
+        ],
+        "type": "object"
+      },
+      "MarketPage": {
+        "description": "An instrument's page.",
+        "properties": {
+          "delistedAt": {
+            "description": "When the instrument left the catalog's lists; `null` while it is listed.",
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "instrument": {
+            "$ref": "#/components/schemas/Instrument"
+          },
+          "quote": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/MarketQuote",
+                "description": "Its latest quote, however old: `at` says when it was given. `null` when it has none."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "sources": {
+            "description": "Whom its prices are owed to, which the screen that shows them must say; empty when no\nsource prices it.",
+            "items": {
+              "$ref": "#/components/schemas/MarketAttribution"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "instrument",
+          "sources"
+        ],
+        "type": "object"
+      },
       "MarketQuote": {
         "description": "An instrument's quote: its last price and its figures over the last 24 hours. Every number is a\ndecimal string.",
         "properties": {
@@ -1053,6 +1156,28 @@
           "volume24h",
           "quoteVolume24h",
           "at"
+        ],
+        "type": "object"
+      },
+      "Markets": {
+        "description": "A page of Mercados, by name.",
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/Market"
+            },
+            "type": "array"
+          },
+          "next": {
+            "description": "What `after` takes to read the next page; `null` on the last.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items"
         ],
         "type": "object"
       },
@@ -1923,6 +2048,22 @@
         },
         "required": [
           "amount"
+        ],
+        "type": "object"
+      },
+      "PopularMarkets": {
+        "description": "The most traded cryptos, the most first.",
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/Market"
+            },
+            "maxItems": 10,
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
         ],
         "type": "object"
       },
@@ -3173,6 +3314,113 @@
         ],
         "type": "object"
       },
+      "SuccessEnvelope_MarketPage": {
+        "description": "The body of every successful response. `success` is always true and `code` is always the\nHTTP status of the response.",
+        "properties": {
+          "code": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "data": {
+            "description": "An instrument's page.",
+            "properties": {
+              "delistedAt": {
+                "description": "When the instrument left the catalog's lists; `null` while it is listed.",
+                "format": "date-time",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "instrument": {
+                "$ref": "#/components/schemas/Instrument"
+              },
+              "quote": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/MarketQuote",
+                    "description": "Its latest quote, however old: `at` says when it was given. `null` when it has none."
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "sources": {
+                "description": "Whom its prices are owed to, which the screen that shows them must say; empty when no\nsource prices it.",
+                "items": {
+                  "$ref": "#/components/schemas/MarketAttribution"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "instrument",
+              "sources"
+            ],
+            "type": "object"
+          },
+          "message": {
+            "type": "string"
+          },
+          "success": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "success",
+          "message",
+          "data",
+          "code"
+        ],
+        "type": "object"
+      },
+      "SuccessEnvelope_Markets": {
+        "description": "The body of every successful response. `success` is always true and `code` is always the\nHTTP status of the response.",
+        "properties": {
+          "code": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "data": {
+            "description": "A page of Mercados, by name.",
+            "properties": {
+              "items": {
+                "items": {
+                  "$ref": "#/components/schemas/Market"
+                },
+                "type": "array"
+              },
+              "next": {
+                "description": "What `after` takes to read the next page; `null` on the last.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "items"
+            ],
+            "type": "object"
+          },
+          "message": {
+            "type": "string"
+          },
+          "success": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "success",
+          "message",
+          "data",
+          "code"
+        ],
+        "type": "object"
+      },
       "SuccessEnvelope_Me": {
         "description": "The body of every successful response. `success` is always true and `code` is always the\nHTTP status of the response.",
         "properties": {
@@ -3670,6 +3918,45 @@
             },
             "required": [
               "passkeys"
+            ],
+            "type": "object"
+          },
+          "message": {
+            "type": "string"
+          },
+          "success": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "success",
+          "message",
+          "data",
+          "code"
+        ],
+        "type": "object"
+      },
+      "SuccessEnvelope_PopularMarkets": {
+        "description": "The body of every successful response. `success` is always true and `code` is always the\nHTTP status of the response.",
+        "properties": {
+          "code": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "data": {
+            "description": "The most traded cryptos, the most first.",
+            "properties": {
+              "items": {
+                "items": {
+                  "$ref": "#/components/schemas/Market"
+                },
+                "maxItems": 10,
+                "type": "array"
+              }
+            },
+            "required": [
+              "items"
             ],
             "type": "object"
           },
@@ -6303,6 +6590,262 @@
           "UNAUTHENTICATED"
         ],
         "x-permission": "capital:write",
+        "x-plan-feature": "none"
+      }
+    },
+    "/api/v1/markets": {
+      "get": {
+        "description": "Mercados' list: each instrument has its latest quote and a sparkline of its last 24 hours. A\npage holds the instruments listed now, by name, then by id; `next` reads the one after. `class`\nkeeps one class, and `q` the instruments whose name or symbol holds the text, in any case.",
+        "operationId": "list_markets",
+        "parameters": [
+          {
+            "description": "How many instruments at most, 50 when left out",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "format": "int32",
+              "maximum": 50,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "The `next` of the page before, as it was given; the first page when left out. An id no instrument has gives an empty page",
+            "in": "query",
+            "name": "after",
+            "required": false,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "`crypto` or `stocks`: the instruments of that class alone; every class when left out",
+            "in": "query",
+            "name": "class",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Text to find in an instrument's name or symbol, in any case: 1 to 64 characters once trimmed, none of them a control character",
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuccessEnvelope_Markets"
+                }
+              }
+            },
+            "description": "The page"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The access token is missing, not valid or expired"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The user's role or plan does not allow this"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`VALIDATION_FAILED`: `limit` is not 1 to 50, `after` is not a canonical UUID, `class` is neither `crypto` nor `stocks`, or `q` breaks its rule"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`MARKETS_UNAVAILABLE`: try again later"
+          }
+        },
+        "summary": "The listed instruments with their prices, by name.",
+        "tags": [
+          "markets"
+        ],
+        "x-error-codes": [
+          "MARKETS_UNAVAILABLE",
+          "PERMISSION_DENIED",
+          "TOKEN_EXPIRED",
+          "UNAUTHENTICATED",
+          "VALIDATION_FAILED"
+        ],
+        "x-permission": "markets:read",
+        "x-plan-feature": "none"
+      }
+    },
+    "/api/v1/markets/popular": {
+      "get": {
+        "description": "Those of most quote volume over the last 24 hours, the most first, the same for everyone. One\nwhose quote is 7 days old or more is left out, so there may be fewer than 10.",
+        "operationId": "list_popular",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuccessEnvelope_PopularMarkets"
+                }
+              }
+            },
+            "description": "The most traded"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The access token is missing, not valid or expired"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The user's role or plan does not allow this"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`MARKETS_UNAVAILABLE`: try again later"
+          }
+        },
+        "summary": "The 10 most traded cryptos.",
+        "tags": [
+          "markets"
+        ],
+        "x-error-codes": [
+          "MARKETS_UNAVAILABLE",
+          "PERMISSION_DENIED",
+          "TOKEN_EXPIRED",
+          "UNAUTHENTICATED"
+        ],
+        "x-permission": "markets:read",
+        "x-plan-feature": "none"
+      }
+    },
+    "/api/v1/markets/{instrumentId}": {
+      "get": {
+        "description": "The instrument and its latest quote, with whom its prices are owed to. A delisted instrument\nkeeps its page, with `delistedAt`.",
+        "operationId": "get_market",
+        "parameters": [
+          {
+            "description": "The instrument's id",
+            "in": "path",
+            "name": "instrumentId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuccessEnvelope_MarketPage"
+                }
+              }
+            },
+            "description": "The page"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The access token is missing, not valid or expired"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The user's role or plan does not allow this"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`INSTRUMENT_NOT_FOUND`: no instrument, listed or delisted, has that id"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`MARKETS_UNAVAILABLE`: try again later"
+          }
+        },
+        "summary": "An instrument's page.",
+        "tags": [
+          "markets"
+        ],
+        "x-error-codes": [
+          "INSTRUMENT_NOT_FOUND",
+          "MARKETS_UNAVAILABLE",
+          "PERMISSION_DENIED",
+          "TOKEN_EXPIRED",
+          "UNAUTHENTICATED"
+        ],
+        "x-permission": "markets:read",
         "x-plan-feature": "none"
       }
     },

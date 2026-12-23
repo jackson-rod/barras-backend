@@ -74,7 +74,7 @@ impl InstrumentStore for MarketsInstrumentRepository {
             .into_iter()
             .map(Instrument::try_from)
             .collect::<Result<Vec<_>, _>>()?;
-        instrument::page_of(read, limit)
+        instrument::page_of(read, limit, |instrument| instrument.id)
     }
 
     async fn listed(&self, id: InstrumentId) -> Result<Option<Instrument>, MarketsError> {
@@ -149,12 +149,12 @@ impl TryFrom<SourcedRow> for SourcedInstrument {
 /// The columns of a row of `barras.instruments` that an instrument holds: the source, the
 /// onboarding code and the dates stay in the table (R11).
 #[derive(Debug, PartialEq)]
-struct InstrumentRow {
-    id: Uuid,
-    symbol: String,
-    name: String,
-    class: String,
-    currency: String,
+pub(super) struct InstrumentRow {
+    pub(super) id: Uuid,
+    pub(super) symbol: String,
+    pub(super) name: String,
+    pub(super) class: String,
+    pub(super) currency: String,
 }
 
 impl From<Instrument> for InstrumentRow {

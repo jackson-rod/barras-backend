@@ -4,25 +4,36 @@ The module `barras-markets`: the catalog of instruments a person may follow and 
 to (BAR-32 spec §3.3, §3.4; BAR-33 plan). Today, the cryptos of Bitstamp's dollar pairs and the
 shares of the COLCAP, each with its symbol, its name, its class and its currency. Only the
 migrations write the catalog. An instrument is never deleted: one that leaves its source is
-delisted by a migration, and leaves the list and the reads with it.
+delisted by a migration, and leaves every list and the catalog's reads with it; its page in Mercados
+stays (BAR-36 plan R3).
 
 ## Routes
 
-The HTTP adapter serves them, as the BAR-33 plan R5, R6 and R11 have them; `openapi.json` holds
-their bodies and answers. Each handler calls one use case. Both routes are
+The HTTP adapter serves them, the catalog's as the BAR-33 plan R5, R6 and R11 have them, and those of
+Mercados, `/markets`, as the BAR-32 spec §3.8 and the BAR-36 plan R1 to R4 do; `openapi.json` holds
+their bodies and answers. Each handler calls one use case. Every route is
 signed in: each names `markets:read` of the kernel's catalog and sits behind the bearer guard, which
 answers 401 `UNAUTHENTICATED` or `TOKEN_EXPIRED` unless the token is accepted, then 403
-`PERMISSION_DENIED` unless the token's role grants the permission. Neither needs a plan feature.
+`PERMISSION_DENIED` unless the token's role grants the permission. None needs a plan feature.
 
 | Route | Access | Use case | Error codes |
 | --- | --- | --- | --- |
 | `GET /api/v1/instruments` | `markets:read` | `ListInstruments` | `MARKETS_UNAVAILABLE`, `PERMISSION_DENIED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED`, `VALIDATION_FAILED` |
 | `GET /api/v1/instruments/{instrumentId}` | `markets:read` | `GetInstrument` | `INSTRUMENT_NOT_FOUND`, `MARKETS_UNAVAILABLE`, `PERMISSION_DENIED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED` |
+| `GET /api/v1/markets` | `markets:read` | `ListMarkets` | `MARKETS_UNAVAILABLE`, `PERMISSION_DENIED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED`, `VALIDATION_FAILED` |
+| `GET /api/v1/markets/popular` | `markets:read` | `ListPopular` | `MARKETS_UNAVAILABLE`, `PERMISSION_DENIED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED` |
+| `GET /api/v1/markets/{instrumentId}` | `markets:read` | `GetMarket` | `INSTRUMENT_NOT_FOUND`, `MARKETS_UNAVAILABLE`, `PERMISSION_DENIED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED` |
 
 The list takes `class`, `crypto` or `stocks`; `q`, a `SearchText`; `limit`, 1 to 50, 20 by
 default; and `after`, the cursor of the page before. A `q` or a `class` that breaks its rule, or an
 `after` that is not a canonical UUID, is a field of `VALIDATION_FAILED` (R5, R6). An instrument
 answers `{ id, symbol, name, class, currency }` alone (R11).
+
+Mercados' list takes the same query, 50 a page by default. Each of its items, and of the popular
+ones, is the `instrument`, its `delistedAt`, `null` while listed, its `quote` or `null`, and its
+`sparkline`. A quote is the `MarketQuote` of the realtime gateway, field for field, and shows however
+old it is, with its `at`. An instrument's page has no sparkline, and `sources`: whom its prices are
+owed to, which the composition root takes from the provider.
 
 ## Use cases
 
@@ -33,6 +44,13 @@ publisher is `MARKETS_UNAVAILABLE`, and every failure of the source `MARKET_SOUR
   the cursor of the next page when there is one.
 - `GetInstrument`: the listed instrument with an id. A delisted one answers `INSTRUMENT_NOT_FOUND`,
   as an id no instrument has does.
+- `ListMarkets`: the same page as `ListInstruments`, asked the same way, each instrument with its
+  latest quote and its sparkline, the closes of its last 24 hourly bars.
+- `ListPopular`: the 10 listed cryptos of most quote volume over 24 hours, of those with a quote in
+  force. The volumes are compared as they stand, since every listed crypto is priced in dollars, which
+  a test of the migrated catalog holds (BAR-36 plan R2).
+- `GetMarket`: one instrument, listed or delisted, with its latest quote and the attributions of the
+  source that prices it.
 
 Those of the quotes and the bars (BAR-34 plan S4) are for `barras-ingest`. They log nothing: each
 answers what was left out, for its caller to log by its code.
@@ -72,6 +90,8 @@ for whole.
   source prices, by symbol, each a `SourcedInstrument`.
 - `QuoteStore`: `save`, the latest quotes in one step; one older than the quote kept changes
   nothing.
+- `MarketStore`: Mercados' reads, each in one query over the catalog, the quotes and the bars: `page`;
+  `popular`, given the time a quote must be after; and `one`, listed or delisted.
 - `BarStore`: `save`, many bars in one step, each in place of the one of its key; `coverage`, of
   each instrument and interval the count up to 1,000, the oldest, and the newest before a recent
   hole (R6), in one query; `instruments`, those that have a bar; and `prune`, an instrument's bars
@@ -88,7 +108,9 @@ quotes and the bars, with `sample_quote` and `sample_bar`. The catalog's is `Fak
 which keeps listed and delisted instruments and pages them as the adapter does, by Rust's order of
 bytes where Postgres orders by its collation, so a test that pages by name gives names on which the
 two agree; with `sample`, an instrument under a new id, and `sourced`, the same as its source prices
-it. Each has an `Outage`.
+it. `FakeMarkets` is
+Mercados over the fakes of the catalog, the quotes and the bars. Each has an `Outage`, `FakeMarkets`
+that of its catalog.
 
 ## Domain
 
@@ -104,6 +126,9 @@ it. Each has an `Outage`.
 - `SearchText`: what a person types to find an instrument, trimmed, 1 to 64 characters, none of
   them a control character (R6).
 - `InstrumentFilter`: an optional class and an optional text; the default keeps every instrument.
+- `QuotedInstrument`: an instrument, when it was delisted, its source's code and its latest quote;
+  `MarketListing`: the same with its sparkline, an item of the lists of Mercados; and `Attribution`:
+  whom a source's prices are owed to.
 - `instrument::page_of`: the page that a store's read makes, with the cursor of the next when one
   instrument more was read.
 
@@ -114,7 +139,9 @@ The quotes and the bars (BAR-34 plan S2), all pure, none of them reading a clock
 - `MarketChange`: a signed percent, always at 2 places, a tie rounded away from zero (R2).
 - `MarketQuote`: an instrument's price, its change, high, low and two volumes over 24 hours, and
   its time. It names its instrument by id alone. `MarketQuote::quote_volume` is the volume times its
-  average price, through the kernel's `round_money`.
+  average price, through the kernel's `round_money`. It is in force
+  while its time is less than 7 days before now: `in_force_at`, and `in_force_after`, the time a store
+  compares with (BAR-36 plan R7).
 - `Trade` and `TickerEntry`: what the source says, read from its texts.
 - `QuoteBook`: a feed run's quotes. It takes a trade or a ticker's entry, and answers the quote only
   when a figure other than its time changed. The price is the last trade of the current connection,
@@ -141,7 +168,7 @@ the input: `Symbol`'s is `SymbolError`, `SearchText`'s `SearchTextError`, a numb
 
 It owns four, and reads no other module's. The first two are the catalog, which the migrations
 alone write and the Postgres adapter reads on the read pool; the last two, `barras-ingest` alone
-writes, on the primary (BAR-34 plan S1):
+writes, on the primary (BAR-34 plan S1), and Mercados reads on the read pool:
 
 - `barras.instruments`: one row per instrument, delisted ones included: its symbol, name, class and
   currency; the source that prices it and its symbol there, for a crypto alone (R3); its code in

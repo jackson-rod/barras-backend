@@ -271,7 +271,7 @@ pub async fn run(config: ApiConfig) -> Result<(), RunError> {
     .map_err(|error| RunError::Identity(Box::new(error)))?;
     // On the same pools and clock as identity, whose accounts keep the name the onboarding saves.
     let settings = SettingsPorts::wire(&pools, identity.set_account_details(), identity.clock());
-    let markets = MarketsPorts::wire(&pools);
+    let markets = MarketsPorts::wire(&pools, identity.clock());
     let capital = CapitalPorts::wire(&pools, identity.clock(), &markets);
     let provider_metrics = ProviderMetrics::register(metrics.registry())
         .map_err(|error| RunError::Mail(Box::new(error)))?;

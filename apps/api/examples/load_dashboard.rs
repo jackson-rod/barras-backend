@@ -146,7 +146,7 @@ async fn serve_node(database_url: &str, keys: &str) -> Result<(), String> {
     install_panic_hook();
     let url = DatabaseUrl::parse(database_url).map_err(whole)?;
     let pools = Pools::new("barras-api", &url, &url, POOL_SIZE);
-    let markets = MarketsPorts::wire(&pools);
+    let markets = MarketsPorts::wire(&pools, Arc::new(SystemClock));
     let dependencies = Dependencies {
         verifier: Arc::new(tokens_of(keys)?),
         capital: CapitalPorts::wire(&pools, Arc::new(SystemClock), &markets),

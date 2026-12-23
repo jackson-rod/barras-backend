@@ -106,15 +106,15 @@ impl QuoteColumns {
 
 /// A row of `barras.quotes_latest`.
 #[derive(Debug, Clone, PartialEq)]
-struct QuoteRow {
-    instrument_id: Uuid,
-    price: Decimal,
-    change_24h: Decimal,
-    high_24h: Decimal,
-    low_24h: Decimal,
-    volume_24h: Decimal,
-    quote_volume_24h: Decimal,
-    at: OffsetDateTime,
+pub(super) struct QuoteRow {
+    pub(super) instrument_id: Uuid,
+    pub(super) price: Decimal,
+    pub(super) change_24h: Decimal,
+    pub(super) high_24h: Decimal,
+    pub(super) low_24h: Decimal,
+    pub(super) volume_24h: Decimal,
+    pub(super) quote_volume_24h: Decimal,
+    pub(super) at: OffsetDateTime,
 }
 
 impl From<MarketQuote> for QuoteRow {

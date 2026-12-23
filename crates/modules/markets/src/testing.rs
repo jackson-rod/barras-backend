@@ -3,12 +3,14 @@
 #![allow(clippy::expect_used)] // test support: a sample's symbol is a value of the test, which must be one
 
 mod market_data;
+mod markets;
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use async_trait::async_trait;
 use barras_kernel::{Currency, InstrumentId, Page, PageLimit};
 use thiserror::Error;
+use time::OffsetDateTime;
 
 use crate::domain::errors::MarketsError;
 use crate::domain::instrument::{self, Instrument, InstrumentFilter, SourcedInstrument};
@@ -20,6 +22,8 @@ use crate::ports::InstrumentStore;
 pub use market_data::{
     FakeBars, FakePair, FakeQuotePublisher, FakeQuotes, FakeSource, sample_bar, sample_quote,
 };
+
+pub use markets::FakeMarkets;
 
 /// What the fake's outage gives as the source of its error.
 #[derive(Debug, Error)]
@@ -43,11 +47,11 @@ impl Outage {
     }
 }
 
-/// An instrument of the catalog, and whether it is listed still.
+/// An instrument of the catalog, and when it was delisted; none while it is listed.
 #[derive(Debug)]
 struct Entry {
     instrument: Instrument,
-    listed: bool,
+    delisted_at: Option<OffsetDateTime>,
 }
 
 /// The catalog in memory. It orders the names by Rust's order of bytes, while Postgres orders them
@@ -62,17 +66,24 @@ pub struct FakeInstruments {
 impl FakeInstruments {
     /// A catalog that lists these instruments.
     pub fn with(listed: impl IntoIterator<Item = Instrument>) -> Self {
-        Self::default().holding(listed, true)
+        Self::default().holding(listed, None)
     }
 
     /// The catalog with these instruments too, delisted: never deleted, so a page may still start
     /// after one.
     pub fn and_delisted(self, delisted: impl IntoIterator<Item = Instrument>) -> Self {
-        self.holding(delisted, false)
+        self.holding(delisted, Some(FAKE_DELISTED_AT))
     }
 
-    fn holding(mut self, instruments: impl IntoIterator<Item = Instrument>, listed: bool) -> Self {
-        let entry = |instrument| Entry { instrument, listed };
+    fn holding(
+        mut self,
+        instruments: impl IntoIterator<Item = Instrument>,
+        delisted_at: Option<OffsetDateTime>,
+    ) -> Self {
+        let entry = |instrument| Entry {
+            instrument,
+            delisted_at,
+        };
         self.entries.extend(instruments.into_iter().map(entry));
         self
     }
@@ -80,17 +91,17 @@ impl FakeInstruments {
     fn listed_ones(&self) -> impl Iterator<Item = &Instrument> {
         self.entries
             .iter()
-            .filter(|entry| entry.listed)
+            .filter(|entry| entry.delisted_at.is_none())
             .map(|entry| &entry.instrument)
     }
 
     /// The place of the instrument with the id, listed or delisted; none when no instrument has it.
     fn place_of(&self, id: InstrumentId) -> Option<(&str, InstrumentId)> {
-        let entry = self
-            .entries
-            .iter()
-            .find(|entry| entry.instrument.id == id)?;
-        Some(place(&entry.instrument))
+        Some(place(&self.entry(id)?.instrument))
+    }
+
+    fn entry(&self, id: InstrumentId) -> Option<&Entry> {
+        self.entries.iter().find(|entry| entry.instrument.id == id)
     }
 }
 
@@ -139,7 +150,7 @@ impl InstrumentStore for FakeInstruments {
             .collect();
         read.sort_by(|one, other| place(one).cmp(&place(other)));
         read.truncate(limit.get() as usize + 1);
-        instrument::page_of(read, limit)
+        instrument::page_of(read, limit, |instrument| instrument.id)
     }
 
     async fn listed(&self, id: InstrumentId) -> Result<Option<Instrument>, MarketsError> {
@@ -161,6 +172,9 @@ impl InstrumentStore for FakeInstruments {
         Ok(sourced)
     }
 }
+
+/// When every delisted instrument of a fake catalog was delisted.
+pub const FAKE_DELISTED_AT: OffsetDateTime = OffsetDateTime::UNIX_EPOCH;
 
 /// The source that prices every crypto of a fake catalog, and no stock.
 pub const FAKE_SOURCE: &str = "bitstamp";

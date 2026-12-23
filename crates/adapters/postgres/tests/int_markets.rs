@@ -1,0 +1,367 @@
+//! What Mercados reads in Postgres, against a real one in a container of each test's own, on the
+//! catalog the migrations list: a page of instruments with their quotes and the closes of their
+//! last 24 hours, page after page; the most traded cryptos; one instrument, delisted or not; the
+//! pool of every method; and every failure the one code of an outage.
+#![allow(clippy::unwrap_used, clippy::expect_used)] // an integration test: a step that fails must fail the test
+
+use std::num::NonZeroU32;
+
+use barras_adapter_postgres::{
+    DatabaseUrl, MarketsBarRepository, MarketsMarketRepository, MarketsQuoteRepository, Pools,
+    migrate,
+};
+use barras_kernel::{AppError, Currency, InstrumentId, PageLimit};
+use barras_markets::domain::bar::{Bar, BarFigures, InstrumentBar};
+use barras_markets::domain::bar_interval::BarInterval;
+use barras_markets::domain::instrument::InstrumentFilter;
+use barras_markets::domain::instrument_class::InstrumentClass;
+use barras_markets::domain::market_change::MarketChange;
+use barras_markets::domain::market_listing::MarketListing;
+use barras_markets::domain::market_number::{MarketNumber, MarketPrice};
+use barras_markets::domain::market_quote::MarketQuote;
+use barras_markets::domain::search_text::SearchText;
+use barras_markets::ports::{BarStore, MarketStore, QuoteStore};
+use barras_testkit::{PostgresContainer, closed_port};
+use rust_decimal::Decimal;
+use sqlx::{Connection, PgConnection};
+use time::macros::datetime;
+use time::{Duration, OffsetDateTime};
+use uuid::Uuid;
+
+const NOW: OffsetDateTime = datetime!(2026-12-22 15:07 UTC);
+const HOUR: OffsetDateTime = datetime!(2026-12-22 15:00 UTC);
+
+struct Stored {
+    container: PostgresContainer,
+    markets: MarketsMarketRepository,
+    quotes: MarketsQuoteRepository,
+    bars: MarketsBarRepository,
+}
+
+impl Stored {
+    async fn start() -> Self {
+        let container = PostgresContainer::start().await;
+        let url = DatabaseUrl::parse(container.url()).unwrap();
+        migrate(&url).await.unwrap();
+        // The primary reaches nothing for Mercados, so every test shows that it reads on the read
+        // pool.
+        let written = pools(&url, &out_of_reach());
+        Self {
+            markets: MarketsMarketRepository::new(&pools(&out_of_reach(), &url)),
+            quotes: MarketsQuoteRepository::new(&written),
+            bars: MarketsBarRepository::new(&written),
+            container,
+        }
+    }
+
+    async fn connect(&self) -> PgConnection {
+        PgConnection::connect(self.container.url()).await.unwrap()
+    }
+
+    async fn id_of(&self, symbol: &str) -> InstrumentId {
+        let id: Uuid = sqlx::query_scalar("SELECT id FROM barras.instruments WHERE symbol = $1")
+            .bind(symbol)
+            .fetch_one(&mut self.connect().await)
+            .await
+            .unwrap();
+        InstrumentId::from_uuid(id)
+    }
+
+    /// The listed instruments, in the order the database gives names and ids.
+    async fn in_order(&self) -> Vec<InstrumentId> {
+        let ids: Vec<Uuid> = sqlx::query_scalar(
+            "SELECT id FROM barras.instruments WHERE delisted_at IS NULL ORDER BY name, id",
+        )
+        .fetch_all(&mut self.connect().await)
+        .await
+        .unwrap();
+        ids.into_iter().map(InstrumentId::from_uuid).collect()
+    }
+
+    /// Delists the instrument a day after it was listed, and answers when that was.
+    async fn delist(&self, id: InstrumentId) -> OffsetDateTime {
+        sqlx::query_scalar(
+            "UPDATE barras.instruments SET delisted_at = listed_at + interval '1 day' \
+             WHERE id = $1 RETURNING delisted_at",
+        )
+        .bind(id.as_uuid())
+        .fetch_one(&mut self.connect().await)
+        .await
+        .unwrap()
+    }
+
+    /// Stores a bar of the interval for each close, the last at `last`.
+    async fn store(
+        &self,
+        instrument: InstrumentId,
+        interval: BarInterval,
+        last: OffsetDateTime,
+        closes: &[&str],
+    ) {
+        let start = |place: usize| {
+            let back = u32::try_from(closes.len() - 1 - place).unwrap();
+            last - interval.duration() * back
+        };
+        let bars: Vec<_> = closes
+            .iter()
+            .enumerate()
+            .map(|(place, close)| bar(instrument, interval, start(place), close))
+            .collect();
+        self.bars.save(&bars).await.unwrap();
+    }
+
+    /// The listing of one listed instrument, found by its symbol.
+    async fn listing(&self, symbol: &str) -> MarketListing {
+        let filter = InstrumentFilter {
+            class: None,
+            text: Some(SearchText::new(symbol).unwrap()),
+        };
+        let page = self.markets.page(&filter, None, limit(50)).await.unwrap();
+        let [listing] = page.items.try_into().unwrap();
+        listing
+    }
+}
+
+fn pools(primary: &DatabaseUrl, read: &DatabaseUrl) -> Pools {
+    Pools::new("barras-api", primary, read, NonZeroU32::new(4).unwrap())
+}
+
+/// A URL at which no database answers.
+fn out_of_reach() -> DatabaseUrl {
+    let port = closed_port();
+    DatabaseUrl::parse(&format!("postgres://barras:secret@127.0.0.1:{port}/barras")).unwrap()
+}
+
+fn limit(value: u32) -> PageLimit {
+    PageLimit::new(value).unwrap()
+}
+
+fn number(text: &str) -> MarketNumber {
+    MarketNumber::parse(text).unwrap()
+}
+
+fn bar(
+    instrument: InstrumentId,
+    interval: BarInterval,
+    starts_at: OffsetDateTime,
+    close: &str,
+) -> InstrumentBar {
+    let price = |text| MarketPrice::parse(text).unwrap();
+    let figures = BarFigures {
+        open: price("1"),
+        high: price("100000"),
+        low: price("0.1"),
+        close: price(close),
+        volume: number("2"),
+    };
+    InstrumentBar {
+        instrument,
+        bar: Bar::new(interval, starts_at, figures).unwrap(),
+    }
+}
+
+/// A quote whose six numbers differ, so that a column in the place of another shows.
+fn quote(instrument: InstrumentId, quote_volume: &str, at: OffsetDateTime) -> MarketQuote {
+    MarketQuote {
+        instrument,
+        price: MarketPrice::parse("88250.5").unwrap(),
+        change_24h: MarketChange::new(Decimal::new(-150, 2)).unwrap(),
+        high_24h: number("89900"),
+        low_24h: number("87010.25"),
+        volume_24h: number("1204.55"),
+        quote_volume_24h: number(quote_volume),
+        at,
+    }
+}
+
+fn closes(listing: &MarketListing) -> Vec<String> {
+    let closes = listing.sparkline.iter();
+    closes.map(|close| close.decimal().to_string()).collect()
+}
+
+fn ids(listings: &[MarketListing]) -> Vec<InstrumentId> {
+    listings.iter().map(MarketListing::id).collect()
+}
+
+// Popular compares the volumes as they stand (BAR-36 plan R2). The migration that lists a crypto
+// in another currency fails here, and brings the conversion.
+#[tokio::test]
+async fn every_listed_crypto_is_priced_in_dollars() {
+    let stored = Stored::start().await;
+    let cryptos = InstrumentFilter {
+        class: Some(InstrumentClass::Crypto),
+        text: None,
+    };
+    let page = stored
+        .markets
+        .page(&cryptos, None, limit(50))
+        .await
+        .unwrap();
+    assert_eq!((page.items.len(), page.next), (40, None));
+    for listing in page.items {
+        let instrument = listing.market.instrument;
+        assert_eq!(
+            instrument.currency,
+            Currency::USD,
+            "{}",
+            instrument.symbol.as_str()
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_listing_has_its_quote_and_the_closes_of_its_last_24_hours_oldest_first() {
+    let stored = Stored::start().await;
+    let (bitcoin, ether) = (stored.id_of("BTC-USD").await, stored.id_of("ETH-USD").await);
+    let old = quote(bitcoin, "500", NOW - Duration::days(30));
+    stored.quotes.save(&[old]).await.unwrap();
+    let hours: Vec<String> = (1..=30).map(|hour| format!("{hour}.5")).collect();
+    let hours: Vec<&str> = hours.iter().map(String::as_str).collect();
+    stored.store(bitcoin, BarInterval::Hour, HOUR, &hours).await;
+    // Neither a minute, a day nor another instrument's hour is a close of the sparkline.
+    stored
+        .store(bitcoin, BarInterval::Minute, NOW, &["77", "78"])
+        .await;
+    let midnight = datetime!(2026-12-22 5:00 UTC);
+    stored
+        .store(bitcoin, BarInterval::Day, midnight, &["79"])
+        .await;
+    stored
+        .store(ether, BarInterval::Hour, HOUR, &["2", "0.10"])
+        .await;
+
+    let listing = stored.listing("BTC-USD").await;
+    assert_eq!(listing.market.instrument.id, bitcoin);
+    assert_eq!(listing.market.quote, Some(old));
+    assert_eq!(listing.market.source.as_deref(), Some("bitstamp"));
+    assert_eq!(listing.market.delisted_at, None);
+    assert_eq!(closes(&listing), hours[6..]);
+
+    let listing = stored.listing("ETH-USD").await;
+    assert_eq!(
+        (listing.market.quote, closes(&listing)),
+        (None, vec!["2".to_owned(), "0.1".to_owned()])
+    );
+
+    let listing = stored.listing("PFCIBEST").await;
+    assert_eq!((listing.market.quote, closes(&listing)), (None, vec![]));
+    assert_eq!(listing.market.source, None);
+}
+
+#[tokio::test]
+async fn the_pages_visit_every_listed_instrument_once_and_go_on_after_a_delisted_one() {
+    let stored = Stored::start().await;
+    let every = InstrumentFilter::default();
+    let in_order = stored.in_order().await;
+
+    let first = stored.markets.page(&every, None, limit(50)).await.unwrap();
+    assert_eq!(ids(&first.items), in_order[..50]);
+    let next = InstrumentId::parse(first.next.unwrap().as_str()).unwrap();
+    assert_eq!(next, in_order[49]);
+    stored.delist(next).await;
+    let last = stored
+        .markets
+        .page(&every, Some(next), limit(50))
+        .await
+        .unwrap();
+    assert_eq!(
+        (ids(&last.items), last.next),
+        (in_order[50..].to_vec(), None)
+    );
+
+    let first = stored.markets.page(&every, None, limit(50)).await.unwrap();
+    assert!(!ids(&first.items).contains(&next));
+    let unknown = Some(InstrumentId::generate());
+    let none = stored
+        .markets
+        .page(&every, unknown, limit(50))
+        .await
+        .unwrap();
+    assert_eq!((none.items, none.next), (vec![], None));
+}
+
+#[tokio::test]
+async fn the_popular_are_the_listed_cryptos_of_most_volume_quoted_after_the_time() {
+    let stored = Stored::start().await;
+    let [ada, bitcoin, dot, ether, sol] = [
+        stored.id_of("ADA-USD").await,
+        stored.id_of("BTC-USD").await,
+        stored.id_of("DOT-USD").await,
+        stored.id_of("ETH-USD").await,
+        stored.id_of("SOL-USD").await,
+    ];
+    let stock = stored.id_of("PFCIBEST").await;
+    let after = NOW - Duration::days(7);
+    let quotes = [
+        // Past 9, so that volumes compared as texts would come out of order.
+        quote(ether, "9", NOW),
+        quote(bitcoin, "10", after + Duration::SECOND),
+        quote(sol, "9", NOW),
+        quote(ada, "99", after),
+        quote(dot, "98", NOW),
+        quote(stock, "97", NOW),
+    ];
+    stored.quotes.save(&quotes).await.unwrap();
+    stored.delist(dot).await;
+    stored
+        .store(bitcoin, BarInterval::Hour, HOUR, &["3", "4"])
+        .await;
+
+    let popular = stored.markets.popular(after, 10).await.unwrap();
+    let mut of_nine = [ether, sol];
+    of_nine.sort();
+    assert_eq!(ids(&popular), [bitcoin, of_nine[0], of_nine[1]]);
+    assert_eq!(popular[0].market.quote, Some(quotes[1]));
+    assert_eq!(closes(&popular[0]), ["3", "4"]);
+    assert_eq!(closes(&popular[1]), Vec::<String>::new());
+
+    let first = stored.markets.popular(after, 1).await.unwrap();
+    assert_eq!(ids(&first), [bitcoin]);
+}
+
+#[tokio::test]
+async fn one_instrument_is_read_listed_or_delisted_and_an_id_of_none_is_none() {
+    let stored = Stored::start().await;
+    let (bitcoin, stock) = (
+        stored.id_of("BTC-USD").await,
+        stored.id_of("PFCIBEST").await,
+    );
+    let its_quote = quote(bitcoin, "500", NOW);
+    stored.quotes.save(&[its_quote]).await.unwrap();
+    let delisted_at = stored.delist(bitcoin).await;
+
+    let gone = stored.markets.one(bitcoin).await.unwrap().unwrap();
+    assert_eq!(gone.instrument.symbol.as_str(), "BTC-USD");
+    assert_eq!(gone.delisted_at, Some(delisted_at));
+    assert_eq!(gone.quote, Some(its_quote));
+
+    let share = stored.markets.one(stock).await.unwrap().unwrap();
+    assert_eq!(
+        (share.instrument.id, share.delisted_at, share.quote),
+        (stock, None, None)
+    );
+
+    let none = stored.markets.one(InstrumentId::generate()).await.unwrap();
+    assert_eq!(none, None);
+}
+
+#[tokio::test]
+async fn a_read_pool_out_of_reach_is_an_outage_for_every_method() {
+    let stored = Stored::start().await;
+    let url = DatabaseUrl::parse(stored.container.url()).unwrap();
+    let markets = MarketsMarketRepository::new(&pools(&url, &out_of_reach()));
+    let every = InstrumentFilter::default();
+
+    let (page, popular, one) = tokio::join!(
+        markets.page(&every, None, limit(50)),
+        markets.popular(NOW, 10),
+        markets.one(InstrumentId::generate()),
+    );
+
+    let codes = [
+        page.unwrap_err().code(),
+        popular.unwrap_err().code(),
+        one.unwrap_err().code(),
+    ];
+    assert_eq!(codes, ["MARKETS_UNAVAILABLE"; 3]);
+}

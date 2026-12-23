@@ -9,6 +9,7 @@ mod extreme_price;
 pub mod instrument;
 pub mod instrument_class;
 pub mod market_change;
+pub mod market_listing;
 pub mod market_number;
 pub mod market_quote;
 pub mod quote_book;
