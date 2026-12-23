@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM barras.bank_rates WHERE cut_date < $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Date"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "34e24bda857b13579b1a4952d2ac248d6aa359bb0a5fc99133ae4e720e68d5e6"
+}

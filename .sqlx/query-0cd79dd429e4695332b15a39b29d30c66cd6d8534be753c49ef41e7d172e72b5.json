@@ -1,0 +1,88 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT rate.institution, rate.product, rate.min_days, rate.max_days, rate.cut_date,\n                    rate.rate\n             FROM (\n                 SELECT institution, product, max(cut_date) AS cut_date\n                 FROM barras.bank_rates\n                 WHERE cut_date >= $1\n                 GROUP BY institution, product\n             ) AS latest\n             JOIN barras.bank_rates AS rate USING (institution, product, cut_date)",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "institution",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "bank_rates",
+            "name": "institution"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "product",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "bank_rates",
+            "name": "product"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "min_days",
+        "type_info": "Int2",
+        "origin": {
+          "Table": {
+            "table": "bank_rates",
+            "name": "min_days"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "max_days",
+        "type_info": "Int2",
+        "origin": {
+          "Table": {
+            "table": "bank_rates",
+            "name": "max_days"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "cut_date",
+        "type_info": "Date",
+        "origin": {
+          "Table": {
+            "table": "bank_rates",
+            "name": "cut_date"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "rate",
+        "type_info": "Numeric",
+        "origin": {
+          "Table": {
+            "table": "bank_rates",
+            "name": "rate"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Date"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      true,
+      false,
+      false
+    ]
+  },
+  "hash": "0cd79dd429e4695332b15a39b29d30c66cd6d8534be753c49ef41e7d172e72b5"
+}

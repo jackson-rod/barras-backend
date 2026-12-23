@@ -143,7 +143,20 @@ the figures the reads of each series given to `fail`.
 
 ## Tables
 
-It owns `barras.fx_rates`: one row per currency and day, the pesos of one unit, its source and the
+It owns four. `barras.fx_rates`: one row per currency and day, the pesos of one unit, its source and the
 time it was fetched. The migration `create_fx_rates` makes it, and the Postgres adapter's
 `RateRepository` implements `RateStore` on it: the writes and a day's row on the primary pool, the
 rates in force on the read pool.
+
+The migration `create_official_figures` makes the other three:
+
+- `barras.indicator_series`: the two series, by code, with their unit and the provider they are read
+  from. The migration writes its rows, which no role of the binaries changes.
+- `barras.indicator_observations`: one row per series and month, its value and the time it was
+  fetched. `ObservationRepository` implements `ObservationStore` on it: the writes and `holds` on the
+  primary pool, the rest on the read pool.
+- `barras.bank_rates`: one row per bank, product, cut and shortest term, with the longest term and
+  the rate; savings have 0 and none for their term. `BankRateRepository` implements `BankRateStore`
+  on it: the writes on the primary pool, `latest` on the read pool.
+
+Of the binaries, only `barras-ingest` writes any; in staging `barras_api` has no right to write the last two.

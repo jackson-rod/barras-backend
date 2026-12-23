@@ -7,10 +7,11 @@
 --   barras_owner   owns the database, and so the schemas and tables the migrations create; only
 --                  the deploy's `migrate` logs in as it
 --   barras_api,    read and write the tables of those schemas through default privileges, and
---   barras_ingest  own nothing; neither writes barras.instruments nor barras.instrument_aliases,
---                  which both read; barras_api reads barras.quotes_latest, barras.market_bars,
---                  barras.headlines, barras.headline_instruments, barras.trends and
---                  barras.trend_history, which barras_ingest alone writes; and barras_ingest reads
+--   barras_ingest  own nothing; neither writes barras.instruments, barras.instrument_aliases nor
+--                  barras.indicator_series, which both read; barras_api reads barras.quotes_latest, barras.market_bars,
+--                  barras.headlines, barras.headline_instruments, barras.trends,
+--                  barras.trend_history, barras.indicator_observations and
+--                  barras.bank_rates, which barras_ingest alone writes; and barras_ingest reads
 --                  none of barras.refresh_tokens, barras.passkeys and barras.favorites
 
 \set ON_ERROR_STOP on
@@ -74,21 +75,22 @@ FROM unnest(ARRAY['refresh_tokens', 'passkeys', 'favorites']) AS name
 WHERE to_regclass(format('barras.%I', name)) IS NOT NULL
 \gexec
 
--- Only the migrations write the instrument catalog (BAR-33 plan), so both roles lose the writes the
--- default privileges gave them on its two tables, and keep reading them. As above, a run before the
+-- Only the migrations write the instrument catalog (BAR-33 plan) and the list of the official figures
+-- (BAR-39 plan, task 2), so both roles lose the writes the default privileges gave them on those three
+-- tables, and keep reading them. As above, a run before the
 -- migrations that make the tables revokes nothing.
 SELECT format('REVOKE INSERT, UPDATE, DELETE ON TABLE barras.%I FROM barras_api, barras_ingest', name)
-FROM unnest(ARRAY['instruments', 'instrument_aliases']) AS name
+FROM unnest(ARRAY['instruments', 'instrument_aliases', 'indicator_series']) AS name
 WHERE to_regclass(format('barras.%I', name)) IS NOT NULL
 \gexec
 
 -- Only the feed and the jobs of barras-ingest write the quotes and the bars (BAR-34 plan S1), the
--- headlines with their tags (BAR-37 plan, task 3), and the trends with their history (BAR-38 plan,
--- task 3), so barras_api loses its writes on them, and keeps reading them. As above, a run before
+-- headlines with their tags (BAR-37 plan, task 3), the trends with their history (BAR-38 plan,
+-- task 3), and the official figures' months and the banks' rates (BAR-39 plan, task 2), so barras_api loses its writes on them, and keeps reading them. As above, a run before
 -- the migrations that make the tables revokes nothing.
 SELECT format('REVOKE INSERT, UPDATE, DELETE ON TABLE barras.%I FROM barras_api', name)
 FROM unnest(ARRAY['quotes_latest', 'market_bars', 'headlines', 'headline_instruments', 'trends',
-                  'trend_history']) AS name
+                  'trend_history', 'indicator_observations', 'bank_rates']) AS name
 WHERE to_regclass(format('barras.%I', name)) IS NOT NULL
 \gexec
 

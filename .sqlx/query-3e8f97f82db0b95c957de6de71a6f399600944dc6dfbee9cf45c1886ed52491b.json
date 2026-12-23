@@ -1,0 +1,19 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO barras.bank_rates\n                 (institution, product, min_days, max_days, cut_date, rate)\n             SELECT given.institution, given.product, given.min_days, given.max_days,\n                    given.cut_date, given.rate\n             FROM UNNEST($1::text[], $2::text[], $3::smallint[], $4::smallint[], $5::date[],\n                         $6::numeric[])\n                  AS given (institution, product, min_days, max_days, cut_date, rate)\n             ON CONFLICT (institution, product, cut_date, min_days) DO UPDATE\n             SET max_days = excluded.max_days,\n                 rate = excluded.rate",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "TextArray",
+        "TextArray",
+        "Int2Array",
+        "Int2Array",
+        "DateArray",
+        "NumericArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "3e8f97f82db0b95c957de6de71a6f399600944dc6dfbee9cf45c1886ed52491b"
+}

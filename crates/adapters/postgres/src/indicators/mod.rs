@@ -2,11 +2,14 @@
 //! the port the module declares for them. The jobs write them and read a day's on the primary
 //! pool: `fx_pairs` reads what `fx_trm` may have written a minute before, which a replica's lag
 //! could hide. The rates in force, which no write precedes, are read on the read pool (BAR-21
-//! plan S7).
+//! plan S7). So are the official figures, in `barras.indicator_observations`, and the rates of the
+//! banks, in `barras.bank_rates`, which their jobs write on the primary (BAR-39 plan, task 2).
 //!
 //! Every failure answers `IndicatorsError::Unavailable`, whose cause is a sentence of a fixed set
 //! ([`StoreError`]): never sqlx's text, a value read or a value bound.
 
+mod bank_rate_repository;
+mod observation_repository;
 mod rate_repository;
 
 use std::fmt;
@@ -15,6 +18,8 @@ use barras_indicators::domain::errors::IndicatorsError;
 
 use crate::DatabaseUnavailable;
 
+pub use bank_rate_repository::BankRateRepository;
+pub use observation_repository::ObservationRepository;
 pub use rate_repository::RateRepository;
 
 /// Why an indicators table could not answer: the cause of `IndicatorsError::Unavailable`.

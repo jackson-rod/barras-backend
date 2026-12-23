@@ -41,8 +41,9 @@ const REFUSED: &str = "42501";
 
 /// A write of each kind on each of the catalog's two tables, every one of which would succeed with
 /// the right to make it: a share, Bitcoin renamed as it is, and Global Dollar, which no alias names,
-/// deleted; Bitcoin's alias `btc` added again under another name, kept as it is, and deleted.
-const CATALOG_WRITES: [&str; 6] = [
+/// deleted; Bitcoin's alias `btc` added again under another name, kept as it is, and deleted. And one
+/// of each kind on the list of the official figures.
+const CATALOG_WRITES: [&str; 9] = [
     "INSERT INTO barras.instruments (id, symbol, name, class, currency, listed_at) \
          VALUES (uuidv7(), 'NEW', 'New', 'stocks', 'COP', now())",
     "UPDATE barras.instruments SET name = 'Bitcoin' \
@@ -54,6 +55,9 @@ const CATALOG_WRITES: [&str; 6] = [
          WHERE instrument_id = '01a295e5-e000-7000-8000-0000000a0001' AND alias = 'btc'",
     "DELETE FROM barras.instrument_aliases \
          WHERE instrument_id = '01a295e5-e000-7000-8000-0000000a0001' AND alias = 'btc'",
+    "INSERT INTO barras.indicator_series (code, unit, source) VALUES ('gdp', 'percent', 'oecd')",
+    "UPDATE barras.indicator_series SET unit = 'percent'",
+    "DELETE FROM barras.indicator_series",
 ];
 
 /// Each write of the two tables of the quotes and the bars, in an order in which every one succeeds
@@ -97,6 +101,19 @@ const TREND_WRITES: [&str; 6] = [
          VALUES ('01a295e5-e000-7000-8000-0000000a0001', '2026-12-23 20:00:00+00', 50, 1)",
     "UPDATE barras.trend_history SET score = 51",
     "DELETE FROM barras.trend_history",
+];
+
+/// Each write of the two tables of the official figures and the banks' rates, in an order in which
+/// every one succeeds with the right to make it.
+const INDICATOR_WRITES: [&str; 6] = [
+    "INSERT INTO barras.indicator_observations (series_code, period, value, fetched_at) \
+         VALUES ('inflation', '2026-11-01', 6.62, now())",
+    "UPDATE barras.indicator_observations SET value = 6.3",
+    "DELETE FROM barras.indicator_observations",
+    "INSERT INTO barras.bank_rates (institution, product, min_days, rate, cut_date) \
+         VALUES ('nu', 'savings', 0, 9, '2026-12-21')",
+    "UPDATE barras.bank_rates SET rate = 8.5",
+    "DELETE FROM barras.bank_rates",
 ];
 
 /// A database set up as staging's: the roles, every migration as `barras_owner`, the roles again.
@@ -219,12 +236,12 @@ async fn barras_ingest_reads_no_refresh_token_passkey_or_favorite_and_still_the_
 }
 
 #[tokio::test]
-async fn both_roles_read_the_instrument_catalog_and_neither_writes_it() {
+async fn both_roles_read_what_the_migrations_alone_write_and_neither_writes_it() {
     let staged = Staged::start().await;
 
     for role in ["barras_api", "barras_ingest"] {
         let mut connection = staged.connect_as(role).await;
-        for table in ["instruments", "instrument_aliases"] {
+        for table in ["instruments", "instrument_aliases", "indicator_series"] {
             assert_eq!(
                 reading(&mut connection, table).await,
                 None,
@@ -254,12 +271,14 @@ async fn both_roles_read_what_barras_ingest_alone_writes() {
             "headline_instruments",
             "trends",
             "trend_history",
+            "indicator_observations",
+            "bank_rates",
         ] {
             let read = reading(&mut connection, table).await;
             assert_eq!(read, None, "{role} {table}");
         }
         let writes = MARKET_WRITES.into_iter().chain(NEWS_WRITES);
-        for write in writes.chain(TREND_WRITES) {
+        for write in writes.chain(TREND_WRITES).chain(INDICATOR_WRITES) {
             let written = running(&mut connection, write).await;
             assert_eq!(written.as_deref(), refusal, "{role} {write}");
         }

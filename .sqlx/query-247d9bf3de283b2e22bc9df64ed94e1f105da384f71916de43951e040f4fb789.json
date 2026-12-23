@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO barras.indicator_observations (series_code, period, value, fetched_at)\n             SELECT $1, given.period, given.value, $4\n             FROM UNNEST($2::date[], $3::numeric[]) AS given (period, value)\n             ON CONFLICT (series_code, period) DO UPDATE\n             SET value = excluded.value,\n                 fetched_at = excluded.fetched_at",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "DateArray",
+        "NumericArray",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "247d9bf3de283b2e22bc9df64ed94e1f105da384f71916de43951e040f4fb789"
+}
