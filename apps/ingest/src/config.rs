@@ -55,7 +55,7 @@ pub struct IngestConfig {
     /// Bitstamp's REST API, which that feed and the job `market_bars` read.
     pub bitstamp_rest_url: ApiUrlValue,
     /// El Espectador's economy feed, which the job `news_el_espectador` reads (BAR-37 plan, task 5).
-    pub el_espectador_url: SourceUrlValue,
+    pub el_espectador_url: ApiUrlValue,
 }
 
 impl IngestConfig {
@@ -233,8 +233,9 @@ impl FromEnvValue for ValkeyUrlValue {
     }
 }
 
-/// The base URL of a source's REST API, whose provider writes the path and the query of each
-/// request, so one that carries a query of its own is a mistake (BAR-34 plan S15).
+/// The URL of a source that takes no query from the environment: the base of a REST API, whose
+/// provider writes the path and the query of each request (BAR-34 plan S15), or El Espectador's
+/// feed, asked for as it stands. One that carries a query is a mistake (BAR-32 spec §5).
 #[derive(Debug)]
 pub struct ApiUrlValue(SourceUrl);
 
@@ -572,11 +573,7 @@ mod tests {
 
     #[test]
     fn a_source_url_that_breaks_the_providers_rule_is_named() {
-        for name in [
-            "INGEST_TRM_URL",
-            "INGEST_FX_PAIRS_URL",
-            "INGEST_EL_ESPECTADOR_URL",
-        ] {
+        for name in ["INGEST_TRM_URL", "INGEST_FX_PAIRS_URL"] {
             for refused in [
                 "http://open.er-api.com/v6/latest/USD",
                 "ftp://127.0.0.1/v6/latest/USD",
@@ -697,7 +694,7 @@ mod tests {
     }
 
     #[test]
-    fn bitstamps_urls_follow_the_providers_rule_and_carry_no_query() {
+    fn the_urls_of_the_switched_sources_follow_the_providers_rule_and_carry_no_query() {
         for (name, refused, expected) in [
             (
                 "INGEST_BITSTAMP_REST_URL",
@@ -718,6 +715,16 @@ mod tests {
                     "ws.bitstamp.net",
                 ],
                 StreamUrlValue::EXPECTED,
+            ),
+            (
+                "INGEST_EL_ESPECTADOR_URL",
+                [
+                    "http://www.elespectador.com/feed/",
+                    "www.elespectador.com/feed/",
+                    "https://www.elespectador.com/feed/?outputType=xml",
+                    "https://www.elespectador.com/feed/?",
+                ],
+                ApiUrlValue::EXPECTED,
             ),
         ] {
             for refused in refused {
