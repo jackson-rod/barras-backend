@@ -215,6 +215,18 @@ The quotes and the bars (BAR-34 plan S2), all pure, none of them reading a clock
 - `BarCoverage`: from the count, the oldest and the newest of the stored bars, the pages of the
   source that bring the missing ones (R6).
 
+The trends (BAR-32 spec §3.11; BAR-38 plan R1 to R4), pure too, and of no person:
+
+- `trend::score`: from each instrument's `TrendSignals`, its `TrendActivity` and its headlines of 24
+  hours, the `TrendRanking`: a score of 0 to 100, 40 points for the move, 40 for the surge and 20 for
+  the news, each by the share of the other instruments with less, ties counting half; then the quote
+  volume; then the symbol. The surge is the volume of 24 hours over that of an average day, both in
+  the base, and 1 with fewer than 7 days. `trend_scores`, in the benches of `barras-ingest`, times it.
+- `TrendReason`: `PRICE_UP` and `PRICE_DOWN` from a move of 5% on, `VOLUME_SURGE` from a surge of 2,
+  `IN_THE_NEWS` from one headline. Each names what happened, never what to do (ADR-0022).
+- `trend::surge_days`: the 30 days of Bogotá of the average, from 31 to 2 days before now (R2).
+- `TrendsTop`: the 8 first of a ranking, which the channel `trends` tells.
+
 ## Errors
 
 `MarketsError`, in `src/domain/errors.rs`: `INSTRUMENT_NOT_FOUND`; `PLAN_REQUIRED`, the kernel's
@@ -223,7 +235,7 @@ code, of a range the plan lacks; `FAVORITE_LIMIT_REACHED`, 409, of the 51st star
 
 A domain type's constructor returns its own error, with no code, naming the rule broken and never
 the input: `Symbol`'s is `SymbolError`, `Alias`'s `AliasError`, `OnboardingCode`'s `OnboardingCodeError`, `SearchText`'s `SearchTextError`, a number's
-`MarketNumberError`, `QuoteBook`'s `QuoteRefused`, `Bar`'s `BarError` and `BarInterval`'s `BarIntervalError`.
+`MarketNumberError`, `QuoteBook`'s `QuoteRefused`, `Bar`'s `BarError`, `BarInterval`'s `BarIntervalError` and `TrendReason`'s `TrendReasonError`.
 
 ## Tables
 
