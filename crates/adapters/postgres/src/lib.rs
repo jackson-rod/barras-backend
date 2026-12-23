@@ -15,8 +15,8 @@
 //! with their movements ([`CapitalInvestmentRepository`]) and daily snapshots
 //! ([`CapitalSnapshotRepository`]); indicators' rates ([`RateRepository`]); and markets' catalog
 //! of instruments ([`MarketsInstrumentRepository`]), latest quotes ([`MarketsQuoteRepository`]),
-//! bars ([`MarketsBarRepository`]) and the reads of Mercados over the three
-//! ([`MarketsMarketRepository`]).
+//! bars ([`MarketsBarRepository`]), the reads of Mercados over the three
+//! ([`MarketsMarketRepository`]) and each person's favourites ([`MarketsFavoriteRepository`]).
 //!
 //! Its SQL is checked at compile time against the metadata committed in `.sqlx/`, which `just
 //! db-prepare` rewrites and `just db-check` holds to the queries and the migrations.
@@ -34,6 +34,7 @@ mod indicators;
 mod ingest;
 mod markets;
 mod migrate;
+mod person_lock;
 mod pools;
 mod reset;
 mod seed;
@@ -55,8 +56,8 @@ pub use ingest::{
     RunEnd, RunState,
 };
 pub use markets::{
-    MarketsBarRepository, MarketsInstrumentRepository, MarketsMarketRepository,
-    MarketsQuoteRepository,
+    MarketsBarRepository, MarketsFavoriteRepository, MarketsInstrumentRepository,
+    MarketsMarketRepository, MarketsQuoteRepository,
 };
 pub use migrate::{AppliedMigration, MigrateError, MigrationFailure, migrate, migrate_with};
 pub use pools::Pools;

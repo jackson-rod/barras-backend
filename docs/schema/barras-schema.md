@@ -203,7 +203,7 @@ Each hour's rank and score of each instrument scored, keyed by instrument and ho
 
 ### favorites
 
-The instruments a person starred, at most 50, with the time each was starred. Keyed by person and instrument, with an index on the person and that time; its rows go with the person, by cascade.
+The instruments a person starred, at most 50, with the time each was starred. Keyed by person and instrument, with an index on the person and that time, the newest first; its rows go with the person, by cascade. A delisted instrument stays until the person removes it. The limit is counted under a lock of the person's own, and `barras_ingest` has no right on the table.
 
 ### watchlists
 

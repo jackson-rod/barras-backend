@@ -1,4 +1,4 @@
-//! `Market`, `Markets`, `PopularMarkets` and `MarketPage`: the instruments with their prices as the
+//! `Market`, `Markets`, `PopularMarkets`, `Favorites` and `MarketPage`: the instruments with their prices as the
 //! routes of Mercados answer them (BAR-32 spec §3.7, §3.8).
 
 use barras_kernel::{Currency, Page};
@@ -77,6 +77,14 @@ pub(crate) struct PopularMarkets {
     items: Vec<Market>,
 }
 
+/// The instruments the person starred, the newest star first.
+#[derive(Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct Favorites {
+    #[schema(max_items = 50)]
+    items: Vec<Market>,
+}
+
 /// An instrument's page.
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
@@ -87,6 +95,8 @@ pub(crate) struct MarketPage {
     delisted_at: Option<Timestamp>,
     /// Its latest quote, however old: `at` says when it was given. `null` when it has none.
     quote: Option<MarketQuote>,
+    /// Whether the person starred it.
+    favorite: bool,
     /// Whom its prices are owed to, which the screen that shows them must say; empty when no
     /// source prices it.
     sources: Vec<MarketAttribution>,
@@ -153,6 +163,14 @@ impl From<Vec<MarketListing>> for PopularMarkets {
     }
 }
 
+impl From<Vec<MarketListing>> for Favorites {
+    fn from(listings: Vec<MarketListing>) -> Self {
+        Self {
+            items: listings.into_iter().map(Market::from).collect(),
+        }
+    }
+}
+
 impl From<GetMarketOutput> for MarketPage {
     fn from(page: GetMarketOutput) -> Self {
         let currency = page.market.instrument.currency;
@@ -163,6 +181,7 @@ impl From<GetMarketOutput> for MarketPage {
                 .market
                 .quote
                 .map(|quote| MarketQuote::of(&quote, currency)),
+            favorite: page.favorite,
             sources: page.attributions.into_iter().map(Into::into).collect(),
         }
     }

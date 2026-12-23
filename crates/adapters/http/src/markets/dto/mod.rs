@@ -9,5 +9,5 @@ mod market_bars;
 
 pub(super) use instrument::{Instrument, Instruments};
 pub(super) use instrument_page::InstrumentPage;
-pub(super) use market::{MarketPage, Markets, PopularMarkets};
+pub(super) use market::{Favorites, MarketPage, Markets, PopularMarkets};
 pub(super) use market_bars::{BarsQuery, MarketBars};

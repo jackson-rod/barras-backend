@@ -24,7 +24,7 @@ use crate::ports::{
     StreamedTrade, TradeStream,
 };
 
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+pub(super) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().expect("no test panics while it holds a fake")
 }
 

@@ -1,22 +1,24 @@
 //! The routes of markets: the catalog of instruments, its list and each instrument (BAR-33 plan
-//! R5, R6, R11, S5, S9); and Mercados, the same with their prices (BAR-32 spec §3.8).
+//! R5, R6, R11, S5, S9); and Mercados, the same with their prices (BAR-32 spec §3.8),
+//! and the person's favourites (§3.12).
 
 use std::sync::Arc;
 
 use axum::extract::State;
 use barras_kernel::{InstrumentId, PageLimit, Permission};
 use barras_markets::application::{
-    GetBars, GetBarsInput, GetInstrument, GetMarket, ListInstruments, ListMarkets, ListPopular,
+    GetBars, GetBarsInput, GetInstrument, GetMarket, ListFavorites, ListInstruments, ListMarkets,
+    ListPopular, StarInstrument, UnstarInstrument,
 };
 use barras_markets::domain::errors::MarketsError as E;
 use utoipa_axum::routes;
 
 use super::dto::{
-    BarsQuery, Instrument, InstrumentPage, Instruments, MarketBars, MarketPage, Markets,
+    BarsQuery, Favorites, Instrument, InstrumentPage, Instruments, MarketBars, MarketPage, Markets,
     PopularMarkets,
 };
 use crate::auth::SignedIn as Bearer;
-use crate::envelope::{ApiResult, ApiSuccess, ErrorEnvelope, SuccessEnvelope};
+use crate::envelope::{ApiResult, ApiSuccess, ErrorEnvelope, NoData, SuccessEnvelope};
 use crate::error::ApiError;
 use crate::extract::{PathIds, ValidatedQuery};
 use crate::router::{Access, ApiRouter};
@@ -29,6 +31,9 @@ pub struct MarketsUseCases {
     pub list_popular: ListPopular,
     pub get_market: GetMarket,
     pub get_bars: GetBars,
+    pub list_favorites: ListFavorites,
+    pub star_instrument: StarInstrument,
+    pub unstar_instrument: UnstarInstrument,
 }
 
 type UseCases = State<Arc<MarketsUseCases>>;
@@ -36,6 +41,7 @@ type UseCases = State<Arc<MarketsUseCases>>;
 /// The routes of markets, over `use_cases`.
 pub fn markets_routes(use_cases: MarketsUseCases) -> ApiRouter {
     let read = || Access::to(Permission::MarketsRead);
+    let write = || Access::to(Permission::MarketsWrite);
     ApiRouter::new()
         .route(
             routes!(list_instruments),
@@ -68,6 +74,17 @@ pub fn markets_routes(use_cases: MarketsUseCases) -> ApiRouter {
                 E::UNAVAILABLE,
             ],
         )
+        .route(routes!(list_favorites), read(), &[E::UNAVAILABLE])
+        .route(
+            routes!(star_instrument),
+            write(),
+            &[
+                E::FAVORITE_LIMIT_REACHED,
+                E::INSTRUMENT_NOT_FOUND,
+                E::UNAVAILABLE,
+            ],
+        )
+        .route(routes!(unstar_instrument), write(), &[E::UNAVAILABLE])
         .with_state(Arc::new(use_cases))
 }
 
@@ -190,8 +207,8 @@ async fn list_popular(State(use_cases): UseCases, _: Bearer) -> ApiResult<Popula
 
 /// An instrument's page.
 ///
-/// The instrument and its latest quote, with whom its prices are owed to. A delisted instrument
-/// keeps its page, with `delistedAt`.
+/// The instrument and its latest quote, with whom its prices are owed to, and whether the person
+/// starred it. A delisted instrument keeps its page, with `delistedAt`.
 #[utoipa::path(
     get,
     path = "/markets/{instrumentId}",
@@ -205,12 +222,12 @@ async fn list_popular(State(use_cases): UseCases, _: Bearer) -> ApiResult<Popula
 )]
 async fn get_market(
     State(use_cases): UseCases,
-    _: Bearer,
+    Bearer(principal): Bearer,
     PathIds([id]): PathIds<1>,
 ) -> ApiResult<MarketPage> {
     let market = use_cases
         .get_market
-        .execute(InstrumentId::from_uuid(id))
+        .execute(principal.user_id, InstrumentId::from_uuid(id))
         .await?;
     Ok(ApiSuccess::ok("Market read", market.into()))
 }
@@ -252,4 +269,81 @@ async fn get_bars(
     };
     let series = use_cases.get_bars.execute(input).await?;
     Ok(ApiSuccess::ok("Bars read", series.into()))
+}
+
+/// The person's favourites.
+///
+/// The instruments they starred with their prices, in the shape of Mercados' list, the newest star
+/// first, 50 at most and so with no cursor. A delisted one stays, with `delistedAt`, until its star
+/// is removed.
+#[utoipa::path(
+    get,
+    path = "/me/favorites",
+    tag = "markets",
+    responses(
+        (status = 200, description = "The favourites", body = SuccessEnvelope<Favorites>),
+        (status = 503, description = "`MARKETS_UNAVAILABLE`: try again later", body = ErrorEnvelope),
+    ),
+)]
+async fn list_favorites(
+    State(use_cases): UseCases,
+    Bearer(principal): Bearer,
+) -> ApiResult<Favorites> {
+    let favorites = use_cases.list_favorites.execute(principal.user_id).await?;
+    Ok(ApiSuccess::ok("Favorites read", favorites.into()))
+}
+
+/// Star an instrument.
+///
+/// It joins the person's favourites as the newest. One starred already stays as it is, at the limit
+/// and delisted too, and answers the same.
+#[utoipa::path(
+    put,
+    path = "/me/favorites/{instrumentId}",
+    tag = "markets",
+    params(("instrumentId" = String, Path, format = "uuid", description = "The instrument's id")),
+    responses(
+        (status = 200, description = "The instrument is starred", body = SuccessEnvelope<NoData>),
+        (status = 404, description = "`INSTRUMENT_NOT_FOUND`: no instrument listed now has that id", body = ErrorEnvelope),
+        (status = 409, description = "`FAVORITE_LIMIT_REACHED`: the person starred 50 instruments, the most a \
+                       person may", body = ErrorEnvelope),
+        (status = 503, description = "`MARKETS_UNAVAILABLE`: try again later", body = ErrorEnvelope),
+    ),
+)]
+async fn star_instrument(
+    State(use_cases): UseCases,
+    Bearer(principal): Bearer,
+    PathIds([id]): PathIds<1>,
+) -> ApiResult<NoData> {
+    use_cases
+        .star_instrument
+        .execute(principal.user_id, InstrumentId::from_uuid(id))
+        .await?;
+    Ok(ApiSuccess::ok("Instrument starred", NoData))
+}
+
+/// Remove an instrument's star.
+///
+/// It leaves the person's favourites. One not starred, or an id no instrument has, changes nothing
+/// and answers the same.
+#[utoipa::path(
+    delete,
+    path = "/me/favorites/{instrumentId}",
+    tag = "markets",
+    params(("instrumentId" = String, Path, format = "uuid", description = "The instrument's id")),
+    responses(
+        (status = 200, description = "The instrument is not starred", body = SuccessEnvelope<NoData>),
+        (status = 503, description = "`MARKETS_UNAVAILABLE`: try again later", body = ErrorEnvelope),
+    ),
+)]
+async fn unstar_instrument(
+    State(use_cases): UseCases,
+    Bearer(principal): Bearer,
+    PathIds([id]): PathIds<1>,
+) -> ApiResult<NoData> {
+    use_cases
+        .unstar_instrument
+        .execute(principal.user_id, InstrumentId::from_uuid(id))
+        .await?;
+    Ok(ApiSuccess::ok("Instrument unstarred", NoData))
 }

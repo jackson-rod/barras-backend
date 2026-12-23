@@ -1,0 +1,205 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT instrument.id, instrument.symbol, instrument.name, instrument.class,\n                      instrument.currency, instrument.onboarding_code,\n                      instrument.delisted_at, instrument.source,\n                      quote.price AS \"price?\", quote.change_24h AS \"change_24h?\",\n                      quote.high_24h AS \"high_24h?\", quote.low_24h AS \"low_24h?\",\n                      quote.volume_24h AS \"volume_24h?\",\n                      quote.quote_volume_24h AS \"quote_volume_24h?\", quote.at AS \"at?\",\n                      recent.closes AS \"closes!: Vec<Decimal>\"\n               FROM barras.favorites AS favorite\n               JOIN barras.instruments AS instrument ON instrument.id = favorite.instrument_id\n               LEFT JOIN barras.quotes_latest AS quote ON quote.instrument_id = instrument.id\n               CROSS JOIN LATERAL (\n                   SELECT COALESCE(array_agg(newest.close ORDER BY newest.starts_at), '{}')\n                          AS closes\n                   FROM (\n                       SELECT bar.starts_at, bar.close\n                       FROM barras.market_bars AS bar\n                       WHERE bar.instrument_id = instrument.id AND bar.interval = $2\n                       ORDER BY bar.starts_at DESC\n                       LIMIT $3\n                   ) AS newest\n               ) AS recent\n               WHERE favorite.user_id = $1\n               ORDER BY favorite.created_at DESC, favorite.instrument_id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "instruments",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "symbol",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "instruments",
+            "name": "symbol"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "instruments",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "class",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "instruments",
+            "name": "class"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "currency",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "instruments",
+            "name": "currency"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "onboarding_code",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "instruments",
+            "name": "onboarding_code"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "delisted_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "instruments",
+            "name": "delisted_at"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "source",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "instruments",
+            "name": "source"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "price?",
+        "type_info": "Numeric",
+        "origin": {
+          "Table": {
+            "table": "quotes_latest",
+            "name": "price"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "change_24h?",
+        "type_info": "Numeric",
+        "origin": {
+          "Table": {
+            "table": "quotes_latest",
+            "name": "change_24h"
+          }
+        }
+      },
+      {
+        "ordinal": 10,
+        "name": "high_24h?",
+        "type_info": "Numeric",
+        "origin": {
+          "Table": {
+            "table": "quotes_latest",
+            "name": "high_24h"
+          }
+        }
+      },
+      {
+        "ordinal": 11,
+        "name": "low_24h?",
+        "type_info": "Numeric",
+        "origin": {
+          "Table": {
+            "table": "quotes_latest",
+            "name": "low_24h"
+          }
+        }
+      },
+      {
+        "ordinal": 12,
+        "name": "volume_24h?",
+        "type_info": "Numeric",
+        "origin": {
+          "Table": {
+            "table": "quotes_latest",
+            "name": "volume_24h"
+          }
+        }
+      },
+      {
+        "ordinal": 13,
+        "name": "quote_volume_24h?",
+        "type_info": "Numeric",
+        "origin": {
+          "Table": {
+            "table": "quotes_latest",
+            "name": "quote_volume_24h"
+          }
+        }
+      },
+      {
+        "ordinal": 14,
+        "name": "at?",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "quotes_latest",
+            "name": "at"
+          }
+        }
+      },
+      {
+        "ordinal": 15,
+        "name": "closes!: Vec<Decimal>",
+        "type_info": "NumericArray",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      true,
+      true,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      null
+    ]
+  },
+  "hash": "e2a643f9cd10e5d18dd1bf86f6b79eaf5a2fcdffd904e13ce4de3bbb12fa0a5e"
+}

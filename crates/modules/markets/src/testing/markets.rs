@@ -46,8 +46,17 @@ impl FakeMarkets {
         }
     }
 
-    /// The listing of a listed instrument.
-    fn listing(&self, instrument: Instrument) -> MarketListing {
+    /// The listing of the instrument with the id, listed or delisted; none when none has it.
+    pub(super) fn listing_of(&self, id: InstrumentId) -> Option<MarketListing> {
+        let entry = self.instruments.entry(id)?;
+        Some(self.listing(entry.instrument.clone(), entry.delisted_at))
+    }
+
+    fn listing(
+        &self,
+        instrument: Instrument,
+        delisted_at: Option<OffsetDateTime>,
+    ) -> MarketListing {
         let hours = self.bars.of(instrument.id, BarInterval::Hour);
         let older = hours.len().saturating_sub(SPARKLINE_CLOSES as usize);
         MarketListing {
@@ -55,7 +64,7 @@ impl FakeMarkets {
                 .iter()
                 .map(|bar| bar.figures().close)
                 .collect(),
-            market: self.quoted(instrument, None),
+            market: self.quoted(instrument, delisted_at),
         }
     }
 }
@@ -69,7 +78,7 @@ impl MarketStore for FakeMarkets {
         limit: PageLimit,
     ) -> Result<Page<MarketListing>, MarketsError> {
         let page = self.instruments.page(filter, after, limit).await?;
-        Ok(page.map(|instrument| self.listing(instrument)))
+        Ok(page.map(|instrument| self.listing(instrument, None)))
     }
 
     async fn popular(
@@ -92,7 +101,7 @@ impl MarketStore for FakeMarkets {
         ranked.truncate(limit as usize);
         Ok(ranked
             .into_iter()
-            .map(|(_, instrument)| self.listing(instrument.clone()))
+            .map(|(_, instrument)| self.listing(instrument.clone(), None))
             .collect())
     }
 

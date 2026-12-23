@@ -19,16 +19,12 @@ use sqlx::{PgConnection, PgPool};
 use time::OffsetDateTime;
 use uuid::Uuid;
 
-use super::{StoreError, database, lock_person};
+use super::{StoreError, database};
 use crate::Pools;
+use crate::person_lock::{Namespace, lock_person};
 
 /// The table the repository holds, as its unreadable rows name it.
 const TABLE: &str = "accounts";
-
-/// The namespace of the lock a create of an account takes: `ACCT` in ASCII, so that it never meets
-/// the jobs' `BARR` (`ingest::locks`). sqlx's migration lock takes the one-key form, whose keys
-/// Postgres keeps apart from the two-key form's (BAR-23 plan S4).
-const NAMESPACE: i32 = 0x4143_4354;
 
 /// The person's accounts, on the primary pool.
 #[derive(Debug, Clone)]
@@ -70,7 +66,9 @@ impl AccountStore for CapitalAccountRepository {
         let mut transaction = self.pool.begin().await.map_err(database)?;
         // Two creates of one person at once would each count the accounts before the other's
         // insert, and both pass at 49: under the person's lock the second waits, then counts 50.
-        lock_person(&mut transaction, NAMESPACE, user).await?;
+        lock_person(&mut transaction, Namespace::Accounts, user)
+            .await
+            .map_err(database)?;
         let active = sqlx::query_scalar!(
             r#"SELECT count(*) AS "active!" FROM barras.accounts
                WHERE user_id = $1 AND archived_at IS NULL"#,

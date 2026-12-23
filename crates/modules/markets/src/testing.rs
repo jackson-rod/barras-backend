@@ -2,6 +2,7 @@
 //! that wire it. Each keeps to its port's contract as its adapter does.
 #![allow(clippy::expect_used)] // test support: a sample's symbol is a value of the test, which must be one
 
+mod favorites;
 mod market_data;
 mod markets;
 
@@ -19,6 +20,7 @@ use crate::domain::search_text::SearchText;
 use crate::domain::symbol::Symbol;
 use crate::ports::InstrumentStore;
 
+pub use favorites::FakeFavorites;
 pub use market_data::{
     FakeBars, FakePair, FakeQuotePublisher, FakeQuotes, FakeSource, sample_bar, sample_quote,
 };
@@ -93,6 +95,11 @@ impl FakeInstruments {
             .iter()
             .filter(|entry| entry.delisted_at.is_none())
             .map(|entry| &entry.instrument)
+    }
+
+    /// Whether an instrument listed now has the id.
+    fn lists(&self, id: InstrumentId) -> bool {
+        self.listed_ones().any(|instrument| instrument.id == id)
     }
 
     /// The place of the instrument with the id, listed or delisted; none when no instrument has it.

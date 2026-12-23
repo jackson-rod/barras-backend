@@ -17,6 +17,9 @@ pub enum MarketsError {
     /// answers.
     #[error("the instrument was not found")]
     InstrumentNotFound,
+    /// The person starred as many instruments as a person may.
+    #[error("the user has as many favorites as they may have")]
+    FavoriteLimitReached,
     /// The person's plan does not include the range of bars asked for.
     #[error("the user's plan does not include this range")]
     PlanRequired,
@@ -31,6 +34,7 @@ pub enum MarketsError {
 // The codes as constants too, for the routes that list them.
 impl MarketsError {
     pub const INSTRUMENT_NOT_FOUND: &'static str = "INSTRUMENT_NOT_FOUND";
+    pub const FAVORITE_LIMIT_REACHED: &'static str = "FAVORITE_LIMIT_REACHED";
     /// The kernel's, so that the app's paywall answers it as the bearer guard's.
     pub const PLAN_REQUIRED: &'static str = AccessError::PLAN_REQUIRED;
     pub const UNAVAILABLE: &'static str = "MARKETS_UNAVAILABLE";
@@ -41,6 +45,7 @@ impl AppError for MarketsError {
     fn code(&self) -> &'static str {
         match self {
             Self::InstrumentNotFound => Self::INSTRUMENT_NOT_FOUND,
+            Self::FavoriteLimitReached => Self::FAVORITE_LIMIT_REACHED,
             Self::PlanRequired => Self::PLAN_REQUIRED,
             Self::Unavailable(_) => Self::UNAVAILABLE,
             Self::SourceFailed(_) => Self::SOURCE_FAILED,
@@ -50,6 +55,7 @@ impl AppError for MarketsError {
     fn kind(&self) -> ErrorKind {
         match self {
             Self::InstrumentNotFound => ErrorKind::NotFound,
+            Self::FavoriteLimitReached => ErrorKind::Conflict,
             Self::PlanRequired => ErrorKind::Forbidden,
             Self::Unavailable(_) | Self::SourceFailed(_) => ErrorKind::Unavailable,
         }
@@ -60,12 +66,17 @@ impl AppError for MarketsError {
 mod tests {
     use super::*;
 
-    fn every_error() -> [(MarketsError, &'static str, ErrorKind); 4] {
+    fn every_error() -> [(MarketsError, &'static str, ErrorKind); 5] {
         [
             (
                 MarketsError::InstrumentNotFound,
                 "INSTRUMENT_NOT_FOUND",
                 ErrorKind::NotFound,
+            ),
+            (
+                MarketsError::FavoriteLimitReached,
+                "FAVORITE_LIMIT_REACHED",
+                ErrorKind::Conflict,
             ),
             (
                 MarketsError::PlanRequired,

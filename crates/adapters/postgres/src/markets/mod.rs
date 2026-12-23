@@ -1,14 +1,16 @@
 //! The markets module's persistence, behind the ports the module declares for it: the catalog of
-//! instruments, in `barras.instruments`, the latest quotes, in `barras.quotes_latest`, and the bars,
-//! in `barras.market_bars`. Only the migrations write the catalog, so no write of a caller ever
+//! instruments, in `barras.instruments`, the latest quotes, in `barras.quotes_latest`, the bars, in
+//! `barras.market_bars`, and each person's favourites, in `barras.favorites`. Only the migrations write the catalog, so no write of a caller ever
 //! precedes a read, and every read of it goes to the read pool (BAR-33 plan S5). The quotes and the
 //! bars are written, and what is stored of the bars read back, on the primary (BAR-34 plan S1).
-//! Mercados reads the three together on the read pool (BAR-36 plan, Shapes).
+//! Mercados reads the three together on the read pool (BAR-36 plan, Shapes), and
+//! the favourites with them on the primary, which a person reads right after starring.
 //!
 //! Every failure answers `MarketsError::Unavailable`, whose cause is a sentence of a fixed set
 //! ([`StoreError`]): never sqlx's text, a value read or a value bound.
 
 mod bar_repository;
+mod favorite_repository;
 mod instrument_repository;
 mod market_repository;
 mod quote_repository;
@@ -20,6 +22,7 @@ use barras_markets::domain::errors::MarketsError;
 use crate::DatabaseUnavailable;
 
 pub use bar_repository::MarketsBarRepository;
+pub use favorite_repository::MarketsFavoriteRepository;
 pub use instrument_repository::MarketsInstrumentRepository;
 pub use market_repository::MarketsMarketRepository;
 pub use quote_repository::MarketsQuoteRepository;

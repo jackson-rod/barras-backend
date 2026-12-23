@@ -7,13 +7,9 @@ use std::future::Future;
 use sqlx::Connection;
 use sqlx::postgres::{PgConnection, PgPool};
 
+use crate::person_lock::Namespace;
 use crate::unavailable::ANSWER_TIMEOUT;
 use crate::{DatabaseUnavailable, Pools};
-
-/// The first key of every job's lock in `pg_try_advisory_lock(int4, int4)`: `BARR` in ASCII, so
-/// that a job's lock never meets another lock of ours of the two-key form. sqlx's migration lock
-/// takes the one-key form, whose keys Postgres keeps apart from the two-key form's.
-const NAMESPACE: i32 = 0x4241_5252;
 
 /// Takes the locks of barras-ingest's jobs, so that one instance at a time runs each
 /// (ADR-0013): a session-level advisory lock of Postgres in its two-key form, a fixed namespace
@@ -78,7 +74,7 @@ async fn ask(
         .map_err(|error| DatabaseUnavailable::from(&error))?;
     let taken = sqlx::query_scalar!(
         r#"SELECT pg_try_advisory_lock($1, $2) AS "taken!""#,
-        NAMESPACE,
+        Namespace::Jobs.key(),
         key,
     )
     .fetch_one(&mut connection)
@@ -115,7 +111,7 @@ impl JobLock {
         // `false` would say that the session no longer held the lock, as a release wants.
         sqlx::query_scalar!(
             r#"SELECT pg_advisory_unlock($1, $2) AS "released!""#,
-            NAMESPACE,
+            Namespace::Jobs.key(),
             self.key,
         )
         .fetch_one(&mut self.connection)
@@ -263,11 +259,6 @@ mod tests {
         assert_eq!(job_key("sample"), 0x96e3_82a7_u32.cast_signed());
         assert_eq!(job_key("trend_scores"), 0x0fe4_559a);
         assert_eq!(job_key("sample"), -1_763_474_777);
-    }
-
-    #[test]
-    fn the_namespace_is_barr_in_ascii() {
-        assert_eq!(NAMESPACE.to_be_bytes(), *b"BARR");
     }
 
     #[test]

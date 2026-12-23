@@ -1,5 +1,6 @@
 //! Markets' ports as `barras-api` wires them (BAR-33 plan S5): Postgres keeps the catalog of
-//! instruments, read on the read pool, and with it the prices `barras-ingest` writes. Whom those are
+//! instruments, read on the read pool, and with it the prices `barras-ingest` writes, and, on the
+//! primary, each person's favourites. Whom those are
 //! owed to comes from the provider that brings them (BAR-36 plan, task 1).
 
 use std::error::Error;
@@ -9,19 +10,23 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use barras_adapter_http::MarketsUseCases;
 use barras_adapter_postgres::{
-    MarketsBarRepository, MarketsInstrumentRepository, MarketsMarketRepository, Pools,
+    MarketsBarRepository, MarketsFavoriteRepository, MarketsInstrumentRepository,
+    MarketsMarketRepository, Pools,
 };
 use barras_adapter_providers::BITSTAMP_ATTRIBUTION;
-use barras_kernel::{Clock, InstrumentId, Page, PageLimit, SystemClock};
+use barras_kernel::{Clock, InstrumentId, Page, PageLimit, SystemClock, UserId};
 use barras_markets::application::{
-    GetBars, GetInstrument, GetMarket, ListInstruments, ListMarkets, ListPopular,
+    GetBars, GetInstrument, GetMarket, ListFavorites, ListInstruments, ListMarkets, ListPopular,
+    StarInstrument, UnstarInstrument,
 };
 use barras_markets::domain::bar::{BarSeries, InstrumentBar};
 use barras_markets::domain::bar_interval::BarInterval;
 use barras_markets::domain::errors::MarketsError;
 use barras_markets::domain::instrument::{Instrument, InstrumentFilter, SourcedInstrument};
 use barras_markets::domain::market_listing::{Attribution, MarketListing, QuotedInstrument};
-use barras_markets::ports::{BarStore, InstrumentStore, MarketStore, StoredCoverage};
+use barras_markets::ports::{
+    BarStore, FavoriteStore, InstrumentStore, MarketStore, StoredCoverage,
+};
 use time::OffsetDateTime;
 
 /// The catalog's code of the source whose attribution the providers adapter gives.
@@ -32,17 +37,19 @@ pub struct MarketsPorts {
     instruments: Arc<dyn InstrumentStore>,
     markets: Arc<dyn MarketStore>,
     bars: Arc<dyn BarStore>,
+    favorites: Arc<dyn FavoriteStore>,
     clock: Arc<dyn Clock>,
 }
 
 impl MarketsPorts {
-    /// The catalog and its prices on the read pool of `pools`, at the time `clock` gives:
+    /// The catalog and its prices on the read pool of `pools` and the favourites on its primary, at the time `clock` gives:
     /// identity's own, in the binary. Nothing connects until one is used.
     pub fn wire(pools: &Pools, clock: Arc<dyn Clock>) -> Self {
         Self {
             instruments: Arc::new(MarketsInstrumentRepository::new(pools)),
             markets: Arc::new(MarketsMarketRepository::new(pools)),
             bars: Arc::new(MarketsBarRepository::new(pools)),
+            favorites: Arc::new(MarketsFavoriteRepository::new(pools)),
             clock,
         }
     }
@@ -54,6 +61,7 @@ impl MarketsPorts {
             instruments: Arc::new(Unwired),
             markets: Arc::new(Unwired),
             bars: Arc::new(Unwired),
+            favorites: Arc::new(Unwired),
             clock: Arc::new(SystemClock),
         }
     }
@@ -75,11 +83,22 @@ impl MarketsPorts {
             },
             get_market: GetMarket {
                 markets: Arc::clone(&self.markets),
+                favorites: Arc::clone(&self.favorites),
                 attributions: vec![(BITSTAMP, owed_to(BITSTAMP_ATTRIBUTION))],
             },
             get_bars: GetBars {
                 bars: Arc::clone(&self.bars),
                 clock: Arc::clone(&self.clock),
+            },
+            list_favorites: ListFavorites {
+                favorites: Arc::clone(&self.favorites),
+            },
+            star_instrument: StarInstrument {
+                favorites: Arc::clone(&self.favorites),
+                clock: Arc::clone(&self.clock),
+            },
+            unstar_instrument: UnstarInstrument {
+                favorites: Arc::clone(&self.favorites),
             },
         }
     }
@@ -197,6 +216,34 @@ impl BarStore for Unwired {
     }
 }
 
+#[async_trait]
+impl FavoriteStore for Unwired {
+    async fn list(&self, _user: UserId) -> Result<Vec<MarketListing>, MarketsError> {
+        Err(unavailable())
+    }
+
+    async fn is_starred(
+        &self,
+        _user: UserId,
+        _instrument: InstrumentId,
+    ) -> Result<bool, MarketsError> {
+        Err(unavailable())
+    }
+
+    async fn star(
+        &self,
+        _user: UserId,
+        _instrument: InstrumentId,
+        _at: OffsetDateTime,
+    ) -> Result<(), MarketsError> {
+        Err(unavailable())
+    }
+
+    async fn unstar(&self, _user: UserId, _instrument: InstrumentId) -> Result<(), MarketsError> {
+        Err(unavailable())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use barras_kernel::AppError;
@@ -226,7 +273,13 @@ mod tests {
         let sourced = Unwired.sourced("bitstamp").await;
         let markets = use_cases.list_markets.execute(every).await;
         let popular = use_cases.list_popular.execute().await;
-        let market = use_cases.get_market.execute(InstrumentId::generate()).await;
+        let (user, instrument) = (UserId::generate(), InstrumentId::generate());
+        let market = use_cases.get_market.execute(user, instrument).await;
+        let favorites = use_cases.list_favorites.execute(user).await;
+        let starred = use_cases.star_instrument.execute(user, instrument).await;
+        let unstarred = use_cases.unstar_instrument.execute(user, instrument).await;
+        // The page fails at its market first, so this method is asked here straight.
+        let is_starred = Unwired.is_starred(user, instrument).await;
 
         let bars = GetBarsInput {
             instrument: InstrumentId::generate(),
@@ -257,5 +310,9 @@ mod tests {
         assert_eq!(markets.unwrap_err().code(), MarketsError::UNAVAILABLE);
         assert_eq!(popular.unwrap_err().code(), MarketsError::UNAVAILABLE);
         assert_eq!(market.unwrap_err().code(), MarketsError::UNAVAILABLE);
+        assert_eq!(favorites.unwrap_err().code(), MarketsError::UNAVAILABLE);
+        assert_eq!(starred.unwrap_err().code(), MarketsError::UNAVAILABLE);
+        assert_eq!(unstarred.unwrap_err().code(), MarketsError::UNAVAILABLE);
+        assert_eq!(is_starred.unwrap_err().code(), MarketsError::UNAVAILABLE);
     }
 }

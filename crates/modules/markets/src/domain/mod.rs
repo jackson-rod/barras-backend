@@ -7,6 +7,7 @@ pub mod bar_range;
 pub mod bogota_days;
 pub mod errors;
 mod extreme_price;
+pub mod favorite;
 pub mod instrument;
 pub mod instrument_class;
 pub mod market_change;

@@ -4,7 +4,8 @@
 //! once, each of the module's codes answers its status, and each operation lists its codes and the
 //! permission it needs. And those of Mercados (BAR-32 spec §3.7, §3.8): each instrument with its quote
 //! and its sparkline, the most traded, an instrument's page,
-//! and its chart, whose largest answer stays under 64 KB compressed.
+//! and its chart, whose largest answer stays under 64 KB compressed. And the person's favourites
+//! (§3.12): starred, listed and removed, each person's their own.
 
 use std::sync::Arc;
 
@@ -12,7 +13,8 @@ use barras_kernel::{
     Entitlements, FixedClock, FixedTokens, Plan, Principal, Role, SessionId, UserId,
 };
 use barras_markets::application::{
-    GetBars, GetInstrument, GetMarket, ListInstruments, ListMarkets, ListPopular,
+    GetBars, GetInstrument, GetMarket, ListFavorites, ListInstruments, ListMarkets, ListPopular,
+    StarInstrument, UnstarInstrument,
 };
 use barras_markets::domain::bar::{Bar, BarFigures, InstrumentBar};
 use barras_markets::domain::bar_interval::BarInterval;
@@ -23,7 +25,7 @@ use barras_markets::domain::market_number::{MarketNumber, MarketPrice};
 use barras_markets::domain::onboarding_code::OnboardingCode;
 use barras_markets::ports::{BarStore, InstrumentStore, MarketStore, QuoteStore};
 use barras_markets::testing::{
-    FAKE_SOURCE, FakeInstruments, FakeMarkets, sample, sample_bar, sample_quote,
+    FAKE_SOURCE, FakeFavorites, FakeInstruments, FakeMarkets, sample, sample_bar, sample_quote,
 };
 use serde_json::{Value, json};
 use time::macros::datetime;
@@ -38,7 +40,7 @@ use crate::{HttpApp, MarketsUseCases, markets_routes, metadata_problems};
 /// The token of the fixture's person.
 const TOKEN: &str = "token-of-the-fixture";
 
-/// The token of a person on Pro.
+/// The token of another person, on Pro.
 const PRO_TOKEN: &str = "token-of-a-person-on-pro";
 
 /// The session the token names.
@@ -57,6 +59,9 @@ const OWED: Attribution = Attribution {
     link: "https://www.bitstamp.net",
 };
 
+/// The path of the person's favourites.
+const FAVORITES: &str = "/api/v1/me/favorites";
+
 const IS_NOT_VALID: &str = "is not valid";
 const IS_NOT_ACCEPTED: &str = "is not one of the accepted values";
 
@@ -64,6 +69,7 @@ const IS_NOT_ACCEPTED: &str = "is not one of the accepted values";
 struct Fixture {
     instruments: Arc<FakeInstruments>,
     markets: Arc<FakeMarkets>,
+    favorites: Arc<FakeFavorites>,
     app: HttpApp,
     client: TestClient,
 }
@@ -71,6 +77,7 @@ struct Fixture {
 impl Fixture {
     fn with(instruments: FakeInstruments) -> Self {
         let markets = Arc::new(FakeMarkets::of(instruments));
+        let favorites = Arc::new(FakeFavorites::over(Arc::clone(&markets)));
         let priced: Arc<dyn MarketStore> = markets.clone();
         let instruments = Arc::clone(&markets.instruments);
         let store: Arc<dyn InstrumentStore> = instruments.clone();
@@ -88,11 +95,22 @@ impl Fixture {
             },
             get_market: GetMarket {
                 markets: priced,
+                favorites: favorites.clone(),
                 attributions: vec![(FAKE_SOURCE, OWED)],
             },
             get_bars: GetBars {
                 bars: markets.bars.clone(),
                 clock: Arc::new(FixedClock::new(NOW)),
+            },
+            list_favorites: ListFavorites {
+                favorites: favorites.clone(),
+            },
+            star_instrument: StarInstrument {
+                favorites: favorites.clone(),
+                clock: Arc::new(FixedClock::new(NOW)),
+            },
+            unstar_instrument: UnstarInstrument {
+                favorites: favorites.clone(),
             },
         };
         let principal = Principal {
@@ -104,6 +122,7 @@ impl Fixture {
             signed_in_at: None,
         };
         let on_pro = Principal {
+            user_id: UserId::generate(),
             entitlements: Entitlements::new(Plan::Pro, None),
             ..principal
         };
@@ -119,14 +138,19 @@ impl Fixture {
         Self {
             instruments,
             markets,
+            favorites,
             app,
             client,
         }
     }
 
     async fn get(&self, path: &str) -> TestResponse {
+        self.send("GET", TOKEN, path).await
+    }
+
+    async fn send(&self, method: &str, token: &str, path: &str) -> TestResponse {
         let request =
-            TestRequest::new("GET", path).header("authorization", &format!("Bearer {TOKEN}"));
+            TestRequest::new(method, path).header("authorization", &format!("Bearer {token}"));
         self.client.send(request).await
     }
 
@@ -398,6 +422,8 @@ async fn an_outage_answers_markets_unavailable_on_each_route() {
     let fixture = Fixture::with(FakeInstruments::with([bitcoin]));
     fixture.instruments.outage.set(true);
     fixture.markets.bars.outage.set(true);
+    fixture.favorites.outage.set(true);
+    let favorite = format!("{FAVORITES}/{id}");
 
     for response in [
         fixture.list("").await,
@@ -406,6 +432,9 @@ async fn an_outage_answers_markets_unavailable_on_each_route() {
         fixture.get("/api/v1/markets/popular").await,
         fixture.get(&format!("/api/v1/markets/{id}")).await,
         fixture.chart(TOKEN, &id, "?range=day").await,
+        fixture.get(FAVORITES).await,
+        fixture.send("PUT", TOKEN, &favorite).await,
+        fixture.send("DELETE", TOKEN, &favorite).await,
     ] {
         assert_error(&response, 503, "MARKETS_UNAVAILABLE");
     }
@@ -415,25 +444,33 @@ async fn an_outage_answers_markets_unavailable_on_each_route() {
 async fn each_route_answers_unauthenticated_without_a_token() {
     let fixture = Fixture::with(FakeInstruments::with([bitcoin()]));
 
-    for path in [
-        "/api/v1/instruments".to_owned(),
-        format!("/api/v1/instruments/{UNKNOWN_ID}"),
-        "/api/v1/markets".to_owned(),
-        "/api/v1/markets/popular".to_owned(),
-        format!("/api/v1/markets/{UNKNOWN_ID}"),
-        format!("/api/v1/markets/{UNKNOWN_ID}/bars?range=day"),
+    let favorite = format!("{FAVORITES}/{UNKNOWN_ID}");
+    for (method, path) in [
+        ("GET", "/api/v1/instruments".to_owned()),
+        ("GET", format!("/api/v1/instruments/{UNKNOWN_ID}")),
+        ("GET", "/api/v1/markets".to_owned()),
+        ("GET", "/api/v1/markets/popular".to_owned()),
+        ("GET", format!("/api/v1/markets/{UNKNOWN_ID}")),
+        (
+            "GET",
+            format!("/api/v1/markets/{UNKNOWN_ID}/bars?range=day"),
+        ),
+        ("GET", FAVORITES.to_owned()),
+        ("PUT", favorite.clone()),
+        ("DELETE", favorite),
     ] {
-        let response = fixture.client.send(TestRequest::new("GET", &path)).await;
+        let response = fixture.client.send(TestRequest::new(method, &path)).await;
 
         assert_error(&response, 401, "UNAUTHENTICATED");
     }
 }
 
 fn codes_and_statuses(document: &OpenApi, path: &str) -> Value {
-    let operation = document
-        .paths
-        .get_path_operation(path, HttpMethod::Get)
-        .unwrap();
+    codes_and_statuses_of(document, HttpMethod::Get, path)
+}
+
+fn codes_and_statuses_of(document: &OpenApi, method: HttpMethod, path: &str) -> Value {
+    let operation = document.paths.get_path_operation(path, method).unwrap();
     let extensions = operation.extensions.as_ref().unwrap();
     let statuses: Vec<&String> = operation.responses.responses.keys().collect();
     json!({
@@ -513,11 +550,33 @@ fn each_route_lists_its_codes_and_documents_their_statuses() {
             "statuses": ["200", "401", "403", "404", "422", "503"],
         })
     );
+    let popular = codes_and_statuses(document, "/api/v1/markets/popular");
+    assert_eq!(codes_and_statuses(document, FAVORITES), popular);
+    let favorite = "/api/v1/me/favorites/{instrumentId}";
+    assert_eq!(
+        codes_and_statuses_of(document, HttpMethod::Delete, favorite),
+        popular
+    );
+    assert_eq!(
+        codes_and_statuses_of(document, HttpMethod::Put, favorite),
+        json!({
+            "codes": [
+                "FAVORITE_LIMIT_REACHED",
+                "INSTRUMENT_NOT_FOUND",
+                "MARKETS_UNAVAILABLE",
+                "PERMISSION_DENIED",
+                "TOKEN_EXPIRED",
+                "UNAUTHENTICATED",
+            ],
+            "tag": ["markets"],
+            "statuses": ["200", "401", "403", "404", "409", "503"],
+        })
+    );
     assert_eq!(metadata_problems(document), Vec::<String>::new());
 }
 
 #[test]
-fn each_route_needs_the_permission_to_read_markets() {
+fn a_read_needs_the_permission_to_read_markets_and_a_star_the_one_to_write_them() {
     let fixture = Fixture::with(FakeInstruments::default());
     let document = serde_json::to_value(fixture.app.openapi()).unwrap();
 
@@ -527,11 +586,15 @@ fn each_route_needs_the_permission_to_read_markets() {
             if operation["tags"] != json!(["markets"]) {
                 continue;
             }
-            assert_eq!(operation["x-permission"], "markets:read", "{method} {path}");
+            let permission = match method.as_str() {
+                "get" => "markets:read",
+                _ => "markets:write",
+            };
+            assert_eq!(operation["x-permission"], permission, "{method} {path}");
             operations += 1;
         }
     }
-    assert_eq!(operations, 6);
+    assert_eq!(operations, 9);
     let instrument = &document["components"]["schemas"]["Instruments"];
     assert_eq!(
         instrument["properties"]["items"]["items"]["$ref"],
@@ -659,6 +722,7 @@ async fn an_instruments_page_says_whom_its_prices_are_owed_to_and_when_it_was_de
             "instrument": instrument_of(&bitcoin),
             "delistedAt": null,
             "quote": quote_of("88250"),
+            "favorite": false,
             "sources": owed,
         })
     );
@@ -668,6 +732,7 @@ async fn an_instruments_page_says_whom_its_prices_are_owed_to_and_when_it_was_de
             "instrument": instrument_of(&gone),
             "delistedAt": "1970-01-01T00:00:00.000Z",
             "quote": null,
+            "favorite": false,
             "sources": owed,
         })
     );
@@ -675,6 +740,77 @@ async fn an_instruments_page_says_whom_its_prices_are_owed_to_and_when_it_was_de
     assert_eq!(stock["data"]["sources"], json!([]));
     assert_error(&page(UNKNOWN_ID).await, 404, "INSTRUMENT_NOT_FOUND");
     assert_error(&page("BTC-USD").await, 404, "ROUTE_NOT_FOUND");
+}
+
+#[tokio::test]
+async fn a_star_joins_the_persons_own_favourites_until_it_is_removed() {
+    let (bitcoin, stock) = (bitcoin(), ecopetrol());
+    let gone = sample("DOGE-USD", "Dogecoin", InstrumentClass::Crypto);
+    let catalog = FakeInstruments::with([bitcoin.clone(), stock]);
+    let fixture = Fixture::with(catalog.and_delisted([gone.clone()]));
+    let quote = sample_quote(bitcoin.id, 88_250, NOW);
+    fixture.markets.quotes.save(&[quote]).await.unwrap();
+    let path = format!("{FAVORITES}/{}", bitcoin.id);
+    let page = format!("/api/v1/markets/{}", bitcoin.id);
+
+    for _ in 0..2 {
+        let starred = fixture.send("PUT", TOKEN, &path).await;
+        assert_eq!(
+            (starred.status, &starred.json()["data"]),
+            (200, &json!(null))
+        );
+    }
+    let favorites = fixture.get(FAVORITES).await.json();
+    assert_eq!(
+        favorites["data"],
+        json!({
+            "items": [{
+                "instrument": instrument_of(&bitcoin),
+                "delistedAt": null,
+                "quote": quote_of("88250"),
+                "sparkline": [],
+            }],
+        })
+    );
+    assert_eq!(fixture.get(&page).await.json()["data"]["favorite"], true);
+    let others = fixture.send("GET", PRO_TOKEN, FAVORITES).await.json();
+    assert_eq!(others["data"], json!({ "items": [] }));
+    let others = fixture.send("GET", PRO_TOKEN, &page).await.json();
+    assert_eq!(others["data"]["favorite"], false);
+
+    for _ in 0..2 {
+        let removed = fixture.send("DELETE", TOKEN, &path).await;
+        assert_eq!(
+            (removed.status, &removed.json()["data"]),
+            (200, &json!(null))
+        );
+    }
+    let favorites = fixture.get(FAVORITES).await.json();
+    assert_eq!(favorites["data"], json!({ "items": [] }));
+
+    for id in [gone.id.to_string(), UNKNOWN_ID.to_owned()] {
+        let refused = fixture
+            .send("PUT", TOKEN, &format!("{FAVORITES}/{id}"))
+            .await;
+        assert_error(&refused, 404, "INSTRUMENT_NOT_FOUND");
+    }
+}
+
+#[tokio::test]
+async fn the_51st_star_answers_favorite_limit_reached() {
+    let coin = |index| sample(&format!("C{index}"), "Coin", InstrumentClass::Crypto);
+    let coins: Vec<_> = (0..51).map(coin).collect();
+    let fixture = Fixture::with(FakeInstruments::with(coins.clone()));
+
+    let mut answers = Vec::new();
+    for coin in &coins {
+        let path = format!("{FAVORITES}/{}", coin.id);
+        answers.push(fixture.send("PUT", TOKEN, &path).await);
+    }
+
+    let last = answers.pop().unwrap();
+    assert!(answers.iter().all(|answer| answer.status == 200));
+    assert_error(&last, 409, "FAVORITE_LIMIT_REACHED");
 }
 
 #[tokio::test]

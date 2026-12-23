@@ -711,6 +711,22 @@
         ],
         "type": "string"
       },
+      "Favorites": {
+        "description": "The instruments the person starred, the newest star first.",
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/Market"
+            },
+            "maxItems": 50,
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
       "HealthStatus": {
         "description": "How the service stands.",
         "properties": {
@@ -1152,6 +1168,10 @@
               "null"
             ]
           },
+          "favorite": {
+            "description": "Whether the person starred it.",
+            "type": "boolean"
+          },
           "instrument": {
             "$ref": "#/components/schemas/Instrument"
           },
@@ -1176,6 +1196,7 @@
         },
         "required": [
           "instrument",
+          "favorite",
           "sources"
         ],
         "type": "object"
@@ -3082,6 +3103,45 @@
         ],
         "type": "object"
       },
+      "SuccessEnvelope_Favorites": {
+        "description": "The body of every successful response. `success` is always true and `code` is always the\nHTTP status of the response.",
+        "properties": {
+          "code": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "data": {
+            "description": "The instruments the person starred, the newest star first.",
+            "properties": {
+              "items": {
+                "items": {
+                  "$ref": "#/components/schemas/Market"
+                },
+                "maxItems": 50,
+                "type": "array"
+              }
+            },
+            "required": [
+              "items"
+            ],
+            "type": "object"
+          },
+          "message": {
+            "type": "string"
+          },
+          "success": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "success",
+          "message",
+          "data",
+          "code"
+        ],
+        "type": "object"
+      },
       "SuccessEnvelope_HealthStatus": {
         "description": "The body of every successful response. `success` is always true and `code` is always the\nHTTP status of the response.",
         "properties": {
@@ -3470,6 +3530,10 @@
                   "null"
                 ]
               },
+              "favorite": {
+                "description": "Whether the person starred it.",
+                "type": "boolean"
+              },
               "instrument": {
                 "$ref": "#/components/schemas/Instrument"
               },
@@ -3494,6 +3558,7 @@
             },
             "required": [
               "instrument",
+              "favorite",
               "sources"
             ],
             "type": "object"
@@ -6905,7 +6970,7 @@
     },
     "/api/v1/markets/{instrumentId}": {
       "get": {
-        "description": "The instrument and its latest quote, with whom its prices are owed to. A delisted instrument\nkeeps its page, with `delistedAt`.",
+        "description": "The instrument and its latest quote, with whom its prices are owed to, and whether the person\nstarred it. A delisted instrument keeps its page, with `delistedAt`.",
         "operationId": "get_market",
         "parameters": [
           {
@@ -7441,6 +7506,230 @@
           "VALIDATION_FAILED"
         ],
         "x-permission": "account:write",
+        "x-plan-feature": "none"
+      }
+    },
+    "/api/v1/me/favorites": {
+      "get": {
+        "description": "The instruments they starred with their prices, in the shape of Mercados' list, the newest star\nfirst, 50 at most and so with no cursor. A delisted one stays, with `delistedAt`, until its star\nis removed.",
+        "operationId": "list_favorites",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuccessEnvelope_Favorites"
+                }
+              }
+            },
+            "description": "The favourites"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The access token is missing, not valid or expired"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The user's role or plan does not allow this"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`MARKETS_UNAVAILABLE`: try again later"
+          }
+        },
+        "summary": "The person's favourites.",
+        "tags": [
+          "markets"
+        ],
+        "x-error-codes": [
+          "MARKETS_UNAVAILABLE",
+          "PERMISSION_DENIED",
+          "TOKEN_EXPIRED",
+          "UNAUTHENTICATED"
+        ],
+        "x-permission": "markets:read",
+        "x-plan-feature": "none"
+      }
+    },
+    "/api/v1/me/favorites/{instrumentId}": {
+      "delete": {
+        "description": "It leaves the person's favourites. One not starred, or an id no instrument has, changes nothing\nand answers the same.",
+        "operationId": "unstar_instrument",
+        "parameters": [
+          {
+            "description": "The instrument's id",
+            "in": "path",
+            "name": "instrumentId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuccessEnvelope_NoData"
+                }
+              }
+            },
+            "description": "The instrument is not starred"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The access token is missing, not valid or expired"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The user's role or plan does not allow this"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`MARKETS_UNAVAILABLE`: try again later"
+          }
+        },
+        "summary": "Remove an instrument's star.",
+        "tags": [
+          "markets"
+        ],
+        "x-error-codes": [
+          "MARKETS_UNAVAILABLE",
+          "PERMISSION_DENIED",
+          "TOKEN_EXPIRED",
+          "UNAUTHENTICATED"
+        ],
+        "x-permission": "markets:write",
+        "x-plan-feature": "none"
+      },
+      "put": {
+        "description": "It joins the person's favourites as the newest. One starred already stays as it is, at the limit\nand delisted too, and answers the same.",
+        "operationId": "star_instrument",
+        "parameters": [
+          {
+            "description": "The instrument's id",
+            "in": "path",
+            "name": "instrumentId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuccessEnvelope_NoData"
+                }
+              }
+            },
+            "description": "The instrument is starred"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The access token is missing, not valid or expired"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The user's role or plan does not allow this"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`INSTRUMENT_NOT_FOUND`: no instrument listed now has that id"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`FAVORITE_LIMIT_REACHED`: the person starred 50 instruments, the most a person may"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`MARKETS_UNAVAILABLE`: try again later"
+          }
+        },
+        "summary": "Star an instrument.",
+        "tags": [
+          "markets"
+        ],
+        "x-error-codes": [
+          "FAVORITE_LIMIT_REACHED",
+          "INSTRUMENT_NOT_FOUND",
+          "MARKETS_UNAVAILABLE",
+          "PERMISSION_DENIED",
+          "TOKEN_EXPIRED",
+          "UNAUTHENTICATED"
+        ],
+        "x-permission": "markets:write",
         "x-plan-feature": "none"
       }
     },

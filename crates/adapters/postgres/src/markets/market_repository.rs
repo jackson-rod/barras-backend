@@ -175,30 +175,30 @@ impl MarketStore for MarketsMarketRepository {
     }
 }
 
-fn listings(rows: Vec<MarketRow>) -> Result<Vec<MarketListing>, MarketsError> {
+pub(super) fn listings(rows: Vec<MarketRow>) -> Result<Vec<MarketListing>, MarketsError> {
     rows.into_iter().map(MarketListing::try_from).collect()
 }
 
 /// An instrument with its quote, whose columns are null together when it has none, and the closes
 /// of its sparkline, the oldest first.
 #[derive(Debug, Clone, PartialEq)]
-struct MarketRow {
-    id: Uuid,
-    symbol: String,
-    name: String,
-    class: String,
-    currency: String,
-    onboarding_code: Option<String>,
-    delisted_at: Option<OffsetDateTime>,
-    source: Option<String>,
-    price: Option<Decimal>,
-    change_24h: Option<Decimal>,
-    high_24h: Option<Decimal>,
-    low_24h: Option<Decimal>,
-    volume_24h: Option<Decimal>,
-    quote_volume_24h: Option<Decimal>,
-    at: Option<OffsetDateTime>,
-    closes: Vec<Decimal>,
+pub(super) struct MarketRow {
+    pub(super) id: Uuid,
+    pub(super) symbol: String,
+    pub(super) name: String,
+    pub(super) class: String,
+    pub(super) currency: String,
+    pub(super) onboarding_code: Option<String>,
+    pub(super) delisted_at: Option<OffsetDateTime>,
+    pub(super) source: Option<String>,
+    pub(super) price: Option<Decimal>,
+    pub(super) change_24h: Option<Decimal>,
+    pub(super) high_24h: Option<Decimal>,
+    pub(super) low_24h: Option<Decimal>,
+    pub(super) volume_24h: Option<Decimal>,
+    pub(super) quote_volume_24h: Option<Decimal>,
+    pub(super) at: Option<OffsetDateTime>,
+    pub(super) closes: Vec<Decimal>,
 }
 
 impl MarketRow {
