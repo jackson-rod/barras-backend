@@ -40,8 +40,8 @@ Each holds its ports as public fields and has one `execute`.
   `more` says for both whether older ones exist (R8), and `attribution` whom they are owed to. A plan that lacks `ALL_NEWS` and asks for what
   follows a headline is answered `PLAN_REQUIRED`, before anything is read.
 - `CountTaggedHeadlines`: how many headlines published after a time name each instrument, every one in
-  one read; one with none is left out. No route calls it: it is for the trends of markets, whose
-  port `HeadlineCounts` it answers (BAR-32 spec §3.11).
+  one read; one with none is left out. No route calls it: `barras-ingest` bridges markets' port
+  `HeadlineCounts` to it, for the job of the trends (BAR-32 spec §3.11).
 
 ## Ports
 

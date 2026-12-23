@@ -114,7 +114,7 @@ answers what was left out, for its caller to log by its code.
   move, its volume and its news of 24 hours, keeps the ranking in place of the last one, and
   publishes the top 8 when the instruments there, or their order, changed. A read that fails leaves
   the last ranking whole. A publish that fails does not fail the run: the answer says so, with the
-  error (BAR-38 plan R7).
+  error (BAR-38 plan R7). The job `trend_scores` runs it every minute.
 
 The two that read bars answer a `BarsReport`: the pairs the source no longer knows, which fail
 nothing; those of which a bar was left out, a number of it being refused, or its start between two
@@ -152,7 +152,8 @@ for whole.
   hour's when that has none, in one step that no other replacement crosses, answering the last top;
   `list`, the first of the ranking, without those delisted since; and `prune_history`, the hours
   before a time (BAR-38 plan R4 to R6).
-- `TrendPublisher`: `publish`, the top, to everyone who subscribes to the trends.
+- `TrendPublisher`: `publish`, the top, to everyone who subscribes to the trends. `barras-ingest`
+  sends it through Valkey, as the realtime gateway's `TrendsTop`.
 - `BarStore`: `save`, many bars in one step, each in place of the one of its key; `coverage`, of
   each instrument and interval the count up to 1,000, the oldest, and the newest before a recent
   hole (R6), in one query; `series`, an instrument's bars of an interval after a time, with its

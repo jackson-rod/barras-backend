@@ -8,9 +8,10 @@
 //! capital snapshots, `capital_snapshots` (BAR-25 plan S6), the one that warns and deletes
 //! accounts, `purge_accounts` (BAR-112 plan S6), the one that deletes the push tokens of the
 //! sessions ended, `prune_device_tokens` (BAR-31 plan S10), and those of the bars, `market_bars` and
-//! `prune_market_bars`, the one of the headlines, `news_el_espectador` (BAR-37 plan, task 5), and the
-//! feed of the live quotes, `bitstamp_market` (BAR-34 plan R14), are those [`run`] hands in through
-//! [`Dependencies`], as a test hands in its own. The feed and `market_bars` run only while
+//! `prune_market_bars`, the one of the trends, `trend_scores` (BAR-38 plan, task 4), the one of the
+//! headlines, `news_el_espectador` (BAR-37 plan, task 5), and the feed of the live quotes,
+//! `bitstamp_market` (BAR-34 plan R14), are those [`run`] hands in through [`Dependencies`], as a
+//! test hands in its own. The feed and `market_bars` run only while
 //! `INGEST_SOURCES` names `bitstamp`, and `news_el_espectador` while it names `el_espectador`.
 
 // Taken for its features, not code; named so that cargo never reports it as an unused dependency.
@@ -34,6 +35,8 @@ pub mod quote_publisher;
 pub mod rates;
 mod runner;
 pub mod snapshots;
+pub mod trend_publisher;
+pub mod trends;
 
 use std::error::Error;
 use std::fmt;
@@ -72,6 +75,8 @@ use crate::pruning::PruneIngestRuns;
 use crate::purge::PurgeAccounts;
 use crate::quote_publisher::ValkeyQuotePublisher;
 use crate::snapshots::CapitalSnapshots;
+use crate::trend_publisher::ValkeyTrendPublisher;
+use crate::trends::TrendScores;
 
 pub use config::{
     ApiUrlValue, DatabaseUrlValue, EmailFromValue, IngestConfig, MarketDataSource, SmtpUrlValue,
@@ -112,8 +117,8 @@ pub struct Dependencies {
     pub valkey: Option<Valkey>,
     /// The jobs the runner runs besides the one that prunes the old runs: in the binary, those of
     /// the rates, the one of the capital snapshots, the one that warns and deletes accounts, the
-    /// one that deletes the push tokens of the sessions ended, those of the bars and the one of the
-    /// headlines, which [`run`] wires; a test hands in its own.
+    /// one that deletes the push tokens of the sessions ended, those of the bars, the one of the
+    /// trends and the one of the headlines, which [`run`] wires; a test hands in its own.
     pub jobs: Vec<Arc<dyn Job>>,
     /// The feeds the runner keeps connected: in the binary, the one of the live quotes, unless its
     /// source is switched off.
@@ -223,8 +228,8 @@ struct Work {
 /// rates' (BAR-21 plan S9), the capital snapshots' (BAR-25 plan S6), the one that warns and
 /// deletes accounts, through the mail server of `INGEST_SMTP_URL` (BAR-112 plan S6), the one that
 /// deletes the push tokens of the sessions ended, a session judged live by identity's lifetimes
-/// (BAR-31 plan S4, S10), those of the bars and the one of the headlines (BAR-37 plan, task 5); and
-/// its feed (BAR-34 plan R14). The providers' metrics, the sources' and the mail server's, `smtp`,
+/// (BAR-31 plan S4, S10), those of the bars, the one of the trends (BAR-38 plan, task 4) and the one
+/// of the headlines (BAR-37 plan, task 5); and its feed (BAR-34 plan R14). The providers' metrics, the sources' and the mail server's, `smtp`,
 /// are registered here, once, in the app's registry, which refuses a second registration.
 fn binary_work(
     config: &IngestConfig,
@@ -266,9 +271,17 @@ fn binary_work(
         )),
         Arc::new(SystemClock),
     )));
+    let trends = Arc::new(MarketsTrendRepository::new(pools));
+    let headlines = Arc::new(HeadlineRepository::new(pools));
     jobs.push(Arc::new(PruneMarketBars::new(
         bars.clone(),
-        Arc::new(MarketsTrendRepository::new(pools)),
+        trends.clone(),
+        Arc::new(SystemClock),
+    )));
+    jobs.push(Arc::new(TrendScores::new(
+        trends,
+        headlines.clone(),
+        Arc::new(ValkeyTrendPublisher::new(valkey.clone())),
         Arc::new(SystemClock),
     )));
     let mut feeds: Vec<Arc<dyn Feed>> = Vec::new();
@@ -305,7 +318,7 @@ fn binary_work(
         jobs.push(Arc::new(ElEspectadorNews::new(
             Arc::new(feed),
             Arc::new(MarketsInstrumentRepository::new(pools)),
-            Arc::new(HeadlineRepository::new(pools)),
+            headlines,
             Arc::new(SystemClock),
         )));
     }

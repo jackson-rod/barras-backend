@@ -385,7 +385,7 @@ fn el_espectador_switched_on_registers_the_job_of_the_headlines_and_nothing_of_b
 }
 
 #[test]
-fn with_no_source_no_feed_nor_job_of_one_is_registered_and_the_pruning_of_the_bars_is() {
+fn with_no_source_only_the_jobs_without_a_switch_are_registered() {
     let serving = serve(&unreachable_database(), &[("INGEST_SOURCES", "none")]);
 
     let metrics = get(serving.internal, "/metrics");
@@ -395,8 +395,10 @@ fn with_no_source_no_feed_nor_job_of_one_is_registered_and_the_pruning_of_the_ba
     for series in OF_BITSTAMP.into_iter().chain([OF_EL_ESPECTADOR]) {
         assert!(!metrics.contains(series), "{series}: {metrics}");
     }
-    let pruning = r#"ingest_job_runs_total{job="prune_market_bars",outcome="succeeded"}"#;
-    assert!(metrics.contains(pruning), "{metrics}");
+    for job in ["prune_market_bars", "trend_scores"] {
+        let series = format!(r#"ingest_job_runs_total{{job="{job}",outcome="succeeded"}}"#);
+        assert!(metrics.contains(&series), "{series}: {metrics}");
+    }
     assert_eq!(output.status.code(), Some(0), "{}", describe(&output));
 }
 

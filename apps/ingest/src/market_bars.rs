@@ -94,7 +94,8 @@ impl Job for KeepMarketBars {
 }
 
 /// Deletes the minutes older than 30 days, the hours older than 2 years and the rankings of the
-/// trends older than 400 days, each day at 03:30 in Bogotá. No switch turns it off, so that the bars of a source switched off grow old too.
+/// trends older than 400 days, each day at 03:30 in Bogotá. No switch turns it off, so that the bars
+/// of a source switched off grow old too.
 pub struct PruneMarketBars {
     prune: PruneBars,
 }
