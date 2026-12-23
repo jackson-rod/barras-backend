@@ -195,6 +195,7 @@ pub fn sourced(instrument: &Instrument) -> SourcedInstrument {
 }
 
 /// An instrument of the class under a new id: in dollars if a crypto, in pesos if a stock.
+/// Onboarding names none.
 pub fn sample(symbol: &str, name: &str, class: InstrumentClass) -> Instrument {
     let currency = match class {
         InstrumentClass::Crypto => Currency::USD,
@@ -206,5 +207,6 @@ pub fn sample(symbol: &str, name: &str, class: InstrumentClass) -> Instrument {
         name: name.to_owned(),
         class,
         currency,
+        onboarding_code: None,
     }
 }

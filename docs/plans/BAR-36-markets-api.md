@@ -22,6 +22,8 @@ One pull request, one task at a time, test first. Every commit compiles and pass
 
 **R8. Home reads its capital, then the prices of what it holds, beside the rates.** `both(stored then prices, rates)`. With no linked investment, no price is asked for.
 
+**R9. An instrument's answer carries its `onboardingCode`.** BAR-33 plan R11 kept the code inside, since no route needed it yet; the spec (§3.8) has the app match «Las que manejas» by it, so every answer that holds an instrument now gives it, `null` when onboarding names none. Markets checks its form alone, as a symbol's: the codes are settings', and the table's CHECK holds them.
+
 ## Shapes
 
 - **markets, domain:** `MarketListing` (instrument, `delisted_at`, quote or none, sparkline of at most 24 closes); `BarRange` (`day`, `week`, `month`, `year`; its interval, its window, whether every plan has it); `FAVORITE_LIMIT` 50; `Attribution` (source, text, link); `InstrumentPrices` (instrument, the price in force with its time or none, the closes asked for).

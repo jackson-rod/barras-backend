@@ -197,6 +197,7 @@ async fn an_instrument_is_read_by_its_id_and_an_unknown_id_is_not_found() {
             "name": "Bitcoin",
             "class": "crypto",
             "currency": "USD",
+            "onboardingCode": "btc",
         })
     );
     assert_error(&unknown, 404, "INSTRUMENT_NOT_FOUND");
@@ -283,6 +284,7 @@ async fn mercados_lists_every_instrument_in_pages_of_50_with_its_prices() {
     assert_eq!(last["next"], Value::Null);
     let item = &bitcoin["items"][0];
     assert_eq!(item["instrument"]["id"], BITCOIN);
+    assert_eq!(item["instrument"]["onboardingCode"], "btc");
     assert_eq!(item["quote"]["price"], "88250.5");
     assert_eq!(item["quote"]["change24h"], "-1.25");
     let closes: Vec<String> = (3..=26).map(|close| close.to_string()).collect();
@@ -309,6 +311,8 @@ async fn the_popular_hold_the_quoted_cryptos_and_a_page_its_attribution_delisted
 
     assert_eq!(popular["items"].as_array().unwrap().len(), 1);
     assert_eq!(popular["items"][0]["instrument"]["id"], BITCOIN);
+    assert_eq!(popular["items"][0]["instrument"]["onboardingCode"], "btc");
+    assert_eq!(listed["instrument"]["onboardingCode"], "btc");
     assert_eq!(listed["delistedAt"], Value::Null);
     assert_eq!(
         listed["sources"],

@@ -29,7 +29,9 @@ feature to be reached; the bars judge the plan by the range.
 The list takes `class`, `crypto` or `stocks`; `q`, a `SearchText`; `limit`, 1 to 50, 20 by
 default; and `after`, the cursor of the page before. A `q` or a `class` that breaks its rule, or an
 `after` that is not a canonical UUID, is a field of `VALIDATION_FAILED` (R5, R6). An instrument
-answers `{ id, symbol, name, class, currency }` alone (R11).
+answers `{ id, symbol, name, class, currency, onboardingCode }` alone (R11): the last is the code of
+onboarding's crypto that names it, by which the app finds the instruments of a person's cryptos, or
+`null` (BAR-36 plan R9).
 
 Mercados' list takes the same query, 50 a page by default. Each of its items, and of the popular
 ones, is the `instrument`, its `delistedAt`, `null` while listed, its `quote` or `null`, and its
@@ -124,13 +126,15 @@ that of its catalog.
 
 ## Domain
 
-- `Instrument`: its id, the kernel's `InstrumentId`, its symbol, its name, its class and its
-  currency, the kernel's `Currency`. Its fields are public: each holds its own rule, and no rule
+- `Instrument`: its id, the kernel's `InstrumentId`, its symbol, its name, its class, its
+  currency, the kernel's `Currency`, and its `OnboardingCode`, when it has one. Its fields are public: each holds its own rule, and no rule
   binds two of them.
 - `SourcedInstrument`: a listed instrument as its source's feed needs it: its id, symbol and
   currency, and its pair, the source's name of it, such as `btcusd`.
 - `Symbol`: 1 to 32 characters of `A-Z 0-9 . - _`, as `BTC-USD` or `PFCIBEST`, read as it is,
   neither trimmed nor put in upper case (BAR-32 spec §3.4).
+- `OnboardingCode`: 1 to 32 characters of `a-z 0-9`, as `btc`. Settings holds which codes there are,
+  and a CHECK of the table the same but `other` (BAR-36 plan R9).
 - `InstrumentClass`, a catalog of the kernel's `FixedCode` (ADR-0042): `crypto` and `stocks`, held
   to its codes by the kernel's `assert_catalog`.
 - `SearchText`: what a person types to find an instrument, trimmed, 1 to 64 characters, none of

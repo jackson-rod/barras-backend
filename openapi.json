@@ -838,6 +838,14 @@
             "description": "Its name, as the screen shows it.",
             "type": "string"
           },
+          "onboardingCode": {
+            "description": "The code by which onboarding's cryptos name it: `btc`, `eth`, `usdt`, `usdc` or `sol`;\n`null` for every other instrument.",
+            "example": "btc",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "symbol": {
             "description": "Its symbol, as `market:{symbol}` of the realtime gateway names it: 1 to 32 characters of\n`A-Z 0-9 . - _`.",
             "pattern": "^[A-Z0-9._-]{1,32}$",
@@ -3142,6 +3150,14 @@
               "name": {
                 "description": "Its name, as the screen shows it.",
                 "type": "string"
+              },
+              "onboardingCode": {
+                "description": "The code by which onboarding's cryptos name it: `btc`, `eth`, `usdt`, `usdc` or `sol`;\n`null` for every other instrument.",
+                "example": "btc",
+                "type": [
+                  "string",
+                  "null"
+                ]
               },
               "symbol": {
                 "description": "Its symbol, as `market:{symbol}` of the realtime gateway names it: 1 to 32 characters of\n`A-Z 0-9 . - _`.",

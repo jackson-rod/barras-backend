@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT ranked.id, ranked.symbol, ranked.name, ranked.class, ranked.currency,\n                      ranked.delisted_at, ranked.source,\n                      ranked.price AS \"price?\", ranked.change_24h AS \"change_24h?\",\n                      ranked.high_24h AS \"high_24h?\", ranked.low_24h AS \"low_24h?\",\n                      ranked.volume_24h AS \"volume_24h?\",\n                      ranked.quote_volume_24h AS \"quote_volume_24h?\", ranked.at AS \"at?\",\n                      recent.closes AS \"closes!: Vec<Decimal>\"\n               FROM (\n                   SELECT instrument.id, instrument.symbol, instrument.name, instrument.class,\n                          instrument.currency, instrument.delisted_at, instrument.source,\n                          quote.price, quote.change_24h, quote.high_24h, quote.low_24h,\n                          quote.volume_24h, quote.quote_volume_24h, quote.at\n                   FROM barras.instruments AS instrument\n                   JOIN barras.quotes_latest AS quote ON quote.instrument_id = instrument.id\n                   WHERE instrument.delisted_at IS NULL\n                     AND instrument.class = $1\n                     AND quote.at > $2\n                   ORDER BY quote.quote_volume_24h DESC, instrument.id\n                   LIMIT $3\n               ) AS ranked\n               CROSS JOIN LATERAL (\n                   SELECT COALESCE(array_agg(newest.close ORDER BY newest.starts_at), '{}')\n                          AS closes\n                   FROM (\n                       SELECT bar.starts_at, bar.close\n                       FROM barras.market_bars AS bar\n                       WHERE bar.instrument_id = ranked.id AND bar.interval = $4\n                       ORDER BY bar.starts_at DESC\n                       LIMIT $5\n                   ) AS newest\n               ) AS recent\n               ORDER BY ranked.quote_volume_24h DESC, ranked.id",
+  "query": "SELECT instrument.id, instrument.symbol, instrument.name, instrument.class,\n                      instrument.currency, instrument.onboarding_code,\n                      instrument.delisted_at, instrument.source,\n                      quote.price AS \"price?\", quote.change_24h AS \"change_24h?\",\n                      quote.high_24h AS \"high_24h?\", quote.low_24h AS \"low_24h?\",\n                      quote.volume_24h AS \"volume_24h?\",\n                      quote.quote_volume_24h AS \"quote_volume_24h?\", quote.at AS \"at?\",\n                      '{}'::numeric[] AS \"closes!: Vec<Decimal>\"\n               FROM barras.instruments AS instrument\n               LEFT JOIN barras.quotes_latest AS quote ON quote.instrument_id = instrument.id\n               WHERE instrument.id = $1",
   "describe": {
     "columns": [
       {
@@ -60,6 +60,17 @@
       },
       {
         "ordinal": 5,
+        "name": "onboarding_code",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "instruments",
+            "name": "onboarding_code"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
         "name": "delisted_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -70,7 +81,7 @@
         }
       },
       {
-        "ordinal": 6,
+        "ordinal": 7,
         "name": "source",
         "type_info": "Text",
         "origin": {
@@ -81,7 +92,7 @@
         }
       },
       {
-        "ordinal": 7,
+        "ordinal": 8,
         "name": "price?",
         "type_info": "Numeric",
         "origin": {
@@ -92,7 +103,7 @@
         }
       },
       {
-        "ordinal": 8,
+        "ordinal": 9,
         "name": "change_24h?",
         "type_info": "Numeric",
         "origin": {
@@ -103,7 +114,7 @@
         }
       },
       {
-        "ordinal": 9,
+        "ordinal": 10,
         "name": "high_24h?",
         "type_info": "Numeric",
         "origin": {
@@ -114,7 +125,7 @@
         }
       },
       {
-        "ordinal": 10,
+        "ordinal": 11,
         "name": "low_24h?",
         "type_info": "Numeric",
         "origin": {
@@ -125,7 +136,7 @@
         }
       },
       {
-        "ordinal": 11,
+        "ordinal": 12,
         "name": "volume_24h?",
         "type_info": "Numeric",
         "origin": {
@@ -136,7 +147,7 @@
         }
       },
       {
-        "ordinal": 12,
+        "ordinal": 13,
         "name": "quote_volume_24h?",
         "type_info": "Numeric",
         "origin": {
@@ -147,7 +158,7 @@
         }
       },
       {
-        "ordinal": 13,
+        "ordinal": 14,
         "name": "at?",
         "type_info": "Timestamptz",
         "origin": {
@@ -158,7 +169,7 @@
         }
       },
       {
-        "ordinal": 14,
+        "ordinal": 15,
         "name": "closes!: Vec<Decimal>",
         "type_info": "NumericArray",
         "origin": "Expression"
@@ -166,11 +177,7 @@
     ],
     "parameters": {
       "Left": [
-        "Text",
-        "Timestamptz",
-        "Int8",
-        "Text",
-        "Int8"
+        "Uuid"
       ]
     },
     "nullable": [
@@ -181,15 +188,16 @@
       false,
       true,
       true,
-      false,
-      false,
-      false,
-      false,
-      false,
-      false,
-      false,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
       null
     ]
   },
-  "hash": "7136656aa06f040d161e5fe1d971c68dc46694b988d37a153b3aa584f34bd909"
+  "hash": "be1770a4ed8e65531e1ec2a561152b9df7eafaced85beab823a4c5a2c68ba72d"
 }

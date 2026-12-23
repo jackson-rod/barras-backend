@@ -20,6 +20,7 @@ use barras_markets::domain::instrument::Instrument;
 use barras_markets::domain::instrument_class::InstrumentClass;
 use barras_markets::domain::market_listing::Attribution;
 use barras_markets::domain::market_number::{MarketNumber, MarketPrice};
+use barras_markets::domain::onboarding_code::OnboardingCode;
 use barras_markets::ports::{BarStore, InstrumentStore, MarketStore, QuoteStore};
 use barras_markets::testing::{
     FAKE_SOURCE, FakeInstruments, FakeMarkets, sample, sample_bar, sample_quote,
@@ -163,8 +164,12 @@ impl Fixture {
     }
 }
 
+/// Bitcoin, which onboarding names `btc`.
 fn bitcoin() -> Instrument {
-    sample("BTC-USD", "Bitcoin", InstrumentClass::Crypto)
+    Instrument {
+        onboarding_code: Some(OnboardingCode::new("btc").unwrap()),
+        ..sample("BTC-USD", "Bitcoin", InstrumentClass::Crypto)
+    }
 }
 
 fn ecopetrol() -> Instrument {
@@ -210,6 +215,7 @@ async fn the_list_answers_each_instrument_in_camel_case_and_no_next_on_its_last_
             "name": "Bitcoin",
             "class": "crypto",
             "currency": "USD",
+            "onboardingCode": "btc",
         })
     );
     assert_eq!(
@@ -356,6 +362,7 @@ async fn the_read_answers_the_instrument_of_its_id() {
             "name": "Bitcoin",
             "class": "crypto",
             "currency": "USD",
+            "onboardingCode": "btc",
         })
     );
 }
@@ -553,6 +560,7 @@ fn instrument_of(instrument: &Instrument) -> Value {
         "name": instrument.name,
         "class": "crypto",
         "currency": "USD",
+        "onboardingCode": instrument.onboarding_code.as_ref().map(OnboardingCode::as_str),
     })
 }
 

@@ -5,6 +5,7 @@ use barras_kernel::{Currency, Cursor, InstrumentId, Page, PageLimit};
 
 use crate::domain::errors::MarketsError;
 use crate::domain::instrument_class::InstrumentClass;
+use crate::domain::onboarding_code::OnboardingCode;
 use crate::domain::search_text::SearchText;
 use crate::domain::symbol::Symbol;
 
@@ -17,6 +18,8 @@ pub struct Instrument {
     pub name: String,
     pub class: InstrumentClass,
     pub currency: Currency,
+    /// The code of onboarding's crypto that names it; none for most.
+    pub onboarding_code: Option<OnboardingCode>,
 }
 
 /// A listed instrument that a source prices, as the feed of that source needs it.

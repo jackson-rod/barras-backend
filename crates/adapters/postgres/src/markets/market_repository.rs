@@ -51,14 +51,14 @@ impl MarketStore for MarketsMarketRepository {
         let rows = sqlx::query_as!(
             MarketRow,
             r#"SELECT listed.id, listed.symbol, listed.name, listed.class, listed.currency,
-                      listed.delisted_at, listed.source,
+                      listed.onboarding_code, listed.delisted_at, listed.source,
                       quote.price AS "price?", quote.change_24h AS "change_24h?",
                       quote.high_24h AS "high_24h?", quote.low_24h AS "low_24h?",
                       quote.volume_24h AS "volume_24h?",
                       quote.quote_volume_24h AS "quote_volume_24h?", quote.at AS "at?",
                       recent.closes AS "closes!: Vec<Decimal>"
                FROM (
-                   SELECT id, symbol, name, class, currency, delisted_at, source
+                   SELECT id, symbol, name, class, currency, onboarding_code, delisted_at, source
                    FROM barras.instruments
                    WHERE delisted_at IS NULL
                      AND ($1::text IS NULL OR class = $1)
@@ -106,7 +106,7 @@ impl MarketStore for MarketsMarketRepository {
         let rows = sqlx::query_as!(
             MarketRow,
             r#"SELECT ranked.id, ranked.symbol, ranked.name, ranked.class, ranked.currency,
-                      ranked.delisted_at, ranked.source,
+                      ranked.onboarding_code, ranked.delisted_at, ranked.source,
                       ranked.price AS "price?", ranked.change_24h AS "change_24h?",
                       ranked.high_24h AS "high_24h?", ranked.low_24h AS "low_24h?",
                       ranked.volume_24h AS "volume_24h?",
@@ -114,7 +114,8 @@ impl MarketStore for MarketsMarketRepository {
                       recent.closes AS "closes!: Vec<Decimal>"
                FROM (
                    SELECT instrument.id, instrument.symbol, instrument.name, instrument.class,
-                          instrument.currency, instrument.delisted_at, instrument.source,
+                          instrument.currency, instrument.onboarding_code,
+                          instrument.delisted_at, instrument.source,
                           quote.price, quote.change_24h, quote.high_24h, quote.low_24h,
                           quote.volume_24h, quote.quote_volume_24h, quote.at
                    FROM barras.instruments AS instrument
@@ -154,7 +155,8 @@ impl MarketStore for MarketsMarketRepository {
         let row = sqlx::query_as!(
             MarketRow,
             r#"SELECT instrument.id, instrument.symbol, instrument.name, instrument.class,
-                      instrument.currency, instrument.delisted_at, instrument.source,
+                      instrument.currency, instrument.onboarding_code,
+                      instrument.delisted_at, instrument.source,
                       quote.price AS "price?", quote.change_24h AS "change_24h?",
                       quote.high_24h AS "high_24h?", quote.low_24h AS "low_24h?",
                       quote.volume_24h AS "volume_24h?",
@@ -186,6 +188,7 @@ struct MarketRow {
     name: String,
     class: String,
     currency: String,
+    onboarding_code: Option<String>,
     delisted_at: Option<OffsetDateTime>,
     source: Option<String>,
     price: Option<Decimal>,
@@ -225,6 +228,7 @@ impl From<MarketListing> for MarketRow {
             name: instrument.name,
             class: instrument.class,
             currency: instrument.currency,
+            onboarding_code: instrument.onboarding_code,
             delisted_at: market.delisted_at,
             source: market.source,
             price: quote.map(|quote| quote.price),
@@ -253,6 +257,7 @@ impl TryFrom<MarketRow> for MarketListing {
             name: row.name,
             class: row.class,
             currency: row.currency,
+            onboarding_code: row.onboarding_code,
         })?;
         let closes = row.closes.into_iter().map(MarketPrice::new);
         Ok(Self {
@@ -280,6 +285,7 @@ mod tests {
             name: "Bitcoin".to_owned(),
             class: "crypto".to_owned(),
             currency: "USD".to_owned(),
+            onboarding_code: Some("btc".to_owned()),
             delisted_at: Some(OffsetDateTime::UNIX_EPOCH),
             source: Some("bitstamp".to_owned()),
             price: Some(Decimal::from(1)),
