@@ -106,6 +106,16 @@ pub(crate) enum Kind {
     /// JSON, but its results do not count the messages of the request: one result per message,
     /// in order, is the document a sender reads.
     ResultsMiscounted,
+    /// JSON, but not the one series asked for.
+    NotTheSeries,
+    /// JSON, but a value of the series names no period, or two name one.
+    PeriodsMisnumbered,
+    /// JSON, but as many rows as the request allows: others may be missing.
+    RowsAtTheLimit,
+    /// JSON, but an account has another label than the one its rates are kept under.
+    AccountRelabelled,
+    /// JSON, but it gives a rate twice.
+    RateTwice,
     /// A stream that sent no frame for this long, the limit.
     SilentFor(Duration),
     /// A stream's message, or a frame of one, longer than this many bytes, the limit.
@@ -156,6 +166,21 @@ impl fmt::Display for Cause {
             Kind::ResultsMiscounted => f.write_str(
                 "the body is not the document expected: its results do not count the messages sent",
             ),
+            Kind::NotTheSeries => f.write_str(
+                "the body is not the document expected: it holds not the one series asked for",
+            ),
+            Kind::PeriodsMisnumbered => f.write_str(
+                "the body is not the document expected: a value names no period, or two name one",
+            ),
+            Kind::RowsAtTheLimit => f.write_str(
+                "the body is not the document expected: it holds as many rows as were allowed",
+            ),
+            Kind::AccountRelabelled => {
+                f.write_str("the body is not the document expected: an account has another label")
+            }
+            Kind::RateTwice => {
+                f.write_str("the body is not the document expected: it gives a rate twice")
+            }
             Kind::SilentFor(limit) => write!(f, "no frame within {limit:?}"),
             Kind::MessageTooLong(limit) => {
                 write!(f, "a message is longer than {limit} bytes")
@@ -390,6 +415,11 @@ mod tests {
             Kind::NotAFeed,
             Kind::BodyNotJson,
             Kind::ResultsMiscounted,
+            Kind::NotTheSeries,
+            Kind::PeriodsMisnumbered,
+            Kind::RowsAtTheLimit,
+            Kind::AccountRelabelled,
+            Kind::RateTwice,
         ]
         .map(|kind| Cause::new(kind).to_string());
 
@@ -410,6 +440,11 @@ mod tests {
                 "the body is not the document expected: it is no RSS feed",
                 "the request's body could not be written as JSON",
                 "the body is not the document expected: its results do not count the messages sent",
+                "the body is not the document expected: it holds not the one series asked for",
+                "the body is not the document expected: a value names no period, or two name one",
+                "the body is not the document expected: it holds as many rows as were allowed",
+                "the body is not the document expected: an account has another label",
+                "the body is not the document expected: it gives a rate twice",
             ]
         );
     }

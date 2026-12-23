@@ -1,0 +1,5 @@
+[{"tipoentidad":"4","codigoentidad":"130","fechacorte":"2026-12-18T00:00:00.000","uca":"7","subcuenta":"10","descripcion":"SALDO EN DEPOSITOS DE AHORRO ACTIVOS PERSONA NATURAL","tasa":"0.1"}
+,{"tipoentidad":"1","codigoentidad":"30","fechacorte":"2026-12-18T00:00:00.000","uca":"7","subcuenta":"10","descripcion":"SALDO EN DEPOSITOS DE AHORRO ACTIVOS PERSONA NATURAL","tasa":"0.1"}
+,{"tipoentidad":"4","codigoentidad":"7","fechacorte":"2026-12-18T00:00:00.000","uca":"7","subcuenta":"10","descripcion":"SALDO EN DEPOSITOS DE AHORRO ACTIVOS PERSONA NATURAL","tasa":"0.1"}
+,{"tipoentidad":"4","codigoentidad":"130","fechacorte":"2026-12-18T00:00:00.000","uca":"1","subcuenta":"40","descripcion":"A 30 DIAS","tasa":"9.5"}
+,{"tipoentidad":"4","codigoentidad":"130","fechacorte":"2026-12-18T00:00:00.000","uca":"7","subcuenta":"50","descripcion":"SALDO EN DEPOSITOS DE AHORRO INACTIVOS Y ABANDONADOS PERSONA JURIDICA","tasa":"0.1"}]

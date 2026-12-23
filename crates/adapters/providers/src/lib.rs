@@ -27,8 +27,9 @@
 //!   ([`StreamSettings`]). Each connection counts once in the metrics, and connecting again is the
 //!   caller's.
 //! - Each provider declares the [`Attribution`] its source requires. Those of the rates,
-//!   [`TRM_ATTRIBUTION`] and [`USD_PAIRS_ATTRIBUTION`], and the headlines',
-//!   [`EL_ESPECTADOR_ATTRIBUTION`], are read without a provider too, by the app that shows them and
+//!   [`TRM_ATTRIBUTION`] and [`USD_PAIRS_ATTRIBUTION`], the headlines',
+//!   [`EL_ESPECTADOR_ATTRIBUTION`], the official figures', [`OECD_ATTRIBUTION`], and the banks',
+//!   [`BANK_RATES_ATTRIBUTION`], are read without a provider too, by the app that shows them and
 //!   fetches none.
 //! - The metrics live in the registry the composition root hands in ([`ProviderMetrics`]):
 //!   `provider_requests_total`, by provider and outcome, and `provider_request_seconds`, by
@@ -52,6 +53,14 @@
 //!   the document of ExchangeRate-API at its [`SourceUrl`]: [`UsdRates`], the document's time and
 //!   the units per dollar of each currency asked for that it carries, each read from its text into
 //!   a decimal, never through a float.
+//! - [`OecdProvider`] is indicators' `SeriesSource`, as the provider `oecd`: it reads a series of
+//!   DANE's as the OECD republishes it, in SDMX-JSON 1.0, at the host of its [`SourceUrl`]. A
+//!   document of another series, or whose values it cannot place in their periods, is refused; a
+//!   period that is no month, or a value the source leaves out, is the module's to judge.
+//! - [`BankRatesProvider`] is indicators' `BankRateSource`, as the provider `bank_rates`: it reads
+//!   the rows of the banks and the accounts Barras keeps from the dataset of datos.gov.co at its
+//!   [`SourceUrl`], and refuses an answer that reaches its limit of 2,000 rows, gives a rate twice or
+//!   labels an account otherwise. A row of another bank or account is passed over.
 //! - [`ElEspectadorProvider`] is news' `HeadlineSource`, as the provider `el_espectador`: it reads the
 //!   RSS feed of El Espectador at its [`SourceUrl`], in XML, a body of at most 2 MiB, and keeps the
 //!   title, the link and the date of each item, never the text of an article (ADR-0021).
@@ -73,14 +82,17 @@
 //! shape, for the tests of the crates that run a provider.
 
 mod attribution;
+mod bank_rates;
 mod bearer;
 mod bitstamp;
 mod client;
 mod el_espectador;
 mod error;
+mod exact;
 mod expo_push;
 mod key_sets;
 mod metrics;
+mod oecd;
 mod pace;
 mod retry;
 #[cfg(any(test, feature = "testing"))]
@@ -92,6 +104,7 @@ mod trm;
 mod usd_pairs;
 
 pub use attribution::Attribution;
+pub use bank_rates::{ATTRIBUTION as BANK_RATES_ATTRIBUTION, BankRatesProvider};
 pub use bearer::{BearerToken, NotABearerToken};
 pub use bitstamp::{
     ATTRIBUTION as BITSTAMP_ATTRIBUTION, BitstampBar, BitstampBars, BitstampFrame, BitstampRest,
@@ -103,6 +116,7 @@ pub use error::{Cause, ProviderError};
 pub use expo_push::ExpoPushSender;
 pub use key_sets::{JsonWebKey, KeySetSource, PublishedKeys};
 pub use metrics::ProviderMetrics;
+pub use oecd::{ATTRIBUTION as OECD_ATTRIBUTION, OecdProvider};
 pub use smtp::{
     NotAnAddress, OutgoingEmail, SmtpBuildError, SmtpMailer, SmtpSettings, SmtpUrl, SmtpUrlError,
 };

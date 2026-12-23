@@ -84,10 +84,13 @@ the figures the reads of each series given to `fail`.
 - `ObservationStore`: `holds`, whether a series has any month; `upsert`, its months in one step, one
   kept already taking its new value, since DANE revises; `latest`, the newest month of every series
   with the calendar month before it, at once; `newest`, a series' months before one, the newest first.
-- `SeriesSource`: `months`, a series' months from one on, as published.
+- `SeriesSource`: `months`, a series' months from one on, as published. The providers adapter's
+  `OecdProvider` implements it on the OECD's SDMX service.
 - `BankRateStore`: `upsert`, rates in one step, one kept already taking its new value; `latest`, the
   rates of the latest cut of each bank for its savings and for its CDTs, none before a day; `prune`.
-- `BankRateSource`: `rates`, those of the cuts from a day on, as published.
+- `BankRateSource`: `rates`, those of the cuts from a day on, as published. The providers adapter's
+  `BankRatesProvider` implements it on the dataset `axk9-g2nh` of datos.gov.co, and knows which
+  entity is which bank.
 
 ## Domain
 

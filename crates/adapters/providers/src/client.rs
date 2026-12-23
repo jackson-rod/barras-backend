@@ -94,6 +94,7 @@ pub struct ProviderClient {
     settings: ClientSettings,
     series: Series,
     pace: Option<Pace>,
+    accept: HeaderValue,
 }
 
 impl ProviderClient {
@@ -128,6 +129,7 @@ impl ProviderClient {
             settings,
             series,
             pace: None,
+            accept: HeaderValue::from_static("*/*"),
         })
     }
 
@@ -135,6 +137,13 @@ impl ProviderClient {
     /// again counts against its source's limit as any other does.
     pub(crate) fn paced(mut self, pace: Pace) -> Self {
         self.pace = Some(pace);
+        self
+    }
+
+    /// The same client, whose every GET asks for JSON, for a source that chooses its layout by the
+    /// `Accept` header; any other asks for whatever the source has.
+    pub(crate) fn accepting_json(mut self) -> Self {
+        self.accept = HeaderValue::from_static("application/json");
         self
     }
 
@@ -158,7 +167,8 @@ impl ProviderClient {
             return Err(ProviderError::InsecureOrigin);
         }
         retrying(self.provider, &RandomJitter, Retry::Always, || {
-            self.attempt(self.http.get(url.clone()), &decode)
+            let request = self.http.get(url.clone());
+            self.attempt(request.header(ACCEPT, self.accept.clone()), &decode)
         })
         .await
     }

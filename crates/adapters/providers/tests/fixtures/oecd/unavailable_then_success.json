@@ -1,0 +1,35 @@
+{
+  "origin": "Written by hand on 2026-12-23: a 503, then the inflation of `success`.",
+  "exchanges": [
+    {
+      "request": {
+        "method": "GET",
+        "path": "/public/rest/data/OECD.SDD.TPS,DSD_PRICES@DF_PRICES_ALL,1.0/COL.M.N.CPI.PA._T.N.GY",
+        "query": "startPeriod=2010-01&format=jsondata",
+        "headers": {
+          "accept": "application/json"
+        }
+      },
+      "response": {
+        "status": 503
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/public/rest/data/OECD.SDD.TPS,DSD_PRICES@DF_PRICES_ALL,1.0/COL.M.N.CPI.PA._T.N.GY",
+        "query": "startPeriod=2010-01&format=jsondata",
+        "headers": {
+          "accept": "application/json"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": "inflation_months.json"
+      }
+    }
+  ]
+}

@@ -36,8 +36,10 @@ pub const ATTRIBUTION: Attribution = Attribution {
 /// flood the job's warnings.
 const ROWS: usize = 30;
 
-/// A day as the dataset writes it, which must be at midnight: `2026-12-18T00:00:00.000`.
-const DAY: &[BorrowedFormatItem<'_>] = format_description!("[year]-[month]-[day]T00:00:00.000");
+/// A day as the datasets of datos.gov.co write it, which must be at midnight:
+/// `2026-12-18T00:00:00.000`.
+pub(crate) const DAY: &[BorrowedFormatItem<'_>] =
+    format_description!("[year]-[month]-[day]T00:00:00.000");
 
 /// A provider that reads the latest periods of the TRM from the dataset at its URL.
 pub struct TrmProvider {

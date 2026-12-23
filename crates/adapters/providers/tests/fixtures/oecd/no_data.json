@@ -1,0 +1,18 @@
+{
+  "origin": "Written by hand on 2026-12-23: the status 404 with which https://sdmx.oecd.org answers a period without data, as read that day.",
+  "exchanges": [
+    {
+      "request": {
+        "method": "GET",
+        "path": "/public/rest/data/OECD.SDD.TPS,DSD_PRICES@DF_PRICES_ALL,1.0/COL.M.N.CPI.PA._T.N.GY",
+        "query": "startPeriod=2027-06&format=jsondata",
+        "headers": {
+          "accept": "application/json"
+        }
+      },
+      "response": {
+        "status": 404
+      }
+    }
+  ]
+}

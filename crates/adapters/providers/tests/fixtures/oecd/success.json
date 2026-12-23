@@ -1,0 +1,39 @@
+{
+  "origin": "Captured by hand on 2026-12-23 from https://sdmx.oecd.org/public/rest/data/OECD.SDD.TPS,DSD_PRICES@DF_PRICES_ALL,1.0/COL.M.N.CPI.PA._T.N.GY and https://sdmx.oecd.org/public/rest/data/OECD.SDD.TPS,DSD_LFS@DF_IALFS_UNE_M,1.0/COL..._Z.N._T.Y_GE15..M, each with startPeriod=2010-01&format=jsondata; trimmed to five months each, renumbered in the order answered.",
+  "exchanges": [
+    {
+      "request": {
+        "method": "GET",
+        "path": "/public/rest/data/OECD.SDD.TPS,DSD_PRICES@DF_PRICES_ALL,1.0/COL.M.N.CPI.PA._T.N.GY",
+        "query": "startPeriod=2010-01&format=jsondata",
+        "headers": {
+          "accept": "application/json"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": "inflation_months.json"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/public/rest/data/OECD.SDD.TPS,DSD_LFS@DF_IALFS_UNE_M,1.0/COL..._Z.N._T.Y_GE15..M",
+        "query": "startPeriod=2010-01&format=jsondata",
+        "headers": {
+          "accept": "application/json"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": "unemployment_months.json"
+      }
+    }
+  ]
+}

@@ -1,0 +1,22 @@
+{
+  "origin": "Written by hand on 2026-12-23 from the documents of `success`: the unemployment answered where the inflation was asked for.",
+  "exchanges": [
+    {
+      "request": {
+        "method": "GET",
+        "path": "/public/rest/data/OECD.SDD.TPS,DSD_PRICES@DF_PRICES_ALL,1.0/COL.M.N.CPI.PA._T.N.GY",
+        "query": "startPeriod=2024-12&format=jsondata",
+        "headers": {
+          "accept": "application/json"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": "unemployment_months.json"
+      }
+    }
+  ]
+}
