@@ -172,6 +172,7 @@ mod internal;
 mod markets;
 mod metrics;
 mod middleware;
+mod news;
 mod openapi;
 mod realtime;
 mod refusals;
@@ -200,6 +201,7 @@ pub use metrics::{Metrics, MetricsError};
 #[cfg(any(test, feature = "testing"))]
 pub use middleware::MatchedRoute;
 pub use middleware::ProxyHops;
+pub use news::{NewsUseCases, news_routes};
 pub use openapi::{COMMON_ERROR_CODES, canonical_json, metadata_problems};
 pub use realtime::{CloseCode, RealtimeChannel, RealtimeDescription};
 pub use router::{Access, ApiRouter};

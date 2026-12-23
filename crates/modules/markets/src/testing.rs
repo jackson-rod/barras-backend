@@ -3,6 +3,7 @@
 #![allow(clippy::expect_used)] // test support: a sample's symbol or alias is a value of the test, which must be one
 
 mod favorites;
+mod headlines;
 mod market_data;
 mod markets;
 
@@ -22,6 +23,7 @@ use crate::domain::symbol::Symbol;
 use crate::ports::InstrumentStore;
 
 pub use favorites::FakeFavorites;
+pub use headlines::{FakeLatestHeadlines, sample_headline};
 pub use market_data::{
     FakeBars, FakePair, FakeQuotePublisher, FakeQuotes, FakeSource, sample_bar, sample_quote,
 };

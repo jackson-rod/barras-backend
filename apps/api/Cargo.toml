@@ -31,6 +31,9 @@ barras-indicators.workspace = true
 barras-kernel.workspace = true
 # The catalog's use cases and ports, which the composition root wires (BAR-33 plan S5).
 barras-markets.workspace = true
+# The headlines' use case and port, which the composition root wires, and bridges to markets'
+# `LatestHeadlines` (BAR-37 plan, task 6).
+barras-news.workspace = true
 # The onboarding's and the settings' use cases and ports, which the composition root wires, the
 # name bridged to identity's (BAR-19 plan S13).
 barras-settings.workspace = true
@@ -66,6 +69,9 @@ barras-indicators = { workspace = true, features = ["testing"] }
 # The fake catalog, on which the bridge of capital's catalog of instruments is tested (BAR-33 plan
 # S5); the feature is on only here, as above.
 barras-markets = { workspace = true, features = ["testing"] }
+# The fake headlines, on which the bridge of an instrument's headlines is tested; the feature is on
+# only here, as above.
+barras-news = { workspace = true, features = ["testing"] }
 # `FixedTokens`, the verifier a test injects so that a session authenticates; the feature is on
 # only here, so no development verifier reaches the binary (BAR-5 spec §3.3).
 barras-kernel = { workspace = true, features = ["testing"] }

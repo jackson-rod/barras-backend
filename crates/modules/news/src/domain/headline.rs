@@ -157,6 +157,16 @@ pub struct ListedHeadline {
     pub instruments: Vec<InstrumentId>,
 }
 
+/// Whom the headlines are owed to, which the screen that shows them must say (ADR-0012). One for
+/// them all, since every headline is of the one source.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Attribution {
+    /// The source, named as it asks to be.
+    pub source: &'static str,
+    pub text: &'static str,
+    pub link: &'static str,
+}
+
 #[cfg(test)]
 mod tests {
     use time::macros::datetime;

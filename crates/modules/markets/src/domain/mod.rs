@@ -12,6 +12,7 @@ pub mod favorite;
 pub mod instrument;
 pub mod instrument_class;
 pub mod market_change;
+pub mod market_headline;
 pub mod market_listing;
 pub mod market_number;
 pub mod market_quote;

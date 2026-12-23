@@ -11,9 +11,18 @@ use thiserror::Error;
 use time::OffsetDateTime;
 
 use crate::domain::errors::{Cause, NewsError};
-use crate::domain::headline::{FeedItem, Headline, HeadlineId, ListedHeadline, TaggedHeadline};
+use crate::domain::headline::{
+    Attribution, FeedItem, Headline, HeadlineId, ListedHeadline, TaggedHeadline,
+};
 use crate::domain::tagging::InstrumentAlias;
 use crate::ports::{HeadlineSource, HeadlineStore, InstrumentAliases};
+
+/// Whom the samples are owed to.
+pub const SAMPLE_ATTRIBUTION: Attribution = Attribution {
+    source: "El Espectador",
+    text: "Fuente: El Espectador",
+    link: "https://www.elespectador.com/",
+};
 
 /// What a fake's outage gives as the source of its error.
 #[derive(Debug, Error)]

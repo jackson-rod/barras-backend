@@ -5,7 +5,7 @@ use std::sync::Arc;
 use barras_kernel::{Clock, Entitlements, Feature, InstrumentId, PageLimit};
 
 use crate::domain::errors::NewsError;
-use crate::domain::headline::{HeadlineId, ListedHeadline};
+use crate::domain::headline::{Attribution, HeadlineId, ListedHeadline};
 use crate::ports::HeadlineStore;
 
 /// How many headlines a plan without `AllNews` sees: the newest ones (ADR-0021).
@@ -29,12 +29,15 @@ pub struct ListHeadlinesOutput {
     pub next: Option<HeadlineId>,
     /// Whether older headlines exist, whatever the plan lets the person see.
     pub more: bool,
+    /// Whom the headlines are owed to.
+    pub attribution: Attribution,
 }
 
 /// The headlines, whole or of one instrument: every one, 50 a page, with `AllNews`; the 8 newest
 /// without it. The plan is judged before anything is read.
 pub struct ListHeadlines {
     pub headlines: Arc<dyn HeadlineStore>,
+    pub attribution: Attribution,
     pub clock: Arc<dyn Clock>,
 }
 
@@ -61,7 +64,12 @@ impl ListHeadlines {
             .last()
             .filter(|_| more && sees_all)
             .map(|last| last.id);
-        Ok(ListHeadlinesOutput { items, next, more })
+        Ok(ListHeadlinesOutput {
+            items,
+            next,
+            more,
+            attribution: self.attribution,
+        })
     }
 }
 
@@ -74,7 +82,7 @@ mod tests {
     use super::*;
     use crate::application::tests::assert_code;
     use crate::domain::headline::TaggedHeadline;
-    use crate::testing::{FakeHeadlines, headline};
+    use crate::testing::{FakeHeadlines, SAMPLE_ATTRIBUTION, headline};
 
     const NOW: OffsetDateTime = datetime!(2026-12-23 15:00 UTC);
 
@@ -107,6 +115,7 @@ mod tests {
     ) -> Result<ListHeadlinesOutput, NewsError> {
         let use_case = ListHeadlines {
             headlines: store.clone(),
+            attribution: SAMPLE_ATTRIBUTION,
             clock: Arc::new(FixedClock::new(NOW)),
         };
         let input = ListHeadlinesInput {
@@ -183,6 +192,7 @@ mod tests {
         let store = store_of(9, instrument).await;
         let output = list(&store, Some(instrument), None, pro()).await.unwrap();
         assert_eq!((output.items.len(), output.more), (3, false));
+        assert_eq!(output.attribution, SAMPLE_ATTRIBUTION);
         assert!(
             output
                 .items

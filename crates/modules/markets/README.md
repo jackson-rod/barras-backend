@@ -41,8 +41,10 @@ Mercados' list takes the same query, 50 a page by default. Each of its items, an
 ones, is the `instrument`, its `delistedAt`, `null` while listed, its `quote` or `null`, and its
 `sparkline`. A quote is the `MarketQuote` of the realtime gateway, field for field, and shows however
 old it is, with its `at`. An instrument's page has no sparkline, but `favorite`, whether the
-person starred it, and `sources`: whom its prices are
-owed to, which the composition root takes from the provider.
+person starred it, `headlines`, its 3 newest, and `sources`: whom its prices and its headlines are
+owed to, which the composition root takes from the providers. A headline is its `title`, `link`,
+`publishedAt`, `section` or `null`, and `source`, the name `sources` gives it; the source is credited
+only when the page shows one (BAR-37 plan R7).
 
 The bars take `range`, required: `day`, 1 minute each; `week` and `month`, 1 hour; `year`, 1 day.
 They answer the `currency`, the `interval` and every bar of the range at once, with no cursor.
@@ -69,7 +71,8 @@ publisher is `MARKETS_UNAVAILABLE`, and every failure of the source `MARKET_SOUR
   force. The volumes are compared as they stand, since every listed crypto is priced in dollars, which
   a test of the migrated catalog holds (BAR-36 plan R2).
 - `GetMarket`: one instrument, listed or delisted, with its latest quote, whether the person starred
-  it and the attributions of the source that prices it.
+  it, its newest headlines, and the attributions of what it shows. The headlines are read beside the
+  rest, and a read of them that fails is `MARKETS_UNAVAILABLE`; an unknown id is not found all the same.
 - `GetBars`: the bars of an instrument, listed or delisted, over a range back from now, in its
   currency. It judges the plan before it reads anything.
 - `GetPrices`: of each instrument given, its source, its price in force, if any, and what it closed each day
@@ -130,6 +133,8 @@ for whole.
 - `FavoriteStore`: `list`, `is_starred`, `star`, which decides with `favorite::star` in one step that
   no other star of the person's crosses, and `unstar`. The adapter reads and writes on the primary,
   and holds the person's advisory lock while it counts.
+- `LatestHeadlines`: `of`, the `LATEST_HEADLINES` newest headlines of an instrument, 3, none for an id
+  of none. News keeps them, and the composition root bridges the two (BAR-32 spec §3.2).
 - `BarStore`: `save`, many bars in one step, each in place of the one of its key; `coverage`, of
   each instrument and interval the count up to 1,000, the oldest, and the newest before a recent
   hole (R6), in one query; `series`, an instrument's bars of an interval after a time, with its
@@ -151,7 +156,8 @@ bytes where Postgres orders by its collation, so a test that pages by name gives
 two agree; with `sample`, an instrument under a new id, `alias`, a name of one, and `sourced`, the same as its source prices
 it. `FakeMarkets` is
 Mercados over the fakes of the catalog, the quotes and the bars, and `FakeFavorites` each person's
-stars over it. Each has an `Outage`, `FakeMarkets` that of its catalog.
+stars over it. `FakeLatestHeadlines` holds the headlines a test gives each instrument, as
+`sample_headline` makes them. Each has an `Outage`, `FakeMarkets` that of its catalog.
 
 ## Domain
 
@@ -174,6 +180,8 @@ stars over it. Each has an `Outage`, `FakeMarkets` that of its catalog.
 - `QuotedInstrument`: an instrument, when it was delisted, its source's code and its latest quote;
   `MarketListing`: the same with its sparkline, an item of the lists of Mercados; and `Attribution`:
   whom a source's prices are owed to, which `SourceAttributions` finds by the source's code.
+- `MarketHeadline`: a headline as an instrument's page shows it, with its `Attribution`;
+  `market_headline::credit` adds each source shown to those credited, once.
 - `favorite::star`: whether a star is new, kept already or refused, from what the store holds:
   `FAVORITE_LIMIT` is 50, and only a listed instrument takes a new star.
 - `instrument::page_of`: the page that a store's read makes, with the cursor of the next when one

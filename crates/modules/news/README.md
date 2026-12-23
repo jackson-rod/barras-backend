@@ -6,7 +6,23 @@ plan), and the instruments each one's title names.
 
 ## Routes
 
-None yet: `GET /api/v1/news` comes with its adapter (BAR-37 plan, task 6).
+The HTTP adapter serves it, and `openapi.json` holds its answer. It is signed in: it names `news:read`
+of the kernel's catalog, and sits behind the bearer guard, which answers 401 `UNAUTHENTICATED` or
+`TOKEN_EXPIRED` unless the token is accepted, then 403 `PERMISSION_DENIED` unless the token's role
+grants the permission.
+
+| Route | Access | Use case | Error codes |
+| --- | --- | --- | --- |
+| `GET /api/v1/news` | `news:read` | `ListHeadlines` | `NEWS_UNAVAILABLE`, `PERMISSION_DENIED`, `PLAN_REQUIRED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED`, `VALIDATION_FAILED` |
+
+It takes `instrumentId`, the headlines of one instrument, and `cursor`, the `nextCursor` of the page
+before, each a canonical UUID, or a field of `VALIDATION_FAILED`. An id no instrument has answers an
+empty list. It answers `items`, `nextCursor`, `more` and `sources` (R8). An item is its `id`, `title`,
+`link`, `publishedAt`, `section` or `null`, `source`, the name `sources` gives it, and
+`instrumentIds`. `sources` says whom the headlines are owed to, and is empty when there are none.
+
+An instrument's page, `GET /api/v1/markets/{instrumentId}`, shows its 3 newest: the composition root
+bridges markets' port `LatestHeadlines` to `ListHeadlines` (R7).
 
 ## Use cases
 
@@ -21,7 +37,7 @@ Each holds its ports as public fields and has one `execute`.
   cannot be read nothing is kept, since a headline is tagged only when it is new.
 - `ListHeadlines`: the headlines, the newest first, whole or of one instrument. With `ALL_NEWS`, 50 a
   page, and `next`, the id the next page comes after; without it, the 8 newest and never a `next`.
-  `more` says for both whether older ones exist (R8). A plan that lacks `ALL_NEWS` and asks for what
+  `more` says for both whether older ones exist (R8), and `attribution` whom they are owed to. A plan that lacks `ALL_NEWS` and asks for what
   follows a headline is answered `PLAN_REQUIRED`, before anything is read.
 
 ## Ports
@@ -39,7 +55,7 @@ Each holds its ports as public fields and has one `execute`.
 
 The fakes, in memory and able to fail, are in `src/testing.rs`, behind the `testing` feature:
 `FakeFeed`, `FakeAliases` and `FakeHeadlines`, with `item`, `headline` and `alias`, which make a
-sample of each.
+sample of each, and `SAMPLE_ATTRIBUTION`, whom they are owed to.
 
 ## Domain
 

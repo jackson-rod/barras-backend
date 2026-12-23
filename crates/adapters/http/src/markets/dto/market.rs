@@ -3,6 +3,7 @@
 
 use barras_kernel::{Currency, Page};
 use barras_markets::application::GetMarketOutput;
+use barras_markets::domain::market_headline;
 use barras_markets::domain::market_listing::{self, MarketListing};
 use barras_markets::domain::market_quote;
 use serde::Serialize;
@@ -97,18 +98,40 @@ pub(crate) struct MarketPage {
     quote: Option<MarketQuote>,
     /// Whether the person starred it.
     favorite: bool,
-    /// Whom its prices are owed to, which the screen that shows them must say; empty when no
-    /// source prices it.
+    /// Its newest headlines, the newest first, 3 at most; often none.
+    #[schema(max_items = 3)]
+    headlines: Vec<MarketHeadline>,
+    /// Whom its prices and its headlines are owed to, which the screen that shows them must say;
+    /// empty when no source prices it and it has no headline.
     sources: Vec<MarketAttribution>,
 }
 
-/// Whom the prices are owed to.
+/// The headline of an article that names the instrument, which its link opens.
+#[derive(Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct MarketHeadline {
+    title: String,
+    #[schema(format = "uri")]
+    link: String,
+    /// When the source published it. RFC 3339, UTC.
+    #[schema(value_type = String, format = DateTime)]
+    published_at: Timestamp,
+    /// The section it was published in, as the source writes it in the link; `null` when it names
+    /// none.
+    #[schema(example = "economia")]
+    section: Option<String>,
+    /// The source, by its name in `sources`.
+    #[schema(example = "El Espectador")]
+    source: String,
+}
+
+/// Whom the prices or the headlines are owed to.
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct MarketAttribution {
     /// The source, named as it asks to be.
     source: String,
-    /// The sentence to show beside the prices.
+    /// The sentence to show beside the prices or the headlines.
     text: String,
     /// The page the sentence links to.
     #[schema(format = "uri")]
@@ -182,7 +205,20 @@ impl From<GetMarketOutput> for MarketPage {
                 .quote
                 .map(|quote| MarketQuote::of(&quote, currency)),
             favorite: page.favorite,
+            headlines: page.headlines.into_iter().map(Into::into).collect(),
             sources: page.attributions.into_iter().map(Into::into).collect(),
+        }
+    }
+}
+
+impl From<market_headline::MarketHeadline> for MarketHeadline {
+    fn from(headline: market_headline::MarketHeadline) -> Self {
+        Self {
+            title: headline.title,
+            link: headline.link,
+            published_at: headline.published_at.into(),
+            section: headline.section,
+            source: headline.attribution.source.to_owned(),
         }
     }
 }
