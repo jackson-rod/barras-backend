@@ -6,8 +6,10 @@ mod instrument;
 mod instrument_page;
 mod market;
 mod market_bars;
+mod trend;
 
 pub(super) use instrument::{Instrument, Instruments};
 pub(super) use instrument_page::InstrumentPage;
 pub(super) use market::{Favorites, MarketPage, Markets, PopularMarkets};
 pub(super) use market_bars::{BarsQuery, MarketBars};
+pub(super) use trend::Trends;

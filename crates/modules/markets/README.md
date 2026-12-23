@@ -11,12 +11,14 @@ starred, their favourites (BAR-32 spec §3.12).
 ## Routes
 
 The HTTP adapter serves them, the catalog's as the BAR-33 plan R5, R6 and R11 have them, and those of
-Mercados, `/markets`, as the BAR-32 spec §3.8 and the BAR-36 plan R1 to R4 do, the favourites' as §3.12 does; `openapi.json` holds
+Mercados, `/markets`, as the BAR-32 spec §3.8 and the BAR-36 plan R1 to R4 do, the favourites' as §3.12 does, and the trends' as
+§3.11 and the BAR-38 plan do; `openapi.json` holds
 their bodies and answers. Each handler calls one use case. Every route is
 signed in: each names `markets:read` of the kernel's catalog, or `markets:write`, and sits behind the bearer guard, which
 answers 401 `UNAUTHENTICATED` or `TOKEN_EXPIRED` unless the token is accepted, then 403
 `PERMISSION_DENIED` unless the token's role grants the permission. None needs a plan
-feature to be reached; the bars judge the plan by the range.
+feature to be reached; the bars judge the plan by the range, and the trends, with
+the `trend` of a page, show more or less of the ranking by it.
 
 | Route | Access | Use case | Error codes |
 | --- | --- | --- | --- |
@@ -26,6 +28,7 @@ feature to be reached; the bars judge the plan by the range.
 | `GET /api/v1/markets/popular` | `markets:read` | `ListPopular` | `MARKETS_UNAVAILABLE`, `PERMISSION_DENIED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED` |
 | `GET /api/v1/markets/{instrumentId}` | `markets:read` | `GetMarket` | `INSTRUMENT_NOT_FOUND`, `MARKETS_UNAVAILABLE`, `PERMISSION_DENIED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED` |
 | `GET /api/v1/markets/{instrumentId}/bars` | `markets:read` | `GetBars` | `INSTRUMENT_NOT_FOUND`, `MARKETS_UNAVAILABLE`, `PERMISSION_DENIED`, `PLAN_REQUIRED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED`, `VALIDATION_FAILED` |
+| `GET /api/v1/trends` | `markets:read` | `ListTrends` | `MARKETS_UNAVAILABLE`, `PERMISSION_DENIED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED` |
 | `GET /api/v1/me/favorites` | `markets:read` | `ListFavorites` | `MARKETS_UNAVAILABLE`, `PERMISSION_DENIED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED` |
 | `PUT /api/v1/me/favorites/{instrumentId}` | `markets:write` | `StarInstrument` | `FAVORITE_LIMIT_REACHED`, `INSTRUMENT_NOT_FOUND`, `MARKETS_UNAVAILABLE`, `PERMISSION_DENIED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED` |
 | `DELETE /api/v1/me/favorites/{instrumentId}` | `markets:write` | `UnstarInstrument` | `MARKETS_UNAVAILABLE`, `PERMISSION_DENIED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED` |
@@ -44,12 +47,19 @@ old it is, with its `at`. An instrument's page has no sparkline, but `favorite`,
 person starred it, `headlines`, its 3 newest, and `sources`: whom its prices and its headlines are
 owed to, which the composition root takes from the providers. A headline is its `title`, `link`,
 `publishedAt`, `section` or `null`, and `source`, the name `sources` gives it; the source is credited
-only when the page shows one (BAR-37 plan R7).
+only when the page shows one (BAR-37 plan R7). Its `trend` is `{ rank, score, reasons, computedAt }`,
+or `null` when the last ranking lacks the instrument or is 24 hours old, it was delisted since, or
+it is ranked past the 8 first and the plan lacks `ALL_SUGGESTIONS` (BAR-38 plan R11 to R13).
 
 The bars take `range`, required: `day`, 1 minute each; `week` and `month`, 1 hour; `year`, 1 day.
 They answer the `currency`, the `interval` and every bar of the range at once, with no cursor.
 `month` and `year` need `FULL_HISTORY`, without which the answer is `PLAN_REQUIRED`, whether or not
 the instrument exists (BAR-36 plan R4).
+
+The trends answer `items`, each the `instrument`, its `quote` and its `sparkline` as Mercados' list has
+them, with its `rank`, its `score` and its `reasons`; `more`; `computedAt`, `null` when nothing is
+ranked or the last ranking is 24 hours old (BAR-38 plan R12); `sources`; and always `disclaimer`, `INFORMATIONAL_ONLY` (ADR-0022; BAR-38 plan R8). The realtime
+gateway sends the top 8 on `trends` when their order changes.
 
 The favourites answer `items` in the shape of Mercados' list, the newest star first, 50 at most and
 so with no cursor. A star and its removal answer `data: null`, and done twice they change nothing. A
@@ -58,8 +68,9 @@ capital's creates answer them.
 
 ## Use cases
 
-Each holds its ports as public fields and has one `execute`. Every failure of a store or of the
-publisher is `MARKETS_UNAVAILABLE`, and every failure of the source `MARKET_SOURCE_FAILED`.
+Each holds its ports as public fields, `ScoreTrends` aside, which `new` makes, and has one
+`execute`. Every failure of a store or of the publisher is `MARKETS_UNAVAILABLE`, and every failure
+of the source `MARKET_SOURCE_FAILED`.
 
 - `ListInstruments`: a page of the listed instruments that pass the filter, by name then id, with
   the cursor of the next page when there is one.
@@ -70,7 +81,9 @@ publisher is `MARKETS_UNAVAILABLE`, and every failure of the source `MARKET_SOUR
 - `ListPopular`: the 10 listed cryptos of most quote volume over 24 hours, of those with a quote in
   force. The volumes are compared as they stand, since every listed crypto is priced in dollars, which
   a test of the migrated catalog holds (BAR-36 plan R2).
-- `GetMarket`: one instrument, listed or delisted, with its latest quote, whether the person starred
+- `GetMarket`: one instrument, listed or delisted, with its latest quote, its trend, none when the
+  last ranking lacks it or is 24 hours old, it was delisted, or its rank is past
+  what the plan shows, whether the person starred
   it, its newest headlines, and the attributions of what it shows. The headlines are read beside the
   rest, and a read of them that fails is `MARKETS_UNAVAILABLE`; an unknown id is not found all the same.
 - `GetBars`: the bars of an instrument, listed or delisted, over a range back from now, in its
@@ -84,8 +97,13 @@ publisher is `MARKETS_UNAVAILABLE`, and every failure of the source `MARKET_SOUR
 - `StarInstrument`: stars a listed instrument at the clock's time, 50 a person at most. One starred
   already stays as it is, at the limit and delisted too.
 - `UnstarInstrument`: removes the star, if there is one.
+- `ListTrends`: the trends, the same list for everyone: the 8 first of the last ranking, and with
+  `ALL_SUGGESTIONS` 50 at most, each instrument with its quote, its sparkline, its rank, its score
+  and its reasons. `more` says for both whether others were ranked. It answers when the ranking was
+  computed, none when it is empty, and the attributions of the prices (BAR-32 spec §3.11). A ranking
+  24 hours old or older counts as none (BAR-38 plan R12).
 
-Those of the quotes and the bars (BAR-34 plan S4), and `ListAliases`, are for `barras-ingest`. They log nothing: each
+Those of the quotes and the bars (BAR-34 plan S4), `ListAliases` and `ScoreTrends` are for `barras-ingest`. They log nothing: each
 answers what was left out, for its caller to log by its code.
 
 - `ListSourcedInstruments`: the listed instruments a source prices, by symbol.
@@ -103,8 +121,13 @@ answers what was left out, for its caller to log by its code.
   every pair's days (R5, R6). An interval whose stored bars end before those newest ones gets them
   from the mending alone, in order, since its last bar may be partial. A page that fails ends its
   interval for the run, never skipped, so a run cut anywhere leaves what the next one goes on from.
-- `PruneBars`: deletes the bars too old to be kept, a delisted instrument's too, and answers how
-  many they were.
+- `PruneBars`: deletes the bars too old to be kept, a delisted instrument's too, then the hours of the
+  trends past 400 days, and answers how many of each there were.
+- `ScoreTrends`: a run of the trends. It ranks every listed instrument quoted in the last 24 hours, by its
+  move, its volume and its news of 24 hours, keeps the ranking in place of the last one, and
+  publishes the top 8 when the instruments there, or their order, changed, on its first run, and while
+  the last top is untold. A read that fails leaves the last ranking whole. A publish that fails does
+  not fail the run: the answer says so, with the error, and the next run tells the top (BAR-38 plan R7). The job `trend_scores` runs it every minute.
 
 The two that read bars answer a `BarsReport`: the pairs the source no longer knows, which fail
 nothing; those of which a bar was left out, a number of it being refused, or its start between two
@@ -129,12 +152,21 @@ for whole.
   and its close of each day of Bogotá asked for, that of its last hourly bar of the 7 days that end with it: one query,
   on the read pool, which steps back from the end of each day through the bars' key.
 - `MarketStore`: Mercados' reads, each in one query over the catalog, the quotes and the bars: `page`;
-  `popular`, given the time a quote must be after; and `one`, listed or delisted.
+  `popular`, given the time a quote must be after; and `one`, listed or delisted, with its trend.
 - `FavoriteStore`: `list`, `is_starred`, `star`, which decides with `favorite::star` in one step that
   no other star of the person's crosses, and `unstar`. The adapter reads and writes on the primary,
   and holds the person's advisory lock while it counts.
 - `LatestHeadlines`: `of`, the `LATEST_HEADLINES` newest headlines of an instrument, 3, none for an id
   of none. News keeps them, and the composition root bridges the two (BAR-32 spec §3.2).
+- `HeadlineCounts`: `since`, how many headlines published after a time name each instrument. News
+  keeps them, and the composition root bridges the two (BAR-32 spec §3.2).
+- `TrendStore`: `activity`, what a score is made from but the news, of each listed instrument whose
+  quote is of after a time, in one query; `replace`, the ranking in place of the last one, and as its
+  hour's when that has none, in one step that no other replacement crosses, answering the last top;
+  `list`, the first of the ranking, without those delisted since; and `prune_history`, the hours
+  before a time (BAR-38 plan R4 to R6).
+- `TrendPublisher`: `publish`, the top, to everyone who subscribes to the trends. `barras-ingest`
+  sends it through Valkey, as the realtime gateway's `TrendsTop`.
 - `BarStore`: `save`, many bars in one step, each in place of the one of its key; `coverage`, of
   each instrument and interval the count up to 1,000, the oldest, and the newest before a recent
   hole (R6), in one query; `series`, an instrument's bars of an interval after a time, with its
@@ -157,7 +189,8 @@ two agree; with `sample`, an instrument under a new id, `alias`, a name of one, 
 it. `FakeMarkets` is
 Mercados over the fakes of the catalog, the quotes and the bars, and `FakeFavorites` each person's
 stars over it. `FakeLatestHeadlines` holds the headlines a test gives each instrument, as
-`sample_headline` makes them. Each has an `Outage`, `FakeMarkets` that of its catalog.
+`sample_headline` makes them. `FakeMarkets` is the `TrendStore` too, over what it holds, with
+`FakeHeadlineCounts` and `FakeTrendPublisher` for a run. Each has an `Outage`, `FakeMarkets` that of its catalog.
 
 ## Domain
 
@@ -215,6 +248,24 @@ The quotes and the bars (BAR-34 plan S2), all pure, none of them reading a clock
 - `BarCoverage`: from the count, the oldest and the newest of the stored bars, the pages of the
   source that bring the missing ones (R6).
 
+The trends (BAR-32 spec §3.11; BAR-38 plan R1 to R4), pure too, and of no person:
+
+- `trend::score`: from each instrument's `TrendSignals`, its `TrendActivity` and its headlines of 24
+  hours, the `TrendRanking`: a score of 0 to 100, 40 points for the move, 40 for the surge and 20 for
+  the news, each by the share of the other instruments with less, ties counting half; then the quote
+  volume; then the symbol. The surge is the volume of 24 hours over that of an average day, both in
+  the base, and 1 with fewer than 7 days. `trend_scores`, in the benches of `barras-ingest`, times it.
+- `TrendReason`: `PRICE_UP` and `PRICE_DOWN` from a move of 5% on, `VOLUME_SURGE` from a surge of 2,
+  `IN_THE_NEWS` from one headline. Each names what happened, never what to do (ADR-0022).
+- `trend::surge_days`: the 30 days of Bogotá of the average, from 31 to 2 days before now (R2).
+- `TrendsTop`: the 8 first of a ranking, which the channel `trends` tells.
+- `Trend`: an instrument's rank, score and reasons as the last run left them, with its time; and
+  `TrendListing`, a `MarketListing` with its trend, an item of the list; and `TrendingInstrument`, a
+  `QuotedInstrument` with its trend, if any, as its page shows it.
+- `trend::current_after`: 24 hours before now, after which a quote, a headline or a ranking counts
+  (R12).
+- `trend::oldest_hour_kept`: the hour 400 days before now, before which the history is pruned.
+
 ## Errors
 
 `MarketsError`, in `src/domain/errors.rs`: `INSTRUMENT_NOT_FOUND`; `PLAN_REQUIRED`, the kernel's
@@ -223,13 +274,13 @@ code, of a range the plan lacks; `FAVORITE_LIMIT_REACHED`, 409, of the 51st star
 
 A domain type's constructor returns its own error, with no code, naming the rule broken and never
 the input: `Symbol`'s is `SymbolError`, `Alias`'s `AliasError`, `OnboardingCode`'s `OnboardingCodeError`, `SearchText`'s `SearchTextError`, a number's
-`MarketNumberError`, `QuoteBook`'s `QuoteRefused`, `Bar`'s `BarError` and `BarInterval`'s `BarIntervalError`.
+`MarketNumberError`, `QuoteBook`'s `QuoteRefused`, `Bar`'s `BarError`, `BarInterval`'s `BarIntervalError` and `TrendReason`'s `TrendReasonError`.
 
 ## Tables
 
-It owns five, and reads no other module's. The first two are the catalog, which the migrations
-alone write and the Postgres adapter reads on the read pool; the next two, `barras-ingest` alone
-writes, on the primary (BAR-34 plan S1), and Mercados, the charts and capital's prices read on the read pool; the last
+It owns seven, and reads no other module's. The first two are the catalog, which the migrations
+alone write and the Postgres adapter reads on the read pool; the next four, `barras-ingest` alone
+writes, on the primary (BAR-34 plan S1), and Mercados, the charts, capital's prices and the trends read on the read pool; the last
 is the people's, which `barras-api` alone reads and writes, on the primary:
 
 - `barras.instruments`: one row per instrument, delisted ones included: its symbol, name, class and
@@ -240,5 +291,9 @@ is the people's, which `barras-api` alone reads and writes, on the primary:
 - `barras.quotes_latest`: one row per instrument: its price, its change, high, low and two volumes
   over 24 hours, and the time the source gave them.
 - `barras.market_bars`: one row per instrument, interval and start: the four prices and the volume.
+- `barras.trends`: the last ranking, one row per instrument ranked: its rank, its score, the codes of
+  its reasons and the run's time, replaced whole by each run.
+- `barras.trend_history`: the score and the rank of each instrument in the first ranking of each
+  hour, kept 400 days.
 - `barras.favorites`: one row per person and instrument starred, with the time of the star. Its rows go
   with the person, by cascade (BAR-112).

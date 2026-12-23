@@ -1,5 +1,7 @@
 //! `HeadlineStore`: where the headlines are kept (BAR-37 plan R6).
 
+use std::collections::HashMap;
+
 use async_trait::async_trait;
 use barras_kernel::InstrumentId;
 use time::OffsetDateTime;
@@ -30,4 +32,11 @@ pub trait HeadlineStore: Send + Sync {
         after: Option<HeadlineId>,
         limit: u32,
     ) -> Result<Vec<ListedHeadline>, NewsError>;
+
+    /// How many of the headlines published after the time each instrument is tagged with, in one
+    /// read; an instrument with none is left out.
+    async fn tagged_counts(
+        &self,
+        published_after: OffsetDateTime,
+    ) -> Result<HashMap<InstrumentId, u32>, NewsError>;
 }

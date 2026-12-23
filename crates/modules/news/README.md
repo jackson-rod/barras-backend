@@ -29,16 +29,20 @@ bridges markets' port `LatestHeadlines` to `ListHeadlines` (R7).
 Each holds its ports as public fields and has one `execute`.
 
 - `RecordHeadlines`: a run of the feed, for the job `news_el_espectador` of `barras-ingest`, every 5
-  minutes while `INGEST_SOURCES` names `el_espectador`. It reads the feed once, tags each
-  headline with the instruments its title names, and keeps those whose link is new. It answers how
-  many it stored and how many items it left out for each reason, and logs nothing: its caller logs
-  them by code. A feed without items is a success that stores nothing; one whose every item is
-  refused fails with `NEWS_FEED_FAILED`, its cause counting them by code (R5). When the aliases
-  cannot be read nothing is kept, since a headline is tagged only when it is new.
+  minutes while `INGEST_SOURCES` names `el_espectador`. It reads the feed once, its first 200 items
+  at most (BAR-38 plan R14), tags each headline with the instruments its title names, and keeps
+  those whose link is new. It answers how many it stored, how many items it left out for each reason
+  and how many it left unread, and logs nothing: its caller logs them, by code and by count. A feed
+  without items is a success that stores nothing; one whose every item is refused fails with
+  `NEWS_FEED_FAILED`, its cause counting them by code (R5). When the aliases cannot be read nothing
+  is kept, since a headline is tagged only when it is new.
 - `ListHeadlines`: the headlines, the newest first, whole or of one instrument. With `ALL_NEWS`, 50 a
   page, and `next`, the id the next page comes after; without it, the 8 newest and never a `next`.
   `more` says for both whether older ones exist (R8), and `attribution` whom they are owed to. A plan that lacks `ALL_NEWS` and asks for what
   follows a headline is answered `PLAN_REQUIRED`, before anything is read.
+- `CountTaggedHeadlines`: how many headlines published after a time name each instrument, every one in
+  one read; one with none is left out. No route calls it: `barras-ingest` bridges markets' port
+  `HeadlineCounts` to it, for the job of the trends (BAR-32 spec §3.11).
 
 ## Ports
 
@@ -51,7 +55,8 @@ Each holds its ports as public fields and has one `execute`.
   step, and answers how many they were; a link kept already, or given twice, changes nothing the
   second time. `newest`, at most so many, by date then by id, both descending, of every headline or
   of one instrument's, from the first or after the headline with an id; an id of no headline is
-  followed by none. Every failure is `NEWS_UNAVAILABLE`.
+  followed by none. `tagged_counts`, how many of those published after a time each instrument is tagged
+  with. Every failure is `NEWS_UNAVAILABLE`.
 
 The fakes, in memory and able to fail, are in `src/testing.rs`, behind the `testing` feature:
 `FakeFeed`, `FakeAliases` and `FakeHeadlines`, with `item`, `headline` and `alias`, which make a

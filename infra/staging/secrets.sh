@@ -75,7 +75,8 @@ INGEST_EXPO_ACCESS_TOKEN=$expo_token
 EOF
 
 # barras-api has every command but the dangerous ones, on the keys and channels under `barras:` alone.
-# barras-ingest publishes the ticks, writes the latest quotes and answers its probe, no more.
+# barras-ingest publishes the ticks and the trends, writes the latest quotes and answers its probe, no
+# more.
 digest() {
     local line
     line="$(printf '%s' "$1" | openssl dgst -sha256 -r)"
@@ -84,7 +85,7 @@ digest() {
 cat >"$etc/valkey/users.acl" <<EOF
 user default off
 user barras on #$(digest "$valkey") ~barras:* &barras:* +@all -@dangerous
-user ingest on #$(digest "$ingest_valkey") %W~barras:rt:quote:* &barras:rt:ticks -@all +ping +publish +set
+user ingest on #$(digest "$ingest_valkey") %W~barras:rt:quote:* &barras:rt:ticks &barras:rt:trends -@all +ping +publish +set
 EOF
 # The image runs its server as a user of its own, which must read this file. /etc/barras itself lets
 # in root alone, and the file holds only the digests of passwords drawn at random.

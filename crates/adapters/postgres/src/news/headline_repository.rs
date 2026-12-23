@@ -1,6 +1,8 @@
 //! `HeadlineStore` on `barras.headlines` and `barras.headline_instruments`. Each method is one
 //! statement.
 
+use std::collections::HashMap;
+
 use async_trait::async_trait;
 use barras_kernel::InstrumentId;
 use barras_news::domain::errors::NewsError;
@@ -157,6 +159,30 @@ impl HeadlineStore for HeadlineRepository {
         .map_err(database)?;
         let listed = rows.into_iter().map(ListedHeadline::try_from);
         Ok(listed.collect::<Result<_, _>>()?)
+    }
+
+    async fn tagged_counts(
+        &self,
+        published_after: OffsetDateTime,
+    ) -> Result<HashMap<InstrumentId, u32>, NewsError> {
+        // A count past what the column's 4 bytes hold fails the statement, as no table of
+        // headlines makes one.
+        let rows = sqlx::query!(
+            r#"SELECT tag.instrument_id, count(*)::int4 AS "headlines!"
+               FROM barras.headlines AS headline
+               JOIN barras.headline_instruments AS tag ON tag.headline_id = headline.id
+               WHERE headline.published_at > $1
+               GROUP BY tag.instrument_id"#,
+            published_after,
+        )
+        .fetch_all(&self.read)
+        .await
+        .map_err(database)?;
+        let counts = rows.into_iter().map(|row| {
+            let instrument = InstrumentId::from_uuid(row.instrument_id);
+            (instrument, row.headlines.unsigned_abs())
+        });
+        Ok(counts.collect())
     }
 }
 

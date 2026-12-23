@@ -2,6 +2,7 @@
 //! `barras-ingest` writes, read on the read pool. Whom they are owed to comes from the provider
 //! that brings them.
 
+use std::collections::HashMap;
 use std::error::Error;
 use std::fmt;
 use std::sync::Arc;
@@ -96,6 +97,13 @@ impl HeadlineStore for Unwired {
     ) -> Result<Vec<ListedHeadline>, NewsError> {
         Err(NewsError::Unavailable(Box::new(Self)))
     }
+
+    async fn tagged_counts(
+        &self,
+        _published_after: OffsetDateTime,
+    ) -> Result<HashMap<InstrumentId, u32>, NewsError> {
+        Err(NewsError::Unavailable(Box::new(Self)))
+    }
 }
 
 #[cfg(test)]
@@ -114,10 +122,12 @@ mod tests {
         };
 
         let listed = NewsPorts::offline().list_headlines().execute(input).await;
-        // Only barras-ingest writes, so this method is asked here straight.
+        // Only barras-ingest writes and counts, so these methods are asked here straight.
         let recorded = Unwired.record(&[], OffsetDateTime::UNIX_EPOCH).await;
+        let counted = Unwired.tagged_counts(OffsetDateTime::UNIX_EPOCH).await;
 
         assert_eq!(listed.unwrap_err().code(), NewsError::UNAVAILABLE);
         assert_eq!(recorded.unwrap_err().code(), NewsError::UNAVAILABLE);
+        assert_eq!(counted.unwrap_err().code(), NewsError::UNAVAILABLE);
     }
 }

@@ -1,5 +1,5 @@
 //! The routes of the catalog of instruments of `barras-api` (BAR-33 plan, task 5) and of Mercados
-//! (BAR-36 plan, tasks 1 and 2), in-process
+//! (BAR-36 plan, tasks 1 and 2), and of the trends (BAR-38 plan, task 5), in-process
 //! through `TestClient`, on the app `build_app` wires with markets' ports as the binary wires them:
 //! each test with a Postgres container of its own, every migration applied, so the catalog holds
 //! what the migrations list. A token the test's verifier knows signs in; the catalog asks nothing
@@ -254,6 +254,7 @@ async fn each_route_answers_markets_unavailable_on_the_offline_app() {
         "/markets/popular".to_owned(),
         format!("/markets/{BITCOIN}"),
         format!("/markets/{BITCOIN}/bars?range=day"),
+        "/trends".to_owned(),
     ] {
         let response = get(&client, &path).await;
 
@@ -342,7 +343,7 @@ async fn mercados_refuses_a_query_that_breaks_its_rules_and_a_request_without_a_
     );
     let page = format!("/markets/{BITCOIN}");
     let bars = format!("{page}/bars?range=day");
-    for path in ["/markets", "/markets/popular", &page, &bars] {
+    for path in ["/markets", "/markets/popular", "/trends", &page, &bars] {
         let request = TestRequest::new("GET", &format!("/api/v1{path}"));
 
         assert_error(&client.send(request).await, 401, "UNAUTHENTICATED");
@@ -383,4 +384,108 @@ async fn a_chart_is_read_by_range_with_the_month_and_the_year_for_pro_alone() {
         let seen = data(&get_as(client, PRO_TOKEN, &bars(range)).await);
         assert_eq!(seen["interval"], interval);
     }
+}
+
+/// Ranks 51 of the listed instruments, Bitcoin first, a minute ago, since a ranking 24 hours old
+/// counts as none. Answers its time as the API writes it, the microseconds cut.
+fn rank_51(postgres: &PostgresContainer) -> String {
+    postgres.psql(&format!(
+        "INSERT INTO barras.trends (instrument_id, rank, score, reasons, computed_at) \
+         SELECT id, rank, 101 - rank, ARRAY['PRICE_UP', 'IN_THE_NEWS'], \
+                date_trunc('second', now()) - interval '59.876544 seconds' \
+         FROM (SELECT id, row_number() OVER (ORDER BY id <> '{BITCOIN}', symbol) AS rank \
+               FROM barras.instruments WHERE delisted_at IS NULL) AS ranked \
+         WHERE rank <= 51"
+    ));
+    postgres.psql(
+        "SELECT to_char(computed_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.\"123Z\"') \
+         FROM barras.trends WHERE rank = 1",
+    )
+}
+
+fn ranks(trends: &Value) -> Vec<u64> {
+    let items = trends["items"].as_array().unwrap().iter();
+    items.map(|item| item["rank"].as_u64().unwrap()).collect()
+}
+
+#[tokio::test]
+async fn the_trends_are_the_8_first_on_lite_and_50_on_pro_and_empty_before_any_ranking() {
+    let catalog = Catalog::start().await;
+    let client = &catalog.client;
+
+    let empty = data(&get(client, "/trends").await);
+    price_bitcoin(&catalog.postgres);
+    let computed_at = rank_51(&catalog.postgres);
+    let lite = data(&get(client, "/trends").await);
+    let pro = data(&get_as(client, PRO_TOKEN, "/trends").await);
+    catalog
+        .postgres
+        .psql("DELETE FROM barras.trends WHERE rank = 51");
+    let every_one = data(&get_as(client, PRO_TOKEN, "/trends").await);
+    let listing = data(&get(client, "/markets?class=crypto&q=btc").await)["items"][0].take();
+
+    assert_eq!(
+        empty,
+        json!({
+            "items": [],
+            "more": false,
+            "computedAt": null,
+            "disclaimer": "INFORMATIONAL_ONLY",
+            "sources": [],
+        })
+    );
+    assert_eq!(ranks(&lite), (1..=8).collect::<Vec<_>>());
+    assert_eq!(ranks(&pro), (1..=50).collect::<Vec<_>>());
+    assert_eq!(every_one["items"], pro["items"]);
+    assert_eq!(
+        (&lite["more"], &pro["more"], &every_one["more"]),
+        (&json!(true), &json!(true), &json!(false))
+    );
+    for list in [&lite, &pro] {
+        assert_eq!(list["computedAt"], computed_at.as_str());
+        assert_eq!(list["disclaimer"], "INFORMATIONAL_ONLY");
+        assert_eq!(list["sources"][0]["source"], "Bitstamp");
+    }
+    // An item is one of Mercados', with its place.
+    assert_eq!(listing["quote"]["price"], "88250.5");
+    assert_eq!(
+        lite["items"][0],
+        json!({
+            "instrument": listing["instrument"],
+            "quote": listing["quote"],
+            "sparkline": listing["sparkline"],
+            "rank": 1,
+            "score": 100,
+            "reasons": ["PRICE_UP", "IN_THE_NEWS"],
+        })
+    );
+}
+
+#[tokio::test]
+async fn an_instruments_page_has_its_trend_until_it_is_delisted_and_leaves_the_list() {
+    let catalog = Catalog::start().await;
+    let page = format!("/markets/{BITCOIN}");
+    let unranked = data(&get(&catalog.client, &page).await);
+    let computed_at = rank_51(&catalog.postgres);
+
+    let ranked = data(&get(&catalog.client, &page).await);
+    catalog.postgres.psql(&format!(
+        "UPDATE barras.instruments SET delisted_at = listed_at + interval '1 day' \
+         WHERE id = '{BITCOIN}'"
+    ));
+    let delisted = data(&get(&catalog.client, &page).await);
+    let list = data(&get(&catalog.client, "/trends").await);
+
+    assert_eq!(unranked["trend"], Value::Null);
+    assert_eq!(
+        ranked["trend"],
+        json!({
+            "rank": 1,
+            "score": 100,
+            "reasons": ["PRICE_UP", "IN_THE_NEWS"],
+            "computedAt": computed_at,
+        })
+    );
+    assert_eq!(delisted["trend"], Value::Null);
+    assert_eq!(ranks(&list), (2..=9).collect::<Vec<_>>());
 }

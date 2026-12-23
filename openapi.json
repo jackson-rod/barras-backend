@@ -1000,6 +1000,47 @@
         ],
         "type": "object"
       },
+      "InstrumentTrend": {
+        "description": "An instrument's place in the trends.",
+        "properties": {
+          "computedAt": {
+            "description": "When the ranking was made. RFC 3339, UTC.",
+            "format": "date-time",
+            "type": "string"
+          },
+          "rank": {
+            "description": "Its place, from 1.",
+            "format": "int32",
+            "minimum": 1,
+            "type": "integer"
+          },
+          "reasons": {
+            "description": "What happened to it, none or more of `PRICE_UP`, `PRICE_DOWN`, `VOLUME_SURGE` and\n`IN_THE_NEWS`.",
+            "example": [
+              "PRICE_UP",
+              "VOLUME_SURGE"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "score": {
+            "description": "How much is happening to it next to the others, from 0 to 100: its move, its volume and its\nnews over 24 hours.",
+            "format": "int32",
+            "maximum": 100,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "rank",
+          "score",
+          "reasons",
+          "computedAt"
+        ],
+        "type": "object"
+      },
       "Instruments": {
         "description": "A page of the catalog's instruments, by name.",
         "properties": {
@@ -1381,6 +1422,17 @@
               "$ref": "#/components/schemas/MarketAttribution"
             },
             "type": "array"
+          },
+          "trend": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/InstrumentTrend",
+                "description": "Its place in the trends; `null` when it was not ranked in the last 24 hours, as one without a\nquote of them, was delisted, or is ranked past the 8 first and the plan lacks\n`ALL_SUGGESTIONS`."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -3832,6 +3884,17 @@
                   "$ref": "#/components/schemas/MarketAttribution"
                 },
                 "type": "array"
+              },
+              "trend": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/InstrumentTrend",
+                    "description": "Its place in the trends; `null` when it was not ranked in the last 24 hours, as one without a\nquote of them, was delisted, or is ranked past the 8 first and the plan lacks\n`ALL_SUGGESTIONS`."
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               }
             },
             "required": [
@@ -4657,6 +4720,73 @@
         ],
         "type": "object"
       },
+      "SuccessEnvelope_Trends": {
+        "description": "The body of every successful response. `success` is always true and `code` is always the\nHTTP status of the response.",
+        "properties": {
+          "code": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "data": {
+            "description": "The trends: the instruments ranked by how much is happening to them, the same list for everyone.",
+            "properties": {
+              "computedAt": {
+                "description": "When the ranking was made, the same for every item; `null` when nothing is ranked. RFC 3339,\nUTC.",
+                "format": "date-time",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "disclaimer": {
+                "description": "Always `INFORMATIONAL_ONLY`: the screen that shows the list must say that it is informative\nand no advice.",
+                "example": "INFORMATIONAL_ONLY",
+                "type": "string"
+              },
+              "items": {
+                "description": "The first of the ranking, in its order: 8 at most, or 50 for a plan with\n`ALL_SUGGESTIONS`.",
+                "items": {
+                  "$ref": "#/components/schemas/TrendingMarket"
+                },
+                "maxItems": 50,
+                "type": "array"
+              },
+              "more": {
+                "description": "Whether others are ranked after the last one here.",
+                "type": "boolean"
+              },
+              "sources": {
+                "description": "Whom the prices are owed to, which the screen that shows them must say; empty when no item\nis priced by a source.",
+                "items": {
+                  "$ref": "#/components/schemas/MarketAttribution"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "items",
+              "more",
+              "disclaimer",
+              "sources"
+            ],
+            "type": "object"
+          },
+          "message": {
+            "type": "string"
+          },
+          "success": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "success",
+          "message",
+          "data",
+          "code"
+        ],
+        "type": "object"
+      },
       "TickEvent": {
         "description": "An instrument's latest quote, on `market:{symbol}`: the current one first on subscribing,\nthen at most one a second (ADR-0011). Ticks are not replayed.",
         "properties": {
@@ -4713,7 +4843,8 @@
         "description": "A change of the trends' ranking, on `trends`. Trends are not replayed.",
         "properties": {
           "data": {
-            "description": "The ranking, as its producer wrote it."
+            "$ref": "#/components/schemas/TrendsTop",
+            "description": "The first of the ranking, as its producer wrote them."
           },
           "id": {
             "description": "A UUID, unique to this event: a trend carries no history.",
@@ -4742,6 +4873,167 @@
           "trend"
         ],
         "type": "string"
+      },
+      "TrendingMarket": {
+        "description": "An instrument in the list of trends.",
+        "properties": {
+          "instrument": {
+            "$ref": "#/components/schemas/Instrument"
+          },
+          "quote": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/MarketQuote",
+                "description": "Its latest quote, however old: `at` says when it was given. `null` when it has none."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "rank": {
+            "description": "Its place, from 1. A place is missing from the list when its instrument was delisted since.",
+            "format": "int32",
+            "minimum": 1,
+            "type": "integer"
+          },
+          "reasons": {
+            "description": "What happened to it, none or more of `PRICE_UP`, `PRICE_DOWN`, `VOLUME_SURGE` and\n`IN_THE_NEWS`.",
+            "example": [
+              "PRICE_UP",
+              "VOLUME_SURGE"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "score": {
+            "description": "How much is happening to it next to the others, from 0 to 100: its move, its volume and its\nnews over 24 hours.",
+            "format": "int32",
+            "maximum": 100,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "sparkline": {
+            "description": "The closes of its last 24 hourly bars, the oldest first, in the instrument's currency, each\na decimal string: fewer when fewer exist, and the last of the hour under way.",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 24,
+            "type": "array"
+          }
+        },
+        "required": [
+          "instrument",
+          "sparkline",
+          "rank",
+          "score",
+          "reasons"
+        ],
+        "type": "object"
+      },
+      "Trends": {
+        "description": "The trends: the instruments ranked by how much is happening to them, the same list for everyone.",
+        "properties": {
+          "computedAt": {
+            "description": "When the ranking was made, the same for every item; `null` when nothing is ranked. RFC 3339,\nUTC.",
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "disclaimer": {
+            "description": "Always `INFORMATIONAL_ONLY`: the screen that shows the list must say that it is informative\nand no advice.",
+            "example": "INFORMATIONAL_ONLY",
+            "type": "string"
+          },
+          "items": {
+            "description": "The first of the ranking, in its order: 8 at most, or 50 for a plan with\n`ALL_SUGGESTIONS`.",
+            "items": {
+              "$ref": "#/components/schemas/TrendingMarket"
+            },
+            "maxItems": 50,
+            "type": "array"
+          },
+          "more": {
+            "description": "Whether others are ranked after the last one here.",
+            "type": "boolean"
+          },
+          "sources": {
+            "description": "Whom the prices are owed to, which the screen that shows them must say; empty when no item\nis priced by a source.",
+            "items": {
+              "$ref": "#/components/schemas/MarketAttribution"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "items",
+          "more",
+          "disclaimer",
+          "sources"
+        ],
+        "type": "object"
+      },
+      "TrendsTop": {
+        "description": "The first of the trends, sent when the instruments there, or their order, change, and now and\nthen again unchanged, as after a restart: the same for everyone and informative only. The app\nreads the whole list from `GET /api/v1/trends`.",
+        "properties": {
+          "computedAt": {
+            "description": "When the ranking was made. RFC 3339, UTC.",
+            "format": "date-time",
+            "type": "string"
+          },
+          "items": {
+            "description": "The 8 first at most, in the order of the ranking; none when nothing is ranked.",
+            "items": {
+              "$ref": "#/components/schemas/TrendsTopItem"
+            },
+            "maxItems": 8,
+            "type": "array"
+          }
+        },
+        "required": [
+          "computedAt",
+          "items"
+        ],
+        "type": "object"
+      },
+      "TrendsTopItem": {
+        "description": "An instrument of a [`TrendsTop`].",
+        "properties": {
+          "instrumentId": {
+            "description": "The id by which the instrument is read.",
+            "format": "uuid",
+            "type": "string"
+          },
+          "rank": {
+            "description": "Its place, from 1.",
+            "format": "int32",
+            "minimum": 1,
+            "type": "integer"
+          },
+          "score": {
+            "description": "How much is happening to it next to the others, from 0 to 100.",
+            "format": "int32",
+            "maximum": 100,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "symbol": {
+            "description": "Its symbol, as `market:{symbol}` names it.",
+            "example": "BTC-USD",
+            "type": "string"
+          }
+        },
+        "required": [
+          "instrumentId",
+          "symbol",
+          "score",
+          "rank"
+        ],
+        "type": "object"
       },
       "UnconvertedSum": {
         "description": "What is held in a currency without a rate today.",
@@ -7250,7 +7542,7 @@
     },
     "/api/v1/markets/{instrumentId}": {
       "get": {
-        "description": "The instrument, its latest quote and its 3 newest headlines, with whom they are owed to, and\nwhether the person starred it. A delisted instrument keeps its page, with `delistedAt`.",
+        "description": "The instrument, its latest quote, its place in the trends and its 3 newest headlines, with whom\nthey are owed to, and whether the person starred it. A delisted instrument keeps its page, with\n`delistedAt`. `trend` is `null` when the instrument is not ranked, or is ranked past what the\nplan shows of the trends: the 8 first, and with the feature `ALL_SUGGESTIONS` every one.",
         "operationId": "get_market",
         "parameters": [
           {
@@ -9860,6 +10152,66 @@
           "VALIDATION_FAILED"
         ],
         "x-permission": "settings:write",
+        "x-plan-feature": "none"
+      }
+    },
+    "/api/v1/trends": {
+      "get": {
+        "description": "The instruments ranked by how much is happening to them over 24 hours, by their move, their\nvolume and their news, every minute. The list is the same for everyone and informative only:\n`disclaimer` says so on every answer. Every plan sees the 8 first, and one with the feature\n`ALL_SUGGESTIONS` 50 at most, so with no cursor; `more` says whether others are ranked. A ranking 24 hours\nold or older is not shown: the list is empty.",
+        "operationId": "list_trends",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuccessEnvelope_Trends"
+                }
+              }
+            },
+            "description": "The trends"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The access token is missing, not valid or expired"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The user's role or plan does not allow this"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`MARKETS_UNAVAILABLE`: try again later"
+          }
+        },
+        "summary": "The trends.",
+        "tags": [
+          "markets"
+        ],
+        "x-error-codes": [
+          "MARKETS_UNAVAILABLE",
+          "PERMISSION_DENIED",
+          "TOKEN_EXPIRED",
+          "UNAUTHENTICATED"
+        ],
+        "x-permission": "markets:read",
         "x-plan-feature": "none"
       }
     }

@@ -45,6 +45,8 @@ testing = []
 # The fakes of the ports the repositories do not implement, to run the use cases over them.
 barras-identity = { workspace = true, features = ["testing"] }
 barras-kernel = { workspace = true, features = ["testing"] }
+# Markets' sample of a quote; `testing` is on only here.
+barras-markets = { workspace = true, features = ["testing"] }
 barras-testkit.workspace = true
 # The statement logs, written as JSON lines and read back.
 serde_json.workspace = true

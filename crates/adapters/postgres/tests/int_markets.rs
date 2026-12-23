@@ -337,12 +337,12 @@ async fn one_instrument_is_read_listed_or_delisted_and_an_id_of_none_is_none() {
     stored.quotes.save(&[its_quote]).await.unwrap();
     let delisted_at = stored.delist(bitcoin).await;
 
-    let gone = stored.markets.one(bitcoin).await.unwrap().unwrap();
+    let gone = stored.markets.one(bitcoin).await.unwrap().unwrap().market;
     assert_eq!(gone.instrument.symbol.as_str(), "BTC-USD");
     assert_eq!(gone.delisted_at, Some(delisted_at));
     assert_eq!(gone.quote, Some(its_quote));
 
-    let share = stored.markets.one(stock).await.unwrap().unwrap();
+    let share = stored.markets.one(stock).await.unwrap().unwrap().market;
     assert_eq!(
         (share.instrument.id, share.delisted_at, share.quote),
         (stock, None, None)

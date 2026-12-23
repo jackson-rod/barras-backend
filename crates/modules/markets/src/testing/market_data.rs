@@ -44,7 +44,7 @@ async fn wait_once() {
 }
 
 /// Refuses a write that gives a key twice, as Postgres refuses the statement.
-fn each_once<K: Eq + std::hash::Hash>(
+pub(super) fn each_once<K: Eq + std::hash::Hash>(
     mut keys: impl Iterator<Item = K>,
 ) -> Result<(), MarketsError> {
     let mut seen = HashSet::new();

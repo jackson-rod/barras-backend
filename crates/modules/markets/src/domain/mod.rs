@@ -23,3 +23,4 @@ pub mod symbol;
 pub mod throttle;
 pub mod ticker_entry;
 pub mod trade;
+pub mod trend;

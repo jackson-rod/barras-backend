@@ -1,4 +1,5 @@
-//! `PruneBars`: the bars too old to be kept, deleted (BAR-34 plan S4, S7).
+//! `PruneBars`: the bars and the history of the trends too old to be kept, deleted (BAR-34 plan S4,
+//! S7; BAR-32 spec §3.11).
 
 use std::sync::Arc;
 
@@ -6,28 +7,39 @@ use barras_kernel::Clock;
 
 use crate::domain::bar_interval::BarInterval;
 use crate::domain::errors::MarketsError;
-use crate::ports::BarStore;
+use crate::domain::trend::oldest_hour_kept;
+use crate::ports::{BarStore, TrendStore};
 
-/// Deletes, of every instrument that has a bar, those each interval no longer keeps, and answers
-/// how many they were. A delisted instrument's grow old too, so it asks the bars, not the catalog.
+/// Deletes, of every instrument that has a bar, those each interval no longer keeps, then the
+/// rankings of the hours past 400 days, and answers how many of each they were. A delisted instrument's grow old too, so it asks the bars, not the catalog.
 /// It stops at the first failure: what it deleted stays deleted, and its next run goes on.
 pub struct PruneBars {
     pub bars: Arc<dyn BarStore>,
+    pub trends: Arc<dyn TrendStore>,
     pub clock: Arc<dyn Clock>,
 }
 
+/// How many rows a run deleted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PruneBarsOutput {
+    pub bars: u64,
+    /// The places the rankings of the hours had, one per instrument and hour.
+    pub trends: u64,
+}
+
 impl PruneBars {
-    pub async fn execute(&self) -> Result<u64, MarketsError> {
+    pub async fn execute(&self) -> Result<PruneBarsOutput, MarketsError> {
         let now = self.clock.now();
-        let mut deleted = 0;
+        let mut bars = 0;
         for instrument in self.bars.instruments().await? {
             for interval in BarInterval::ALL {
                 if let Some(oldest) = interval.oldest_kept(now) {
-                    deleted += self.bars.prune(instrument, interval, oldest).await?;
+                    bars += self.bars.prune(instrument, interval, oldest).await?;
                 }
             }
         }
-        Ok(deleted)
+        let trends = self.trends.prune_history(oldest_hour_kept(now)).await?;
+        Ok(PruneBarsOutput { bars, trends })
     }
 }
 
@@ -40,13 +52,16 @@ mod tests {
     use super::*;
     use crate::application::tests::assert_code;
     use crate::domain::bar::{Bar, InstrumentBar};
-    use crate::testing::{FakeBars, sample_bar};
+    use crate::domain::instrument_class::InstrumentClass::Crypto;
+    use crate::domain::trend::{RankedInstrument, TrendRanking};
+    use crate::testing::{FakeBars, FakeInstruments, FakeMarkets, sample, sample_bar};
 
     const NOW: OffsetDateTime = datetime!(2026-12-21 08:30 UTC);
 
     fn prune(bars: &Arc<FakeBars>) -> PruneBars {
         PruneBars {
             bars: bars.clone(),
+            trends: Arc::new(FakeMarkets::default()),
             clock: Arc::new(FixedClock::new(NOW)),
         }
     }
@@ -73,7 +88,7 @@ mod tests {
             .collect();
         bars.save(&given).await.unwrap();
 
-        assert_eq!(prune(&bars).execute().await.unwrap(), 4);
+        assert_eq!(prune(&bars).execute().await.unwrap().bars, 4);
 
         for instrument in instruments {
             let left = oldest_kept.map(|(interval, _)| {
@@ -86,7 +101,40 @@ mod tests {
                 [vec![minute], vec![hour], vec![day - Duration::DAY, day]]
             );
         }
-        assert_eq!(prune(&bars).execute().await.unwrap(), 0);
+        assert_eq!(prune(&bars).execute().await.unwrap().bars, 0);
+    }
+
+    #[tokio::test]
+    async fn it_deletes_the_rankings_of_the_hours_past_400_days() {
+        let bitcoin = sample("BTC-USD", "Bitcoin", Crypto);
+        let markets = FakeMarkets::of(FakeInstruments::with([bitcoin.clone()]));
+        let kept = datetime!(2025-11-16 08:00 UTC);
+        for hour in [kept - Duration::HOUR, kept] {
+            let ranking = TrendRanking {
+                computed_at: hour + Duration::MINUTE,
+                items: vec![RankedInstrument {
+                    instrument: bitcoin.id,
+                    symbol: bitcoin.symbol.clone(),
+                    rank: 1,
+                    score: 50,
+                    reasons: vec![],
+                }],
+            };
+            markets.replace(&ranking).await.unwrap();
+        }
+        let markets = Arc::new(markets);
+        let use_case = PruneBars {
+            trends: markets.clone(),
+            ..prune(&Arc::default())
+        };
+
+        let deleted = use_case.execute().await.unwrap();
+
+        assert_eq!(deleted, PruneBarsOutput { bars: 0, trends: 1 });
+        assert_eq!(markets.trends_of_hour(kept - Duration::HOUR), None);
+        assert!(markets.trends_of_hour(kept).is_some());
+        markets.instruments.outage.set(true);
+        assert_code(use_case.execute().await, MarketsError::UNAVAILABLE);
     }
 
     #[tokio::test]

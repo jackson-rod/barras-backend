@@ -185,6 +185,8 @@ mod tests {
             "MarketQuote",
             "TrendEvent",
             "TrendEventType",
+            "TrendsTop",
+            "TrendsTopItem",
             "UserEvent",
             "ClientFrame",
         ] {
@@ -318,6 +320,53 @@ mod tests {
             assert_eq!(property["type"], "string", "{name}");
         }
         assert_eq!(properties["at"]["format"], "date-time");
+    }
+
+    /// The names of a schema's properties, held to be all required.
+    fn required_fields(schema: &Value) -> BTreeSet<&str> {
+        let properties = schema["properties"].as_object().unwrap();
+        let named: BTreeSet<&str> = properties.keys().map(String::as_str).collect();
+        let required = schema["required"].as_array().unwrap();
+        let required: BTreeSet<&str> = required.iter().filter_map(Value::as_str).collect();
+        assert_eq!(required, named);
+        named
+    }
+
+    /// The bridge that writes a top, `barras-ingest`'s, has a test of the same fields, as a quote's
+    /// does.
+    #[test]
+    fn a_trends_data_is_a_trends_top_of_8_items_at_most() {
+        let data = &written_schema("TrendEvent")["properties"]["data"];
+        assert!(
+            data.to_string().contains("#/components/schemas/TrendsTop"),
+            "{data}"
+        );
+        let top = written_schema("TrendsTop");
+        assert_eq!(
+            required_fields(&top),
+            BTreeSet::from(["computedAt", "items"])
+        );
+        let computed_at = &top["properties"]["computedAt"];
+        assert_eq!(computed_at["type"], "string");
+        assert_eq!(computed_at["format"], "date-time");
+        let items = &top["properties"]["items"];
+        assert_eq!(
+            (&items["type"], &items["maxItems"]),
+            (&json!("array"), &json!(8))
+        );
+        assert_eq!(items["items"]["$ref"], "#/components/schemas/TrendsTopItem");
+
+        let item = written_schema("TrendsTopItem");
+        let fields = BTreeSet::from(["instrumentId", "symbol", "score", "rank"]);
+        assert_eq!(required_fields(&item), fields);
+        for (name, kind) in [
+            ("instrumentId", "string"),
+            ("symbol", "string"),
+            ("score", "integer"),
+            ("rank", "integer"),
+        ] {
+            assert_eq!(item["properties"][name]["type"], kind, "{name}");
+        }
     }
 
     #[test]

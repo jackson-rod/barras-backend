@@ -59,7 +59,7 @@ pub use ingest::{
 };
 pub use markets::{
     MarketsBarRepository, MarketsFavoriteRepository, MarketsInstrumentRepository,
-    MarketsMarketRepository, MarketsQuoteRepository,
+    MarketsMarketRepository, MarketsQuoteRepository, MarketsTrendRepository,
 };
 pub use migrate::{AppliedMigration, MigrateError, MigrationFailure, migrate, migrate_with};
 pub use news::HeadlineRepository;

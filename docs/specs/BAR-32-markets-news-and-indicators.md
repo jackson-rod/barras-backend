@@ -197,6 +197,7 @@ Until now an investment is worth what its movements stored: its value, `quantity
 - **`GET /api/v1/news?instrumentId=&cursor=`**: the newest first, of every source or of one instrument. Each item is its id, `title`, `link`, `publishedAt`, `section`, `source` and `instrumentIds`, the instruments it is tagged with, which the app shows as the assets it touches (§9 Q10); the answer carries each source's attribution: its name, "Fuente: El Espectador", and its link.
   - Lite gets the 8 newest and `more`, true when there are others, with no cursor; a Lite request that sends a cursor answers 403 `PLAN_REQUIRED`. Pro, with `ALL_NEWS`, gets pages of 50 with a cursor (design §4; ADR-0021).
 - 2026-12-23: [BAR-37's plan](../plans/BAR-37-news.md) refined this. A headline dated more than 5 minutes ahead is left out too (R4). A run whose every item is refused fails, `NEWS_FEED_FAILED` (R5). `CountTaggedHeadlines` and `HeadlineCounts` (§3.2) come with BAR-38, their one caller (R2).
+- 2026-12-23: a run reads at most the first 200 items of the feed, and logs how many it left unread ([BAR-38 plan](../plans/BAR-38-trends.md) R14).
 - **The app opens the link** in the browser: Barras never shows an article (ADR-0021).
 ### 3.11 Trends (BAR-38; ADR-0022)
 
@@ -214,6 +215,9 @@ What the plans call suggestions (design §4) are the trends: the instruments ran
 - **`GET /api/v1/trends`**: the ranked list, each item the instrument, its quote, its sparkline (§3.8), `score`, `rank` and `reasons`; the answer carries `computedAt` and `disclaimer`, the code `INFORMATIONAL_ONLY`, by which the app shows "informativo, no constituye asesoría" (design §3, line 67). Lite gets the top 8 and `more`; Pro, with `ALL_SUGGESTIONS`, every instrument scored, at most 50, the catalog's crypto cap, with no cursor. When BAR-35 scores stocks too, it revisits the 50.
 - **The `trends` channel** (ADR-0011): when a run changes the top 8's order, the job publishes the new top 8, each `instrumentId`, `symbol`, `score` and `rank`, with `computedAt`, through Valkey (`crates/adapters/redis/src/client.rs:118`). The app refetches for more.
 - Neither the list nor the chatbot ever says to buy or sell (ADR-0022). No reason is a call to act; each names what happened.
+- 2026-12-23: [BAR-38's plan](../plans/BAR-38-trends.md) refined this. The surge compares volumes in the base, not the quote volume, since a bar keeps no other (R1). Its 30 days are the Bogotá days from 31 to 2 days before the run's (R2). The hour's ranking is that of the first run of the hour that ends well, not only of its first minute (R6).
+- 2026-12-23: the review of BAR-38 changed two rules more ([plan](../plans/BAR-38-trends.md) R12). Only an instrument whose quote is less than 24 hours old is scored, not every one with a quote in force, since each signal is over the last 24 hours. And a ranking 24 hours old or older counts as none: the list is empty, with `computedAt` `null`, and a page's `trend` is `null`.
+- 2026-12-23: the top 8 is also published by a process's first run, and again by the next run after a publish that failed, whether or not the order changed (R7).
 
 ### 3.12 Favourites (BAR-36)
 
@@ -308,6 +312,7 @@ The design's plans table (design §4, lines 111-123), as this spec reads it:
 
 - A limit is decided per route by the token's entitlements as the bearer guard read them, which the guard verified and `SignedIn` hands over (`crates/kernel/src/auth.rs:62`), judged with `Entitlements::allows` (`crates/kernel/src/entitlements.rs:103`) at the use case's clock. No route reads the database to decide a plan (ADR-0010).
 - A route that cuts the list answers 200 with `more: true` and never names the plan; the app words the upsell. Only a request for what the plan lacks, a bar range, a news cursor or a series' cursor, answers 403 `PLAN_REQUIRED` (`crates/kernel/src/access.rs:68`), which those three routes list among their codes, since their access names no feature: Lite reaches the route.
+- 2026-12-23: two limits this section did not say. The `trend` of an instrument's page follows the list's: on Lite it is `null` for one ranked past the 8 first ([BAR-38 plan](../plans/BAR-38-trends.md) R13). And `GET /api/v1/news` with `instrumentId` gives Lite the 8 newest headlines of that instrument, with `more`, as BAR-37 built it.
 
 ### 3.18 Permissions
 

@@ -10,7 +10,7 @@ use barras_adapter_jobs::{Job, JobError, Schedule};
 use barras_kernel::Clock;
 use barras_markets::application::{KeepBars, ListSourcedInstruments, PruneBars};
 use barras_markets::domain::bar_interval::BarInterval;
-use barras_markets::ports::{BarStore, InstrumentStore, MarketSource};
+use barras_markets::ports::{BarStore, InstrumentStore, MarketSource, TrendStore};
 use time::macros::time;
 use tokio::time::sleep;
 use tokio_util::sync::CancellationToken;
@@ -93,16 +93,25 @@ impl Job for KeepMarketBars {
     }
 }
 
-/// Deletes the minutes older than 30 days and the hours older than 2 years, each day at 03:30 in
-/// Bogotá. No switch turns it off, so that the bars of a source switched off grow old too.
+/// Deletes the minutes older than 30 days, the hours older than 2 years and the rankings of the
+/// trends older than 400 days, each day at 03:30 in Bogotá. No switch turns it off, so that the bars
+/// of a source switched off grow old too.
 pub struct PruneMarketBars {
     prune: PruneBars,
 }
 
 impl PruneMarketBars {
-    pub fn new(bars: Arc<dyn BarStore>, clock: Arc<dyn Clock>) -> Self {
+    pub fn new(
+        bars: Arc<dyn BarStore>,
+        trends: Arc<dyn TrendStore>,
+        clock: Arc<dyn Clock>,
+    ) -> Self {
         Self {
-            prune: PruneBars { bars, clock },
+            prune: PruneBars {
+                bars,
+                trends,
+                clock,
+            },
         }
     }
 }
@@ -124,7 +133,11 @@ impl Job for PruneMarketBars {
             .execute()
             .await
             .map_err(|error| JobError::with_source(MARKET_BARS_FAILED, error))?;
-        tracing::info!(deleted, "the bars too old to be kept were deleted");
+        tracing::info!(
+            deleted = deleted.bars,
+            trends = deleted.trends,
+            "the bars too old to be kept were deleted"
+        );
         Ok(())
     }
 }
@@ -135,7 +148,9 @@ mod tests {
     use barras_kernel::FixedClock;
     use barras_markets::domain::instrument::Instrument;
     use barras_markets::domain::instrument_class::InstrumentClass::Crypto;
-    use barras_markets::testing::{FakeBars, FakeInstruments, FakePair, FakeSource, sample};
+    use barras_markets::testing::{
+        FakeBars, FakeInstruments, FakeMarkets, FakePair, FakeSource, sample,
+    };
     use time::OffsetDateTime;
     use time::macros::datetime;
     use tokio::time::Instant;
@@ -224,7 +239,11 @@ mod tests {
     fn the_bars_are_kept_every_hour_and_pruned_each_day_at_half_past_3_with_the_standard_policy() {
         let held = held();
         let keep = held.job(FakeSource::default());
-        let prune = PruneMarketBars::new(held.bars.clone(), Arc::new(FixedClock::new(NOW)));
+        let prune = PruneMarketBars::new(
+            held.bars.clone(),
+            Arc::new(FakeMarkets::default()),
+            Arc::new(FixedClock::new(NOW)),
+        );
 
         let jobs: [&dyn Job; 2] = [&keep, &prune];
         assert_eq!(
@@ -288,7 +307,11 @@ mod tests {
     async fn a_store_that_is_down_fails_either_job() {
         let held = held();
         held.bars.outage.set(true);
-        let prune = PruneMarketBars::new(held.bars.clone(), Arc::new(FixedClock::new(NOW)));
+        let prune = PruneMarketBars::new(
+            held.bars.clone(),
+            Arc::new(FakeMarkets::default()),
+            Arc::new(FixedClock::new(NOW)),
+        );
 
         for job in [&held.job(FakeSource::default()) as &dyn Job, &prune] {
             let error = job.run(CancellationToken::new()).await.unwrap_err();

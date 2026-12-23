@@ -1,5 +1,5 @@
-//! `MarketStore` on `barras.instruments`, `barras.quotes_latest` and `barras.market_bars`. Each
-//! method is one statement on the read pool. The two that read sparklines choose their instruments
+//! `MarketStore` on `barras.instruments`, `barras.quotes_latest`, `barras.market_bars` and, for an
+//! instrument's page, `barras.trends`. Each method is one statement on the read pool. The two that read sparklines choose their instruments
 //! first, in a subquery with the limit, so that the bars are read of those alone: 24 rows of each,
 //! backwards through the bars' key.
 
@@ -13,6 +13,7 @@ use barras_markets::domain::instrument_class::InstrumentClass;
 use barras_markets::domain::market_listing::{MarketListing, QuotedInstrument, SPARKLINE_CLOSES};
 use barras_markets::domain::market_number::{MarketNumberError, MarketPrice};
 use barras_markets::domain::market_quote::MarketQuote;
+use barras_markets::domain::trend::TrendingInstrument;
 use barras_markets::ports::MarketStore;
 use rust_decimal::Decimal;
 use sqlx::PgPool;
@@ -21,6 +22,7 @@ use uuid::Uuid;
 
 use super::instrument_repository::InstrumentRow;
 use super::quote_repository::QuoteRow;
+use super::trend_repository::TrendRow;
 use super::{StoreError, database};
 use crate::Pools;
 
@@ -150,10 +152,11 @@ impl MarketStore for MarketsMarketRepository {
         listings(rows)
     }
 
-    async fn one(&self, id: InstrumentId) -> Result<Option<QuotedInstrument>, MarketsError> {
-        // No closes: the page of an instrument has its chart in place of a sparkline.
+    async fn one(&self, id: InstrumentId) -> Result<Option<TrendingInstrument>, MarketsError> {
+        // No closes: the page of an instrument has its chart in place of a sparkline. A delisted
+        // instrument has no trend, though the last ranking may still hold it.
         let row = sqlx::query_as!(
-            MarketRow,
+            TrendRow,
             r#"SELECT instrument.id, instrument.symbol, instrument.name, instrument.class,
                       instrument.currency, instrument.onboarding_code,
                       instrument.delisted_at, instrument.source,
@@ -161,17 +164,26 @@ impl MarketStore for MarketsMarketRepository {
                       quote.high_24h AS "high_24h?", quote.low_24h AS "low_24h?",
                       quote.volume_24h AS "volume_24h?",
                       quote.quote_volume_24h AS "quote_volume_24h?", quote.at AS "at?",
-                      '{}'::numeric[] AS "closes!: Vec<Decimal>"
+                      '{}'::numeric[] AS "closes!: Vec<Decimal>",
+                      trend.rank AS "rank?", trend.score AS "score?",
+                      trend.reasons AS "reasons?", trend.computed_at AS "computed_at?"
                FROM barras.instruments AS instrument
                LEFT JOIN barras.quotes_latest AS quote ON quote.instrument_id = instrument.id
+               LEFT JOIN barras.trends AS trend
+                    ON trend.instrument_id = instrument.id AND instrument.delisted_at IS NULL
                WHERE instrument.id = $1"#,
             id.as_uuid(),
         )
         .fetch_optional(&self.read)
         .await
         .map_err(database)?;
-        let listing = row.map(MarketListing::try_from).transpose()?;
-        Ok(listing.map(|listing| listing.market))
+        let Some((listing, trend)) = row.map(TrendRow::read).transpose()? else {
+            return Ok(None);
+        };
+        Ok(Some(TrendingInstrument {
+            market: listing.market,
+            trend,
+        }))
     }
 }
 

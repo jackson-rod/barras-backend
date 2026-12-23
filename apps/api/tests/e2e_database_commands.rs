@@ -253,7 +253,8 @@ async fn reset_rebuilds_the_database_with_only_the_migrations_and_the_seeds() {
          barras.notification_preferences,barras.passkeys,barras.permissions,barras.quotes_latest,\
          barras.refresh_tokens,barras.retained_consents,\
          barras.role_permissions,barras.roles,\
-         barras.sessions,barras.user_consents,barras.user_identities,barras.user_settings,\
+         barras.sessions,barras.trend_history,barras.trends,barras.user_consents,\
+         barras.user_identities,barras.user_settings,\
          barras.users,public._sqlx_migrations"
     );
     assert_eq!(container.psql("SELECT count(*) FROM barras.demo"), "2");

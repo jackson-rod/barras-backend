@@ -623,6 +623,7 @@ dependencies = [
  "barras-news",
  "barras-settings",
  "barras-testkit",
+ "criterion",
  "serde_json",
  "time",
  "tokio",

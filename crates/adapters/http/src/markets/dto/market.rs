@@ -10,6 +10,7 @@ use serde::Serialize;
 use utoipa::ToSchema;
 
 use super::Instrument;
+use super::trend::InstrumentTrend;
 use crate::timestamp::Timestamp;
 
 /// An instrument's quote: its last price and its figures over the last 24 hours. Every number is a
@@ -49,16 +50,16 @@ pub(crate) struct MarketQuote {
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Market {
-    instrument: Instrument,
+    pub(super) instrument: Instrument,
     /// When the instrument left the catalog's lists; `null` while it is listed.
     #[schema(value_type = Option<String>, format = DateTime)]
     delisted_at: Option<Timestamp>,
     /// Its latest quote, however old: `at` says when it was given. `null` when it has none.
-    quote: Option<MarketQuote>,
+    pub(super) quote: Option<MarketQuote>,
     /// The closes of its last 24 hourly bars, the oldest first, in the instrument's currency, each
     /// a decimal string: fewer when fewer exist, and the last of the hour under way.
     #[schema(max_items = 24)]
-    sparkline: Vec<String>,
+    pub(super) sparkline: Vec<String>,
 }
 
 /// A page of Mercados, by name.
@@ -96,6 +97,10 @@ pub(crate) struct MarketPage {
     delisted_at: Option<Timestamp>,
     /// Its latest quote, however old: `at` says when it was given. `null` when it has none.
     quote: Option<MarketQuote>,
+    /// Its place in the trends; `null` when it was not ranked in the last 24 hours, as one without a
+    /// quote of them, was delisted, or is ranked past the 8 first and the plan lacks
+    /// `ALL_SUGGESTIONS`.
+    trend: Option<InstrumentTrend>,
     /// Whether the person starred it.
     favorite: bool,
     /// Its newest headlines, the newest first, 3 at most; often none.
@@ -204,6 +209,7 @@ impl From<GetMarketOutput> for MarketPage {
                 .market
                 .quote
                 .map(|quote| MarketQuote::of(&quote, currency)),
+            trend: page.trend.map(Into::into),
             favorite: page.favorite,
             headlines: page.headlines.into_iter().map(Into::into).collect(),
             sources: page.attributions.into_iter().map(Into::into).collect(),

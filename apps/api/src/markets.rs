@@ -1,24 +1,25 @@
 //! Markets' ports as `barras-api` wires them (BAR-33 plan S5): Postgres keeps the catalog of
-//! instruments, read on the read pool, and with it the prices `barras-ingest` writes, and, on the
-//! primary, each person's favourites. Whom those prices are
-//! owed to comes from the provider that brings them (BAR-36 plan, task 1). An instrument's headlines
-//! are news' (BAR-37 plan R7).
+//! instruments, read on the read pool, and with it the prices and the trends `barras-ingest` writes,
+//! and, on the primary, each person's favourites. Whom those prices are owed to comes from the
+//! provider that brings them (BAR-36 plan, task 1). An instrument's headlines are news' (BAR-37
+//! plan R7).
 
 use std::error::Error;
 use std::fmt;
+use std::ops::Range;
 use std::sync::Arc;
 
 use async_trait::async_trait;
 use barras_adapter_http::MarketsUseCases;
 use barras_adapter_postgres::{
     MarketsBarRepository, MarketsFavoriteRepository, MarketsInstrumentRepository,
-    MarketsMarketRepository, MarketsQuoteRepository, Pools,
+    MarketsMarketRepository, MarketsQuoteRepository, MarketsTrendRepository, Pools,
 };
 use barras_adapter_providers::BITSTAMP_ATTRIBUTION;
 use barras_kernel::{Clock, InstrumentId, Page, PageLimit, SystemClock, UserId};
 use barras_markets::application::{
     GetBars, GetInstrument, GetMarket, GetPrices, ListFavorites, ListInstruments, ListMarkets,
-    ListPopular, StarInstrument, UnstarInstrument,
+    ListPopular, ListTrends, StarInstrument, UnstarInstrument,
 };
 use barras_markets::domain::alias::InstrumentAlias;
 use barras_markets::domain::bar::{BarSeries, InstrumentBar, InstrumentClose};
@@ -26,13 +27,14 @@ use barras_markets::domain::bar_interval::BarInterval;
 use barras_markets::domain::errors::MarketsError;
 use barras_markets::domain::instrument::{Instrument, InstrumentFilter, SourcedInstrument};
 use barras_markets::domain::market_headline::MarketHeadline;
-use barras_markets::domain::market_listing::{
-    Attribution, MarketListing, QuotedInstrument, SourceAttributions,
-};
+use barras_markets::domain::market_listing::{Attribution, MarketListing, SourceAttributions};
 use barras_markets::domain::market_quote::{InstrumentPrices, MarketQuote};
+use barras_markets::domain::trend::{
+    TrendActivity, TrendListing, TrendRanking, TrendingInstrument,
+};
 use barras_markets::ports::{
     BarStore, FavoriteStore, InstrumentStore, LatestHeadlines, MarketStore, QuoteStore,
-    StoredCoverage,
+    StoredCoverage, TrendStore,
 };
 use time::{Date, OffsetDateTime};
 
@@ -48,21 +50,23 @@ pub struct MarketsPorts {
     markets: Arc<dyn MarketStore>,
     bars: Arc<dyn BarStore>,
     quotes: Arc<dyn QuoteStore>,
+    trends: Arc<dyn TrendStore>,
     favorites: Arc<dyn FavoriteStore>,
     headlines: Arc<dyn LatestHeadlines>,
     clock: Arc<dyn Clock>,
 }
 
 impl MarketsPorts {
-    /// The catalog and its prices on the read pool of `pools`, the favourites on its primary, and
-    /// the headlines those of `news`, at the time `clock` gives: identity's own, in the binary.
-    /// Nothing connects until one is used.
+    /// The catalog, its prices and the trends on the read pool of `pools`, the favourites on its
+    /// primary, and the headlines those of `news`, at the time `clock` gives: identity's own, in
+    /// the binary. Nothing connects until one is used.
     pub fn wire(pools: &Pools, clock: Arc<dyn Clock>, news: &NewsPorts) -> Self {
         Self {
             instruments: Arc::new(MarketsInstrumentRepository::new(pools)),
             markets: Arc::new(MarketsMarketRepository::new(pools)),
             bars: Arc::new(MarketsBarRepository::new(pools)),
             quotes: Arc::new(MarketsQuoteRepository::new(pools)),
+            trends: Arc::new(MarketsTrendRepository::new(pools)),
             favorites: Arc::new(MarketsFavoriteRepository::new(pools)),
             headlines: Arc::new(NewestHeadlines(news.list_headlines())),
             clock,
@@ -77,6 +81,7 @@ impl MarketsPorts {
             markets: Arc::new(Unwired),
             bars: Arc::new(Unwired),
             quotes: Arc::new(Unwired),
+            trends: Arc::new(Unwired),
             favorites: Arc::new(Unwired),
             headlines: Arc::new(Unwired),
             clock: Arc::new(SystemClock),
@@ -98,11 +103,17 @@ impl MarketsPorts {
                 markets: Arc::clone(&self.markets),
                 clock: Arc::clone(&self.clock),
             },
+            list_trends: ListTrends {
+                trends: Arc::clone(&self.trends),
+                attributions: attributions(),
+                clock: Arc::clone(&self.clock),
+            },
             get_market: GetMarket {
                 markets: Arc::clone(&self.markets),
                 favorites: Arc::clone(&self.favorites),
                 headlines: Arc::clone(&self.headlines),
                 attributions: attributions(),
+                clock: Arc::clone(&self.clock),
             },
             get_bars: GetBars {
                 bars: Arc::clone(&self.bars),
@@ -209,7 +220,30 @@ impl MarketStore for Unwired {
         Err(unavailable())
     }
 
-    async fn one(&self, _id: InstrumentId) -> Result<Option<QuotedInstrument>, MarketsError> {
+    async fn one(&self, _id: InstrumentId) -> Result<Option<TrendingInstrument>, MarketsError> {
+        Err(unavailable())
+    }
+}
+
+#[async_trait]
+impl TrendStore for Unwired {
+    async fn activity(
+        &self,
+        _quoted_after: OffsetDateTime,
+        _days: Range<OffsetDateTime>,
+    ) -> Result<Vec<TrendActivity>, MarketsError> {
+        Err(unavailable())
+    }
+
+    async fn replace(&self, _ranking: &TrendRanking) -> Result<Vec<InstrumentId>, MarketsError> {
+        Err(unavailable())
+    }
+
+    async fn list(&self, _limit: u32) -> Result<Vec<TrendListing>, MarketsError> {
+        Err(unavailable())
+    }
+
+    async fn prune_history(&self, _before: OffsetDateTime) -> Result<u64, MarketsError> {
         Err(unavailable())
     }
 }
@@ -341,7 +375,8 @@ mod tests {
         let markets = use_cases.list_markets.execute(every).await;
         let popular = use_cases.list_popular.execute().await;
         let (user, instrument) = (UserId::generate(), InstrumentId::generate());
-        let market = use_cases.get_market.execute(user, instrument).await;
+        let (get_market, lite) = (&use_cases.get_market, Entitlements::lite());
+        let market = get_market.execute(user, instrument, lite).await;
         let favorites = use_cases.list_favorites.execute(user).await;
         let starred = use_cases.star_instrument.execute(user, instrument).await;
         let unstarred = use_cases.unstar_instrument.execute(user, instrument).await;
@@ -368,6 +403,17 @@ mod tests {
             Unwired.instruments().await,
         );
 
+        let trends = use_cases.list_trends.execute(Entitlements::lite()).await;
+        let ranking = TrendRanking {
+            computed_at: now,
+            items: Vec::new(),
+        };
+        let (activity, replaced, forgotten) = (
+            Unwired.activity(now, now..now).await,
+            Unwired.replace(&ranking).await,
+            Unwired.prune_history(now).await,
+        );
+
         let quoted = QuoteStore::save(&Unwired, &[]).await;
         let prices = GetPricesInput {
             instruments: Vec::new(),
@@ -375,6 +421,10 @@ mod tests {
         };
         let prices = MarketsPorts::offline().get_prices().execute(prices).await;
 
+        assert_eq!(trends.unwrap_err().code(), MarketsError::UNAVAILABLE);
+        assert_eq!(activity.unwrap_err().code(), MarketsError::UNAVAILABLE);
+        assert_eq!(replaced.unwrap_err().code(), MarketsError::UNAVAILABLE);
+        assert_eq!(forgotten.unwrap_err().code(), MarketsError::UNAVAILABLE);
         assert_eq!(quoted.unwrap_err().code(), MarketsError::UNAVAILABLE);
         assert_eq!(prices.unwrap_err().code(), MarketsError::UNAVAILABLE);
         assert_eq!(bars.unwrap_err().code(), MarketsError::UNAVAILABLE);

@@ -5,7 +5,8 @@
 //! permission it needs. And those of Mercados (BAR-32 spec §3.7, §3.8): each instrument with its quote
 //! and its sparkline, the most traded, an instrument's page,
 //! and its chart, whose largest answer stays under 64 KB compressed. And the person's favourites
-//! (§3.12): starred, listed and removed, each person's their own.
+//! (§3.12): starred, listed and removed, each person's their own. And the trends (§3.11): the same
+//! list for everyone, whose plan decides how much of it is seen, and the trend of an instrument's page.
 
 use std::sync::Arc;
 
@@ -14,7 +15,7 @@ use barras_kernel::{
 };
 use barras_markets::application::{
     GetBars, GetInstrument, GetMarket, ListFavorites, ListInstruments, ListMarkets, ListPopular,
-    StarInstrument, UnstarInstrument,
+    ListTrends, StarInstrument, UnstarInstrument,
 };
 use barras_markets::domain::bar::{Bar, BarFigures, InstrumentBar};
 use barras_markets::domain::bar_interval::BarInterval;
@@ -24,7 +25,8 @@ use barras_markets::domain::market_headline::MarketHeadline;
 use barras_markets::domain::market_listing::{Attribution, SourceAttributions};
 use barras_markets::domain::market_number::{MarketNumber, MarketPrice};
 use barras_markets::domain::onboarding_code::OnboardingCode;
-use barras_markets::ports::{BarStore, InstrumentStore, MarketStore, QuoteStore};
+use barras_markets::domain::trend::{RankedInstrument, TrendRanking, TrendReason};
+use barras_markets::ports::{BarStore, InstrumentStore, MarketStore, QuoteStore, TrendStore};
 use barras_markets::testing::{
     FAKE_SOURCE, FakeFavorites, FakeInstruments, FakeLatestHeadlines, FakeMarkets, sample,
     sample_bar, sample_headline, sample_quote,
@@ -60,6 +62,9 @@ const OWED: Attribution = Attribution {
     text: "Market data by Bitstamp",
     link: "https://www.bitstamp.net",
 };
+
+/// The path of the trends.
+const TRENDS: &str = "/api/v1/trends";
 
 /// The path of the person's favourites.
 const FAVORITES: &str = "/api/v1/me/favorites";
@@ -97,11 +102,17 @@ impl Fixture {
                 markets: Arc::clone(&priced),
                 clock: Arc::new(FixedClock::new(NOW)),
             },
+            list_trends: ListTrends {
+                trends: markets.clone(),
+                attributions: SourceAttributions(vec![(FAKE_SOURCE, OWED)]),
+                clock: Arc::new(FixedClock::new(NOW)),
+            },
             get_market: GetMarket {
                 markets: priced,
                 favorites: favorites.clone(),
                 headlines: headlines.clone(),
                 attributions: SourceAttributions(vec![(FAKE_SOURCE, OWED)]),
+                clock: Arc::new(FixedClock::new(NOW)),
             },
             get_bars: GetBars {
                 bars: markets.bars.clone(),
@@ -438,6 +449,7 @@ async fn an_outage_answers_markets_unavailable_on_each_route() {
         fixture.get("/api/v1/markets/popular").await,
         fixture.get(&format!("/api/v1/markets/{id}")).await,
         fixture.chart(TOKEN, &id, "?range=day").await,
+        fixture.get(TRENDS).await,
         fixture.get(FAVORITES).await,
         fixture.send("PUT", TOKEN, &favorite).await,
         fixture.send("DELETE", TOKEN, &favorite).await,
@@ -461,6 +473,7 @@ async fn each_route_answers_unauthenticated_without_a_token() {
             "GET",
             format!("/api/v1/markets/{UNKNOWN_ID}/bars?range=day"),
         ),
+        ("GET", TRENDS.to_owned()),
         ("GET", FAVORITES.to_owned()),
         ("PUT", favorite.clone()),
         ("DELETE", favorite),
@@ -558,6 +571,7 @@ fn each_route_lists_its_codes_and_documents_their_statuses() {
     );
     let popular = codes_and_statuses(document, "/api/v1/markets/popular");
     assert_eq!(codes_and_statuses(document, FAVORITES), popular);
+    assert_eq!(codes_and_statuses(document, TRENDS), popular);
     let favorite = "/api/v1/me/favorites/{instrumentId}";
     assert_eq!(
         codes_and_statuses_of(document, HttpMethod::Delete, favorite),
@@ -600,7 +614,7 @@ fn a_read_needs_the_permission_to_read_markets_and_a_star_the_one_to_write_them(
             operations += 1;
         }
     }
-    assert_eq!(operations, 9);
+    assert_eq!(operations, 10);
     let instrument = &document["components"]["schemas"]["Instruments"];
     assert_eq!(
         instrument["properties"]["items"]["items"]["$ref"],
@@ -728,6 +742,7 @@ async fn an_instruments_page_says_whom_its_prices_are_owed_to_and_when_it_was_de
             "instrument": instrument_of(&bitcoin),
             "delistedAt": null,
             "quote": quote_of("88250"),
+            "trend": null,
             "favorite": false,
             "headlines": [],
             "sources": owed,
@@ -739,6 +754,7 @@ async fn an_instruments_page_says_whom_its_prices_are_owed_to_and_when_it_was_de
             "instrument": instrument_of(&gone),
             "delistedAt": "1970-01-01T00:00:00.000Z",
             "quote": null,
+            "trend": null,
             "favorite": false,
             "headlines": [],
             "sources": owed,
@@ -1002,4 +1018,134 @@ async fn a_whole_day_of_the_busiest_instrument_stays_under_64_kb_compressed() {
     println!("a day of minutes is {compressed} bytes in gzip");
     // Over 30 KB, so that the numbers are not ones that compress to nothing.
     assert!((30_000..=64 * 1024).contains(&compressed), "{compressed}");
+}
+
+/// Ranks the instruments in the order given, each at 50, for `reasons`, at `NOW`.
+async fn rank(fixture: &Fixture, instruments: &[Instrument], reasons: &[TrendReason]) {
+    let items = instruments.iter().zip(1..);
+    let items = items.map(|(one, rank)| RankedInstrument {
+        instrument: one.id,
+        symbol: one.symbol.clone(),
+        rank,
+        score: 50,
+        reasons: reasons.to_vec(),
+    });
+    let ranking = TrendRanking {
+        computed_at: NOW,
+        items: items.collect(),
+    };
+    fixture.markets.replace(&ranking).await.unwrap();
+}
+
+#[tokio::test]
+async fn a_trend_answers_its_listing_its_place_and_its_reasons_in_the_list_and_on_the_page() {
+    let bitcoin = bitcoin();
+    let fixture = Fixture::with(FakeInstruments::with([bitcoin.clone()]));
+    let quote = sample_quote(bitcoin.id, 88_250, NOW);
+    fixture.markets.quotes.save(&[quote]).await.unwrap();
+    let hour = InstrumentBar {
+        instrument: bitcoin.id,
+        bar: sample_bar(BarInterval::Hour, NOW),
+    };
+    fixture.markets.bars.save(&[hour]).await.unwrap();
+    rank(&fixture, std::slice::from_ref(&bitcoin), &TrendReason::ALL).await;
+
+    let list = fixture.get(TRENDS).await.json();
+    let page = format!("/api/v1/markets/{}", bitcoin.id);
+    let page = fixture.get(&page).await.json();
+
+    let reasons = ["PRICE_UP", "PRICE_DOWN", "VOLUME_SURGE", "IN_THE_NEWS"];
+    assert_eq!(
+        list["data"],
+        json!({
+            "items": [{
+                "instrument": instrument_of(&bitcoin),
+                "quote": quote_of("88250"),
+                "sparkline": ["18"],
+                "rank": 1,
+                "score": 50,
+                "reasons": reasons,
+            }],
+            "more": false,
+            "computedAt": "2026-12-21T17:00:00.000Z",
+            "disclaimer": "INFORMATIONAL_ONLY",
+            "sources": [{
+                "source": "Bitstamp",
+                "text": "Market data by Bitstamp",
+                "link": "https://www.bitstamp.net",
+            }],
+        })
+    );
+    assert_eq!(
+        page["data"]["trend"],
+        json!({
+            "rank": 1,
+            "score": 50,
+            "reasons": reasons,
+            "computedAt": "2026-12-21T17:00:00.000Z",
+        })
+    );
+}
+
+#[tokio::test]
+async fn without_a_ranking_the_trends_are_empty_with_their_disclaimer_and_no_time() {
+    let fixture = Fixture::with(FakeInstruments::with([bitcoin()]));
+
+    let list = fixture.get(TRENDS).await.json();
+
+    assert_eq!(
+        list["data"],
+        json!({
+            "items": [],
+            "more": false,
+            "computedAt": null,
+            "disclaimer": "INFORMATIONAL_ONLY",
+            "sources": [],
+        })
+    );
+}
+
+#[tokio::test]
+async fn lite_sees_the_8_first_trends_and_pro_50_each_told_whether_others_follow() {
+    let coin = |index| sample(&format!("C{index}"), "Coin", InstrumentClass::Crypto);
+    let coins: Vec<Instrument> = (0..51).map(coin).collect();
+    let fixture = Fixture::with(FakeInstruments::with(coins.clone()));
+
+    for (ranked, token, seen, more) in [
+        (8, TOKEN, 8, false),
+        (9, TOKEN, 8, true),
+        (9, PRO_TOKEN, 9, false),
+        (50, PRO_TOKEN, 50, false),
+        (51, PRO_TOKEN, 50, true),
+    ] {
+        rank(&fixture, &coins[..ranked], &[]).await;
+
+        let list = fixture.send("GET", token, TRENDS).await.json();
+
+        let items = list["data"]["items"].as_array().unwrap();
+        let ranks: Vec<_> = items
+            .iter()
+            .filter_map(|one| one["rank"].as_u64())
+            .collect();
+        assert_eq!(ranks, (1..=seen).collect::<Vec<_>>(), "{ranked}");
+        assert_eq!(list["data"]["more"], more, "{ranked}");
+    }
+}
+
+#[tokio::test]
+async fn an_instrument_ranked_ninth_shows_its_trend_on_its_page_to_pro_alone() {
+    let coin = |index| sample(&format!("C{index}"), "Coin", InstrumentClass::Crypto);
+    let coins: Vec<Instrument> = (0..9).map(coin).collect();
+    let fixture = Fixture::with(FakeInstruments::with(coins.clone()));
+    rank(&fixture, &coins, &[]).await;
+
+    for (place, token, seen) in [
+        (8, TOKEN, json!(8)),
+        (9, TOKEN, json!(null)),
+        (9, PRO_TOKEN, json!(9)),
+    ] {
+        let page = format!("/api/v1/markets/{}", coins[place - 1].id);
+        let page = fixture.send("GET", token, &page).await.json();
+        assert_eq!(page["data"]["trend"]["rank"], seen, "{place}");
+    }
 }

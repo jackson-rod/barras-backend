@@ -1,6 +1,6 @@
 //! The routes of markets: the catalog of instruments, its list and each instrument (BAR-33 plan
 //! R5, R6, R11, S5, S9); and Mercados, the same with their prices (BAR-32 spec §3.8),
-//! and the person's favourites (§3.12).
+//! the person's favourites (§3.12), and the trends (§3.11).
 
 use std::sync::Arc;
 
@@ -8,14 +8,14 @@ use axum::extract::State;
 use barras_kernel::{InstrumentId, PageLimit, Permission};
 use barras_markets::application::{
     GetBars, GetBarsInput, GetInstrument, GetMarket, ListFavorites, ListInstruments, ListMarkets,
-    ListPopular, StarInstrument, UnstarInstrument,
+    ListPopular, ListTrends, StarInstrument, UnstarInstrument,
 };
 use barras_markets::domain::errors::MarketsError as E;
 use utoipa_axum::routes;
 
 use super::dto::{
     BarsQuery, Favorites, Instrument, InstrumentPage, Instruments, MarketBars, MarketPage, Markets,
-    PopularMarkets,
+    PopularMarkets, Trends,
 };
 use crate::auth::SignedIn as Bearer;
 use crate::envelope::{ApiResult, ApiSuccess, ErrorEnvelope, NoData, SuccessEnvelope};
@@ -29,6 +29,7 @@ pub struct MarketsUseCases {
     pub get_instrument: GetInstrument,
     pub list_markets: ListMarkets,
     pub list_popular: ListPopular,
+    pub list_trends: ListTrends,
     pub get_market: GetMarket,
     pub get_bars: GetBars,
     pub list_favorites: ListFavorites,
@@ -59,6 +60,7 @@ pub fn markets_routes(use_cases: MarketsUseCases) -> ApiRouter {
             &[ApiError::VALIDATION_FAILED, E::UNAVAILABLE],
         )
         .route(routes!(list_popular), read(), &[E::UNAVAILABLE])
+        .route(routes!(list_trends), read(), &[E::UNAVAILABLE])
         .route(
             routes!(get_market),
             read(),
@@ -205,10 +207,36 @@ async fn list_popular(State(use_cases): UseCases, _: Bearer) -> ApiResult<Popula
     Ok(ApiSuccess::ok("Popular markets read", popular.into()))
 }
 
+/// The trends.
+///
+/// The instruments ranked by how much is happening to them over 24 hours, by their move, their
+/// volume and their news, every minute. The list is the same for everyone and informative only:
+/// `disclaimer` says so on every answer. Every plan sees the 8 first, and one with the feature
+/// `ALL_SUGGESTIONS` 50 at most, so with no cursor; `more` says whether others are ranked. A ranking 24 hours
+/// old or older is not shown: the list is empty.
+#[utoipa::path(
+    get,
+    path = "/trends",
+    tag = "markets",
+    responses(
+        (status = 200, description = "The trends", body = SuccessEnvelope<Trends>),
+        (status = 503, description = "`MARKETS_UNAVAILABLE`: try again later", body = ErrorEnvelope),
+    ),
+)]
+async fn list_trends(State(use_cases): UseCases, Bearer(principal): Bearer) -> ApiResult<Trends> {
+    let trends = use_cases
+        .list_trends
+        .execute(principal.entitlements)
+        .await?;
+    Ok(ApiSuccess::ok("Trends read", trends.into()))
+}
+
 /// An instrument's page.
 ///
-/// The instrument, its latest quote and its 3 newest headlines, with whom they are owed to, and
-/// whether the person starred it. A delisted instrument keeps its page, with `delistedAt`.
+/// The instrument, its latest quote, its place in the trends and its 3 newest headlines, with whom
+/// they are owed to, and whether the person starred it. A delisted instrument keeps its page, with
+/// `delistedAt`. `trend` is `null` when the instrument is not ranked, or is ranked past what the
+/// plan shows of the trends: the 8 first, and with the feature `ALL_SUGGESTIONS` every one.
 #[utoipa::path(
     get,
     path = "/markets/{instrumentId}",
@@ -227,7 +255,11 @@ async fn get_market(
 ) -> ApiResult<MarketPage> {
     let market = use_cases
         .get_market
-        .execute(principal.user_id, InstrumentId::from_uuid(id))
+        .execute(
+            principal.user_id,
+            InstrumentId::from_uuid(id),
+            principal.entitlements,
+        )
         .await?;
     Ok(ApiSuccess::ok("Market read", market.into()))
 }

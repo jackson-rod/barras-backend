@@ -66,6 +66,8 @@ barras-markets = { workspace = true, features = ["testing"] }
 # News' fakes and samples; `testing` is on only here.
 barras-news = { workspace = true, features = ["testing"] }
 barras-testkit.workspace = true
+# The benchmark of the trends' ranking.
+criterion.workspace = true
 # The runtime a process test runs `fetch` on, the tests that start a container on theirs, the
 # channels a test's job reports on, and the limits a test waits within; `test-util` pauses the
 # clock, so that the feed's waits are tested without waiting.
@@ -74,6 +76,10 @@ tokio = { workspace = true, features = ["macros", "rt", "sync", "test-util", "ti
 tracing-subscriber = { workspace = true, features = ["fmt", "json"] }
 # The base URL of the recorded source the sample provider reads.
 url.workspace = true
+
+[[bench]]
+name = "trend_scores"
+harness = false
 
 [lints]
 workspace = true
