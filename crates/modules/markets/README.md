@@ -122,7 +122,8 @@ answers what was left out, for its caller to log by its code.
   from the mending alone, in order, since its last bar may be partial. A page that fails ends its
   interval for the run, never skipped, so a run cut anywhere leaves what the next one goes on from.
 - `PruneBars`: deletes the bars too old to be kept, a delisted instrument's too, then the hours of the
-  trends past 400 days, and answers how many of each there were.
+  trends past 400 days, and answers how many of each there were. A failure of either stops not the
+  other, and the run then fails.
 - `ScoreTrends`: a run of the trends. It ranks every listed instrument quoted in the last 24 hours, by its
   move, its volume and its news of 24 hours, keeps the ranking in place of the last one, and
   publishes the top 8 when the instruments there, or their order, changed, on its first run, and while

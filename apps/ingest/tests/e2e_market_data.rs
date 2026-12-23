@@ -21,8 +21,8 @@ use barras_adapter_http::bind;
 use barras_adapter_http::testing::fetch;
 use barras_adapter_jobs::{Feed, Job, JobError};
 use barras_adapter_postgres::{
-    DatabaseUrl, MarketsBarRepository, MarketsInstrumentRepository, MarketsQuoteRepository,
-    MarketsTrendRepository, Pools, migrate,
+    BankRateRepository, DatabaseUrl, MarketsBarRepository, MarketsInstrumentRepository,
+    MarketsQuoteRepository, MarketsTrendRepository, Pools, migrate,
 };
 use barras_adapter_providers::{
     BitstampRest, BitstampStream, ClientSettings, ProviderMetrics, SourceUrl, StreamSettings,
@@ -579,6 +579,12 @@ async fn prune_market_bars_deletes_the_minutes_past_30_days_and_the_hours_past_2
                       ('1h', '2024-12-10 15:00:00+00'), ('1h', '2025-01-10 15:00:00+00'), \
                       ('1d', '2020-01-01 05:00:00+00')) AS bars (interval, starts_at)"
     ));
+    container.psql(
+        "INSERT INTO barras.bank_rates \
+             (institution, product, min_days, max_days, cut_date, rate) \
+         VALUES ('nu', 'savings', 0, NULL, '2025-11-10', 8), \
+                ('nu', 'savings', 0, NULL, '2025-12-10', 8)",
+    );
     container.psql(&format!(
         "INSERT INTO barras.trend_history (instrument_id, hour, score, rank) \
          VALUES ('{BITCOIN}', '2025-11-10 15:00:00+00', 50, 1), \
@@ -587,6 +593,7 @@ async fn prune_market_bars_deletes_the_minutes_past_30_days_and_the_hours_past_2
     let job = PruneMarketBars::new(
         Arc::new(MarketsBarRepository::new(&pools)),
         Arc::new(MarketsTrendRepository::new(&pools)),
+        Arc::new(BankRateRepository::new(&pools)),
         Arc::new(FixedClock::new(NOW)),
     );
 
@@ -607,4 +614,6 @@ async fn prune_market_bars_deletes_the_minutes_past_30_days_and_the_hours_past_2
     assert_eq!(line["fields"]["trends"], 1);
     let hours = "SELECT (hour AT TIME ZONE 'UTC')::date FROM barras.trend_history";
     assert_eq!(container.psql(hours), "2025-12-10");
+    let cuts = "SELECT cut_date FROM barras.bank_rates";
+    assert_eq!(container.psql(cuts), "2025-12-10");
 }

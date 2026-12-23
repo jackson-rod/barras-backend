@@ -9,10 +9,12 @@
 //! accounts, `purge_accounts` (BAR-112 plan S6), the one that deletes the push tokens of the
 //! sessions ended, `prune_device_tokens` (BAR-31 plan S10), and those of the bars, `market_bars` and
 //! `prune_market_bars`, the one of the trends, `trend_scores` (BAR-38 plan, task 4), the one of the
-//! headlines, `news_el_espectador` (BAR-37 plan, task 5), and the feed of the live quotes,
+//! headlines, `news_el_espectador` (BAR-37 plan, task 5), those of the official figures,
+//! `indicators_oecd`, and of the banks' rates, `bank_rates` (BAR-39 plan, task 4), and the feed of the live quotes,
 //! `bitstamp_market` (BAR-34 plan R14), are those [`run`] hands in through [`Dependencies`], as a
 //! test hands in its own. The feed and `market_bars` run only while
-//! `INGEST_SOURCES` names `bitstamp`, and `news_el_espectador` while it names `el_espectador`.
+//! `INGEST_SOURCES` names `bitstamp`, `news_el_espectador` while it names `el_espectador`, and
+//! `indicators_oecd` while it names `oecd`.
 
 // Taken for its features, not code; named so that cargo never reports it as an unused dependency.
 use workspace_hack as _;
@@ -23,6 +25,7 @@ mod day_closes;
 mod deletion_mail;
 mod deletion_trail;
 pub mod device_tokens;
+pub mod indicators;
 pub mod market_bars;
 pub mod market_feed;
 mod market_log;
@@ -52,13 +55,14 @@ use barras_adapter_http::{
 };
 use barras_adapter_jobs::{Feed, Job, Runner, RunnerError};
 use barras_adapter_postgres::{
-    CapitalSnapshotRepository, DeviceTokenRepository, HeadlineRepository, IngestRuns,
-    MarketsBarRepository, MarketsInstrumentRepository, MarketsQuoteRepository,
-    MarketsTrendRepository, Pools, RateRepository,
+    BankRateRepository, CapitalSnapshotRepository, DeviceTokenRepository, HeadlineRepository,
+    IngestRuns, MarketsBarRepository, MarketsInstrumentRepository, MarketsQuoteRepository,
+    MarketsTrendRepository, ObservationRepository, Pools, RateRepository,
 };
 use barras_adapter_providers::{
-    BitstampRest, BitstampStream, BuildError, ClientSettings, ElEspectadorProvider,
-    ProviderMetrics, SmtpMailer, SmtpSettings, StreamSettings, UserAgent,
+    BankRatesProvider, BitstampRest, BitstampStream, BuildError, ClientSettings,
+    ElEspectadorProvider, OecdProvider, ProviderMetrics, SmtpMailer, SmtpSettings, StreamSettings,
+    UserAgent,
 };
 use barras_adapter_redis::{Valkey, ValkeyError};
 use barras_bootstrap::{LoggingError, ShutdownSignal, init_logging, install_panic_hook};
@@ -67,6 +71,7 @@ use barras_kernel::SystemClock;
 use tokio_util::sync::CancellationToken;
 
 use crate::device_tokens::PrunePushTokens;
+use crate::indicators::{BankRates, OfficialFigures};
 use crate::market_bars::{KeepMarketBars, PruneMarketBars};
 use crate::market_feed::{BitstampMarket, FeedPorts, FeedSettings};
 use crate::market_source::BitstampSource;
@@ -118,7 +123,7 @@ pub struct Dependencies {
     /// The jobs the runner runs besides the one that prunes the old runs: in the binary, those of
     /// the rates, the one of the capital snapshots, the one that warns and deletes accounts, the
     /// one that deletes the push tokens of the sessions ended, those of the bars, the one of the
-    /// trends and the one of the headlines, which [`run`] wires; a test hands in its own.
+    /// trends, the one of the headlines, and those of the official figures and of the banks' rates, which [`run`] wires; a test hands in its own.
     pub jobs: Vec<Arc<dyn Job>>,
     /// The feeds the runner keeps connected: in the binary, the one of the live quotes, unless its
     /// source is switched off.
@@ -228,8 +233,9 @@ struct Work {
 /// rates' (BAR-21 plan S9), the capital snapshots' (BAR-25 plan S6), the one that warns and
 /// deletes accounts, through the mail server of `INGEST_SMTP_URL` (BAR-112 plan S6), the one that
 /// deletes the push tokens of the sessions ended, a session judged live by identity's lifetimes
-/// (BAR-31 plan S4, S10), those of the bars, the one of the trends (BAR-38 plan, task 4) and the one
-/// of the headlines (BAR-37 plan, task 5); and its feed (BAR-34 plan R14). The providers' metrics, the sources' and the mail server's, `smtp`,
+/// (BAR-31 plan S4, S10), those of the bars, the one of the trends (BAR-38 plan, task 4), the one
+/// of the headlines (BAR-37 plan, task 5), and those of the official figures and of the banks' rates
+/// (BAR-39 plan, task 4); and its feed (BAR-34 plan R14). The providers' metrics, the sources' and the mail server's, `smtp`,
 /// are registered here, once, in the app's registry, which refuses a second registration.
 fn binary_work(
     config: &IngestConfig,
@@ -273,9 +279,22 @@ fn binary_work(
     )));
     let trends = Arc::new(MarketsTrendRepository::new(pools));
     let headlines = Arc::new(HeadlineRepository::new(pools));
+    let bank_rates = Arc::new(BankRateRepository::new(pools));
     jobs.push(Arc::new(PruneMarketBars::new(
         bars.clone(),
         trends.clone(),
+        bank_rates.clone(),
+        Arc::new(SystemClock),
+    )));
+    let dataset = BankRatesProvider::new(
+        config.bank_rates_url.get(),
+        &user_agent,
+        ClientSettings::default(),
+        &provider_metrics,
+    )?;
+    jobs.push(Arc::new(BankRates::new(
+        Arc::new(dataset),
+        bank_rates,
         Arc::new(SystemClock),
     )));
     jobs.push(Arc::new(TrendScores::new(
@@ -319,6 +338,19 @@ fn binary_work(
             Arc::new(feed),
             Arc::new(MarketsInstrumentRepository::new(pools)),
             headlines,
+            Arc::new(SystemClock),
+        )));
+    }
+    if config.sources.includes(MarketDataSource::Oecd) {
+        let oecd = OecdProvider::new(
+            config.oecd_url.get(),
+            &user_agent,
+            ClientSettings::default(),
+            &provider_metrics,
+        )?;
+        jobs.push(Arc::new(OfficialFigures::new(
+            Arc::new(oecd),
+            Arc::new(ObservationRepository::new(pools)),
             Arc::new(SystemClock),
         )));
     }

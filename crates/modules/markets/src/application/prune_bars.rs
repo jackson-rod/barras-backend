@@ -4,6 +4,7 @@
 use std::sync::Arc;
 
 use barras_kernel::Clock;
+use time::OffsetDateTime;
 
 use crate::domain::bar_interval::BarInterval;
 use crate::domain::errors::MarketsError;
@@ -12,7 +13,8 @@ use crate::ports::{BarStore, TrendStore};
 
 /// Deletes, of every instrument that has a bar, those each interval no longer keeps, then the
 /// rankings of the hours past 400 days, and answers how many of each they were. A delisted instrument's grow old too, so it asks the bars, not the catalog.
-/// It stops at the first failure: what it deleted stays deleted, and its next run goes on.
+/// A failure of either stops not the other, and is answered once both ran, the bars' first: what was
+/// deleted stays deleted, and the next run goes on.
 pub struct PruneBars {
     pub bars: Arc<dyn BarStore>,
     pub trends: Arc<dyn TrendStore>,
@@ -30,6 +32,15 @@ pub struct PruneBarsOutput {
 impl PruneBars {
     pub async fn execute(&self) -> Result<PruneBarsOutput, MarketsError> {
         let now = self.clock.now();
+        let bars = self.prune_bars(now).await;
+        let trends = self.trends.prune_history(oldest_hour_kept(now)).await;
+        Ok(PruneBarsOutput {
+            bars: bars?,
+            trends: trends?,
+        })
+    }
+
+    async fn prune_bars(&self, now: OffsetDateTime) -> Result<u64, MarketsError> {
         let mut bars = 0;
         for instrument in self.bars.instruments().await? {
             for interval in BarInterval::ALL {
@@ -38,16 +49,15 @@ impl PruneBars {
                 }
             }
         }
-        let trends = self.trends.prune_history(oldest_hour_kept(now)).await?;
-        Ok(PruneBarsOutput { bars, trends })
+        Ok(bars)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use barras_kernel::{FixedClock, InstrumentId};
+    use time::Duration;
     use time::macros::datetime;
-    use time::{Duration, OffsetDateTime};
 
     use super::*;
     use crate::application::tests::assert_code;
@@ -104,12 +114,14 @@ mod tests {
         assert_eq!(prune(&bars).execute().await.unwrap().bars, 0);
     }
 
-    #[tokio::test]
-    async fn it_deletes_the_rankings_of_the_hours_past_400_days() {
+    /// The first hour whose ranking is kept.
+    const HOUR_KEPT: OffsetDateTime = datetime!(2025-11-16 08:00 UTC);
+
+    /// A ranking of the hour kept and one of the hour before it.
+    async fn two_rankings() -> Arc<FakeMarkets> {
         let bitcoin = sample("BTC-USD", "Bitcoin", Crypto);
         let markets = FakeMarkets::of(FakeInstruments::with([bitcoin.clone()]));
-        let kept = datetime!(2025-11-16 08:00 UTC);
-        for hour in [kept - Duration::HOUR, kept] {
+        for hour in [HOUR_KEPT - Duration::HOUR, HOUR_KEPT] {
             let ranking = TrendRanking {
                 computed_at: hour + Duration::MINUTE,
                 items: vec![RankedInstrument {
@@ -122,7 +134,12 @@ mod tests {
             };
             markets.replace(&ranking).await.unwrap();
         }
-        let markets = Arc::new(markets);
+        Arc::new(markets)
+    }
+
+    #[tokio::test]
+    async fn it_deletes_the_rankings_of_the_hours_past_400_days() {
+        let markets = two_rankings().await;
         let use_case = PruneBars {
             trends: markets.clone(),
             ..prune(&Arc::default())
@@ -131,16 +148,24 @@ mod tests {
         let deleted = use_case.execute().await.unwrap();
 
         assert_eq!(deleted, PruneBarsOutput { bars: 0, trends: 1 });
-        assert_eq!(markets.trends_of_hour(kept - Duration::HOUR), None);
-        assert!(markets.trends_of_hour(kept).is_some());
+        assert_eq!(markets.trends_of_hour(HOUR_KEPT - Duration::HOUR), None);
+        assert!(markets.trends_of_hour(HOUR_KEPT).is_some());
         markets.instruments.outage.set(true);
         assert_code(use_case.execute().await, MarketsError::UNAVAILABLE);
     }
 
     #[tokio::test]
-    async fn it_is_unavailable_while_the_store_is_down() {
+    async fn bars_that_cannot_be_deleted_stop_not_the_rankings_and_fail_it() {
         let bars = Arc::new(FakeBars::default());
         bars.outage.set(true);
-        assert_code(prune(&bars).execute().await, MarketsError::UNAVAILABLE);
+        let markets = two_rankings().await;
+        let use_case = PruneBars {
+            trends: markets.clone(),
+            ..prune(&bars)
+        };
+
+        assert_code(use_case.execute().await, MarketsError::UNAVAILABLE);
+
+        assert_eq!(markets.trends_of_hour(HOUR_KEPT - Duration::HOUR), None);
     }
 }

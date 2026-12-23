@@ -55,8 +55,8 @@ the port:
 - `StoreObservations`: takes a series, reads it from its source, the last 24 months, or since January
   2010 while the store holds none, and writes the months it can read. It answers how many months were
   written, and those left out. Its caller runs it for each series, so that one that fails does not
-  stop the other. A source of which no month is kept is `INDICATORS_FAILED`, whose cause counts what
-  was left out by code.
+  stop the other: that is the job `indicators_oecd`, daily at 08:00. A source of which no month is
+  kept is `INDICATORS_FAILED`, whose cause counts what was left out by code.
 - `GetIndicators`: takes nothing, and answers each series' newest month and the calendar month
   before it, the dollar's rate in force today with its own day, and whom the figures shown are owed
   to. A figure that is missing is none, and never hides the others.
@@ -66,9 +66,11 @@ the port:
 - `StoreBankRates`: reads the cuts of the last 10 days and writes their rates, so that a run missed
   or a cut corrected is mended by the next. A rate of 0 means that nothing was taken: it is neither
   written nor told. A source of which nothing is kept is `BANK_RATES_FAILED`, as above.
+  The job `bank_rates` runs it, daily at 07:00.
 - `ListBankRates`: the latest cut of each bank for its savings and for its CDTs, each of its own day
   and at most 30 days old, in the order of the kernel's list. A bank with neither is left out.
-- `PruneBankRates`: deletes the cuts more than 400 days old, and answers how many rates they were.
+- `PruneBankRates`: deletes the cuts more than 400 days old, and answers how many rates they were. The
+  job `prune_market_bars` runs it.
 
 `testing`, behind the feature of that name, holds a fake of each port, in memory, whose stores keep
 to their ports' contracts; and `Fakes`, which builds every use case on them and a `FixedClock`. A

@@ -1,0 +1,35 @@
+{
+  "origin": "Written by hand for the job of the official figures on 2026-12-23: the answer to https://sdmx.oecd.org's inflation from December 2024, on the structure of the one captured, its November corrected to 6.7049; and the 404 of a series without data.",
+  "exchanges": [
+    {
+      "request": {
+        "method": "GET",
+        "path": "/public/rest/data/OECD.SDD.TPS,DSD_PRICES@DF_PRICES_ALL,1.0/COL.M.N.CPI.PA._T.N.GY",
+        "query": "startPeriod=2024-12&format=jsondata",
+        "headers": {
+          "accept": "application/json"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": "inflation_corrected.json"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/public/rest/data/OECD.SDD.TPS,DSD_LFS@DF_IALFS_UNE_M,1.0/COL..._Z.N._T.Y_GE15..M",
+        "query": "startPeriod=2024-12&format=jsondata",
+        "headers": {
+          "accept": "application/json"
+        }
+      },
+      "response": {
+        "status": 404
+      }
+    }
+  ]
+}

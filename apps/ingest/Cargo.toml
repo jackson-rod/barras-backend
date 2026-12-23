@@ -25,7 +25,8 @@ barras-capital.workspace = true
 # The job that warns and deletes accounts: identity's use case, its ports and its emails, and the
 # rule of an address, which `INGEST_EMAIL_FROM` follows.
 barras-identity.workspace = true
-# The use cases that store the rates, which the rates' jobs call.
+# The use cases that store the rates, the official figures and the banks' rates, which their jobs
+# call, and their ports.
 barras-indicators.workspace = true
 # The use cases of the quotes and the bars, which the feed and their jobs call, and their ports.
 barras-markets.workspace = true
@@ -59,6 +60,8 @@ barras-adapter-http = { workspace = true, features = ["testing"] }
 barras-adapter-providers = { workspace = true, features = ["testing"] }
 # Identity's fakes, on which the purge's job is tested; `testing` is on only here.
 barras-identity = { workspace = true, features = ["testing"] }
+# Indicators' fakes; `testing` is on only here.
+barras-indicators = { workspace = true, features = ["testing"] }
 # `FixedClock`, the time the rates' jobs run at in the tests; `testing` is on only here.
 barras-kernel = { workspace = true, features = ["testing"] }
 # Markets' fakes and samples; `testing` is on only here.
