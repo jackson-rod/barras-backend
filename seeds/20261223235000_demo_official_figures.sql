@@ -4,8 +4,9 @@
 -- production (ADR-0030).
 -- Every figure and every rate is invented, and round: none is DANE's, nor what a bank pays.
 -- The dates go back from the run's Bogotá day. The months end with the one before it. The cut is 11
--- days old: `bank_rates` reads the last 10, so any cut it stores is newer and shows in its place;
--- without the job, the rates show until the cut is more than 30 days old (R10).
+-- days old: `bank_rates` reads the last 10, so a cut it stores of a bank's product is newer and shows
+-- in its place. That job has no switch: beside its rates, the invented ones of a product it finds no
+-- cut of, as Scotiabank Colpatria's, show until they are more than 30 days old (R10).
 -- A series with a month kept already gets none, and neither do the banks with a rate kept already,
 -- so that `just db-seed` can run again and an invented figure never lands among those of a source.
 -- `indicators_oecd` reads the history since 2010 only for a series without months: before switching
@@ -20,7 +21,8 @@ FROM (VALUES
     ('inflation', ARRAY[
         5.5, 5.4, 5.4, 5.3, 5.2, 5.1, 5.0, 5.1, 5.2, 5.3, 5.3, 5.2,
         5.3, 5.5, 5.8, 6.1, 6.5, 6.9, 7.1, 7.2, 7.4, 7.8, 8.3, 9.0]),
-    -- It falls towards the end of each year and jumps in January, as unemployment does.
+    -- It falls through a year and jumps at the start of the next, as unemployment does each January,
+    -- though here the month of the jump depends on the run's.
     ('unemployment', ARRAY[
         8.5, 8.6, 8.8, 9.0, 9.1, 9.2, 9.1, 9.3, 9.6, 10.2, 11.5, 9.0,
         8.8, 9.0, 9.2, 9.5, 9.7, 10.0, 10.1, 10.4, 10.9, 11.4, 12.5, 9.8])
