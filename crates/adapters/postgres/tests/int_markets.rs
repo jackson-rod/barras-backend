@@ -1,17 +1,18 @@
 //! What Mercados reads in Postgres, against a real one in a container of each test's own, on the
 //! catalog the migrations list: a page of instruments with their quotes and the closes of their
 //! last 24 hours, page after page; the most traded cryptos; one instrument, delisted or not; its
-//! bars over a time; the prices capital values a holding with; the pool of every method; and every
+//! bars over a time; the aliases of the catalog; the prices capital values a holding with; the pool of every method; and every
 //! failure the one code of an outage.
 #![allow(clippy::unwrap_used, clippy::expect_used)] // an integration test: a step that fails must fail the test
 
 use std::num::NonZeroU32;
 
 use barras_adapter_postgres::{
-    DatabaseUrl, MarketsBarRepository, MarketsMarketRepository, MarketsQuoteRepository, Pools,
-    migrate,
+    DatabaseUrl, MarketsBarRepository, MarketsInstrumentRepository, MarketsMarketRepository,
+    MarketsQuoteRepository, Pools, migrate,
 };
 use barras_kernel::{AppError, Currency, InstrumentId, PageLimit};
+use barras_markets::domain::alias::InstrumentAlias;
 use barras_markets::domain::bar::{Bar, BarFigures, DayClose, InstrumentBar};
 use barras_markets::domain::bar_interval::BarInterval;
 use barras_markets::domain::instrument::InstrumentFilter;
@@ -21,7 +22,7 @@ use barras_markets::domain::market_listing::MarketListing;
 use barras_markets::domain::market_number::{MarketNumber, MarketPrice};
 use barras_markets::domain::market_quote::{InstrumentPrices, MarketQuote, PriceInForce};
 use barras_markets::domain::search_text::SearchText;
-use barras_markets::ports::{BarStore, MarketStore, QuoteStore};
+use barras_markets::ports::{BarStore, InstrumentStore, MarketStore, QuoteStore};
 use barras_testkit::{PostgresContainer, closed_port};
 use rust_decimal::Decimal;
 use sqlx::{Connection, PgConnection};
@@ -520,6 +521,44 @@ async fn an_instrument_without_bars_or_a_quote_in_force_and_no_days_still_have_t
     assert_eq!(prices_of(&stored, &[], &BASELINES).await, []);
 }
 
+// The domain's `Alias` and the table's CHECK hold one rule in two places: an alias a migration lists
+// and the domain refuses would fail every run of the news feed.
+#[tokio::test]
+async fn every_alias_of_the_migrated_catalog_reads_and_a_delisted_instrument_s_leave() {
+    let stored = Stored::start().await;
+    let url = DatabaseUrl::parse(stored.container.url()).unwrap();
+    let catalog = MarketsInstrumentRepository::new(&pools(&out_of_reach(), &url));
+    let kept: Vec<(Uuid, String)> = sqlx::query_as(
+        "SELECT instrument_id, alias FROM barras.instrument_aliases \
+         ORDER BY instrument_id, alias COLLATE \"C\"",
+    )
+    .fetch_all(&mut stored.connect().await)
+    .await
+    .unwrap();
+    let read = async || {
+        let aliases = catalog.aliases().await.unwrap();
+        let pair =
+            |one: &InstrumentAlias| (one.instrument.as_uuid(), one.alias.as_str().to_owned());
+        aliases.iter().map(pair).collect::<Vec<_>>()
+    };
+
+    assert!(
+        kept.iter()
+            .any(|(_, alias)| alias == "grupo energia de bogota")
+    );
+    assert_eq!(read().await, kept);
+
+    let bitcoin = stored.id_of("BTC-USD").await;
+    stored.delist(bitcoin).await;
+    let others: Vec<_> = kept
+        .iter()
+        .filter(|(id, _)| *id != bitcoin.as_uuid())
+        .cloned()
+        .collect();
+    assert_eq!(others.len(), kept.len() - 2, "bitcoin and btc");
+    assert_eq!(read().await, others);
+}
+
 #[tokio::test]
 async fn a_read_pool_out_of_reach_is_an_outage_for_every_method() {
     let stored = Stored::start().await;
@@ -529,12 +568,14 @@ async fn a_read_pool_out_of_reach_is_an_outage_for_every_method() {
 
     let charts = MarketsBarRepository::new(&pools(&url, &out_of_reach()));
     let quotes = MarketsQuoteRepository::new(&pools(&url, &out_of_reach()));
-    let (page, popular, one, series, prices) = tokio::join!(
+    let catalog = MarketsInstrumentRepository::new(&pools(&url, &out_of_reach()));
+    let (page, popular, one, series, prices, aliases) = tokio::join!(
         markets.page(&every, None, limit(50)),
         markets.popular(NOW, 10),
         markets.one(InstrumentId::generate()),
         charts.series(InstrumentId::generate(), BarInterval::Hour, NOW),
         quotes.prices(&[], &[], NOW),
+        catalog.aliases(),
     );
 
     let codes = [
@@ -543,6 +584,7 @@ async fn a_read_pool_out_of_reach_is_an_outage_for_every_method() {
         one.unwrap_err().code(),
         series.unwrap_err().code(),
         prices.unwrap_err().code(),
+        aliases.unwrap_err().code(),
     ];
-    assert_eq!(codes, ["MARKETS_UNAVAILABLE"; 5]);
+    assert_eq!(codes, ["MARKETS_UNAVAILABLE"; 6]);
 }

@@ -19,6 +19,7 @@ use barras_markets::application::{
     GetBars, GetInstrument, GetMarket, GetPrices, ListFavorites, ListInstruments, ListMarkets,
     ListPopular, StarInstrument, UnstarInstrument,
 };
+use barras_markets::domain::alias::InstrumentAlias;
 use barras_markets::domain::bar::{BarSeries, InstrumentBar, InstrumentClose};
 use barras_markets::domain::bar_interval::BarInterval;
 use barras_markets::domain::errors::MarketsError;
@@ -172,6 +173,10 @@ impl InstrumentStore for Unwired {
     async fn sourced(&self, _source: &str) -> Result<Vec<SourcedInstrument>, MarketsError> {
         Err(unavailable())
     }
+
+    async fn aliases(&self) -> Result<Vec<InstrumentAlias>, MarketsError> {
+        Err(unavailable())
+    }
 }
 
 #[async_trait]
@@ -314,6 +319,7 @@ mod tests {
             .await;
 
         let sourced = Unwired.sourced("bitstamp").await;
+        let aliases = Unwired.aliases().await;
         let markets = use_cases.list_markets.execute(every).await;
         let popular = use_cases.list_popular.execute().await;
         let (user, instrument) = (UserId::generate(), InstrumentId::generate());
@@ -360,6 +366,7 @@ mod tests {
         assert_eq!(barred.unwrap_err().code(), MarketsError::UNAVAILABLE);
         assert_eq!(list.unwrap_err().code(), MarketsError::UNAVAILABLE);
         assert_eq!(sourced.unwrap_err().code(), MarketsError::UNAVAILABLE);
+        assert_eq!(aliases.unwrap_err().code(), MarketsError::UNAVAILABLE);
         assert_eq!(read.unwrap_err().code(), MarketsError::UNAVAILABLE);
         assert_eq!(markets.unwrap_err().code(), MarketsError::UNAVAILABLE);
         assert_eq!(popular.unwrap_err().code(), MarketsError::UNAVAILABLE);

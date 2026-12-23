@@ -1,5 +1,6 @@
 //! The module's domain: its types, each owning its invariants, and its error.
 
+pub mod alias;
 pub mod bar;
 pub mod bar_coverage;
 pub mod bar_interval;

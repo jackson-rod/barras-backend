@@ -82,10 +82,12 @@ publisher is `MARKETS_UNAVAILABLE`, and every failure of the source `MARKET_SOUR
   already stays as it is, at the limit and delisted too.
 - `UnstarInstrument`: removes the star, if there is one.
 
-Those of the quotes and the bars (BAR-34 plan S4) are for `barras-ingest`. They log nothing: each
+Those of the quotes and the bars (BAR-34 plan S4), and `ListAliases`, are for `barras-ingest`. They log nothing: each
 answers what was left out, for its caller to log by its code.
 
 - `ListSourcedInstruments`: the listed instruments a source prices, by symbol.
+- `ListAliases`: every alias of every listed instrument, for the news feed to tag its headlines with
+  (BAR-32 spec §3.2).
 - `ReadTicker`: the entry of each instrument in the source's ticker, and the symbols of those
   missing from it, `MARKET_PAIR_MISSING`, and of those with a number refused,
   `MARKET_NUMBER_REFUSED`.
@@ -109,7 +111,7 @@ for whole.
 
 ## Ports
 
-- `InstrumentStore`: `page`, `listed` and `sourced`, each in one query, which answer listed
+- `InstrumentStore`: `page`, `listed`, `sourced` and `aliases`, each in one query, which answer listed
   instruments alone. `page` orders them by name, under Postgres's collation, then by id. Its text is found in the name
   or the symbol in any case, as a plain substring, with no accent folded. Its `after` is an
   instrument's id, listed or delisted, found before the filter: the page starts after that
@@ -117,7 +119,8 @@ for whole.
   and an id of no instrument answers an empty page. It reads one instrument past the limit, which
   `instrument::page_of` turns into the kernel's `Page`, its cursor the last instrument's id.
   `listed` answers none for an id of no instrument or of a delisted one. `sourced` answers those a
-  source prices, by symbol, each a `SourcedInstrument`.
+  source prices, by symbol, each a `SourcedInstrument`; `aliases`, every alias, by its instrument's id
+  and then by its text.
 - `QuoteStore`: `save`, the latest quotes in one step; one older than the quote kept changes
   nothing. `prices`, for each instrument asked for, its quote's price when it is of after a time,
   and its close of each day of Bogotá asked for, that of its last hourly bar of the 7 days that end with it: one query,
@@ -145,7 +148,7 @@ The fakes, in memory and able to fail, are in `src/testing.rs` and `src/testing/
 quotes and the bars, with `sample_quote` and `sample_bar`. The catalog's is `FakeInstruments`,
 which keeps listed and delisted instruments and pages them as the adapter does, by Rust's order of
 bytes where Postgres orders by its collation, so a test that pages by name gives names on which the
-two agree; with `sample`, an instrument under a new id, and `sourced`, the same as its source prices
+two agree; with `sample`, an instrument under a new id, `alias`, a name of one, and `sourced`, the same as its source prices
 it. `FakeMarkets` is
 Mercados over the fakes of the catalog, the quotes and the bars, and `FakeFavorites` each person's
 stars over it. Each has an `Outage`, `FakeMarkets` that of its catalog.
@@ -159,6 +162,8 @@ stars over it. Each has an `Outage`, `FakeMarkets` that of its catalog.
   currency, and its pair, the source's name of it, such as `btcusd`.
 - `Symbol`: 1 to 32 characters of `A-Z 0-9 . - _`, as `BTC-USD` or `PFCIBEST`, read as it is,
   neither trimmed nor put in upper case (BAR-32 spec §3.4).
+- `Alias`: 1 to 64 characters of `a-z 0-9`, words joined by one space, as `grupo exito`; and
+  `InstrumentAlias`, one with the id of the instrument it names. An alias may name two.
 - `OnboardingCode`: 1 to 32 characters of `a-z 0-9`, as `btc`. Settings holds which codes there are,
   and a CHECK of the table the same but `other` (BAR-36 plan R9).
 - `InstrumentClass`, a catalog of the kernel's `FixedCode` (ADR-0042): `crypto` and `stocks`, held
@@ -209,7 +214,7 @@ code, of a range the plan lacks; `FAVORITE_LIMIT_REACHED`, 409, of the 51st star
 `MARKETS_UNAVAILABLE`; and the source's, `MARKET_SOURCE_FAILED`, which no route returns.
 
 A domain type's constructor returns its own error, with no code, naming the rule broken and never
-the input: `Symbol`'s is `SymbolError`, `OnboardingCode`'s `OnboardingCodeError`, `SearchText`'s `SearchTextError`, a number's
+the input: `Symbol`'s is `SymbolError`, `Alias`'s `AliasError`, `OnboardingCode`'s `OnboardingCodeError`, `SearchText`'s `SearchTextError`, a number's
 `MarketNumberError`, `QuoteBook`'s `QuoteRefused`, `Bar`'s `BarError` and `BarInterval`'s `BarIntervalError`.
 
 ## Tables
@@ -222,8 +227,8 @@ is the people's, which `barras-api` alone reads and writes, on the primary:
 - `barras.instruments`: one row per instrument, delisted ones included: its symbol, name, class and
   currency; the source that prices it and its symbol there, for a crypto alone (R3); its code in
   onboarding, for the five onboarding offers; and `delisted_at` once it leaves its source.
-- `barras.instrument_aliases`: the names by which a headline may mention an instrument, which the
-  news feed's matching will read (BAR-37). Nothing here reads them yet.
+- `barras.instrument_aliases`: the names by which a headline may mention an instrument, which
+  `ListAliases` answers (BAR-37).
 - `barras.quotes_latest`: one row per instrument: its price, its change, high, low and two volumes
   over 24 hours, and the time the source gave them.
 - `barras.market_bars`: one row per instrument, interval and start: the four prices and the volume.
