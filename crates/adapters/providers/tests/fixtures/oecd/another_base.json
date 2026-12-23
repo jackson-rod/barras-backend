@@ -1,0 +1,39 @@
+{
+  "origin": "Written by hand: the request of success.json at a base of another path, asked for twice.",
+  "exchanges": [
+    {
+      "request": {
+        "method": "GET",
+        "path": "/mirror/data/OECD.SDD.TPS,DSD_PRICES@DF_PRICES_ALL,1.0/COL.M.N.CPI.PA._T.N.GY",
+        "query": "startPeriod=2010-01&format=jsondata",
+        "headers": {
+          "accept": "application/json"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": "inflation_months.json"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/mirror/data/OECD.SDD.TPS,DSD_PRICES@DF_PRICES_ALL,1.0/COL.M.N.CPI.PA._T.N.GY",
+        "query": "startPeriod=2010-01&format=jsondata",
+        "headers": {
+          "accept": "application/json"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": "inflation_months.json"
+      }
+    }
+  ]
+}

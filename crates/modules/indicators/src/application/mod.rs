@@ -24,7 +24,7 @@ pub use store_crossed_rates::{
     PAIRS_MAX_AGE, PAIRS_MAX_AHEAD, StoreCrossedRates, StoreCrossedRatesInput,
     StoreCrossedRatesOutput,
 };
-pub use store_observations::{SeriesRun, StoreObservations, StoredMonths};
+pub use store_observations::{StoreObservations, StoredMonths};
 pub use store_trm::{StoreTrm, StoreTrmInput, StoreTrmOutput};
 
 #[cfg(test)]

@@ -91,8 +91,8 @@ pub struct OecdProvider {
 }
 
 impl OecdProvider {
-    /// The provider of the service at the host of `source`, as `https://sdmx.oecd.org`, whose path
-    /// is the provider's own; its requests name `user_agent`.
+    /// The provider of the API at `source`, as `https://sdmx.oecd.org/public/rest/data`, with or
+    /// without a final slash; its requests name `user_agent`.
     pub fn new(
         source: &SourceUrl,
         user_agent: &UserAgent,
@@ -121,7 +121,8 @@ impl OecdProvider {
     ) -> Result<Vec<PublishedMonth>, ProviderError> {
         let published = published(series);
         let mut url = self.base.clone();
-        url.set_path(&format!("/public/rest/data/{}", published.path));
+        let base = self.base.path().trim_end_matches('/');
+        url.set_path(&format!("{base}/{}", published.path));
         // The client's `Accept` alone brings another, older layout (R1).
         url.set_query(Some(&format!("startPeriod={from}&format=jsondata")));
         self.client.get(&url, |body| read(body, published)).await

@@ -35,6 +35,11 @@ fn provider_at(url: &str, registry: &Registry) -> OecdProvider {
     .unwrap()
 }
 
+/// The provider of the recorded service, at the path of its API.
+fn provider_of(source: &RecordedSource, registry: &Registry) -> OecdProvider {
+    provider_at(&format!("{}/public/rest/data", source.url()), registry)
+}
+
 fn month(text: &str) -> Period {
     Period::parse(text).unwrap()
 }
@@ -45,7 +50,7 @@ async fn asks_for_each_series_from_a_month_on_and_reads_its_months_exactly() {
     // nothing else.
     let source = recorded("success").await;
     let registry = Registry::new();
-    let provider = provider_at(&source.url(), &registry);
+    let provider = provider_of(&source, &registry);
 
     for (series, expected) in [
         (
@@ -82,10 +87,21 @@ async fn asks_for_each_series_from_a_month_on_and_reads_its_months_exactly() {
 }
 
 #[tokio::test]
+async fn appends_to_the_path_of_its_base_with_or_without_a_final_slash() {
+    let source = recorded("another_base").await;
+
+    for base in ["/mirror/data", "/mirror/data/"] {
+        let provider = provider_at(&format!("{}{base}", source.url()), &Registry::new());
+        let months = provider.fetch(Series::Inflation, Period::EARLIEST).await;
+        assert_eq!(months.unwrap().len(), 5, "{base}");
+    }
+}
+
+#[tokio::test]
 async fn refuses_another_series_and_does_not_ask_again() {
     let source = recorded("another_series").await;
     let registry = Registry::new();
-    let provider = provider_at(&source.url(), &registry);
+    let provider = provider_of(&source, &registry);
 
     let error = provider.fetch(Series::Inflation, month("2024-12")).await;
 
@@ -97,7 +113,7 @@ async fn refuses_another_series_and_does_not_ask_again() {
 async fn a_period_without_data_fails_the_series() {
     let source = recorded("no_data").await;
     let registry = Registry::new();
-    let provider = provider_at(&source.url(), &registry);
+    let provider = provider_of(&source, &registry);
 
     let error = provider.months(Series::Inflation, month("2027-06")).await;
 
@@ -115,7 +131,7 @@ async fn a_period_without_data_fails_the_series() {
 async fn asks_again_after_an_outage() {
     let source = recorded("unavailable_then_success").await;
     let registry = Registry::new();
-    let provider = provider_at(&source.url(), &registry);
+    let provider = provider_of(&source, &registry);
 
     let months = provider.months(Series::Inflation, Period::EARLIEST).await;
 

@@ -54,7 +54,7 @@
 //!   the units per dollar of each currency asked for that it carries, each read from its text into
 //!   a decimal, never through a float.
 //! - [`OecdProvider`] is indicators' `SeriesSource`, as the provider `oecd`: it reads a series of
-//!   DANE's as the OECD republishes it, in SDMX-JSON 1.0, at the host of its [`SourceUrl`]. A
+//!   DANE's as the OECD republishes it, in SDMX-JSON 1.0, under the API at its [`SourceUrl`]. A
 //!   document of another series, or whose values it cannot place in their periods, is refused; a
 //!   period that is no month, or a value the source leaves out, is the module's to judge.
 //! - [`BankRatesProvider`] is indicators' `BankRateSource`, as the provider `bank_rates`: it reads

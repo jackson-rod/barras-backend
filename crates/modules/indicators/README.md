@@ -52,11 +52,11 @@ store; the two that write write nothing when they fail.
 The others judge every day and month by the Bogotá day of the kernel's `Clock`, and hand the bound to
 the port:
 
-- `StoreObservations`: reads each series from its source, the last 24 months, or since January 2010
-  while the store holds none, and writes the months it can read. It answers a `SeriesRun` for each
-  series, with how many months were written and those left out, or the error: one series that fails
-  does not stop the other, so the caller fails its run when any did. A source of which no month is
-  kept is `INDICATORS_FAILED`, whose cause counts what was left out by code.
+- `StoreObservations`: takes a series, reads it from its source, the last 24 months, or since January
+  2010 while the store holds none, and writes the months it can read. It answers how many months were
+  written, and those left out. Its caller runs it for each series, so that one that fails does not
+  stop the other. A source of which no month is kept is `INDICATORS_FAILED`, whose cause counts what
+  was left out by code.
 - `GetIndicators`: takes nothing, and answers each series' newest month and the calendar month
   before it, the dollar's rate in force today with its own day, and whom the figures shown are owed
   to. A figure that is missing is none, and never hides the others.

@@ -16,7 +16,7 @@ Both sources were read by hand on 2026-12-23.
 - **R2. The provider holds the document to what it asked.** One series, whose dimensions, read by their id, are Colombia, monthly, and the measure asked for; else `PROVIDER_UNEXPECTED_RESPONSE`, and the months stored stay. An index without a period, or one period twice, refuses the document too. A period that is no month, a `null` value, which SDMX allows, or one out of range leaves that month out, with a `warn` by code.
 - **R2b. A value is read from the number's text,** as `usd_pairs` reads its own, never through a float, then rounded to 2 decimals by the kernel's `round_money`, the workspace's one rounding. DANE publishes 2 decimals: the OECD's 6.6171 for November is DANE's 6.62. A percent goes from -100 to 1,000; inflation may be negative.
 - **R3. One parameter covers both reads.** `startPeriod` is 24 months back, or 2010-01 for a series with no month stored. The two whole histories weigh 35 KB each. A period without data answers 404, which fails the run, as it should.
-- **R4. Each series is read and stored alone.** One that fails does not stop the other; the run then fails `INDICATORS_FAILED`, and its retry does both again, harmlessly.
+- **R4. Each series is read and stored alone,** by a call of `StoreObservations` for each. The job goes on past one that fails and logs it with its code; the run then fails `INDICATORS_FAILED`, and its retry does both again, harmlessly.
 
 **The bank rates**
 
@@ -78,3 +78,4 @@ Both sources were read by hand on 2026-12-23.
 - **Two variables more:** a local `.env` without them stops `barras-ingest` at start.
 - **The figures are the OECD's copy of DANE's,** a day or more behind DANE's own publication.
 - **A rate is what the bank reported, not what it will offer.** The names of the fields and the README say so; no text of Barras calls one the best (ADR-0022).
+- **A cut corrected to zero keeps its old rate.** A row of zero is left out (R10), so nothing overwrites the rate stored before, which is shown until a newer cut or its 30 days. Accepted: a cut corrected so is not known to have happened.
