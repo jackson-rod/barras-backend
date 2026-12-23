@@ -11,12 +11,14 @@ starred, their favourites (BAR-32 spec §3.12).
 ## Routes
 
 The HTTP adapter serves them, the catalog's as the BAR-33 plan R5, R6 and R11 have them, and those of
-Mercados, `/markets`, as the BAR-32 spec §3.8 and the BAR-36 plan R1 to R4 do, the favourites' as §3.12 does; `openapi.json` holds
+Mercados, `/markets`, as the BAR-32 spec §3.8 and the BAR-36 plan R1 to R4 do, the favourites' as §3.12 does, and the trends' as
+§3.11 and the BAR-38 plan do; `openapi.json` holds
 their bodies and answers. Each handler calls one use case. Every route is
 signed in: each names `markets:read` of the kernel's catalog, or `markets:write`, and sits behind the bearer guard, which
 answers 401 `UNAUTHENTICATED` or `TOKEN_EXPIRED` unless the token is accepted, then 403
 `PERMISSION_DENIED` unless the token's role grants the permission. None needs a plan
-feature to be reached; the bars judge the plan by the range.
+feature to be reached; the bars judge the plan by the range, and the trends show more or less of the
+list by it.
 
 | Route | Access | Use case | Error codes |
 | --- | --- | --- | --- |
@@ -26,6 +28,7 @@ feature to be reached; the bars judge the plan by the range.
 | `GET /api/v1/markets/popular` | `markets:read` | `ListPopular` | `MARKETS_UNAVAILABLE`, `PERMISSION_DENIED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED` |
 | `GET /api/v1/markets/{instrumentId}` | `markets:read` | `GetMarket` | `INSTRUMENT_NOT_FOUND`, `MARKETS_UNAVAILABLE`, `PERMISSION_DENIED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED` |
 | `GET /api/v1/markets/{instrumentId}/bars` | `markets:read` | `GetBars` | `INSTRUMENT_NOT_FOUND`, `MARKETS_UNAVAILABLE`, `PERMISSION_DENIED`, `PLAN_REQUIRED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED`, `VALIDATION_FAILED` |
+| `GET /api/v1/trends` | `markets:read` | `ListTrends` | `MARKETS_UNAVAILABLE`, `PERMISSION_DENIED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED` |
 | `GET /api/v1/me/favorites` | `markets:read` | `ListFavorites` | `MARKETS_UNAVAILABLE`, `PERMISSION_DENIED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED` |
 | `PUT /api/v1/me/favorites/{instrumentId}` | `markets:write` | `StarInstrument` | `FAVORITE_LIMIT_REACHED`, `INSTRUMENT_NOT_FOUND`, `MARKETS_UNAVAILABLE`, `PERMISSION_DENIED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED` |
 | `DELETE /api/v1/me/favorites/{instrumentId}` | `markets:write` | `UnstarInstrument` | `MARKETS_UNAVAILABLE`, `PERMISSION_DENIED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED` |
@@ -44,12 +47,18 @@ old it is, with its `at`. An instrument's page has no sparkline, but `favorite`,
 person starred it, `headlines`, its 3 newest, and `sources`: whom its prices and its headlines are
 owed to, which the composition root takes from the providers. A headline is its `title`, `link`,
 `publishedAt`, `section` or `null`, and `source`, the name `sources` gives it; the source is credited
-only when the page shows one (BAR-37 plan R7).
+only when the page shows one (BAR-37 plan R7). Its `trend` is `{ rank, score, reasons, computedAt }`,
+or `null` when the last ranking lacks the instrument or it was delisted since (BAR-38 plan R11).
 
 The bars take `range`, required: `day`, 1 minute each; `week` and `month`, 1 hour; `year`, 1 day.
 They answer the `currency`, the `interval` and every bar of the range at once, with no cursor.
 `month` and `year` need `FULL_HISTORY`, without which the answer is `PLAN_REQUIRED`, whether or not
 the instrument exists (BAR-36 plan R4).
+
+The trends answer `items`, each the `instrument`, its `quote` and its `sparkline` as Mercados' list has
+them, with its `rank`, its `score` and its `reasons`; `more`; `computedAt`, `null` when nothing is
+ranked; `sources`; and always `disclaimer`, `INFORMATIONAL_ONLY` (ADR-0022; BAR-38 plan R8). The realtime
+gateway sends the top 8 on `trends` when their order changes.
 
 The favourites answer `items` in the shape of Mercados' list, the newest star first, 50 at most and
 so with no cursor. A star and its removal answer `data: null`, and done twice they change nothing. A

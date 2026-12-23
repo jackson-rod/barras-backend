@@ -115,7 +115,7 @@ pub use events::{
     ErrorEvent, ErrorEventData, ErrorEventType, MarketQuote, RESERVED_EVENT_TYPES, ReadyEvent,
     ReadyEventData, ReadyEventType, RealtimeErrorCode, RealtimeEvent, ResyncEvent, ResyncEventData,
     ResyncEventType, TickEvent, TickEventData, TickEventType, Timestamp, TrendEvent,
-    TrendEventType, UserEventFrame,
+    TrendEventType, TrendsTop, TrendsTopItem, UserEventFrame,
 };
 pub use frames::{AccessToken, ClientFrame, MalformedFrame};
 pub use gateway::{Gateway, Ports};

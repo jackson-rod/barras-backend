@@ -230,16 +230,16 @@ mod tests {
         let slot = market.trends();
         assert_eq!(value(&slot), None);
 
-        for score in ["0.91", "0.93"] {
+        for score in [91, 93] {
             market.publish_trend(&Trend {
                 at: at(1),
-                data: json!([{ "symbol": "ECOPETROL", "score": score }]),
+                data: json!({ "items": [{ "symbol": "BTC-USD", "score": score }] }),
             });
         }
 
         let (seq, frame) = value(&slot).unwrap();
         assert_eq!(seq, 2);
         assert_eq!(frame["type"], "trend");
-        assert_eq!(frame["data"][0]["score"], "0.93");
+        assert_eq!(frame["data"]["items"][0]["score"], 93);
     }
 }

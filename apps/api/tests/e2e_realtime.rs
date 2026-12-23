@@ -20,7 +20,7 @@ use std::time::Duration;
 use barras_adapter_crypto::testing::TestKeys;
 use barras_adapter_crypto::{AccessTokenKeys, AccessTokens};
 use barras_adapter_http::{ProxyHops, bind};
-use barras_adapter_redis::{EventId, EventLog, Tick, UserEvent, Valkey, ValkeyUrl};
+use barras_adapter_redis::{EventId, EventLog, Tick, Trend, UserEvent, Valkey, ValkeyUrl};
 use barras_api::{Dependencies, RunError, build_app, serve};
 use barras_identity::ports::AccessTokenIssuer;
 use barras_kernel::{Entitlements, FixedTokens, Principal, Role, SessionId, UserId};
@@ -32,6 +32,7 @@ use barras_testkit::{
 };
 use serde_json::{Value, json};
 use time::OffsetDateTime;
+use time::macros::datetime;
 use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
 use tokio::time::Instant;
@@ -283,6 +284,42 @@ async fn ticks_reach_a_subscriber_at_most_one_a_second_and_always_the_newest() {
         newest_at.elapsed() >= Duration::from_millis(500),
         "{:?}",
         newest_at.elapsed()
+    );
+    client.close().await;
+    node.stop().await;
+}
+
+#[tokio::test]
+async fn a_new_top_of_the_trends_reaches_its_subscribers_as_its_producer_wrote_it() {
+    let container = ValkeyContainer::start().await;
+    let valkey = valkey_of(&container);
+    let node = Node::start(&valkey, UserId::generate()).await;
+    let mut client = connect(&node, None).await;
+    let subscribe = json!({ "type": "subscribe", "channels": ["trends"] });
+    client.send_json(&subscribe).await;
+    // What `barras-ingest` publishes, whose own test pins these fields.
+    let top = json!({
+        "computedAt": "2026-12-23T20:05:00.123Z",
+        "items": [{
+            "instrumentId": "01a295e5-e000-7000-8000-0000000a0001",
+            "symbol": "BTC-USD",
+            "score": 87,
+            "rank": 1,
+        }],
+    });
+
+    // Before or after the node reads the subscription: a new subscriber gets the newest top.
+    let trend = Trend {
+        at: datetime!(2026-12-23 20:05:00.123 UTC),
+        data: top.clone(),
+    };
+    valkey.publish_trend(&trend).await.unwrap();
+
+    let mut frame = client.next_json(SOON).await;
+    assert!(frame["id"].take().is_string());
+    assert_eq!(
+        frame,
+        json!({ "id": null, "type": "trend", "ts": "2026-12-23T20:05:00.123Z", "data": top })
     );
     client.close().await;
     node.stop().await;

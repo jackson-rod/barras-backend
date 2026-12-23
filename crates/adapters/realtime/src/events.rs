@@ -288,8 +288,42 @@ pub struct TrendEvent {
     /// When the ranking changed. RFC 3339, UTC.
     #[schema(value_type = String, format = DateTime)]
     pub ts: Timestamp,
-    /// The ranking, as its producer wrote it.
+    /// The first of the ranking, as its producer wrote them.
+    #[schema(value_type = TrendsTop)]
     pub data: Value,
+}
+
+/// The first of the trends, sent when the instruments there, or their order, change: the same for
+/// everyone and informative only. The app reads the whole list from `GET /api/v1/trends`.
+// The document's shape alone, as `MarketQuote`'s: a test of the producer, `barras-ingest`'s
+// `TrendPublisher`, holds it to these fields.
+#[derive(Debug, ToSchema)]
+#[schema(rename_all = "camelCase")]
+pub struct TrendsTop {
+    /// When the ranking was made. RFC 3339, UTC.
+    #[schema(format = DateTime)]
+    pub computed_at: String,
+    /// The 8 first at most, in the order of the ranking; none when nothing is ranked.
+    #[schema(max_items = 8)]
+    pub items: Vec<TrendsTopItem>,
+}
+
+/// An instrument of a [`TrendsTop`].
+#[derive(Debug, ToSchema)]
+#[schema(rename_all = "camelCase")]
+pub struct TrendsTopItem {
+    /// The id by which the instrument is read.
+    #[schema(format = "uuid")]
+    pub instrument_id: String,
+    /// Its symbol, as `market:{symbol}` names it.
+    #[schema(example = "BTC-USD")]
+    pub symbol: String,
+    /// How much is happening to it next to the others, from 0 to 100.
+    #[schema(maximum = 100)]
+    pub score: u8,
+    /// Its place, from 1.
+    #[schema(minimum = 1)]
+    pub rank: u32,
 }
 
 impl TrendEvent {
@@ -573,7 +607,7 @@ mod tests {
     fn a_trend_event_carries_the_ranking_as_its_data() {
         let trend = Trend {
             at: utc((2026, 11, 28), (17, 0, 1, 0)),
-            data: json!([{ "symbol": "ECOPETROL", "score": "0.91" }]),
+            data: json!({ "items": [{ "symbol": "BTC-USD", "score": 91 }] }),
         };
 
         let fields = encoded(TrendEvent::of(&trend));
@@ -582,7 +616,7 @@ mod tests {
         assert_eq!(fields["ts"], "2026-11-28T17:00:01.000Z");
         assert_eq!(
             fields["data"],
-            json!([{ "symbol": "ECOPETROL", "score": "0.91" }])
+            json!({ "items": [{ "symbol": "BTC-USD", "score": 91 }] })
         );
     }
 

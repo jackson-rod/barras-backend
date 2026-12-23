@@ -122,10 +122,12 @@ mod tests {
         };
 
         let listed = NewsPorts::offline().list_headlines().execute(input).await;
-        // Only barras-ingest writes, so this method is asked here straight.
+        // Only barras-ingest writes and counts, so these methods are asked here straight.
         let recorded = Unwired.record(&[], OffsetDateTime::UNIX_EPOCH).await;
+        let counted = Unwired.tagged_counts(OffsetDateTime::UNIX_EPOCH).await;
 
         assert_eq!(listed.unwrap_err().code(), NewsError::UNAVAILABLE);
         assert_eq!(recorded.unwrap_err().code(), NewsError::UNAVAILABLE);
+        assert_eq!(counted.unwrap_err().code(), NewsError::UNAVAILABLE);
     }
 }
