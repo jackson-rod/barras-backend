@@ -94,6 +94,9 @@ log = { version = "0.4.35", default-features = false }
 percent-encoding = "2.3.2"
 proc-macro2 = { version = "1.0.107", default-features = false }
 prometheus = { version = "0.14.0", default-features = false }
+# The news feed's XML, read as a stream of events (ADR-0048). No default feature is on: neither serde
+# nor another encoding than UTF-8.
+quick-xml = { version = "0.43.0", default-features = false }
 # The certificate authority made per test, in the testkit alone (BAR-12 plan, Task 1), so that no
 # key is committed. On `ring`, the one crypto provider of the tree, never aws-lc.
 rcgen = { version = "0.14.12", default-features = false, features = ["crypto", "pem", "ring"] }

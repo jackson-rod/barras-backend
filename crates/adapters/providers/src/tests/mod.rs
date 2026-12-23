@@ -6,6 +6,7 @@ use prometheus::{Encoder as _, Registry, TextEncoder};
 
 mod bitstamp_rest;
 mod bitstamp_stream;
+mod el_espectador;
 mod expo_push;
 mod key_sets;
 mod post;

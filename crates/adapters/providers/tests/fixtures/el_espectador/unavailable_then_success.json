@@ -1,0 +1,13 @@
+{
+  "origin": "Written by hand for El Espectador on 2026-12-23: a 503, then the feed. A reconstruction of the structure of https://www.elespectador.com/arc/outboundfeeds/discover/category/economia/ as read on 2026-12-23, with every text, name, link and image invented, since the real feed holds whole articles.",
+  "exchanges": [
+    {
+      "request": { "method": "GET", "path": "/arc/outboundfeeds/discover/category/economia/" },
+      "response": { "status": 503 }
+    },
+    {
+      "request": { "method": "GET", "path": "/arc/outboundfeeds/discover/category/economia/" },
+      "response": { "status": 200, "headers": { "content-type": "application/xml" }, "body": "feed.xml" }
+    }
+  ]
+}

@@ -1,0 +1,57 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rss xmlns:atom="http://www.w3.org/2005/Atom"
+	xmlns:content="http://purl.org/rss/1.0/modules/content/"
+	xmlns:dc="http://purl.org/dc/elements/1.1/"
+	xmlns:sy="http://purl.org/rss/1.0/modules/syndication/"
+	xmlns:media="http://search.yahoo.com/mrss/"
+	version="2.0">
+	<channel>
+		<title><![CDATA[Canal inventado]]></title>
+		<link>https://www.elespectador.com</link>
+		<atom:link href="https://www.elespectador.com/arc/outboundfeeds/discover/category/economia/" rel="self" type="application/rss+xml"/>
+		<description><![CDATA[Descripción inventada del canal]]></description>
+		<lastBuildDate>Wed, 23 Dec 2026 14:10:00 +0000</lastBuildDate>
+		<language>es</language>
+		<ttl>1</ttl>
+		<sy:updatePeriod>hourly</sy:updatePeriod>
+		<sy:updateFrequency>1</sy:updateFrequency>
+
+<item>
+			<title><![CDATA[¿Sube el café inventado? Tres claves & un ejemplo]]></title>
+			<link>https://www.elespectador.com/economia/titular-inventado-uno/</link>
+			<guid isPermaLink="true">https://www.elespectador.com/economia/titular-inventado-uno/</guid>
+			<dc:creator><![CDATA[Autora Inventada 1]]></dc:creator>
+			<description><![CDATA[Resumen inventado 1, que nadie guarda.]]></description>
+			<pubDate>Wed, 23 Dec 2026 14:05:00 +0000</pubDate>
+			<content:encoded><![CDATA[<p>Primer párrafo inventado 1.</p><h2>Un intertítulo</h2><p>Otro párrafo, con <a href="https://example.com/1">un enlace</a> &amp; una lista.</p>]]></content:encoded>
+						<media:content url="https://example.com/foto-1.jpg" type="image/jpeg" height="800" width="1200">						<media:description type="plain"><![CDATA[Pie de foto inventado 1]]></media:description>
+										<media:credit role="author" scheme="urn:ebu">Foto &#038; Ejemplo</media:credit>
+									</media:content>
+							</item>
+					<item>
+			<title><![CDATA[Bitcóin de mentira cierra una semana de prueba]]></title>
+			<link>https://www.elespectador.com/economia/criptomonedas/titular-inventado-dos/</link>
+			<guid isPermaLink="true">https://www.elespectador.com/economia/criptomonedas/titular-inventado-dos/</guid>
+			<dc:creator><![CDATA[Autora Inventada 2]]></dc:creator>
+			<description><![CDATA[Resumen inventado 2, que nadie guarda.]]></description>
+			<pubDate>Wed, 23 Dec 2026 11:30:12 +0000</pubDate>
+			<content:encoded><![CDATA[<p>Primer párrafo inventado 2.</p><h2>Un intertítulo</h2><p>Otro párrafo, con <a href="https://example.com/2">un enlace</a> &amp; una lista.</p>]]></content:encoded>
+						<media:content url="https://example.com/foto-2.jpg" type="image/jpeg" height="800" width="1200">						<media:description type="plain"><![CDATA[Pie de foto inventado 2]]></media:description>
+										<media:credit role="author" scheme="urn:ebu">Foto &#038; Ejemplo</media:credit>
+									</media:content>
+							</item>
+					<item>
+			<title><![CDATA[Un país imaginario estrena moneda]]></title>
+			<link>https://www.elespectador.com/mundo/titular-inventado-tres/</link>
+			<guid isPermaLink="true">https://www.elespectador.com/mundo/titular-inventado-tres/</guid>
+			<dc:creator><![CDATA[Autora Inventada 3]]></dc:creator>
+			<description><![CDATA[Resumen inventado 3, que nadie guarda.]]></description>
+			<pubDate>Tue, 22 Dec 2026 23:59:59 +0000</pubDate>
+			<content:encoded><![CDATA[<p>Primer párrafo inventado 3.</p><h2>Un intertítulo</h2><p>Otro párrafo, con <a href="https://example.com/3">un enlace</a> &amp; una lista.</p>]]></content:encoded>
+						<media:content url="https://example.com/foto-3.jpg" type="image/jpeg" height="800" width="1200">						<media:description type="plain"><![CDATA[Pie de foto inventado 3]]></media:description>
+										<media:credit role="author" scheme="urn:ebu">Foto &#038; Ejemplo</media:credit>
+									</media:content>
+							</item>
+					
+	</channel>
+</rss>
