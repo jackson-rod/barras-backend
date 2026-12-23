@@ -653,6 +653,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "barras-news"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "barras-kernel",
+ "thiserror 2.0.21",
+ "time",
+ "tokio",
+ "workspace-hack",
+]
+
+[[package]]
 name = "barras-settings"
 version = "0.1.0"
 dependencies = [

@@ -1,0 +1,76 @@
+# news
+
+The module `barras-news`: the headlines of El Espectador's economy feed, each the title and the link
+of an article with its date and its section, never its text (ADR-0021; BAR-32 spec §3.10; BAR-37
+plan), and the instruments each one's title names.
+
+## Routes
+
+None yet: `GET /api/v1/news` comes with its adapter (BAR-37 plan, task 6).
+
+## Use cases
+
+Each holds its ports as public fields and has one `execute`.
+
+- `RecordHeadlines`: a run of the feed, for `barras-ingest`. It reads the feed once, tags each
+  headline with the instruments its title names, and keeps those whose link is new. It answers how
+  many it stored and how many items it left out for each reason, and logs nothing: its caller logs
+  them by code. A feed without items is a success that stores nothing; one whose every item is
+  refused fails with `NEWS_FEED_FAILED`, its cause counting them by code (R5). When the aliases
+  cannot be read nothing is kept, since a headline is tagged only when it is new.
+- `ListHeadlines`: the headlines, the newest first, whole or of one instrument. With `ALL_NEWS`, 50 a
+  page, and `next`, the id the next page comes after; without it, the 8 newest and never a `next`.
+  `more` says for both whether older ones exist (R8). A plan that lacks `ALL_NEWS` and asks for what
+  follows a headline is answered `PLAN_REQUIRED`, before anything is read.
+
+## Ports
+
+- `HeadlineSource`: `items`, every item the feed holds now, as it writes them. Every failure is
+  `NEWS_FEED_FAILED`.
+- `InstrumentAliases`: `all`, every alias of every listed instrument, in no order. Markets
+  keeps them, and the composition root bridges the two (BAR-32 spec §3.2). Every failure is
+  `NEWS_UNAVAILABLE`.
+- `HeadlineStore`: `record`, which keeps the headlines whose link is new, with their tags, in one
+  step, and answers how many they were; a link kept already, or given twice, changes nothing the
+  second time. `newest`, at most so many, by date then by id, both descending, of every headline or
+  of one instrument's, from the first or after the headline with an id; an id of no headline is
+  followed by none. Every failure is `NEWS_UNAVAILABLE`.
+
+The fakes, in memory and able to fail, are in `src/testing.rs`, behind the `testing` feature:
+`FakeFeed`, `FakeAliases` and `FakeHeadlines`, with `item`, `headline` and `alias`, which make a
+sample of each.
+
+## Domain
+
+- `FeedItem`: an item's title, link and date, three texts that nothing judged yet.
+- `Headline`: a title of 1 to 300 characters, trimmed, by the kernel's rule of a written name; a link
+  of at most 2,048 characters that begins with `https://www.elespectador.com/` and holds only the
+  characters of a URL, those of RFC 3986; and its date, in UTC. Its section is the first segment of
+  the link's path, when it is 1 to 64 lower-case letters, digits and hyphens and another segment
+  follows; none otherwise. Its source is `el_espectador`. `Headline::read` makes one from an item at
+  a time given, and `Headline::new` from values that hold a date already.
+- `HeadlineRefused`: why an item makes none (R3, R4), by a code that only the log shows:
+
+| Code | The item's |
+| --- | --- |
+| `HEADLINE_LINK_REFUSED` | link breaks its rule |
+| `HEADLINE_TITLE_REFUSED` | title breaks its rule |
+| `HEADLINE_DATE_REFUSED` | date is not in the form of RFC 2822 |
+| `HEADLINE_DATED_AHEAD` | date is more than 5 minutes ahead |
+
+- `TaggedHeadline`: a headline to keep, with the instruments its title names; `ListedHeadline`, one
+  kept, with its `HeadlineId`.
+- `tagging::instruments_in`: the instruments one of whose aliases a title holds as whole words, in any
+  case, with the accents of Spanish folded by a fixed table. What is neither a letter nor a digit
+  parts two words, so a phrase is found across punctuation. An `InstrumentAlias` is a plain text of
+  words of `a-z 0-9` joined by one space, which markets holds to that form.
+
+## Errors
+
+`NewsError`, in `src/domain/errors.rs`: `PLAN_REQUIRED`, the kernel's code, 403; `NEWS_UNAVAILABLE`,
+the store's or the aliases'; and `NEWS_FEED_FAILED`, the feed's, which no route returns.
+
+## Tables
+
+It will own `barras.headlines` and `barras.headline_instruments` (BAR-32 spec §3.21), which come with
+their repository (BAR-37 plan, task 3). It reads no other module's.
