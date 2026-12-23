@@ -215,15 +215,15 @@ The instruments in each watchlist. Columns are defined in this module's spec.
 
 ## news
 
-The [BAR-32 spec](../specs/BAR-32-markets-news-and-indicators.md) §3.21 settles these tables. Barras keeps a headline, never an article's text ([ADR-0021](../adr/0021-news-headline-and-link.md)), and its one source needs no table; a second one adds it.
+The [BAR-32 spec](../specs/BAR-32-markets-news-and-indicators.md) §3.21 settles these tables. Barras keeps a headline, never an article's text ([ADR-0021](../adr/0021-news-headline-and-link.md)), and its one source needs no table; a second one adds it. Only `barras-ingest` writes these tables, and none of their rows is ever deleted ([BAR-37 plan](../plans/BAR-37-news.md), task 3).
 
 ### headlines
 
-A headline: its source, its title, its link, unique, its section, the first segment of the link's path, when it has one, the time it was published and the time it was fetched. An index on the time published and the id serves the newest first.
+A headline: its source, which a CHECK holds to `el_espectador`; its title, of 1 to 300 characters; its link, unique, on El Espectador's host; its section, the first segment of the link's path, when it has one; the time it was published; and the time it was fetched. A link seen again changes nothing. An index on the time published and the id serves the newest first.
 
 ### headline_instruments
 
-The instruments a headline is tagged with, by the aliases, keyed by headline and instrument, with an index on the instrument and the headline. The instrument is markets', with no foreign key.
+The instruments a headline is tagged with, by the aliases, written with the headline in one statement and never changed after, keyed by headline and instrument, with an index on the instrument and the headline. The instrument is markets', with no foreign key.
 
 ## indicators
 
@@ -275,6 +275,6 @@ Every column but `finished_at` and `error_code` is `NOT NULL`. The index `ingest
 
 ## Reference data and seeds
 
-Seeds are local development data, such as the demo user: SQL files in `seeds/` that `just db-seed` and `just db-reset` apply to the local database alone, and that never reach production ([ADR-0030](../adr/0030-database-foundation.md)). They hold the demo user, with their settings, their accounts and their investments, and, for each of the 35 days before the one they run on, a rate of USD, EUR and VES and the demo user's capital snapshot.
+Seeds are local development data, such as the demo user: SQL files in `seeds/` that `just db-seed` and `just db-reset` apply to the local database alone, and that never reach production ([ADR-0030](../adr/0030-database-foundation.md)). They hold the demo user, with their settings, their accounts and their investments, and, for each of the 35 days before the one they run on, a rate of USD, EUR and VES and the demo user's capital snapshot. They hold 12 invented headlines too, dated back from the run, some tagged with instruments.
 
 Reference data that every environment needs never goes in a seed: it comes in a migration or from its module's code. That is the role `trader` and the permission catalog; the plans; the currency list; Bancolombia, Davivienda and Nu; Binance, Buda and the Colombian stock exchange.
