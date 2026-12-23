@@ -49,7 +49,7 @@ mod tests {
 
     use crate::application::tests::{
         ago, assert_code, assert_holds, assert_unavailable, buy, cdt, crypto, invest, money,
-        movements_of, out_of_reach, price_update, record, sell,
+        movements_of, out_of_reach, price_update, record, sell, stored_of,
     };
     use crate::domain::limits::MOVEMENT_LIMIT;
     use crate::domain::movement_kind::MovementKind;
@@ -81,7 +81,7 @@ mod tests {
             movements_of(&fakes, user, created.id).await,
             [recorded.movement]
         );
-        let listed = fakes.list_investments().execute(user).await.unwrap();
+        let listed = stored_of(&fakes, user).await;
         assert_eq!(listed, [recorded.investment]);
     }
 
@@ -237,7 +237,7 @@ mod tests {
             movements_of(&fakes, user, investment).await,
             [held.movement]
         );
-        let listed = fakes.list_investments().execute(user).await.unwrap();
+        let listed = stored_of(&fakes, user).await;
         assert_eq!(listed, [held.investment]);
     }
 

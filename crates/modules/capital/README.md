@@ -83,7 +83,12 @@ once and hands the time to the store.
   list and no longer counts against the limit. A balance other than 0 answers `ACCOUNT_NOT_EMPTY`;
   another person's account, an archived one or none, `ACCOUNT_NOT_FOUND`.
 - `ListInvestments`: the person's active investments, oldest first, then by id; at most 50, so with
-  no cursor.
+  no cursor. Each is a `ValuedInvestment`: at its market price when the instrument it follows has a
+  quote in force, and at its stored value otherwise (ADR-0049). It reads the investments, then the
+  prices of the instruments they follow, each asked for once; when they follow none, it asks for
+  none. Prices that cannot be read are `CAPITAL_UNAVAILABLE`, never a stored value passed off as
+  today's. The use cases that write ask for no price: each answers the stored value, which its
+  route says is `entered` (BAR-36 plan R5).
 - `CreateInvestment`: an investment under a new id, a UUID v7, which holds nothing until its first
   movement. The 51st active investment answers `INVESTMENT_LIMIT_REACHED`; an archived one leaves
   room for another. Given an instrument, it asks the catalog, and `linking::decide` judges the link
@@ -105,8 +110,10 @@ once and hands the time to the store.
 - `ListMovements`: a page of an investment's movements, newest first, then by id, with the cursor of
   the next page when there is one.
 - `GetDashboard`: everything Home shows of a person's capital, as a `Dashboard`. It reads the clock
-  once, for the day in Bogotá, and asks the store and the rates at the same time: both reads
-  always end, and when both fail the answer is the store's error. A total that no `Figure` holds
+  once, for the day in Bogotá, and asks the store, then the prices of what it answered, at the same
+  time as the rates: both sides always end, and when both fail the answer is the store's error, or
+  the prices'. The prices are asked for as `ListInvestments` asks, with the closes of the three
+  baseline days, through the one service, `services::followed_prices` (BAR-36 plan R8). A total that no `Figure` holds
   is `CAPITAL_UNAVAILABLE` too, its cause in the log (BAR-26 plan R1, S7).
 - `RecordSnapshots`: the capital everyone holds now, as that of the day before the one it is given,
   the run's in Bogotá. No route calls it: `barras-ingest` does, as its job `capital_snapshots`,
@@ -150,6 +157,10 @@ are out of reach with it.
 - `ExchangeRates`: `in_force`, the rate of each currency in force on each of the days it is asked
   for, as `ExchangeRate`s, the TRM before the rates crossed through it. Another module owns the
   rates, so the composition root bridges the two (BAR-22 spec §3.6).
+- `MarketPrices`: `in_force`, the price in force of each instrument asked for that has one, with the
+  time of its quote and its closes of the days asked for, as `InstrumentPrice`s. Markets owns the
+  quotes and says which are in force, so the composition root bridges the two,
+  `apps/api/src/market_prices.rs` on markets' `GetPrices` (ADR-0049).
 - `InstrumentCatalog`: `listed`, the class and the currency of a listed instrument, as a
   `ListedInstrument`, or none for an id the catalog does not list, a delisted one included. Markets
   owns the catalog, so the composition root bridges the two, `apps/api/src/instrument_catalog.rs` on
@@ -159,7 +170,8 @@ The fakes, in memory and able to fail, are in `src/testing.rs` and `src/testing/
 behind the `testing` feature: `FakeAccountStore` and `FakeInvestmentStore`, which keep every
 person's rows, archived ones included, and decide with the domain's functions as the adapter does;
 `FakeSnapshotStore`, over what the other two hold, two people a batch; `FakeDashboardStore`, over
-what all three hold; `FakeExchangeRates`, the rates a test puts in; `FakeInstrumentCatalog`, the
+what all three hold; `FakeExchangeRates` and `FakeMarketPrices`, the rates and the prices a test
+puts in; `FakeInstrumentCatalog`, the
 instruments a test lists and delists; the `Outage` of each; and
 `Fakes`, which builds the use cases on them and on a `FixedClock` at the Unix epoch.
 
@@ -212,6 +224,10 @@ instruments a test lists and delists; the `Outage` of each; and
   there is no price and the value is 0.
 - `holding::value`: the exact product of a quantity and a price, rounded once, to the cent, by the
   kernel's `round_money` (BAR-24 plan S5).
+- `Valuation::of`: what values an investment, `Entered`, its movements, or `Market`, its quantity at
+  the price in force of the instrument it follows, through `holding::value`, with the time of the
+  quote. Nothing is stored. A price past the bounds of a `UnitPrice`, or a product at 10^18, falls
+  back to `Entered` and fails nothing (ADR-0049; BAR-36 plan R6).
 - `movement_date::recorded_at`: the instant a movement is recorded at, in UTC and cut to the
   microsecond: the one sent, or the clock's when the one sent is after it by 5 minutes at most. One
   later than that, or before 1900 in Bogotá, answers `MOVEMENT_DATE_NOT_VALID` (BAR-24 plan R2).
@@ -243,12 +259,16 @@ instruments a test lists and delists; the `Outage` of each; and
   no change when its day has no snapshot, or lacks the rate of a currency held now or of the one
   shown (BAR-22 spec §3.10; BAR-26 plan R3). `UnconvertedSum` is money in a currency without a rate
   today, which no figure counts.
-- `Holding`: an account or an investment as Home lists it, an account counting as `bank`;
+- `Holding`: an account or an investment as Home lists it, an account counting as `bank`.
+  `Holding::of_investment` values it as `Valuation::of` does, and `quote_at` says when the market
+  gives its value; an account's balance is always what the person entered. Its change is that of
+  the unit price which values it: a market price is compared with the instrument's close of each
+  baseline day, or, on a day without one, with the unit price the investment had by then.
   `dashboard_holding::in_order` puts them by class, then by value in pesos, the largest first, then
   by id (BAR-26 plan R4).
 - `Activity`: a movement with its investment's name, class and currency. Its amount is its money, or
   its quantity at its unit price, `None` when no `Value` holds that (BAR-26 plan R2).
-- `Dashboard::of`: all of it put together, from `StoredCapital` and the rates.
+- `Dashboard::of`: all of it put together, from `StoredCapital`, the market prices and the rates.
 
 ## Errors
 
@@ -260,7 +280,7 @@ instruments a test lists and delists; the `Outage` of each; and
   `INSTRUMENT_NOT_LINKABLE`, of kind validation;
 - the movements': `MOVEMENT_NOT_FOUND`, `MOVEMENT_LIMIT_REACHED`, `MOVEMENT_KIND_NOT_ALLOWED`,
   `MOVEMENT_DATE_NOT_VALID`, `HOLDING_WOULD_BE_NEGATIVE` and `HOLDING_OUT_OF_RANGE`;
-- the store's: `CAPITAL_UNAVAILABLE`, which a failure of the rates answers too, and a total that no
+- the store's: `CAPITAL_UNAVAILABLE`, which a failure of the rates or of the prices answers too, and a total that no
   `Figure` holds.
 
 A domain type's constructor returns its own error, with no code, naming the rule broken and never

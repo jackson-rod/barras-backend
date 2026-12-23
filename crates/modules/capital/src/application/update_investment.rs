@@ -63,6 +63,7 @@ mod tests {
     use crate::application::CreateInvestmentInput;
     use crate::application::tests::{
         ago, assert_code, assert_unavailable, buy, crypto, invest, name, out_of_reach, record,
+        stored_of,
     };
     use crate::domain::asset_class::AssetClass;
     use crate::testing::Fakes;
@@ -118,7 +119,7 @@ mod tests {
             ..before
         };
         assert_eq!(updated, expected);
-        let listed = fakes.list_investments().execute(user).await.unwrap();
+        let listed = stored_of(&fakes, user).await;
         assert_eq!(listed, [expected]);
     }
 
@@ -203,7 +204,7 @@ mod tests {
             assert_code(updated, CapitalError::INSTRUMENT_NOT_LINKABLE);
         }
 
-        let listed = fakes.list_investments().execute(user).await.unwrap();
+        let listed = stored_of(&fakes, user).await;
         assert_eq!(listed, [investment]);
     }
 
@@ -216,7 +217,7 @@ mod tests {
 
         let relinked = linking(user, investment.id, btc);
         assert_unavailable(fakes.update_investment().execute(relinked).await);
-        let listed = fakes.list_investments().execute(user).await.unwrap();
+        let listed = stored_of(&fakes, user).await;
         assert_eq!(listed, std::slice::from_ref(&investment));
 
         let updated = fakes

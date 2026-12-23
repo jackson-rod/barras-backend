@@ -16,6 +16,7 @@ mod identity;
 mod instrument_catalog;
 mod key_sets;
 mod mail_queue;
+mod market_prices;
 mod markets;
 mod realtime;
 mod retained_consents;

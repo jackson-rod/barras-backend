@@ -2,23 +2,24 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::future::poll_fn;
-use std::sync::{Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::task::Poll;
 
 use async_trait::async_trait;
 use barras_kernel::{Currency, InstrumentId};
 use rust_decimal::Decimal;
-use time::OffsetDateTime;
+use time::{Date, OffsetDateTime};
 
 use super::{Down, Outage};
-use crate::domain::bar::{Bar, BarFigures, BarSeries, InstrumentBar};
+use crate::domain::bar::{Bar, BarFigures, BarSeries, DayClose, InstrumentBar};
 use crate::domain::bar_coverage::{BarPage, FILLED, StoredBars};
 use crate::domain::bar_interval::BarInterval;
+use crate::domain::bogota_days::span_of;
 use crate::domain::errors::MarketsError;
 use crate::domain::instrument::{Instrument, SourcedInstrument};
 use crate::domain::market_change::MarketChange;
 use crate::domain::market_number::{MarketNumber, MarketPrice};
-use crate::domain::market_quote::MarketQuote;
+use crate::domain::market_quote::{InstrumentPrices, MarketQuote, PriceInForce};
 use crate::ports::{
     BarStore, MarketSource, QuotePublisher, QuoteStore, SourceBars, SourceTicker, StoredCoverage,
     StreamedTrade, TradeStream,
@@ -53,14 +54,23 @@ fn each_once<K: Eq + std::hash::Hash>(
     Err(MarketsError::Unavailable(Box::new(Down)))
 }
 
-/// The latest quotes in memory.
+/// The latest quotes in memory, over the bars whose closes come with their prices.
 #[derive(Debug, Default)]
 pub struct FakeQuotes {
     kept: Mutex<HashMap<InstrumentId, MarketQuote>>,
+    pub bars: Arc<FakeBars>,
     pub outage: Outage,
 }
 
 impl FakeQuotes {
+    /// No quote yet, over these bars.
+    pub fn over(bars: Arc<FakeBars>) -> Self {
+        Self {
+            bars,
+            ..Self::default()
+        }
+    }
+
     pub fn of(&self, instrument: InstrumentId) -> Option<MarketQuote> {
         lock(&self.kept).get(&instrument).copied()
     }
@@ -79,6 +89,33 @@ impl QuoteStore for FakeQuotes {
             }
         }
         Ok(())
+    }
+
+    async fn prices(
+        &self,
+        instruments: &[InstrumentId],
+        days: &[Date],
+        quoted_after: OffsetDateTime,
+    ) -> Result<Vec<InstrumentPrices>, MarketsError> {
+        self.outage.check()?;
+        let prices = |&instrument| InstrumentPrices {
+            instrument,
+            in_force: self
+                .of(instrument)
+                .filter(|quote| quote.at > quoted_after)
+                .map(|quote| PriceInForce {
+                    price: quote.price,
+                    at: quote.at,
+                }),
+            closes: days
+                .iter()
+                .filter_map(|&day| {
+                    let close = self.bars.last_close(instrument, BarInterval::Hour, day)?;
+                    Some(DayClose { day, close })
+                })
+                .collect(),
+        };
+        Ok(instruments.iter().map(prices).collect())
     }
 }
 
@@ -138,6 +175,19 @@ impl FakeBars {
             .filter(|((of, at, _), _)| (*of, *at) == (instrument, interval))
             .map(|(_, bar)| *bar)
             .collect()
+    }
+
+    /// The close of the instrument's last bar of the interval that starts within the day of Bogotá.
+    fn last_close(
+        &self,
+        instrument: InstrumentId,
+        interval: BarInterval,
+        day: Date,
+    ) -> Option<MarketPrice> {
+        let span = span_of(day);
+        let bars = self.of(instrument, interval);
+        let last = bars.iter().rfind(|bar| span.contains(&bar.starts_at()));
+        last.map(|bar| bar.figures().close)
     }
 
     /// Each write that was made, in order.

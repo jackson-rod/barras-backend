@@ -11,23 +11,24 @@ use async_trait::async_trait;
 use barras_adapter_http::MarketsUseCases;
 use barras_adapter_postgres::{
     MarketsBarRepository, MarketsFavoriteRepository, MarketsInstrumentRepository,
-    MarketsMarketRepository, Pools,
+    MarketsMarketRepository, MarketsQuoteRepository, Pools,
 };
 use barras_adapter_providers::BITSTAMP_ATTRIBUTION;
 use barras_kernel::{Clock, InstrumentId, Page, PageLimit, SystemClock, UserId};
 use barras_markets::application::{
-    GetBars, GetInstrument, GetMarket, ListFavorites, ListInstruments, ListMarkets, ListPopular,
-    StarInstrument, UnstarInstrument,
+    GetBars, GetInstrument, GetMarket, GetPrices, ListFavorites, ListInstruments, ListMarkets,
+    ListPopular, StarInstrument, UnstarInstrument,
 };
 use barras_markets::domain::bar::{BarSeries, InstrumentBar};
 use barras_markets::domain::bar_interval::BarInterval;
 use barras_markets::domain::errors::MarketsError;
 use barras_markets::domain::instrument::{Instrument, InstrumentFilter, SourcedInstrument};
 use barras_markets::domain::market_listing::{Attribution, MarketListing, QuotedInstrument};
+use barras_markets::domain::market_quote::{InstrumentPrices, MarketQuote};
 use barras_markets::ports::{
-    BarStore, FavoriteStore, InstrumentStore, MarketStore, StoredCoverage,
+    BarStore, FavoriteStore, InstrumentStore, MarketStore, QuoteStore, StoredCoverage,
 };
-use time::OffsetDateTime;
+use time::{Date, OffsetDateTime};
 
 /// The catalog's code of the source whose attribution the providers adapter gives.
 const BITSTAMP: &str = "bitstamp";
@@ -37,6 +38,7 @@ pub struct MarketsPorts {
     instruments: Arc<dyn InstrumentStore>,
     markets: Arc<dyn MarketStore>,
     bars: Arc<dyn BarStore>,
+    quotes: Arc<dyn QuoteStore>,
     favorites: Arc<dyn FavoriteStore>,
     clock: Arc<dyn Clock>,
 }
@@ -49,6 +51,7 @@ impl MarketsPorts {
             instruments: Arc::new(MarketsInstrumentRepository::new(pools)),
             markets: Arc::new(MarketsMarketRepository::new(pools)),
             bars: Arc::new(MarketsBarRepository::new(pools)),
+            quotes: Arc::new(MarketsQuoteRepository::new(pools)),
             favorites: Arc::new(MarketsFavoriteRepository::new(pools)),
             clock,
         }
@@ -61,6 +64,7 @@ impl MarketsPorts {
             instruments: Arc::new(Unwired),
             markets: Arc::new(Unwired),
             bars: Arc::new(Unwired),
+            quotes: Arc::new(Unwired),
             favorites: Arc::new(Unwired),
             clock: Arc::new(SystemClock),
         }
@@ -107,6 +111,14 @@ impl MarketsPorts {
     pub(crate) fn get_instrument(&self) -> GetInstrument {
         GetInstrument {
             instruments: Arc::clone(&self.instruments),
+        }
+    }
+
+    /// The use case of the prices in force, on which capital's are bridged.
+    pub(crate) fn get_prices(&self) -> GetPrices {
+        GetPrices {
+            quotes: Arc::clone(&self.quotes),
+            clock: Arc::clone(&self.clock),
         }
     }
 }
@@ -217,6 +229,22 @@ impl BarStore for Unwired {
 }
 
 #[async_trait]
+impl QuoteStore for Unwired {
+    async fn save(&self, _quotes: &[MarketQuote]) -> Result<(), MarketsError> {
+        Err(unavailable())
+    }
+
+    async fn prices(
+        &self,
+        _instruments: &[InstrumentId],
+        _days: &[Date],
+        _quoted_after: OffsetDateTime,
+    ) -> Result<Vec<InstrumentPrices>, MarketsError> {
+        Err(unavailable())
+    }
+}
+
+#[async_trait]
 impl FavoriteStore for Unwired {
     async fn list(&self, _user: UserId) -> Result<Vec<MarketListing>, MarketsError> {
         Err(unavailable())
@@ -248,7 +276,7 @@ impl FavoriteStore for Unwired {
 mod tests {
     use barras_kernel::AppError;
     use barras_kernel::Entitlements;
-    use barras_markets::application::{GetBarsInput, ListInstrumentsInput};
+    use barras_markets::application::{GetBarsInput, GetPricesInput, ListInstrumentsInput};
     use barras_markets::domain::bar_range::BarRange;
 
     use super::*;
@@ -289,7 +317,7 @@ mod tests {
         let bars = use_cases.get_bars.execute(bars).await;
         let now = OffsetDateTime::UNIX_EPOCH;
         let (saved, pruned) = (
-            Unwired.save(&[]).await,
+            BarStore::save(&Unwired, &[]).await,
             Unwired
                 .prune(InstrumentId::generate(), BarInterval::Hour, now)
                 .await,
@@ -299,6 +327,15 @@ mod tests {
             Unwired.instruments().await,
         );
 
+        let quoted = QuoteStore::save(&Unwired, &[]).await;
+        let prices = GetPricesInput {
+            instruments: Vec::new(),
+            days: Vec::new(),
+        };
+        let prices = MarketsPorts::offline().get_prices().execute(prices).await;
+
+        assert_eq!(quoted.unwrap_err().code(), MarketsError::UNAVAILABLE);
+        assert_eq!(prices.unwrap_err().code(), MarketsError::UNAVAILABLE);
         assert_eq!(bars.unwrap_err().code(), MarketsError::UNAVAILABLE);
         assert_eq!(saved.unwrap_err().code(), MarketsError::UNAVAILABLE);
         assert_eq!(pruned.unwrap_err().code(), MarketsError::UNAVAILABLE);

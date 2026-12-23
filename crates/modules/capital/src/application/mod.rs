@@ -12,6 +12,7 @@ mod list_investments;
 mod list_movements;
 mod record_movement;
 mod record_snapshots;
+mod services;
 mod update_account;
 mod update_investment;
 
@@ -33,7 +34,7 @@ pub use update_investment::{UpdateInvestment, UpdateInvestmentInput};
 pub(crate) mod tests {
     use std::fmt::Debug;
 
-    use barras_kernel::{AppError, Currency, Institution, PageLimit, UserId};
+    use barras_kernel::{AppError, Currency, Institution, InstrumentId, PageLimit, UserId};
     use rust_decimal::Decimal;
     use time::{Duration, OffsetDateTime};
 
@@ -104,6 +105,14 @@ pub(crate) mod tests {
         }
     }
 
+    /// Crypto that follows the instrument.
+    pub(crate) fn coins(user: UserId, instrument: InstrumentId) -> CreateInvestmentInput {
+        CreateInvestmentInput {
+            instrument: Some(instrument),
+            ..crypto(user)
+        }
+    }
+
     /// A CDT at Bancolombia, in pesos.
     pub(crate) fn cdt(user: UserId) -> CreateInvestmentInput {
         CreateInvestmentInput {
@@ -119,6 +128,12 @@ pub(crate) mod tests {
     /// Creates the investment as its person would, at the fakes' time.
     pub(crate) async fn invest(fakes: &Fakes, input: CreateInvestmentInput) -> Investment {
         fakes.create_investment().execute(input).await.unwrap()
+    }
+
+    /// The person's investments as they are stored, whatever values them.
+    pub(crate) async fn stored_of(fakes: &Fakes, user: UserId) -> Vec<Investment> {
+        let listed = fakes.list_investments().execute(user).await.unwrap();
+        listed.into_iter().map(|valued| valued.investment).collect()
     }
 
     /// So many days before the fakes' first time.

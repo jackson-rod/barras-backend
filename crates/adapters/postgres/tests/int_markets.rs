@@ -1,7 +1,8 @@
 //! What Mercados reads in Postgres, against a real one in a container of each test's own, on the
 //! catalog the migrations list: a page of instruments with their quotes and the closes of their
 //! last 24 hours, page after page; the most traded cryptos; one instrument, delisted or not; its
-//! bars over a time; the pool of every method; and every failure the one code of an outage.
+//! bars over a time; the prices capital values a holding with; the pool of every method; and every
+//! failure the one code of an outage.
 #![allow(clippy::unwrap_used, clippy::expect_used)] // an integration test: a step that fails must fail the test
 
 use std::num::NonZeroU32;
@@ -11,21 +12,21 @@ use barras_adapter_postgres::{
     migrate,
 };
 use barras_kernel::{AppError, Currency, InstrumentId, PageLimit};
-use barras_markets::domain::bar::{Bar, BarFigures, InstrumentBar};
+use barras_markets::domain::bar::{Bar, BarFigures, DayClose, InstrumentBar};
 use barras_markets::domain::bar_interval::BarInterval;
 use barras_markets::domain::instrument::InstrumentFilter;
 use barras_markets::domain::instrument_class::InstrumentClass;
 use barras_markets::domain::market_change::MarketChange;
 use barras_markets::domain::market_listing::MarketListing;
 use barras_markets::domain::market_number::{MarketNumber, MarketPrice};
-use barras_markets::domain::market_quote::MarketQuote;
+use barras_markets::domain::market_quote::{InstrumentPrices, MarketQuote, PriceInForce};
 use barras_markets::domain::search_text::SearchText;
 use barras_markets::ports::{BarStore, MarketStore, QuoteStore};
 use barras_testkit::{PostgresContainer, closed_port};
 use rust_decimal::Decimal;
 use sqlx::{Connection, PgConnection};
-use time::macros::datetime;
-use time::{Duration, OffsetDateTime};
+use time::macros::{date, datetime};
+use time::{Date, Duration, OffsetDateTime};
 use uuid::Uuid;
 
 const NOW: OffsetDateTime = datetime!(2026-12-22 15:07 UTC);
@@ -37,6 +38,7 @@ struct Stored {
     quotes: MarketsQuoteRepository,
     bars: MarketsBarRepository,
     charts: MarketsBarRepository,
+    prices: MarketsQuoteRepository,
 }
 
 impl Stored {
@@ -51,6 +53,7 @@ impl Stored {
         Self {
             markets: MarketsMarketRepository::new(&read),
             charts: MarketsBarRepository::new(&read),
+            prices: MarketsQuoteRepository::new(&read),
             quotes: MarketsQuoteRepository::new(&written),
             bars: MarketsBarRepository::new(&written),
             container,
@@ -390,6 +393,124 @@ async fn a_series_holds_the_bars_of_its_interval_after_the_time_oldest_first() {
     assert_eq!(none.unwrap(), None);
 }
 
+/// The baseline days of Home on the day of `NOW`.
+const BASELINES: [Date; 3] = [
+    date!(2026 - 12 - 21),
+    date!(2026 - 12 - 15),
+    date!(2026 - 11 - 22),
+];
+
+fn close(day: Date, price: &str) -> DayClose {
+    DayClose {
+        day,
+        close: MarketPrice::parse(price).unwrap(),
+    }
+}
+
+/// The prices of the instruments over the days, in the order of the instruments asked for.
+async fn prices_of(
+    stored: &Stored,
+    instruments: &[InstrumentId],
+    days: &[Date],
+) -> Vec<InstrumentPrices> {
+    let after = MarketQuote::in_force_after(NOW);
+    let prices = stored.prices.prices(instruments, days, after).await;
+    let mut prices = prices.unwrap();
+    prices.sort_by_key(|read| instruments.iter().position(|id| *id == read.instrument));
+    let closes = prices.iter_mut().map(|read| &mut read.closes);
+    closes.for_each(|closes| closes.sort_by_key(|close| std::cmp::Reverse(close.day)));
+    prices
+}
+
+// A day of Bogotá starts at 05:00 UTC: the bar of 04:00 is the last of the day before, and the bar
+// of 05:00 the first of its own.
+#[tokio::test]
+async fn a_price_comes_with_the_close_of_the_last_hour_of_each_day_in_bogota() {
+    let stored = Stored::start().await;
+    let bitcoin = stored.id_of("BTC-USD").await;
+    let ether = stored.id_of("ETH-USD").await;
+    let edge = datetime!(2026-12-22 05:00 UTC);
+    for (instrument, interval, last, closes) in [
+        // 03:00, 04:00 and 05:00: the second closes the 21st, and the third opens the 22nd.
+        (bitcoin, BarInterval::Hour, edge, &["11", "12", "13"][..]),
+        // The first hour of the 15th is all that day has; the one before it is the 14th's.
+        (
+            bitcoin,
+            BarInterval::Hour,
+            datetime!(2026-12-15 05:00 UTC),
+            &["14", "15"],
+        ),
+        // Later than the last hour of the 21st, but no hourly bar.
+        (
+            bitcoin,
+            BarInterval::Minute,
+            edge - Duration::MINUTE,
+            &["16"],
+        ),
+        (bitcoin, BarInterval::Day, edge - Duration::DAY, &["17"]),
+        (ether, BarInterval::Hour, edge - Duration::HOUR, &["18"]),
+    ] {
+        stored.store(instrument, interval, last, closes).await;
+    }
+    stored
+        .quotes
+        .save(&[quote(bitcoin, "5", NOW)])
+        .await
+        .unwrap();
+
+    let prices = prices_of(&stored, &[ether, bitcoin], &BASELINES).await;
+
+    let in_force = PriceInForce {
+        price: MarketPrice::parse("88250.5").unwrap(),
+        at: NOW,
+    };
+    let expected = [
+        InstrumentPrices {
+            instrument: ether,
+            in_force: None,
+            closes: vec![close(BASELINES[0], "18")],
+        },
+        InstrumentPrices {
+            instrument: bitcoin,
+            in_force: Some(in_force),
+            closes: vec![close(BASELINES[0], "12"), close(BASELINES[1], "15")],
+        },
+    ];
+    assert_eq!(prices, expected);
+}
+
+#[tokio::test]
+async fn an_instrument_without_bars_or_a_quote_in_force_and_no_days_still_have_their_answer() {
+    let stored = Stored::start().await;
+    let [last, expired, unquoted] = [
+        stored.id_of("BTC-USD").await,
+        stored.id_of("ETH-USD").await,
+        stored.id_of("PFCIBEST").await,
+    ];
+    let week_ago = NOW - Duration::days(7);
+    let last_at = week_ago + Duration::MICROSECOND;
+    stored
+        .quotes
+        .save(&[quote(last, "5", last_at), quote(expired, "5", week_ago)])
+        .await
+        .unwrap();
+    stored
+        .store(last, BarInterval::Hour, HOUR - Duration::DAY, &["9"])
+        .await;
+
+    for days in [&BASELINES[1..], &[]] {
+        let prices = prices_of(&stored, &[last, expired, unquoted], days).await;
+
+        let times: Vec<_> = prices
+            .iter()
+            .map(|read| read.in_force.map(|price| price.at))
+            .collect();
+        assert_eq!(times, [Some(last_at), None, None]);
+        assert!(prices.iter().all(|read| read.closes.is_empty()));
+    }
+    assert_eq!(prices_of(&stored, &[], &BASELINES).await, []);
+}
+
 #[tokio::test]
 async fn a_read_pool_out_of_reach_is_an_outage_for_every_method() {
     let stored = Stored::start().await;
@@ -398,11 +519,13 @@ async fn a_read_pool_out_of_reach_is_an_outage_for_every_method() {
     let every = InstrumentFilter::default();
 
     let charts = MarketsBarRepository::new(&pools(&url, &out_of_reach()));
-    let (page, popular, one, series) = tokio::join!(
+    let quotes = MarketsQuoteRepository::new(&pools(&url, &out_of_reach()));
+    let (page, popular, one, series, prices) = tokio::join!(
         markets.page(&every, None, limit(50)),
         markets.popular(NOW, 10),
         markets.one(InstrumentId::generate()),
         charts.series(InstrumentId::generate(), BarInterval::Hour, NOW),
+        quotes.prices(&[], &[], NOW),
     );
 
     let codes = [
@@ -410,6 +533,7 @@ async fn a_read_pool_out_of_reach_is_an_outage_for_every_method() {
         popular.unwrap_err().code(),
         one.unwrap_err().code(),
         series.unwrap_err().code(),
+        prices.unwrap_err().code(),
     ];
-    assert_eq!(codes, ["MARKETS_UNAVAILABLE"; 4]);
+    assert_eq!(codes, ["MARKETS_UNAVAILABLE"; 5]);
 }

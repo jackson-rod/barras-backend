@@ -8,6 +8,7 @@ use std::sync::Mutex;
 use barras_markets::domain::bar_coverage::BarPage;
 use barras_markets::domain::instrument::Instrument;
 use barras_markets::domain::instrument_class::InstrumentClass::Crypto;
+use barras_markets::domain::market_quote::InstrumentPrices;
 use barras_markets::domain::ticker_entry::{TickerEntry, TickerTexts};
 use barras_markets::domain::trade::Trade;
 use barras_markets::ports::{SourceBars, SourceTicker, StreamedTrade};
@@ -15,6 +16,7 @@ use barras_markets::testing::{
     FakeBars, FakeInstruments, FakeQuotePublisher, FakeQuotes, sample, sample_bar,
 };
 use serde_json::Value;
+use time::Date;
 use time::macros::datetime;
 
 use super::*;
@@ -231,6 +233,15 @@ impl QuoteStore for Broken {
     async fn save(&self, _: &[MarketQuote]) -> Result<(), MarketsError> {
         self.answer().await
     }
+
+    async fn prices(
+        &self,
+        _: &[InstrumentId],
+        _: &[Date],
+        _: OffsetDateTime,
+    ) -> Result<Vec<InstrumentPrices>, MarketsError> {
+        panic!("the feed reads no price")
+    }
 }
 
 /// A Postgres that takes a second to write.
@@ -241,6 +252,15 @@ impl QuoteStore for Slow {
     async fn save(&self, quotes: &[MarketQuote]) -> Result<(), MarketsError> {
         sleep(seconds(1)).await;
         self.0.save(quotes).await
+    }
+
+    async fn prices(
+        &self,
+        instruments: &[InstrumentId],
+        days: &[Date],
+        quoted_after: OffsetDateTime,
+    ) -> Result<Vec<InstrumentPrices>, MarketsError> {
+        self.0.prices(instruments, days, quoted_after).await
     }
 }
 

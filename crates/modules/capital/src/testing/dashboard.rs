@@ -1,11 +1,12 @@
-//! Fakes of the two ports Home reads: the store over what the module's other fakes hold, and the
-//! rates a test hands in.
+//! Fakes of the three ports Home reads: the store over what the module's other fakes hold, and the
+//! market prices and the rates a test hands in.
 
 use std::cmp::Reverse;
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
-use barras_kernel::UserId;
+use barras_kernel::{InstrumentId, UserId};
+use rust_decimal::Decimal;
 use time::{Date, OffsetDateTime};
 
 use super::{
@@ -22,7 +23,8 @@ use crate::domain::movement_key::MovementKey;
 use crate::domain::movement_kind::MovementKind;
 use crate::domain::periods::{Periods, end_of};
 use crate::domain::quantity::UnitPrice;
-use crate::ports::{AccountStore, DashboardStore, ExchangeRates};
+use crate::domain::valuation::{DayClose, InstrumentPrice};
+use crate::ports::{AccountStore, DashboardStore, ExchangeRates, MarketPrices};
 
 /// What the other fakes hold, as Home reads it.
 #[derive(Debug, Default)]
@@ -155,5 +157,65 @@ impl ExchangeRates for FakeExchangeRates {
                 .collect::<Vec<_>>()
         };
         Ok(days.iter().copied().flat_map(on).collect())
+    }
+}
+
+/// What the fake was asked for: the instruments, and the baseline days.
+type Asked = (Vec<InstrumentId>, Vec<Date>);
+
+/// The prices in force a test hands in: whether a quote is in force is for the module that owns the
+/// quotes to say, so one out of force is one never handed in.
+#[derive(Debug, Default)]
+pub struct FakeMarketPrices {
+    quoted: Mutex<Vec<InstrumentPrice>>,
+    asked: Mutex<Vec<Asked>>,
+    pub outage: Outage,
+}
+
+impl FakeMarketPrices {
+    /// Puts a price in force. It panics on a text that is no number.
+    pub fn quote(&self, instrument: InstrumentId, price: &str, quote_at: OffsetDateTime) {
+        lock(&self.quoted).push(InstrumentPrice {
+            instrument,
+            price: number(price),
+            quote_at,
+            closes: Vec::new(),
+        });
+    }
+
+    /// Closes the day at a price, for an instrument quoted already.
+    pub fn close(&self, instrument: InstrumentId, day: Date, price: &str) {
+        let mut quoted = lock(&self.quoted);
+        let of_it = quoted.iter_mut().filter(|own| own.instrument == instrument);
+        let price = number(price);
+        of_it.for_each(|own| own.closes.push(DayClose { day, price }));
+    }
+
+    /// Each read that was made, in order.
+    pub fn asked(&self) -> Vec<Asked> {
+        lock(&self.asked).clone()
+    }
+}
+
+#[allow(clippy::expect_used)] // test support: a price a test writes must be a number
+fn number(text: &str) -> Decimal {
+    text.parse().expect("a test's price is a number")
+}
+
+#[async_trait]
+impl MarketPrices for FakeMarketPrices {
+    async fn in_force(
+        &self,
+        instruments: &[InstrumentId],
+        baselines: &[Date],
+    ) -> Result<Vec<InstrumentPrice>, CapitalError> {
+        lock(&self.asked).push((instruments.to_vec(), baselines.to_vec()));
+        self.outage.check()?;
+        let mut prices = lock(&self.quoted).clone();
+        prices.retain(|price| instruments.contains(&price.instrument));
+        for price in &mut prices {
+            price.closes.retain(|close| baselines.contains(&close.day));
+        }
+        Ok(prices)
     }
 }

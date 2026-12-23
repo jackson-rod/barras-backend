@@ -165,6 +165,12 @@ async fn offline_home_answers_unavailable_from_its_store_and_from_its_rates() {
     assert_unavailable(ports.use_cases().get_dashboard.execute(user).await);
 }
 
+// What is stored is read before its prices, so the prices are asked by themselves.
+#[tokio::test]
+async fn the_offline_prices_answer_unavailable() {
+    assert_unavailable(CapitalPorts::offline().prices.in_force(&[], &[]).await);
+}
+
 // The stores answer unavailable before the catalog is reached, so the catalog is asked by itself,
 // and through a use case that names an instrument, which asks it first.
 #[tokio::test]

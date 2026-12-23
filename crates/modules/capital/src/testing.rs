@@ -35,7 +35,7 @@ use crate::ports::{
     AccountStore, InstrumentCatalog, InvestmentStore, Recorded, SnapshotBatch, SnapshotStore,
 };
 
-pub use dashboard::{FakeDashboardStore, FakeExchangeRates};
+pub use dashboard::{FakeDashboardStore, FakeExchangeRates, FakeMarketPrices};
 
 // A test that panics while it holds a lock leaves the data as it was, which is all a fake needs.
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -484,6 +484,7 @@ pub struct Fakes {
     pub catalog: Arc<FakeInstrumentCatalog>,
     pub snapshots: Arc<FakeSnapshotStore>,
     pub dashboard: Arc<FakeDashboardStore>,
+    pub prices: Arc<FakeMarketPrices>,
     pub rates: Arc<FakeExchangeRates>,
 }
 
@@ -502,12 +503,18 @@ impl Default for Fakes {
             catalog: Arc::default(),
             snapshots,
             dashboard: Arc::new(dashboard),
+            prices: Arc::default(),
             rates: Arc::default(),
         }
     }
 }
 
 impl Fakes {
+    /// Lists a new crypto in dollars, which an investment may then follow, and answers its id.
+    pub fn list_coin(&self) -> InstrumentId {
+        self.catalog.list(AssetClass::Crypto, Currency::USD)
+    }
+
     pub fn list_accounts(&self) -> ListAccounts {
         ListAccounts {
             accounts: self.accounts.clone(),
@@ -538,6 +545,7 @@ impl Fakes {
     pub fn list_investments(&self) -> ListInvestments {
         ListInvestments {
             investments: self.investments.clone(),
+            prices: self.prices.clone(),
         }
     }
 
@@ -587,6 +595,7 @@ impl Fakes {
     pub fn get_dashboard(&self) -> GetDashboard {
         GetDashboard {
             store: self.dashboard.clone(),
+            prices: self.prices.clone(),
             rates: self.rates.clone(),
             clock: self.clock.clone(),
         }

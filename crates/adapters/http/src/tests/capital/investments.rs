@@ -78,7 +78,9 @@ async fn a_create_answers_201_with_an_investment_that_holds_nothing() {
             "instrumentId": null,
             "quantity": "0",
             "lastPrice": null,
-            "value": "0.00"
+            "value": "0.00",
+            "valuedBy": "entered",
+            "quoteAt": null
         })
     );
 }
@@ -122,7 +124,9 @@ async fn an_update_answers_the_investment_with_its_class_currency_and_figures_ke
             "instrumentId": null,
             "quantity": "1500.5",
             "lastPrice": "1",
-            "value": "1500.50"
+            "value": "1500.50",
+            "valuedBy": "entered",
+            "quoteAt": null
         })
     );
 }
@@ -320,6 +324,52 @@ async fn an_investment_follows_a_listed_instrument_until_an_update_leaves_it_out
         assert_eq!(response.status, 200, "{}", response.json());
         assert_eq!(response.json()["data"]["instrumentId"], instrument);
     }
+}
+
+// Only the reads ask for the prices: a write answers what is stored, though the market says more.
+#[tokio::test]
+async fn the_list_answers_the_market_s_value_and_every_write_the_one_entered() {
+    let fixture = Fixture::new();
+    let btc = fixture.fakes.list_coin();
+    fixture
+        .fakes
+        .prices
+        .quote(btc, "88250.55", datetime!(2026-11-28 16:59:59.5 UTC));
+    let opened = create(&fixture, following(btc)).await.json()["data"].take();
+    let id = opened["id"].as_str().unwrap().to_owned();
+    let buy = json!({
+        "kind": "buy", "occurredAt": "2026-11-28T10:00:00-05:00", "quantity": "0.1",
+        "unitPrice": "50000"
+    });
+    let mut bought = record(&fixture, &id, buy).await.json()["data"].take();
+    let body = with(rename(), "instrumentId", json!(btc.to_string()));
+    let mut renamed = update(&fixture, &id, body).await.json()["data"].take();
+
+    let written = [
+        (&opened, "0.00"),
+        (&bought["investment"], "5000.00"),
+        (&renamed, "5000.00"),
+    ];
+    for (investment, value) in written {
+        assert_eq!(investment["value"], value);
+        assert_eq!(investment["valuedBy"], "entered");
+        assert_eq!(investment["quoteAt"], Value::Null);
+    }
+
+    renamed["value"] = json!("8825.06");
+    renamed["valuedBy"] = json!("market");
+    renamed["quoteAt"] = json!("2026-11-28T16:59:59.500Z");
+    let listed = list(&fixture).await.json()["data"].take();
+    assert_eq!(listed, json!({ "investments": [renamed] }));
+
+    let movement = bought["movement"]["id"].take();
+    let path = format!(
+        "/api/v1/investments/{id}/movements/{}",
+        movement.as_str().unwrap()
+    );
+    let left = fixture.send("DELETE", &path, None).await.json()["data"].take();
+    assert_eq!(left["valuedBy"], "entered");
+    assert_eq!(left["quoteAt"], Value::Null);
 }
 
 #[tokio::test]

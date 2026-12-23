@@ -65,7 +65,7 @@ mod tests {
 
     use crate::application::ArchiveInvestmentInput;
     use crate::application::tests::{
-        assert_code, assert_holds, assert_unavailable, cdt, crypto, invest,
+        assert_code, assert_holds, assert_unavailable, cdt, crypto, invest, stored_of,
     };
     use crate::domain::limits::INVESTMENT_LIMIT;
     use crate::testing::Fakes;
@@ -98,7 +98,7 @@ mod tests {
         );
         assert_eq!((investment.created_at, investment.updated_at), (at, at));
         assert_holds(&investment, "0", None, "0");
-        let listed = fakes.list_investments().execute(user).await.unwrap();
+        let listed = stored_of(&fakes, user).await;
         assert_eq!(listed, [investment]);
     }
 
@@ -161,7 +161,7 @@ mod tests {
         let investment = invest(&fakes, following(crypto(user), btc)).await;
 
         assert_eq!(investment.instrument, Some(btc));
-        let listed = fakes.list_investments().execute(user).await.unwrap();
+        let listed = stored_of(&fakes, user).await;
         assert_eq!(listed, [investment]);
     }
 
@@ -182,7 +182,7 @@ mod tests {
             assert_code(created, CapitalError::INSTRUMENT_NOT_LINKABLE);
         }
 
-        let listed = fakes.list_investments().execute(user).await.unwrap();
+        let listed = stored_of(&fakes, user).await;
         assert_eq!(listed, []);
     }
 
@@ -196,7 +196,7 @@ mod tests {
         let linked = following(crypto(user), InstrumentId::generate());
         assert_unavailable(fakes.create_investment().execute(linked).await);
 
-        let listed = fakes.list_investments().execute(user).await.unwrap();
+        let listed = stored_of(&fakes, user).await;
         assert_eq!(listed.len(), 1);
     }
 }

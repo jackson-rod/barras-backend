@@ -795,9 +795,21 @@
               "null"
             ]
           },
+          "quoteAt": {
+            "description": "When the quote that gives its value is of; `null` when `valuedBy` is `entered`.",
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "value": {
             "description": "An account's balance or an investment's value, 0 or more, as a decimal string with two\nplaces.",
             "pattern": "^[0-9]{1,18}\\.[0-9]{2}$",
+            "type": "string"
+          },
+          "valuedBy": {
+            "description": "What gives its value: `market`, the latest quote, less than 7 days old, of the instrument\nan investment follows; or `entered`, what the person wrote: an investment's movements, or\nan account's balance, which is always `entered`.",
             "type": "string"
           }
         },
@@ -807,7 +819,8 @@
           "name",
           "class",
           "currency",
-          "value"
+          "value",
+          "valuedBy"
         ],
         "type": "object"
       },
@@ -900,7 +913,7 @@
         "type": "object"
       },
       "Investment": {
-        "description": "One of the signed-in person's investments. Its figures follow from its movements.",
+        "description": "One of the signed-in person's investments. Its quantity and its last price follow from its\nmovements, and so does its value unless the market gives it.",
         "properties": {
           "class": {
             "description": "What it is: `crypto`, `stocks` or `bank`, a product of a bank. It never changes.",
@@ -945,9 +958,21 @@
             "pattern": "^[0-9]{1,18}(\\.[0-9]{1,18})?$",
             "type": "string"
           },
+          "quoteAt": {
+            "description": "When the quote that gives its value is of; `null` when `valuedBy` is `entered`.",
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "value": {
-            "description": "The quantity at the last price, 0 or more, as a decimal string with two places. `0.00`\nwhile there is no last price.",
+            "description": "0 or more, as a decimal string with two places: the quantity at the market price of the\ninstrument it follows when `valuedBy` is `market`; otherwise the quantity at the last\nprice, `0.00` while there is none.",
             "pattern": "^[0-9]{1,18}\\.[0-9]{2}$",
+            "type": "string"
+          },
+          "valuedBy": {
+            "description": "What gives its value: `market`, the latest quote, less than 7 days old, of the instrument\nit follows; or `entered`, its movements. Every write answers `entered`: read the\ninvestments again for the market's value.",
             "type": "string"
           }
         },
@@ -958,7 +983,8 @@
           "institution",
           "currency",
           "quantity",
-          "value"
+          "value",
+          "valuedBy"
         ],
         "type": "object"
       },
@@ -2166,7 +2192,7 @@
         "type": "object"
       },
       "PriceChange": {
-        "description": "How much an investment's unit price changed since the end of an earlier day, in its own\ncurrency and as a percent with two places: what was bought or sold never shows in it. A period\nis `null` when the investment had no price by then, or one of 0, and always for a `bank`.",
+        "description": "How much an investment's unit price changed since the end of an earlier day, in its own\ncurrency and as a percent with two places: what was bought or sold never shows in it. A period\nis `null` when the investment had no price by then, or one of 0, and always for a `bank`. When\n`valuedBy` is `market` it is the change of the market price, since the instrument's last hourly\nclose of that day in Bogotá, or, without one, since the price the investment had by then.",
         "properties": {
           "oneDay": {
             "description": "Since yesterday.",
@@ -3303,7 +3329,7 @@
             "type": "integer"
           },
           "data": {
-            "description": "One of the signed-in person's investments. Its figures follow from its movements.",
+            "description": "One of the signed-in person's investments. Its quantity and its last price follow from its\nmovements, and so does its value unless the market gives it.",
             "properties": {
               "class": {
                 "description": "What it is: `crypto`, `stocks` or `bank`, a product of a bank. It never changes.",
@@ -3348,9 +3374,21 @@
                 "pattern": "^[0-9]{1,18}(\\.[0-9]{1,18})?$",
                 "type": "string"
               },
+              "quoteAt": {
+                "description": "When the quote that gives its value is of; `null` when `valuedBy` is `entered`.",
+                "format": "date-time",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
               "value": {
-                "description": "The quantity at the last price, 0 or more, as a decimal string with two places. `0.00`\nwhile there is no last price.",
+                "description": "0 or more, as a decimal string with two places: the quantity at the market price of the\ninstrument it follows when `valuedBy` is `market`; otherwise the quantity at the last\nprice, `0.00` while there is none.",
                 "pattern": "^[0-9]{1,18}\\.[0-9]{2}$",
+                "type": "string"
+              },
+              "valuedBy": {
+                "description": "What gives its value: `market`, the latest quote, less than 7 days old, of the instrument\nit follows; or `entered`, its movements. Every write answers `entered`: read the\ninvestments again for the market's value.",
                 "type": "string"
               }
             },
@@ -3361,7 +3399,8 @@
               "institution",
               "currency",
               "quantity",
-              "value"
+              "value",
+              "valuedBy"
             ],
             "type": "object"
           },
@@ -5793,7 +5832,7 @@
     },
     "/api/v1/dashboard": {
       "get": {
-        "description": "A person who has never held anything gets every figure at `0.00`, every change `null` and empty\nlists.",
+        "description": "An investment that follows an instrument with a quote less than 7 days old counts at its market\nprice, in every figure of today; any other, at what its movements give it.\n\nA person who has never held anything gets every figure at `0.00`, every change `null` and empty\nlists.",
         "operationId": "get_dashboard",
         "responses": {
           "200": {
@@ -6110,6 +6149,7 @@
     },
     "/api/v1/investments": {
       "get": {
+        "description": "One that follows an instrument with a quote less than 7 days old is worth its quantity at that\nprice, and says so in `valuedBy`; any other, what its movements give it.",
         "operationId": "list_investments",
         "responses": {
           "200": {
@@ -6167,7 +6207,7 @@
         "x-plan-feature": "none"
       },
       "post": {
-        "description": "Its movements say what it holds. A person holds at most 50 investments that are not archived.\nIt may follow an instrument of the catalog of its class and its currency.",
+        "description": "Its movements say what it holds. A person holds at most 50 investments that are not archived.\nIt may follow an instrument of the catalog of its class and its currency.\n\nWhatever it follows, it is answered at what its\nmovements give it, `valuedBy` `entered`; `GET /investments` gives the market's value.",
         "operationId": "create_investment",
         "requestBody": {
           "content": {
@@ -6260,7 +6300,7 @@
     },
     "/api/v1/investments/{id}": {
       "put": {
-        "description": "Its class and its currency never change, and its figures follow from its movements alone. The\ninstrument it follows already is kept though the catalog no longer lists it.",
+        "description": "Its class and its currency never change, and its figures follow from its movements alone. The\ninstrument it follows already is kept though the catalog no longer lists it.\n\nWhatever it follows, it is answered at what its\nmovements give it, `valuedBy` `entered`; `GET /investments` gives the market's value.",
         "operationId": "update_investment",
         "parameters": [
           {
@@ -6572,7 +6612,7 @@
         "x-plan-feature": "none"
       },
       "post": {
-        "description": "The investment's figures follow from all its movements in the order of their dates, so one\ndated in the past counts where its date puts it. An investment holds at most 5,000 movements.\n\nA movement sent twice is recorded twice: when no answer came, or a 503 did, read the\ninvestment's movements before sending it again.",
+        "description": "The investment's figures follow from all its movements in the order of their dates, so one\ndated in the past counts where its date puts it. An investment holds at most 5,000 movements.\n\nA movement sent twice is recorded twice: when no answer came, or a 503 did, read the\ninvestment's movements before sending it again.\n\nWhatever the investment follows, it is answered at what its\nmovements give it, `valuedBy` `entered`; `GET /investments` gives the market's value.",
         "operationId": "record_movement",
         "parameters": [
           {
@@ -6691,7 +6731,7 @@
     },
     "/api/v1/investments/{id}/movements/{movementId}": {
       "delete": {
-        "description": "The investment's figures follow from the movements left. To replace a buy whose units were sold\nlater, record the right one first, then delete the wrong one: without either, the sale would\nleave less than nothing. Movements of one instant count in the order of their ids, so a buy\nrecorded after a sale, at the sale's own instant, counts after it.",
+        "description": "The investment's figures follow from the movements left. To replace a buy whose units were sold\nlater, record the right one first, then delete the wrong one: without either, the sale would\nleave less than nothing. Movements of one instant count in the order of their ids, so a buy\nrecorded after a sale, at the sale's own instant, counts after it.\n\nWhatever the investment follows, it is answered at what its\nmovements give it, `valuedBy` `entered`; `GET /investments` gives the market's value.",
         "operationId": "delete_movement",
         "parameters": [
           {

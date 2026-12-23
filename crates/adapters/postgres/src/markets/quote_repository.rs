@@ -1,17 +1,22 @@
 //! `QuoteStore` on `barras.quotes_latest`. The quotes are written in one upsert of arrays, keyed
 //! by instrument. One upsert takes each instrument once, as the port says: one given twice makes
-//! Postgres refuse the statement, which answers as an outage.
+//! Postgres refuse the statement, which answers as an outage. The prices capital values what a
+//! person holds with, `prices`, are one statement on the read pool, with the closes of
+//! `barras.market_bars`.
 
 use async_trait::async_trait;
 use barras_kernel::InstrumentId;
+use barras_markets::domain::bar::DayClose;
+use barras_markets::domain::bar_interval::BarInterval;
+use barras_markets::domain::bogota_days::span_of;
 use barras_markets::domain::errors::MarketsError;
 use barras_markets::domain::market_change::MarketChange;
 use barras_markets::domain::market_number::{MarketNumber, MarketNumberError, MarketPrice};
-use barras_markets::domain::market_quote::MarketQuote;
+use barras_markets::domain::market_quote::{InstrumentPrices, MarketQuote, PriceInForce};
 use barras_markets::ports::QuoteStore;
 use rust_decimal::Decimal;
 use sqlx::PgPool;
-use time::OffsetDateTime;
+use time::{Date, OffsetDateTime};
 use uuid::Uuid;
 
 use super::{StoreError, database};
@@ -24,12 +29,15 @@ const TABLE: &str = "quotes_latest";
 #[derive(Debug, Clone)]
 pub struct MarketsQuoteRepository {
     primary: PgPool,
+    /// `barras-ingest` alone writes the prices, so a replica's lag only delays them.
+    read: PgPool,
 }
 
 impl MarketsQuoteRepository {
     pub fn new(pools: &Pools) -> Self {
         Self {
             primary: pools.primary().clone(),
+            read: pools.read().clone(),
         }
     }
 }
@@ -75,6 +83,91 @@ impl QuoteStore for MarketsQuoteRepository {
         .await
         .map_err(database)?;
         Ok(())
+    }
+
+    async fn prices(
+        &self,
+        instruments: &[InstrumentId],
+        days: &[Date],
+        quoted_after: OffsetDateTime,
+    ) -> Result<Vec<InstrumentPrices>, MarketsError> {
+        let ids: Vec<Uuid> = instruments.iter().map(|id| id.as_uuid()).collect();
+        let spans = days.iter().map(|day| span_of(*day));
+        let (starts, ends): (Vec<_>, Vec<_>) = spans.map(|span| (span.start, span.end)).unzip();
+        // Each close is one step backwards from the end of its day, through the bars' key. The two
+        // arrays keep one order, and a day without a bar is in neither.
+        let rows = sqlx::query_as!(
+            PricesRow,
+            r#"SELECT asked.id AS "instrument_id!", quote.price AS "price?", quote.at AS "at?",
+                      past.days AS "days!", past.closes AS "closes!: Vec<Decimal>"
+               FROM UNNEST($1::uuid[]) AS asked (id)
+               LEFT JOIN barras.quotes_latest AS quote
+                    ON quote.instrument_id = asked.id AND quote.at > $2
+               CROSS JOIN LATERAL (
+                   SELECT COALESCE(array_agg(span.day ORDER BY span.day), '{}') AS days,
+                          COALESCE(array_agg(last_bar.close ORDER BY span.day), '{}') AS closes
+                   FROM UNNEST($3::date[], $4::timestamptz[], $5::timestamptz[])
+                        AS span (day, starts_at, ends_at)
+                   CROSS JOIN LATERAL (
+                       SELECT bar.close
+                       FROM barras.market_bars AS bar
+                       WHERE bar.instrument_id = asked.id AND bar.interval = $6
+                         AND bar.starts_at >= span.starts_at AND bar.starts_at < span.ends_at
+                       ORDER BY bar.starts_at DESC
+                       LIMIT 1
+                   ) AS last_bar
+               ) AS past"#,
+            &ids,
+            quoted_after,
+            days,
+            &starts,
+            &ends,
+            BarInterval::Hour.code(),
+        )
+        .fetch_all(&self.read)
+        .await
+        .map_err(database)?;
+        rows.into_iter().map(InstrumentPrices::try_from).collect()
+    }
+}
+
+/// What `prices` reads of an instrument: its quote's price and time, null together without one in
+/// force, and the days that have a close, each at the place of its close.
+#[derive(Debug, Clone)]
+struct PricesRow {
+    instrument_id: Uuid,
+    price: Option<Decimal>,
+    at: Option<OffsetDateTime>,
+    days: Vec<Date>,
+    closes: Vec<Decimal>,
+}
+
+impl TryFrom<PricesRow> for InstrumentPrices {
+    type Error = MarketsError;
+
+    fn try_from(row: PricesRow) -> Result<Self, Self::Error> {
+        let price = |table, number| {
+            MarketPrice::new(number)
+                .map_err(|_: MarketNumberError| StoreError::Unreadable { table })
+        };
+        let in_force = match row.price.zip(row.at) {
+            Some((number, at)) => Some(PriceInForce {
+                price: price(TABLE, number)?,
+                at,
+            }),
+            None => None,
+        };
+        let closes = row.days.into_iter().zip(row.closes).map(|(day, close)| {
+            Ok(DayClose {
+                day,
+                close: price("market_bars", close)?,
+            })
+        });
+        Ok(Self {
+            instrument: InstrumentId::from_uuid(row.instrument_id),
+            in_force,
+            closes: closes.collect::<Result<_, StoreError>>()?,
+        })
     }
 }
 
@@ -177,6 +270,40 @@ mod tests {
         assert_eq!(quote.high_24h.decimal(), row().high_24h);
         assert_eq!(quote.low_24h.decimal(), row().low_24h);
         assert_eq!(QuoteRow::from(quote), row());
+    }
+
+    #[test]
+    fn a_price_or_a_close_its_type_refuses_is_unreadable() {
+        let row = PricesRow {
+            instrument_id: Uuid::nil(),
+            price: Some(Decimal::ONE),
+            at: Some(OffsetDateTime::UNIX_EPOCH),
+            days: vec![Date::MIN],
+            closes: vec![Decimal::TWO],
+        };
+        let read = InstrumentPrices::try_from(row.clone()).unwrap();
+        let price = |number| MarketPrice::new(number).unwrap();
+        let in_force = PriceInForce {
+            price: price(Decimal::ONE),
+            at: OffsetDateTime::UNIX_EPOCH,
+        };
+        assert_eq!(read.in_force, Some(in_force));
+        let close = DayClose {
+            day: Date::MIN,
+            close: price(Decimal::TWO),
+        };
+        assert_eq!(read.closes, [close]);
+
+        let broken: [fn(&mut PricesRow); 2] = [
+            |row| row.price = Some(Decimal::ZERO),
+            |row| row.closes = vec![Decimal::ZERO],
+        ];
+        for breaks in broken {
+            let mut row = row.clone();
+            breaks(&mut row);
+            let error = InstrumentPrices::try_from(row).unwrap_err();
+            assert_eq!(error.code(), "MARKETS_UNAVAILABLE");
+        }
     }
 
     #[test]

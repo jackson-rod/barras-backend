@@ -26,9 +26,10 @@ impl FakeMarkets {
     /// Mercados over the catalog, with no quote and no bar yet.
     pub fn of(instruments: FakeInstruments) -> Self {
         let every = instruments.entries.iter().map(|entry| &entry.instrument);
+        let bars = Arc::new(FakeBars::over(every));
         Self {
-            bars: Arc::new(FakeBars::over(every)),
-            quotes: Arc::default(),
+            quotes: Arc::new(FakeQuotes::over(bars.clone())),
+            bars,
             instruments: Arc::new(instruments),
         }
     }

@@ -272,6 +272,76 @@ async fn the_seeded_person_sees_what_they_hold_and_their_latest_activity() {
     );
 }
 
+/// The listed Bitcoin, priced in USD, as the migrations list it.
+const BTC_USD: &str = "01a295e5-e000-7000-8000-0000000a0001";
+
+// Bitcoin is quoted at 120 dollars, closed yesterday at 100 and 30 days ago at 60, and traded in no
+// hour of the 7th day back, when the person's own price was 80.
+#[tokio::test]
+async fn a_linked_investment_counts_at_its_market_price_and_moves_from_the_day_s_close() {
+    let postgres = PostgresContainer::start().await;
+    migrate(&DatabaseUrl::parse(postgres.url()).unwrap())
+        .await
+        .unwrap();
+    let now = OffsetDateTime::now_utc();
+    let day = day_of(now);
+    postgres.psql(&format!(
+        "INSERT INTO barras.quotes_latest
+         VALUES ('{BTC_USD}', 120, 0, 1, 1, 1, 1, '{day} 00:00-05');
+         INSERT INTO barras.market_bars
+         SELECT '{BTC_USD}', '1h', '{day} 00:00-05'::timestamptz + since, 1, 1000, 1, close, 1
+         FROM (VALUES (interval '0', 999), ('-1 hour', 100), ('-2 hours', 998),
+                      ('-29 days -1 hour', 60)) AS bar (since, close);
+         INSERT INTO barras.fx_rates (currency, valid_on, cop_per_unit, source, fetched_at)
+         VALUES ('USD', '{day}', 4000, 'datos_gov_co', now())"
+    ));
+    let app = App::start_on(postgres, now).await;
+    let token = app.sign_in(ANA).await;
+    let bitcoin = json!({
+        "name": "Bitcoin", "class": "crypto", "institution": "binance", "currency": "USD",
+        "instrumentId": BTC_USD
+    });
+    let opened = app.post(&token, "/investments", bitcoin).await;
+    let path = format!("/investments/{}/movements", opened["id"].as_str().unwrap());
+    let buy = json!({
+        "kind": "buy", "occurredAt": "2026-03-01T09:30:00-05:00", "quantity": "0.5",
+        "unitPrice": "80"
+    });
+    app.post(&token, &path, buy).await;
+    let account = json!({
+        "name": "Ahorros", "kind": "bank", "institution": "nu", "currency": "COP", "balance": "5"
+    });
+    app.post(&token, "/accounts", account).await;
+
+    let data = app.get(&token, "/dashboard").await;
+
+    let [bitcoin, account] = [0, 1].map(|index| &data["holdings"][index]);
+    assert_eq!(bitcoin["value"], "60.00");
+    assert_eq!(bitcoin["valuedBy"], "market");
+    assert_eq!(bitcoin["quoteAt"], format!("{day}T05:00:00.000Z"));
+    assert_eq!(
+        bitcoin["change"],
+        json!({ "oneDay": "20.00", "sevenDays": "50.00", "thirtyDays": "100.00" })
+    );
+    assert_eq!(account["valuedBy"], "entered");
+    assert_eq!(account["quoteAt"], Value::Null);
+    let totals: Vec<_> = data["figures"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|figure| json!([figure["currency"], figure["total"]]))
+        .collect();
+    assert_eq!(
+        json!(totals),
+        json!([["COP", "240005.00"], ["USD", "60.00"]])
+    );
+
+    let document = fs::read_to_string(repository_file("openapi.json")).unwrap();
+    let document: Value = serde_json::from_str(&document).unwrap();
+    let schema = json!({ "$ref": "#/components/schemas/Dashboard" });
+    assert_fits(&document, &schema, &data, "data");
+}
+
 #[tokio::test]
 async fn home_asks_for_an_accepted_token() {
     let dependencies = Dependencies::offline().unwrap();

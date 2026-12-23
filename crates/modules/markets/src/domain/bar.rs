@@ -2,7 +2,7 @@
 
 use barras_kernel::{Currency, InstrumentId};
 use thiserror::Error;
-use time::OffsetDateTime;
+use time::{Date, OffsetDateTime};
 
 use super::bar_interval::BarInterval;
 use super::market_number::{MarketNumber, MarketNumberError, MarketPrice};
@@ -79,6 +79,20 @@ pub struct BarSeries {
     pub currency: Currency,
     pub interval: BarInterval,
     pub bars: Vec<Bar>,
+}
+
+/// What an instrument closed a day of Bogotá at: the close of its last bar that starts within it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DayClose {
+    pub day: Date,
+    pub close: MarketPrice,
+}
+
+/// What an instrument closed at, on the day that was asked for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct InstrumentClose {
+    pub instrument: InstrumentId,
+    pub close: MarketPrice,
 }
 
 #[cfg(test)]

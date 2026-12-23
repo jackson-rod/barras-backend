@@ -1,11 +1,12 @@
 //! `Holding`: an account or an investment as Home lists it (BAR-22 spec §3.10, §3.11; BAR-26 plan
-//! R4, S12).
+//! R4, S12), an investment at its market price when it has one in force (ADR-0049).
 
 use std::cmp::Reverse;
 use std::fmt;
 
 use barras_kernel::fixed_code::FixedCode;
 use barras_kernel::{Currency, Institution};
+use time::{Date, OffsetDateTime};
 
 use crate::domain::account::{Account, AccountId};
 use crate::domain::asset_class::AssetClass;
@@ -17,6 +18,7 @@ use crate::domain::investment::{Investment, InvestmentId};
 use crate::domain::name::Name;
 use crate::domain::periods::Periods;
 use crate::domain::quantity::{HeldQuantity, UnitPrice};
+use crate::domain::valuation::{AtMarket, InstrumentPrice};
 
 /// Which account or which investment a holding is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -64,6 +66,9 @@ pub struct Holding {
     pub institution: Option<Institution>,
     pub currency: Currency,
     pub value: Figure,
+    /// When the quote that gives its value is of. `None` when its value is what the person
+    /// entered: always for an account, whose balance they write.
+    pub quote_at: Option<OffsetDateTime>,
     /// `None` for an account: its money is its value.
     pub quantity: Option<HeldQuantity>,
     /// How much its unit price moved over each period; `None` for an account, which has no price.
@@ -79,33 +84,48 @@ impl From<Account> for Holding {
             institution: account.institution,
             currency: account.currency,
             value: account.balance.into(),
+            quote_at: None,
             quantity: None,
             change: None,
         }
     }
 }
 
-impl From<PricedInvestment> for Holding {
-    fn from(priced: PricedInvestment) -> Self {
+impl Holding {
+    /// The investment at its market price when one of `prices` values it, and at its stored value
+    /// otherwise. Its change is of the price that values it: the market's is compared with the
+    /// instrument's close of each of `baselines`, or with the unit price the investment had there
+    /// when the instrument has no close that day.
+    pub fn of_investment(
+        priced: PricedInvestment,
+        baselines: Periods<Date>,
+        prices: &[InstrumentPrice],
+    ) -> Self {
         let PricedInvestment {
             investment,
             past_prices,
         } = priced;
-        let since = |then: Option<UnitPrice>| change::of_price(then?, investment.last_price?);
+        let market = AtMarket::of(&investment, prices);
+        let now = market.map_or(investment.last_price, |market| Some(market.unit_price));
+        let since = |(entered, day): (Option<UnitPrice>, Date)| {
+            let close = market.and_then(|market| market.close_of(day));
+            change::of_price(close.or(entered)?, now?)
+        };
         Self {
             id: HoldingId::Investment(investment.id),
-            change: Some(past_prices.map(since)),
+            change: Some(past_prices.zip(baselines).map(since)),
             name: investment.name,
             class: investment.class,
             institution: Some(investment.institution),
             currency: investment.currency,
-            value: investment.value.into(),
+            value: market
+                .map_or(investment.value, |market| market.value)
+                .into(),
+            quote_at: market.map(|market| market.quoted.quote_at),
             quantity: Some(investment.quantity),
         }
     }
-}
 
-impl Holding {
     /// What it adds to its class.
     pub fn sum(&self) -> ClassSum {
         ClassSum {
@@ -194,6 +214,7 @@ mod tests {
             institution: None,
             currency,
             value: figure(value),
+            quote_at: None,
             quantity: None,
             change: None,
         }

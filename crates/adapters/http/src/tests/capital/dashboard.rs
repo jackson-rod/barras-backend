@@ -271,23 +271,27 @@ async fn the_holdings_come_by_class_then_value_each_in_its_own_currency() {
         json!([
             {
                 "id": held.bitcoin, "holding": "investment", "name": "Bitcoin", "class": "crypto",
-                "institution": "binance", "currency": "USD", "value": "50.00", "quantity": "0.5",
+                "institution": "binance", "currency": "USD", "value": "50.00",
+                "valuedBy": "entered", "quoteAt": null, "quantity": "0.5",
                 "change": { "oneDay": "25.00", "sevenDays": "25.00", "thirtyDays": null }
             },
             {
                 "id": held.account, "holding": "account", "name": "Ahorros", "class": "bank",
                 "institution": "bancolombia", "currency": "COP", "value": "1500000.00",
+                "valuedBy": "entered", "quoteAt": null,
                 "quantity": null, "change": null
             },
             {
                 "id": held.deposit, "holding": "investment", "name": "CDT", "class": "bank",
                 "institution": "bancolombia", "currency": "COP", "value": "10000.00",
+                "valuedBy": "entered", "quoteAt": null,
                 "quantity": "10000",
                 "change": { "oneDay": null, "sevenDays": null, "thirtyDays": null }
             },
             {
                 "id": held.euros, "holding": "account", "name": "Billetera", "class": "bank",
-                "institution": null, "currency": "EUR", "value": "12.34", "quantity": null,
+                "institution": null, "currency": "EUR", "value": "12.34",
+                "valuedBy": "entered", "quoteAt": null, "quantity": null,
                 "change": null
             }
         ])

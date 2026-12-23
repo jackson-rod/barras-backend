@@ -1,10 +1,11 @@
 //! `bogota_days`: a pair's days of Bogotá, built from its hours, since the source's own days start
-//! at midnight UTC (BAR-34 plan R5).
+//! at midnight UTC (BAR-34 plan R5); and `span_of`, the instants of one such day.
 
 use std::collections::BTreeMap;
+use std::ops::Range;
 
 use barras_kernel::{bogota_date, bogota_midnight};
-use time::Date;
+use time::{Date, OffsetDateTime};
 
 use super::bar::{Bar, BarError, BarFigures};
 use super::bar_interval::BarInterval;
@@ -29,6 +30,12 @@ pub fn bogota_days(hours: &[Bar]) -> Vec<Result<Bar, BarError>> {
         .collect()
 }
 
+/// The instants of a day of Bogotá: a bar is of the day when it starts within them.
+pub fn span_of(day: Date) -> Range<OffsetDateTime> {
+    // The calendar's last day has no next, and no bar.
+    bogota_midnight(day)..bogota_midnight(day.next_day().unwrap_or(day))
+}
+
 /// A day's figures so far, with those of its next hour.
 fn followed_by(day: BarFigures, hour: BarFigures) -> Result<BarFigures, MarketNumberError> {
     Ok(BarFigures {
@@ -42,8 +49,7 @@ fn followed_by(day: BarFigures, hour: BarFigures) -> Result<BarFigures, MarketNu
 
 #[cfg(test)]
 mod tests {
-    use time::OffsetDateTime;
-    use time::macros::datetime;
+    use time::macros::{date, datetime};
 
     use super::*;
     use crate::domain::market_number::MarketPrice;
@@ -116,6 +122,16 @@ mod tests {
         assert_eq!(days[0], Err(refused));
         assert_eq!(days[1].map(|day| day.starts_at().day()), Ok(21));
         assert_eq!(days.len(), 2);
+    }
+
+    #[test]
+    fn a_day_spans_from_its_midnight_in_bogota_to_the_next() {
+        let span = span_of(date!(2026 - 12 - 21));
+        assert_eq!(
+            span,
+            datetime!(2026-12-21 05:00 UTC)..datetime!(2026-12-22 05:00 UTC)
+        );
+        assert!(span_of(Date::MAX).is_empty());
     }
 
     #[test]

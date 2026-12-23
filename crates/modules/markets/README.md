@@ -72,6 +72,8 @@ publisher is `MARKETS_UNAVAILABLE`, and every failure of the source `MARKET_SOUR
   it and the attributions of the source that prices it.
 - `GetBars`: the bars of an instrument, listed or delisted, over a range back from now, in its
   currency. It judges the plan before it reads anything.
+- `GetPrices`: of each instrument given, its price in force, if any, and what it closed each day
+  given at, in one read. No route calls it: capital values with it what a person holds (ADR-0049).
 - `ListFavorites`: the instruments the person starred, the newest star first, delisted ones included.
 - `StarInstrument`: stars a listed instrument at the clock's time, 50 a person at most. One starred
   already stays as it is, at the limit and delisted too.
@@ -114,7 +116,9 @@ for whole.
   `listed` answers none for an id of no instrument or of a delisted one. `sourced` answers those a
   source prices, by symbol, each a `SourcedInstrument`.
 - `QuoteStore`: `save`, the latest quotes in one step; one older than the quote kept changes
-  nothing.
+  nothing. `prices`, for each instrument asked for, its quote's price when it is of after a time,
+  and the close of its last hourly bar that starts within each day of Bogotá asked for: one query,
+  on the read pool, which steps back from the end of each day through the bars' key.
 - `MarketStore`: Mercados' reads, each in one query over the catalog, the quotes and the bars: `page`;
   `popular`, given the time a quote must be after; and `one`, listed or delisted.
 - `FavoriteStore`: `list`, `is_starred`, `star`, which decides with `favorite::star` in one step that
@@ -175,6 +179,8 @@ The quotes and the bars (BAR-34 plan S2), all pure, none of them reading a clock
   average price, through the kernel's `round_money`. It is in force
   while its time is less than 7 days before now: `in_force_at`, and `in_force_after`, the time a store
   compares with (BAR-36 plan R7).
+- `InstrumentPrices`: an instrument's `PriceInForce`, if any, and its `DayClose`s, one for each day
+  asked for on which it has an hourly bar.
 - `Trade` and `TickerEntry`: what the source says, read from its texts.
 - `QuoteBook`: a feed run's quotes. It takes a trade or a ticker's entry, and answers the quote only
   when a figure other than its time changed. The price is the last trade of the current connection,
@@ -187,7 +193,7 @@ The quotes and the bars (BAR-34 plan S2), all pure, none of them reading a clock
   many of one interval, with their currency.
 - `BarRange`: `day`, `week`, `month` and `year`, each with its interval, the time its bars start
   after, and the feature it needs, if any (BAR-36 plan R4).
-- `bogota_days`: the bars of Bogotá's days, built from hours (R5).
+- `bogota_days`: the bars of Bogotá's days, built from hours (R5); and `span_of`, the instants of one.
 - `BarCoverage`: from the count, the oldest and the newest of the stored bars, the pages of the
   source that bring the missing ones (R6).
 
@@ -205,7 +211,7 @@ the input: `Symbol`'s is `SymbolError`, `OnboardingCode`'s `OnboardingCodeError`
 
 It owns five, and reads no other module's. The first two are the catalog, which the migrations
 alone write and the Postgres adapter reads on the read pool; the next two, `barras-ingest` alone
-writes, on the primary (BAR-34 plan S1), and Mercados and the charts read on the read pool; the last
+writes, on the primary (BAR-34 plan S1), and Mercados, the charts and capital's prices read on the read pool; the last
 is the people's, which `barras-api` alone reads and writes, on the primary:
 
 - `barras.instruments`: one row per instrument, delisted ones included: its symbol, name, class and

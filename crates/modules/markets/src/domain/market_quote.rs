@@ -4,6 +4,7 @@
 use barras_kernel::{InstrumentId, round_money};
 use time::{Duration, OffsetDateTime};
 
+use super::bar::DayClose;
 use super::market_change::MarketChange;
 use super::market_number::{MarketNumber, MarketNumberError, MarketPrice};
 
@@ -58,6 +59,24 @@ impl MarketQuote {
             ..*self
         } == *other
     }
+}
+
+/// The price of a quote in force, and its time.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PriceInForce {
+    pub price: MarketPrice,
+    pub at: OffsetDateTime,
+}
+
+/// What an instrument is worth now and was worth at the end of past days: what capital values an
+/// investment with (ADR-0049).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InstrumentPrices {
+    pub instrument: InstrumentId,
+    /// None without a quote in force.
+    pub in_force: Option<PriceInForce>,
+    /// One for each day asked for that has an hourly bar, in any order.
+    pub closes: Vec<DayClose>,
 }
 
 #[cfg(test)]

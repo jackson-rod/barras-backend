@@ -33,6 +33,15 @@ impl<T> Periods<T> {
         }
     }
 
+    /// Each period's thing beside the other's.
+    pub fn zip<U>(self, other: Periods<U>) -> Periods<(T, U)> {
+        Periods {
+            one_day: (self.one_day, other.one_day),
+            seven_days: (self.seven_days, other.seven_days),
+            thirty_days: (self.thirty_days, other.thirty_days),
+        }
+    }
+
     pub fn map<U>(self, mut each: impl FnMut(T) -> U) -> Periods<U> {
         Periods {
             one_day: each(self.one_day),
@@ -94,6 +103,8 @@ mod tests {
         };
         assert_eq!(periods.as_ref().map(|days| days * 2), doubled);
         assert_eq!(periods.try_map(|days| Ok::<_, i32>(days * 2)), Ok(doubled));
+        let pairs = periods.zip(doubled).map(|(days, twice)| twice - days);
+        assert_eq!(pairs, periods);
         for stop in [1, 7, 30] {
             let stopped = periods.try_map(|days| if days == stop { Err(days) } else { Ok(days) });
             assert_eq!(stopped, Err(stop));

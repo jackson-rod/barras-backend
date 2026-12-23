@@ -1,5 +1,5 @@
 //! `Dashboard`: everything Home shows a person of their capital, put together from what is stored
-//! and the rates in force (BAR-22 spec §3.8 to §3.11).
+//! the market prices and the rates in force (BAR-22 spec §3.8 to §3.11; ADR-0049).
 
 use barras_kernel::Currency;
 use time::Date;
@@ -16,6 +16,7 @@ use crate::domain::dashboard_holding::{
 use crate::domain::exchange_rate::{Attribution, ExchangeRate};
 use crate::domain::figure::FigureTooLarge;
 use crate::domain::periods::Periods;
+use crate::domain::valuation::InstrumentPrice;
 
 /// What a person held of one class in one currency on a past day.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -64,16 +65,21 @@ pub struct Dashboard {
 
 impl Dashboard {
     /// Puts together the dashboard of `day`, whose figures are compared with those of
-    /// `baselines`. `rates` are those in force on each of the four days.
+    /// `baselines`. `prices` are those in force of the instruments its investments follow, with
+    /// their closes of the baselines, and `rates` those in force on each of the four days.
     pub fn of(
         day: Date,
         baselines: Periods<Date>,
         stored: StoredCapital,
+        prices: &[InstrumentPrice],
         rates: &[ExchangeRate],
     ) -> Result<Self, FigureTooLarge> {
         let todays = DayRates::of(day, rates);
-        let holdings =
-            dashboard_holding::in_order(holdings_of(stored.accounts, stored.investments), &todays)?;
+        let accounts = stored.accounts.into_iter().map(Holding::from);
+        let investments = stored.investments.into_iter();
+        let investments =
+            investments.map(|priced| Holding::of_investment(priced, baselines, prices));
+        let holdings = dashboard_holding::in_order(accounts.chain(investments).collect(), &todays)?;
         let held = capital_figure::by_class_and_currency(holdings.iter().map(Holding::sum))?;
         let today = DayCapital::today(&held, todays.clone());
         let then = baselines
@@ -97,15 +103,6 @@ impl Dashboard {
             sources: sources_of(rates),
         })
     }
-}
-
-fn holdings_of(accounts: Vec<Account>, investments: Vec<PricedInvestment>) -> Vec<Holding> {
-    let investments = investments.into_iter().map(Holding::from);
-    accounts
-        .into_iter()
-        .map(Holding::from)
-        .chain(investments)
-        .collect()
 }
 
 fn held_on(day: Date, snapshots: &[DaySum]) -> Vec<ClassSum> {
@@ -201,7 +198,7 @@ mod tests {
         // A rate of a past day alone puts no currency on the screen.
         let rates = [rate(baselines.one_day, Currency::USD, &[])];
 
-        let home = Dashboard::of(DAY, baselines, stored, &rates).unwrap();
+        let home = Dashboard::of(DAY, baselines, stored, &[], &rates).unwrap();
         assert_eq!(home.blocks.len(), 1);
         let change = home.blocks[0].capital.total.change;
         let amounts = change.map(|change| change.map(|change| change.amount));
