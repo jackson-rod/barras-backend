@@ -1,0 +1,86 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT instrument.id, instrument.symbol, quote.change_24h, quote.volume_24h,\n                      quote.quote_volume_24h, daily.volumes AS \"daily_volumes!: Vec<Decimal>\"\n               FROM barras.quotes_latest AS quote\n               JOIN barras.instruments AS instrument ON instrument.id = quote.instrument_id\n               CROSS JOIN LATERAL (\n                   SELECT COALESCE(array_agg(bar.volume), '{}') AS volumes\n                   FROM barras.market_bars AS bar\n                   WHERE bar.instrument_id = instrument.id\n                     AND bar.interval = $2\n                     AND bar.starts_at >= $3\n                     AND bar.starts_at < $4\n               ) AS daily\n               WHERE instrument.delisted_at IS NULL AND quote.at > $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "instruments",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "symbol",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "instruments",
+            "name": "symbol"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "change_24h",
+        "type_info": "Numeric",
+        "origin": {
+          "Table": {
+            "table": "quotes_latest",
+            "name": "change_24h"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "volume_24h",
+        "type_info": "Numeric",
+        "origin": {
+          "Table": {
+            "table": "quotes_latest",
+            "name": "volume_24h"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "quote_volume_24h",
+        "type_info": "Numeric",
+        "origin": {
+          "Table": {
+            "table": "quotes_latest",
+            "name": "quote_volume_24h"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "daily_volumes!: Vec<Decimal>",
+        "type_info": "NumericArray",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Timestamptz",
+        "Text",
+        "Timestamptz",
+        "Timestamptz"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      null
+    ]
+  },
+  "hash": "9276621828dafa7a3d890e46ac8e9d27506a238b5d83678410b5d6fcd35446d1"
+}

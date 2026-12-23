@@ -7,6 +7,7 @@ use barras_kernel::{InstrumentId, UserId, both};
 use crate::domain::errors::MarketsError;
 use crate::domain::market_headline::{MarketHeadline, credit};
 use crate::domain::market_listing::{Attribution, QuotedInstrument, SourceAttributions};
+use crate::domain::trend::{Trend, TrendingInstrument};
 use crate::ports::{FavoriteStore, LatestHeadlines, MarketStore};
 
 /// The instrument with an id, delisted or not, its quote, in force or not, whether the person
@@ -23,6 +24,8 @@ pub struct GetMarket {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GetMarketOutput {
     pub market: QuotedInstrument,
+    /// None when the last ranking lacks the instrument, as a delisted one.
+    pub trend: Option<Trend>,
     pub favorite: bool,
     pub headlines: Vec<MarketHeadline>,
     pub attributions: Vec<Attribution>,
@@ -35,19 +38,20 @@ impl GetMarket {
         id: InstrumentId,
     ) -> Result<GetMarketOutput, MarketsError> {
         let market = async {
-            let market = self.markets.one(id).await?;
-            let market = market.ok_or(MarketsError::InstrumentNotFound)?;
+            let found = self.markets.one(id).await?;
+            let found = found.ok_or(MarketsError::InstrumentNotFound)?;
             let favorite = self.favorites.is_starred(user, id).await?;
-            Ok::<_, MarketsError>((market, favorite))
+            Ok::<_, MarketsError>((found, favorite))
         };
         // Neither needs the other's answer, so the page waits only for the slower.
         let (market, headlines) = both(market, self.headlines.of(id)).await;
         // The market's first, so that an id of none is not found whatever the headlines answer.
-        let ((market, favorite), headlines) = (market?, headlines?);
+        let ((TrendingInstrument { market, trend }, favorite), headlines) = (market?, headlines?);
         let mut attributions = self.attributions.of(market.source.as_deref());
         credit(&mut attributions, &headlines);
         Ok(GetMarketOutput {
             market,
+            trend,
             favorite,
             headlines,
             attributions,
@@ -62,7 +66,8 @@ mod tests {
     use super::*;
     use crate::application::tests::assert_code;
     use crate::domain::instrument_class::InstrumentClass::{Crypto, Stocks};
-    use crate::ports::QuoteStore;
+    use crate::domain::trend::{RankedInstrument, TrendRanking, TrendReason};
+    use crate::ports::{QuoteStore, TrendStore};
     use crate::testing::{
         FAKE_DELISTED_AT, FAKE_SOURCE, FakeFavorites, FakeInstruments, FakeLatestHeadlines,
         FakeMarkets, sample, sample_headline, sample_quote,
@@ -133,6 +138,44 @@ mod tests {
             .execute(UserId::generate(), InstrumentId::generate())
             .await;
         assert_code(unknown, MarketsError::INSTRUMENT_NOT_FOUND);
+    }
+
+    #[tokio::test]
+    async fn a_page_has_the_trend_of_the_last_ranking_and_a_delisted_instrument_none() {
+        let [first, second, gone] = [("A-USD", "A"), ("B-USD", "B"), ("C-USD", "C")]
+            .map(|(symbol, name)| sample(symbol, name, Crypto));
+        let ranking = TrendRanking {
+            computed_at: OffsetDateTime::UNIX_EPOCH,
+            items: [&gone, &first]
+                .into_iter()
+                .zip(1..)
+                .map(|(one, rank)| RankedInstrument {
+                    instrument: one.id,
+                    symbol: one.symbol.clone(),
+                    rank,
+                    score: 87,
+                    reasons: vec![TrendReason::PriceUp],
+                })
+                .collect(),
+        };
+        let catalog = FakeInstruments::with([first.clone(), second.clone()]);
+        let markets = FakeMarkets::of(catalog.and_delisted([gone.clone()]));
+        markets.replace(&ranking).await.unwrap();
+        let use_case = page_on(markets);
+        let user = UserId::generate();
+
+        let page = use_case.execute(user, first.id).await.unwrap();
+        let expected = Trend {
+            rank: 2,
+            score: 87,
+            reasons: vec![TrendReason::PriceUp],
+            computed_at: OffsetDateTime::UNIX_EPOCH,
+        };
+        assert_eq!(page.trend, Some(expected));
+        for unranked in [second.id, gone.id] {
+            let page = use_case.execute(user, unranked).await.unwrap();
+            assert_eq!(page.trend, None);
+        }
     }
 
     #[tokio::test]

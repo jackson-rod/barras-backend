@@ -14,6 +14,7 @@ use crate::domain::errors::MarketsError;
 use crate::domain::instrument::{Instrument, InstrumentFilter};
 use crate::domain::instrument_class::InstrumentClass;
 use crate::domain::market_listing::{MarketListing, QuotedInstrument, SPARKLINE_CLOSES};
+use crate::domain::trend::TrendingInstrument;
 use crate::ports::{InstrumentStore, MarketStore};
 
 /// Mercados in memory: what the three stores hold, joined. The catalog's outage is its own.
@@ -110,9 +111,12 @@ impl MarketStore for FakeMarkets {
             .collect())
     }
 
-    async fn one(&self, id: InstrumentId) -> Result<Option<QuotedInstrument>, MarketsError> {
+    async fn one(&self, id: InstrumentId) -> Result<Option<TrendingInstrument>, MarketsError> {
         self.instruments.outage.check()?;
         let entry = self.instruments.entry(id);
-        Ok(entry.map(|entry| self.quoted(entry.instrument.clone(), entry.delisted_at)))
+        Ok(entry.map(|entry| TrendingInstrument {
+            market: self.quoted(entry.instrument.clone(), entry.delisted_at),
+            trend: self.trend_of(id).filter(|_| entry.delisted_at.is_none()),
+        }))
     }
 }

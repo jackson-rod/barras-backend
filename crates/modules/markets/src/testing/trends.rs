@@ -28,6 +28,19 @@ impl FakeMarkets {
     pub fn trends_of_hour(&self, hour: OffsetDateTime) -> Option<TrendRanking> {
         lock(&self.trends.hours).get(&hour).cloned()
     }
+
+    /// The instrument's trend in the last ranking, delisted since or not; none when it lacks it.
+    pub(super) fn trend_of(&self, id: InstrumentId) -> Option<Trend> {
+        let last = lock(&self.trends.last);
+        let ranking = last.as_ref()?;
+        let one = ranking.items.iter().find(|one| one.instrument == id)?;
+        Some(Trend {
+            rank: one.rank,
+            score: one.score,
+            reasons: one.reasons.clone(),
+            computed_at: ranking.computed_at,
+        })
+    }
 }
 
 #[async_trait]
@@ -82,12 +95,7 @@ impl TrendStore for FakeMarkets {
         };
         let listed = ranking.items.into_iter().filter_map(|one| {
             let listing = self.listing_of(one.instrument)?;
-            let trend = Trend {
-                rank: one.rank,
-                score: one.score,
-                reasons: one.reasons,
-                computed_at: ranking.computed_at,
-            };
+            let trend = self.trend_of(one.instrument)?;
             let is_listed = listing.market.delisted_at.is_none();
             is_listed.then_some(TrendListing { listing, trend })
         });

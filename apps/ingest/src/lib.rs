@@ -50,8 +50,8 @@ use barras_adapter_http::{
 use barras_adapter_jobs::{Feed, Job, Runner, RunnerError};
 use barras_adapter_postgres::{
     CapitalSnapshotRepository, DeviceTokenRepository, HeadlineRepository, IngestRuns,
-    MarketsBarRepository, MarketsInstrumentRepository, MarketsQuoteRepository, Pools,
-    RateRepository,
+    MarketsBarRepository, MarketsInstrumentRepository, MarketsQuoteRepository,
+    MarketsTrendRepository, Pools, RateRepository,
 };
 use barras_adapter_providers::{
     BitstampRest, BitstampStream, BuildError, ClientSettings, ElEspectadorProvider,
@@ -268,6 +268,7 @@ fn binary_work(
     )));
     jobs.push(Arc::new(PruneMarketBars::new(
         bars.clone(),
+        Arc::new(MarketsTrendRepository::new(pools)),
         Arc::new(SystemClock),
     )));
     let mut feeds: Vec<Arc<dyn Feed>> = Vec::new();

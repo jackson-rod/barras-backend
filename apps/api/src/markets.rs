@@ -26,10 +26,9 @@ use barras_markets::domain::bar_interval::BarInterval;
 use barras_markets::domain::errors::MarketsError;
 use barras_markets::domain::instrument::{Instrument, InstrumentFilter, SourcedInstrument};
 use barras_markets::domain::market_headline::MarketHeadline;
-use barras_markets::domain::market_listing::{
-    Attribution, MarketListing, QuotedInstrument, SourceAttributions,
-};
+use barras_markets::domain::market_listing::{Attribution, MarketListing, SourceAttributions};
 use barras_markets::domain::market_quote::{InstrumentPrices, MarketQuote};
+use barras_markets::domain::trend::TrendingInstrument;
 use barras_markets::ports::{
     BarStore, FavoriteStore, InstrumentStore, LatestHeadlines, MarketStore, QuoteStore,
     StoredCoverage,
@@ -209,7 +208,7 @@ impl MarketStore for Unwired {
         Err(unavailable())
     }
 
-    async fn one(&self, _id: InstrumentId) -> Result<Option<QuotedInstrument>, MarketsError> {
+    async fn one(&self, _id: InstrumentId) -> Result<Option<TrendingInstrument>, MarketsError> {
         Err(unavailable())
     }
 }

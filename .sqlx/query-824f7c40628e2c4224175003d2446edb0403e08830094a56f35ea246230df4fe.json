@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO barras.trend_history (instrument_id, hour, score, rank)\n             SELECT trend.instrument_id, $1, trend.score, trend.rank\n             FROM barras.trends AS trend\n             WHERE NOT EXISTS (SELECT FROM barras.trend_history AS kept WHERE kept.hour = $1)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "824f7c40628e2c4224175003d2446edb0403e08830094a56f35ea246230df4fe"
+}

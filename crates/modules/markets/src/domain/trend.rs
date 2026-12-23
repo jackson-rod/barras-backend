@@ -9,7 +9,7 @@ use thiserror::Error;
 use time::{Duration, OffsetDateTime};
 
 use super::market_change::MarketChange;
-use super::market_listing::MarketListing;
+use super::market_listing::{MarketListing, QuotedInstrument};
 use super::market_number::MarketNumber;
 use super::symbol::Symbol;
 
@@ -158,6 +158,19 @@ pub struct Trend {
 pub struct TrendListing {
     pub listing: MarketListing,
     pub trend: Trend,
+}
+
+/// An instrument, listed or delisted, with its trend: none when the last ranking lacks it, or it
+/// was delisted since.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TrendingInstrument {
+    pub market: QuotedInstrument,
+    pub trend: Option<Trend>,
+}
+
+/// The start of the oldest hour whose ranking is kept, 400 days before the one of `now`.
+pub fn oldest_hour_kept(now: OffsetDateTime) -> OffsetDateTime {
+    now.truncate_to_hour() - Duration::days(400)
 }
 
 /// The instants at which the day bars of an average volume start: the 30 days of Bogotá from 31 to

@@ -4,7 +4,9 @@
 //! precedes a read, and every read of it goes to the read pool (BAR-33 plan S5). The quotes and the
 //! bars are written, and what is stored of the bars read back, on the primary (BAR-34 plan S1).
 //! Mercados reads the three together on the read pool (BAR-36 plan, Shapes), and
-//! the favourites with them on the primary, which a person reads right after starring.
+//! the favourites with them on the primary, which a person reads right after starring. The trends, in
+//! `barras.trends` and `barras.trend_history`, are made and written on the primary, and read on the
+//! read pool.
 //!
 //! Every failure answers `MarketsError::Unavailable`, whose cause is a sentence of a fixed set
 //! ([`StoreError`]): never sqlx's text, a value read or a value bound.
@@ -14,6 +16,7 @@ mod favorite_repository;
 mod instrument_repository;
 mod market_repository;
 mod quote_repository;
+mod trend_repository;
 
 use std::fmt;
 
@@ -26,6 +29,7 @@ pub use favorite_repository::MarketsFavoriteRepository;
 pub use instrument_repository::MarketsInstrumentRepository;
 pub use market_repository::MarketsMarketRepository;
 pub use quote_repository::MarketsQuoteRepository;
+pub use trend_repository::MarketsTrendRepository;
 
 /// Why a markets table could not answer: the cause of `MarketsError::Unavailable`.
 #[derive(Debug)]

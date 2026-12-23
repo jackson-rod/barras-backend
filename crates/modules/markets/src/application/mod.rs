@@ -38,7 +38,7 @@ pub use list_markets::ListMarkets;
 pub use list_popular::ListPopular;
 pub use list_sourced_instruments::ListSourcedInstruments;
 pub use list_trends::{ListTrends, ListTrendsOutput};
-pub use prune_bars::PruneBars;
+pub use prune_bars::{PruneBars, PruneBarsOutput};
 pub use publish_quote::PublishQuote;
 pub use read_ticker::{ReadTicker, ReadTickerOutput};
 pub use record_minute_bars::RecordMinuteBars;

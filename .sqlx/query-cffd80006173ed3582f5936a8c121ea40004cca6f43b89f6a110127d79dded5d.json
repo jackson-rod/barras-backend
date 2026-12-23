@@ -1,0 +1,18 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO barras.trends (instrument_id, score, rank, reasons, computed_at)\n             SELECT given.instrument_id, given.score, given.rank,\n                    string_to_array(given.reasons, ','), $5\n             FROM UNNEST($1::uuid[], $2::int2[], $3::int8[], $4::text[])\n                  AS given (instrument_id, score, rank, reasons)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "UuidArray",
+        "Int2Array",
+        "Int8Array",
+        "TextArray",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "cffd80006173ed3582f5936a8c121ea40004cca6f43b89f6a110127d79dded5d"
+}

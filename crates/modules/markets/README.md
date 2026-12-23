@@ -70,7 +70,8 @@ publisher is `MARKETS_UNAVAILABLE`, and every failure of the source `MARKET_SOUR
 - `ListPopular`: the 10 listed cryptos of most quote volume over 24 hours, of those with a quote in
   force. The volumes are compared as they stand, since every listed crypto is priced in dollars, which
   a test of the migrated catalog holds (BAR-36 plan R2).
-- `GetMarket`: one instrument, listed or delisted, with its latest quote, whether the person starred
+- `GetMarket`: one instrument, listed or delisted, with its latest quote, its trend, none when the
+  last ranking lacks it or it was delisted, whether the person starred
   it, its newest headlines, and the attributions of what it shows. The headlines are read beside the
   rest, and a read of them that fails is `MARKETS_UNAVAILABLE`; an unknown id is not found all the same.
 - `GetBars`: the bars of an instrument, listed or delisted, over a range back from now, in its
@@ -107,8 +108,8 @@ answers what was left out, for its caller to log by its code.
   every pair's days (R5, R6). An interval whose stored bars end before those newest ones gets them
   from the mending alone, in order, since its last bar may be partial. A page that fails ends its
   interval for the run, never skipped, so a run cut anywhere leaves what the next one goes on from.
-- `PruneBars`: deletes the bars too old to be kept, a delisted instrument's too, and answers how
-  many they were.
+- `PruneBars`: deletes the bars too old to be kept, a delisted instrument's too, then the hours of the
+  trends past 400 days, and answers how many of each there were.
 - `ScoreTrends`: a run of the trends. It ranks every listed instrument with a quote in force, by its
   move, its volume and its news of 24 hours, keeps the ranking in place of the last one, and
   publishes the top 8 when the instruments there, or their order, changed. A read that fails leaves
@@ -138,7 +139,7 @@ for whole.
   and its close of each day of Bogotá asked for, that of its last hourly bar of the 7 days that end with it: one query,
   on the read pool, which steps back from the end of each day through the bars' key.
 - `MarketStore`: Mercados' reads, each in one query over the catalog, the quotes and the bars: `page`;
-  `popular`, given the time a quote must be after; and `one`, listed or delisted.
+  `popular`, given the time a quote must be after; and `one`, listed or delisted, with its trend.
 - `FavoriteStore`: `list`, `is_starred`, `star`, which decides with `favorite::star` in one step that
   no other star of the person's crosses, and `unstar`. The adapter reads and writes on the primary,
   and holds the person's advisory lock while it counts.
@@ -245,7 +246,9 @@ The trends (BAR-32 spec §3.11; BAR-38 plan R1 to R4), pure too, and of no perso
 - `trend::surge_days`: the 30 days of Bogotá of the average, from 31 to 2 days before now (R2).
 - `TrendsTop`: the 8 first of a ranking, which the channel `trends` tells.
 - `Trend`: an instrument's rank, score and reasons as the last run left them, with its time; and
-  `TrendListing`, a `MarketListing` with its trend, an item of the list.
+  `TrendListing`, a `MarketListing` with its trend, an item of the list; and `TrendingInstrument`, a
+  `QuotedInstrument` with its trend, if any, as its page shows it.
+- `trend::oldest_hour_kept`: the hour 400 days before now, before which the history is pruned.
 
 ## Errors
 
@@ -259,9 +262,9 @@ the input: `Symbol`'s is `SymbolError`, `Alias`'s `AliasError`, `OnboardingCode`
 
 ## Tables
 
-It owns five, and reads no other module's. The first two are the catalog, which the migrations
-alone write and the Postgres adapter reads on the read pool; the next two, `barras-ingest` alone
-writes, on the primary (BAR-34 plan S1), and Mercados, the charts and capital's prices read on the read pool; the last
+It owns seven, and reads no other module's. The first two are the catalog, which the migrations
+alone write and the Postgres adapter reads on the read pool; the next four, `barras-ingest` alone
+writes, on the primary (BAR-34 plan S1), and Mercados, the charts, capital's prices and the trends read on the read pool; the last
 is the people's, which `barras-api` alone reads and writes, on the primary:
 
 - `barras.instruments`: one row per instrument, delisted ones included: its symbol, name, class and
@@ -272,5 +275,9 @@ is the people's, which `barras-api` alone reads and writes, on the primary:
 - `barras.quotes_latest`: one row per instrument: its price, its change, high, low and two volumes
   over 24 hours, and the time the source gave them.
 - `barras.market_bars`: one row per instrument, interval and start: the four prices and the volume.
+- `barras.trends`: the last ranking, one row per instrument ranked: its rank, its score, the codes of
+  its reasons and the run's time, replaced whole by each run.
+- `barras.trend_history`: the score and the rank of each instrument in the first ranking of each
+  hour, kept 400 days.
 - `barras.favorites`: one row per person and instrument starred, with the time of the star. Its rows go
   with the person, by cascade (BAR-112).

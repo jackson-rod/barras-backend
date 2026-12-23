@@ -1,5 +1,6 @@
 //! The namespaces of every advisory lock of ours, and the lock of one person within one of them,
-//! by which a store counts what the person has before it adds to it.
+//! by which a store counts what the person has before it adds to it; and the lock of a namespace
+//! whole.
 
 use barras_kernel::UserId;
 use sqlx::PgConnection;
@@ -20,6 +21,8 @@ pub(crate) enum Namespace {
     Investments = i32::from_be_bytes(*b"INVS"),
     /// A star on an instrument.
     Favorites = i32::from_be_bytes(*b"FAVS"),
+    /// A replacement of the ranking of the trends, which is of no person: `lock_whole` takes it.
+    Trends = i32::from_be_bytes(*b"TRND"),
 }
 
 impl Namespace {
@@ -45,6 +48,17 @@ pub(crate) async fn lock_person(
     Ok(())
 }
 
+/// Locks all that `namespace` guards until the transaction ends, for a write that is of no person.
+pub(crate) async fn lock_whole(
+    connection: &mut PgConnection,
+    namespace: Namespace,
+) -> Result<(), sqlx::Error> {
+    sqlx::query!("SELECT pg_advisory_xact_lock($1, 0)", namespace.key())
+        .execute(&mut *connection)
+        .await?;
+    Ok(())
+}
+
 /// The second key of a person's lock: the last four bytes of their id, big-endian, which are
 /// random in a UUID v7. Two people who share them only wait for each other.
 fn person_key(user: UserId) -> i32 {
@@ -66,6 +80,7 @@ mod tests {
             (Namespace::Accounts, 0x4143_4354),
             (Namespace::Investments, 0x494E_5653),
             (Namespace::Favorites, 0x4641_5653),
+            (Namespace::Trends, 0x5452_4E44),
         ] {
             assert_eq!(namespace.key(), key, "{namespace:?}");
         }

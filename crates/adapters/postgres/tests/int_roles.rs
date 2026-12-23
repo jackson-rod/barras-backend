@@ -86,6 +86,19 @@ const NEWS_WRITES: [&str; 6] = [
     "DELETE FROM barras.headlines",
 ];
 
+/// Each write of the two tables of the trends, in an order in which every one succeeds with the
+/// right to make it, on Bitcoin's.
+const TREND_WRITES: [&str; 6] = [
+    "INSERT INTO barras.trends (instrument_id, score, rank, reasons, computed_at) \
+         VALUES ('01a295e5-e000-7000-8000-0000000a0001', 50, 1, '{}', now())",
+    "UPDATE barras.trends SET score = 51",
+    "DELETE FROM barras.trends",
+    "INSERT INTO barras.trend_history (instrument_id, hour, score, rank) \
+         VALUES ('01a295e5-e000-7000-8000-0000000a0001', '2026-12-23 20:00:00+00', 50, 1)",
+    "UPDATE barras.trend_history SET score = 51",
+    "DELETE FROM barras.trend_history",
+];
+
 /// A database set up as staging's: the roles, every migration as `barras_owner`, the roles again.
 struct Staged {
     container: PostgresContainer,
@@ -229,7 +242,7 @@ async fn both_roles_read_the_instrument_catalog_and_neither_writes_it() {
 }
 
 #[tokio::test]
-async fn both_roles_read_the_prices_and_the_headlines_and_barras_ingest_alone_writes_them() {
+async fn both_roles_read_what_barras_ingest_alone_writes() {
     let staged = Staged::start().await;
 
     for (role, refusal) in [("barras_api", Some(REFUSED)), ("barras_ingest", None)] {
@@ -239,11 +252,14 @@ async fn both_roles_read_the_prices_and_the_headlines_and_barras_ingest_alone_wr
             "market_bars",
             "headlines",
             "headline_instruments",
+            "trends",
+            "trend_history",
         ] {
             let read = reading(&mut connection, table).await;
             assert_eq!(read, None, "{role} {table}");
         }
-        for write in MARKET_WRITES.into_iter().chain(NEWS_WRITES) {
+        let writes = MARKET_WRITES.into_iter().chain(NEWS_WRITES);
+        for write in writes.chain(TREND_WRITES) {
             let written = running(&mut connection, write).await;
             assert_eq!(written.as_deref(), refusal, "{role} {write}");
         }

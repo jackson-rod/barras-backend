@@ -6,7 +6,8 @@ use time::OffsetDateTime;
 
 use crate::domain::errors::MarketsError;
 use crate::domain::instrument::InstrumentFilter;
-use crate::domain::market_listing::{MarketListing, QuotedInstrument};
+use crate::domain::market_listing::MarketListing;
+use crate::domain::trend::TrendingInstrument;
 
 /// The instruments with their quotes and their sparklines, each method in one read. A quote is
 /// answered whether or not it is in force, but where a method says so. Every failure is
@@ -30,6 +31,7 @@ pub trait MarketStore: Send + Sync {
         limit: u32,
     ) -> Result<Vec<MarketListing>, MarketsError>;
 
-    /// The instrument with the id, listed or delisted; none when no instrument has it.
-    async fn one(&self, id: InstrumentId) -> Result<Option<QuotedInstrument>, MarketsError>;
+    /// The instrument with the id, listed or delisted, with its trend; none when no instrument has
+    /// it.
+    async fn one(&self, id: InstrumentId) -> Result<Option<TrendingInstrument>, MarketsError>;
 }
