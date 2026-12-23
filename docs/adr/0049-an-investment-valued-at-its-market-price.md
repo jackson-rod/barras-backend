@@ -1,6 +1,6 @@
 # ADR-0049: An investment valued at its market price
 
-Status: Proposed
+Status: Accepted
 Date: 2026-12-21
 
 ## Context
