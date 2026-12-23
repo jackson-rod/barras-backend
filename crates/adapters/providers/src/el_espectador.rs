@@ -104,36 +104,12 @@ fn items_of(body: &[u8]) -> Result<Vec<FeedItem>, Cause> {
     let mut feed = Feed::default();
     loop {
         let event = reader.read_event();
-        match event.map_err(|_| not_xml(reader.error_position()))? {
-            Event::Start(element) => feed.open(element.name().into_inner()),
-            Event::End(_) => feed.close(),
-            Event::Empty(element) => {
-                feed.open(element.name().into_inner());
-                feed.close();
-            }
-            // A text comes in pieces: around each reference, each comment and each CDATA section.
-            Event::Text(piece) => {
-                if let Some(kept) = feed.kept() {
-                    kept.push_str(&piece.xml10_content());
-                }
-            }
-            Event::CData(piece) => {
-                if let Some(kept) = feed.kept() {
-                    kept.push_str(&piece.xml10_content());
-                }
-            }
-            Event::GeneralRef(reference) => {
-                if let Some(kept) = feed.kept() {
-                    let position = reader.buffer_position();
-                    match character(&reference).ok_or_else(|| not_xml(position))? {
-                        Some(character) => kept.push(character),
-                        None => feed.give_up(),
-                    }
-                }
-            }
-            Event::Eof => return feed.end(),
-            Event::Comment(_) | Event::Decl(_) | Event::PI(_) | Event::DocType(_) => {}
+        let event = event.map_err(|_| not_xml(reader.error_position()))?;
+        if matches!(event, Event::Eof) {
+            return feed.end();
         }
+        feed.take(&event)
+            .ok_or_else(|| not_xml(reader.buffer_position()))?;
     }
 }
 
@@ -192,6 +168,41 @@ struct Feed {
 }
 
 impl Feed {
+    /// Takes the next event of the document; none when it holds a reference XML has no character
+    /// for.
+    fn take(&mut self, event: &Event<'_>) -> Option<()> {
+        match event {
+            Event::Start(element) => self.open(element.name().into_inner()),
+            Event::End(_) => self.close(),
+            Event::Empty(element) => {
+                self.open(element.name().into_inner());
+                self.close();
+            }
+            // A text comes in pieces: around each reference, each comment and each CDATA section.
+            Event::Text(piece) => self.add(&piece.xml10_content()),
+            Event::CData(piece) => self.add(&piece.xml10_content()),
+            Event::GeneralRef(reference) => return self.add_reference(reference),
+            _ => {}
+        }
+        Some(())
+    }
+
+    fn add(&mut self, piece: &str) {
+        if let Some(kept) = self.kept() {
+            kept.push_str(piece);
+        }
+    }
+
+    fn add_reference(&mut self, reference: &BytesRef<'_>) -> Option<()> {
+        if let Some(kept) = self.kept() {
+            match character(reference)? {
+                Some(character) => kept.push(character),
+                None => self.give_up(),
+            }
+        }
+        Some(())
+    }
+
     fn open(&mut self, name: &str) {
         let element = Element::inside(self.open.last().copied(), name);
         self.open.push(element);
