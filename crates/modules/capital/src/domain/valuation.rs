@@ -7,6 +7,7 @@ use rust_decimal::Decimal;
 use time::{Date, OffsetDateTime};
 
 use crate::domain::amount::Value;
+use crate::domain::exchange_rate::Attribution;
 use crate::domain::holding;
 use crate::domain::investment::Investment;
 use crate::domain::quantity::UnitPrice;
@@ -29,6 +30,8 @@ pub struct InstrumentPrice {
     pub quote_at: OffsetDateTime,
     /// One for each baseline day asked for on which the instrument traded, in any order.
     pub closes: Vec<DayClose>,
+    /// Whom the price and the closes are owed to.
+    pub attributions: Vec<Attribution>,
 }
 
 /// What an instrument closed at, on the day being recorded, in its own currency.
@@ -58,6 +61,17 @@ impl Valuation {
             quote_at: market.quoted.quote_at,
         })
     }
+}
+
+/// Whom the prices that value `investments` are owed to, once per investment valued by one: a price
+/// in force that values nothing is owed to nobody.
+pub(crate) fn owed_to<'a>(
+    investments: impl Iterator<Item = &'a Investment>,
+    prices: &'a [InstrumentPrice],
+) -> impl Iterator<Item = &'a Attribution> {
+    investments
+        .filter_map(|investment| AtMarket::of(investment, prices))
+        .flat_map(|market| &market.quoted.attributions)
 }
 
 /// An investment, and what values it.
@@ -105,6 +119,7 @@ mod tests {
     use crate::domain::asset_class::AssetClass;
     use crate::domain::investment::{InvestmentId, NewInvestment};
     use crate::domain::quantity::HeldQuantity;
+    use crate::testing::FAKE_MARKET_SOURCE;
 
     const AT: OffsetDateTime = OffsetDateTime::UNIX_EPOCH;
 
@@ -134,6 +149,7 @@ mod tests {
             price,
             quote_at: AT,
             closes: Vec::new(),
+            attributions: vec![FAKE_MARKET_SOURCE],
         }
     }
 
@@ -188,6 +204,29 @@ mod tests {
         ] {
             assert_eq!(value("0", price), None, "{price}");
         }
+    }
+
+    #[test]
+    fn only_a_price_that_values_an_investment_is_owed_to_its_source() {
+        let [priced, beyond, unheld] = [(); 3].map(|()| InstrumentId::generate());
+        let source = |source| Attribution {
+            source,
+            ..FAKE_MARKET_SOURCE
+        };
+        let quoted_by = |instrument, price, owed| InstrumentPrice {
+            attributions: vec![source(owed)],
+            ..quoted(instrument, price)
+        };
+        let prices = [
+            quoted_by(unheld, Decimal::ONE, "unheld"),
+            quoted_by(beyond, Decimal::MAX, "beyond"),
+            quoted_by(priced, Decimal::ONE, "priced"),
+        ];
+        let held = [None, Some(beyond), Some(priced)].map(|held| holding_of("1", held));
+
+        let owed: Vec<_> = owed_to(held.iter(), &prices).copied().collect();
+
+        assert_eq!(owed, [source("priced")]);
     }
 
     #[test]

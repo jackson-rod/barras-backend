@@ -546,6 +546,8 @@ async fn the_list_is_worth_the_quote_in_force_and_a_write_answers_what_was_enter
     }
     let app = App::start_on(postgres, now).await;
     let token = app.sign_in(ANA).await;
+    let nothing = json!({ "investments": [], "sources": [] });
+    assert_eq!(app.get(&token, "/investments").await, nothing);
 
     let mut listed = Vec::new();
     for (instrument, quantity, market) in [
@@ -568,7 +570,16 @@ async fn the_list_is_worth_the_quote_in_force_and_a_write_answers_what_was_enter
         listed.push(held);
     }
 
-    assert_eq!(app.investments(&token).await, json!(listed));
+    let data = app.get(&token, "/investments").await;
+    assert_eq!(data["investments"], json!(listed));
+    assert_eq!(
+        data["sources"],
+        json!([{
+            "source": "Bitstamp",
+            "text": "Market data by Bitstamp",
+            "link": "https://www.bitstamp.net",
+        }])
+    );
 }
 
 // An instrument of another currency, of another class in the same currency, that no investment of a

@@ -5,7 +5,7 @@ use std::sync::Arc;
 use barras_kernel::{InstrumentId, UserId};
 
 use crate::domain::errors::MarketsError;
-use crate::domain::market_listing::{Attribution, QuotedInstrument};
+use crate::domain::market_listing::{Attribution, QuotedInstrument, SourceAttributions};
 use crate::ports::{FavoriteStore, MarketStore};
 
 /// The instrument with an id, delisted or not, its quote, in force or not, and whether the person
@@ -13,8 +13,7 @@ use crate::ports::{FavoriteStore, MarketStore};
 pub struct GetMarket {
     pub markets: Arc<dyn MarketStore>,
     pub favorites: Arc<dyn FavoriteStore>,
-    /// Whom the prices of each source are owed to, by the source's code in the catalog.
-    pub attributions: Vec<(&'static str, Attribution)>,
+    pub attributions: SourceAttributions,
 }
 
 /// An instrument's page, and whom what it shows is owed to: nobody, when no source prices it.
@@ -37,12 +36,7 @@ impl GetMarket {
             .await?
             .ok_or(MarketsError::InstrumentNotFound)?;
         let favorite = self.favorites.is_starred(user, id).await?;
-        let attributions = self
-            .attributions
-            .iter()
-            .filter(|(source, _)| market.source.as_deref() == Some(source))
-            .map(|(_, attribution)| *attribution)
-            .collect();
+        let attributions = self.attributions.of(market.source.as_deref());
         Ok(GetMarketOutput {
             market,
             favorite,
@@ -83,7 +77,7 @@ mod tests {
         GetMarket {
             markets: Arc::new(markets),
             favorites,
-            attributions: vec![("another", another), (FAKE_SOURCE, OWED)],
+            attributions: SourceAttributions(vec![("another", another), (FAKE_SOURCE, OWED)]),
         }
     }
 

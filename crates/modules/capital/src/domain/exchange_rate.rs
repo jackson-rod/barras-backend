@@ -47,7 +47,8 @@ impl PesosPerUnit {
     }
 }
 
-/// Whom a rate is owed to, as the screen that shows a converted figure must say (ADR-0012).
+/// Whom a rate or a market price is owed to, as the screen that shows a figure made of it must say
+/// (ADR-0012).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Attribution {
     /// The source, named as it asks to be.
@@ -56,6 +57,19 @@ pub struct Attribution {
     pub text: &'static str,
     /// The page the attribution links to.
     pub link: &'static str,
+}
+
+impl Attribution {
+    /// Each of `owed` once, in the order they first come.
+    pub(crate) fn each_once<'a>(owed: impl IntoIterator<Item = &'a Self>) -> Vec<Self> {
+        let mut once = Vec::new();
+        for attribution in owed {
+            if !once.contains(attribution) {
+                once.push(*attribution);
+            }
+        }
+        once
+    }
 }
 
 /// A currency's rate in force on a Bogotá day, with every source behind it.
@@ -74,6 +88,22 @@ pub(crate) mod tests {
     /// A rate known to be valid.
     pub(crate) fn pesos(text: &str) -> PesosPerUnit {
         PesosPerUnit::new(Decimal::from_str_exact(text).unwrap()).unwrap()
+    }
+
+    #[test]
+    fn a_source_is_credited_once_where_it_first_comes() {
+        const FIRST: Attribution = Attribution {
+            source: "first",
+            text: "The first",
+            link: "https://first.example",
+        };
+        const SECOND: Attribution = Attribution {
+            source: "second",
+            ..FIRST
+        };
+        let owed = [FIRST, FIRST, SECOND, SECOND, FIRST];
+        assert_eq!(Attribution::each_once(&owed), [FIRST, SECOND]);
+        assert_eq!(Attribution::each_once(&[]), []);
     }
 
     #[test]

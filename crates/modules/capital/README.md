@@ -87,7 +87,8 @@ once and hands the time to the store.
   quote in force, and at its stored value otherwise (ADR-0049). It reads the investments, then the
   prices of the instruments they follow, each asked for once; when they follow none, it asks for
   none. Prices that cannot be read are `CAPITAL_UNAVAILABLE`, never a stored value passed off as
-  today's. The use cases that write ask for no price: each answers the stored value, which its
+  today's. `sources` is whom the prices that value one are owed to, each once (BAR-36 plan R10).
+  The use cases that write ask for no price: each answers the stored value, which its
   route says is `entered` (BAR-36 plan R5).
 - `CreateInvestment`: an investment under a new id, a UUID v7, which holds nothing until its first
   movement. The 51st active investment answers `INVESTMENT_LIMIT_REACHED`; an archived one leaves
@@ -162,7 +163,8 @@ are out of reach with it.
   for, as `ExchangeRate`s, the TRM before the rates crossed through it. Another module owns the
   rates, so the composition root bridges the two (BAR-22 spec §3.6).
 - `MarketPrices`: `in_force`, the price in force of each instrument asked for that has one, with the
-  time of its quote and its closes of the days asked for, as `InstrumentPrice`s. Markets owns the
+  time of its quote, its closes of the days asked for and whom they are owed to, as
+  `InstrumentPrice`s. Markets owns the
   quotes and says which are in force, so the composition root bridges the two,
   `apps/api/src/market_prices.rs` on markets' `GetPrices` (ADR-0049).
 - `DayCloses`: `closes_of`, what each instrument that traded on a day closed it at. `barras-ingest`
@@ -254,6 +256,8 @@ instruments a test lists and delists; the `Outage` of each; and
   `Attribution`s it must be credited with. `DayRates` are those of one day: `convert` takes a figure
   from a currency to another through the peso, in whole numbers and rounded once, half away from
   zero (ADR-0043); `None` when one of the two has no rate.
+- `Attribution`: whom a rate or a market price is owed to (ADR-0012). `valuation::owed_to` gives
+  those of the prices that value an investment: one that values nothing is owed to nobody.
 - `Change`: how much a figure moved, in money and as a `Percent`, which is `None` when the figure
   was 0 or less. `change::of_price` is the percent between two unit prices alone.
 - `Periods`: one of something for each period a change is measured over, 1, 7 and 30 days;
@@ -274,7 +278,9 @@ instruments a test lists and delists; the `Outage` of each; and
   by id (BAR-26 plan R4).
 - `Activity`: a movement with its investment's name, class and currency. Its amount is its money, or
   its quantity at its unit price, `None` when no `Value` holds that (BAR-26 plan R2).
-- `Dashboard::of`: all of it put together, from `StoredCapital`, the market prices and the rates.
+- `Dashboard::of`: all of it put together, from `StoredCapital`, the market prices and the rates,
+  with whom they are owed to in `sources`: the rates' first, then the market prices' that value a
+  holding, each once (BAR-36 plan R10).
 
 ## Errors
 

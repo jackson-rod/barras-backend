@@ -467,11 +467,13 @@ async fn a_price_comes_with_the_close_of_the_last_hour_of_each_day_in_bogota() {
     let expected = [
         InstrumentPrices {
             instrument: ether,
+            source: Some("bitstamp".to_owned()),
             in_force: None,
             closes: vec![close(BASELINES[0], "18")],
         },
         InstrumentPrices {
             instrument: bitcoin,
+            source: Some("bitstamp".to_owned()),
             in_force: Some(in_force),
             closes: vec![close(BASELINES[0], "12"), close(BASELINES[1], "15")],
         },

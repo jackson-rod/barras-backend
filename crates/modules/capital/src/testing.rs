@@ -37,7 +37,9 @@ use crate::ports::{
     AccountStore, InstrumentCatalog, InvestmentStore, Recorded, SnapshotBatch, SnapshotStore,
 };
 
-pub use dashboard::{FakeDashboardStore, FakeDayCloses, FakeExchangeRates, FakeMarketPrices};
+pub use dashboard::{
+    FAKE_MARKET_SOURCE, FakeDashboardStore, FakeDayCloses, FakeExchangeRates, FakeMarketPrices,
+};
 
 // A test that panics while it holds a lock leaves the data as it was, which is all a fake needs.
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {

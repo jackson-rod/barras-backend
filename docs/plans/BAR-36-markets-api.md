@@ -24,9 +24,11 @@ One pull request, one task at a time, test first. Every commit compiles and pass
 
 **R9. An instrument's answer carries its `onboardingCode`.** BAR-33 plan R11 kept the code inside, since no route needed it yet; the spec (§3.8) has the app match «Las que manejas» by it, so every answer that holds an instrument now gives it, `null` when onboarding names none. Markets checks its form alone, as a symbol's: the codes are settings', and the table's CHECK holds them.
 
+**R10. A market value credits its source.** Home and the list of investments now show values made of Bitstamp's quotes, and ADR-0012 asks a source shown to carry its attribution. The price in force that capital reads carries whom it is owed to, by the instrument's source, from the one mapping of the composition root that a market's page uses too. Home's `sources` holds the rates' attributions, then those behind each holding valued at `market`, each once; `GET /api/v1/investments` answers `sources` the same way, without rates. A price in force that values nothing (R6) credits nobody. The schema `RateAttribution` becomes `CapitalAttribution`, since it no longer speaks of rates alone.
+
 ## Shapes
 
-- **markets, domain:** `MarketListing` (instrument, `delisted_at`, quote or none, sparkline of at most 24 closes); `BarRange` (`day`, `week`, `month`, `year`; its interval, its window, whether every plan has it); `FAVORITE_LIMIT` 50; `Attribution` (source, text, link); `InstrumentPrices` (instrument, the price in force with its time or none, the closes asked for).
+- **markets, domain:** `MarketListing` (instrument, `delisted_at`, quote or none, sparkline of at most 24 closes); `BarRange` (`day`, `week`, `month`, `year`; its interval, its window, whether every plan has it); `FAVORITE_LIMIT` 50; `Attribution` (source, text, link); `InstrumentPrices` (instrument, its source, the price in force with its time or none, the closes asked for).
 - **markets, ports:** `MarketStore`: `page`, `popular`, `one`. `BarStore` gains `series(instrument, interval, after)`, `None` when no instrument has the id, and `closes(day)`. `QuoteStore` gains `prices(instruments, days)`, one statement. `FavoriteStore`: `list`, `is_starred`, `star`, `unstar`.
 - **markets, use cases:** `ListMarkets`, `ListPopular`, `GetMarket`, `GetBars`, `ListFavorites`, `StarInstrument`, `UnstarInstrument`, `GetPrices`, `GetDayCloses`.
 - **markets, errors:** `FavoriteLimitReached`, 409 `FAVORITE_LIMIT_REACHED`; `PlanRequired`, 403, whose code is the kernel's `AccessError::PLAN_REQUIRED`.

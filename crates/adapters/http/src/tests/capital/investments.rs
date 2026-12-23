@@ -3,6 +3,7 @@
 
 use barras_capital::domain::asset_class::AssetClass;
 use barras_capital::domain::limits::INVESTMENT_LIMIT;
+use barras_capital::testing::FAKE_MARKET_SOURCE;
 use barras_kernel::{Currency, InstrumentId};
 
 use super::movements::{deposit, record};
@@ -96,7 +97,10 @@ async fn the_list_answers_the_active_investments_of_the_person_alone() {
     let response = list(&fixture).await;
 
     assert_eq!(response.status, 200);
-    assert_eq!(response.json()["data"], json!({ "investments": [kept] }));
+    assert_eq!(
+        response.json()["data"],
+        json!({ "investments": [kept], "sources": [] })
+    );
 }
 
 #[tokio::test]
@@ -360,7 +364,17 @@ async fn the_list_answers_the_market_s_value_and_every_write_the_one_entered() {
     renamed["valuedBy"] = json!("market");
     renamed["quoteAt"] = json!("2026-11-28T16:59:59.500Z");
     let listed = list(&fixture).await.json()["data"].take();
-    assert_eq!(listed, json!({ "investments": [renamed] }));
+    assert_eq!(
+        listed,
+        json!({
+            "investments": [renamed],
+            "sources": [{
+                "source": FAKE_MARKET_SOURCE.source,
+                "text": FAKE_MARKET_SOURCE.text,
+                "link": FAKE_MARKET_SOURCE.link
+            }]
+        })
+    );
 
     let movement = bought["movement"]["id"].take();
     let path = format!(

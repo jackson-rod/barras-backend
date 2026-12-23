@@ -1,5 +1,6 @@
 //! `Investment` and `Investments`: an investment as the routes of investments answer it.
 
+use barras_capital::application::ListInvestmentsOutput;
 use barras_capital::domain::investment;
 use barras_capital::domain::valuation::{Valuation, ValuedInvestment};
 use barras_kernel::fixed_code::FixedCode;
@@ -7,6 +8,7 @@ use serde::Serialize;
 use time::OffsetDateTime;
 use utoipa::ToSchema;
 
+use super::attribution::CapitalAttribution;
 use crate::timestamp::Timestamp;
 
 /// One of the signed-in person's investments. Its quantity and its last price follow from its
@@ -66,6 +68,9 @@ pub(super) fn valued_by(quote_at: Option<OffsetDateTime>) -> String {
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Investments {
     investments: Vec<Investment>,
+    /// Whom the quotes behind the investments whose `valuedBy` is `market` are owed to, each once,
+    /// which the screen that shows them must say; empty when there is none.
+    sources: Vec<CapitalAttribution>,
 }
 
 /// The investment as a write leaves it: at its stored value.
@@ -104,10 +109,11 @@ impl From<ValuedInvestment> for Investment {
     }
 }
 
-impl From<Vec<ValuedInvestment>> for Investments {
-    fn from(investments: Vec<ValuedInvestment>) -> Self {
+impl From<ListInvestmentsOutput> for Investments {
+    fn from(listed: ListInvestmentsOutput) -> Self {
         Self {
-            investments: investments.into_iter().map(Investment::from).collect(),
+            investments: listed.investments.into_iter().map(Into::into).collect(),
+            sources: listed.sources.into_iter().map(Into::into).collect(),
         }
     }
 }

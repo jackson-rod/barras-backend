@@ -23,7 +23,9 @@ use barras_markets::domain::bar::{BarSeries, InstrumentBar, InstrumentClose};
 use barras_markets::domain::bar_interval::BarInterval;
 use barras_markets::domain::errors::MarketsError;
 use barras_markets::domain::instrument::{Instrument, InstrumentFilter, SourcedInstrument};
-use barras_markets::domain::market_listing::{Attribution, MarketListing, QuotedInstrument};
+use barras_markets::domain::market_listing::{
+    Attribution, MarketListing, QuotedInstrument, SourceAttributions,
+};
 use barras_markets::domain::market_quote::{InstrumentPrices, MarketQuote};
 use barras_markets::ports::{
     BarStore, FavoriteStore, InstrumentStore, MarketStore, QuoteStore, StoredCoverage,
@@ -88,7 +90,7 @@ impl MarketsPorts {
             get_market: GetMarket {
                 markets: Arc::clone(&self.markets),
                 favorites: Arc::clone(&self.favorites),
-                attributions: vec![(BITSTAMP, owed_to(BITSTAMP_ATTRIBUTION))],
+                attributions: attributions(),
             },
             get_bars: GetBars {
                 bars: Arc::clone(&self.bars),
@@ -121,6 +123,11 @@ impl MarketsPorts {
             clock: Arc::clone(&self.clock),
         }
     }
+}
+
+/// Whom the prices of each source are owed to: a market's page and capital's values credit it alike.
+pub(crate) fn attributions() -> SourceAttributions {
+    SourceAttributions(vec![(BITSTAMP, owed_to(BITSTAMP_ATTRIBUTION))])
 }
 
 fn owed_to(provider: barras_adapter_providers::Attribution) -> Attribution {

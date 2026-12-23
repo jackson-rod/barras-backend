@@ -48,6 +48,18 @@ pub struct Attribution {
     pub link: &'static str,
 }
 
+/// Whom the prices of each source are owed to, by the source's code in the catalog.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SourceAttributions(pub Vec<(&'static str, Attribution)>);
+
+impl SourceAttributions {
+    /// Whom the prices of a source are owed to: nobody, when no source prices the instrument.
+    pub fn of(&self, source: Option<&str>) -> Vec<Attribution> {
+        let of_it = self.0.iter().filter(|(code, _)| source == Some(code));
+        of_it.map(|(_, attribution)| *attribution).collect()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use barras_kernel::PageLimit;

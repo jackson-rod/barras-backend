@@ -16,7 +16,7 @@ use crate::domain::dashboard_holding::{
 use crate::domain::exchange_rate::{Attribution, ExchangeRate};
 use crate::domain::figure::FigureTooLarge;
 use crate::domain::periods::Periods;
-use crate::domain::valuation::InstrumentPrice;
+use crate::domain::valuation::{self, InstrumentPrice};
 
 /// What a person held of one class in one currency on a past day.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -59,7 +59,7 @@ pub struct Dashboard {
     pub classes: Vec<ClassCount>,
     pub holdings: Vec<Holding>,
     pub activity: Vec<Activity>,
-    /// Who to credit for the rates, each once.
+    /// Whom the rates are owed to, then whom the market prices that value a holding are, each once.
     pub sources: Vec<Attribution>,
 }
 
@@ -74,6 +74,9 @@ impl Dashboard {
         prices: &[InstrumentPrice],
         rates: &[ExchangeRate],
     ) -> Result<Self, FigureTooLarge> {
+        let held = stored.investments.iter().map(|priced| &priced.investment);
+        let owed = rates.iter().flat_map(|rate| &rate.attributions);
+        let sources = Attribution::each_once(owed.chain(valuation::owed_to(held, prices)));
         let todays = DayRates::of(day, rates);
         let accounts = stored.accounts.into_iter().map(Holding::from);
         let investments = stored.investments.into_iter();
@@ -100,7 +103,7 @@ impl Dashboard {
             classes: dashboard_holding::count_by_class(&holdings),
             holdings,
             activity: stored.activity,
-            sources: sources_of(rates),
+            sources,
         })
     }
 }
@@ -114,17 +117,6 @@ fn held_on(day: Date, snapshots: &[DaySum]) -> Vec<ClassSum> {
             amount: sum.amount.into(),
         })
         .collect()
-}
-
-/// Every attribution behind the rates, each once, in the order they first come.
-fn sources_of(rates: &[ExchangeRate]) -> Vec<Attribution> {
-    let mut sources = Vec::new();
-    for attribution in rates.iter().flat_map(|rate| &rate.attributions) {
-        if !sources.contains(attribution) {
-            sources.push(*attribution);
-        }
-    }
-    sources
 }
 
 #[cfg(test)]
@@ -141,37 +133,6 @@ mod tests {
     use crate::domain::figure::tests::figure;
 
     const DAY: Date = date!(2026 - 12 - 17);
-
-    const FIRST: Attribution = Attribution {
-        source: "first",
-        text: "The first",
-        link: "https://first.example",
-    };
-
-    const SECOND: Attribution = Attribution {
-        source: "second",
-        ..FIRST
-    };
-
-    fn rate(day: Date, currency: Currency, attributions: &[Attribution]) -> ExchangeRate {
-        ExchangeRate {
-            day,
-            currency,
-            pesos: pesos("4000"),
-            attributions: attributions.to_vec(),
-        }
-    }
-
-    #[test]
-    fn a_source_is_credited_once_where_it_first_comes() {
-        let rates = [
-            rate(DAY, Currency::USD, &[FIRST]),
-            rate(DAY, Currency::EUR, &[FIRST, SECOND]),
-            rate(DAY, Currency::VES, &[SECOND, FIRST]),
-        ];
-        assert_eq!(sources_of(&rates), [FIRST, SECOND]);
-        assert_eq!(sources_of(&[]), []);
-    }
 
     #[test]
     fn each_figure_is_of_the_rates_and_the_snapshots_of_its_day() {
@@ -196,7 +157,12 @@ mod tests {
             ..StoredCapital::default()
         };
         // A rate of a past day alone puts no currency on the screen.
-        let rates = [rate(baselines.one_day, Currency::USD, &[])];
+        let rates = [ExchangeRate {
+            day: baselines.one_day,
+            currency: Currency::USD,
+            pesos: pesos("4000"),
+            attributions: vec![],
+        }];
 
         let home = Dashboard::of(DAY, baselines, stored, &[], &rates).unwrap();
         assert_eq!(home.blocks.len(), 1);

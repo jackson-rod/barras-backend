@@ -4,15 +4,20 @@
 
 use async_trait::async_trait;
 use barras_capital::domain::errors::CapitalError;
+use barras_capital::domain::exchange_rate::Attribution;
 use barras_capital::domain::valuation::{DayClose, InstrumentPrice};
 use barras_capital::ports::MarketPrices;
 use barras_kernel::InstrumentId;
 use barras_markets::application::{GetPrices, GetPricesInput};
+use barras_markets::domain::market_listing::{self, SourceAttributions};
 use barras_markets::domain::market_quote::InstrumentPrices;
 use time::Date;
 
-/// The prices of the catalog's instruments, as markets answers them.
-pub(crate) struct QuotedPrices(pub(crate) GetPrices);
+/// The prices of the catalog's instruments, as markets answers them, each with whom it is owed to.
+pub(crate) struct QuotedPrices {
+    pub(crate) prices: GetPrices,
+    pub(crate) attributions: SourceAttributions,
+}
 
 #[async_trait]
 impl MarketPrices for QuotedPrices {
@@ -25,25 +30,38 @@ impl MarketPrices for QuotedPrices {
             instruments: instruments.to_vec(),
             days: baselines.to_vec(),
         };
-        let prices = self.0.execute(input).await;
+        let prices = self.prices.execute(input).await;
         let prices = prices.map_err(|cause| CapitalError::Unavailable(Box::new(cause)))?;
-        Ok(prices.into_iter().filter_map(in_capital_s_terms).collect())
+        let priced = prices.into_iter().filter_map(|prices| {
+            let owed = self.attributions.of(prices.source.as_deref());
+            in_capital_s_terms(prices, owed)
+        });
+        Ok(priced.collect())
     }
 }
 
 /// The prices as capital reads them; none without a quote in force, since its closes alone value
 /// nothing.
-fn in_capital_s_terms(prices: InstrumentPrices) -> Option<InstrumentPrice> {
+fn in_capital_s_terms(
+    prices: InstrumentPrices,
+    owed: Vec<market_listing::Attribution>,
+) -> Option<InstrumentPrice> {
     let quoted = prices.in_force?;
     let closes = prices.closes.into_iter().map(|closed| DayClose {
         day: closed.day,
         price: closed.close.decimal(),
+    });
+    let attributions = owed.into_iter().map(|owed| Attribution {
+        source: owed.source,
+        text: owed.text,
+        link: owed.link,
     });
     Some(InstrumentPrice {
         instrument: prices.instrument,
         price: quoted.price.decimal(),
         quote_at: quoted.at,
         closes: closes.collect(),
+        attributions: attributions.collect(),
     })
 }
 
@@ -52,6 +70,7 @@ mod tests {
     use std::error::Error as _;
     use std::sync::Arc;
 
+    use barras_adapter_providers::BITSTAMP_ATTRIBUTION;
     use barras_kernel::{AppError as _, FixedClock};
     use barras_markets::domain::bar::InstrumentBar;
     use barras_markets::domain::bar_interval::BarInterval;
@@ -66,10 +85,13 @@ mod tests {
     const NOW: OffsetDateTime = datetime!(2026-12-22 15:00 UTC);
 
     fn bridge(quotes: &Arc<FakeQuotes>) -> QuotedPrices {
-        QuotedPrices(GetPrices {
-            quotes: quotes.clone(),
-            clock: Arc::new(FixedClock::new(NOW)),
-        })
+        QuotedPrices {
+            prices: GetPrices {
+                quotes: quotes.clone(),
+                clock: Arc::new(FixedClock::new(NOW)),
+            },
+            attributions: crate::markets::attributions(),
+        }
     }
 
     #[tokio::test]
@@ -102,6 +124,11 @@ mod tests {
             closes: vec![DayClose {
                 day,
                 price: 5.into(),
+            }],
+            attributions: vec![Attribution {
+                source: "Bitstamp",
+                text: BITSTAMP_ATTRIBUTION.text,
+                link: BITSTAMP_ATTRIBUTION.link,
             }],
         };
         assert_eq!(prices, [expected]);

@@ -7,6 +7,7 @@
 mod account;
 mod account_update;
 mod activity;
+mod attribution;
 mod capital_figure;
 mod dashboard;
 mod dashboard_holding;

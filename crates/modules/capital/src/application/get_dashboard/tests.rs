@@ -31,7 +31,7 @@ use crate::domain::investment::Investment;
 use crate::domain::movement_kind::MovementKind;
 use crate::domain::periods::Periods;
 use crate::ports::ExchangeRates;
-use crate::testing::{Fakes, SnapshotRow};
+use crate::testing::{FAKE_MARKET_SOURCE, Fakes, SnapshotRow};
 
 const COP: Currency = Currency::COP;
 const USD: Currency = Currency::USD;
@@ -628,6 +628,28 @@ async fn each_source_of_the_rates_is_credited_once() {
     rate(&fakes, EUR, 40, "5000");
     rate(&fakes, VES, 40, "40");
     assert_eq!(dashboard(&fakes, user).await.sources, [TRM, PAIRS]);
+}
+
+#[tokio::test]
+async fn the_market_is_credited_once_after_the_rates_and_only_when_it_values_a_holding() {
+    let fakes = at_noon();
+    let user = UserId::generate();
+    rate(&fakes, USD, 40, "4000");
+    rate(&fakes, EUR, 40, "5000");
+    let [beyond, coin, other] = [(); 3].map(|()| fakes.list_coin());
+    // At this price the holding is worth 10^18, which no value holds.
+    fakes.prices.quote(beyond, "500000000000000000", noon(0));
+    fakes.prices.quote(coin, "120", noon(0));
+    fakes.prices.quote(other, "7", noon(0));
+    bought(&fakes, user, beyond, ("2", "100", 3)).await;
+    assert_eq!(dashboard(&fakes, user).await.sources, [TRM, PAIRS]);
+
+    for instrument in [coin, other] {
+        bought(&fakes, user, instrument, ("1", "60", 3)).await;
+    }
+
+    let sources = dashboard(&fakes, user).await.sources;
+    assert_eq!(sources, [TRM, PAIRS, FAKE_MARKET_SOURCE]);
 }
 
 #[tokio::test]

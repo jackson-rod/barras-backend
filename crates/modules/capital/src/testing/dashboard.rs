@@ -17,7 +17,7 @@ use crate::domain::amount::Value;
 use crate::domain::dashboard::{DaySum, StoredCapital};
 use crate::domain::dashboard_holding::PricedInvestment;
 use crate::domain::errors::CapitalError;
-use crate::domain::exchange_rate::ExchangeRate;
+use crate::domain::exchange_rate::{Attribution, ExchangeRate};
 use crate::domain::movement::{Movement, MovementFigures};
 use crate::domain::movement_key::MovementKey;
 use crate::domain::movement_kind::MovementKind;
@@ -163,6 +163,13 @@ impl ExchangeRates for FakeExchangeRates {
 /// What the fake was asked for: the instruments, and the baseline days.
 type Asked = (Vec<InstrumentId>, Vec<Date>);
 
+/// Whom every price of `FakeMarketPrices` is owed to.
+pub const FAKE_MARKET_SOURCE: Attribution = Attribution {
+    source: "The market",
+    text: "Prices of the market",
+    link: "https://market.example",
+};
+
 /// The prices in force a test hands in: whether a quote is in force is for the module that owns the
 /// quotes to say, so one out of force is one never handed in.
 #[derive(Debug, Default)]
@@ -180,6 +187,7 @@ impl FakeMarketPrices {
             price: number(price),
             quote_at,
             closes: Vec::new(),
+            attributions: vec![FAKE_MARKET_SOURCE],
         });
     }
 

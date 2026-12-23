@@ -72,7 +72,7 @@ publisher is `MARKETS_UNAVAILABLE`, and every failure of the source `MARKET_SOUR
   it and the attributions of the source that prices it.
 - `GetBars`: the bars of an instrument, listed or delisted, over a range back from now, in its
   currency. It judges the plan before it reads anything.
-- `GetPrices`: of each instrument given, its price in force, if any, and what it closed each day
+- `GetPrices`: of each instrument given, its source, its price in force, if any, and what it closed each day
   given at, in one read. No route calls it: capital values with it what a person holds (ADR-0049).
 - `GetDayCloses`: what each instrument closed a day of Bogotá at, by its last minute bar of that day.
   Capital's job records a day with it, just after it ends (ADR-0049).
@@ -167,7 +167,7 @@ stars over it. Each has an `Outage`, `FakeMarkets` that of its catalog.
 - `InstrumentFilter`: an optional class and an optional text; the default keeps every instrument.
 - `QuotedInstrument`: an instrument, when it was delisted, its source's code and its latest quote;
   `MarketListing`: the same with its sparkline, an item of the lists of Mercados; and `Attribution`:
-  whom a source's prices are owed to.
+  whom a source's prices are owed to, which `SourceAttributions` finds by the source's code.
 - `favorite::star`: whether a star is new, kept already or refused, from what the store holds:
   `FAVORITE_LIMIT` is 50, and only a listed instrument takes a new star.
 - `instrument::page_of`: the page that a store's read makes, with the cursor of the next when one
@@ -183,7 +183,7 @@ The quotes and the bars (BAR-34 plan S2), all pure, none of them reading a clock
   average price, through the kernel's `round_money`. It is in force
   while its time is less than 7 days before now: `in_force_at`, and `in_force_after`, the time a store
   compares with (BAR-36 plan R7).
-- `InstrumentPrices`: an instrument's `PriceInForce`, if any, and its `DayClose`s, one for each day
+- `InstrumentPrices`: an instrument's source, its `PriceInForce`, if any, and its `DayClose`s, one for each day
   asked for on which it has an hourly bar.
 - `Trade` and `TickerEntry`: what the source says, read from its texts.
 - `QuoteBook`: a feed run's quotes. It takes a trade or a ticker's entry, and answers the quote only

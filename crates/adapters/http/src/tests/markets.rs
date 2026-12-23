@@ -20,7 +20,7 @@ use barras_markets::domain::bar::{Bar, BarFigures, InstrumentBar};
 use barras_markets::domain::bar_interval::BarInterval;
 use barras_markets::domain::instrument::Instrument;
 use barras_markets::domain::instrument_class::InstrumentClass;
-use barras_markets::domain::market_listing::Attribution;
+use barras_markets::domain::market_listing::{Attribution, SourceAttributions};
 use barras_markets::domain::market_number::{MarketNumber, MarketPrice};
 use barras_markets::domain::onboarding_code::OnboardingCode;
 use barras_markets::ports::{BarStore, InstrumentStore, MarketStore, QuoteStore};
@@ -96,7 +96,7 @@ impl Fixture {
             get_market: GetMarket {
                 markets: priced,
                 favorites: favorites.clone(),
-                attributions: vec![(FAKE_SOURCE, OWED)],
+                attributions: SourceAttributions(vec![(FAKE_SOURCE, OWED)]),
             },
             get_bars: GetBars {
                 bars: markets.bars.clone(),

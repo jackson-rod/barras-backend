@@ -73,6 +73,8 @@ pub struct PriceInForce {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InstrumentPrices {
     pub instrument: InstrumentId,
+    /// The code of the source that prices it, such as `bitstamp`; none when none does.
+    pub source: Option<String>,
     /// None without a quote in force.
     pub in_force: Option<PriceInForce>,
     /// One for each day asked for that has an hourly bar, in any order.

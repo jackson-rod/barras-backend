@@ -324,6 +324,16 @@ async fn a_linked_investment_counts_at_its_market_price_and_moves_from_the_day_s
         json!({ "oneDay": "20.00", "sevenDays": "50.00", "thirtyDays": "100.00" })
     );
     assert_eq!(account["valuedBy"], "entered");
+    let sources: Vec<_> = data["sources"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|owed| &owed["source"])
+        .collect();
+    assert_eq!(
+        sources,
+        ["Superintendencia Financiera de Colombia", "Bitstamp"]
+    );
     assert_eq!(account["quoteAt"], Value::Null);
     let totals: Vec<_> = data["figures"]
         .as_array()

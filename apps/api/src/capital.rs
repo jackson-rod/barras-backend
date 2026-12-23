@@ -41,7 +41,7 @@ use time::{Date, OffsetDateTime};
 use crate::exchange_rates::RatesInForce;
 use crate::instrument_catalog::ListedInstruments;
 use crate::market_prices::QuotedPrices;
-use crate::markets::MarketsPorts;
+use crate::markets::{MarketsPorts, attributions};
 
 /// Every port capital's use cases take, and the clock they read.
 pub struct CapitalPorts {
@@ -67,7 +67,10 @@ impl CapitalPorts {
             dashboard: Arc::new(CapitalDashboardRepository::new(pools)),
             rates: Arc::new(RatesInForce(rates)),
             catalog: Arc::new(ListedInstruments(markets.get_instrument())),
-            prices: Arc::new(QuotedPrices(markets.get_prices())),
+            prices: Arc::new(QuotedPrices {
+                prices: markets.get_prices(),
+                attributions: attributions(),
+            }),
             clock,
         }
     }

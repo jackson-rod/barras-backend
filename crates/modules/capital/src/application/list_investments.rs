@@ -7,7 +7,8 @@ use barras_kernel::UserId;
 
 use crate::application::services::followed_prices;
 use crate::domain::errors::CapitalError;
-use crate::domain::valuation::{Valuation, ValuedInvestment};
+use crate::domain::exchange_rate::Attribution;
+use crate::domain::valuation::{self, Valuation, ValuedInvestment};
 use crate::ports::{InvestmentStore, MarketPrices};
 
 /// Reads the person's active investments, oldest first, in one query: at most `INVESTMENT_LIMIT`,
@@ -17,16 +18,28 @@ pub struct ListInvestments {
     pub prices: Arc<dyn MarketPrices>,
 }
 
+/// The investments, and whom the market prices that value them are owed to, each once: nobody, when
+/// none is valued by one.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ListInvestmentsOutput {
+    pub investments: Vec<ValuedInvestment>,
+    pub sources: Vec<Attribution>,
+}
+
 impl ListInvestments {
-    pub async fn execute(&self, user: UserId) -> Result<Vec<ValuedInvestment>, CapitalError> {
+    pub async fn execute(&self, user: UserId) -> Result<ListInvestmentsOutput, CapitalError> {
         let investments = self.investments.list(user).await?;
         // The list shows no change, so no baseline day is asked for.
         let prices = followed_prices(&*self.prices, investments.iter(), &[]).await?;
+        let sources = Attribution::each_once(valuation::owed_to(investments.iter(), &prices));
         let valued = investments.into_iter().map(|investment| ValuedInvestment {
             valuation: Valuation::of(&investment, &prices),
             investment,
         });
-        Ok(valued.collect())
+        Ok(ListInvestmentsOutput {
+            investments: valued.collect(),
+            sources,
+        })
     }
 }
 
@@ -42,7 +55,7 @@ mod tests {
     };
     use crate::domain::investment::{Investment, InvestmentId};
     use crate::domain::movement_kind::MovementKind;
-    use crate::testing::Fakes;
+    use crate::testing::{FAKE_MARKET_SOURCE, Fakes};
 
     /// The investment at its stored value.
     fn entered(investment: Investment) -> ValuedInvestment {
@@ -69,9 +82,10 @@ mod tests {
         };
         fakes.archive_investment().execute(archive).await.unwrap();
 
-        let investments = fakes.list_investments().execute(user).await.unwrap();
+        let listed = fakes.list_investments().execute(user).await.unwrap();
 
-        assert_eq!(investments, [oldest, newest].map(entered));
+        assert_eq!(listed.investments, [oldest, newest].map(entered));
+        assert_eq!(listed.sources, []);
     }
 
     #[tokio::test]
@@ -84,20 +98,22 @@ mod tests {
         }
         ids.sort();
 
-        let investments = fakes.list_investments().execute(user).await.unwrap();
+        let listed = fakes.list_investments().execute(user).await.unwrap();
 
-        let listed: Vec<InvestmentId> = investments
+        let ids_listed: Vec<InvestmentId> = listed
+            .investments
             .iter()
-            .map(|listed| listed.investment.id)
+            .map(|valued| valued.investment.id)
             .collect();
-        assert_eq!(listed, ids);
+        assert_eq!(ids_listed, ids);
     }
 
     #[tokio::test]
     async fn a_person_with_no_investment_has_an_empty_list() {
         let fakes = Fakes::default();
         let investments = fakes.list_investments().execute(UserId::generate()).await;
-        assert_eq!(investments.unwrap(), []);
+        let listed = investments.unwrap();
+        assert_eq!((listed.investments, listed.sources), (vec![], vec![]));
     }
 
     #[tokio::test]
@@ -123,15 +139,17 @@ mod tests {
         let paid = money(MovementKind::Deposit, "14", ago(1));
         record(&fakes, user, deposit, paid).await;
 
-        let investments = fakes.list_investments().execute(user).await.unwrap();
+        let listed = fakes.list_investments().execute(user).await.unwrap();
 
         // What is stored stays beside the market's value.
         assert!(
-            investments
+            listed
+                .investments
                 .iter()
                 .all(|valued| valued.investment.value.amount().to_string() == "14.00")
         );
-        let valuations: Vec<_> = investments
+        let valuations: Vec<_> = listed
+            .investments
             .iter()
             .map(|valued| match valued.valuation {
                 Valuation::Market { value, quote_at } => {
@@ -142,6 +160,7 @@ mod tests {
             .collect();
         let market = Some(("200.50".to_owned(), quote_at));
         assert_eq!(valuations, [market, None, None, None]);
+        assert_eq!(listed.sources, [FAKE_MARKET_SOURCE]);
     }
 
     // An archived investment is not listed, so what it follows is not asked for either.

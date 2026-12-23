@@ -98,9 +98,10 @@ impl QuoteStore for MarketsQuoteRepository {
         // arrays keep one order, and a day without a bar is in neither.
         let rows = sqlx::query_as!(
             PricesRow,
-            r#"SELECT asked.id AS "instrument_id!", quote.price AS "price?", quote.at AS "at?",
+            r#"SELECT asked.id AS "instrument_id!", instrument.source AS "source?", quote.price AS "price?", quote.at AS "at?",
                       past.days AS "days!", past.closes AS "closes!: Vec<Decimal>"
                FROM UNNEST($1::uuid[]) AS asked (id)
+               LEFT JOIN barras.instruments AS instrument ON instrument.id = asked.id
                LEFT JOIN barras.quotes_latest AS quote
                     ON quote.instrument_id = asked.id AND quote.at > $2
                CROSS JOIN LATERAL (
@@ -136,6 +137,7 @@ impl QuoteStore for MarketsQuoteRepository {
 #[derive(Debug, Clone)]
 struct PricesRow {
     instrument_id: Uuid,
+    source: Option<String>,
     price: Option<Decimal>,
     at: Option<OffsetDateTime>,
     days: Vec<Date>,
@@ -165,6 +167,7 @@ impl TryFrom<PricesRow> for InstrumentPrices {
         });
         Ok(Self {
             instrument: InstrumentId::from_uuid(row.instrument_id),
+            source: row.source,
             in_force,
             closes: closes.collect::<Result<_, StoreError>>()?,
         })
@@ -276,6 +279,7 @@ mod tests {
     fn a_price_or_a_close_its_type_refuses_is_unreadable() {
         let row = PricesRow {
             instrument_id: Uuid::nil(),
+            source: Some("bitstamp".to_owned()),
             price: Some(Decimal::ONE),
             at: Some(OffsetDateTime::UNIX_EPOCH),
             days: vec![Date::MIN],
@@ -287,6 +291,7 @@ mod tests {
             price: price(Decimal::ONE),
             at: OffsetDateTime::UNIX_EPOCH,
         };
+        assert_eq!(read.source.as_deref(), Some("bitstamp"));
         assert_eq!(read.in_force, Some(in_force));
         let close = DayClose {
             day: Date::MIN,

@@ -275,6 +275,30 @@
         ],
         "type": "object"
       },
+      "CapitalAttribution": {
+        "description": "Whom the rates, or the market prices, behind the figures of a person's capital are owed to.",
+        "properties": {
+          "link": {
+            "description": "The page the sentence links to.",
+            "format": "uri",
+            "type": "string"
+          },
+          "source": {
+            "description": "The source, named as it asks to be.",
+            "type": "string"
+          },
+          "text": {
+            "description": "The sentence to show beside the figures.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "source",
+          "text",
+          "link"
+        ],
+        "type": "object"
+      },
       "CapitalChange": {
         "description": "How much a figure changed since the end of an earlier day, with what was bought and sold in\nbetween. A period is `null` when nothing is known of its day, and when that day has no rate for\nthis currency or for one that counts in the figure now or counted in it then.",
         "properties": {
@@ -565,9 +589,9 @@
             "type": "array"
           },
           "sources": {
-            "description": "Whom the rates of the figures are owed to, which the screen that shows them must say.",
+            "description": "Whom the rates of the figures are owed to, then whom the quotes behind the holdings whose\n`valuedBy` is `market` are, each once: the screen that shows the figures must say it.",
             "items": {
-              "$ref": "#/components/schemas/RateAttribution"
+              "$ref": "#/components/schemas/CapitalAttribution"
             },
             "type": "array"
           },
@@ -1025,10 +1049,18 @@
               "$ref": "#/components/schemas/Investment"
             },
             "type": "array"
+          },
+          "sources": {
+            "description": "Whom the quotes behind the investments whose `valuedBy` is `market` are owed to, each once,\nwhich the screen that shows them must say; empty when there is none.",
+            "items": {
+              "$ref": "#/components/schemas/CapitalAttribution"
+            },
+            "type": "array"
           }
         },
         "required": [
-          "investments"
+          "investments",
+          "sources"
         ],
         "type": "object"
       },
@@ -2255,30 +2287,6 @@
         ],
         "type": "object"
       },
-      "RateAttribution": {
-        "description": "Whom the rates are owed to.",
-        "properties": {
-          "link": {
-            "description": "The page the sentence links to.",
-            "format": "uri",
-            "type": "string"
-          },
-          "source": {
-            "description": "The source, named as it asks to be.",
-            "type": "string"
-          },
-          "text": {
-            "description": "The sentence to show beside the figures.",
-            "type": "string"
-          }
-        },
-        "required": [
-          "source",
-          "text",
-          "link"
-        ],
-        "type": "object"
-      },
       "ReadyEvent": {
         "description": "An `auth` frame's token was accepted: after the first frame, the connection is on its user's\nchannel, `user:{id}`; after a later one, of the same user, its expiry moved.",
         "properties": {
@@ -3088,9 +3096,9 @@
                 "type": "array"
               },
               "sources": {
-                "description": "Whom the rates of the figures are owed to, which the screen that shows them must say.",
+                "description": "Whom the rates of the figures are owed to, then whom the quotes behind the holdings whose\n`valuedBy` is `market` are, each once: the screen that shows the figures must say it.",
                 "items": {
-                  "$ref": "#/components/schemas/RateAttribution"
+                  "$ref": "#/components/schemas/CapitalAttribution"
                 },
                 "type": "array"
               },
@@ -3435,10 +3443,18 @@
                   "$ref": "#/components/schemas/Investment"
                 },
                 "type": "array"
+              },
+              "sources": {
+                "description": "Whom the quotes behind the investments whose `valuedBy` is `market` are owed to, each once,\nwhich the screen that shows them must say; empty when there is none.",
+                "items": {
+                  "$ref": "#/components/schemas/CapitalAttribution"
+                },
+                "type": "array"
               }
             },
             "required": [
-              "investments"
+              "investments",
+              "sources"
             ],
             "type": "object"
           },

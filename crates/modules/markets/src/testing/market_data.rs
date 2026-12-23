@@ -10,7 +10,7 @@ use barras_kernel::{Currency, InstrumentId};
 use rust_decimal::Decimal;
 use time::{Date, OffsetDateTime};
 
-use super::{Down, Outage};
+use super::{Down, FAKE_SOURCE, Outage};
 use crate::domain::bar::{Bar, BarFigures, BarSeries, DayClose, InstrumentBar, InstrumentClose};
 use crate::domain::bar_coverage::{BarPage, FILLED, StoredBars};
 use crate::domain::bar_interval::BarInterval;
@@ -100,6 +100,7 @@ impl QuoteStore for FakeQuotes {
         self.outage.check()?;
         let prices = |&instrument| InstrumentPrices {
             instrument,
+            source: self.of(instrument).map(|_| FAKE_SOURCE.to_owned()),
             in_force: self
                 .of(instrument)
                 .filter(|quote| quote.at > quoted_after)

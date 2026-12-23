@@ -23,7 +23,7 @@ pub use create_investment::{CreateInvestment, CreateInvestmentInput};
 pub use delete_movement::{DeleteMovement, DeleteMovementInput};
 pub use get_dashboard::GetDashboard;
 pub use list_accounts::ListAccounts;
-pub use list_investments::ListInvestments;
+pub use list_investments::{ListInvestments, ListInvestmentsOutput};
 pub use list_movements::{ListMovements, ListMovementsInput};
 pub use record_movement::{RecordMovement, RecordMovementInput};
 pub use record_snapshots::{RecordSnapshots, RecordedSnapshots};
@@ -133,7 +133,8 @@ pub(crate) mod tests {
     /// The person's investments as they are stored, whatever values them.
     pub(crate) async fn stored_of(fakes: &Fakes, user: UserId) -> Vec<Investment> {
         let listed = fakes.list_investments().execute(user).await.unwrap();
-        listed.into_iter().map(|valued| valued.investment).collect()
+        let listed = listed.investments.into_iter();
+        listed.map(|valued| valued.investment).collect()
     }
 
     /// So many days before the fakes' first time.

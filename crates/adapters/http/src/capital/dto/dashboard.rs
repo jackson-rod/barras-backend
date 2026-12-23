@@ -1,12 +1,12 @@
 //! `Dashboard`: everything Home shows, as its route answers it (BAR-22 spec §3.11).
 
-use barras_capital::domain::exchange_rate::Attribution;
 use barras_capital::domain::{capital_figure, dashboard, dashboard_holding};
 use barras_kernel::fixed_code::FixedCode;
 use serde::Serialize;
 use utoipa::ToSchema;
 
 use super::activity::Activity;
+use super::attribution::CapitalAttribution;
 use super::capital_figure::CapitalFigure;
 use super::dashboard_holding::Holding;
 
@@ -35,8 +35,9 @@ pub(crate) struct Dashboard {
     /// The 10 latest movements, newest first, without the price updates. Those of an archived
     /// investment count.
     activity: Vec<Activity>,
-    /// Whom the rates of the figures are owed to, which the screen that shows them must say.
-    sources: Vec<RateAttribution>,
+    /// Whom the rates of the figures are owed to, then whom the quotes behind the holdings whose
+    /// `valuedBy` is `market` are, each once: the screen that shows the figures must say it.
+    sources: Vec<CapitalAttribution>,
 }
 
 /// What is held in a currency without a rate today.
@@ -60,19 +61,6 @@ pub(crate) struct ClassCount {
     investments: usize,
     /// The active accounts of the class: they all count as `bank`.
     accounts: usize,
-}
-
-/// Whom the rates are owed to.
-#[derive(Serialize, ToSchema)]
-#[serde(rename_all = "camelCase")]
-pub(crate) struct RateAttribution {
-    /// The source, named as it asks to be.
-    source: String,
-    /// The sentence to show beside the figures.
-    text: String,
-    /// The page the sentence links to.
-    #[schema(format = "uri")]
-    link: String,
 }
 
 impl From<dashboard::Dashboard> for Dashboard {
@@ -108,16 +96,6 @@ impl From<dashboard_holding::ClassCount> for ClassCount {
             class: count.class.code().to_owned(),
             investments: count.investments,
             accounts: count.accounts,
-        }
-    }
-}
-
-impl From<Attribution> for RateAttribution {
-    fn from(attribution: Attribution) -> Self {
-        Self {
-            source: attribution.source.to_owned(),
-            text: attribution.text.to_owned(),
-            link: attribution.link.to_owned(),
         }
     }
 }
