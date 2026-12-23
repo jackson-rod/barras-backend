@@ -1,4 +1,5 @@
-//! The fake of Mercados' reads, over the fakes of the catalog, the quotes and the bars.
+//! The fake of Mercados' reads, over the fakes of the catalog, the quotes and the bars, which keeps
+//! the ranking of the trends too (`trends`).
 
 use std::sync::Arc;
 
@@ -6,6 +7,7 @@ use async_trait::async_trait;
 use barras_kernel::{InstrumentId, Page, PageLimit};
 use time::OffsetDateTime;
 
+use super::trends::FakeTrends;
 use super::{FAKE_SOURCE, FakeBars, FakeInstruments, FakeQuotes};
 use crate::domain::bar_interval::BarInterval;
 use crate::domain::errors::MarketsError;
@@ -20,6 +22,7 @@ pub struct FakeMarkets {
     pub instruments: Arc<FakeInstruments>,
     pub quotes: Arc<FakeQuotes>,
     pub bars: Arc<FakeBars>,
+    pub(super) trends: FakeTrends,
 }
 
 impl FakeMarkets {
@@ -31,6 +34,7 @@ impl FakeMarkets {
             quotes: Arc::new(FakeQuotes::over(bars.clone())),
             bars,
             instruments: Arc::new(instruments),
+            trends: FakeTrends::default(),
         }
     }
 

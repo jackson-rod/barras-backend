@@ -2,9 +2,11 @@
 //! once, with its first title and tags, whether it comes again later, twice in one batch or in two
 //! runs at once; every headline the domain takes, which the tables take too, and what the domain
 //! refuses, which they refuse; the page, whole or of one instrument, across equal dates; the pool of
-//! each method; and every failure the one code of an outage.
+//! each method; how many of a time name each
+//! instrument; and every failure the one code of an outage.
 #![allow(clippy::unwrap_used, clippy::expect_used)] // an integration test: a step that fails must fail the test
 
+use std::collections::HashMap;
 use std::num::NonZeroU32;
 
 use barras_adapter_postgres::{DatabaseUrl, HeadlineRepository, Pools, migrate};
@@ -377,19 +379,40 @@ async fn nothing_follows_a_headline_there_is_not_and_an_instrument_without_headl
 }
 
 #[tokio::test]
+async fn the_counts_are_of_each_instrument_tagged_after_the_time() {
+    let stored = Stored::start().await;
+    let after = NOW - Duration::DAY;
+    stored
+        .record(&[
+            tagged("a", "economia/a/", NOW, &[BITCOIN, ETHER]),
+            tagged("b", "economia/b/", after + Duration::SECOND, &[BITCOIN]),
+            tagged("c", "economia/c/", after, &[BITCOIN, ETHER]),
+            tagged("d", "economia/d/", NOW, &[]),
+        ])
+        .await;
+
+    let counts = stored.api().tagged_counts(after).await.unwrap();
+    assert_eq!(counts, HashMap::from([(BITCOIN, 2), (ETHER, 1)]));
+    let none = stored.api().tagged_counts(NOW).await.unwrap();
+    assert_eq!(none, HashMap::new());
+}
+
+#[tokio::test]
 async fn every_method_answers_unavailable_when_its_pool_is_out_of_reach() {
     let store = HeadlineRepository::new(&pools(&out_of_reach(), &out_of_reach()));
 
-    let (recorded, whole, of_one) = tokio::join!(
+    let (recorded, whole, of_one, counts) = tokio::join!(
         store.record(&[], NOW),
         store.newest(None, None, 50),
         store.newest(Some(BITCOIN), None, 50),
+        store.tagged_counts(NOW),
     );
 
     for error in [
         recorded.unwrap_err(),
         whole.unwrap_err(),
         of_one.unwrap_err(),
+        counts.unwrap_err(),
     ] {
         assert_eq!(error.code(), "NEWS_UNAVAILABLE");
     }

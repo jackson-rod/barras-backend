@@ -1,6 +1,8 @@
 //! `MarketListing`: an instrument as Mercados shows it, with its quote and its sparkline (BAR-32
 //! spec §3.8; BAR-36 plan, Shapes).
 
+use std::collections::HashSet;
+
 use barras_kernel::InstrumentId;
 use time::OffsetDateTime;
 
@@ -55,8 +57,17 @@ pub struct SourceAttributions(pub Vec<(&'static str, Attribution)>);
 impl SourceAttributions {
     /// Whom the prices of a source are owed to: nobody, when no source prices the instrument.
     pub fn of(&self, source: Option<&str>) -> Vec<Attribution> {
-        let of_it = self.0.iter().filter(|(code, _)| source == Some(code));
-        of_it.map(|(_, attribution)| *attribution).collect()
+        self.of_each([source])
+    }
+
+    /// Whom the prices of several sources are owed to, each once, whatever their order.
+    pub fn of_each<'a>(
+        &self,
+        sources: impl IntoIterator<Item = Option<&'a str>>,
+    ) -> Vec<Attribution> {
+        let sources: HashSet<&str> = sources.into_iter().flatten().collect();
+        let of_them = self.0.iter().filter(|(code, _)| sources.contains(code));
+        of_them.map(|(_, attribution)| *attribution).collect()
     }
 }
 

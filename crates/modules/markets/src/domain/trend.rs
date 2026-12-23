@@ -9,6 +9,7 @@ use thiserror::Error;
 use time::{Duration, OffsetDateTime};
 
 use super::market_change::MarketChange;
+use super::market_listing::MarketListing;
 use super::market_number::MarketNumber;
 use super::symbol::Symbol;
 
@@ -139,6 +140,24 @@ impl TrendRanking {
                 .collect(),
         }
     }
+}
+
+/// An instrument's trend, as the last run that ended well left it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Trend {
+    pub rank: u32,
+    pub score: u8,
+    /// In the order of `TrendReason::ALL`.
+    pub reasons: Vec<TrendReason>,
+    /// The same for every instrument of a ranking.
+    pub computed_at: OffsetDateTime,
+}
+
+/// An item of the list of trends.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TrendListing {
+    pub listing: MarketListing,
+    pub trend: Trend,
 }
 
 /// The instants at which the day bars of an average volume start: the 30 days of Bogotá from 31 to

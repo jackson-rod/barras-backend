@@ -84,8 +84,12 @@ publisher is `MARKETS_UNAVAILABLE`, and every failure of the source `MARKET_SOUR
 - `StarInstrument`: stars a listed instrument at the clock's time, 50 a person at most. One starred
   already stays as it is, at the limit and delisted too.
 - `UnstarInstrument`: removes the star, if there is one.
+- `ListTrends`: the trends, the same list for everyone: the 8 first of the last ranking, and with
+  `ALL_SUGGESTIONS` 50 at most, each instrument with its quote, its sparkline, its rank, its score
+  and its reasons. `more` says for both whether others were ranked. It answers when the ranking was
+  computed, none when it is empty, and the attributions of the prices (BAR-32 spec §3.11).
 
-Those of the quotes and the bars (BAR-34 plan S4), and `ListAliases`, are for `barras-ingest`. They log nothing: each
+Those of the quotes and the bars (BAR-34 plan S4), `ListAliases` and `ScoreTrends` are for `barras-ingest`. They log nothing: each
 answers what was left out, for its caller to log by its code.
 
 - `ListSourcedInstruments`: the listed instruments a source prices, by symbol.
@@ -105,6 +109,11 @@ answers what was left out, for its caller to log by its code.
   interval for the run, never skipped, so a run cut anywhere leaves what the next one goes on from.
 - `PruneBars`: deletes the bars too old to be kept, a delisted instrument's too, and answers how
   many they were.
+- `ScoreTrends`: a run of the trends. It ranks every listed instrument with a quote in force, by its
+  move, its volume and its news of 24 hours, keeps the ranking in place of the last one, and
+  publishes the top 8 when the instruments there, or their order, changed. A read that fails leaves
+  the last ranking whole. A publish that fails does not fail the run: the answer says so, with the
+  error (BAR-38 plan R7).
 
 The two that read bars answer a `BarsReport`: the pairs the source no longer knows, which fail
 nothing; those of which a bar was left out, a number of it being refused, or its start between two
@@ -135,6 +144,14 @@ for whole.
   and holds the person's advisory lock while it counts.
 - `LatestHeadlines`: `of`, the `LATEST_HEADLINES` newest headlines of an instrument, 3, none for an id
   of none. News keeps them, and the composition root bridges the two (BAR-32 spec §3.2).
+- `HeadlineCounts`: `since`, how many headlines published after a time name each instrument. News
+  keeps them, and the composition root bridges the two (BAR-32 spec §3.2).
+- `TrendStore`: `activity`, what a score is made from but the news, of each listed instrument whose
+  quote is of after a time, in one query; `replace`, the ranking in place of the last one, and as its
+  hour's when that has none, in one step that no other replacement crosses, answering the last top;
+  `list`, the first of the ranking, without those delisted since; and `prune_history`, the hours
+  before a time (BAR-38 plan R4 to R6).
+- `TrendPublisher`: `publish`, the top, to everyone who subscribes to the trends.
 - `BarStore`: `save`, many bars in one step, each in place of the one of its key; `coverage`, of
   each instrument and interval the count up to 1,000, the oldest, and the newest before a recent
   hole (R6), in one query; `series`, an instrument's bars of an interval after a time, with its
@@ -157,7 +174,8 @@ two agree; with `sample`, an instrument under a new id, `alias`, a name of one, 
 it. `FakeMarkets` is
 Mercados over the fakes of the catalog, the quotes and the bars, and `FakeFavorites` each person's
 stars over it. `FakeLatestHeadlines` holds the headlines a test gives each instrument, as
-`sample_headline` makes them. Each has an `Outage`, `FakeMarkets` that of its catalog.
+`sample_headline` makes them. `FakeMarkets` is the `TrendStore` too, over what it holds, with
+`FakeHeadlineCounts` and `FakeTrendPublisher` for a run. Each has an `Outage`, `FakeMarkets` that of its catalog.
 
 ## Domain
 
@@ -226,6 +244,8 @@ The trends (BAR-32 spec §3.11; BAR-38 plan R1 to R4), pure too, and of no perso
   `IN_THE_NEWS` from one headline. Each names what happened, never what to do (ADR-0022).
 - `trend::surge_days`: the 30 days of Bogotá of the average, from 31 to 2 days before now (R2).
 - `TrendsTop`: the 8 first of a ranking, which the channel `trends` tells.
+- `Trend`: an instrument's rank, score and reasons as the last run left them, with its time; and
+  `TrendListing`, a `MarketListing` with its trend, an item of the list.
 
 ## Errors
 

@@ -2,6 +2,7 @@
 //! that wire it. Each keeps to its port's contract as its adapter does.
 #![allow(clippy::expect_used)] // test support: a sample is a value of the test, which must be right, and a lock is poisoned only by a test that failed
 
+use std::collections::HashMap;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -161,6 +162,22 @@ impl HeadlineStore for FakeHeadlines {
         read.sort_by_key(|one| std::cmp::Reverse(place(one)));
         read.truncate(limit as usize);
         Ok(read)
+    }
+
+    async fn tagged_counts(
+        &self,
+        published_after: OffsetDateTime,
+    ) -> Result<HashMap<InstrumentId, u32>, NewsError> {
+        self.outage.check(NewsError::Unavailable)?;
+        let kept = self.kept.lock().expect("no test failed while it held it");
+        let mut counts = HashMap::new();
+        let counted = kept
+            .iter()
+            .filter(|(one, _)| one.headline.published_at() > published_after);
+        for instrument in counted.flat_map(|(one, _)| &one.instruments) {
+            *counts.entry(*instrument).or_default() += 1;
+        }
+        Ok(counts)
     }
 }
 

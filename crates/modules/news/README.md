@@ -39,6 +39,9 @@ Each holds its ports as public fields and has one `execute`.
   page, and `next`, the id the next page comes after; without it, the 8 newest and never a `next`.
   `more` says for both whether older ones exist (R8), and `attribution` whom they are owed to. A plan that lacks `ALL_NEWS` and asks for what
   follows a headline is answered `PLAN_REQUIRED`, before anything is read.
+- `CountTaggedHeadlines`: how many headlines published after a time name each instrument, every one in
+  one read; one with none is left out. No route calls it: it is for the trends of markets, whose
+  port `HeadlineCounts` it answers (BAR-32 spec §3.11).
 
 ## Ports
 
@@ -51,7 +54,8 @@ Each holds its ports as public fields and has one `execute`.
   step, and answers how many they were; a link kept already, or given twice, changes nothing the
   second time. `newest`, at most so many, by date then by id, both descending, of every headline or
   of one instrument's, from the first or after the headline with an id; an id of no headline is
-  followed by none. Every failure is `NEWS_UNAVAILABLE`.
+  followed by none. `tagged_counts`, how many of those published after a time each instrument is tagged
+  with. Every failure is `NEWS_UNAVAILABLE`.
 
 The fakes, in memory and able to fail, are in `src/testing.rs`, behind the `testing` feature:
 `FakeFeed`, `FakeAliases` and `FakeHeadlines`, with `item`, `headline` and `alias`, which make a

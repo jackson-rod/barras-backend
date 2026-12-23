@@ -14,11 +14,13 @@ mod list_instruments;
 mod list_markets;
 mod list_popular;
 mod list_sourced_instruments;
+mod list_trends;
 mod prune_bars;
 mod publish_quote;
 mod read_ticker;
 mod record_minute_bars;
 mod save_quotes;
+mod score_trends;
 mod star_instrument;
 mod unstar_instrument;
 
@@ -35,11 +37,13 @@ pub use list_instruments::{ListInstruments, ListInstrumentsInput};
 pub use list_markets::ListMarkets;
 pub use list_popular::ListPopular;
 pub use list_sourced_instruments::ListSourcedInstruments;
+pub use list_trends::{ListTrends, ListTrendsOutput};
 pub use prune_bars::PruneBars;
 pub use publish_quote::PublishQuote;
 pub use read_ticker::{ReadTicker, ReadTickerOutput};
 pub use record_minute_bars::RecordMinuteBars;
 pub use save_quotes::SaveQuotes;
+pub use score_trends::{ScoreTrends, ScoreTrendsOutput, TopChange};
 pub use star_instrument::StarInstrument;
 pub use unstar_instrument::UnstarInstrument;
 
