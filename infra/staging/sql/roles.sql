@@ -10,7 +10,7 @@
 --   barras_ingest  own nothing; neither writes barras.instruments nor barras.instrument_aliases,
 --                  which both read; barras_api reads barras.quotes_latest and
 --                  barras.market_bars, which barras_ingest alone writes; and barras_ingest reads
---                  neither barras.refresh_tokens nor barras.passkeys
+--                  none of barras.refresh_tokens, barras.passkeys and barras.favorites
 
 \set ON_ERROR_STOP on
 -- An error names no statement, and so no password.
@@ -63,13 +63,13 @@ ALTER DEFAULT PRIVILEGES GRANT USAGE, SELECT ON SEQUENCES TO barras_api, barras_
 -- privileges reach it too, so the two roles lose their way into `public` instead.
 REVOKE ALL ON SCHEMA public FROM PUBLIC;
 
--- No job of barras-ingest reads the refresh tokens' digests or the passkeys, so its role loses
--- what the default privileges gave it on them (BAR-97 spec §3.11). Its deletion of a person still
--- reaches both, since Postgres runs a cascade with the rights of the table's owner. The tables
+-- No job of barras-ingest reads the refresh tokens' digests, the passkeys or the favourites, so its
+-- role loses what the default privileges gave it on them (BAR-97 spec §3.11; BAR-32 spec §3.21).
+-- Its deletion of a person still reaches the three, since Postgres runs a cascade with the rights of the table's owner. The tables
 -- come with the migrations, which the first run of this script precedes: it runs again after them
 -- (infra/staging/deploy.sh), and a run before them revokes nothing.
 SELECT format('REVOKE ALL ON TABLE barras.%I FROM barras_ingest', name)
-FROM unnest(ARRAY['refresh_tokens', 'passkeys']) AS name
+FROM unnest(ARRAY['refresh_tokens', 'passkeys', 'favorites']) AS name
 WHERE to_regclass(format('barras.%I', name)) IS NOT NULL
 \gexec
 

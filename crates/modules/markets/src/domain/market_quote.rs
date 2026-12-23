@@ -2,8 +2,9 @@
 //! R2, S2).
 
 use barras_kernel::{InstrumentId, round_money};
-use time::OffsetDateTime;
+use time::{Duration, OffsetDateTime};
 
+use super::bar::DayClose;
 use super::market_change::MarketChange;
 use super::market_number::{MarketNumber, MarketNumberError, MarketPrice};
 
@@ -24,7 +25,20 @@ pub struct MarketQuote {
     pub at: OffsetDateTime,
 }
 
+/// How long after its time a quote is in force, and a bar closes the days after its own.
+pub(super) const IN_FORCE_FOR: Duration = Duration::days(7);
+
 impl MarketQuote {
+    /// Whether the quote is in force: its time is less than 7 days before `now` (BAR-36 plan R7).
+    pub fn in_force_at(&self, now: OffsetDateTime) -> bool {
+        self.at > Self::in_force_after(now)
+    }
+
+    /// The time after which a quote is still in force at `now`, for a store to compare with.
+    pub fn in_force_after(now: OffsetDateTime) -> OffsetDateTime {
+        now - IN_FORCE_FOR
+    }
+
     /// What a volume traded in the currency: the volume times its average price weighted by
     /// volume. It is money, so `round_money` rounds it.
     pub fn quote_volume(
@@ -47,12 +61,32 @@ impl MarketQuote {
     }
 }
 
+/// The price of a quote in force, and its time.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PriceInForce {
+    pub price: MarketPrice,
+    pub at: OffsetDateTime,
+}
+
+/// What an instrument is worth now and was worth at the end of past days: what capital values an
+/// investment with (ADR-0049).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InstrumentPrices {
+    pub instrument: InstrumentId,
+    /// The code of the source that prices it, such as `bitstamp`; none when none does.
+    pub source: Option<String>,
+    /// None without a quote in force.
+    pub in_force: Option<PriceInForce>,
+    /// One for each day asked for that has an hourly bar, in any order.
+    pub closes: Vec<DayClose>,
+}
+
 #[cfg(test)]
 mod tests {
-    use time::Duration;
     use time::macros::datetime;
 
     use super::*;
+    use crate::testing::sample_quote;
 
     fn number(text: &str) -> MarketNumber {
         MarketNumber::parse(text).unwrap()
@@ -93,6 +127,16 @@ mod tests {
             let refused = quote_volume(volume, vwap);
             assert_eq!(refused, Err(MarketNumberError::OutOfBounds), "{volume}");
         }
+    }
+
+    #[test]
+    fn a_quote_is_in_force_until_7_days_after_its_time() {
+        let at = datetime!(2026-12-21 15:00 UTC);
+        let quote = sample_quote(InstrumentId::generate(), 5, at);
+        let week = Duration::days(7);
+        assert!(quote.in_force_at(at));
+        assert!(quote.in_force_at(at + week - Duration::NANOSECOND));
+        assert!(!quote.in_force_at(at + week));
     }
 
     #[test]

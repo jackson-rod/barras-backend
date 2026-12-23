@@ -1,6 +1,7 @@
 //! The load test of Home (BAR-22 spec §3.17): whether `GET /api/v1/dashboard` holds its budget
-//! with 10,000 people in the database. `just load-dashboard` runs it, by hand and every night on
-//! CI, never in `just verify` nor in a pull request's CI:
+//! with 10,000 people in the database, some of whose investments follow quoted cryptos, so that
+//! each answer values them at the market (ADR-0049). `just load-dashboard` runs it, by hand and
+//! every night on CI, never in `just verify` nor in a pull request's CI:
 //!
 //! ```text
 //! cargo run --release -p barras-api --example load_dashboard
@@ -21,7 +22,8 @@
 //!    earlier ones were answered: a slow node gets no fewer requests for being slow;
 //! 2. reads the node's own metrics on its internal port, and holds them to the budget;
 //! 3. asks for one of those people and for the largest person there can be, checks that each has
-//!    what was written for them, and holds the largest answer, compressed, to its limit;
+//!    what was written for them, each investment that follows a crypto valued at its market
+//!    price, and holds the largest answer, compressed, to its limit;
 //! 4. sends the node SIGTERM, after which it must exit with status 0.
 //!
 //! It prints each check as it makes it, and exits with status 1 when any failed.
@@ -77,6 +79,9 @@ const ACCOUNTS: usize = 10;
 
 /// The active investments of each person.
 const INVESTMENTS: usize = 20;
+
+/// One in so many of a person's investments that are of crypto follows an instrument.
+const LINKED_ONE_IN: usize = 2;
 
 /// The movements of each investment.
 const MOVEMENTS: usize = 50;
@@ -146,7 +151,7 @@ async fn serve_node(database_url: &str, keys: &str) -> Result<(), String> {
     install_panic_hook();
     let url = DatabaseUrl::parse(database_url).map_err(whole)?;
     let pools = Pools::new("barras-api", &url, &url, POOL_SIZE);
-    let markets = MarketsPorts::wire(&pools);
+    let markets = MarketsPorts::wire(&pools, Arc::new(SystemClock));
     let dependencies = Dependencies {
         verifier: Arc::new(tokens_of(keys)?),
         capital: CapitalPorts::wire(&pools, Arc::new(SystemClock), &markets),
@@ -443,15 +448,29 @@ fn sample(metrics: &str, series: &str) -> u64 {
 /// Checks what the node answers one of the people of the load, and the largest person.
 async fn check_people(node: SocketAddr, tokens: &AccessTokens, checks: &mut Checks) {
     let client = HttpClient::new(node);
-    for (who, index, written) in [
-        ("a person", 1, ACCOUNTS + INVESTMENTS),
-        ("the largest person", LARGEST, 2 * MOST_OF_EACH),
+    // Of the investments 1 to `INVESTMENTS`, every third is of crypto.
+    let linked = INVESTMENTS / 3 / LINKED_ONE_IN;
+    for (who, index, written, followed) in [
+        ("a person", 1, ACCOUNTS + INVESTMENTS, linked),
+        (
+            "the largest person",
+            LARGEST,
+            2 * MOST_OF_EACH,
+            MOST_OF_EACH,
+        ),
     ] {
         let dashboard = client.send(request(tokens, index)).await.json();
-        let holdings = dashboard["data"]["holdings"].as_array().map_or(0, Vec::len);
+        let holdings = dashboard["data"]["holdings"].as_array();
+        let holdings = holdings.map_or(&[][..], Vec::as_slice);
         checks.hold(
-            holdings == written,
-            format!("{who} has {holdings} holdings of {written}"),
+            holdings.len() == written,
+            format!("{who} has {} holdings of {written}", holdings.len()),
+        );
+        let at_market = |holding: &&Value| holding["valuedBy"] == "market";
+        let at_market = holdings.iter().filter(at_market).count();
+        checks.hold(
+            at_market == followed,
+            format!("{who} has {at_market} holdings at their market price of {followed}"),
         );
     }
     let whole = client.send(request(tokens, LARGEST)).await;
@@ -473,6 +492,10 @@ async fn check_people(node: SocketAddr, tokens: &AccessTokens, checks: &mut Chec
 /// The id of the person `p` of a statement, as [`user_of`] writes it.
 const PERSON: &str = "('00000000-0000-7000-8000-' || lpad(to_hex(p), 12, '0'))::uuid";
 
+/// The listed cryptos a source prices, as the array `ids` of a statement's `listed`.
+const LISTED: &str = "(SELECT array_agg(id ORDER BY symbol) AS ids FROM barras.instruments
+                       WHERE class = 'crypto' AND source IS NOT NULL AND delisted_at IS NULL) listed";
+
 /// Migrates the database of `postgres` and writes everyone's data. The rows go in by date, not by
 /// person, as the jobs and the people write them: the rows of one person lie scattered, which is
 /// the slow case.
@@ -485,6 +508,8 @@ async fn fill(postgres: &PostgresContainer) {
     migrate(&url).await.unwrap();
     let today = bogota_date(OffsetDateTime::now_utc());
     for (what, sql) in [
+        ("the market's bars", bars()),
+        ("the market's quotes", quotes()),
         ("the people", people()),
         ("their accounts", accounts()),
         ("their investments", investments()),
@@ -510,6 +535,39 @@ async fn fill(postgres: &PostgresContainer) {
     }
 }
 
+/// The hours of 2 years and the minutes of 30 days of every listed crypto, as many as
+/// `barras-ingest` keeps, up to now. They go in by time, as the feed writes them, so that the bars
+/// of one instrument lie scattered.
+fn bars() -> String {
+    format!(
+        "INSERT INTO barras.market_bars
+             (instrument_id, interval, starts_at, open, high, low, close, volume)
+         SELECT id, kept.interval, starts_at, price, price * 1.01, price * 0.99, price * 1.005, 12.5
+         FROM (VALUES ('1h', 'hour', interval '2 years'), ('1m', 'minute', interval '30 days'))
+                  AS kept (interval, unit, back)
+         CROSS JOIN LATERAL generate_series(date_trunc(kept.unit, now() - kept.back), now(),
+                                            ('1 ' || kept.unit)::interval) AS starts_at
+         CROSS JOIN {LISTED}
+         CROSS JOIN LATERAL unnest(listed.ids) WITH ORDINALITY AS instrument (id, n)
+         CROSS JOIN LATERAL (
+             SELECT (n * 1234.56789012 + extract(day FROM starts_at) * n)::numeric(38, 8) AS price
+         ) AS priced
+         ORDER BY starts_at"
+    )
+}
+
+/// The quote of every listed crypto, of the last minute, so in force for as long as the run lasts.
+fn quotes() -> String {
+    format!(
+        "INSERT INTO barras.quotes_latest
+             (instrument_id, price, change_24h, high_24h, low_24h, volume_24h, quote_volume_24h, at)
+         SELECT id, n * 1240.98765432, 1.23, n * 1300, n * 1200, 1000, 1240000 * n,
+                now() - interval '1 second' * n
+         FROM {LISTED}
+         CROSS JOIN LATERAL unnest(listed.ids) WITH ORDINALITY AS instrument (id, n)"
+    )
+}
+
 /// Everyone, the largest person included.
 fn people() -> String {
     format!(
@@ -533,20 +591,22 @@ fn accounts() -> String {
 }
 
 /// A third of each class. With the accounts, which count as bank, each person holds five pairs of
-/// class and currency.
+/// class and currency. Half of those of crypto follow a listed one, another for each person.
 fn investments() -> String {
     format!(
         "INSERT INTO barras.investments
              (id, user_id, name, class, institution, currency, quantity, last_price, value,
-              created_at, updated_at)
+              created_at, updated_at, instrument_id)
          SELECT uuidv7(), {PERSON}, 'Investment ' || i, class,
                 CASE class WHEN 'crypto' THEN 'binance' ELSE 'bancolombia' END,
                 CASE class WHEN 'crypto' THEN 'USD' ELSE (ARRAY['COP', 'USD'])[1 + i % 2] END,
                 CASE class WHEN 'bank' THEN 25000 ELSE 12.5 END,
                 CASE class WHEN 'bank' THEN 1 ELSE 450.25 END,
                 CASE class WHEN 'bank' THEN 25000 ELSE 5628.13 END,
-                now() - interval '{DAYS} days', now()
-         FROM generate_series(1, {INVESTMENTS}) i, generate_series(1, {PEOPLE}) p,
+                now() - interval '{DAYS} days', now(),
+                CASE WHEN class = 'crypto' AND i % {LINKED_ONE_IN} = 0
+                     THEN listed.ids[1 + (p + i) % cardinality(listed.ids)] END
+         FROM {LISTED}, generate_series(1, {INVESTMENTS}) i, generate_series(1, {PEOPLE}) p,
               LATERAL (SELECT (ARRAY['crypto', 'stocks', 'bank'])[1 + i % 3] class) c"
     )
 }
@@ -600,7 +660,8 @@ fn snapshots(today: Date) -> String {
 /// The largest person there can be, and the one whose answer compresses worst: as many accounts
 /// and investments as a person may have, each named with the 64 characters a name may have,
 /// drawn from 42,000 that take four bytes each, with amounts of every digit, as large as four
-/// currencies add up to without passing what the figures hold.
+/// currencies add up to without passing what the figures hold. Every investment follows a crypto,
+/// all the listed ones among them, so that Home asks for the most prices one person can.
 fn largest(today: Date) -> String {
     format!(
         "CREATE FUNCTION pg_temp.a_name() RETURNS text LANGUAGE sql VOLATILE AS $$
@@ -617,11 +678,11 @@ fn largest(today: Date) -> String {
          FROM generate_series(1, {MOST_OF_EACH}) n, (VALUES ({LARGEST})) l(p);
          INSERT INTO barras.investments
              (id, user_id, name, class, institution, currency, quantity, last_price, value,
-              created_at, updated_at)
-         SELECT uuidv7(), {PERSON}, pg_temp.a_name(), (ARRAY['crypto', 'stocks'])[1 + n % 2],
-                'scotiabank_colpatria', (ARRAY['COP', 'USD', 'EUR', 'VES'])[1 + n % 4],
-                1, value, value, now(), now()
-         FROM generate_series(1, {MOST_OF_EACH}) n, (VALUES ({LARGEST})) l(p),
+              created_at, updated_at, instrument_id)
+         SELECT uuidv7(), {PERSON}, pg_temp.a_name(), 'crypto', 'scotiabank_colpatria', 'USD',
+                (random() * 1e8)::int + random()::numeric + n * 1e-18, value, value, now(), now(),
+                listed.ids[1 + n % cardinality(listed.ids)]
+         FROM {LISTED}, generate_series(1, {MOST_OF_EACH}) n, (VALUES ({LARGEST})) l(p),
               LATERAL (SELECT pg_temp.an_amount() + 0 * n AS value) v;
          INSERT INTO barras.investment_movements
              (id, investment_id, user_id, kind, occurred_at, quantity, unit_price, created_at)

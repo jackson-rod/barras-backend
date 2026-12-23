@@ -5,6 +5,7 @@ use barras_kernel::{Currency, Cursor, InstrumentId, Page, PageLimit};
 
 use crate::domain::errors::MarketsError;
 use crate::domain::instrument_class::InstrumentClass;
+use crate::domain::onboarding_code::OnboardingCode;
 use crate::domain::search_text::SearchText;
 use crate::domain::symbol::Symbol;
 
@@ -17,6 +18,8 @@ pub struct Instrument {
     pub name: String,
     pub class: InstrumentClass,
     pub currency: Currency,
+    /// The code of onboarding's crypto that names it; none for most.
+    pub onboarding_code: Option<OnboardingCode>,
 }
 
 /// A listed instrument that a source prices, as the feed of that source needs it.
@@ -38,12 +41,13 @@ pub struct InstrumentFilter {
 }
 
 /// The page that a store's read makes, the read being in the list's order and of at most
-/// `limit + 1` instruments: the first `limit`, and, when the read holds one more, `next`, the
-/// last one's id.
-pub fn page_of(
-    mut read: Vec<Instrument>,
+/// `limit + 1` items, each of an instrument, whose id `id` gives: the first `limit`, and, when
+/// the read holds one more, `next`, the last one's id.
+pub fn page_of<T>(
+    mut read: Vec<T>,
     limit: PageLimit,
-) -> Result<Page<Instrument>, MarketsError> {
+    id: impl Fn(&T) -> InstrumentId,
+) -> Result<Page<T>, MarketsError> {
     let limit = limit.get() as usize;
     let goes_on = read.len() > limit;
     read.truncate(limit);
@@ -52,7 +56,7 @@ pub fn page_of(
     let next = read
         .last()
         .filter(|_| goes_on)
-        .map(|last| Cursor::new(last.id.to_string()))
+        .map(|last| Cursor::new(id(last).to_string()))
         .transpose()
         .map_err(|error| MarketsError::Unavailable(Box::new(error)))?;
     Ok(Page { items: read, next })
@@ -81,7 +85,7 @@ mod tests {
     #[test]
     fn a_read_past_the_limit_keeps_the_limit_and_points_after_the_last_kept() {
         let instruments = read(3);
-        let page = page_of(instruments.clone(), limit(2)).unwrap();
+        let page = page_of(instruments.clone(), limit(2), |one| one.id).unwrap();
         assert_eq!(page.items, instruments[..2]);
         let next = page.next.map(|cursor| cursor.as_str().to_owned());
         assert_eq!(next, Some(instruments[1].id.to_string()));
@@ -90,7 +94,7 @@ mod tests {
     #[test]
     fn a_read_within_the_limit_is_the_last_page() {
         let instruments = read(2);
-        let page = page_of(instruments.clone(), limit(2)).unwrap();
+        let page = page_of(instruments.clone(), limit(2), |one| one.id).unwrap();
         assert_eq!(
             page,
             Page {

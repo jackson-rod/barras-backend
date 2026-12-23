@@ -12,8 +12,10 @@ mod support;
 use std::sync::Arc;
 
 use barras_adapter_http::testing::TestClient;
+use barras_adapter_postgres::{DatabaseUrl, migrate};
 use barras_api::{Dependencies, build_app};
 use barras_kernel::{Entitlements, FixedTokens, InstrumentId, Principal, Role, SessionId, UserId};
+use barras_testkit::PostgresContainer;
 use serde_json::{Value, json};
 use time::{Duration, OffsetDateTime};
 
@@ -243,7 +245,9 @@ async fn a_person_opens_an_investment_moves_it_changes_it_and_archives_it() {
         "instrumentId": null,
         "quantity": "0",
         "lastPrice": null,
-        "value": "0.00"
+        "value": "0.00",
+        "valuedBy": "entered",
+        "quoteAt": null
     });
     assert_eq!(app.investments(&token).await, json!([investment]));
 
@@ -520,6 +524,62 @@ async fn an_investment_follows_a_listed_instrument_until_an_update_names_none() 
     investment["instrumentId"] = Value::Null;
     assert_eq!(unlinked.json()["data"], investment);
     assert_eq!(app.investments(&token).await, json!([investment]));
+}
+
+// Of two investments that follow Bitcoin and one that follows Ethereum, whose quote is 7 days old,
+// the first two are worth Bitcoin's price; a write answers the value entered (ADR-0049).
+#[tokio::test]
+async fn the_list_is_worth_the_quote_in_force_and_a_write_answers_what_was_entered() {
+    let postgres = PostgresContainer::start().await;
+    migrate(&DatabaseUrl::parse(postgres.url()).unwrap())
+        .await
+        .unwrap();
+    let now = OffsetDateTime::now_utc();
+    for (instrument, price, at) in [
+        (BTC_USD, "88250.55", now - Duration::HOUR),
+        (ETH_USD, "3000", now - Duration::days(7)),
+    ] {
+        postgres.psql(&format!(
+            "INSERT INTO barras.quotes_latest VALUES ('{instrument}', {price}, 0, 1, 1, 1, 1, '{}')",
+            rfc_3339(at, 3)
+        ));
+    }
+    let app = App::start_on(postgres, now).await;
+    let token = app.sign_in(ANA).await;
+    let nothing = json!({ "investments": [], "sources": [] });
+    assert_eq!(app.get(&token, "/investments").await, nothing);
+
+    let mut listed = Vec::new();
+    for (instrument, quantity, market) in [
+        (BTC_USD, "0.1", Some("8825.06")),
+        (BTC_USD, "0.3", Some("26475.17")),
+        (ETH_USD, "2", None),
+    ] {
+        let body = following(bitcoin(), json!(instrument));
+        let id = app.opened(&token, body).await;
+        let (_, mut held) = app
+            .recorded(&token, &id, trade("buy", quantity, "50"))
+            .await;
+        assert_eq!(held["valuedBy"], "entered");
+        assert_eq!(held["quoteAt"], Value::Null);
+        if let Some(value) = market {
+            held["value"] = json!(value);
+            held["valuedBy"] = json!("market");
+            held["quoteAt"] = json!(rfc_3339(now - Duration::HOUR, 3));
+        }
+        listed.push(held);
+    }
+
+    let data = app.get(&token, "/investments").await;
+    assert_eq!(data["investments"], json!(listed));
+    assert_eq!(
+        data["sources"],
+        json!([{
+            "source": "Bitstamp",
+            "text": "Market data by Bitstamp",
+            "link": "https://www.bitstamp.net",
+        }])
+    );
 }
 
 // An instrument of another currency, of another class in the same currency, that no investment of a

@@ -2,9 +2,9 @@
 
 use async_trait::async_trait;
 use barras_kernel::InstrumentId;
-use time::OffsetDateTime;
+use time::{Date, OffsetDateTime};
 
-use crate::domain::bar::InstrumentBar;
+use crate::domain::bar::{BarSeries, InstrumentBar, InstrumentClose};
 use crate::domain::bar_coverage::StoredBars;
 use crate::domain::bar_interval::BarInterval;
 use crate::domain::errors::MarketsError;
@@ -32,6 +32,23 @@ pub trait BarStore: Send + Sync {
         instruments: &[InstrumentId],
         now: OffsetDateTime,
     ) -> Result<Vec<StoredCoverage>, MarketsError>;
+
+    /// The instrument's bars of the interval that start after the time, the oldest first, with its
+    /// currency; none when no instrument, listed or delisted, has the id.
+    async fn series(
+        &self,
+        instrument: InstrumentId,
+        interval: BarInterval,
+        after: OffsetDateTime,
+    ) -> Result<Option<BarSeries>, MarketsError>;
+
+    /// The close of each instrument's last bar of the interval in the 7 days that end with the day of
+    /// Bogotá (`closing_span_of`), a delisted one's too. An instrument with no such bar is left out, and none is given twice.
+    async fn closes(
+        &self,
+        interval: BarInterval,
+        day: Date,
+    ) -> Result<Vec<InstrumentClose>, MarketsError>;
 
     /// The instruments that have a bar, delisted ones included, whose bars grow old too.
     async fn instruments(&self) -> Result<Vec<InstrumentId>, MarketsError>;

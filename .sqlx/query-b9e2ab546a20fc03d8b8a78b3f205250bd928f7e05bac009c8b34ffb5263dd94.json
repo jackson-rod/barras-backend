@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id, symbol, name, class, currency\n             FROM barras.instruments\n             WHERE delisted_at IS NULL\n               AND ($1::text IS NULL OR class = $1)\n               AND ($2::text IS NULL\n                    OR strpos(lower(name), lower($2)) > 0\n                    OR strpos(lower(symbol), lower($2)) > 0)\n               AND ($3::uuid IS NULL\n                    OR (name, id) > (SELECT start.name, start.id\n                                     FROM barras.instruments AS start\n                                     WHERE start.id = $3))\n             ORDER BY name, id\n             LIMIT $4",
+  "query": "SELECT id, symbol, name, class, currency, onboarding_code\n             FROM barras.instruments\n             WHERE delisted_at IS NULL\n               AND ($1::text IS NULL OR class = $1)\n               AND ($2::text IS NULL\n                    OR strpos(lower(name), lower($2)) > 0\n                    OR strpos(lower(symbol), lower($2)) > 0)\n               AND ($3::uuid IS NULL\n                    OR (name, id) > (SELECT start.name, start.id\n                                     FROM barras.instruments AS start\n                                     WHERE start.id = $3))\n             ORDER BY name, id\n             LIMIT $4",
   "describe": {
     "columns": [
       {
@@ -57,6 +57,17 @@
             "name": "currency"
           }
         }
+      },
+      {
+        "ordinal": 5,
+        "name": "onboarding_code",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "instruments",
+            "name": "onboarding_code"
+          }
+        }
       }
     ],
     "parameters": {
@@ -72,8 +83,9 @@
       false,
       false,
       false,
-      false
+      false,
+      true
     ]
   },
-  "hash": "9adce21a5a2cdf1948dff3c09ca4ffc4f79a30459ddbca8d45e126505322fcaa"
+  "hash": "b9e2ab546a20fc03d8b8a78b3f205250bd928f7e05bac009c8b34ffb5263dd94"
 }

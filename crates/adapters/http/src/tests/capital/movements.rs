@@ -114,7 +114,7 @@ async fn a_record_answers_201_with_the_movement_and_the_investment_as_it_now_sta
                 "instrumentId": null,
                 "quantity": "0.5",
                 "lastPrice": "60000.1",
-                "value": "30000.05"
+                "value": "30000.05", "valuedBy": "entered", "quoteAt": null
             }
         })
     );

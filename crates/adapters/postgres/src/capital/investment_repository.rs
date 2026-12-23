@@ -31,16 +31,13 @@ use sqlx::{PgConnection, PgPool};
 use time::OffsetDateTime;
 use uuid::Uuid;
 
-use super::{StoreError, database, lock_person};
+use super::{StoreError, database};
 use crate::Pools;
+use crate::person_lock::{Namespace, lock_person};
 
 /// The tables the repository holds, as their unreadable rows name them.
 pub(super) const INVESTMENTS: &str = "investments";
 pub(super) const MOVEMENTS: &str = "investment_movements";
-
-/// The namespace of the lock a create of an investment takes: `INVS` in ASCII, so that it never
-/// waits for a create of an account, under `ACCT`, nor meets the jobs' `BARR` (`ingest::locks`).
-const NAMESPACE: i32 = 0x494E_5653;
 
 /// The person's investments and their movements, on the primary pool.
 #[derive(Debug, Clone)]
@@ -83,7 +80,9 @@ impl InvestmentStore for CapitalInvestmentRepository {
         let mut transaction = self.pool.begin().await.map_err(database)?;
         // Two creates of one person at once would each count the investments before the other's
         // insert, and both pass at 49: under the person's lock the second waits, then counts 50.
-        lock_person(&mut transaction, NAMESPACE, user).await?;
+        lock_person(&mut transaction, Namespace::Investments, user)
+            .await
+            .map_err(database)?;
         let active = sqlx::query_scalar!(
             r#"SELECT count(*) AS "active!" FROM barras.investments
                WHERE user_id = $1 AND archived_at IS NULL"#,

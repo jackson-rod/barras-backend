@@ -12,6 +12,8 @@ impl PageLimit {
     pub const MAX: u32 = 50;
     /// The limit of a request that names none.
     pub const DEFAULT: Self = Self(20);
+    /// The most items a page holds, for a list whose pages are whole ones.
+    pub const LARGEST: Self = Self(Self::MAX);
 
     pub fn new(value: u32) -> Result<Self, KernelError> {
         if (1..=Self::MAX).contains(&value) {
@@ -100,6 +102,7 @@ mod tests {
     fn the_default_limit_is_20_and_the_largest_is_50() {
         assert_eq!(PageLimit::DEFAULT.get(), 20);
         assert_eq!(PageLimit::MAX, 50);
+        assert_eq!(PageLimit::LARGEST.get(), 50);
         assert_eq!(PageLimit::new(PageLimit::MAX).unwrap().get(), 50);
     }
 

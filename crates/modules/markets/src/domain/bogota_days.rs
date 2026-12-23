@@ -1,14 +1,17 @@
 //! `bogota_days`: a pair's days of Bogotá, built from its hours, since the source's own days start
-//! at midnight UTC (BAR-34 plan R5).
+//! at midnight UTC (BAR-34 plan R5); and `closing_span_of`, where the bar that
+//! closes one such day is looked for.
 
 use std::collections::BTreeMap;
+use std::ops::Range;
 
 use barras_kernel::{bogota_date, bogota_midnight};
-use time::Date;
+use time::{Date, OffsetDateTime};
 
 use super::bar::{Bar, BarError, BarFigures};
 use super::bar_interval::BarInterval;
 use super::market_number::{MarketNumber, MarketNumberError};
+use super::market_quote::IN_FORCE_FOR;
 
 /// The day bar of each Bogotá day that the hours touch, the oldest first, from the hours given:
 /// a day given in part makes a bar of that part. The hours come in any order, and one given twice
@@ -29,6 +32,15 @@ pub fn bogota_days(hours: &[Bar]) -> Vec<Result<Bar, BarError>> {
         .collect()
 }
 
+/// The instants among which the last bar to start closes a day of Bogotá: the 7 days that end with
+/// it, as long as a quote is in force. So a day without a bar of its own closes at the price before
+/// it, which is what a quote still in force would say, and not at none.
+pub fn closing_span_of(day: Date) -> Range<OffsetDateTime> {
+    // The calendar's last day has no next: it ends where it starts.
+    let end = bogota_midnight(day.next_day().unwrap_or(day));
+    end - IN_FORCE_FOR..end
+}
+
 /// A day's figures so far, with those of its next hour.
 fn followed_by(day: BarFigures, hour: BarFigures) -> Result<BarFigures, MarketNumberError> {
     Ok(BarFigures {
@@ -42,8 +54,7 @@ fn followed_by(day: BarFigures, hour: BarFigures) -> Result<BarFigures, MarketNu
 
 #[cfg(test)]
 mod tests {
-    use time::OffsetDateTime;
-    use time::macros::datetime;
+    use time::macros::{date, datetime};
 
     use super::*;
     use crate::domain::market_number::MarketPrice;
@@ -116,6 +127,16 @@ mod tests {
         assert_eq!(days[0], Err(refused));
         assert_eq!(days[1].map(|day| day.starts_at().day()), Ok(21));
         assert_eq!(days.len(), 2);
+    }
+
+    #[test]
+    fn a_day_closes_within_the_7_days_that_end_at_its_midnight_in_bogota() {
+        let span = closing_span_of(date!(2026 - 12 - 21));
+        assert_eq!(
+            span,
+            datetime!(2026-12-15 05:00 UTC)..datetime!(2026-12-22 05:00 UTC)
+        );
+        assert_eq!(closing_span_of(Date::MAX).end, bogota_midnight(Date::MAX));
     }
 
     #[test]

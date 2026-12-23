@@ -6,14 +6,14 @@ use std::sync::Arc;
 use std::task::{Context, Poll, Waker};
 
 use async_trait::async_trait;
-use barras_kernel::{AppError, Currency, UserId};
+use barras_kernel::{AppError, Currency, InstrumentId, UserId};
 use rust_decimal::Decimal;
 use time::macros::{date, datetime};
 use time::{Date, Duration, OffsetDateTime};
 
 use super::both;
 use crate::application::tests::{
-    assert_unavailable, balance, bank, buy, cash, cdt, crypto, invest, money, name, open,
+    assert_unavailable, balance, bank, buy, cash, cdt, coins, crypto, invest, money, name, open,
     price_update, record, sell,
 };
 use crate::application::{
@@ -31,7 +31,7 @@ use crate::domain::investment::Investment;
 use crate::domain::movement_kind::MovementKind;
 use crate::domain::periods::Periods;
 use crate::ports::ExchangeRates;
-use crate::testing::{Fakes, SnapshotRow};
+use crate::testing::{FAKE_MARKET_SOURCE, Fakes, SnapshotRow};
 
 const COP: Currency = Currency::COP;
 const USD: Currency = Currency::USD;
@@ -449,6 +449,139 @@ async fn a_price_is_compared_with_its_latest_on_or_before_each_day() {
     }
 }
 
+/// The value of the investment, and when its quote is of.
+fn valued(home: &Dashboard, investment: &Investment) -> (String, Option<OffsetDateTime>) {
+    let id = HoldingId::Investment(investment.id);
+    let mut holdings = home.holdings.iter();
+    let holding = holdings.find(|holding| holding.id == id).unwrap();
+    (holding.value.amount().to_string(), holding.quote_at)
+}
+
+/// A person's crypto that follows the instrument: `quantity` of it, bought at `price` so many days
+/// ago.
+async fn bought(
+    fakes: &Fakes,
+    user: UserId,
+    instrument: InstrumentId,
+    (quantity, price, days): (&str, &str, i64),
+) -> Investment {
+    let held = invest(fakes, coins(user, instrument)).await;
+    record(fakes, user, held.id, buy(quantity, price, noon(days))).await;
+    held
+}
+
+#[tokio::test]
+async fn a_linked_investment_is_worth_its_market_price_in_every_figure() {
+    let fakes = at_noon();
+    let user = UserId::generate();
+    rate(&fakes, USD, 0, "4000");
+    let coin = fakes.list_coin();
+    fakes.prices.quote(coin, "88250.55", noon(6));
+    // Each rounds a half of a cent up on its own, and the sum is of what is shown.
+    let one = bought(&fakes, user, coin, ("0.1", "50000", 3)).await;
+    let other = bought(&fakes, user, coin, ("0.3", "50000", 3)).await;
+    let unlinked = invest(&fakes, crypto(user)).await;
+    record(&fakes, user, unlinked.id, buy("1", "0.01", noon(3))).await;
+    let account = open(&fakes, cash(user, 100)).await;
+
+    let home = dashboard(&fakes, user).await;
+
+    let at = Some(noon(6));
+    assert_eq!(valued(&home, &one), ("8825.06".to_owned(), at));
+    assert_eq!(valued(&home, &other), ("26475.17".to_owned(), at));
+    assert_eq!(valued(&home, &unlinked), ("0.01".to_owned(), None));
+    let mut holdings = home.holdings.iter();
+    let account = holdings.find(|holding| holding.id == HoldingId::Account(account.id));
+    assert_eq!(account.unwrap().quote_at, None);
+    // 8825.06 + 26475.17 + 0.01, and a dollar in cash; then the same at 4,000 pesos.
+    assert_eq!(
+        totals(&home),
+        [
+            line(COP, "141204960.00, -, -, -"),
+            line(USD, "35301.24, -, -, -"),
+        ]
+    );
+    let crypto = &classes(&home, USD)[0];
+    assert_eq!(crypto.1, "35300.24, -, -, -");
+    let shown: Decimal = parts(&home, USD)
+        .into_iter()
+        .map(|(_, part)| part.unwrap().parse::<Decimal>().unwrap())
+        .sum();
+    assert_eq!(shown.to_string(), "35301.24");
+}
+
+#[tokio::test]
+async fn a_market_price_is_compared_with_each_days_close_or_else_with_the_price_entered_by_then() {
+    let fakes = at_noon();
+    let user = UserId::generate();
+    let coin = fakes.list_coin();
+    fakes.prices.quote(coin, "120", noon(0));
+    fakes.prices.close(coin, days_ago(1), "100");
+    fakes.prices.close(coin, days_ago(30), "240");
+    // A day no period asks for.
+    fakes.prices.close(coin, days_ago(2), "1");
+    let old = bought(&fakes, user, coin, ("1", "60", 20)).await;
+    let new = bought(&fakes, user, coin, ("1", "60", 0)).await;
+
+    let home = dashboard(&fakes, user).await;
+
+    // 7 days ago the instrument has no close: the price entered 20 days ago stands in, and for the
+    // investment bought today there is none.
+    assert_eq!(
+        price_change(&home, &old),
+        [some("20.00"), some("100.00"), some("-50.00")]
+    );
+    assert_eq!(
+        price_change(&home, &new),
+        [some("20.00"), None, some("-50.00")]
+    );
+    let [_, one_day, seven_days, thirty_days] = [0, 1, 7, 30].map(days_ago);
+    let asked = (vec![coin], vec![one_day, seven_days, thirty_days]);
+    assert_eq!(fakes.prices.asked(), [asked]);
+}
+
+#[tokio::test]
+async fn without_a_market_value_the_value_and_the_change_are_those_entered() {
+    let fakes = at_noon();
+    let user = UserId::generate();
+    let [unquoted, beyond] = [(); 2].map(|()| fakes.list_coin());
+    // At this price the holding is worth 10^18, which no value holds.
+    fakes.prices.quote(beyond, "500000000000000000", noon(0));
+    fakes.prices.close(beyond, days_ago(1), "1");
+    for coin in [unquoted, beyond] {
+        let held = bought(&fakes, user, coin, ("2", "100", 40)).await;
+        record(&fakes, user, held.id, price_update("110", noon(0))).await;
+
+        let home = dashboard(&fakes, user).await;
+
+        assert_eq!(valued(&home, &held), ("220.00".to_owned(), None));
+        assert_eq!(
+            price_change(&home, &held),
+            [some("10.00"), some("10.00"), some("10.00")]
+        );
+    }
+}
+
+#[tokio::test]
+async fn the_prices_are_read_only_for_what_is_held_and_their_failure_is_unavailable() {
+    let fakes = at_noon();
+    let user = UserId::generate();
+    fakes.prices.outage.set(true);
+    let unlinked = invest(&fakes, crypto(user)).await;
+    record(&fakes, user, unlinked.id, buy("1", "5", noon(0))).await;
+    let archived = invest(&fakes, coins(user, fakes.list_coin())).await;
+    let archive = ArchiveInvestmentInput {
+        user,
+        id: archived.id,
+    };
+    fakes.archive_investment().execute(archive).await.unwrap();
+    dashboard(&fakes, user).await;
+    assert_eq!(fakes.prices.asked(), []);
+
+    invest(&fakes, coins(user, fakes.list_coin())).await;
+    assert_unavailable(fakes.get_dashboard().execute(user).await);
+}
+
 #[tokio::test]
 async fn the_activity_is_the_ten_latest_movements_but_price_updates() {
     let fakes = at_noon();
@@ -495,6 +628,28 @@ async fn each_source_of_the_rates_is_credited_once() {
     rate(&fakes, EUR, 40, "5000");
     rate(&fakes, VES, 40, "40");
     assert_eq!(dashboard(&fakes, user).await.sources, [TRM, PAIRS]);
+}
+
+#[tokio::test]
+async fn the_market_is_credited_once_after_the_rates_and_only_when_it_values_a_holding() {
+    let fakes = at_noon();
+    let user = UserId::generate();
+    rate(&fakes, USD, 40, "4000");
+    rate(&fakes, EUR, 40, "5000");
+    let [beyond, coin, other] = [(); 3].map(|()| fakes.list_coin());
+    // At this price the holding is worth 10^18, which no value holds.
+    fakes.prices.quote(beyond, "500000000000000000", noon(0));
+    fakes.prices.quote(coin, "120", noon(0));
+    fakes.prices.quote(other, "7", noon(0));
+    bought(&fakes, user, beyond, ("2", "100", 3)).await;
+    assert_eq!(dashboard(&fakes, user).await.sources, [TRM, PAIRS]);
+
+    for instrument in [coin, other] {
+        bought(&fakes, user, instrument, ("1", "60", 3)).await;
+    }
+
+    let sources = dashboard(&fakes, user).await.sources;
+    assert_eq!(sources, [TRM, PAIRS, FAKE_MARKET_SOURCE]);
 }
 
 #[tokio::test]

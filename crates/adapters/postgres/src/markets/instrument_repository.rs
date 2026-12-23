@@ -10,6 +10,7 @@ use barras_kernel::{Currency, InstrumentId, Page, PageLimit};
 use barras_markets::domain::errors::MarketsError;
 use barras_markets::domain::instrument::{self, Instrument, InstrumentFilter, SourcedInstrument};
 use barras_markets::domain::instrument_class::InstrumentClass;
+use barras_markets::domain::onboarding_code::OnboardingCode;
 use barras_markets::domain::symbol::Symbol;
 use barras_markets::ports::InstrumentStore;
 use sqlx::PgPool;
@@ -49,7 +50,7 @@ impl InstrumentStore for MarketsInstrumentRepository {
         // meets no row, is null, and keeps none: the page is empty (R5).
         let rows = sqlx::query_as!(
             InstrumentRow,
-            "SELECT id, symbol, name, class, currency
+            "SELECT id, symbol, name, class, currency, onboarding_code
              FROM barras.instruments
              WHERE delisted_at IS NULL
                AND ($1::text IS NULL OR class = $1)
@@ -74,13 +75,13 @@ impl InstrumentStore for MarketsInstrumentRepository {
             .into_iter()
             .map(Instrument::try_from)
             .collect::<Result<Vec<_>, _>>()?;
-        instrument::page_of(read, limit)
+        instrument::page_of(read, limit, |instrument| instrument.id)
     }
 
     async fn listed(&self, id: InstrumentId) -> Result<Option<Instrument>, MarketsError> {
         let row = sqlx::query_as!(
             InstrumentRow,
-            "SELECT id, symbol, name, class, currency
+            "SELECT id, symbol, name, class, currency, onboarding_code
              FROM barras.instruments
              WHERE id = $1 AND delisted_at IS NULL",
             id.as_uuid(),
@@ -146,15 +147,16 @@ impl TryFrom<SourcedRow> for SourcedInstrument {
     }
 }
 
-/// The columns of a row of `barras.instruments` that an instrument holds: the source, the
-/// onboarding code and the dates stay in the table (R11).
+/// The columns of a row of `barras.instruments` that an instrument holds: the source and the dates
+/// stay out of it (R11; BAR-36 plan R9).
 #[derive(Debug, PartialEq)]
-struct InstrumentRow {
-    id: Uuid,
-    symbol: String,
-    name: String,
-    class: String,
-    currency: String,
+pub(super) struct InstrumentRow {
+    pub(super) id: Uuid,
+    pub(super) symbol: String,
+    pub(super) name: String,
+    pub(super) class: String,
+    pub(super) currency: String,
+    pub(super) onboarding_code: Option<String>,
 }
 
 impl From<Instrument> for InstrumentRow {
@@ -165,6 +167,9 @@ impl From<Instrument> for InstrumentRow {
             name: instrument.name,
             class: instrument.class.code().to_owned(),
             currency: instrument.currency.as_str().to_owned(),
+            onboarding_code: instrument
+                .onboarding_code
+                .map(|code| code.as_str().to_owned()),
         }
     }
 }
@@ -179,6 +184,12 @@ impl TryFrom<InstrumentRow> for Instrument {
             name: row.name,
             class: fixed_code::read(&row.class).map_err(|_| unreadable())?,
             currency: Currency::new(&row.currency).map_err(|_| unreadable())?,
+            onboarding_code: row
+                .onboarding_code
+                .as_deref()
+                .map(OnboardingCode::new)
+                .transpose()
+                .map_err(|_| unreadable())?,
         })
     }
 }
@@ -196,6 +207,7 @@ mod tests {
             name: "Bitcoin".to_owned(),
             class: class.to_owned(),
             currency: currency.to_owned(),
+            onboarding_code: Some("btc".to_owned()),
         }
     }
 
@@ -216,6 +228,7 @@ mod tests {
             name: "Grupo Cibest Preferencial".to_owned(),
             class: InstrumentClass::Stocks,
             currency: Currency::new("COP").unwrap(),
+            onboarding_code: None,
         };
         let row = InstrumentRow::from(instrument.clone());
         assert_eq!(Instrument::try_from(row).unwrap(), instrument);
@@ -246,12 +259,13 @@ mod tests {
 
     #[test]
     fn a_row_with_a_value_its_type_refuses_is_unreadable() {
-        let broken: [fn(&mut InstrumentRow); 5] = [
+        let broken: [fn(&mut InstrumentRow); 6] = [
             |row| row.symbol = "btc-usd".to_owned(),
             |row| row.symbol = String::new(),
             |row| row.class = "bonds".to_owned(),
             |row| row.currency = "usd".to_owned(),
             |row| row.currency = "DOLLAR".to_owned(),
+            |row| row.onboarding_code = Some("BTC".to_owned()),
         ];
         for breaks in broken {
             let mut row = row("crypto", "USD");

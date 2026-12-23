@@ -25,3 +25,4 @@ pub mod movement_kind;
 pub mod name;
 pub mod periods;
 pub mod quantity;
+pub mod valuation;

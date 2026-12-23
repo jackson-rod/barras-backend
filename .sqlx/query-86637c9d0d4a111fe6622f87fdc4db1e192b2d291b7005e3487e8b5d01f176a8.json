@@ -1,0 +1,24 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT EXISTS (\n                   SELECT FROM barras.favorites WHERE user_id = $1 AND instrument_id = $2\n               ) AS \"starred!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "starred!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "86637c9d0d4a111fe6622f87fdc4db1e192b2d291b7005e3487e8b5d01f176a8"
+}

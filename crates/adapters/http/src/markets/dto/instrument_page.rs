@@ -1,4 +1,5 @@
-//! `InstrumentPage`: the query of the catalog's list, a page of it (BAR-33 plan R5, R6).
+//! `InstrumentPage`: the query of the catalog's list and of Mercados', a page of either (BAR-33
+//! plan R5, R6).
 
 use barras_kernel::{InstrumentId, PageLimit};
 use barras_markets::application::ListInstrumentsInput;
@@ -12,7 +13,7 @@ use crate::error::ApiError;
 use crate::extract::IS_NOT_VALID;
 use crate::refusals::Refusals;
 
-/// Which page of the catalog to read, and what the instruments on it must be.
+/// Which page to read, and what the instruments on it must be.
 #[derive(Deserialize, Validate)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct InstrumentPage {
@@ -28,8 +29,9 @@ pub(crate) struct InstrumentPage {
 }
 
 impl InstrumentPage {
-    /// The page asked for, or every parameter that breaks its rule.
-    pub(crate) fn into_input(self) -> Result<ListInstrumentsInput, ApiError> {
+    /// The page asked for, of `default` instruments when it names no limit, or every parameter
+    /// that breaks its rule.
+    pub(crate) fn into_input(self, default: PageLimit) -> Result<ListInstrumentsInput, ApiError> {
         let mut refusals = Refusals::default();
         let limit = refusals.optional(self.limit, |refusals, limit| {
             refusals.read("limit", PageLimit::new(*limit), IS_NOT_VALID)
@@ -47,7 +49,7 @@ impl InstrumentPage {
             refusals.finish(limit.zip(after).zip(class.zip(text)))?;
         Ok(ListInstrumentsInput {
             filter: InstrumentFilter { class, text },
-            limit: limit.unwrap_or(PageLimit::DEFAULT),
+            limit: limit.unwrap_or(default),
             after,
         })
     }

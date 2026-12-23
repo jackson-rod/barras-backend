@@ -24,18 +24,22 @@ use crate::application::{
     UpdateAccount, UpdateInvestment,
 };
 use crate::domain::account::{Account, AccountChange, AccountId, NewAccount};
+use crate::domain::amount::Value;
 use crate::domain::asset_class::AssetClass;
 use crate::domain::errors::CapitalError;
 use crate::domain::investment::{Investment, InvestmentChange, InvestmentId, NewInvestment};
 use crate::domain::linking::ListedInstrument;
 use crate::domain::movement::{Movement, MovementId};
 use crate::domain::movement_key::{self, MovementKey};
+use crate::domain::valuation::InstrumentClose;
 use crate::domain::{holding, limits};
 use crate::ports::{
     AccountStore, InstrumentCatalog, InvestmentStore, Recorded, SnapshotBatch, SnapshotStore,
 };
 
-pub use dashboard::{FakeDashboardStore, FakeExchangeRates};
+pub use dashboard::{
+    FAKE_MARKET_SOURCE, FakeDashboardStore, FakeDayCloses, FakeExchangeRates, FakeMarketPrices,
+};
 
 // A test that panics while it holds a lock leaves the data as it was, which is all a fake needs.
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -354,6 +358,15 @@ impl InstrumentCatalog for FakeInstrumentCatalog {
     }
 }
 
+/// The investment's quantity at the close of the instrument it follows, or its stored value.
+fn closing_value(investment: &Investment, closes: &[InstrumentClose]) -> Value {
+    let mut closes = closes.iter();
+    let close = closes.find(|close| Some(close.instrument) == investment.instrument);
+    close
+        .and_then(|close| holding::value(investment.quantity, close.price).ok())
+        .unwrap_or(investment.value)
+}
+
 /// How many people the fake records in a batch: so few that a test needs no crowd to fill two.
 const PEOPLE_A_BATCH: usize = 2;
 
@@ -405,8 +418,8 @@ impl FakeSnapshotStore {
         people
     }
 
-    /// The person's rows of `day`, one per class and currency they hold.
-    fn capital_of(&self, user: UserId, day: Date) -> Vec<SnapshotRow> {
+    /// The person's rows of `day`, one per class and currency they hold, at that day's closes.
+    fn capital_of(&self, user: UserId, day: Date, closes: &[InstrumentClose]) -> Vec<SnapshotRow> {
         let mut held: Vec<(AssetClass, Currency, Decimal)> = lock(&self.accounts.rows)
             .iter()
             .filter(|row| row.is_active_of(user))
@@ -418,7 +431,13 @@ impl FakeSnapshotStore {
                 .iter()
                 .filter(|row| row.is_active_of(user))
                 .map(|row| &row.investment)
-                .map(|held| (held.class, held.currency, held.value.amount())),
+                .map(|held| {
+                    (
+                        held.class,
+                        held.currency,
+                        closing_value(held, closes).amount(),
+                    )
+                }),
         );
         let mut sums: Vec<SnapshotRow> = Vec::new();
         for (class, currency, amount) in held {
@@ -445,6 +464,7 @@ impl SnapshotStore for FakeSnapshotStore {
     async fn record(
         &self,
         day: Date,
+        closes: &[InstrumentClose],
         after: Option<UserId>,
     ) -> Result<SnapshotBatch, CapitalError> {
         self.outage.check()?;
@@ -461,7 +481,7 @@ impl SnapshotStore for FakeSnapshotStore {
             if rows.iter().any(|row| row.user == user && row.day == day) {
                 continue;
             }
-            let capital = self.capital_of(user, day);
+            let capital = self.capital_of(user, day, closes);
             if capital
                 .iter()
                 .any(|row| Money::checked_amount(row.amount).is_err())
@@ -483,7 +503,9 @@ pub struct Fakes {
     pub investments: Arc<FakeInvestmentStore>,
     pub catalog: Arc<FakeInstrumentCatalog>,
     pub snapshots: Arc<FakeSnapshotStore>,
+    pub closes: Arc<FakeDayCloses>,
     pub dashboard: Arc<FakeDashboardStore>,
+    pub prices: Arc<FakeMarketPrices>,
     pub rates: Arc<FakeExchangeRates>,
 }
 
@@ -501,13 +523,20 @@ impl Default for Fakes {
             investments,
             catalog: Arc::default(),
             snapshots,
+            closes: Arc::default(),
             dashboard: Arc::new(dashboard),
+            prices: Arc::default(),
             rates: Arc::default(),
         }
     }
 }
 
 impl Fakes {
+    /// Lists a new crypto in dollars, which an investment may then follow, and answers its id.
+    pub fn list_coin(&self) -> InstrumentId {
+        self.catalog.list(AssetClass::Crypto, Currency::USD)
+    }
+
     pub fn list_accounts(&self) -> ListAccounts {
         ListAccounts {
             accounts: self.accounts.clone(),
@@ -538,6 +567,7 @@ impl Fakes {
     pub fn list_investments(&self) -> ListInvestments {
         ListInvestments {
             investments: self.investments.clone(),
+            prices: self.prices.clone(),
         }
     }
 
@@ -587,6 +617,7 @@ impl Fakes {
     pub fn get_dashboard(&self) -> GetDashboard {
         GetDashboard {
             store: self.dashboard.clone(),
+            prices: self.prices.clone(),
             rates: self.rates.clone(),
             clock: self.clock.clone(),
         }
@@ -594,6 +625,7 @@ impl Fakes {
 
     pub fn record_snapshots(&self) -> RecordSnapshots {
         RecordSnapshots {
+            closes: self.closes.clone(),
             snapshots: self.snapshots.clone(),
         }
     }

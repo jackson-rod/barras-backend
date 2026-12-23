@@ -144,6 +144,9 @@ pub fn capital_routes(use_cases: CapitalUseCases) -> ApiRouter {
 
 /// Everything Home shows of the signed-in person's capital, in one request.
 ///
+/// An investment that follows an instrument with a quote less than 7 days old counts at its market
+/// price, in every figure of today; any other, at what its movements give it.
+///
 /// A person who has never held anything gets every figure at `0.00`, every change `null` and empty
 /// lists.
 #[utoipa::path(
@@ -311,6 +314,9 @@ async fn archive_account(
 }
 
 /// The signed-in person's investments that are not archived.
+///
+/// One that follows an instrument with a quote less than 7 days old is worth its quantity at that
+/// price, and says so in `valuedBy`; any other, what its movements give it.
 #[utoipa::path(
     get,
     path = "/investments",
@@ -343,6 +349,9 @@ async fn list_investments(
 ///
 /// Its movements say what it holds. A person holds at most 50 investments that are not archived.
 /// It may follow an instrument of the catalog of its class and its currency.
+///
+/// Whatever it follows, it is answered at what its
+/// movements give it, `valuedBy` `entered`; `GET /investments` gives the market's value.
 #[utoipa::path(
     post,
     path = "/investments",
@@ -383,6 +392,9 @@ async fn create_investment(
 ///
 /// Its class and its currency never change, and its figures follow from its movements alone. The
 /// instrument it follows already is kept though the catalog no longer lists it.
+///
+/// Whatever it follows, it is answered at what its
+/// movements give it, `valuedBy` `entered`; `GET /investments` gives the market's value.
 #[utoipa::path(
     put,
     path = "/investments/{id}",
@@ -534,6 +546,9 @@ async fn list_movements(
 ///
 /// A movement sent twice is recorded twice: when no answer came, or a 503 did, read the
 /// investment's movements before sending it again.
+///
+/// Whatever the investment follows, it is answered at what its
+/// movements give it, `valuedBy` `entered`; `GET /investments` gives the market's value.
 #[utoipa::path(
     post,
     path = "/investments/{id}/movements",
@@ -592,6 +607,9 @@ async fn record_movement(
 /// later, record the right one first, then delete the wrong one: without either, the sale would
 /// leave less than nothing. Movements of one instant count in the order of their ids, so a buy
 /// recorded after a sale, at the sale's own instant, counts after it.
+///
+/// Whatever the investment follows, it is answered at what its
+/// movements give it, `valuedBy` `entered`; `GET /investments` gives the market's value.
 #[utoipa::path(
     delete,
     path = "/investments/{id}/movements/{movementId}",

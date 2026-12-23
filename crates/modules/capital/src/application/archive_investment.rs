@@ -38,6 +38,7 @@ mod tests {
 
     use crate::application::tests::{
         ago, assert_code, assert_unavailable, buy, crypto, invest, out_of_reach, record, sell,
+        stored_of,
     };
     use crate::testing::Fakes;
 
@@ -56,7 +57,7 @@ mod tests {
             fakes.archive_investment().execute(input).await.unwrap();
         }
 
-        let listed = fakes.list_investments().execute(user).await.unwrap();
+        let listed = stored_of(&fakes, user).await;
         assert_eq!(listed, [kept]);
     }
 
@@ -73,7 +74,7 @@ mod tests {
         let archived = fakes.archive_investment().execute(input).await;
 
         assert_code(archived, CapitalError::INVESTMENT_NOT_EMPTY);
-        let listed = fakes.list_investments().execute(user).await.unwrap();
+        let listed = stored_of(&fakes, user).await;
         assert_eq!(listed, [held]);
     }
 

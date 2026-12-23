@@ -45,7 +45,7 @@ mod tests {
 
     use crate::application::tests::{
         ago, assert_code, assert_holds, assert_unavailable, buy, crypto, invest, movements_of,
-        out_of_reach, price_update, record, sell,
+        out_of_reach, price_update, record, sell, stored_of,
     };
     use crate::testing::Fakes;
 
@@ -81,7 +81,7 @@ mod tests {
             );
             let kept = movements_of(&fakes, user, investment).await;
             assert!(kept.iter().all(|kept| kept.id() != movement));
-            let listed = fakes.list_investments().execute(user).await.unwrap();
+            let listed = stored_of(&fakes, user).await;
             assert_eq!(listed, [after]);
         }
         assert_eq!(movements_of(&fakes, user, investment).await, []);
@@ -114,7 +114,7 @@ mod tests {
         }
 
         assert_eq!(movements_of(&fakes, user, investment).await, kept);
-        let listed = fakes.list_investments().execute(user).await.unwrap();
+        let listed = stored_of(&fakes, user).await;
         assert_eq!(listed, [held]);
     }
 

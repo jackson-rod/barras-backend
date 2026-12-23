@@ -1,9 +1,9 @@
 //! The latest quotes and the bars in Postgres, against a real one in a container of each test's
 //! own: the numbers at the bounds of markets' types read back as they were; a quote that lands late
 //! changes nothing; 50 quotes and 1,000 bars, each in one write; what is stored of the bars, holes
-//! included; the prune at its boundary; the tables' refusals; the pool each repository takes; and
+//! included; the closes of a day at its edges; the prune at its boundary; the tables' refusals; the pool each repository takes; and
 //! every failure the one code of an outage.
-#![allow(clippy::unwrap_used, clippy::expect_used)] // an integration test: a step that fails must fail the test
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)] // an integration test: a step that fails must fail the test
 
 use std::num::NonZeroU32;
 
@@ -11,7 +11,7 @@ use barras_adapter_postgres::{
     DatabaseUrl, MarketsBarRepository, MarketsQuoteRepository, Pools, migrate,
 };
 use barras_kernel::{AppError, InstrumentId};
-use barras_markets::domain::bar::{Bar, BarFigures, InstrumentBar};
+use barras_markets::domain::bar::{Bar, BarFigures, InstrumentBar, InstrumentClose};
 use barras_markets::domain::bar_coverage::StoredBars;
 use barras_markets::domain::bar_interval::BarInterval;
 use barras_markets::domain::market_change::MarketChange;
@@ -21,7 +21,7 @@ use barras_markets::ports::{BarStore, QuoteStore};
 use barras_testkit::{PostgresContainer, closed_port};
 use rust_decimal::Decimal;
 use sqlx::{Connection, PgConnection};
-use time::macros::datetime;
+use time::macros::{date, datetime};
 use time::{Duration, OffsetDateTime};
 use uuid::Uuid;
 
@@ -432,6 +432,48 @@ async fn the_newest_is_the_last_bar_before_the_oldest_recent_hole_of_each_interv
     }
 }
 
+// The day of Bogotá runs from 05:00 UTC to the next: the minute before it and the first of the next
+// day are of neither, and a bar of another interval is no minute.
+#[tokio::test]
+async fn a_day_closes_at_each_instrument_s_last_minute_of_the_7_days_that_end_with_it() {
+    let stored = Stored::start().await;
+    let [traded, a_week_before, around] = stored.catalog().await[..3] else {
+        panic!("three instruments");
+    };
+    let minute = BarInterval::Minute;
+    let bars = [
+        bar(traded, minute, datetime!(2026-12-20 12:00 UTC), "1"),
+        bar(traded, minute, datetime!(2026-12-21 04:59 UTC), LARGEST),
+        bar(traded, minute, datetime!(2026-12-21 05:00 UTC), "3"),
+        bar(
+            traded,
+            BarInterval::Hour,
+            datetime!(2026-12-21 04:00 UTC),
+            "4",
+        ),
+        bar(
+            a_week_before,
+            minute,
+            datetime!(2026-12-14 05:00 UTC),
+            SMALLEST,
+        ),
+        bar(around, minute, datetime!(2026-12-14 04:59 UTC), "5"),
+        bar(around, minute, datetime!(2026-12-21 05:00 UTC), "6"),
+    ];
+    stored.bars.save(&bars).await.unwrap();
+
+    let closes = stored.bars.closes(minute, date!(2026 - 12 - 20)).await;
+
+    let mut closes = closes.unwrap();
+    closes.sort_by_key(|closed| closed.instrument);
+    let expected =
+        [(traded, LARGEST), (a_week_before, SMALLEST)].map(|(instrument, close)| InstrumentClose {
+            instrument,
+            close: MarketPrice::parse(close).unwrap(),
+        });
+    assert_eq!(closes, expected);
+}
+
 #[tokio::test]
 async fn the_prune_deletes_one_instrument_s_bars_of_one_interval_before_the_time() {
     let stored = Stored::start().await;
@@ -548,10 +590,11 @@ async fn a_database_out_of_reach_is_an_outage_for_every_method() {
         [bar(id, BarInterval::Hour, NOW, "2")],
     );
 
-    let (saved, kept, coverage, instruments, pruned) = tokio::join!(
+    let (saved, kept, coverage, closes, instruments, pruned) = tokio::join!(
         quotes.save(&a_quote),
         bars.save(&a_bar),
         bars.coverage(&ids, NOW),
+        bars.closes(BarInterval::Minute, NOW.date()),
         bars.instruments(),
         bars.prune(id, BarInterval::Hour, NOW),
     );
@@ -560,8 +603,9 @@ async fn a_database_out_of_reach_is_an_outage_for_every_method() {
         saved.unwrap_err().code(),
         kept.unwrap_err().code(),
         coverage.unwrap_err().code(),
+        closes.unwrap_err().code(),
         instruments.unwrap_err().code(),
         pruned.unwrap_err().code(),
     ];
-    assert_eq!(codes, [UNAVAILABLE; 5]);
+    assert_eq!(codes, [UNAVAILABLE; 6]);
 }

@@ -1,0 +1,42 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT instrument.id, last_bar.close\n             FROM barras.instruments AS instrument\n             CROSS JOIN LATERAL (\n                 SELECT bar.close\n                 FROM barras.market_bars AS bar\n                 WHERE bar.instrument_id = instrument.id AND bar.interval = $1\n                   AND bar.starts_at >= $2 AND bar.starts_at < $3\n                 ORDER BY bar.starts_at DESC\n                 LIMIT 1\n             ) AS last_bar",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "instruments",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "close",
+        "type_info": "Numeric",
+        "origin": {
+          "Table": {
+            "table": "market_bars",
+            "name": "close"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Timestamptz",
+        "Timestamptz"
+      ]
+    },
+    "nullable": [
+      false,
+      false
+    ]
+  },
+  "hash": "ad78b164a76996598ab602d30d67b490e534c368b4dea2dbf447eaa781ff0da1"
+}

@@ -17,6 +17,7 @@ use workspace_hack as _;
 
 pub mod cli;
 mod config;
+mod day_closes;
 mod deletion_mail;
 mod deletion_trail;
 pub mod device_tokens;
@@ -237,8 +238,10 @@ fn binary_work(
         Arc::new(RateRepository::new(pools)),
         Arc::new(SystemClock),
     )?;
+    let bars = Arc::new(MarketsBarRepository::new(pools));
     jobs.push(Arc::new(CapitalSnapshots::new(
         Arc::new(CapitalSnapshotRepository::new(pools)),
+        bars.clone(),
         Arc::new(SystemClock),
     )));
     let mailer = SmtpMailer::new(
@@ -259,7 +262,6 @@ fn binary_work(
         )),
         Arc::new(SystemClock),
     )));
-    let bars = Arc::new(MarketsBarRepository::new(pools));
     jobs.push(Arc::new(PruneMarketBars::new(
         bars.clone(),
         Arc::new(SystemClock),

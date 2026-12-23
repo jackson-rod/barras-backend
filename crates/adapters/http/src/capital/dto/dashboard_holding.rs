@@ -7,6 +7,9 @@ use barras_kernel::fixed_code::FixedCode;
 use serde::Serialize;
 use utoipa::ToSchema;
 
+use super::investment::valued_by;
+use crate::timestamp::Timestamp;
+
 /// Something the person holds: an account or an investment, in its own currency.
 // No `Debug`: it holds the name a person wrote and what they hold.
 #[derive(Serialize, ToSchema)]
@@ -30,6 +33,13 @@ pub(crate) struct Holding {
     /// places.
     #[schema(pattern = r"^[0-9]{1,18}\.[0-9]{2}$")]
     value: String,
+    /// What gives its value: `market`, the latest quote, less than 7 days old, of the instrument
+    /// an investment follows; or `entered`, what the person wrote: an investment's movements, or
+    /// an account's balance, which is always `entered`.
+    valued_by: String,
+    /// When the quote that gives its value is of; `null` when `valuedBy` is `entered`.
+    #[schema(value_type = Option<String>, format = DateTime)]
+    quote_at: Option<Timestamp>,
     /// How much of the thing an investment holds, 0 or more; of a `bank`, its balance. `null`
     /// for an account.
     #[schema(pattern = r"^[0-9]{1,18}(\.[0-9]{1,18})?$")]
@@ -40,7 +50,9 @@ pub(crate) struct Holding {
 
 /// How much an investment's unit price changed since the end of an earlier day, in its own
 /// currency and as a percent with two places: what was bought or sold never shows in it. A period
-/// is `null` when the investment had no price by then, or one of 0, and always for a `bank`.
+/// is `null` when the investment had no price by then, or one of 0, and always for a `bank`. When
+/// `valuedBy` is `market` it is the change of the market price, since the instrument's last hourly
+/// close of that day in Bogotá, or, without one, since the price the investment had by then.
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct PriceChange {
@@ -69,6 +81,8 @@ impl From<dashboard_holding::Holding> for Holding {
             institution: holding.institution.map(|code| code.code().to_owned()),
             currency: holding.currency.as_str().to_owned(),
             value: holding.value.amount().to_string(),
+            valued_by: valued_by(holding.quote_at),
+            quote_at: holding.quote_at.map(Timestamp::from),
             quantity: holding.quantity.map(|held| held.decimal().to_string()),
             change: holding.change.map(PriceChange::from),
         }

@@ -16,10 +16,10 @@ use time::OffsetDateTime;
 /// The largest person, `$1`, in every table of the deletion's path: the largest person of the
 /// load test of Home (50 accounts, 50 investments of 50 movements each, 400 days of snapshots in
 /// three classes and four currencies), three identities, the consent, settings and a financial
-/// profile, the four switches of its notifications, 5 passkeys, and 50 sessions, each with a push
+/// profile, the four switches of its notifications, 50 favourites, 5 passkeys, and 50 sessions, each with a push
 /// token and a month of rotations every 15 minutes: 3,000 refresh tokens, each replaced by the next.
 /// Last, their deletion, warned and due a day ago.
-const LARGEST: [&str; 15] = [
+const LARGEST: [&str; 16] = [
     "INSERT INTO barras.users (id, email, role, created_at) \
      VALUES ($1, 'largest@example.com', 'trader', now() - interval '1 year')",
     "INSERT INTO barras.user_identities (provider, subject, user_id, email, created_at) \
@@ -54,6 +54,8 @@ const LARGEST: [&str; 15] = [
           unnest(ARRAY['COP', 'USD', 'EUR', 'VES']) AS currency",
     "INSERT INTO barras.notification_preferences (user_id, kind, enabled) \
      SELECT $1, kind, false FROM unnest(ARRAY['price_alerts', 'trends', 'news', 'goals']) AS kind",
+    "INSERT INTO barras.favorites (user_id, instrument_id, created_at) \
+     SELECT $1, id, now() FROM barras.instruments ORDER BY id LIMIT 50",
     "INSERT INTO barras.passkeys (id, user_id, credential_id, record, created_at) \
      SELECT uuidv7(), $1, sha256(convert_to('passkey ' || n, 'UTF8')), '{}', now() \
      FROM generate_series(1, 5) AS n",
@@ -99,7 +101,7 @@ const OTHERS: &str = "WITH other AS ( \
      SELECT uuidv7(), id, now(), now() FROM other";
 
 /// How many rows each table of the deletion's path holds, of everyone.
-const ROWS: [&str; 14] = [
+const ROWS: [&str; 15] = [
     "SELECT count(*) FROM barras.users",
     "SELECT count(*) FROM barras.user_identities",
     "SELECT count(*) FROM barras.sessions",
@@ -114,6 +116,7 @@ const ROWS: [&str; 14] = [
     "SELECT count(*) FROM barras.capital_snapshots",
     "SELECT count(*) FROM barras.notification_preferences",
     "SELECT count(*) FROM barras.device_tokens",
+    "SELECT count(*) FROM barras.favorites",
 ];
 
 async fn rows(connection: &mut PgConnection) -> Vec<i64> {
@@ -155,7 +158,7 @@ async fn the_largest_person_is_purged_whole_within_5_seconds() {
     assert_eq!(
         before,
         [
-            10_001, 3, 10_050, 150_000, 1, 5, 1, 1, 10_050, 10_050, 2_500, 4_800, 4, 50
+            10_001, 3, 10_050, 150_000, 1, 5, 1, 1, 10_050, 10_050, 2_500, 4_800, 4, 50, 50
         ]
     );
     let pools = Pools::new("barras-ingest", &url, &url, NonZeroU32::new(2).unwrap());
@@ -182,6 +185,8 @@ async fn the_largest_person_is_purged_whole_within_5_seconds() {
     let after = rows(&mut connection).await;
     assert_eq!(
         after,
-        [10_000, 0, 10_000, 0, 0, 0, 0, 0, 10_000, 10_000, 0, 0, 0, 0]
+        [
+            10_000, 0, 10_000, 0, 0, 0, 0, 0, 10_000, 10_000, 0, 0, 0, 0, 0
+        ]
     );
 }

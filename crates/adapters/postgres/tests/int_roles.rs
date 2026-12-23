@@ -1,7 +1,7 @@
 //! The rights of the database's roles, from the real `infra/staging/sql/roles.sql` (BAR-112 plan
 //! S16): run once before the migrations, which run as `barras_owner`, as the deploy's `migrate`
 //! runs them, and once after them, as `infra/staging/deploy.sh` does. Then `barras_ingest` reads
-//! neither the refresh tokens' digests nor the passkeys, which no job needs, and still reads the
+//! none of the refresh tokens' digests, the passkeys and the favourites, which no job needs, and still reads the
 //! sessions; a purge as `barras_ingest` deletes a person whole, since Postgres runs a cascade with
 //! the rights of the table's owner; the snapshots' `record`, whose `FOR KEY SHARE` asks for
 //! `UPDATE` on `barras.users`, still writes; and neither `barras_api` nor `barras_ingest` writes
@@ -117,8 +117,8 @@ impl Staged {
     }
 
     /// Ana, stored by the superuser in every table a deletion reaches through its cascade that
-    /// `barras_ingest` may not read: a session with a refresh token, a passkey, her consents and
-    /// a bank account of 1,000 pesos; her deletion, warned two days ago, was due yesterday.
+    /// `barras_ingest` may not read: a session with a refresh token, a passkey, a favourite, her
+    /// consents and a bank account of 1,000 pesos; her deletion, warned two days ago, was due yesterday.
     fn ana(&self) {
         self.container.psql(&format!(
             "INSERT INTO barras.users (id, email, role, created_at) \
@@ -131,6 +131,8 @@ impl Staged {
                  SELECT sha256('ana token'::bytea), id, now() FROM barras.sessions; \
              INSERT INTO barras.passkeys (id, user_id, credential_id, record, created_at) \
                  VALUES (uuidv7(), '{ANA}', sha256('ana passkey'::bytea), '{{}}', now()); \
+             INSERT INTO barras.favorites (user_id, instrument_id, created_at) \
+                 VALUES ('{ANA}', '01a295e5-e000-7000-8000-0000000a0001', now()); \
              INSERT INTO barras.accounts \
                  (id, user_id, name, kind, currency, balance, created_at, updated_at) \
                  VALUES (uuidv7(), '{ANA}', 'Cuenta', 'cash', 'COP', 1000, now(), now()); \
@@ -169,25 +171,23 @@ async fn running(connection: &mut PgConnection, statement: &str) -> Option<Strin
 }
 
 #[tokio::test]
-async fn barras_ingest_reads_neither_the_refresh_tokens_nor_the_passkeys_and_still_the_sessions() {
+async fn barras_ingest_reads_no_refresh_token_passkey_or_favorite_and_still_the_sessions() {
     let staged = Staged::start().await;
     staged.ana();
     let mut ingest = staged.connect_as("barras_ingest").await;
     let mut api = staged.connect_as("barras_api").await;
 
-    assert_eq!(
-        reading(&mut ingest, "refresh_tokens").await.as_deref(),
-        Some(REFUSED)
-    );
-    assert_eq!(
-        reading(&mut ingest, "passkeys").await.as_deref(),
-        Some(REFUSED)
-    );
+    let refused = ["refresh_tokens", "passkeys", "favorites"];
+    for table in refused {
+        let read = reading(&mut ingest, table).await;
+        assert_eq!(read.as_deref(), Some(REFUSED), "{table}");
+    }
     assert_eq!(reading(&mut ingest, "sessions").await, None);
     assert_eq!(reading(&mut ingest, "users").await, None);
     // The revokes are barras_ingest's alone.
-    assert_eq!(reading(&mut api, "refresh_tokens").await, None);
-    assert_eq!(reading(&mut api, "passkeys").await, None);
+    for table in refused {
+        assert_eq!(reading(&mut api, table).await, None, "{table}");
+    }
 }
 
 #[tokio::test]
@@ -251,6 +251,7 @@ async fn a_purge_as_barras_ingest_deletes_a_person_with_passkeys_and_refresh_tok
         "sessions",
         "refresh_tokens",
         "passkeys",
+        "favorites",
         "user_consents",
         "accounts",
     ] {
@@ -269,7 +270,10 @@ async fn the_snapshots_record_as_barras_ingest_still_takes_its_people_and_writes
     staged.ana();
     let snapshots = CapitalSnapshotRepository::new(&staged.pools_as("barras_ingest"));
 
-    snapshots.record(date!(2026 - 12 - 18), None).await.unwrap();
+    snapshots
+        .record(date!(2026 - 12 - 18), &[], None)
+        .await
+        .unwrap();
 
     assert_eq!(
         staged.container.psql(

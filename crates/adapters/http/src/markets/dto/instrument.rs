@@ -24,6 +24,10 @@ pub(crate) struct Instrument {
     /// The currency of its prices.
     #[schema(pattern = "^[A-Z]{3}$")]
     currency: String,
+    /// The code by which onboarding's cryptos name it: `btc`, `eth`, `usdt`, `usdc` or `sol`;
+    /// `null` for every other instrument.
+    #[schema(example = "btc")]
+    onboarding_code: Option<String>,
 }
 
 /// A page of the catalog's instruments, by name.
@@ -43,6 +47,9 @@ impl From<instrument::Instrument> for Instrument {
             name: instrument.name,
             class: instrument.class.code().to_owned(),
             currency: instrument.currency.as_str().to_owned(),
+            onboarding_code: instrument
+                .onboarding_code
+                .map(|code| code.as_str().to_owned()),
         }
     }
 }

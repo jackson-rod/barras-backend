@@ -12,6 +12,7 @@ use barras_adapter_postgres::{DatabaseUrl, MarketsInstrumentRepository, Pools, m
 use barras_kernel::{AppError, Currency, InstrumentId, Page, PageLimit};
 use barras_markets::domain::instrument::{Instrument, InstrumentFilter, SourcedInstrument};
 use barras_markets::domain::instrument_class::InstrumentClass;
+use barras_markets::domain::onboarding_code::OnboardingCode;
 use barras_markets::domain::search_text::SearchText;
 use barras_markets::domain::symbol::Symbol;
 use barras_markets::ports::InstrumentStore;
@@ -212,6 +213,7 @@ async fn an_instrument_is_read_whole_and_an_id_of_none_is_no_instrument() {
         name: "Bitcoin".into(),
         class: InstrumentClass::Crypto,
         currency: Currency::USD,
+        onboarding_code: Some(OnboardingCode::new("btc").unwrap()),
     };
     let energia_whole = Instrument {
         id: geb,
@@ -219,6 +221,7 @@ async fn an_instrument_is_read_whole_and_an_id_of_none_is_no_instrument() {
         name: "Grupo Energía Bogotá".into(),
         class: InstrumentClass::Stocks,
         currency: Currency::new("COP").unwrap(),
+        onboarding_code: None,
     };
     assert_eq!(bitcoin.unwrap(), Some(bitcoin_whole));
     assert_eq!(energia.unwrap(), Some(energia_whole));

@@ -5,7 +5,7 @@ use std::sync::Arc;
 use time::{Date, Duration};
 
 use crate::domain::errors::CapitalError;
-use crate::ports::SnapshotStore;
+use crate::ports::{DayCloses, SnapshotStore};
 
 /// What a run recorded.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -21,7 +21,12 @@ pub struct RecordedSnapshots {
 /// Records the capital that everyone holds now as that of the day before: it runs just after that
 /// day ended. It walks the people batch by batch until none is left, so a failure keeps the
 /// batches before it, and a run after it adds only who has no row yet (BAR-25 plan S3, S5).
+///
+/// What the instruments closed that day at is read once, before the first batch, so that everyone's
+/// day is worth the same prices. When it cannot be read nothing is written, and the run is retried:
+/// a day is written once, and one at stale values would stay (ADR-0049).
 pub struct RecordSnapshots {
+    pub closes: Arc<dyn DayCloses>,
     pub snapshots: Arc<dyn SnapshotStore>,
 }
 
@@ -33,9 +38,10 @@ impl RecordSnapshots {
             rows: 0,
             left_out: 0,
         };
+        let closes = self.closes.closes_of(recorded.day).await?;
         let mut after = None;
         loop {
-            let batch = self.snapshots.record(recorded.day, after).await?;
+            let batch = self.snapshots.record(recorded.day, &closes, after).await?;
             if batch.last.is_none() {
                 return Ok(recorded);
             }
@@ -58,12 +64,13 @@ mod tests {
     use super::*;
 
     use crate::application::tests::{
-        ago, assert_unavailable, bank, buy, cash, cdt, crypto, invest, money, open, record,
+        ago, assert_unavailable, bank, buy, cash, cdt, coins, crypto, invest, money, open, record,
     };
     use crate::application::{ArchiveAccountInput, ArchiveInvestmentInput, CreateAccountInput};
     use crate::domain::asset_class::AssetClass;
     use crate::domain::balance::Balance;
     use crate::domain::movement_kind::MovementKind;
+    use crate::domain::valuation::InstrumentClose;
     use crate::ports::SnapshotBatch;
     use crate::testing::{FakeSnapshotStore, Fakes};
 
@@ -128,6 +135,7 @@ mod tests {
         async fn record(
             &self,
             day: Date,
+            closes: &[InstrumentClose],
             after: Option<UserId>,
         ) -> Result<SnapshotBatch, CapitalError> {
             let calls = {
@@ -136,7 +144,7 @@ mod tests {
                 asked.len()
             };
             self.store.outage.set(calls >= self.fails_at);
-            self.store.record(day, after).await
+            self.store.record(day, closes, after).await
         }
     }
 
@@ -222,6 +230,7 @@ mod tests {
         people.sort();
         let watched = Watched::new(&fakes, usize::MAX);
         let use_case = RecordSnapshots {
+            closes: fakes.closes.clone(),
             snapshots: watched.clone(),
         };
 
@@ -240,6 +249,7 @@ mod tests {
         let fakes = Fakes::default();
         let watched = Watched::new(&fakes, usize::MAX);
         let use_case = RecordSnapshots {
+            closes: fakes.closes.clone(),
             snapshots: watched.clone(),
         };
 
@@ -289,7 +299,11 @@ mod tests {
             let people = people(&fakes, 3).await;
             let snapshots = Watched::new(&fakes, fails_at);
 
-            assert_unavailable(RecordSnapshots { snapshots }.execute(TODAY).await);
+            let use_case = RecordSnapshots {
+                closes: fakes.closes.clone(),
+                snapshots,
+            };
+            assert_unavailable(use_case.execute(TODAY).await);
 
             assert_eq!(fakes.snapshots.rows().len(), written);
 
@@ -301,5 +315,57 @@ mod tests {
                 assert_eq!(rows_of(&fakes, user), [pesos(100)]);
             }
         }
+    }
+
+    /// The amounts, as text, of the person's rows.
+    fn amounts(fakes: &Fakes, user: UserId) -> Vec<String> {
+        let rows = rows_of(fakes, user);
+        rows.iter().map(|row| row.2.to_string()).collect()
+    }
+
+    #[tokio::test]
+    async fn a_linked_investment_counts_at_the_day_s_close_and_without_one_at_its_stored_value() {
+        let fakes = Fakes::default();
+        let [closed, other_day, beyond] = [(); 3].map(|()| fakes.list_coin());
+        fakes.closes.close(closed, YESTERDAY, "88250.55");
+        fakes.closes.close(other_day, TODAY, "7");
+        fakes.closes.close(beyond, YESTERDAY, "500000000000000000");
+        let people = [closed, other_day, beyond].map(|coin| (UserId::generate(), coin));
+        for (user, coin) in people {
+            let held = invest(&fakes, coins(user, coin)).await.id;
+            record(&fakes, user, held, buy("2", "10", ago(1))).await;
+        }
+        // Beside the linked one, one that follows nothing.
+        let unlinked = invest(&fakes, crypto(people[0].0)).await.id;
+        record(&fakes, people[0].0, unlinked, buy("1", "0.05", ago(1))).await;
+
+        fakes.record_snapshots().execute(TODAY).await.unwrap();
+
+        let written = people.map(|(user, _)| amounts(&fakes, user));
+        assert_eq!(written, [["176501.15"], ["20.00"], ["20.00"]]);
+
+        // A day written keeps its prices.
+        fakes.closes.close(other_day, YESTERDAY, "9");
+        let again = fakes.record_snapshots().execute(TODAY).await.unwrap();
+        assert_eq!(again.rows, 0);
+        assert_eq!(amounts(&fakes, people[1].0), ["20.00"]);
+    }
+
+    #[tokio::test]
+    async fn closes_that_cannot_be_read_fail_the_run_before_any_row() {
+        let fakes = Fakes::default();
+        people(&fakes, 1).await;
+        let snapshots = Watched::new(&fakes, usize::MAX);
+        fakes.closes.outage.set(true);
+        let use_case = RecordSnapshots {
+            closes: fakes.closes.clone(),
+            snapshots: snapshots.clone(),
+        };
+
+        assert_unavailable(use_case.execute(TODAY).await);
+        assert_eq!(snapshots.asked(), []);
+
+        fakes.closes.outage.set(false);
+        assert_eq!(use_case.execute(TODAY).await.unwrap().rows, 1);
     }
 }

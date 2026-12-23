@@ -1,8 +1,8 @@
 //! `Bar`: what an instrument's price did in an interval (BAR-32 spec §3.6; BAR-34 plan S1, S2).
 
-use barras_kernel::InstrumentId;
+use barras_kernel::{Currency, InstrumentId};
 use thiserror::Error;
-use time::OffsetDateTime;
+use time::{Date, OffsetDateTime};
 
 use super::bar_interval::BarInterval;
 use super::market_number::{MarketNumber, MarketNumberError, MarketPrice};
@@ -70,6 +70,29 @@ impl Bar {
 pub struct InstrumentBar {
     pub instrument: InstrumentId,
     pub bar: Bar,
+}
+
+/// An instrument's bars of an interval, the oldest first: what a chart draws.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BarSeries {
+    /// The instrument's, in which the prices are.
+    pub currency: Currency,
+    pub interval: BarInterval,
+    pub bars: Vec<Bar>,
+}
+
+/// What an instrument closed a day of Bogotá at: the close of its last bar that starts within it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DayClose {
+    pub day: Date,
+    pub close: MarketPrice,
+}
+
+/// What an instrument closed at, on the day that was asked for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct InstrumentClose {
+    pub instrument: InstrumentId,
+    pub close: MarketPrice,
 }
 
 #[cfg(test)]

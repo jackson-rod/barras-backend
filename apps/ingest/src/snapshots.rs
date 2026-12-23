@@ -1,6 +1,7 @@
 //! The job of the capital snapshots (BAR-25 plan S6): each night it writes what everyone holds as
 //! the capital of the day that just ended, through capital's use case. The changes Home shows
-//! compare with these rows, and a day missed is never rebuilt (ADR-0043).
+//! compare with these rows, and a day missed is never rebuilt (ADR-0043). An investment that follows
+//! an instrument counts at what the market closed that day at (ADR-0049).
 
 use std::sync::Arc;
 
@@ -9,8 +10,12 @@ use barras_adapter_jobs::{Job, JobError, Schedule};
 use barras_capital::application::RecordSnapshots;
 use barras_capital::ports::SnapshotStore;
 use barras_kernel::{AppError, Clock, bogota_date};
+use barras_markets::application::GetDayCloses;
+use barras_markets::ports::BarStore;
 use time::macros::time;
 use tokio_util::sync::CancellationToken;
+
+use crate::day_closes::MarketCloses;
 
 /// Writes everyone's capital of the day before, each day at 00:05 in Bogotá. A person's day is
 /// written once, so a run done twice adds only the people without a row.
@@ -20,10 +25,16 @@ pub struct CapitalSnapshots {
 }
 
 impl CapitalSnapshots {
-    /// The job that writes to `snapshots`, its day the one `clock` gives when it runs.
-    pub fn new(snapshots: Arc<dyn SnapshotStore>, clock: Arc<dyn Clock>) -> Self {
+    /// The job that writes to `snapshots`, at the closes of `bars`, its day the one `clock` gives
+    /// when it runs.
+    pub fn new(
+        snapshots: Arc<dyn SnapshotStore>,
+        bars: Arc<dyn BarStore>,
+        clock: Arc<dyn Clock>,
+    ) -> Self {
+        let closes = Arc::new(MarketCloses(GetDayCloses { bars }));
         Self {
-            record: RecordSnapshots { snapshots },
+            record: RecordSnapshots { closes, snapshots },
             clock,
         }
     }
@@ -67,15 +78,17 @@ impl Job for CapitalSnapshots {
 
 #[cfg(test)]
 mod tests {
-    use barras_adapter_postgres::CapitalSnapshotRepository;
+    use barras_adapter_postgres::{CapitalSnapshotRepository, MarketsBarRepository};
     use barras_kernel::SystemClock;
 
     use super::*;
     use crate::tests::closed_pools;
 
     async fn job_on_a_closed_pool() -> CapitalSnapshots {
+        let pools = closed_pools().await;
         CapitalSnapshots::new(
-            Arc::new(CapitalSnapshotRepository::new(&closed_pools().await)),
+            Arc::new(CapitalSnapshotRepository::new(&pools)),
+            Arc::new(MarketsBarRepository::new(&pools)),
             Arc::new(SystemClock),
         )
     }

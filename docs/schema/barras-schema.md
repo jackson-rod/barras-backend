@@ -143,7 +143,7 @@ Income and expense records. Columns are defined in this module's spec.
 
 ### investments
 
-A person's investment: its name, its class (`crypto`, `stocks` or `bank`), its institution, its currency, fixed, and the three figures its movements give it, recomputed with each: the quantity, the last price, and the value, the quantity times the last price, rounded to the cent. It may be linked to an instrument of markets' catalog, with no foreign key; a linked one is worth its quantity at the instrument's quote in force when read, its stored value otherwise ([ADR-0049](../adr/0049-an-investment-valued-at-its-market-price.md), Proposed). The link is `instrument_id`, checked through capital's port when it is written, with a partial index on the rows that have one ([BAR-33 plan](../plans/BAR-33-instrument-catalog.md) R8, S6). Archived when its quantity is 0. An index on `user_id`, of every row, the archived ones included, serves the cascade that deletes a person (BAR-112 plan S14).
+A person's investment: its name, its class (`crypto`, `stocks` or `bank`), its institution, its currency, fixed, and the three figures its movements give it, recomputed with each: the quantity, the last price, and the value, the quantity times the last price, rounded to the cent. It may be linked to an instrument of markets' catalog, with no foreign key; a linked one is worth its quantity at the instrument's quote in force when read, its stored value otherwise ([ADR-0049](../adr/0049-an-investment-valued-at-its-market-price.md)). The link is `instrument_id`, checked through capital's port when it is written, with a partial index on the rows that have one ([BAR-33 plan](../plans/BAR-33-instrument-catalog.md) R8, S6). Archived when its quantity is 0. An index on `user_id`, of every row, the archived ones included, serves the cascade that deletes a person (BAR-112 plan S14).
 
 ### investment_movements
 
@@ -151,7 +151,7 @@ The dated events of an investment: a buy, a sale, a price update, a dividend, a 
 
 ### capital_snapshots
 
-A person's capital at the end of a Bogotá day: one row per class and currency they held, with the sum in that currency, written the next night by the job `capital_snapshots`. The balances of the accounts count in `bank`, what is archived counts nowhere, and a class held and worth nothing has a row of 0. A person's day is written once and never changed; one with a sum of 10^18 or more has no row that day. Kept; a missed day is never rebuilt.
+A person's capital at the end of a Bogotá day: one row per class and currency they held, with the sum in that currency, written the next night by the job `capital_snapshots`. The balances of the accounts count in `bank`, a linked investment counts at its instrument's close of that day, its stored value without one ([ADR-0049](../adr/0049-an-investment-valued-at-its-market-price.md)), what is archived counts nowhere, and a class held and worth nothing has a row of 0. A person's day is written once and never changed; one with a sum of 10^18 or more has no row that day. Kept; a missed day is never rebuilt.
 
 ### receipts
 
@@ -203,7 +203,7 @@ Each hour's rank and score of each instrument scored, keyed by instrument and ho
 
 ### favorites
 
-The instruments a person starred, at most 50, with the time each was starred. Keyed by person and instrument, with an index on the person and that time; its rows go with the person, by cascade.
+The instruments a person starred, at most 50, with the time each was starred. Keyed by person and instrument, with an index on the person and that time, the newest first; its rows go with the person, by cascade. A delisted instrument stays until the person removes it. The limit is counted under a lock of the person's own, and `barras_ingest` has no right on the table.
 
 ### watchlists
 

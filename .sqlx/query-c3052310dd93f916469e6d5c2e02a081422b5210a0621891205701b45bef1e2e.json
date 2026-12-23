@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id, symbol, name, class, currency\n             FROM barras.instruments\n             WHERE id = $1 AND delisted_at IS NULL",
+  "query": "SELECT id, symbol, name, class, currency, onboarding_code\n             FROM barras.instruments\n             WHERE id = $1 AND delisted_at IS NULL",
   "describe": {
     "columns": [
       {
@@ -57,6 +57,17 @@
             "name": "currency"
           }
         }
+      },
+      {
+        "ordinal": 5,
+        "name": "onboarding_code",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "instruments",
+            "name": "onboarding_code"
+          }
+        }
       }
     ],
     "parameters": {
@@ -69,8 +80,9 @@
       false,
       false,
       false,
-      false
+      false,
+      true
     ]
   },
-  "hash": "9a1b164f01595cf472e8e6c944181dee274c609c6a49c68e3207db482f26c3c6"
+  "hash": "c3052310dd93f916469e6d5c2e02a081422b5210a0621891205701b45bef1e2e"
 }

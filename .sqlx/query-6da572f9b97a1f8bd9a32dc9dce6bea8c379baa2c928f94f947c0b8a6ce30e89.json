@@ -1,0 +1,114 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT instrument.id, instrument.currency,\n                      bar.starts_at AS \"starts_at?\", bar.open AS \"open?\", bar.high AS \"high?\",\n                      bar.low AS \"low?\", bar.close AS \"close?\", bar.volume AS \"volume?\"\n               FROM barras.instruments AS instrument\n               LEFT JOIN barras.market_bars AS bar\n                    ON bar.instrument_id = instrument.id\n                   AND bar.interval = $2\n                   AND bar.starts_at > $3\n               WHERE instrument.id = $1\n               ORDER BY bar.starts_at",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "instruments",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "currency",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "instruments",
+            "name": "currency"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "starts_at?",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "market_bars",
+            "name": "starts_at"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "open?",
+        "type_info": "Numeric",
+        "origin": {
+          "Table": {
+            "table": "market_bars",
+            "name": "open"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "high?",
+        "type_info": "Numeric",
+        "origin": {
+          "Table": {
+            "table": "market_bars",
+            "name": "high"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "low?",
+        "type_info": "Numeric",
+        "origin": {
+          "Table": {
+            "table": "market_bars",
+            "name": "low"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "close?",
+        "type_info": "Numeric",
+        "origin": {
+          "Table": {
+            "table": "market_bars",
+            "name": "close"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "volume?",
+        "type_info": "Numeric",
+        "origin": {
+          "Table": {
+            "table": "market_bars",
+            "name": "volume"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Timestamptz"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "6da572f9b97a1f8bd9a32dc9dce6bea8c379baa2c928f94f947c0b8a6ce30e89"
+}
