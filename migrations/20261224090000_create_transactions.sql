@@ -57,10 +57,10 @@ CREATE TABLE barras.transactions (
             )
         ),
     -- The keys are the pairs, so that no transaction is in another person's account or category
-    -- (BAR-44 plan R12). A person's transactions go with their accounts. A `user_id` that
-    -- referenced `barras.users` too would make every insert lock the person's row after the
-    -- account's, the other way round than the purge, which takes the person first: each could wait
-    -- for the other.
+    -- (BAR-44 plan R12). A person's transactions go with their accounts. A reference of `user_id`
+    -- to `barras.users` would add nothing, the account's holding the person already, but a check on
+    -- every insert, which locks the person: after the account's row, in a write that did not hold
+    -- the person first as the repository does, the other way round than the purge.
     FOREIGN KEY (account_id, user_id)
         REFERENCES barras.accounts (id, user_id) ON DELETE CASCADE,
     FOREIGN KEY (category_id, user_id)
@@ -70,6 +70,14 @@ CREATE TABLE barras.transactions (
 -- Serves the list, newest first and then by id, a month of it and Home.
 CREATE INDEX transactions_user_id_occurred_at_idx
     ON barras.transactions (user_id, occurred_at DESC, id DESC);
+
+-- The cascades that delete a person's accounts and categories, one row of theirs at a time: by the
+-- index above, each would read every transaction of the person.
+CREATE INDEX transactions_account_id_user_id_idx ON barras.transactions (account_id, user_id);
+-- Partial, since most transactions are in a category everyone has. The cascade looks for a
+-- category's id, which is never null, so the predicate leaves out nothing it needs.
+CREATE INDEX transactions_category_id_user_id_idx ON barras.transactions (category_id, user_id)
+    WHERE category_id IS NOT NULL;
 
 COMMENT ON TABLE barras.transactions IS
     'The money that came into a person''s accounts or went out of them; an account''s balance is its opening balance plus its income less its expenses.';
