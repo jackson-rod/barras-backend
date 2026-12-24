@@ -48,6 +48,22 @@ fn the_repositorys_own_files_pass() {
     assert_eq!(code, Some(0), "{errors}");
 }
 
+/// An error's DETAIL quotes the values of the row it is about, such as the name of a category that
+/// is taken, and personal data never reaches a log.
+#[test]
+fn staging_s_postgres_logs_no_detail_of_an_error() {
+    let text = fs::read_to_string(repository().path(STAGING)).unwrap();
+    let (_, after) = text.split_once("\n  postgres:\n").unwrap();
+    let service = after.split("\n\n").next().unwrap();
+    let command = service
+        .lines()
+        .find(|line| line.trim_start().starts_with("command: "));
+    assert_eq!(
+        command.map(str::trim),
+        Some(r#"command: ["postgres", "-c", "log_error_verbosity=terse"]"#)
+    );
+}
+
 #[test]
 fn a_file_of_infra_that_names_the_local_postgres_setting_is_refused() {
     let repo = repository();
