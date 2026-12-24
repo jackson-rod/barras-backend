@@ -8,7 +8,7 @@ use async_trait::async_trait;
 use barras_kernel::{BOGOTA, Month, Page, PageLimit, TimeZone, UserId, bogota_date};
 use time::{Date, OffsetDateTime, UtcOffset};
 
-use super::{AccountRow, FakeAccountStore, FakeCategoryStore, Outage, lock};
+use super::{AccountRow, FakeAccountStore, FakeCategoryStore, Outage, active_of, keep, lock};
 use crate::domain::account::{Account, AccountId};
 use crate::domain::activity::{ACTIVITY_LIMIT, TransactionActivity};
 use crate::domain::cash_flow::{CategorySum, DaysInZone};
@@ -43,12 +43,6 @@ fn position(
         .ok_or(CapitalError::TransactionNotFound)
 }
 
-/// The person's active accounts, those a write may lock.
-fn active_of(accounts: &[AccountRow], user: UserId) -> Vec<Account> {
-    let active = accounts.iter().filter(|row| row.is_active_of(user));
-    active.map(|row| row.account.clone()).collect()
-}
-
 /// Decides `write` on the person's active accounts.
 fn decide(
     accounts: &[AccountRow],
@@ -62,18 +56,6 @@ fn decide(
 /// The accounts a write of a transaction changed.
 fn changed(posted: &Posted) -> impl Iterator<Item = &Account> {
     std::iter::once(&posted.account).chain(&posted.left)
-}
-
-/// Keeps the accounts as a write leaves them.
-fn keep<'a>(accounts: &mut [AccountRow], after: impl IntoIterator<Item = &'a Account>) {
-    for changed in after {
-        for row in accounts
-            .iter_mut()
-            .filter(|row| row.account.id == changed.id)
-        {
-            row.account = changed.clone();
-        }
-    }
 }
 
 impl FakeTransactionStore {

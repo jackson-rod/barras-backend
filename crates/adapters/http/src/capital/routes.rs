@@ -1,6 +1,7 @@
 //! The routes of capital: accounts, investments and their movements, categories, and Home (BAR-22
 //! spec §3.11, §3.14, §3.15, §3.18; BAR-23 plan S8; BAR-24 plan S9, S11; BAR-26 plan S6; BAR-43
-//! spec §3.14). Those of income and expenses are in `transaction_routes`, and join these here.
+//! spec §3.14). Those of income and expenses are in `transaction_routes`, those of transfers in
+//! `transfer_routes`, and both join these here.
 
 use std::sync::Arc;
 
@@ -25,6 +26,7 @@ use super::dto::{
     Movements, NewAccount, NewCategory, NewInvestment, NewMovement,
 };
 use super::transaction_routes::{TransactionUseCases, transaction_routes};
+use super::transfer_routes::{TransferUseCases, transfer_routes};
 use crate::auth::SignedIn as Bearer;
 use crate::envelope::{ApiResult, ApiSuccess, ErrorEnvelope, NoData, SuccessEnvelope};
 use crate::error::ApiError;
@@ -49,6 +51,7 @@ pub struct CapitalUseCases {
     pub rename_category: RenameCategory,
     pub archive_category: ArchiveCategory,
     pub transactions: TransactionUseCases,
+    pub transfers: TransferUseCases,
     pub get_month: GetMonth,
     pub get_dashboard: GetDashboard,
 }
@@ -181,6 +184,7 @@ pub fn capital_routes(use_cases: CapitalUseCases) -> ApiRouter {
             &[E::CATEGORY_NOT_FOUND, E::UNAVAILABLE],
         )
         .merge(transaction_routes())
+        .merge(transfer_routes())
         .route(
             routes!(get_month),
             read(),

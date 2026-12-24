@@ -8,6 +8,7 @@
 mod category;
 mod dashboard;
 mod transaction;
+mod transfer;
 
 use std::cmp::Reverse;
 use std::collections::BTreeSet;
@@ -22,9 +23,10 @@ use time::{Date, OffsetDateTime};
 
 use crate::application::{
     ArchiveAccount, ArchiveCategory, ArchiveInvestment, CreateAccount, CreateCategory,
-    CreateInvestment, DeleteMovement, DeleteTransaction, EditTransaction, GetDashboard, GetMonth,
-    ListAccounts, ListCategories, ListInvestments, ListMovements, ListTransactions, RecordMovement,
-    RecordSnapshots, RecordTransaction, RenameCategory, UpdateAccount, UpdateInvestment,
+    CreateInvestment, DeleteMovement, DeleteTransaction, DeleteTransfer, EditTransaction,
+    GetDashboard, GetMonth, ListAccounts, ListCategories, ListInvestments, ListMovements,
+    ListTransactions, ListTransfers, RecordMovement, RecordSnapshots, RecordTransaction,
+    RecordTransfer, RenameCategory, UpdateAccount, UpdateInvestment,
 };
 use crate::domain::account::{Account, AccountChange, AccountId, NewAccount};
 use crate::domain::amount::Value;
@@ -46,10 +48,29 @@ pub use dashboard::{
     FAKE_MARKET_SOURCE, FakeDashboardStore, FakeDayCloses, FakeExchangeRates, FakeMarketPrices,
 };
 pub use transaction::{FakePersonZone, FakeTransactionStore};
+pub use transfer::FakeTransferStore;
 
 // A test that panics while it holds a lock leaves the data as it was, which is all a fake needs.
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// The person's active accounts, those a write may lock.
+fn active_of(accounts: &[AccountRow], user: UserId) -> Vec<Account> {
+    let active = accounts.iter().filter(|row| row.is_active_of(user));
+    active.map(|row| row.account.clone()).collect()
+}
+
+/// Keeps the accounts as a write leaves them.
+fn keep<'a>(accounts: &mut [AccountRow], after: impl IntoIterator<Item = &'a Account>) {
+    for changed in after {
+        for row in accounts
+            .iter_mut()
+            .filter(|row| row.account.id == changed.id)
+        {
+            row.account = changed.clone();
+        }
+    }
 }
 
 /// What a fake's outage gives as the source of its error.
@@ -523,6 +544,7 @@ pub struct Fakes {
     pub accounts: Arc<FakeAccountStore>,
     pub categories: Arc<FakeCategoryStore>,
     pub transactions: Arc<FakeTransactionStore>,
+    pub transfers: Arc<FakeTransferStore>,
     pub zones: Arc<FakePersonZone>,
     pub investments: Arc<FakeInvestmentStore>,
     pub catalog: Arc<FakeInstrumentCatalog>,
@@ -539,6 +561,7 @@ impl Default for Fakes {
         let categories = Arc::<FakeCategoryStore>::default();
         let transactions = FakeTransactionStore::over(accounts.clone(), categories.clone());
         let transactions = Arc::new(transactions);
+        let transfers = Arc::new(FakeTransferStore::over(accounts.clone()));
         let investments = Arc::<FakeInvestmentStore>::default();
         let snapshots = FakeSnapshotStore::over(accounts.clone(), investments.clone());
         let snapshots = Arc::new(snapshots);
@@ -553,6 +576,7 @@ impl Default for Fakes {
             accounts,
             categories,
             transactions,
+            transfers,
             zones: Arc::default(),
             investments,
             catalog: Arc::default(),
@@ -693,6 +717,26 @@ impl Fakes {
         DeleteTransaction {
             transactions: self.transactions.clone(),
             clock: self.clock.clone(),
+        }
+    }
+
+    pub fn record_transfer(&self) -> RecordTransfer {
+        RecordTransfer {
+            transfers: self.transfers.clone(),
+            clock: self.clock.clone(),
+        }
+    }
+
+    pub fn delete_transfer(&self) -> DeleteTransfer {
+        DeleteTransfer {
+            transfers: self.transfers.clone(),
+            clock: self.clock.clone(),
+        }
+    }
+
+    pub fn list_transfers(&self) -> ListTransfers {
+        ListTransfers {
+            transfers: self.transfers.clone(),
         }
     }
 

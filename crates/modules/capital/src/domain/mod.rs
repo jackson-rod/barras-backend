@@ -34,4 +34,5 @@ pub mod quantity;
 pub mod record_key;
 pub mod transaction;
 pub mod transaction_kind;
+pub mod transfer;
 pub mod valuation;

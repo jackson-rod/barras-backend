@@ -1,10 +1,12 @@
 //! What a move of money makes of the balances of the accounts it touches, and what a transaction
 //! recorded, edited or deleted moves (BAR-43 spec §3.3; BAR-44 plan R3; BAR-114 plan R1; ADR-0055).
 
+use barras_kernel::Currency;
 use rust_decimal::Decimal;
 use time::OffsetDateTime;
 
 use crate::domain::account::{Account, AccountId};
+use crate::domain::amount::Amount;
 use crate::domain::errors::CapitalError;
 use crate::domain::transaction::TransactionDetails;
 use crate::domain::transaction_kind::TransactionKind;
@@ -89,17 +91,37 @@ fn signed(details: &TransactionDetails) -> Decimal {
     }
 }
 
+/// The amount in the second currency of money that moves from `one` currency to `other`: what the
+/// person wrote between two, and `None` within one, where what arrives is what left and the request
+/// says it once (BAR-114 plan R3).
+pub fn converted(
+    one: Currency,
+    other: Currency,
+    written: Option<Amount>,
+) -> Result<Option<Amount>, CapitalError> {
+    if written.is_some() == (one != other) {
+        Ok(written)
+    } else {
+        Err(CapitalError::ConvertedAmountNotValid)
+    }
+}
+
+/// The account `id` of `locked`; one that is missing is another person's, archived or none.
+pub fn among(locked: &[Account], id: AccountId) -> Result<&Account, CapitalError> {
+    let account = locked.iter().find(|account| account.id == id);
+    account.ok_or(CapitalError::AccountNotFound)
+}
+
 /// The account `id` after `postings` at `at`, decided on `locked`, the active accounts of the person
-/// among those the write names: one that is missing is another person's, archived or none. Its
-/// balance moves by the sum of the postings to it, so a write is refused only by where it ends.
+/// among those the write names. Its balance moves by the sum of the postings to it, so a write is
+/// refused only by where it ends.
 pub fn apply(
     postings: &[Posting],
     id: AccountId,
     locked: &[Account],
     at: OffsetDateTime,
 ) -> Result<Account, CapitalError> {
-    let account = locked.iter().find(|account| account.id == id);
-    let account = account.ok_or(CapitalError::AccountNotFound)?;
+    let account = among(locked, id)?;
     let to_it = postings.iter().filter(|posting| posting.account == id);
     let net = to_it.map(|posting| posting.net).sum();
     account.clone().posted(net, at)
@@ -123,17 +145,19 @@ pub fn decide(
 mod tests {
     use std::collections::BTreeMap;
 
-    use barras_kernel::{AppError, Currency};
+    use barras_kernel::AppError;
     use time::Duration;
 
     use super::*;
     use crate::domain::account::NewAccount;
     use crate::domain::account_kind::AccountKind;
-    use crate::domain::amount::Amount;
     use crate::domain::balance::Balance;
     use crate::domain::category_choice::{CategoryChoice, DefaultCategory};
     use crate::domain::name::Name;
     use crate::domain::transaction_kind::TransactionKind::{Expense, Income};
+    use crate::domain::transfer::{
+        self, MovedMoney, NewTransfer, TransferAccounts, TransferId, TransferSides,
+    };
 
     const AT: OffsetDateTime = OffsetDateTime::UNIX_EPOCH;
     const MOST: &str = "999999999999999999.99";
@@ -379,6 +403,18 @@ mod tests {
         );
     }
 
+    #[test]
+    fn a_second_amount_is_written_between_two_currencies_and_only_then() {
+        let written = Amount::new(Decimal::TWO).ok();
+        let (cop, usd) = (Currency::COP, Currency::USD);
+        assert_eq!(converted(cop, usd, written).unwrap(), written);
+        assert_eq!(converted(cop, cop, None).unwrap(), None);
+        for (other, written) in [(usd, None), (cop, written)] {
+            let refused = converted(cop, other, written).unwrap_err();
+            assert_eq!(refused.code(), CapitalError::CONVERTED_AMOUNT_NOT_VALID);
+        }
+    }
+
     /// Numbers that look random and are the same on every run (SplitMix64), so that a failure
     /// comes back under its seed.
     struct Numbers(u64);
@@ -393,12 +429,13 @@ mod tests {
         }
     }
 
-    /// The accounts and the transactions a run of writes has left, kept by the decision.
+    /// The accounts, the transactions and the transfers a run of writes has left, kept by the decision.
     struct Book {
         accounts: Vec<Account>,
         /// What each account opened with, set apart from the decision's own figure.
         openings: BTreeMap<AccountId, Decimal>,
         transactions: Vec<TransactionDetails>,
+        transfers: Vec<MovedMoney>,
     }
 
     impl Book {
@@ -424,6 +461,7 @@ mod tests {
                     .collect(),
                 accounts,
                 transactions: Vec::new(),
+                transfers: Vec::new(),
             }
         }
 
@@ -434,11 +472,29 @@ mod tests {
             details(account, kind, &amount.to_string())
         }
 
-        /// Decides `write` on every account, and keeps what it leaves; whether it was taken.
-        fn take(&mut self, write: LedgerWrite<'_>) -> bool {
-            match decide(write, &self.accounts, AT) {
-                Ok(posting) => {
-                    for changed in std::iter::once(posting.account).chain(posting.left) {
+        /// Between two accounts whose currencies differ but for the first and the fourth, and the
+        /// second and the fifth.
+        fn random_transfer(&self, numbers: &mut Numbers) -> NewTransfer {
+            let from = numbers.below(5) as usize;
+            let to = (from + 1 + numbers.below(4) as usize) % 5;
+            let (from, to) = (&self.accounts[from], &self.accounts[to]);
+            let mut amount =
+                || Amount::new(Decimal::new(1 + numbers.below(50_000) as i64, 2)).unwrap();
+            NewTransfer {
+                accounts: TransferAccounts::new(from.id, to.id).unwrap(),
+                sent: amount(),
+                received: (from.currency != to.currency).then(amount),
+                occurred_at: AT,
+                note: None,
+            }
+        }
+
+        /// Keeps the accounts a write leaves, or nothing when a bound refused it; whether it was
+        /// taken.
+        fn keep(&mut self, after: Result<Vec<Account>, CapitalError>) -> bool {
+            match after {
+                Ok(after) => {
+                    for changed in after {
                         let kept = self.accounts.iter_mut().find(|kept| kept.id == changed.id);
                         *kept.unwrap() = changed;
                     }
@@ -451,8 +507,36 @@ mod tests {
             }
         }
 
-        /// One random write: whether it was taken.
-        fn step(&mut self, numbers: &mut Numbers) -> bool {
+        /// Decides `write` on every account; whether it was taken.
+        fn take(&mut self, write: LedgerWrite<'_>) -> bool {
+            let after = decide(write, &self.accounts, AT);
+            self.keep(
+                after.map(|posted| std::iter::once(posted.account).chain(posted.left).collect()),
+            )
+        }
+
+        /// One random write of a transfer: whether it was taken.
+        fn step_transfers(&mut self, numbers: &mut Numbers) -> bool {
+            let both = |sides: TransferSides| vec![sides.from, sides.to];
+            let held = self.transfers.len() as u64;
+            if held > 0 && numbers.below(3) == 0 {
+                let index = numbers.below(held) as usize;
+                let undone = transfer::undo(self.transfers[index], &self.accounts, AT);
+                let taken = self.keep(undone.map(both));
+                if taken {
+                    self.transfers.remove(index);
+                }
+                return taken;
+            }
+            let new = self.random_transfer(numbers);
+            let done = transfer::record(TransferId::generate(), new, &self.accounts, AT);
+            let money = done.as_ref().ok().map(|done| done.transfer.money);
+            self.transfers.extend(money);
+            self.keep(done.map(|done| both(done.sides)))
+        }
+
+        /// One random write of a transaction: whether it was taken.
+        fn step_transactions(&mut self, numbers: &mut Numbers) -> bool {
             let new = self.random(numbers);
             let held = self.transactions.len() as u64;
             match numbers.below(4) {
@@ -499,6 +583,14 @@ mod tests {
                         }
                     }
                 }
+                for money in &self.transfers {
+                    if money.accounts.from() == account.id {
+                        expected -= money.sent.amount();
+                    }
+                    if money.accounts.to() == account.id {
+                        expected += money.received.amount();
+                    }
+                }
                 assert_eq!(account.balance.amount(), expected, "seed {seed}");
                 if let Some(opening) = account.opening_balance {
                     assert_eq!(opening.amount(), self.openings[&account.id], "seed {seed}");
@@ -508,13 +600,17 @@ mod tests {
     }
 
     #[test]
-    fn after_any_writes_each_balance_is_its_opening_one_and_its_transactions() {
+    fn after_any_writes_each_balance_is_its_opening_one_and_all_that_moved_it() {
         let mut refused = 0;
         for seed in 0..50 {
             let mut numbers = Numbers(seed);
             let mut book = Book::new(&mut numbers);
             for _ in 0..200 {
-                if !book.step(&mut numbers) {
+                let taken = match numbers.below(3) {
+                    0 => book.step_transfers(&mut numbers),
+                    _ => book.step_transactions(&mut numbers),
+                };
+                if !taken {
                     refused += 1;
                 }
                 book.assert_adds_up(seed);

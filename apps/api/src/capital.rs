@@ -9,17 +9,18 @@ use std::fmt;
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use barras_adapter_http::{CapitalUseCases, TransactionUseCases};
+use barras_adapter_http::{CapitalUseCases, TransactionUseCases, TransferUseCases};
 use barras_adapter_postgres::{
     CapitalAccountRepository, CapitalCashFlowRepository, CapitalCategoryRepository,
-    CapitalDashboardRepository, CapitalInvestmentRepository, CapitalTransactionRepository, Pools,
-    RateRepository, SettingsRepository,
+    CapitalDashboardRepository, CapitalInvestmentRepository, CapitalTransactionRepository,
+    CapitalTransferRepository, Pools, RateRepository, SettingsRepository,
 };
 use barras_capital::application::{
     ArchiveAccount, ArchiveCategory, ArchiveInvestment, CreateAccount, CreateCategory,
-    CreateInvestment, DeleteMovement, DeleteTransaction, EditTransaction, GetDashboard, GetMonth,
-    ListAccounts, ListCategories, ListInvestments, ListMovements, ListTransactions, RecordMovement,
-    RecordTransaction, RenameCategory, UpdateAccount, UpdateInvestment,
+    CreateInvestment, DeleteMovement, DeleteTransaction, DeleteTransfer, EditTransaction,
+    GetDashboard, GetMonth, ListAccounts, ListCategories, ListInvestments, ListMovements,
+    ListTransactions, ListTransfers, RecordMovement, RecordTransaction, RecordTransfer,
+    RenameCategory, UpdateAccount, UpdateInvestment,
 };
 use barras_capital::domain::account::{Account, AccountChange, AccountId, NewAccount};
 use barras_capital::domain::cash_flow::{CategorySum, DaysInZone};
@@ -38,10 +39,14 @@ use barras_capital::domain::periods::Periods;
 use barras_capital::domain::transaction::{
     Transaction, TransactionDetails, TransactionFilter, TransactionId, TransactionKey,
 };
+use barras_capital::domain::transfer::{
+    NewTransfer, Transfer, TransferId, TransferKey, TransferSides, Transferred,
+};
 use barras_capital::domain::valuation::InstrumentPrice;
 use barras_capital::ports::{
     AccountStore, CashFlowStore, CategoryStore, DashboardStore, ExchangeRates, InstrumentCatalog,
     InvestmentStore, MarketPrices, PersonZone, Recorded, TransactionRecorded, TransactionStore,
+    TransferStore,
 };
 use barras_indicators::application::GetRatesInForce;
 use barras_kernel::{Clock, InstrumentId, Page, PageLimit, SystemClock, TimeZone, UserId};
@@ -59,6 +64,7 @@ pub struct CapitalPorts {
     accounts: Arc<dyn AccountStore>,
     categories: Arc<dyn CategoryStore>,
     transactions: Arc<dyn TransactionStore>,
+    transfers: Arc<dyn TransferStore>,
     flows: Arc<dyn CashFlowStore>,
     zones: Arc<dyn PersonZone>,
     investments: Arc<dyn InvestmentStore>,
@@ -80,6 +86,7 @@ impl CapitalPorts {
             accounts: Arc::new(CapitalAccountRepository::new(pools)),
             categories: Arc::new(CapitalCategoryRepository::new(pools)),
             transactions: Arc::new(CapitalTransactionRepository::new(pools)),
+            transfers: Arc::new(CapitalTransferRepository::new(pools)),
             flows: Arc::new(CapitalCashFlowRepository::new(pools)),
             zones: Arc::new(ZoneInSettings(GetSettings {
                 settings: Arc::new(SettingsRepository::new(pools)),
@@ -103,6 +110,7 @@ impl CapitalPorts {
             accounts: Arc::new(Unwired),
             categories: Arc::new(Unwired),
             transactions: Arc::new(Unwired),
+            transfers: Arc::new(Unwired),
             flows: Arc::new(Unwired),
             zones: Arc::new(Unwired),
             investments: Arc::new(Unwired),
@@ -162,6 +170,19 @@ impl CapitalPorts {
                 },
                 delete: DeleteTransaction {
                     transactions: self.transactions,
+                    clock: Arc::clone(&self.clock),
+                },
+            },
+            transfers: TransferUseCases {
+                list: ListTransfers {
+                    transfers: Arc::clone(&self.transfers),
+                },
+                record: RecordTransfer {
+                    transfers: Arc::clone(&self.transfers),
+                    clock: Arc::clone(&self.clock),
+                },
+                delete: DeleteTransfer {
+                    transfers: self.transfers,
                     clock: Arc::clone(&self.clock),
                 },
             },
@@ -334,6 +355,38 @@ impl TransactionStore for Unwired {
         _limit: PageLimit,
         _after: Option<TransactionKey>,
     ) -> Result<Page<Transaction>, CapitalError> {
+        Err(unavailable())
+    }
+}
+
+#[async_trait]
+impl TransferStore for Unwired {
+    async fn record(
+        &self,
+        _user: UserId,
+        _id: TransferId,
+        _new: NewTransfer,
+        _at: OffsetDateTime,
+    ) -> Result<Transferred, CapitalError> {
+        Err(unavailable())
+    }
+
+    async fn delete(
+        &self,
+        _user: UserId,
+        _id: TransferId,
+        _at: OffsetDateTime,
+    ) -> Result<TransferSides, CapitalError> {
+        Err(unavailable())
+    }
+
+    async fn list(
+        &self,
+        _user: UserId,
+        _account: Option<AccountId>,
+        _limit: PageLimit,
+        _after: Option<TransferKey>,
+    ) -> Result<Page<Transfer>, CapitalError> {
         Err(unavailable())
     }
 }

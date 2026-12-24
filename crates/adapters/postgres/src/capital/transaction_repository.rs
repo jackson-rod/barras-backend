@@ -25,12 +25,12 @@ use barras_capital::ports::{TransactionRecorded, TransactionStore};
 use barras_kernel::fixed_code::{self, FixedCode};
 use barras_kernel::{Currency, Page, PageLimit, UserId};
 use rust_decimal::Decimal;
-use sqlx::{PgConnection, PgPool, Postgres};
+use sqlx::{PgConnection, PgPool};
 use time::OffsetDateTime;
 use uuid::Uuid;
 
 use super::account_repository::{locked_accounts, store_account};
-use super::{StoreError, database};
+use super::{StoreError, database, holding_person};
 use crate::Pools;
 
 /// The table the repository holds, as its unreadable rows name it.
@@ -47,23 +47,6 @@ impl CapitalTransactionRepository {
         Self {
             pool: pools.primary().clone(),
         }
-    }
-
-    /// The step of a write, which holds the person before anything else. The purge holds them
-    /// first too, then reaches their accounts and their transactions: it passes over a person held
-    /// here, and one it holds makes the write wait with nothing the purge needs. Whom the purge
-    /// took meanwhile is no error of its own, since the write then finds neither the account nor
-    /// the transaction.
-    async fn begin(&self, user: UserId) -> Result<sqlx::Transaction<'_, Postgres>, CapitalError> {
-        let mut step = self.pool.begin().await.map_err(database)?;
-        sqlx::query!(
-            "SELECT id FROM barras.users WHERE id = $1 FOR KEY SHARE",
-            user.as_uuid(),
-        )
-        .fetch_optional(&mut *step)
-        .await
-        .map_err(database)?;
-        Ok(step)
     }
 
     /// Refuses a filter that names an account or a category that was never the person's: another
@@ -107,7 +90,7 @@ impl TransactionStore for CapitalTransactionRepository {
         details: TransactionDetails,
         at: OffsetDateTime,
     ) -> Result<TransactionRecorded, CapitalError> {
-        let mut step = self.begin(user).await?;
+        let mut step = holding_person(&self.pool, user).await?;
         check_limit(&mut step, user).await?;
         let write = LedgerWrite::Record(&details);
         // Whatever refuses the write returns early, and the dropped step has written nothing.
@@ -145,7 +128,7 @@ impl TransactionStore for CapitalTransactionRepository {
         details: TransactionDetails,
         at: OffsetDateTime,
     ) -> Result<TransactionRecorded, CapitalError> {
-        let mut step = self.begin(user).await?;
+        let mut step = holding_person(&self.pool, user).await?;
         let before = locked_transaction(&mut step, user, id).await?;
         let write = LedgerWrite::Edit {
             before: &before,
@@ -186,7 +169,7 @@ impl TransactionStore for CapitalTransactionRepository {
         id: TransactionId,
         at: OffsetDateTime,
     ) -> Result<Account, CapitalError> {
-        let mut step = self.begin(user).await?;
+        let mut step = holding_person(&self.pool, user).await?;
         let before = locked_transaction(&mut step, user, id).await?;
         let accounts = post(&mut step, user, LedgerWrite::Delete(&before), None, at).await?;
         sqlx::query!(

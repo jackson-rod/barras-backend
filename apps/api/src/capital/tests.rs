@@ -1,9 +1,9 @@
 use barras_capital::application::{
     ArchiveAccountInput, ArchiveCategoryInput, ArchiveInvestmentInput, CreateAccountInput,
     CreateCategoryInput, CreateInvestmentInput, DeleteMovementInput, DeleteTransactionInput,
-    EditTransactionInput, GetMonthInput, ListMovementsInput, ListTransactionsInput,
-    RecordMovementInput, RecordTransactionInput, RenameCategoryInput, UpdateAccountInput,
-    UpdateInvestmentInput,
+    DeleteTransferInput, EditTransactionInput, GetMonthInput, ListMovementsInput,
+    ListTransactionsInput, ListTransfersInput, RecordMovementInput, RecordTransactionInput,
+    RecordTransferInput, RenameCategoryInput, UpdateAccountInput, UpdateInvestmentInput,
 };
 use barras_capital::domain::account_kind::AccountKind;
 use barras_capital::domain::amount::Amount;
@@ -14,6 +14,7 @@ use barras_capital::domain::movement::{MovementFigures, NewMovement};
 use barras_capital::domain::movement_kind::MovementKind;
 use barras_capital::domain::quantity::UnitPrice;
 use barras_capital::domain::transaction_kind::TransactionKind;
+use barras_capital::domain::transfer::TransferAccounts;
 use barras_kernel::fixed_code::{self, FixedCode};
 use barras_kernel::{
     AppError, Currency, Entitlements, ExpenseCategory, Institution, Money, Month, PageLimit,
@@ -162,6 +163,33 @@ async fn an_offline_month_answers_unavailable_from_its_store_and_as_a_whole() {
         entitlements: Entitlements::lite(),
     };
     assert_unavailable(ports.use_cases().get_month.execute(input).await);
+}
+
+#[tokio::test]
+async fn every_offline_use_case_of_transfers_answers_unavailable() {
+    let use_cases = CapitalPorts::offline().use_cases().transfers;
+    let user = UserId::generate();
+
+    let list = ListTransfersInput {
+        user,
+        account: None,
+        limit: PageLimit::DEFAULT,
+        after: None,
+    };
+    assert_unavailable(use_cases.list.execute(list).await);
+    let accounts = TransferAccounts::new(AccountId::generate(), AccountId::generate());
+    let transfer = NewTransfer {
+        accounts: accounts.unwrap(),
+        sent: Amount::new(Money::parse_amount("1").unwrap()).unwrap(),
+        received: None,
+        occurred_at: OffsetDateTime::now_utc() - time::Duration::HOUR,
+        note: None,
+    };
+    let record = RecordTransferInput { user, transfer };
+    assert_unavailable(use_cases.record.execute(record).await);
+    let id = TransferId::generate();
+    let delete = DeleteTransferInput { user, id };
+    assert_unavailable(use_cases.delete.execute(delete).await);
 }
 
 #[tokio::test]

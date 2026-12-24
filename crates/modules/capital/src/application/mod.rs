@@ -9,6 +9,7 @@ mod create_category;
 mod create_investment;
 mod delete_movement;
 mod delete_transaction;
+mod delete_transfer;
 mod edit_transaction;
 mod get_dashboard;
 mod get_month;
@@ -17,9 +18,11 @@ mod list_categories;
 mod list_investments;
 mod list_movements;
 mod list_transactions;
+mod list_transfers;
 mod record_movement;
 mod record_snapshots;
 mod record_transaction;
+mod record_transfer;
 mod rename_category;
 mod services;
 mod update_account;
@@ -33,6 +36,7 @@ pub use create_category::{CreateCategory, CreateCategoryInput};
 pub use create_investment::{CreateInvestment, CreateInvestmentInput};
 pub use delete_movement::{DeleteMovement, DeleteMovementInput};
 pub use delete_transaction::{DeleteTransaction, DeleteTransactionInput};
+pub use delete_transfer::{DeleteTransfer, DeleteTransferInput};
 pub use edit_transaction::{EditTransaction, EditTransactionInput};
 pub use get_dashboard::GetDashboard;
 pub use get_month::{GetMonth, GetMonthInput};
@@ -41,9 +45,11 @@ pub use list_categories::{ListCategories, ListCategoriesOutput};
 pub use list_investments::{ListInvestments, ListInvestmentsOutput};
 pub use list_movements::{ListMovements, ListMovementsInput};
 pub use list_transactions::{ListTransactions, ListTransactionsInput};
+pub use list_transfers::{ListTransfers, ListTransfersInput};
 pub use record_movement::{RecordMovement, RecordMovementInput};
 pub use record_snapshots::{RecordSnapshots, RecordedSnapshots};
 pub use record_transaction::{RecordTransaction, RecordTransactionInput};
+pub use record_transfer::{RecordTransfer, RecordTransferInput};
 pub use rename_category::{RenameCategory, RenameCategoryInput};
 pub use update_account::{UpdateAccount, UpdateAccountInput};
 pub use update_investment::{UpdateInvestment, UpdateInvestmentInput};
@@ -59,7 +65,7 @@ pub(crate) mod tests {
     use crate::application::{
         ArchiveAccountInput, ArchiveCategoryInput, ArchiveInvestmentInput, CreateAccountInput,
         CreateCategoryInput, CreateInvestmentInput, ListMovementsInput, ListTransactionsInput,
-        RecordMovementInput, RecordTransactionInput,
+        ListTransfersInput, RecordMovementInput, RecordTransactionInput, RecordTransferInput,
     };
     use crate::domain::account::{Account, AccountId};
     use crate::domain::account_kind::AccountKind;
@@ -76,6 +82,7 @@ pub(crate) mod tests {
     use crate::domain::quantity::{HeldQuantity, Quantity, UnitPrice};
     use crate::domain::transaction::{Transaction, TransactionDetails, TransactionId};
     use crate::domain::transaction_kind::TransactionKind;
+    use crate::domain::transfer::{NewTransfer, Transfer, TransferAccounts, Transferred};
     use crate::ports::{Recorded, TransactionRecorded};
     use crate::testing::Fakes;
 
@@ -208,6 +215,43 @@ pub(crate) mod tests {
 
     pub(crate) async fn transactions_of(fakes: &Fakes, user: UserId) -> Vec<Transaction> {
         let page = fakes.list_transactions().execute(listing(user)).await;
+        page.unwrap().items
+    }
+
+    /// `cents` moved from one account to another, both in one currency.
+    pub(crate) fn transfer(
+        from: AccountId,
+        to: AccountId,
+        cents: i64,
+        occurred_at: OffsetDateTime,
+    ) -> NewTransfer {
+        NewTransfer {
+            accounts: TransferAccounts::new(from, to).unwrap(),
+            sent: Amount::new(Decimal::new(cents, 2)).unwrap(),
+            received: None,
+            occurred_at,
+            note: None,
+        }
+    }
+
+    pub(crate) async fn transferred(
+        fakes: &Fakes,
+        user: UserId,
+        transfer: NewTransfer,
+    ) -> Transferred {
+        let input = RecordTransferInput { user, transfer };
+        fakes.record_transfer().execute(input).await.unwrap()
+    }
+
+    /// The first page of the person's transfers.
+    pub(crate) async fn transfers_of(fakes: &Fakes, user: UserId) -> Vec<Transfer> {
+        let input = ListTransfersInput {
+            user,
+            account: None,
+            limit: PageLimit::DEFAULT,
+            after: None,
+        };
+        let page = fakes.list_transfers().execute(input).await;
         page.unwrap().items
     }
 

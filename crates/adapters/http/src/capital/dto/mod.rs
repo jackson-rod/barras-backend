@@ -23,9 +23,12 @@ mod new_account;
 mod new_category;
 mod new_investment;
 mod new_movement;
+mod new_transfer;
 mod transaction;
 mod transaction_details;
 mod transaction_page;
+mod transfer;
+mod transfer_page;
 
 use barras_capital::domain::amount::Amount;
 use barras_capital::domain::balance::Balance;
@@ -49,9 +52,12 @@ pub(super) use new_account::NewAccount;
 pub(super) use new_category::NewCategory;
 pub(super) use new_investment::NewInvestment;
 pub(super) use new_movement::NewMovement;
+pub(super) use new_transfer::NewTransfer;
 pub(super) use transaction::{TransactionRecorded, Transactions};
 pub(super) use transaction_details::TransactionDetails;
 pub(super) use transaction_page::TransactionPage;
+pub(super) use transfer::{TransferDeleted, TransferRecorded, Transfers};
+pub(super) use transfer_page::TransferPage;
 
 use crate::extract::IS_NOT_VALID;
 use crate::refusals::Refusals;

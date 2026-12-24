@@ -86,6 +86,16 @@ pub enum CapitalError {
     /// A date after the server's clock, past what is forgiven, or before 1900.
     #[error("a transaction's date is neither in the future nor before 1900")]
     TransactionDateNotValid,
+    /// The person has no transfer with that id.
+    #[error("the transfer was not found")]
+    TransferNotFound,
+    /// The person keeps `TRANSFER_LIMIT` transfers already.
+    #[error("the person keeps the most transfers allowed")]
+    TransferLimitReached,
+    /// Money that moves between two currencies came without the amount in the second, or money that
+    /// moves within one came with it.
+    #[error("the amount in the other currency goes with two currencies alone")]
+    ConvertedAmountNotValid,
     /// The person's plan does not include the month asked for.
     #[error("the user's plan does not include this month")]
     PlanRequired,
@@ -117,6 +127,9 @@ impl CapitalError {
     pub const CATEGORY_NAME_TAKEN: &'static str = "CATEGORY_NAME_TAKEN";
     pub const TRANSACTION_NOT_FOUND: &'static str = "TRANSACTION_NOT_FOUND";
     pub const TRANSACTION_LIMIT_REACHED: &'static str = "TRANSACTION_LIMIT_REACHED";
+    pub const TRANSFER_NOT_FOUND: &'static str = "TRANSFER_NOT_FOUND";
+    pub const TRANSFER_LIMIT_REACHED: &'static str = "TRANSFER_LIMIT_REACHED";
+    pub const CONVERTED_AMOUNT_NOT_VALID: &'static str = "CONVERTED_AMOUNT_NOT_VALID";
     pub const TRANSACTION_DATE_NOT_VALID: &'static str = "TRANSACTION_DATE_NOT_VALID";
     pub const PLAN_REQUIRED: &'static str = "PLAN_REQUIRED";
     pub const UNAVAILABLE: &'static str = "CAPITAL_UNAVAILABLE";
@@ -155,6 +168,9 @@ impl AppError for CapitalError {
             Self::TransactionNotFound => Self::TRANSACTION_NOT_FOUND,
             Self::TransactionLimitReached => Self::TRANSACTION_LIMIT_REACHED,
             Self::TransactionDateNotValid => Self::TRANSACTION_DATE_NOT_VALID,
+            Self::TransferNotFound => Self::TRANSFER_NOT_FOUND,
+            Self::TransferLimitReached => Self::TRANSFER_LIMIT_REACHED,
+            Self::ConvertedAmountNotValid => Self::CONVERTED_AMOUNT_NOT_VALID,
             Self::PlanRequired => Self::PLAN_REQUIRED,
             Self::Unavailable(_) => Self::UNAVAILABLE,
         }
@@ -166,7 +182,8 @@ impl AppError for CapitalError {
             | Self::InvestmentNotFound
             | Self::MovementNotFound
             | Self::CategoryNotFound
-            | Self::TransactionNotFound => ErrorKind::NotFound,
+            | Self::TransactionNotFound
+            | Self::TransferNotFound => ErrorKind::NotFound,
             Self::AccountLimitReached
             | Self::AccountNotEmpty
             | Self::BalanceOutOfRange
@@ -177,13 +194,15 @@ impl AppError for CapitalError {
             | Self::HoldingOutOfRange
             | Self::CategoryLimitReached
             | Self::CategoryNameTaken
-            | Self::TransactionLimitReached => ErrorKind::Conflict,
+            | Self::TransactionLimitReached
+            | Self::TransferLimitReached => ErrorKind::Conflict,
             Self::BalanceNotAllowed
             | Self::InstitutionNotAllowed
             | Self::InstrumentNotLinkable
             | Self::MovementKindNotAllowed
             | Self::MovementDateNotValid
-            | Self::TransactionDateNotValid => ErrorKind::Validation,
+            | Self::TransactionDateNotValid
+            | Self::ConvertedAmountNotValid => ErrorKind::Validation,
             Self::PlanRequired => ErrorKind::Forbidden,
             Self::Unavailable(_) => ErrorKind::Unavailable,
         }
@@ -194,7 +213,7 @@ impl AppError for CapitalError {
 mod tests {
     use super::*;
 
-    fn every_error() -> [(CapitalError, &'static str, ErrorKind); 24] {
+    fn every_error() -> [(CapitalError, &'static str, ErrorKind); 27] {
         [
             (
                 CapitalError::PlanRequired,
@@ -309,6 +328,21 @@ mod tests {
             (
                 CapitalError::TransactionDateNotValid,
                 "TRANSACTION_DATE_NOT_VALID",
+                ErrorKind::Validation,
+            ),
+            (
+                CapitalError::TransferNotFound,
+                "TRANSFER_NOT_FOUND",
+                ErrorKind::NotFound,
+            ),
+            (
+                CapitalError::TransferLimitReached,
+                "TRANSFER_LIMIT_REACHED",
+                ErrorKind::Conflict,
+            ),
+            (
+                CapitalError::ConvertedAmountNotValid,
+                "CONVERTED_AMOUNT_NOT_VALID",
                 ErrorKind::Validation,
             ),
             (

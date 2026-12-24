@@ -14,7 +14,8 @@
 //! ([`OnboardingRepository`]); capital's accounts ([`CapitalAccountRepository`]), investments
 //! with their movements ([`CapitalInvestmentRepository`]), people's own categories
 //! ([`CapitalCategoryRepository`]), their income and expenses ([`CapitalTransactionRepository`]),
-//! what they add up to ([`CapitalCashFlowRepository`])
+//! what they add up to ([`CapitalCashFlowRepository`]), what they move between their accounts
+//! ([`CapitalTransferRepository`])
 //! and daily snapshots ([`CapitalSnapshotRepository`]); indicators' rates ([`RateRepository`]), official figures
 //! ([`ObservationRepository`]) and rates of the banks ([`BankRateRepository`]); markets' catalog
 //! of instruments ([`MarketsInstrumentRepository`]), latest quotes ([`MarketsQuoteRepository`]),
@@ -49,7 +50,7 @@ mod unavailable;
 pub use capital::{
     CapitalAccountRepository, CapitalCashFlowRepository, CapitalCategoryRepository,
     CapitalDashboardRepository, CapitalInvestmentRepository, CapitalSnapshotRepository,
-    CapitalTransactionRepository,
+    CapitalTransactionRepository, CapitalTransferRepository,
 };
 pub use database_url::{DatabaseUrl, UrlProblem};
 pub use guard::NotLocal;

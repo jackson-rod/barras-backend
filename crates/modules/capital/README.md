@@ -45,6 +45,9 @@ some months need one.
 | `POST /api/v1/transactions` | `capital:write` | `RecordTransaction` | `ACCOUNT_NOT_FOUND`, `BALANCE_OUT_OF_RANGE`, `CAPITAL_UNAVAILABLE`, `CATEGORY_NOT_FOUND`, `PERMISSION_DENIED`, `TOKEN_EXPIRED`, `TRANSACTION_DATE_NOT_VALID`, `TRANSACTION_LIMIT_REACHED`, `UNAUTHENTICATED`, `VALIDATION_FAILED` |
 | `PUT /api/v1/transactions/{id}` | `capital:write` | `EditTransaction` | `ACCOUNT_NOT_FOUND`, `BALANCE_OUT_OF_RANGE`, `CAPITAL_UNAVAILABLE`, `CATEGORY_NOT_FOUND`, `PERMISSION_DENIED`, `TOKEN_EXPIRED`, `TRANSACTION_DATE_NOT_VALID`, `TRANSACTION_NOT_FOUND`, `UNAUTHENTICATED`, `VALIDATION_FAILED` |
 | `DELETE /api/v1/transactions/{id}` | `capital:write` | `DeleteTransaction` | `ACCOUNT_NOT_FOUND`, `BALANCE_OUT_OF_RANGE`, `CAPITAL_UNAVAILABLE`, `PERMISSION_DENIED`, `TOKEN_EXPIRED`, `TRANSACTION_NOT_FOUND`, `UNAUTHENTICATED` |
+| `GET /api/v1/transfers` | `capital:read` | `ListTransfers` | `ACCOUNT_NOT_FOUND`, `CAPITAL_UNAVAILABLE`, `PERMISSION_DENIED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED`, `VALIDATION_FAILED` |
+| `POST /api/v1/transfers` | `capital:write` | `RecordTransfer` | `ACCOUNT_NOT_FOUND`, `BALANCE_OUT_OF_RANGE`, `CAPITAL_UNAVAILABLE`, `CONVERTED_AMOUNT_NOT_VALID`, `PERMISSION_DENIED`, `TOKEN_EXPIRED`, `TRANSACTION_DATE_NOT_VALID`, `TRANSFER_LIMIT_REACHED`, `UNAUTHENTICATED`, `VALIDATION_FAILED` |
+| `DELETE /api/v1/transfers/{id}` | `capital:write` | `DeleteTransfer` | `ACCOUNT_NOT_FOUND`, `BALANCE_OUT_OF_RANGE`, `CAPITAL_UNAVAILABLE`, `PERMISSION_DENIED`, `TOKEN_EXPIRED`, `TRANSFER_NOT_FOUND`, `UNAUTHENTICATED` |
 | `GET /api/v1/months` | `capital:read` | `GetMonth` | `CAPITAL_UNAVAILABLE`, `PERMISSION_DENIED`, `PLAN_REQUIRED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED`, `VALIDATION_FAILED` |
 | `GET /api/v1/investments` | `capital:read` | `ListInvestments` | `CAPITAL_UNAVAILABLE`, `PERMISSION_DENIED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED` |
 | `POST /api/v1/investments` | `capital:write` | `CreateInvestment` | `CAPITAL_UNAVAILABLE`, `INSTRUMENT_NOT_LINKABLE`, `INVESTMENT_LIMIT_REACHED`, `PERMISSION_DENIED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED`, `VALIDATION_FAILED` |
@@ -127,6 +130,14 @@ once and hands the time to the store.
 - `ListTransactions`: a page of the person's transactions, newest first, then by id, those of
   archived accounts included, by month, kind, category and account. The month is one of the
   person's time zone, asked for only then. Everyone may list them all.
+- `RecordTransfer`: money moved between two of the person's active accounts under a new id, neither
+  income nor expense, by the rules of a transaction's date, and answers it with both accounts after
+  it. Between two currencies the person writes what arrives too, and within one they do not:
+  otherwise `CONVERTED_AMOUNT_NOT_VALID`. The 100,001st answers `TRANSFER_LIMIT_REACHED` (BAR-114
+  plan R2, R3, R11).
+- `DeleteTransfer`: deletes a transfer for good, and answers both accounts without it; with either of
+  them archived it answers `ACCOUNT_NOT_FOUND`. A transfer is never edited (BAR-114 plan R4).
+- `ListTransfers`: a page of the person's transfers, as `ListTransactions` gives theirs, by account.
 - `GetMonth`: a month's income, expenses, what is left and the expenses by category, as `CashFlows`.
   The current month in the person's zone, the one before and those to come are everyone's; an older
   one needs the plan feature `FullHistory`, else `PLAN_REQUIRED`, judged before any money is read.
@@ -193,6 +204,8 @@ are out of reach with it.
 - `TransactionStore`: `record`, `edit` and `delete`, each in one transaction that holds the
   person, whom the purge holds first too, then locks the transaction's row, then the accounts by id, then the category, decides with `ledger::decide`, and
   stores the transaction and the balances; `list`, a page by keyset, after a `TransactionKey`.
+- `TransferStore`: `record`, `delete` and `list`, as `TransactionStore`'s, over the same locks,
+  deciding with `transfer::record` and `transfer::undo` (BAR-114 plan R8).
 - `CashFlowStore`: `sums`, one per category, currency and Bogotá day over a range of days in a time
   zone, in one query on the read pool; `day_in`, the day it is in a zone, which the database alone
   knows.
@@ -238,7 +251,7 @@ The fakes, in memory and able to fail, are in `src/testing.rs` and `src/testing/
 behind the `testing` feature: `FakeAccountStore`, `FakeCategoryStore` and `FakeInvestmentStore`,
 which keep every person's rows, archived ones included, and decide with the domain's functions as
 the adapter does; `FakeTransactionStore`, over the accounts and the categories, a `CashFlowStore`
-too; `FakePersonZone`, the zones a test sets; `FakeSnapshotStore`, over the accounts and the
+too; `FakeTransferStore`, over the accounts; `FakePersonZone`, the zones a test sets; `FakeSnapshotStore`, over the accounts and the
 investments, two people a batch; `FakeDashboardStore`, over what all of them hold; `FakeExchangeRates`, `FakeMarketPrices` and `FakeDayCloses`, the rates, the
 prices and the closes a test puts in; `FakeInstrumentCatalog`, the
 instruments a test lists and delists; the `Outage` of each; and
@@ -273,7 +286,11 @@ instruments a test lists and delists; the `Outage` of each; and
   it, below 0 when it takes away: a pure function of them and the locked accounts, and the one
   decision that moves a balance (ADR-0055). The account moves by the sum of its own, so a write is
   refused only by where it ends. `ledger::decide` says the postings of a transaction recorded, edited
-  or deleted, and applies them (BAR-44 plan R3; BAR-114 plan R1).
+  or deleted, and applies them (BAR-44 plan R3; BAR-114 plan R1). `ledger::converted` is the rule of
+  the amount in a second currency (BAR-114 plan R3).
+- `Transfer`: its id, `TransferId`, what it moved, `MovedMoney`, between two `TransferAccounts`,
+  never one, their currencies, its instant and its `Note`. `transfer::record` and `transfer::undo`
+  decide both accounts after it.
 - `CashFlows::of`: what came in and went out over a range of days, `DaysInZone`, in each currency
   with a rate today and on the day of every sum it shows. Each `CategorySum` converts and is rounded
   once, and every figure adds those parts, so they agree to the cent. A sum without a rate on its
@@ -322,7 +339,7 @@ instruments a test lists and delists; the `Outage` of each; and
   later than that, or before 1900 in Bogotá, answers `MOVEMENT_DATE_NOT_VALID` (BAR-24 plan R2). A
   transaction's date follows the same rule, with `TRANSACTION_DATE_NOT_VALID`.
 - `RecordKey`: an instant and an id, the order of the replay and of the lists, `MovementKey` for a
-  movement and `TransactionKey` for a transaction. `encode` writes it into the kernel's `Cursor` as
+  movement, `TransactionKey` for a transaction and `TransferKey` for a transfer. `encode` writes it into the kernel's `Cursor` as
   `<Unix microseconds>_<id>`, and `decode` refuses any other text, an instant before 1900 included
   (BAR-24 plan S8). `record_key::page_of` makes a page of the records read for it, with the cursor of
   the next when one more was read.
@@ -335,7 +352,8 @@ instruments a test lists and delists; the `Outage` of each; and
   `may_add_movement`, which refuses the next with `MOVEMENT_LIMIT_REACHED` (BAR-24 plan R3). For the
   own categories, `CATEGORY_LIMIT`, 30 active, `CATEGORY_TOTAL_LIMIT`, 200 with the archived ones,
   and `may_add_category`, with `CATEGORY_LIMIT_REACHED`. For the transactions, `TRANSACTION_LIMIT`,
-  100,000 a person, and `may_record_transaction`, with `TRANSACTION_LIMIT_REACHED`.
+  100,000 a person, and `may_record_transaction`, with `TRANSACTION_LIMIT_REACHED`; for the transfers,
+  the same with `TRANSFER_LIMIT`, `may_record_transfer` and `TRANSFER_LIMIT_REACHED`.
 - `Figure`: money that was computed, a sum, a conversion or a difference: at two places, at most 26
   digits before its point, below 0 when it is a change or when more is owed than held. Its `Debug` is hidden. One past that is
   `FigureTooLarge` (BAR-26 plan R1).

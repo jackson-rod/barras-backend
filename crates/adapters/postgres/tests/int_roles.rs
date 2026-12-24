@@ -190,6 +190,14 @@ impl Staged {
                   updated_at) \
                  SELECT uuidv7(), user_id, id, 'income', 1000, 'salary', now(), now(), now() \
                  FROM barras.accounts; \
+             INSERT INTO barras.accounts \
+                 (id, user_id, name, kind, currency, balance, created_at, updated_at) \
+                 VALUES (uuidv7(), '{ANA}', 'Billetera', 'cash', 'COP', 0, now(), now()); \
+             INSERT INTO barras.transfers \
+                 (id, user_id, from_account_id, to_account_id, sent, received, occurred_at, \
+                  created_at) \
+                 SELECT uuidv7(), one.user_id, one.id, other.id, 10, 10, now(), now() \
+                 FROM barras.accounts AS one JOIN barras.accounts AS other ON one.id < other.id; \
              INSERT INTO barras.account_deletions \
                  (id, user_id, address_digest, requested_at, due_at, warned_at) \
                  VALUES (uuidv7(), '{ANA}', sha256('ana'::bytea), now() - interval '40 days', \
@@ -237,6 +245,7 @@ async fn barras_ingest_neither_reads_nor_writes_what_no_job_needs_and_still_read
         "favorites",
         "categories",
         "transactions",
+        "transfers",
     ];
     for table in refused {
         let read = reading(&mut ingest, table).await;
@@ -328,6 +337,7 @@ async fn a_purge_as_barras_ingest_deletes_a_person_with_passkeys_and_refresh_tok
         "user_consents",
         "accounts",
         "transactions",
+        "transfers",
     ] {
         assert_eq!(staged.count(table), "0", "{table}");
     }
