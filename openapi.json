@@ -1981,6 +1981,17 @@
       "Movement": {
         "description": "A movement of an investment. Its kind says which figures it carries: `buy` and `sell` a\nquantity and a unit price, `price_update` a unit price, and any other an amount. The figures\nit does not carry are `null`.",
         "properties": {
+          "account": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/MovementAccount",
+                "description": "The account its money came out of, for a `buy` or a `deposit`, or went into, for a `sell` or a\n`withdrawal`; `null` when the person named none."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "amount": {
             "description": "The money moved, above zero, as a decimal string with two places.",
             "pattern": "^[0-9]{1,18}\\.[0-9]{2}$",
@@ -2024,6 +2035,26 @@
           "id",
           "kind",
           "occurredAt"
+        ],
+        "type": "object"
+      },
+      "MovementAccount": {
+        "description": "The account of a movement, and what the movement moved there.",
+        "properties": {
+          "amount": {
+            "description": "What it took from the account or brought to it, 0 or more, in the account's currency, as a\ndecimal string with two places.",
+            "pattern": "^[0-9]{1,18}\\.[0-9]{2}$",
+            "type": "string"
+          },
+          "id": {
+            "description": "The account, which may be archived since: `GET /api/v1/accounts` no longer holds it.",
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "amount"
         ],
         "type": "object"
       },
@@ -2090,9 +2121,43 @@
         ],
         "type": "object"
       },
-      "MovementRecorded": {
-        "description": "The movement recorded, as the list now gives it, and its investment with the figures that\nfollow.",
+      "MovementDeleted": {
+        "description": "What a deleted movement had moved, without it.",
         "properties": {
+          "account": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Account",
+                "description": "The account the movement had named, with its balance without it: 0 still for one archived\nsince, which `GET /api/v1/accounts` does not hold. `null` when it had named none."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "investment": {
+            "$ref": "#/components/schemas/Investment"
+          }
+        },
+        "required": [
+          "investment"
+        ],
+        "type": "object"
+      },
+      "MovementRecorded": {
+        "description": "The movement recorded, as the list now gives it, its investment with the figures that follow,\nand the account it names.",
+        "properties": {
+          "account": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Account",
+                "description": "The account, with its balance after the movement; `null` when it names none."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "investment": {
             "$ref": "#/components/schemas/Investment"
           },
@@ -2233,6 +2298,17 @@
         "additionalProperties": false,
         "description": "A movement to record. Its kind says which figures it carries, each of them required: `buy`\nand `sell` a quantity and a unit price, `price_update` a unit price, and any other an amount.\nA figure its kind does not carry is `null` or left out.",
         "properties": {
+          "account": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/NewMovementAccount",
+                "description": "The account the money comes out of, for a `buy` or a `deposit`, or goes into, for a `sell` or\na `withdrawal`: its balance moves with the investment. `null` or left out, no account moves.\nAny other kind takes none."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "amount": {
             "description": "The money moved, in the investment's currency: above zero, as a decimal string with at\nmost two places.",
             "pattern": "^[0-9]{1,18}(\\.[0-9]{1,2})?$",
@@ -2270,6 +2346,28 @@
         "required": [
           "kind",
           "occurredAt"
+        ],
+        "type": "object"
+      },
+      "NewMovementAccount": {
+        "additionalProperties": false,
+        "description": "The account whose money a movement moves.",
+        "properties": {
+          "amount": {
+            "description": "What moves there, in the account's currency: above zero, as a decimal string with at most two\nplaces. When the account is in another currency than the investment, and only then: `null`\nor left out within one, where what moves is what the movement is worth.",
+            "pattern": "^[0-9]{1,18}(\\.[0-9]{1,2})?$",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
         ],
         "type": "object"
       },
@@ -4971,6 +5069,52 @@
         ],
         "type": "object"
       },
+      "SuccessEnvelope_MovementDeleted": {
+        "description": "The body of every successful response. `success` is always true and `code` is always the\nHTTP status of the response.",
+        "properties": {
+          "code": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "data": {
+            "description": "What a deleted movement had moved, without it.",
+            "properties": {
+              "account": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/Account",
+                    "description": "The account the movement had named, with its balance without it: 0 still for one archived\nsince, which `GET /api/v1/accounts` does not hold. `null` when it had named none."
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "investment": {
+                "$ref": "#/components/schemas/Investment"
+              }
+            },
+            "required": [
+              "investment"
+            ],
+            "type": "object"
+          },
+          "message": {
+            "type": "string"
+          },
+          "success": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "success",
+          "message",
+          "data",
+          "code"
+        ],
+        "type": "object"
+      },
       "SuccessEnvelope_MovementRecorded": {
         "description": "The body of every successful response. `success` is always true and `code` is always the\nHTTP status of the response.",
         "properties": {
@@ -4980,8 +5124,19 @@
             "type": "integer"
           },
           "data": {
-            "description": "The movement recorded, as the list now gives it, and its investment with the figures that\nfollow.",
+            "description": "The movement recorded, as the list now gives it, its investment with the figures that follow,\nand the account it names.",
             "properties": {
+              "account": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/Account",
+                    "description": "The account, with its balance after the movement; `null` when it names none."
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
               "investment": {
                 "$ref": "#/components/schemas/Investment"
               },
@@ -9283,7 +9438,7 @@
         "x-plan-feature": "none"
       },
       "post": {
-        "description": "The investment's figures follow from all its movements in the order of their dates, so one\ndated in the past counts where its date puts it. An investment holds at most 5,000 movements.\n\nA movement sent twice is recorded twice: when no answer came, or a 503 did, read the\ninvestment's movements before sending it again.\n\nWhatever the investment follows, it is answered at what its\nmovements give it, `valuedBy` `entered`; `GET /investments` gives the market's value.",
+        "description": "The investment's figures follow from all its movements in the order of their dates, so one\ndated in the past counts where its date puts it. An investment holds at most 5,000 movements.\n\nWith an `account`, its balance moves too, whatever the date: a `buy` and a `deposit` take from it,\nand may leave it below zero; a `sell` and a `withdrawal` bring to it. So what the person holds in\nall does not change by it. A fee is an expense of its own. Without one, no account moves.\n\nA movement sent twice is recorded twice: when no answer came, or a 503 did, read the\ninvestment's movements before sending it again.\n\nWhatever the investment follows, it is answered at what its\nmovements give it, `valuedBy` `entered`; `GET /investments` gives the market's value.",
         "operationId": "record_movement",
         "parameters": [
           {
@@ -9316,7 +9471,7 @@
                 }
               }
             },
-            "description": "The movement recorded, and its investment"
+            "description": "The movement recorded, its investment and its account"
           },
           "401": {
             "content": {
@@ -9346,7 +9501,7 @@
                 }
               }
             },
-            "description": "`INVESTMENT_NOT_FOUND`: the person has no investment of that id that is not archived"
+            "description": "`INVESTMENT_NOT_FOUND`: the person has no investment of that id that is not archived; `ACCOUNT_NOT_FOUND`: nor an account of the id of `account`"
           },
           "409": {
             "content": {
@@ -9356,7 +9511,7 @@
                 }
               }
             },
-            "description": "`HOLDING_WOULD_BE_NEGATIVE`: at some date the investment would hold less than nothing; `HOLDING_OUT_OF_RANGE`: what it would hold or be worth is larger than its figures can say; `MOVEMENT_LIMIT_REACHED`: the investment holds 5,000 movements already"
+            "description": "`HOLDING_WOULD_BE_NEGATIVE`: at some date the investment would hold less than nothing; `HOLDING_OUT_OF_RANGE`: what it would hold or be worth is larger than its figures can say; `MOVEMENT_LIMIT_REACHED`: the investment holds 5,000 movements already; `BALANCE_OUT_OF_RANGE`: the account's balance would be larger than its figure can say"
           },
           "422": {
             "content": {
@@ -9366,7 +9521,7 @@
                 }
               }
             },
-            "description": "`VALIDATION_FAILED`: a field is missing, breaks its rule or is a figure the kind does not carry; `MOVEMENT_KIND_NOT_ALLOWED`: the investment's class does not take the kind; `MOVEMENT_DATE_NOT_VALID`: the date is in the future or before 1900"
+            "description": "`VALIDATION_FAILED`: a field is missing, breaks its rule or is a figure, or an account, the kind does not carry; `MOVEMENT_KIND_NOT_ALLOWED`: the investment's class does not take the kind; `CONVERTED_AMOUNT_NOT_VALID`: the account is in another currency than the investment and `account.amount` is missing, or in the same and it was sent; `MOVEMENT_DATE_NOT_VALID`: the date is in the future or before 1900"
           },
           "503": {
             "content": {
@@ -9384,7 +9539,10 @@
           "capital"
         ],
         "x-error-codes": [
+          "ACCOUNT_NOT_FOUND",
+          "BALANCE_OUT_OF_RANGE",
           "CAPITAL_UNAVAILABLE",
+          "CONVERTED_AMOUNT_NOT_VALID",
           "HOLDING_OUT_OF_RANGE",
           "HOLDING_WOULD_BE_NEGATIVE",
           "INVESTMENT_NOT_FOUND",
@@ -9402,7 +9560,7 @@
     },
     "/api/v1/investments/{id}/movements/{movementId}": {
       "delete": {
-        "description": "The investment's figures follow from the movements left. To replace a buy whose units were sold\nlater, record the right one first, then delete the wrong one: without either, the sale would\nleave less than nothing. Movements of one instant count in the order of their ids, so a buy\nrecorded after a sale, at the sale's own instant, counts after it.\n\nWhatever the investment follows, it is answered at what its\nmovements give it, `valuedBy` `entered`; `GET /investments` gives the market's value.",
+        "description": "The investment's figures follow from the movements left. To replace a buy whose units were sold\nlater, record the right one first, then delete the wrong one: without either, the sale would\nleave less than nothing. Movements of one instant count in the order of their ids, so a buy\nrecorded after a sale, at the sale's own instant, counts after it.\n\nThe account it named gets back what the movement moved, whatever its balance then is. One\narchived since stays at zero.\n\nWhatever the investment follows, it is answered at what its\nmovements give it, `valuedBy` `entered`; `GET /investments` gives the market's value.",
         "operationId": "delete_movement",
         "parameters": [
           {
@@ -9431,11 +9589,11 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/SuccessEnvelope_Investment"
+                  "$ref": "#/components/schemas/SuccessEnvelope_MovementDeleted"
                 }
               }
             },
-            "description": "The investment without the movement"
+            "description": "The investment and the account without the movement"
           },
           "401": {
             "content": {
@@ -9475,7 +9633,7 @@
                 }
               }
             },
-            "description": "`HOLDING_WOULD_BE_NEGATIVE`: without the movement, at some date the investment would hold less than nothing; `HOLDING_OUT_OF_RANGE`: without it, what the investment holds or is worth would be larger than its figures can say"
+            "description": "`HOLDING_WOULD_BE_NEGATIVE`: without the movement, at some date the investment would hold less than nothing; `HOLDING_OUT_OF_RANGE`: without it, what the investment holds or is worth would be larger than its figures can say; `BALANCE_OUT_OF_RANGE`: nor could the account's balance"
           },
           "503": {
             "content": {
@@ -9493,6 +9651,7 @@
           "capital"
         ],
         "x-error-codes": [
+          "BALANCE_OUT_OF_RANGE",
           "CAPITAL_UNAVAILABLE",
           "HOLDING_OUT_OF_RANGE",
           "HOLDING_WOULD_BE_NEGATIVE",

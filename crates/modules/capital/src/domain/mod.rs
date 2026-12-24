@@ -24,6 +24,7 @@ pub mod ledger;
 pub mod limits;
 pub mod linking;
 pub mod movement;
+pub mod movement_account;
 pub mod movement_date;
 pub mod movement_key;
 pub mod movement_kind;

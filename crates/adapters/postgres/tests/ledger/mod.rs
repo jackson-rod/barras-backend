@@ -97,6 +97,11 @@ impl Ledger {
                  FROM barras.transactions \
                  UNION ALL SELECT from_account_id, -sent FROM barras.transfers \
                  UNION ALL SELECT to_account_id, received FROM barras.transfers \
+                 UNION ALL \
+                 SELECT account_id, \
+                        CASE WHEN kind IN ('sell', 'withdrawal') THEN account_amount \
+                             ELSE -account_amount END \
+                 FROM barras.investment_movements WHERE account_id IS NOT NULL \
              ) \
              SELECT a.id, a.opening_balance, a.balance, COALESCE(sum(m.net), 0) \
              FROM barras.accounts a LEFT JOIN moved m ON m.account_id = a.id \

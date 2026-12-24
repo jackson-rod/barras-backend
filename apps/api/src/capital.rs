@@ -33,6 +33,7 @@ use barras_capital::domain::investment::{
 };
 use barras_capital::domain::linking::ListedInstrument;
 use barras_capital::domain::movement::{Movement, MovementId};
+use barras_capital::domain::movement_account::NamedAccount;
 use barras_capital::domain::movement_key::MovementKey;
 use barras_capital::domain::name::Name;
 use barras_capital::domain::periods::Periods;
@@ -46,7 +47,7 @@ use barras_capital::domain::valuation::InstrumentPrice;
 use barras_capital::ports::{
     AccountStore, CashFlowStore, CategoryStore, DashboardStore, ExchangeRates, InstrumentCatalog,
     InvestmentStore, MarketPrices, PersonZone, Recorded, TransactionRecorded, TransactionStore,
-    TransferStore,
+    TransferStore, Unrecorded,
 };
 use barras_indicators::application::GetRatesInForce;
 use barras_kernel::{Clock, InstrumentId, Page, PageLimit, SystemClock, TimeZone, UserId};
@@ -452,6 +453,7 @@ impl InvestmentStore for Unwired {
         _user: UserId,
         _id: InvestmentId,
         _movement: Movement,
+        _account: Option<NamedAccount>,
         _at: OffsetDateTime,
     ) -> Result<Recorded, CapitalError> {
         Err(unavailable())
@@ -463,7 +465,7 @@ impl InvestmentStore for Unwired {
         _id: InvestmentId,
         _movement: MovementId,
         _at: OffsetDateTime,
-    ) -> Result<Investment, CapitalError> {
+    ) -> Result<Unrecorded, CapitalError> {
         Err(unavailable())
     }
 

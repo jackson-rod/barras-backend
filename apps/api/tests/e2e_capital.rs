@@ -400,7 +400,10 @@ async fn a_person_opens_an_investment_moves_it_changes_it_and_archives_it() {
         )
         .await;
     assert_eq!(deleted.status, 200, "{}", deleted.json());
-    assert_eq!(deleted.json()["data"], investment);
+    assert_eq!(
+        deleted.json()["data"],
+        json!({ "investment": investment, "account": null })
+    );
 
     app.recorded(&token, &id, trade("sell", "0.5", "1")).await;
     let archived = app.send("POST", &archive, &token, None).await;

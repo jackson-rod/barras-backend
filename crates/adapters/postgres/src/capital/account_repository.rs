@@ -189,6 +189,40 @@ pub(super) async fn locked_accounts(
     Ok(locked)
 }
 
+/// The person's account `id`, archived or not, locked as `locked_account` locks one, and whether it
+/// is archived: what the deletion of a movement gives back to (BAR-114 plan R7).
+pub(super) async fn locked_account_or_archived(
+    connection: &mut PgConnection,
+    user: UserId,
+    id: AccountId,
+) -> Result<(Account, bool), CapitalError> {
+    let row = sqlx::query!(
+        r#"SELECT id, name, kind, institution, currency, balance, opening_balance, created_at,
+                  updated_at, archived_at IS NOT NULL AS "archived!"
+           FROM barras.accounts
+           WHERE id = $1 AND user_id = $2
+           FOR UPDATE"#,
+        id.as_uuid(),
+        user.as_uuid(),
+    )
+    .fetch_optional(&mut *connection)
+    .await
+    .map_err(database)?;
+    let row = row.ok_or(CapitalError::AccountNotFound)?;
+    let account = AccountRow {
+        id: row.id,
+        name: row.name,
+        kind: row.kind,
+        institution: row.institution,
+        currency: row.currency,
+        balance: row.balance,
+        opening_balance: row.opening_balance,
+        created_at: row.created_at,
+        updated_at: row.updated_at,
+    };
+    Ok((account.try_into()?, row.archived))
+}
+
 /// Writes what a change of the person's account, locked, may have changed, and answers the row as
 /// stored.
 pub(super) async fn store_account(

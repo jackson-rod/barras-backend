@@ -143,7 +143,7 @@ pub fn decide(
 
 #[cfg(test)]
 mod tests {
-    use std::collections::BTreeMap;
+    use std::collections::{BTreeMap, BTreeSet};
 
     use barras_kernel::AppError;
     use time::Duration;
@@ -153,7 +153,11 @@ mod tests {
     use crate::domain::account_kind::AccountKind;
     use crate::domain::balance::Balance;
     use crate::domain::category_choice::{CategoryChoice, DefaultCategory};
+    use crate::domain::movement::{Movement, MovementFigures, MovementId};
+    use crate::domain::movement_account::{self, NamedAccount};
+    use crate::domain::movement_kind::MovementKind;
     use crate::domain::name::Name;
+    use crate::domain::quantity::{Quantity, UnitPrice};
     use crate::domain::transaction_kind::TransactionKind::{Expense, Income};
     use crate::domain::transfer::{
         self, MovedMoney, NewTransfer, TransferAccounts, TransferId, TransferSides,
@@ -429,13 +433,16 @@ mod tests {
         }
     }
 
-    /// The accounts, the transactions and the transfers a run of writes has left, kept by the decision.
+    /// The accounts, the transactions, the transfers and the movements a run of writes has left, kept by the decision.
     struct Book {
         accounts: Vec<Account>,
         /// What each account opened with, set apart from the decision's own figure.
         openings: BTreeMap<AccountId, Decimal>,
         transactions: Vec<TransactionDetails>,
         transfers: Vec<MovedMoney>,
+        /// Of any investment, each with its account.
+        movements: Vec<Movement>,
+        archived: BTreeSet<AccountId>,
     }
 
     impl Book {
@@ -462,6 +469,8 @@ mod tests {
                 accounts,
                 transactions: Vec::new(),
                 transfers: Vec::new(),
+                movements: Vec::new(),
+                archived: BTreeSet::new(),
             }
         }
 
@@ -489,6 +498,76 @@ mod tests {
             }
         }
 
+        /// Those a write may lock.
+        fn active(&self) -> Vec<Account> {
+            let active = |account: &&Account| !self.archived.contains(&account.id);
+            self.accounts.iter().filter(active).cloned().collect()
+        }
+
+        /// Empties an account and archives it, as a person does with one they closed.
+        fn archive(&mut self, numbers: &mut Numbers) {
+            let account = self.accounts[numbers.below(5) as usize].clone();
+            let held = account.balance.amount();
+            if held != Decimal::ZERO && !self.archived.contains(&account.id) {
+                let kind = if held > Decimal::ZERO {
+                    Expense
+                } else {
+                    Income
+                };
+                let last = details(&account, kind, &held.abs().to_string());
+                assert!(self.take(LedgerWrite::Record(&last)));
+                self.transactions.push(last);
+            }
+            self.archived.insert(account.id);
+        }
+
+        /// A buy, a sell, a deposit or a withdrawal of an investment in pesos.
+        fn random_movement(&self, numbers: &mut Numbers) -> (Movement, NamedAccount) {
+            let account = &self.accounts[numbers.below(5) as usize];
+            let mut amount =
+                || Amount::new(Decimal::new(1 + numbers.below(50_000) as i64, 2)).unwrap();
+            let named = NamedAccount {
+                id: account.id,
+                amount: (account.currency != Currency::COP).then(&mut amount),
+            };
+            let cash = MovementFigures::Cash { amount: amount() };
+            // Its worth has more places than money, and may round to 0.
+            let trade = MovementFigures::Trade {
+                quantity: Quantity::new(Decimal::new(1 + numbers.below(9_999) as i64, 4)).unwrap(),
+                unit_price: UnitPrice::new(Decimal::new(numbers.below(9_999) as i64, 3)).unwrap(),
+            };
+            let (kind, figures) = [
+                (MovementKind::Buy, trade),
+                (MovementKind::Sell, trade),
+                (MovementKind::Deposit, cash),
+                (MovementKind::Withdrawal, cash),
+            ][numbers.below(4) as usize];
+            let movement = Movement::new(MovementId::generate(), kind, AT, figures);
+            (movement.unwrap(), named)
+        }
+
+        /// One random write of a movement: whether it was taken.
+        fn step_movements(&mut self, numbers: &mut Numbers) -> bool {
+            let held = self.movements.len() as u64;
+            if held > 0 && numbers.below(3) == 0 {
+                let index = numbers.below(held) as usize;
+                let gone = self.movements[index];
+                let id = gone.account().unwrap().id;
+                let account = among(&self.accounts, id).unwrap().clone();
+                let archived = self.archived.contains(&id);
+                let undone = movement_account::undo(&gone, account, archived, AT);
+                let taken = self.keep(undone.map(|account| vec![account]));
+                if taken {
+                    self.movements.remove(index);
+                }
+                return taken;
+            }
+            let (movement, named) = self.random_movement(numbers);
+            let done = movement_account::record(movement, named, Currency::COP, &self.active(), AT);
+            self.movements.extend(done.as_ref().ok().map(|done| done.0));
+            self.keep(done.map(|(_, account)| vec![account]))
+        }
+
         /// Keeps the accounts a write leaves, or nothing when a bound refused it; whether it was
         /// taken.
         fn keep(&mut self, after: Result<Vec<Account>, CapitalError>) -> bool {
@@ -500,6 +579,10 @@ mod tests {
                     }
                     true
                 }
+                Err(CapitalError::AccountNotFound) => {
+                    assert!(!self.archived.is_empty(), "every account is active");
+                    false
+                }
                 Err(error) => {
                     assert_eq!(error.code(), CapitalError::BALANCE_OUT_OF_RANGE);
                     false
@@ -507,9 +590,9 @@ mod tests {
             }
         }
 
-        /// Decides `write` on every account; whether it was taken.
+        /// Decides `write` on every active account; whether it was taken.
         fn take(&mut self, write: LedgerWrite<'_>) -> bool {
-            let after = decide(write, &self.accounts, AT);
+            let after = decide(write, &self.active(), AT);
             self.keep(
                 after.map(|posted| std::iter::once(posted.account).chain(posted.left).collect()),
             )
@@ -521,7 +604,7 @@ mod tests {
             let held = self.transfers.len() as u64;
             if held > 0 && numbers.below(3) == 0 {
                 let index = numbers.below(held) as usize;
-                let undone = transfer::undo(self.transfers[index], &self.accounts, AT);
+                let undone = transfer::undo(self.transfers[index], &self.active(), AT);
                 let taken = self.keep(undone.map(both));
                 if taken {
                     self.transfers.remove(index);
@@ -529,7 +612,7 @@ mod tests {
                 return taken;
             }
             let new = self.random_transfer(numbers);
-            let done = transfer::record(TransferId::generate(), new, &self.accounts, AT);
+            let done = transfer::record(TransferId::generate(), new, &self.active(), AT);
             let money = done.as_ref().ok().map(|done| done.transfer.money);
             self.transfers.extend(money);
             self.keep(done.map(|done| both(done.sides)))
@@ -574,7 +657,14 @@ mod tests {
         #[track_caller]
         fn assert_adds_up(&self, seed: u64) {
             for account in &self.accounts {
-                let mut expected = self.openings[&account.id];
+                // An archived one holds 0, and what it opened with moves instead: whatever is left
+                // still adds up to the 0.
+                let archived = self.archived.contains(&account.id);
+                assert!(!archived || account.balance.is_zero(), "seed {seed}");
+                let opening = self.openings[&account.id];
+                let kept = account.opening_balance.map_or(opening, Balance::amount);
+                assert!(archived || kept == opening, "seed {seed}");
+                let mut expected = kept;
                 for transaction in &self.transactions {
                     if transaction.account == account.id {
                         match transaction.kind() {
@@ -591,23 +681,30 @@ mod tests {
                         expected += money.received.amount();
                     }
                 }
-                assert_eq!(account.balance.amount(), expected, "seed {seed}");
-                if let Some(opening) = account.opening_balance {
-                    assert_eq!(opening.amount(), self.openings[&account.id], "seed {seed}");
+                for posting in self.movements.iter().filter_map(Movement::posting) {
+                    if posting.account == account.id {
+                        expected += posting.net;
+                    }
                 }
+                assert_eq!(account.balance.amount(), expected, "seed {seed}");
             }
         }
     }
 
     #[test]
     fn after_any_writes_each_balance_is_its_opening_one_and_all_that_moved_it() {
-        let mut refused = 0;
+        let (mut refused, mut moved_openings) = (0, 0);
         for seed in 0..50 {
             let mut numbers = Numbers(seed);
             let mut book = Book::new(&mut numbers);
             for _ in 0..200 {
-                let taken = match numbers.below(3) {
+                // One account in some of the runs, late enough for it to have a history.
+                if numbers.below(400) == 0 {
+                    book.archive(&mut numbers);
+                }
+                let taken = match numbers.below(4) {
                     0 => book.step_transfers(&mut numbers),
+                    1 => book.step_movements(&mut numbers),
                     _ => book.step_transactions(&mut numbers),
                 };
                 if !taken {
@@ -615,9 +712,16 @@ mod tests {
                 }
                 book.assert_adds_up(seed);
             }
-            let open = |account: &Account| account.opening_balance.is_some();
-            assert!(book.accounts.iter().all(open), "seed {seed}");
+            let moved = |account: &&Account| {
+                let opening = account.opening_balance.map(Balance::amount);
+                opening.is_some_and(|opening| opening != book.openings[&account.id])
+            };
+            moved_openings += book.accounts.iter().filter(moved).count();
         }
+        assert!(
+            moved_openings > 0,
+            "no movement of an archived account went"
+        );
         assert!(refused > 0, "no write met a bound");
     }
 }

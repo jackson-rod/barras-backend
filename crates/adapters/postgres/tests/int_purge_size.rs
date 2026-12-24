@@ -14,7 +14,7 @@ use sqlx::{Connection, PgConnection};
 use time::OffsetDateTime;
 
 /// The largest person, `$1`, in every table of the deletion's path: the largest person of the
-/// load test of Home (50 investments of 50 movements each, 400 days of snapshots in
+/// load test of Home (50 investments of 50 movements each, here with an account, 400 days of snapshots in
 /// three classes and four currencies), three identities, the consent, settings and a financial
 /// profile, the four switches of its notifications, 50 favourites, the 200 accounts
 /// and the 200 categories a person ever makes, 100,000 transactions spread over them, half in
@@ -70,9 +70,13 @@ const LARGEST: [&str; 19] = [
             'other', (ARRAY['COP', 'USD', 'EUR', 'VES'])[1 + n % 4], 50, 500, now(), now() \
      FROM generate_series(1, 50) AS n",
     "INSERT INTO barras.investment_movements \
-         (id, investment_id, user_id, kind, occurred_at, quantity, unit_price, created_at) \
-     SELECT uuidv7(), investment.id, $1, 'buy', now() - n * interval '1 day', 1, 10, now() \
+         (id, investment_id, user_id, kind, occurred_at, quantity, unit_price, created_at, \
+          account_id, account_amount) \
+     SELECT uuidv7(), investment.id, $1, 'buy', now() - n * interval '1 day', 1, 10, now(), \
+            account.ids[n], 10 \
      FROM barras.investments AS investment CROSS JOIN generate_series(1, 50) AS n \
+          CROSS JOIN (SELECT array_agg(id) AS ids FROM barras.accounts WHERE user_id = $1) \
+              AS account \
      WHERE investment.user_id = $1",
     "INSERT INTO barras.capital_snapshots (user_id, day, class, currency, amount) \
      SELECT $1, current_date - n, class, currency, 1000 \

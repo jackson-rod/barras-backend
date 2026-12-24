@@ -4,7 +4,10 @@ use barras_kernel::define_id;
 use thiserror::Error;
 use time::OffsetDateTime;
 
-use crate::domain::amount::Amount;
+use crate::domain::amount::{Amount, Value};
+use crate::domain::holding;
+use crate::domain::ledger::Posting;
+use crate::domain::movement_account::MovedAccount;
 use crate::domain::movement_kind::{MovementKind, MovementShape};
 use crate::domain::quantity::{Quantity, UnitPrice};
 
@@ -36,11 +39,25 @@ impl MovementFigures {
             Self::Cash { .. } => MovementShape::Cash,
         }
     }
+
+    /// The money the figures say moved, in the investment's currency: the amount, or what the
+    /// quantity was worth at its unit price, rounded. `None` for a price alone, and when no value
+    /// holds that: a trade is accepted by the holding it leaves, so one alone may pass it.
+    pub fn worth(self) -> Option<Value> {
+        match self {
+            Self::Trade {
+                quantity,
+                unit_price,
+            } => holding::value(quantity.into(), unit_price).ok(),
+            Self::Cash { amount } => Some(amount.into()),
+            Self::Price { .. } => None,
+        }
+    }
 }
 
-/// The figures are not those the kind carries.
+/// The figures are not those the kind carries, or it names no account.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
-#[error("the figures are not those the movement's kind carries")]
+#[error("the figures or the account are not those the movement's kind carries")]
 pub struct MovementError;
 
 /// A movement to record, as the person sends it. Its figures fit its kind: the constructor holds
@@ -80,18 +97,20 @@ impl NewMovement {
             kind: self.kind,
             occurred_at,
             figures: self.figures,
+            account: None,
         }
     }
 }
 
 /// A movement of an investment, as recorded: it never changes. Its fields are private, so that
-/// none is built whose figures do not fit its kind.
+/// none is built whose figures or whose account do not fit its kind.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Movement {
     id: MovementId,
     kind: MovementKind,
     occurred_at: OffsetDateTime,
     figures: MovementFigures,
+    account: Option<MovedAccount>,
 }
 
 impl Movement {
@@ -103,6 +122,31 @@ impl Movement {
         figures: MovementFigures,
     ) -> Result<Self, MovementError> {
         Ok(NewMovement::new(kind, occurred_at, figures)?.record(id, occurred_at))
+    }
+
+    /// This movement with the account whose money it moved, which only some kinds have.
+    pub fn moving(self, account: MovedAccount) -> Result<Self, MovementError> {
+        if self.kind.net(account.amount.amount()).is_none() {
+            return Err(MovementError);
+        }
+        Ok(Self {
+            account: Some(account),
+            ..self
+        })
+    }
+
+    /// `None` for one recorded without an account.
+    pub fn account(&self) -> Option<MovedAccount> {
+        self.account
+    }
+
+    /// What it did to its account.
+    pub fn posting(&self) -> Option<Posting> {
+        let moved = self.account?;
+        Some(Posting {
+            account: moved.id,
+            net: self.kind.net(moved.amount.amount())?,
+        })
     }
 
     pub fn id(&self) -> MovementId {

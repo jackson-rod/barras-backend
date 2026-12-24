@@ -77,6 +77,44 @@ async fn a_kind_requires_the_figures_it_carries_and_refuses_the_others() {
 }
 
 #[tokio::test]
+async fn an_account_goes_with_the_kinds_that_move_one_and_each_of_its_fields_is_judged() {
+    let fixture = Fixture::new();
+    let id = created(&fixture, crypto()).await;
+    let named = json!({ "id": UNKNOWN_ID });
+    for kind in ["price_update", "dividend", "interest"] {
+        let figure = if kind == "price_update" {
+            "unitPrice"
+        } else {
+            "amount"
+        };
+        let body = json!({ "kind": kind, "occurredAt": EARLIER, figure: "1" });
+        let body = with(body, "account", named.clone());
+        assert_eq!(
+            refused_fields(&fixture, &id, body).await,
+            json!({ "account": [IS_NOT_VALID] }),
+            "{kind}"
+        );
+    }
+    for (account, refused) in [
+        (json!({}), json!({ "account.id": [IS_REQUIRED] })),
+        (
+            json!({ "id": "x", "amount": "0" }),
+            json!({ "account.id": [IS_NOT_VALID], "account.amount": [IS_NOT_VALID] }),
+        ),
+    ] {
+        // With a kind that moves one, and with none known.
+        for (kind, mut fields) in [("sell", refused.clone()), ("gift", refused)] {
+            let mut body = with(buy("1", "1"), "kind", json!(kind));
+            body["account"] = account.clone();
+            if kind == "gift" {
+                fields["kind"] = json!([IS_NOT_ACCEPTED]);
+            }
+            assert_eq!(refused_fields(&fixture, &id, body).await, fields, "{kind}");
+        }
+    }
+}
+
+#[tokio::test]
 async fn without_a_known_kind_each_figure_sent_is_judged_by_its_form_alone() {
     let fixture = Fixture::new();
     let id = created(&fixture, crypto()).await;

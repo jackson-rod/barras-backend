@@ -194,7 +194,7 @@ async fn movements(
 ) -> Result<Vec<MovementActivity>, CapitalError> {
     let rows = sqlx::query!(
         "SELECT m.id, m.investment_id, i.name, i.class, i.currency, m.kind, m.occurred_at, \
-                m.quantity, m.unit_price, m.amount \
+                m.quantity, m.unit_price, m.amount, m.account_id, m.account_amount \
          FROM barras.investment_movements AS m \
          JOIN barras.investments AS i ON i.id = m.investment_id \
          WHERE m.user_id = $1 AND m.kind <> 'price_update' \
@@ -215,6 +215,8 @@ async fn movements(
             quantity: row.quantity,
             unit_price: row.unit_price,
             amount: row.amount,
+            account_id: row.account_id,
+            account_amount: row.account_amount,
         };
         Ok(MovementActivity {
             movement: movement.try_into()?,

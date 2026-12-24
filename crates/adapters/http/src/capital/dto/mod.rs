@@ -46,7 +46,7 @@ pub(super) use investment::{Investment, Investments};
 pub(super) use investment_update::InvestmentUpdate;
 pub(super) use month_query::MonthQuery;
 pub(super) use month_summary::MonthSummary;
-pub(super) use movement::{MovementRecorded, Movements};
+pub(super) use movement::{MovementDeleted, MovementRecorded, Movements};
 pub(super) use movement_page::MovementPage;
 pub(super) use new_account::NewAccount;
 pub(super) use new_category::NewCategory;

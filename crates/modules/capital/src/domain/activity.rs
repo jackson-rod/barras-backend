@@ -10,7 +10,6 @@ use crate::domain::account::AccountId;
 use crate::domain::amount::{Amount, Value};
 use crate::domain::asset_class::AssetClass;
 use crate::domain::category_choice::CategoryChoice;
-use crate::domain::holding;
 use crate::domain::investment::InvestmentId;
 use crate::domain::movement::{Movement, MovementFigures};
 use crate::domain::name::Name;
@@ -77,18 +76,9 @@ pub struct MovementActivity {
 }
 
 impl MovementActivity {
-    /// The money the movement moved: its amount, or what its quantity was worth at its unit
-    /// price, rounded. `None` when no value holds that: a trade is accepted by the holding it
-    /// leaves, so one alone may pass it.
+    /// The money the movement moved (`MovementFigures::worth`).
     pub fn amount(&self) -> Option<Value> {
-        match self.movement.figures() {
-            MovementFigures::Trade {
-                quantity,
-                unit_price,
-            } => holding::value(quantity.into(), unit_price).ok(),
-            MovementFigures::Cash { amount } => Some(amount.into()),
-            MovementFigures::Price { .. } => None,
-        }
+        self.movement.figures().worth()
     }
 
     /// How many units it moved; `None` for one of money.

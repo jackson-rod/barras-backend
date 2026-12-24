@@ -1,11 +1,11 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT m.id AS \"id?\", m.kind AS \"kind?\", m.occurred_at AS \"occurred_at?\",\n                      m.quantity AS \"quantity?\", m.unit_price AS \"unit_price?\",\n                      m.amount AS \"amount?\"\n               FROM barras.investments i\n               LEFT JOIN LATERAL (\n                   SELECT id, kind, occurred_at, quantity, unit_price, amount\n                   FROM barras.investment_movements\n                   WHERE investment_id = i.id\n                     AND (occurred_at, id)\n                         < (COALESCE($3, 'infinity'::timestamptz),\n                            COALESCE($4, 'ffffffff-ffff-ffff-ffff-ffffffffffff'::uuid))\n                   ORDER BY occurred_at DESC, id DESC\n                   LIMIT $5\n               ) m ON true\n               WHERE i.id = $1 AND i.user_id = $2 AND i.archived_at IS NULL\n               ORDER BY m.occurred_at DESC, m.id DESC",
+  "query": "SELECT id, kind, occurred_at, quantity, unit_price, amount, account_id, account_amount FROM barras.investment_movements WHERE investment_id = $1",
   "describe": {
     "columns": [
       {
         "ordinal": 0,
-        "name": "id?",
+        "name": "id",
         "type_info": "Uuid",
         "origin": {
           "Table": {
@@ -16,7 +16,7 @@
       },
       {
         "ordinal": 1,
-        "name": "kind?",
+        "name": "kind",
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -27,7 +27,7 @@
       },
       {
         "ordinal": 2,
-        "name": "occurred_at?",
+        "name": "occurred_at",
         "type_info": "Timestamptz",
         "origin": {
           "Table": {
@@ -38,7 +38,7 @@
       },
       {
         "ordinal": 3,
-        "name": "quantity?",
+        "name": "quantity",
         "type_info": "Numeric",
         "origin": {
           "Table": {
@@ -49,7 +49,7 @@
       },
       {
         "ordinal": 4,
-        "name": "unit_price?",
+        "name": "unit_price",
         "type_info": "Numeric",
         "origin": {
           "Table": {
@@ -60,7 +60,7 @@
       },
       {
         "ordinal": 5,
-        "name": "amount?",
+        "name": "amount",
         "type_info": "Numeric",
         "origin": {
           "Table": {
@@ -68,15 +68,33 @@
             "name": "amount"
           }
         }
+      },
+      {
+        "ordinal": 6,
+        "name": "account_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "investment_movements",
+            "name": "account_id"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "account_amount",
+        "type_info": "Numeric",
+        "origin": {
+          "Table": {
+            "table": "investment_movements",
+            "name": "account_amount"
+          }
+        }
       }
     ],
     "parameters": {
       "Left": [
-        "Uuid",
-        "Uuid",
-        "Timestamptz",
-        "Uuid",
-        "Int8"
+        "Uuid"
       ]
     },
     "nullable": [
@@ -85,8 +103,10 @@
       false,
       true,
       true,
+      true,
+      true,
       true
     ]
   },
-  "hash": "e278cdecad83babef7089d493de08b5ef3b0edd38010b42fd9db33f5669bbadf"
+  "hash": "44d0f43943f89a7068e95e559a2910569355cd86be3f1e6aec5100b9a39881bd"
 }

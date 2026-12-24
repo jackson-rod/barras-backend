@@ -759,7 +759,10 @@ fn every_route_lists_its_codes_and_documents_their_statuses() {
             "/api/v1/investments/{id}/movements",
             HttpMethod::Post,
             json!([
+                "ACCOUNT_NOT_FOUND",
+                "BALANCE_OUT_OF_RANGE",
                 "CAPITAL_UNAVAILABLE",
+                "CONVERTED_AMOUNT_NOT_VALID",
                 "HOLDING_OUT_OF_RANGE",
                 "HOLDING_WOULD_BE_NEGATIVE",
                 "INVESTMENT_NOT_FOUND",
@@ -777,6 +780,7 @@ fn every_route_lists_its_codes_and_documents_their_statuses() {
             "/api/v1/investments/{id}/movements/{movementId}",
             HttpMethod::Delete,
             json!([
+                "BALANCE_OUT_OF_RANGE",
                 "CAPITAL_UNAVAILABLE",
                 "HOLDING_OUT_OF_RANGE",
                 "HOLDING_WOULD_BE_NEGATIVE",

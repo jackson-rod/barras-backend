@@ -5,9 +5,9 @@ use std::sync::Arc;
 use barras_kernel::{Clock, UserId};
 
 use crate::domain::errors::CapitalError;
-use crate::domain::investment::{Investment, InvestmentId};
+use crate::domain::investment::InvestmentId;
 use crate::domain::movement::MovementId;
-use crate::ports::InvestmentStore;
+use crate::ports::{InvestmentStore, Unrecorded};
 
 /// The movement to delete, and the investment it is of.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -18,14 +18,14 @@ pub struct DeleteMovementInput {
 }
 
 /// Deletes a movement of an active investment of the person's, and answers the investment as the
-/// rest of its movements leave it.
+/// rest of its movements leave it, and the account it had named without it.
 pub struct DeleteMovement {
     pub investments: Arc<dyn InvestmentStore>,
     pub clock: Arc<dyn Clock>,
 }
 
 impl DeleteMovement {
-    pub async fn execute(&self, input: DeleteMovementInput) -> Result<Investment, CapitalError> {
+    pub async fn execute(&self, input: DeleteMovementInput) -> Result<Unrecorded, CapitalError> {
         self.investments
             .delete(
                 input.user,
@@ -44,9 +44,11 @@ mod tests {
     use super::*;
 
     use crate::application::tests::{
-        ago, assert_code, assert_holds, assert_unavailable, buy, crypto, invest, movements_of,
-        out_of_reach, price_update, record, sell, stored_of,
+        accounts_of, ago, assert_code, assert_holds, assert_unavailable, balance, bank, buy, cdt,
+        close, crypto, invest, money, movements_of, open, out_of_reach, price_update, record,
+        record_with, sell, stored_of,
     };
+    use crate::domain::movement_kind::MovementKind;
     use crate::testing::Fakes;
 
     #[tokio::test]
@@ -73,6 +75,8 @@ mod tests {
                 movement,
             };
             let after = fakes.delete_movement().execute(input).await.unwrap();
+            assert_eq!(after.account, None);
+            let after = after.investment;
 
             assert_holds(&after, quantity, last_price, value);
             assert_eq!(
@@ -176,5 +180,35 @@ mod tests {
             movement: recorded.movement.id(),
         };
         assert_unavailable(fakes.delete_movement().execute(input).await);
+    }
+
+    #[tokio::test]
+    async fn its_account_gets_back_what_it_moved_whether_active_or_archived() {
+        for archived in [false, true] {
+            let fakes = Fakes::default();
+            let user = UserId::generate();
+            let account = open(&fakes, bank(user, 10_000)).await.id;
+            let investment = invest(&fakes, cdt(user)).await.id;
+            let sent = money(MovementKind::Deposit, "100", ago(1));
+            let recorded = record_with(&fakes, user, investment, sent, account).await;
+            if archived {
+                close(&fakes, user, account).await;
+            }
+            let input = DeleteMovementInput {
+                user,
+                investment,
+                movement: recorded.unwrap().movement.id(),
+            };
+
+            let after = fakes.delete_movement().execute(input).await.unwrap();
+
+            let given = after.account.unwrap();
+            let (opening, held) = if archived { (0, 0) } else { (10_000, 10_000) };
+            assert_eq!(given.opening_balance, Some(balance(opening)));
+            assert_eq!(given.balance, balance(held));
+            let active = if archived { vec![] } else { vec![given] };
+            assert_eq!(accounts_of(&fakes, user).await, active);
+            assert_eq!(movements_of(&fakes, user, investment).await, []);
+        }
     }
 }

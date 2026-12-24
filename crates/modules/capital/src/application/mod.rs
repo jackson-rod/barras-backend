@@ -77,6 +77,7 @@ pub(crate) mod tests {
     use crate::domain::errors::CapitalError;
     use crate::domain::investment::{Investment, InvestmentId};
     use crate::domain::movement::{Movement, MovementFigures, NewMovement};
+    use crate::domain::movement_account::NamedAccount;
     use crate::domain::movement_kind::MovementKind;
     use crate::domain::name::Name;
     use crate::domain::quantity::{HeldQuantity, Quantity, UnitPrice};
@@ -403,8 +404,29 @@ pub(crate) mod tests {
             user,
             investment,
             movement,
+            account: None,
         };
         fakes.record_movement().execute(input).await.unwrap()
+    }
+
+    /// Records the movement with the money of `account`, in the investment's own currency.
+    pub(crate) async fn record_with(
+        fakes: &Fakes,
+        user: UserId,
+        investment: InvestmentId,
+        movement: NewMovement,
+        account: AccountId,
+    ) -> Result<Recorded, CapitalError> {
+        let input = RecordMovementInput {
+            user,
+            investment,
+            movement,
+            account: Some(NamedAccount {
+                id: account,
+                amount: None,
+            }),
+        };
+        fakes.record_movement().execute(input).await
     }
 
     /// The investment's movements, newest first, as its first page gives them.

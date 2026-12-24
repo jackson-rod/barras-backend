@@ -250,6 +250,7 @@ async fn every_offline_use_case_of_movements_answers_unavailable() {
                 investment,
                 movement: NewMovement::new(MovementKind::PriceUpdate, an_hour_ago, figures)
                     .unwrap(),
+                account: None,
             })
             .await,
     );

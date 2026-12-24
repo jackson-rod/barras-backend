@@ -119,6 +119,21 @@ impl Account {
             ..self
         })
     }
+
+    /// The account, archived, at `at`, once something that added `net` to it is gone: its balance
+    /// stays the 0 it was archived with, and its opening one takes `net` in, so that it and what is
+    /// left still add up to the balance (BAR-114 plan R7).
+    pub fn unposted(self, net: Decimal, at: OffsetDateTime) -> Result<Self, CapitalError> {
+        let opening = self.opening_balance.unwrap_or(self.balance);
+        let opening = opening
+            .plus(net)
+            .map_err(|_| CapitalError::BalanceOutOfRange)?;
+        Ok(Self {
+            opening_balance: Some(opening),
+            updated_at: at,
+            ..self
+        })
+    }
 }
 
 #[cfg(test)]

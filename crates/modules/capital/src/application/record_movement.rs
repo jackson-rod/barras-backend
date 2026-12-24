@@ -8,6 +8,7 @@ use barras_kernel::{Clock, UserId};
 use crate::domain::errors::CapitalError;
 use crate::domain::investment::InvestmentId;
 use crate::domain::movement::{MovementId, NewMovement};
+use crate::domain::movement_account::NamedAccount;
 use crate::domain::movement_date;
 use crate::ports::{InvestmentStore, Recorded};
 
@@ -18,10 +19,12 @@ pub struct RecordMovementInput {
     pub user: UserId,
     pub investment: InvestmentId,
     pub movement: NewMovement,
+    /// The account its money comes out of or goes into, if the person names one.
+    pub account: Option<NamedAccount>,
 }
 
 /// Records a movement of an active investment of the person's under a new id, and answers it with
-/// the investment after it.
+/// the investment after it, and the account it names after it.
 pub struct RecordMovement {
     pub investments: Arc<dyn InvestmentStore>,
     pub clock: Arc<dyn Clock>,
@@ -35,7 +38,7 @@ impl RecordMovement {
             .map_err(|_| CapitalError::MovementDateNotValid)?;
         let movement = input.movement.record(MovementId::generate(), occurred_at);
         self.investments
-            .record(input.user, input.investment, movement, now)
+            .record(input.user, input.investment, movement, input.account, now)
             .await
     }
 }
@@ -49,8 +52,9 @@ mod tests {
     use super::*;
 
     use crate::application::tests::{
-        ago, assert_code, assert_holds, assert_unavailable, buy, cdt, crypto, invest, money,
-        movements_of, out_of_reach, price_update, record, sell, stored_of,
+        accounts_of, accounts_out_of_reach, ago, assert_code, assert_holds, assert_unavailable,
+        balance, bank, buy, cash, cdt, crypto, invest, money, movements_of, open, out_of_reach,
+        price_update, record, record_with, sell, stored_of,
     };
     use crate::domain::limits::MOVEMENT_LIMIT;
     use crate::domain::movement_kind::MovementKind;
@@ -131,6 +135,7 @@ mod tests {
                 user: UserId::generate(),
                 investment: InvestmentId::generate(),
                 movement: price_update("1", at),
+                account: None,
             };
             let recorded = fakes.record_movement().execute(input).await;
             assert_code(recorded, CapitalError::MOVEMENT_DATE_NOT_VALID);
@@ -188,6 +193,7 @@ mod tests {
             user,
             investment,
             movement: price_update("1", NOW + Duration::minutes(3)),
+            account: None,
         };
 
         let recorded = record_movement.execute(input).await.unwrap();
@@ -230,6 +236,7 @@ mod tests {
                 user,
                 investment,
                 movement,
+                account: None,
             };
             assert_code(fakes.record_movement().execute(input).await, code);
         }
@@ -256,6 +263,7 @@ mod tests {
             user,
             investment,
             movement: sell("1", "1", ago(1)),
+            account: None,
         };
         let recorded = fakes.record_movement().execute(input).await;
 
@@ -271,6 +279,7 @@ mod tests {
                 user,
                 investment,
                 movement: money(MovementKind::Deposit, "1", ago(1)),
+                account: None,
             };
             let recorded = fakes.record_movement().execute(input).await;
             assert_code(recorded, CapitalError::INVESTMENT_NOT_FOUND);
@@ -287,7 +296,68 @@ mod tests {
             user,
             investment,
             movement: buy("1", "1", ago(1)),
+            account: None,
         };
         assert_unavailable(fakes.record_movement().execute(input).await);
+    }
+
+    #[tokio::test]
+    async fn the_account_named_moves_by_what_the_movement_is_worth_and_is_answered() {
+        let fakes = Fakes::default();
+        let user = UserId::generate();
+        let account = open(&fakes, bank(user, 10_000)).await.id;
+        let savings = invest(&fakes, cdt(user)).await.id;
+        for (kind, amount, left) in [
+            (MovementKind::Deposit, "120", -2_000),
+            (MovementKind::Withdrawal, "50.5", 3_050),
+        ] {
+            let sent = money(kind, amount, ago(1));
+            let recorded = record_with(&fakes, user, savings, sent, account).await;
+            let recorded = recorded.unwrap();
+            let after = recorded.account.unwrap();
+            assert_eq!((after.id, after.balance), (account, balance(left)));
+            assert_eq!(recorded.movement.account().unwrap().id, account);
+            assert_eq!(accounts_of(&fakes, user).await, [after]);
+            let kept = movements_of(&fakes, user, savings).await;
+            assert!(kept.contains(&recorded.movement));
+        }
+        let without = record(
+            &fakes,
+            user,
+            savings,
+            money(MovementKind::Deposit, "1", ago(1)),
+        );
+        assert_eq!(without.await.account, None);
+        assert_eq!(accounts_of(&fakes, user).await[0].balance, balance(3_050));
+    }
+
+    #[tokio::test]
+    async fn what_refuses_the_movement_or_its_account_changes_neither() {
+        let fakes = Fakes::default();
+        let user = UserId::generate();
+        let dollars = open(&fakes, cash(user, 5)).await;
+        let pesos = open(&fakes, bank(user, 5)).await;
+        let investment = invest(&fakes, crypto(user)).await;
+        let id = investment.id;
+        let sold = record_with(&fakes, user, id, sell("1", "1", ago(1)), dollars.id).await;
+        assert_code(sold, CapitalError::HOLDING_WOULD_BE_NEGATIVE);
+        let bought = record_with(&fakes, user, id, buy("1", "1", ago(1)), pesos.id).await;
+        assert_code(bought, CapitalError::CONVERTED_AMOUNT_NOT_VALID);
+
+        assert_eq!(accounts_of(&fakes, user).await, [dollars, pesos]);
+        assert_eq!(movements_of(&fakes, user, id).await, []);
+        assert_eq!(stored_of(&fakes, user).await, [investment]);
+    }
+
+    #[tokio::test]
+    async fn an_account_out_of_the_person_s_reach_is_not_found() {
+        let fakes = Fakes::default();
+        for (user, account) in accounts_out_of_reach(&fakes).await {
+            let savings = invest(&fakes, cdt(user)).await.id;
+            let sent = money(MovementKind::Deposit, "1", ago(1));
+            let refused = record_with(&fakes, user, savings, sent, account).await;
+            assert_code(refused, CapitalError::ACCOUNT_NOT_FOUND);
+            assert_eq!(movements_of(&fakes, user, savings).await, []);
+        }
     }
 }

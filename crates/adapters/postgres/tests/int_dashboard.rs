@@ -120,7 +120,7 @@ impl Stored {
         for movement in movements {
             let recorded = self
                 .investments
-                .record(user, investment.id, *movement, noon(TODAY))
+                .record(user, investment.id, *movement, None, noon(TODAY))
                 .await;
             investment = recorded.unwrap().investment;
         }
@@ -539,7 +539,7 @@ async fn everything_is_read_at_one_moment() {
         let meanwhile = buy(noon(TODAY), "20");
         let recorded = stored
             .investments
-            .record(person, investment.id, meanwhile, noon(TODAY))
+            .record(person, investment.id, meanwhile, None, noon(TODAY))
             .await;
         recorded.unwrap();
         let id = TransactionId::generate();

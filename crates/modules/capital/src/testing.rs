@@ -36,11 +36,13 @@ use crate::domain::errors::CapitalError;
 use crate::domain::investment::{Investment, InvestmentChange, InvestmentId, NewInvestment};
 use crate::domain::linking::ListedInstrument;
 use crate::domain::movement::{Movement, MovementId};
+use crate::domain::movement_account::{self, NamedAccount};
 use crate::domain::movement_key::{self, MovementKey};
 use crate::domain::valuation::InstrumentClose;
 use crate::domain::{holding, limits};
 use crate::ports::{
     AccountStore, InstrumentCatalog, InvestmentStore, Recorded, SnapshotBatch, SnapshotStore,
+    Unrecorded,
 };
 
 pub use category::FakeCategoryStore;
@@ -245,11 +247,22 @@ fn active_investment(
         .ok_or(CapitalError::InvestmentNotFound)
 }
 
-/// Every person's investments with their movements, archived ones included.
+/// Every person's investments with their movements, archived ones included, over the accounts
+/// another fake holds.
 #[derive(Debug, Default)]
 pub struct FakeInvestmentStore {
+    accounts: Arc<FakeAccountStore>,
     rows: Mutex<Vec<InvestmentRow>>,
     pub outage: Outage,
+}
+
+impl FakeInvestmentStore {
+    pub fn over(accounts: Arc<FakeAccountStore>) -> Self {
+        Self {
+            accounts,
+            ..Self::default()
+        }
+    }
 }
 
 #[async_trait]
@@ -316,7 +329,8 @@ impl InvestmentStore for FakeInvestmentStore {
         &self,
         user: UserId,
         id: InvestmentId,
-        movement: Movement,
+        mut movement: Movement,
+        account: Option<NamedAccount>,
         at: OffsetDateTime,
     ) -> Result<Recorded, CapitalError> {
         self.outage.check()?;
@@ -325,10 +339,27 @@ impl InvestmentStore for FakeInvestmentStore {
         limits::may_add_movement(row.movements.len())?;
         let mut movements = row.movements.clone();
         movements.push(movement);
+        holding::replay(row.investment.class, &movements)?;
+        let mut accounts = lock(&self.accounts.rows);
+        let account = match account {
+            Some(named) => {
+                let currency = row.investment.currency;
+                let active = active_of(&accounts, user);
+                let (kept, after) =
+                    movement_account::record(movement, named, currency, &active, at)?;
+                movement = kept;
+                Some(after)
+            }
+            None => None,
+        };
+        movements.pop();
+        movements.push(movement);
         let investment = row.hold(movements, at)?;
+        keep(&mut accounts, &account);
         Ok(Recorded {
             movement,
             investment,
+            account,
         })
     }
 
@@ -338,16 +369,33 @@ impl InvestmentStore for FakeInvestmentStore {
         id: InvestmentId,
         movement: MovementId,
         at: OffsetDateTime,
-    ) -> Result<Investment, CapitalError> {
+    ) -> Result<Unrecorded, CapitalError> {
         self.outage.check()?;
         let mut rows = lock(&self.rows);
         let row = active_investment(&mut rows, user, id)?;
         let mut rest = row.movements.clone();
-        rest.retain(|kept| kept.id() != movement);
-        if rest.len() == row.movements.len() {
-            return Err(CapitalError::MovementNotFound);
-        }
-        row.hold(rest, at)
+        let index = rest.iter().position(|kept| kept.id() == movement);
+        let gone = rest.remove(index.ok_or(CapitalError::MovementNotFound)?);
+        holding::replay(row.investment.class, &rest)?;
+        let mut accounts = lock(&self.accounts.rows);
+        let account = match gone.account() {
+            Some(moved) => {
+                let held = accounts
+                    .iter()
+                    .find(|row| row.user == user && row.account.id == moved.id)
+                    .ok_or(CapitalError::AccountNotFound)?;
+                let archived = held.archived_at.is_some();
+                let held = held.account.clone();
+                Some(movement_account::undo(&gone, held, archived, at)?)
+            }
+            None => None,
+        };
+        let investment = row.hold(rest, at)?;
+        keep(&mut accounts, &account);
+        Ok(Unrecorded {
+            investment,
+            account,
+        })
     }
 
     async fn movements(
@@ -562,7 +610,7 @@ impl Default for Fakes {
         let transactions = FakeTransactionStore::over(accounts.clone(), categories.clone());
         let transactions = Arc::new(transactions);
         let transfers = Arc::new(FakeTransferStore::over(accounts.clone()));
-        let investments = Arc::<FakeInvestmentStore>::default();
+        let investments = Arc::new(FakeInvestmentStore::over(accounts.clone()));
         let snapshots = FakeSnapshotStore::over(accounts.clone(), investments.clone());
         let snapshots = Arc::new(snapshots);
         let dashboard = FakeDashboardStore::over(

@@ -54,8 +54,8 @@ some months need one.
 | `PUT /api/v1/investments/{id}` | `capital:write` | `UpdateInvestment` | `CAPITAL_UNAVAILABLE`, `INSTRUMENT_NOT_LINKABLE`, `INVESTMENT_NOT_FOUND`, `PERMISSION_DENIED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED`, `VALIDATION_FAILED` |
 | `POST /api/v1/investments/{id}/archive` | `capital:write` | `ArchiveInvestment` | `CAPITAL_UNAVAILABLE`, `INVESTMENT_NOT_EMPTY`, `INVESTMENT_NOT_FOUND`, `PERMISSION_DENIED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED` |
 | `GET /api/v1/investments/{id}/movements` | `capital:read` | `ListMovements` | `CAPITAL_UNAVAILABLE`, `INVESTMENT_NOT_FOUND`, `PERMISSION_DENIED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED`, `VALIDATION_FAILED` |
-| `POST /api/v1/investments/{id}/movements` | `capital:write` | `RecordMovement` | `CAPITAL_UNAVAILABLE`, `HOLDING_OUT_OF_RANGE`, `HOLDING_WOULD_BE_NEGATIVE`, `INVESTMENT_NOT_FOUND`, `MOVEMENT_DATE_NOT_VALID`, `MOVEMENT_KIND_NOT_ALLOWED`, `MOVEMENT_LIMIT_REACHED`, `PERMISSION_DENIED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED`, `VALIDATION_FAILED` |
-| `DELETE /api/v1/investments/{id}/movements/{movementId}` | `capital:write` | `DeleteMovement` | `CAPITAL_UNAVAILABLE`, `HOLDING_OUT_OF_RANGE`, `HOLDING_WOULD_BE_NEGATIVE`, `INVESTMENT_NOT_FOUND`, `MOVEMENT_NOT_FOUND`, `PERMISSION_DENIED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED` |
+| `POST /api/v1/investments/{id}/movements` | `capital:write` | `RecordMovement` | `ACCOUNT_NOT_FOUND`, `BALANCE_OUT_OF_RANGE`, `CAPITAL_UNAVAILABLE`, `CONVERTED_AMOUNT_NOT_VALID`, `HOLDING_OUT_OF_RANGE`, `HOLDING_WOULD_BE_NEGATIVE`, `INVESTMENT_NOT_FOUND`, `MOVEMENT_DATE_NOT_VALID`, `MOVEMENT_KIND_NOT_ALLOWED`, `MOVEMENT_LIMIT_REACHED`, `PERMISSION_DENIED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED`, `VALIDATION_FAILED` |
+| `DELETE /api/v1/investments/{id}/movements/{movementId}` | `capital:write` | `DeleteMovement` | `BALANCE_OUT_OF_RANGE`, `CAPITAL_UNAVAILABLE`, `HOLDING_OUT_OF_RANGE`, `HOLDING_WOULD_BE_NEGATIVE`, `INVESTMENT_NOT_FOUND`, `MOVEMENT_NOT_FOUND`, `PERMISSION_DENIED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED` |
 | `GET /api/v1/dashboard` | `capital:read` | `GetDashboard` | `CAPITAL_UNAVAILABLE`, `PERMISSION_DENIED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED` |
 
 A create carries its kind, so the boundary judges the institution against it with
@@ -164,9 +164,15 @@ once and hands the time to the store.
   last change; a date it refuses reaches no store. It answers `Recorded`, the stored movement and
   the investment after it. The 5,001st movement answers `MOVEMENT_LIMIT_REACHED`; one that the
   replay refuses, the code of `holding::replay`.
+  With an account named, a buy and a deposit take from it and a sell and a withdrawal bring to it,
+  in the store's same step: what the movement is worth in the investment's currency, or what the
+  person wrote for an account in another. `Recorded` then holds the account too (BAR-114 plan R5,
+  R6).
 - `DeleteMovement`: deletes a movement, not only the latest, and answers the investment as the rest
   leave it. When the replay refuses the rest, nothing is deleted and the answer is its code; a
   movement that is not the investment's answers `MOVEMENT_NOT_FOUND`.
+  The account it had named gets back what it moved; one archived since keeps its balance of 0, and
+  its opening balance moves (BAR-114 plan R7).
 - `ListMovements`: a page of an investment's movements, newest first, then by id, with the cursor of
   the next page when there is one.
 - `GetDashboard`: everything Home shows of a person's capital, as a `Dashboard`. It reads the clock
@@ -212,7 +218,7 @@ are out of reach with it.
 - `PersonZone`: `of`, the time zone a person's months are counted in. Settings keeps it, so the
   composition root bridges the two, `apps/api/src/person_zone.rs` on settings' `GetSettings`.
 - `InvestmentStore`: `list`, in one query; `create`, `update` and `archive`, as `AccountStore`'s;
-  `record` and `delete`, each in one transaction that locks the investment's row before it reads its
+  `record` and `delete`, each in one transaction that holds the person, then locks the investment's row before it reads its
   movements and holds it until it commits, so that two movements of one investment never judge the
   same past. `record` decides in this order: the active investment of the person, then
   `limits::may_add_movement`, then `holding::replay`; `delete`, the investment, the movement, then
@@ -288,6 +294,8 @@ instruments a test lists and delists; the `Outage` of each; and
   refused only by where it ends. `ledger::decide` says the postings of a transaction recorded, edited
   or deleted, and applies them (BAR-44 plan R3; BAR-114 plan R1). `ledger::converted` is the rule of
   the amount in a second currency (BAR-114 plan R3).
+- `movement_account::record` and `movement_account::undo`: the account of a movement after it is
+  recorded, by its `NamedAccount`, and after it is deleted, by the `MovedAccount` it kept.
 - `Transfer`: its id, `TransferId`, what it moved, `MovedMoney`, between two `TransferAccounts`,
   never one, their currencies, its instant and its `Note`. `transfer::record` and `transfer::undo`
   decide both accounts after it.
