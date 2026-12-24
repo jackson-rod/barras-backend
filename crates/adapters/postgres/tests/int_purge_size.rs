@@ -18,12 +18,14 @@ use time::OffsetDateTime;
 /// an account, 400 days of snapshots in
 /// three classes and four currencies), three identities, the consent, settings and a financial
 /// profile, the four switches of its notifications, 50 favourites, the 200 accounts
-/// and the 200 categories a person ever makes, 100,000 transactions spread over them, half in
-/// categories of their own, 100,000 transfers between the accounts, 5 passkeys, and 50 sessions, each
+/// and the 200 categories a person ever makes, the 428 budgets those allow (for the month and for
+/// the week, one on all expenses, one on each of the 13 categories everyone has and one on each of
+/// the 200), 100,000 transactions spread over the accounts and the categories, half in categories of
+/// their own, 100,000 transfers between the accounts, 5 passkeys, and 50 sessions, each
 /// with a push token and a month of rotations every 15 minutes: 3,000 refresh tokens, each replaced
 /// by the next.
 /// Last, their deletion, warned and due a day ago.
-const LARGEST: [&str; 19] = [
+const LARGEST: [&str; 20] = [
     "INSERT INTO barras.users (id, email, role, created_at) \
      VALUES ($1, 'largest@example.com', 'trader', now() - interval '1 year')",
     "INSERT INTO barras.user_identities (provider, subject, user_id, email, created_at) \
@@ -46,6 +48,18 @@ const LARGEST: [&str; 19] = [
      SELECT uuidv7(), $1, 'expense', 'Categoría ' || n % 30, CASE WHEN n > 30 THEN now() END, \
             now(), now() \
      FROM generate_series(1, 200) AS n",
+    // One a period for the total, for each code and for each own category.
+    "INSERT INTO barras.budgets \
+         (id, user_id, category_code, category_id, period, amount, currency, created_at, updated_at) \
+     SELECT uuidv7(), $1, category.code, category.id, period, 1, 'COP', now(), now() \
+     FROM unnest(ARRAY['month', 'week']) AS period, \
+          (SELECT NULL AS code, NULL::uuid AS id \
+           UNION ALL \
+           SELECT unnest(ARRAY['housing', 'utilities', 'groceries', 'dining', 'transport', \
+                               'internet_and_phone', 'health', 'education', 'leisure', 'debt', \
+                               'subscriptions', 'insurance', 'other']), NULL \
+           UNION ALL \
+           SELECT NULL, id FROM barras.categories WHERE user_id = $1) AS category",
     // The most a person keeps, spread over every account and every category.
     "INSERT INTO barras.transactions \
          (id, user_id, account_id, kind, amount, category_code, category_id, occurred_at, \
@@ -133,7 +147,7 @@ const OTHERS: &str = "WITH other AS ( \
      SELECT uuidv7(), id, now(), now() FROM other";
 
 /// How many rows each table of the deletion's path holds, of everyone.
-const ROWS: [&str; 18] = [
+const ROWS: [&str; 19] = [
     "SELECT count(*) FROM barras.users",
     "SELECT count(*) FROM barras.user_identities",
     "SELECT count(*) FROM barras.sessions",
@@ -150,6 +164,7 @@ const ROWS: [&str; 18] = [
     "SELECT count(*) FROM barras.device_tokens",
     "SELECT count(*) FROM barras.favorites",
     "SELECT count(*) FROM barras.categories",
+    "SELECT count(*) FROM barras.budgets",
     "SELECT count(*) FROM barras.transactions",
     "SELECT count(*) FROM barras.transfers",
 ];
@@ -194,7 +209,7 @@ async fn the_largest_person_is_purged_whole_within_5_seconds() {
         before,
         [
             10_001, 3, 10_050, 150_000, 1, 5, 1, 1, 10_200, 10_050, 250_000, 4_800, 4, 50, 50, 200,
-            100_000, 100_000
+            428, 100_000, 100_000
         ]
     );
     let pools = Pools::new("barras-ingest", &url, &url, NonZeroU32::new(2).unwrap());
@@ -222,7 +237,7 @@ async fn the_largest_person_is_purged_whole_within_5_seconds() {
     assert_eq!(
         after,
         [
-            10_000, 0, 10_000, 0, 0, 0, 0, 0, 10_000, 10_000, 0, 0, 0, 0, 0, 0, 0, 0
+            10_000, 0, 10_000, 0, 0, 0, 0, 0, 10_000, 10_000, 0, 0, 0, 0, 0, 0, 0, 0, 0
         ]
     );
 }
