@@ -1,5 +1,6 @@
 //! Budgets' ports as `barras-api` wires them (BAR-43 spec §3.6; BAR-45 plan): Postgres keeps a
-//! person's limits, on the pools; what they spent, and the categories they made, come from capital.
+//! person's limits, on the pools; what they spent, and the categories they made, come from capital,
+//! and what they said at the onboarding, from settings.
 
 use std::error::Error;
 use std::fmt;
@@ -8,15 +9,19 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use barras_adapter_http::BudgetsUseCases;
 use barras_adapter_postgres::{BudgetRepository, Pools};
-use barras_budgets::application::{CreateBudget, DeleteBudget, ListBudgets, UpdateBudget};
+use barras_budgets::application::{
+    CreateBudget, DeleteBudget, GetStart, ListBudgets, UpdateBudget,
+};
 use barras_budgets::domain::budget::{Budget, BudgetChange, BudgetId, NewBudget};
 use barras_budgets::domain::errors::BudgetsError;
-use barras_budgets::ports::{BudgetStore, ExpenseCategories, Spending};
+use barras_budgets::ports::{BudgetStore, DeclaredProfile, ExpenseCategories, Spending};
 use barras_kernel::{Clock, SystemClock, UserId};
 use time::OffsetDateTime;
 
 use crate::capital::CapitalPorts;
+use crate::declared_profile::ProfileInOnboarding;
 use crate::expense_categories::ListedCategories;
+use crate::settings::SettingsPorts;
 use crate::spending::SpentInCapital;
 
 /// Every port budgets' use cases take, and the clock they read.
@@ -24,28 +29,46 @@ pub struct BudgetsPorts {
     budgets: Arc<dyn BudgetStore>,
     categories: Arc<dyn ExpenseCategories>,
     spending: Arc<dyn Spending>,
+    profile: Arc<dyn DeclaredProfile>,
     clock: Arc<dyn Clock>,
 }
 
 impl BudgetsPorts {
-    /// The store on `pools`, what was spent and the categories on `capital`'s ports, at the time
-    /// `clock` gives: identity's own, in the binary. Nothing connects until one is used.
-    pub fn wire(pools: &Pools, clock: Arc<dyn Clock>, capital: &CapitalPorts) -> Self {
-        Self::on(Arc::new(BudgetRepository::new(pools)), clock, capital)
+    /// The store on `pools`, what was spent and the categories on `capital`'s ports, and the
+    /// onboarding on `settings`', at the time `clock` gives: identity's own, in the binary. Nothing connects until one is used.
+    pub fn wire(
+        pools: &Pools,
+        clock: Arc<dyn Clock>,
+        capital: &CapitalPorts,
+        settings: &SettingsPorts,
+    ) -> Self {
+        let budgets = Arc::new(BudgetRepository::new(pools));
+        Self::on(budgets, clock, capital, settings)
     }
 
     /// Ports that answer unavailable, for an app that serves nothing, as the one that writes the
     /// OpenAPI document.
     pub fn offline() -> Self {
-        let capital = CapitalPorts::offline();
-        Self::on(Arc::new(Unwired), Arc::new(SystemClock), &capital)
+        let (capital, settings) = (CapitalPorts::offline(), SettingsPorts::offline());
+        Self::on(
+            Arc::new(Unwired),
+            Arc::new(SystemClock),
+            &capital,
+            &settings,
+        )
     }
 
-    fn on(budgets: Arc<dyn BudgetStore>, clock: Arc<dyn Clock>, capital: &CapitalPorts) -> Self {
+    fn on(
+        budgets: Arc<dyn BudgetStore>,
+        clock: Arc<dyn Clock>,
+        capital: &CapitalPorts,
+        settings: &SettingsPorts,
+    ) -> Self {
         Self {
             budgets,
             categories: Arc::new(ListedCategories(capital.list_categories())),
             spending: Arc::new(SpentInCapital(capital.get_spending())),
+            profile: Arc::new(ProfileInOnboarding(settings.get_onboarding())),
             clock,
         }
     }
@@ -56,6 +79,9 @@ impl BudgetsPorts {
             list: ListBudgets {
                 budgets: Arc::clone(&self.budgets),
                 spending: Arc::clone(&self.spending),
+            },
+            start: GetStart {
+                profile: self.profile,
             },
             create: CreateBudget {
                 budgets: Arc::clone(&self.budgets),
@@ -156,5 +182,6 @@ mod tests {
         assert_unavailable(ports.budgets.update(user, id, change, at).await);
         assert_unavailable(ports.budgets.delete(user, id).await);
         assert_unavailable(ports.spending.current(user).await);
+        assert_unavailable(ports.profile.of(user).await);
     }
 }

@@ -6,6 +6,7 @@ use std::sync::Arc;
 
 use barras_budgets::domain::budget::{BudgetCategory, CategoryId};
 use barras_budgets::domain::spending::{CategorySpent, CurrencySpent};
+use barras_budgets::domain::start::{Declared, DeclaredIncome};
 use barras_budgets::testing::Fakes;
 use barras_kernel::{
     Clock, Currency, Entitlements, ExpenseCategory, Figure, FixedTokens, Principal, Role,
@@ -86,6 +87,7 @@ impl Fixture {
 fn use_cases(fakes: &Fakes) -> BudgetsUseCases {
     BudgetsUseCases {
         list: fakes.list_budgets(),
+        start: fakes.get_start(),
         create: fakes.create_budget(),
         update: fakes.update_budget(),
         delete: fakes.delete_budget(),
@@ -262,6 +264,33 @@ async fn a_body_names_every_field_that_breaks_its_rule() {
 }
 
 #[tokio::test]
+async fn the_start_says_what_the_onboarding_holds_and_null_for_the_rest() {
+    let fixture = Fixture::new();
+    let start = async || {
+        let response = fixture.send("GET", "/budgets/start", TOKEN, None).await;
+        assert_eq!(response.status, 200);
+        response.json()["data"].take()
+    };
+    let nothing = json!({ "monthlyLimit": null, "categories": null });
+    assert_eq!(start().await, nothing);
+
+    let declared = Declared {
+        income: Some(DeclaredIncome {
+            net: figure(5_000),
+            currency: Currency::COP,
+        }),
+        spending_percent: Some(60),
+        fixed_expenses: Some(vec![ExpenseCategory::Housing]),
+    };
+    fixture.fakes.profile.set(fixture.user, declared);
+    let expected = json!({
+        "monthlyLimit": { "limit": "3000.00", "currency": "COP" },
+        "categories": [{ "code": "housing", "id": null }]
+    });
+    assert_eq!(start().await, expected);
+}
+
+#[tokio::test]
 async fn another_person_s_budget_answers_as_one_that_does_not_exist() {
     let fixture = Fixture::new();
     let created = fixture.post(on_groceries()).await.json();
@@ -282,10 +311,12 @@ async fn another_person_s_budget_answers_as_one_that_does_not_exist() {
 async fn an_outage_is_a_503_on_every_route() {
     let fixture = Fixture::new();
     fixture.fakes.budgets.outage.set(true);
+    fixture.fakes.profile.outage.set(true);
     let path = format!("/budgets/{UNKNOWN_ID}");
     let change = json!({ "limit": "1", "currency": "COP" });
     for (method, path, body) in [
         ("GET", "/budgets", None),
+        ("GET", "/budgets/start", None),
         ("POST", "/budgets", Some(on_groceries())),
         ("PUT", &path, Some(change)),
         ("DELETE", &path, None),

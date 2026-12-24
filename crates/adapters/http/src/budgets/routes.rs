@@ -4,14 +4,14 @@ use std::sync::Arc;
 
 use axum::extract::State;
 use barras_budgets::application::{
-    CreateBudget, DeleteBudget, DeleteBudgetInput, ListBudgets, UpdateBudget,
+    CreateBudget, DeleteBudget, DeleteBudgetInput, GetStart, ListBudgets, UpdateBudget,
 };
 use barras_budgets::domain::budget::BudgetId;
 use barras_budgets::domain::errors::BudgetsError as E;
 use barras_kernel::Permission;
 use utoipa_axum::routes;
 
-use super::dto::{Budget, BudgetUpdate, Budgets, NewBudget};
+use super::dto::{Budget, BudgetStart, BudgetUpdate, Budgets, NewBudget};
 use crate::auth::SignedIn as Bearer;
 use crate::envelope::{ApiResult, ApiSuccess, ErrorEnvelope, NoData, SuccessEnvelope};
 use crate::error::ApiError;
@@ -21,6 +21,7 @@ use crate::router::{Access, ApiRouter};
 /// The use cases the routes of budgets call, which the composition root builds.
 pub struct BudgetsUseCases {
     pub list: ListBudgets,
+    pub start: GetStart,
     pub create: CreateBudget,
     pub update: UpdateBudget,
     pub delete: DeleteBudget,
@@ -30,13 +31,11 @@ type Shared = Arc<BudgetsUseCases>;
 
 /// The routes of budgets, over `use_cases`.
 pub fn budgets_routes(use_cases: BudgetsUseCases) -> ApiRouter {
+    let read = || Access::to(Permission::BudgetsRead);
     let write = || Access::to(Permission::BudgetsWrite);
     ApiRouter::new()
-        .route(
-            routes!(list_budgets),
-            Access::to(Permission::BudgetsRead),
-            &[E::UNAVAILABLE],
-        )
+        .route(routes!(list_budgets), read(), &[E::UNAVAILABLE])
+        .route(routes!(get_start), read(), &[E::UNAVAILABLE])
         .route(
             routes!(create_budget),
             write(),
@@ -88,6 +87,34 @@ async fn list_budgets(
 ) -> ApiResult<Budgets> {
     let budgets = use_cases.list.execute(principal.user_id).await?;
     Ok(ApiSuccess::ok("Budgets read", budgets.into()))
+}
+
+/// What a first budget may start from: what the person already said at the onboarding.
+///
+/// It is arithmetic on their own answers, and creates nothing: they save the budgets they want.
+#[utoipa::path(
+    get,
+    path = "/budgets/start",
+    tag = "budgets",
+    responses(
+        (
+            status = 200,
+            description = "The start; what the onboarding lacks is `null`",
+            body = SuccessEnvelope<BudgetStart>,
+        ),
+        (
+            status = 503,
+            description = "`BUDGETS_UNAVAILABLE`: try again later",
+            body = ErrorEnvelope,
+        ),
+    ),
+)]
+async fn get_start(
+    State(use_cases): State<Shared>,
+    Bearer(principal): Bearer,
+) -> ApiResult<BudgetStart> {
+    let start = use_cases.start.execute(principal.user_id).await?;
+    Ok(ApiSuccess::ok("Start read", start.into()))
 }
 
 /// Creates a budget: a limit for each month or each week.

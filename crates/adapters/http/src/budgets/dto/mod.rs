@@ -7,6 +7,7 @@ mod budget;
 mod budget_update;
 mod category;
 mod new_budget;
+mod start;
 
 use barras_budgets::domain::limit::Limit;
 use barras_kernel::Currency;
@@ -14,6 +15,7 @@ use barras_kernel::Currency;
 pub(super) use budget::{Budget, Budgets};
 pub(super) use budget_update::BudgetUpdate;
 pub(super) use new_budget::NewBudget;
+pub(super) use start::BudgetStart;
 
 use crate::extract::IS_NOT_VALID;
 use crate::refusals::Refusals;

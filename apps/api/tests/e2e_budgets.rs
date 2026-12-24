@@ -1,7 +1,7 @@
 //! The routes of budgets (BAR-43 spec §3.6, §3.14), in-process through `TestClient`, on the app of
 //! `support`, with a Postgres and a Valkey container of each test's own: a budget through its life,
 //! its progress as expenses come, change and go, in its currency at the rate of each day, the month
-//! and the week in the person's own zone, and another person's budgets and categories never reached.
+//! and the week in the person's own zone, what the first budgets start from, and another person's budgets and categories never reached.
 #![allow(clippy::unwrap_used, clippy::expect_used)] // integration test crate: every item is test code
 
 mod support;
@@ -271,4 +271,46 @@ async fn two_creates_at_once_make_one_budget() {
     assert_eq!(made.status, 201);
     assert_error(&refused, 409, "BUDGET_EXISTS");
     assert_eq!(listed(&app, &ana).await.len(), 1);
+}
+
+#[tokio::test]
+async fn the_start_is_what_the_person_said_at_the_onboarding() {
+    let app = at(NOW).await;
+    let (ana, bea) = (app.sign_in(ANA).await, app.sign_in(BEA).await);
+    let nothing = json!({ "monthlyLimit": null, "categories": null });
+    assert_eq!(app.get(&ana, "/budgets/start").await, nothing);
+
+    for (step, answer) in [
+        ("name", json!({ "name": "Ana" })),
+        (
+            "income",
+            json!({ "currency": "COP", "net": "3500000.55", "gross": null }),
+        ),
+        (
+            "fixed-expenses",
+            json!({
+                "kinds": ["housing", "subscriptions"],
+                "currency": "COP",
+                "monthlyTotal": "1200000"
+            }),
+        ),
+        ("budget-plan", json!({ "plan": "saver" })),
+    ] {
+        let path = format!("/onboarding/{step}");
+        let saved = app.send("PUT", &path, &ana, Some(answer)).await;
+        assert_eq!(saved.status, 200, "{}", saved.json());
+    }
+
+    let start = app.get(&ana, "/budgets/start").await;
+    // 55% of 3,500,000.55 is 1,925,000.3025.
+    let expected = json!({
+        "monthlyLimit": { "limit": "1925000.30", "currency": "COP" },
+        "categories": [
+            { "code": "housing", "id": null },
+            { "code": "subscriptions", "id": null }
+        ]
+    });
+    assert_eq!(start, expected);
+    assert_eq!(app.get(&bea, "/budgets/start").await, nothing);
+    assert_eq!(app.get(&ana, "/budgets").await["budgets"], json!([]));
 }

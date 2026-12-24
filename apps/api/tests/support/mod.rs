@@ -13,7 +13,7 @@ use barras_adapter_postgres::{DatabaseUrl, Pools, migrate};
 use barras_adapter_redis::{Valkey, ValkeyUrl};
 use barras_api::{
     BudgetsPorts, CapitalPorts, Dependencies, IdentityCrypto, IdentityPorts, MarketsPorts,
-    NewsPorts, build_app,
+    NewsPorts, SettingsPorts, build_app,
 };
 use barras_identity::domain::email_address::EmailAddress;
 use barras_identity::domain::provider::Provider;
@@ -91,15 +91,21 @@ impl App {
         )
         .unwrap();
         // On identity's clock and markets' catalog, as the binary wires it.
+        let settings = SettingsPorts::wire(
+            &pools,
+            identity.set_account_details(),
+            Arc::clone(&clock) as _,
+        );
         let news = NewsPorts::wire(&pools, Arc::clone(&clock) as _);
         let markets = MarketsPorts::wire(&pools, Arc::clone(&clock) as _, &news);
         let capital = CapitalPorts::wire(&pools, Arc::clone(&clock) as _, &markets);
-        let budgets = BudgetsPorts::wire(&pools, clock, &capital);
+        let budgets = BudgetsPorts::wire(&pools, Arc::clone(&clock) as _, &capital, &settings);
         let dependencies = Dependencies {
             verifier: tokens,
             identity,
             capital,
             budgets,
+            settings,
             markets,
             valkey: Some(valkey_client),
             ..Dependencies::offline().unwrap()

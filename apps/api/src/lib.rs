@@ -11,6 +11,7 @@ mod capital;
 pub mod cli;
 mod config;
 mod database_commands;
+mod declared_profile;
 mod deletion_trail;
 mod exchange_rates;
 mod expense_categories;
@@ -101,8 +102,8 @@ pub struct Dependencies {
     pub settings: SettingsPorts,
     /// The ports of the accounts' use cases, on the pools and identity's clock (BAR-23 plan S9).
     pub capital: CapitalPorts,
-    /// The ports of the budgets' use cases: their store on the pools, and capital's own use cases
-    /// (BAR-45 plan R2, R6).
+    /// The ports of the budgets' use cases: their store on the pools, bridged to capital's use cases
+    /// and to settings' (BAR-45 plan R2, R6, R8).
     pub budgets: BudgetsPorts,
     /// The ports of the catalog's use cases: its store, on the read pool (BAR-33 plan S5).
     pub markets: MarketsPorts,
@@ -304,7 +305,7 @@ pub async fn run(config: ApiConfig) -> Result<(), RunError> {
     let indicators = IndicatorsPorts::wire(&pools, identity.clock());
     let markets = MarketsPorts::wire(&pools, identity.clock(), &news);
     let capital = CapitalPorts::wire(&pools, identity.clock(), &markets);
-    let budgets = BudgetsPorts::wire(&pools, identity.clock(), &capital);
+    let budgets = BudgetsPorts::wire(&pools, identity.clock(), &capital, &settings);
     let provider_metrics = ProviderMetrics::register(metrics.registry())
         .map_err(|error| RunError::Mail(Box::new(error)))?;
     let user_agent = UserAgent::new(SERVICE.name, SERVICE.version)

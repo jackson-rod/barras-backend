@@ -12,11 +12,12 @@ use thiserror::Error;
 use time::OffsetDateTime;
 use time::macros::{date, datetime};
 
-use crate::application::{CreateBudget, DeleteBudget, ListBudgets, UpdateBudget};
+use crate::application::{CreateBudget, DeleteBudget, GetStart, ListBudgets, UpdateBudget};
 use crate::domain::budget::{Budget, BudgetChange, BudgetId, CategoryId, NewBudget};
 use crate::domain::errors::BudgetsError;
 use crate::domain::spending::{Attribution, CurrencySpent, CurrentSpending, PeriodSpent};
-use crate::ports::{BudgetStore, ExpenseCategories, Spending};
+use crate::domain::start::Declared;
+use crate::ports::{BudgetStore, DeclaredProfile, ExpenseCategories, Spending};
 
 // A test that panics while it holds a lock leaves the data as it was, which is all a fake needs.
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -189,11 +190,38 @@ impl Spending for FakeSpending {
     }
 }
 
+/// What each person said at the onboarding: nothing, until a test says otherwise.
+#[derive(Debug, Default)]
+pub struct FakeDeclaredProfile {
+    declared: Mutex<BTreeMap<UserId, Declared>>,
+    pub outage: Outage,
+}
+
+impl FakeDeclaredProfile {
+    pub fn set(&self, user: UserId, declared: Declared) {
+        lock(&self.declared).insert(user, declared);
+    }
+}
+
+#[async_trait]
+impl DeclaredProfile for FakeDeclaredProfile {
+    async fn of(&self, user: UserId) -> Result<Declared, BudgetsError> {
+        self.outage.check()?;
+        let declared = lock(&self.declared).get(&user).cloned();
+        Ok(declared.unwrap_or(Declared {
+            income: None,
+            spending_percent: None,
+            fixed_expenses: None,
+        }))
+    }
+}
+
 /// Every fake of the module, and its use cases on them.
 pub struct Fakes {
     pub budgets: Arc<FakeBudgetStore>,
     pub categories: Arc<FakeExpenseCategories>,
     pub spending: Arc<FakeSpending>,
+    pub profile: Arc<FakeDeclaredProfile>,
     pub clock: Arc<FixedClock>,
 }
 
@@ -203,6 +231,7 @@ impl Default for Fakes {
             budgets: Arc::default(),
             categories: Arc::default(),
             spending: Arc::default(),
+            profile: Arc::default(),
             clock: Arc::new(FixedClock::new(datetime!(2026-12-24 17:00 UTC))),
         }
     }
@@ -213,6 +242,12 @@ impl Fakes {
         ListBudgets {
             budgets: self.budgets.clone(),
             spending: self.spending.clone(),
+        }
+    }
+
+    pub fn get_start(&self) -> GetStart {
+        GetStart {
+            profile: self.profile.clone(),
         }
     }
 

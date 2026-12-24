@@ -13,6 +13,7 @@ current period alone, and it agrees to the cent with what `GET /api/v1/months` a
 | Route | Permission | Use case | Codes besides the common ones |
 | --- | --- | --- | --- |
 | `GET /api/v1/budgets` | `budgets:read` | `ListBudgets` | `BUDGETS_UNAVAILABLE` |
+| `GET /api/v1/budgets/start` | `budgets:read` | `GetStart` | `BUDGETS_UNAVAILABLE` |
 | `POST /api/v1/budgets` | `budgets:write` | `CreateBudget` | `BUDGETS_UNAVAILABLE`, `BUDGET_EXISTS`, `CATEGORY_NOT_FOUND`, `VALIDATION_FAILED` |
 | `PUT /api/v1/budgets/{id}` | `budgets:write` | `UpdateBudget` | `BUDGETS_UNAVAILABLE`, `BUDGET_NOT_FOUND`, `VALIDATION_FAILED` |
 | `DELETE /api/v1/budgets/{id}` | `budgets:write` | `DeleteBudget` | `BUDGETS_UNAVAILABLE`, `BUDGET_NOT_FOUND` |
@@ -27,6 +28,8 @@ Each holds its ports as public fields and has one `execute`.
 - `ListBudgets`: the person's budgets, oldest first, each with its progress, the first and the last
   day of the current month and week, and whom the rates are owed to. It reads the budgets and what
   was spent at once.
+- `GetStart`: what a first budget may start from, by arithmetic on what the person said at the
+  onboarding, never on what others spend. It creates nothing.
 - `CreateBudget`: a budget on a category everyone has, on an active one of expenses of the person's
   own, or on all expenses. It asks for the category and for what was spent before it writes, so that
   an outage leaves no budget behind an error.
@@ -45,6 +48,9 @@ Each holds its ports as public fields and has one `execute`.
 - `ExpenseCategories`: `takes_budget`, whether an id is an active category of expenses of the
   person's own. The composition root bridges it to capital's `ListCategories`, in
   `apps/api/src/expense_categories.rs`.
+- `DeclaredProfile`: `of`, the income, the part of it the plan spends and the categories of the fixed
+  expenses a person gave at the onboarding. Settings keeps them, so the composition root bridges it
+  to settings' `GetOnboarding`, in `apps/api/src/declared_profile.rs`.
 
 The fakes, in memory and able to fail, are in `src/testing.rs`, behind the `testing` feature.
 
@@ -56,6 +62,9 @@ The fakes, in memory and able to fail, are in `src/testing.rs`, behind the `test
   limit is exactly met, and `unconverted`, the budget's expenses in a currency without a rate on
   their day, which the rest does not count. A budget whose own currency lacks a rate its period needs
   has none, rather than one with a part missing (R4), nor has one with a number no figure holds.
+- `BudgetStart`: the monthly limit, the net income times the part of it the plan spends, in the
+  income's currency, and the categories of the fixed expenses, without an amount. Each is `None` when
+  the onboarding lacks what it needs, and the limit also when it comes to nothing.
 
 ## Tables
 
