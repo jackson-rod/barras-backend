@@ -96,27 +96,48 @@ sudo reboot                                                             # then t
 
 In GitHub, Actions, "Deploy staging", "Run workflow", from `develop`, with the full SHA of an earlier commit of `develop`. It swaps both images. It neither builds nor migrates, so the database keeps the newer schema, which the older code can read because migrations expand before they contract (ADR-0030). The next merge deploys the newest commit again.
 
-**Not past BAR-44 without a repair.** A commit from before the income and expenses reads the newer schema wrong in two ways:
+**Not past BAR-114 without a repair.** A commit from before transfers, credit cards and movements that name an account reads the newer schema wrong in two ways:
+
+- It cannot read a credit card. A person who has one gets `CAPITAL_UNAVAILABLE` for their accounts and for Home until the newer code is back.
+- It deletes a movement without giving its money back to the account that the movement names. The balance stays as it was, and is no longer the opening balance plus all that moved it.
+
+**Nor past BAR-44.** A commit from before the income and expenses does that too, and:
 
 - It refuses a balance below 0. A person with an overdrawn account, or a day of capital below 0, gets `CAPITAL_UNAVAILABLE` for their accounts and for Home until the newer code is back.
-- It writes an account's `balance` alone. A person who changes an account that has transactions leaves its `opening_balance` stale, and the balance no longer is the opening balance plus the income less the expenses. The newer code never notices, so repair it by hand.
+- It writes an account's `balance` alone. A person who corrects the balance of an account that something has moved leaves its `opening_balance` stale.
 
-Once the newer commit runs again, set each opening balance from what the account holds, as root. The lock keeps every write of an account or a transaction out until it ends:
+The newer code never notices a stale opening balance, so repair it by hand. Once the newer commit runs again, set each opening balance from what the account holds, as root. The lock keeps every write of an account, a transaction, a transfer or a movement out until it ends:
 
 ```sh
 docker exec --interactive barras-staging-postgres-1 psql --username=postgres --dbname=barras --set=ON_ERROR_STOP=1 <<'SQL'
 BEGIN;
-LOCK TABLE barras.accounts, barras.transactions IN SHARE ROW EXCLUSIVE MODE;
+LOCK TABLE barras.accounts, barras.transactions, barras.transfers, barras.investment_movements
+    IN SHARE ROW EXCLUSIVE MODE;
+WITH moved (account_id, net) AS (
+    SELECT account_id, CASE kind WHEN 'income' THEN amount ELSE -amount END
+    FROM barras.transactions
+    UNION ALL
+    SELECT from_account_id, -sent FROM barras.transfers
+    UNION ALL
+    SELECT to_account_id, received FROM barras.transfers
+    UNION ALL
+    SELECT account_id,
+           CASE WHEN kind IN ('sell', 'withdrawal') THEN account_amount ELSE -account_amount END
+    FROM barras.investment_movements
+    WHERE account_id IS NOT NULL
+), summed AS (
+    SELECT account_id, sum(net) AS net FROM moved GROUP BY account_id
+)
 UPDATE barras.accounts AS a
-SET opening_balance = a.balance - (
-    SELECT COALESCE(sum(CASE t.kind WHEN 'income' THEN t.amount ELSE -t.amount END), 0)
-    FROM barras.transactions AS t
-    WHERE t.account_id = a.id
+SET opening_balance = a.balance - COALESCE(
+    (SELECT summed.net FROM summed WHERE summed.account_id = a.id), 0
 )
 WHERE a.opening_balance IS NOT NULL;
 COMMIT;
 SQL
 ```
+
+The repair keeps every balance as it is. So the money of a movement deleted meanwhile is still missing from its account, and nothing tells whose it was: its person writes the balance again by hand.
 
 A deploy has the same gap for the seconds in which the old `barras-api` still serves.
 

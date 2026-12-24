@@ -25,9 +25,9 @@ pub struct Account {
     /// Fixed once the account is created.
     pub currency: Currency,
     pub balance: Balance,
-    /// What the account held before its transactions, once it has one: from then on the balance is
-    /// this and their sum. `None` until the first, while the balance is the opening one
-    /// (ADR-0055).
+    /// What the account held before anything moved it: a transaction, a transfer or a movement that
+    /// names it. From the first on, the balance is this and all they brought and took. `None` until
+    /// then, while the balance is the opening one (ADR-0055).
     pub opening_balance: Option<Balance>,
     pub created_at: OffsetDateTime,
     pub updated_at: OffsetDateTime,
@@ -76,7 +76,7 @@ impl Account {
     /// The account after `change` at `at`. The institution and the balance are judged against the
     /// stored kind, which the request does not carry, so this is where an update learns that one
     /// does not fit (BAR-23 plan R1; BAR-114 plan R9). A balance
-    /// corrected by hand moves the opening one by the difference, so that it and the transactions
+    /// corrected by hand moves the opening one by the difference, so that it and what moved the account
     /// still add up to the balance (ADR-0055).
     pub fn changed(self, change: AccountChange, at: OffsetDateTime) -> Result<Self, CapitalError> {
         if !self.kind.fits(change.institution) {
@@ -104,7 +104,7 @@ impl Account {
         })
     }
 
-    /// The account after a write of its transactions adds `net` to it at `at`, or takes from it
+    /// The account after a write that moves it adds `net` to it at `at`, or takes from it
     /// when `net` is below 0. The first one stores the opening balance: until then the balance is
     /// it (ADR-0055).
     pub fn posted(self, net: Decimal, at: OffsetDateTime) -> Result<Self, CapitalError> {

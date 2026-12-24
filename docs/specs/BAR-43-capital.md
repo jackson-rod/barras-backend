@@ -1,8 +1,8 @@
 # BAR-43: the rest of Capital
 
-Date: 2026-12-23. Status: proposed. The owner answered §9 on 2026-12-24, all but question 5; merging it approves it.
+Date: 2026-12-23. Status: proposed. The owner answered §9 on 2026-12-24, all but question 5, and question 2 anew that day; merging it approves it.
 
-Ticket: BAR-43 (C-01), <https://trello.com/c/VinTwWaP>. The spec of stage 6 of the [work plan](../backlog/work-plan.md), Capital. It governs the contract of BAR-44 (C-02), BAR-45 (C-03), BAR-49 (C-07), BAR-98 (C-08), BAR-99 (C-09) and BAR-101 (C-11), their backend part. It builds on the [BAR-22 spec](BAR-22-home.md), which made accounts, investments and Home.
+Ticket: BAR-43 (C-01), <https://trello.com/c/VinTwWaP>. The spec of stage 6 of the [work plan](../backlog/work-plan.md), Capital. It governs the contract of BAR-44 (C-02), BAR-114 (C-12), BAR-45 (C-03), BAR-49 (C-07), BAR-98 (C-08), BAR-99 (C-09) and BAR-101 (C-11), their backend part. It builds on the [BAR-22 spec](BAR-22-home.md), which made accounts, investments and Home.
 
 **Call** marks a decision of this spec that the owner did not confirm one by one: approving the spec accepts them.
 
@@ -17,6 +17,7 @@ A person records what comes in and what goes out in a few seconds, sees how the 
 In scope, by ticket:
 
 - **BAR-44.** Transactions, categories, the person's time zone, the balance that follows them, the month's summary, and the expenses and income in Home's latest activity.
+- **BAR-114.** Transfers between a person's own accounts, credit cards, and the account that the money of a buy, a sale, a deposit or a withdrawal comes out of or goes into (§9 Q2; its [plan](../plans/BAR-114-transfers-and-cards.md)).
 - **BAR-45.** The `budgets` module, a budget's progress, and the figures a first budget starts from.
 - **BAR-49.** Drafts, and reading a receipt into one.
 - **BAR-98.** The spike on the statements of Bancolombia, Davivienda and Nu.
@@ -27,7 +28,7 @@ Out of scope:
 
 - The app's screens (BAR-46 to BAR-48), which wait for the designs.
 - Advice on a budget: the wireframe's «Sugerencia de Barras» speaks to one person about their own spending, which ADR-0022 forbids.
-- Credit cards and other debts, transfers between accounts, and a buy that takes money from an account (§9 Q2; BAR-114).
+- Debts other than a credit card's.
 - Repeating a transaction every month (§9 Q5), and what the wireframe adds to a budget (§9 Q3).
 - Unarchiving or deleting an account or an investment, and editing an investment's movement, which BAR-22 left to this stage: no card of it asks for them. A movement recorded by mistake is still deleted and recorded again.
 - Rewriting snapshots: a back-dated transaction changes none, as a back-dated movement does not (BAR-22 spec §3.9).
@@ -57,14 +58,14 @@ Out of scope:
 - The list is newest first, by `occurredAt` then id, with a cursor, 20 a page unless asked and at most 50. It filters by month, kind, category and account.
 - A note is the person's own words: never logged, and its `Debug` shows `******`.
 
-### 3.3 The balance follows the transactions
+### 3.3 The balance follows every move of money
 
-- An account gains an **opening balance**. At every moment `balance = opening balance + income − expenses` of that account. Existing accounts start with an opening balance equal to their balance.
+- An account gains an **opening balance**. At every moment `balance = opening balance + income − expenses + transfers in − transfers out + what sales and withdrawals brought − what buys and deposits took`, of that account (ADR-0055; the last two terms and the transfers since BAR-114). Existing accounts start with an opening balance equal to their balance.
 - `balance` stays stored (**Call**; the card says derived). Home and the snapshots' job both read it (BAR-22 spec §3.9, §3.11), so a sum on each read would slow the one screen with an 80 ms budget.
 - Recording, editing or deleting a transaction changes the balance in the same database transaction. An edit or a deletion locks the transaction's row first and decides from what it then holds, so two at once never undo one amount twice. Then it locks the accounts, both of them in the order of their ids when the edit moves it. The decision is a pure function of the domain, which the store calls inside its step (ADR-0039).
 - **A balance corrected by hand** moves the opening balance by the difference, so the sum above still holds and no invented transaction enters the month.
 - `PUT /api/v1/accounts/{id}` takes `balance` as `null` for "leave it". Without that, renaming an account from a phone that has not refreshed would undo the expenses recorded since.
-- **Below zero** (§9 Q1): a balance may fall below 0 through its transactions. The person still enters a balance of 0 or more by hand. `Balance::new`, which refuses an amount below 0 (`crates/modules/capital/src/domain/balance.rs:35`), and the CHECKs of `accounts.balance` (`migrations/20261218062541_create_accounts.sql:45`) and `capital_snapshots.amount` (`migrations/20261219191940_create_capital_snapshots.sql:22`), both 0 or more today, open to negatives, and Home's figures follow. Three places assume 0 or more today and change with it:
+- **Below zero** (§9 Q1): a balance may fall below 0 through what moves it. The person still enters a balance of 0 or more by hand, except a credit card's, which takes either sign: below 0 is what they owe (BAR-114 plan R9). `Balance::new`, which refuses an amount below 0 (`crates/modules/capital/src/domain/balance.rs:35`), and the CHECKs of `accounts.balance` (`migrations/20261218062541_create_accounts.sql:45`) and `capital_snapshots.amount` (`migrations/20261219191940_create_capital_snapshots.sql:22`), both 0 or more today, open to negatives, and Home's figures follow. Three places assume 0 or more today and change with it:
   - Home reads a snapshot's sum as a `Value` (`crates/adapters/postgres/src/capital/dashboard_repository.rs:242`), which refuses a negative, so one overdrawn night would fail Home for a month. It gets a signed type of its own; `Value` stays as it is for the investments.
   - The snapshots' job leaves out a person whose sum reaches 10^18 (`crates/adapters/postgres/src/capital/snapshot_repository.rs:93`). It checks the lower side too, or one person would stop their whole batch.
   - The words "0 or more" of the balance and of Home's figures in `openapi.json`.
@@ -115,9 +116,9 @@ Out of scope:
 
 ### 3.8 Home
 
-- The latest activity adds expenses and income to the investments' movements: still the 10 newest, taken from the 10 newest of each by index.
-- Each item says what it is, `movement` or `transaction`. A transaction carries its category, its account's name, its kind and its amount, never its note. This changes the shape of `activity` in `openapi.json`, which no released app reads yet.
-- `load_dashboard` fills each person with transactions, and Home's budget stays p95 ≤ 80 ms.
+- The latest activity adds expenses, income and, since BAR-114, transfers to the investments' movements: still the 10 newest, taken from the 10 newest of each by index.
+- Each item says what it is, `movement`, `transaction` or `transfer`. A transaction carries its category, its account's name, its kind and its amount, and a transfer both accounts' names and both amounts, never their notes. This changes the shape of `activity` in `openapi.json`, which no released app reads yet.
+- `load_dashboard` fills each person with transactions and transfers, and Home's budget stays p95 ≤ 80 ms.
 
 ### 3.9 Drafts (BAR-49)
 
@@ -160,7 +161,7 @@ Not verified: what each bank gives today. The published guides disagree, and no 
 
 ### 3.13 The order of the work
 
-BAR-44, BAR-45, BAR-49, BAR-98, BAR-99, BAR-101. BAR-98 may run earlier, as soon as the samples exist. BAR-101 waits for BAR-100, which needs the app.
+BAR-44, BAR-114, BAR-45, BAR-49, BAR-98, BAR-99, BAR-101. BAR-114 goes before the budgets, so that a transfer or the payment of a card never counts as spending in one. BAR-98 may run earlier, as soon as the samples exist. BAR-101 waits for BAR-100, which needs the app.
 
 ### 3.14 The routes
 
@@ -172,6 +173,9 @@ Every route is signed in. Those of capital also answer `CAPITAL_UNAVAILABLE`, an
 | `POST /api/v1/transactions` | `capital:write` | `TransactionRecorded`, 201 | `ACCOUNT_NOT_FOUND`, `CATEGORY_NOT_FOUND`, `TRANSACTION_DATE_NOT_VALID`, `TRANSACTION_LIMIT_REACHED`, `BALANCE_OUT_OF_RANGE` |
 | `PUT /api/v1/transactions/{id}` | `capital:write` | `TransactionRecorded` | the same, and `TRANSACTION_NOT_FOUND` |
 | `DELETE /api/v1/transactions/{id}` | `capital:write` | `Account` | `TRANSACTION_NOT_FOUND`, `ACCOUNT_NOT_FOUND`, `BALANCE_OUT_OF_RANGE` |
+| `GET /api/v1/transfers` | `capital:read` | `Page<Transfer>`, by `account` if asked | `ACCOUNT_NOT_FOUND` |
+| `POST /api/v1/transfers` | `capital:write` | `TransferRecorded`, 201 | `ACCOUNT_NOT_FOUND`, `CONVERTED_AMOUNT_NOT_VALID`, `TRANSACTION_DATE_NOT_VALID`, `TRANSFER_LIMIT_REACHED`, `BALANCE_OUT_OF_RANGE` |
+| `DELETE /api/v1/transfers/{id}` | `capital:write` | both accounts | `TRANSFER_NOT_FOUND`, `ACCOUNT_NOT_FOUND`, `BALANCE_OUT_OF_RANGE` |
 | `GET /api/v1/categories` | `capital:read` | `Categories`, the defaults and the person's own | |
 | `POST /api/v1/categories` | `capital:write` | `Category`, 201 | `CATEGORY_LIMIT_REACHED`, `CATEGORY_NAME_TAKEN` |
 | `PUT /api/v1/categories/{id}` | `capital:write` | `Category` | `CATEGORY_NOT_FOUND`, `CATEGORY_NAME_TAKEN` |
@@ -188,7 +192,8 @@ Every route is signed in. Those of capital also answer `CAPITAL_UNAVAILABLE`, an
 | `POST /api/v1/drafts/{id}/confirm` | `capital:write` | `TransactionRecorded`, 201 | those of recording a transaction, and `DRAFT_NOT_FOUND` |
 | `DELETE /api/v1/drafts/{id}` | `capital:write` | `NoData` | `DRAFT_NOT_FOUND` |
 
-- `PUT /api/v1/accounts/{id}` also answers `BALANCE_OUT_OF_RANGE` (§3.3).
+- `PUT /api/v1/accounts/{id}` also answers `BALANCE_OUT_OF_RANGE` (§3.3), and `BALANCE_NOT_ALLOWED` for a balance below 0 of an account that is no credit card.
+- `POST /api/v1/investments/{id}/movements` takes and answers the account the money came out of or went into, and adds `ACCOUNT_NOT_FOUND`, `CONVERTED_AMOUNT_NOT_VALID` and `BALANCE_OUT_OF_RANGE`; the deletion of a movement answers the investment and that account (BAR-114 plan, Contract).
 - `TransactionRecorded` holds the transaction and each account it changed, so the app needs no second request.
 - An id of another person's answers the same 404 as one that does not exist, in the path, a filter or the body: an account or a category of a transaction, a budget, a receipt or a confirmation.
 - The route that saves the time zone is settings'; the BAR-44 plan places it among them.
@@ -198,11 +203,13 @@ Every route is signed in. Those of capital also answer `CAPITAL_UNAVAILABLE`, an
 Each `user_id` references `barras.users (id)` with `ON DELETE CASCADE`, so all of it goes with the account. Amounts are `numeric(20,2)`. A reference to an account or an own category carries the `user_id` too, a composite foreign key, so the database itself refuses another person's row.
 
 - **`barras.transactions`**: `id`, `user_id`, `account_id`, `kind`, `amount` over 0, `category_code` or `category_id`, exactly one by a CHECK, `occurred_at`, `note`, `created_at`, `updated_at`. An index on `(user_id, occurred_at DESC, id DESC)` serves the list, the month and Home; one on each key's pair serves the cascade (BAR-44 plan). The currency is the account's, which never changes.
+- **`barras.transfers`** (BAR-114): `id`, `user_id`, `from_account_id`, `to_account_id`, never the same, `sent` and `received`, each over 0 in its account's currency, `occurred_at`, `note`, `created_at`. Indexed as the transactions are, with one for each account's key.
+- **`barras.investment_movements`** gains `account_id` and `account_amount` (BAR-114), both or neither, on a buy, a sale, a deposit or a withdrawal alone.
 - **`barras.categories`**: `id`, `user_id`, `kind`, `name`, `archived_at`, `created_at`, `updated_at`; unique by person, kind and lower-case name while active.
 - **`barras.budgets`**: `id`, `user_id`, `category_code` or `category_id` or neither, `period`, `amount` over 0, `currency`, `created_at`, `updated_at`; unique by person, category and period, the total included.
 - **`barras.transaction_drafts`**: `id`, `user_id`, `account_id` or null, `source`, `state`, what was read, `fingerprint`, the transaction it became, `closed_at`, `created_at`; unique by person and fingerprint.
-- **`barras.accounts`** gains `opening_balance`; **`barras.user_settings`** gains `time_zone`.
-- `infra/staging/sql/roles.sql`: `barras-ingest` neither reads nor writes `transactions`, `categories` and `budgets`. On the drafts it has only the columns that erasing the old ones needs.
+- **`barras.accounts`** gains `opening_balance`, and the kind `credit_card` (BAR-114); **`barras.user_settings`** gains `time_zone`.
+- `infra/staging/sql/roles.sql`: `barras-ingest` neither reads nor writes `transactions`, `transfers`, `categories` and `budgets`. On the drafts it has only the columns that erasing the old ones needs.
 - The migrations expand first: the running code keeps working until the new one replaces it (ADR-0030). The code before BAR-44 sets `balance` alone, so BAR-44's plan says how `opening_balance` stays true across that deploy.
 
 ## 4. Changes by crate
@@ -236,9 +243,10 @@ Besides the definition of done:
 ## 8. Decisions to record
 
 - **ADR, with BAR-44:** a balance stored and kept equal to its opening balance and its transactions, which may be negative.
+- **ADR, with BAR-114:** the balance follows transfers and movements too (ADR-0055, which supersedes the one of BAR-44).
 - **ADR, with BAR-49:** receipts read on the phone and by our own rules.
 - **ADR, with BAR-99:** statements read outside the request, in memory and never stored.
-- **Glossary:** transaction, category, opening balance, budget, draft, statement, each in the pull request that builds it.
+- **Glossary:** transaction, category, opening balance, transfer, credit card, budget, draft, statement, each in the pull request that builds it.
 - **Schema and design:** the tables of §3.15, and the row of capital in the design's schema.
 
 ## 9. The owner's answers
@@ -246,7 +254,7 @@ Besides the definition of done:
 Given on 2026-12-24:
 
 1. **May an account go below zero?** Yes.
-2. **Transfers, credit cards, and buys that take money from an account?** Later: BAR-114 (C-12). Until then the person corrects the balance by hand, and discards the draft of a transfer.
+2. **Transfers, credit cards, and buys that take money from an account?** First answer: later. **Answered anew on 2026-12-24: now, in BAR-114 (C-12), before the budgets.** A buy asks which account the money came from and a sale where it went, an account of the person or none, and so do a deposit and a withdrawal; between two currencies the person writes the amount. A transfer counts as neither income nor expense. A credit card is an account whose balance below 0 is what is owed: a purchase with it is an expense, and paying it is a transfer.
 3. **Budgets?** Monthly and weekly, over all accounts. Periods of two weeks, a push alert near the limit, choosing accounts and carrying over what is left wait. The app marks a budget near its limit on screen.
 4. **Which months does Lite see?** The summary of the current month and the one before; Pro sees all, under the plan feature `FullHistory` (`crates/kernel/src/entitlements.rs:43`). Everyone can list all their own transactions.
 5. **«Repetir cada mes»**, the switch by which an expense such as the rent would record itself each month: not answered yet. Recommended: later, in a ticket of its own, with the app hiding the switch until then.
@@ -258,7 +266,7 @@ The exact shape of each answer, the rate limits, the bytes that may wait to be r
 
 ## 11. Risks
 
-- **The balance drifts from its transactions.** One write path, locked rows and the property test guard it.
+- **The balance drifts from what moved it.** One write path, locked rows and the property test guard it.
 - **The banks change their statements.** A file no reader knows is refused, never guessed.
 - **A receipt is read wrong.** The rules leave empty what they doubt, and nothing is recorded without the person, who sees each field. Phones read crumpled or faded paper badly: the manual form is always there.
 - **Personal data grows.** Spending says a lot about a person. It is never logged, goes with the account, and no part of it leaves the server.

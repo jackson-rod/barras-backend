@@ -18,7 +18,7 @@ Money that moves between a person's own accounts, or that they owe on a card, sh
 - **R2. A transfer is a row of its own table,** `barras.transfers`, so no month, category or budget can count it. It holds the account it leaves and the one it reaches, two different active accounts of the person, `sent` and `received`, each over 0 in its account's currency, `occurredAt` under the rule of a transaction's date, and an optional note.
 - **R3. Two currencies need two amounts.** Within one currency, the second amount is what the first is, and the request leaves it out. Between two, the person writes it: Barras never converts it, since the bank's rate is not ours. An amount missing between two currencies, or sent within one, answers 422 `CONVERTED_AMOUNT_NOT_VALID`, decided on the locked accounts. A transfer's `received` and a movement's account amount share the rule.
 - **R4. A transfer is recorded, listed and deleted, not edited,** as a movement is (BAR-22 spec §3.7). Deleting one whose accounts are not both active answers `ACCOUNT_NOT_FOUND`, as a transaction does.
-- **R5. A movement may name an account:** `buy` and `deposit` take from it, `sell` and `withdrawal` bring to it. A deposit into a CDT counts twice today just as a buy does, since it adds to the investment's value and leaves the account as it was. `price_update`, `interest` and `dividend` name none: the first two move no money out of the investment, and a dividend that reaches an account is recorded as income. The boundary refuses one there as a field.
+- **R5. A movement may name an account** (the owner approved it on 2026-12-24, deposits and withdrawals included)**:** `buy` and `deposit` take from it, `sell` and `withdrawal` bring to it. A deposit into a CDT counts twice today just as a buy does, since it adds to the investment's value and leaves the account as it was. `price_update`, `interest` and `dividend` name none: the first two move no money out of the investment, and a dividend that reaches an account is recorded as income. The boundary refuses one there as a field.
 - **R6. In the investment's own currency, what moves is the movement's worth:** its amount, or quantity times unit price under the one rounding (ADR-0043). It may be 0, for units received free. A fee is an expense of its own.
 - **R7. Deleting a movement gives back what it moved.** If its account was archived since, the balance stays 0 and the opening balance moves instead, so the sum holds. Refusing would leave a mistaken buy in the investment for good, since no account is unarchived.
 - **R8. The order of the locks:** the person, `FOR KEY SHARE`; then the transaction's, the transfer's or the investment's row; then the accounts by id; then the category. A movement's record and deletion hold the person too, always, since a deletion learns of the account only once it holds the investment. Nothing takes one of the middle rows after an account.
@@ -47,6 +47,18 @@ Money that moves between a person's own accounts, or that they owe on a card, sh
 - `barras-ingest` gets no right on `transfers`.
 
 The code before this one cannot read a card, and deletes a movement without giving its money back. `infra/README.md`, The rollback, says so, and its repair adds the new terms to the sum.
+
+## Where the build departs from the spec
+
+What the spec and this plan left open, as built:
+
+- **A transfer's JSON** is `fromAccountId`, `toAccountId`, `sent`, `sentCurrency`, `received`, `receivedCurrency`, `occurredAt` and `note`. Recording one answers `{ transfer, from, to }`, and deleting it `{ from, to }`. One account on both sides is refused at the field `toAccountId`.
+- **Deleting a movement whose account was archived since** answers that account, at `0.00`, not `null`: its opening balance did change.
+- **An account named by a kind that takes none** is refused at the boundary, at the field `account`. The domain's own answer, `MOVEMENT_KIND_NOT_ALLOWED`, is out of HTTP's reach.
+- **Between two currencies the movement's worth is not looked at,** since the person's amount is what moves: a trade worth more than a balance holds is accepted there.
+- **Home's `transfer`** carries `fromAccountName` and `toAccountName` beside the fields of a transfer, and no note.
+- **The demo user's shares** are a new investment, not a buy of one they had, whose figures a local database may have moved since. What the card owes is what the shares are worth, so Home's total stays the one the seeded snapshots lead to.
+- **The repair after a rollback** cannot give back the money of a movement that the older code deleted: the row that said so is gone (`infra/README.md`).
 
 ## Tasks
 
