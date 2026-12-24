@@ -1,6 +1,6 @@
 # ADR-0054: A balance kept with its transactions
 
-Status: Accepted
+Status: Superseded by ADR-0055
 Date: 2026-12-24
 
 ## Context
