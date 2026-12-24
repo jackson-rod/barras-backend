@@ -1,6 +1,6 @@
 //! Capital's ports as `barras-api` wires them (BAR-23 plan S9, BAR-24 plan S11, BAR-26 plan S6,
-//! BAR-33 plan S5): Postgres keeps a person's accounts, and their investments with their
-//! movements, on the pools; Home reads them all at once there, and the rates through indicators;
+//! BAR-33 plan S5): Postgres keeps a person's accounts, their investments with their movements, and
+//! the categories they made, on the pools; Home reads them all at once there, and the rates through indicators;
 //! the instruments an investment may follow, and their prices, come from markets.
 
 use std::error::Error;
@@ -10,15 +10,16 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use barras_adapter_http::CapitalUseCases;
 use barras_adapter_postgres::{
-    CapitalAccountRepository, CapitalDashboardRepository, CapitalInvestmentRepository, Pools,
-    RateRepository,
+    CapitalAccountRepository, CapitalCategoryRepository, CapitalDashboardRepository,
+    CapitalInvestmentRepository, Pools, RateRepository,
 };
 use barras_capital::application::{
-    ArchiveAccount, ArchiveInvestment, CreateAccount, CreateInvestment, DeleteMovement,
-    GetDashboard, ListAccounts, ListInvestments, ListMovements, RecordMovement, UpdateAccount,
-    UpdateInvestment,
+    ArchiveAccount, ArchiveCategory, ArchiveInvestment, CreateAccount, CreateCategory,
+    CreateInvestment, DeleteMovement, GetDashboard, ListAccounts, ListCategories, ListInvestments,
+    ListMovements, RecordMovement, RenameCategory, UpdateAccount, UpdateInvestment,
 };
 use barras_capital::domain::account::{Account, AccountChange, AccountId, NewAccount};
+use barras_capital::domain::category::{Category, CategoryId, NewCategory};
 use barras_capital::domain::dashboard::StoredCapital;
 use barras_capital::domain::errors::CapitalError;
 use barras_capital::domain::exchange_rate::ExchangeRate;
@@ -28,11 +29,12 @@ use barras_capital::domain::investment::{
 use barras_capital::domain::linking::ListedInstrument;
 use barras_capital::domain::movement::{Movement, MovementId};
 use barras_capital::domain::movement_key::MovementKey;
+use barras_capital::domain::name::Name;
 use barras_capital::domain::periods::Periods;
 use barras_capital::domain::valuation::InstrumentPrice;
 use barras_capital::ports::{
-    AccountStore, DashboardStore, ExchangeRates, InstrumentCatalog, InvestmentStore, MarketPrices,
-    Recorded,
+    AccountStore, CategoryStore, DashboardStore, ExchangeRates, InstrumentCatalog, InvestmentStore,
+    MarketPrices, Recorded,
 };
 use barras_indicators::application::GetRatesInForce;
 use barras_kernel::{Clock, InstrumentId, Page, PageLimit, SystemClock, UserId};
@@ -46,6 +48,7 @@ use crate::markets::{MarketsPorts, attributions};
 /// Every port capital's use cases take, and the clock they read.
 pub struct CapitalPorts {
     accounts: Arc<dyn AccountStore>,
+    categories: Arc<dyn CategoryStore>,
     investments: Arc<dyn InvestmentStore>,
     dashboard: Arc<dyn DashboardStore>,
     rates: Arc<dyn ExchangeRates>,
@@ -63,6 +66,7 @@ impl CapitalPorts {
         };
         Self {
             accounts: Arc::new(CapitalAccountRepository::new(pools)),
+            categories: Arc::new(CapitalCategoryRepository::new(pools)),
             investments: Arc::new(CapitalInvestmentRepository::new(pools)),
             dashboard: Arc::new(CapitalDashboardRepository::new(pools)),
             rates: Arc::new(RatesInForce(rates)),
@@ -80,6 +84,7 @@ impl CapitalPorts {
     pub fn offline() -> Self {
         Self {
             accounts: Arc::new(Unwired),
+            categories: Arc::new(Unwired),
             investments: Arc::new(Unwired),
             dashboard: Arc::new(Unwired),
             rates: Arc::new(Unwired),
@@ -105,6 +110,21 @@ impl CapitalPorts {
             },
             archive_account: ArchiveAccount {
                 accounts: self.accounts,
+                clock: Arc::clone(&self.clock),
+            },
+            list_categories: ListCategories {
+                categories: Arc::clone(&self.categories),
+            },
+            create_category: CreateCategory {
+                categories: Arc::clone(&self.categories),
+                clock: Arc::clone(&self.clock),
+            },
+            rename_category: RenameCategory {
+                categories: Arc::clone(&self.categories),
+                clock: Arc::clone(&self.clock),
+            },
+            archive_category: ArchiveCategory {
+                categories: self.categories,
                 clock: Arc::clone(&self.clock),
             },
             list_investments: ListInvestments {
@@ -191,6 +211,41 @@ impl AccountStore for Unwired {
         &self,
         _user: UserId,
         _id: AccountId,
+        _at: OffsetDateTime,
+    ) -> Result<(), CapitalError> {
+        Err(unavailable())
+    }
+}
+
+#[async_trait]
+impl CategoryStore for Unwired {
+    async fn list(&self, _user: UserId) -> Result<Vec<Category>, CapitalError> {
+        Err(unavailable())
+    }
+
+    async fn create(
+        &self,
+        _user: UserId,
+        _new: NewCategory,
+        _at: OffsetDateTime,
+    ) -> Result<Category, CapitalError> {
+        Err(unavailable())
+    }
+
+    async fn rename(
+        &self,
+        _user: UserId,
+        _id: CategoryId,
+        _name: Name,
+        _at: OffsetDateTime,
+    ) -> Result<Category, CapitalError> {
+        Err(unavailable())
+    }
+
+    async fn archive(
+        &self,
+        _user: UserId,
+        _id: CategoryId,
         _at: OffsetDateTime,
     ) -> Result<(), CapitalError> {
         Err(unavailable())

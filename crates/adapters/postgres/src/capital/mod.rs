@@ -1,5 +1,6 @@
 //! The capital module's persistence: a person's accounts, in `barras.accounts`, their investments
-//! with each one's movements, in `barras.investments` and `barras.investment_movements`, and
+//! with each one's movements, in `barras.investments` and `barras.investment_movements`, the categories
+//! they made, in `barras.categories`, and
 //! everyone's capital at the end of each day, in `barras.capital_snapshots`, behind the ports the
 //! module declares for them. It takes the primary pool: a person lists what they have right after
 //! changing it, and a replica's lag would show the old figures; and the locks that hold a person
@@ -10,6 +11,7 @@
 //! ([`StoreError`]): never sqlx's text, a value read or a value bound.
 
 mod account_repository;
+mod category_repository;
 mod dashboard_repository;
 mod investment_repository;
 mod snapshot_repository;
@@ -21,6 +23,7 @@ use barras_capital::domain::errors::CapitalError;
 use crate::DatabaseUnavailable;
 
 pub use account_repository::CapitalAccountRepository;
+pub use category_repository::CapitalCategoryRepository;
 pub use dashboard_repository::CapitalDashboardRepository;
 pub use investment_repository::CapitalInvestmentRepository;
 pub use snapshot_repository::CapitalSnapshotRepository;

@@ -19,6 +19,8 @@ pub(crate) enum Namespace {
     Accounts = i32::from_be_bytes(*b"ACCT"),
     /// A create of an investment.
     Investments = i32::from_be_bytes(*b"INVS"),
+    /// A create of a category of the person's own.
+    Categories = i32::from_be_bytes(*b"CATS"),
     /// A star on an instrument.
     Favorites = i32::from_be_bytes(*b"FAVS"),
     /// A replacement of the ranking of the trends, which is of no person: `lock_whole` takes it.
@@ -79,6 +81,7 @@ mod tests {
             (Namespace::Jobs, 0x4241_5252),
             (Namespace::Accounts, 0x4143_4354),
             (Namespace::Investments, 0x494E_5653),
+            (Namespace::Categories, 0x4341_5453),
             (Namespace::Favorites, 0x4641_5653),
             (Namespace::Trends, 0x5452_4E44),
         ] {

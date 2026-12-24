@@ -3,8 +3,9 @@
 //! breaks a rule names every field it breaks at once, each of the module's codes answers its
 //! status, each operation lists its codes, and a path's id is logged and counted under its
 //! template alone. The routes of investments and of their movements are in `investments` and
-//! `movements`, and Home's is in `dashboard`, on the same fixture.
+//! `movements`, those of categories in `categories`, and Home's is in `dashboard`, on the same fixture.
 
+mod categories;
 mod dashboard;
 mod investments;
 mod movement_fields;
@@ -155,6 +156,10 @@ fn use_cases(fakes: &Fakes) -> CapitalUseCases {
         record_movement: fakes.record_movement(),
         delete_movement: fakes.delete_movement(),
         list_movements: fakes.list_movements(),
+        list_categories: fakes.list_categories(),
+        create_category: fakes.create_category(),
+        rename_category: fakes.rename_category(),
+        archive_category: fakes.archive_category(),
         get_dashboard: fakes.get_dashboard(),
     }
 }
@@ -733,6 +738,57 @@ fn every_route_lists_its_codes_and_documents_their_statuses() {
             json!(["200", "401", "403", "404", "409", "503"]),
         ),
         (
+            "/api/v1/categories",
+            HttpMethod::Get,
+            json!([
+                "CAPITAL_UNAVAILABLE",
+                "PERMISSION_DENIED",
+                "TOKEN_EXPIRED",
+                "UNAUTHENTICATED"
+            ]),
+            json!(["200", "401", "403", "503"]),
+        ),
+        (
+            "/api/v1/categories",
+            HttpMethod::Post,
+            json!([
+                "CAPITAL_UNAVAILABLE",
+                "CATEGORY_LIMIT_REACHED",
+                "CATEGORY_NAME_TAKEN",
+                "PERMISSION_DENIED",
+                "TOKEN_EXPIRED",
+                "UNAUTHENTICATED",
+                "VALIDATION_FAILED"
+            ]),
+            json!(["201", "401", "403", "409", "422", "503"]),
+        ),
+        (
+            "/api/v1/categories/{id}",
+            HttpMethod::Put,
+            json!([
+                "CAPITAL_UNAVAILABLE",
+                "CATEGORY_NAME_TAKEN",
+                "CATEGORY_NOT_FOUND",
+                "PERMISSION_DENIED",
+                "TOKEN_EXPIRED",
+                "UNAUTHENTICATED",
+                "VALIDATION_FAILED"
+            ]),
+            json!(["200", "401", "403", "404", "409", "422", "503"]),
+        ),
+        (
+            "/api/v1/categories/{id}/archive",
+            HttpMethod::Post,
+            json!([
+                "CAPITAL_UNAVAILABLE",
+                "CATEGORY_NOT_FOUND",
+                "PERMISSION_DENIED",
+                "TOKEN_EXPIRED",
+                "UNAUTHENTICATED"
+            ]),
+            json!(["200", "401", "403", "404", "503"]),
+        ),
+        (
             "/api/v1/dashboard",
             HttpMethod::Get,
             json!([
@@ -763,6 +819,8 @@ fn each_id_of_a_path_is_documented_as_a_uuid() {
     for (path, method, ids) in [
         ("/api/v1/accounts/{id}", "put", &["id"][..]),
         ("/api/v1/accounts/{id}/archive", "post", &["id"]),
+        ("/api/v1/categories/{id}", "put", &["id"]),
+        ("/api/v1/categories/{id}/archive", "post", &["id"]),
         ("/api/v1/investments/{id}", "put", &["id"]),
         ("/api/v1/investments/{id}/archive", "post", &["id"]),
         ("/api/v1/investments/{id}/movements", "get", &["id"]),
@@ -812,5 +870,5 @@ fn a_route_that_changes_nothing_needs_the_permission_to_read_and_any_other_to_wr
             operations += 1;
         }
     }
-    assert_eq!(operations, 12);
+    assert_eq!(operations, 16);
 }

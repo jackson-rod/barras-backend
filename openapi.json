@@ -403,6 +403,71 @@
         ],
         "type": "object"
       },
+      "Categories": {
+        "description": "Every category an income or an expense of the signed-in person may name.",
+        "properties": {
+          "defaults": {
+            "$ref": "#/components/schemas/DefaultCategories"
+          },
+          "own": {
+            "description": "The person's own, of both kinds, oldest first, the archived ones included.",
+            "items": {
+              "$ref": "#/components/schemas/Category"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "defaults",
+          "own"
+        ],
+        "type": "object"
+      },
+      "Category": {
+        "description": "A category the signed-in person made.",
+        "properties": {
+          "archived": {
+            "description": "Whether the person archived it: it is there to show what names it, and takes nothing new.",
+            "type": "boolean"
+          },
+          "id": {
+            "description": "The id by which a transaction names the category, and by which it is renamed and archived.",
+            "format": "uuid",
+            "type": "string"
+          },
+          "kind": {
+            "description": "`income` or `expense`. It never changes.",
+            "type": "string"
+          },
+          "name": {
+            "description": "The name the person gave it.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "name",
+          "archived"
+        ],
+        "type": "object"
+      },
+      "CategoryUpdate": {
+        "additionalProperties": false,
+        "description": "A category's new name. Its kind never changes.",
+        "properties": {
+          "name": {
+            "description": "1 to 64 characters, counted once the white space at both ends is trimmed.",
+            "maxLength": 64,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
       "CdtRates": {
         "description": "What a bank's CDTs pay, by their term.",
         "properties": {
@@ -692,6 +757,30 @@
           "holdings",
           "activity",
           "sources"
+        ],
+        "type": "object"
+      },
+      "DefaultCategories": {
+        "description": "The codes of the categories everyone has. The app holds their words and their icons, and hides\na code it has no words for.",
+        "properties": {
+          "expense": {
+            "description": "Those of an expense, in the order to show them. `other` is a code of both kinds.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "income": {
+            "description": "Those of an income, in the order to show them.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "income",
+          "expense"
         ],
         "type": "object"
       },
@@ -1934,6 +2023,27 @@
           "kind",
           "currency",
           "balance"
+        ],
+        "type": "object"
+      },
+      "NewCategory": {
+        "additionalProperties": false,
+        "description": "A new category of the person's own.",
+        "properties": {
+          "kind": {
+            "description": "`income` or `expense`. It never changes afterwards.",
+            "type": "string"
+          },
+          "name": {
+            "description": "1 to 64 characters, counted once the white space at both ends is trimmed.",
+            "maxLength": 64,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "name"
         ],
         "type": "object"
       },
@@ -3529,6 +3639,101 @@
             "required": [
               "items",
               "sources"
+            ],
+            "type": "object"
+          },
+          "message": {
+            "type": "string"
+          },
+          "success": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "success",
+          "message",
+          "data",
+          "code"
+        ],
+        "type": "object"
+      },
+      "SuccessEnvelope_Categories": {
+        "description": "The body of every successful response. `success` is always true and `code` is always the\nHTTP status of the response.",
+        "properties": {
+          "code": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "data": {
+            "description": "Every category an income or an expense of the signed-in person may name.",
+            "properties": {
+              "defaults": {
+                "$ref": "#/components/schemas/DefaultCategories"
+              },
+              "own": {
+                "description": "The person's own, of both kinds, oldest first, the archived ones included.",
+                "items": {
+                  "$ref": "#/components/schemas/Category"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "defaults",
+              "own"
+            ],
+            "type": "object"
+          },
+          "message": {
+            "type": "string"
+          },
+          "success": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "success",
+          "message",
+          "data",
+          "code"
+        ],
+        "type": "object"
+      },
+      "SuccessEnvelope_Category": {
+        "description": "The body of every successful response. `success` is always true and `code` is always the\nHTTP status of the response.",
+        "properties": {
+          "code": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "data": {
+            "description": "A category the signed-in person made.",
+            "properties": {
+              "archived": {
+                "description": "Whether the person archived it: it is there to show what names it, and takes nothing new.",
+                "type": "boolean"
+              },
+              "id": {
+                "description": "The id by which a transaction names the category, and by which it is renamed and archived.",
+                "format": "uuid",
+                "type": "string"
+              },
+              "kind": {
+                "description": "`income` or `expense`. It never changes.",
+                "type": "string"
+              },
+              "name": {
+                "description": "The name the person gave it.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "kind",
+              "name",
+              "archived"
             ],
             "type": "object"
           },
@@ -6940,6 +7145,355 @@
           "UNAUTHENTICATED"
         ],
         "x-permission": "indicators:read",
+        "x-plan-feature": "none"
+      }
+    },
+    "/api/v1/categories": {
+      "get": {
+        "description": "The archived ones are there too, marked, so that whatever names one can be shown.",
+        "operationId": "list_categories",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuccessEnvelope_Categories"
+                }
+              }
+            },
+            "description": "The categories"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The access token is missing, not valid or expired"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The user's role or plan does not allow this"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`CAPITAL_UNAVAILABLE`: try again later"
+          }
+        },
+        "summary": "The categories an income or an expense may name: the ones everyone has, and the person's own.",
+        "tags": [
+          "capital"
+        ],
+        "x-error-codes": [
+          "CAPITAL_UNAVAILABLE",
+          "PERMISSION_DENIED",
+          "TOKEN_EXPIRED",
+          "UNAUTHENTICATED"
+        ],
+        "x-permission": "capital:read",
+        "x-plan-feature": "none"
+      },
+      "post": {
+        "description": "A person holds at most 30 that are not archived, of both kinds together.",
+        "operationId": "create_category",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewCategory"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuccessEnvelope_Category"
+                }
+              }
+            },
+            "description": "The category created"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The access token is missing, not valid or expired"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The user's role or plan does not allow this"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`CATEGORY_LIMIT_REACHED`: the person holds 30 categories already; `CATEGORY_NAME_TAKEN`: one of that kind that is not archived has the name, in any case"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`VALIDATION_FAILED`: a field is missing or breaks its rule"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`CAPITAL_UNAVAILABLE`: try again later"
+          }
+        },
+        "summary": "Creates a category of the person's own.",
+        "tags": [
+          "capital"
+        ],
+        "x-error-codes": [
+          "CAPITAL_UNAVAILABLE",
+          "CATEGORY_LIMIT_REACHED",
+          "CATEGORY_NAME_TAKEN",
+          "PERMISSION_DENIED",
+          "TOKEN_EXPIRED",
+          "UNAUTHENTICATED",
+          "VALIDATION_FAILED"
+        ],
+        "x-permission": "capital:write",
+        "x-plan-feature": "none"
+      }
+    },
+    "/api/v1/categories/{id}": {
+      "put": {
+        "description": "Its kind never changes. What names the category shows the new name.",
+        "operationId": "rename_category",
+        "parameters": [
+          {
+            "description": "The category's id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CategoryUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuccessEnvelope_Category"
+                }
+              }
+            },
+            "description": "The category as renamed"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The access token is missing, not valid or expired"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The user's role or plan does not allow this"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`CATEGORY_NOT_FOUND`: the person made no category of that id that is not archived"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`CATEGORY_NAME_TAKEN`: another of its kind that is not archived has the name, in any case"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`VALIDATION_FAILED`: the name is missing or breaks its rule"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`CAPITAL_UNAVAILABLE`: try again later"
+          }
+        },
+        "summary": "Renames a category of the person's own.",
+        "tags": [
+          "capital"
+        ],
+        "x-error-codes": [
+          "CAPITAL_UNAVAILABLE",
+          "CATEGORY_NAME_TAKEN",
+          "CATEGORY_NOT_FOUND",
+          "PERMISSION_DENIED",
+          "TOKEN_EXPIRED",
+          "UNAUTHENTICATED",
+          "VALIDATION_FAILED"
+        ],
+        "x-permission": "capital:write",
+        "x-plan-feature": "none"
+      }
+    },
+    "/api/v1/categories/{id}/archive": {
+      "post": {
+        "description": "It stays in the list, marked, and whatever names it keeps it. It takes nothing new, its name is\nfree again, and its id answers `CATEGORY_NOT_FOUND` to every change from then on.",
+        "operationId": "archive_category",
+        "parameters": [
+          {
+            "description": "The category's id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuccessEnvelope_NoData"
+                }
+              }
+            },
+            "description": "The category is archived"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The access token is missing, not valid or expired"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The user's role or plan does not allow this"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`CATEGORY_NOT_FOUND`: the person made no category of that id that is not archived"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`CAPITAL_UNAVAILABLE`: try again later"
+          }
+        },
+        "summary": "Archives a category of the person's own.",
+        "tags": [
+          "capital"
+        ],
+        "x-error-codes": [
+          "CAPITAL_UNAVAILABLE",
+          "CATEGORY_NOT_FOUND",
+          "PERMISSION_DENIED",
+          "TOKEN_EXPIRED",
+          "UNAUTHENTICATED"
+        ],
+        "x-permission": "capital:write",
         "x-plan-feature": "none"
       }
     },

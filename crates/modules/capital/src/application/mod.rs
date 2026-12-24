@@ -2,31 +2,39 @@
 //! fields, so that the composition root builds it with a struct literal.
 
 mod archive_account;
+mod archive_category;
 mod archive_investment;
 mod create_account;
+mod create_category;
 mod create_investment;
 mod delete_movement;
 mod get_dashboard;
 mod list_accounts;
+mod list_categories;
 mod list_investments;
 mod list_movements;
 mod record_movement;
 mod record_snapshots;
+mod rename_category;
 mod services;
 mod update_account;
 mod update_investment;
 
 pub use archive_account::{ArchiveAccount, ArchiveAccountInput};
+pub use archive_category::{ArchiveCategory, ArchiveCategoryInput};
 pub use archive_investment::{ArchiveInvestment, ArchiveInvestmentInput};
 pub use create_account::{CreateAccount, CreateAccountInput};
+pub use create_category::{CreateCategory, CreateCategoryInput};
 pub use create_investment::{CreateInvestment, CreateInvestmentInput};
 pub use delete_movement::{DeleteMovement, DeleteMovementInput};
 pub use get_dashboard::GetDashboard;
 pub use list_accounts::ListAccounts;
+pub use list_categories::{ListCategories, ListCategoriesOutput};
 pub use list_investments::{ListInvestments, ListInvestmentsOutput};
 pub use list_movements::{ListMovements, ListMovementsInput};
 pub use record_movement::{RecordMovement, RecordMovementInput};
 pub use record_snapshots::{RecordSnapshots, RecordedSnapshots};
+pub use rename_category::{RenameCategory, RenameCategoryInput};
 pub use update_account::{UpdateAccount, UpdateAccountInput};
 pub use update_investment::{UpdateInvestment, UpdateInvestmentInput};
 
@@ -39,20 +47,22 @@ pub(crate) mod tests {
     use time::{Duration, OffsetDateTime};
 
     use crate::application::{
-        ArchiveInvestmentInput, CreateAccountInput, CreateInvestmentInput, ListMovementsInput,
-        RecordMovementInput,
+        ArchiveCategoryInput, ArchiveInvestmentInput, CreateAccountInput, CreateCategoryInput,
+        CreateInvestmentInput, ListMovementsInput, RecordMovementInput,
     };
     use crate::domain::account::Account;
     use crate::domain::account_kind::AccountKind;
     use crate::domain::amount::{Amount, Value};
     use crate::domain::asset_class::AssetClass;
     use crate::domain::balance::{Balance, EnteredBalance};
+    use crate::domain::category::{Category, CategoryId};
     use crate::domain::errors::CapitalError;
     use crate::domain::investment::{Investment, InvestmentId};
     use crate::domain::movement::{Movement, MovementFigures, NewMovement};
     use crate::domain::movement_kind::MovementKind;
     use crate::domain::name::Name;
     use crate::domain::quantity::{HeldQuantity, Quantity, UnitPrice};
+    use crate::domain::transaction_kind::TransactionKind;
     use crate::ports::Recorded;
     use crate::testing::Fakes;
 
@@ -95,6 +105,47 @@ pub(crate) mod tests {
     /// Creates the account as its person would, at the fakes' time.
     pub(crate) async fn open(fakes: &Fakes, input: CreateAccountInput) -> Account {
         fakes.create_account().execute(input).await.unwrap()
+    }
+
+    /// A category of the person's own.
+    pub(crate) fn category(user: UserId, kind: TransactionKind, text: &str) -> CreateCategoryInput {
+        CreateCategoryInput {
+            user,
+            kind,
+            name: name(text),
+        }
+    }
+
+    /// Creates the category as its person would, at the fakes' time.
+    pub(crate) async fn add(fakes: &Fakes, input: CreateCategoryInput) -> Category {
+        fakes.create_category().execute(input).await.unwrap()
+    }
+
+    /// Archives the person's category at the fakes' time.
+    pub(crate) async fn retire(fakes: &Fakes, user: UserId, id: CategoryId) {
+        let input = ArchiveCategoryInput { user, id };
+        fakes.archive_category().execute(input).await.unwrap();
+    }
+
+    /// The person's own categories, as the list gives them.
+    pub(crate) async fn own_of(fakes: &Fakes, user: UserId) -> Vec<Category> {
+        fakes.list_categories().execute(user).await.unwrap().own
+    }
+
+    /// The three ways an id reaches no category a person may change: another person's, one they
+    /// archived, and one no one has. No answer may tell them apart.
+    pub(crate) async fn categories_out_of_reach(fakes: &Fakes) -> [(UserId, CategoryId); 3] {
+        let user = UserId::generate();
+        let expense = TransactionKind::Expense;
+        let another = category(UserId::generate(), expense, "Mascotas");
+        let another = add(fakes, another).await.id;
+        let archived = add(fakes, category(user, expense, "Regalos")).await.id;
+        retire(fakes, user, archived).await;
+        [
+            (user, another),
+            (user, archived),
+            (user, CategoryId::generate()),
+        ]
     }
 
     /// Bitcoin at Binance, in dollars.

@@ -277,6 +277,49 @@ async fn the_51st_account_answers_account_limit_reached() {
     );
 }
 
+// The flow of a category of one's own (BAR-43 spec §3.4): made, renamed, its name refused twice, and
+// archived, which leaves it in the list, marked, and frees its name. Another person reaches none of
+// it.
+#[tokio::test]
+async fn a_person_makes_renames_and_archives_a_category_no_one_else_reaches() {
+    let app = App::start().await;
+    let ana = app.sign_in(ANA).await;
+    let bea = app.sign_in(BEA).await;
+    let pets = json!({ "kind": "expense", "name": "Mascotas" });
+    let id = id_of(&app.post(&ana, "/categories", pets.clone()).await);
+    let path = format!("/categories/{id}");
+    let archive = format!("{path}/archive");
+    let dogs = json!({ "name": "Perros" });
+
+    let theirs = app.send("PUT", &path, &bea, Some(dogs.clone())).await;
+    assert_error(&theirs, 404, "CATEGORY_NOT_FOUND");
+    let theirs = app.send("POST", &archive, &bea, None).await;
+    assert_error(&theirs, 404, "CATEGORY_NOT_FOUND");
+    assert_eq!(app.get(&bea, "/categories").await["own"], json!([]));
+
+    let renamed = app.send("PUT", &path, &ana, Some(dogs)).await;
+    assert_eq!(renamed.status, 200, "{}", renamed.json());
+    let mut category = json!({ "id": id, "kind": "expense", "name": "Perros", "archived": false });
+    assert_eq!(renamed.json()["data"], category);
+
+    let again = json!({ "kind": "expense", "name": "PERROS" });
+    let taken = app
+        .send("POST", "/categories", &ana, Some(again.clone()))
+        .await;
+    assert_error(&taken, 409, "CATEGORY_NAME_TAKEN");
+
+    let archived = app.send("POST", &archive, &ana, None).await;
+    assert_eq!(archived.status, 200, "{}", archived.json());
+    category["archived"] = json!(true);
+    let second = app.post(&ana, "/categories", again).await;
+    let listed = app.get(&ana, "/categories").await;
+    assert_eq!(listed["own"], json!([category, second]));
+    assert_eq!(
+        listed["defaults"]["income"],
+        json!(["salary", "freelance", "sales", "gift", "other"])
+    );
+}
+
 // The card's flow (BAR-24 plan, task 7): a person opens an investment, records what they buy and
 // sell, deletes a movement, and archives it once it holds nothing.
 #[tokio::test]

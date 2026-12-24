@@ -1,8 +1,8 @@
 //! The rights of the database's roles, from the real `infra/staging/sql/roles.sql` (BAR-112 plan
 //! S16): run once before the migrations, which run as `barras_owner`, as the deploy's `migrate`
 //! runs them, and once after them, as `infra/staging/deploy.sh` does. Then `barras_ingest` reads
-//! none of the refresh tokens' digests, the passkeys and the favourites, which no job needs, and still reads the
-//! sessions; a purge as `barras_ingest` deletes a person whole, since Postgres runs a cascade with
+//! and writes none of the refresh tokens' digests, the passkeys, the favourites and the categories
+//! people made, which no job needs, and still reads the sessions; a purge as `barras_ingest` deletes a person whole, since Postgres runs a cascade with
 //! the rights of the table's owner; the snapshots' `record`, whose `FOR KEY SHARE` asks for
 //! `UPDATE` on `barras.users`, still writes; and neither `barras_api` nor `barras_ingest` writes
 //! the instrument catalog, which only the migrations write, while both still read it (BAR-33 plan);
@@ -162,8 +162,8 @@ impl Staged {
     }
 
     /// Ana, stored by the superuser in every table a deletion reaches through its cascade that
-    /// `barras_ingest` may not read: a session with a refresh token, a passkey, a favourite, her
-    /// consents and a bank account of 1,000 pesos; her deletion, warned two days ago, was due yesterday.
+    /// `barras_ingest` may not read: a session with a refresh token, a passkey, a favourite, a
+    /// category of her own, her consents and a bank account of 1,000 pesos; her deletion, warned two days ago, was due yesterday.
     fn ana(&self) {
         self.container.psql(&format!(
             "INSERT INTO barras.users (id, email, role, created_at) \
@@ -178,6 +178,8 @@ impl Staged {
                  VALUES (uuidv7(), '{ANA}', sha256('ana passkey'::bytea), '{{}}', now()); \
              INSERT INTO barras.favorites (user_id, instrument_id, created_at) \
                  VALUES ('{ANA}', '01a295e5-e000-7000-8000-0000000a0001', now()); \
+             INSERT INTO barras.categories (id, user_id, kind, name, created_at, updated_at) \
+                 VALUES (uuidv7(), '{ANA}', 'expense', 'Mascotas', now(), now()); \
              INSERT INTO barras.accounts \
                  (id, user_id, name, kind, currency, balance, created_at, updated_at) \
                  VALUES (uuidv7(), '{ANA}', 'Cuenta', 'cash', 'COP', 1000, now(), now()); \
@@ -216,16 +218,18 @@ async fn running(connection: &mut PgConnection, statement: &str) -> Option<Strin
 }
 
 #[tokio::test]
-async fn barras_ingest_reads_no_refresh_token_passkey_or_favorite_and_still_the_sessions() {
+async fn barras_ingest_neither_reads_nor_writes_what_no_job_needs_and_still_reads_the_sessions() {
     let staged = Staged::start().await;
     staged.ana();
     let mut ingest = staged.connect_as("barras_ingest").await;
     let mut api = staged.connect_as("barras_api").await;
 
-    let refused = ["refresh_tokens", "passkeys", "favorites"];
+    let refused = ["refresh_tokens", "passkeys", "favorites", "categories"];
     for table in refused {
         let read = reading(&mut ingest, table).await;
         assert_eq!(read.as_deref(), Some(REFUSED), "{table}");
+        let emptied = running(&mut ingest, &format!("DELETE FROM barras.{table}")).await;
+        assert_eq!(emptied.as_deref(), Some(REFUSED), "{table}");
     }
     assert_eq!(reading(&mut ingest, "sessions").await, None);
     assert_eq!(reading(&mut ingest, "users").await, None);
@@ -307,6 +311,7 @@ async fn a_purge_as_barras_ingest_deletes_a_person_with_passkeys_and_refresh_tok
         "refresh_tokens",
         "passkeys",
         "favorites",
+        "categories",
         "user_consents",
         "accounts",
     ] {

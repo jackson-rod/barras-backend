@@ -60,6 +60,16 @@ pub enum CapitalError {
     /// A figure of the investment would pass what is stored exactly.
     #[error("the movement would take the investment's figures out of range")]
     HoldingOutOfRange,
+    /// No active category of the person's own has that id: none, another person's or an archived
+    /// one.
+    #[error("the category was not found")]
+    CategoryNotFound,
+    /// The person holds `CATEGORY_LIMIT` active categories of their own already.
+    #[error("the person holds the most active categories allowed")]
+    CategoryLimitReached,
+    /// Another active category of the person's, of the same kind, has that name, in any case.
+    #[error("the person has an active category of that kind and name")]
+    CategoryNameTaken,
     /// Postgres did not answer.
     #[error("the capital store is unavailable")]
     Unavailable(#[source] Cause),
@@ -82,6 +92,9 @@ impl CapitalError {
     pub const MOVEMENT_DATE_NOT_VALID: &'static str = "MOVEMENT_DATE_NOT_VALID";
     pub const HOLDING_WOULD_BE_NEGATIVE: &'static str = "HOLDING_WOULD_BE_NEGATIVE";
     pub const HOLDING_OUT_OF_RANGE: &'static str = "HOLDING_OUT_OF_RANGE";
+    pub const CATEGORY_NOT_FOUND: &'static str = "CATEGORY_NOT_FOUND";
+    pub const CATEGORY_LIMIT_REACHED: &'static str = "CATEGORY_LIMIT_REACHED";
+    pub const CATEGORY_NAME_TAKEN: &'static str = "CATEGORY_NAME_TAKEN";
     pub const UNAVAILABLE: &'static str = "CAPITAL_UNAVAILABLE";
 }
 
@@ -103,15 +116,19 @@ impl AppError for CapitalError {
             Self::MovementDateNotValid => Self::MOVEMENT_DATE_NOT_VALID,
             Self::HoldingWouldBeNegative => Self::HOLDING_WOULD_BE_NEGATIVE,
             Self::HoldingOutOfRange => Self::HOLDING_OUT_OF_RANGE,
+            Self::CategoryNotFound => Self::CATEGORY_NOT_FOUND,
+            Self::CategoryLimitReached => Self::CATEGORY_LIMIT_REACHED,
+            Self::CategoryNameTaken => Self::CATEGORY_NAME_TAKEN,
             Self::Unavailable(_) => Self::UNAVAILABLE,
         }
     }
 
     fn kind(&self) -> ErrorKind {
         match self {
-            Self::AccountNotFound | Self::InvestmentNotFound | Self::MovementNotFound => {
-                ErrorKind::NotFound
-            }
+            Self::AccountNotFound
+            | Self::InvestmentNotFound
+            | Self::MovementNotFound
+            | Self::CategoryNotFound => ErrorKind::NotFound,
             Self::AccountLimitReached
             | Self::AccountNotEmpty
             | Self::BalanceOutOfRange
@@ -119,7 +136,9 @@ impl AppError for CapitalError {
             | Self::InvestmentNotEmpty
             | Self::MovementLimitReached
             | Self::HoldingWouldBeNegative
-            | Self::HoldingOutOfRange => ErrorKind::Conflict,
+            | Self::HoldingOutOfRange
+            | Self::CategoryLimitReached
+            | Self::CategoryNameTaken => ErrorKind::Conflict,
             Self::InstitutionNotAllowed
             | Self::InstrumentNotLinkable
             | Self::MovementKindNotAllowed
@@ -133,7 +152,7 @@ impl AppError for CapitalError {
 mod tests {
     use super::*;
 
-    fn every_error() -> [(CapitalError, &'static str, ErrorKind); 16] {
+    fn every_error() -> [(CapitalError, &'static str, ErrorKind); 19] {
         [
             (
                 CapitalError::AccountNotFound,
@@ -208,6 +227,21 @@ mod tests {
             (
                 CapitalError::HoldingOutOfRange,
                 "HOLDING_OUT_OF_RANGE",
+                ErrorKind::Conflict,
+            ),
+            (
+                CapitalError::CategoryNotFound,
+                "CATEGORY_NOT_FOUND",
+                ErrorKind::NotFound,
+            ),
+            (
+                CapitalError::CategoryLimitReached,
+                "CATEGORY_LIMIT_REACHED",
+                ErrorKind::Conflict,
+            ),
+            (
+                CapitalError::CategoryNameTaken,
+                "CATEGORY_NAME_TAKEN",
                 ErrorKind::Conflict,
             ),
             (

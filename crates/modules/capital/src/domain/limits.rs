@@ -1,5 +1,5 @@
-//! The limits on a person's accounts and investments (BAR-22 spec §3.4, §3.5) and on the
-//! movements of one (BAR-24 plan R3), each decided by a pure function that the store calls inside
+//! The limits on a person's accounts and investments (BAR-22 spec §3.4, §3.5), on the
+//! movements of one (BAR-24 plan R3) and on their own categories (BAR-43 spec §3.4), each decided by a pure function that the store calls inside
 //! its step, so that two requests at once cannot both pass it (ADR-0039).
 
 use crate::domain::balance::Balance;
@@ -12,6 +12,10 @@ pub const ACCOUNT_LIMIT: usize = 50;
 
 /// The most active investments a person holds, for the reason of `ACCOUNT_LIMIT`.
 pub const INVESTMENT_LIMIT: usize = 50;
+
+/// The most active categories of their own a person holds, of both kinds together (BAR-43 spec
+/// §3.4).
+pub const CATEGORY_LIMIT: usize = 30;
 
 /// The most movements an investment has, of every kind: each new one replays them all in one
 /// request, so their number bounds its time.
@@ -42,6 +46,15 @@ pub fn may_add_investment(active: usize) -> Result<(), CapitalError> {
         Ok(())
     } else {
         Err(CapitalError::InvestmentLimitReached)
+    }
+}
+
+/// Whether a person who holds `active` active categories of their own may add one.
+pub fn may_add_category(active: usize) -> Result<(), CapitalError> {
+    if active < CATEGORY_LIMIT {
+        Ok(())
+    } else {
+        Err(CapitalError::CategoryLimitReached)
     }
 }
 
@@ -96,6 +109,15 @@ mod tests {
         for active in [50, 51] {
             let refused = may_add_investment(active).unwrap_err();
             assert_eq!(refused.code(), CapitalError::INVESTMENT_LIMIT_REACHED);
+        }
+    }
+
+    #[test]
+    fn a_person_with_29_categories_may_add_one_and_with_30_or_31_may_not() {
+        assert!(may_add_category(29).is_ok());
+        for active in [30, 31] {
+            let refused = may_add_category(active).unwrap_err();
+            assert_eq!(refused.code(), CapitalError::CATEGORY_LIMIT_REACHED);
         }
     }
 

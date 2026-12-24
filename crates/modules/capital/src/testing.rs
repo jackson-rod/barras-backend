@@ -5,6 +5,7 @@
 //! found; a list holds the active ones alone, oldest first, then by id; a batch of snapshots
 //! reads what the other two hold; and Home reads what all three do.
 
+mod category;
 mod dashboard;
 
 use std::cmp::Reverse;
@@ -19,9 +20,10 @@ use thiserror::Error;
 use time::{Date, OffsetDateTime};
 
 use crate::application::{
-    ArchiveAccount, ArchiveInvestment, CreateAccount, CreateInvestment, DeleteMovement,
-    GetDashboard, ListAccounts, ListInvestments, ListMovements, RecordMovement, RecordSnapshots,
-    UpdateAccount, UpdateInvestment,
+    ArchiveAccount, ArchiveCategory, ArchiveInvestment, CreateAccount, CreateCategory,
+    CreateInvestment, DeleteMovement, GetDashboard, ListAccounts, ListCategories, ListInvestments,
+    ListMovements, RecordMovement, RecordSnapshots, RenameCategory, UpdateAccount,
+    UpdateInvestment,
 };
 use crate::domain::account::{Account, AccountChange, AccountId, NewAccount};
 use crate::domain::amount::Value;
@@ -38,6 +40,7 @@ use crate::ports::{
     AccountStore, InstrumentCatalog, InvestmentStore, Recorded, SnapshotBatch, SnapshotStore,
 };
 
+pub use category::FakeCategoryStore;
 pub use dashboard::{
     FAKE_MARKET_SOURCE, FakeDashboardStore, FakeDayCloses, FakeExchangeRates, FakeMarketPrices,
 };
@@ -514,6 +517,7 @@ impl SnapshotStore for FakeSnapshotStore {
 pub struct Fakes {
     pub clock: Arc<FixedClock>,
     pub accounts: Arc<FakeAccountStore>,
+    pub categories: Arc<FakeCategoryStore>,
     pub investments: Arc<FakeInvestmentStore>,
     pub catalog: Arc<FakeInstrumentCatalog>,
     pub snapshots: Arc<FakeSnapshotStore>,
@@ -534,6 +538,7 @@ impl Default for Fakes {
         Self {
             clock: Arc::new(FixedClock::new(OffsetDateTime::UNIX_EPOCH)),
             accounts,
+            categories: Arc::default(),
             investments,
             catalog: Arc::default(),
             snapshots,
@@ -574,6 +579,33 @@ impl Fakes {
     pub fn archive_account(&self) -> ArchiveAccount {
         ArchiveAccount {
             accounts: self.accounts.clone(),
+            clock: self.clock.clone(),
+        }
+    }
+
+    pub fn list_categories(&self) -> ListCategories {
+        ListCategories {
+            categories: self.categories.clone(),
+        }
+    }
+
+    pub fn create_category(&self) -> CreateCategory {
+        CreateCategory {
+            categories: self.categories.clone(),
+            clock: self.clock.clone(),
+        }
+    }
+
+    pub fn rename_category(&self) -> RenameCategory {
+        RenameCategory {
+            categories: self.categories.clone(),
+            clock: self.clock.clone(),
+        }
+    }
+
+    pub fn archive_category(&self) -> ArchiveCategory {
+        ArchiveCategory {
+            categories: self.categories.clone(),
             clock: self.clock.clone(),
         }
     }

@@ -1,16 +1,18 @@
 use barras_capital::application::{
-    ArchiveAccountInput, ArchiveInvestmentInput, CreateAccountInput, CreateInvestmentInput,
-    DeleteMovementInput, ListMovementsInput, RecordMovementInput, UpdateAccountInput,
-    UpdateInvestmentInput,
+    ArchiveAccountInput, ArchiveCategoryInput, ArchiveInvestmentInput, CreateAccountInput,
+    CreateCategoryInput, CreateInvestmentInput, DeleteMovementInput, ListMovementsInput,
+    RecordMovementInput, RenameCategoryInput, UpdateAccountInput, UpdateInvestmentInput,
 };
 use barras_capital::domain::account_kind::AccountKind;
 use barras_capital::domain::asset_class::AssetClass;
 use barras_capital::domain::balance::EnteredBalance;
 use barras_capital::domain::movement::{MovementFigures, NewMovement};
 use barras_capital::domain::movement_kind::MovementKind;
-use barras_capital::domain::name::Name;
 use barras_capital::domain::quantity::UnitPrice;
-use barras_kernel::{AppError, Currency, Institution, Money, PageLimit};
+use barras_capital::domain::transaction_kind::TransactionKind;
+use barras_kernel::fixed_code::{self, FixedCode};
+use barras_kernel::{AppError, Currency, ExpenseCategory, Institution, Money, PageLimit};
+use barras_settings::domain::expense_kind::ExpenseKind;
 
 use super::*;
 
@@ -66,6 +68,39 @@ async fn every_offline_use_case_of_accounts_answers_unavailable() {
             .execute(ArchiveAccountInput { user, id })
             .await,
     );
+}
+
+// Onboarding's kinds of fixed expense and the categories of expenses are two lists of two crates, and
+// a first budget starts from the first by reading its codes as the second's (BAR-43 spec §3.4).
+#[test]
+fn every_expense_kind_of_onboarding_is_a_category_of_expenses() {
+    for kind in ExpenseKind::ALL {
+        let category = fixed_code::read::<ExpenseCategory>(kind.code());
+        assert!(category.is_ok(), "{kind:?}");
+    }
+}
+
+#[tokio::test]
+async fn every_offline_use_case_of_categories_answers_unavailable() {
+    let use_cases = CapitalPorts::offline().use_cases();
+    let user = UserId::generate();
+    let id = CategoryId::generate();
+
+    assert_unavailable(use_cases.list_categories.execute(user).await);
+    let create = CreateCategoryInput {
+        user,
+        kind: TransactionKind::Expense,
+        name: name(),
+    };
+    assert_unavailable(use_cases.create_category.execute(create).await);
+    let rename = RenameCategoryInput {
+        user,
+        id,
+        name: name(),
+    };
+    assert_unavailable(use_cases.rename_category.execute(rename).await);
+    let archive = ArchiveCategoryInput { user, id };
+    assert_unavailable(use_cases.archive_category.execute(archive).await);
 }
 
 #[tokio::test]

@@ -9,6 +9,8 @@ mod account_update;
 mod activity;
 mod attribution;
 mod capital_figure;
+mod category;
+mod category_update;
 mod dashboard;
 mod dashboard_holding;
 mod investment;
@@ -16,6 +18,7 @@ mod investment_update;
 mod movement;
 mod movement_page;
 mod new_account;
+mod new_category;
 mod new_investment;
 mod new_movement;
 
@@ -25,12 +28,15 @@ use barras_kernel::{Institution, InstrumentId, Money};
 
 pub(super) use account::{Account, Accounts};
 pub(super) use account_update::AccountUpdate;
+pub(super) use category::{Categories, Category};
+pub(super) use category_update::CategoryUpdate;
 pub(super) use dashboard::Dashboard;
 pub(super) use investment::{Investment, Investments};
 pub(super) use investment_update::InvestmentUpdate;
 pub(super) use movement::{MovementRecorded, Movements};
 pub(super) use movement_page::MovementPage;
 pub(super) use new_account::NewAccount;
+pub(super) use new_category::NewCategory;
 pub(super) use new_investment::NewInvestment;
 pub(super) use new_movement::NewMovement;
 
