@@ -57,4 +57,4 @@ How it is measured (ADR-0027):
 - Measured: the files under the `src/` of the kernel, the modules, the adapters, `crates/bootstrap`, `crates/xtask` and the apps. A binary that a process test starts is measured too.
 - Not measured: `barras-testkit`, the generated `workspace-hack`, a crate's `tests/`, `benches/`, `examples/` and `build.rs`, and the doctests, which a stable toolchain cannot instrument.
 - A source that holds a function body outside test code must appear in the report, so a crate whose tests never run fails.
-- Test code is inline under `#[cfg(test)]`, in a `tests.rs` file, or under a `tests/` folder in `src/`. `check-coverage` refuses every shape that would hide code from the measure; `CLAUDE.md` lists them and ADR-0027 says why.
+- Test code is inline under `#[cfg(test)]`, in a `tests.rs` file, or under a `tests/` folder in `src/`. `check-coverage` refuses every shape that would hide code from the measure; `.claude/rules/coverage.md` lists them and ADR-0027 says why.

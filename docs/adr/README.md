@@ -60,3 +60,4 @@ When something is not covered: if the decision for an area does not exist, stop 
 | [0050](0050-the-market-data-sources-as-tried.md) | The market data sources, as tried | Superseded by ADR-0051 |
 | [0051](0051-bitstamp-for-crypto.md) | Bitstamp for crypto | Accepted |
 | [0052](0052-staging-on-one-machine.md) | Staging on one machine | Accepted |
+| [0053](0053-rules-by-area.md) | Rules by area | Accepted |
