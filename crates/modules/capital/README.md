@@ -41,7 +41,7 @@ some months need one.
 | `PUT /api/v1/categories/{id}` | `capital:write` | `RenameCategory` | `CAPITAL_UNAVAILABLE`, `CATEGORY_NAME_TAKEN`, `CATEGORY_NOT_FOUND`, `PERMISSION_DENIED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED`, `VALIDATION_FAILED` |
 | `POST /api/v1/categories/{id}/archive` | `capital:write` | `ArchiveCategory` | `CAPITAL_UNAVAILABLE`, `CATEGORY_NOT_FOUND`, `PERMISSION_DENIED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED` |
 | `GET /api/v1/transactions` | `capital:read` | `ListTransactions` | `ACCOUNT_NOT_FOUND`, `CAPITAL_UNAVAILABLE`, `CATEGORY_NOT_FOUND`, `PERMISSION_DENIED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED`, `VALIDATION_FAILED` |
-| `POST /api/v1/transactions` | `capital:write` | `RecordTransaction` | `ACCOUNT_NOT_FOUND`, `BALANCE_OUT_OF_RANGE`, `CAPITAL_UNAVAILABLE`, `CATEGORY_NOT_FOUND`, `PERMISSION_DENIED`, `TOKEN_EXPIRED`, `TRANSACTION_DATE_NOT_VALID`, `UNAUTHENTICATED`, `VALIDATION_FAILED` |
+| `POST /api/v1/transactions` | `capital:write` | `RecordTransaction` | `ACCOUNT_NOT_FOUND`, `BALANCE_OUT_OF_RANGE`, `CAPITAL_UNAVAILABLE`, `CATEGORY_NOT_FOUND`, `PERMISSION_DENIED`, `TOKEN_EXPIRED`, `TRANSACTION_DATE_NOT_VALID`, `TRANSACTION_LIMIT_REACHED`, `UNAUTHENTICATED`, `VALIDATION_FAILED` |
 | `PUT /api/v1/transactions/{id}` | `capital:write` | `EditTransaction` | `ACCOUNT_NOT_FOUND`, `BALANCE_OUT_OF_RANGE`, `CAPITAL_UNAVAILABLE`, `CATEGORY_NOT_FOUND`, `PERMISSION_DENIED`, `TOKEN_EXPIRED`, `TRANSACTION_DATE_NOT_VALID`, `TRANSACTION_NOT_FOUND`, `UNAUTHENTICATED`, `VALIDATION_FAILED` |
 | `DELETE /api/v1/transactions/{id}` | `capital:write` | `DeleteTransaction` | `ACCOUNT_NOT_FOUND`, `BALANCE_OUT_OF_RANGE`, `CAPITAL_UNAVAILABLE`, `PERMISSION_DENIED`, `TOKEN_EXPIRED`, `TRANSACTION_NOT_FOUND`, `UNAUTHENTICATED` |
 | `GET /api/v1/months` | `capital:read` | `GetMonth` | `CAPITAL_UNAVAILABLE`, `PERMISSION_DENIED`, `PLAN_REQUIRED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED`, `VALIDATION_FAILED` |
@@ -95,8 +95,8 @@ once and hands the time to the store.
 - `ListAccounts`: the person's active accounts, oldest first, then by id; at most 50, so with no
   cursor.
 - `CreateAccount`: an account under a new id, `AccountId::generate()`, a UUID v7, created and last
-  changed at the clock's time. The 51st active account answers `ACCOUNT_LIMIT_REACHED`; an archived
-  one leaves room for another.
+  changed at the clock's time. The 51st active account, or the 201st in all, answers
+  `ACCOUNT_LIMIT_REACHED`; an archived one leaves room among the active.
 - `UpdateAccount`: the name, the institution and the balance of an active account of the person's;
   its kind and its currency never change. A balance corrected by hand moves the opening one by the
   difference, or answers `BALANCE_OUT_OF_RANGE` past a bound; `None` leaves it. Another person's account, an archived one or none
@@ -115,7 +115,8 @@ once and hands the time to the store.
   no new one and frees its name.
 - `RecordTransaction`: an income or an expense under a new id, a UUID v7, at the instant that
   `movement_date::recorded_at` gives, as a movement's; a date it refuses answers
-  `TRANSACTION_DATE_NOT_VALID`. It answers the transaction and its account after it.
+  `TRANSACTION_DATE_NOT_VALID`, and the 100,001st transaction of the person
+  `TRANSACTION_LIMIT_REACHED`. It answers the transaction and its account after it.
 - `EditTransaction`: every part of a transaction, its kind and its account included, and answers the
   accounts it changed, one or two. A category it had already stays, archived since or not.
 - `DeleteTransaction`: deletes a transaction for good, and answers its account without it.
@@ -177,17 +178,18 @@ are out of reach with it.
 
 - `AccountStore`: `list`, in one query; `create`, `update` and `archive`, each one step that the
   Postgres adapter runs in one transaction and that decides inside it with a function of the
-  domain (ADR-0039): `create` counts the person's active accounts under a lock of the person's and
+  domain (ADR-0039): `create` counts the person's accounts under a lock of the person's and
   decides with `limits::may_add`; `update` reads the active account and applies the change with
   `Account::changed`, which judges the institution with `AccountKind::fits` on the stored kind;
   `archive` reads it the same way and decides with `limits::may_archive`. Each write takes `at`,
   the time of its use case's `Clock`. An account of another person or an archived one is
   `ACCOUNT_NOT_FOUND`, as one that does not exist.
 - `CategoryStore`: `list`, in one query; `create`, which counts under a lock of the person's and
-  decides with `limits::may_add_category`; `rename`; and `archive`, which locks the row, so that a
+  decides with `limits::may_add_category`; `rename`, under the same lock, by which either finds a
+  name taken before the unique index would refuse it; and `archive`, which locks the row, so that a
   transaction that takes the category meanwhile comes first or finds it archived.
-- `TransactionStore`: `record`, `edit` and `delete`, each in one transaction that locks the
-  transaction's row, then the accounts by id, then the category, decides with `ledger::decide`, and
+- `TransactionStore`: `record`, `edit` and `delete`, each in one transaction that holds the
+  person, whom the purge holds first too, then locks the transaction's row, then the accounts by id, then the category, decides with `ledger::decide`, and
   stores the transaction and the balances; `list`, a page by keyset, after a `TransactionKey`.
 - `CashFlowStore`: `sums`, one per category, currency and Bogotá day over a range of days in a time
   zone, in one query on the read pool; `day_in`, the day it is in a zone, which the database alone
@@ -319,14 +321,16 @@ instruments a test lists and delists; the `Outage` of each; and
   `<Unix microseconds>_<id>`, and `decode` refuses any other text, an instant before 1900 included
   (BAR-24 plan S8). `record_key::page_of` makes a page of the records read for it, with the cursor of
   the next when one more was read.
-- `limits`: `ACCOUNT_LIMIT`, 50 active accounts a person; `may_add`, which refuses the 51st with
+- `limits`: `ACCOUNT_LIMIT`, 50 active accounts a person, and `ACCOUNT_TOTAL_LIMIT`, 200 with the
+  archived ones; `may_add`, which refuses the next past either with
   `ACCOUNT_LIMIT_REACHED`; `may_archive`, which refuses a balance other than 0 with
   `ACCOUNT_NOT_EMPTY`. For the investments, `INVESTMENT_LIMIT`, 50 active ones a person,
   `may_add_investment` and `may_archive_investment` do the same, with `INVESTMENT_LIMIT_REACHED`
   and `INVESTMENT_NOT_EMPTY`; `MOVEMENT_LIMIT`, 5,000 movements an investment, of every kind, and
   `may_add_movement`, which refuses the next with `MOVEMENT_LIMIT_REACHED` (BAR-24 plan R3). For the
   own categories, `CATEGORY_LIMIT`, 30 active, `CATEGORY_TOTAL_LIMIT`, 200 with the archived ones,
-  and `may_add_category`, with `CATEGORY_LIMIT_REACHED`.
+  and `may_add_category`, with `CATEGORY_LIMIT_REACHED`. For the transactions, `TRANSACTION_LIMIT`,
+  100,000 a person, and `may_record_transaction`, with `TRANSACTION_LIMIT_REACHED`.
 - `Figure`: money that was computed, a sum, a conversion or a difference: at two places, at most 26
   digits before its point, below 0 when it is a change or when more is owed than held. Its `Debug` is hidden. One past that is
   `FigureTooLarge` (BAR-26 plan R1).
@@ -369,7 +373,8 @@ instruments a test lists and delists; the `Outage` of each; and
 - the accounts': `ACCOUNT_NOT_FOUND`, `ACCOUNT_LIMIT_REACHED`, `ACCOUNT_NOT_EMPTY` and
   `INSTITUTION_NOT_ALLOWED`;
 - the categories': `CATEGORY_NOT_FOUND`, `CATEGORY_LIMIT_REACHED` and `CATEGORY_NAME_TAKEN`;
-- the transactions': `TRANSACTION_NOT_FOUND`, `TRANSACTION_DATE_NOT_VALID` and
+- the transactions': `TRANSACTION_NOT_FOUND`, `TRANSACTION_LIMIT_REACHED`,
+  `TRANSACTION_DATE_NOT_VALID` and
   `BALANCE_OUT_OF_RANGE`, which a correction by hand answers too;
 - the month's: `PLAN_REQUIRED`;
 - the investments': `INVESTMENT_NOT_FOUND`, `INVESTMENT_LIMIT_REACHED`, `INVESTMENT_NOT_EMPTY` and
@@ -395,8 +400,7 @@ writes the snapshots:
 - `barras.categories`: one row per category a person made, archived ones included, going with their
   account. Those everyone has are codes, with no row.
 - `barras.transactions`: one row per income or expense, going with its account, and so with its
-  person: it has no foreign key to `barras.users`, which would lock the person after the account, the
-  other way round than the purge. The keys to the account and to the own category carry the person.
+  person: it has no foreign key to `barras.users`, since the account's holds the person. The keys to the account and to the own category carry the person.
 - `barras.investments`: one row per investment, archived ones included, each with its person, going
   with their account. Its quantity, last price and value are those its movements give, written in
   the transaction that records or deletes one (BAR-24 plan S6). `instrument_id` is the instrument

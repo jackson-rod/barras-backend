@@ -30,7 +30,7 @@ use barras_capital::domain::transaction_kind::TransactionKind::{self, Expense, I
 use barras_capital::ports::{AccountStore, CategoryStore, TransactionRecorded, TransactionStore};
 use barras_kernel::fixed_code::FixedCode;
 use barras_kernel::{AppError, Currency, ExpenseCategory, Month, PageLimit, TimeZone, UserId};
-use barras_testkit::{PostgresContainer, closed_port};
+use barras_testkit::{PostgresContainer, closed_port, repository_file};
 use rust_decimal::Decimal;
 use sqlx::{Connection, PgConnection};
 use time::macros::datetime;
@@ -144,6 +144,24 @@ impl Stored {
     ) -> JoinHandle<Result<Account, CapitalError>> {
         let transactions = self.transactions.clone();
         tokio::spawn(async move { transactions.delete(user, id, at(2)).await })
+    }
+
+    /// Gives `account` of `user` `count` incomes of 1 more, skipping the repository.
+    async fn fill(&self, user: UserId, account: AccountId, count: i32) {
+        sqlx::query(
+            "INSERT INTO barras.transactions \
+                 (id, user_id, account_id, kind, amount, category_code, occurred_at, created_at, \
+                  updated_at) \
+             SELECT uuidv7(), $1, $2, 'income', 1, 'other', now() - n * interval '1 minute', \
+                    now(), now() \
+             FROM generate_series(1, $3) AS n",
+        )
+        .bind(user.as_uuid())
+        .bind(account.as_uuid())
+        .bind(count)
+        .execute(&mut self.connect().await)
+        .await
+        .unwrap();
     }
 
     async fn list(&self, user: UserId, filter: TransactionFilter) -> Vec<TransactionId> {
@@ -603,18 +621,135 @@ async fn the_archive_of_a_category_waits_for_the_write_that_takes_it() {
     stored.assert_adds_up().await;
 }
 
+// The purge holds the person first, then reaches the accounts and their transactions. A write that
+// held a row of either while it waited would leave each waiting for the other.
 #[tokio::test]
-async fn a_record_never_waits_for_who_holds_the_person_as_the_purge_does() {
+async fn a_write_waits_for_who_holds_the_person_with_nothing_the_purge_reaches() {
     let stored = Stored::start().await;
     let user = stored.user(1).await;
     let account = stored.account(user, 100).await;
+    let edited = stored.add(user, expense(account, 5)).await.id;
+    let deleted = stored.add(user, expense(account, 6)).await.id;
     let person = "SELECT FROM barras.users WHERE id = ANY($1) FOR UPDATE";
+    let mut purge = Held::on(&stored, person, &[user.as_uuid()]).await;
 
-    let held = Held::on(&stored, person, &[user.as_uuid()]).await;
-    let recorded = stored.record(user, expense(account, 5)).await;
+    let record = stored.recording(user, expense(account, 7));
+    let edit = stored.editing(user, edited, expense(account, 8));
+    let delete = stored.deleting(user, deleted);
+    stored.waiting_for_a_lock(3).await;
+    for rows in ["transactions", "accounts"] {
+        let free = format!("SELECT FROM barras.{rows} WHERE user_id = $1 FOR UPDATE NOWAIT");
+        sqlx::query(sqlx::AssertSqlSafe(free))
+            .bind(user.as_uuid())
+            .execute(&mut purge.0)
+            .await
+            .unwrap();
+    }
+    sqlx::query("DELETE FROM barras.users WHERE id = $1")
+        .bind(user.as_uuid())
+        .execute(&mut purge.0)
+        .await
+        .unwrap();
+    purge.release().await;
 
-    assert_eq!(code(&recorded), None);
-    held.release().await;
+    assert_eq!(code(&record.await.unwrap()), Some("ACCOUNT_NOT_FOUND"));
+    assert_eq!(code(&edit.await.unwrap()), Some("TRANSACTION_NOT_FOUND"));
+    assert_eq!(code(&delete.await.unwrap()), Some("TRANSACTION_NOT_FOUND"));
+}
+
+#[tokio::test]
+async fn a_person_at_the_limit_records_no_more_and_a_deletion_makes_room() {
+    let stored = Stored::start().await;
+    let (user, other) = (stored.user(1).await, stored.user(2).await);
+    let account = stored.account(user, 0).await;
+    let first = stored.add(user, income(account, 1)).await.id;
+    stored.fill(user, account, 99_998).await;
+
+    let last = stored.record(user, income(account, 1)).await;
+    let refused = stored.record(user, income(account, 1)).await;
+
+    assert_eq!(code(&last), None);
+    assert_eq!(code(&refused), Some("TRANSACTION_LIMIT_REACHED"));
+    // An edit adds none, and another person has a limit of their own.
+    let edited = stored.edit(user, first, income(account, 2)).await;
+    assert_eq!(code(&edited), None);
+    let theirs = stored.account(other, 0).await;
+    assert_eq!(code(&stored.record(other, income(theirs, 1)).await), None);
+    stored
+        .transactions
+        .delete(user, first, at(3))
+        .await
+        .unwrap();
+    assert_eq!(code(&stored.record(user, income(account, 1)).await), None);
+}
+
+/// The time Postgres says it took to count what `user` has, as a record does.
+async fn time_to_count(connection: &mut PgConnection, user: UserId) -> (f64, String) {
+    let plan: Vec<String> = sqlx::query_scalar(
+        "EXPLAIN (ANALYZE, BUFFERS) SELECT count(*) FROM barras.transactions WHERE user_id = $1",
+    )
+    .bind(user.as_uuid())
+    .fetch_all(connection)
+    .await
+    .unwrap();
+    let line = plan
+        .iter()
+        .find_map(|line| line.strip_prefix("Execution Time: "));
+    let time = line.unwrap().trim_end_matches(" ms").parse().unwrap();
+    (time, plan.join("\n"))
+}
+
+// Among the transactions of others, as a database that has lived holds them.
+#[tokio::test]
+async fn the_count_at_the_limit_reads_the_index_alone() {
+    let stored = Stored::start().await;
+    let (user, other) = (stored.user(1).await, stored.user(2).await);
+    for (person, count) in [(user, 100_000), (other, 100_000)] {
+        let account = stored.account(person, 0).await;
+        stored.fill(person, account, count).await;
+    }
+    let mut connection = stored.connect().await;
+
+    let (fresh, _) = time_to_count(&mut connection, user).await;
+    sqlx::raw_sql("VACUUM (ANALYZE) barras.transactions")
+        .execute(&mut connection)
+        .await
+        .unwrap();
+    let (time, plan) = time_to_count(&mut connection, user).await;
+
+    println!("counted in {time} ms, {fresh} ms before the first vacuum\n{plan}");
+    assert!(plan.contains("Index Only Scan"), "{plan}");
+}
+
+// `infra/README.md` gives the statement for after a rollback, whose code writes `balance` alone.
+#[tokio::test]
+async fn the_repair_of_the_rollback_makes_every_opening_balance_add_up_again() {
+    let stored = Stored::start().await;
+    let user = stored.user(1).await;
+    let (stale, sound) = (
+        stored.account(user, 100).await,
+        stored.account(user, 7).await,
+    );
+    let untouched = stored.account(user, 50).await;
+    stored.add(user, income(stale, 30)).await;
+    stored.add(user, expense(stale, 10)).await;
+    let gone = stored.add(user, expense(sound, 4)).await.id;
+    stored.transactions.delete(user, gone, at(2)).await.unwrap();
+    sqlx::query("UPDATE barras.accounts SET balance = 500 WHERE id = $1")
+        .bind(stale.as_uuid())
+        .execute(&mut stored.connect().await)
+        .await
+        .unwrap();
+    let guide = std::fs::read_to_string(repository_file("infra/README.md")).unwrap();
+    let (_, from) = guide.split_once("<<'SQL'\n").unwrap();
+    let (repair, _) = from.split_once("\nSQL\n").unwrap();
+
+    stored.container.psql_script(repair, &[]);
+
+    assert_eq!(stored.balances(stale).await, (Some(units(480)), units(500)));
+    assert_eq!(stored.balances(sound).await, (Some(units(7)), units(7)));
+    assert_eq!(stored.balances(untouched).await, (None, units(50)));
+    stored.assert_adds_up().await;
 }
 
 #[tokio::test]

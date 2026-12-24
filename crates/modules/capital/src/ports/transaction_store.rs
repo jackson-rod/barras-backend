@@ -15,7 +15,8 @@ use crate::domain::transaction::{
 /// step (ADR-0039) and happens at `at`, the time the use case read from the kernel's `Clock`. It
 /// locks the transaction's row, then the accounts by id, then the category, so that no two writes
 /// wait for each other in a circle, decides with `ledger::decide` on what it then holds, and
-/// changes nothing when anything refuses it (BAR-44 plan R3, R4).
+/// changes nothing when anything refuses it (BAR-44 plan R3, R4). Before any of these it holds the
+/// person, whom a deletion of theirs holds first.
 ///
 /// Another person's transaction, or none, is `TransactionNotFound`. An account the write names that
 /// is another person's, archived or none is `AccountNotFound`, the one an edit leaves included. An
@@ -24,7 +25,9 @@ use crate::domain::transaction::{
 /// store is `Unavailable`.
 #[async_trait]
 pub trait TransactionStore: Send + Sync {
-    /// Records the transaction under `id`, and answers it with its account.
+    /// Records the transaction under `id`, and answers it with its account. A person at the limit
+    /// of `limits::may_record_transaction` is `TransactionLimitReached`, before anything else is
+    /// looked at; records at once may each pass it, and leave a few over.
     async fn record(
         &self,
         user: UserId,

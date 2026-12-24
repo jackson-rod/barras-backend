@@ -3,8 +3,8 @@
 //! person's id beside the transaction's, and every time it writes is the one the use case's clock
 //! gave.
 //!
-//! Each write is one transaction of the database. It locks the row of the transaction it changes,
-//! then the accounts by id, then the category, decides with the domain's `ledger::decide` on what
+//! Each write is one transaction of the database. It holds the person first, as the purge does, then
+//! locks the row of the transaction it changes, then the accounts by id, then the category, decides with the domain's `ledger::decide` on what
 //! it then holds, and writes both. The accounts to lock are read from the locked row, never before:
 //! another edit may have moved the transaction while this one waited.
 
@@ -15,6 +15,7 @@ use barras_capital::domain::category::CategoryId;
 use barras_capital::domain::category_choice::{CategoryChoice, CategoryFilter, DefaultCategory};
 use barras_capital::domain::errors::CapitalError;
 use barras_capital::domain::ledger::{self, LedgerWrite, Posting};
+use barras_capital::domain::limits;
 use barras_capital::domain::note::Note;
 use barras_capital::domain::transaction::{
     self, Transaction, TransactionDetails, TransactionFilter, TransactionId, TransactionKey,
@@ -24,7 +25,7 @@ use barras_capital::ports::{TransactionRecorded, TransactionStore};
 use barras_kernel::fixed_code::{self, FixedCode};
 use barras_kernel::{Currency, Page, PageLimit, UserId};
 use rust_decimal::Decimal;
-use sqlx::{PgConnection, PgPool};
+use sqlx::{PgConnection, PgPool, Postgres};
 use time::OffsetDateTime;
 use uuid::Uuid;
 
@@ -46,6 +47,23 @@ impl CapitalTransactionRepository {
         Self {
             pool: pools.primary().clone(),
         }
+    }
+
+    /// The step of a write, which holds the person before anything else. The purge holds them
+    /// first too, then reaches their accounts and their transactions: it passes over a person held
+    /// here, and one it holds makes the write wait with nothing the purge needs. Whom the purge
+    /// took meanwhile is no error of its own, since the write then finds neither the account nor
+    /// the transaction.
+    async fn begin(&self, user: UserId) -> Result<sqlx::Transaction<'_, Postgres>, CapitalError> {
+        let mut step = self.pool.begin().await.map_err(database)?;
+        sqlx::query!(
+            "SELECT id FROM barras.users WHERE id = $1 FOR KEY SHARE",
+            user.as_uuid(),
+        )
+        .fetch_optional(&mut *step)
+        .await
+        .map_err(database)?;
+        Ok(step)
     }
 
     /// Refuses a filter that names an account or a category that was never the person's: another
@@ -89,7 +107,8 @@ impl TransactionStore for CapitalTransactionRepository {
         details: TransactionDetails,
         at: OffsetDateTime,
     ) -> Result<TransactionRecorded, CapitalError> {
-        let mut step = self.pool.begin().await.map_err(database)?;
+        let mut step = self.begin(user).await?;
+        check_limit(&mut step, user).await?;
         let write = LedgerWrite::Record(&details);
         // Whatever refuses the write returns early, and the dropped step has written nothing.
         let accounts = post(&mut step, user, write, Some(details.category), at).await?;
@@ -126,7 +145,7 @@ impl TransactionStore for CapitalTransactionRepository {
         details: TransactionDetails,
         at: OffsetDateTime,
     ) -> Result<TransactionRecorded, CapitalError> {
-        let mut step = self.pool.begin().await.map_err(database)?;
+        let mut step = self.begin(user).await?;
         let before = locked_transaction(&mut step, user, id).await?;
         let write = LedgerWrite::Edit {
             before: &before,
@@ -167,7 +186,7 @@ impl TransactionStore for CapitalTransactionRepository {
         id: TransactionId,
         at: OffsetDateTime,
     ) -> Result<Account, CapitalError> {
-        let mut step = self.pool.begin().await.map_err(database)?;
+        let mut step = self.begin(user).await?;
         let before = locked_transaction(&mut step, user, id).await?;
         let accounts = post(&mut step, user, LedgerWrite::Delete(&before), None, at).await?;
         sqlx::query!(
@@ -256,6 +275,23 @@ impl TransactionStore for CapitalTransactionRepository {
             .collect::<Result<_, CapitalError>>()?;
         transaction::page_of(transactions, limit)
     }
+}
+
+/// Refuses a person who keeps the most transactions allowed. No lock of the person's is taken, as
+/// the counts of their accounts and categories do: records at once may each count before the
+/// others' insert and leave a few over the limit, which does no harm, and a lock would make every
+/// record of a person wait for the others. It reads an index alone, about 7 ms at the limit.
+async fn check_limit(connection: &mut PgConnection, user: UserId) -> Result<(), CapitalError> {
+    let recorded = sqlx::query_scalar!(
+        r#"SELECT count(*) AS "recorded!" FROM barras.transactions WHERE user_id = $1"#,
+        user.as_uuid(),
+    )
+    .fetch_one(&mut *connection)
+    .await
+    .map_err(database)?;
+    let recorded =
+        usize::try_from(recorded).map_err(|_| StoreError::Unreadable { table: TABLE })?;
+    limits::may_record_transaction(recorded)
 }
 
 /// The person's transaction `id`, its row locked until the step ends, so that a write undoes what

@@ -26,8 +26,9 @@ paths:
 ## Balances
 
 - An account's balance is stored, and is its opening balance plus its income less its expenses at every moment. Every write of a transaction goes through `ledger::decide`, in the database transaction that stores both; nothing else writes one beside the balance. `opening_balance` is null until the first transaction. A correction by hand, 0 or more (`EnteredBalance`), moves the opening balance by the difference; `Balance` itself, a snapshot's sum and Home's figures may be below 0, and an investment's `Value` never is (ADR-0054; BAR-44 plan R1 to R3).
-- A write locks the transaction's row, then the accounts by id, then the category. Keep that order: it is what keeps two writes from waiting for each other (BAR-44 plan R4).
-- `barras.transactions` has no key to `barras.users`: it cascades through the accounts, since such a key would lock the person after the account, the other way round than the purge (BAR-44 plan).
+- A write of a transaction holds the person first, `FOR KEY SHARE`, then locks the transaction's row, then the accounts by id, then the category. Keep that order: it is what keeps two writes, or a write and the purge, from waiting for each other (BAR-44 plan R4).
+- A person holds at most 50 active accounts, makes at most 200, the archived ones included, and keeps at most 100,000 transactions, `TRANSACTION_LIMIT_REACHED` past them, a limit that records at once may pass by a few (BAR-44 plan).
+- `barras.transactions` has no key to `barras.users`: it cascades through the accounts, whose key holds the person already. The key to each of the two parents has an index led by the parent's id, which `int_cascade` asks of every key into a person's rows (BAR-44 plan).
 
 ## Jobs
 

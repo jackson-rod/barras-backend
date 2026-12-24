@@ -85,7 +85,14 @@ fn every_route_lists_its_own_codes_and_documents_their_statuses() {
         (
             PATH,
             HttpMethod::Post,
-            vec![not_found, category, range, date, field],
+            vec![
+                not_found,
+                category,
+                range,
+                date,
+                field,
+                "TRANSACTION_LIMIT_REACHED",
+            ],
             json!(["201", "401", "403", "404", "409", "422", "503"]),
         ),
         (

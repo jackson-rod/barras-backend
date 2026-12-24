@@ -425,6 +425,12 @@ async fn no_note_nor_amount_is_in_any_log_whatever_becomes_of_the_request() {
         let refused = app.send("POST", "/transactions", &ana, Some(refused)).await;
         assert!(refused.status >= 400, "{}", refused.status);
     }
+    // A refused write rolls back in a task of this thread, which psql blocks: until it has, its lock
+    // on the table would keep the rename waiting for good.
+    let open = "SELECT count(*) FROM pg_stat_activity WHERE state LIKE 'idle in transaction%'";
+    while app.postgres.psql(open) != "0" {
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
     app.postgres
         .psql("ALTER TABLE barras.transactions RENAME TO hidden");
     let failed = app.send("POST", "/transactions", &ana, Some(noted)).await;

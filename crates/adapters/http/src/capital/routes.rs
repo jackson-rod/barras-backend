@@ -301,7 +301,8 @@ async fn list_accounts(
 /// Opens an account with the money it holds.
 ///
 /// Every kind but cash names its institution, and cash names none. A person holds at most 50
-/// accounts that are not archived.
+/// accounts that are not archived, and makes at most 200: archiving one makes room among the 50,
+/// never among the 200.
 #[utoipa::path(
     post,
     path = "/accounts",
@@ -311,7 +312,8 @@ async fn list_accounts(
         (status = 201, description = "The account opened", body = SuccessEnvelope<Account>),
         (
             status = 409,
-            description = "`ACCOUNT_LIMIT_REACHED`: the person holds 50 accounts already",
+            description = "`ACCOUNT_LIMIT_REACHED`: the person holds 50 accounts that are not archived \
+                           already, or 200 in all",
             body = ErrorEnvelope,
         ),
         (

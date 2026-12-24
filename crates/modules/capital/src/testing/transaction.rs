@@ -16,6 +16,7 @@ use crate::domain::category_choice::{CategoryChoice, CategoryFilter};
 use crate::domain::errors::CapitalError;
 use crate::domain::figure::Figure;
 use crate::domain::ledger::{self, LedgerWrite, Posting};
+use crate::domain::limits;
 use crate::domain::transaction::{
     self, MonthInZone, Transaction, TransactionDetails, TransactionFilter, TransactionId,
     TransactionKey,
@@ -73,6 +74,12 @@ impl FakeTransactionStore {
             categories,
             ..Self::default()
         }
+    }
+
+    /// Gives the person `count` more transactions like `made`, whose id they share.
+    pub fn repeat(&self, user: UserId, made: &Transaction, count: usize) {
+        let more = std::iter::repeat_n((user, made.clone()), count);
+        lock(&self.rows).extend(more);
     }
 
     /// The person's newest transactions, as Home reads them, each with its account's name, archived
@@ -213,6 +220,7 @@ impl TransactionStore for FakeTransactionStore {
     ) -> Result<TransactionRecorded, CapitalError> {
         self.outage.check()?;
         let mut rows = lock(&self.rows);
+        limits::may_record_transaction(rows.iter().filter(|(owner, _)| *owner == user).count())?;
         let mut accounts = lock(&self.accounts.rows);
         let posting = decide(&accounts, user, LedgerWrite::Record(&details), at);
         // As the store has it: an account that is missing, then a category, then the balance.

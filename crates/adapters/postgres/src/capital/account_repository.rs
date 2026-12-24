@@ -70,18 +70,20 @@ impl AccountStore for CapitalAccountRepository {
         lock_person(&mut transaction, Namespace::Accounts, user)
             .await
             .map_err(database)?;
-        let active = sqlx::query_scalar!(
-            r#"SELECT count(*) AS "active!" FROM barras.accounts
-               WHERE user_id = $1 AND archived_at IS NULL"#,
+        let made = sqlx::query!(
+            r#"SELECT count(*) FILTER (WHERE archived_at IS NULL) AS "active!",
+                      count(*) AS "all!"
+               FROM barras.accounts
+               WHERE user_id = $1"#,
             user.as_uuid(),
         )
         .fetch_one(&mut *transaction)
         .await
         .map_err(database)?;
-        let active =
-            usize::try_from(active).map_err(|_| StoreError::Unreadable { table: TABLE })?;
-        // A person at the limit is refused here, and the dropped transaction has written nothing.
-        limits::may_add(active)?;
+        let count =
+            |rows: i64| usize::try_from(rows).map_err(|_| StoreError::Unreadable { table: TABLE });
+        // A person at a limit is refused here, and the dropped transaction has written nothing.
+        limits::may_add(count(made.active)?, count(made.all)?)?;
         let row = AccountRow::from(new.open(at));
         let stored = sqlx::query_as!(
             AccountRow,

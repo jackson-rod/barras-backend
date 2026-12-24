@@ -45,6 +45,7 @@ pub(super) fn transaction_routes() -> ApiRouter<Shared> {
             &[
                 ApiError::VALIDATION_FAILED,
                 E::TRANSACTION_DATE_NOT_VALID,
+                E::TRANSACTION_LIMIT_REACHED,
                 E::ACCOUNT_NOT_FOUND,
                 E::CATEGORY_NOT_FOUND,
                 E::BALANCE_OUT_OF_RANGE,
@@ -153,7 +154,7 @@ async fn list_transactions(
 ///
 /// The balance changes whatever the date, and an expense may take it below zero. A transaction
 /// sent twice is recorded twice: when no answer came, or a 503 did, read the list before sending it
-/// again.
+/// again. A person keeps at most 100,000 transactions.
 #[utoipa::path(
     post,
     path = "/transactions",
@@ -175,7 +176,8 @@ async fn list_transactions(
         (
             status = 409,
             description = "`BALANCE_OUT_OF_RANGE`: the account's balance would be larger than its \
-                           figure can say",
+                           figure can say; `TRANSACTION_LIMIT_REACHED`: the person keeps 100,000 \
+                           transactions already",
             body = ErrorEnvelope,
         ),
         (

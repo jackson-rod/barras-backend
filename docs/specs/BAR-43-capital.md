@@ -52,6 +52,7 @@ Out of scope:
 - It holds an **account** of the person, an **amount** over 0 with at most 2 decimals, in the account's currency, a **category** of its kind (§3.4), **`occurredAt`**, and an optional **note** of at most 200 characters after trimming.
 - `occurredAt` follows the rule of a movement's date: not in the future, 5 minutes of a fast clock forgiven, and not before 1900-01-01 (BAR-22 spec §3.7). Otherwise 422 `TRANSACTION_DATE_NOT_VALID`.
 - Every field may be edited, its kind and its account included. A transaction may be deleted, for good.
+- A person keeps at most 100,000 transactions; the next answers 409 `TRANSACTION_LIMIT_REACHED` (BAR-44 plan).
 - An archived account's transactions still show in every list and count in every month. Recording one there, or changing or deleting one of its own, answers `ACCOUNT_NOT_FOUND`, as every write on an archived account does (BAR-22 spec §3.4): its balance is 0 and stays so.
 - The list is newest first, by `occurredAt` then id, with a cursor, 20 a page unless asked and at most 50. It filters by month, kind, category and account.
 - A note is the person's own words: never logged, and its `Debug` shows `******`.
@@ -85,7 +86,7 @@ Out of scope:
 
 - A month is a calendar month in the **person's time zone**. An expense at 23:30 in Bogotá on the last day of the month counts in that month.
 - `user_settings` gains `time_zone`, an IANA name, `America/Bogota` until the app says otherwise. The app sends the phone's, without asking (the owner's answer on the time zone).
-- **Postgres judges the name** (**Call**; BAR-96 spec §3.9 left it open): the adapter looks it up in `pg_timezone_names` and groups with `AT TIME ZONE`. No crate is added, and the check and the grouping cannot disagree. Tried on the Postgres of `compose.yaml` (18.7): the lookup takes about 4 ms, only when the zone is saved, and 04:30 UTC on 1 January reads as 23:30 in December. A name it does not hold answers 422 `VALIDATION_FAILED`.
+- **Postgres judges the name** (**Call**; BAR-96 spec §3.9 left it open): the adapter looks it up in `pg_timezone_names` and groups with `AT TIME ZONE`. No crate is added, and the check and the grouping cannot disagree. Tried on the Postgres of `compose.yaml` (18.7): the lookup takes about 4 ms, only when the zone is saved, and 04:30 UTC on 1 January reads as 23:30 in December. A name it does not hold answers 422 `VALIDATION_FAILED`. `CET`, `EET`, `MET` and `WET` are among them: `AT TIME ZONE` would read them as abbreviations, with no summer time, and a test fails if an image ever holds such a zone.
 - Capital and budgets read the zone through a port each declares, `PersonZone`, bridged to settings.
 - A new zone regroups past months too: a transaction near midnight may change month. Transactions keep their instant, so nothing is lost.
 - The month's two ends become instants first, and the query compares `occurred_at` with them, so it reads a range of the index.
@@ -168,7 +169,7 @@ Every route is signed in. Those of capital also answer `CAPITAL_UNAVAILABLE`, an
 | Route | Access | Answer | Its own codes |
 | --- | --- | --- | --- |
 | `GET /api/v1/transactions` | `capital:read` | `Page<Transaction>` | |
-| `POST /api/v1/transactions` | `capital:write` | `TransactionRecorded`, 201 | `ACCOUNT_NOT_FOUND`, `CATEGORY_NOT_FOUND`, `TRANSACTION_DATE_NOT_VALID`, `BALANCE_OUT_OF_RANGE` |
+| `POST /api/v1/transactions` | `capital:write` | `TransactionRecorded`, 201 | `ACCOUNT_NOT_FOUND`, `CATEGORY_NOT_FOUND`, `TRANSACTION_DATE_NOT_VALID`, `TRANSACTION_LIMIT_REACHED`, `BALANCE_OUT_OF_RANGE` |
 | `PUT /api/v1/transactions/{id}` | `capital:write` | `TransactionRecorded` | the same, and `TRANSACTION_NOT_FOUND` |
 | `DELETE /api/v1/transactions/{id}` | `capital:write` | `Account` | `TRANSACTION_NOT_FOUND`, `ACCOUNT_NOT_FOUND`, `BALANCE_OUT_OF_RANGE` |
 | `GET /api/v1/categories` | `capital:read` | `Categories`, the defaults and the person's own | |
@@ -196,7 +197,7 @@ Every route is signed in. Those of capital also answer `CAPITAL_UNAVAILABLE`, an
 
 Each `user_id` references `barras.users (id)` with `ON DELETE CASCADE`, so all of it goes with the account. Amounts are `numeric(20,2)`. A reference to an account or an own category carries the `user_id` too, a composite foreign key, so the database itself refuses another person's row.
 
-- **`barras.transactions`**: `id`, `user_id`, `account_id`, `kind`, `amount` over 0, `category_code` or `category_id`, exactly one by a CHECK, `occurred_at`, `note`, `created_at`, `updated_at`. An index on `(user_id, occurred_at DESC, id DESC)` serves the list, the month and Home. The currency is the account's, which never changes.
+- **`barras.transactions`**: `id`, `user_id`, `account_id`, `kind`, `amount` over 0, `category_code` or `category_id`, exactly one by a CHECK, `occurred_at`, `note`, `created_at`, `updated_at`. An index on `(user_id, occurred_at DESC, id DESC)` serves the list, the month and Home; one on each key's pair serves the cascade (BAR-44 plan). The currency is the account's, which never changes.
 - **`barras.categories`**: `id`, `user_id`, `kind`, `name`, `archived_at`, `created_at`, `updated_at`; unique by person, kind and lower-case name while active.
 - **`barras.budgets`**: `id`, `user_id`, `category_code` or `category_id` or neither, `period`, `amount` over 0, `currency`, `created_at`, `updated_at`; unique by person, category and period, the total included.
 - **`barras.transaction_drafts`**: `id`, `user_id`, `account_id` or null, `source`, `state`, what was read, `fingerprint`, the transaction it became, `closed_at`, `created_at`; unique by person and fingerprint.

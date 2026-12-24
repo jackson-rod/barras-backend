@@ -140,7 +140,9 @@ impl AccountStore for FakeAccountStore {
     ) -> Result<Account, CapitalError> {
         self.outage.check()?;
         let mut rows = lock(&self.rows);
-        limits::may_add(rows.iter().filter(|row| row.is_active_of(user)).count())?;
+        let active = rows.iter().filter(|row| row.is_active_of(user)).count();
+        let all = rows.iter().filter(|row| row.user == user).count();
+        limits::may_add(active, all)?;
         let account = new.open(at);
         rows.push(AccountRow {
             user,

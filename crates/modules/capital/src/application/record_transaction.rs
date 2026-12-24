@@ -61,6 +61,7 @@ mod tests {
         bank, categories_out_of_reach, category, expense, income, open, own, spend,
         transactions_of,
     };
+    use crate::domain::limits::TRANSACTION_LIMIT;
     use crate::domain::transaction::Transaction;
     use crate::domain::transaction_kind::TransactionKind::{Expense, Income};
     use crate::testing::Fakes;
@@ -68,6 +69,23 @@ mod tests {
     async fn refused(fakes: &Fakes, user: UserId, details: TransactionDetails, code: &str) {
         let input = RecordTransactionInput { user, details };
         assert_code(fakes.record_transaction().execute(input).await, code);
+    }
+
+    #[tokio::test]
+    async fn the_100001st_transaction_is_refused_and_changes_no_balance() {
+        let fakes = Fakes::default();
+        let user = UserId::generate();
+        let account = open(&fakes, bank(user, 100)).await.id;
+        let one = || income(account, 1, fakes_now(&fakes));
+        let made = spend(&fakes, user, one()).await.transaction;
+        let count = TRANSACTION_LIMIT - 2;
+        fakes.transactions.repeat(user, &made, count);
+        spend(&fakes, user, one()).await;
+
+        let code = CapitalError::TRANSACTION_LIMIT_REACHED;
+        refused(&fakes, user, one(), code).await;
+
+        assert_eq!(accounts_of(&fakes, user).await[0].balance, balance(102));
     }
 
     #[tokio::test]

@@ -6442,7 +6442,7 @@
         "x-plan-feature": "none"
       },
       "post": {
-        "description": "Every kind but cash names its institution, and cash names none. A person holds at most 50\naccounts that are not archived.",
+        "description": "Every kind but cash names its institution, and cash names none. A person holds at most 50\naccounts that are not archived, and makes at most 200: archiving one makes room among the 50,\nnever among the 200.",
         "operationId": "create_account",
         "requestBody": {
           "content": {
@@ -6493,7 +6493,7 @@
                 }
               }
             },
-            "description": "`ACCOUNT_LIMIT_REACHED`: the person holds 50 accounts already"
+            "description": "`ACCOUNT_LIMIT_REACHED`: the person holds 50 accounts that are not archived already, or 200 in all"
           },
           "422": {
             "content": {
@@ -12298,7 +12298,7 @@
         "x-plan-feature": "none"
       },
       "post": {
-        "description": "The balance changes whatever the date, and an expense may take it below zero. A transaction\nsent twice is recorded twice: when no answer came, or a 503 did, read the list before sending it\nagain.",
+        "description": "The balance changes whatever the date, and an expense may take it below zero. A transaction\nsent twice is recorded twice: when no answer came, or a 503 did, read the list before sending it\nagain. A person keeps at most 100,000 transactions.",
         "operationId": "record_transaction",
         "requestBody": {
           "content": {
@@ -12359,7 +12359,7 @@
                 }
               }
             },
-            "description": "`BALANCE_OUT_OF_RANGE`: the account's balance would be larger than its figure can say"
+            "description": "`BALANCE_OUT_OF_RANGE`: the account's balance would be larger than its figure can say; `TRANSACTION_LIMIT_REACHED`: the person keeps 100,000 transactions already"
           },
           "422": {
             "content": {
@@ -12394,6 +12394,7 @@
           "PERMISSION_DENIED",
           "TOKEN_EXPIRED",
           "TRANSACTION_DATE_NOT_VALID",
+          "TRANSACTION_LIMIT_REACHED",
           "UNAUTHENTICATED",
           "VALIDATION_FAILED"
         ],

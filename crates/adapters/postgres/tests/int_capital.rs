@@ -593,6 +593,23 @@ async fn a_person_at_the_limit_is_refused_and_an_archive_makes_room() {
 }
 
 #[tokio::test]
+async fn a_person_with_200_accounts_in_all_is_refused_though_one_alone_is_active() {
+    let stored = Stored::start().await;
+    let user = stored.user(1).await;
+    stored.accounts_of(user, 199).await;
+    sqlx::query("UPDATE barras.accounts SET archived_at = now()")
+        .execute(&mut stored.connect().await)
+        .await
+        .unwrap();
+
+    stored.accounts.create(user, cash(), at(0)).await.unwrap();
+    let refused = stored.accounts.create(user, cash(), at(1)).await;
+
+    assert_eq!(refused.unwrap_err().code(), "ACCOUNT_LIMIT_REACHED");
+    assert_eq!(stored.rows(user).await, 200);
+}
+
+#[tokio::test]
 async fn ten_creates_at_once_from_45_accounts_leave_the_person_with_50() {
     let stored = Stored::start().await;
     let user = stored.user(1).await;

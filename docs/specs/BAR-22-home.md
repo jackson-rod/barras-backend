@@ -92,7 +92,7 @@ The cards of BAR-23 to BAR-27 date from the board's first day, 2026-11-15; BAR-2
   - a **currency**, on the offered list, fixed once created (**Call**);
   - a **balance**, an amount in its currency of at least 0 with at most 2 decimals, which the person sets (**Call**). The BAR-43 spec changes this: the balance follows the income and expenses of the account and may fall below 0; what the person writes by hand stays at least 0 (§3.3). A buy or a sale moves no balance this stage (§3.7);
   - whether it is **archived**.
-- A person holds at most **50 active accounts** (**Call**); the 51st answers 409 `ACCOUNT_LIMIT_REACHED`. So the list has no cursor (ADR-0007's 50 items per page).
+- A person holds at most **50 active accounts** (**Call**); the 51st answers 409 `ACCOUNT_LIMIT_REACHED`. Since BAR-44 they make at most 200, the archived ones included, and the 201st answers the same (BAR-44 plan). So the list has no cursor (ADR-0007's 50 items per page).
 - Archiving needs a balance of 0, else 409 `ACCOUNT_NOT_EMPTY`. An archived account is left out of every list, of the dashboard and of the snapshots; changing one answers `ACCOUNT_NOT_FOUND`, as an account of another person does. Unarchiving and deleting wait for the Capital stage.
 
 ### 3.5 Investments (BAR-24)
@@ -300,7 +300,7 @@ Every route is signed in. The access codes are those `ApiRouter::route` adds: `U
 | `ACCOUNT_NOT_FOUND` | 404 | The id names no active account of the person |
 | `INVESTMENT_NOT_FOUND` | 404 | The id names no active investment of the person |
 | `MOVEMENT_NOT_FOUND` | 404 | The id names no movement of that investment |
-| `ACCOUNT_LIMIT_REACHED` | 409 | The person holds 50 active accounts already |
+| `ACCOUNT_LIMIT_REACHED` | 409 | The person holds 50 active accounts already, or 200 with the archived ones |
 | `INVESTMENT_LIMIT_REACHED` | 409 | The person holds 50 active investments already |
 | `ACCOUNT_NOT_EMPTY` | 409 | Archiving an account whose balance is not 0 |
 | `INVESTMENT_NOT_EMPTY` | 409 | Archiving an investment whose quantity is not 0 |

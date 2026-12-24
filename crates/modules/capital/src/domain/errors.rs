@@ -18,8 +18,9 @@ pub enum CapitalError {
     /// No active account of the person has that id: none, another person's or an archived one.
     #[error("the account was not found")]
     AccountNotFound,
-    /// The person holds `ACCOUNT_LIMIT` active accounts already.
-    #[error("the person holds the most active accounts allowed")]
+    /// The person holds `ACCOUNT_LIMIT` active accounts already, or `ACCOUNT_TOTAL_LIMIT` with the
+    /// archived ones.
+    #[error("the person holds the most accounts allowed")]
     AccountLimitReached,
     /// An archive of an account whose balance is not 0.
     #[error("an account is archived only with a balance of 0")]
@@ -76,6 +77,9 @@ pub enum CapitalError {
     /// The person has no transaction with that id.
     #[error("the transaction was not found")]
     TransactionNotFound,
+    /// The person keeps `TRANSACTION_LIMIT` transactions already.
+    #[error("the person keeps the most transactions allowed")]
+    TransactionLimitReached,
     /// A date after the server's clock, past what is forgiven, or before 1900.
     #[error("a transaction's date is neither in the future nor before 1900")]
     TransactionDateNotValid,
@@ -108,6 +112,7 @@ impl CapitalError {
     pub const CATEGORY_LIMIT_REACHED: &'static str = "CATEGORY_LIMIT_REACHED";
     pub const CATEGORY_NAME_TAKEN: &'static str = "CATEGORY_NAME_TAKEN";
     pub const TRANSACTION_NOT_FOUND: &'static str = "TRANSACTION_NOT_FOUND";
+    pub const TRANSACTION_LIMIT_REACHED: &'static str = "TRANSACTION_LIMIT_REACHED";
     pub const TRANSACTION_DATE_NOT_VALID: &'static str = "TRANSACTION_DATE_NOT_VALID";
     pub const PLAN_REQUIRED: &'static str = "PLAN_REQUIRED";
     pub const UNAVAILABLE: &'static str = "CAPITAL_UNAVAILABLE";
@@ -143,6 +148,7 @@ impl AppError for CapitalError {
             Self::CategoryLimitReached => Self::CATEGORY_LIMIT_REACHED,
             Self::CategoryNameTaken => Self::CATEGORY_NAME_TAKEN,
             Self::TransactionNotFound => Self::TRANSACTION_NOT_FOUND,
+            Self::TransactionLimitReached => Self::TRANSACTION_LIMIT_REACHED,
             Self::TransactionDateNotValid => Self::TRANSACTION_DATE_NOT_VALID,
             Self::PlanRequired => Self::PLAN_REQUIRED,
             Self::Unavailable(_) => Self::UNAVAILABLE,
@@ -165,7 +171,8 @@ impl AppError for CapitalError {
             | Self::HoldingWouldBeNegative
             | Self::HoldingOutOfRange
             | Self::CategoryLimitReached
-            | Self::CategoryNameTaken => ErrorKind::Conflict,
+            | Self::CategoryNameTaken
+            | Self::TransactionLimitReached => ErrorKind::Conflict,
             Self::InstitutionNotAllowed
             | Self::InstrumentNotLinkable
             | Self::MovementKindNotAllowed
@@ -181,12 +188,17 @@ impl AppError for CapitalError {
 mod tests {
     use super::*;
 
-    fn every_error() -> [(CapitalError, &'static str, ErrorKind); 22] {
+    fn every_error() -> [(CapitalError, &'static str, ErrorKind); 23] {
         [
             (
                 CapitalError::PlanRequired,
                 "PLAN_REQUIRED",
                 ErrorKind::Forbidden,
+            ),
+            (
+                CapitalError::TransactionLimitReached,
+                "TRANSACTION_LIMIT_REACHED",
+                ErrorKind::Conflict,
             ),
             (
                 CapitalError::AccountNotFound,
