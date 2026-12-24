@@ -43,9 +43,11 @@ What the spec and this plan left open, or said otherwise, as built:
 
 - **`Figure`, the sum of money, moved to the kernel** from capital, since both modules add figures up and a module depends on no other.
 - **Budgets declares no `PersonZone`.** The spec's §3.5 said each module does; capital's `GetSpending` reads the zone and gives each period its days (R2). And the spending is two reads, not one query (R3). The spec's §3.5 and §3.6 now say both.
+- **Only the expenses reach the rates.** `GetSpending` drops the incomes before it asks for them, since one on a day without a rate would leave its budget's currency without progress. `GET /months` counts both, so there a currency may be missing that a budget shows; where both show it, the expenses are the same to the cent.
 - **A `category` left out of a `POST`** means the same as `null`: all expenses.
 - **A category in an answer** has the shape a transaction's has, `{ code, id }` with the other `null`.
 - **`progress` is also `null`** when one of its numbers is past what a figure holds, such as the percent of a limit of 0.01 against a very large sum.
+- **`percent` is rounded,** so `100.00` may be just under the limit or just past it. The sign of `remaining` says which.
 - **A write reads what was spent, and the category, before it writes,** so that an outage leaves no budget behind an error.
 - **A create of a person deleted meanwhile** answers `BUDGETS_UNAVAILABLE`, its cause in the log.
 - **`monthlyLimit` is `null` when it comes to nothing,** as with an own plan that spends 0 %, since a limit is over 0. It is in the income's currency.

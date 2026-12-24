@@ -180,6 +180,31 @@ async fn an_expense_counts_at_the_rate_of_its_day_and_one_without_a_rate_is_said
 }
 
 #[tokio::test]
+async fn a_salary_of_a_day_without_a_rate_leaves_a_budget_in_dollars_its_progress() {
+    let app = at(NOW).await;
+    app.postgres.psql(
+        "INSERT INTO barras.fx_rates (currency, valid_on, cop_per_unit, source, fetched_at) \
+         VALUES ('USD', '2026-01-02', 4000, 'datos_gov_co', now())",
+    );
+    let ana = app.sign_in(ANA).await;
+    let (pesos, dollars) = (cash(&app, &ana, "COP").await, cash(&app, &ana, "USD").await);
+    let salary = json!({
+        "accountId": pesos,
+        "kind": "income",
+        "amount": "4000000",
+        "category": code("salary"),
+        "occurredAt": "2026-01-01T12:00:00-05:00"
+    });
+    app.post(&ana, "/transactions", salary).await;
+    spend(&app, &ana, expense(&dollars, &code("dining"), "3", TODAY)).await;
+
+    let total = budget(&Value::Null, "month", "10", "USD");
+    let made = app.post(&ana, "/budgets", total).await;
+
+    assert_eq!(made["progress"], progress("3.00", "7.00", "30.00"));
+}
+
+#[tokio::test]
 async fn the_month_and_the_week_are_those_of_the_person_s_zone() {
     // 23:30 of Wednesday 31 December 2025 in Bogotá, and 1 January in UTC.
     let app = at(datetime!(2026-01-01 04:30 UTC)).await;

@@ -21,8 +21,8 @@ pub struct Progress {
     pub spent: Figure,
     /// Below 0 once the limit is passed.
     pub remaining: Figure,
-    /// What was spent over the limit, times 100: at two places, rounded as money is, and 100 when
-    /// the limit is exactly met.
+    /// What was spent over the limit, times 100: at two places, rounded as money is, so 100 may be
+    /// just under the limit, on it or just past it. The sign of `remaining` tells.
     pub percent: Figure,
     /// The expenses of the budget that `spent` does not count, one per currency, each in its own.
     pub unconverted: Vec<Unconverted>,
@@ -131,6 +131,9 @@ mod tests {
             ("100.00", "100.00", "0.00", "100.00"),
             ("100.00", "100.01", "-0.01", "100.01"),
             ("0.01", "3.00", "-2.99", "30000.00"),
+            // Rounded to 100 on both sides of the limit, which `remaining` alone tells apart.
+            ("3500000.00", "3500100.00", "-100.00", "100.00"),
+            ("3500000.00", "3499900.00", "100.00", "100.00"),
         ] {
             let expected = (groceries.into(), remaining.into(), percent.into());
             assert_eq!(measured(most, groceries), expected);

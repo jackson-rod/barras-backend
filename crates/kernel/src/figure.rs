@@ -6,7 +6,7 @@ use std::fmt;
 use rust_decimal::Decimal;
 use thiserror::Error;
 
-use crate::money::round_money;
+use crate::money::{at_two_places, round_money};
 
 /// The decimals of a figure.
 const PLACES: u32 = 2;
@@ -49,9 +49,11 @@ impl Figure {
         })
     }
 
-    /// An amount that `Money`'s rule already keeps at two places.
+    /// One amount of money, which `Money`'s rule keeps under 10^18. That rule keeps two places too;
+    /// of any other scale it counts alike, since `thousandths` reads the digits, and one of more
+    /// places has the one rounding.
     pub fn of_amount(amount: Decimal) -> Self {
-        Self(amount)
+        Self(at_two_places(round_money(amount)))
     }
 
     /// A sum of stored amounts, which may pass what one amount holds. One of more than two places,
@@ -103,6 +105,18 @@ mod tests {
             .unwrap()
             .amount()
             .to_string()
+    }
+
+    #[test]
+    fn an_amount_counts_alike_whatever_its_scale() {
+        for (amount, hundredths) in [("5", 500), ("5.0", 500), ("5.00", 500), ("-0.5", -50)] {
+            let figure = Figure::of_amount(Decimal::from_str_exact(amount).unwrap());
+            assert_eq!(figure.thousandths(), hundredths * THOUSANDTHS, "{amount}");
+            assert_eq!(figure.amount().scale(), PLACES, "{amount}");
+        }
+        // Past two places, which no amount of money has, by the one rounding.
+        let tie = Figure::of_amount(Decimal::new(5_005, 3));
+        assert_eq!(tie, figure("5.01"));
     }
 
     #[test]

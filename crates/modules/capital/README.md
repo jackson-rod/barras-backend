@@ -142,8 +142,9 @@ once and hands the time to the store.
   The current month in the person's zone, the one before and those to come are everyone's; an older
   one needs the plan feature `FullHistory`, else `PLAN_REQUIRED`, judged before any money is read.
 - `GetSpending`: the current month and the current week of the person's zone, from Monday to Sunday,
-  each with its first and last day and its `CashFlows`, which budgets measures its limits against
-  through a bridge. It reads the zone and the clock once, and asks for the rates of both once (BAR-45
+  each with its first and last day and the `CashFlows` of its expenses alone, which budgets measures
+  its limits against through a bridge. An income is left out before the rates are asked for, so that
+  one on a day without a rate takes no currency from the expenses. It reads the zone and the clock once, and asks for the rates of both once (BAR-45
   plan R2, R3).
 - `ListInvestments`: the person's active investments, oldest first, then by id; at most 50, so with
   no cursor. Each is a `ValuedInvestment`: at its market price when the instrument it follows has a

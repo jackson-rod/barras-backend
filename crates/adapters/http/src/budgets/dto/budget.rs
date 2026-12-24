@@ -52,7 +52,7 @@ pub(crate) struct Budget {
     #[schema(pattern = "^[A-Z]{3}$")]
     currency: String,
     /// How it is going in the current period; `null` when its currency lacks a rate on one of the
-    /// days that count, since a part would be missing.
+    /// days that count, since a part would be missing, or one of its numbers is too large to show.
     progress: Option<BudgetProgress>,
 }
 
@@ -63,10 +63,12 @@ pub(crate) struct BudgetProgress {
     /// Each expense in another currency is converted at the rate of its day.
     #[schema(pattern = r"^[0-9]{1,26}\.[0-9]{2}$")]
     spent: String,
-    /// The limit less what was spent; below zero once it is passed.
+    /// The limit less what was spent. Its sign says whether the limit is passed: below zero once it
+    /// is, `0.00` when it is exactly met.
     #[schema(pattern = r"^-?[0-9]{1,26}\.[0-9]{2}$")]
     remaining: String,
-    /// What was spent over the limit, times 100: `100.00` when it is exactly met.
+    /// What was spent over the limit, times 100, rounded: `100.00` may be just under the limit, on
+    /// it or just past it, which the sign of `remaining` tells.
     #[schema(pattern = r"^[0-9]{1,26}\.[0-9]{2}$")]
     percent: String,
     /// The expenses `spent` does not count, since their currency had no rate on their day: one per

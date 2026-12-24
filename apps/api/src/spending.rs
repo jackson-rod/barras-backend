@@ -15,7 +15,7 @@ use barras_capital::domain::category_choice::{CategoryChoice, DefaultCategory};
 use barras_capital::domain::exchange_rate;
 use barras_kernel::UserId;
 
-/// The expenses among the money capital adds up.
+/// The expenses capital adds up.
 pub(crate) struct SpentInCapital(pub(crate) GetSpending);
 
 #[async_trait]

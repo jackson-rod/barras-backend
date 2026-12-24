@@ -119,7 +119,7 @@ fn fits(amount: Decimal) -> bool {
 }
 
 /// For an amount already known to fit.
-fn at_two_places(mut amount: Decimal) -> Decimal {
+pub(crate) fn at_two_places(mut amount: Decimal) -> Decimal {
     amount.rescale(DECIMAL_PLACES);
     // `Decimal` keeps the sign of a zero, and "-0.00" must never reach the wire.
     if amount.is_zero() {

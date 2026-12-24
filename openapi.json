@@ -341,7 +341,7 @@
             "oneOf": [
               {
                 "$ref": "#/components/schemas/BudgetProgress",
-                "description": "How it is going in the current period; `null` when its currency lacks a rate on one of the\ndays that count, since a part would be missing."
+                "description": "How it is going in the current period; `null` when its currency lacks a rate on one of the\ndays that count, since a part would be missing, or one of its numbers is too large to show."
               },
               {
                 "type": "null"
@@ -401,12 +401,12 @@
         "description": "What was spent against a budget's limit in its current period, in its currency.",
         "properties": {
           "percent": {
-            "description": "What was spent over the limit, times 100: `100.00` when it is exactly met.",
+            "description": "What was spent over the limit, times 100, rounded: `100.00` may be just under the limit, on\nit or just past it, which the sign of `remaining` tells.",
             "pattern": "^[0-9]{1,26}\\.[0-9]{2}$",
             "type": "string"
           },
           "remaining": {
-            "description": "The limit less what was spent; below zero once it is passed.",
+            "description": "The limit less what was spent. Its sign says whether the limit is passed: below zero once it\nis, `0.00` when it is exactly met.",
             "pattern": "^-?[0-9]{1,26}\\.[0-9]{2}$",
             "type": "string"
           },
@@ -4296,7 +4296,7 @@
                 "oneOf": [
                   {
                     "$ref": "#/components/schemas/BudgetProgress",
-                    "description": "How it is going in the current period; `null` when its currency lacks a rate on one of the\ndays that count, since a part would be missing."
+                    "description": "How it is going in the current period; `null` when its currency lacks a rate on one of the\ndays that count, since a part would be missing, or one of its numbers is too large to show."
                   },
                   {
                     "type": "null"

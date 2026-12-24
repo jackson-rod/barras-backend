@@ -58,10 +58,11 @@ The fakes, in memory and able to fail, are in `src/testing.rs`, behind the `test
 
 - `Budget`: its category, `None` for all expenses, its `Period`, its `Limit` and its currency.
 - `Limit`: an amount over 0, at two places, whose `Debug` hides it.
-- `Progress`: what was spent, what remains, below 0 past the limit, the percent, `100.00` when the
-  limit is exactly met, and `unconverted`, the budget's expenses in a currency without a rate on
-  their day, which the rest does not count. A budget whose own currency lacks a rate its period needs
-  has none, rather than one with a part missing (R4), nor has one with a number no figure holds.
+- `Progress`: what was spent, what remains, below 0 past the limit, the percent, and
+  `unconverted`, the budget's expenses in a currency without a rate on their day, which the rest does
+  not count. The percent is rounded, so only the sign of what remains says whether the limit is
+  passed. A budget whose own currency lacks a rate its period needs has none, rather than one with a
+  part missing (R4), nor has one whose `remaining` or `percent` no figure holds.
 - `BudgetStart`: the monthly limit, the net income times the part of it the plan spends, in the
   income's currency, and the categories of the fixed expenses, without an amount. Each is `None` when
   the onboarding lacks what it needs, and the limit also when it comes to nothing.

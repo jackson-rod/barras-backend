@@ -1,4 +1,4 @@
-//! `GetSpending`: what a person earned and spent in the current month and the current week, which
+//! `GetSpending`: what a person spent in the current month and the current week, which
 //! their budgets are measured against (BAR-43 spec §3.6; BAR-45 plan R2, R3).
 
 use std::sync::Arc;
@@ -9,9 +9,11 @@ use time::Date;
 use crate::application::services::rated_days;
 use crate::domain::cash_flow::{CashFlows, CategorySum, DaysInZone};
 use crate::domain::errors::CapitalError;
+use crate::domain::transaction_kind::TransactionKind;
 use crate::ports::{CashFlowStore, ExchangeRates, PersonZone};
 
-/// The money of a period, with its first and last day in the person's time zone.
+/// The expenses of a period, with its first and last day in the person's time zone. Its flows count
+/// no income.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PeriodFlows {
     pub first: Date,
@@ -46,7 +48,7 @@ impl GetSpending {
         // week's edges, and round it in other places than `GetMonth` does.
         let (of_month, of_week) =
             both(self.flows.sums(user, &month), self.flows.sums(user, &week)).await;
-        let (of_month, of_week) = (of_month?, of_week?);
+        let (of_month, of_week) = (expenses(of_month?), expenses(of_week?));
 
         let today = bogota_date(now);
         let dated = rated_days(today, of_month.iter().chain(&of_week));
@@ -64,6 +66,13 @@ impl GetSpending {
             week: shown(week, &of_week)?,
         })
     }
+}
+
+/// The expenses alone, before any rate is asked for: an income on a day without a rate would leave a
+/// currency out of the whole period, and with it the budgets in that currency.
+fn expenses(mut sums: Vec<CategorySum>) -> Vec<CategorySum> {
+    sums.retain(|sum| sum.category.kind() == TransactionKind::Expense);
+    sums
 }
 
 #[cfg(test)]
