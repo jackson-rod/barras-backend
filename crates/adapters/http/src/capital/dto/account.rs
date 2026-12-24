@@ -23,8 +23,8 @@ pub(crate) struct Account {
     /// The currency of its balance. It never changes.
     #[schema(pattern = "^[A-Z]{3}$")]
     currency: String,
-    /// The money it holds, 0 or more, as a decimal string with two places.
-    #[schema(pattern = r"^[0-9]{1,18}\.[0-9]{2}$")]
+    /// The money it holds, as a decimal string with two places; below zero when it owes money.
+    #[schema(pattern = r"^-?[0-9]{1,18}\.[0-9]{2}$")]
     balance: String,
 }
 

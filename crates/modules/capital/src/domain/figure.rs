@@ -47,6 +47,11 @@ impl Figure {
         })
     }
 
+    /// An amount that `Money`'s rule already keeps at two places.
+    pub(super) fn of_amount(amount: Decimal) -> Self {
+        Self(amount)
+    }
+
     pub(super) fn thousandths(self) -> i128 {
         // Always at two places, so its digits are its hundredths.
         self.0.mantissa() * THOUSANDTHS

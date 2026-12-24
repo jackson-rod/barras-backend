@@ -66,6 +66,7 @@ pub fn capital_routes(use_cases: CapitalUseCases) -> ApiRouter {
                 ApiError::VALIDATION_FAILED,
                 E::INSTITUTION_NOT_ALLOWED,
                 E::ACCOUNT_NOT_FOUND,
+                E::BALANCE_OUT_OF_RANGE,
                 E::UNAVAILABLE,
             ],
         )
@@ -236,7 +237,7 @@ async fn create_account(
 
 /// Changes an account's name, institution and balance.
 ///
-/// Its kind and its currency never change.
+/// Its kind and its currency never change. A `balance` of `null` stays as it is.
 #[utoipa::path(
     put,
     path = "/accounts/{id}",
@@ -248,6 +249,11 @@ async fn create_account(
         (
             status = 404,
             description = "`ACCOUNT_NOT_FOUND`: the person has no account of that id that is not archived",
+            body = ErrorEnvelope,
+        ),
+        (
+            status = 409,
+            description = "`BALANCE_OUT_OF_RANGE`: with that balance, what the account held before its transactions would pass the largest amount kept",
             body = ErrorEnvelope,
         ),
         (

@@ -181,6 +181,55 @@ async fn a_person_creates_lists_updates_and_archives_an_account() {
     assert_eq!(app.accounts(&token).await, json!([]));
 }
 
+// What the person's transactions leave, which no route records yet, is written to the database: the
+// account opened with 10 and owes 25.50. A change of the name alone keeps that; a correction moves
+// the opening balance by the 25.50 it adds; and one that would take the opening balance past its
+// bound changes nothing.
+#[tokio::test]
+async fn an_update_keeps_a_balance_below_zero_unless_the_person_corrects_it() {
+    let app = App::start().await;
+    let token = app.sign_in(ANA).await;
+    let id = app.created(&token, savings()).await;
+    let path = format!("/accounts/{id}");
+    let hold = |opening: &str, balance: &str| {
+        app.postgres.psql(&format!(
+            "UPDATE barras.accounts SET opening_balance = {opening}, balance = {balance} \
+             WHERE id = '{id}'"
+        ))
+    };
+    let stored = || {
+        app.postgres.psql(&format!(
+            "SELECT opening_balance, balance FROM barras.accounts WHERE id = '{id}'"
+        ))
+    };
+    let named =
+        |balance: Value| json!({ "name": "Nómina", "institution": "nu", "balance": balance });
+    hold("10", "-25.5");
+
+    let renamed = app
+        .send("PUT", &path, &token, Some(named(Value::Null)))
+        .await;
+    assert_eq!(renamed.status, 200, "{}", renamed.json());
+    assert_eq!(renamed.json()["data"]["name"], "Nómina");
+    assert_eq!(renamed.json()["data"]["balance"], "-25.50");
+    assert_eq!(stored(), "10.00|-25.50");
+    let home = app.get(&token, "/dashboard").await;
+    assert_eq!(home["figures"][0]["total"], "-25.50");
+
+    let corrected = app
+        .send("PUT", &path, &token, Some(named(json!("0"))))
+        .await;
+    assert_eq!(corrected.json()["data"]["balance"], "0.00");
+    assert_eq!(stored(), "35.50|0.00");
+
+    hold("999999999999999999.99", "-1");
+    let refused = app
+        .send("PUT", &path, &token, Some(named(json!("0"))))
+        .await;
+    assert_error(&refused, 409, "BALANCE_OUT_OF_RANGE");
+    assert_eq!(stored(), "999999999999999999.99|-1.00");
+}
+
 // An account of another person is as missing as one that does not exist: neither its change nor
 // its archive reaches it, and it stays as it was.
 #[tokio::test]

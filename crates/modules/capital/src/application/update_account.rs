@@ -6,7 +6,7 @@ use std::sync::Arc;
 use barras_kernel::{Clock, Institution, UserId};
 
 use crate::domain::account::{Account, AccountChange, AccountId};
-use crate::domain::balance::Balance;
+use crate::domain::balance::EnteredBalance;
 use crate::domain::errors::CapitalError;
 use crate::domain::name::Name;
 use crate::ports::AccountStore;
@@ -19,7 +19,8 @@ pub struct UpdateAccountInput {
     pub id: AccountId,
     pub name: Name,
     pub institution: Option<Institution>,
-    pub balance: Balance,
+    /// `None` leaves the balance as it is.
+    pub balance: Option<EnteredBalance>,
 }
 
 /// Sets an active account of the person's to what the input holds, and answers it.
@@ -50,7 +51,7 @@ mod tests {
 
     use crate::application::ArchiveAccountInput;
     use crate::application::tests::{
-        assert_code, assert_unavailable, balance, bank, cash, name, open,
+        assert_code, assert_unavailable, balance, bank, cash, entered, name, open,
     };
     use crate::testing::Fakes;
 
@@ -60,7 +61,7 @@ mod tests {
             id: account.id,
             name: name("Nómina"),
             institution: account.institution,
-            balance: balance(99),
+            balance: Some(entered(99)),
         }
     }
 
@@ -79,7 +80,7 @@ mod tests {
 
         assert_eq!(
             (updated.name.clone(), updated.institution, updated.balance),
-            (input.name, input.institution, input.balance)
+            (input.name, input.institution, balance(99))
         );
         let at = OffsetDateTime::UNIX_EPOCH + Duration::minutes(3);
         assert_eq!(
@@ -88,6 +89,28 @@ mod tests {
         );
         let listed = fakes.list_accounts().execute(user).await.unwrap();
         assert_eq!(listed, [updated]);
+    }
+
+    #[tokio::test]
+    async fn an_account_renamed_without_a_balance_keeps_what_its_transactions_left() {
+        let fakes = Fakes::default();
+        let user = UserId::generate();
+        let account = open(&fakes, bank(user, 0)).await;
+        fakes
+            .accounts
+            .hold(account.id, Some(balance(100)), balance(-50));
+        let input = UpdateAccountInput {
+            balance: None,
+            ..change(&account, user)
+        };
+
+        let updated = fakes.update_account().execute(input).await.unwrap();
+
+        assert_eq!(updated.name, name("Nómina"));
+        assert_eq!(
+            (updated.opening_balance, updated.balance),
+            (Some(balance(100)), balance(-50))
+        );
     }
 
     #[tokio::test]

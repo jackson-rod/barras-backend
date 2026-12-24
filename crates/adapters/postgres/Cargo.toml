@@ -42,6 +42,8 @@ workspace-hack.workspace = true
 testing = []
 
 [dev-dependencies]
+# Home's prices and rates, to run its use case over the repositories of a person's capital.
+barras-capital = { workspace = true, features = ["testing"] }
 # The fakes of the ports the repositories do not implement, to run the use cases over them.
 barras-identity = { workspace = true, features = ["testing"] }
 # Indicators' samples of a month and a term.

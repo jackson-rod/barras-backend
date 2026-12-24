@@ -24,10 +24,12 @@ pub(crate) struct AccountUpdate {
     /// and `null` or left out for cash.
     #[garde(skip)]
     institution: Option<String>,
-    /// 0 or more, as a decimal string with at most two places.
+    /// What the person counts in it now, 0 or more, as a decimal string with at most two places.
+    /// `null` or left out leaves the balance as it is, so that a change of the name never undoes
+    /// what was recorded since the account was read.
     #[garde(skip)]
     #[schema(pattern = r"^[0-9]{1,18}(\.[0-9]{1,2})?$")]
-    balance: String,
+    balance: Option<String>,
 }
 
 impl AccountUpdate {
@@ -39,7 +41,7 @@ impl AccountUpdate {
         let mut refusals = Refusals::default();
         let name = name(&mut refusals, &self.name);
         let institution = institution(&mut refusals, self.institution);
-        let balance = balance(&mut refusals, &self.balance);
+        let balance = refusals.optional(self.balance, |refusals, amount| balance(refusals, amount));
         let ((name, institution), balance) = refusals.finish(name.zip(institution).zip(balance))?;
         Ok(UpdateAccountInput {
             user,

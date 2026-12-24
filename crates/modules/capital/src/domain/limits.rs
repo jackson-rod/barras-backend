@@ -81,11 +81,13 @@ mod tests {
     #[test]
     fn only_an_account_with_a_balance_of_0_may_be_archived() {
         assert!(may_archive(Balance::new(Decimal::ZERO).unwrap()).is_ok());
-        let cent = Balance::new(Decimal::new(1, 2)).unwrap();
-        assert_eq!(
-            may_archive(cent).unwrap_err().code(),
-            CapitalError::ACCOUNT_NOT_EMPTY
-        );
+        for cents in [1, -1] {
+            let cent = Balance::new(Decimal::new(cents, 2)).unwrap();
+            assert_eq!(
+                may_archive(cent).unwrap_err().code(),
+                CapitalError::ACCOUNT_NOT_EMPTY
+            );
+        }
     }
 
     #[test]

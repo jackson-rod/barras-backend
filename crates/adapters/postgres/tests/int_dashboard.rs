@@ -14,10 +14,10 @@ use barras_adapter_postgres::{
 use barras_capital::domain::account::{Account, AccountChange, AccountId, NewAccount};
 use barras_capital::domain::account_kind::AccountKind;
 use barras_capital::domain::activity::ACTIVITY_LIMIT;
-use barras_capital::domain::amount::{Amount, Value};
+use barras_capital::domain::amount::Amount;
 use barras_capital::domain::asset_class::AssetClass;
-use barras_capital::domain::balance::Balance;
-use barras_capital::domain::dashboard::{DaySum, StoredCapital};
+use barras_capital::domain::balance::EnteredBalance;
+use barras_capital::domain::dashboard::{DayAmount, DaySum, StoredCapital};
 use barras_capital::domain::dashboard_holding::PricedInvestment;
 use barras_capital::domain::investment::{Investment, InvestmentId, NewInvestment};
 use barras_capital::domain::movement::{Movement, MovementFigures, MovementId};
@@ -85,7 +85,7 @@ impl Stored {
             kind: AccountKind::Bank,
             institution: Some(Institution::Nu),
             currency: Currency::COP,
-            balance: Balance::new(Decimal::new(balance, 2)).unwrap(),
+            balance: EnteredBalance::new(Decimal::new(balance, 2)).unwrap(),
         };
         self.accounts.create(user, new, noon(TODAY)).await.unwrap()
     }
@@ -372,7 +372,7 @@ async fn only_the_snapshots_of_the_baseline_days_are_read() {
         day,
         class,
         currency: Currency::COP,
-        amount: Value::new(Decimal::new(amount, 2)).unwrap(),
+        amount: DayAmount::new(Decimal::new(amount, 2)).unwrap(),
     };
     assert_eq!(
         read,
@@ -485,7 +485,7 @@ async fn a_read_dropped_wherever_it_waits_leaves_its_connection_fit_for_a_write(
         let change = AccountChange {
             name: account.name.clone(),
             institution: account.institution,
-            balance: Balance::new(Decimal::from(waits)).unwrap(),
+            balance: Some(EnteredBalance::new(Decimal::from(waits)).unwrap()),
         };
         let written = accounts
             .update(person, account.id, change, noon(TODAY))

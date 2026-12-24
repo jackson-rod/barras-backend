@@ -5,7 +5,7 @@ use barras_capital::application::{
 };
 use barras_capital::domain::account_kind::AccountKind;
 use barras_capital::domain::asset_class::AssetClass;
-use barras_capital::domain::balance::Balance;
+use barras_capital::domain::balance::EnteredBalance;
 use barras_capital::domain::movement::{MovementFigures, NewMovement};
 use barras_capital::domain::movement_kind::MovementKind;
 use barras_capital::domain::name::Name;
@@ -18,8 +18,8 @@ fn name() -> Name {
     Name::parse("Billetera").unwrap()
 }
 
-fn zero() -> Balance {
-    Balance::new(Money::parse_amount("0").unwrap()).unwrap()
+fn zero() -> EnteredBalance {
+    EnteredBalance::new(Money::parse_amount("0").unwrap()).unwrap()
 }
 
 #[track_caller]
@@ -56,7 +56,7 @@ async fn every_offline_use_case_of_accounts_answers_unavailable() {
                 id,
                 name: name(),
                 institution: None,
-                balance: zero(),
+                balance: Some(zero()),
             })
             .await,
     );

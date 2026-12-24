@@ -54,10 +54,11 @@ impl SnapshotStore for CapitalSnapshotRepository {
         // The lock blocks no other write to a person: only a deletion or a change of their id.
         // `due` is who has no row of the day yet: a person's day is written once, so a class they
         // open after the first run joins the next day, not half of this one. `judged` is one person
-        // at a time: a sum of 10^18 or more, which `amount` cannot hold, keeps all their sums out,
-        // since a day with one class missing would read as money lost. `ON CONFLICT` is for two runs
-        // at once, which the job's lock keeps apart unless its connection is lost: each sees the
-        // day empty, and the second adds at most a class or currency opened between the two.
+        // at a time: a sum of 10^18 or more, or of -10^18 or less, which `amount` cannot hold and
+        // which would stop the whole batch, keeps all their sums out, since a day with one class
+        // missing would read as money lost. `ON CONFLICT` is for two runs at once, which the job's
+        // lock keeps apart unless its connection is lost: each sees the day empty, and the second
+        // adds at most a class or currency opened between the two.
         // An investment's product is `holding::value`'s: exact, then rounded once, a tie away from
         // zero, and refused at 10^18 once rounded. Without a close of its instrument the comparison
         // is null, so it falls to the stored value too. `closes` names no instrument twice, or an
@@ -90,7 +91,9 @@ impl SnapshotStore for CapitalSnapshotRepository {
                    SELECT user_id, class, currency, sum(amount) AS amount
                    FROM held GROUP BY user_id, class, currency
                ), judged AS (
-                   SELECT *, bool_and(amount < 1e18) OVER (PARTITION BY user_id) AS fits FROM sums
+                   SELECT *, bool_and(amount > -1e18 AND amount < 1e18)
+                                 OVER (PARTITION BY user_id) AS fits
+                   FROM sums
                ), written AS (
                    INSERT INTO barras.capital_snapshots (user_id, day, class, currency, amount)
                    SELECT user_id, $2, class, currency, amount FROM judged WHERE fits

@@ -19,7 +19,7 @@ mod new_account;
 mod new_investment;
 mod new_movement;
 
-use barras_capital::domain::balance::Balance;
+use barras_capital::domain::balance::EnteredBalance;
 use barras_capital::domain::name::Name;
 use barras_kernel::{Institution, InstrumentId, Money};
 
@@ -57,13 +57,13 @@ fn instrument(refusals: &mut Refusals, id: Option<String>) -> Option<Option<Inst
     })
 }
 
-/// A balance: an amount in the wire form of money, 0 included, which `Refusals::amount`
+/// A balance written by hand: an amount in the wire form of money, 0 included, which `Refusals::amount`
 /// refuses, since an income or an expense is above zero. It carries no sign, as the document's
 /// pattern says: the wire form takes one, and reads `-0` as 0.
-fn balance(refusals: &mut Refusals, amount: &str) -> Option<Balance> {
+fn balance(refusals: &mut Refusals, amount: &str) -> Option<EnteredBalance> {
     let balance = Some(amount)
         .filter(|amount| !amount.starts_with('-'))
         .and_then(|amount| Money::parse_amount(amount).ok())
-        .and_then(|amount| Balance::new(amount).ok());
+        .and_then(|amount| EnteredBalance::new(amount).ok());
     refusals.read("balance", balance.ok_or(()), IS_NOT_VALID)
 }

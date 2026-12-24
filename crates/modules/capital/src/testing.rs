@@ -26,6 +26,7 @@ use crate::application::{
 use crate::domain::account::{Account, AccountChange, AccountId, NewAccount};
 use crate::domain::amount::Value;
 use crate::domain::asset_class::AssetClass;
+use crate::domain::balance::Balance;
 use crate::domain::errors::CapitalError;
 use crate::domain::investment::{Investment, InvestmentChange, InvestmentId, NewInvestment};
 use crate::domain::linking::ListedInstrument;
@@ -98,6 +99,19 @@ fn active_account(
 pub struct FakeAccountStore {
     rows: Mutex<Vec<AccountRow>>,
     pub outage: Outage,
+}
+
+impl FakeAccountStore {
+    /// Leaves the account at `balance` as its transactions would have, from `opening`. It panics
+    /// on an id that names no account.
+    #[allow(clippy::expect_used)] // test support: a test names an account it opened
+    pub fn hold(&self, id: AccountId, opening: Option<Balance>, balance: Balance) {
+        let mut rows = lock(&self.rows);
+        let row = rows.iter_mut().find(|row| row.account.id == id);
+        let account = &mut row.expect("the account is open").account;
+        account.opening_balance = opening;
+        account.balance = balance;
+    }
 }
 
 #[async_trait]

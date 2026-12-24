@@ -3,24 +3,30 @@
 //! written once per person, whatever they open after it; the people walked a thousand at a time;
 //! a person whose sum fits no amount left out whole, alone; a linked investment at the day's close,
 //! to the cent that capital's own arithmetic gives; the CHECKs and the references of the
-//! table; the rows gone with their person; and a failure the one code of an outage.
+//! table; the rows gone with their person; a person below zero, and their Home on the days after;
+//! and a failure the one code of an outage.
 #![allow(clippy::unwrap_used, clippy::expect_used)] // an integration test: a step that fails must fail the test
 
 use std::num::NonZeroU32;
+use std::sync::Arc;
 
-use barras_adapter_postgres::{CapitalSnapshotRepository, DatabaseUrl, Pools, migrate};
+use barras_adapter_postgres::{
+    CapitalDashboardRepository, CapitalSnapshotRepository, DatabaseUrl, Pools, migrate,
+};
+use barras_capital::application::{GetDashboard, RecordSnapshots};
 use barras_capital::domain::asset_class::AssetClass;
 use barras_capital::domain::holding;
 use barras_capital::domain::quantity::{HeldQuantity, UnitPrice};
 use barras_capital::domain::valuation::InstrumentClose;
 use barras_capital::ports::{SnapshotBatch, SnapshotStore};
+use barras_capital::testing::Fakes;
 use barras_kernel::fixed_code::FixedCode;
-use barras_kernel::{AppError, InstrumentId, UserId};
+use barras_kernel::{AppError, FixedClock, InstrumentId, UserId};
 use barras_testkit::{PostgresContainer, closed_port};
 use rust_decimal::Decimal;
 use sqlx::{Connection, PgConnection};
-use time::Date;
-use time::macros::date;
+use time::macros::{date, datetime};
+use time::{Date, Duration};
 use uuid::Uuid;
 
 const DAY: Date = date!(2026 - 12 - 18);
@@ -32,6 +38,7 @@ type Row = (UserId, String, String, Decimal);
 struct Stored {
     container: PostgresContainer,
     snapshots: CapitalSnapshotRepository,
+    dashboard: CapitalDashboardRepository,
 }
 
 impl Stored {
@@ -42,6 +49,7 @@ impl Stored {
         let pools = Pools::new("barras-ingest", &url, &url, NonZeroU32::new(2).unwrap());
         Self {
             snapshots: CapitalSnapshotRepository::new(&pools),
+            dashboard: CapitalDashboardRepository::new(&pools),
             container,
         }
     }
@@ -355,6 +363,80 @@ async fn a_person_whose_sum_fits_no_amount_is_left_out_of_every_class_and_the_ot
     );
 }
 
+// The lower bound, as the upper one above: one person past it must never stop their batch.
+#[tokio::test]
+async fn a_person_whose_sum_passes_the_lower_bound_is_left_out_and_the_others_are_written() {
+    const LEAST: &str = "-999999999999999999.99";
+    let stored = Stored::start().await;
+    let [lost, a_cent_past, at_the_edge, other] = stored.people(4).await[..] else {
+        panic!("four people");
+    };
+    stored.account(&[lost], "COP", LEAST).await;
+    stored.account(&[lost], "COP", LEAST).await;
+    stored
+        .investment(lost, AssetClass::Crypto, "USD", "5")
+        .await;
+    // -10^18 to the cent, the first sum that fits no amount.
+    stored.account(&[a_cent_past], "COP", LEAST).await;
+    stored.account(&[a_cent_past], "COP", "-0.01").await;
+    stored.account(&[at_the_edge], "COP", LEAST).await;
+    stored.account(&[other], "COP", "1").await;
+
+    let recorded = stored.record(None).await;
+
+    assert_eq!(recorded, batch(Some(other), 2, 2));
+    assert_eq!(
+        stored.rows(DAY).await,
+        [
+            row(at_the_edge, AssetClass::Bank, "COP", LEAST),
+            row(other, AssetClass::Bank, "COP", "1"),
+        ]
+    );
+}
+
+// The night is written by what the job runs, and Home is read by its use case: a night below zero
+// must not fail Home on any of the days that compare with it.
+#[tokio::test]
+async fn a_person_below_zero_at_night_reads_their_home_1_7_and_30_days_later() {
+    let stored = Stored::start().await;
+    let person = stored.people(1).await[0];
+    stored.account(&[person], "COP", "-80.50").await;
+    stored.account(&[person], "COP", "30").await;
+    let fakes = Fakes::default();
+    let job = RecordSnapshots {
+        closes: fakes.closes.clone(),
+        snapshots: Arc::new(stored.snapshots.clone()),
+    };
+    let recorded = job.execute(DAY.next_day().unwrap()).await.unwrap();
+    assert_eq!((recorded.day, recorded.rows), (DAY, 1));
+    let night = [row(person, AssetClass::Bank, "COP", "-50.50")];
+    assert_eq!(stored.rows(DAY).await, night);
+    stored.account(&[person], "COP", "10").await;
+
+    for (days, period) in [(1, 0), (7, 1), (30, 2)] {
+        // Noon in Bogotá, so many days after the night.
+        let now = datetime!(2026-12-18 17:00 UTC) + Duration::days(days);
+        let home = GetDashboard {
+            store: Arc::new(stored.dashboard.clone()),
+            prices: fakes.prices.clone(),
+            rates: fakes.rates.clone(),
+            clock: Arc::new(FixedClock::new(now)),
+        };
+
+        let home = home.execute(person).await.unwrap();
+
+        let total = &home.blocks[0].capital.total;
+        assert_eq!(total.value.amount().to_string(), "-40.50", "{days}");
+        let changes = total.change;
+        let changes = [changes.one_day, changes.seven_days, changes.thirty_days];
+        for (n, change) in changes.into_iter().enumerate() {
+            let change = change.map(|change| (change.amount.amount(), change.percent.is_none()));
+            let expected = (n == period).then(|| (Decimal::new(1_000, 2), true));
+            assert_eq!(change, expected, "{days} days later, period {n}");
+        }
+    }
+}
+
 fn closed(instrument: InstrumentId, price: &str) -> InstrumentClose {
     InstrumentClose {
         instrument,
@@ -474,6 +556,13 @@ async fn every_class_and_currency_passes_and_a_row_outside_the_rules_is_refused(
         }
     }
 
+    let owed = Columns {
+        day: "2026-12-17",
+        amount: "-999999999999999999.99",
+        ..COLUMNS
+    };
+    assert_eq!(stored.insert(person, owed).await, None);
+
     let check = "23514";
     let refused = [
         (
@@ -497,14 +586,6 @@ async fn every_class_and_currency_passes_and_a_row_outside_the_rules_is_refused(
             "capital_snapshots_day_check",
             Columns {
                 day: "-infinity",
-                ..COLUMNS
-            },
-        ),
-        (
-            check,
-            "capital_snapshots_amount_check",
-            Columns {
-                amount: "-0.01",
                 ..COLUMNS
             },
         ),

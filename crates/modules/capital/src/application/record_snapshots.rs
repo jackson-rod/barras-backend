@@ -64,11 +64,12 @@ mod tests {
     use super::*;
 
     use crate::application::tests::{
-        ago, assert_unavailable, bank, buy, cash, cdt, coins, crypto, invest, money, open, record,
+        ago, assert_unavailable, balance, bank, buy, cash, cdt, coins, crypto, invest, money, open,
+        record,
     };
     use crate::application::{ArchiveAccountInput, ArchiveInvestmentInput, CreateAccountInput};
     use crate::domain::asset_class::AssetClass;
-    use crate::domain::balance::Balance;
+    use crate::domain::balance::{Balance, EnteredBalance};
     use crate::domain::movement_kind::MovementKind;
     use crate::domain::valuation::InstrumentClose;
     use crate::ports::SnapshotBatch;
@@ -95,7 +96,7 @@ mod tests {
     /// A bank account holding the most a balance can: two of them fit no amount.
     fn fortune(user: UserId) -> CreateAccountInput {
         CreateAccountInput {
-            balance: Balance::new("999999999999999999.99".parse().unwrap()).unwrap(),
+            balance: EnteredBalance::new("999999999999999999.99".parse().unwrap()).unwrap(),
             ..bank(user, 0)
         }
     }
@@ -288,6 +289,25 @@ mod tests {
         for user in others {
             assert_eq!(rows_of(&fakes, user), [pesos(100)]);
         }
+    }
+
+    #[tokio::test]
+    async fn a_sum_below_zero_is_written_and_one_past_the_lower_bound_leaves_its_person_out() {
+        let fakes = Fakes::default();
+        let [owing, lost] = [(); 2].map(|()| UserId::generate());
+        let overdrawn = open(&fakes, bank(owing, 0)).await.id;
+        fakes.accounts.hold(overdrawn, None, balance(-250));
+        let lowest = Balance::new("-999999999999999999.99".parse().unwrap()).unwrap();
+        for _ in 0..2 {
+            let account = open(&fakes, bank(lost, 0)).await.id;
+            fakes.accounts.hold(account, None, lowest);
+        }
+
+        let recorded = fakes.record_snapshots().execute(TODAY).await.unwrap();
+
+        assert_eq!((recorded.rows, recorded.left_out), (1, 1));
+        assert_eq!(rows_of(&fakes, owing), [pesos(-250)]);
+        assert_eq!(rows_of(&fakes, lost), []);
     }
 
     // After a failure at the second batch, the next run's first batch writes nothing and the walk

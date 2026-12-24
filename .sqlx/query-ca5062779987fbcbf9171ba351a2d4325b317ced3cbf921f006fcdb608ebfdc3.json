@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id, name, kind, institution, currency, balance, created_at, updated_at FROM barras.accounts WHERE user_id = $1 AND archived_at IS NULL ORDER BY created_at, id",
+  "query": "UPDATE barras.accounts SET name = $3, institution = $4, balance = $5, opening_balance = $6, updated_at = $7 WHERE id = $1 AND user_id = $2 RETURNING id, name, kind, institution, currency, balance, opening_balance, created_at, updated_at",
   "describe": {
     "columns": [
       {
@@ -71,6 +71,17 @@
       },
       {
         "ordinal": 6,
+        "name": "opening_balance",
+        "type_info": "Numeric",
+        "origin": {
+          "Table": {
+            "table": "accounts",
+            "name": "opening_balance"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
         "name": "created_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -81,7 +92,7 @@
         }
       },
       {
-        "ordinal": 7,
+        "ordinal": 8,
         "name": "updated_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -94,7 +105,13 @@
     ],
     "parameters": {
       "Left": [
-        "Uuid"
+        "Uuid",
+        "Uuid",
+        "Text",
+        "Text",
+        "Numeric",
+        "Numeric",
+        "Timestamptz"
       ]
     },
     "nullable": [
@@ -104,9 +121,10 @@
       true,
       false,
       false,
+      true,
       false,
       false
     ]
   },
-  "hash": "6c15042eff53cbdda7297465eec815f3d88270c54dcf880d4acd0fe698779ef6"
+  "hash": "ca5062779987fbcbf9171ba351a2d4325b317ced3cbf921f006fcdb608ebfdc3"
 }

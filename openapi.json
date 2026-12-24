@@ -63,8 +63,8 @@
         "description": "One of the signed-in person's accounts.",
         "properties": {
           "balance": {
-            "description": "The money it holds, 0 or more, as a decimal string with two places.",
-            "pattern": "^[0-9]{1,18}\\.[0-9]{2}$",
+            "description": "The money it holds, as a decimal string with two places; below zero when it owes money.",
+            "pattern": "^-?[0-9]{1,18}\\.[0-9]{2}$",
             "type": "string"
           },
           "currency": {
@@ -126,9 +126,12 @@
         "description": "An account's new name, institution and balance. Its kind and its currency never change.",
         "properties": {
           "balance": {
-            "description": "0 or more, as a decimal string with at most two places.",
+            "description": "What the person counts in it now, 0 or more, as a decimal string with at most two places.\n`null` or left out leaves the balance as it is, so that a change of the name never undoes\nwhat was recorded since the account was read.",
             "pattern": "^[0-9]{1,18}(\\.[0-9]{1,2})?$",
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "institution": {
             "description": "A code of `institutions` in `GET /api/v1/options`: required for every kind but cash,\nand `null` or left out for cash.",
@@ -145,8 +148,7 @@
           }
         },
         "required": [
-          "name",
-          "balance"
+          "name"
         ],
         "type": "object"
       },
@@ -387,8 +389,8 @@
             "type": "array"
           },
           "total": {
-            "description": "All that is held, 0 or more, as a decimal string with two places.",
-            "pattern": "^[0-9]{1,26}\\.[0-9]{2}$",
+            "description": "All that is held, as a decimal string with two places; below zero when the accounts owe\nmore than the rest is worth.",
+            "pattern": "^-?[0-9]{1,26}\\.[0-9]{2}$",
             "type": "string"
           }
         },
@@ -510,8 +512,8 @@
             "type": "string"
           },
           "value": {
-            "description": "What is held of it, 0 or more, as a decimal string with two places.",
-            "pattern": "^[0-9]{1,26}\\.[0-9]{2}$",
+            "description": "What is held of it, as a decimal string with two places. That of `bank` is below zero when\nthe accounts owe more than the rest of it is worth.",
+            "pattern": "^-?[0-9]{1,26}\\.[0-9]{2}$",
             "type": "string"
           }
         },
@@ -992,8 +994,8 @@
             ]
           },
           "value": {
-            "description": "An account's balance or an investment's value, 0 or more, as a decimal string with two\nplaces.",
-            "pattern": "^[0-9]{1,18}\\.[0-9]{2}$",
+            "description": "An account's balance, which may be below zero, or an investment's value, 0 or more, as a\ndecimal string with two places.",
+            "pattern": "^-?[0-9]{1,18}\\.[0-9]{2}$",
             "type": "string"
           },
           "valuedBy": {
@@ -1021,8 +1023,8 @@
             "type": "string"
           },
           "value": {
-            "description": "Its value, 0 or more, as a decimal string with two places. `null` when its own currency\nhas no rate today.",
-            "pattern": "^[0-9]{1,26}\\.[0-9]{2}$",
+            "description": "Its value, as a decimal string with two places; that of an account may be below zero.\n`null` when its own currency has no rate today.",
+            "pattern": "^-?[0-9]{1,26}\\.[0-9]{2}$",
             "type": [
               "string",
               "null"
@@ -2696,7 +2698,7 @@
             "type": "string"
           },
           "percent": {
-            "description": "The same as a percent of what it was, with two places. `null` when it was nothing, and\nwhen the percent is too large to say.",
+            "description": "The same as a percent of what it was, with two places. `null` when it was nothing or\nbelow zero, and when the percent is too large to say.",
             "pattern": "^-?[0-9]{1,26}\\.[0-9]{2}$",
             "type": [
               "string",
@@ -3364,8 +3366,8 @@
             "description": "One of the signed-in person's accounts.",
             "properties": {
               "balance": {
-                "description": "The money it holds, 0 or more, as a decimal string with two places.",
-                "pattern": "^[0-9]{1,18}\\.[0-9]{2}$",
+                "description": "The money it holds, as a decimal string with two places; below zero when it owes money.",
+                "pattern": "^-?[0-9]{1,18}\\.[0-9]{2}$",
                 "type": "string"
               },
               "currency": {
@@ -5584,8 +5586,8 @@
         "description": "What is held in a currency without a rate today.",
         "properties": {
           "amount": {
-            "description": "The money held in that currency, 0 or more, as a decimal string with two places.",
-            "pattern": "^[0-9]{1,26}\\.[0-9]{2}$",
+            "description": "The money held in that currency, as a decimal string with two places; below zero when the\naccounts in it owe more than the rest is worth.",
+            "pattern": "^-?[0-9]{1,26}\\.[0-9]{2}$",
             "type": "string"
           },
           "currency": {
@@ -5817,7 +5819,7 @@
     },
     "/api/v1/accounts/{id}": {
       "put": {
-        "description": "Its kind and its currency never change.",
+        "description": "Its kind and its currency never change. A `balance` of `null` stays as it is.",
         "operationId": "update_account",
         "parameters": [
           {
@@ -5882,6 +5884,16 @@
             },
             "description": "`ACCOUNT_NOT_FOUND`: the person has no account of that id that is not archived"
           },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`BALANCE_OUT_OF_RANGE`: with that balance, what the account held before its transactions would pass the largest amount kept"
+          },
           "422": {
             "content": {
               "application/json": {
@@ -5909,6 +5921,7 @@
         ],
         "x-error-codes": [
           "ACCOUNT_NOT_FOUND",
+          "BALANCE_OUT_OF_RANGE",
           "CAPITAL_UNAVAILABLE",
           "INSTITUTION_NOT_ALLOWED",
           "PERMISSION_DENIED",

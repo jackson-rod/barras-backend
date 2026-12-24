@@ -29,9 +29,9 @@ pub(crate) struct Holding {
     /// The currency of its value.
     #[schema(pattern = "^[A-Z]{3}$")]
     currency: String,
-    /// An account's balance or an investment's value, 0 or more, as a decimal string with two
-    /// places.
-    #[schema(pattern = r"^[0-9]{1,18}\.[0-9]{2}$")]
+    /// An account's balance, which may be below zero, or an investment's value, 0 or more, as a
+    /// decimal string with two places.
+    #[schema(pattern = r"^-?[0-9]{1,18}\.[0-9]{2}$")]
     value: String,
     /// What gives its value: `market`, the latest quote, less than 7 days old, of the instrument
     /// an investment follows; or `entered`, what the person wrote: an investment's movements, or

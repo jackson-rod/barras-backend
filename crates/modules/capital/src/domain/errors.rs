@@ -22,6 +22,10 @@ pub enum CapitalError {
     /// An archive of an account whose balance is not 0.
     #[error("an account is archived only with a balance of 0")]
     AccountNotEmpty,
+    /// A correction of a balance by hand, or a transaction, would take the account's balance or its
+    /// opening balance past what is stored exactly.
+    #[error("the account's balance would be out of range")]
+    BalanceOutOfRange,
     /// An institution given to a cash account, or none to an account of another kind.
     #[error("the institution does not fit the account's kind")]
     InstitutionNotAllowed,
@@ -66,6 +70,7 @@ impl CapitalError {
     pub const ACCOUNT_NOT_FOUND: &'static str = "ACCOUNT_NOT_FOUND";
     pub const ACCOUNT_LIMIT_REACHED: &'static str = "ACCOUNT_LIMIT_REACHED";
     pub const ACCOUNT_NOT_EMPTY: &'static str = "ACCOUNT_NOT_EMPTY";
+    pub const BALANCE_OUT_OF_RANGE: &'static str = "BALANCE_OUT_OF_RANGE";
     pub const INSTITUTION_NOT_ALLOWED: &'static str = "INSTITUTION_NOT_ALLOWED";
     pub const INVESTMENT_NOT_FOUND: &'static str = "INVESTMENT_NOT_FOUND";
     pub const INSTRUMENT_NOT_LINKABLE: &'static str = "INSTRUMENT_NOT_LINKABLE";
@@ -86,6 +91,7 @@ impl AppError for CapitalError {
             Self::AccountNotFound => Self::ACCOUNT_NOT_FOUND,
             Self::AccountLimitReached => Self::ACCOUNT_LIMIT_REACHED,
             Self::AccountNotEmpty => Self::ACCOUNT_NOT_EMPTY,
+            Self::BalanceOutOfRange => Self::BALANCE_OUT_OF_RANGE,
             Self::InstitutionNotAllowed => Self::INSTITUTION_NOT_ALLOWED,
             Self::InvestmentNotFound => Self::INVESTMENT_NOT_FOUND,
             Self::InstrumentNotLinkable => Self::INSTRUMENT_NOT_LINKABLE,
@@ -108,6 +114,7 @@ impl AppError for CapitalError {
             }
             Self::AccountLimitReached
             | Self::AccountNotEmpty
+            | Self::BalanceOutOfRange
             | Self::InvestmentLimitReached
             | Self::InvestmentNotEmpty
             | Self::MovementLimitReached
@@ -126,7 +133,7 @@ impl AppError for CapitalError {
 mod tests {
     use super::*;
 
-    fn every_error() -> [(CapitalError, &'static str, ErrorKind); 15] {
+    fn every_error() -> [(CapitalError, &'static str, ErrorKind); 16] {
         [
             (
                 CapitalError::AccountNotFound,
@@ -141,6 +148,11 @@ mod tests {
             (
                 CapitalError::AccountNotEmpty,
                 "ACCOUNT_NOT_EMPTY",
+                ErrorKind::Conflict,
+            ),
+            (
+                CapitalError::BalanceOutOfRange,
+                "BALANCE_OUT_OF_RANGE",
                 ErrorKind::Conflict,
             ),
             (

@@ -7,9 +7,8 @@
 use async_trait::async_trait;
 use barras_capital::domain::account::Account;
 use barras_capital::domain::activity::{ACTIVITY_LIMIT, Activity};
-use barras_capital::domain::amount::Value;
 use barras_capital::domain::asset_class::AssetClass;
-use barras_capital::domain::dashboard::{DaySum, StoredCapital};
+use barras_capital::domain::dashboard::{DayAmount, DaySum, StoredCapital};
 use barras_capital::domain::dashboard_holding::PricedInvestment;
 use barras_capital::domain::errors::CapitalError;
 use barras_capital::domain::investment::InvestmentId;
@@ -74,7 +73,8 @@ async fn accounts(
 ) -> Result<Vec<Account>, CapitalError> {
     let rows = sqlx::query_as!(
         AccountRow,
-        "SELECT id, name, kind, institution, currency, balance, created_at, updated_at \
+        "SELECT id, name, kind, institution, currency, balance, opening_balance, created_at, \
+                updated_at \
          FROM barras.accounts \
          WHERE user_id = $1 AND archived_at IS NULL \
          ORDER BY created_at, id",
@@ -239,7 +239,7 @@ impl TryFrom<SnapshotRow> for DaySum {
             day: row.day,
             class: fixed_code::read::<AssetClass>(&row.class).map_err(|_| unreadable())?,
             currency: Currency::new(&row.currency).map_err(|_| unreadable())?,
-            amount: Value::new(row.amount).map_err(|_| unreadable())?,
+            amount: DayAmount::new(row.amount).map_err(|_| unreadable())?,
         })
     }
 }

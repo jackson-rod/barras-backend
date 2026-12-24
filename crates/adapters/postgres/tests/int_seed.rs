@@ -857,6 +857,7 @@ fn demo_accounts() -> Vec<CapitalAccount> {
         institution,
         currency,
         balance: Balance::new(balance).unwrap(),
+        opening_balance: None,
         created_at: seeded_at(),
         updated_at: seeded_at(),
     };

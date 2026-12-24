@@ -12,6 +12,8 @@ mod movements;
 
 use std::sync::Arc;
 
+use barras_capital::domain::account::AccountId;
+use barras_capital::domain::balance::Balance;
 use barras_capital::domain::limits::ACCOUNT_LIMIT;
 use barras_capital::testing::Fakes;
 use barras_kernel::{Clock, Entitlements, FixedTokens, Principal, Role, SessionId, UserId};
@@ -121,12 +123,23 @@ impl Fixture {
             .await
     }
 
+    /// Leaves the account at `now` as its transactions would have, from `opening`.
+    fn hold(&self, id: &str, opening: &str, now: &str) {
+        let id = AccountId::parse(id).unwrap();
+        let opening = Some(balance(opening));
+        self.fakes.accounts.hold(id, opening, balance(now));
+    }
+
     /// Creates the account `body` describes, and answers its id.
     async fn created(&self, body: Value) -> String {
         let response = self.create(body).await;
         assert_eq!(response.status, 201, "{}", response.json());
         response.json()["data"]["id"].as_str().unwrap().to_owned()
     }
+}
+
+fn balance(amount: &str) -> Balance {
+    Balance::new(amount.parse().unwrap()).unwrap()
 }
 
 fn use_cases(fakes: &Fakes) -> CapitalUseCases {
@@ -258,6 +271,44 @@ async fn an_update_answers_the_account_with_its_kind_and_currency_kept() {
             "currency": "COP",
             "balance": "0.50"
         })
+    );
+}
+
+#[tokio::test]
+async fn an_update_whose_balance_is_null_or_left_out_leaves_it_below_zero_as_it_was() {
+    let fixture = Fixture::new();
+    let id = fixture.created(bank()).await;
+    fixture.hold(&id, "10", "-25.5");
+    let left_out = json!({ "name": "Nómina", "institution": "nu" });
+    let null = with(left_out.clone(), "balance", Value::Null);
+
+    for body in [null, left_out] {
+        let response = fixture.update(&id, body).await;
+
+        assert_eq!(response.status, 200);
+        assert_eq!(response.json()["data"]["name"], "Nómina");
+        assert_eq!(response.json()["data"]["balance"], "-25.50");
+    }
+}
+
+#[tokio::test]
+async fn a_correction_past_the_bound_of_the_opening_balance_answers_a_conflict() {
+    let fixture = Fixture::new();
+    let id = fixture.created(bank()).await;
+    fixture.hold(&id, "999999999999999999.99", "-1");
+
+    let response = fixture
+        .update(
+            &id,
+            json!({ "name": "Nómina", "institution": "nu", "balance": "0" }),
+        )
+        .await;
+
+    assert_error(&response, 409, "BALANCE_OUT_OF_RANGE");
+    let listed = fixture.list().await.json()["data"]["accounts"][0].take();
+    assert_eq!(
+        [&listed["name"], &listed["balance"]],
+        [&json!("Ahorros"), &json!("-1.00")]
     );
 }
 
@@ -560,6 +611,7 @@ fn every_route_lists_its_codes_and_documents_their_statuses() {
             HttpMethod::Put,
             json!([
                 "ACCOUNT_NOT_FOUND",
+                "BALANCE_OUT_OF_RANGE",
                 "CAPITAL_UNAVAILABLE",
                 "INSTITUTION_NOT_ALLOWED",
                 "PERMISSION_DENIED",
@@ -567,7 +619,7 @@ fn every_route_lists_its_codes_and_documents_their_statuses() {
                 "UNAUTHENTICATED",
                 "VALIDATION_FAILED"
             ]),
-            json!(["200", "401", "403", "404", "422", "503"]),
+            json!(["200", "401", "403", "404", "409", "422", "503"]),
         ),
         (
             "/api/v1/accounts/{id}/archive",

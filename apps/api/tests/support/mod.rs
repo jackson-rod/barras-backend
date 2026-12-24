@@ -34,7 +34,9 @@ pub struct App {
     mailer: Arc<FakeMailer>,
     /// The time of the app's clock, which stands still.
     pub now: OffsetDateTime,
-    _postgres: PostgresContainer,
+    /// The app's database, for what no route writes.
+    #[allow(dead_code)] // each test file compiles its own copy, and not every one reads it
+    pub postgres: PostgresContainer,
     _valkey: ValkeyContainer,
 }
 
@@ -101,7 +103,7 @@ impl App {
             client: TestClient::new(build_app(dependencies).unwrap().http()),
             mailer,
             now,
-            _postgres: postgres,
+            postgres,
             _valkey: valkey,
         }
     }

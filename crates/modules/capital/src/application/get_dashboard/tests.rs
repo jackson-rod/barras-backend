@@ -8,8 +8,8 @@ use time::macros::{date, datetime};
 use time::{Date, Duration, OffsetDateTime};
 
 use crate::application::tests::{
-    assert_unavailable, balance, bank, buy, cash, cdt, coins, crypto, invest, money, name, open,
-    price_update, record, sell,
+    assert_unavailable, balance, bank, buy, cash, cdt, coins, crypto, entered, invest, money, name,
+    open, price_update, record, sell,
 };
 use crate::application::{
     ArchiveInvestmentInput, CreateAccountInput, CreateInvestmentInput, GetDashboard,
@@ -315,6 +315,49 @@ async fn the_day_is_bogotas_after_midnight_in_utc() {
     assert_eq!(totals(&home), [line(COP, "3.00, 1.00 (50.00), -, -")]);
 }
 
+// The peso account owes 8.00 and the others hold 3.00 and a dollar of 4.00, so the person is at
+// -1.00; a day ago they were at -2.00, and seven days ago at 1.00.
+#[tokio::test]
+async fn a_person_below_zero_sees_it_in_every_figure_and_no_percent_of_less_than_nothing() {
+    let fakes = at_noon();
+    let user = UserId::generate();
+    rate(&fakes, USD, 40, "4");
+    let overdrawn = open(&fakes, bank(user, 0)).await.id;
+    let opening = Some(balance(100));
+    fakes.accounts.hold(overdrawn, opening, balance(-800));
+    let kept = open(&fakes, bank(user, 300)).await.id;
+    let dollar = open(&fakes, cash(user, 100)).await.id;
+    let unrated = open(&fakes, bolivares(user, 0)).await.id;
+    fakes.accounts.hold(unrated, opening, balance(-500));
+    held(&fakes, user, 1, (AssetClass::Bank, COP, "-2.00"));
+    held(&fakes, user, 7, (AssetClass::Bank, COP, "1.00"));
+
+    let home = dashboard(&fakes, user).await;
+
+    let in_pesos = "-1.00, 1.00 (-), -2.00 (-200.00), -";
+    let in_dollars = "-0.25, 0.25 (-), -0.50 (-200.00), -";
+    assert_eq!(totals(&home), [line(COP, in_pesos), line(USD, in_dollars)]);
+    let zero = "0.00, 0.00 (-), 0.00 (-), -".to_owned();
+    assert_eq!(
+        classes(&home, COP),
+        [
+            (AssetClass::Crypto, zero.clone()),
+            (AssetClass::Stocks, zero),
+            (AssetClass::Bank, in_pesos.to_owned())
+        ]
+    );
+    assert_eq!(
+        parts(&home, COP),
+        [
+            (HoldingId::Account(dollar), some("4.00")),
+            (HoldingId::Account(kept), some("3.00")),
+            (HoldingId::Account(overdrawn), some("-8.00")),
+            (HoldingId::Account(unrated), None)
+        ]
+    );
+    assert_eq!(home.unconverted[0].amount.amount().to_string(), "-5.00");
+}
+
 #[tokio::test]
 async fn a_day_without_a_snapshot_has_no_change() {
     let fakes = at_noon();
@@ -330,7 +373,7 @@ async fn a_day_without_a_snapshot_has_no_change() {
 fn bolivares(user: UserId, cents: i64) -> CreateAccountInput {
     CreateAccountInput {
         currency: VES,
-        balance: balance(cents),
+        balance: entered(cents),
         ..cash(user, 0)
     }
 }
@@ -686,7 +729,7 @@ async fn it_is_unavailable_when_a_total_passes_every_figure() {
     let user = UserId::generate();
     rate(&fakes, USD, 0, "99999999999999");
     let fortune = CreateAccountInput {
-        balance: balance(i64::MAX),
+        balance: entered(i64::MAX),
         ..cash(user, 0)
     };
     open(&fakes, fortune).await;

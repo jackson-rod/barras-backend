@@ -46,8 +46,9 @@ pub(crate) struct Dashboard {
 pub(crate) struct UnconvertedSum {
     #[schema(pattern = "^[A-Z]{3}$")]
     currency: String,
-    /// The money held in that currency, 0 or more, as a decimal string with two places.
-    #[schema(pattern = r"^[0-9]{1,26}\.[0-9]{2}$")]
+    /// The money held in that currency, as a decimal string with two places; below zero when the
+    /// accounts in it owe more than the rest is worth.
+    #[schema(pattern = r"^-?[0-9]{1,26}\.[0-9]{2}$")]
     amount: String,
 }
 

@@ -13,8 +13,7 @@ use super::{
     FakeAccountStore, FakeInvestmentStore, FakeSnapshotStore, InvestmentRow, Outage, lock,
 };
 use crate::domain::activity::{ACTIVITY_LIMIT, Activity};
-use crate::domain::amount::Value;
-use crate::domain::dashboard::{DaySum, StoredCapital};
+use crate::domain::dashboard::{DayAmount, DaySum, StoredCapital};
 use crate::domain::dashboard_holding::PricedInvestment;
 use crate::domain::errors::CapitalError;
 use crate::domain::exchange_rate::{Attribution, ExchangeRate};
@@ -57,7 +56,7 @@ impl FakeDashboardStore {
                     day: row.day,
                     class: row.class,
                     currency: row.currency,
-                    amount: Value::new(row.amount)
+                    amount: DayAmount::new(row.amount)
                         .map_err(|error| CapitalError::Unavailable(Box::new(error)))?,
                 })
             })
