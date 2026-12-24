@@ -6,10 +6,13 @@
 //! a demo user seeded before BAR-19, and a second run that changes nothing; its investments, whose
 //! stored figures are those their movements give, and the listed instruments two of them follow,
 //! a link the person changed kept; its snapshots and their rates, of the days before the one
-//! the seeds run on; its income and expenses of two months, which add up to the balances; the headlines, dated back from the run and tagged by the job's rule; the
+//! the seeds run on; its income and expenses of two months and its transfer, which add up to the
+//! balances with the movement that names an account; the headlines, dated back from the run and tagged by the job's rule; the
 //! quotes, their bars and the trends, ranked as the domain ranks them; and the official figures and
 //! the banks' rates, a figure a job stored kept.
 #![allow(clippy::unwrap_used, clippy::expect_used)] // an integration test: a step that fails must fail the test
+
+mod ledger;
 
 use std::fs;
 use std::io;
@@ -20,10 +23,10 @@ use std::time::{Duration, Instant};
 use barras_adapter_postgres::{
     AccountRepository, AppliedSeed, BankRateRepository, CapitalAccountRepository,
     CapitalCategoryRepository, CapitalInvestmentRepository, CapitalSnapshotRepository,
-    CapitalTransactionRepository, DatabaseUnavailable, DatabaseUrl, ErrorPosition,
-    HeadlineRepository, MarketsInstrumentRepository, MarketsTrendRepository, NotLocal,
-    ObservationRepository, OnboardingRepository, Pools, SeedError, SeedFailure, SettingsRepository,
-    migrate, seed,
+    CapitalTransactionRepository, CapitalTransferRepository, DatabaseUnavailable, DatabaseUrl,
+    ErrorPosition, HeadlineRepository, MarketsInstrumentRepository, MarketsTrendRepository,
+    NotLocal, ObservationRepository, OnboardingRepository, Pools, SeedError, SeedFailure,
+    SettingsRepository, migrate, seed,
 };
 use barras_capital::domain::account::{Account as CapitalAccount, AccountId};
 use barras_capital::domain::account_kind::AccountKind;
@@ -37,9 +40,10 @@ use barras_capital::domain::movement_kind::MovementKind;
 use barras_capital::domain::name::Name;
 use barras_capital::domain::transaction::{Transaction, TransactionFilter};
 use barras_capital::domain::transaction_kind::TransactionKind;
+use barras_capital::domain::transfer::Transfer;
 use barras_capital::ports::{
     AccountStore as _, CategoryStore as _, InvestmentStore as _, SnapshotStore as _,
-    TransactionStore as _,
+    TransactionStore as _, TransferStore as _,
 };
 use barras_identity::domain::account::Account;
 use barras_identity::ports::AccountStore;
@@ -72,6 +76,7 @@ use barras_settings::domain::step::Preferences;
 use barras_settings::domain::stock_interest::StockInterest;
 use barras_settings::ports::{OnboardingStore, SettingsStore};
 use barras_testkit::{LoopbackRelay, PostgresContainer, SeedFolder, closed_port};
+use ledger::assert_adds_up;
 use rust_decimal::Decimal;
 use sqlx::{Connection, PgConnection};
 use time::macros::date;
@@ -746,6 +751,7 @@ struct Demo {
     capital: CapitalAccountRepository,
     categories: CapitalCategoryRepository,
     transactions: CapitalTransactionRepository,
+    transfers: CapitalTransferRepository,
     investments: CapitalInvestmentRepository,
 }
 
@@ -761,6 +767,7 @@ impl Demo {
             capital: CapitalAccountRepository::new(&pools),
             categories: CapitalCategoryRepository::new(&pools),
             transactions: CapitalTransactionRepository::new(&pools),
+            transfers: CapitalTransferRepository::new(&pools),
             investments: CapitalInvestmentRepository::new(&pools),
         }
     }
@@ -788,26 +795,10 @@ impl Demo {
         page.items.into_iter().rev().collect()
     }
 
-    /// Each balance is its opening one and the account's transactions, added up; an account
-    /// without any has no opening one.
-    async fn assert_adds_up(&self) {
-        let transactions = self.transactions().await;
-        for account in self.capital.list(Self::user()).await.unwrap() {
-            let of_it = transactions
-                .iter()
-                .filter(|kept| kept.details.account == account.id);
-            let signed = of_it.map(|kept| match kept.details.kind() {
-                TransactionKind::Income => kept.details.amount.amount(),
-                TransactionKind::Expense => -kept.details.amount.amount(),
-            });
-            let signed: Vec<Decimal> = signed.collect();
-            let name = account.name.as_str();
-            let opening = account.opening_balance.map(Balance::amount);
-            assert_eq!(opening.is_none(), signed.is_empty(), "{name}");
-            let opening = opening.unwrap_or(account.balance.amount());
-            let added = opening + signed.into_iter().sum::<Decimal>();
-            assert_eq!(added, account.balance.amount(), "{name}");
-        }
+    async fn transfers(&self) -> Vec<Transfer> {
+        let limit = PageLimit::new(PageLimit::MAX).unwrap();
+        let page = self.transfers.list(Self::user(), None, limit, None);
+        page.await.unwrap().items
     }
 
     /// Each investment, in the order the list gives, with all its movements, newest first.
@@ -914,7 +905,7 @@ fn demo_accounts() -> Vec<CapitalAccount> {
             Some(Institution::Bancolombia),
             Currency::COP,
             Decimal::new(325_000_000, 2),
-            Some(Decimal::new(14_275_050, 2)),
+            Some(Decimal::new(46_705_050, 2)),
         ),
         account(
             "01a26cb3-0000-7000-8000-0000000ac002",
@@ -933,6 +924,15 @@ fn demo_accounts() -> Vec<CapitalAccount> {
             Currency::COP,
             Decimal::new(18_000_000, 2),
             Some(Decimal::new(35_700_000, 2)),
+        ),
+        account(
+            "01a26cb3-0000-7000-8000-0000000ac004",
+            "Credit card",
+            AccountKind::CreditCard,
+            Some(Institution::Bancolombia),
+            Currency::COP,
+            Decimal::new(-12_430_000, 2),
+            Some(Decimal::new(-13_440_000, 2)),
         ),
     ]
 }
@@ -986,7 +986,8 @@ async fn demo_rows(container: &PostgresContainer) -> String {
              (SELECT json_agg(v)::text FROM barras.investments v),
              (SELECT json_agg(m)::text FROM barras.investment_movements m),
              (SELECT json_agg(c)::text FROM barras.categories c),
-             (SELECT json_agg(t)::text FROM barras.transactions t))",
+             (SELECT json_agg(t)::text FROM barras.transactions t),
+             (SELECT json_agg(t)::text FROM barras.transfers t))",
     )
     .fetch_one(&mut connect(container).await)
     .await
@@ -1089,12 +1090,19 @@ async fn each_seeded_investment_stores_the_figures_its_movements_give() {
                 None,
                 vec![MovementKind::Deposit, MovementKind::Interest],
             ),
+            (
+                AssetClass::Stocks,
+                Institution::Trii,
+                Currency::COP,
+                None,
+                vec![MovementKind::Buy],
+            ),
         ]
     );
     assert_replayed(&investments);
 
-    // The ids sort as the dates do, and no movement is later than the time it was recorded at,
-    // which the use case would refuse.
+    // The ids sort as the dates do, and no movement is of a time to come, which the use case would
+    // refuse.
     let mut dated: Vec<_> = investments
         .iter()
         .flat_map(|(_, movements)| movements)
@@ -1105,7 +1113,8 @@ async fn each_seeded_investment_stores_the_figures_its_movements_give() {
         dated.is_sorted_by(|one, next| one.0 < next.0 && one.1 < next.1),
         "{dated:?}"
     );
-    assert!(dated.iter().all(|(at, _)| *at <= seeded_at()), "{dated:?}");
+    let now = OffsetDateTime::now_utc();
+    assert!(dated.iter().all(|(at, _)| *at <= now), "{dated:?}");
 }
 
 /// The listed instruments the demo's Bitcoin and Ecopetrol follow, of the migrations that list
@@ -1146,7 +1155,12 @@ async fn a_link_the_person_changed_since_stays_on_a_second_run() {
         .collect();
     assert_eq!(
         followed,
-        [Some(instrument(ETH_USD)), Some(instrument(ECOPETROL)), None]
+        [
+            Some(instrument(ETH_USD)),
+            Some(instrument(ECOPETROL)),
+            None,
+            None
+        ]
     );
 }
 
@@ -1173,6 +1187,7 @@ async fn a_seeded_movement_deleted_since_stays_deleted_on_a_second_run() {
 
     assert_eq!(demo_rows(&container).await, rows);
     assert_replayed(&demo.investments().await);
+    assert_adds_up(&mut connect(&container).await).await;
 }
 
 /// How many days before its own a run of the seeds gives the snapshots and the rates (BAR-25 plan
@@ -1338,7 +1353,7 @@ async fn the_seeds_turn_the_day_at_midnight_in_bogota_not_in_utc() {
 /// The seeds run in the middle of a month, at its first instant in Bogotá, which is the first of a
 /// year too, and at its last.
 #[tokio::test]
-async fn the_seeds_give_income_and_expenses_of_two_months_that_add_up_to_the_balances() {
+async fn the_seeds_give_two_months_and_a_card_payment_that_add_up_to_the_balances() {
     for (now, this, before) in [
         ("2026-12-24 15:00:00+00", "2026-12", "2026-11"),
         ("2027-01-01 05:00:00+00", "2027-01", "2026-12"),
@@ -1383,26 +1398,50 @@ async fn the_seeds_give_income_and_expenses_of_two_months_that_add_up_to_the_bal
             (this, "housing", "1800000.00"),
             (this, "groceries", "642750.50"),
             (this, "Pets", "92000.00"),
+            (this, "leisure", "189900.00"),
         ]
         .map(|(month, category, amount)| (month.to_owned(), category, amount.to_owned()));
         assert_eq!(told, expected, "{now}");
 
+        let [paid] = demo.transfers().await.try_into().unwrap();
+        assert_eq!(
+            (
+                paid.money.accounts.ids().map(|id| id.to_string()),
+                paid.money.sent.amount(),
+                Month::of(bogota_date(paid.occurred_at))
+                    .first_day()
+                    .to_string()
+            ),
+            (
+                [
+                    "01a26cb3-0000-7000-8000-0000000ac001".to_owned(),
+                    "01a26cb3-0000-7000-8000-0000000ac004".to_owned()
+                ],
+                Decimal::from(200_000),
+                format!("{this}-01")
+            ),
+            "{now}"
+        );
+
         // None is of a time to come, which the use case would refuse.
         let late: bool = sqlx::query_scalar(
-            "SELECT bool_or(occurred_at > $1::timestamptz) FROM barras.transactions",
+            "SELECT bool_or(occurred_at > $1::timestamptz) FROM (
+                 SELECT occurred_at FROM barras.transactions
+                 UNION ALL SELECT occurred_at FROM barras.transfers
+                 UNION ALL SELECT occurred_at FROM barras.investment_movements) AS done",
         )
         .bind(now)
         .fetch_one(&mut connect(&container).await)
         .await
         .unwrap();
         assert!(!late, "{now}");
-        demo.assert_adds_up().await;
+        assert_adds_up(&mut connect(&container).await).await;
     }
 }
 
 /// Were a deleted one added back alone, the balance would no longer count it.
 #[tokio::test]
-async fn a_seeded_transaction_deleted_since_stays_deleted_on_a_second_run() {
+async fn a_seeded_transaction_or_transfer_deleted_since_stays_deleted_on_a_second_run() {
     let container = PostgresContainer::start().await;
     let demo = Demo::migrated(&container).await;
     seed(&url_of(&container), &repository_seeds())
@@ -1413,6 +1452,11 @@ async fn a_seeded_transaction_deleted_since_stays_deleted_on_a_second_run() {
         .delete(Demo::user(), first, seeded_at())
         .await
         .unwrap();
+    let paid = demo.transfers().await[0].id;
+    demo.transfers
+        .delete(Demo::user(), paid, seeded_at())
+        .await
+        .unwrap();
     let rows = demo_rows(&container).await;
 
     seed(&url_of(&container), &repository_seeds())
@@ -1420,7 +1464,7 @@ async fn a_seeded_transaction_deleted_since_stays_deleted_on_a_second_run() {
         .unwrap();
 
     assert_eq!(demo_rows(&container).await, rows);
-    demo.assert_adds_up().await;
+    assert_adds_up(&mut connect(&container).await).await;
 }
 
 #[tokio::test]

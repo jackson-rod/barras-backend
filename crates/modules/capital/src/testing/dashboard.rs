@@ -10,8 +10,8 @@ use rust_decimal::Decimal;
 use time::{Date, OffsetDateTime};
 
 use super::{
-    FakeAccountStore, FakeInvestmentStore, FakeSnapshotStore, FakeTransactionStore, InvestmentRow,
-    Outage, lock,
+    FakeAccountStore, FakeInvestmentStore, FakeSnapshotStore, FakeTransactionStore,
+    FakeTransferStore, InvestmentRow, Outage, lock,
 };
 use crate::domain::activity::{ACTIVITY_LIMIT, MovementActivity};
 use crate::domain::dashboard::{DayAmount, DaySum, StoredCapital};
@@ -33,6 +33,7 @@ pub struct FakeDashboardStore {
     investments: Arc<FakeInvestmentStore>,
     snapshots: Arc<FakeSnapshotStore>,
     transactions: Arc<FakeTransactionStore>,
+    transfers: Arc<FakeTransferStore>,
     pub outage: Outage,
 }
 
@@ -42,12 +43,14 @@ impl FakeDashboardStore {
         investments: Arc<FakeInvestmentStore>,
         snapshots: Arc<FakeSnapshotStore>,
         transactions: Arc<FakeTransactionStore>,
+        transfers: Arc<FakeTransferStore>,
     ) -> Self {
         Self {
             accounts,
             investments,
             snapshots,
             transactions,
+            transfers,
             outage: Outage::default(),
         }
     }
@@ -84,6 +87,7 @@ impl DashboardStore for FakeDashboardStore {
         } = baselines;
         let snapshots = self.snapshots_of(user, &[one_day, seven_days, thirty_days])?;
         let transactions = self.transactions.latest(user);
+        let transfers = self.transfers.latest(user);
         let rows = lock(&self.investments.rows);
         let investments = rows.iter().filter(|row| row.is_active_of(user));
         let investments = investments.map(|row| PricedInvestment {
@@ -96,6 +100,7 @@ impl DashboardStore for FakeDashboardStore {
             snapshots,
             movements: latest_movements(rows.iter().filter(|row| row.user == user)),
             transactions,
+            transfers,
         })
     }
 }

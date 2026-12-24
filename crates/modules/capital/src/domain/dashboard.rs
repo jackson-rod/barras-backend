@@ -8,7 +8,9 @@ use rust_decimal::Decimal;
 use time::Date;
 
 use crate::domain::account::Account;
-use crate::domain::activity::{self, Activity, MovementActivity, TransactionActivity};
+use crate::domain::activity::{
+    self, Activity, MovementActivity, TransactionActivity, TransferActivity,
+};
 use crate::domain::amount::AmountError;
 use crate::domain::asset_class::AssetClass;
 use crate::domain::capital_figure::{self, CapitalFigure, ClassSum, DayCapital, UnconvertedSum};
@@ -71,6 +73,8 @@ pub struct StoredCapital {
     pub movements: Vec<MovementActivity>,
     /// The newest transactions, those of archived accounts included: as many too.
     pub transactions: Vec<TransactionActivity>,
+    /// The newest transfers, those of archived accounts included: as many too.
+    pub transfers: Vec<TransferActivity>,
 }
 
 /// The capital shown in one currency, with each holding's part of it.
@@ -136,7 +140,7 @@ impl Dashboard {
                 .collect::<Result<_, _>>()?,
             classes: dashboard_holding::count_by_class(&holdings),
             holdings,
-            activity: activity::latest(stored.movements, stored.transactions),
+            activity: activity::latest(stored.movements, stored.transactions, stored.transfers),
             sources,
         })
     }

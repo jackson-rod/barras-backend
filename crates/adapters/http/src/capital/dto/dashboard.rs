@@ -32,7 +32,8 @@ pub(crate) struct Dashboard {
     classes: Vec<ClassCount>,
     /// The active accounts and investments: by class, then by value in COP, largest first.
     holdings: Vec<Holding>,
-    /// The 10 latest movements and transactions together, newest first, without the price updates.
+    /// The 10 latest movements, transactions and transfers together, newest first, without the price
+    /// updates.
     /// Those of an archived investment or account count.
     activity: Vec<Activity>,
     /// Whom the rates of the figures are owed to, then whom the quotes behind the holdings whose

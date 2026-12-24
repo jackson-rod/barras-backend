@@ -228,7 +228,7 @@ async fn store_sides(
 }
 
 /// What a row of `barras.transfers` says it moved.
-fn money(
+pub(super) fn money(
     from: Uuid,
     to: Uuid,
     sent: Decimal,

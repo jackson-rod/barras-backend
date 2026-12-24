@@ -43,6 +43,11 @@ impl Ledger {
         PgConnection::connect(self.container.url()).await.unwrap()
     }
 
+    /// Runs a script in psql, as `infra/README.md` does.
+    pub fn script(&self, script: &str) {
+        self.container.psql_script(script, &[]);
+    }
+
     /// Runs `statement` with `ids` as its `$1`.
     pub async fn run(&self, statement: &str, ids: &[Uuid]) {
         let run = sqlx::query(sqlx::AssertSqlSafe(statement.to_owned())).bind(ids);
@@ -88,31 +93,8 @@ impl Ledger {
         self.balances(id).await.1
     }
 
-    /// Adds up what is stored of every account and compares: each balance is its opening one plus
-    /// all that moved it, and an account that something moved has an opening one.
     pub async fn assert_adds_up(&self) {
-        let adrift: Vec<(Uuid, Option<Decimal>, Decimal, Decimal)> = sqlx::query_as(
-            "WITH moved (account_id, net) AS ( \
-                 SELECT account_id, CASE kind WHEN 'income' THEN amount ELSE -amount END \
-                 FROM barras.transactions \
-                 UNION ALL SELECT from_account_id, -sent FROM barras.transfers \
-                 UNION ALL SELECT to_account_id, received FROM barras.transfers \
-                 UNION ALL \
-                 SELECT account_id, \
-                        CASE WHEN kind IN ('sell', 'withdrawal') THEN account_amount \
-                             ELSE -account_amount END \
-                 FROM barras.investment_movements WHERE account_id IS NOT NULL \
-             ) \
-             SELECT a.id, a.opening_balance, a.balance, COALESCE(sum(m.net), 0) \
-             FROM barras.accounts a LEFT JOIN moved m ON m.account_id = a.id \
-             GROUP BY a.id \
-             HAVING a.balance <> COALESCE(a.opening_balance, a.balance) + COALESCE(sum(m.net), 0) \
-                 OR (a.opening_balance IS NULL AND count(m.net) > 0)",
-        )
-        .fetch_all(&mut self.connect().await)
-        .await
-        .unwrap();
-        assert_eq!(adrift, []);
+        assert_adds_up(&mut self.connect().await).await;
     }
 
     /// Returns once `count` sessions of the database wait for a lock.
@@ -148,6 +130,33 @@ impl Ledger {
             refusal.constraint().unwrap_or_default().to_owned(),
         ))
     }
+}
+
+/// Adds up what is stored of every account and compares: each balance is its opening one plus all
+/// that moved it, and an account that something moved has an opening one.
+pub async fn assert_adds_up(connection: &mut PgConnection) {
+    let adrift: Vec<(Uuid, Option<Decimal>, Decimal, Decimal)> = sqlx::query_as(
+        "WITH moved (account_id, net) AS ( \
+             SELECT account_id, CASE kind WHEN 'income' THEN amount ELSE -amount END \
+             FROM barras.transactions \
+             UNION ALL SELECT from_account_id, -sent FROM barras.transfers \
+             UNION ALL SELECT to_account_id, received FROM barras.transfers \
+             UNION ALL \
+             SELECT account_id, \
+                    CASE WHEN kind IN ('sell', 'withdrawal') THEN account_amount \
+                         ELSE -account_amount END \
+             FROM barras.investment_movements WHERE account_id IS NOT NULL \
+         ) \
+         SELECT a.id, a.opening_balance, a.balance, COALESCE(sum(m.net), 0) \
+         FROM barras.accounts a LEFT JOIN moved m ON m.account_id = a.id \
+         GROUP BY a.id \
+         HAVING a.balance <> COALESCE(a.opening_balance, a.balance) + COALESCE(sum(m.net), 0) \
+             OR (a.opening_balance IS NULL AND count(m.net) > 0)",
+    )
+    .fetch_all(connection)
+    .await
+    .unwrap();
+    assert_eq!(adrift, []);
 }
 
 /// Locks held by a session of the test's own until it lets them go.

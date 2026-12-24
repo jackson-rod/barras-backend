@@ -365,7 +365,7 @@ async fn create_account(
         ),
         (
             status = 409,
-            description = "`BALANCE_OUT_OF_RANGE`: with that balance, what the account held before its transactions would pass the largest amount kept",
+            description = "`BALANCE_OUT_OF_RANGE`: with that balance, what the account held before anything moved it would pass the largest amount kept",
             body = ErrorEnvelope,
         ),
         (

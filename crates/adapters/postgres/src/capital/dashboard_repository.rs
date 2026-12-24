@@ -1,13 +1,14 @@
-//! What Home is put together from (BAR-22 spec §3.8; BAR-26 plan S2; BAR-44 plan R10): a person's
+//! What Home is put together from (BAR-22 spec §3.8; BAR-26 plan S2; BAR-44 plan R10; BAR-114 plan R10): a person's
 //! active accounts and investments, the price each investment had at the end of a past day, the
-//! snapshots of the baseline days, the latest movements and the latest transactions. Five
-//! statements, each of them for the person alone, in one transaction that sees one moment: a
-//! movement or a transaction recorded meanwhile shows in the figures and in the activity, or in
-//! neither.
+//! snapshots of the baseline days, and the latest movements, transactions and transfers. Six
+//! statements, each of them for the person alone, in one transaction that sees one moment: what is
+//! recorded meanwhile shows in the figures and in the activity, or in neither.
 
 use async_trait::async_trait;
 use barras_capital::domain::account::{Account, AccountId};
-use barras_capital::domain::activity::{ACTIVITY_LIMIT, MovementActivity, TransactionActivity};
+use barras_capital::domain::activity::{
+    ACTIVITY_LIMIT, MovementActivity, TransactionActivity, TransferActivity,
+};
 use barras_capital::domain::amount::Amount;
 use barras_capital::domain::asset_class::AssetClass;
 use barras_capital::domain::dashboard::{DayAmount, DaySum, StoredCapital};
@@ -18,6 +19,7 @@ use barras_capital::domain::name::Name;
 use barras_capital::domain::periods::{Periods, end_of};
 use barras_capital::domain::quantity::UnitPrice;
 use barras_capital::domain::transaction::TransactionId;
+use barras_capital::domain::transfer::TransferId;
 use barras_capital::ports::DashboardStore;
 use barras_kernel::{Currency, UserId, fixed_code};
 use rust_decimal::Decimal;
@@ -27,6 +29,7 @@ use time::Date;
 use super::account_repository::AccountRow;
 use super::investment_repository::{INVESTMENTS, InvestmentRow, MOVEMENTS, MovementRow};
 use super::transaction_repository::{TABLE as TRANSACTIONS, category};
+use super::transfer_repository::money;
 use super::{StoreError, database};
 use crate::Pools;
 
@@ -66,6 +69,7 @@ impl DashboardStore for CapitalDashboardRepository {
             snapshots: snapshots(&mut moment, user, baselines).await?,
             movements: movements(&mut moment, user).await?,
             transactions: transactions(&mut moment, user).await?,
+            transfers: transfers(&mut moment, user).await?,
         };
         moment.commit().await.map_err(database)?;
         Ok(stored)
@@ -263,6 +267,47 @@ async fn transactions(
         })
     });
     transactions.collect()
+}
+
+/// The person's latest transfers, those of archived accounts included, without their notes.
+async fn transfers(
+    connection: &mut PgConnection,
+    user: UserId,
+) -> Result<Vec<TransferActivity>, CapitalError> {
+    let rows = sqlx::query!(
+        "SELECT t.id, t.from_account_id, t.to_account_id, t.sent, t.received, t.occurred_at, \
+                f.name AS from_name, f.currency AS sent_currency, \
+                r.name AS to_name, r.currency AS received_currency \
+         FROM barras.transfers AS t \
+         JOIN barras.accounts AS f ON f.id = t.from_account_id \
+         JOIN barras.accounts AS r ON r.id = t.to_account_id \
+         WHERE t.user_id = $1 \
+         ORDER BY t.occurred_at DESC, t.id DESC \
+         LIMIT $2",
+        user.as_uuid(),
+        ACTIVITY_LIMIT as i64,
+    )
+    .fetch_all(connection)
+    .await
+    .map_err(database)?;
+    let unreadable = || StoreError::Unreadable { table: "accounts" };
+    let transfers = rows.into_iter().map(|row| {
+        Ok(TransferActivity {
+            id: TransferId::from_uuid(row.id),
+            money: money(
+                row.from_account_id,
+                row.to_account_id,
+                row.sent,
+                row.received,
+            )?,
+            from_name: Name::parse(&row.from_name).map_err(|_| unreadable())?,
+            to_name: Name::parse(&row.to_name).map_err(|_| unreadable())?,
+            sent_currency: Currency::new(&row.sent_currency).map_err(|_| unreadable())?,
+            received_currency: Currency::new(&row.received_currency).map_err(|_| unreadable())?,
+            occurred_at: row.occurred_at,
+        })
+    });
+    transfers.collect()
 }
 
 /// A row of `barras.capital_snapshots`, without its person, whom the statement names.

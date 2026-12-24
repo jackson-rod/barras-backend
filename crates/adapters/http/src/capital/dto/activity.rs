@@ -1,5 +1,5 @@
-//! `Activity`: a movement with the investment it belongs to, or a transaction with its account, as
-//! Home's route answers it.
+//! `Activity`: a movement with the investment it belongs to, a transaction with its account, or a
+//! transfer with both of its accounts, as Home's route answers it.
 
 use barras_capital::domain::activity;
 use barras_kernel::fixed_code::FixedCode;
@@ -10,13 +10,14 @@ use super::transaction_details::TransactionCategory;
 use crate::timestamp::Timestamp;
 
 /// One of the latest things the person did with their money, told apart by `item`: a `movement` of
-/// an investment, or a `transaction`, an income or an expense.
-// No `Debug`: it holds what a person bought, sold, saved, earned or spent.
+/// an investment, a `transaction`, an income or an expense, or a `transfer` between two accounts.
+// No `Debug`: it holds what a person bought, sold, saved, earned, spent or moved.
 #[derive(Serialize, ToSchema)]
 #[serde(tag = "item", rename_all = "camelCase")]
 pub(crate) enum Activity {
     Movement(MovementActivity),
     Transaction(TransactionActivity),
+    Transfer(TransferActivity),
 }
 
 /// A movement of the person's latest activity, and the investment it belongs to.
@@ -78,11 +79,48 @@ pub(crate) struct TransactionActivity {
     amount: String,
 }
 
+/// A transfer of the person's latest activity, and the accounts it went between. Its note is not
+/// here: `GET /api/v1/transfers` gives it.
+#[derive(Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct TransferActivity {
+    /// The id of the transfer.
+    #[schema(format = "uuid")]
+    id: String,
+    /// The id of the account the money left, which may be archived.
+    #[schema(format = "uuid")]
+    from_account_id: String,
+    /// The name of the account the money left.
+    from_account_name: String,
+    /// The id of the account the money reached, which may be archived.
+    #[schema(format = "uuid")]
+    to_account_id: String,
+    /// The name of the account the money reached.
+    to_account_name: String,
+    /// What left, above zero, as a decimal string with two places.
+    #[schema(pattern = r"^[0-9]{1,18}\.[0-9]{2}$")]
+    sent: String,
+    /// The currency of the account the money left, and so of `sent`.
+    #[schema(pattern = "^[A-Z]{3}$")]
+    sent_currency: String,
+    /// What arrived, above zero, as a decimal string with two places: `sent` itself within one
+    /// currency.
+    #[schema(pattern = r"^[0-9]{1,18}\.[0-9]{2}$")]
+    received: String,
+    /// The currency of the account the money reached, and so of `received`.
+    #[schema(pattern = "^[A-Z]{3}$")]
+    received_currency: String,
+    /// When it happened, in UTC, to the millisecond.
+    #[schema(value_type = String, format = DateTime)]
+    occurred_at: Timestamp,
+}
+
 impl From<activity::Activity> for Activity {
     fn from(activity: activity::Activity) -> Self {
         match activity {
             activity::Activity::Movement(moved) => Self::Movement(moved.into()),
             activity::Activity::Transaction(done) => Self::Transaction(done.into()),
+            activity::Activity::Transfer(done) => Self::Transfer(done.into()),
         }
     }
 }
@@ -115,6 +153,24 @@ impl From<activity::TransactionActivity> for TransactionActivity {
             occurred_at: activity.occurred_at.into(),
             currency: activity.currency.as_str().to_owned(),
             amount: activity.amount.amount().to_string(),
+        }
+    }
+}
+
+impl From<activity::TransferActivity> for TransferActivity {
+    fn from(activity: activity::TransferActivity) -> Self {
+        let money = activity.money;
+        Self {
+            id: activity.id.to_string(),
+            from_account_id: money.accounts.from().to_string(),
+            from_account_name: activity.from_name.as_str().to_owned(),
+            to_account_id: money.accounts.to().to_string(),
+            to_account_name: activity.to_name.as_str().to_owned(),
+            sent: money.sent.amount().to_string(),
+            sent_currency: activity.sent_currency.as_str().to_owned(),
+            received: money.received.amount().to_string(),
+            received_currency: activity.received_currency.as_str().to_owned(),
+            occurred_at: activity.occurred_at.into(),
         }
     }
 }

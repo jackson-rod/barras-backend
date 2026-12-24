@@ -9,6 +9,7 @@ use time::OffsetDateTime;
 
 use super::{FakeAccountStore, Outage, active_of, keep, lock};
 use crate::domain::account::AccountId;
+use crate::domain::activity::{ACTIVITY_LIMIT, TransferActivity};
 use crate::domain::errors::CapitalError;
 use crate::domain::transfer::{
     self, NewTransfer, Transfer, TransferId, TransferKey, TransferSides, Transferred,
@@ -36,6 +37,34 @@ impl FakeTransferStore {
     pub fn repeat(&self, user: UserId, made: &Transfer, count: usize) {
         let more = std::iter::repeat_n((user, made.clone()), count);
         lock(&self.rows).extend(more);
+    }
+
+    /// The person's newest transfers, as Home reads them, each with its accounts' names, archived
+    /// or not.
+    pub(super) fn latest(&self, user: UserId) -> Vec<TransferActivity> {
+        let rows = lock(&self.rows);
+        let accounts = lock(&self.accounts.rows);
+        let name_of = |id| {
+            let row = accounts.iter().find(|row| row.account.id == id)?;
+            Some(row.account.name.clone())
+        };
+        let own = rows.iter().filter(|(owner, _)| *owner == user);
+        let mut latest: Vec<&Transfer> = own.map(|(_, kept)| kept).collect();
+        latest.sort_by_key(|kept| Reverse(TransferKey::of(kept)));
+        let latest = latest.into_iter().take(ACTIVITY_LIMIT);
+        latest
+            .filter_map(|kept| {
+                Some(TransferActivity {
+                    id: kept.id,
+                    money: kept.money,
+                    from_name: name_of(kept.money.accounts.from())?,
+                    to_name: name_of(kept.money.accounts.to())?,
+                    sent_currency: kept.sent_currency,
+                    received_currency: kept.received_currency,
+                    occurred_at: kept.occurred_at,
+                })
+            })
+            .collect()
     }
 }
 

@@ -18,7 +18,7 @@ paths:
 
 - Home and `GET /api/v1/investments` value an investment that follows an instrument with a quote in force, one less than 7 days old, at its quantity times the quote's price, and any other at its stored value. `valuedBy` says which, `market` or `entered`, and `quoteAt` the quote's time. Nothing is stored, and a write answers `entered`. The `sources` of both credit the source behind each market value, Home's after those of its rates (ADR-0012, ADR-0049; BAR-36 plan R5 to R7, R10).
 
-- `activity` of Home holds the 10 newest of both the movements and the transactions, archived investments and accounts included, told apart by `item`, `movement` or `transaction`. A transaction carries no note there (BAR-43 spec §3.8; BAR-44 plan R10).
+- `activity` of Home holds the 10 newest of the movements, the transactions and the transfers, archived investments and accounts included, told apart by `item`, `movement`, `transaction` or `transfer`. The last two carry no note there (BAR-43 spec §3.8; BAR-44 plan R10; BAR-114 plan R10).
 - A month is counted in the person's time zone, and each sum converts at the rate of its Bogotá day. The current month, the one before and those to come are everyone's; an older one needs `FullHistory`, else `PLAN_REQUIRED`, which the use case answers (BAR-43 spec §3.5; BAR-44 plan R8, R9).
 
 - A person holds at most 30 active categories of their own and makes at most 200, the archived ones included, since the list answers them all without a cursor: `CATEGORY_LIMIT_REACHED` past either (BAR-43 spec §3.4; BAR-44 plan).

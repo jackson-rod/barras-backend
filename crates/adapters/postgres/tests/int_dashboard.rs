@@ -9,11 +9,12 @@ use std::num::NonZeroU32;
 
 use barras_adapter_postgres::{
     CapitalAccountRepository, CapitalCategoryRepository, CapitalDashboardRepository,
-    CapitalInvestmentRepository, CapitalTransactionRepository, DatabaseUrl, Pools, migrate,
+    CapitalInvestmentRepository, CapitalTransactionRepository, CapitalTransferRepository,
+    DatabaseUrl, Pools, migrate,
 };
 use barras_capital::domain::account::{Account, AccountChange, AccountId, NewAccount};
 use barras_capital::domain::account_kind::AccountKind;
-use barras_capital::domain::activity::{ACTIVITY_LIMIT, TransactionActivity};
+use barras_capital::domain::activity::{ACTIVITY_LIMIT, TransactionActivity, TransferActivity};
 use barras_capital::domain::amount::Amount;
 use barras_capital::domain::asset_class::AssetClass;
 use barras_capital::domain::balance::Balance;
@@ -25,12 +26,14 @@ use barras_capital::domain::investment::{Investment, InvestmentId, NewInvestment
 use barras_capital::domain::movement::{Movement, MovementFigures, MovementId};
 use barras_capital::domain::movement_kind::MovementKind;
 use barras_capital::domain::name::Name;
+use barras_capital::domain::note::Note;
 use barras_capital::domain::periods::{Periods, end_of};
 use barras_capital::domain::quantity::{Quantity, UnitPrice};
 use barras_capital::domain::transaction::{TransactionDetails, TransactionId};
 use barras_capital::domain::transaction_kind::TransactionKind;
+use barras_capital::domain::transfer::{NewTransfer, TransferAccounts, TransferId};
 use barras_capital::ports::{
-    AccountStore, CategoryStore, DashboardStore, InvestmentStore, TransactionStore,
+    AccountStore, CategoryStore, DashboardStore, InvestmentStore, TransactionStore, TransferStore,
 };
 use barras_kernel::fixed_code::FixedCode;
 use barras_kernel::{AppError, Currency, ExpenseCategory, Institution, UserId};
@@ -48,6 +51,7 @@ struct Stored {
     accounts: CapitalAccountRepository,
     categories: CapitalCategoryRepository,
     transactions: CapitalTransactionRepository,
+    transfers: CapitalTransferRepository,
     investments: CapitalInvestmentRepository,
     dashboard: CapitalDashboardRepository,
 }
@@ -65,6 +69,7 @@ impl Stored {
             accounts: CapitalAccountRepository::new(&pools),
             categories: CapitalCategoryRepository::new(&pools),
             transactions: CapitalTransactionRepository::new(&pools),
+            transfers: CapitalTransferRepository::new(&pools),
             investments: CapitalInvestmentRepository::new(&pools),
             dashboard: CapitalDashboardRepository::new(&read_alone),
             container,
@@ -89,9 +94,13 @@ impl Stored {
     }
 
     async fn account(&self, user: UserId, balance: i64) -> Account {
+        self.account_called(user, "Ahorros", balance).await
+    }
+
+    async fn account_called(&self, user: UserId, name: &str, balance: i64) -> Account {
         let new = NewAccount {
             id: AccountId::generate(),
-            name: Name::parse("Ahorros").unwrap(),
+            name: Name::parse(name).unwrap(),
             kind: AccountKind::Bank,
             institution: Some(Institution::Nu),
             currency: Currency::COP,
@@ -153,6 +162,35 @@ impl Stored {
             category,
             amount,
             currency: account.currency,
+            occurred_at: at,
+        }
+    }
+
+    /// A transfer of 2.50, with a note, as Home is to show it.
+    async fn transfer(
+        &self,
+        user: UserId,
+        id: u128,
+        from: &Account,
+        to: &Account,
+        at: OffsetDateTime,
+    ) -> TransferActivity {
+        let id = TransferId::from_uuid(transaction_id(id).as_uuid());
+        let new = NewTransfer {
+            accounts: TransferAccounts::new(from.id, to.id).unwrap(),
+            sent: Amount::new(Decimal::new(250, 2)).unwrap(),
+            received: None,
+            occurred_at: at,
+            note: Some(Note::parse("Cuota").unwrap()),
+        };
+        let recorded = self.transfers.record(user, id, new, noon(TODAY)).await;
+        TransferActivity {
+            id,
+            money: recorded.unwrap().transfer.money,
+            from_name: from.name.clone(),
+            to_name: to.name.clone(),
+            sent_currency: from.currency,
+            received_currency: to.currency,
             occurred_at: at,
         }
     }
@@ -514,8 +552,51 @@ async fn the_transactions_are_the_latest_ten_of_every_account_and_nobody_else_s(
     assert_eq!(read, done);
 }
 
-/// The total and the activity are read by different statements: a movement or a transaction
-/// recorded between two of them shows in both or in neither.
+#[tokio::test]
+async fn the_transfers_are_the_latest_ten_from_and_to_every_account_and_nobody_else_s() {
+    let stored = Stored::start().await;
+    let (person, other) = (stored.user().await, stored.user().await);
+    let start = noon(date!(2026 - 12 - 01));
+    let kept = stored.account(person, 100_000).await;
+    let closed = stored.account_called(person, "Tarjeta", 0).await;
+    let theirs = [
+        stored.account(other, 100_000).await,
+        stored.account(other, 0).await,
+    ];
+    stored
+        .transfer(other, 100, &theirs[0], &theirs[1], noon(TODAY))
+        .await;
+    let mut done = Vec::new();
+    // The last two at one instant, where the larger id comes first; the account to archive ends
+    // empty.
+    for n in 0..12 {
+        let (from, to) = if n % 2 == 0 {
+            (&kept, &closed)
+        } else {
+            (&closed, &kept)
+        };
+        let at = start + Duration::hours(n.min(10));
+        done.push(
+            stored
+                .transfer(person, n.unsigned_abs().into(), from, to, at)
+                .await,
+        );
+    }
+    stored
+        .accounts
+        .archive(person, closed.id, noon(TODAY))
+        .await
+        .unwrap();
+
+    let read = stored.read(person).await.transfers;
+
+    done.reverse();
+    done.truncate(ACTIVITY_LIMIT);
+    assert_eq!(read, done);
+}
+
+/// The total and the activity are read by different statements: what is recorded between two of
+/// them shows in both or in neither.
 #[tokio::test]
 async fn everything_is_read_at_one_moment() {
     let stored = Stored::start().await;
@@ -525,6 +606,7 @@ async fn everything_is_read_at_one_moment() {
         .investment(person, AssetClass::Crypto, &[before])
         .await;
     let account = stored.account(person, 100_000).await;
+    let empty = stored.account(person, 0).await;
     // The snapshots are read after the investments and before the activity, so the read stops
     // between the two for as long as their table is locked.
     let mut holder = stored.connect().await;
@@ -546,6 +628,9 @@ async fn everything_is_read_at_one_moment() {
         stored
             .transaction(person, id, &account, GROCERIES, noon(TODAY))
             .await;
+        stored
+            .transfer(person, 1, &account, &empty, noon(TODAY))
+            .await;
         lock.commit().await.unwrap();
     });
 
@@ -555,11 +640,13 @@ async fn everything_is_read_at_one_moment() {
         .map(|held| &held.investment)
         .collect();
     assert_eq!(held, [&investment]);
-    assert_eq!(home.accounts, [account]);
+    assert_eq!(home.accounts, [account, empty]);
     let moved: Vec<Movement> = home.movements.iter().map(|done| done.movement).collect();
     assert_eq!((moved, home.transactions), (vec![before], vec![]));
+    assert_eq!(home.transfers, []);
     let after = stored.read(person).await;
     assert_eq!((after.movements.len(), after.transactions.len()), (2, 1));
+    assert_eq!(after.transfers.len(), 1);
 }
 
 /// An app that closes its connection, or a request out of time, drops the read wherever it waits.
@@ -601,9 +688,9 @@ async fn a_read_dropped_wherever_it_waits_leaves_its_connection_fit_for_a_write(
             break;
         }
     }
-    // Thirteen round trips, each with a wait at least: the pool's check of the connection, the
-    // `BEGIN`, two for each of the five statements, prepared and then run, and the `COMMIT`.
-    assert!(waits > 13, "the read finished at wait {waits}");
+    // Fifteen round trips, each with a wait at least: the pool's check of the connection, the
+    // `BEGIN`, two for each of the six statements, prepared and then run, and the `COMMIT`.
+    assert!(waits > 15, "the read finished at wait {waits}");
 }
 
 #[tokio::test]

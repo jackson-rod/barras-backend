@@ -6,15 +6,15 @@ cash, a currency and a balance. An account is archived, never deleted, once its 
 
 It holds their income and expenses, the transactions, each of an account and in a category, one
 everyone has or one of the person's own (BAR-43 spec §3.2 to §3.5; BAR-44 plan). An account's balance
-follows them and may fall below 0; the person may also correct it by hand (ADR-0055). A credit card is
+follows them, its transfers and the movements that name it, and may fall below 0; the person may also correct it by hand (ADR-0055). A credit card is
 an account whose balance below 0 is what is owed on it (BAR-114 plan R9). A month of
 them is added up in every currency with a rate.
 
 It also holds their investments and the movements of each, from which an investment's figures come
 (BAR-22 spec §3.5, §3.7; BAR-24 plan), and records everyone's capital at the end of each day
 (BAR-22 spec §3.9; BAR-25 plan). From all of it, and the rates in force, it puts together what
-Home shows: the capital in every currency with a rate, how it changed, and the latest movements and
-transactions (BAR-22 spec §3.8 to §3.11; BAR-26 plan; BAR-43 spec §3.8). An investment of crypto or stocks may follow a listed instrument of markets'
+Home shows: the capital in every currency with a rate, how it changed, and the latest movements,
+transactions and transfers (BAR-22 spec §3.8 to §3.11; BAR-26 plan; BAR-43 spec §3.8). An investment of crypto or stocks may follow a listed instrument of markets'
 catalog, of its class and its currency (BAR-33 plan R8). While that instrument has a quote in
 force, Home and the list of investments show it at the market's price: `valuedBy` says so, and
 `sources` whom the price is owed to (ADR-0049; BAR-36 plan R5, R10).
@@ -236,8 +236,8 @@ are out of reach with it.
 - `DashboardStore`: `read`, what Home is put together from, all of one moment, as `StoredCapital`:
   the active accounts; the active investments, each with the unit price it had at the end of each
   of the three baseline days; the snapshots of those days; and the latest `ACTIVITY_LIMIT`, 10, of
-  the movements and of the transactions, each apart, those of archived investments and accounts
-  included and price updates left out (BAR-26 plan S2; BAR-44 plan R10).
+  the movements, of the transactions and of the transfers, each apart, those of archived investments and accounts
+  included and price updates left out (BAR-26 plan S2; BAR-44 plan R10; BAR-114 plan R10).
 - `ExchangeRates`: `in_force`, the rate of each currency in force on each of the days it is asked
   for, as `ExchangeRate`s, the TRM before the rates crossed through it. Another module owns the
   rates, so the composition root bridges the two (BAR-22 spec §3.6).
@@ -266,9 +266,9 @@ instruments a test lists and delists; the `Outage` of each; and
 ## Domain
 
 - `Account`: its id, `AccountId`, its name, kind, institution, currency, balance, opening balance,
-  `None` until its first transaction, and the times it was created and last changed.
+  `None` until something first moves it, and the times it was created and last changed.
   `NewAccount::open` makes one at a time; `Account::changed` applies an `AccountChange`, the name,
-  the institution and the balance; `Account::posted`, what its transactions add or take.
+  the institution and the balance; `Account::posted`, what a write that moves it adds or takes.
 - `AccountKind`, a catalog of the kernel's `FixedCode` (ADR-0042): `bank`, `exchange`, `broker`,
   `cash` and `credit_card`, held to its codes by the kernel's `assert_catalog`. `fits` is the rule of
   the institution: `cash` takes none, every other kind one of the kernel's `Institution`, whatever
@@ -391,7 +391,8 @@ instruments a test lists and delists; the `Outage` of each; and
   by id (BAR-26 plan R4).
 - `Activity`: a `MovementActivity`, a movement with its investment's name, class and currency, whose
   amount is its money, or its quantity at its unit price, `None` when no `Value` holds that (BAR-26
-  plan R2); or a `TransactionActivity`, a transaction with its account's name and without its note.
+  plan R2); a `TransactionActivity`, a transaction with its account's name; or a `TransferActivity`, a
+  transfer with both accounts' names. The last two come without their note.
   `activity::latest` merges the newest of each into the newest 10, by instant and then by id.
 - `Dashboard::of`: all of it put together, from `StoredCapital`, the market prices and the rates,
   with whom they are owed to in `sources`: the rates' first, then the market prices' that value a
@@ -422,16 +423,19 @@ the input: `Name`'s is the kernel's `WrittenNameError`, `Balance`'s `BalanceErro
 
 ## Tables
 
-It owns six, which the Postgres adapter reaches on the primary pool, and on the read pool for
+It owns seven, which the Postgres adapter reaches on the primary pool, and on the read pool for
 Home and the months. Of another module's tables it reads the ids of `barras.users` alone, to walk everyone when it
 writes the snapshots:
 
 - `barras.accounts`: one row per account, archived ones included, each with its person, going with
-  their account. The balance and the opening balance add up with its transactions (ADR-0055).
+  their account. The balance is the opening one and all that moved it: its transactions, its
+  transfers and the movements that name it (ADR-0055).
 - `barras.categories`: one row per category a person made, archived ones included, going with their
   account. Those everyone has are codes, with no row.
 - `barras.transactions`: one row per income or expense, going with its account, and so with its
   person: it has no foreign key to `barras.users`, since the account's holds the person. The keys to the account and to the own category carry the person.
+- `barras.transfers`: one row per transfer, going with either of its accounts, and so with its person,
+  as a transaction does.
 - `barras.investments`: one row per investment, archived ones included, each with its person, going
   with their account. Its quantity, last price and value are those its movements give, written in
   the transaction that records or deletes one (BAR-24 plan S6). `instrument_id` is the instrument
@@ -439,6 +443,7 @@ writes the snapshots:
   link to an instrument delisted since stays valid (BAR-33 plan S4).
 - `barras.investment_movements`: one row per movement, with the figures of its kind and nulls for
   the others, going with its investment and its person. An archived investment keeps its own.
+  `account_id` and `account_amount` are the account it names, if any, and what it moved there.
 - `barras.capital_snapshots`: one row per person, day, class and currency, what they held when the
   day ended, a linked investment at the market's close, going with their account. The job `capital_snapshots` writes a person's day once, and
   no read writes one (ADR-0043).
@@ -454,5 +459,8 @@ one the seeds run on, in the classes and currencies it holds, with invented figu
 `seeds/20261221085000_demo_instrument_links.sql` makes its crypto follow BTC-USD and its stock
 ECOPETROL, unless the person has linked them since.
 `seeds/20261224100000_demo_transactions.sql` gives it a category of its own and eight transactions, of
-the month the seeds run in and of the one before, in the two accounts in COP. The balances stay as they
-are and the opening ones are written by hand; `int_seed` adds the transactions up and compares.
+the month the seeds run in and of the one before, in the two accounts in COP.
+`seeds/20261224220000_demo_transfers.sql` gives it a credit card with a debt, a purchase on it, a
+payment of it from the savings, and a stock bought with money of the savings. The balances stay as
+they are and the opening ones are written by hand; `int_seed` adds up all that moved each and
+compares.

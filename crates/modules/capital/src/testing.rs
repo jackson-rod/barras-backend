@@ -618,6 +618,7 @@ impl Default for Fakes {
             investments.clone(),
             snapshots.clone(),
             transactions.clone(),
+            transfers.clone(),
         );
         Self {
             clock: Arc::new(FixedClock::new(OffsetDateTime::UNIX_EPOCH)),

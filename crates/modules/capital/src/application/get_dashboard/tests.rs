@@ -9,13 +9,14 @@ use time::{Date, Duration, OffsetDateTime};
 
 use crate::application::tests::{
     assert_unavailable, balance, bank, buy, cash, cdt, coins, crypto, expense, income, invest,
-    money, name, open, price_update, record, sell, spend,
+    money, name, open, price_update, record, sell, spend, transfer, transferred,
 };
 use crate::application::{
     ArchiveAccountInput, ArchiveInvestmentInput, CreateAccountInput, CreateInvestmentInput,
     GetDashboard,
 };
-use crate::domain::activity::{Activity, TransactionActivity};
+use crate::domain::account::Account;
+use crate::domain::activity::{Activity, TransactionActivity, TransferActivity};
 use crate::domain::asset_class::AssetClass;
 use crate::domain::capital_figure::Measured;
 use crate::domain::dashboard::Dashboard;
@@ -27,6 +28,7 @@ use crate::domain::figure::FigureTooLarge;
 use crate::domain::investment::Investment;
 use crate::domain::movement_kind::MovementKind;
 use crate::domain::periods::Periods;
+use crate::domain::transfer::Transferred;
 use crate::ports::ExchangeRates;
 use crate::testing::{FAKE_MARKET_SOURCE, Fakes, SnapshotRow};
 
@@ -701,6 +703,42 @@ async fn the_activity_holds_the_transactions_of_every_account_among_the_movement
         };
         assert_eq!(shown, Activity::Transaction(expected));
     }
+}
+
+#[tokio::test]
+async fn the_activity_holds_a_transfer_with_what_both_accounts_are_called_today() {
+    let fakes = at_noon();
+    let user = UserId::generate();
+    let pesos = open(&fakes, bank(user, 500)).await;
+    let spent = spend(&fakes, user, expense(pesos.id, 100, noon(2))).await;
+    let closed = open(&fakes, bank(user, 0)).await;
+    let made = transferred(&fakes, user, transfer(pesos.id, closed.id, 250, noon(1))).await;
+    let back = transferred(&fakes, user, transfer(closed.id, pesos.id, 250, noon(3))).await;
+    let archive = ArchiveAccountInput {
+        user,
+        id: closed.id,
+    };
+    fakes.archive_account().execute(archive).await.unwrap();
+    let another = UserId::generate();
+
+    let home = dashboard(&fakes, user).await;
+
+    let shown = |done: &Transferred, from: &Account, to: &Account| {
+        Activity::Transfer(TransferActivity {
+            id: done.transfer.id,
+            money: done.transfer.money,
+            from_name: from.name.clone(),
+            to_name: to.name.clone(),
+            sent_currency: from.currency,
+            received_currency: to.currency,
+            occurred_at: done.transfer.occurred_at,
+        })
+    };
+    let [latest, between, first] = home.activity.try_into().unwrap();
+    assert_eq!(latest, shown(&made, &pesos, &closed));
+    assert!(matches!(between, Activity::Transaction(done) if done.id == spent.transaction.id));
+    assert_eq!(first, shown(&back, &closed, &pesos));
+    assert_eq!(dashboard(&fakes, another).await.activity, []);
 }
 
 #[tokio::test]
