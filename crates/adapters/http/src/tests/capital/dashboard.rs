@@ -309,17 +309,47 @@ async fn the_latest_activity_comes_newest_first_without_the_price_updates() {
         data["activity"],
         json!([
             {
-                "id": held.deposited, "investmentId": held.deposit, "name": "CDT",
+                "item": "movement", "id": held.deposited, "investmentId": held.deposit, "name": "CDT",
                 "class": "bank", "kind": "deposit", "occurredAt": "2026-11-28T15:00:00.000Z",
                 "currency": "COP", "amount": "10000.00", "quantity": null
             },
             {
-                "id": held.bought, "investmentId": held.bitcoin, "name": "Bitcoin",
+                "item": "movement", "id": held.bought, "investmentId": held.bitcoin, "name": "Bitcoin",
                 "class": "crypto", "kind": "buy", "occurredAt": "2026-11-01T15:00:00.000Z",
                 "currency": "USD", "amount": "40.00", "quantity": "0.5"
             }
         ])
     );
+}
+
+#[tokio::test]
+async fn the_latest_activity_tells_a_transaction_from_a_movement_and_never_its_note() {
+    let fixture = Fixture::new();
+    let held = hold_something(&fixture).await;
+    let expense = json!({
+        "accountId": held.account, "kind": "expense", "amount": "2.5",
+        "category": { "code": "groceries" }, "occurredAt": "2026-11-20T12:00:00-05:00",
+        "note": "Regalo de cumple"
+    });
+    let recorded = fixture
+        .send("POST", "/api/v1/transactions", Some(expense))
+        .await;
+    assert_eq!(recorded.status, 201, "{}", recorded.json());
+
+    let data = dashboard(&fixture).await;
+
+    let items: Vec<&Value> = (0..3).map(|n| &data["activity"][n]["item"]).collect();
+    assert_eq!(items, ["movement", "transaction", "movement"]);
+    assert_eq!(
+        data["activity"][1],
+        json!({
+            "item": "transaction", "id": recorded.json()["data"]["transaction"]["id"],
+            "accountId": held.account, "accountName": "Ahorros", "kind": "expense",
+            "category": { "code": "groceries", "id": null },
+            "occurredAt": "2026-11-20T17:00:00.000Z", "currency": "COP", "amount": "2.50"
+        })
+    );
+    assert!(!data.to_string().contains("Regalo"), "{data}");
 }
 
 // The price of today is recorded first, so that the buy before it is worth what an amount holds.

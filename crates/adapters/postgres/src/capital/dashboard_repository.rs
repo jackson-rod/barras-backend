@@ -1,12 +1,14 @@
-//! What Home is put together from (BAR-22 spec §3.8; BAR-26 plan S2): a person's active accounts and
-//! investments, the price each investment had at the end of a past day, the snapshots of the
-//! baseline days, and the latest movements. Four statements, each of them for the person alone, in
-//! one transaction that sees one moment: a movement recorded meanwhile shows in the figures and in
-//! the activity, or in neither.
+//! What Home is put together from (BAR-22 spec §3.8; BAR-26 plan S2; BAR-44 plan R10): a person's
+//! active accounts and investments, the price each investment had at the end of a past day, the
+//! snapshots of the baseline days, the latest movements and the latest transactions. Five
+//! statements, each of them for the person alone, in one transaction that sees one moment: a
+//! movement or a transaction recorded meanwhile shows in the figures and in the activity, or in
+//! neither.
 
 use async_trait::async_trait;
-use barras_capital::domain::account::Account;
-use barras_capital::domain::activity::{ACTIVITY_LIMIT, Activity};
+use barras_capital::domain::account::{Account, AccountId};
+use barras_capital::domain::activity::{ACTIVITY_LIMIT, MovementActivity, TransactionActivity};
+use barras_capital::domain::amount::Amount;
 use barras_capital::domain::asset_class::AssetClass;
 use barras_capital::domain::dashboard::{DayAmount, DaySum, StoredCapital};
 use barras_capital::domain::dashboard_holding::PricedInvestment;
@@ -15,6 +17,7 @@ use barras_capital::domain::investment::InvestmentId;
 use barras_capital::domain::name::Name;
 use barras_capital::domain::periods::{Periods, end_of};
 use barras_capital::domain::quantity::UnitPrice;
+use barras_capital::domain::transaction::TransactionId;
 use barras_capital::ports::DashboardStore;
 use barras_kernel::{Currency, UserId, fixed_code};
 use rust_decimal::Decimal;
@@ -23,6 +26,7 @@ use time::Date;
 
 use super::account_repository::AccountRow;
 use super::investment_repository::{INVESTMENTS, InvestmentRow, MOVEMENTS, MovementRow};
+use super::transaction_repository::{TABLE as TRANSACTIONS, category};
 use super::{StoreError, database};
 use crate::Pools;
 
@@ -60,7 +64,8 @@ impl DashboardStore for CapitalDashboardRepository {
             accounts: accounts(&mut moment, user).await?,
             investments: investments(&mut moment, user, baselines).await?,
             snapshots: snapshots(&mut moment, user, baselines).await?,
-            activity: activity(&mut moment, user).await?,
+            movements: movements(&mut moment, user).await?,
+            transactions: transactions(&mut moment, user).await?,
         };
         moment.commit().await.map_err(database)?;
         Ok(stored)
@@ -183,10 +188,10 @@ async fn snapshots(
 
 /// The person's latest movements, those of archived investments included, without price updates,
 /// which move no money.
-async fn activity(
+async fn movements(
     connection: &mut PgConnection,
     user: UserId,
-) -> Result<Vec<Activity>, CapitalError> {
+) -> Result<Vec<MovementActivity>, CapitalError> {
     let rows = sqlx::query!(
         "SELECT m.id, m.investment_id, i.name, i.class, i.currency, m.kind, m.occurred_at, \
                 m.quantity, m.unit_price, m.amount \
@@ -202,7 +207,7 @@ async fn activity(
     .await
     .map_err(database)?;
     let unreadable = || StoreError::Unreadable { table: INVESTMENTS };
-    let activity = rows.into_iter().map(|row| {
+    let movements = rows.into_iter().map(|row| {
         let movement = MovementRow {
             id: row.id,
             kind: row.kind,
@@ -211,7 +216,7 @@ async fn activity(
             unit_price: row.unit_price,
             amount: row.amount,
         };
-        Ok(Activity {
+        Ok(MovementActivity {
             movement: movement.try_into()?,
             investment: InvestmentId::from_uuid(row.investment_id),
             name: Name::parse(&row.name).map_err(|_| unreadable())?,
@@ -219,7 +224,43 @@ async fn activity(
             currency: Currency::new(&row.currency).map_err(|_| unreadable())?,
         })
     });
-    activity.collect()
+    movements.collect()
+}
+
+/// The person's latest transactions, those of archived accounts included. The note stays where it
+/// is: Home shows none.
+async fn transactions(
+    connection: &mut PgConnection,
+    user: UserId,
+) -> Result<Vec<TransactionActivity>, CapitalError> {
+    let rows = sqlx::query!(
+        "SELECT t.id, t.account_id, a.name, a.currency, t.kind, t.category_code, t.category_id, \
+                t.amount, t.occurred_at \
+         FROM barras.transactions AS t \
+         JOIN barras.accounts AS a ON a.id = t.account_id \
+         WHERE t.user_id = $1 \
+         ORDER BY t.occurred_at DESC, t.id DESC \
+         LIMIT $2",
+        user.as_uuid(),
+        ACTIVITY_LIMIT as i64,
+    )
+    .fetch_all(connection)
+    .await
+    .map_err(database)?;
+    let unreadable = |table| StoreError::Unreadable { table };
+    let transactions = rows.into_iter().map(|row| {
+        let code = row.category_code.as_deref();
+        Ok(TransactionActivity {
+            id: TransactionId::from_uuid(row.id),
+            account: AccountId::from_uuid(row.account_id),
+            account_name: Name::parse(&row.name).map_err(|_| unreadable("accounts"))?,
+            category: category(&row.kind, code, row.category_id)?,
+            amount: Amount::new(row.amount).map_err(|_| unreadable(TRANSACTIONS))?,
+            currency: Currency::new(&row.currency).map_err(|_| unreadable("accounts"))?,
+            occurred_at: row.occurred_at,
+        })
+    });
+    transactions.collect()
 }
 
 /// A row of `barras.capital_snapshots`, without its person, whom the statement names.

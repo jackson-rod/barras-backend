@@ -10,9 +10,10 @@ use rust_decimal::Decimal;
 use time::{Date, OffsetDateTime};
 
 use super::{
-    FakeAccountStore, FakeInvestmentStore, FakeSnapshotStore, InvestmentRow, Outage, lock,
+    FakeAccountStore, FakeInvestmentStore, FakeSnapshotStore, FakeTransactionStore, InvestmentRow,
+    Outage, lock,
 };
-use crate::domain::activity::{ACTIVITY_LIMIT, Activity};
+use crate::domain::activity::{ACTIVITY_LIMIT, MovementActivity};
 use crate::domain::dashboard::{DayAmount, DaySum, StoredCapital};
 use crate::domain::dashboard_holding::PricedInvestment;
 use crate::domain::errors::CapitalError;
@@ -31,6 +32,7 @@ pub struct FakeDashboardStore {
     accounts: Arc<FakeAccountStore>,
     investments: Arc<FakeInvestmentStore>,
     snapshots: Arc<FakeSnapshotStore>,
+    transactions: Arc<FakeTransactionStore>,
     pub outage: Outage,
 }
 
@@ -39,11 +41,13 @@ impl FakeDashboardStore {
         accounts: Arc<FakeAccountStore>,
         investments: Arc<FakeInvestmentStore>,
         snapshots: Arc<FakeSnapshotStore>,
+        transactions: Arc<FakeTransactionStore>,
     ) -> Self {
         Self {
             accounts,
             investments,
             snapshots,
+            transactions,
             outage: Outage::default(),
         }
     }
@@ -79,6 +83,7 @@ impl DashboardStore for FakeDashboardStore {
             thirty_days,
         } = baselines;
         let snapshots = self.snapshots_of(user, &[one_day, seven_days, thirty_days])?;
+        let transactions = self.transactions.latest(user);
         let rows = lock(&self.investments.rows);
         let investments = rows.iter().filter(|row| row.is_active_of(user));
         let investments = investments.map(|row| PricedInvestment {
@@ -89,7 +94,8 @@ impl DashboardStore for FakeDashboardStore {
             accounts,
             investments: investments.collect(),
             snapshots,
-            activity: latest_activity(rows.iter().filter(|row| row.user == user)),
+            movements: latest_movements(rows.iter().filter(|row| row.user == user)),
+            transactions,
         })
     }
 }
@@ -108,11 +114,11 @@ fn price_before(movements: &[Movement], end: OffsetDateTime) -> Option<UnitPrice
     priced.max_by_key(|(key, _)| *key).map(|(_, price)| price)
 }
 
-fn latest_activity<'a>(rows: impl Iterator<Item = &'a InvestmentRow>) -> Vec<Activity> {
-    let mut activity: Vec<Activity> = rows
+fn latest_movements<'a>(rows: impl Iterator<Item = &'a InvestmentRow>) -> Vec<MovementActivity> {
+    let mut activity: Vec<MovementActivity> = rows
         .flat_map(|row| row.movements.iter().map(move |movement| (row, *movement)))
         .filter(|(_, movement)| movement.kind() != MovementKind::PriceUpdate)
-        .map(|(row, movement)| Activity {
+        .map(|(row, movement)| MovementActivity {
             movement,
             investment: row.investment.id,
             name: row.investment.name.clone(),

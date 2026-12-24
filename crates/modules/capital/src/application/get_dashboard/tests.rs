@@ -8,12 +8,14 @@ use time::macros::{date, datetime};
 use time::{Date, Duration, OffsetDateTime};
 
 use crate::application::tests::{
-    assert_unavailable, balance, bank, buy, cash, cdt, coins, crypto, entered, invest, money, name,
-    open, price_update, record, sell,
+    assert_unavailable, balance, bank, buy, cash, cdt, coins, crypto, entered, expense, income,
+    invest, money, name, open, price_update, record, sell, spend,
 };
 use crate::application::{
-    ArchiveInvestmentInput, CreateAccountInput, CreateInvestmentInput, GetDashboard,
+    ArchiveAccountInput, ArchiveInvestmentInput, CreateAccountInput, CreateInvestmentInput,
+    GetDashboard,
 };
+use crate::domain::activity::{Activity, TransactionActivity};
 use crate::domain::asset_class::AssetClass;
 use crate::domain::capital_figure::Measured;
 use crate::domain::dashboard::Dashboard;
@@ -639,6 +641,9 @@ async fn the_activity_is_the_ten_latest_movements_but_price_updates() {
 
     let home = dashboard(&fakes, user).await;
     let activity = home.activity.iter().map(|activity| {
+        let Activity::Movement(activity) = activity else {
+            panic!("no transaction was recorded: {activity:?}");
+        };
         let amount = activity.amount().map(|amount| amount.amount().to_string());
         (activity.movement.occurred_at(), activity.investment, amount)
     });
@@ -653,6 +658,49 @@ async fn the_activity_is_the_ten_latest_movements_but_price_updates() {
             .iter()
             .all(|holding| holding.name == kept.name)
     );
+}
+
+#[tokio::test]
+async fn the_activity_holds_the_transactions_of_every_account_among_the_movements() {
+    let fakes = at_noon();
+    let user = UserId::generate();
+    let another = UserId::generate();
+    let others = open(&fakes, bank(another, 500)).await;
+    spend(&fakes, another, expense(others.id, 100, noon(0))).await;
+    let kept = open(&fakes, bank(user, 500)).await;
+    let closed = open(&fakes, bank(user, 0)).await;
+    let earned = spend(&fakes, user, income(closed.id, 700, noon(4))).await;
+    let spent = spend(&fakes, user, expense(closed.id, 700, noon(2))).await;
+    let latest = spend(&fakes, user, expense(kept.id, 250, noon(1))).await;
+    let archive = ArchiveAccountInput {
+        user,
+        id: closed.id,
+    };
+    fakes.archive_account().execute(archive).await.unwrap();
+    let coin = invest(&fakes, crypto(user)).await;
+    record(&fakes, user, coin.id, buy("1", "5", noon(3))).await;
+
+    let home = dashboard(&fakes, user).await;
+
+    let [last, second, bought, first] = home.activity.try_into().unwrap();
+    assert!(matches!(bought, Activity::Movement(bought) if bought.investment == coin.id));
+    for (shown, recorded, account) in [
+        (last, latest, &kept),
+        (second, spent, &closed),
+        (first, earned, &closed),
+    ] {
+        let details = recorded.transaction.details;
+        let expected = TransactionActivity {
+            id: recorded.transaction.id,
+            account: account.id,
+            account_name: account.name.clone(),
+            category: details.category,
+            amount: details.amount,
+            currency: account.currency,
+            occurred_at: details.occurred_at,
+        };
+        assert_eq!(shown, Activity::Transaction(expected));
+    }
 }
 
 #[tokio::test]

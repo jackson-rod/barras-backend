@@ -536,16 +536,21 @@ impl Default for Fakes {
         let accounts = Arc::<FakeAccountStore>::default();
         let categories = Arc::<FakeCategoryStore>::default();
         let transactions = FakeTransactionStore::over(accounts.clone(), categories.clone());
+        let transactions = Arc::new(transactions);
         let investments = Arc::<FakeInvestmentStore>::default();
         let snapshots = FakeSnapshotStore::over(accounts.clone(), investments.clone());
         let snapshots = Arc::new(snapshots);
-        let dashboard =
-            FakeDashboardStore::over(accounts.clone(), investments.clone(), snapshots.clone());
+        let dashboard = FakeDashboardStore::over(
+            accounts.clone(),
+            investments.clone(),
+            snapshots.clone(),
+            transactions.clone(),
+        );
         Self {
             clock: Arc::new(FixedClock::new(OffsetDateTime::UNIX_EPOCH)),
             accounts,
             categories,
-            transactions: Arc::new(transactions),
+            transactions,
             zones: Arc::default(),
             investments,
             catalog: Arc::default(),

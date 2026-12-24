@@ -8,7 +8,7 @@ use rust_decimal::Decimal;
 use time::Date;
 
 use crate::domain::account::Account;
-use crate::domain::activity::Activity;
+use crate::domain::activity::{self, Activity, MovementActivity, TransactionActivity};
 use crate::domain::amount::AmountError;
 use crate::domain::asset_class::AssetClass;
 use crate::domain::capital_figure::{self, CapitalFigure, ClassSum, DayCapital, UnconvertedSum};
@@ -66,8 +66,11 @@ pub struct StoredCapital {
     pub investments: Vec<PricedInvestment>,
     /// The snapshots of the baseline days, in any order.
     pub snapshots: Vec<DaySum>,
-    /// The latest activity, newest first.
-    pub activity: Vec<Activity>,
+    /// The newest movements but price updates, those of archived investments included: as many as
+    /// the latest activity shows, or all there are.
+    pub movements: Vec<MovementActivity>,
+    /// The newest transactions, those of archived accounts included: as many too.
+    pub transactions: Vec<TransactionActivity>,
 }
 
 /// The capital shown in one currency, with each holding's part of it.
@@ -88,6 +91,7 @@ pub struct Dashboard {
     pub blocks: Vec<CurrencyBlock>,
     pub classes: Vec<ClassCount>,
     pub holdings: Vec<Holding>,
+    /// The latest activity, newest first.
     pub activity: Vec<Activity>,
     /// Whom the rates are owed to, then whom the market prices that value a holding are, each once.
     pub sources: Vec<Attribution>,
@@ -132,7 +136,7 @@ impl Dashboard {
                 .collect::<Result<_, _>>()?,
             classes: dashboard_holding::count_by_class(&holdings),
             holdings,
-            activity: stored.activity,
+            activity: activity::latest(stored.movements, stored.transactions),
             sources,
         })
     }

@@ -168,67 +168,51 @@
         "type": "object"
       },
       "Activity": {
-        "description": "A movement of the person's latest activity, and the investment it belongs to.",
-        "properties": {
-          "amount": {
-            "description": "The money moved, 0 or more, as a decimal string with two places: of a `buy` or a `sell`,\nthe quantity at its unit price. `null` when that is 10^18 or more.",
-            "pattern": "^[0-9]{1,18}\\.[0-9]{2}$",
-            "type": [
-              "string",
-              "null"
+        "description": "One of the latest things the person did with their money, told apart by `item`: a `movement` of\nan investment, or a `transaction`, an income or an expense.",
+        "oneOf": [
+          {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/MovementActivity"
+              },
+              {
+                "properties": {
+                  "item": {
+                    "enum": [
+                      "movement"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "item"
+                ],
+                "type": "object"
+              }
             ]
           },
-          "class": {
-            "description": "The class of the investment: `crypto`, `stocks` or `bank`.",
-            "type": "string"
-          },
-          "currency": {
-            "description": "The currency of the investment, and so of `amount`.",
-            "pattern": "^[A-Z]{3}$",
-            "type": "string"
-          },
-          "id": {
-            "description": "The id of the movement.",
-            "format": "uuid",
-            "type": "string"
-          },
-          "investmentId": {
-            "description": "The id of its investment, which may be archived.",
-            "format": "uuid",
-            "type": "string"
-          },
-          "kind": {
-            "description": "`buy`, `sell`, `dividend`, `deposit`, `withdrawal` or `interest`.",
-            "type": "string"
-          },
-          "name": {
-            "description": "The name of the investment.",
-            "type": "string"
-          },
-          "occurredAt": {
-            "description": "When it happened, in UTC, to the millisecond.",
-            "format": "date-time",
-            "type": "string"
-          },
-          "quantity": {
-            "description": "How much was bought or sold, above zero. `null` for any other kind.",
-            "pattern": "^[0-9]{1,18}(\\.[0-9]{1,18})?$",
-            "type": [
-              "string",
-              "null"
+          {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TransactionActivity"
+              },
+              {
+                "properties": {
+                  "item": {
+                    "enum": [
+                      "transaction"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "item"
+                ],
+                "type": "object"
+              }
             ]
           }
-        },
-        "required": [
-          "id",
-          "investmentId",
-          "name",
-          "class",
-          "kind",
-          "occurredAt",
-          "currency"
-        ],
-        "type": "object"
+        ]
       },
       "AssertionResponse": {
         "description": "The W3C's `AuthenticatorAssertionResponseJSON`. Its `userHandle`, optional there, is required\nhere: sign-in finds the passkey by its credential and checks it against the user it names.",
@@ -711,7 +695,7 @@
         "description": "Everything Home shows of the signed-in person's capital, in every currency at once: the app\nshows the figures of the display currency, or those of COP when that one has none, and does no\narithmetic with money.",
         "properties": {
           "activity": {
-            "description": "The 10 latest movements, newest first, without the price updates. Those of an archived\ninvestment count.",
+            "description": "The 10 latest movements and transactions together, newest first, without the price updates.\nThose of an archived investment or account count.",
             "items": {
               "$ref": "#/components/schemas/Activity"
             },
@@ -2040,6 +2024,69 @@
           "id",
           "kind",
           "occurredAt"
+        ],
+        "type": "object"
+      },
+      "MovementActivity": {
+        "description": "A movement of the person's latest activity, and the investment it belongs to.",
+        "properties": {
+          "amount": {
+            "description": "The money moved, 0 or more, as a decimal string with two places: of a `buy` or a `sell`,\nthe quantity at its unit price. `null` when that is 10^18 or more.",
+            "pattern": "^[0-9]{1,18}\\.[0-9]{2}$",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "class": {
+            "description": "The class of the investment: `crypto`, `stocks` or `bank`.",
+            "type": "string"
+          },
+          "currency": {
+            "description": "The currency of the investment, and so of `amount`.",
+            "pattern": "^[A-Z]{3}$",
+            "type": "string"
+          },
+          "id": {
+            "description": "The id of the movement.",
+            "format": "uuid",
+            "type": "string"
+          },
+          "investmentId": {
+            "description": "The id of its investment, which may be archived.",
+            "format": "uuid",
+            "type": "string"
+          },
+          "kind": {
+            "description": "`buy`, `sell`, `dividend`, `deposit`, `withdrawal` or `interest`.",
+            "type": "string"
+          },
+          "name": {
+            "description": "The name of the investment.",
+            "type": "string"
+          },
+          "occurredAt": {
+            "description": "When it happened, in UTC, to the millisecond.",
+            "format": "date-time",
+            "type": "string"
+          },
+          "quantity": {
+            "description": "How much was bought or sold, above zero. `null` for any other kind.",
+            "pattern": "^[0-9]{1,18}(\\.[0-9]{1,18})?$",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "investmentId",
+          "name",
+          "class",
+          "kind",
+          "occurredAt",
+          "currency"
         ],
         "type": "object"
       },
@@ -3948,7 +3995,7 @@
             "description": "Everything Home shows of the signed-in person's capital, in every currency at once: the app\nshows the figures of the display currency, or those of COP when that one has none, and does no\narithmetic with money.",
             "properties": {
               "activity": {
-                "description": "The 10 latest movements, newest first, without the price updates. Those of an archived\ninvestment count.",
+                "description": "The 10 latest movements and transactions together, newest first, without the price updates.\nThose of an archived investment or account count.",
                 "items": {
                   "$ref": "#/components/schemas/Activity"
                 },
@@ -5862,6 +5909,59 @@
           "currency",
           "category",
           "occurredAt"
+        ],
+        "type": "object"
+      },
+      "TransactionActivity": {
+        "description": "An income or an expense of the person's latest activity, and the account it belongs to. Its note\nis not here: `GET /api/v1/transactions` gives it.",
+        "properties": {
+          "accountId": {
+            "description": "The id of its account, which may be archived.",
+            "format": "uuid",
+            "type": "string"
+          },
+          "accountName": {
+            "description": "The name of the account.",
+            "type": "string"
+          },
+          "amount": {
+            "description": "How much, above zero, as a decimal string with two places.",
+            "pattern": "^[0-9]{1,18}\\.[0-9]{2}$",
+            "type": "string"
+          },
+          "category": {
+            "$ref": "#/components/schemas/TransactionCategory",
+            "description": "Its category, which may be archived."
+          },
+          "currency": {
+            "description": "The currency of the account, and so of `amount`.",
+            "pattern": "^[A-Z]{3}$",
+            "type": "string"
+          },
+          "id": {
+            "description": "The id of the transaction.",
+            "format": "uuid",
+            "type": "string"
+          },
+          "kind": {
+            "description": "`income` or `expense`.",
+            "type": "string"
+          },
+          "occurredAt": {
+            "description": "When it happened, in UTC, to the millisecond.",
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "accountId",
+          "accountName",
+          "kind",
+          "category",
+          "occurredAt",
+          "currency",
+          "amount"
         ],
         "type": "object"
       },

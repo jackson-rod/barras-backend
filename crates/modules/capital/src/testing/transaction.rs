@@ -10,6 +10,7 @@ use time::{Date, OffsetDateTime, UtcOffset};
 
 use super::{AccountRow, FakeAccountStore, FakeCategoryStore, Outage, lock};
 use crate::domain::account::{Account, AccountId};
+use crate::domain::activity::{ACTIVITY_LIMIT, TransactionActivity};
 use crate::domain::cash_flow::{CategorySum, DaysInZone};
 use crate::domain::category_choice::{CategoryChoice, CategoryFilter};
 use crate::domain::errors::CapitalError;
@@ -72,6 +73,34 @@ impl FakeTransactionStore {
             categories,
             ..Self::default()
         }
+    }
+
+    /// The person's newest transactions, as Home reads them, each with its account's name, archived
+    /// or not.
+    pub(super) fn latest(&self, user: UserId) -> Vec<TransactionActivity> {
+        let rows = lock(&self.rows);
+        let accounts = lock(&self.accounts.rows);
+        let own = rows.iter().filter(|(owner, _)| *owner == user);
+        let mut latest: Vec<&Transaction> = own.map(|(_, kept)| kept).collect();
+        latest.sort_by_key(|kept| Reverse(TransactionKey::of(kept)));
+        let latest = latest.into_iter().take(ACTIVITY_LIMIT);
+        latest
+            .filter_map(|kept| {
+                let details = &kept.details;
+                let row = accounts
+                    .iter()
+                    .find(|row| row.account.id == details.account)?;
+                Some(TransactionActivity {
+                    id: kept.id,
+                    account: details.account,
+                    account_name: row.account.name.clone(),
+                    category: details.category,
+                    amount: details.amount,
+                    currency: kept.currency,
+                    occurred_at: details.occurred_at,
+                })
+            })
+            .collect()
     }
 
     /// Refuses an own category a transaction may not take.
