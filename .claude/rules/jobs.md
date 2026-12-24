@@ -1,8 +1,7 @@
 ---
 paths:
   - "crates/adapters/jobs/**"
-  - "apps/ingest/src/runner.rs"
-  - "apps/ingest/src/lib.rs"
+  - "apps/ingest/src/**"
 ---
 
 # The job runner

@@ -110,7 +110,7 @@ Reject on sight: a framework type in a module crate; a database row type in a us
 
 ## Data, money and errors
 
-- Messages never contain SQL, stack traces, tokens or another user's data. A 5xx answers with a generic message; the detail goes to the logs (ADR-0005).
+- An answer's `message` never contains SQL, stack traces, tokens or another user's data. A 5xx answers with a generic message; the detail goes to the logs (ADR-0005).
 
 - The `Display` of a module error never interpolates a source or a value the caller sent: a 4xx body carries it verbatim. A 5xx answers a generic message and logs the error with its chain of sources (ADR-0029).
 - Never swallow an error. Handle it, wrap it with its source, or return it (ADR-0006).
@@ -122,7 +122,7 @@ Reject on sight: a framework type in a module crate; a database row type in a us
 - Timestamps are `timestamptz` in UTC. The user's time zone applies only when presenting or grouping, such as a budget's month (ADR-0008).
 - Ids are UUID version 7 (ADR-0008).
 
-- Never log credentials, tokens or request bodies (ADR-0015). The request log records the method, the route template (or `unmatched`), the request id, the status and the duration, never a header, the query string or the body (ADR-0029).
+- Never log credentials, tokens or request bodies (ADR-0015). Nor an email address, or a person's name, phone number or device name (BAR-14 spec §3.3; BAR-96 spec §3.4; BAR-97 spec §3.5). The request log records the method, the route template (or `unmatched`), the request id, the status and the duration, never a header, the query string or the body (ADR-0029).
 
 - A panic message never formats a value the caller sent: every panic is logged with its payload, by the panic hook and, for a handler's, in the detail of `request failed` (ADR-0026, ADR-0029).
 

@@ -2,7 +2,7 @@
 paths:
   - "crates/modules/**"
   - "crates/kernel/**"
-  - "apps/*/src/lib.rs"
+  - "apps/*/src/*.rs"
 ---
 
 # Modules, ports and errors
@@ -34,3 +34,9 @@ The tree of a module crate is in [module anatomy](../../docs/standards/module-an
 - A module error that knows when a request may succeed again, as a limit on the rate does when its window ends, says so through `AppError::retry_after`; the HTTP adapter sends it as `Retry-After`, in whole seconds, rounded up and at least 1, so that a client that waits as told never comes back early (BAR-14 spec §3.9).
 - The code is public API: renaming it is a breaking change (ADR-0006).
 - The domain does not know HTTP. Only the `http` adapter maps `ErrorKind` to a status. A handler returns `ApiResult<T>`, and `?` turns any `AppError` into its answer (ADR-0006, ADR-0029).
+- A domain type owns its invariants: its constructor returns `Result` (spec §6.3), with an error of its own, such as `EmailAddressError`, that has no code and names the rule broken, never the input; the DTO's validation turns it into a field of `VALIDATION_FAILED` (ADR-0039).
+- An error message states what failed, never the value the caller sent, which may be a secret (`http.md`, Validation).
+
+## Tests in a source
+
+- Test code is inline under `#[cfg(test)]`, in a `tests.rs` file, or under a `tests/` folder in `src/` (`coverage.md`).

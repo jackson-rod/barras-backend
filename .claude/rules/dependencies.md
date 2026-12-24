@@ -4,11 +4,14 @@ paths:
   - "deny.toml"
   - ".config/hakari.toml"
   - "crates/workspace-hack/**"
+  - ".cargo/config.toml"
 ---
 
 # Crates and dependencies
 
 ## Dependency rule
+
+The table of what each crate may depend on, and what enforces it, is in [module anatomy](../../docs/standards/module-anatomy.md#dependency-rule): read it before adding a dependency.
 
 - In that table, the "May depend on" column is the design rule (ADR-0003). The "Enforced by" column names what a check enforces (ADR-0024, ADR-0026); review enforces the rest.
 - `just check-arch` runs two checks: `cargo deny check bans`, then `cargo xtask check-arch`, which reads `cargo metadata` and the manifests. Each failure names the rule it breaks.
@@ -37,8 +40,6 @@ paths:
   - `astral-tokio-tar`: `testcontainers` alone, which scopes the advisory `deny.toml` ignores (ADR-0030).
 - No crate, an adapter included, depends on `actix-web`, `rocket`, `warp`, `poem`, `salvo`, `tide`, `tokio-websockets`, `fastwebsockets`, `soketto`, `fred`, `diesel`, `sea-orm`, `tokio-postgres`, `ureq`, `surf`, `isahc` or `curl`: each would be a second way to do what one adapter owns. A `*` version requirement fails, a path dependency between our crates aside. cargo-deny reads every feature of every member, so a banned crate cannot hide behind an optional dependency (`deny.toml`; ADR-0024).
 - No crate turns on axum's `json`, `query` or `form` feature, nor its `default`, which turns on all three: they bring axum's own `Json`, `Query` and `Form` extractors, whose rejections are not envelopes and quote the caller's input (`[[bans.features]]` in `deny.toml`; ADR-0024, ADR-0029).
-
-The table of what each crate may depend on, and what enforces it, is in [module anatomy](../../docs/standards/module-anatomy.md#dependency-rule): read it before adding a dependency.
 
 ## Adding a crate or a dependency
 

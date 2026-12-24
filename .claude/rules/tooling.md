@@ -6,6 +6,10 @@ paths:
   - "tools/**"
   - ".config/**"
   - ".github/workflows/ci.yml"
+  - "compose.yaml"
+  - "clippy.toml"
+  - "rust-toolchain.toml"
+  - ".cargo/config.toml"
 ---
 
 # Commands and layout

@@ -56,7 +56,7 @@ It gains three short texts: a table of the everyday commands, a layout of the to
 
 ### 3.2 The index of areas
 
-One row per rules file: the area, the paths, the file. Above it, one instruction: before planning or changing an area, read its rules file unless it was already loaded; and whoever hands work to a subagent or a reviewer names the files that apply.
+One row per rules file: the area, the file, and when to read it. Above it, one instruction: before planning or changing an area, read its rules file unless it was already loaded; and whoever hands work to a subagent or a reviewer names the files that apply.
 
 ### 3.3 `.claude/rules/`, one file per area
 
@@ -80,7 +80,7 @@ ADR-0053 records the decision: a new rule goes in its area's file, and in `CLAUD
 
 ## 4. Where each rule goes
 
-Sections are those of today's file. Sizes are the text as first split, before the links of §3.4 and the rules that §3.1 keeps in `CLAUDE.md`. Four small groups went elsewhere in the move: how to write an ADR to `decisions.md`, which loads with `docs/adr/**`; the benchmarks and clippy's exemption for tests to `testing.md`; the workspace lints to `dependencies.md`.
+Sections are those of today's file. Sizes are the text as first split, before the links of §3.4 and the rules that §3.1 keeps in `CLAUDE.md`. Four small groups went elsewhere in the move: how to write an ADR to `decisions.md`, which loads with `docs/adr/**`; the benchmarks and clippy's exemption for tests to `testing.md`; the workspace lints to `dependencies.md`. The reviews widened several patterns to the files that need a rule outside its area's folders; the `paths` of each file are the final word.
 
 | File | Takes | Bytes | Loads with |
 | --- | --- | --- | --- |
@@ -112,7 +112,7 @@ Sections are those of today's file. Sizes are the text as first split, before th
 ## 5. Checks
 
 - **Nothing lost.** A throwaway script compares today's `CLAUDE.md` at `a38fa46` with the result: each non-blank line is in `CLAUDE.md` or in a rules file. The pull request lists every line that is not, with the standard that states it.
-- **Every pattern works.** Each one matches at least one tracked file.
+- **Every pattern works.** Each one matches at least one tracked file, and every source under `apps/` and `crates/` loads at least one rules file.
 - **It loads.** In a new session `CLAUDE.md` alone loads at the start; then one file read per area loads that area's rules.
 - **Tokens before and after,** measured as in §2, in the pull request. Expected: from 110,479 to about 52,000.
 - `just verify` is green. No check or test reads `CLAUDE.md`, so it proves only that nothing else broke.

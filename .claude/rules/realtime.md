@@ -2,6 +2,7 @@
 paths:
   - "crates/adapters/realtime/**"
   - "apps/api/src/realtime.rs"
+  - "**/tests/**/*realtime*.rs"
 ---
 
 # The realtime gateway

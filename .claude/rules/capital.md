@@ -7,6 +7,9 @@ paths:
   - "**/tests/**/*capital*.rs"
   - "**/tests/**/*dashboard*.rs"
   - "apps/api/examples/load_dashboard.rs"
+  - "**/src/capital.rs"
+  - "apps/api/src/{exchange_rates,instrument_catalog,market_prices}.rs"
+  - "**/tests/**/*snapshots*.rs"
 ---
 
 # Capital

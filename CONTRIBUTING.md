@@ -43,7 +43,7 @@ The full rules are in [CLAUDE.md](CLAUDE.md#git-and-pull-requests); the git hook
 
 ## The database
 
-The rules are in [data.md](.claude/rules/data.md) and [ADR-0030](docs/adr/0030-database-foundation.md); the [README](README.md#the-local-database) sets up the local database.
+The rules are in [data.md](.claude/rules/data.md), [CLAUDE.md](CLAUDE.md#data-money-and-errors) and [ADR-0030](docs/adr/0030-database-foundation.md); the [README](README.md#the-local-database) sets up the local database.
 
 - A new migration: `just db-migrate <name>`, with a snake_case name such as `create_users`, creates `migrations/<timestamp>_<name>.sql`. Write its SQL, naming the schema of every table (`barras.users`). `just db-deploy` applies it to the database of `.env`, and `just db-status` shows what is applied and what is pending.
 - Migrations are forward-only: fix a mistake with a new migration. Never edit one that has been merged: `barras-api migrate` refuses a database that ran it before the change. One you are still writing on your branch you may edit; `just db-reset` then rebuilds your local database, which ran the old text.

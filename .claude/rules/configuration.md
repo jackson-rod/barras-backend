@@ -4,6 +4,9 @@ paths:
   - ".env.example"
   - "crates/bootstrap/**"
   - "infra/staging/**"
+  - "**/src/{database_url,valkey_url}.rs"
+  - "**/src/smtp/url.rs"
+  - "apps/*/src/{cli,lib,notify,database_commands,retained_consents}.rs"
 ---
 
 # Configuration

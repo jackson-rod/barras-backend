@@ -5,6 +5,7 @@ paths:
   - "**/src/news.rs"
   - "**/el_espectador.rs"
   - "**/tests/**/*news*.rs"
+  - "apps/api/src/latest_headlines.rs"
 ---
 
 # News

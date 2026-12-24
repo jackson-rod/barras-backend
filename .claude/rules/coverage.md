@@ -2,6 +2,8 @@
 paths:
   - "crates/xtask/src/coverage/**"
   - "crates/xtask/src/coverage.rs"
+  - "**/tests.rs"
+  - "**/src/**/tests/**"
 ---
 
 # Coverage

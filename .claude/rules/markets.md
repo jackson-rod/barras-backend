@@ -7,6 +7,12 @@ paths:
   - "**/src/bitstamp/**"
   - "**/tests/**/*markets*.rs"
   - "**/tests/**/*trends*.rs"
+  - "**/src/markets.rs"
+  - "apps/ingest/src/market_feed/**"
+  - "apps/ingest/src/quote_publisher.rs"
+  - "apps/ingest/src/pruning.rs"
+  - "apps/api/src/{instrument_catalog,market_prices,latest_headlines}.rs"
+  - "**/tests/**/*{favorites,market_data,quotes_and_bars}*.rs"
 ---
 
 # Markets and trends

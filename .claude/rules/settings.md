@@ -6,7 +6,9 @@ paths:
   - "apps/ingest/src/device_tokens.rs"
   - "**/expo_push.rs"
   - "**/tests/**/*settings*.rs"
-  - "**/tests/**/*notif*.rs"
+  - "**/src/settings.rs"
+  - "**/tests/**/*device_tokens*.rs"
+  - "**/tests/**/*push*.rs"
 ---
 
 # Settings and push notifications

@@ -4,11 +4,14 @@ paths:
   - "**/src/identity/**"
   - "apps/api/src/identity.rs"
   - "apps/ingest/src/purge.rs"
-  - "apps/ingest/src/deletion_*.rs"
   - "crates/adapters/crypto/**"
-  - "apps/api/src/key_sets.rs"
   - "**/tests/**/*identity*.rs"
   - "**/tests/**/*purge*.rs"
+  - "apps/*/src/deletion_*.rs"
+  - "apps/api/src/{security_events,mail_queue,retained_consents}.rs"
+  - "crates/kernel/src/{auth,access,entitlements,person_name,phone_number}.rs"
+  - "**/key_sets.rs"
+  - "apps/api/src/key_sets/**"
 ---
 
 # Identity

@@ -59,7 +59,6 @@ paths:
 - A handler takes its body with `ValidatedJson<T>` and its query with `ValidatedQuery<T>`, never axum's `Json` or `Query`, whose rejections are not envelopes. Every crate that takes axum keeps `default-features = false`, and cargo-deny refuses axum's `json`, `query` and `form` features, so those extractors exist nowhere (ADR-0029; `deny.toml`).
 - A route that takes a validating extractor lists `VALIDATION_FAILED` among its codes and documents a 422 (ADR-0029; review).
 - Validate at the boundary. Inner layers trust their inputs (code standard).
-- A domain type owns its invariants: its constructor returns `Result` (spec §6.3), with an error of its own, such as `EmailAddressError`, that has no code and names the rule broken, never the input; the DTO's validation turns it into a field of `VALIDATION_FAILED` (ADR-0039).
 - A validation failure answers 422 `VALIDATION_FAILED` with `error.fields`, a map from each field's JSON path (`address.zip`, `tags[1]`) to messages. A module error of kind `Validation` answers 422 with its own code and no `error.fields` (ADR-0005, ADR-0029).
 - Every DTO, body and query alike, takes `#[serde(rename_all = "camelCase")]` and never renames a field one by one: garde 0.23 parses `#[garde(rename(…))]` but never applies it (ADR-0029).
 - A DTO holds no map keyed by caller data, such as a `HashMap<String, _>`: its keys would come back as field keys. A list of objects takes its place (ADR-0029).

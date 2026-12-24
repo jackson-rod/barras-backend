@@ -1,6 +1,9 @@
 ---
 paths:
   - "crates/adapters/providers/**"
+  - "apps/api/src/mail_queue.rs"
+  - "apps/api/src/mail_queue/**"
+  - "apps/ingest/src/deletion_mail.rs"
 ---
 
 # Outside systems

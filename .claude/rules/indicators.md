@@ -4,11 +4,10 @@ paths:
   - "**/src/indicators/**"
   - "**/src/indicators.rs"
   - "apps/ingest/src/rates.rs"
-  - "**/src/oecd.rs"
-  - "**/src/bank_rates.rs"
-  - "**/src/trm.rs"
-  - "**/src/usd_pairs.rs"
   - "**/tests/**/*indicators*.rs"
+  - "**/{oecd,bank_rates,trm,usd_pairs}.rs"
+  - "apps/api/src/exchange_rates.rs"
+  - "**/tests/**/*{rates,official_figures}*.rs"
 ---
 
 # Official figures, bank rates and exchange rates

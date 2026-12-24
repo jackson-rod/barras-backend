@@ -3,6 +3,11 @@ paths:
   - "crates/bootstrap/**"
   - "**/metrics.rs"
   - "crates/adapters/http/src/health/**"
+  - "apps/*/src/**"
+  - "crates/adapters/postgres/src/{pools,unavailable}.rs"
+  - "crates/adapters/redis/src/error.rs"
+  - "crates/adapters/http/src/{error,internal}.rs"
+  - "crates/adapters/http/src/middleware/**"
 ---
 
 # Logs, health and metrics

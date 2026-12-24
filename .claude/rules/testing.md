@@ -9,7 +9,7 @@ paths:
 
 # Tests
 
-## What this repository is
+## Benchmarks
 
 - Release builds use thin LTO and one codegen unit (`[profile.release]` in `Cargo.toml`). A hot path has a criterion benchmark, in its crate's `benches/`, which `cargo bench -p <crate> --bench <name>` runs and no check does: `trade_frames` of the providers adapter reads 1,000 of Bitstamp's trades (BAR-34 plan R13), and `trend_scores` of `barras-ingest` ranks 50 and 500 instruments, there since a module crate takes no criterion (BAR-38 plan R9).
 

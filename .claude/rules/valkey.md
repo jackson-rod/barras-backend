@@ -1,6 +1,7 @@
 ---
 paths:
   - "crates/adapters/redis/**"
+  - "apps/ingest/src/{quote,trend}_publisher.rs"
 ---
 
 # Valkey
@@ -15,3 +16,4 @@ paths:
 - `LatestValues`: each instrument's latest quote, kept as its tick, time included, at `barras:rt:quote:{symbol}` for a time to live (`set_quote`), 7 days for the ones `barras-ingest` keeps; `quotes` reads many in one `MGET` (ADR-0032; BAR-34 plan R11).
 - `RateLimiter`: fixed windows on Valkey's clock (`TIME`), each counted in one key, `barras:rl:{scope}:{key}:{window}`: right for one Valkey, while a cluster would refuse its script. A scope is 1 to 32 lower-case letters and underscores. A key is typed: `RateKey::peer`, an IPv6 address cut to its /64, an IPv4 address written as IPv6 counted as itself; `RateKey::digest`, a digest in lower-case hex (ADR-0032).
 - A `ValkeyError` is a sentence of a fixed set. Its source, `Cause`, says what lay behind it in the adapter's words and keeps the server's error code alone (`Cause::code()`), never the driver's or the server's text, which can quote a command's arguments (ADR-0032).
+- `barras-ingest`'s user of Valkey may use only the channels and keys that `infra/staging/secrets.sh` names: a new one goes there too (`staging.md`).
