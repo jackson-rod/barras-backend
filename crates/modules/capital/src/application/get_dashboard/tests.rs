@@ -8,8 +8,8 @@ use time::macros::{date, datetime};
 use time::{Date, Duration, OffsetDateTime};
 
 use crate::application::tests::{
-    assert_unavailable, balance, bank, buy, cash, cdt, coins, crypto, entered, expense, income,
-    invest, money, name, open, price_update, record, sell, spend,
+    assert_unavailable, balance, bank, buy, cash, cdt, coins, crypto, expense, income, invest,
+    money, name, open, price_update, record, sell, spend,
 };
 use crate::application::{
     ArchiveAccountInput, ArchiveInvestmentInput, CreateAccountInput, CreateInvestmentInput,
@@ -375,7 +375,7 @@ async fn a_day_without_a_snapshot_has_no_change() {
 fn bolivares(user: UserId, cents: i64) -> CreateAccountInput {
     CreateAccountInput {
         currency: VES,
-        balance: entered(cents),
+        balance: balance(cents),
         ..cash(user, 0)
     }
 }
@@ -777,7 +777,7 @@ async fn it_is_unavailable_when_a_total_passes_every_figure() {
     let user = UserId::generate();
     rate(&fakes, USD, 0, "99999999999999");
     let fortune = CreateAccountInput {
-        balance: entered(i64::MAX),
+        balance: balance(i64::MAX),
         ..cash(user, 0)
     };
     open(&fakes, fortune).await;

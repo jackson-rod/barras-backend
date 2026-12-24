@@ -79,6 +79,7 @@ pub fn capital_routes(use_cases: CapitalUseCases) -> ApiRouter {
             &[
                 ApiError::VALIDATION_FAILED,
                 E::INSTITUTION_NOT_ALLOWED,
+                E::BALANCE_NOT_ALLOWED,
                 E::ACCOUNT_NOT_FOUND,
                 E::BALANCE_OUT_OF_RANGE,
                 E::UNAVAILABLE,
@@ -361,7 +362,7 @@ async fn create_account(
         ),
         (
             status = 422,
-            description = "`VALIDATION_FAILED`: a field is missing or breaks its rule; `INSTITUTION_NOT_ALLOWED`: an institution for cash, or none for another kind",
+            description = "`VALIDATION_FAILED`: a field is missing or breaks its rule; `INSTITUTION_NOT_ALLOWED`: an institution for cash, or none for another kind; `BALANCE_NOT_ALLOWED`: a balance below 0 for an account that is no credit card",
             body = ErrorEnvelope,
         ),
         (

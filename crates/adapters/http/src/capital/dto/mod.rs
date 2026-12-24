@@ -28,7 +28,7 @@ mod transaction_details;
 mod transaction_page;
 
 use barras_capital::domain::amount::Amount;
-use barras_capital::domain::balance::EnteredBalance;
+use barras_capital::domain::balance::Balance;
 use barras_capital::domain::name::Name;
 use barras_kernel::{Institution, InstrumentId, Money};
 use time::OffsetDateTime;
@@ -76,14 +76,13 @@ fn instrument(refusals: &mut Refusals, id: Option<String>) -> Option<Option<Inst
     })
 }
 
-/// A balance written by hand: an amount in the wire form of money, 0 included, which `Refusals::amount`
-/// refuses, since an income or an expense is above zero. It carries no sign, as the document's
-/// pattern says: the wire form takes one, and reads `-0` as 0.
-fn balance(refusals: &mut Refusals, amount: &str) -> Option<EnteredBalance> {
-    let balance = Some(amount)
-        .filter(|amount| !amount.starts_with('-'))
-        .and_then(|amount| Money::parse_amount(amount).ok())
-        .and_then(|amount| EnteredBalance::new(amount).ok());
+/// A balance written by hand: an amount in the wire form of money, 0 and those below it included,
+/// which `Refusals::amount` refuses, since an income or an expense is above zero. Its sign is judged
+/// against the account's kind, by a create here and by an update in the module.
+fn balance(refusals: &mut Refusals, amount: &str) -> Option<Balance> {
+    let balance = Money::parse_amount(amount)
+        .ok()
+        .and_then(|amount| Balance::new(amount).ok());
     refusals.read("balance", balance.ok_or(()), IS_NOT_VALID)
 }
 

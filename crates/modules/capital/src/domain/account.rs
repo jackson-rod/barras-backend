@@ -5,7 +5,7 @@ use rust_decimal::Decimal;
 use time::OffsetDateTime;
 
 use crate::domain::account_kind::AccountKind;
-use crate::domain::balance::{Balance, EnteredBalance};
+use crate::domain::balance::Balance;
 use crate::domain::errors::CapitalError;
 use crate::domain::name::Name;
 
@@ -33,8 +33,8 @@ pub struct Account {
     pub updated_at: OffsetDateTime,
 }
 
-/// An account to create. Its institution fits its kind: the boundary checks it, as a field of
-/// the request.
+/// An account to create. Its institution and its balance fit its kind: the boundary checks them, as
+/// fields of the request.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NewAccount {
     pub id: AccountId,
@@ -42,7 +42,7 @@ pub struct NewAccount {
     pub kind: AccountKind,
     pub institution: Option<Institution>,
     pub currency: Currency,
-    pub balance: EnteredBalance,
+    pub balance: Balance,
 }
 
 impl NewAccount {
@@ -54,7 +54,7 @@ impl NewAccount {
             kind: self.kind,
             institution: self.institution,
             currency: self.currency,
-            balance: self.balance.into(),
+            balance: self.balance,
             opening_balance: None,
             created_at: at,
             updated_at: at,
@@ -69,19 +69,26 @@ pub struct AccountChange {
     pub institution: Option<Institution>,
     /// `None` leaves the balance as it is, so that a phone which has not read the latest
     /// transactions never undoes them.
-    pub balance: Option<EnteredBalance>,
+    pub balance: Option<Balance>,
 }
 
 impl Account {
-    /// The account after `change` at `at`. The institution is judged against the stored kind,
-    /// which the request does not carry, so this is where an update learns that it does not fit
-    /// (BAR-23 plan R1). A balance corrected by hand moves the opening one by the difference, so
-    /// that it and the transactions still add up to the balance (ADR-0055).
+    /// The account after `change` at `at`. The institution and the balance are judged against the
+    /// stored kind, which the request does not carry, so this is where an update learns that one
+    /// does not fit (BAR-23 plan R1; BAR-114 plan R9). A balance
+    /// corrected by hand moves the opening one by the difference, so that it and the transactions
+    /// still add up to the balance (ADR-0055).
     pub fn changed(self, change: AccountChange, at: OffsetDateTime) -> Result<Self, CapitalError> {
         if !self.kind.fits(change.institution) {
             return Err(CapitalError::InstitutionNotAllowed);
         }
-        let balance = change.balance.map_or(self.balance, Balance::from);
+        if change
+            .balance
+            .is_some_and(|written| !self.kind.takes(written))
+        {
+            return Err(CapitalError::BalanceNotAllowed);
+        }
+        let balance = change.balance.unwrap_or(self.balance);
         let opening_balance = self
             .opening_balance
             .map(|opening| opening.moved(self.balance, balance))
@@ -127,10 +134,6 @@ mod tests {
         Balance::new(Decimal::new(cents, 2)).unwrap()
     }
 
-    fn entered(cents: i64) -> EnteredBalance {
-        EnteredBalance::new(Decimal::new(cents, 2)).unwrap()
-    }
-
     /// A bank account whose transactions took it from `opening` to `now`.
     fn moved(opening: Balance, now: Balance) -> Account {
         Account {
@@ -147,7 +150,7 @@ mod tests {
             kind,
             institution,
             currency: Currency::COP,
-            balance: entered(1_000),
+            balance: balance(1_000),
         }
         .open(CREATED)
     }
@@ -156,7 +159,7 @@ mod tests {
         AccountChange {
             name: Name::parse("Nómina").unwrap(),
             institution,
-            balance: Some(entered(250)),
+            balance: Some(balance(250)),
         }
     }
 
@@ -169,7 +172,7 @@ mod tests {
             kind: AccountKind::Cash,
             institution: None,
             currency: Currency::USD,
-            balance: entered(5),
+            balance: balance(5),
         }
         .open(CREATED);
         assert_eq!(account.id, id);
@@ -244,6 +247,33 @@ mod tests {
             refused.unwrap_err().code(),
             CapitalError::BALANCE_OUT_OF_RANGE
         );
+    }
+
+    #[test]
+    fn a_debt_written_by_hand_is_taken_by_a_card_alone_and_moves_its_opening_balance() {
+        let debt = AccountChange {
+            balance: Some(balance(-1)),
+            ..change(Some(Institution::Nu))
+        };
+        for kind in [
+            AccountKind::Bank,
+            AccountKind::Exchange,
+            AccountKind::Broker,
+        ] {
+            let refused = opened(kind, Some(Institution::Nu)).changed(debt.clone(), CREATED);
+            assert_eq!(
+                refused.unwrap_err().code(),
+                CapitalError::BALANCE_NOT_ALLOWED,
+                "{kind:?}"
+            );
+        }
+        let card = Account {
+            kind: AccountKind::CreditCard,
+            ..moved(balance(-1_000), balance(-3_000))
+        };
+        let corrected = card.changed(debt, CREATED).unwrap();
+        assert_eq!(corrected.balance, balance(-1));
+        assert_eq!(corrected.opening_balance, Some(balance(1_999)));
     }
 
     #[test]

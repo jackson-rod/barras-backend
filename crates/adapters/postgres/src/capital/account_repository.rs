@@ -119,8 +119,8 @@ impl AccountStore for CapitalAccountRepository {
     ) -> Result<Account, CapitalError> {
         let mut transaction = self.pool.begin().await.map_err(database)?;
         let account = locked_account(&mut transaction, user, id).await?;
-        // An institution the stored kind does not take, or a correction past the bounds, is refused
-        // here, and the dropped transaction has written nothing.
+        // An institution or a balance the stored kind does not take, or a correction past the
+        // bounds, is refused here, and the dropped transaction has written nothing.
         let stored = store_account(&mut transaction, user, account.changed(change, at)?).await?;
         transaction.commit().await.map_err(database)?;
         Ok(stored)
@@ -312,6 +312,7 @@ mod tests {
             account(AccountKind::Exchange, Some(Institution::Binance)),
             account(AccountKind::Broker, Some(Institution::Trii)),
             account(AccountKind::Cash, None),
+            account(AccountKind::CreditCard, Some(Institution::Nu)),
         ];
         for account in accounts {
             let row = AccountRow::from(account.clone());

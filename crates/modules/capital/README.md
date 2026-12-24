@@ -1,12 +1,13 @@
 # capital
 
 The module `barras-capital`: what a person holds (BAR-22 spec §3.4; BAR-23 plan). Today, their
-accounts: a bank, an exchange, a broker or cash, each with a name, an institution unless it is
+accounts: a bank, an exchange, a broker, cash or a credit card, each with a name, an institution unless it is
 cash, a currency and a balance. An account is archived, never deleted, once its balance is 0.
 
 It holds their income and expenses, the transactions, each of an account and in a category, one
 everyone has or one of the person's own (BAR-43 spec §3.2 to §3.5; BAR-44 plan). An account's balance
-follows them and may fall below 0; the person may also correct it by hand (ADR-0055). A month of
+follows them and may fall below 0; the person may also correct it by hand (ADR-0055). A credit card is
+an account whose balance below 0 is what is owed on it (BAR-114 plan R9). A month of
 them is added up in every currency with a rate.
 
 It also holds their investments and the movements of each, from which an investment's figures come
@@ -21,7 +22,7 @@ force, Home and the list of investments show it at the market's price: `valuedBy
 ## Routes
 
 The HTTP adapter serves them, as the BAR-22 spec §3.18 and the BAR-43 spec §3.14 list them, with `INSTITUTION_NOT_ALLOWED`
-on an account's update (BAR-23 plan R1), and `HOLDING_OUT_OF_RANGE` and `MOVEMENT_LIMIT_REACHED` on
+and `BALANCE_NOT_ALLOWED` on an account's update (BAR-23 plan R1; BAR-114 plan R9), and `HOLDING_OUT_OF_RANGE` and `MOVEMENT_LIMIT_REACHED` on
 the movements (BAR-24 plan R1, R3); `openapi.json` holds their bodies and answers. Each handler
 calls one use case, with the user of the accepted token. Every route is signed in: it names a
 permission of the kernel's catalog, `capital:read` to read and `capital:write` to write, and sits
@@ -34,7 +35,7 @@ some months need one.
 | --- | --- | --- | --- |
 | `GET /api/v1/accounts` | `capital:read` | `ListAccounts` | `CAPITAL_UNAVAILABLE`, `PERMISSION_DENIED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED` |
 | `POST /api/v1/accounts` | `capital:write` | `CreateAccount` | `ACCOUNT_LIMIT_REACHED`, `CAPITAL_UNAVAILABLE`, `PERMISSION_DENIED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED`, `VALIDATION_FAILED` |
-| `PUT /api/v1/accounts/{id}` | `capital:write` | `UpdateAccount` | `ACCOUNT_NOT_FOUND`, `BALANCE_OUT_OF_RANGE`, `CAPITAL_UNAVAILABLE`, `INSTITUTION_NOT_ALLOWED`, `PERMISSION_DENIED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED`, `VALIDATION_FAILED` |
+| `PUT /api/v1/accounts/{id}` | `capital:write` | `UpdateAccount` | `ACCOUNT_NOT_FOUND`, `BALANCE_NOT_ALLOWED`, `BALANCE_OUT_OF_RANGE`, `CAPITAL_UNAVAILABLE`, `INSTITUTION_NOT_ALLOWED`, `PERMISSION_DENIED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED`, `VALIDATION_FAILED` |
 | `POST /api/v1/accounts/{id}/archive` | `capital:write` | `ArchiveAccount` | `ACCOUNT_NOT_EMPTY`, `ACCOUNT_NOT_FOUND`, `CAPITAL_UNAVAILABLE`, `PERMISSION_DENIED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED` |
 | `GET /api/v1/categories` | `capital:read` | `ListCategories` | `CAPITAL_UNAVAILABLE`, `PERMISSION_DENIED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED` |
 | `POST /api/v1/categories` | `capital:write` | `CreateCategory` | `CAPITAL_UNAVAILABLE`, `CATEGORY_LIMIT_REACHED`, `CATEGORY_NAME_TAKEN`, `PERMISSION_DENIED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED`, `VALIDATION_FAILED` |
@@ -55,9 +56,10 @@ some months need one.
 | `GET /api/v1/dashboard` | `capital:read` | `GetDashboard` | `CAPITAL_UNAVAILABLE`, `PERMISSION_DENIED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED` |
 
 A create carries its kind, so the boundary judges the institution against it with
-`AccountKind::fits`, and a wrong pair is the field `institution` of `VALIDATION_FAILED`. An update
-carries no kind: only the stored account knows it, so the store judges the institution with the
-same function and answers `INSTITUTION_NOT_ALLOWED`. An update's `balance` may be `null`, or left
+`AccountKind::fits`, and the balance with `AccountKind::takes`: a wrong pair is the field
+`institution` or `balance` of `VALIDATION_FAILED`. An update carries no kind: only the stored account
+knows it, so the store judges both with the same functions and answers `INSTITUTION_NOT_ALLOWED` or
+`BALANCE_NOT_ALLOWED`. An update's `balance` may be `null`, or left
 out, which leaves it as it is.
 
 A transaction names its category by `code`, one everyone has, or by `id`, one the person made: both
@@ -101,7 +103,7 @@ once and hands the time to the store.
   its kind and its currency never change. A balance corrected by hand moves the opening one by the
   difference, or answers `BALANCE_OUT_OF_RANGE` past a bound; `None` leaves it. Another person's account, an archived one or none
   answers `ACCOUNT_NOT_FOUND`; an institution that does not fit the stored kind,
-  `INSTITUTION_NOT_ALLOWED`.
+  `INSTITUTION_NOT_ALLOWED`; a balance below 0 for any kind but a credit card, `BALANCE_NOT_ALLOWED`.
 - `ArchiveAccount`: archives an active account of the person's whose balance is 0, which leaves the
   list and no longer counts against the limit. A balance other than 0 answers `ACCOUNT_NOT_EMPTY`;
   another person's account, an archived one or none, `ACCOUNT_NOT_FOUND`.
@@ -248,17 +250,18 @@ instruments a test lists and delists; the `Outage` of each; and
   `None` until its first transaction, and the times it was created and last changed.
   `NewAccount::open` makes one at a time; `Account::changed` applies an `AccountChange`, the name,
   the institution and the balance; `Account::posted`, what its transactions add or take.
-- `AccountKind`, a catalog of the kernel's `FixedCode` (ADR-0042): `bank`, `exchange`, `broker` and
-  `cash`, held to its codes by the kernel's `assert_catalog`. `fits` is the rule of the
-  institution: `cash` takes none, every other kind one of the kernel's `Institution`, whatever its
-  group.
+- `AccountKind`, a catalog of the kernel's `FixedCode` (ADR-0042): `bank`, `exchange`, `broker`,
+  `cash` and `credit_card`, held to its codes by the kernel's `assert_catalog`. `fits` is the rule of
+  the institution: `cash` takes none, every other kind one of the kernel's `Institution`, whatever
+  its group. `takes` is the rule of a balance written by hand: 0 or more, or either sign for
+  `credit_card`.
 - `Name`, an account's or an investment's: 1 to 64 characters after trimming, by the kernel's
   `written_name`, the rule of `PersonName` at another length (BAR-23 plan R3). Its `Debug` shows
   `******`.
 - `Balance`: an amount between -10^18 and 10^18, neither included, by the rule of the kernel's
   `Money`: at most 2 decimal places and 18 integer digits, so it fits `numeric(20,2)`, kept at two
-  places. Its currency is the account's, which never changes. Its `Debug` shows `******`, as
-  settings' income does. `EnteredBalance`, what a person writes by hand, is one of 0 or more.
+  places. Its currency is the account's, which never changes. Below 0 it is
+  what the account owes. Its `Debug` shows `******`, as settings' income does.
 - `Transaction`: its id, `TransactionId`, its currency, its account's, and its `TransactionDetails`:
   the account, an `Amount`, the category, when it happened and a `Note`, if any, of 1 to 200
   characters by the rule of `Name`, its `Debug` hidden. Its kind is its category's.
@@ -372,8 +375,8 @@ instruments a test lists and delists; the `Outage` of each; and
 
 `CapitalError`, in `src/domain/errors.rs`:
 
-- the accounts': `ACCOUNT_NOT_FOUND`, `ACCOUNT_LIMIT_REACHED`, `ACCOUNT_NOT_EMPTY` and
-  `INSTITUTION_NOT_ALLOWED`;
+- the accounts': `ACCOUNT_NOT_FOUND`, `ACCOUNT_LIMIT_REACHED`, `ACCOUNT_NOT_EMPTY`,
+  `INSTITUTION_NOT_ALLOWED` and `BALANCE_NOT_ALLOWED`;
 - the categories': `CATEGORY_NOT_FOUND`, `CATEGORY_LIMIT_REACHED` and `CATEGORY_NAME_TAKEN`;
 - the transactions': `TRANSACTION_NOT_FOUND`, `TRANSACTION_LIMIT_REACHED`,
   `TRANSACTION_DATE_NOT_VALID` and

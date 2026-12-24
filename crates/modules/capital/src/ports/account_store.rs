@@ -27,7 +27,7 @@ pub trait AccountStore: Send + Sync {
     ) -> Result<Account, CapitalError>;
 
     /// Reads the person's active account, applies the change with `Account::changed`, which
-    /// judges the institution against the stored kind, and answers the account.
+    /// judges the institution and the balance against the stored kind, and answers the account.
     async fn update(
         &self,
         user: UserId,

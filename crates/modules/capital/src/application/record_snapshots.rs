@@ -69,7 +69,7 @@ mod tests {
     };
     use crate::application::{ArchiveAccountInput, ArchiveInvestmentInput, CreateAccountInput};
     use crate::domain::asset_class::AssetClass;
-    use crate::domain::balance::{Balance, EnteredBalance};
+    use crate::domain::balance::Balance;
     use crate::domain::movement_kind::MovementKind;
     use crate::domain::valuation::InstrumentClose;
     use crate::ports::SnapshotBatch;
@@ -96,7 +96,7 @@ mod tests {
     /// A bank account holding the most a balance can: two of them fit no amount.
     fn fortune(user: UserId) -> CreateAccountInput {
         CreateAccountInput {
-            balance: EnteredBalance::new("999999999999999999.99".parse().unwrap()).unwrap(),
+            balance: Balance::new("999999999999999999.99".parse().unwrap()).unwrap(),
             ..bank(user, 0)
         }
     }

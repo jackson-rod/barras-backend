@@ -65,7 +65,7 @@ pub(crate) mod tests {
     use crate::domain::account_kind::AccountKind;
     use crate::domain::amount::{Amount, Value};
     use crate::domain::asset_class::AssetClass;
-    use crate::domain::balance::{Balance, EnteredBalance};
+    use crate::domain::balance::Balance;
     use crate::domain::category::{Category, CategoryId};
     use crate::domain::category_choice::{CategoryChoice, DefaultCategory};
     use crate::domain::errors::CapitalError;
@@ -83,10 +83,6 @@ pub(crate) mod tests {
         Balance::new(Decimal::new(cents, 2)).unwrap()
     }
 
-    pub(crate) fn entered(cents: i64) -> EnteredBalance {
-        EnteredBalance::new(Decimal::new(cents, 2)).unwrap()
-    }
-
     pub(crate) fn name(text: &str) -> Name {
         Name::parse(text).unwrap()
     }
@@ -99,7 +95,7 @@ pub(crate) mod tests {
             kind: AccountKind::Bank,
             institution: Some(Institution::Bancolombia),
             currency: Currency::COP,
-            balance: entered(cents),
+            balance: balance(cents),
         }
     }
 
@@ -111,7 +107,7 @@ pub(crate) mod tests {
             kind: AccountKind::Cash,
             institution: None,
             currency: Currency::USD,
-            balance: entered(cents),
+            balance: balance(cents),
         }
     }
 

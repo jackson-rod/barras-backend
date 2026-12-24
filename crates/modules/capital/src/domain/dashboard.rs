@@ -159,7 +159,7 @@ mod tests {
     use time::macros::date;
 
     use super::*;
-    use crate::application::tests::{entered, name};
+    use crate::application::tests::{balance, name};
     use crate::domain::account::{AccountId, NewAccount};
     use crate::domain::account_kind::AccountKind;
     use crate::domain::exchange_rate::tests::pesos;
@@ -194,7 +194,7 @@ mod tests {
             kind: AccountKind::Cash,
             institution: None,
             currency: Currency::COP,
-            balance: entered(1_000),
+            balance: balance(1_000),
         };
         let stored = StoredCapital {
             accounts: vec![account.open(OffsetDateTime::UNIX_EPOCH)],

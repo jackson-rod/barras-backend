@@ -8,7 +8,7 @@ use barras_capital::application::{
 use barras_capital::domain::account_kind::AccountKind;
 use barras_capital::domain::amount::Amount;
 use barras_capital::domain::asset_class::AssetClass;
-use barras_capital::domain::balance::EnteredBalance;
+use barras_capital::domain::balance::Balance;
 use barras_capital::domain::category_choice::{CategoryChoice, DefaultCategory};
 use barras_capital::domain::movement::{MovementFigures, NewMovement};
 use barras_capital::domain::movement_kind::MovementKind;
@@ -26,8 +26,8 @@ fn name() -> Name {
     Name::parse("Billetera").unwrap()
 }
 
-fn zero() -> EnteredBalance {
-    EnteredBalance::new(Money::parse_amount("0").unwrap()).unwrap()
+fn zero() -> Balance {
+    Balance::new(Money::parse_amount("0").unwrap()).unwrap()
 }
 
 #[track_caller]

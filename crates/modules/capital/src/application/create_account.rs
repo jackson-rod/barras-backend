@@ -6,13 +6,13 @@ use barras_kernel::{Clock, Currency, Institution, UserId};
 
 use crate::domain::account::{Account, AccountId, NewAccount};
 use crate::domain::account_kind::AccountKind;
-use crate::domain::balance::EnteredBalance;
+use crate::domain::balance::Balance;
 use crate::domain::errors::CapitalError;
 use crate::domain::name::Name;
 use crate::ports::AccountStore;
 
-/// The account to create. Its institution fits its kind, and its currency is one a person may
-/// pick: the boundary checks both, as fields of the request.
+/// The account to create. Its institution and its balance fit its kind, and its currency is one a
+/// person may pick: the boundary checks them, as fields of the request.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CreateAccountInput {
     pub user: UserId,
@@ -20,7 +20,7 @@ pub struct CreateAccountInput {
     pub kind: AccountKind,
     pub institution: Option<Institution>,
     pub currency: Currency,
-    pub balance: EnteredBalance,
+    pub balance: Balance,
 }
 
 /// Creates an account under a new id, unless the person holds `ACCOUNT_LIMIT` active accounts
@@ -74,7 +74,7 @@ mod tests {
         );
         assert_eq!(
             (account.currency, account.balance),
-            (input.currency, input.balance.into())
+            (input.currency, input.balance)
         );
         assert_eq!((account.created_at, account.updated_at), (at, at));
         let listed = fakes.list_accounts().execute(user).await.unwrap();

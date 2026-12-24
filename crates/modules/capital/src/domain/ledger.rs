@@ -130,7 +130,7 @@ mod tests {
     use crate::domain::account::NewAccount;
     use crate::domain::account_kind::AccountKind;
     use crate::domain::amount::Amount;
-    use crate::domain::balance::{Balance, EnteredBalance};
+    use crate::domain::balance::Balance;
     use crate::domain::category_choice::{CategoryChoice, DefaultCategory};
     use crate::domain::name::Name;
     use crate::domain::transaction_kind::TransactionKind::{Expense, Income};
@@ -150,7 +150,7 @@ mod tests {
             kind: AccountKind::Cash,
             institution: None,
             currency: Currency::COP,
-            balance: EnteredBalance::new(Decimal::ZERO).unwrap(),
+            balance: Balance::new(Decimal::ZERO).unwrap(),
         }
         .open(AT);
         Account {

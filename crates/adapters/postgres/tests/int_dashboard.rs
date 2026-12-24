@@ -16,7 +16,7 @@ use barras_capital::domain::account_kind::AccountKind;
 use barras_capital::domain::activity::{ACTIVITY_LIMIT, TransactionActivity};
 use barras_capital::domain::amount::Amount;
 use barras_capital::domain::asset_class::AssetClass;
-use barras_capital::domain::balance::EnteredBalance;
+use barras_capital::domain::balance::Balance;
 use barras_capital::domain::category::{CategoryId, NewCategory};
 use barras_capital::domain::category_choice::{CategoryChoice, DefaultCategory};
 use barras_capital::domain::dashboard::{DayAmount, DaySum, StoredCapital};
@@ -95,7 +95,7 @@ impl Stored {
             kind: AccountKind::Bank,
             institution: Some(Institution::Nu),
             currency: Currency::COP,
-            balance: EnteredBalance::new(Decimal::new(balance, 2)).unwrap(),
+            balance: Balance::new(Decimal::new(balance, 2)).unwrap(),
         };
         self.accounts.create(user, new, noon(TODAY)).await.unwrap()
     }
@@ -589,7 +589,7 @@ async fn a_read_dropped_wherever_it_waits_leaves_its_connection_fit_for_a_write(
         let change = AccountChange {
             name: account.name.clone(),
             institution: account.institution,
-            balance: Some(EnteredBalance::new(Decimal::from(waits)).unwrap()),
+            balance: Some(Balance::new(Decimal::from(waits)).unwrap()),
         };
         let written = accounts
             .update(person, account.id, change, noon(TODAY))

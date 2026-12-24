@@ -1,5 +1,4 @@
-//! `Balance`: the money an account holds, and `EnteredBalance`, what a person writes it to be
-//! (BAR-22 spec §3.4; BAR-43 spec §3.3).
+//! `Balance`: the money an account holds (BAR-22 spec §3.4; BAR-43 spec §3.3).
 
 use std::fmt;
 
@@ -8,15 +7,11 @@ use rust_decimal::Decimal;
 use thiserror::Error;
 
 /// An account's balance: an amount between -10^18 and 10^18, neither included, at two places,
-/// sized by `Money`'s rule as the column `numeric(20,2)`. It falls below 0 through the account's
-/// transactions alone (ADR-0055). Its currency is the account's, kept beside it, since a change of
-/// the balance never changes the currency.
+/// sized by `Money`'s rule as the column `numeric(20,2)`. Below 0 it is what the account owes
+/// (ADR-0055); `AccountKind::takes` says of which kind a person may write one by hand. Its currency
+/// is the account's, kept beside it, since a change of the balance never changes the currency.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Balance(Decimal);
-
-/// A balance as a person writes it by hand: 0 or more.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct EnteredBalance(Balance);
 
 /// A person's money is personal data, as settings' income is: a log or a panic that formats an
 /// account, or a use case's input, shows the balance hidden.
@@ -31,8 +26,6 @@ impl fmt::Debug for Balance {
 pub enum BalanceError {
     #[error("a balance has at most 18 integer digits and 2 decimal places")]
     NotAnAmount,
-    #[error("a balance written by hand is 0 or more")]
-    Negative,
 }
 
 impl Balance {
@@ -63,44 +56,9 @@ impl Balance {
     }
 }
 
-impl EnteredBalance {
-    /// Keeps the amount by the rule of `Balance::new`; one below 0 is refused too.
-    pub fn new(amount: Decimal) -> Result<Self, BalanceError> {
-        let balance = Balance::new(amount)?;
-        // `checked_amount` turns a zero's minus sign away, so only an amount below 0 is left.
-        if balance.0.is_sign_negative() {
-            return Err(BalanceError::Negative);
-        }
-        Ok(Self(balance))
-    }
-}
-
-impl From<EnteredBalance> for Balance {
-    fn from(entered: EnteredBalance) -> Self {
-        entered.0
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_balance_written_by_hand_is_0_or_more() {
-        for cents in [0, 1] {
-            let amount = Decimal::new(cents, 2);
-            let entered = EnteredBalance::new(amount).unwrap();
-            assert_eq!(Balance::from(entered).amount(), amount);
-        }
-        assert_eq!(
-            EnteredBalance::new(Decimal::new(-1, 2)),
-            Err(BalanceError::Negative)
-        );
-        assert_eq!(
-            EnteredBalance::new(Decimal::new(1, 3)),
-            Err(BalanceError::NotAnAmount)
-        );
-    }
 
     #[test]
     fn a_balance_moves_by_a_difference_up_to_its_bounds() {
