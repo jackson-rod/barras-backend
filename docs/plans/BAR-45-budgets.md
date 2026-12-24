@@ -28,13 +28,28 @@ A person sets a limit for the month or the week, on one expense category or on a
 | `DELETE /api/v1/budgets/{id}` | `budgets:write` | `NoData` | `BUDGET_NOT_FOUND` |
 
 - `Budgets` holds `month` and `week`, each `{ first, last }`, the budgets oldest first, and the `sources` of the rates.
-- `Budget` holds `id`, `category` (`{ code }`, `{ id }` or `null`), `period` (`month` or `week`), `limit`, `currency` and `progress`. A write answers it with its progress, computed as the list does.
+- `Budget` holds `id`, `category` (`{ code, id }`, one of the two `null`, or `null`), `period` (`month` or `week`), `limit`, `currency` and `progress`. A write answers it with its progress, computed as the list does.
+- `BudgetStart` holds `monthlyLimit`, `{ limit, currency }` or `null`, and `categories`, each as a budget's, or `null`.
 - `POST` takes `category`, `period`, `limit` and `currency`; `PUT` takes `limit` and `currency`.
 - Every route may answer 503 `BUDGETS_UNAVAILABLE`.
 
 ## The table
 
 `barras.budgets`: `id`, `user_id`, `category_code` or `category_id` or neither, `period`, `amount` over 0, `currency`, `created_at`, `updated_at`. `user_id` references `barras.users`, and `(category_id, user_id)` the person's category, both cascading, each with an index led by it. `barras-ingest` gets no right on it.
+
+## Where the build departs from the spec
+
+What the spec and this plan left open, or said otherwise, as built:
+
+- **`Figure`, the sum of money, moved to the kernel** from capital, since both modules add figures up and a module depends on no other.
+- **Budgets declares no `PersonZone`.** The spec's §3.5 said each module does; capital's `GetSpending` reads the zone and gives each period its days (R2). And the spending is two reads, not one query (R3). The spec's §3.5 and §3.6 now say both.
+- **A `category` left out of a `POST`** means the same as `null`: all expenses.
+- **A category in an answer** has the shape a transaction's has, `{ code, id }` with the other `null`.
+- **`progress` is also `null`** when one of its numbers is past what a figure holds, such as the percent of a limit of 0.01 against a very large sum.
+- **A write reads what was spent, and the category, before it writes,** so that an outage leaves no budget behind an error.
+- **A create of a person deleted meanwhile** answers `BUDGETS_UNAVAILABLE`, its cause in the log.
+- **`monthlyLimit` is `null` when it comes to nothing,** as with an own plan that spends 0 %, since a limit is over 0. It is in the income's currency.
+- **The demo user's budgets** are written only while they have none.
 
 ## Tasks
 

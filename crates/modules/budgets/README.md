@@ -72,3 +72,6 @@ It owns `barras.budgets`, in `crates/adapters/postgres/src/budgets/`, and reads 
 index with `NULLS NOT DISTINCT` holds one budget per category and period. A create holds the person
 first, `FOR KEY SHARE`, so that it never meets the purge in a circle (R7). A budget goes with its
 person, and with its category, which only the deletion of the person deletes.
+
+`seeds/20261224230000_demo_budgets.sql` gives the demo user four: for the month, all expenses,
+groceries and the category they made; for the week, dining.

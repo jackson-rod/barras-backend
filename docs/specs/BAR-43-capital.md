@@ -88,7 +88,7 @@ Out of scope:
 - A month is a calendar month in the **person's time zone**. An expense at 23:30 in Bogotá on the last day of the month counts in that month.
 - `user_settings` gains `time_zone`, an IANA name, `America/Bogota` until the app says otherwise. The app sends the phone's, without asking (the owner's answer on the time zone).
 - **Postgres judges the name** (**Call**; BAR-96 spec §3.9 left it open): the adapter looks it up in `pg_timezone_names` and groups with `AT TIME ZONE`. No crate is added, and the check and the grouping cannot disagree. Tried on the Postgres of `compose.yaml` (18.7): the lookup takes about 4 ms, only when the zone is saved, and 04:30 UTC on 1 January reads as 23:30 in December. A name it does not hold answers 422 `VALIDATION_FAILED`. `CET`, `EET`, `MET` and `WET` are among them: `AT TIME ZONE` would read them as abbreviations, with no summer time, and a test fails if an image ever holds such a zone.
-- Capital and budgets read the zone through a port each declares, `PersonZone`, bridged to settings.
+- Capital reads the zone through a port it declares, `PersonZone`, bridged to settings. Budgets reads none: capital gives it the periods with their days (BAR-45 plan R2).
 - A new zone regroups past months too: a transaction near midnight may change month. Transactions keep their instant, so nothing is lost.
 - The month's two ends become instants first, and the query compares `occurred_at` with them, so it reads a range of the index.
 - `GET /api/v1/months?month=2026-12` answers one month's income, expenses and what is left, and the expenses by category, in every offered currency that has a rate, as Home does. The month is in the query, since a path takes ids alone (`PathIds`). Each amount converts at the rate in force on its Bogotá day, the day every rate is of (BAR-22 spec §3.6), even when the person's zone is another. A currency without a rate is listed apart, as `unconverted` (BAR-22 spec §3.8).
@@ -103,16 +103,16 @@ Out of scope:
 - The limit and the currency may be edited; the category and the period may not. A new limit applies to the current period at once.
 - **Progress** is computed on read and never stored: `spent`, `remaining`, which is negative past the limit, and `percent`, with 2 decimals. The app chooses its colours from `percent`.
 - Only the current month or week has progress, and the answer gives its first and last day. A past one against today's limit would tell the person something that was never true.
-- An expense in another currency converts at the rate of its day. One without a rate is left out of `spent` and listed in `unconverted`.
+- An expense in another currency converts at the rate of its day. One without a rate is left out of `spent` and listed in `unconverted`. When the budget's own currency lacks a rate its period needs, `progress` is `null` (BAR-45 plan R4).
 - A budget on one of the person's own categories is checked through budgets' port `ExpenseCategories`, bridged to capital; one that is archived, an income's or not theirs answers `CATEGORY_NOT_FOUND`.
-- Budgets reads no table of capital's. It declares `Spending`, bridged to a use case of capital that answers the expenses by category of the current month and the current week in every offered currency at once, in one query plus the rates. So budgets in several currencies need one call.
+- Budgets reads no table of capital's. It declares `Spending`, bridged to a use case of capital that answers the expenses by category of the current month and the current week in every offered currency at once, each period with the query of the month, and the rates once: one query for both would round the sums at the edges of the week in other places than the month does (BAR-45 plan R3). So budgets in several currencies need one call.
 
 ### 3.7 Where a first budget starts (BAR-45)
 
 - `GET /api/v1/budgets/start` answers what onboarding already knows: the monthly spending limit, net income times the plan's spending percentage, and the categories of the fixed expenses the person marked. It reads settings through a port, `DeclaredProfile`.
 - The categories come **without an amount**: onboarding asked for the total of the fixed expenses, not for each one, and Barras does not invent the split.
 - The server creates no budget from it. The app fills the form and the person saves, as the owner decided for accounts (BAR-22 spec §9 Q7).
-- It is arithmetic on the person's own answers, not a suggestion about what to buy or sell (ADR-0022). What onboarding lacks is `null`.
+- It is arithmetic on the person's own answers, not a suggestion about what to buy or sell (ADR-0022). What onboarding lacks is `null`, and so is a limit that comes to nothing.
 
 ### 3.8 Home
 
@@ -161,7 +161,7 @@ Not verified: what each bank gives today. The published guides disagree, and no 
 
 ### 3.13 The order of the work
 
-BAR-44, BAR-114, BAR-45, BAR-49, BAR-98, BAR-99, BAR-101. BAR-114 goes before the budgets, so that a transfer or the payment of a card never counts as spending in one. BAR-98 may run earlier, as soon as the samples exist. BAR-101 waits for BAR-100, which needs the app.
+BAR-44, BAR-114, BAR-45, BAR-116, BAR-49, BAR-98, BAR-99, BAR-101. BAR-114 goes before the budgets, so that a transfer or the payment of a card never counts as spending in one. BAR-116 comes right after them: the same money is never recorded twice when the signal is lost. BAR-98 may run earlier, as soon as the samples exist. BAR-101 waits for BAR-100, which needs the app.
 
 ### 3.14 The routes
 

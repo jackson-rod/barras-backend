@@ -81,6 +81,8 @@ Repository tags: BE backend, FE frontend, DOC docs, DS design, OWN the owner.
 | 101 | C-11 | Capital | BE+FE | Wallet payments into expense drafts |
 | 114 | C-12 | Capital | BE+FE | Transfers, credit cards and buys that move an account: its backend before C-03 |
 | 115 | C-13 | Capital | BE+FE | Repeat an expense or an income every month: after the first version |
+| 116 | C-14 | Capital | BE+FE | Never record the same money twice when the signal is lost: right after C-03, before C-07 |
+| 117 | C-15 | Capital | BE | Limit all the investments a person makes, the archived ones included |
 | 50 | G-01 | Goals | DOC | Goals spec |
 | 51 | G-02 | Goals | BE | Goals: create, contribute from an account, progress and time, close, achieved |
 | 52 | G-03 | Goals | FE | Metas screens |
