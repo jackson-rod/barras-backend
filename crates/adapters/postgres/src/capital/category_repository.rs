@@ -1,8 +1,9 @@
 //! The categories a person made, in `barras.categories` (BAR-43 spec §3.4, §3.15). Every
 //! statement names the person's id beside the category's, so that no person reaches another's,
-//! and every time it writes is the one the use case's clock gave. Whether a name is taken is the
-//! unique index's to say, on a create and on a rename alike, so that two writes at once cannot
-//! both take it.
+//! and every time it writes is the one the use case's clock gave. A create and a rename each hold
+//! the person's lock, so that two writes at once cannot both take a name. Whether one is taken they
+//! ask in a way that the unique index has nothing to refuse, since Postgres writes a refusal to its
+//! own log with the name in it; the index stays as the last guard.
 
 use async_trait::async_trait;
 use barras_capital::domain::category::{Category, CategoryId, NewCategory};
@@ -91,6 +92,8 @@ impl CategoryStore for CapitalCategoryRepository {
             "INSERT INTO barras.categories \
                  (id, user_id, kind, name, archived_at, created_at, updated_at) \
              VALUES ($1, $2, $3, $4, $5, $6, $7) \
+             ON CONFLICT (user_id, kind, lower(name COLLATE pg_catalog.pg_unicode_fast)) \
+                 WHERE archived_at IS NULL DO NOTHING \
              RETURNING id, kind, name, archived_at, created_at, updated_at",
             row.id,
             user.as_uuid(),
@@ -100,16 +103,15 @@ impl CategoryStore for CapitalCategoryRepository {
             row.created_at,
             row.updated_at,
         )
-        .fetch_one(&mut *transaction)
+        .fetch_optional(&mut *transaction)
         .await
-        .map_err(refused_name)?;
+        .map_err(refused_name)?
+        .ok_or(CapitalError::CategoryNameTaken)?;
         transaction.commit().await.map_err(database)?;
         // The row as stored, so that the answer is what the next list reads.
         Category::try_from(stored)
     }
 
-    // One statement, which decides on nothing it reads: the update finds the row active or finds
-    // none, and the index refuses a name that is taken.
     async fn rename(
         &self,
         user: UserId,
@@ -117,6 +119,34 @@ impl CategoryStore for CapitalCategoryRepository {
         name: Name,
         at: OffsetDateTime,
     ) -> Result<Category, CapitalError> {
+        let mut transaction = self.pool.begin().await.map_err(database)?;
+        lock_person(&mut transaction, Namespace::Categories, user)
+            .await
+            .map_err(database)?;
+        // By the expression of the unique index. A category that is not an active one of the
+        // person's finds nothing here, and nothing to update below.
+        let taken = sqlx::query_scalar!(
+            r#"SELECT EXISTS (
+                   SELECT 1
+                   FROM barras.categories renamed
+                   JOIN barras.categories other
+                       ON other.user_id = renamed.user_id AND other.kind = renamed.kind
+                   WHERE renamed.id = $1 AND renamed.user_id = $2
+                     AND renamed.archived_at IS NULL
+                     AND other.id <> renamed.id AND other.archived_at IS NULL
+                     AND lower(other.name COLLATE pg_catalog.pg_unicode_fast)
+                         = lower($3::text COLLATE pg_catalog.pg_unicode_fast)
+               ) AS "taken!""#,
+            id.as_uuid(),
+            user.as_uuid(),
+            name.as_str(),
+        )
+        .fetch_one(&mut *transaction)
+        .await
+        .map_err(database)?;
+        if taken {
+            return Err(CapitalError::CategoryNameTaken);
+        }
         let renamed = sqlx::query_as!(
             CategoryRow,
             "UPDATE barras.categories SET name = $3, updated_at = $4 \
@@ -127,10 +157,12 @@ impl CategoryStore for CapitalCategoryRepository {
             name.as_str(),
             at,
         )
-        .fetch_optional(&self.pool)
+        .fetch_optional(&mut *transaction)
         .await
         .map_err(refused_name)?;
-        Category::try_from(renamed.ok_or(CapitalError::CategoryNotFound)?)
+        let renamed = renamed.ok_or(CapitalError::CategoryNotFound)?;
+        transaction.commit().await.map_err(database)?;
+        Category::try_from(renamed)
     }
 
     // The update locks the row itself: it waits for a transaction that holds the category
@@ -159,7 +191,7 @@ impl CategoryStore for CapitalCategoryRepository {
 }
 
 /// A name another active category of the kind has is the one refusal of a write that is not an
-/// outage.
+/// outage. Both writes ask first, so only one that skips the person's lock brings it here.
 fn refused_name(error: sqlx::Error) -> CapitalError {
     let constraint = error
         .as_database_error()

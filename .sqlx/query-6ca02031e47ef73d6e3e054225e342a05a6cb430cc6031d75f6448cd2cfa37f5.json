@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "INSERT INTO barras.categories (id, user_id, kind, name, archived_at, created_at, updated_at) VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id, kind, name, archived_at, created_at, updated_at",
+  "query": "INSERT INTO barras.categories (id, user_id, kind, name, archived_at, created_at, updated_at) VALUES ($1, $2, $3, $4, $5, $6, $7) ON CONFLICT (user_id, kind, lower(name COLLATE pg_catalog.pg_unicode_fast)) WHERE archived_at IS NULL DO NOTHING RETURNING id, kind, name, archived_at, created_at, updated_at",
   "describe": {
     "columns": [
       {
@@ -90,5 +90,5 @@
       false
     ]
   },
-  "hash": "bd49361124135f9eec65305177fc0ced943fa70d4cdd9876f66f32b403c2259e"
+  "hash": "6ca02031e47ef73d6e3e054225e342a05a6cb430cc6031d75f6448cd2cfa37f5"
 }

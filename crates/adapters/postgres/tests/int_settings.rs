@@ -589,7 +589,17 @@ async fn a_name_postgres_does_not_hold_is_refused_and_changes_nothing() {
         .await
         .unwrap();
 
-    for name in ["Mars/Olympus", "america/bogota", "GMT+99"] {
+    // The last four are abbreviations too, which `AT TIME ZONE` reads as an offset with no summer
+    // time; the image of `compose.yaml` holds no zone of those names.
+    for name in [
+        "Mars/Olympus",
+        "america/bogota",
+        "GMT+99",
+        "CET",
+        "EET",
+        "MET",
+        "WET",
+    ] {
         for user in [fresh, existing] {
             let refused = settings.set_time_zone(user, Some(zone(name)), at(1)).await;
             assert_eq!(refused.unwrap_err().code(), "TIME_ZONE_UNKNOWN", "{name}");
@@ -616,6 +626,24 @@ async fn every_name_postgres_holds_is_in_the_shape_of_the_type_the_default_inclu
         assert!(TimeZone::parse(name).is_ok(), "{name}");
     }
     assert!(names.iter().any(|name| name == TimeZone::DEFAULT.as_str()));
+}
+
+// `AT TIME ZONE` takes a name for an abbreviation first, whose offset never changes: a zone with a
+// summer time and such a name would count a month from the wrong midnight. An image that brings one
+// back fails here, and the save has to refuse it.
+#[tokio::test]
+async fn no_zone_postgres_holds_is_also_an_abbreviation_but_the_two_that_never_change() {
+    let stored = Stored::start().await;
+
+    let both: Vec<String> = sqlx::query_scalar(
+        "SELECT z.name FROM pg_timezone_names z \
+         WHERE lower(z.name) IN (SELECT lower(abbrev) FROM pg_timezone_abbrevs) ORDER BY z.name",
+    )
+    .fetch_all(&mut stored.connect().await)
+    .await
+    .unwrap();
+
+    assert_eq!(both, ["GMT", "UTC"]);
 }
 
 #[tokio::test]

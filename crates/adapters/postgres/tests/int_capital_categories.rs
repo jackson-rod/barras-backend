@@ -73,6 +73,16 @@ impl Stored {
         .unwrap();
     }
 
+    /// What Postgres has logged so far.
+    fn log(&self) -> String {
+        let logs = std::process::Command::new("docker")
+            .args(["logs", self.container.id()])
+            .output()
+            .unwrap();
+        assert!(logs.status.success());
+        String::from_utf8([logs.stdout, logs.stderr].concat()).unwrap()
+    }
+
     /// Writes a category of `user`, skipping the repository; answers the SQLSTATE and the
     /// constraint of its refusal, or `None` when it passed.
     async fn insert(&self, user: UserId, kind: &str, name: &str) -> Option<(String, String)> {
@@ -346,7 +356,31 @@ async fn ten_creates_at_once_from_29_categories_leave_the_person_with_30() {
     assert_eq!(stored.list(user).await.len(), 30);
 }
 
-// A create holds the person's lock and a rename does not, so the index alone keeps them apart.
+// Postgres writes a refusal of the unique index to its own log, and with it, in the DETAIL, the name.
+// The last write skips the repository, to show that the log read here is the one it reaches.
+#[tokio::test]
+async fn a_name_that_is_taken_never_reaches_the_log_of_postgres() {
+    let stored = Stored::start().await;
+    let user = stored.user(1).await;
+    let renamed = stored.add(user, Expense, "Otra", 0).await;
+    stored.add(user, Expense, "Mascotas", 1).await;
+
+    let created = stored.create(user, Expense, "Mascotas").await;
+    let taken = name("Mascotas");
+    let rename = stored.categories.rename(user, renamed.id, taken, at(2));
+    let rename = rename.await;
+
+    assert_eq!(created, Some("CATEGORY_NAME_TAKEN"));
+    assert_eq!(code(&rename), Some("CATEGORY_NAME_TAKEN"));
+    let log = stored.log();
+    assert!(!log.contains("categories_active_name_key"), "{log}");
+    assert!(!log.to_lowercase().contains("mascotas"), "{log}");
+    stored.insert(user, "expense", "Mascotas").await.unwrap();
+    assert!(stored.log().contains("mascotas"));
+}
+
+// A rename holds the person's lock as a create does, so that the second of them sees the first's
+// name, and the index has nothing to refuse.
 #[tokio::test]
 async fn a_create_and_a_rename_to_one_name_at_once_leave_one_holder() {
     let stored = Stored::start().await;
@@ -362,6 +396,8 @@ async fn a_create_and_a_rename_to_one_name_at_once_leave_one_holder() {
     let mut codes = [code(&create), code(&rename)];
     codes.sort_unstable();
     assert_eq!(codes, [None, Some("CATEGORY_NAME_TAKEN")]);
+    let log = stored.log();
+    assert!(!log.contains("categories_active_name_key"), "{log}");
 }
 
 // A transaction that takes a category will hold its row `FOR SHARE` until it is recorded: the
