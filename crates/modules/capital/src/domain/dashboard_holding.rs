@@ -67,7 +67,7 @@ pub struct Holding {
     pub currency: Currency,
     pub value: Figure,
     /// When the quote that gives its value is of. `None` when its value is what the person
-    /// entered: always for an account, whose balance they write.
+    /// entered: always for an account, whose balance comes from what they record.
     pub quote_at: Option<OffsetDateTime>,
     /// `None` for an account: its money is its value.
     pub quantity: Option<HeldQuantity>,

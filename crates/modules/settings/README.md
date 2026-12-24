@@ -71,7 +71,8 @@ which read the live sessions at that time.
 - `CompleteOnboarding`: finishes onboarding at the time of the kernel's `Clock`; before step 1,
   `ONBOARDING_NAME_REQUIRED`; a second finish answers the time of the first.
 - `GetSettings`: the display currency, the language, Home's period, the time zone, the tours seen,
-  the switches of the notifications and the progress; `Settings::new_person()` for a person who has saved none.
+  the switches of the notifications and the progress; `Settings::new_person()` for a person who has
+  saved none. `barras-api` hands its time zone to capital, which counts the person's months in it.
 - `SetDisplayCurrency`, `SetLanguage` and `SetHomePeriod`: set or clear the setting, and answer
   the settings.
 - `SetTimeZone`: sets or clears the time zone, and answers the settings. A name Postgres does not
@@ -137,7 +138,8 @@ which read the live sessions at that time.
 The fakes of the five, in memory and each able to fail, are in `src/testing.rs`, behind the
 `testing` feature: `FakeStore`, the two stores on one row per person, which moves the progress
 with `advance` and `complete` as the adapter does and keeps the times its writes were given,
-which `times` answers, and knows every time zone but `UNKNOWN_TIME_ZONE`; `FakeAccountDetails`; `FakeDeviceTokens`, whose `kept` answers a session's
+which `times` answers, and knows every time zone but `UNKNOWN_TIME_ZONE`; `FakeAccountDetails`;
+`FakeDeviceTokens`, whose `kept` answers a session's
 token and `forgotten` the tokens of each `forget_tokens` call; `FakePushSender`, which answers
 each message's `Delivery` as a test told it for the token, `Taken` otherwise, and whose `sends`
 answers the messages of each send; and `Fakes`, which builds the use cases on them and on a

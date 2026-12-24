@@ -21,6 +21,14 @@ A person records an income or an expense, and the account's balance, the month a
 - **R11. A category in the database** is `category_code` or `category_id`, exactly one. The kind of an own category must be the transaction's; the store reads it in the same step. Archiving a category locks its row, so no transaction takes one while it is being archived.
 - **R12. Another person's account or category cannot be stored:** `barras.accounts` and `barras.categories` gain `UNIQUE (id, user_id)`, and the references are composite.
 
+## Where the build departs from the spec
+
+- **`transactions` has no key to `users`**, though the spec's §3.15 gives one to each `user_id`. Its keys are the pairs `(account_id, user_id)` and `(category_id, user_id)`, which hold the account and the category to the same person, and a person's transactions go by the cascade through their accounts. A key to `users` would make an insert lock the person's row after the account's; the purge locks the person first, so each could wait for the other.
+
+## Known deadlock
+
+An edit or a delete of a transaction locks the transaction, then its accounts. The purge of the same person reaches the accounts first, then the transactions. When the two meet, each can wait for the other: Postgres aborts one of them, whole. An aborted write answers `CAPITAL_UNAVAILABLE` and changes nothing; an aborted purge deletes nothing, and the job's next run deletes the person. The balances are right either way.
+
 ## Contract
 
 The routes of the spec's §3.14 for transactions, categories and months, and:

@@ -127,19 +127,19 @@ Store events, handled idempotently. Columns are defined in this module's spec.
 
 ## capital
 
-The [BAR-22 spec](../specs/BAR-22-home.md) §3.20 settles these tables, but `categories`, `transactions` and `receipts`, which wait for the Capital stage. Each list of fixed codes is a CHECK on its column ([ADR-0042](../adr/0042-fixed-codes-for-the-lists-a-person-picks-from.md)); every amount is in its own currency ([ADR-0043](../adr/0043-valuation-conversion-and-rounding-of-money.md)). No table holds banks, exchanges or classes: their codes are the kernel's and capital's. Every row goes with its user.
+The [BAR-22 spec](../specs/BAR-22-home.md) §3.20 settles these tables, but `categories` and `transactions`, which the [BAR-43 spec](../specs/BAR-43-capital.md) §3.15 settles, and `receipts`, which waits for its ticket. Each list of fixed codes is a CHECK on its column ([ADR-0042](../adr/0042-fixed-codes-for-the-lists-a-person-picks-from.md)); every amount is in its own currency ([ADR-0043](../adr/0043-valuation-conversion-and-rounding-of-money.md)). No table holds banks, exchanges or classes: their codes are the kernel's and capital's. Every row goes with its user.
 
 ### accounts
 
-Where a person holds money: its name, its kind (`bank`, `exchange`, `broker` or `cash`), its institution, empty for `cash` alone, its currency, fixed, and its balance, which the person sets, of 0 or more and below 10^18. Archived when its balance is 0, and then read by no route. An index on `user_id`, of every row, the archived ones included, serves the cascade that deletes a person (BAR-112 plan S14).
+Where a person holds money: its name, its kind (`bank`, `exchange`, `broker` or `cash`), its institution, empty for `cash` alone, its currency, fixed, its balance and its opening balance, each between -10^18 and 10^18, neither included. The balance is the opening balance plus the income less the expenses of the account, written with each of them, so it may be below 0; the person may also correct it by hand, to 0 or more, which moves the opening balance by the difference. The opening balance is empty until the first transaction: until then the balance is it ([ADR-0054](../adr/0054-a-balance-kept-with-its-transactions.md)). `id` and `user_id` are unique together, for the key of `transactions`. Archived when its balance is 0, and then read by no route. An index on `user_id`, of every row, the archived ones included, serves the cascade that deletes a person (BAR-112 plan S14).
 
 ### categories
 
-Categories for income, expenses and budgets. Columns are defined in this module's spec.
+The categories a person made, beside those everyone has, which are codes of the kernel and of capital with no table: the kind, `income` or `expense`, fixed; the name, of 1 to 64 characters; when it was archived, empty while it is active; and the times it was made and changed. Never deleted, since its transactions keep it. `categories_active_name_key`, unique on the person, the kind and the lower-case name while active, lets an archived one free its name. `id` and `user_id` are unique together, for the key of `transactions`. An index on `(user_id, created_at, id)` serves the list and the cascade that deletes a person.
 
 ### transactions
 
-Income and expense records. Columns are defined in this module's spec.
+A person's income and expenses: the person, the account, the kind, `income` or `expense`, an amount over 0 in the currency of its account, a category, `category_code` or `category_id`, exactly one, when it happened, a note of 1 to 200 characters, if any, and the times it was made and changed. A CHECK holds a code to the catalog of its kind; that an own category is of the kind too is the repository's to hold. The keys to the account and to the own category carry the person, so no row is in another person's, and both cascade. There is no key to `users`: a person's transactions go with their accounts, since a key of its own would make an insert lock the person after the account, the other way round than the purge. An index on `(user_id, occurred_at DESC, id DESC)` serves the list, the month and Home ([BAR-44 plan](../plans/BAR-44-income-and-expenses.md) R10 to R12).
 
 ### investments
 
@@ -151,7 +151,7 @@ The dated events of an investment: a buy, a sale, a price update, a dividend, a 
 
 ### capital_snapshots
 
-A person's capital at the end of a Bogotá day: one row per class and currency they held, with the sum in that currency, written the next night by the job `capital_snapshots`. The balances of the accounts count in `bank`, a linked investment counts at its instrument's close of that day, its stored value without one ([ADR-0049](../adr/0049-an-investment-valued-at-its-market-price.md)), what is archived counts nowhere, and a class held and worth nothing has a row of 0. A person's day is written once and never changed; one with a sum of 10^18 or more has no row that day. Kept; a missed day is never rebuilt.
+A person's capital at the end of a Bogotá day: one row per class and currency they held, with the sum in that currency, written the next night by the job `capital_snapshots`. The balances of the accounts count in `bank`, a linked investment counts at its instrument's close of that day, its stored value without one ([ADR-0049](../adr/0049-an-investment-valued-at-its-market-price.md)), what is archived counts nowhere, and a class held and worth nothing has a row of 0. A person's day is written once and never changed; one with a sum of 10^18 or more, or of -10^18 or less, has no row that day. A sum is below 0 when the accounts owe more than the class holds. Kept; a missed day is never rebuilt.
 
 ### receipts
 
@@ -275,6 +275,6 @@ Every column but `finished_at` and `error_code` is `NOT NULL`. The index `ingest
 
 ## Reference data and seeds
 
-Seeds are local development data, such as the demo user: SQL files in `seeds/` that `just db-seed` and `just db-reset` apply to the local database alone, and that never reach production ([ADR-0030](../adr/0030-database-foundation.md)). They hold the demo user, with their settings, their accounts and their investments, and, for each of the 35 days before the one they run on, a rate of USD, EUR and VES and the demo user's capital snapshot. They hold 12 invented headlines too, dated back from the run, some tagged with instruments; and, for 12 of the listed cryptos, an invented quote, the last 24 closed hourly bars and the trends they give, shown for a day after the run ([BAR-38 plan](../plans/BAR-38-trends.md) R12), written only while no quote, bar or trend is kept.
+Seeds are local development data, such as the demo user: SQL files in `seeds/` that `just db-seed` and `just db-reset` apply to the local database alone, and that never reach production ([ADR-0030](../adr/0030-database-foundation.md)). They hold the demo user, with their settings, their accounts, their investments, a category of their own and their income and expenses of the month they run in and of the one before, and, for each of the 35 days before the one they run on, a rate of USD, EUR and VES and the demo user's capital snapshot. They hold 12 invented headlines too, dated back from the run, some tagged with instruments; and, for 12 of the listed cryptos, an invented quote, the last 24 closed hourly bars and the trends they give, shown for a day after the run ([BAR-38 plan](../plans/BAR-38-trends.md) R12), written only while no quote, bar or trend is kept.
 
 Reference data that every environment needs never goes in a seed: it comes in a migration or from its module's code. That is the role `trader` and the permission catalog; the plans; the currency list; the institutions a person picks from, in the kernel's code alone; and the catalog of instruments with their aliases, Bitstamp's cryptos and the COLCAP's shares ([ADR-0051](../adr/0051-bitstamp-for-crypto.md)).
