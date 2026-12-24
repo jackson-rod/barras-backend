@@ -122,7 +122,7 @@ Reject on sight: a framework type in a module crate; a database row type in a us
 - Timestamps are `timestamptz` in UTC. The user's time zone applies only when presenting or grouping, such as a budget's month (ADR-0008).
 - Ids are UUID version 7 (ADR-0008).
 
-- Never log credentials, tokens or request bodies (ADR-0015). Nor an email address, or a person's name, phone number or device name (BAR-14 spec §3.3; BAR-96 spec §3.4; BAR-97 spec §3.5). The request log records the method, the route template (or `unmatched`), the request id, the status and the duration, never a header, the query string or the body (ADR-0029).
+- Never log credentials, tokens or request bodies (ADR-0015). Nor an email address, or a person's name, phone number or device name (BAR-96 spec §3.4; `identity.md`, `providers.md`). The request log records the method, the route template (or `unmatched`), the request id, the status and the duration, never a header, the query string or the body (ADR-0029).
 
 - A panic message never formats a value the caller sent: every panic is logged with its payload, by the panic hook and, for a handler's, in the detail of `request failed` (ADR-0026, ADR-0029).
 

@@ -74,6 +74,7 @@ Dockerfile              the images of barras-api and barras-ingest, the targets 
 sqlx.toml               sqlx-cli's name for the history table, public._sqlx_migrations
 .env.example            every variable the binaries read, with a value for a developer machine
 .cargo/config.toml      the `cargo xtask` alias; SQLX_OFFLINE=true for every cargo command
+.claude/rules/          the rules of each area, loaded by path (ADR-0053)
 .claude/skills/         the agent skills ub-mode and pr, each with its licence and credits
 .config/
   hakari.toml           how cargo-hakari generates crates/workspace-hack

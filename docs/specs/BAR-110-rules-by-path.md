@@ -8,7 +8,7 @@ Ticket: BAR-110 (F-25), <https://trello.com/c/EYIBlGbN>. Changes docs alone: no 
 
 ## 1. Intent
 
-An agent session loads `CLAUDE.md` whole when it starts, again after each compaction, and again in most subagents. The file was 27,450 bytes on 2026-11-15 and is 169,792 today, in 294 blocks of rules. After this ticket a session starts with what every change needs, and gets an area's rules when it works in that area. No rule changes and none is lost.
+An agent session loads `CLAUDE.md` whole when it starts, again after each compaction, and again in most subagents. The file was 27,450 bytes on 2026-11-15 and is 169,792 today, in 294 blocks of rules. After this ticket a session starts with what every change needs, and gets an area's rules when it works in that area. No rule is lost and none is weakened. The move adds a few lines: pointers from one area to another, and one sentence in `CLAUDE.md` that gathers the personal data no log may hold.
 
 ## 2. What was measured (2026-12-23)
 
@@ -35,14 +35,14 @@ So the file costs about 66,000 tokens, 60% of the start. The rest is the tool's 
 
 The last two rows are why the index also names each rules file (§3.2).
 
-**What a whole ticket would load.** Applying the split of §4 to the files of merged pull requests, if one session touched them all:
+**What a whole ticket would load.** Applying the final `paths` to the files of merged pull requests, if one session touched them all, `CLAUDE.md` included:
 
 | Ticket | Bytes of rules, of 169,792 today |
 | --- | --- |
-| BAR-113, the testkit alone | 24,935 |
-| BAR-37 | 109,903 |
-| BAR-39 | 113,635 |
-| BAR-38 | 122,650 |
+| BAR-113, the testkit alone | 30,601 |
+| BAR-37 | 121,746 |
+| BAR-39 | 125,450 |
+| BAR-38 | 140,328 |
 
 A ticket that crosses every layer still meets most rules, a few at a time. The gain is in every start, every compaction and every subagent with a narrow task.
 
