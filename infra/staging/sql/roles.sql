@@ -12,8 +12,8 @@
 --                  barras.headlines, barras.headline_instruments, barras.trends,
 --                  barras.trend_history, barras.indicator_observations and
 --                  barras.bank_rates, which barras_ingest alone writes; and barras_ingest reads
---                  none of barras.refresh_tokens, barras.passkeys, barras.favorites and
---                  barras.categories, nor writes them
+--                  none of barras.refresh_tokens, barras.passkeys, barras.favorites,
+--                  barras.categories and barras.transactions, nor writes them
 
 \set ON_ERROR_STOP on
 -- An error names no statement, and so no password.

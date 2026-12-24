@@ -195,9 +195,9 @@ pub fn capital_routes(use_cases: CapitalUseCases) -> ApiRouter {
 
 /// What the signed-in person earned and spent in a month, and on which categories.
 ///
-/// The month is one of their time zone. The current one and the one before are everyone's; an older
-/// one needs a plan with `FULL_HISTORY`. A month with nothing in it, one to come among them, gets
-/// every figure at `0.00`. The transactions of archived accounts count.
+/// The month is one of their time zone. The current one, the one before and those to come are
+/// everyone's; an older one needs a plan with `FULL_HISTORY`. A month with nothing in it gets every
+/// figure at `0.00`. The transactions of archived accounts count.
 #[utoipa::path(
     get,
     path = "/months",
@@ -793,8 +793,8 @@ async fn list_categories(
 
 /// Creates a category of the person's own.
 ///
-/// A person holds at most 30 that are not archived, of both kinds together, and 200 with the
-/// archived ones.
+/// A person holds at most 30 that are not archived, of both kinds together, and makes at most 200:
+/// archiving one makes room among the 30, never among the 200.
 #[utoipa::path(
     post,
     path = "/categories",

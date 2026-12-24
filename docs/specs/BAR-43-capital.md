@@ -76,7 +76,7 @@ Out of scope:
   - Expenses: the 11 codes of onboarding's `ExpenseKind` (`crates/modules/settings/src/domain/expense_kind.rs:40-50`), plus `dining` and `leisure`. The wireframe's «Comida» holds both the market and eating out; two categories tell them apart. Its «Ocio» is `leisure`.
   - Income: `salary`, `freelance`, `sales`, `gift`, `other`.
 - The 13 expense codes are a new enum of the kernel, `ExpenseCategory`, since capital and budgets both validate them (BAR-22 spec §3.3). `ExpenseKind` stays in settings, so onboarding does not change; a test of `apps/api` holds each of its 11 codes to one of the 13.
-- **The person's own** live in `barras.categories`: a name of 1 to 64 characters and a kind, fixed once created. At most 30 active, else 409 `CATEGORY_LIMIT_REACHED`. Two active ones of a kind may not share a name, in any case: 409 `CATEGORY_NAME_TAKEN`.
+- **The person's own** live in `barras.categories`: a name of 1 to 64 characters and a kind, fixed once created. At most 30 active, and 200 ever made, the archived ones included (BAR-44 plan), else 409 `CATEGORY_LIMIT_REACHED`. Two active ones of a kind may not share a name, in any case: 409 `CATEGORY_NAME_TAKEN`.
 - An own category is renamed or archived, never deleted: its transactions keep it. An archived one takes no new transaction or budget. Archiving one that has a budget removes no budget: the budget still shows, until the person deletes it.
 - `GET /api/v1/categories` answers the default codes and the person's own, the archived ones marked, so that every category a transaction or a budget names can be shown.
 - A request names a category as `{ "code": "groceries" }` or `{ "id": "0193…" }`, exactly one of the two.
@@ -91,7 +91,7 @@ Out of scope:
 - The month's two ends become instants first, and the query compares `occurred_at` with them, so it reads a range of the index.
 - `GET /api/v1/months?month=2026-12` answers one month's income, expenses and what is left, and the expenses by category, in every offered currency that has a rate, as Home does. The month is in the query, since a path takes ids alone (`PathIds`). Each amount converts at the rate in force on its Bogotá day, the day every rate is of (BAR-22 spec §3.6), even when the person's zone is another. A currency without a rate is listed apart, as `unconverted` (BAR-22 spec §3.8).
 - **One rounding for both** (ADR-0043). What is converted and rounded is the sum of a kind, a category, a currency and a Bogotá day. Every other figure adds those parts, so a month, a week and their budgets agree to the cent.
-- **Which months** is a plan question (§9 Q4). The list of transactions is never cut by plan: it is the person's own data.
+- **Which months** is a plan question (§9 Q4). The months to come are free, as the current one and the one before are (BAR-44 plan R9). The list of transactions is never cut by plan: it is the person's own data.
 
 ### 3.6 Budgets (BAR-45)
 

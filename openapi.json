@@ -7718,7 +7718,7 @@
         "x-plan-feature": "none"
       },
       "post": {
-        "description": "A person holds at most 30 that are not archived, of both kinds together, and 200 with the\narchived ones.",
+        "description": "A person holds at most 30 that are not archived, of both kinds together, and makes at most 200:\narchiving one makes room among the 30, never among the 200.",
         "operationId": "create_category",
         "requestBody": {
           "content": {
@@ -10491,7 +10491,7 @@
     },
     "/api/v1/months": {
       "get": {
-        "description": "The month is one of their time zone. The current one and the one before are everyone's; an older\none needs a plan with `FULL_HISTORY`. A month with nothing in it, one to come among them, gets\nevery figure at `0.00`. The transactions of archived accounts count.",
+        "description": "The month is one of their time zone. The current one, the one before and those to come are\neveryone's; an older one needs a plan with `FULL_HISTORY`. A month with nothing in it gets every\nfigure at `0.00`. The transactions of archived accounts count.",
         "operationId": "get_month",
         "parameters": [
           {

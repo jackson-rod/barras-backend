@@ -8,7 +8,7 @@ A person records an income or an expense, and the account's balance, the month a
 
 ## Decisions (R)
 
-- **R1. `opening_balance` is null until the account's first transaction.** Null reads as "no transaction yet: the balance is the opening balance". So the migration rewrites no row, and the code before this one, which writes `balance` alone, stays right on every account, since it cannot record a transaction. The first transaction stores the opening balance in the same step; from then on every write keeps both. No contract migration follows. The only gap is an old process that corrects a balance by hand in the seconds of a deploy, after the new one recorded that account's first transaction.
+- **R1. `opening_balance` is null until the account's first transaction.** Null reads as "no transaction yet: the balance is the opening balance". So the migration rewrites no row, and the code before this one, which writes `balance` alone, stays right on every account, since it cannot record a transaction. The first transaction stores the opening balance in the same step; from then on every write keeps both. No contract migration follows. The gap is the code before this one, in the seconds of a deploy or after a rollback: a balance it corrects on an account that has a transaction leaves `opening_balance` as it was, and it cannot read a balance below 0. `infra/README.md`, The rollback, says so and holds the statement that repairs the opening balances.
 - **R2. Two types for a balance.** `Balance` becomes signed, between −10^18 and 10^18, neither included. What the person writes by hand keeps today's rule, 0 or more, in a type of its own at the boundary. `Value` does not change: investments stay at 0 or more. A snapshot's sum, `DaySum.amount`, takes a signed type.
 - **R3. One pure function decides a write.** Given the locked transaction as it stands, the locked accounts and the change, it answers each account's new balance or the error. The store calls it inside its step, and so does the fake (ADR-0039).
 - **R4. The order of the locks:** the transaction's row, then the accounts by id. Correcting a balance and archiving lock the account's row alone, as today. No step takes a transaction's row after an account's, so two writes never wait for each other in a circle.
@@ -16,7 +16,7 @@ A person records an income or an expense, and the account's balance, the month a
 - **R6. The time zone is a kernel type, `TimeZone`:** 1 to 64 characters of `A-Z a-z 0-9 _ + - /`. Settings, capital and, later, budgets use it. Only a save asks Postgres whether the name exists; a name it does not hold is a field of `VALIDATION_FAILED`.
 - **R7. The month is a kernel type, `Month`,** `YYYY-MM`, which budgets will use too. Its two ends become instants in SQL, `AT TIME ZONE`, before the query compares them with `occurred_at`.
 - **R8. The month's query answers sums** by kind, category, currency and Bogotá day, one statement on the read pool. The use case asks `ExchangeRates` for those days once, then converts each sum in every offered currency and adds.
-- **R9. The plan's limit on months lives in the use case,** as the chart's does: the current month in the person's zone and the one before are free, any other needs `FullHistory`, else `PLAN_REQUIRED`. A month to come answers zeros.
+- **R9. The plan's limit on months lives in the use case,** as the chart's does: the current month in the person's zone, the one before and those to come are free; an older one needs `FullHistory`, else `PLAN_REQUIRED`. The answer about Lite (spec §9) is about how far back it sees, and a month to come holds only what the person dated ahead: with nothing in it, it answers zeros.
 - **R10. Home reads the newest 10 of each kind,** by two statements in the same moment, and the domain merges them into 10, by `occurredAt` then id. The dashboard then has five statements.
 - **R11. A category in the database** is `category_code` or `category_id`, exactly one. The kind of an own category must be the transaction's; the store reads it in the same step. Archiving a category locks its row, so no transaction takes one while it is being archived.
 - **R12. Another person's account or category cannot be stored:** `barras.accounts` and `barras.categories` gain `UNIQUE (id, user_id)`, and the references are composite.
@@ -24,6 +24,8 @@ A person records an income or an expense, and the account's balance, the month a
 ## Where the build departs from the spec
 
 - **`transactions` has no key to `users`**, though the spec's §3.15 gives one to each `user_id`. Its keys are the pairs `(account_id, user_id)` and `(category_id, user_id)`, which hold the account and the category to the same person, and a person's transactions go by the cascade through their accounts. A key to `users` would make an insert lock the person's row after the account's; the purge locks the person first, so each could wait for the other.
+
+- **A person makes at most 200 categories, archived ones included,** beside the spec's 30 active (§3.4). An archived category is kept for good and `GET /api/v1/categories` answers them all without a cursor, so a person who created and archived in turn would make the list grow without end. The 201st answers `CATEGORY_LIMIT_REACHED` too.
 
 ## Known deadlock
 

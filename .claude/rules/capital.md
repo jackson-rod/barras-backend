@@ -21,6 +21,8 @@ paths:
 - `activity` of Home holds the 10 newest of both the movements and the transactions, archived investments and accounts included, told apart by `item`, `movement` or `transaction`. A transaction carries no note there (BAR-43 spec §3.8; BAR-44 plan R10).
 - A month is counted in the person's time zone, and each sum converts at the rate of its Bogotá day. The current month, the one before and those to come are everyone's; an older one needs `FullHistory`, else `PLAN_REQUIRED`, which the use case answers (BAR-43 spec §3.5; BAR-44 plan R8, R9).
 
+- A person holds at most 30 active categories of their own and makes at most 200, the archived ones included, since the list answers them all without a cursor: `CATEGORY_LIMIT_REACHED` past either (BAR-43 spec §3.4; BAR-44 plan).
+
 ## Balances
 
 - An account's balance is stored, and is its opening balance plus its income less its expenses at every moment. Every write of a transaction goes through `ledger::decide`, in the database transaction that stores both; nothing else writes one beside the balance. `opening_balance` is null until the first transaction. A correction by hand, 0 or more (`EnteredBalance`), moves the opening balance by the difference; `Balance` itself, a snapshot's sum and Home's figures may be below 0, and an investment's `Value` never is (ADR-0054; BAR-44 plan R1 to R3).
