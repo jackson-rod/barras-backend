@@ -33,7 +33,7 @@ use super::{StoreError, database};
 use crate::Pools;
 
 /// The table the repository holds, as its unreadable rows name it.
-const TABLE: &str = "transactions";
+pub(super) const TABLE: &str = "transactions";
 
 /// The person's transactions, on the primary pool.
 #[derive(Debug, Clone)]
@@ -372,17 +372,7 @@ impl TransactionRow {
 
     fn details(self) -> Result<TransactionDetails, CapitalError> {
         let unreadable = || StoreError::Unreadable { table: TABLE };
-        let kind = fixed_code::read::<TransactionKind>(&self.kind).map_err(|_| unreadable())?;
-        let category = match (self.category_code, self.category_id) {
-            (Some(code), None) => CategoryChoice::Default(
-                DefaultCategory::read(kind, &code).map_err(|_| unreadable())?,
-            ),
-            (None, Some(id)) => CategoryChoice::Own {
-                id: CategoryId::from_uuid(id),
-                kind,
-            },
-            _ => return Err(unreadable().into()),
-        };
+        let category = category(&self.kind, self.category_code.as_deref(), self.category_id)?;
         let note = self.note.as_deref().map(Note::parse).transpose();
         Ok(TransactionDetails {
             account: AccountId::from_uuid(self.account_id),
@@ -399,6 +389,27 @@ impl TransactionRow {
             details: self.details()?,
             currency,
         })
+    }
+}
+
+/// The category a row names, by a code of its kind's catalog or by the id of one the person made.
+pub(super) fn category(
+    kind: &str,
+    code: Option<&str>,
+    id: Option<Uuid>,
+) -> Result<CategoryChoice, StoreError> {
+    let unreadable = || StoreError::Unreadable { table: TABLE };
+    let kind = fixed_code::read::<TransactionKind>(kind).map_err(|_| unreadable())?;
+    match (code, id) {
+        (Some(code), None) => {
+            let category = DefaultCategory::read(kind, code).map_err(|_| unreadable())?;
+            Ok(CategoryChoice::Default(category))
+        }
+        (None, Some(id)) => Ok(CategoryChoice::Own {
+            id: CategoryId::from_uuid(id),
+            kind,
+        }),
+        _ => Err(unreadable()),
     }
 }
 

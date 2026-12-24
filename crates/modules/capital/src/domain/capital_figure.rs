@@ -185,7 +185,7 @@ pub fn unconverted(
 }
 
 /// Adds the amounts of each key. The keys are few, so a list serves as the map.
-fn added_by_key<K: PartialEq>(
+pub(super) fn added_by_key<K: PartialEq>(
     parts: impl Iterator<Item = (K, Figure)>,
 ) -> Result<Vec<(K, Figure)>, FigureTooLarge> {
     let mut sums: Vec<(K, Figure)> = Vec::new();

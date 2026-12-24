@@ -7,6 +7,7 @@ pub mod amount;
 pub mod asset_class;
 pub mod balance;
 pub mod capital_figure;
+pub mod cash_flow;
 pub mod category;
 pub mod category_choice;
 pub mod change;

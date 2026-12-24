@@ -452,6 +452,24 @@
         ],
         "type": "object"
       },
+      "CategoryExpense": {
+        "description": "What was spent on one category.",
+        "properties": {
+          "amount": {
+            "pattern": "^[0-9]{1,26}\\.[0-9]{2}$",
+            "type": "string"
+          },
+          "category": {
+            "$ref": "#/components/schemas/TransactionCategory",
+            "description": "One the person made is named by its `id`: `GET /api/v1/categories` holds its name, archived\nsince or not."
+          }
+        },
+        "required": [
+          "category",
+          "amount"
+        ],
+        "type": "object"
+      },
       "CategoryUpdate": {
         "additionalProperties": false,
         "description": "A category's new name. Its kind never changes.",
@@ -1874,6 +1892,83 @@
           "consentVersion",
           "consentCurrent",
           "createdAt"
+        ],
+        "type": "object"
+      },
+      "MonthFigures": {
+        "description": "The figures of a month in one currency, which add up to the cent.",
+        "properties": {
+          "byCategory": {
+            "description": "The expenses of each category that has any, the largest first.",
+            "items": {
+              "$ref": "#/components/schemas/CategoryExpense"
+            },
+            "type": "array"
+          },
+          "currency": {
+            "pattern": "^[A-Z]{3}$",
+            "type": "string"
+          },
+          "expenses": {
+            "description": "What went out: the sum of `byCategory`.",
+            "pattern": "^[0-9]{1,26}\\.[0-9]{2}$",
+            "type": "string"
+          },
+          "income": {
+            "description": "What came in, as a decimal string with two places.",
+            "pattern": "^[0-9]{1,26}\\.[0-9]{2}$",
+            "type": "string"
+          },
+          "left": {
+            "description": "The income less the expenses; below zero when more went out than came in.",
+            "pattern": "^-?[0-9]{1,26}\\.[0-9]{2}$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "currency",
+          "income",
+          "expenses",
+          "left",
+          "byCategory"
+        ],
+        "type": "object"
+      },
+      "MonthSummary": {
+        "description": "What the signed-in person earned and spent in a month, in every currency at once: the app shows\nthe figures of the display currency, or those of COP when that one has none, and does no\narithmetic with money.",
+        "properties": {
+          "figures": {
+            "description": "One per offered currency that has a rate today and had one on the day of every transaction\nit counts, COP always first among them. Each amount is converted at the rate of its day.",
+            "items": {
+              "$ref": "#/components/schemas/MonthFigures"
+            },
+            "type": "array"
+          },
+          "month": {
+            "description": "The month asked for, one of the person's time zone.",
+            "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])$",
+            "type": "string"
+          },
+          "sources": {
+            "description": "Whom the rates of the figures are owed to, each once: the screen that shows the figures must\nsay it.",
+            "items": {
+              "$ref": "#/components/schemas/CapitalAttribution"
+            },
+            "type": "array"
+          },
+          "unconverted": {
+            "description": "What came in and went out in a currency that had no rate on its day, which `figures` does\nnot count: one per currency, in that currency.",
+            "items": {
+              "$ref": "#/components/schemas/MonthFigures"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "month",
+          "figures",
+          "unconverted",
+          "sources"
         ],
         "type": "object"
       },
@@ -4702,6 +4797,67 @@
               "consentVersion",
               "consentCurrent",
               "createdAt"
+            ],
+            "type": "object"
+          },
+          "message": {
+            "type": "string"
+          },
+          "success": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "success",
+          "message",
+          "data",
+          "code"
+        ],
+        "type": "object"
+      },
+      "SuccessEnvelope_MonthSummary": {
+        "description": "The body of every successful response. `success` is always true and `code` is always the\nHTTP status of the response.",
+        "properties": {
+          "code": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "data": {
+            "description": "What the signed-in person earned and spent in a month, in every currency at once: the app shows\nthe figures of the display currency, or those of COP when that one has none, and does no\narithmetic with money.",
+            "properties": {
+              "figures": {
+                "description": "One per offered currency that has a rate today and had one on the day of every transaction\nit counts, COP always first among them. Each amount is converted at the rate of its day.",
+                "items": {
+                  "$ref": "#/components/schemas/MonthFigures"
+                },
+                "type": "array"
+              },
+              "month": {
+                "description": "The month asked for, one of the person's time zone.",
+                "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])$",
+                "type": "string"
+              },
+              "sources": {
+                "description": "Whom the rates of the figures are owed to, each once: the screen that shows the figures must\nsay it.",
+                "items": {
+                  "$ref": "#/components/schemas/CapitalAttribution"
+                },
+                "type": "array"
+              },
+              "unconverted": {
+                "description": "What came in and went out in a currency that had no rate on its day, which `figures` does\nnot count: one per currency, in that currency.",
+                "items": {
+                  "$ref": "#/components/schemas/MonthFigures"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "month",
+              "figures",
+              "unconverted",
+              "sources"
             ],
             "type": "object"
           },
@@ -10230,6 +10386,90 @@
           "UNAUTHENTICATED"
         ],
         "x-permission": "account:write",
+        "x-plan-feature": "none"
+      }
+    },
+    "/api/v1/months": {
+      "get": {
+        "description": "The month is one of their time zone. The current one and the one before are everyone's; an older\none needs a plan with `FULL_HISTORY`. A month with nothing in it, one to come among them, gets\nevery figure at `0.00`. The transactions of archived accounts count.",
+        "operationId": "get_month",
+        "parameters": [
+          {
+            "description": "The month, such as `2026-12`",
+            "in": "query",
+            "name": "month",
+            "required": true,
+            "schema": {
+              "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])$",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuccessEnvelope_MonthSummary"
+                }
+              }
+            },
+            "description": "The month's income, expenses and what is left, in every currency with a rate"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The access token is missing, not valid or expired"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`PERMISSION_DENIED`: the token's role does not grant the permission; `PLAN_REQUIRED`: the month is older than the one before the current one, and the token's plan does not include it"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`VALIDATION_FAILED`: `month` is missing, or is no month"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`CAPITAL_UNAVAILABLE`: try again later"
+          }
+        },
+        "summary": "What the signed-in person earned and spent in a month, and on which categories.",
+        "tags": [
+          "capital"
+        ],
+        "x-error-codes": [
+          "CAPITAL_UNAVAILABLE",
+          "PERMISSION_DENIED",
+          "PLAN_REQUIRED",
+          "TOKEN_EXPIRED",
+          "UNAUTHENTICATED",
+          "VALIDATION_FAILED"
+        ],
+        "x-permission": "capital:read",
         "x-plan-feature": "none"
       }
     },

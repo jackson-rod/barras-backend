@@ -9,6 +9,9 @@ use thiserror::Error;
 use super::amount::Value;
 use super::balance::Balance;
 
+/// The decimals of a figure.
+const PLACES: u32 = 2;
+
 /// The thousandths in a hundredth.
 const THOUSANDTHS: i128 = 10;
 
@@ -50,6 +53,17 @@ impl Figure {
     /// An amount that `Money`'s rule already keeps at two places.
     pub(super) fn of_amount(amount: Decimal) -> Self {
         Self(amount)
+    }
+
+    /// A sum of stored amounts, which may pass what one amount holds. One of more than two places,
+    /// which no such sum has, is refused, never rounded.
+    pub fn of_sum(sum: Decimal) -> Result<Self, FigureTooLarge> {
+        let missing = PLACES.checked_sub(sum.scale()).ok_or(FigureTooLarge)?;
+        let hundredths = sum.mantissa().checked_mul(10_i128.pow(missing));
+        hundredths
+            .and_then(|hundredths| hundredths.checked_mul(THOUSANDTHS))
+            .ok_or(FigureTooLarge)
+            .and_then(Self::from_thousandths)
     }
 
     pub(super) fn thousandths(self) -> i128 {
@@ -151,6 +165,23 @@ pub(crate) mod tests {
         let expected = figure("999999999999999999.99");
         assert_eq!(Figure::from(Value::new(money).unwrap()), expected);
         assert_eq!(Figure::from(Balance::new(money).unwrap()), expected);
+    }
+
+    #[test]
+    fn a_sum_of_amounts_is_a_figure_past_what_one_amount_holds() {
+        let sum = |text: &str| Figure::of_sum(Decimal::from_str_exact(text).unwrap());
+        for (text, expected) in [
+            ("3", "3.00"),
+            ("2.5", "2.50"),
+            ("1999999999999999999.98", "1999999999999999999.98"),
+            (LARGEST, LARGEST),
+        ] {
+            let sum = sum(text).unwrap();
+            assert_eq!(sum.amount().to_string(), expected);
+        }
+        for text in ["0.001", "79228162514264337593543950.34"] {
+            assert_eq!(sum(text), Err(FigureTooLarge), "{text}");
+        }
     }
 
     #[test]

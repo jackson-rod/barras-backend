@@ -8,7 +8,6 @@ use barras_kernel::{Clock, UserId, bogota_date, both};
 use crate::application::services::followed_prices;
 use crate::domain::dashboard::Dashboard;
 use crate::domain::errors::CapitalError;
-use crate::domain::figure::FigureTooLarge;
 use crate::domain::periods::Periods;
 use crate::ports::{DashboardStore, ExchangeRates, MarketPrices};
 
@@ -41,14 +40,8 @@ impl GetDashboard {
         };
         let (valued, rates) = both(valued, self.rates.in_force(&days)).await;
         let (stored, prices) = valued?;
-        Dashboard::of(today, baselines, stored, &prices, &rates?).map_err(too_large)
+        Dashboard::of(today, baselines, stored, &prices, &rates?).map_err(CapitalError::too_large)
     }
-}
-
-/// Money past what the figures hold, which no person's reaches: the person's input is not to
-/// blame, so it is an outage and its cause goes to the log (BAR-26 plan R1).
-fn too_large(error: FigureTooLarge) -> CapitalError {
-    CapitalError::Unavailable(Box::new(error))
 }
 
 #[cfg(test)]

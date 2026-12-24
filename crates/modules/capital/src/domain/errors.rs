@@ -5,6 +5,8 @@ use std::error::Error as StdError;
 use barras_kernel::{AppError, ErrorKind};
 use thiserror::Error;
 
+use super::figure::FigureTooLarge;
+
 /// What lay behind a failure of a store, for the logs alone.
 pub type Cause = Box<dyn StdError + Send + Sync + 'static>;
 
@@ -77,6 +79,9 @@ pub enum CapitalError {
     /// A date after the server's clock, past what is forgiven, or before 1900.
     #[error("a transaction's date is neither in the future nor before 1900")]
     TransactionDateNotValid,
+    /// The person's plan does not include the month asked for.
+    #[error("the user's plan does not include this month")]
+    PlanRequired,
     /// Postgres did not answer.
     #[error("the capital store is unavailable")]
     Unavailable(#[source] Cause),
@@ -104,7 +109,16 @@ impl CapitalError {
     pub const CATEGORY_NAME_TAKEN: &'static str = "CATEGORY_NAME_TAKEN";
     pub const TRANSACTION_NOT_FOUND: &'static str = "TRANSACTION_NOT_FOUND";
     pub const TRANSACTION_DATE_NOT_VALID: &'static str = "TRANSACTION_DATE_NOT_VALID";
+    pub const PLAN_REQUIRED: &'static str = "PLAN_REQUIRED";
     pub const UNAVAILABLE: &'static str = "CAPITAL_UNAVAILABLE";
+}
+
+impl CapitalError {
+    /// Money past what the figures hold, which no person's reaches: the person's input is not to
+    /// blame, so it is an outage and its cause goes to the log (BAR-26 plan R1).
+    pub(crate) fn too_large(error: FigureTooLarge) -> Self {
+        Self::Unavailable(Box::new(error))
+    }
 }
 
 impl AppError for CapitalError {
@@ -130,6 +144,7 @@ impl AppError for CapitalError {
             Self::CategoryNameTaken => Self::CATEGORY_NAME_TAKEN,
             Self::TransactionNotFound => Self::TRANSACTION_NOT_FOUND,
             Self::TransactionDateNotValid => Self::TRANSACTION_DATE_NOT_VALID,
+            Self::PlanRequired => Self::PLAN_REQUIRED,
             Self::Unavailable(_) => Self::UNAVAILABLE,
         }
     }
@@ -156,6 +171,7 @@ impl AppError for CapitalError {
             | Self::MovementKindNotAllowed
             | Self::MovementDateNotValid
             | Self::TransactionDateNotValid => ErrorKind::Validation,
+            Self::PlanRequired => ErrorKind::Forbidden,
             Self::Unavailable(_) => ErrorKind::Unavailable,
         }
     }
@@ -165,8 +181,13 @@ impl AppError for CapitalError {
 mod tests {
     use super::*;
 
-    fn every_error() -> [(CapitalError, &'static str, ErrorKind); 21] {
+    fn every_error() -> [(CapitalError, &'static str, ErrorKind); 22] {
         [
+            (
+                CapitalError::PlanRequired,
+                "PLAN_REQUIRED",
+                ErrorKind::Forbidden,
+            ),
             (
                 CapitalError::AccountNotFound,
                 "ACCOUNT_NOT_FOUND",

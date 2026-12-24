@@ -4,11 +4,12 @@
 //! status, each operation lists its codes, and a path's id is logged and counted under its
 //! template alone. The routes of investments and of their movements are in `investments` and
 //! `movements`, those of categories in `categories`, those of income and expenses in
-//! `transactions`, and Home's is in `dashboard`, on the same fixture.
+//! `transactions`, that of a month in `months`, and Home's is in `dashboard`, on the same fixture.
 
 mod categories;
 mod dashboard;
 mod investments;
+mod months;
 mod movement_fields;
 mod movements;
 mod transactions;
@@ -19,7 +20,7 @@ use barras_capital::domain::account::AccountId;
 use barras_capital::domain::balance::Balance;
 use barras_capital::domain::limits::ACCOUNT_LIMIT;
 use barras_capital::testing::Fakes;
-use barras_kernel::{Clock, Entitlements, FixedTokens, Principal, Role, SessionId, UserId};
+use barras_kernel::{Clock, Entitlements, FixedTokens, Plan, Principal, Role, SessionId, UserId};
 use serde_json::{Value, json};
 use time::macros::datetime;
 use time::{Duration, OffsetDateTime};
@@ -38,7 +39,10 @@ const TOKEN: &str = "token-of-the-fixture";
 /// The token of another person, whose accounts the fixture's person never reaches.
 const OTHER_TOKEN: &str = "token-of-another-person";
 
-/// The sessions the two tokens name.
+/// The token of the fixture's person on Pro.
+const PRO_TOKEN: &str = "token-of-the-fixture-on-pro";
+
+/// The sessions the tokens name.
 const SESSION: &str = "0193a5b8-7c2e-7d4f-8a1b-000000000001";
 const OTHER_SESSION: &str = "0193a5b8-7c2e-7d4f-8a1b-000000000002";
 
@@ -77,6 +81,13 @@ impl Fixture {
         };
         let tokens = FixedTokens::new()
             .with(TOKEN, principal(user, SESSION))
+            .with(
+                PRO_TOKEN,
+                Principal {
+                    entitlements: Entitlements::new(Plan::Pro, None),
+                    ..principal(user, SESSION)
+                },
+            )
             .with(OTHER_TOKEN, principal(UserId::generate(), OTHER_SESSION));
         let clock: Arc<dyn Clock> = fakes.clock.clone();
         let metrics = fixture_metrics();
@@ -170,6 +181,7 @@ fn use_cases(fakes: &Fakes) -> CapitalUseCases {
             edit: fakes.edit_transaction(),
             delete: fakes.delete_transaction(),
         },
+        get_month: fakes.get_month(),
         get_dashboard: fakes.get_dashboard(),
     }
 }
@@ -880,5 +892,5 @@ fn a_route_that_changes_nothing_needs_the_permission_to_read_and_any_other_to_wr
             operations += 1;
         }
     }
-    assert_eq!(operations, 20);
+    assert_eq!(operations, 21);
 }

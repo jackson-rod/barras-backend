@@ -1,23 +1,25 @@
-//! The fakes of `TransactionStore` and `PersonZone`.
+//! The fakes of `TransactionStore`, which is one of `CashFlowStore` too, and of `PersonZone`.
 
 use std::cmp::Reverse;
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
-use barras_kernel::{BOGOTA, Page, PageLimit, TimeZone, UserId};
+use barras_kernel::{BOGOTA, Month, Page, PageLimit, TimeZone, UserId, bogota_date};
 use time::{Date, OffsetDateTime, UtcOffset};
 
 use super::{AccountRow, FakeAccountStore, FakeCategoryStore, Outage, lock};
 use crate::domain::account::{Account, AccountId};
+use crate::domain::cash_flow::{CategorySum, DaysInZone};
 use crate::domain::category_choice::{CategoryChoice, CategoryFilter};
 use crate::domain::errors::CapitalError;
+use crate::domain::figure::Figure;
 use crate::domain::ledger::{self, LedgerWrite, Posting};
 use crate::domain::transaction::{
     self, MonthInZone, Transaction, TransactionDetails, TransactionFilter, TransactionId,
     TransactionKey,
 };
-use crate::ports::{PersonZone, TransactionRecorded, TransactionStore};
+use crate::ports::{CashFlowStore, PersonZone, TransactionRecorded, TransactionStore};
 
 /// Every person's transactions, over the accounts and the categories the other two fakes hold.
 #[derive(Debug, Default)]
@@ -113,16 +115,62 @@ fn meets(details: &TransactionDetails, filter: &TransactionFilter) -> bool {
             .is_none_or(|month| first_day_of(details.occurred_at, month) == month.month.first_day())
 }
 
-/// The first day of the month `at` falls in. The fake knows two zones, with no database of them:
-/// `UTC`, and Bogotá for any other.
+/// The first day of the month `at` falls in.
 fn first_day_of(at: OffsetDateTime, month: &MonthInZone) -> Date {
-    let offset = if month.zone.as_str() == "UTC" {
+    Month::of(day_in(&month.zone, at)).first_day()
+}
+
+/// The day `at` falls in. The fake knows two zones, with no database of them: `UTC`, and Bogotá for
+/// any other.
+fn day_in(zone: &TimeZone, at: OffsetDateTime) -> Date {
+    let offset = if zone.as_str() == "UTC" {
         UtcOffset::UTC
     } else {
         BOGOTA
     };
-    let day = at.to_offset(offset).date();
-    day.replace_day(1).unwrap_or(day)
+    at.to_offset(offset).date()
+}
+
+#[async_trait]
+impl CashFlowStore for FakeTransactionStore {
+    async fn day_in(&self, zone: &TimeZone, at: OffsetDateTime) -> Result<Date, CapitalError> {
+        self.outage.check()?;
+        Ok(day_in(zone, at))
+    }
+
+    async fn sums(
+        &self,
+        user: UserId,
+        days: &DaysInZone,
+    ) -> Result<Vec<CategorySum>, CapitalError> {
+        self.outage.check()?;
+        let rows = lock(&self.rows);
+        let counted = rows.iter().filter(|(owner, kept)| {
+            let day = day_in(&days.zone, kept.details.occurred_at);
+            *owner == user && (days.first..=days.last).contains(&day)
+        });
+        let mut sums: Vec<CategorySum> = Vec::new();
+        for (_, kept) in counted {
+            let day = bogota_date(kept.details.occurred_at);
+            let key = (kept.details.category, kept.currency, day);
+            let amount = Figure::of_sum(kept.details.amount.amount());
+            let amount = amount.map_err(CapitalError::too_large)?;
+            let same = |sum: &&mut CategorySum| (sum.category, sum.currency, sum.day) == key;
+            match sums.iter_mut().find(same) {
+                Some(sum) => {
+                    let added = sum.amount.checked_add(amount);
+                    sum.amount = added.map_err(CapitalError::too_large)?;
+                }
+                None => sums.push(CategorySum {
+                    category: kept.details.category,
+                    currency: kept.currency,
+                    day,
+                    amount,
+                }),
+            }
+        }
+        Ok(sums)
+    }
 }
 
 #[async_trait]

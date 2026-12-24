@@ -8,7 +8,7 @@ use axum::extract::State;
 use barras_capital::application::{
     ArchiveAccount, ArchiveAccountInput, ArchiveCategory, ArchiveCategoryInput, ArchiveInvestment,
     ArchiveInvestmentInput, CreateAccount, CreateCategory, CreateInvestment, DeleteMovement,
-    DeleteMovementInput, GetDashboard, ListAccounts, ListCategories, ListInvestments,
+    DeleteMovementInput, GetDashboard, GetMonth, ListAccounts, ListCategories, ListInvestments,
     ListMovements, RecordMovement, RenameCategory, UpdateAccount, UpdateInvestment,
 };
 use barras_capital::domain::account::AccountId;
@@ -21,8 +21,8 @@ use utoipa_axum::routes;
 
 use super::dto::{
     Account, AccountUpdate, Accounts, Categories, Category, CategoryUpdate, Dashboard, Investment,
-    InvestmentUpdate, Investments, MovementPage, MovementRecorded, Movements, NewAccount,
-    NewCategory, NewInvestment, NewMovement,
+    InvestmentUpdate, Investments, MonthQuery, MonthSummary, MovementPage, MovementRecorded,
+    Movements, NewAccount, NewCategory, NewInvestment, NewMovement,
 };
 use super::transaction_routes::{TransactionUseCases, transaction_routes};
 use crate::auth::SignedIn as Bearer;
@@ -49,6 +49,7 @@ pub struct CapitalUseCases {
     pub rename_category: RenameCategory,
     pub archive_category: ArchiveCategory,
     pub transactions: TransactionUseCases,
+    pub get_month: GetMonth,
     pub get_dashboard: GetDashboard,
 }
 
@@ -179,8 +180,68 @@ pub fn capital_routes(use_cases: CapitalUseCases) -> ApiRouter {
             &[E::CATEGORY_NOT_FOUND, E::UNAVAILABLE],
         )
         .merge(transaction_routes())
+        .route(
+            routes!(get_month),
+            read(),
+            &[
+                ApiError::VALIDATION_FAILED,
+                E::PLAN_REQUIRED,
+                E::UNAVAILABLE,
+            ],
+        )
         .route(routes!(get_dashboard), read(), &[E::UNAVAILABLE])
         .with_state(Arc::new(use_cases))
+}
+
+/// What the signed-in person earned and spent in a month, and on which categories.
+///
+/// The month is one of their time zone. The current one and the one before are everyone's; an older
+/// one needs a plan with `FULL_HISTORY`. A month with nothing in it, one to come among them, gets
+/// every figure at `0.00`. The transactions of archived accounts count.
+#[utoipa::path(
+    get,
+    path = "/months",
+    tag = "capital",
+    params(
+        (
+            "month" = String,
+            Query,
+            pattern = "^[0-9]{4}-(0[1-9]|1[0-2])$",
+            description = "The month, such as `2026-12`",
+        ),
+    ),
+    responses(
+        (
+            status = 200,
+            description = "The month's income, expenses and what is left, in every currency with a rate",
+            body = SuccessEnvelope<MonthSummary>,
+        ),
+        (
+            status = 403,
+            description = "`PERMISSION_DENIED`: the token's role does not grant the permission; `PLAN_REQUIRED`: the month is older than the one before the current one, and the token's plan does not include it",
+            body = ErrorEnvelope,
+        ),
+        (
+            status = 422,
+            description = "`VALIDATION_FAILED`: `month` is missing, or is no month",
+            body = ErrorEnvelope,
+        ),
+        (
+            status = 503,
+            description = "`CAPITAL_UNAVAILABLE`: try again later",
+            body = ErrorEnvelope,
+        ),
+    ),
+)]
+async fn get_month(
+    State(use_cases): UseCases,
+    Bearer(principal): Bearer,
+    ValidatedQuery(query): ValidatedQuery<MonthQuery>,
+) -> ApiResult<MonthSummary> {
+    let input = query.into_input(&principal)?;
+    let flows = use_cases.get_month.execute(input).await?;
+    let summary = MonthSummary::of(input.month, flows);
+    Ok(ApiSuccess::ok("Month read", summary))
 }
 
 /// Everything Home shows of the signed-in person's capital, in one request.

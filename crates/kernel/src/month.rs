@@ -33,9 +33,27 @@ impl Month {
             .map_err(|_| MonthError)
     }
 
+    /// The month `day` is in.
+    pub fn of(day: Date) -> Self {
+        // Every month has a first day.
+        Self(day.replace_day(1).unwrap_or(day))
+    }
+
     /// The first day of the month.
     pub fn first_day(self) -> Date {
         self.0
+    }
+
+    /// The last day of the month. A range of days ends at it, not at the next month's first, which
+    /// the last month of the calendar lacks.
+    pub fn last_day(self) -> Date {
+        let length = self.0.month().length(self.0.year());
+        self.0.replace_day(length).unwrap_or(self.0)
+    }
+
+    /// The month before; the first month of the calendar is its own.
+    pub fn previous(self) -> Self {
+        self.0.previous_day().map_or(self, Self::of)
     }
 }
 
@@ -86,6 +104,30 @@ mod tests {
         ] {
             assert_eq!(Month::parse(text), Err(MonthError), "{text:?}");
         }
+    }
+
+    #[test]
+    fn a_month_goes_from_its_first_day_to_its_last_and_holds_each() {
+        for (text, last_day) in [
+            ("2026-12", date!(2026 - 12 - 31)),
+            ("2026-02", date!(2026 - 02 - 28)),
+            ("2028-02", date!(2028 - 02 - 29)),
+            ("9999-12", date!(9999 - 12 - 31)),
+        ] {
+            let month = Month::parse(text).unwrap();
+            assert_eq!(month.last_day(), last_day);
+            assert_eq!(Month::of(month.first_day()), month);
+            assert_eq!(Month::of(last_day), month);
+        }
+    }
+
+    #[test]
+    fn the_month_before_january_is_december() {
+        let month = |text| Month::parse(text).unwrap();
+        assert_eq!(month("2027-01").previous(), month("2026-12"));
+        assert_eq!(month("2026-03").previous(), month("2026-02"));
+        let first = Month::of(Date::MIN);
+        assert_eq!(first.previous(), first);
     }
 
     #[test]

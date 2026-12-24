@@ -11,17 +11,18 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use barras_adapter_http::{CapitalUseCases, TransactionUseCases};
 use barras_adapter_postgres::{
-    CapitalAccountRepository, CapitalCategoryRepository, CapitalDashboardRepository,
-    CapitalInvestmentRepository, CapitalTransactionRepository, Pools, RateRepository,
-    SettingsRepository,
+    CapitalAccountRepository, CapitalCashFlowRepository, CapitalCategoryRepository,
+    CapitalDashboardRepository, CapitalInvestmentRepository, CapitalTransactionRepository, Pools,
+    RateRepository, SettingsRepository,
 };
 use barras_capital::application::{
     ArchiveAccount, ArchiveCategory, ArchiveInvestment, CreateAccount, CreateCategory,
-    CreateInvestment, DeleteMovement, DeleteTransaction, EditTransaction, GetDashboard,
+    CreateInvestment, DeleteMovement, DeleteTransaction, EditTransaction, GetDashboard, GetMonth,
     ListAccounts, ListCategories, ListInvestments, ListMovements, ListTransactions, RecordMovement,
     RecordTransaction, RenameCategory, UpdateAccount, UpdateInvestment,
 };
 use barras_capital::domain::account::{Account, AccountChange, AccountId, NewAccount};
+use barras_capital::domain::cash_flow::{CategorySum, DaysInZone};
 use barras_capital::domain::category::{Category, CategoryId, NewCategory};
 use barras_capital::domain::dashboard::StoredCapital;
 use barras_capital::domain::errors::CapitalError;
@@ -39,8 +40,8 @@ use barras_capital::domain::transaction::{
 };
 use barras_capital::domain::valuation::InstrumentPrice;
 use barras_capital::ports::{
-    AccountStore, CategoryStore, DashboardStore, ExchangeRates, InstrumentCatalog, InvestmentStore,
-    MarketPrices, PersonZone, Recorded, TransactionRecorded, TransactionStore,
+    AccountStore, CashFlowStore, CategoryStore, DashboardStore, ExchangeRates, InstrumentCatalog,
+    InvestmentStore, MarketPrices, PersonZone, Recorded, TransactionRecorded, TransactionStore,
 };
 use barras_indicators::application::GetRatesInForce;
 use barras_kernel::{Clock, InstrumentId, Page, PageLimit, SystemClock, TimeZone, UserId};
@@ -58,6 +59,7 @@ pub struct CapitalPorts {
     accounts: Arc<dyn AccountStore>,
     categories: Arc<dyn CategoryStore>,
     transactions: Arc<dyn TransactionStore>,
+    flows: Arc<dyn CashFlowStore>,
     zones: Arc<dyn PersonZone>,
     investments: Arc<dyn InvestmentStore>,
     dashboard: Arc<dyn DashboardStore>,
@@ -78,6 +80,7 @@ impl CapitalPorts {
             accounts: Arc::new(CapitalAccountRepository::new(pools)),
             categories: Arc::new(CapitalCategoryRepository::new(pools)),
             transactions: Arc::new(CapitalTransactionRepository::new(pools)),
+            flows: Arc::new(CapitalCashFlowRepository::new(pools)),
             zones: Arc::new(ZoneInSettings(GetSettings {
                 settings: Arc::new(SettingsRepository::new(pools)),
             })),
@@ -100,6 +103,7 @@ impl CapitalPorts {
             accounts: Arc::new(Unwired),
             categories: Arc::new(Unwired),
             transactions: Arc::new(Unwired),
+            flows: Arc::new(Unwired),
             zones: Arc::new(Unwired),
             investments: Arc::new(Unwired),
             dashboard: Arc::new(Unwired),
@@ -146,7 +150,7 @@ impl CapitalPorts {
             transactions: TransactionUseCases {
                 list: ListTransactions {
                     transactions: Arc::clone(&self.transactions),
-                    zones: self.zones,
+                    zones: Arc::clone(&self.zones),
                 },
                 record: RecordTransaction {
                     transactions: Arc::clone(&self.transactions),
@@ -160,6 +164,12 @@ impl CapitalPorts {
                     transactions: self.transactions,
                     clock: Arc::clone(&self.clock),
                 },
+            },
+            get_month: GetMonth {
+                flows: self.flows,
+                zones: self.zones,
+                rates: Arc::clone(&self.rates),
+                clock: Arc::clone(&self.clock),
             },
             list_investments: ListInvestments {
                 investments: Arc::clone(&self.investments),
@@ -324,6 +334,21 @@ impl TransactionStore for Unwired {
         _limit: PageLimit,
         _after: Option<TransactionKey>,
     ) -> Result<Page<Transaction>, CapitalError> {
+        Err(unavailable())
+    }
+}
+
+#[async_trait]
+impl CashFlowStore for Unwired {
+    async fn day_in(&self, _zone: &TimeZone, _at: OffsetDateTime) -> Result<Date, CapitalError> {
+        Err(unavailable())
+    }
+
+    async fn sums(
+        &self,
+        _user: UserId,
+        _days: &DaysInZone,
+    ) -> Result<Vec<CategorySum>, CapitalError> {
         Err(unavailable())
     }
 }

@@ -33,6 +33,7 @@ pub struct App {
     pub client: TestClient,
     mailer: Arc<FakeMailer>,
     /// The time of the app's clock, which stands still.
+    #[allow(dead_code)] // each test file compiles its own copy, and not every one reads it
     pub now: OffsetDateTime,
     /// The app's database, for what no route writes.
     #[allow(dead_code)] // each test file compiles its own copy, and not every one reads it
@@ -49,6 +50,7 @@ impl KeyMissing for NoRefresher {
 
 impl App {
     /// The app on a database that holds nothing but what the migrations write, now.
+    #[allow(dead_code)] // each test file compiles its own copy, and not every one calls it
     pub async fn start() -> Self {
         Self::start_on(PostgresContainer::start().await, OffsetDateTime::now_utc()).await
     }
