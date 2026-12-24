@@ -311,6 +311,23 @@ async fn a_person_at_the_limit_is_refused_whatever_the_name_and_an_archive_makes
 }
 
 #[tokio::test]
+async fn a_person_with_200_categories_in_all_is_refused_though_one_alone_is_active() {
+    let stored = Stored::start().await;
+    let user = stored.user(1).await;
+    stored.fill(user, 199).await;
+    sqlx::query("UPDATE barras.categories SET archived_at = now()")
+        .execute(&mut stored.connect().await)
+        .await
+        .unwrap();
+
+    assert_eq!(stored.create(user, Expense, "La 200").await, None);
+    let refused = stored.create(user, Expense, "La 201").await;
+
+    assert_eq!(refused, Some("CATEGORY_LIMIT_REACHED"));
+    assert_eq!(stored.list(user).await.len(), 200);
+}
+
+#[tokio::test]
 async fn ten_creates_at_once_from_29_categories_leave_the_person_with_30() {
     let stored = Stored::start().await;
     let user = stored.user(1).await;

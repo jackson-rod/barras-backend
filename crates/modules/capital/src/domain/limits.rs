@@ -17,6 +17,11 @@ pub const INVESTMENT_LIMIT: usize = 50;
 /// §3.4).
 pub const CATEGORY_LIMIT: usize = 30;
 
+/// The most categories of their own a person ever makes, archived ones included. An archived one is
+/// kept for good and the list answers them all without a cursor, so without this a person who
+/// creates and archives in turn would make it grow without end.
+pub const CATEGORY_TOTAL_LIMIT: usize = 200;
+
 /// The most movements an investment has, of every kind: each new one replays them all in one
 /// request, so their number bounds its time.
 pub const MOVEMENT_LIMIT: usize = 5_000;
@@ -49,9 +54,10 @@ pub fn may_add_investment(active: usize) -> Result<(), CapitalError> {
     }
 }
 
-/// Whether a person who holds `active` active categories of their own may add one.
-pub fn may_add_category(active: usize) -> Result<(), CapitalError> {
-    if active < CATEGORY_LIMIT {
+/// Whether a person who holds `active` active categories of their own, of the `all` they ever made,
+/// may add one.
+pub fn may_add_category(active: usize, all: usize) -> Result<(), CapitalError> {
+    if active < CATEGORY_LIMIT && all < CATEGORY_TOTAL_LIMIT {
         Ok(())
     } else {
         Err(CapitalError::CategoryLimitReached)
@@ -113,10 +119,19 @@ mod tests {
     }
 
     #[test]
-    fn a_person_with_29_categories_may_add_one_and_with_30_or_31_may_not() {
-        assert!(may_add_category(29).is_ok());
+    fn a_person_with_29_active_categories_may_add_one_and_with_30_or_31_may_not() {
+        assert!(may_add_category(29, 29).is_ok());
         for active in [30, 31] {
-            let refused = may_add_category(active).unwrap_err();
+            let refused = may_add_category(active, active).unwrap_err();
+            assert_eq!(refused.code(), CapitalError::CATEGORY_LIMIT_REACHED);
+        }
+    }
+
+    #[test]
+    fn a_person_with_199_categories_in_all_may_add_one_and_with_200_or_201_may_not() {
+        assert!(may_add_category(0, 199).is_ok());
+        for all in [200, 201] {
+            let refused = may_add_category(0, all).unwrap_err();
             assert_eq!(refused.code(), CapitalError::CATEGORY_LIMIT_REACHED);
         }
     }

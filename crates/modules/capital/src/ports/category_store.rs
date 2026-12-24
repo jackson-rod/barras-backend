@@ -18,8 +18,9 @@ pub trait CategoryStore: Send + Sync {
     /// Every category the person made, archived ones included, oldest first, then by id.
     async fn list(&self, user: UserId) -> Result<Vec<Category>, CapitalError>;
 
-    /// Counts the person's active categories, decides with `limits::may_add_category`, then
-    /// creates the category, unless its name is taken, and answers it.
+    /// Counts the person's categories, the active ones and all, decides with
+    /// `limits::may_add_category`, then creates the category, unless its name is taken, and answers
+    /// it.
     async fn create(
         &self,
         user: UserId,

@@ -64,8 +64,9 @@ pub enum CapitalError {
     /// one.
     #[error("the category was not found")]
     CategoryNotFound,
-    /// The person holds `CATEGORY_LIMIT` active categories of their own already.
-    #[error("the person holds the most active categories allowed")]
+    /// The person holds `CATEGORY_LIMIT` active categories of their own already, or
+    /// `CATEGORY_TOTAL_LIMIT` with the archived ones.
+    #[error("the person holds the most categories allowed")]
     CategoryLimitReached,
     /// Another active category of the person's, of the same kind, has that name, in any case.
     #[error("the person has an active category of that kind and name")]

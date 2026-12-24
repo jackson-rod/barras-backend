@@ -7208,7 +7208,7 @@
         "x-plan-feature": "none"
       },
       "post": {
-        "description": "A person holds at most 30 that are not archived, of both kinds together.",
+        "description": "A person holds at most 30 that are not archived, of both kinds together, and 200 with the\narchived ones.",
         "operationId": "create_category",
         "requestBody": {
           "content": {
@@ -7259,7 +7259,7 @@
                 }
               }
             },
-            "description": "`CATEGORY_LIMIT_REACHED`: the person holds 30 categories already; `CATEGORY_NAME_TAKEN`: one of that kind that is not archived has the name, in any case"
+            "description": "`CATEGORY_LIMIT_REACHED`: the person holds 30 categories that are not archived already, or 200 in all; `CATEGORY_NAME_TAKEN`: one of that kind that is not archived has the name, in any case"
           },
           "422": {
             "content": {

@@ -726,7 +726,8 @@ async fn list_categories(
 
 /// Creates a category of the person's own.
 ///
-/// A person holds at most 30 that are not archived, of both kinds together.
+/// A person holds at most 30 that are not archived, of both kinds together, and 200 with the
+/// archived ones.
 #[utoipa::path(
     post,
     path = "/categories",
@@ -736,7 +737,8 @@ async fn list_categories(
         (status = 201, description = "The category created", body = SuccessEnvelope<Category>),
         (
             status = 409,
-            description = "`CATEGORY_LIMIT_REACHED`: the person holds 30 categories already; \
+            description = "`CATEGORY_LIMIT_REACHED`: the person holds 30 categories that are not \
+                           archived already, or 200 in all; \
                            `CATEGORY_NAME_TAKEN`: one of that kind that is not archived has the \
                            name, in any case",
             body = ErrorEnvelope,

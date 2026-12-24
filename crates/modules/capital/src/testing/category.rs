@@ -90,7 +90,9 @@ impl CategoryStore for FakeCategoryStore {
     ) -> Result<Category, CapitalError> {
         self.outage.check()?;
         let mut rows = lock(&self.rows);
-        limits::may_add_category(rows.iter().filter(|row| row.is_active_of(user)).count())?;
+        let own = || rows.iter().filter(|row| row.user == user);
+        let active = own().filter(|row| row.is_active_of(user)).count();
+        limits::may_add_category(active, own().count())?;
         check_name(&rows, user, new.id, new.kind, &new.name)?;
         let category = new.open(at);
         rows.push(CategoryRow {

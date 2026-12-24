@@ -18,8 +18,8 @@ pub struct CreateCategoryInput {
     pub name: Name,
 }
 
-/// Creates a category under a new id, unless the person holds `CATEGORY_LIMIT` active ones already
-/// or one of that kind and name, and answers it.
+/// Creates a category under a new id, unless the person holds the most they may, active or in all,
+/// or an active one of that kind and name, and answers it.
 pub struct CreateCategory {
     pub categories: Arc<dyn CategoryStore>,
     pub clock: Arc<dyn Clock>,
@@ -47,7 +47,7 @@ mod tests {
     use crate::application::tests::{
         add, assert_code, assert_unavailable, category, name, own_of, retire,
     };
-    use crate::domain::limits::CATEGORY_LIMIT;
+    use crate::domain::limits::{CATEGORY_LIMIT, CATEGORY_TOTAL_LIMIT};
     use crate::domain::transaction_kind::TransactionKind::{Expense, Income};
     use crate::testing::Fakes;
 
@@ -138,6 +138,22 @@ mod tests {
         add(&fakes, category(user, Expense, "Otra")).await;
 
         assert_eq!(own_of(&fakes, user).await.len(), CATEGORY_LIMIT + 1);
+    }
+
+    #[tokio::test]
+    async fn the_201st_category_is_refused_though_every_other_is_archived() {
+        let fakes = Fakes::default();
+        let user = UserId::generate();
+        for n in 0..CATEGORY_TOTAL_LIMIT {
+            let made = add(&fakes, category(user, Expense, &format!("Categoría {n}"))).await;
+            retire(&fakes, user, made.id).await;
+        }
+
+        let refused = fakes.create_category();
+        let refused = refused.execute(category(user, Expense, "Otra")).await;
+
+        assert_code(refused, CapitalError::CATEGORY_LIMIT_REACHED);
+        assert_eq!(own_of(&fakes, user).await.len(), CATEGORY_TOTAL_LIMIT);
     }
 
     #[tokio::test]
