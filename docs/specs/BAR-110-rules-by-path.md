@@ -1,6 +1,6 @@
 # BAR-110: CLAUDE.md becomes a short index, with rules by path
 
-Date: 2026-12-23. Status: waiting for the owner's approval.
+Date: 2026-12-23. Status: approved by the owner on 2026-12-23, on the condition that nothing important is given up (§3.1).
 
 Ticket: BAR-110 (F-25), <https://trello.com/c/EYIBlGbN>. Changes docs alone: no code, no check, no route.
 
@@ -50,7 +50,7 @@ A ticket that crosses every layer still meets most rules, a few at a time. The g
 
 ### 3.1 `CLAUDE.md`, the index
 
-At most 20,000 bytes. It keeps, whole: what the repository is, the performance budgets, the never-ship list, where the plan lives, the git hooks, the modules' list, "reject on sight", the sources and the rule of suggestions, agent skills, definition of done, code style, git and pull requests, and when something is not covered.
+At most 20,000 bytes. It keeps, whole: what the repository is, the performance budgets, the never-ship list, where the plan lives, the git hooks, the modules' list, "reject on sight", the sources and the rule of suggestions, agent skills, definition of done, code style, git and pull requests, and when something is not covered. On the owner's condition it also keeps, whole, the rules that guard data and money: what never reaches a log or a message, errors, money, time and ids, and forward-only migrations.
 
 It gains three short texts: a table of the everyday commands, a layout of the top folders with the layers in a few lines, and the index of §3.2. Each heading that another document links to stays, or the link is updated: `CONTRIBUTING.md` and `README.md` link to `#commands`, `#data-access`, `#module-anatomy`, `#agent-skills`, `#definition-of-done` and `#git-and-pull-requests`.
 
@@ -66,7 +66,7 @@ One row per rules file: the area, the paths, the file. Above it, one instruction
 
 ### 3.4 Links instead of copies (**Call**)
 
-The card asks that a rule an ADR or a standard already states become a link. A link is not loaded, so a rule behind one is a rule an agent may not see. So only text that a standard repeats becomes a link: the module tree and the dependency table, both in `docs/standards/module-anatomy.md`. Every other rule moves whole and keeps citing its ADR.
+The card asks that a rule an ADR or a standard already states become a link. A link is not loaded, so a rule behind one is a rule an agent may not see. So only text that a standard repeats becomes a link: the module tree and the dependency table, both in `docs/standards/module-anatomy.md`, whose table is first brought up to date: two of its rows were older than those of `CLAUDE.md`. Every other rule moves whole and keeps citing its ADR.
 
 ### 3.5 Where a new rule goes (**Call**)
 
@@ -80,7 +80,7 @@ ADR-0053 records the decision: a new rule goes in its area's file, and in `CLAUD
 
 ## 4. Where each rule goes
 
-Sections are those of today's file. Sizes are today's text, before the links of §3.4.
+Sections are those of today's file. Sizes are the text as first split, before the links of §3.4 and the rules that §3.1 keeps in `CLAUDE.md`. Four small groups went elsewhere in the move: how to write an ADR to `decisions.md`, which loads with `docs/adr/**`; the benchmarks and clippy's exemption for tests to `testing.md`; the workspace lints to `dependencies.md`.
 
 | File | Takes | Bytes | Loads with |
 | --- | --- | --- | --- |

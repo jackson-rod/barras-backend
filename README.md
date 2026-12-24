@@ -109,7 +109,7 @@ With the values of `.env.example`, `barras-api` listens on two addresses:
 | `just db-prepare` | Rewrites `.sqlx/` against a throwaway Postgres; run it after changing a query or adding a migration |
 | `just db-check` | Fails when `.sqlx/` is stale, or when a migration does not apply to an empty database |
 
-`just` lists every recipe, and [CLAUDE.md](CLAUDE.md#commands) describes each one.
+`just` lists every recipe, and [tooling.md](.claude/rules/tooling.md) describes each one.
 
 ## Branches, pull requests and CI
 
@@ -139,6 +139,7 @@ With the values of `.env.example`, `barras-api` listens on two addresses:
 | Path | What it holds |
 | --- | --- |
 | [`CLAUDE.md`](CLAUDE.md) | The rules every contributor follows, human or agent |
+| [`.claude/rules/`](.claude/rules) | The rules of each area, which `CLAUDE.md` lists |
 | [`CONTRIBUTING.md`](CONTRIBUTING.md) | Tickets, specs, branches, commits and pull requests, day to day |
 | [`docs/README.md`](docs/README.md) | The plan: start here for specs, plans, ADRs, standards, schema, analysis and the work plan |
 | [`docs/adr/README.md`](docs/adr/README.md) | The index of architecture decision records |
@@ -178,7 +179,7 @@ With the values of `.env.example`, `barras-api` listens on two addresses:
 | `.github/pull_request_template.md` | The pull request template |
 | [`LICENSE`](LICENSE) | All rights reserved; the agent skills keep their own MIT licences |
 
-Module crates go in `crates/modules/<module>/`, as [CLAUDE.md](CLAUDE.md#module-anatomy) describes.
+Module crates go in `crates/modules/<module>/`, as [modules.md](.claude/rules/modules.md) describes.
 
 ## Stack
 
