@@ -9,7 +9,7 @@ use thiserror::Error;
 
 /// An account's balance: an amount between -10^18 and 10^18, neither included, at two places,
 /// sized by `Money`'s rule as the column `numeric(20,2)`. It falls below 0 through the account's
-/// transactions alone (ADR-0054). Its currency is the account's, kept beside it, since a change of
+/// transactions alone (ADR-0055). Its currency is the account's, kept beside it, since a change of
 /// the balance never changes the currency.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Balance(Decimal);

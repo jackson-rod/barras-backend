@@ -6,7 +6,7 @@ cash, a currency and a balance. An account is archived, never deleted, once its 
 
 It holds their income and expenses, the transactions, each of an account and in a category, one
 everyone has or one of the person's own (BAR-43 spec §3.2 to §3.5; BAR-44 plan). An account's balance
-follows them and may fall below 0; the person may also correct it by hand (ADR-0054). A month of
+follows them and may fall below 0; the person may also correct it by hand (ADR-0055). A month of
 them is added up in every currency with a rate.
 
 It also holds their investments and the movements of each, from which an investment's figures come
@@ -266,9 +266,11 @@ instruments a test lists and delists; the `Outage` of each; and
   capital's; `ExpenseCategory`, of 13, the kernel's.
 - `CategoryChoice`: a `DefaultCategory`, a code of one of the two catalogs, or an own category's id
   with its kind: never both. `Category` is one of the person's own.
-- `ledger::decide`: the accounts after a transaction is recorded, edited or deleted, a pure function
-  of the write and the locked accounts. Each moves by the whole of what the write does to it, so an
-  edit is refused only by where it ends (BAR-44 plan R3).
+- `ledger::apply`: an account after the `Posting`s of a write, each an account and what is added to
+  it, below 0 when it takes away: a pure function of them and the locked accounts, and the one
+  decision that moves a balance (ADR-0055). The account moves by the sum of its own, so a write is
+  refused only by where it ends. `ledger::decide` says the postings of a transaction recorded, edited
+  or deleted, and applies them (BAR-44 plan R3; BAR-114 plan R1).
 - `CashFlows::of`: what came in and went out over a range of days, `DaysInZone`, in each currency
   with a rate today and on the day of every sum it shows. Each `CategorySum` converts and is rounded
   once, and every figure adds those parts, so they agree to the cent. A sum without a rate on its
@@ -396,7 +398,7 @@ Home and the months. Of another module's tables it reads the ids of `barras.user
 writes the snapshots:
 
 - `barras.accounts`: one row per account, archived ones included, each with its person, going with
-  their account. The balance and the opening balance add up with its transactions (ADR-0054).
+  their account. The balance and the opening balance add up with its transactions (ADR-0055).
 - `barras.categories`: one row per category a person made, archived ones included, going with their
   account. Those everyone has are codes, with no row.
 - `barras.transactions`: one row per income or expense, going with its account, and so with its

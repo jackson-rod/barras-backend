@@ -15,7 +15,7 @@ use crate::domain::cash_flow::{CategorySum, DaysInZone};
 use crate::domain::category_choice::{CategoryChoice, CategoryFilter};
 use crate::domain::errors::CapitalError;
 use crate::domain::figure::Figure;
-use crate::domain::ledger::{self, LedgerWrite, Posting};
+use crate::domain::ledger::{self, LedgerWrite, Posted};
 use crate::domain::limits;
 use crate::domain::transaction::{
     self, MonthInZone, Transaction, TransactionDetails, TransactionFilter, TransactionId,
@@ -43,21 +43,30 @@ fn position(
         .ok_or(CapitalError::TransactionNotFound)
 }
 
+/// The person's active accounts, those a write may lock.
+fn active_of(accounts: &[AccountRow], user: UserId) -> Vec<Account> {
+    let active = accounts.iter().filter(|row| row.is_active_of(user));
+    active.map(|row| row.account.clone()).collect()
+}
+
 /// Decides `write` on the person's active accounts.
 fn decide(
     accounts: &[AccountRow],
     user: UserId,
     write: LedgerWrite<'_>,
     at: OffsetDateTime,
-) -> Result<Posting, CapitalError> {
-    let active = accounts.iter().filter(|row| row.is_active_of(user));
-    let active: Vec<Account> = active.map(|row| row.account.clone()).collect();
-    ledger::decide(write, &active, at)
+) -> Result<Posted, CapitalError> {
+    ledger::decide(write, &active_of(accounts, user), at)
 }
 
-/// Keeps the accounts as `posting` leaves them.
-fn keep(accounts: &mut [AccountRow], posting: &Posting) {
-    for changed in std::iter::once(&posting.account).chain(&posting.left) {
+/// The accounts a write of a transaction changed.
+fn changed(posted: &Posted) -> impl Iterator<Item = &Account> {
+    std::iter::once(&posted.account).chain(&posted.left)
+}
+
+/// Keeps the accounts as a write leaves them.
+fn keep<'a>(accounts: &mut [AccountRow], after: impl IntoIterator<Item = &'a Account>) {
+    for changed in after {
         for row in accounts
             .iter_mut()
             .filter(|row| row.account.id == changed.id)
@@ -222,22 +231,22 @@ impl TransactionStore for FakeTransactionStore {
         let mut rows = lock(&self.rows);
         limits::may_record_transaction(rows.iter().filter(|(owner, _)| *owner == user).count())?;
         let mut accounts = lock(&self.accounts.rows);
-        let posting = decide(&accounts, user, LedgerWrite::Record(&details), at);
+        let posted = decide(&accounts, user, LedgerWrite::Record(&details), at);
         // As the store has it: an account that is missing, then a category, then the balance.
-        if !matches!(posting, Err(CapitalError::AccountNotFound)) {
+        if !matches!(posted, Err(CapitalError::AccountNotFound)) {
             self.check_category(user, details.category)?;
         }
-        let posting = posting?;
-        keep(&mut accounts, &posting);
+        let posted = posted?;
+        keep(&mut accounts, changed(&posted));
         let transaction = Transaction {
             id,
             details,
-            currency: posting.account.currency,
+            currency: posted.account.currency,
         };
         rows.push((user, transaction.clone()));
         Ok(TransactionRecorded {
             transaction,
-            accounts: posting,
+            accounts: posted,
         })
     }
 
@@ -257,22 +266,22 @@ impl TransactionStore for FakeTransactionStore {
             before,
             after: &details,
         };
-        let posting = decide(&accounts, user, write, at);
+        let posted = decide(&accounts, user, write, at);
         let is_kept = before.category == details.category;
-        if !is_kept && !matches!(posting, Err(CapitalError::AccountNotFound)) {
+        if !is_kept && !matches!(posted, Err(CapitalError::AccountNotFound)) {
             self.check_category(user, details.category)?;
         }
-        let posting = posting?;
-        keep(&mut accounts, &posting);
+        let posted = posted?;
+        keep(&mut accounts, changed(&posted));
         let transaction = Transaction {
             id,
             details,
-            currency: posting.account.currency,
+            currency: posted.account.currency,
         };
         rows[index].1 = transaction.clone();
         Ok(TransactionRecorded {
             transaction,
-            accounts: posting,
+            accounts: posted,
         })
     }
 
@@ -287,10 +296,10 @@ impl TransactionStore for FakeTransactionStore {
         let index = position(&rows, user, id)?;
         let mut accounts = lock(&self.accounts.rows);
         let write = LedgerWrite::Delete(&rows[index].1.details);
-        let posting = decide(&accounts, user, write, at)?;
-        keep(&mut accounts, &posting);
+        let posted = decide(&accounts, user, write, at)?;
+        keep(&mut accounts, changed(&posted));
         rows.remove(index);
-        Ok(posting.account)
+        Ok(posted.account)
     }
 
     async fn list(

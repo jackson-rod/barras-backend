@@ -172,6 +172,23 @@ pub(super) async fn locked_account(
     Account::try_from(row.ok_or(CapitalError::AccountNotFound)?)
 }
 
+/// The person's active accounts `ids`, each once, locked as `locked_account` locks one, in the order
+/// of their ids: the order is what keeps two writes that cross between two accounts from waiting for
+/// each other (BAR-44 plan R4).
+pub(super) async fn locked_accounts(
+    connection: &mut PgConnection,
+    user: UserId,
+    mut ids: Vec<AccountId>,
+) -> Result<Vec<Account>, CapitalError> {
+    ids.sort_unstable();
+    ids.dedup();
+    let mut locked = Vec::with_capacity(ids.len());
+    for id in ids {
+        locked.push(locked_account(connection, user, id).await?);
+    }
+    Ok(locked)
+}
+
 /// Writes what a change of the person's account, locked, may have changed, and answers the row as
 /// stored.
 pub(super) async fn store_account(

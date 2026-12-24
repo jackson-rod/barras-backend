@@ -22,7 +22,7 @@ use crate::domain::periods::Periods;
 use crate::domain::valuation::{self, InstrumentPrice};
 
 /// What a snapshot keeps of one class in one currency: an amount at two places by the rule of
-/// `Money`, below 0 when the accounts of the class owed more than the class held (ADR-0054).
+/// `Money`, below 0 when the accounts of the class owed more than the class held (ADR-0055).
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub struct DayAmount(Decimal);
 

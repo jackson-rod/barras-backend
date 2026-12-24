@@ -14,7 +14,7 @@ use barras_capital::domain::amount::Amount;
 use barras_capital::domain::category::CategoryId;
 use barras_capital::domain::category_choice::{CategoryChoice, CategoryFilter, DefaultCategory};
 use barras_capital::domain::errors::CapitalError;
-use barras_capital::domain::ledger::{self, LedgerWrite, Posting};
+use barras_capital::domain::ledger::{self, LedgerWrite, Posted};
 use barras_capital::domain::limits;
 use barras_capital::domain::note::Note;
 use barras_capital::domain::transaction::{
@@ -29,7 +29,7 @@ use sqlx::{PgConnection, PgPool, Postgres};
 use time::OffsetDateTime;
 use uuid::Uuid;
 
-use super::account_repository::{locked_account, store_account};
+use super::account_repository::{locked_accounts, store_account};
 use super::{StoreError, database};
 use crate::Pools;
 
@@ -317,22 +317,16 @@ async fn locked_transaction(
     row.ok_or(CapitalError::TransactionNotFound)?.details()
 }
 
-/// Locks the accounts `write` names, in the order of their ids, and `taken`, the category it takes
-/// anew; decides, and stores the accounts. The order is what keeps two edits that cross between
-/// two accounts from waiting for each other.
+/// Locks the accounts `write` names, then `taken`, the category it takes anew; decides, and stores
+/// the accounts.
 async fn post(
     connection: &mut PgConnection,
     user: UserId,
     write: LedgerWrite<'_>,
     taken: Option<CategoryChoice>,
     at: OffsetDateTime,
-) -> Result<Posting, CapitalError> {
-    let mut ids: Vec<AccountId> = write.accounts().collect();
-    ids.sort_unstable();
-    let mut locked = Vec::with_capacity(ids.len());
-    for id in ids {
-        locked.push(locked_account(connection, user, id).await?);
-    }
+) -> Result<Posted, CapitalError> {
+    let locked = locked_accounts(connection, user, write.accounts().collect()).await?;
     if let Some(CategoryChoice::Own { id, kind }) = taken {
         hold_category(connection, user, id, kind).await?;
     }
@@ -342,7 +336,7 @@ async fn post(
         Some(left) => Some(store_account(connection, user, left).await?),
         None => None,
     };
-    Ok(Posting { account, left })
+    Ok(Posted { account, left })
 }
 
 /// Holds the person's active category of `kind` as it is until the step ends, so that an archive
@@ -368,7 +362,7 @@ async fn hold_category(
 }
 
 /// The answer of a write: the row as stored, so that it is what the next list reads.
-fn recorded(row: TransactionRow, accounts: Posting) -> Result<TransactionRecorded, CapitalError> {
+fn recorded(row: TransactionRow, accounts: Posted) -> Result<TransactionRecorded, CapitalError> {
     Ok(TransactionRecorded {
         transaction: row.transaction(accounts.account.currency)?,
         accounts,

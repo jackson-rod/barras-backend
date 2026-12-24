@@ -1,5 +1,5 @@
-//! What a transaction recorded, edited or deleted makes of its accounts' balances (BAR-43 spec §3.3;
-//! BAR-44 plan R3; ADR-0054).
+//! What a move of money makes of the balances of the accounts it touches, and what a transaction
+//! recorded, edited or deleted moves (BAR-43 spec §3.3; BAR-44 plan R3; BAR-114 plan R1; ADR-0055).
 
 use rust_decimal::Decimal;
 use time::OffsetDateTime;
@@ -20,31 +20,25 @@ pub enum LedgerWrite<'a> {
     Delete(&'a TransactionDetails),
 }
 
-/// The accounts a write changes, as it leaves them.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// What a write adds to an account, below 0 when it takes from it. A write says every move it makes
+/// as one of these, and `apply` alone turns them into balances (ADR-0055).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Posting {
+    pub account: AccountId,
+    pub net: Decimal,
+}
+
+/// The accounts a write of a transaction changes, as it leaves them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Posted {
     /// The transaction's account; a deleted one's, that which held it.
     pub account: Account,
     /// The account the transaction left, when an edit moved it to another.
     pub left: Option<Account>,
 }
 
-impl<'a> LedgerWrite<'a> {
-    fn before(self) -> Option<&'a TransactionDetails> {
-        match self {
-            Self::Record(_) => None,
-            Self::Edit { before, .. } | Self::Delete(before) => Some(before),
-        }
-    }
-
-    fn after(self) -> Option<&'a TransactionDetails> {
-        match self {
-            Self::Record(after) | Self::Edit { after, .. } => Some(after),
-            Self::Delete(_) => None,
-        }
-    }
-
-    /// The transaction's account, as `Posting::account` means it.
+impl LedgerWrite<'_> {
+    /// The transaction's account, as `Posted::account` means it.
     fn account(self) -> AccountId {
         match self {
             Self::Record(details) | Self::Delete(details) => details.account,
@@ -54,9 +48,12 @@ impl<'a> LedgerWrite<'a> {
 
     /// The account an edit takes the transaction out of.
     fn left(self) -> Option<AccountId> {
-        self.before()
-            .map(|before| before.account)
-            .filter(|before| *before != self.account())
+        match self {
+            Self::Edit { before, after } => {
+                Some(before.account).filter(|before| *before != after.account)
+            }
+            Self::Record(_) | Self::Delete(_) => None,
+        }
     }
 
     /// Every account the write changes, which the store locks before it decides: one, or two when
@@ -65,14 +62,22 @@ impl<'a> LedgerWrite<'a> {
         std::iter::once(self.account()).chain(self.left())
     }
 
-    /// What the write adds to the balance of `account`, below 0 when it takes from it.
-    fn net(self, account: AccountId) -> Decimal {
-        let moved = |details: Option<&TransactionDetails>| {
-            details
-                .filter(|details| details.account == account)
-                .map_or(Decimal::ZERO, signed)
+    /// What the write does to its accounts: an edit undoes what the transaction was and does what
+    /// it is to be.
+    fn postings(self) -> Vec<Posting> {
+        let done = |details: &TransactionDetails| Posting {
+            account: details.account,
+            net: signed(details),
         };
-        moved(self.after()) - moved(self.before())
+        let undone = |details: &TransactionDetails| Posting {
+            account: details.account,
+            net: -signed(details),
+        };
+        match self {
+            Self::Record(details) => vec![done(details)],
+            Self::Edit { before, after } => vec![undone(before), done(after)],
+            Self::Delete(details) => vec![undone(details)],
+        }
     }
 }
 
@@ -84,23 +89,33 @@ fn signed(details: &TransactionDetails) -> Decimal {
     }
 }
 
-/// The accounts after `write` at `at`, decided on `locked`, the active accounts of the person among
-/// those the write names: one that is missing is another person's, archived or none. Each balance
-/// moves by the whole of what the write does to it, so an edit is refused only by where it ends. An
-/// account without an opening balance has had no transaction, so what it holds is the opening one.
+/// The account `id` after `postings` at `at`, decided on `locked`, the active accounts of the person
+/// among those the write names: one that is missing is another person's, archived or none. Its
+/// balance moves by the sum of the postings to it, so a write is refused only by where it ends.
+pub fn apply(
+    postings: &[Posting],
+    id: AccountId,
+    locked: &[Account],
+    at: OffsetDateTime,
+) -> Result<Account, CapitalError> {
+    let account = locked.iter().find(|account| account.id == id);
+    let account = account.ok_or(CapitalError::AccountNotFound)?;
+    let to_it = postings.iter().filter(|posting| posting.account == id);
+    let net = to_it.map(|posting| posting.net).sum();
+    account.clone().posted(net, at)
+}
+
+/// The accounts after `write` at `at`, decided on `locked` as `apply` does.
 pub fn decide(
     write: LedgerWrite<'_>,
     locked: &[Account],
     at: OffsetDateTime,
-) -> Result<Posting, CapitalError> {
-    let posted = |id: AccountId| {
-        let account = locked.iter().find(|account| account.id == id);
-        let account = account.ok_or(CapitalError::AccountNotFound)?;
-        account.clone().posted(write.net(id), at)
-    };
-    Ok(Posting {
-        account: posted(write.account())?,
-        left: write.left().map(posted).transpose()?,
+) -> Result<Posted, CapitalError> {
+    let postings = write.postings();
+    let after = |id| apply(&postings, id, locked, at);
+    Ok(Posted {
+        account: after(write.account())?,
+        left: write.left().map(after).transpose()?,
     })
 }
 
@@ -162,6 +177,47 @@ mod tests {
     #[track_caller]
     fn assert_refused(write: LedgerWrite<'_>, locked: &[Account], code: &str) {
         assert_eq!(decide(write, locked, AT).unwrap_err().code(), code);
+    }
+
+    fn posting(account: &Account, net: &str) -> Posting {
+        Posting {
+            account: account.id,
+            net: net.parse().unwrap(),
+        }
+    }
+
+    #[test]
+    fn postings_move_each_account_by_the_sum_of_its_own() {
+        let [one, two] = ["10", "20"].map(|now| account(None, now));
+        let postings = [
+            posting(&one, "-4"),
+            posting(&two, "4"),
+            posting(&one, "0.5"),
+        ];
+        let locked = [two.clone(), one.clone()];
+        for (before, after) in [(&one, "6.5"), (&two, "24")] {
+            let moved = apply(&postings, before.id, &locked, AT).unwrap();
+            assert_eq!(moved.id, before.id);
+            assert_eq!(held(&moved), (Some(before.balance), balance(after)));
+        }
+    }
+
+    #[test]
+    fn postings_that_pass_a_bound_on_the_way_are_judged_by_their_sum() {
+        let full = account(Some("0"), MOST);
+        let postings = [posting(&full, "5"), posting(&full, "-6")];
+        let locked = std::slice::from_ref(&full);
+        let moved = apply(&postings, full.id, locked, AT).unwrap();
+        assert_eq!(moved.balance, balance("999999999999999998.99"));
+        let refused = apply(&postings[..1], full.id, locked, AT).unwrap_err();
+        assert_eq!(refused.code(), CapitalError::BALANCE_OUT_OF_RANGE);
+    }
+
+    #[test]
+    fn postings_to_an_account_that_was_not_locked_find_none() {
+        let [one, two] = ["1", "2"].map(|now| account(None, now));
+        let refused = apply(&[posting(&one, "1")], one.id, &[two], AT).unwrap_err();
+        assert_eq!(refused.code(), CapitalError::ACCOUNT_NOT_FOUND);
     }
 
     #[test]
