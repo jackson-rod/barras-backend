@@ -1,0 +1,124 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO barras.transfers\n                   (id, user_id, from_account_id, to_account_id, sent, received, occurred_at, note,\n                    created_at)\n               VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)\n               RETURNING id, from_account_id, to_account_id, sent, received, occurred_at, note,\n                         $10::text AS \"sent_currency!\", $11::text AS \"received_currency!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "transfers",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "from_account_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "transfers",
+            "name": "from_account_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "to_account_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "transfers",
+            "name": "to_account_id"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "sent",
+        "type_info": "Numeric",
+        "origin": {
+          "Table": {
+            "table": "transfers",
+            "name": "sent"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "received",
+        "type_info": "Numeric",
+        "origin": {
+          "Table": {
+            "table": "transfers",
+            "name": "received"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "occurred_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "transfers",
+            "name": "occurred_at"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "note",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "transfers",
+            "name": "note"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "sent_currency!",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 8,
+        "name": "received_currency!",
+        "type_info": "Text",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Numeric",
+        "Numeric",
+        "Timestamptz",
+        "Text",
+        "Timestamptz",
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      null,
+      null
+    ]
+  },
+  "hash": "c7e054f75c6564df1a5ecda78b3de923efec4b66640e6f79a463b4104a5c42cd"
+}

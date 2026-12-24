@@ -352,6 +352,37 @@ async fn the_latest_activity_tells_a_transaction_from_a_movement_and_never_its_n
     assert!(!data.to_string().contains("Regalo"), "{data}");
 }
 
+#[tokio::test]
+async fn the_latest_activity_shows_a_transfer_with_both_accounts_and_never_its_note() {
+    let fixture = Fixture::new();
+    let held = hold_something(&fixture).await;
+    let transfer = json!({
+        "fromAccountId": held.account, "toAccountId": held.euros, "sent": "9000", "received": "2.5",
+        "occurredAt": "2026-11-20T12:00:00-05:00", "note": "Para el viaje"
+    });
+    let recorded = fixture
+        .send("POST", "/api/v1/transfers", Some(transfer))
+        .await;
+    assert_eq!(recorded.status, 201, "{}", recorded.json());
+
+    let data = dashboard(&fixture).await;
+
+    let items: Vec<&Value> = (0..3).map(|n| &data["activity"][n]["item"]).collect();
+    assert_eq!(items, ["movement", "transfer", "movement"]);
+    assert_eq!(
+        data["activity"][1],
+        json!({
+            "item": "transfer", "id": recorded.json()["data"]["transfer"]["id"],
+            "fromAccountId": held.account, "fromAccountName": "Ahorros",
+            "toAccountId": held.euros, "toAccountName": "Billetera",
+            "sent": "9000.00", "sentCurrency": "COP",
+            "received": "2.50", "receivedCurrency": "EUR",
+            "occurredAt": "2026-11-20T17:00:00.000Z"
+        })
+    );
+    assert!(!data.to_string().contains("viaje"), "{data}");
+}
+
 // The price of today is recorded first, so that the buy before it is worth what an amount holds.
 #[tokio::test]
 async fn a_buy_for_more_than_an_amount_holds_answers_its_amount_as_null() {

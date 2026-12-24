@@ -12,6 +12,7 @@ mod market_prices;
 mod person_zone;
 mod snapshot_store;
 mod transaction_store;
+mod transfer_store;
 
 pub use account_store::AccountStore;
 pub use cash_flow_store::CashFlowStore;
@@ -20,8 +21,9 @@ pub use dashboard_store::DashboardStore;
 pub use day_closes::DayCloses;
 pub use exchange_rates::ExchangeRates;
 pub use instrument_catalog::InstrumentCatalog;
-pub use investment_store::{InvestmentStore, Recorded};
+pub use investment_store::{InvestmentStore, Recorded, Unrecorded};
 pub use market_prices::MarketPrices;
 pub use person_zone::PersonZone;
 pub use snapshot_store::{SnapshotBatch, SnapshotStore};
 pub use transaction_store::{TransactionRecorded, TransactionStore};
+pub use transfer_store::TransferStore;

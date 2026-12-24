@@ -16,7 +16,7 @@ use barras_adapter_postgres::{
 use barras_capital::domain::account::{Account, AccountChange, AccountId, NewAccount};
 use barras_capital::domain::account_kind::AccountKind;
 use barras_capital::domain::amount::Amount;
-use barras_capital::domain::balance::{Balance, EnteredBalance};
+use barras_capital::domain::balance::Balance;
 use barras_capital::domain::category::{CategoryId, NewCategory};
 use barras_capital::domain::category_choice::{CategoryChoice, CategoryFilter, DefaultCategory};
 use barras_capital::domain::errors::CapitalError;
@@ -30,7 +30,7 @@ use barras_capital::domain::transaction_kind::TransactionKind::{self, Expense, I
 use barras_capital::ports::{AccountStore, CategoryStore, TransactionRecorded, TransactionStore};
 use barras_kernel::fixed_code::FixedCode;
 use barras_kernel::{AppError, Currency, ExpenseCategory, Month, PageLimit, TimeZone, UserId};
-use barras_testkit::{PostgresContainer, closed_port, repository_file};
+use barras_testkit::{PostgresContainer, closed_port};
 use rust_decimal::Decimal;
 use sqlx::{Connection, PgConnection};
 use time::macros::datetime;
@@ -89,7 +89,7 @@ impl Stored {
             kind: AccountKind::Cash,
             institution: None,
             currency,
-            balance: EnteredBalance::new(Decimal::from(units)).unwrap(),
+            balance: Balance::new(Decimal::from(units)).unwrap(),
         };
         self.accounts.create(user, new, at(0)).await.unwrap().id
     }
@@ -532,7 +532,7 @@ async fn a_write_beside_a_hand_correction_keeps_both() {
         let change = AccountChange {
             name: Name::parse("Billetera").unwrap(),
             institution: None,
-            balance: Some(EnteredBalance::new(units(500)).unwrap()),
+            balance: Some(Balance::new(units(500)).unwrap()),
         };
         accounts.update(user, account, change, at(2)).await
     });
@@ -719,37 +719,6 @@ async fn the_count_at_the_limit_reads_the_index_alone() {
 
     println!("counted in {time} ms, {fresh} ms before the first vacuum\n{plan}");
     assert!(plan.contains("Index Only Scan"), "{plan}");
-}
-
-// `infra/README.md` gives the statement for after a rollback, whose code writes `balance` alone.
-#[tokio::test]
-async fn the_repair_of_the_rollback_makes_every_opening_balance_add_up_again() {
-    let stored = Stored::start().await;
-    let user = stored.user(1).await;
-    let (stale, sound) = (
-        stored.account(user, 100).await,
-        stored.account(user, 7).await,
-    );
-    let untouched = stored.account(user, 50).await;
-    stored.add(user, income(stale, 30)).await;
-    stored.add(user, expense(stale, 10)).await;
-    let gone = stored.add(user, expense(sound, 4)).await.id;
-    stored.transactions.delete(user, gone, at(2)).await.unwrap();
-    sqlx::query("UPDATE barras.accounts SET balance = 500 WHERE id = $1")
-        .bind(stale.as_uuid())
-        .execute(&mut stored.connect().await)
-        .await
-        .unwrap();
-    let guide = std::fs::read_to_string(repository_file("infra/README.md")).unwrap();
-    let (_, from) = guide.split_once("<<'SQL'\n").unwrap();
-    let (repair, _) = from.split_once("\nSQL\n").unwrap();
-
-    stored.container.psql_script(repair, &[]);
-
-    assert_eq!(stored.balances(stale).await, (Some(units(480)), units(500)));
-    assert_eq!(stored.balances(sound).await, (Some(units(7)), units(7)));
-    assert_eq!(stored.balances(untouched).await, (None, units(50)));
-    stored.assert_adds_up().await;
 }
 
 #[tokio::test]

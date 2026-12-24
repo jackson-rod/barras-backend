@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "INSERT INTO barras.investment_movements (id, investment_id, user_id, kind, occurred_at, quantity, unit_price, amount, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING id, kind, occurred_at, quantity, unit_price, amount",
+  "query": "INSERT INTO barras.investment_movements (id, investment_id, user_id, kind, occurred_at, quantity, unit_price, amount, created_at, account_id, account_amount) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) RETURNING id, kind, occurred_at, quantity, unit_price, amount, account_id, account_amount",
   "describe": {
     "columns": [
       {
@@ -68,6 +68,28 @@
             "name": "amount"
           }
         }
+      },
+      {
+        "ordinal": 6,
+        "name": "account_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "investment_movements",
+            "name": "account_id"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "account_amount",
+        "type_info": "Numeric",
+        "origin": {
+          "Table": {
+            "table": "investment_movements",
+            "name": "account_amount"
+          }
+        }
       }
     ],
     "parameters": {
@@ -80,7 +102,9 @@
         "Numeric",
         "Numeric",
         "Numeric",
-        "Timestamptz"
+        "Timestamptz",
+        "Uuid",
+        "Numeric"
       ]
     },
     "nullable": [
@@ -89,8 +113,10 @@
       false,
       true,
       true,
+      true,
+      true,
       true
     ]
   },
-  "hash": "291f09f06a7cdb52ddaf38f4157d2b19b1b3c0f5516631f8123b4b61db59dbce"
+  "hash": "007969e84c8acfc1cedbf382d0190e8c2c8587fba0113804b666b5bdd2dbf9c1"
 }

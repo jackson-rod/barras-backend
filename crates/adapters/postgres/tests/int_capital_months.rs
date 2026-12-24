@@ -13,7 +13,7 @@ use barras_adapter_postgres::{
 use barras_capital::domain::account::{AccountId, NewAccount};
 use barras_capital::domain::account_kind::AccountKind;
 use barras_capital::domain::amount::Amount;
-use barras_capital::domain::balance::EnteredBalance;
+use barras_capital::domain::balance::Balance;
 use barras_capital::domain::cash_flow::{CategorySum, DaysInZone};
 use barras_capital::domain::category::{CategoryId, NewCategory};
 use barras_capital::domain::category_choice::{CategoryChoice, DefaultCategory};
@@ -70,7 +70,7 @@ impl Stored {
             kind: AccountKind::Cash,
             institution: None,
             currency,
-            balance: EnteredBalance::new(Decimal::from(units)).unwrap(),
+            balance: Balance::new(Decimal::from(units)).unwrap(),
         };
         self.accounts.create(user, new, WRITTEN).await.unwrap().id
     }

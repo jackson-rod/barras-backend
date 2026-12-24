@@ -1,7 +1,8 @@
 //! The limits on a person's accounts and investments (BAR-22 spec §3.4, §3.5), on the
-//! movements of one (BAR-24 plan R3), and on their own categories and their transactions (BAR-43
-//! spec §3.2, §3.4), each decided by a pure function that the store calls inside its step
-//! (ADR-0039). Two requests at once cannot both pass one, but for that of the transactions.
+//! movements of one (BAR-24 plan R3), and on their own categories, their transactions (BAR-43
+//! spec §3.2, §3.4) and their transfers (BAR-114 plan R11), each decided by a pure function that the store calls inside its step
+//! (ADR-0039). Two requests at once cannot both pass one, but for those of the transactions and the
+//! transfers.
 
 use crate::domain::balance::Balance;
 use crate::domain::errors::CapitalError;
@@ -35,6 +36,9 @@ pub const MOVEMENT_LIMIT: usize = 5_000;
 /// The most transactions a person keeps, some 27 a day for ten years: a deletion makes room. Their
 /// number bounds the time a month, a page and the deletion of the person take.
 pub const TRANSACTION_LIMIT: usize = 100_000;
+
+/// The most transfers a person keeps, for the reasons of `TRANSACTION_LIMIT`.
+pub const TRANSFER_LIMIT: usize = 100_000;
 
 /// Whether a person who holds `active` active accounts, of the `all` they ever made, may add one.
 pub fn may_add(active: usize, all: usize) -> Result<(), CapitalError> {
@@ -92,6 +96,15 @@ pub fn may_record_transaction(recorded: usize) -> Result<(), CapitalError> {
     }
 }
 
+/// Whether a person who keeps `recorded` transfers may record another.
+pub fn may_record_transfer(recorded: usize) -> Result<(), CapitalError> {
+    if recorded < TRANSFER_LIMIT {
+        Ok(())
+    } else {
+        Err(CapitalError::TransferLimitReached)
+    }
+}
+
 /// Whether an investment that holds `quantity` may be archived: only one that holds nothing, for
 /// the reason of `may_archive`.
 pub fn may_archive_investment(quantity: HeldQuantity) -> Result<(), CapitalError> {
@@ -131,6 +144,15 @@ mod tests {
         for recorded in [100_000, 100_001] {
             let refused = may_record_transaction(recorded).unwrap_err();
             assert_eq!(refused.code(), CapitalError::TRANSACTION_LIMIT_REACHED);
+        }
+    }
+
+    #[test]
+    fn a_person_with_99999_transfers_records_another_and_with_100000_or_more_does_not() {
+        assert!(may_record_transfer(99_999).is_ok());
+        for recorded in [100_000, 100_001] {
+            let refused = may_record_transfer(recorded).unwrap_err();
+            assert_eq!(refused.code(), CapitalError::TRANSFER_LIMIT_REACHED);
         }
     }
 

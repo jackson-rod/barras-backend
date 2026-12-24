@@ -1,5 +1,5 @@
-//! `Activity`: a movement or a transaction as Home's latest activity shows it, with what says where
-//! it happened (BAR-22 spec §3.11; BAR-26 plan R2; BAR-43 spec §3.8).
+//! `Activity`: a movement, a transaction or a transfer as Home's latest activity shows it, with what
+//! says where it happened (BAR-22 spec §3.11; BAR-26 plan R2; BAR-43 spec §3.8; BAR-114 plan R10).
 
 use std::cmp::Reverse;
 
@@ -10,14 +10,14 @@ use crate::domain::account::AccountId;
 use crate::domain::amount::{Amount, Value};
 use crate::domain::asset_class::AssetClass;
 use crate::domain::category_choice::CategoryChoice;
-use crate::domain::holding;
 use crate::domain::investment::InvestmentId;
 use crate::domain::movement::{Movement, MovementFigures};
 use crate::domain::name::Name;
 use crate::domain::quantity::Quantity;
 use crate::domain::transaction::TransactionId;
+use crate::domain::transfer::{MovedMoney, TransferId};
 
-/// How many movements and transactions the latest activity shows, together.
+/// How many movements, transactions and transfers the latest activity shows, together.
 pub const ACTIVITY_LIMIT: usize = 10;
 
 /// One of the latest things a person did with their money.
@@ -25,28 +25,32 @@ pub const ACTIVITY_LIMIT: usize = 10;
 pub enum Activity {
     Movement(MovementActivity),
     Transaction(TransactionActivity),
+    Transfer(TransferActivity),
 }
 
-/// The newest [`ACTIVITY_LIMIT`] of both, newest first: by when each happened, then by id. It needs
+/// The newest [`ACTIVITY_LIMIT`] of the three, newest first: by when each happened, then by id. It needs
 /// that many of the newest of each, in any order.
 pub fn latest(
     movements: Vec<MovementActivity>,
     transactions: Vec<TransactionActivity>,
+    transfers: Vec<TransferActivity>,
 ) -> Vec<Activity> {
     let movements = movements.into_iter().map(Activity::Movement);
     let transactions = transactions.into_iter().map(Activity::Transaction);
-    let mut activity: Vec<Activity> = movements.chain(transactions).collect();
+    let transfers = transfers.into_iter().map(Activity::Transfer);
+    let mut activity: Vec<Activity> = movements.chain(transactions).chain(transfers).collect();
     activity.sort_by_key(|one| Reverse(one.place()));
     activity.truncate(ACTIVITY_LIMIT);
     activity
 }
 
 impl Activity {
-    /// Where it stands among the others: no two share an id, a movement and a transaction neither.
+    /// Where it stands among the others: no two share an id, whatever their kinds.
     fn place(&self) -> impl Ord + use<> {
         match self {
             Self::Movement(done) => (done.movement.occurred_at(), done.movement.id().as_uuid()),
             Self::Transaction(done) => (done.occurred_at, done.id.as_uuid()),
+            Self::Transfer(done) => (done.occurred_at, done.id.as_uuid()),
         }
     }
 }
@@ -66,6 +70,20 @@ pub struct TransactionActivity {
     pub occurred_at: OffsetDateTime,
 }
 
+/// A transfer, and what its accounts are called today. It has no note, as a transaction has none.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TransferActivity {
+    pub id: TransferId,
+    /// Its accounts, which may be archived, and what left one and reached the other.
+    pub money: MovedMoney,
+    pub from_name: Name,
+    pub to_name: Name,
+    /// Its accounts'.
+    pub sent_currency: Currency,
+    pub received_currency: Currency,
+    pub occurred_at: OffsetDateTime,
+}
+
 /// A movement, and what its investment is today.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MovementActivity {
@@ -77,18 +95,9 @@ pub struct MovementActivity {
 }
 
 impl MovementActivity {
-    /// The money the movement moved: its amount, or what its quantity was worth at its unit
-    /// price, rounded. `None` when no value holds that: a trade is accepted by the holding it
-    /// leaves, so one alone may pass it.
+    /// The money the movement moved (`MovementFigures::worth`).
     pub fn amount(&self) -> Option<Value> {
-        match self.movement.figures() {
-            MovementFigures::Trade {
-                quantity,
-                unit_price,
-            } => holding::value(quantity.into(), unit_price).ok(),
-            MovementFigures::Cash { amount } => Some(amount.into()),
-            MovementFigures::Price { .. } => None,
-        }
+        self.movement.figures().worth()
     }
 
     /// How many units it moved; `None` for one of money.
@@ -108,6 +117,7 @@ mod tests {
     use crate::application::tests::{buy, expense, money, name, price_update, sell};
     use crate::domain::movement::{MovementId, NewMovement};
     use crate::domain::movement_kind::MovementKind;
+    use crate::domain::transfer::TransferAccounts;
 
     const AT: OffsetDateTime = OffsetDateTime::UNIX_EPOCH;
 
@@ -140,42 +150,73 @@ mod tests {
         }
     }
 
-    #[test]
-    fn the_latest_of_both_come_newest_first_and_no_more_than_the_limit() {
-        // The movements at the even minutes and the transactions at the odd ones.
-        let movements: Vec<_> = (0..10).map(|n| bought(2 * n)).collect();
-        let transactions: Vec<_> = (0..10).map(|n| spent(2 * n + 1)).collect();
-        let newest: Vec<_> = (5..10)
-            .rev()
-            .flat_map(|n| {
-                let spent = Activity::Transaction(transactions[n].clone());
-                [spent, Activity::Movement(movements[n].clone())]
-            })
-            .collect();
-        assert_eq!(latest(movements, transactions), newest);
+    fn sent(minute: i64) -> TransferActivity {
+        let amount = spent(minute).amount;
+        let accounts = TransferAccounts::new(AccountId::generate(), AccountId::generate());
+        TransferActivity {
+            id: TransferId::generate(),
+            money: MovedMoney {
+                accounts: accounts.unwrap(),
+                sent: amount,
+                received: amount,
+            },
+            from_name: name("Ahorros"),
+            to_name: name("Tarjeta"),
+            sent_currency: Currency::COP,
+            received_currency: Currency::COP,
+            occurred_at: AT + Duration::minutes(minute),
+        }
     }
 
     #[test]
-    fn the_latest_of_one_kind_fill_what_the_other_leaves() {
+    fn the_latest_of_the_three_come_newest_first_and_no_more_than_the_limit() {
+        // One of each every three minutes: a movement, then a transaction, then a transfer.
+        let movements: Vec<_> = (0..10).map(|n| bought(3 * n)).collect();
+        let transactions: Vec<_> = (0..10).map(|n| spent(3 * n + 1)).collect();
+        let transfers: Vec<_> = (0..10).map(|n| sent(3 * n + 2)).collect();
+        let newest: Vec<_> = (6..10)
+            .rev()
+            .flat_map(|n| {
+                [
+                    Activity::Transfer(transfers[n].clone()),
+                    Activity::Transaction(transactions[n].clone()),
+                    Activity::Movement(movements[n].clone()),
+                ]
+            })
+            .take(ACTIVITY_LIMIT)
+            .collect();
+        assert_eq!(latest(movements, transactions, transfers), newest);
+    }
+
+    #[test]
+    fn the_latest_of_one_kind_fill_what_the_others_leave() {
         let movements: Vec<_> = (0..10).map(bought).collect();
         let older = spent(-1);
         let newest: Vec<_> = movements.iter().rev().cloned().collect();
         let newest: Vec<_> = newest.into_iter().map(Activity::Movement).collect();
-        assert_eq!(latest(movements, vec![older.clone()]), newest);
         assert_eq!(
-            latest(vec![], vec![older.clone()]),
+            latest(movements, vec![older.clone()], vec![sent(-2)]),
+            newest
+        );
+        assert_eq!(
+            latest(vec![], vec![older.clone()], vec![]),
             [Activity::Transaction(older)]
         );
-        assert_eq!(latest(vec![], vec![]), []);
+        assert_eq!(latest(vec![], vec![], vec![]), []);
     }
 
     #[test]
     fn at_one_instant_the_larger_id_comes_first_whatever_its_kind() {
         // Each id is larger than those made before it.
-        let (first, second, third) = (spent(0), bought(0), spent(0));
+        let (first, second, third, fourth) = (spent(0), bought(0), spent(0), sent(0));
         assert_eq!(
-            latest(vec![second.clone()], vec![first.clone(), third.clone()]),
+            latest(
+                vec![second.clone()],
+                vec![first.clone(), third.clone()],
+                vec![fourth.clone()]
+            ),
             [
+                Activity::Transfer(fourth),
                 Activity::Transaction(third),
                 Activity::Movement(second),
                 Activity::Transaction(first),

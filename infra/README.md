@@ -96,27 +96,64 @@ sudo reboot                                                             # then t
 
 In GitHub, Actions, "Deploy staging", "Run workflow", from `develop`, with the full SHA of an earlier commit of `develop`. It swaps both images. It neither builds nor migrates, so the database keeps the newer schema, which the older code can read because migrations expand before they contract (ADR-0030). The next merge deploys the newest commit again.
 
-**Not past BAR-44 without a repair.** A commit from before the income and expenses reads the newer schema wrong in two ways:
+**Not past BAR-114 without a repair.** A commit from before transfers, credit cards and movements that name an account reads the newer schema wrong in two ways:
+
+- It cannot read a credit card. A person who has one gets `CAPITAL_UNAVAILABLE` for their accounts and for Home until the newer code is back.
+- It deletes a movement without giving its money back to the account that the movement names. The balance stays as it was, and is no longer the opening balance plus all that moved it.
+
+**Nor past BAR-44.** A commit from before the income and expenses does that too, and:
 
 - It refuses a balance below 0. A person with an overdrawn account, or a day of capital below 0, gets `CAPITAL_UNAVAILABLE` for their accounts and for Home until the newer code is back.
-- It writes an account's `balance` alone. A person who changes an account that has transactions leaves its `opening_balance` stale, and the balance no longer is the opening balance plus the income less the expenses. The newer code never notices, so repair it by hand.
+- It writes an account's `balance` alone. A person who corrects the balance of an account that something has moved leaves its `opening_balance` stale.
 
-Once the newer commit runs again, set each opening balance from what the account holds, as root. The lock keeps every write of an account or a transaction out until it ends:
+The newer code never notices a stale opening balance, so repair it by hand. Once the newer commit runs again, as root, stop both apps, set each opening balance from what the account holds, and start them. The lock alone would not do: a write that holds an account's row already would wait for the repair while the repair waits for it.
 
 ```sh
+docker stop barras-staging-api-1 barras-staging-ingest-1
 docker exec --interactive barras-staging-postgres-1 psql --username=postgres --dbname=barras --set=ON_ERROR_STOP=1 <<'SQL'
 BEGIN;
-LOCK TABLE barras.accounts, barras.transactions IN SHARE ROW EXCLUSIVE MODE;
-UPDATE barras.accounts AS a
-SET opening_balance = a.balance - (
-    SELECT COALESCE(sum(CASE t.kind WHEN 'income' THEN t.amount ELSE -t.amount END), 0)
-    FROM barras.transactions AS t
-    WHERE t.account_id = a.id
+LOCK TABLE barras.accounts, barras.transactions, barras.transfers, barras.investment_movements
+    IN SHARE ROW EXCLUSIVE MODE;
+CREATE TEMPORARY TABLE repair ON COMMIT DROP AS
+WITH moved (account_id, net) AS (
+    SELECT account_id, CASE kind WHEN 'income' THEN amount ELSE -amount END
+    FROM barras.transactions
+    UNION ALL
+    SELECT from_account_id, -sent FROM barras.transfers
+    UNION ALL
+    SELECT to_account_id, received FROM barras.transfers
+    UNION ALL
+    SELECT account_id,
+           CASE WHEN kind IN ('sell', 'withdrawal') THEN account_amount ELSE -account_amount END
+    FROM barras.investment_movements
+    WHERE account_id IS NOT NULL
+), summed AS (
+    SELECT account_id, sum(net) AS net FROM moved GROUP BY account_id
 )
+SELECT a.id,
+       a.opening_balance + COALESCE(summed.net, 0) - a.balance AS drift,
+       a.balance - COALESCE(summed.net, 0) AS opening
+FROM barras.accounts AS a
+LEFT JOIN summed ON summed.account_id = a.id
 WHERE a.opening_balance IS NOT NULL;
+-- What each account is away from its sum: keep this output.
+SELECT id AS account, drift FROM repair WHERE drift <> 0 ORDER BY id;
+-- The accounts left as they are, whose opening balance would pass the bounds of the column.
+SELECT id AS skipped, opening FROM repair WHERE abs(opening) >= 1e18 ORDER BY id;
+UPDATE barras.accounts AS a
+SET opening_balance = repair.opening
+FROM repair
+WHERE repair.id = a.id AND repair.drift <> 0 AND abs(repair.opening) < 1e18;
 COMMIT;
 SQL
+docker start barras-staging-api-1 barras-staging-ingest-1
 ```
+
+**Keep what it prints.** The first list has each account that did not add up, with its `drift`: what its opening balance and its moves add up to, less its balance. It is the only trace of the money of a movement that the older code deleted: over 0, that money is missing from the account; below 0, the account has it still. After the repair every account adds up, and a second run lists nothing of it.
+
+The repair keeps every balance as it is, and does not add the drift to it. The person may have written the right balance by hand since, and would get the money twice; and after a rollback past BAR-44 a balance corrected by hand leaves the same drift, with no money missing. So its person looks at the balance and corrects it by hand.
+
+The second list has each account that the repair skipped, since its opening balance would reach 10^18 or -10^18, which no account holds. Its balance is most likely the wrong one: correct it with its person, and run the repair again.
 
 A deploy has the same gap for the seconds in which the old `barras-api` still serves.
 

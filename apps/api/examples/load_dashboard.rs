@@ -8,7 +8,7 @@
 //! ```
 //!
 //! It starts a Postgres container from the testkit, migrates it and fills it, which takes about
-//! 6 GB and most of the run. Then it starts the node: this same program, started again as
+//! 8 GB and most of the run. Then it starts the node: this same program, started again as
 //! `load_dashboard node <database url> <keys>`, in a process of its own, as the load smoke's is.
 //! The node is the app `build_app` wires, served by `serve` as the binary serves it, with capital on
 //! that database and a verifier of the run's tokens; everything else is offline, so it needs no
@@ -23,7 +23,9 @@
 //! 2. reads the node's own metrics on its internal port, and holds them to the budget;
 //! 3. asks for one of those people and for the largest person there can be, checks that each has
 //!    what was written for them, each investment that follows a crypto valued at its market
-//!    price, and the activity full, of movements and transactions both, and holds the largest answer, compressed, to its limit;
+//!    price, and the activity full, of movements, transactions and transfers for the one and of
+//!    transfers alone, its longest items, for the largest; and holds the largest answer, compressed,
+//!    to its limit;
 //! 4. sends the node SIGTERM, after which it must exit with status 0.
 //!
 //! It prints each check as it makes it, and exits with status 1 when any failed.
@@ -89,6 +91,12 @@ const MOVEMENTS: usize = 50;
 
 /// The transactions of each account of a person's, so 200 of each person.
 const TRANSACTIONS: usize = 20;
+
+/// The transfers each account of a person's sends, so 200 of each person, and as many that reach it.
+const TRANSFERS: usize = 20;
+
+/// The most transfers a person may keep (BAR-114 plan R11).
+const MOST_TRANSFERS: usize = 100_000;
 
 /// The most active accounts, and the most active investments, a person may have (BAR-22 spec
 /// §3.4, §3.5).
@@ -455,13 +463,15 @@ async fn check_people(node: SocketAddr, tokens: &AccessTokens, checks: &mut Chec
     let client = HttpClient::new(node);
     // Of the investments 1 to `INVESTMENTS`, every third is of crypto.
     let linked = INVESTMENTS / 3 / LINKED_ONE_IN;
-    for (who, index, written, followed) in [
-        ("a person", 1, ACCOUNTS + INVESTMENTS, linked),
+    let every_kind: &[&str] = &["movement", "transaction", "transfer"];
+    for (who, index, written, followed, kinds) in [
+        ("a person", 1, ACCOUNTS + INVESTMENTS, linked, every_kind),
         (
             "the largest person",
             LARGEST,
             2 * MOST_OF_EACH,
             MOST_OF_EACH,
+            &["transfer"],
         ),
     ] {
         let dashboard = client.send(request(tokens, index)).await.json();
@@ -479,14 +489,11 @@ async fn check_people(node: SocketAddr, tokens: &AccessTokens, checks: &mut Chec
         );
         let activity = dashboard["data"]["activity"].as_array();
         let activity = activity.map_or(&[][..], Vec::as_slice);
-        let of = |item| activity.iter().filter(|done| done["item"] == item).count();
-        let (moved, transacted) = (of("movement"), of("transaction"));
+        let of = |item: &str| activity.iter().filter(|done| done["item"] == item).count();
+        let counts: Vec<usize> = kinds.iter().map(|kind| of(kind)).collect();
         checks.hold(
-            moved > 0 && transacted > 0 && moved + transacted == ACTIVITY_LIMIT,
-            format!(
-                "{who} has {moved} movements and {transacted} transactions in the activity, of \
-                 {ACTIVITY_LIMIT}"
-            ),
+            counts.iter().all(|count| *count > 0) && counts.iter().sum::<usize>() == ACTIVITY_LIMIT,
+            format!("{who} has {counts:?} of {kinds:?} in the activity, of {ACTIVITY_LIMIT}"),
         );
     }
     let whole = client.send(request(tokens, LARGEST)).await;
@@ -529,8 +536,10 @@ async fn fill(postgres: &PostgresContainer) {
         ("the people", people()),
         ("their accounts", accounts()),
         ("their transactions", transactions()),
+        ("their transfers", transfers()),
         ("their investments", investments()),
         ("their movements", movements()),
+        ("what those took from their accounts", opening_balances()),
         ("the rates", rates(today)),
         ("their snapshots", snapshots(today)),
         ("the largest person", largest(today)),
@@ -594,7 +603,8 @@ fn people() -> String {
     )
 }
 
-/// Each account's opening balance is its balance, since its [`transactions`] add up to 0.
+/// Each account's opening balance is its balance, since its [`transactions`] add up to 0 and so do
+/// its [`transfers`], until [`opening_balances`] adds what its movements took.
 fn accounts() -> String {
     format!(
         "INSERT INTO barras.accounts
@@ -632,6 +642,26 @@ fn transactions() -> String {
     )
 }
 
+/// Each person's transfers, 2 days apart, a day after their transactions, each account in turn
+/// sending to the next of its currency: each sends as much as it is sent.
+fn transfers() -> String {
+    format!(
+        "INSERT INTO barras.transfers
+             (id, user_id, from_account_id, to_account_id, sent, received, occurred_at, created_at)
+         SELECT uuidv7(), a.user_id, a.id, b.id, 125.25, 125.25, happened, happened
+         FROM (SELECT id, user_id, substr(name, 9)::int n FROM barras.accounts) a
+         JOIN (SELECT id, user_id, substr(name, 9)::int n FROM barras.accounts) b
+             ON b.user_id = a.user_id AND b.n = 1 + (a.n + 1) % {ACCOUNTS}
+         CROSS JOIN generate_series(0, {TRANSFERS} - 1) t
+         CROSS JOIN LATERAL (
+             SELECT now() - interval '1 day'
+                          - interval '2 days' * ({ACCOUNTS} * ({TRANSFERS} - t) - a.n)
+                          - interval '1 second' * (hashtext(a.user_id::text) & 131071) happened
+         ) k
+         ORDER BY happened"
+    )
+}
+
 /// A third of each class. With the accounts, which count as bank, each person holds five pairs of
 /// class and currency. Half of those of crypto follow a listed one, another for each person.
 fn investments() -> String {
@@ -654,16 +684,23 @@ fn investments() -> String {
 }
 
 /// Each investment's movements, 8 days apart, the last within the last week. Half of those of a
-/// crypto or a stock are price updates, which the activity leaves out.
+/// crypto or a stock are price updates, which the activity leaves out. Each buy and each deposit took
+/// its money from the person's first account of its currency.
 fn movements() -> String {
     format!(
         "INSERT INTO barras.investment_movements
-             (id, investment_id, user_id, kind, occurred_at, quantity, unit_price, amount, created_at)
-         SELECT uuidv7(), i.id, i.user_id, kind, happened,
-                CASE WHEN kind = 'buy' THEN 0.25 END,
-                CASE WHEN kind IN ('buy', 'price_update') THEN 400 + m END,
-                CASE WHEN kind IN ('deposit', 'interest', 'dividend') THEN 500 END, happened
+             (id, investment_id, user_id, kind, occurred_at, quantity, unit_price, amount, account_id,
+              account_amount, created_at)
+         SELECT uuidv7(), i.id, i.user_id, k.kind, happened,
+                CASE WHEN k.kind = 'buy' THEN 0.25 END,
+                CASE WHEN k.kind IN ('buy', 'price_update') THEN 400 + m END,
+                CASE WHEN k.kind IN ('deposit', 'interest', 'dividend') THEN 500 END,
+                CASE WHEN k.kind IN ('buy', 'deposit') THEN a.id END,
+                CASE k.kind WHEN 'buy' THEN round(0.25 * (400 + m), 2) WHEN 'deposit' THEN 500 END,
+                happened
          FROM barras.investments i
+         JOIN barras.accounts a ON a.user_id = i.user_id
+              AND a.name = CASE i.currency WHEN 'USD' THEN 'Account 1' ELSE 'Account 2' END
          CROSS JOIN generate_series(1, {MOVEMENTS}) m
          CROSS JOIN LATERAL (
              SELECT CASE WHEN i.class = 'bank' THEN (ARRAY['deposit', 'interest'])[1 + m % 2]
@@ -674,6 +711,15 @@ fn movements() -> String {
          ) k
          ORDER BY happened"
     )
+}
+
+/// The opening balance of each account that a movement names, which holds what those took.
+fn opening_balances() -> String {
+    "UPDATE barras.accounts a SET opening_balance = balance + taken.amount
+     FROM (SELECT account_id, sum(account_amount) amount FROM barras.investment_movements
+           WHERE account_id IS NOT NULL GROUP BY account_id) taken
+     WHERE a.id = taken.account_id"
+        .to_owned()
 }
 
 /// The rate of each currency but the peso for every day from `{DAYS}` days ago to tomorrow, as the
@@ -705,6 +751,9 @@ fn snapshots(today: Date) -> String {
 /// currencies add up to without passing what the figures hold. Every investment follows a crypto,
 /// all the listed ones among them, so that Home asks for the most prices one person can. Their
 /// transactions, as many as their movements and dated among them, are of a category of their own.
+/// They keep as many transfers as a person may, 5 minutes apart, and nothing else of the last day:
+/// a transfer is the longest item of the activity, with two names, so it is ten of those. Each buy
+/// names an account, in its own currency or in another.
 fn largest(today: Date) -> String {
     format!(
         "CREATE FUNCTION pg_temp.a_name() RETURNS text LANGUAGE sql VOLATILE AS $$
@@ -728,12 +777,28 @@ fn largest(today: Date) -> String {
          FROM {LISTED}, generate_series(1, {MOST_OF_EACH}) n, (VALUES ({LARGEST})) l(p),
               LATERAL (SELECT pg_temp.an_amount() + 0 * n AS value) v;
          INSERT INTO barras.investment_movements
-             (id, investment_id, user_id, kind, occurred_at, quantity, unit_price, created_at)
-         SELECT uuidv7(), id, user_id, 'buy', now() - interval '{DAYS} days' * random(),
+             (id, investment_id, user_id, kind, occurred_at, quantity, unit_price, account_id,
+              account_amount, created_at)
+         SELECT uuidv7(), i.id, i.user_id, 'buy',
+                now() - interval '1 day' - interval '{DAYS} days' * random(),
                 (random() * 1e9)::numeric + 0.123456789012345678,
-                (random() * 1e9)::numeric + 0.123456789012345678, now()
-         FROM barras.investments, generate_series(1, {MOVEMENTS})
-         WHERE user_id = (SELECT {PERSON} FROM (VALUES ({LARGEST})) l(p));
+                (random() * 1e9)::numeric + 0.123456789012345678, a.id, pg_temp.an_amount(), now()
+         FROM barras.investments i
+         CROSS JOIN generate_series(1, {MOVEMENTS}) m
+         JOIN (SELECT id, user_id, row_number() OVER (ORDER BY id) n FROM barras.accounts
+               WHERE user_id = (SELECT {PERSON} FROM (VALUES ({LARGEST})) l(p))) a
+             ON a.user_id = i.user_id AND a.n = m;
+         INSERT INTO barras.transfers
+             (id, user_id, from_account_id, to_account_id, sent, received, occurred_at, created_at)
+         SELECT uuidv7(), a.user_id, a.id, b.id, pg_temp.an_amount() + 0.01,
+                pg_temp.an_amount() + 0.01, now() - interval '5 minutes' * t, now()
+         FROM generate_series(1, {MOST_TRANSFERS}) t
+         JOIN (SELECT id, user_id, row_number() OVER (ORDER BY id) n FROM barras.accounts
+               WHERE user_id = (SELECT {PERSON} FROM (VALUES ({LARGEST})) l(p))) a
+             ON a.n = 1 + t % {MOST_OF_EACH}
+         JOIN (SELECT id, row_number() OVER (ORDER BY id) n FROM barras.accounts
+               WHERE user_id = (SELECT {PERSON} FROM (VALUES ({LARGEST})) l(p))) b
+             ON b.n = 1 + (t + 1) % {MOST_OF_EACH};
          INSERT INTO barras.categories (id, user_id, kind, name, created_at, updated_at)
          SELECT uuidv7(), {PERSON}, 'expense', pg_temp.a_name(), now(), now()
          FROM (VALUES ({LARGEST})) l(p);
@@ -741,14 +806,19 @@ fn largest(today: Date) -> String {
              (id, user_id, account_id, kind, amount, category_id, occurred_at, created_at,
               updated_at)
          SELECT uuidv7(), a.user_id, a.id, 'expense', pg_temp.an_amount() + 0.01, c.id,
-                now() - interval '{DAYS} days' * random(), now(), now()
+                now() - interval '1 day' - interval '{DAYS} days' * random(), now(), now()
          FROM barras.accounts a JOIN barras.categories c USING (user_id),
               generate_series(1, {MOVEMENTS});
-         UPDATE barras.accounts a SET opening_balance = balance + spent.amount
-         FROM (SELECT account_id, sum(amount) amount FROM barras.transactions
+         UPDATE barras.accounts a SET opening_balance = balance - moved.net
+         FROM (SELECT account_id, sum(net) net
+               FROM (SELECT user_id, account_id, -amount net FROM barras.transactions
+                     UNION ALL SELECT user_id, account_id, -account_amount
+                     FROM barras.investment_movements WHERE account_id IS NOT NULL
+                     UNION ALL SELECT user_id, from_account_id, -sent FROM barras.transfers
+                     UNION ALL SELECT user_id, to_account_id, received FROM barras.transfers) one
                WHERE user_id = (SELECT {PERSON} FROM (VALUES ({LARGEST})) l(p))
-               GROUP BY account_id) spent
-         WHERE a.id = spent.account_id;
+               GROUP BY account_id) moved
+         WHERE a.id = moved.account_id;
          INSERT INTO barras.capital_snapshots (user_id, day, class, currency, amount)
          SELECT {PERSON}, date '{today}' - ago, class, currency, pg_temp.an_amount()
          FROM generate_series({DAYS}, 1, -1) ago, (VALUES ({LARGEST})) l(p),

@@ -63,7 +63,7 @@
         "description": "One of the signed-in person's accounts.",
         "properties": {
           "balance": {
-            "description": "The money it holds, as a decimal string with two places; below zero when it owes money.",
+            "description": "The money it holds, as a decimal string with two places; below zero when it owes\nmoney, as a credit card does.",
             "pattern": "^-?[0-9]{1,18}\\.[0-9]{2}$",
             "type": "string"
           },
@@ -85,7 +85,7 @@
             ]
           },
           "kind": {
-            "description": "Where its money is kept: `bank`, `exchange`, `broker` or `cash`. It never changes.",
+            "description": "Where its money is kept: `bank`, `exchange`, `broker`, `cash` or `credit_card`. It never changes.",
             "type": "string"
           },
           "name": {
@@ -126,8 +126,8 @@
         "description": "An account's new name, institution and balance. Its kind and its currency never change.",
         "properties": {
           "balance": {
-            "description": "What the person counts in it now, 0 or more, as a decimal string with at most two places.\n`null` or left out leaves the balance as it is, so that a change of the name never undoes\nwhat was recorded since the account was read.",
-            "pattern": "^[0-9]{1,18}(\\.[0-9]{1,2})?$",
+            "description": "What the person counts in it now, as a decimal string with at most two places: 0 or more,\nor below 0 for what is owed on a `credit_card`; below 0 on another kind answers\n`BALANCE_NOT_ALLOWED`.\n`null` or left out leaves the balance as it is, so that a change of the name never undoes\nwhat was recorded since the account was read.",
+            "pattern": "^-?[0-9]{1,18}(\\.[0-9]{1,2})?$",
             "type": [
               "string",
               "null"
@@ -168,7 +168,7 @@
         "type": "object"
       },
       "Activity": {
-        "description": "One of the latest things the person did with their money, told apart by `item`: a `movement` of\nan investment, or a `transaction`, an income or an expense.",
+        "description": "One of the latest things the person did with their money, told apart by `item`: a `movement` of\nan investment, a `transaction`, an income or an expense, or a `transfer` between two accounts.",
         "oneOf": [
           {
             "allOf": [
@@ -201,6 +201,27 @@
                   "item": {
                     "enum": [
                       "transaction"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "item"
+                ],
+                "type": "object"
+              }
+            ]
+          },
+          {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TransferActivity"
+              },
+              {
+                "properties": {
+                  "item": {
+                    "enum": [
+                      "transfer"
                     ],
                     "type": "string"
                   }
@@ -695,7 +716,7 @@
         "description": "Everything Home shows of the signed-in person's capital, in every currency at once: the app\nshows the figures of the display currency, or those of COP when that one has none, and does no\narithmetic with money.",
         "properties": {
           "activity": {
-            "description": "The 10 latest movements and transactions together, newest first, without the price updates.\nThose of an archived investment or account count.",
+            "description": "The 10 latest movements, transactions and transfers together, newest first, without the price\nupdates.\nThose of an archived investment or account count.",
             "items": {
               "$ref": "#/components/schemas/Activity"
             },
@@ -1981,6 +2002,17 @@
       "Movement": {
         "description": "A movement of an investment. Its kind says which figures it carries: `buy` and `sell` a\nquantity and a unit price, `price_update` a unit price, and any other an amount. The figures\nit does not carry are `null`.",
         "properties": {
+          "account": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/MovementAccount",
+                "description": "The account its money came out of, for a `buy` or a `deposit`, or went into, for a `sell` or a\n`withdrawal`; `null` when the person named none."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "amount": {
             "description": "The money moved, above zero, as a decimal string with two places.",
             "pattern": "^[0-9]{1,18}\\.[0-9]{2}$",
@@ -2024,6 +2056,26 @@
           "id",
           "kind",
           "occurredAt"
+        ],
+        "type": "object"
+      },
+      "MovementAccount": {
+        "description": "The account of a movement, and what the movement moved there.",
+        "properties": {
+          "amount": {
+            "description": "What it took from the account or brought to it, 0 or more, in the account's currency, as a\ndecimal string with two places.",
+            "pattern": "^[0-9]{1,18}\\.[0-9]{2}$",
+            "type": "string"
+          },
+          "id": {
+            "description": "The account, which may be archived since: `GET /api/v1/accounts` no longer holds it.",
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "amount"
         ],
         "type": "object"
       },
@@ -2090,9 +2142,43 @@
         ],
         "type": "object"
       },
-      "MovementRecorded": {
-        "description": "The movement recorded, as the list now gives it, and its investment with the figures that\nfollow.",
+      "MovementDeleted": {
+        "description": "What a deleted movement had moved, without it.",
         "properties": {
+          "account": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Account",
+                "description": "The account the movement had named, with its balance without it: 0 still for one archived\nsince, which `GET /api/v1/accounts` does not hold. `null` when it had named none."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "investment": {
+            "$ref": "#/components/schemas/Investment"
+          }
+        },
+        "required": [
+          "investment"
+        ],
+        "type": "object"
+      },
+      "MovementRecorded": {
+        "description": "The movement recorded, as the list now gives it, its investment with the figures that follow,\nand the account it names.",
+        "properties": {
+          "account": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Account",
+                "description": "The account, with its balance after the movement; `null` when it names none."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "investment": {
             "$ref": "#/components/schemas/Investment"
           },
@@ -2133,8 +2219,8 @@
         "description": "A new account: its name, where its money is kept, its currency and the money it holds.",
         "properties": {
           "balance": {
-            "description": "0 or more, as a decimal string with at most two places.",
-            "pattern": "^[0-9]{1,18}(\\.[0-9]{1,2})?$",
+            "description": "What it holds, as a decimal string with at most two places: 0 or more, or below 0 for what\nis owed on a `credit_card`.",
+            "pattern": "^-?[0-9]{1,18}(\\.[0-9]{1,2})?$",
             "type": "string"
           },
           "currency": {
@@ -2150,7 +2236,7 @@
             ]
           },
           "kind": {
-            "description": "Where its money is kept: `bank`, `exchange`, `broker` or `cash`.",
+            "description": "Where its money is kept: `bank`, `exchange`, `broker`, `cash` or `credit_card`.",
             "type": "string"
           },
           "name": {
@@ -2233,6 +2319,17 @@
         "additionalProperties": false,
         "description": "A movement to record. Its kind says which figures it carries, each of them required: `buy`\nand `sell` a quantity and a unit price, `price_update` a unit price, and any other an amount.\nA figure its kind does not carry is `null` or left out.",
         "properties": {
+          "account": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/NewMovementAccount",
+                "description": "The account the money comes out of, for a `buy` or a `deposit`, or goes into, for a `sell` or\na `withdrawal`: its balance moves with the investment. `null` or left out, no account moves.\nAny other kind takes none."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "amount": {
             "description": "The money moved, in the investment's currency: above zero, as a decimal string with at\nmost two places.",
             "pattern": "^[0-9]{1,18}(\\.[0-9]{1,2})?$",
@@ -2269,6 +2366,76 @@
         },
         "required": [
           "kind",
+          "occurredAt"
+        ],
+        "type": "object"
+      },
+      "NewMovementAccount": {
+        "additionalProperties": false,
+        "description": "The account whose money a movement moves.",
+        "properties": {
+          "amount": {
+            "description": "What moves there, in the account's currency: above zero, as a decimal string with at most two\nplaces. When the account is in another currency than the investment, and only then: `null`\nor left out within one, where what moves is what the movement is worth.",
+            "pattern": "^[0-9]{1,18}(\\.[0-9]{1,2})?$",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "type": "object"
+      },
+      "NewTransfer": {
+        "additionalProperties": false,
+        "description": "Money to move from one account of the person's to another.",
+        "properties": {
+          "fromAccountId": {
+            "description": "The account the money leaves.",
+            "format": "uuid",
+            "type": "string"
+          },
+          "note": {
+            "description": "What the person writes about it, on one line: 1 to 200 characters once trimmed; `null` or\nleft out for none.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "occurredAt": {
+            "description": "When it happened, in RFC 3339 with its offset, from 1900 to now.",
+            "format": "date-time",
+            "type": "string"
+          },
+          "received": {
+            "description": "How much arrives, in the currency of the account it reaches, written as `sent` is: when the\ntwo accounts are in different currencies, and only then. `null` or left out within one,\nwhere what arrives is what left.",
+            "pattern": "^[0-9]{1,18}(\\.[0-9]{1,2})?$",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "sent": {
+            "description": "How much leaves, in the currency of its account: above zero, as a decimal string with at\nmost two places.",
+            "pattern": "^[0-9]{1,18}(\\.[0-9]{1,2})?$",
+            "type": "string"
+          },
+          "toAccountId": {
+            "description": "The account the money reaches, another than the first.",
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "fromAccountId",
+          "toAccountId",
+          "sent",
           "occurredAt"
         ],
         "type": "object"
@@ -3618,7 +3785,7 @@
             "description": "One of the signed-in person's accounts.",
             "properties": {
               "balance": {
-                "description": "The money it holds, as a decimal string with two places; below zero when it owes money.",
+                "description": "The money it holds, as a decimal string with two places; below zero when it owes\nmoney, as a credit card does.",
                 "pattern": "^-?[0-9]{1,18}\\.[0-9]{2}$",
                 "type": "string"
               },
@@ -3640,7 +3807,7 @@
                 ]
               },
               "kind": {
-                "description": "Where its money is kept: `bank`, `exchange`, `broker` or `cash`. It never changes.",
+                "description": "Where its money is kept: `bank`, `exchange`, `broker`, `cash` or `credit_card`. It never changes.",
                 "type": "string"
               },
               "name": {
@@ -3995,7 +4162,7 @@
             "description": "Everything Home shows of the signed-in person's capital, in every currency at once: the app\nshows the figures of the display currency, or those of COP when that one has none, and does no\narithmetic with money.",
             "properties": {
               "activity": {
-                "description": "The 10 latest movements and transactions together, newest first, without the price updates.\nThose of an archived investment or account count.",
+                "description": "The 10 latest movements, transactions and transfers together, newest first, without the price\nupdates.\nThose of an archived investment or account count.",
                 "items": {
                   "$ref": "#/components/schemas/Activity"
                 },
@@ -4923,6 +5090,52 @@
         ],
         "type": "object"
       },
+      "SuccessEnvelope_MovementDeleted": {
+        "description": "The body of every successful response. `success` is always true and `code` is always the\nHTTP status of the response.",
+        "properties": {
+          "code": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "data": {
+            "description": "What a deleted movement had moved, without it.",
+            "properties": {
+              "account": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/Account",
+                    "description": "The account the movement had named, with its balance without it: 0 still for one archived\nsince, which `GET /api/v1/accounts` does not hold. `null` when it had named none."
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "investment": {
+                "$ref": "#/components/schemas/Investment"
+              }
+            },
+            "required": [
+              "investment"
+            ],
+            "type": "object"
+          },
+          "message": {
+            "type": "string"
+          },
+          "success": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "success",
+          "message",
+          "data",
+          "code"
+        ],
+        "type": "object"
+      },
       "SuccessEnvelope_MovementRecorded": {
         "description": "The body of every successful response. `success` is always true and `code` is always the\nHTTP status of the response.",
         "properties": {
@@ -4932,8 +5145,19 @@
             "type": "integer"
           },
           "data": {
-            "description": "The movement recorded, as the list now gives it, and its investment with the figures that\nfollow.",
+            "description": "The movement recorded, as the list now gives it, its investment with the figures that follow,\nand the account it names.",
             "properties": {
+              "account": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/Account",
+                    "description": "The account, with its balance after the movement; `null` when it names none."
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
               "investment": {
                 "$ref": "#/components/schemas/Investment"
               },
@@ -5738,6 +5962,137 @@
         ],
         "type": "object"
       },
+      "SuccessEnvelope_TransferDeleted": {
+        "description": "The body of every successful response. `success` is always true and `code` is always the\nHTTP status of the response.",
+        "properties": {
+          "code": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "data": {
+            "description": "Both accounts of a transfer that is gone.",
+            "properties": {
+              "from": {
+                "$ref": "#/components/schemas/Account",
+                "description": "The account the money had left, with its balance without the transfer."
+              },
+              "to": {
+                "$ref": "#/components/schemas/Account",
+                "description": "The account the money had reached, with its balance without the transfer."
+              }
+            },
+            "required": [
+              "from",
+              "to"
+            ],
+            "type": "object"
+          },
+          "message": {
+            "type": "string"
+          },
+          "success": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "success",
+          "message",
+          "data",
+          "code"
+        ],
+        "type": "object"
+      },
+      "SuccessEnvelope_TransferRecorded": {
+        "description": "The body of every successful response. `success` is always true and `code` is always the\nHTTP status of the response.",
+        "properties": {
+          "code": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "data": {
+            "description": "The transfer, as the list now gives it, and both accounts.",
+            "properties": {
+              "from": {
+                "$ref": "#/components/schemas/Account",
+                "description": "The account the money left, with its balance after it."
+              },
+              "to": {
+                "$ref": "#/components/schemas/Account",
+                "description": "The account the money reached, with its balance after it."
+              },
+              "transfer": {
+                "$ref": "#/components/schemas/Transfer"
+              }
+            },
+            "required": [
+              "transfer",
+              "from",
+              "to"
+            ],
+            "type": "object"
+          },
+          "message": {
+            "type": "string"
+          },
+          "success": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "success",
+          "message",
+          "data",
+          "code"
+        ],
+        "type": "object"
+      },
+      "SuccessEnvelope_Transfers": {
+        "description": "The body of every successful response. `success` is always true and `code` is always the\nHTTP status of the response.",
+        "properties": {
+          "code": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "data": {
+            "description": "A page of the person's transfers, newest first.",
+            "properties": {
+              "items": {
+                "items": {
+                  "$ref": "#/components/schemas/Transfer"
+                },
+                "type": "array"
+              },
+              "next": {
+                "description": "What `after` takes to read the next page; `null` on the last.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "items"
+            ],
+            "type": "object"
+          },
+          "message": {
+            "type": "string"
+          },
+          "success": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "success",
+          "message",
+          "data",
+          "code"
+        ],
+        "type": "object"
+      },
       "SuccessEnvelope_Trends": {
         "description": "The body of every successful response. `success` is always true and `code` is always the\nHTTP status of the response.",
         "properties": {
@@ -6058,6 +6413,197 @@
           "items": {
             "items": {
               "$ref": "#/components/schemas/Transaction"
+            },
+            "type": "array"
+          },
+          "next": {
+            "description": "What `after` takes to read the next page; `null` on the last.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "Transfer": {
+        "description": "Money moved from one account of the person's to another: neither income nor expense.",
+        "properties": {
+          "fromAccountId": {
+            "description": "The account the money left. This one or the other may be archived since: `GET\n/api/v1/accounts` no longer holds it, and the transfer can no longer be deleted.",
+            "format": "uuid",
+            "type": "string"
+          },
+          "id": {
+            "description": "The id by which the transfer is deleted.",
+            "format": "uuid",
+            "type": "string"
+          },
+          "note": {
+            "description": "What the person wrote about it; `null` when nothing.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "occurredAt": {
+            "description": "When it happened, in UTC, to the millisecond.",
+            "format": "date-time",
+            "type": "string"
+          },
+          "received": {
+            "description": "How much arrived, above zero, as a decimal string with two places: the same as `sent` when\nboth accounts are in one currency.",
+            "pattern": "^[0-9]{1,18}\\.[0-9]{2}$",
+            "type": "string"
+          },
+          "receivedCurrency": {
+            "description": "The currency of `received`, that of the account it reached.",
+            "pattern": "^[A-Z]{3}$",
+            "type": "string"
+          },
+          "sent": {
+            "description": "How much left, above zero, as a decimal string with two places.",
+            "pattern": "^[0-9]{1,18}\\.[0-9]{2}$",
+            "type": "string"
+          },
+          "sentCurrency": {
+            "description": "The currency of `sent`, that of the account it left.",
+            "pattern": "^[A-Z]{3}$",
+            "type": "string"
+          },
+          "toAccountId": {
+            "description": "The account the money reached.",
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "fromAccountId",
+          "toAccountId",
+          "sent",
+          "sentCurrency",
+          "received",
+          "receivedCurrency",
+          "occurredAt"
+        ],
+        "type": "object"
+      },
+      "TransferActivity": {
+        "description": "A transfer of the person's latest activity, and the accounts it went between. Its note is not\nhere: `GET /api/v1/transfers` gives it.",
+        "properties": {
+          "fromAccountId": {
+            "description": "The id of the account the money left, which may be archived.",
+            "format": "uuid",
+            "type": "string"
+          },
+          "fromAccountName": {
+            "description": "The name of the account the money left.",
+            "type": "string"
+          },
+          "id": {
+            "description": "The id of the transfer.",
+            "format": "uuid",
+            "type": "string"
+          },
+          "occurredAt": {
+            "description": "When it happened, in UTC, to the millisecond.",
+            "format": "date-time",
+            "type": "string"
+          },
+          "received": {
+            "description": "What arrived, above zero, as a decimal string with two places: `sent` itself within one\ncurrency.",
+            "pattern": "^[0-9]{1,18}\\.[0-9]{2}$",
+            "type": "string"
+          },
+          "receivedCurrency": {
+            "description": "The currency of the account the money reached, and so of `received`.",
+            "pattern": "^[A-Z]{3}$",
+            "type": "string"
+          },
+          "sent": {
+            "description": "What left, above zero, as a decimal string with two places.",
+            "pattern": "^[0-9]{1,18}\\.[0-9]{2}$",
+            "type": "string"
+          },
+          "sentCurrency": {
+            "description": "The currency of the account the money left, and so of `sent`.",
+            "pattern": "^[A-Z]{3}$",
+            "type": "string"
+          },
+          "toAccountId": {
+            "description": "The id of the account the money reached, which may be archived.",
+            "format": "uuid",
+            "type": "string"
+          },
+          "toAccountName": {
+            "description": "The name of the account the money reached.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "fromAccountId",
+          "fromAccountName",
+          "toAccountId",
+          "toAccountName",
+          "sent",
+          "sentCurrency",
+          "received",
+          "receivedCurrency",
+          "occurredAt"
+        ],
+        "type": "object"
+      },
+      "TransferDeleted": {
+        "description": "Both accounts of a transfer that is gone.",
+        "properties": {
+          "from": {
+            "$ref": "#/components/schemas/Account",
+            "description": "The account the money had left, with its balance without the transfer."
+          },
+          "to": {
+            "$ref": "#/components/schemas/Account",
+            "description": "The account the money had reached, with its balance without the transfer."
+          }
+        },
+        "required": [
+          "from",
+          "to"
+        ],
+        "type": "object"
+      },
+      "TransferRecorded": {
+        "description": "The transfer, as the list now gives it, and both accounts.",
+        "properties": {
+          "from": {
+            "$ref": "#/components/schemas/Account",
+            "description": "The account the money left, with its balance after it."
+          },
+          "to": {
+            "$ref": "#/components/schemas/Account",
+            "description": "The account the money reached, with its balance after it."
+          },
+          "transfer": {
+            "$ref": "#/components/schemas/Transfer"
+          }
+        },
+        "required": [
+          "transfer",
+          "from",
+          "to"
+        ],
+        "type": "object"
+      },
+      "Transfers": {
+        "description": "A page of the person's transfers, newest first.",
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/Transfer"
             },
             "type": "array"
           },
@@ -6607,7 +7153,7 @@
                 }
               }
             },
-            "description": "`BALANCE_OUT_OF_RANGE`: with that balance, what the account held before its transactions would pass the largest amount kept"
+            "description": "`BALANCE_OUT_OF_RANGE`: with that balance, what the account held before anything moved it would pass the largest amount kept"
           },
           "422": {
             "content": {
@@ -6617,7 +7163,7 @@
                 }
               }
             },
-            "description": "`VALIDATION_FAILED`: a field is missing or breaks its rule; `INSTITUTION_NOT_ALLOWED`: an institution for cash, or none for another kind"
+            "description": "`VALIDATION_FAILED`: a field is missing or breaks its rule; `INSTITUTION_NOT_ALLOWED`: an institution for cash, or none for another kind; `BALANCE_NOT_ALLOWED`: a balance below 0 for an account that is no credit card"
           },
           "503": {
             "content": {
@@ -6636,6 +7182,7 @@
         ],
         "x-error-codes": [
           "ACCOUNT_NOT_FOUND",
+          "BALANCE_NOT_ALLOWED",
           "BALANCE_OUT_OF_RANGE",
           "CAPITAL_UNAVAILABLE",
           "INSTITUTION_NOT_ALLOWED",
@@ -8978,7 +9525,7 @@
         "x-plan-feature": "none"
       },
       "post": {
-        "description": "The investment's figures follow from all its movements in the order of their dates, so one\ndated in the past counts where its date puts it. An investment holds at most 5,000 movements.\n\nA movement sent twice is recorded twice: when no answer came, or a 503 did, read the\ninvestment's movements before sending it again.\n\nWhatever the investment follows, it is answered at what its\nmovements give it, `valuedBy` `entered`; `GET /investments` gives the market's value.",
+        "description": "The investment's figures follow from all its movements in the order of their dates, so one\ndated in the past counts where its date puts it. An investment holds at most 5,000 movements.\n\nWith an `account`, its balance moves too, whatever the date: a `buy` and a `deposit` take from it,\nand may leave it below zero; a `sell` and a `withdrawal` bring to it. So the\nmoney is not counted twice, in the account and in the investment. A fee is an expense of its own. Without one, no account moves.\n\nA movement sent twice is recorded twice: when no answer came, or a 503 did, read the\ninvestment's movements before sending it again.\n\nWhatever the investment follows, it is answered at what its\nmovements give it, `valuedBy` `entered`; `GET /investments` gives the market's value.",
         "operationId": "record_movement",
         "parameters": [
           {
@@ -9011,7 +9558,7 @@
                 }
               }
             },
-            "description": "The movement recorded, and its investment"
+            "description": "The movement recorded, its investment and its account"
           },
           "401": {
             "content": {
@@ -9041,7 +9588,7 @@
                 }
               }
             },
-            "description": "`INVESTMENT_NOT_FOUND`: the person has no investment of that id that is not archived"
+            "description": "`INVESTMENT_NOT_FOUND`: the person has no investment of that id that is not archived; `ACCOUNT_NOT_FOUND`: nor an account of the id of `account`"
           },
           "409": {
             "content": {
@@ -9051,7 +9598,7 @@
                 }
               }
             },
-            "description": "`HOLDING_WOULD_BE_NEGATIVE`: at some date the investment would hold less than nothing; `HOLDING_OUT_OF_RANGE`: what it would hold or be worth is larger than its figures can say; `MOVEMENT_LIMIT_REACHED`: the investment holds 5,000 movements already"
+            "description": "`HOLDING_WOULD_BE_NEGATIVE`: at some date the investment would hold less than nothing; `HOLDING_OUT_OF_RANGE`: what it would hold or be worth is larger than its figures can say; `MOVEMENT_LIMIT_REACHED`: the investment holds 5,000 movements already; `BALANCE_OUT_OF_RANGE`: the account's balance would be larger than its figure can say"
           },
           "422": {
             "content": {
@@ -9061,7 +9608,7 @@
                 }
               }
             },
-            "description": "`VALIDATION_FAILED`: a field is missing, breaks its rule or is a figure the kind does not carry; `MOVEMENT_KIND_NOT_ALLOWED`: the investment's class does not take the kind; `MOVEMENT_DATE_NOT_VALID`: the date is in the future or before 1900"
+            "description": "`VALIDATION_FAILED`: a field is missing, breaks its rule or is a figure, or an account, the kind does not carry; `MOVEMENT_KIND_NOT_ALLOWED`: the investment's class does not take the kind; `CONVERTED_AMOUNT_NOT_VALID`: the account is in another currency than the investment and `account.amount` is missing, or in the same and it was sent; `MOVEMENT_DATE_NOT_VALID`: the date is in the future or before 1900"
           },
           "503": {
             "content": {
@@ -9079,7 +9626,10 @@
           "capital"
         ],
         "x-error-codes": [
+          "ACCOUNT_NOT_FOUND",
+          "BALANCE_OUT_OF_RANGE",
           "CAPITAL_UNAVAILABLE",
+          "CONVERTED_AMOUNT_NOT_VALID",
           "HOLDING_OUT_OF_RANGE",
           "HOLDING_WOULD_BE_NEGATIVE",
           "INVESTMENT_NOT_FOUND",
@@ -9097,7 +9647,7 @@
     },
     "/api/v1/investments/{id}/movements/{movementId}": {
       "delete": {
-        "description": "The investment's figures follow from the movements left. To replace a buy whose units were sold\nlater, record the right one first, then delete the wrong one: without either, the sale would\nleave less than nothing. Movements of one instant count in the order of their ids, so a buy\nrecorded after a sale, at the sale's own instant, counts after it.\n\nWhatever the investment follows, it is answered at what its\nmovements give it, `valuedBy` `entered`; `GET /investments` gives the market's value.",
+        "description": "The investment's figures follow from the movements left. To replace a buy whose units were sold\nlater, record the right one first, then delete the wrong one: without either, the sale would\nleave less than nothing. Movements of one instant count in the order of their ids, so a buy\nrecorded after a sale, at the sale's own instant, counts after it.\n\nThe account it named gets back what the movement moved, whatever its balance then is. One\narchived since stays at zero.\n\nWhatever the investment follows, it is answered at what its\nmovements give it, `valuedBy` `entered`; `GET /investments` gives the market's value.",
         "operationId": "delete_movement",
         "parameters": [
           {
@@ -9126,11 +9676,11 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/SuccessEnvelope_Investment"
+                  "$ref": "#/components/schemas/SuccessEnvelope_MovementDeleted"
                 }
               }
             },
-            "description": "The investment without the movement"
+            "description": "The investment and the account without the movement"
           },
           "401": {
             "content": {
@@ -9170,7 +9720,7 @@
                 }
               }
             },
-            "description": "`HOLDING_WOULD_BE_NEGATIVE`: without the movement, at some date the investment would hold less than nothing; `HOLDING_OUT_OF_RANGE`: without it, what the investment holds or is worth would be larger than its figures can say"
+            "description": "`HOLDING_WOULD_BE_NEGATIVE`: without the movement, at some date the investment would hold less than nothing; `HOLDING_OUT_OF_RANGE`: without it, what the investment holds or is worth would be larger than its figures can say; `BALANCE_OUT_OF_RANGE`: nor could the account's balance"
           },
           "503": {
             "content": {
@@ -9188,6 +9738,7 @@
           "capital"
         ],
         "x-error-codes": [
+          "BALANCE_OUT_OF_RANGE",
           "CAPITAL_UNAVAILABLE",
           "HOLDING_OUT_OF_RANGE",
           "HOLDING_WOULD_BE_NEGATIVE",
@@ -12607,6 +13158,319 @@
           "TRANSACTION_NOT_FOUND",
           "UNAUTHENTICATED",
           "VALIDATION_FAILED"
+        ],
+        "x-permission": "capital:write",
+        "x-plan-feature": "none"
+      }
+    },
+    "/api/v1/transfers": {
+      "get": {
+        "description": "Those of one instant come in the order of their ids, the highest first. The ones of an archived\naccount are there too.",
+        "operationId": "list_transfers",
+        "parameters": [
+          {
+            "description": "The id of an account of the person's: the transfers that left it and those that reached it",
+            "in": "query",
+            "name": "account",
+            "required": false,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "How many at most, 20 when left out",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "format": "int32",
+              "maximum": 50,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "The `next` of the page before, as it was given, with the same other parameters; the newest when left out",
+            "in": "query",
+            "name": "after",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuccessEnvelope_Transfers"
+                }
+              }
+            },
+            "description": "The page"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The access token is missing, not valid or expired"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The user's role or plan does not allow this"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`ACCOUNT_NOT_FOUND`: the person never had the account"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`VALIDATION_FAILED`: a parameter breaks its rule, or `after` is not the `next` of a page"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`CAPITAL_UNAVAILABLE`: try again later"
+          }
+        },
+        "summary": "A page of the money the person moved between their accounts, newest first.",
+        "tags": [
+          "capital"
+        ],
+        "x-error-codes": [
+          "ACCOUNT_NOT_FOUND",
+          "CAPITAL_UNAVAILABLE",
+          "PERMISSION_DENIED",
+          "TOKEN_EXPIRED",
+          "UNAUTHENTICATED",
+          "VALIDATION_FAILED"
+        ],
+        "x-permission": "capital:read",
+        "x-plan-feature": "none"
+      },
+      "post": {
+        "description": "It is neither income nor expense, so no month counts it: paying a credit card is a transfer to\nit. The balances change whatever the date, and that of the account the money leaves may go below\nzero. A transfer is never edited: delete it and record another. One sent twice is recorded\ntwice: when no answer came, or a 503 did, read the list before sending it again. A person keeps\nat most 100,000 transfers.",
+        "operationId": "record_transfer",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewTransfer"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuccessEnvelope_TransferRecorded"
+                }
+              }
+            },
+            "description": "The transfer recorded, and both accounts"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The access token is missing, not valid or expired"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The user's role or plan does not allow this"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`ACCOUNT_NOT_FOUND`: the person has no account of one of those ids that is not archived"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`BALANCE_OUT_OF_RANGE`: the balance of one of the accounts would be larger than its figure can say; `TRANSFER_LIMIT_REACHED`: the person keeps 100,000 transfers already"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`VALIDATION_FAILED`: a field is missing or breaks its rule, or both accounts are one; `CONVERTED_AMOUNT_NOT_VALID`: the accounts are in different currencies and `received` is missing, or in one and it was sent; `TRANSACTION_DATE_NOT_VALID`: the date is in the future or before 1900"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`CAPITAL_UNAVAILABLE`: try again later"
+          }
+        },
+        "summary": "Moves money from one account to another, and changes both balances by it.",
+        "tags": [
+          "capital"
+        ],
+        "x-error-codes": [
+          "ACCOUNT_NOT_FOUND",
+          "BALANCE_OUT_OF_RANGE",
+          "CAPITAL_UNAVAILABLE",
+          "CONVERTED_AMOUNT_NOT_VALID",
+          "PERMISSION_DENIED",
+          "TOKEN_EXPIRED",
+          "TRANSACTION_DATE_NOT_VALID",
+          "TRANSFER_LIMIT_REACHED",
+          "UNAUTHENTICATED",
+          "VALIDATION_FAILED"
+        ],
+        "x-permission": "capital:write",
+        "x-plan-feature": "none"
+      }
+    },
+    "/api/v1/transfers/{id}": {
+      "delete": {
+        "operationId": "delete_transfer",
+        "parameters": [
+          {
+            "description": "The transfer's id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuccessEnvelope_TransferDeleted"
+                }
+              }
+            },
+            "description": "The transfer is gone: both accounts without it"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The access token is missing, not valid or expired"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The user's role or plan does not allow this"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`TRANSFER_NOT_FOUND`: the person has no transfer of that id; `ACCOUNT_NOT_FOUND`: one of its accounts is archived, so it stays"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`BALANCE_OUT_OF_RANGE`: without it, the balance of one of the accounts would be larger than its figure can say"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`CAPITAL_UNAVAILABLE`: try again later"
+          }
+        },
+        "summary": "Deletes a transfer for good, and gives back to each account what it moved.",
+        "tags": [
+          "capital"
+        ],
+        "x-error-codes": [
+          "ACCOUNT_NOT_FOUND",
+          "BALANCE_OUT_OF_RANGE",
+          "CAPITAL_UNAVAILABLE",
+          "PERMISSION_DENIED",
+          "TOKEN_EXPIRED",
+          "TRANSFER_NOT_FOUND",
+          "UNAUTHENTICATED"
         ],
         "x-permission": "capital:write",
         "x-plan-feature": "none"

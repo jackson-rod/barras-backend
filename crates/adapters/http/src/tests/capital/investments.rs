@@ -381,7 +381,7 @@ async fn the_list_answers_the_market_s_value_and_every_write_the_one_entered() {
         "/api/v1/investments/{id}/movements/{}",
         movement.as_str().unwrap()
     );
-    let left = fixture.send("DELETE", &path, None).await.json()["data"].take();
+    let left = fixture.send("DELETE", &path, None).await.json()["data"]["investment"].take();
     assert_eq!(left["valuedBy"], "entered");
     assert_eq!(left["quoteAt"], Value::Null);
 }

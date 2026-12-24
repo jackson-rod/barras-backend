@@ -4,9 +4,11 @@ use async_trait::async_trait;
 use barras_kernel::{Page, PageLimit, UserId};
 use time::OffsetDateTime;
 
+use crate::domain::account::Account;
 use crate::domain::errors::CapitalError;
 use crate::domain::investment::{Investment, InvestmentChange, InvestmentId, NewInvestment};
 use crate::domain::movement::{Movement, MovementId};
+use crate::domain::movement_account::NamedAccount;
 use crate::domain::movement_key::MovementKey;
 
 /// A person's investments and their movements. Each write is one step, as
@@ -57,7 +59,12 @@ pub trait InvestmentStore: Send + Sync {
     /// Adds `movement` to the person's active investment, and stores the figures that all its
     /// movements then give it. It decides in this order: the investment is found, its movements
     /// leave room for one more (`limits::may_add_movement`), and `holding::replay` takes them all,
-    /// this one included.
+    /// this one included. With an `account` named, it then holds that account, the person's active one
+    /// of that id or `AccountNotFound`, decides with `movement_account::record`, and stores the
+    /// account beside the movement.
+    ///
+    /// This and `delete` hold the person first, then the investment's row, then the account's, as
+    /// every write of a balance does (BAR-114 plan R8).
     ///
     /// The movement's own instant is when it happened; `at` is when it is recorded.
     async fn record(
@@ -65,11 +72,13 @@ pub trait InvestmentStore: Send + Sync {
         user: UserId,
         id: InvestmentId,
         movement: Movement,
+        account: Option<NamedAccount>,
         at: OffsetDateTime,
     ) -> Result<Recorded, CapitalError>;
 
     /// Deletes a movement of the person's active investment, stores the figures that the rest give
-    /// it, and answers the investment after it. It decides in this order: the investment is found,
+    /// it, and answers the investment after it, with the account the movement had named, if any, as
+    /// `movement_account::undo` leaves it, archived since or not. It decides in this order: the investment is found,
     /// the movement is one of its own, else `MovementNotFound`, and `holding::replay` takes the
     /// rest.
     async fn delete(
@@ -78,7 +87,7 @@ pub trait InvestmentStore: Send + Sync {
         id: InvestmentId,
         movement: MovementId,
         at: OffsetDateTime,
-    ) -> Result<Investment, CapitalError>;
+    ) -> Result<Unrecorded, CapitalError>;
 
     /// A page of the movements of the person's active investment, newest first in the order of
     /// [`MovementKey`], from the first one past `after`, or from the newest. `after` is a position:
@@ -93,9 +102,18 @@ pub trait InvestmentStore: Send + Sync {
     ) -> Result<Page<Movement>, CapitalError>;
 }
 
-/// A movement as it was stored, and its investment after it.
+/// A movement as it was stored, its investment after it, and the account it named after it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Recorded {
     pub movement: Movement,
     pub investment: Investment,
+    pub account: Option<Account>,
+}
+
+/// What a deleted movement had moved, without it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Unrecorded {
+    pub investment: Investment,
+    /// The account the movement had named.
+    pub account: Option<Account>,
 }

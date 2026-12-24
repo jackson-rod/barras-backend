@@ -6,13 +6,14 @@ use std::sync::Arc;
 use barras_kernel::{Clock, Institution, UserId};
 
 use crate::domain::account::{Account, AccountChange, AccountId};
-use crate::domain::balance::EnteredBalance;
+use crate::domain::balance::Balance;
 use crate::domain::errors::CapitalError;
 use crate::domain::name::Name;
 use crate::ports::AccountStore;
 
 /// The account and what it holds now. Its kind and its currency never change, so the input has
-/// neither: the institution is judged against the kind the account was created with.
+/// neither: the institution and the balance are judged against the kind the account was created
+/// with.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UpdateAccountInput {
     pub user: UserId,
@@ -20,7 +21,7 @@ pub struct UpdateAccountInput {
     pub name: Name,
     pub institution: Option<Institution>,
     /// `None` leaves the balance as it is.
-    pub balance: Option<EnteredBalance>,
+    pub balance: Option<Balance>,
 }
 
 /// Sets an active account of the person's to what the input holds, and answers it.
@@ -49,10 +50,11 @@ mod tests {
 
     use super::*;
 
-    use crate::application::ArchiveAccountInput;
     use crate::application::tests::{
-        assert_code, assert_unavailable, balance, bank, cash, entered, name, open,
+        assert_code, assert_unavailable, balance, bank, cash, name, open,
     };
+    use crate::application::{ArchiveAccountInput, CreateAccountInput};
+    use crate::domain::account_kind::AccountKind;
     use crate::testing::Fakes;
 
     fn change(account: &Account, user: UserId) -> UpdateAccountInput {
@@ -61,7 +63,7 @@ mod tests {
             id: account.id,
             name: name("Nómina"),
             institution: account.institution,
-            balance: Some(entered(99)),
+            balance: Some(balance(99)),
         }
     }
 
@@ -190,6 +192,31 @@ mod tests {
         let updated = fakes.update_account().execute(input).await;
 
         assert_code(updated, CapitalError::INSTITUTION_NOT_ALLOWED);
+    }
+
+    #[tokio::test]
+    async fn a_debt_is_corrected_in_a_card_and_refused_in_a_bank_which_is_kept() {
+        let fakes = Fakes::default();
+        let user = UserId::generate();
+        let bank_account = open(&fakes, bank(user, 0)).await;
+        let owed = CreateAccountInput {
+            kind: AccountKind::CreditCard,
+            ..bank(user, -500)
+        };
+        let card = open(&fakes, owed).await;
+        assert_eq!(card.balance, balance(-500));
+        let debt = |account: &Account| UpdateAccountInput {
+            balance: Some(balance(-700)),
+            ..change(account, user)
+        };
+
+        let updated = fakes.update_account().execute(debt(&card)).await.unwrap();
+        let refused = fakes.update_account().execute(debt(&bank_account)).await;
+
+        assert_eq!(updated.balance, balance(-700));
+        assert_code(refused, CapitalError::BALANCE_NOT_ALLOWED);
+        let listed = fakes.list_accounts().execute(user).await.unwrap();
+        assert_eq!(listed, [bank_account, updated]);
     }
 
     #[tokio::test]

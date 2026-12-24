@@ -24,11 +24,13 @@ pub(crate) struct AccountUpdate {
     /// and `null` or left out for cash.
     #[garde(skip)]
     institution: Option<String>,
-    /// What the person counts in it now, 0 or more, as a decimal string with at most two places.
+    /// What the person counts in it now, as a decimal string with at most two places: 0 or more,
+    /// or below 0 for what is owed on a `credit_card`; below 0 on another kind answers
+    /// `BALANCE_NOT_ALLOWED`.
     /// `null` or left out leaves the balance as it is, so that a change of the name never undoes
     /// what was recorded since the account was read.
     #[garde(skip)]
-    #[schema(pattern = r"^[0-9]{1,18}(\.[0-9]{1,2})?$")]
+    #[schema(pattern = r"^-?[0-9]{1,18}(\.[0-9]{1,2})?$")]
     balance: Option<String>,
 }
 

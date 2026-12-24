@@ -79,7 +79,7 @@ Repository tags: BE backend, FE frontend, DOC docs, DS design, OWN the owner.
 | 99 | C-09 | Capital | BE+FE | Import bank statements into income and expense drafts |
 | 100 | C-10 | Capital | FE | Spike: what Apple Pay and Google Wallet let an app in Colombia learn of a payment |
 | 101 | C-11 | Capital | BE+FE | Wallet payments into expense drafts |
-| 114 | C-12 | Capital | BE+FE | Transfers, credit cards and buys that move an account: after the first version |
+| 114 | C-12 | Capital | BE+FE | Transfers, credit cards and buys that move an account: its backend before C-03 |
 | 115 | C-13 | Capital | BE+FE | Repeat an expense or an income every month: after the first version |
 | 50 | G-01 | Goals | DOC | Goals spec |
 | 51 | G-02 | Goals | BE | Goals: create, contribute from an account, progress and time, close, achieved |

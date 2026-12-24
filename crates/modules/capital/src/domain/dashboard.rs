@@ -8,7 +8,9 @@ use rust_decimal::Decimal;
 use time::Date;
 
 use crate::domain::account::Account;
-use crate::domain::activity::{self, Activity, MovementActivity, TransactionActivity};
+use crate::domain::activity::{
+    self, Activity, MovementActivity, TransactionActivity, TransferActivity,
+};
 use crate::domain::amount::AmountError;
 use crate::domain::asset_class::AssetClass;
 use crate::domain::capital_figure::{self, CapitalFigure, ClassSum, DayCapital, UnconvertedSum};
@@ -22,7 +24,7 @@ use crate::domain::periods::Periods;
 use crate::domain::valuation::{self, InstrumentPrice};
 
 /// What a snapshot keeps of one class in one currency: an amount at two places by the rule of
-/// `Money`, below 0 when the accounts of the class owed more than the class held (ADR-0054).
+/// `Money`, below 0 when the accounts of the class owed more than the class held (ADR-0055).
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub struct DayAmount(Decimal);
 
@@ -71,6 +73,8 @@ pub struct StoredCapital {
     pub movements: Vec<MovementActivity>,
     /// The newest transactions, those of archived accounts included: as many too.
     pub transactions: Vec<TransactionActivity>,
+    /// The newest transfers, those of archived accounts included: as many too.
+    pub transfers: Vec<TransferActivity>,
 }
 
 /// The capital shown in one currency, with each holding's part of it.
@@ -136,7 +140,7 @@ impl Dashboard {
                 .collect::<Result<_, _>>()?,
             classes: dashboard_holding::count_by_class(&holdings),
             holdings,
-            activity: activity::latest(stored.movements, stored.transactions),
+            activity: activity::latest(stored.movements, stored.transactions, stored.transfers),
             sources,
         })
     }
@@ -159,7 +163,7 @@ mod tests {
     use time::macros::date;
 
     use super::*;
-    use crate::application::tests::{entered, name};
+    use crate::application::tests::{balance, name};
     use crate::domain::account::{AccountId, NewAccount};
     use crate::domain::account_kind::AccountKind;
     use crate::domain::exchange_rate::tests::pesos;
@@ -194,7 +198,7 @@ mod tests {
             kind: AccountKind::Cash,
             institution: None,
             currency: Currency::COP,
-            balance: entered(1_000),
+            balance: balance(1_000),
         };
         let stored = StoredCapital {
             accounts: vec![account.open(OffsetDateTime::UNIX_EPOCH)],

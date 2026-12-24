@@ -7,9 +7,12 @@
 //!
 //! An investment's figures are those its movements give, so each write locks the investment's row
 //! first: whatever it then reads and decides on, with the domain's functions as the module's fake
-//! does, no other write changes before it commits.
+//! does, no other write changes before it commits. The two that may move the balance of an account,
+//! `record` and `delete`, hold the person before it and the account after it, as every write of a
+//! balance does (BAR-114 plan R8).
 
 use async_trait::async_trait;
+use barras_capital::domain::account::AccountId;
 use barras_capital::domain::amount::{Amount, Value};
 use barras_capital::domain::asset_class::AssetClass;
 use barras_capital::domain::errors::CapitalError;
@@ -19,11 +22,12 @@ use barras_capital::domain::investment::{
 };
 use barras_capital::domain::limits;
 use barras_capital::domain::movement::{Movement, MovementFigures, MovementId};
+use barras_capital::domain::movement_account::{self, MovedAccount, NamedAccount};
 use barras_capital::domain::movement_key::{self, MovementKey};
 use barras_capital::domain::movement_kind::MovementKind;
 use barras_capital::domain::name::Name;
 use barras_capital::domain::quantity::{HeldQuantity, Quantity, UnitPrice};
-use barras_capital::ports::{InvestmentStore, Recorded};
+use barras_capital::ports::{InvestmentStore, Recorded, Unrecorded};
 use barras_kernel::fixed_code::{self, FixedCode};
 use barras_kernel::{Currency, Institution, InstrumentId, Page, PageLimit, UserId};
 use rust_decimal::Decimal;
@@ -31,7 +35,8 @@ use sqlx::{PgConnection, PgPool};
 use time::OffsetDateTime;
 use uuid::Uuid;
 
-use super::{StoreError, database};
+use super::account_repository::{locked_account_or_archived, locked_accounts, store_account};
+use super::{StoreError, database, holding_person};
 use crate::Pools;
 use crate::person_lock::{Namespace, lock_person};
 
@@ -185,10 +190,11 @@ impl InvestmentStore for CapitalInvestmentRepository {
         &self,
         user: UserId,
         id: InvestmentId,
-        movement: Movement,
+        mut movement: Movement,
+        account: Option<NamedAccount>,
         at: OffsetDateTime,
     ) -> Result<Recorded, CapitalError> {
-        let mut transaction = self.pool.begin().await.map_err(database)?;
+        let mut transaction = holding_person(&self.pool, user).await?;
         let investment = locked_investment(&mut transaction, user, id).await?;
         let mut movements = movements_of(&mut transaction, id).await?;
         // A movement past the limit, or one that the others do not allow, is refused here, and the
@@ -196,14 +202,26 @@ impl InvestmentStore for CapitalInvestmentRepository {
         limits::may_add_movement(movements.len())?;
         movements.push(movement);
         let figures = holding::replay(investment.class, &movements)?;
+        let account = match account {
+            Some(named) => {
+                let locked = locked_accounts(&mut transaction, user, vec![named.id]).await?;
+                let currency = investment.currency;
+                let (kept, after) =
+                    movement_account::record(movement, named, currency, &locked, at)?;
+                movement = kept;
+                Some(store_account(&mut transaction, user, after).await?)
+            }
+            None => None,
+        };
         let row = MovementRow::from(movement);
         let stored = sqlx::query_as!(
             MovementRow,
             "INSERT INTO barras.investment_movements \
                  (id, investment_id, user_id, kind, occurred_at, quantity, unit_price, amount, \
-                  created_at) \
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) \
-             RETURNING id, kind, occurred_at, quantity, unit_price, amount",
+                  created_at, account_id, account_amount) \
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) \
+             RETURNING id, kind, occurred_at, quantity, unit_price, amount, account_id, \
+                       account_amount",
             row.id,
             id.as_uuid(),
             user.as_uuid(),
@@ -213,6 +231,8 @@ impl InvestmentStore for CapitalInvestmentRepository {
             row.unit_price,
             row.amount,
             at,
+            row.account_id,
+            row.account_amount,
         )
         .fetch_one(&mut *transaction)
         .await
@@ -222,6 +242,7 @@ impl InvestmentStore for CapitalInvestmentRepository {
         Ok(Recorded {
             movement: Movement::try_from(stored)?,
             investment: Investment::try_from(investment)?,
+            account,
         })
     }
 
@@ -231,18 +252,24 @@ impl InvestmentStore for CapitalInvestmentRepository {
         id: InvestmentId,
         movement: MovementId,
         at: OffsetDateTime,
-    ) -> Result<Investment, CapitalError> {
-        let mut transaction = self.pool.begin().await.map_err(database)?;
+    ) -> Result<Unrecorded, CapitalError> {
+        let mut transaction = holding_person(&self.pool, user).await?;
         let investment = locked_investment(&mut transaction, user, id).await?;
         let mut rest = movements_of(&mut transaction, id).await?;
-        let recorded = rest.len();
-        rest.retain(|kept| kept.id() != movement);
         // A movement the investment does not have, or one that the rest cannot do without, is
         // refused here, and the dropped transaction has written nothing.
-        if rest.len() == recorded {
-            return Err(CapitalError::MovementNotFound);
-        }
+        let index = rest.iter().position(|kept| kept.id() == movement);
+        let gone = rest.swap_remove(index.ok_or(CapitalError::MovementNotFound)?);
         let figures = holding::replay(investment.class, &rest)?;
+        let account = match gone.account() {
+            Some(moved) => {
+                let (held, archived) =
+                    locked_account_or_archived(&mut transaction, user, moved.id).await?;
+                let after = movement_account::undo(&gone, held, archived, at)?;
+                Some(store_account(&mut transaction, user, after).await?)
+            }
+            None => None,
+        };
         sqlx::query!(
             "DELETE FROM barras.investment_movements WHERE id = $1 AND investment_id = $2",
             movement.as_uuid(),
@@ -253,7 +280,10 @@ impl InvestmentStore for CapitalInvestmentRepository {
         .map_err(database)?;
         let investment = store_figures(&mut transaction, user, id, figures, at).await?;
         transaction.commit().await.map_err(database)?;
-        Investment::try_from(investment)
+        Ok(Unrecorded {
+            investment: Investment::try_from(investment)?,
+            account,
+        })
     }
 
     async fn movements(
@@ -272,10 +302,12 @@ impl InvestmentStore for CapitalInvestmentRepository {
             FoundRow,
             r#"SELECT m.id AS "id?", m.kind AS "kind?", m.occurred_at AS "occurred_at?",
                       m.quantity AS "quantity?", m.unit_price AS "unit_price?",
-                      m.amount AS "amount?"
+                      m.amount AS "amount?", m.account_id AS "account_id?",
+                      m.account_amount AS "account_amount?"
                FROM barras.investments i
                LEFT JOIN LATERAL (
-                   SELECT id, kind, occurred_at, quantity, unit_price, amount
+                   SELECT id, kind, occurred_at, quantity, unit_price, amount, account_id,
+                          account_amount
                    FROM barras.investment_movements
                    WHERE investment_id = i.id
                      AND (occurred_at, id)
@@ -340,7 +372,7 @@ async fn movements_of(
 ) -> Result<Vec<Movement>, CapitalError> {
     let rows = sqlx::query_as!(
         MovementRow,
-        "SELECT id, kind, occurred_at, quantity, unit_price, amount \
+        "SELECT id, kind, occurred_at, quantity, unit_price, amount, account_id, account_amount \
          FROM barras.investment_movements \
          WHERE investment_id = $1",
         id.as_uuid(),
@@ -450,6 +482,8 @@ pub(super) struct MovementRow {
     pub(super) quantity: Option<Decimal>,
     pub(super) unit_price: Option<Decimal>,
     pub(super) amount: Option<Decimal>,
+    pub(super) account_id: Option<Uuid>,
+    pub(super) account_amount: Option<Decimal>,
 }
 
 impl From<Movement> for MovementRow {
@@ -469,6 +503,8 @@ impl From<Movement> for MovementRow {
             quantity,
             unit_price,
             amount,
+            account_id: movement.account().map(|moved| moved.id.as_uuid()),
+            account_amount: movement.account().map(|moved| moved.amount.amount()),
         }
     }
 }
@@ -495,14 +531,20 @@ impl TryFrom<MovementRow> for Movement {
             _ => return Err(unreadable().into()),
         };
         let kind = fixed_code::read::<MovementKind>(&row.kind).map_err(|_| unreadable())?;
-        // Figures that are not the kind's are refused here.
-        Ok(Self::new(
-            MovementId::from_uuid(row.id),
-            kind,
-            row.occurred_at,
-            figures,
-        )
-        .map_err(|_| unreadable())?)
+        // Figures that are not the kind's are refused here, and so is an account it does not name.
+        let id = MovementId::from_uuid(row.id);
+        let movement = Self::new(id, kind, row.occurred_at, figures).map_err(|_| unreadable())?;
+        match (row.account_id, row.account_amount) {
+            (Some(id), Some(amount)) => {
+                let moved = MovedAccount {
+                    id: AccountId::from_uuid(id),
+                    amount: Value::new(amount).map_err(|_| unreadable())?,
+                };
+                Ok(movement.moving(moved).map_err(|_| unreadable())?)
+            }
+            (None, None) => Ok(movement),
+            _ => Err(unreadable().into()),
+        }
     }
 }
 
@@ -514,6 +556,8 @@ struct FoundRow {
     quantity: Option<Decimal>,
     unit_price: Option<Decimal>,
     amount: Option<Decimal>,
+    account_id: Option<Uuid>,
+    account_amount: Option<Decimal>,
 }
 
 impl FoundRow {
@@ -525,6 +569,8 @@ impl FoundRow {
             quantity: self.quantity,
             unit_price: self.unit_price,
             amount: self.amount,
+            account_id: self.account_id,
+            account_amount: self.account_amount,
         })
     }
 }
@@ -707,8 +753,21 @@ mod tests {
     }
 
     #[test]
+    fn a_movement_s_account_round_trips_through_its_row() {
+        let moved = MovedAccount {
+            id: AccountId::generate(),
+            amount: Value::new(Decimal::new(1_050, 2)).unwrap(),
+        };
+        let movement = movement(MovementKind::Buy, trade()).moving(moved).unwrap();
+        let row = MovementRow::from(movement);
+        assert_eq!(row.account_id, Some(moved.id.as_uuid()));
+        assert_eq!(row.account_amount, Some(Decimal::new(1_050, 2)));
+        assert_eq!(Movement::try_from(row).unwrap(), movement);
+    }
+
+    #[test]
     fn a_movement_s_row_with_a_value_its_type_refuses_or_another_kind_s_figures_is_unreadable() {
-        let broken: [fn(&mut MovementRow); 9] = [
+        let broken: [fn(&mut MovementRow); 13] = [
             |row| row.kind = "transfer".to_owned(),
             |row| row.quantity = Some(Decimal::ZERO),
             |row| row.unit_price = Some(Decimal::new(-1, 2)),
@@ -719,6 +778,19 @@ mod tests {
             |row| row.unit_price = None,
             |row| (row.quantity, row.unit_price) = (None, None),
             |row| row.kind = "deposit".to_owned(),
+            // An account without its amount, an amount alone, one below 0, and a kind that names
+            // none.
+            |row| row.account_id = Some(Uuid::nil()),
+            |row| row.account_amount = Some(Decimal::ONE),
+            |row| {
+                row.account_id = Some(Uuid::nil());
+                row.account_amount = Some(Decimal::NEGATIVE_ONE);
+            },
+            |row| {
+                (row.kind, row.quantity) = ("price_update".to_owned(), None);
+                row.account_id = Some(Uuid::nil());
+                row.account_amount = Some(Decimal::ONE);
+            },
         ];
         for breaks in broken {
             let mut row = MovementRow::from(movement(MovementKind::Buy, trade()));

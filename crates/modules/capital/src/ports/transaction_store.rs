@@ -6,7 +6,7 @@ use time::OffsetDateTime;
 
 use crate::domain::account::Account;
 use crate::domain::errors::CapitalError;
-use crate::domain::ledger::Posting;
+use crate::domain::ledger::Posted;
 use crate::domain::transaction::{
     Transaction, TransactionDetails, TransactionFilter, TransactionId, TransactionKey,
 };
@@ -70,5 +70,5 @@ pub trait TransactionStore: Send + Sync {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TransactionRecorded {
     pub transaction: Transaction,
-    pub accounts: Posting,
+    pub accounts: Posted,
 }

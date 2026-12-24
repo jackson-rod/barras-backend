@@ -1,7 +1,8 @@
 //! The capital module's persistence: a person's accounts, in `barras.accounts`, their investments
 //! with each one's movements, in `barras.investments` and `barras.investment_movements`, the
 //! categories they made, in `barras.categories`, their income and expenses, in
-//! `barras.transactions`, and everyone's capital at the end of each day, in `barras.capital_snapshots`, behind the ports the
+//! `barras.transactions`, the money they move between their accounts, in `barras.transfers`, and
+//! everyone's capital at the end of each day, in `barras.capital_snapshots`, behind the ports the
 //! module declares for them. It takes the primary pool: a person lists what they have right after
 //! changing it, and a replica's lag would show the old figures; and the locks that hold a person
 //! to a limit must be taken where the inserts land (BAR-23 plan S4). Home, which puts all of
@@ -18,10 +19,13 @@ mod dashboard_repository;
 mod investment_repository;
 mod snapshot_repository;
 mod transaction_repository;
+mod transfer_repository;
 
 use std::fmt;
 
 use barras_capital::domain::errors::CapitalError;
+use barras_kernel::UserId;
+use sqlx::{PgPool, Postgres};
 
 use crate::DatabaseUnavailable;
 
@@ -32,6 +36,7 @@ pub use dashboard_repository::CapitalDashboardRepository;
 pub use investment_repository::CapitalInvestmentRepository;
 pub use snapshot_repository::CapitalSnapshotRepository;
 pub use transaction_repository::CapitalTransactionRepository;
+pub use transfer_repository::CapitalTransferRepository;
 
 /// Why a capital table could not answer: the cause of `CapitalError::Unavailable`.
 #[derive(Debug)]
@@ -58,6 +63,26 @@ impl From<StoreError> for CapitalError {
     fn from(error: StoreError) -> Self {
         Self::Unavailable(Box::new(error))
     }
+}
+
+/// The step of a write that moves a balance, which holds the person before anything else. The purge
+/// holds them first too, then reaches their accounts and what moved them: it passes over a person
+/// held here, and one it holds makes the write wait with nothing the purge needs. Whom the purge
+/// took meanwhile is no error of its own, since the write then finds neither the account nor the
+/// row it names.
+async fn holding_person(
+    pool: &PgPool,
+    user: UserId,
+) -> Result<sqlx::Transaction<'static, Postgres>, CapitalError> {
+    let mut step = pool.begin().await.map_err(database)?;
+    sqlx::query!(
+        "SELECT id FROM barras.users WHERE id = $1 FOR KEY SHARE",
+        user.as_uuid(),
+    )
+    .fetch_optional(&mut *step)
+    .await
+    .map_err(database)?;
+    Ok(step)
 }
 
 /// The answer to a statement that failed: what the database said, never its text.

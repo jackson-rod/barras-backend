@@ -160,6 +160,42 @@ async fn a_person_records_edits_moves_and_deletes_and_each_answer_holds_the_bala
     assert_eq!(app.listed(&ana, "").await, Vec::<String>::new());
 }
 
+// A card owes the day it is added. The person corrects the debt, buys with it, and may not archive
+// it while they owe; Home then says they owe more than they have.
+#[tokio::test]
+async fn a_card_owes_from_the_day_it_is_added_and_lowers_the_capital_by_its_debt() {
+    let app = App::in_january().await;
+    let ana = app.sign_in(ANA).await;
+    app.cash(&ana, "COP", "100000").await;
+    let card = json!({
+        "name": "Visa", "kind": "credit_card", "institution": "nu", "currency": "COP",
+        "balance": "-400000"
+    });
+    let created = app.post(&ana, "/accounts", card).await;
+    assert_eq!(created["balance"], "-400000.00");
+    let card = id_of(&created);
+
+    let path = format!("/accounts/{card}");
+    let correction = json!({ "name": "Visa", "institution": "nu", "balance": "-300000" });
+    let corrected = app.send("PUT", &path, &ana, Some(correction)).await;
+    assert_eq!(corrected.status, 200, "{}", corrected.json());
+
+    app.recorded(&ana, lunch(&card)).await;
+    assert_eq!(app.balances(&ana).await, ["100000.00", "-325000.50"]);
+    let archive = format!("{path}/archive");
+    let owed = app.send("POST", &archive, &ana, None).await;
+    assert_error(&owed, 409, "ACCOUNT_NOT_EMPTY");
+
+    let home = app.get(&ana, "/dashboard").await;
+    let pesos = &home["figures"][0];
+    assert_eq!(pesos["currency"], "COP");
+    assert_eq!(pesos["total"], "-225000.50");
+    let bank = &pesos["classes"][2];
+    assert_eq!([&bank["class"], &bank["value"]], ["bank", "-225000.50"]);
+    let month = app.get(&ana, "/months?month=2026-01").await;
+    assert_eq!(month["figures"][0]["expenses"], "25000.50");
+}
+
 #[tokio::test]
 async fn the_list_goes_a_page_at_a_time_and_keeps_to_its_filters() {
     let app = App::in_january().await;

@@ -1,12 +1,15 @@
 //! `NewMovement`: the body of `POST /api/v1/investments/{id}/movements`.
 
 use barras_capital::application::RecordMovementInput;
+use barras_capital::domain::account::AccountId;
 use barras_capital::domain::investment::InvestmentId;
 use barras_capital::domain::movement::{self, MovementFigures};
+use barras_capital::domain::movement_account::NamedAccount;
 use barras_capital::domain::movement_kind::{MovementKind, MovementShape};
 use barras_capital::domain::quantity::{Quantity, UnitPrice};
 use barras_kernel::UserId;
 use garde::Validate;
+use rust_decimal::Decimal;
 use serde::Deserialize;
 use utoipa::ToSchema;
 
@@ -14,6 +17,20 @@ use super::{amount, instant, required};
 use crate::error::ApiError;
 use crate::extract::IS_NOT_VALID;
 use crate::refusals::Refusals;
+
+/// The account whose money a movement moves.
+// No `Debug`, for the reason `NewMovement` gives.
+#[derive(Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct NewMovementAccount {
+    #[schema(required = true, nullable = false, format = "uuid")]
+    id: Option<String>,
+    /// What moves there, in the account's currency: above zero, as a decimal string with at most two
+    /// places. When the account is in another currency than the investment, and only then: `null`
+    /// or left out within one, where what moves is what the movement is worth.
+    #[schema(pattern = r"^[0-9]{1,18}(\.[0-9]{1,2})?$")]
+    amount: Option<String>,
+}
 
 /// A movement to record. Its kind says which figures it carries, each of them required: `buy`
 /// and `sell` a quantity and a unit price, `price_update` a unit price, and any other an amount.
@@ -48,6 +65,32 @@ pub(crate) struct NewMovement {
     #[garde(skip)]
     #[schema(pattern = r"^[0-9]{1,18}(\.[0-9]{1,2})?$")]
     amount: Option<String>,
+    /// The account the money comes out of, for a `buy` or a `deposit`, or goes into, for a `sell` or
+    /// a `withdrawal`: its balance moves with the investment. `null` or left out, no account moves.
+    /// Any other kind takes none.
+    #[garde(skip)]
+    account: Option<NewMovementAccount>,
+}
+
+impl NewMovementAccount {
+    /// Judged by its form, and by whether the kind takes an account, once there is a kind.
+    fn read(&self, refusals: &mut Refusals, kind: Option<MovementKind>) -> Option<NamedAccount> {
+        if kind.is_some_and(|kind| kind.net(Decimal::ONE).is_none()) {
+            refusals.refuse("account", IS_NOT_VALID);
+            return None;
+        }
+        let id = required(
+            refusals,
+            "account.id",
+            self.id.as_deref(),
+            |refusals, key, id| refusals.read(key, AccountId::parse(id), IS_NOT_VALID),
+        );
+        let amount = refusals.optional(self.amount.as_deref(), |refusals, sent| {
+            amount(refusals, "account.amount", sent)
+        });
+        let (id, amount) = id.zip(amount)?;
+        Some(NamedAccount { id, amount })
+    }
 }
 
 impl NewMovement {
@@ -65,6 +108,9 @@ impl NewMovement {
             instant,
         );
         let figures = self.figures(&mut refusals, kind.map(MovementKind::shape));
+        let account = refusals.optional(self.account.as_ref(), |refusals, account| {
+            account.read(refusals, kind)
+        });
         let movement = kind
             .zip(occurred_at)
             .zip(figures)
@@ -73,11 +119,15 @@ impl NewMovement {
                 let movement = movement::NewMovement::new(kind, at, figures);
                 refusals.read("kind", movement, IS_NOT_VALID)
             });
-        Ok(RecordMovementInput {
-            user,
-            investment,
-            movement: refusals.finish(movement)?,
-        })
+        let input = movement
+            .zip(account)
+            .map(|(movement, account)| RecordMovementInput {
+                user,
+                investment,
+                movement,
+                account,
+            });
+        refusals.finish(input)
     }
 
     /// The figures a kind of `shape` carries. Without a kind, nothing tells which figures belong,

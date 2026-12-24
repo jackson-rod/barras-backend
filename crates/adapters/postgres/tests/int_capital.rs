@@ -13,7 +13,7 @@ use std::num::NonZeroU32;
 use barras_adapter_postgres::{CapitalAccountRepository, DatabaseUrl, Pools, migrate};
 use barras_capital::domain::account::{Account, AccountChange, AccountId, NewAccount};
 use barras_capital::domain::account_kind::AccountKind;
-use barras_capital::domain::balance::{Balance, EnteredBalance};
+use barras_capital::domain::balance::Balance;
 use barras_capital::domain::name::Name;
 use barras_capital::ports::AccountStore;
 use barras_kernel::currencies::CURRENCIES;
@@ -231,10 +231,6 @@ fn balance(cents: i64) -> Balance {
     Balance::new(Decimal::new(cents, 2)).unwrap()
 }
 
-fn entered(cents: i64) -> EnteredBalance {
-    EnteredBalance::new(Decimal::new(cents, 2)).unwrap()
-}
-
 /// A new account of `kind` at `institution`, empty, in pesos.
 fn opening(kind: AccountKind, institution: Option<Institution>) -> NewAccount {
     NewAccount {
@@ -243,7 +239,7 @@ fn opening(kind: AccountKind, institution: Option<Institution>) -> NewAccount {
         kind,
         institution,
         currency: Currency::COP,
-        balance: entered(0),
+        balance: balance(0),
     }
 }
 
@@ -312,7 +308,7 @@ async fn a_create_answers_the_account_as_stored_at_the_time_given() {
     let new = NewAccount {
         name: name("Nómina"),
         currency: Currency::USD,
-        balance: entered(1_250_050),
+        balance: balance(1_250_050),
         ..opening(AccountKind::Broker, Some(Institution::Trii))
     };
 
@@ -332,14 +328,14 @@ async fn an_update_writes_the_name_the_institution_and_the_balance_and_moves_the
     let user = stored.user(1).await;
     let new = NewAccount {
         currency: Currency::EUR,
-        balance: entered(10_000),
+        balance: balance(10_000),
         ..opening(AccountKind::Exchange, Some(Institution::Binance))
     };
     let created = stored.accounts.create(user, new, at(0)).await.unwrap();
     let change = AccountChange {
         name: name("Cripto"),
         institution: Some(Institution::Bitso),
-        balance: Some(entered(50)),
+        balance: Some(balance(50)),
     };
 
     let updated = stored
@@ -382,7 +378,7 @@ async fn a_correction_moves_the_opening_balance_and_a_change_without_one_moves_n
         .await
         .unwrap();
     let correction = AccountChange {
-        balance: Some(entered(250)),
+        balance: Some(balance(250)),
         ..unchanged(&overdrawn)
     };
     let corrected = stored
@@ -418,7 +414,7 @@ async fn a_correction_past_the_bound_is_refused_and_nothing_is_written() {
     let before = stored.accounts.list(user).await.unwrap();
 
     let correction = AccountChange {
-        balance: Some(entered(0)),
+        balance: Some(balance(0)),
         ..unchanged(&created)
     };
     let refused = stored
@@ -442,7 +438,7 @@ async fn an_institution_the_stored_kind_does_not_take_is_refused_and_nothing_is_
         let change = AccountChange {
             name: name("Otro"),
             institution,
-            balance: Some(entered(100)),
+            balance: Some(balance(100)),
         };
         let error = stored
             .accounts
@@ -453,6 +449,33 @@ async fn an_institution_the_stored_kind_does_not_take_is_refused_and_nothing_is_
     }
 
     assert_eq!(stored.accounts.list(user).await.unwrap(), [wallet, savings]);
+}
+
+#[tokio::test]
+async fn a_debt_is_stored_in_a_card_and_refused_in_a_bank_with_nothing_written() {
+    let stored = Stored::start().await;
+    let user = stored.user(1).await;
+    let owed = NewAccount {
+        balance: balance(-1_200_050),
+        ..opening(AccountKind::CreditCard, Some(Institution::Nu))
+    };
+    let card = stored.accounts.create(user, owed, at(0)).await.unwrap();
+    let savings = stored.accounts.create(user, bank(), at(1)).await.unwrap();
+    let debt = AccountChange {
+        name: name("Otro"),
+        institution: Some(Institution::Nu),
+        balance: Some(balance(-100)),
+    };
+
+    let corrected = stored.accounts.update(user, card.id, debt.clone(), at(5));
+    let corrected = corrected.await.unwrap();
+    let refused = stored.accounts.update(user, savings.id, debt, at(5)).await;
+
+    assert_eq!(card.balance, balance(-1_200_050));
+    assert_eq!(corrected.balance, balance(-100));
+    assert_eq!(refused.unwrap_err().code(), "BALANCE_NOT_ALLOWED");
+    let kept = stored.accounts.list(user).await.unwrap();
+    assert_eq!(kept, [corrected, savings]);
 }
 
 #[tokio::test]
@@ -489,7 +512,7 @@ async fn an_account_that_holds_money_is_not_archived() {
     let stored = Stored::start().await;
     let user = stored.user(1).await;
     let new = NewAccount {
-        balance: entered(1),
+        balance: balance(1),
         ..bank()
     };
     let created = stored.accounts.create(user, new, at(0)).await.unwrap();
@@ -648,7 +671,7 @@ async fn every_kind_passes_its_check_and_one_outside_it_is_refused() {
             .passed(stored.insert(user, columns).await, user, kind.code())
             .await;
     }
-    for outside in ["savings", "Bank", ""] {
+    for outside in ["savings", "Bank", "card", ""] {
         let columns = Columns {
             kind: outside,
             ..Columns::default()
@@ -697,6 +720,7 @@ async fn cash_names_no_institution_and_every_other_kind_names_one() {
         ("bank", None),
         ("exchange", None),
         ("broker", None),
+        ("credit_card", None),
     ];
 
     for (kind, institution) in unfit {
@@ -860,7 +884,7 @@ async fn a_row_its_types_refuse_answers_an_outage_that_names_its_table() {
     let change = AccountChange {
         name: name("Otro"),
         institution: Some(Institution::Nu),
-        balance: Some(entered(0)),
+        balance: Some(balance(0)),
     };
 
     let list = stored.accounts.list(user).await.unwrap_err();
@@ -900,7 +924,7 @@ async fn a_database_out_of_reach_is_an_outage_for_every_method() {
     let change = AccountChange {
         name: name("Otro"),
         institution: None,
-        balance: Some(entered(0)),
+        balance: Some(balance(0)),
     };
 
     let (list, create, update, archive) = tokio::join!(

@@ -103,7 +103,8 @@ async fn a_record_answers_201_with_the_movement_and_the_investment_as_it_now_sta
                 "occurredAt": "2026-11-28T15:00:00.000Z",
                 "quantity": "0.5",
                 "unitPrice": "60000.1",
-                "amount": null
+                "amount": null,
+                "account": null
             },
             "investment": {
                 "id": id,
@@ -115,7 +116,8 @@ async fn a_record_answers_201_with_the_movement_and_the_investment_as_it_now_sta
                 "quantity": "0.5",
                 "lastPrice": "60000.1",
                 "value": "30000.05", "valuedBy": "entered", "quoteAt": null
-            }
+            },
+            "account": null
         })
     );
 }
@@ -255,9 +257,55 @@ async fn a_delete_answers_the_investment_without_the_movement() {
     let response = delete(&fixture, &id, movement).await;
 
     assert_eq!(response.status, 200);
-    assert_eq!(response.json()["data"], bought);
+    assert_eq!(
+        response.json()["data"],
+        json!({ "investment": bought, "account": null })
+    );
     let again = delete(&fixture, &id, movement).await;
     assert_error(&again, 404, "MOVEMENT_NOT_FOUND");
+}
+
+#[tokio::test]
+async fn a_movement_with_an_account_answers_what_it_moved_there_and_the_account_after_it() {
+    let fixture = Fixture::new();
+    let id = created(&fixture, crypto()).await;
+    let dollars = fixture.created(cash()).await;
+    let body = with(buy("0.5", "3"), "account", json!({ "id": dollars }));
+
+    let done = recorded(&fixture, &id, body).await;
+
+    let named = json!({ "id": dollars, "amount": "1.50" });
+    assert_eq!(done["movement"]["account"], named);
+    assert_eq!(done["account"]["id"], json!(dollars));
+    assert_eq!(done["account"]["balance"], "-1.50");
+    let listed = page(&fixture, &id, "").await.json()["data"]["items"].take();
+    assert_eq!(listed, json!([done["movement"]]));
+
+    let movement = done["movement"]["id"].as_str().unwrap();
+    let deleted = delete(&fixture, &id, movement).await.json()["data"].take();
+    assert_eq!(deleted["investment"]["quantity"], "0");
+    assert_eq!(deleted["account"]["balance"], "0.00");
+}
+
+#[tokio::test]
+async fn an_account_answers_the_codes_of_its_own() {
+    let fixture = Fixture::new();
+    let id = created(&fixture, crypto()).await;
+    let pesos = fixture.created(bank()).await;
+    for (account, status, code) in [
+        (json!({ "id": UNKNOWN_ID }), 404, "ACCOUNT_NOT_FOUND"),
+        (json!({ "id": pesos }), 422, "CONVERTED_AMOUNT_NOT_VALID"),
+    ] {
+        let body = with(buy("1", "1"), "account", account);
+        assert_error(&record(&fixture, &id, body).await, status, code);
+    }
+    let body = with(
+        buy("1", "1"),
+        "account",
+        json!({ "id": pesos, "amount": "4000" }),
+    );
+    let done = recorded(&fixture, &id, body).await;
+    assert_eq!(done["movement"]["account"]["amount"], "4000.00");
 }
 
 #[tokio::test]
@@ -352,6 +400,7 @@ async fn an_investment_past_its_movements_limit_answers_a_conflict() {
             },
         )
         .unwrap(),
+        account: None,
     };
     for _ in 0..MOVEMENT_LIMIT {
         let recorded = fixture.fakes.record_movement().execute(input).await;

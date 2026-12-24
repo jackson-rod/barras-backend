@@ -15,7 +15,7 @@ pub(crate) struct Account {
     id: String,
     /// The name the person gave it.
     name: String,
-    /// Where its money is kept: `bank`, `exchange`, `broker` or `cash`. It never changes.
+    /// Where its money is kept: `bank`, `exchange`, `broker`, `cash` or `credit_card`. It never changes.
     kind: String,
     /// A code of `institutions` in `GET /api/v1/options`; `null` for cash, which no institution
     /// holds.
@@ -23,7 +23,8 @@ pub(crate) struct Account {
     /// The currency of its balance. It never changes.
     #[schema(pattern = "^[A-Z]{3}$")]
     currency: String,
-    /// The money it holds, as a decimal string with two places; below zero when it owes money.
+    /// The money it holds, as a decimal string with two places; below zero when it owes
+    /// money, as a credit card does.
     #[schema(pattern = r"^-?[0-9]{1,18}\.[0-9]{2}$")]
     balance: String,
 }

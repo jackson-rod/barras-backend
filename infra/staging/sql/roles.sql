@@ -13,7 +13,9 @@
 --                  barras.trend_history, barras.indicator_observations and
 --                  barras.bank_rates, which barras_ingest alone writes; and barras_ingest reads
 --                  none of barras.refresh_tokens, barras.passkeys, barras.favorites,
---                  barras.categories and barras.transactions, nor writes them
+--                  barras.categories, barras.transactions, barras.transfers and
+--                  barras.investment_movements, nor writes
+--                  them
 
 \set ON_ERROR_STOP on
 -- An error names no statement, and so no password.
@@ -67,13 +69,16 @@ ALTER DEFAULT PRIVILEGES GRANT USAGE, SELECT ON SEQUENCES TO barras_api, barras_
 REVOKE ALL ON SCHEMA public FROM PUBLIC;
 
 -- No job of barras-ingest reads the refresh tokens' digests, the passkeys, the favourites, the
--- categories people made or their transactions, so its role loses what the default privileges gave
--- it on them (BAR-97 spec §3.11; BAR-32 spec §3.21; BAR-43 spec §3.15).
--- Its deletion of a person still reaches the five, since Postgres runs a cascade with the rights of
+-- categories people made, their transactions, their transfers or their investments' movements, so its
+-- role loses what the default privileges gave it on them (BAR-97 spec §3.11; BAR-32 spec §3.21; BAR-43 spec §3.15; BAR-114 plan).
+-- Its deletion of a person still reaches the seven, since Postgres runs a cascade with the rights of
 -- the table's owner. The tables come with the migrations, which the first run of this script precedes: it runs again after them
 -- (infra/staging/deploy.sh), and a run before them revokes nothing.
 SELECT format('REVOKE ALL ON TABLE barras.%I FROM barras_ingest', name)
-FROM unnest(ARRAY['refresh_tokens', 'passkeys', 'favorites', 'categories', 'transactions']) AS name
+FROM unnest(ARRAY[
+    'refresh_tokens', 'passkeys', 'favorites', 'categories', 'transactions', 'transfers',
+    'investment_movements'
+]) AS name
 WHERE to_regclass(format('barras.%I', name)) IS NOT NULL
 \gexec
 

@@ -1,6 +1,7 @@
 //! The routes of capital: accounts, investments and their movements, categories, and Home (BAR-22
 //! spec §3.11, §3.14, §3.15, §3.18; BAR-23 plan S8; BAR-24 plan S9, S11; BAR-26 plan S6; BAR-43
-//! spec §3.14). Those of income and expenses are in `transaction_routes`, and join these here.
+//! spec §3.14). Those of income and expenses are in `transaction_routes`, those of transfers in
+//! `transfer_routes`, and both join these here.
 
 use std::sync::Arc;
 
@@ -21,10 +22,11 @@ use utoipa_axum::routes;
 
 use super::dto::{
     Account, AccountUpdate, Accounts, Categories, Category, CategoryUpdate, Dashboard, Investment,
-    InvestmentUpdate, Investments, MonthQuery, MonthSummary, MovementPage, MovementRecorded,
-    Movements, NewAccount, NewCategory, NewInvestment, NewMovement,
+    InvestmentUpdate, Investments, MonthQuery, MonthSummary, MovementDeleted, MovementPage,
+    MovementRecorded, Movements, NewAccount, NewCategory, NewInvestment, NewMovement,
 };
 use super::transaction_routes::{TransactionUseCases, transaction_routes};
+use super::transfer_routes::{TransferUseCases, transfer_routes};
 use crate::auth::SignedIn as Bearer;
 use crate::envelope::{ApiResult, ApiSuccess, ErrorEnvelope, NoData, SuccessEnvelope};
 use crate::error::ApiError;
@@ -49,6 +51,7 @@ pub struct CapitalUseCases {
     pub rename_category: RenameCategory,
     pub archive_category: ArchiveCategory,
     pub transactions: TransactionUseCases,
+    pub transfers: TransferUseCases,
     pub get_month: GetMonth,
     pub get_dashboard: GetDashboard,
 }
@@ -79,6 +82,7 @@ pub fn capital_routes(use_cases: CapitalUseCases) -> ApiRouter {
             &[
                 ApiError::VALIDATION_FAILED,
                 E::INSTITUTION_NOT_ALLOWED,
+                E::BALANCE_NOT_ALLOWED,
                 E::ACCOUNT_NOT_FOUND,
                 E::BALANCE_OUT_OF_RANGE,
                 E::UNAVAILABLE,
@@ -139,6 +143,9 @@ pub fn capital_routes(use_cases: CapitalUseCases) -> ApiRouter {
                 E::HOLDING_WOULD_BE_NEGATIVE,
                 E::HOLDING_OUT_OF_RANGE,
                 E::MOVEMENT_LIMIT_REACHED,
+                E::ACCOUNT_NOT_FOUND,
+                E::CONVERTED_AMOUNT_NOT_VALID,
+                E::BALANCE_OUT_OF_RANGE,
                 E::UNAVAILABLE,
             ],
         )
@@ -150,6 +157,7 @@ pub fn capital_routes(use_cases: CapitalUseCases) -> ApiRouter {
                 E::MOVEMENT_NOT_FOUND,
                 E::HOLDING_WOULD_BE_NEGATIVE,
                 E::HOLDING_OUT_OF_RANGE,
+                E::BALANCE_OUT_OF_RANGE,
                 E::UNAVAILABLE,
             ],
         )
@@ -180,6 +188,7 @@ pub fn capital_routes(use_cases: CapitalUseCases) -> ApiRouter {
             &[E::CATEGORY_NOT_FOUND, E::UNAVAILABLE],
         )
         .merge(transaction_routes())
+        .merge(transfer_routes())
         .route(
             routes!(get_month),
             read(),
@@ -356,12 +365,12 @@ async fn create_account(
         ),
         (
             status = 409,
-            description = "`BALANCE_OUT_OF_RANGE`: with that balance, what the account held before its transactions would pass the largest amount kept",
+            description = "`BALANCE_OUT_OF_RANGE`: with that balance, what the account held before anything moved it would pass the largest amount kept",
             body = ErrorEnvelope,
         ),
         (
             status = 422,
-            description = "`VALIDATION_FAILED`: a field is missing or breaks its rule; `INSTITUTION_NOT_ALLOWED`: an institution for cash, or none for another kind",
+            description = "`VALIDATION_FAILED`: a field is missing or breaks its rule; `INSTITUTION_NOT_ALLOWED`: an institution for cash, or none for another kind; `BALANCE_NOT_ALLOWED`: a balance below 0 for an account that is no credit card",
             body = ErrorEnvelope,
         ),
         (
@@ -653,6 +662,10 @@ async fn list_movements(
 /// The investment's figures follow from all its movements in the order of their dates, so one
 /// dated in the past counts where its date puts it. An investment holds at most 5,000 movements.
 ///
+/// With an `account`, its balance moves too, whatever the date: a `buy` and a `deposit` take from it,
+/// and may leave it below zero; a `sell` and a `withdrawal` bring to it. So the
+/// money is not counted twice, in the account and in the investment. A fee is an expense of its own. Without one, no account moves.
+///
 /// A movement sent twice is recorded twice: when no answer came, or a 503 did, read the
 /// investment's movements before sending it again.
 ///
@@ -667,13 +680,14 @@ async fn list_movements(
     responses(
         (
             status = 201,
-            description = "The movement recorded, and its investment",
+            description = "The movement recorded, its investment and its account",
             body = SuccessEnvelope<MovementRecorded>,
         ),
         (
             status = 404,
             description = "`INVESTMENT_NOT_FOUND`: the person has no investment of that id that \
-                           is not archived",
+                           is not archived; `ACCOUNT_NOT_FOUND`: nor an account of the id of \
+                           `account`",
             body = ErrorEnvelope,
         ),
         (
@@ -681,14 +695,18 @@ async fn list_movements(
             description = "`HOLDING_WOULD_BE_NEGATIVE`: at some date the investment would hold \
                            less than nothing; `HOLDING_OUT_OF_RANGE`: what it would hold or be \
                            worth is larger than its figures can say; `MOVEMENT_LIMIT_REACHED`: \
-                           the investment holds 5,000 movements already",
+                           the investment holds 5,000 movements already; `BALANCE_OUT_OF_RANGE`: \
+                           the account's balance would be larger than its figure can say",
             body = ErrorEnvelope,
         ),
         (
             status = 422,
             description = "`VALIDATION_FAILED`: a field is missing, breaks its rule or is a \
-                           figure the kind does not carry; `MOVEMENT_KIND_NOT_ALLOWED`: the \
-                           investment's class does not take the kind; \
+                           figure, or an account, the kind does not carry; \
+                           `MOVEMENT_KIND_NOT_ALLOWED`: the investment's class does not take the \
+                           kind; `CONVERTED_AMOUNT_NOT_VALID`: the account is in another currency \
+                           than the investment and `account.amount` is missing, or in the same and \
+                           it was sent; \
                            `MOVEMENT_DATE_NOT_VALID`: the date is in the future or before 1900",
             body = ErrorEnvelope,
         ),
@@ -717,6 +735,9 @@ async fn record_movement(
 /// leave less than nothing. Movements of one instant count in the order of their ids, so a buy
 /// recorded after a sale, at the sale's own instant, counts after it.
 ///
+/// The account it named gets back what the movement moved, whatever its balance then is. One
+/// archived since stays at zero.
+///
 /// Whatever the investment follows, it is answered at what its
 /// movements give it, `valuedBy` `entered`; `GET /investments` gives the market's value.
 #[utoipa::path(
@@ -730,8 +751,8 @@ async fn record_movement(
     responses(
         (
             status = 200,
-            description = "The investment without the movement",
-            body = SuccessEnvelope<Investment>,
+            description = "The investment and the account without the movement",
+            body = SuccessEnvelope<MovementDeleted>,
         ),
         (
             status = 404,
@@ -745,7 +766,8 @@ async fn record_movement(
             description = "`HOLDING_WOULD_BE_NEGATIVE`: without the movement, at some date the \
                            investment would hold less than nothing; `HOLDING_OUT_OF_RANGE`: \
                            without it, what the investment holds or is worth would be larger \
-                           than its figures can say",
+                           than its figures can say; `BALANCE_OUT_OF_RANGE`: nor could the \
+                           account's balance",
             body = ErrorEnvelope,
         ),
         (
@@ -759,14 +781,14 @@ async fn delete_movement(
     State(use_cases): UseCases,
     Bearer(principal): Bearer,
     PathIds([id, movement_id]): PathIds<2>,
-) -> ApiResult<Investment> {
+) -> ApiResult<MovementDeleted> {
     let input = DeleteMovementInput {
         user: principal.user_id,
         investment: InvestmentId::from_uuid(id),
         movement: MovementId::from_uuid(movement_id),
     };
-    let investment = use_cases.delete_movement.execute(input).await?;
-    Ok(ApiSuccess::ok("Movement deleted", investment.into()))
+    let left = use_cases.delete_movement.execute(input).await?;
+    Ok(ApiSuccess::ok("Movement deleted", left.into()))
 }
 
 /// The categories an income or an expense may name: the ones everyone has, and the person's own.

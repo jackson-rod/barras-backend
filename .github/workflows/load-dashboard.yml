@@ -75,7 +75,7 @@ jobs:
         run: |
           image="$(docker compose --file compose.yaml --env-file /dev/null config --images postgres)"
           docker pull "$image"
-      # What the test depends on and GitHub does not promise: about 6 GB of disk for the data, where
+      # What the test depends on and GitHub does not promise: about 8 GB of disk for the data, where
       # Docker keeps it, besides the build's; the memory and the processors. A runner shares its
       # machine, so a miss is read twice before it is believed (BAR-22 spec §3.17).
       - name: The runner's limits

@@ -119,8 +119,8 @@ impl AccountStore for CapitalAccountRepository {
     ) -> Result<Account, CapitalError> {
         let mut transaction = self.pool.begin().await.map_err(database)?;
         let account = locked_account(&mut transaction, user, id).await?;
-        // An institution the stored kind does not take, or a correction past the bounds, is refused
-        // here, and the dropped transaction has written nothing.
+        // An institution or a balance the stored kind does not take, or a correction past the
+        // bounds, is refused here, and the dropped transaction has written nothing.
         let stored = store_account(&mut transaction, user, account.changed(change, at)?).await?;
         transaction.commit().await.map_err(database)?;
         Ok(stored)
@@ -170,6 +170,57 @@ pub(super) async fn locked_account(
     .await
     .map_err(database)?;
     Account::try_from(row.ok_or(CapitalError::AccountNotFound)?)
+}
+
+/// The person's active accounts `ids`, each once, locked as `locked_account` locks one, in the order
+/// of their ids: the order is what keeps two writes that cross between two accounts from waiting for
+/// each other (BAR-44 plan R4).
+pub(super) async fn locked_accounts(
+    connection: &mut PgConnection,
+    user: UserId,
+    mut ids: Vec<AccountId>,
+) -> Result<Vec<Account>, CapitalError> {
+    ids.sort_unstable();
+    ids.dedup();
+    let mut locked = Vec::with_capacity(ids.len());
+    for id in ids {
+        locked.push(locked_account(connection, user, id).await?);
+    }
+    Ok(locked)
+}
+
+/// The person's account `id`, archived or not, locked as `locked_account` locks one, and whether it
+/// is archived: what the deletion of a movement gives back to (BAR-114 plan R7).
+pub(super) async fn locked_account_or_archived(
+    connection: &mut PgConnection,
+    user: UserId,
+    id: AccountId,
+) -> Result<(Account, bool), CapitalError> {
+    let row = sqlx::query!(
+        r#"SELECT id, name, kind, institution, currency, balance, opening_balance, created_at,
+                  updated_at, archived_at IS NOT NULL AS "archived!"
+           FROM barras.accounts
+           WHERE id = $1 AND user_id = $2
+           FOR UPDATE"#,
+        id.as_uuid(),
+        user.as_uuid(),
+    )
+    .fetch_optional(&mut *connection)
+    .await
+    .map_err(database)?;
+    let row = row.ok_or(CapitalError::AccountNotFound)?;
+    let account = AccountRow {
+        id: row.id,
+        name: row.name,
+        kind: row.kind,
+        institution: row.institution,
+        currency: row.currency,
+        balance: row.balance,
+        opening_balance: row.opening_balance,
+        created_at: row.created_at,
+        updated_at: row.updated_at,
+    };
+    Ok((account.try_into()?, row.archived))
 }
 
 /// Writes what a change of the person's account, locked, may have changed, and answers the row as
@@ -295,6 +346,7 @@ mod tests {
             account(AccountKind::Exchange, Some(Institution::Binance)),
             account(AccountKind::Broker, Some(Institution::Trii)),
             account(AccountKind::Cash, None),
+            account(AccountKind::CreditCard, Some(Institution::Nu)),
         ];
         for account in accounts {
             let row = AccountRow::from(account.clone());

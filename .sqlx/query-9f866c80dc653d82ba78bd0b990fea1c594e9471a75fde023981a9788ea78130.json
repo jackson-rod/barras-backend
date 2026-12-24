@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT m.id, m.investment_id, i.name, i.class, i.currency, m.kind, m.occurred_at, m.quantity, m.unit_price, m.amount FROM barras.investment_movements AS m JOIN barras.investments AS i ON i.id = m.investment_id WHERE m.user_id = $1 AND m.kind <> 'price_update' ORDER BY m.occurred_at DESC, m.id DESC LIMIT $2",
+  "query": "SELECT m.id, m.investment_id, i.name, i.class, i.currency, m.kind, m.occurred_at, m.quantity, m.unit_price, m.amount, m.account_id, m.account_amount FROM barras.investment_movements AS m JOIN barras.investments AS i ON i.id = m.investment_id WHERE m.user_id = $1 AND m.kind <> 'price_update' ORDER BY m.occurred_at DESC, m.id DESC LIMIT $2",
   "describe": {
     "columns": [
       {
@@ -112,6 +112,28 @@
             "name": "amount"
           }
         }
+      },
+      {
+        "ordinal": 10,
+        "name": "account_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "investment_movements",
+            "name": "account_id"
+          }
+        }
+      },
+      {
+        "ordinal": 11,
+        "name": "account_amount",
+        "type_info": "Numeric",
+        "origin": {
+          "Table": {
+            "table": "investment_movements",
+            "name": "account_amount"
+          }
+        }
       }
     ],
     "parameters": {
@@ -130,8 +152,10 @@
       false,
       true,
       true,
+      true,
+      true,
       true
     ]
   },
-  "hash": "cc2340c0342d75782201376efc5de84f3f71fb821347cad38eaf241eb54beb18"
+  "hash": "9f866c80dc653d82ba78bd0b990fea1c594e9471a75fde023981a9788ea78130"
 }

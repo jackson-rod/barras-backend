@@ -188,13 +188,13 @@ async fn the_seeded_person_sees_their_capital_in_every_currency_with_its_changes
             "274772.48 2.31%",
             "1178909.53 10.75%",
         ],
-        ["3513.36", "10.45 0.30%", "66.61 1.93%", "282.72 8.75%"],
+        ["3513.37", "10.46 0.30%", "66.62 1.93%", "282.73 8.75%"],
         ["3278.82", "9.76 0.30%", "64.81 2.02%", "275.92 9.19%"],
         [
-            "3292453.89",
-            "9801.73 0.30%",
-            "136079.51 4.31%",
-            "575808.51 21.20%",
+            "3292453.88",
+            "9801.72 0.30%",
+            "136079.50 4.31%",
+            "575808.50 21.20%",
         ],
     ];
     assert_eq!(totals, expected);
@@ -208,16 +208,16 @@ async fn the_seeded_person_sees_their_capital_in_every_currency_with_its_changes
             "348704.78 23.56%",
         ],
         [
-            "694750.00",
-            "-1750.00 -0.25%",
-            "-12250.00 -1.73%",
-            "-52500.00 -7.03%",
+            "819050.00",
+            "122550.00 17.60%",
+            "112050.00 15.85%",
+            "71800.00 9.61%",
         ],
         [
-            "9623417.98",
-            "27193.44 0.28%",
-            "205456.75 2.18%",
-            "882704.75 10.10%",
+            "9499117.98",
+            "-97106.56 -1.01%",
+            "81156.75 0.86%",
+            "758404.75 8.68%",
         ],
     ];
     assert_eq!(classes, expected);
@@ -254,6 +254,7 @@ async fn the_seeded_person_sees_what_they_hold_and_their_latest_activity() {
         json!([
             ["BTC", "crypto", "528.89", "0.006", "market"],
             ["Ecopetrol", "stocks", "694750.00", "350", "entered"],
+            ["ISA", "stocks", "124300.00", "5", "entered"],
             ["Trading", "bank", "1200.50", null, "entered"],
             ["Savings", "bank", "3250000.00", null, "entered"],
             [
@@ -263,7 +264,8 @@ async fn the_seeded_person_sees_what_they_hold_and_their_latest_activity() {
                 "2042953.34",
                 "entered"
             ],
-            ["Wallet", "bank", "180000.00", null, "entered"]
+            ["Wallet", "bank", "180000.00", null, "entered"],
+            ["Credit card", "bank", "-124300.00", null, "entered"]
         ])
     );
     let activity: Vec<Value> = data["activity"]
@@ -272,6 +274,12 @@ async fn the_seeded_person_sees_what_they_hold_and_their_latest_activity() {
         .iter()
         .map(|done| match done["item"].as_str().unwrap() {
             "movement" => json!([done["name"], done["kind"], done["amount"], done["quantity"]]),
+            "transfer" => json!([
+                done["fromAccountName"],
+                done["toAccountName"],
+                done["sent"],
+                done["received"]
+            ]),
             _ => json!([
                 done["accountName"],
                 done["kind"],
@@ -280,20 +288,20 @@ async fn the_seeded_person_sees_what_they_hold_and_their_latest_activity() {
             ]),
         })
         .collect();
-    // The transactions follow the day the seeds run on, all of them after the last movement.
+    // All but the movements of the first seeds follow the day the seeds run on.
     assert_eq!(
         json!(activity),
         json!([
+            ["ISA", "buy", "124300.00", "5"],
+            ["Savings", "Credit card", "200000.00", "200000.00"],
+            ["Credit card", "expense", "189900.00", "leisure"],
             ["Wallet", "expense", "92000.00", null],
             ["Savings", "expense", "642750.50", "groceries"],
             ["Savings", "expense", "1800000.00", "housing"],
             ["Savings", "income", "4500000.00", "salary"],
             ["Wallet", "expense", "85000.00", null],
             ["Savings", "expense", "1650000.00", "debt"],
-            ["Savings", "expense", "1800000.00", "housing"],
-            ["Savings", "income", "4500000.00", "salary"],
-            ["BTC", "sell", "252.90", "0.003"],
-            ["CDT Bancolombia", "interest", "42953.34", null]
+            ["Savings", "expense", "1800000.00", "housing"]
         ])
     );
     let sources: Vec<&Value> = data["sources"]

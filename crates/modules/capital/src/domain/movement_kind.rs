@@ -1,6 +1,7 @@
 //! `MovementKind`: what happened to an investment, and what each kind carries (BAR-22 spec §3.7).
 
 use barras_kernel::fixed_code::FixedCode;
+use rust_decimal::Decimal;
 
 use crate::domain::asset_class::AssetClass;
 
@@ -37,6 +38,17 @@ impl MovementKind {
             }
             Self::Dividend => class == AssetClass::Stocks,
             Self::Deposit | Self::Withdrawal | Self::Interest => class == AssetClass::Bank,
+        }
+    }
+
+    /// What a movement of this kind adds to the account it names when it moves `amount`: a buy and a
+    /// deposit take it out, below 0, and a sell and a withdrawal bring it. `None` for the kinds that
+    /// name no account: what they say never left one nor reached one (BAR-114 plan R5).
+    pub fn net(self, amount: Decimal) -> Option<Decimal> {
+        match self {
+            Self::Buy | Self::Deposit => Some(-amount),
+            Self::Sell | Self::Withdrawal => Some(amount),
+            Self::PriceUpdate | Self::Dividend | Self::Interest => None,
         }
     }
 

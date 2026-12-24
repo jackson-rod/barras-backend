@@ -106,6 +106,16 @@ fn deposit(occurred_at: &str) -> Value {
     json!({ "kind": "deposit", "occurredAt": occurred_at, "amount": "10" })
 }
 
+/// Money from an account no one has to `account`.
+fn moved(account: &str) -> Value {
+    json!({
+        "fromAccountId": "0193a5b8-7c2e-7d4f-8a1b-000000000001",
+        "toAccountId": account,
+        "sent": "1",
+        "occurredAt": "2026-01-10T12:30:00Z"
+    })
+}
+
 /// An expense any account takes.
 fn lunch(account: &str) -> Value {
     json!({
@@ -390,7 +400,10 @@ async fn a_person_opens_an_investment_moves_it_changes_it_and_archives_it() {
         )
         .await;
     assert_eq!(deleted.status, 200, "{}", deleted.json());
-    assert_eq!(deleted.json()["data"], investment);
+    assert_eq!(
+        deleted.json()["data"],
+        json!({ "investment": investment, "account": null })
+    );
 
     app.recorded(&token, &id, trade("sell", "0.5", "1")).await;
     let archived = app.send("POST", &archive, &token, None).await;
@@ -785,6 +798,9 @@ async fn every_route_answers_capital_unavailable_on_the_offline_app() {
         ("POST", "/transactions".to_owned(), Some(lunch(&id))),
         ("PUT", format!("/transactions/{id}"), Some(lunch(&id))),
         ("DELETE", format!("/transactions/{id}"), None),
+        ("GET", "/transfers".to_owned(), None),
+        ("POST", "/transfers".to_owned(), Some(moved(&id))),
+        ("DELETE", format!("/transfers/{id}"), None),
     ]
     .into_iter()
     .chain(requests_to(&id, &id))

@@ -4,7 +4,7 @@
 //! status, each operation lists its codes, and a path's id is logged and counted under its
 //! template alone. The routes of investments and of their movements are in `investments` and
 //! `movements`, those of categories in `categories`, those of income and expenses in
-//! `transactions`, that of a month in `months`, and Home's is in `dashboard`, on the same fixture.
+//! `transactions`, those of transfers in `transfers`, that of a month in `months`, and Home's is in `dashboard`, on the same fixture.
 
 mod categories;
 mod dashboard;
@@ -13,6 +13,7 @@ mod months;
 mod movement_fields;
 mod movements;
 mod transactions;
+mod transfers;
 
 use std::sync::Arc;
 
@@ -30,7 +31,8 @@ use utoipa::openapi::path::HttpMethod;
 use super::support::{assert_error, fixture_metrics, send_logged_json};
 use crate::testing::{TestClient, TestRequest, TestResponse};
 use crate::{
-    CapitalUseCases, HttpApp, Metrics, TransactionUseCases, capital_routes, metadata_problems,
+    CapitalUseCases, HttpApp, Metrics, TransactionUseCases, TransferUseCases, capital_routes,
+    metadata_problems,
 };
 
 /// The token of the fixture's person.
@@ -180,6 +182,11 @@ fn use_cases(fakes: &Fakes) -> CapitalUseCases {
             record: fakes.record_transaction(),
             edit: fakes.edit_transaction(),
             delete: fakes.delete_transaction(),
+        },
+        transfers: TransferUseCases {
+            list: fakes.list_transfers(),
+            record: fakes.record_transfer(),
+            delete: fakes.delete_transfer(),
         },
         get_month: fakes.get_month(),
         get_dashboard: fakes.get_dashboard(),
@@ -377,7 +384,7 @@ async fn each_field_of_a_create_that_breaks_its_rule_is_named_at_once() {
             "kind": "savings",
             "institution": "banco_de_marte",
             "currency": "XYZ",
-            "balance": "-1.00"
+            "balance": "-1.001"
         }))
         .await;
 
@@ -392,7 +399,7 @@ async fn each_field_of_a_create_that_breaks_its_rule_is_named_at_once() {
         }),
     );
     let text = String::from_utf8_lossy(response.bytes()).into_owned();
-    for sent in ["savings", "banco_de_marte", "XYZ", "-1.00"] {
+    for sent in ["savings", "banco_de_marte", "XYZ", "-1.001"] {
         assert!(!text.contains(sent), "{sent}: {text}");
     }
 }
@@ -405,8 +412,6 @@ async fn a_name_and_a_balance_are_judged_by_their_rules() {
         ("name", json!("   ")),
         ("balance", json!("1.001")),
         ("balance", json!("-0.01")),
-        ("balance", json!("-0")),
-        ("balance", json!("-0.00")),
         ("balance", json!("1e3")),
         ("balance", json!("")),
     ] {
@@ -414,7 +419,7 @@ async fn a_name_and_a_balance_are_judged_by_their_rules() {
 
         assert_fields(&response, &json!({ field: [IS_NOT_VALID] }));
     }
-    for balance in ["0", "0.00", "999999999999999999.99"] {
+    for balance in ["0", "0.00", "-0", "999999999999999999.99"] {
         let response = fixture
             .create(with(bank(), "balance", json!(balance)))
             .await;
@@ -486,6 +491,29 @@ async fn an_institution_that_does_not_fit_the_stored_kind_answers_its_own_code()
         assert_error(&response, 422, "INSTITUTION_NOT_ALLOWED");
         assert_eq!(response.json()["error"].get("fields"), None);
     }
+}
+
+#[tokio::test]
+async fn a_card_is_created_and_corrected_with_a_debt_and_another_kind_is_not() {
+    let fixture = Fixture::new();
+    let card = with(bank(), "kind", json!("credit_card"));
+    let card_id = fixture
+        .created(with(card, "balance", json!("-1200.5")))
+        .await;
+    let bank_id = fixture.created(bank()).await;
+    let owing = json!({ "name": "Cuenta", "institution": "nu", "balance": "-0.01" });
+
+    let corrected = fixture.update(&card_id, owing.clone()).await;
+    assert_eq!(corrected.status, 200);
+    let data = &corrected.json()["data"];
+    assert_eq!(
+        [&data["kind"], &data["balance"]],
+        [&json!("credit_card"), &json!("-0.01")]
+    );
+
+    let refused = fixture.update(&bank_id, owing).await;
+    assert_error(&refused, 422, "BALANCE_NOT_ALLOWED");
+    assert_eq!(refused.json()["error"].get("fields"), None);
 }
 
 #[tokio::test]
@@ -638,6 +666,7 @@ fn every_route_lists_its_codes_and_documents_their_statuses() {
             HttpMethod::Put,
             json!([
                 "ACCOUNT_NOT_FOUND",
+                "BALANCE_NOT_ALLOWED",
                 "BALANCE_OUT_OF_RANGE",
                 "CAPITAL_UNAVAILABLE",
                 "INSTITUTION_NOT_ALLOWED",
@@ -730,7 +759,10 @@ fn every_route_lists_its_codes_and_documents_their_statuses() {
             "/api/v1/investments/{id}/movements",
             HttpMethod::Post,
             json!([
+                "ACCOUNT_NOT_FOUND",
+                "BALANCE_OUT_OF_RANGE",
                 "CAPITAL_UNAVAILABLE",
+                "CONVERTED_AMOUNT_NOT_VALID",
                 "HOLDING_OUT_OF_RANGE",
                 "HOLDING_WOULD_BE_NEGATIVE",
                 "INVESTMENT_NOT_FOUND",
@@ -748,6 +780,7 @@ fn every_route_lists_its_codes_and_documents_their_statuses() {
             "/api/v1/investments/{id}/movements/{movementId}",
             HttpMethod::Delete,
             json!([
+                "BALANCE_OUT_OF_RANGE",
                 "CAPITAL_UNAVAILABLE",
                 "HOLDING_OUT_OF_RANGE",
                 "HOLDING_WOULD_BE_NEGATIVE",
@@ -892,5 +925,5 @@ fn a_route_that_changes_nothing_needs_the_permission_to_read_and_any_other_to_wr
             operations += 1;
         }
     }
-    assert_eq!(operations, 21);
+    assert_eq!(operations, 24);
 }
