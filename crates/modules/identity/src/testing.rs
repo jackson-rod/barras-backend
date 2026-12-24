@@ -19,11 +19,12 @@ use thiserror::Error;
 use time::{Duration, OffsetDateTime};
 
 use crate::application::{
-    AcceptConsent, CancelDeletion, CloseOtherSessions, CloseSession, FindRetainedConsents,
-    GetConsent, GetMe, IssueNonce, ListConsents, ListPasskeys, ListSessions, PurgeDueAccounts,
-    RefreshSession, RegisterPasskey, RemovePasskey, RequestDeletion, RequestEmailCode,
-    RequestEmailCodeInput, SetAccountDetails, SignInWithPasskey, SignInWithProvider, SignOut,
-    StartPasskeyRegistration, StartPasskeySignIn, VerifyEmailCode, VerifyEmailCodeInput,
+    AcceptConsent, CancelDeletion, CloseOtherSessions, CloseSession, FailedPurges,
+    FindRetainedConsents, GetConsent, GetMe, IssueNonce, ListConsents, ListPasskeys, ListSessions,
+    PurgeDueAccounts, RefreshSession, RegisterPasskey, RemovePasskey, RequestDeletion,
+    RequestEmailCode, RequestEmailCodeInput, SetAccountDetails, SignInWithPasskey,
+    SignInWithProvider, SignOut, StartPasskeyRegistration, StartPasskeySignIn, VerifyEmailCode,
+    VerifyEmailCodeInput,
 };
 use crate::domain::account::Account;
 use crate::domain::ceremony::{Ceremony, CeremonyId, PasskeyState};
@@ -2090,6 +2091,7 @@ impl Fakes {
             mailer: self.deletion_mailer.clone(),
             trail: self.trail.clone(),
             clock: self.clock.clone(),
+            failed_last: FailedPurges::default(),
         }
     }
 }

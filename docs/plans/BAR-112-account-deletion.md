@@ -46,7 +46,7 @@ It adds two migrations, two routes, one job, one command and three variables, `A
 
 **R6. Every sign-in locks the user it signs in.** Each read of the user a sign-in will start a session for takes `FOR KEY SHARE`: by the email code, by Apple or Google, and by a passkey, whose sign-in reads its user before it touches the passkey (S8). Without the lock, a passkey's sign-in that updates its passkey and then inserts its session deadlocks with a purge that deletes the user and then cascades to that passkey.
 
-**R7. A run has a time budget.** The job's deadline is the standard 10 minutes, and an email can take about 31 seconds when the mail server fails (S6). So a run starts no warning after 4 minutes and no deletion after 8; what is left waits for the next run.
+**R7. A run has a time budget.** The job's deadline is the standard 10 minutes, and an email can take about 31 seconds when the mail server fails (S6). So a run starts no warning after 4 minutes and no deletion after 8; what is left waits for the next run. The accounts whose purge failed last are tried after every other, so that purges that always fail do not spend each run before the ones behind them; the process remembers them, and a restart learns them again (BAR-44).
 
 **R8. The proof is found per deleted account.** `FindRetainedConsents` answers, for each account deleted under the address, when it was deleted and the versions of the consent it accepted with their times, so that two accounts of one address are never mixed (§3.12).
 

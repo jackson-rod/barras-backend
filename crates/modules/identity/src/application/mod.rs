@@ -37,7 +37,7 @@ pub use issue_nonce::IssueNonce;
 pub use list_consents::ListConsents;
 pub use list_passkeys::ListPasskeys;
 pub use list_sessions::{ListSessions, ListedSession};
-pub use purge_due_accounts::{PurgeDueAccounts, PurgeDueAccountsInput, PurgeReport};
+pub use purge_due_accounts::{FailedPurges, PurgeDueAccounts, PurgeDueAccountsInput, PurgeReport};
 pub use refresh_session::RefreshSession;
 pub use register_passkey::{RegisterPasskey, RegisterPasskeyInput};
 pub use remove_passkey::{RemovePasskey, RemovePasskeyInput};

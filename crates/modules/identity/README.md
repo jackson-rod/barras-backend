@@ -132,7 +132,8 @@ S10, S11).
   email's sending, by the clock read for that email; once the mail server took it, the store writes
   `warned_at` and that time as `due_at`, only on the request it read. A send that fails is counted,
   and its deletion waits. Deletion: each deletion that `may_go`, due and warned, or unwarned 7 days
-  after its newest request when this run's warning failed, goes to the store's `purge`; once the
+  after its newest request when this run's warning failed, goes to the store's `purge`, those whose
+  last one failed after every other, as the process remembers; once the
   account is deleted, the trail is told at once, then an email to the address it had says that it
   is gone, whose failure is counted apart and fails nothing. A person another transaction holds is
   passed over, to the next run. It answers a `PurgeReport`, how many were warned, not warned,
