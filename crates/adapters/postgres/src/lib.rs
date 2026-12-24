@@ -13,7 +13,8 @@
 //! ([`PasskeyRepository`]); settings' settings ([`SettingsRepository`]) and onboarding
 //! ([`OnboardingRepository`]); capital's accounts ([`CapitalAccountRepository`]), investments
 //! with their movements ([`CapitalInvestmentRepository`]) and daily snapshots
-//! ([`CapitalSnapshotRepository`]); indicators' rates ([`RateRepository`]); markets' catalog
+//! ([`CapitalSnapshotRepository`]); indicators' rates ([`RateRepository`]), official figures
+//! ([`ObservationRepository`]) and rates of the banks ([`BankRateRepository`]); markets' catalog
 //! of instruments ([`MarketsInstrumentRepository`]), latest quotes ([`MarketsQuoteRepository`]),
 //! bars ([`MarketsBarRepository`]), the reads of Mercados over the three
 //! ([`MarketsMarketRepository`]) and each person's favourites ([`MarketsFavoriteRepository`]); and
@@ -52,7 +53,7 @@ pub use guard::NotLocal;
 pub use identity::{
     AccountRepository, ConsentRepository, DeletionRepository, PasskeyRepository, SessionRepository,
 };
-pub use indicators::RateRepository;
+pub use indicators::{BankRateRepository, ObservationRepository, RateRepository};
 pub use ingest::{
     IngestRun, IngestRuns, IngestRunsError, JobLock, JobLockError, JobLocks, Keepalives, NewRun,
     RunEnd, RunState,

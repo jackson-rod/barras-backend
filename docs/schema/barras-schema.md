@@ -229,11 +229,11 @@ The instruments a headline is tagged with, by the aliases, written with the head
 
 ### indicator_series
 
-The series of official figures, each by its code, with its unit and its source: inflation and unemployment, DANE's, read through the OECD ([BAR-32 spec](../specs/BAR-32-markets-news-and-indicators.md) §3.13, §3.21).
+The series of official figures, each by its code, its key, with its unit, `percent`, which a CHECK holds, and the provider it is read from, `oecd`: `inflation` and `unemployment`, DANE's, read through the OECD ([BAR-32 spec](../specs/BAR-32-markets-news-and-indicators.md) §3.13, §3.21). Only the migrations write its rows.
 
 ### indicator_observations
 
-The months of each series: the series' code, the month, as its first day, its value in `numeric(12,4)`, and the time it was fetched. Keyed by series and month, which the job's upsert is keyed by.
+The months of each series: the series' code, one `indicator_series` holds; the month, as its first day, which a CHECK holds; its value in `numeric(12,4)`, from -100 to 1,000 by a CHECK, rounded to 2 decimals; and the time it was fetched. Keyed by series and month, which the upsert of the job `indicators_oecd` is keyed by: a month published again takes its new value, since DANE revises ([BAR-39 plan](../plans/BAR-39-official-figures.md) R2b, R4). Only `barras-ingest` writes it.
 
 ### fx_rates
 
@@ -241,7 +241,7 @@ The pesos one unit of a currency other than COP is worth on a Bogotá day, with 
 
 ### bank_rates
 
-The CDT rates each bank publishes through the Superintendencia Financiera: the institution, one of the kernel's institution list; the product; the term, in days when it has one, and as published; the rate, a percent in `numeric(8,4)`; and the day of the cut. Keyed by institution, product, term and day ([BAR-32 spec](../specs/BAR-32-markets-news-and-indicators.md) §3.13, §3.21).
+What each bank reported to the Superintendencia Financiera that it paid for its savings and its CDTs ([BAR-32 spec](../specs/BAR-32-markets-news-and-indicators.md) §3.13, §3.21; [BAR-39 plan](../plans/BAR-39-official-figures.md) R5 to R7). Its columns: the institution, a code of the kernel's list, which no table holds; the product, `savings` or `cdt`; the shortest and the longest term, in days, 0 and none for savings, and no longest for the CDTs of more than 360 days; the rate, an effective annual percent in `numeric(8,4)`, over 0 and at most 100; and the day of the cut. CHECKs hold all but the institution and the day. Keyed by institution, product, cut and shortest term, which the upsert of the job `bank_rates` is keyed by. `prune_market_bars` deletes the cuts after 400 days. Only `barras-ingest` writes it.
 
 ## assistant
 

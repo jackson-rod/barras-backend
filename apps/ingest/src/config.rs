@@ -23,6 +23,8 @@ const INGEST_SOURCES: &str = "INGEST_SOURCES";
 const INGEST_BITSTAMP_STREAM_URL: &str = "INGEST_BITSTAMP_STREAM_URL";
 const INGEST_BITSTAMP_REST_URL: &str = "INGEST_BITSTAMP_REST_URL";
 const INGEST_EL_ESPECTADOR_URL: &str = "INGEST_EL_ESPECTADOR_URL";
+const INGEST_OECD_URL: &str = "INGEST_OECD_URL";
+const INGEST_BANK_RATES_URL: &str = "INGEST_BANK_RATES_URL";
 
 /// Every setting of the binary. Each one is required: a default in code would be a second
 /// place where the configuration lives. Its `Debug` shows no URL, since it holds a password.
@@ -56,6 +58,10 @@ pub struct IngestConfig {
     pub bitstamp_rest_url: ApiUrlValue,
     /// El Espectador's economy feed, which the job `news_el_espectador` reads (BAR-37 plan, task 5).
     pub el_espectador_url: ApiUrlValue,
+    /// The base of the OECD's SDMX API, which the job `indicators_oecd` reads (BAR-39 plan, task 4).
+    pub oecd_url: ApiUrlValue,
+    /// The dataset of the banks' rates on datos.gov.co, which the job `bank_rates` reads.
+    pub bank_rates_url: ApiUrlValue,
 }
 
 impl IngestConfig {
@@ -75,6 +81,8 @@ impl IngestConfig {
         INGEST_BITSTAMP_STREAM_URL,
         INGEST_BITSTAMP_REST_URL,
         INGEST_EL_ESPECTADOR_URL,
+        INGEST_OECD_URL,
+        INGEST_BANK_RATES_URL,
     ];
 
     /// The configuration `env` holds, or every variable that is missing or not valid, at once.
@@ -93,6 +101,8 @@ impl IngestConfig {
         let bitstamp_stream_url = env.required(INGEST_BITSTAMP_STREAM_URL);
         let bitstamp_rest_url = env.required(INGEST_BITSTAMP_REST_URL);
         let el_espectador_url = env.required(INGEST_EL_ESPECTADOR_URL);
+        let oecd_url = env.required(INGEST_OECD_URL);
+        let bank_rates_url = env.required(INGEST_BANK_RATES_URL);
         let config = (|| {
             Some(Self {
                 env: app_env?,
@@ -109,6 +119,8 @@ impl IngestConfig {
                 bitstamp_stream_url: bitstamp_stream_url?,
                 bitstamp_rest_url: bitstamp_rest_url?,
                 el_espectador_url: el_espectador_url?,
+                oecd_url: oecd_url?,
+                bank_rates_url: bank_rates_url?,
             })
         })();
         env.finish(config)
@@ -234,8 +246,8 @@ impl FromEnvValue for ValkeyUrlValue {
 }
 
 /// The URL of a source that takes no query from the environment: the base of a REST API, whose
-/// provider writes the path and the query of each request (BAR-34 plan S15), or El Espectador's
-/// feed, asked for as it stands. One that carries a query is a mistake (BAR-32 spec §5).
+/// provider writes the path and the query of each request (BAR-34 plan S15), a dataset, whose
+/// provider writes the query, or El Espectador's feed, asked for as it stands. One that carries a query is a mistake (BAR-32 spec §5).
 #[derive(Debug)]
 pub struct ApiUrlValue(SourceUrl);
 
@@ -278,8 +290,7 @@ impl FromEnvValue for StreamUrlValue {
     }
 }
 
-/// A source that `INGEST_SOURCES` switches on. A name has no effect until its ticket gives it a
-/// feed or a job (BAR-34 plan R10).
+/// A source that `INGEST_SOURCES` switches on, with its feeds and its jobs (BAR-34 plan R10).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MarketDataSource {
     Bitstamp,
@@ -341,6 +352,8 @@ mod tests {
 
     const EL_ESPECTADOR: &str =
         "https://www.elespectador.com/arc/outboundfeeds/discover/category/economia/";
+    const OECD: &str = "https://sdmx.oecd.org/public/rest/data";
+    const BANK_RATES: &str = "https://www.datos.gov.co/resource/axk9-g2nh.json";
 
     fn summary(error: &ConfigError) -> Vec<(&'static str, ProblemKind)> {
         error
@@ -384,6 +397,8 @@ mod tests {
             ("INGEST_BITSTAMP_STREAM_URL", "wss://ws.bitstamp.net"),
             ("INGEST_BITSTAMP_REST_URL", "https://www.bitstamp.net"),
             ("INGEST_EL_ESPECTADOR_URL", EL_ESPECTADOR),
+            ("INGEST_OECD_URL", OECD),
+            ("INGEST_BANK_RATES_URL", BANK_RATES),
         ];
         let pairs: Vec<(&str, String)> = valid
             .iter()
@@ -394,7 +409,7 @@ mod tests {
     }
 
     #[test]
-    fn the_fourteen_variables_are_read_into_their_types() {
+    fn the_sixteen_variables_are_read_into_their_types() {
         let config = IngestConfig::from_env(environment(&[])).unwrap();
 
         assert_eq!(config.env, AppEnv::Production);
@@ -424,6 +439,8 @@ mod tests {
             "https://www.bitstamp.net/"
         );
         assert_eq!(config.el_espectador_url.get().url().as_str(), EL_ESPECTADOR);
+        assert_eq!(config.oecd_url.get().url().as_str(), OECD);
+        assert_eq!(config.bank_rates_url.get().url().as_str(), BANK_RATES);
     }
 
     #[test]
@@ -469,6 +486,8 @@ mod tests {
                 "INGEST_BITSTAMP_STREAM_URL",
                 "INGEST_BITSTAMP_REST_URL",
                 "INGEST_EL_ESPECTADOR_URL",
+                "INGEST_OECD_URL",
+                "INGEST_BANK_RATES_URL",
             ]
         );
     }
@@ -694,7 +713,7 @@ mod tests {
     }
 
     #[test]
-    fn the_urls_of_the_switched_sources_follow_the_providers_rule_and_carry_no_query() {
+    fn the_urls_of_the_sources_without_a_query_follow_the_providers_rule() {
         for (name, refused, expected) in [
             (
                 "INGEST_BITSTAMP_REST_URL",
@@ -723,6 +742,26 @@ mod tests {
                     "www.elespectador.com/feed/",
                     "https://www.elespectador.com/feed/?outputType=xml",
                     "https://www.elespectador.com/feed/?",
+                ],
+                ApiUrlValue::EXPECTED,
+            ),
+            (
+                "INGEST_OECD_URL",
+                [
+                    "http://sdmx.oecd.org/public/rest/data",
+                    "sdmx.oecd.org/public/rest/data",
+                    "https://sdmx.oecd.org/public/rest/data?format=jsondata",
+                    "https://sdmx.oecd.org/public/rest/data?",
+                ],
+                ApiUrlValue::EXPECTED,
+            ),
+            (
+                "INGEST_BANK_RATES_URL",
+                [
+                    "http://www.datos.gov.co/resource/axk9-g2nh.json",
+                    "www.datos.gov.co/resource/axk9-g2nh.json",
+                    "https://www.datos.gov.co/resource/axk9-g2nh.json?$limit=1",
+                    "https://www.datos.gov.co/resource/axk9-g2nh.json?",
                 ],
                 ApiUrlValue::EXPECTED,
             ),

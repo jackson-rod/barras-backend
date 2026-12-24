@@ -1,13 +1,17 @@
 //! The jobs of the bars (BAR-34 plan S6, S7): `market_bars` keeps the hours and the days, and mends
-//! what is missing of every interval; `prune_market_bars` deletes the bars too old to be kept. Each
-//! writes through markets' use cases, by the bars' natural key, so a run done twice is harmless.
+//! what is missing of every interval; `prune_market_bars` deletes the bars too old to be kept, and
+//! with them the old rankings of the trends and the old rates of the banks. Each writes through the
+//! modules' use cases, by natural keys, so a run done twice is harmless.
 
 use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
 use barras_adapter_jobs::{Job, JobError, Schedule};
-use barras_kernel::Clock;
+use barras_bootstrap::with_sources;
+use barras_indicators::application::PruneBankRates;
+use barras_indicators::ports::BankRateStore;
+use barras_kernel::{AppError, Clock};
 use barras_markets::application::{KeepBars, ListSourcedInstruments, PruneBars};
 use barras_markets::domain::bar_interval::BarInterval;
 use barras_markets::ports::{BarStore, InstrumentStore, MarketSource, TrendStore};
@@ -93,27 +97,59 @@ impl Job for KeepMarketBars {
     }
 }
 
-/// Deletes the minutes older than 30 days, the hours older than 2 years and the rankings of the
-/// trends older than 400 days, each day at 03:30 in Bogotá. No switch turns it off, so that the bars
-/// of a source switched off grow old too.
+/// Deletes the minutes older than 30 days, the hours older than 2 years, and the rankings of the
+/// trends and the cuts of the banks' rates older than 400 days, each day at 03:30 in Bogotá. No
+/// switch turns it off, so that the bars of a source switched off grow old too.
 pub struct PruneMarketBars {
-    prune: PruneBars,
+    bars: PruneBars,
+    bank_rates: PruneBankRates,
 }
 
 impl PruneMarketBars {
     pub fn new(
         bars: Arc<dyn BarStore>,
         trends: Arc<dyn TrendStore>,
+        bank_rates: Arc<dyn BankRateStore>,
         clock: Arc<dyn Clock>,
     ) -> Self {
         Self {
-            prune: PruneBars {
+            bars: PruneBars {
                 bars,
                 trends,
+                clock: Arc::clone(&clock),
+            },
+            bank_rates: PruneBankRates {
+                rates: bank_rates,
                 clock,
             },
         }
     }
+
+    async fn prune_bars(&self) -> Result<(), JobError> {
+        let deleted = self.bars.execute().await.map_err(not_deleted)?;
+        tracing::info!(
+            deleted = deleted.bars,
+            trends = deleted.trends,
+            "the bars too old to be kept were deleted"
+        );
+        Ok(())
+    }
+
+    async fn prune_bank_rates(&self) -> Result<(), JobError> {
+        let deleted = self.bank_rates.execute().await.map_err(not_deleted)?;
+        tracing::info!(deleted, "the bank rates too old to be kept were deleted");
+        Ok(())
+    }
+}
+
+/// Logs a deletion that failed, since the run names only the first, and gives the run's error.
+fn not_deleted(error: impl AppError) -> JobError {
+    tracing::warn!(
+        code = error.code(),
+        error = %with_sources(&error),
+        "rows too old to be kept could not be deleted"
+    );
+    JobError::with_source(MARKET_BARS_FAILED, error)
 }
 
 #[async_trait]
@@ -126,33 +162,28 @@ impl Job for PruneMarketBars {
         Schedule::Daily(time!(03:30))
     }
 
-    /// Short statements, which the shutdown does not cut: they get the runner's grace.
+    /// Short statements, which the shutdown does not cut: they get the runner's grace. A deletion
+    /// that fails stops no other, and the run then fails (BAR-39 plan R12).
     async fn run(&self, _cancel: CancellationToken) -> Result<(), JobError> {
-        let deleted = self
-            .prune
-            .execute()
-            .await
-            .map_err(|error| JobError::with_source(MARKET_BARS_FAILED, error))?;
-        tracing::info!(
-            deleted = deleted.bars,
-            trends = deleted.trends,
-            "the bars too old to be kept were deleted"
-        );
-        Ok(())
+        let bars = self.prune_bars().await;
+        let bank_rates = self.prune_bank_rates().await;
+        bars.and(bank_rates)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use barras_adapter_jobs::{RetryPolicy, STANDARD_DEADLINE};
-    use barras_kernel::FixedClock;
+    use barras_indicators::domain::bank_rate::{AnnualRate, BankProduct, BankRate};
+    use barras_indicators::testing::FakeBankRates;
+    use barras_kernel::{FixedClock, Institution};
     use barras_markets::domain::instrument::Instrument;
     use barras_markets::domain::instrument_class::InstrumentClass::Crypto;
     use barras_markets::testing::{
         FakeBars, FakeInstruments, FakeMarkets, FakePair, FakeSource, sample,
     };
     use time::OffsetDateTime;
-    use time::macros::datetime;
+    use time::macros::{date, datetime};
     use tokio::time::Instant;
 
     use super::*;
@@ -242,6 +273,7 @@ mod tests {
         let prune = PruneMarketBars::new(
             held.bars.clone(),
             Arc::new(FakeMarkets::default()),
+            Arc::new(FakeBankRates::default()),
             Arc::new(FixedClock::new(NOW)),
         );
 
@@ -310,6 +342,7 @@ mod tests {
         let prune = PruneMarketBars::new(
             held.bars.clone(),
             Arc::new(FakeMarkets::default()),
+            Arc::new(FakeBankRates::default()),
             Arc::new(FixedClock::new(NOW)),
         );
 
@@ -324,6 +357,46 @@ mod tests {
             .await
             .unwrap_err();
         assert_eq!(error.code(), "MARKET_BARS_FAILED");
+    }
+
+    #[tokio::test]
+    async fn bars_and_bank_rates_are_deleted_whichever_of_them_fails() {
+        // 401 days before Bogotá's day, one past the last cut kept.
+        let old = BankRate {
+            institution: Institution::Nu,
+            product: BankProduct::Savings,
+            cut_date: date!(2025 - 11 - 15),
+            rate: AnnualRate::new(8.into()).unwrap(),
+        };
+        for (bars_down, rates_down) in [(false, false), (true, false), (false, true)] {
+            let (bars, rates) = (
+                Arc::new(FakeBars::default()),
+                Arc::new(FakeBankRates::default()),
+            );
+            rates.hold(&[old]);
+            bars.outage.set(bars_down);
+            rates.outage.set(rates_down);
+            let job = PruneMarketBars::new(
+                bars,
+                Arc::new(FakeMarkets::default()),
+                rates.clone(),
+                Arc::new(FixedClock::new(NOW)),
+            );
+
+            let (ran, _, lines) = logged(job.run(CancellationToken::new())).await;
+
+            let failed = bars_down || rates_down;
+            let code = ran.err().map(|error| error.code());
+            assert_eq!(code, failed.then_some("MARKET_BARS_FAILED"));
+            assert_eq!(rates.kept().len(), usize::from(rates_down));
+            // A line for each of the two, the bars' first.
+            let level = |down| if down { "WARN" } else { "INFO" };
+            let levels: Vec<_> = lines.iter().map(|line| &line["level"]).collect();
+            assert_eq!(levels, [level(bars_down), level(rates_down)]);
+            if !rates_down {
+                assert_eq!(lines[1]["fields"]["deleted"], 1);
+            }
+        }
     }
 
     #[tokio::test]

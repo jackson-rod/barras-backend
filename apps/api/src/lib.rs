@@ -13,6 +13,7 @@ mod database_commands;
 mod deletion_trail;
 mod exchange_rates;
 mod identity;
+mod indicators;
 mod instrument_catalog;
 mod key_sets;
 mod latest_headlines;
@@ -37,7 +38,7 @@ use barras_adapter_crypto::{AccessTokens, IdTokens};
 use barras_adapter_http::{
     AssociationFiles, BuildError, Criticality, HealthProbe, HttpApp, HttpAppBuilder, Listener,
     Metrics, MetricsError, ProxyHops, ServeError, ServiceInfo, bind, capital_routes,
-    identity_routes, markets_routes, news_routes, serve_api, settings_routes,
+    identity_routes, indicators_routes, markets_routes, news_routes, serve_api, settings_routes,
 };
 use barras_adapter_postgres::Pools;
 use barras_adapter_providers::{
@@ -59,6 +60,7 @@ pub use config::{
     RetainedConsentsConfig, ValkeyUrlValue,
 };
 pub use identity::{IdentityCrypto, IdentityPorts};
+pub use indicators::IndicatorsPorts;
 pub use markets::MarketsPorts;
 pub use news::NewsPorts;
 pub use security_events::LoggedSecurityEvents;
@@ -77,7 +79,7 @@ const CLOSE_LIMIT: Duration = Duration::from_secs(10);
 
 /// What the wiring takes from outside the app: the registry its metrics go to, a probe for each
 /// dependency it reports on, who access tokens belong to, identity's, settings', capital's,
-/// markets' and news' ports, the Valkey the realtime gateway runs on, the proxies in front of it, the
+/// markets', news' and indicators' ports, the Valkey the realtime gateway runs on, the proxies in front of it, the
 /// passkeys' association files, and, for the load smoke alone, a limit on connections of its own.
 pub struct Dependencies {
     pub metrics: Metrics,
@@ -97,6 +99,9 @@ pub struct Dependencies {
     pub markets: MarketsPorts,
     /// The ports of the headlines' use case: their store, on the read pool (BAR-37 plan, task 6).
     pub news: NewsPorts,
+    /// The ports of the official figures' and the bank rates' use cases: their stores, on the read
+    /// pool (BAR-39 plan, task 5).
+    pub indicators: IndicatorsPorts,
     /// The Valkey the realtime gateway runs on, or `None` when nothing is served, as for the
     /// OpenAPI document: the gateway then closes every socket with 1013.
     pub valkey: Option<Valkey>,
@@ -116,7 +121,7 @@ pub struct Dependencies {
 impl Dependencies {
     /// What the wiring needs when nothing is served, as for the OpenAPI document: metrics of its
     /// own, no probe, a verifier that refuses every token, identity's, settings', capital's,
-    /// markets' and news' ports answering unavailable, no Valkey, so no runtime either, the limit on
+    /// markets', news' and indicators' ports answering unavailable, no Valkey, so no runtime either, the limit on
     /// connections the wiring builds, no proxy, and association files that name no app.
     pub fn offline() -> Result<Self, RunError> {
         let metrics = Metrics::new(SERVICE).map_err(RunError::Metrics)?;
@@ -130,6 +135,7 @@ impl Dependencies {
             capital: CapitalPorts::offline(),
             markets: MarketsPorts::offline(),
             news: NewsPorts::offline(),
+            indicators: IndicatorsPorts::offline(),
             valkey: None,
             connect_limiter: None,
             proxy_hops: ProxyHops::NONE,
@@ -156,7 +162,7 @@ impl App {
 }
 
 /// The one function that wires the application: the routes of the public API, identity's,
-/// settings', capital's, markets' and news' among them, the realtime gateway and the association files
+/// settings', capital's, markets', news' and indicators' among them, the realtime gateway and the association files
 /// beside them on its ports, the probes of its dependencies, and the internal app, which shares
 /// the probes and the metrics, the gateway's among them.
 pub fn build_app(dependencies: Dependencies) -> Result<App, RunError> {
@@ -169,6 +175,7 @@ pub fn build_app(dependencies: Dependencies) -> Result<App, RunError> {
         capital,
         markets,
         news,
+        indicators,
         valkey,
         connect_limiter,
         proxy_hops,
@@ -197,6 +204,7 @@ pub fn build_app(dependencies: Dependencies) -> Result<App, RunError> {
         .routes(capital_routes(capital.use_cases()))
         .routes(markets_routes(markets.use_cases()))
         .routes(news_routes(news.use_cases()))
+        .routes(indicators_routes(indicators.use_cases()))
         .realtime(
             gateway.route(),
             barras_adapter_realtime::schemas(),
@@ -281,6 +289,7 @@ pub async fn run(config: ApiConfig) -> Result<(), RunError> {
     // On the same pools and clock as identity, whose accounts keep the name the onboarding saves.
     let settings = SettingsPorts::wire(&pools, identity.set_account_details(), identity.clock());
     let news = NewsPorts::wire(&pools, identity.clock());
+    let indicators = IndicatorsPorts::wire(&pools, identity.clock());
     let markets = MarketsPorts::wire(&pools, identity.clock(), &news);
     let capital = CapitalPorts::wire(&pools, identity.clock(), &markets);
     let provider_metrics = ProviderMetrics::register(metrics.registry())
@@ -325,6 +334,7 @@ pub async fn run(config: ApiConfig) -> Result<(), RunError> {
         capital,
         markets,
         news,
+        indicators,
         valkey: Some(valkey),
         connect_limiter: None,
         proxy_hops: config.proxy_hops.get(),

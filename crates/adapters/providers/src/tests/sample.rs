@@ -60,6 +60,28 @@ async fn the_recorded_document_is_read() {
 }
 
 #[tokio::test]
+async fn a_body_as_long_as_the_limit_is_read_and_one_byte_more_is_refused() {
+    let length = include_bytes!("../../tests/fixtures/sample/items.json").len();
+    let mut read = Vec::new();
+    for max_body_bytes in [length, length - 1] {
+        let source = recorded("success").await;
+        let settings = ClientSettings {
+            max_body_bytes,
+            ..ClientSettings::default()
+        };
+        let answer = sample_at(&source.url(), settings, &Registry::new())
+            .fetch()
+            .await;
+        read.push(answer.map_err(|error| error.code()));
+    }
+
+    assert_eq!(
+        read,
+        [Ok(recorded_document()), Err("PROVIDER_UNEXPECTED_RESPONSE")]
+    );
+}
+
+#[tokio::test]
 async fn a_5xx_is_asked_again_and_the_success_after_it_read() {
     let source = recorded("unavailable_then_success").await;
     let registry = Registry::new();

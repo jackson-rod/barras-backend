@@ -91,7 +91,7 @@ fn unreachable_database() -> String {
 }
 
 /// The binary with the values of `.env.example`, its database at `database` instead of the local
-/// one the file names, the sources of its rates, Bitstamp and El Espectador at closed ports instead of the
+/// one the file names, the sources of its rates, Bitstamp, El Espectador, the OECD and the banks' rates at closed ports instead of the
 /// internet, and its mail server and its Valkey at closed ports instead of the local ones: a run of `fx_trm` fails there, and
 /// so does one of `fx_pairs` that finds the day's TRM, and each is tried again.
 fn with_database(database: &str) -> BinaryCommand {
@@ -124,6 +124,14 @@ fn with_database(database: &str) -> BinaryCommand {
         .env(
             "INGEST_EL_ESPECTADOR_URL",
             format!("http://127.0.0.1:{}/economia/", closed_port()),
+        )
+        .env(
+            "INGEST_OECD_URL",
+            format!("http://127.0.0.1:{}/public/rest/data", closed_port()),
+        )
+        .env(
+            "INGEST_BANK_RATES_URL",
+            format!("http://127.0.0.1:{}/resource/axk9-g2nh.json", closed_port()),
         )
 }
 
@@ -331,6 +339,9 @@ const OF_BITSTAMP: [&str; 2] = [
 const OF_EL_ESPECTADOR: &str =
     r#"ingest_job_runs_total{job="news_el_espectador",outcome="succeeded"}"#;
 
+/// And that only the OECD's job has.
+const OF_THE_OECD: &str = r#"ingest_job_runs_total{job="indicators_oecd",outcome="succeeded"}"#;
+
 // Bitstamp is at closed ports, so what it brings is the in-process tests' of `e2e_market_data`. A
 // runtime of the test's own, which the container must be dropped in.
 #[tokio::test]
@@ -353,7 +364,9 @@ async fn a_source_switched_on_runs_its_feed_and_registers_its_job() {
     for series in OF_BITSTAMP {
         assert!(metrics.contains(series), "{series}: {metrics}");
     }
-    assert!(!metrics.contains(OF_EL_ESPECTADOR), "{metrics}");
+    for series in [OF_EL_ESPECTADOR, OF_THE_OECD] {
+        assert!(!metrics.contains(series), "{series}: {metrics}");
+    }
     for provider in ["bitstamp_rest", "bitstamp_stream"] {
         let series =
             format!(r#"provider_requests_total{{outcome="succeeded",provider="{provider}"}}"#);
@@ -366,22 +379,27 @@ async fn a_source_switched_on_runs_its_feed_and_registers_its_job() {
 }
 
 #[test]
-fn el_espectador_switched_on_registers_the_job_of_the_headlines_and_nothing_of_bitstamp() {
-    let sources = [("INGEST_SOURCES", "el_espectador")];
-    let serving = serve(&unreachable_database(), &sources);
+fn a_source_of_a_job_switched_on_registers_its_job_and_nothing_of_the_others() {
+    for (source, job, others) in [
+        ("el_espectador", OF_EL_ESPECTADOR, OF_THE_OECD),
+        ("oecd", OF_THE_OECD, OF_EL_ESPECTADOR),
+    ] {
+        let serving = serve(&unreachable_database(), &[("INGEST_SOURCES", source)]);
 
-    let metrics = get(serving.internal, "/metrics");
-    let output = serving.binary.terminate(PATIENCE);
+        let metrics = get(serving.internal, "/metrics");
+        let output = serving.binary.terminate(PATIENCE);
 
-    let metrics = text(metrics.bytes());
-    let provider = r#"provider_requests_total{outcome="succeeded",provider="el_espectador"}"#;
-    for series in [OF_EL_ESPECTADOR, provider] {
-        assert!(metrics.contains(series), "{series}: {metrics}");
+        let metrics = text(metrics.bytes());
+        let provider =
+            format!(r#"provider_requests_total{{outcome="succeeded",provider="{source}"}}"#);
+        for series in [job, &provider] {
+            assert!(metrics.contains(series), "{series}: {metrics}");
+        }
+        for series in OF_BITSTAMP.into_iter().chain([others]) {
+            assert!(!metrics.contains(series), "{series}: {metrics}");
+        }
+        assert_eq!(output.status.code(), Some(0), "{}", describe(&output));
     }
-    for series in OF_BITSTAMP {
-        assert!(!metrics.contains(series), "{series}: {metrics}");
-    }
-    assert_eq!(output.status.code(), Some(0), "{}", describe(&output));
 }
 
 #[test]
@@ -392,10 +410,13 @@ fn with_no_source_only_the_jobs_without_a_switch_are_registered() {
     let output = serving.binary.terminate(PATIENCE);
 
     let metrics = text(metrics.bytes());
-    for series in OF_BITSTAMP.into_iter().chain([OF_EL_ESPECTADOR]) {
+    for series in OF_BITSTAMP
+        .into_iter()
+        .chain([OF_EL_ESPECTADOR, OF_THE_OECD])
+    {
         assert!(!metrics.contains(series), "{series}: {metrics}");
     }
-    for job in ["prune_market_bars", "trend_scores"] {
+    for job in ["prune_market_bars", "trend_scores", "bank_rates"] {
         let series = format!(r#"ingest_job_runs_total{{job="{job}",outcome="succeeded"}}"#);
         assert!(metrics.contains(&series), "{series}: {metrics}");
     }

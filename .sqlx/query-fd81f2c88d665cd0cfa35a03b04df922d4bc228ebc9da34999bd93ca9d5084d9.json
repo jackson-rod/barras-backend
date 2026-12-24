@@ -1,0 +1,62 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT series.code, latest.period, latest.value, previous.value AS \"previous?\"\n               FROM barras.indicator_series AS series\n               CROSS JOIN LATERAL (\n                   SELECT month.period, month.value\n                   FROM barras.indicator_observations AS month\n                   WHERE month.series_code = series.code\n                   ORDER BY month.period DESC\n                   LIMIT 1\n               ) AS latest\n               LEFT JOIN barras.indicator_observations AS previous\n                      ON previous.series_code = series.code\n                     AND previous.period = (latest.period - interval '1 month')::date",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "code",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "indicator_series",
+            "name": "code"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "period",
+        "type_info": "Date",
+        "origin": {
+          "Table": {
+            "table": "indicator_observations",
+            "name": "period"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "value",
+        "type_info": "Numeric",
+        "origin": {
+          "Table": {
+            "table": "indicator_observations",
+            "name": "value"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "previous?",
+        "type_info": "Numeric",
+        "origin": {
+          "Table": {
+            "table": "indicator_observations",
+            "name": "value"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      true
+    ]
+  },
+  "hash": "fd81f2c88d665cd0cfa35a03b04df922d4bc228ebc9da34999bd93ca9d5084d9"
+}

@@ -11,11 +11,12 @@ publish.workspace = true
 testing = []
 
 [dependencies]
-# The push service's adapter implements settings' `PushSender`, an async trait.
+# The ports the providers implement, such as settings' `PushSender`, are async traits.
 async-trait.workspace = true
-# The rates the providers of the TRM and of the dollar's pairs answer, in the module's own types.
+# What the providers of the TRM, the dollar's pairs, the official figures and the banks' rates answer,
+# in the module's own types, and the ports of the last two.
 barras-indicators.workspace = true
-# The currencies of the dollar's pairs.
+# The currencies of the dollar's pairs, and the institutions of the banks' rates.
 barras-kernel.workspace = true
 # The news feed's adapter: news' `HeadlineSource` and the items it answers.
 barras-news.workspace = true
@@ -42,7 +43,7 @@ rust_decimal.workspace = true
 rustls.workspace = true
 rustls-platform-verifier.workspace = true
 # The documents the providers read, in JSON; `derive` for the documents; `raw_value` for the
-# pairs' rates, kept as their text until they are read into a decimal.
+# pairs' rates and the official figures, kept as their text until they are read into a decimal.
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true, features = ["raw_value"] }
 # The errors' fixed sentences.

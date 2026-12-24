@@ -1,0 +1,42 @@
+[{"tipoentidad":"1","codigoentidad":"7","fechacorte":"2026-12-18T00:00:00.000","uca":"7","subcuenta":"10","descripcion":"SALDO EN DEPOSITOS DE AHORRO ACTIVOS PERSONA NATURAL","tasa":"0.07"}
+,{"tipoentidad":"4","codigoentidad":"130","fechacorte":"2026-12-18T00:00:00.000","uca":"7","subcuenta":"10","descripcion":"SALDO EN DEPOSITOS DE AHORRO ACTIVOS PERSONA NATURAL","tasa":"0.1"}
+,{"tipoentidad":"4","codigoentidad":"128","fechacorte":"2026-12-18T00:00:00.000","uca":"7","subcuenta":"10","descripcion":"SALDO EN DEPOSITOS DE AHORRO ACTIVOS PERSONA NATURAL","tasa":"8.65"}
+,{"tipoentidad":"1","codigoentidad":"13","fechacorte":"2026-12-18T00:00:00.000","uca":"7","subcuenta":"10","descripcion":"SALDO EN DEPOSITOS DE AHORRO ACTIVOS PERSONA NATURAL","tasa":"0.41"}
+,{"tipoentidad":"1","codigoentidad":"7","fechacorte":"2026-12-21T00:00:00.000","uca":"1","subcuenta":"120","descripcion":"ENTRE 181 Y 359 DIAS","tasa":"11.98"}
+,{"tipoentidad":"1","codigoentidad":"13","fechacorte":"2026-12-21T00:00:00.000","uca":"1","subcuenta":"50","descripcion":"A 60 DIAS","tasa":"9.9"}
+,{"tipoentidad":"1","codigoentidad":"13","fechacorte":"2026-12-21T00:00:00.000","uca":"1","subcuenta":"110","descripcion":"A 180 DIAS","tasa":"11.41"}
+,{"tipoentidad":"4","codigoentidad":"128","fechacorte":"2026-12-21T00:00:00.000","uca":"1","subcuenta":"80","descripcion":"ENTRE 91 Y 119 DIAS","tasa":"10.4"}
+,{"tipoentidad":"1","codigoentidad":"7","fechacorte":"2026-12-21T00:00:00.000","uca":"1","subcuenta":"100","descripcion":"ENTRE 121 Y 179 DIAS","tasa":"11.88"}
+,{"tipoentidad":"4","codigoentidad":"128","fechacorte":"2026-12-21T00:00:00.000","uca":"1","subcuenta":"130","descripcion":"A 360 DIAS","tasa":"11.1"}
+,{"tipoentidad":"4","codigoentidad":"128","fechacorte":"2026-12-21T00:00:00.000","uca":"7","subcuenta":"10","descripcion":"SALDO EN DEPOSITOS DE AHORRO ACTIVOS PERSONA NATURAL","tasa":"8.71"}
+,{"tipoentidad":"1","codigoentidad":"7","fechacorte":"2026-12-21T00:00:00.000","uca":"1","subcuenta":"90","descripcion":"A 120 DIAS","tasa":"11.5"}
+,{"tipoentidad":"1","codigoentidad":"13","fechacorte":"2026-12-21T00:00:00.000","uca":"1","subcuenta":"140","descripcion":"SUPERIORES A 360 DIAS","tasa":"13.25"}
+,{"tipoentidad":"1","codigoentidad":"7","fechacorte":"2026-12-21T00:00:00.000","uca":"1","subcuenta":"70","descripcion":"A 90 DIAS","tasa":"11.24"}
+,{"tipoentidad":"1","codigoentidad":"7","fechacorte":"2026-12-21T00:00:00.000","uca":"1","subcuenta":"10","descripcion":"A 30 DIAS","tasa":"11.53"}
+,{"tipoentidad":"1","codigoentidad":"7","fechacorte":"2026-12-21T00:00:00.000","uca":"1","subcuenta":"60","descripcion":"ENTRE 61 Y 89 DIAS","tasa":"11.59"}
+,{"tipoentidad":"1","codigoentidad":"13","fechacorte":"2026-12-21T00:00:00.000","uca":"1","subcuenta":"80","descripcion":"ENTRE 91 Y 119 DIAS","tasa":"12"}
+,{"tipoentidad":"4","codigoentidad":"128","fechacorte":"2026-12-21T00:00:00.000","uca":"1","subcuenta":"120","descripcion":"ENTRE 181 Y 359 DIAS","tasa":"11.25"}
+,{"tipoentidad":"1","codigoentidad":"13","fechacorte":"2026-12-21T00:00:00.000","uca":"1","subcuenta":"130","descripcion":"A 360 DIAS","tasa":"12.4"}
+,{"tipoentidad":"1","codigoentidad":"13","fechacorte":"2026-12-21T00:00:00.000","uca":"7","subcuenta":"10","descripcion":"SALDO EN DEPOSITOS DE AHORRO ACTIVOS PERSONA NATURAL","tasa":"0.43"}
+,{"tipoentidad":"1","codigoentidad":"7","fechacorte":"2026-12-21T00:00:00.000","uca":"1","subcuenta":"50","descripcion":"A 60 DIAS","tasa":"11.63"}
+,{"tipoentidad":"4","codigoentidad":"128","fechacorte":"2026-12-21T00:00:00.000","uca":"1","subcuenta":"100","descripcion":"ENTRE 121 Y 179 DIAS","tasa":"10.61"}
+,{"tipoentidad":"1","codigoentidad":"7","fechacorte":"2026-12-21T00:00:00.000","uca":"1","subcuenta":"110","descripcion":"A 180 DIAS","tasa":"11.72"}
+,{"tipoentidad":"4","codigoentidad":"128","fechacorte":"2026-12-21T00:00:00.000","uca":"1","subcuenta":"90","descripcion":"A 120 DIAS","tasa":"10"}
+,{"tipoentidad":"1","codigoentidad":"7","fechacorte":"2026-12-21T00:00:00.000","uca":"1","subcuenta":"20","descripcion":"ENTRE 31 Y 44 DIAS","tasa":"11.57"}
+,{"tipoentidad":"1","codigoentidad":"13","fechacorte":"2026-12-21T00:00:00.000","uca":"1","subcuenta":"120","descripcion":"ENTRE 181 Y 359 DIAS","tasa":"11.41"}
+,{"tipoentidad":"4","codigoentidad":"128","fechacorte":"2026-12-21T00:00:00.000","uca":"1","subcuenta":"70","descripcion":"A 90 DIAS","tasa":"9.9"}
+,{"tipoentidad":"1","codigoentidad":"7","fechacorte":"2026-12-21T00:00:00.000","uca":"1","subcuenta":"140","descripcion":"SUPERIORES A 360 DIAS","tasa":"12.92"}
+,{"tipoentidad":"1","codigoentidad":"13","fechacorte":"2026-12-21T00:00:00.000","uca":"1","subcuenta":"100","descripcion":"ENTRE 121 Y 179 DIAS","tasa":"10.52"}
+,{"tipoentidad":"4","codigoentidad":"128","fechacorte":"2026-12-21T00:00:00.000","uca":"1","subcuenta":"60","descripcion":"ENTRE 61 Y 89 DIAS","tasa":"10.32"}
+,{"tipoentidad":"1","codigoentidad":"7","fechacorte":"2026-12-21T00:00:00.000","uca":"7","subcuenta":"10","descripcion":"SALDO EN DEPOSITOS DE AHORRO ACTIVOS PERSONA NATURAL","tasa":"0.07"}
+,{"tipoentidad":"1","codigoentidad":"7","fechacorte":"2026-12-21T00:00:00.000","uca":"1","subcuenta":"130","descripcion":"A 360 DIAS","tasa":"12.54"}
+,{"tipoentidad":"4","codigoentidad":"128","fechacorte":"2026-12-21T00:00:00.000","uca":"1","subcuenta":"50","descripcion":"A 60 DIAS","tasa":"9.45"}
+,{"tipoentidad":"1","codigoentidad":"7","fechacorte":"2026-12-21T00:00:00.000","uca":"1","subcuenta":"80","descripcion":"ENTRE 91 Y 119 DIAS","tasa":"11.72"}
+,{"tipoentidad":"1","codigoentidad":"13","fechacorte":"2026-12-21T00:00:00.000","uca":"1","subcuenta":"90","descripcion":"A 120 DIAS","tasa":"10.62"}
+,{"tipoentidad":"4","codigoentidad":"128","fechacorte":"2026-12-21T00:00:00.000","uca":"1","subcuenta":"110","descripcion":"A 180 DIAS","tasa":"10.6"}
+,{"tipoentidad":"1","codigoentidad":"13","fechacorte":"2026-12-21T00:00:00.000","uca":"1","subcuenta":"10","descripcion":"A 30 DIAS","tasa":"2.2"}
+,{"tipoentidad":"1","codigoentidad":"13","fechacorte":"2026-12-21T00:00:00.000","uca":"1","subcuenta":"70","descripcion":"A 90 DIAS","tasa":"11.24"}
+,{"tipoentidad":"4","codigoentidad":"130","fechacorte":"2026-12-21T00:00:00.000","uca":"7","subcuenta":"10","descripcion":"SALDO EN DEPOSITOS DE AHORRO ACTIVOS PERSONA NATURAL","tasa":"0.1"}
+,{"tipoentidad":"1","codigoentidad":"13","fechacorte":"2026-12-21T00:00:00.000","uca":"1","subcuenta":"60","descripcion":"ENTRE 61 Y 89 DIAS","tasa":"10.35"}
+,{"tipoentidad":"4","codigoentidad":"128","fechacorte":"2026-12-21T00:00:00.000","uca":"1","subcuenta":"140","descripcion":"SUPERIORES A 360 DIAS","tasa":"11.79"}
+,{"tipoentidad":"1","codigoentidad":"7","fechacorte":"2026-12-21T00:00:00.000","uca":"1","subcuenta":"30","descripcion":"A 45 DIAS","tasa":"11.32"}]

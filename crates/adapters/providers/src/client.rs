@@ -71,6 +71,17 @@ impl Default for ClientSettings {
     }
 }
 
+impl ClientSettings {
+    /// These settings with a body of at most `bytes`, or less when they say so already: the cap of a
+    /// provider that knows how long its source's answer can be.
+    pub(crate) fn reading_at_most(self, bytes: usize) -> Self {
+        Self {
+            max_body_bytes: self.max_body_bytes.min(bytes),
+            ..self
+        }
+    }
+}
+
 /// The HTTP client of one provider, built from the template:
 ///
 /// - HTTP/1.1 over rustls, on `ring`, with the operating system's root certificates;
@@ -94,6 +105,7 @@ pub struct ProviderClient {
     settings: ClientSettings,
     series: Series,
     pace: Option<Pace>,
+    accept: HeaderValue,
 }
 
 impl ProviderClient {
@@ -128,6 +140,7 @@ impl ProviderClient {
             settings,
             series,
             pace: None,
+            accept: HeaderValue::from_static("*/*"),
         })
     }
 
@@ -135,6 +148,13 @@ impl ProviderClient {
     /// again counts against its source's limit as any other does.
     pub(crate) fn paced(mut self, pace: Pace) -> Self {
         self.pace = Some(pace);
+        self
+    }
+
+    /// The same client, whose every GET asks for JSON, for a source that chooses its layout by the
+    /// `Accept` header; any other asks for whatever the source has.
+    pub(crate) fn accepting_json(mut self) -> Self {
+        self.accept = HeaderValue::from_static("application/json");
         self
     }
 
@@ -158,7 +178,8 @@ impl ProviderClient {
             return Err(ProviderError::InsecureOrigin);
         }
         retrying(self.provider, &RandomJitter, Retry::Always, || {
-            self.attempt(self.http.get(url.clone()), &decode)
+            let request = self.http.get(url.clone());
+            self.attempt(request.header(ACCEPT, self.accept.clone()), &decode)
         })
         .await
     }
@@ -425,7 +446,7 @@ pub(crate) fn is_snake_case(name: &str) -> bool {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::net::Ipv4Addr;
 
     use prometheus::{Encoder as _, Registry, TextEncoder};
@@ -455,7 +476,7 @@ mod tests {
     /// A server on a port of 127.0.0.1 that reads the request on its first connection, its body
     /// included, answers it with `answer`, as written, and hands back its head; and the URL of a
     /// document on it.
-    async fn answering_once(answer: &'static [u8]) -> (Url, JoinHandle<String>) {
+    pub(crate) async fn answering_once(answer: &'static [u8]) -> (Url, JoinHandle<String>) {
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
         let address = listener.local_addr().unwrap();
         let server = tokio::spawn(async move {
@@ -571,6 +592,16 @@ mod tests {
                 max_body_bytes: 8 * 1024 * 1024,
             }
         );
+    }
+
+    #[test]
+    fn a_providers_cap_lowers_the_longest_body_and_never_raises_it() {
+        let most = |max_body_bytes| ClientSettings {
+            max_body_bytes,
+            ..ClientSettings::default()
+        };
+        assert_eq!(most(11).reading_at_most(10), most(10));
+        assert_eq!(most(9).reading_at_most(10), most(9));
     }
 
     #[tokio::test]
