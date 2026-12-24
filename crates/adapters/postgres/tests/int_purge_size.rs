@@ -14,7 +14,8 @@ use sqlx::{Connection, PgConnection};
 use time::OffsetDateTime;
 
 /// The largest person, `$1`, in every table of the deletion's path: the largest person of the
-/// load test of Home (50 investments of 50 movements each, here with an account, 400 days of snapshots in
+/// load test of Home (50 investments, here with the 5,000 movements each may hold, every one naming
+/// an account, 400 days of snapshots in
 /// three classes and four currencies), three identities, the consent, settings and a financial
 /// profile, the four switches of its notifications, 50 favourites, the 200 accounts
 /// and the 200 categories a person ever makes, 100,000 transactions spread over them, half in
@@ -72,9 +73,9 @@ const LARGEST: [&str; 19] = [
     "INSERT INTO barras.investment_movements \
          (id, investment_id, user_id, kind, occurred_at, quantity, unit_price, created_at, \
           account_id, account_amount) \
-     SELECT uuidv7(), investment.id, $1, 'buy', now() - n * interval '1 day', 1, 10, now(), \
-            account.ids[n], 10 \
-     FROM barras.investments AS investment CROSS JOIN generate_series(1, 50) AS n \
+     SELECT uuidv7(), investment.id, $1, 'buy', now() - n * interval '1 hour', 1, 10, now(), \
+            account.ids[1 + n % 200], 10 \
+     FROM barras.investments AS investment CROSS JOIN generate_series(1, 5000) AS n \
           CROSS JOIN (SELECT array_agg(id) AS ids FROM barras.accounts WHERE user_id = $1) \
               AS account \
      WHERE investment.user_id = $1",
@@ -192,7 +193,7 @@ async fn the_largest_person_is_purged_whole_within_5_seconds() {
     assert_eq!(
         before,
         [
-            10_001, 3, 10_050, 150_000, 1, 5, 1, 1, 10_200, 10_050, 2_500, 4_800, 4, 50, 50, 200,
+            10_001, 3, 10_050, 150_000, 1, 5, 1, 1, 10_200, 10_050, 250_000, 4_800, 4, 50, 50, 200,
             100_000, 100_000
         ]
     );

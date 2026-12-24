@@ -209,7 +209,7 @@ Each `user_id` references `barras.users (id)` with `ON DELETE CASCADE`, so all o
 - **`barras.budgets`**: `id`, `user_id`, `category_code` or `category_id` or neither, `period`, `amount` over 0, `currency`, `created_at`, `updated_at`; unique by person, category and period, the total included.
 - **`barras.transaction_drafts`**: `id`, `user_id`, `account_id` or null, `source`, `state`, what was read, `fingerprint`, the transaction it became, `closed_at`, `created_at`; unique by person and fingerprint.
 - **`barras.accounts`** gains `opening_balance`, and the kind `credit_card` (BAR-114); **`barras.user_settings`** gains `time_zone`.
-- `infra/staging/sql/roles.sql`: `barras-ingest` neither reads nor writes `transactions`, `transfers`, `categories` and `budgets`. On the drafts it has only the columns that erasing the old ones needs.
+- `infra/staging/sql/roles.sql`: `barras-ingest` neither reads nor writes `transactions`, `transfers`, `categories`, `budgets` and, since BAR-114, `investment_movements`. On the drafts it has only the columns that erasing the old ones needs.
 - The migrations expand first: the running code keeps working until the new one replaces it (ADR-0030). The code before BAR-44 sets `balance` alone, so BAR-44's plan says how `opening_balance` stays true across that deploy.
 
 ## 4. Changes by crate

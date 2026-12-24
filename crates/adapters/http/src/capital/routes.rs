@@ -663,8 +663,8 @@ async fn list_movements(
 /// dated in the past counts where its date puts it. An investment holds at most 5,000 movements.
 ///
 /// With an `account`, its balance moves too, whatever the date: a `buy` and a `deposit` take from it,
-/// and may leave it below zero; a `sell` and a `withdrawal` bring to it. So what the person holds in
-/// all does not change by it. A fee is an expense of its own. Without one, no account moves.
+/// and may leave it below zero; a `sell` and a `withdrawal` bring to it. So the
+/// money is not counted twice, in the account and in the investment. A fee is an expense of its own. Without one, no account moves.
 ///
 /// A movement sent twice is recorded twice: when no answer came, or a 503 did, read the
 /// investment's movements before sending it again.

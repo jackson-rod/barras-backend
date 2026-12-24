@@ -1,17 +1,18 @@
 //! The account the money of a movement comes out of or goes into, against a real Postgres in a
 //! container of each test's own: each write kept with the balance it moves, in one currency and in
 //! two; a movement deleted with its account active, overdrawn and archived; what the holding
-//! refuses, with no balance changed; two buys from one account and writes beside the purge, each
-//! made to wait for the other, after which every balance is still its opening one and all that moved
+//! refuses, with no balance changed; two buys from one account, a deletion beside an expense and
+//! beside the archive of its account, and writes beside the purge, each made to wait for the other, after which every balance is still its opening one and all that moved
 //! it; and the CHECKs and the key of the two columns.
 #![allow(clippy::unwrap_used, clippy::expect_used)] // an integration test: a step that fails must fail the test
 
 mod ledger;
 
-use barras_adapter_postgres::CapitalInvestmentRepository;
+use barras_adapter_postgres::{CapitalInvestmentRepository, CapitalTransactionRepository};
 use barras_capital::domain::account::AccountId;
 use barras_capital::domain::amount::Amount;
 use barras_capital::domain::asset_class::AssetClass;
+use barras_capital::domain::category_choice::{CategoryChoice, DefaultCategory};
 use barras_capital::domain::errors::CapitalError;
 use barras_capital::domain::investment::{InvestmentId, NewInvestment};
 use barras_capital::domain::movement::{Movement, MovementFigures, MovementId};
@@ -19,8 +20,9 @@ use barras_capital::domain::movement_account::NamedAccount;
 use barras_capital::domain::movement_kind::MovementKind::{self, Buy, Deposit, Sell};
 use barras_capital::domain::name::Name;
 use barras_capital::domain::quantity::{Quantity, UnitPrice};
-use barras_capital::ports::{InvestmentStore, Recorded, Unrecorded};
-use barras_kernel::{Currency, Institution, PageLimit, UserId};
+use barras_capital::domain::transaction::{TransactionDetails, TransactionId};
+use barras_capital::ports::{InvestmentStore, Recorded, TransactionStore, Unrecorded};
+use barras_kernel::{Currency, ExpenseCategory, Institution, PageLimit, UserId};
 use rust_decimal::Decimal;
 use tokio::task::JoinHandle;
 
@@ -251,6 +253,64 @@ async fn two_buys_from_one_account_both_count() {
 
 // As for a transaction: the purge holds the person first, then reaches the rest. A write that names
 // no account holds them first too.
+// The expense waits first, so it is stored first: a deletion that did not wait to read the account
+// would write over it.
+#[tokio::test]
+async fn a_deletion_beside_an_expense_of_its_account_keeps_both() {
+    let stored = Stored::start().await;
+    let user = stored.ledger.user().await;
+    let account = stored.ledger.account(user, 100).await;
+    let id = stored.investment(user, AssetClass::Crypto).await;
+    let bought = stored.record(user, id, trade(Buy, 3), own(account)).await;
+    let bought = bought.unwrap().movement.id();
+
+    let held = Held::accounts(&stored.ledger, &[account]).await;
+    let transactions = CapitalTransactionRepository::new(&stored.ledger.pools);
+    let details = TransactionDetails {
+        account,
+        amount: Amount::new(units(7)).unwrap(),
+        category: CategoryChoice::Default(DefaultCategory::Expense(ExpenseCategory::Other)),
+        occurred_at: at(0),
+        note: None,
+    };
+    let expense = tokio::spawn(async move {
+        let id = TransactionId::generate();
+        transactions.record(user, id, details, at(2)).await
+    });
+    stored.ledger.waiting_for_a_lock(1).await;
+    let deletion = stored.deleting(user, id, bought);
+    stored.ledger.waiting_for_a_lock(2).await;
+    held.release().await;
+
+    assert_eq!(code(&expense.await.unwrap()), None);
+    assert_eq!(code(&deletion.await.unwrap()), None);
+    let balances = stored.ledger.balances(account).await;
+    assert_eq!(balances, (Some(units(100)), units(93)));
+    stored.ledger.assert_adds_up().await;
+}
+
+#[tokio::test]
+async fn a_deletion_that_waits_for_the_archive_of_its_account_leaves_it_empty() {
+    let stored = Stored::start().await;
+    let user = stored.ledger.user().await;
+    let account = stored.ledger.account(user, 30).await;
+    let id = stored.investment(user, AssetClass::Crypto).await;
+    let bought = stored.record(user, id, trade(Buy, 3), own(account)).await;
+    let bought = bought.unwrap().movement.id();
+
+    let mut archive = Held::accounts(&stored.ledger, &[account]).await;
+    let deletion = stored.deleting(user, id, bought);
+    stored.ledger.waiting_for_a_lock(1).await;
+    let statement = "UPDATE barras.accounts SET archived_at = now() WHERE id = ANY($1)";
+    archive.run(statement, &[account.as_uuid()]).await;
+    archive.release().await;
+
+    assert_eq!(code(&deletion.await.unwrap()), None);
+    let balances = stored.ledger.balances(account).await;
+    assert_eq!(balances, (Some(units(0)), units(0)));
+    stored.ledger.assert_adds_up().await;
+}
+
 #[tokio::test]
 async fn a_write_waits_for_who_holds_the_person_with_nothing_the_purge_reaches() {
     let stored = Stored::start().await;

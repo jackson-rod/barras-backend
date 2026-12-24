@@ -44,7 +44,7 @@ Money that moves between a person's own accounts, or that they owe on a card, sh
 - `barras.transfers`: `id`, `user_id`, `from_account_id`, `to_account_id`, `sent`, `received`, `occurred_at`, `note`, `created_at`. The keys are the pairs with `user_id`, cascading through the accounts, each with an index led by the account, and an index on `(user_id, occurred_at DESC, id DESC)`. No key to `users`, as for the transactions.
 - `barras.investment_movements` gains `account_id` and `account_amount`, both or neither, only on the four kinds of R5, with the composite key and an index of the rows that have one.
 - `barras.accounts`: the CHECK of `kind` gains `credit_card`.
-- `barras-ingest` gets no right on `transfers`.
+- `barras-ingest` gets no right on `transfers`, and loses those it had on `investment_movements`, which no job reads.
 
 The code before this one cannot read a card, and deletes a movement without giving its money back. `infra/README.md`, The rollback, says so, and its repair adds the new terms to the sum.
 
@@ -58,7 +58,7 @@ What the spec and this plan left open, as built:
 - **Between two currencies the movement's worth is not looked at,** since the person's amount is what moves: a trade worth more than a balance holds is accepted there.
 - **Home's `transfer`** carries `fromAccountName` and `toAccountName` beside the fields of a transfer, and no note.
 - **The demo user's shares** are a new investment, not a buy of one they had, whose figures a local database may have moved since. What the card owes is what the shares are worth, so Home's total stays the one the seeded snapshots lead to.
-- **The repair after a rollback** cannot give back the money of a movement that the older code deleted: the row that said so is gone (`infra/README.md`).
+- **The repair after a rollback** lists what each account is away from its sum before it sets the opening balances: the only trace of the money of a movement that the older code deleted. It does not add it to the balance, which the person may have corrected by hand since, and it skips and lists an account whose opening balance would pass the bounds (`infra/README.md`).
 
 ## Tasks
 

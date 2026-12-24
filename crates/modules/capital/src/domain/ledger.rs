@@ -1,6 +1,8 @@
 //! What a move of money makes of the balances of the accounts it touches, and what a transaction
 //! recorded, edited or deleted moves (BAR-43 spec §3.3; BAR-44 plan R3; BAR-114 plan R1; ADR-0055).
 
+use std::fmt;
+
 use barras_kernel::Currency;
 use rust_decimal::Decimal;
 use time::OffsetDateTime;
@@ -24,10 +26,20 @@ pub enum LedgerWrite<'a> {
 
 /// What a write adds to an account, below 0 when it takes from it. A write says every move it makes
 /// as one of these, and `apply` alone turns them into balances (ADR-0055).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub struct Posting {
     pub account: AccountId,
     pub net: Decimal,
+}
+
+/// Without the money, as the `Debug` of every amount.
+impl fmt::Debug for Posting {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Posting")
+            .field("account", &self.account)
+            .field("net", &format_args!("******"))
+            .finish()
+    }
 }
 
 /// The accounts a write of a transaction changes, as it leaves them.
@@ -212,6 +224,18 @@ mod tests {
             account: account.id,
             net: net.parse().unwrap(),
         }
+    }
+
+    #[test]
+    fn debug_hides_what_a_posting_moves() {
+        let posting = Posting {
+            account: AccountId::generate(),
+            net: Decimal::new(765_432, 2),
+        };
+        let shown = format!("{posting:?}");
+        assert!(shown.contains("net: ******"), "{shown}");
+        assert!(shown.contains(&posting.account.to_string()), "{shown}");
+        assert!(!shown.contains("7654"), "{shown}");
     }
 
     #[test]

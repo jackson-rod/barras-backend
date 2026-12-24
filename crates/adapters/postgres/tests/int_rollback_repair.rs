@@ -1,6 +1,7 @@
 //! The repair that `infra/README.md` gives for after a rollback, run as it is written there against a
 //! real Postgres: what an older commit leaves wrong, and every kind of write that moves a balance,
-//! after which each opening balance adds up again.
+//! after which each opening balance adds up again but one that no opening balance could hold; and what
+//! it lists: the money a deleted movement left astray, and the account it skipped.
 #![allow(clippy::unwrap_used, clippy::expect_used)] // an integration test: a step that fails must fail the test
 
 mod ledger;
@@ -129,6 +130,8 @@ async fn the_repair_makes_every_opening_balance_add_up_again() {
     let other = ledger.account(person.user, 50).await;
     let archived = ledger.account(person.user, 512).await;
     let untouched = ledger.account(person.user, 9).await;
+    let full = ledger.account(person.user, 50).await;
+    person.transaction(full, GROCERIES, 256).await;
     // Each amount is a power of two, so that no two terms left out of the sum hide each other.
     person.transaction(used, SALARY, 1).await;
     person.transaction(used, GROCERIES, 2).await;
@@ -159,11 +162,26 @@ async fn the_repair_makes_every_opening_balance_add_up_again() {
     ledger.run(correct, &[other.as_uuid()]).await;
     let stale = "UPDATE barras.accounts SET opening_balance = 3 WHERE id = ANY($1)";
     ledger.run(stale, &[archived.as_uuid()]).await;
+    let most = "UPDATE barras.accounts SET balance = 999999999999999999.99 WHERE id = ANY($1)";
+    ledger.run(most, &[full.as_uuid()]).await;
 
     let guide = std::fs::read_to_string(repository_file("infra/README.md")).unwrap();
     let (_, from) = guide.split_once("<<'SQL'\n").unwrap();
     let (repair, _) = from.split_once("\nSQL\n").unwrap();
-    ledger.script(repair);
+    let listed = ledger.script(repair);
+
+    // The money of the deleted buy, then what each other balance is away from its sum.
+    let astray = |id: AccountId, drift: &str| format!("{id}|{drift}");
+    let mut drifts = vec![
+        astray(used, "16.00"),
+        astray(other, "-446.00"),
+        astray(archived, "-509.00"),
+        astray(full, "-1000000000000000205.99"),
+    ];
+    drifts.sort_unstable();
+    let skipped = astray(full, "1000000000000000255.99");
+    let expected: Vec<String> = drifts.into_iter().chain([skipped]).collect();
+    assert_eq!(listed.lines().collect::<Vec<_>>(), expected);
 
     // The money of the deleted buy is not back: the opening balance is lower by it.
     let opening = Some(units(1_000 - 16));
@@ -173,5 +191,10 @@ async fn the_repair_makes_every_opening_balance_add_up_again() {
     let closed = (Some(units(512)), units(0));
     assert_eq!(ledger.balances(archived).await, closed);
     assert_eq!(ledger.balances(untouched).await, (None, units(9)));
+    let most = "999999999999999999.99".parse().unwrap();
+    assert_eq!(ledger.balances(full).await, (Some(units(50)), most));
+    // Written by hand again, as the guide says, the skipped one adds up too.
+    let correct = "UPDATE barras.accounts SET balance = -206 WHERE id = ANY($1)";
+    ledger.run(correct, &[full.as_uuid()]).await;
     ledger.assert_adds_up().await;
 }

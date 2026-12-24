@@ -43,9 +43,9 @@ impl Ledger {
         PgConnection::connect(self.container.url()).await.unwrap()
     }
 
-    /// Runs a script in psql, as `infra/README.md` does.
-    pub fn script(&self, script: &str) {
-        self.container.psql_script(script, &[]);
+    /// Runs a script in psql, as `infra/README.md` does, and answers the rows it prints.
+    pub fn script(&self, script: &str) -> String {
+        self.container.psql_script(script, &[])
     }
 
     /// Runs `statement` with `ids` as its `$1`.
