@@ -22,6 +22,10 @@ pub enum Permission {
     CapitalRead,
     /// Changing the user's own capital.
     CapitalWrite,
+    /// Reading the user's own budgets, with their progress.
+    BudgetsRead,
+    /// Changing the user's own budgets.
+    BudgetsWrite,
     /// Reading the catalog, quotes, charts and trends.
     MarketsRead,
     /// Changing the user's own watchlist and alerts.
@@ -40,6 +44,8 @@ impl Permission {
         Self::SettingsWrite,
         Self::CapitalRead,
         Self::CapitalWrite,
+        Self::BudgetsRead,
+        Self::BudgetsWrite,
         Self::MarketsRead,
         Self::MarketsWrite,
         Self::NewsRead,
@@ -56,6 +62,8 @@ impl Permission {
             Self::SettingsWrite => "settings:write",
             Self::CapitalRead => "capital:read",
             Self::CapitalWrite => "capital:write",
+            Self::BudgetsRead => "budgets:read",
+            Self::BudgetsWrite => "budgets:write",
             Self::MarketsRead => "markets:read",
             Self::MarketsWrite => "markets:write",
             Self::NewsRead => "news:read",
@@ -169,6 +177,8 @@ mod tests {
             Permission::SettingsWrite => "settings:write",
             Permission::CapitalRead => "capital:read",
             Permission::CapitalWrite => "capital:write",
+            Permission::BudgetsRead => "budgets:read",
+            Permission::BudgetsWrite => "budgets:write",
             Permission::MarketsRead => "markets:read",
             Permission::MarketsWrite => "markets:write",
             Permission::NewsRead => "news:read",
@@ -187,6 +197,8 @@ mod tests {
                 Permission::SettingsWrite,
                 Permission::CapitalRead,
                 Permission::CapitalWrite,
+                Permission::BudgetsRead,
+                Permission::BudgetsWrite,
                 Permission::MarketsRead,
                 Permission::MarketsWrite,
                 Permission::NewsRead,

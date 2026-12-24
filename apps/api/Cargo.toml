@@ -21,6 +21,9 @@ barras-adapter-realtime.workspace = true
 # ports are bridged to.
 barras-adapter-redis.workspace = true
 barras-bootstrap.workspace = true
+# The budgets' use cases and ports, which the composition root wires, what was spent and the own
+# categories bridged to capital's (BAR-45 plan R2, R6).
+barras-budgets.workspace = true
 # The accounts' use cases and ports, which the composition root wires (BAR-23 plan S9).
 barras-capital.workspace = true
 # The sign-in's use cases and ports, which the composition root wires (ADR-0003).
@@ -63,6 +66,9 @@ barras-adapter-redis = { workspace = true, features = ["testing"] }
 # Identity's fake clock and mailer, through which a test moves past a session's grace and reads the
 # code it was sent; the feature is on only here, as above.
 barras-identity = { workspace = true, features = ["testing"] }
+# The fake stores of capital, on which the bridges of budgets' ports are tested; the feature is on
+# only here, as above.
+barras-capital = { workspace = true, features = ["testing"] }
 # The fake store of the rates, on which the bridge of them is tested; the feature is on only here,
 # as above.
 barras-indicators = { workspace = true, features = ["testing"] }

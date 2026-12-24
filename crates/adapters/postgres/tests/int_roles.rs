@@ -2,7 +2,7 @@
 //! S16): run once before the migrations, which run as `barras_owner`, as the deploy's `migrate`
 //! runs them, and once after them, as `infra/staging/deploy.sh` does. Then `barras_ingest` reads
 //! and writes none of the refresh tokens' digests, the passkeys, the favourites, the categories
-//! people made, their transactions, their transfers and the movements of their investments, which no
+//! people made, their transactions, their transfers, the movements of their investments and their budgets, which no
 //! job needs, and still reads the sessions; a purge as
 //! `barras_ingest` deletes a person whole, since Postgres runs a cascade with the rights of the
 //! table's owner; the snapshots' `record`, whose `FOR KEY SHARE` asks for
@@ -184,6 +184,10 @@ impl Staged {
                  VALUES ('{ANA}', '01a295e5-e000-7000-8000-0000000a0001', now()); \
              INSERT INTO barras.categories (id, user_id, kind, name, created_at, updated_at) \
                  VALUES (uuidv7(), '{ANA}', 'expense', 'Mascotas', now(), now()); \
+             INSERT INTO barras.budgets \
+                 (id, user_id, category_id, period, amount, currency, created_at, updated_at) \
+                 SELECT uuidv7(), user_id, id, 'month', 10, 'COP', now(), now() \
+                 FROM barras.categories; \
              INSERT INTO barras.accounts \
                  (id, user_id, name, kind, currency, balance, created_at, updated_at) \
                  VALUES (uuidv7(), '{ANA}', 'Cuenta', 'cash', 'COP', 1000, now(), now()); \
@@ -259,6 +263,7 @@ async fn barras_ingest_neither_reads_nor_writes_what_no_job_needs_and_still_read
         "transactions",
         "transfers",
         "investment_movements",
+        "budgets",
     ];
     for table in refused {
         let read = reading(&mut ingest, table).await;
@@ -352,6 +357,7 @@ async fn a_purge_as_barras_ingest_deletes_a_person_with_passkeys_and_refresh_tok
         "transactions",
         "transfers",
         "investment_movements",
+        "budgets",
     ] {
         assert_eq!(staged.count(table), "0", "{table}");
     }

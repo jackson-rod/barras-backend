@@ -375,6 +375,7 @@ name = "barras-adapter-http"
 version = "0.1.0"
 dependencies = [
  "axum",
+ "barras-budgets",
  "barras-capital",
  "barras-identity",
  "barras-indicators",
@@ -428,6 +429,7 @@ name = "barras-adapter-postgres"
 version = "0.1.0"
 dependencies = [
  "async-trait",
+ "barras-budgets",
  "barras-capital",
  "barras-identity",
  "barras-indicators",
@@ -535,6 +537,7 @@ dependencies = [
  "barras-adapter-realtime",
  "barras-adapter-redis",
  "barras-bootstrap",
+ "barras-budgets",
  "barras-capital",
  "barras-identity",
  "barras-indicators",
@@ -564,6 +567,19 @@ dependencies = [
  "tokio",
  "tracing",
  "tracing-subscriber",
+ "workspace-hack",
+]
+
+[[package]]
+name = "barras-budgets"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "barras-kernel",
+ "rust_decimal",
+ "thiserror 2.0.21",
+ "time",
+ "tokio",
  "workspace-hack",
 ]
 

@@ -28,6 +28,7 @@ use barras_kernel::UserId;
 use sqlx::{PgPool, Postgres};
 
 use crate::DatabaseUnavailable;
+use crate::person_lock::hold_person;
 
 pub use account_repository::CapitalAccountRepository;
 pub use cash_flow_repository::CapitalCashFlowRepository;
@@ -65,23 +66,15 @@ impl From<StoreError> for CapitalError {
     }
 }
 
-/// The step of a write that moves a balance, which holds the person before anything else. The purge
-/// holds them first too, then reaches their accounts and what moved them: it passes over a person
-/// held here, and one it holds makes the write wait with nothing the purge needs. Whom the purge
-/// took meanwhile is no error of its own, since the write then finds neither the account nor the
+/// The step of a write that moves a balance, which holds the person before anything else. Whom the
+/// purge took meanwhile is no error of its own, since the write then finds neither the account nor the
 /// row it names.
 async fn holding_person(
     pool: &PgPool,
     user: UserId,
 ) -> Result<sqlx::Transaction<'static, Postgres>, CapitalError> {
     let mut step = pool.begin().await.map_err(database)?;
-    sqlx::query!(
-        "SELECT id FROM barras.users WHERE id = $1 FOR KEY SHARE",
-        user.as_uuid(),
-    )
-    .fetch_optional(&mut *step)
-    .await
-    .map_err(database)?;
+    hold_person(&mut step, user).await.map_err(database)?;
     Ok(step)
 }
 
