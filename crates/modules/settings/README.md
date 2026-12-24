@@ -59,7 +59,8 @@ reads it once and hands the time to the store; so do `SendNotification` and `Pru
 which read the live sessions at that time.
 
 - `GetOnboarding`: the progress and the answers of steps 2 to 7, `None` where not answered; step
-  2's display currency as stored.
+  2's display currency as stored. Budgets reads it through a bridge, for where a first budget starts
+  (BAR-45 plan R8).
 - `SaveName`: step 1. Keeps the name and the phone number through `AccountDetails`, then moves the
   progress to step 1 with `OnboardingStore::mark_named`: two steps, each whole. When the first
   fails, the second never runs; when the second fails, the name stays kept, and saving the step

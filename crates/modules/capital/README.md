@@ -111,7 +111,7 @@ once and hands the time to the store.
   list and no longer counts against the limit. A balance other than 0 answers `ACCOUNT_NOT_EMPTY`;
   another person's account, an archived one or none, `ACCOUNT_NOT_FOUND`.
 - `ListCategories`: the categories everyone has, by kind, and the person's own, oldest first, the
-  archived ones included.
+  archived ones included. Budgets asks through a bridge whether one takes a budget (BAR-45 plan R6).
 - `CreateCategory`: a category of the person's own under a new id, a UUID v7. The 31st active one,
   or the 201st in all, answers `CATEGORY_LIMIT_REACHED`; a name an active one of its kind has, in
   any case, `CATEGORY_NAME_TAKEN`.
@@ -366,7 +366,7 @@ instruments a test lists and delists; the `Outage` of each; and
   and `may_add_category`, with `CATEGORY_LIMIT_REACHED`. For the transactions, `TRANSACTION_LIMIT`,
   100,000 a person, and `may_record_transaction`, with `TRANSACTION_LIMIT_REACHED`; for the transfers,
   the same with `TRANSFER_LIMIT`, `may_record_transfer` and `TRANSFER_LIMIT_REACHED`.
-- `Figure`: money that was computed, a sum, a conversion or a difference: at two places, at most 26
+- `Figure`, the kernel's, shared with budgets: money that was computed, a sum, a conversion or a difference: at two places, at most 26
   digits before its point, below 0 when it is a change or when more is owed than held. Its `Debug` is hidden. One past that is
   `FigureTooLarge` (BAR-26 plan R1).
 - `ExchangeRate`: how many pesos a currency is worth on a day, `PesosPerUnit`, and the

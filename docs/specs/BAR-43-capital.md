@@ -214,7 +214,7 @@ Each `user_id` references `barras.users (id)` with `ON DELETE CASCADE`, so all o
 
 ## 4. Changes by crate
 
-- `kernel`: `ExpenseCategory` and the two permissions of budgets.
+- `kernel`: `ExpenseCategory`, `Figure`, moved from capital by BAR-45, and the two permissions of budgets.
 - `modules/capital`: transactions, categories, the month, drafts, the rules that read a receipt, and the port `PersonZone`. `modules/budgets`: new. `modules/settings`: the time zone.
 - `adapters/postgres`, `adapters/http`: the repositories, routes and DTOs. `adapters/redis`: the user event of an import.
 - `apps/api`: the bridges. `apps/ingest`: the job that erases old drafts.

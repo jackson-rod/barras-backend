@@ -21,10 +21,11 @@ impl DeclaredProfile for ProfileInOnboarding {
         let onboarding = self.0.execute(user).await;
         let onboarding = onboarding.map_err(|cause| BudgetsError::Unavailable(Box::new(cause)))?;
         let plan = onboarding.budget_plan;
+        let fixed_expenses = onboarding.fixed_expenses.as_ref();
         Ok(Declared {
             income: onboarding.income.map(income).transpose()?,
             spending_percent: plan.map(|plan| plan.split().spending),
-            fixed_expenses: onboarding.fixed_expenses.as_ref().map(categories),
+            fixed_expenses: fixed_expenses.map(categories).transpose()?,
         })
     }
 }
@@ -38,12 +39,13 @@ fn income(income: Income) -> Result<DeclaredIncome, BudgetsError> {
 }
 
 /// Every kind of fixed expense is a category of expenses by its code, which a test of capital's
-/// wiring holds.
-fn categories(expenses: &FixedExpenses) -> Vec<ExpenseCategory> {
+/// wiring holds; one that were not is a failure, never a category left out.
+fn categories(expenses: &FixedExpenses) -> Result<Vec<ExpenseCategory>, BudgetsError> {
     let kinds = expenses.kinds().as_slice().iter();
     kinds
-        .filter_map(|kind| fixed_code::read(kind.code()).ok())
-        .collect()
+        .map(|kind| fixed_code::read(kind.code()))
+        .collect::<Result<_, _>>()
+        .map_err(|cause| BudgetsError::Unavailable(Box::new(cause)))
 }
 
 #[cfg(test)]
