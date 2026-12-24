@@ -1,23 +1,25 @@
 //! What Home is put together from in Postgres, against a real one in a container of each test's own:
 //! the person's own active holdings, and nobody else's; the price each investment had at the end of
 //! a past day; the snapshots of the baseline days alone; the latest ten movements, without price
-//! updates; all of it of one moment, whatever is recorded meanwhile; and a failure the one code of
+//! updates, and the latest ten transactions; all of it of one moment, whatever is recorded meanwhile; and a failure the one code of
 //! an outage.
 #![allow(clippy::unwrap_used, clippy::expect_used)] // an integration test: a step that fails must fail the test
 
 use std::num::NonZeroU32;
 
 use barras_adapter_postgres::{
-    CapitalAccountRepository, CapitalDashboardRepository, CapitalInvestmentRepository, DatabaseUrl,
-    Pools, migrate,
+    CapitalAccountRepository, CapitalCategoryRepository, CapitalDashboardRepository,
+    CapitalInvestmentRepository, CapitalTransactionRepository, DatabaseUrl, Pools, migrate,
 };
 use barras_capital::domain::account::{Account, AccountChange, AccountId, NewAccount};
 use barras_capital::domain::account_kind::AccountKind;
-use barras_capital::domain::activity::ACTIVITY_LIMIT;
-use barras_capital::domain::amount::{Amount, Value};
+use barras_capital::domain::activity::{ACTIVITY_LIMIT, TransactionActivity};
+use barras_capital::domain::amount::Amount;
 use barras_capital::domain::asset_class::AssetClass;
-use barras_capital::domain::balance::Balance;
-use barras_capital::domain::dashboard::{DaySum, StoredCapital};
+use barras_capital::domain::balance::EnteredBalance;
+use barras_capital::domain::category::{CategoryId, NewCategory};
+use barras_capital::domain::category_choice::{CategoryChoice, DefaultCategory};
+use barras_capital::domain::dashboard::{DayAmount, DaySum, StoredCapital};
 use barras_capital::domain::dashboard_holding::PricedInvestment;
 use barras_capital::domain::investment::{Investment, InvestmentId, NewInvestment};
 use barras_capital::domain::movement::{Movement, MovementFigures, MovementId};
@@ -25,9 +27,13 @@ use barras_capital::domain::movement_kind::MovementKind;
 use barras_capital::domain::name::Name;
 use barras_capital::domain::periods::{Periods, end_of};
 use barras_capital::domain::quantity::{Quantity, UnitPrice};
-use barras_capital::ports::{AccountStore, DashboardStore, InvestmentStore};
+use barras_capital::domain::transaction::{TransactionDetails, TransactionId};
+use barras_capital::domain::transaction_kind::TransactionKind;
+use barras_capital::ports::{
+    AccountStore, CategoryStore, DashboardStore, InvestmentStore, TransactionStore,
+};
 use barras_kernel::fixed_code::FixedCode;
-use barras_kernel::{AppError, Currency, Institution, UserId};
+use barras_kernel::{AppError, Currency, ExpenseCategory, Institution, UserId};
 use barras_testkit::{PostgresContainer, closed_port, dropped_at_wait};
 use rust_decimal::Decimal;
 use sqlx::{Connection, PgConnection};
@@ -40,6 +46,8 @@ const TODAY: Date = date!(2026 - 12 - 19);
 struct Stored {
     container: PostgresContainer,
     accounts: CapitalAccountRepository,
+    categories: CapitalCategoryRepository,
+    transactions: CapitalTransactionRepository,
     investments: CapitalInvestmentRepository,
     dashboard: CapitalDashboardRepository,
 }
@@ -55,6 +63,8 @@ impl Stored {
         let read_alone = Pools::new("barras-api", &out_of_reach(), &url, size);
         Self {
             accounts: CapitalAccountRepository::new(&pools),
+            categories: CapitalCategoryRepository::new(&pools),
+            transactions: CapitalTransactionRepository::new(&pools),
             investments: CapitalInvestmentRepository::new(&pools),
             dashboard: CapitalDashboardRepository::new(&read_alone),
             container,
@@ -85,7 +95,7 @@ impl Stored {
             kind: AccountKind::Bank,
             institution: Some(Institution::Nu),
             currency: Currency::COP,
-            balance: Balance::new(Decimal::new(balance, 2)).unwrap(),
+            balance: EnteredBalance::new(Decimal::new(balance, 2)).unwrap(),
         };
         self.accounts.create(user, new, noon(TODAY)).await.unwrap()
     }
@@ -115,6 +125,36 @@ impl Stored {
             investment = recorded.unwrap().investment;
         }
         investment
+    }
+
+    /// A transaction of 2.50 in `account`, as Home is to show it.
+    async fn transaction(
+        &self,
+        user: UserId,
+        id: TransactionId,
+        account: &Account,
+        category: CategoryChoice,
+        at: OffsetDateTime,
+    ) -> TransactionActivity {
+        let amount = Amount::new(Decimal::new(250, 2)).unwrap();
+        let details = TransactionDetails {
+            account: account.id,
+            amount,
+            category,
+            occurred_at: at,
+            note: None,
+        };
+        let recorded = self.transactions.record(user, id, details, noon(TODAY));
+        recorded.await.unwrap();
+        TransactionActivity {
+            id,
+            account: account.id,
+            account_name: account.name.clone(),
+            category,
+            amount,
+            currency: account.currency,
+            occurred_at: at,
+        }
     }
 
     async fn snapshot(&self, user: UserId, day: Date, class: AssetClass, amount: i64) {
@@ -276,7 +316,7 @@ async fn a_person_s_own_active_holdings_are_read_and_nobody_else_s() {
         }
     );
     assert_eq!(home.snapshots, []);
-    let [latest, sale, purchase] = home.activity.try_into().unwrap();
+    let [latest, sale, purchase] = home.movements.try_into().unwrap();
     assert_eq!(
         [latest.movement, sale.movement, purchase.movement],
         [bought, round_trip[1], round_trip[0]]
@@ -372,7 +412,7 @@ async fn only_the_snapshots_of_the_baseline_days_are_read() {
         day,
         class,
         currency: Currency::COP,
-        amount: Value::new(Decimal::new(amount, 2)).unwrap(),
+        amount: DayAmount::new(Decimal::new(amount, 2)).unwrap(),
     };
     assert_eq!(
         read,
@@ -386,7 +426,7 @@ async fn only_the_snapshots_of_the_baseline_days_are_read() {
 }
 
 #[tokio::test]
-async fn the_activity_is_the_latest_movements_without_price_updates() {
+async fn the_movements_are_the_latest_without_price_updates() {
     let stored = Stored::start().await;
     let person = stored.user().await;
     let start = noon(date!(2026 - 12 - 01));
@@ -406,15 +446,76 @@ async fn the_activity_is_the_latest_movements_without_price_updates() {
         )
         .await;
 
-    let read = stored.read(person).await.activity;
+    let read = stored.read(person).await.movements;
 
     let read: Vec<Movement> = read.into_iter().map(|activity| activity.movement).collect();
     let newest = bought.into_iter().rev().take(ACTIVITY_LIMIT - 1);
     assert_eq!(read, std::iter::once(tie).chain(newest).collect::<Vec<_>>());
 }
 
-/// The total and the activity are read by different statements: a movement recorded between two of
-/// them shows in both or in neither.
+const GROCERIES: CategoryChoice =
+    CategoryChoice::Default(DefaultCategory::Expense(ExpenseCategory::Groceries));
+
+/// The id `n` of a transaction, for the order of those at one instant.
+fn transaction_id(n: u128) -> TransactionId {
+    TransactionId::from_uuid(Uuid::from_u128(
+        0x0191_0000_0000_7000_8000_0000_0000_0000 + n,
+    ))
+}
+
+#[tokio::test]
+async fn the_transactions_are_the_latest_ten_of_every_account_and_nobody_else_s() {
+    let stored = Stored::start().await;
+    let (person, other) = (stored.user().await, stored.user().await);
+    let start = noon(date!(2026 - 12 - 01));
+    let kept = stored.account(person, 100_000).await;
+    // Empty again once it is spent, so that it can be archived.
+    let closed = stored.account(person, 250).await;
+    let theirs = stored.account(other, 100_000).await;
+    stored
+        .transaction(other, transaction_id(100), &theirs, GROCERIES, noon(TODAY))
+        .await;
+    let own = NewCategory {
+        id: CategoryId::generate(),
+        kind: TransactionKind::Expense,
+        name: Name::parse("Mascotas").unwrap(),
+    };
+    let own = stored.categories.create(person, own, start).await.unwrap();
+    let own = CategoryChoice::Own {
+        id: own.id,
+        kind: TransactionKind::Expense,
+    };
+    let mut done = Vec::new();
+    for n in 0..9 {
+        let at = start + Duration::hours(n);
+        let id = transaction_id(n.unsigned_abs().into());
+        done.push(stored.transaction(person, id, &kept, GROCERIES, at).await);
+    }
+    // At the instant of the latest, which the larger id then comes before.
+    let last = start + Duration::hours(8);
+    for (n, account, category) in [(20, &kept, own), (21, &closed, GROCERIES)] {
+        let id = transaction_id(n);
+        done.push(
+            stored
+                .transaction(person, id, account, category, last)
+                .await,
+        );
+    }
+    stored
+        .accounts
+        .archive(person, closed.id, noon(TODAY))
+        .await
+        .unwrap();
+
+    let read = stored.read(person).await.transactions;
+
+    done.reverse();
+    done.truncate(ACTIVITY_LIMIT);
+    assert_eq!(read, done);
+}
+
+/// The total and the activity are read by different statements: a movement or a transaction
+/// recorded between two of them shows in both or in neither.
 #[tokio::test]
 async fn everything_is_read_at_one_moment() {
     let stored = Stored::start().await;
@@ -423,6 +524,7 @@ async fn everything_is_read_at_one_moment() {
     let investment = stored
         .investment(person, AssetClass::Crypto, &[before])
         .await;
+    let account = stored.account(person, 100_000).await;
     // The snapshots are read after the investments and before the activity, so the read stops
     // between the two for as long as their table is locked.
     let mut holder = stored.connect().await;
@@ -440,6 +542,10 @@ async fn everything_is_read_at_one_moment() {
             .record(person, investment.id, meanwhile, noon(TODAY))
             .await;
         recorded.unwrap();
+        let id = TransactionId::generate();
+        stored
+            .transaction(person, id, &account, GROCERIES, noon(TODAY))
+            .await;
         lock.commit().await.unwrap();
     });
 
@@ -449,13 +555,11 @@ async fn everything_is_read_at_one_moment() {
         .map(|held| &held.investment)
         .collect();
     assert_eq!(held, [&investment]);
-    let activity: Vec<Movement> = home
-        .activity
-        .iter()
-        .map(|activity| activity.movement)
-        .collect();
-    assert_eq!(activity, [before]);
-    assert_eq!(stored.read(person).await.activity.len(), 2);
+    assert_eq!(home.accounts, [account]);
+    let moved: Vec<Movement> = home.movements.iter().map(|done| done.movement).collect();
+    assert_eq!((moved, home.transactions), (vec![before], vec![]));
+    let after = stored.read(person).await;
+    assert_eq!((after.movements.len(), after.transactions.len()), (2, 1));
 }
 
 /// An app that closes its connection, or a request out of time, drops the read wherever it waits.
@@ -485,7 +589,7 @@ async fn a_read_dropped_wherever_it_waits_leaves_its_connection_fit_for_a_write(
         let change = AccountChange {
             name: account.name.clone(),
             institution: account.institution,
-            balance: Balance::new(Decimal::from(waits)).unwrap(),
+            balance: Some(EnteredBalance::new(Decimal::from(waits)).unwrap()),
         };
         let written = accounts
             .update(person, account.id, change, noon(TODAY))
@@ -497,9 +601,9 @@ async fn a_read_dropped_wherever_it_waits_leaves_its_connection_fit_for_a_write(
             break;
         }
     }
-    // Eleven round trips, each with a wait at least: the pool's check of the connection, the
-    // `BEGIN`, two for each of the four statements, prepared and then run, and the `COMMIT`.
-    assert!(waits > 11, "the read finished at wait {waits}");
+    // Thirteen round trips, each with a wait at least: the pool's check of the connection, the
+    // `BEGIN`, two for each of the five statements, prepared and then run, and the `COMMIT`.
+    assert!(waits > 13, "the read finished at wait {waits}");
 }
 
 #[tokio::test]

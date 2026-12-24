@@ -1,8 +1,11 @@
 //! The routes of capital (BAR-22 spec §3.14): a person's accounts, listed, opened, changed and
-//! archived; their investments, the same; and the movements of each, recorded, deleted and
-//! listed.
+//! archived; their investments, the same; the movements of each, recorded, deleted and listed;
+//! the categories they made, and their income and expenses (BAR-43 spec §3.14).
 
 mod dto;
 mod routes;
+mod transaction_routes;
 
+use routes::Shared;
 pub use routes::{CapitalUseCases, capital_routes};
+pub use transaction_routes::TransactionUseCases;

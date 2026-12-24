@@ -1,0 +1,25 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT EXISTS (\n                   SELECT 1\n                   FROM barras.categories renamed\n                   JOIN barras.categories other\n                       ON other.user_id = renamed.user_id AND other.kind = renamed.kind\n                   WHERE renamed.id = $1 AND renamed.user_id = $2\n                     AND renamed.archived_at IS NULL\n                     AND other.id <> renamed.id AND other.archived_at IS NULL\n                     AND lower(other.name COLLATE pg_catalog.pg_unicode_fast)\n                         = lower($3::text COLLATE pg_catalog.pg_unicode_fast)\n               ) AS \"taken!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "taken!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Text"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "4921fbb6efa12539967706aee24ab310e5c251da04abc34313d5988161379cce"
+}

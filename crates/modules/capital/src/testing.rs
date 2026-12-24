@@ -5,7 +5,9 @@
 //! found; a list holds the active ones alone, oldest first, then by id; a batch of snapshots
 //! reads what the other two hold; and Home reads what all three do.
 
+mod category;
 mod dashboard;
+mod transaction;
 
 use std::cmp::Reverse;
 use std::collections::BTreeSet;
@@ -19,13 +21,15 @@ use thiserror::Error;
 use time::{Date, OffsetDateTime};
 
 use crate::application::{
-    ArchiveAccount, ArchiveInvestment, CreateAccount, CreateInvestment, DeleteMovement,
-    GetDashboard, ListAccounts, ListInvestments, ListMovements, RecordMovement, RecordSnapshots,
-    UpdateAccount, UpdateInvestment,
+    ArchiveAccount, ArchiveCategory, ArchiveInvestment, CreateAccount, CreateCategory,
+    CreateInvestment, DeleteMovement, DeleteTransaction, EditTransaction, GetDashboard, GetMonth,
+    ListAccounts, ListCategories, ListInvestments, ListMovements, ListTransactions, RecordMovement,
+    RecordSnapshots, RecordTransaction, RenameCategory, UpdateAccount, UpdateInvestment,
 };
 use crate::domain::account::{Account, AccountChange, AccountId, NewAccount};
 use crate::domain::amount::Value;
 use crate::domain::asset_class::AssetClass;
+use crate::domain::balance::Balance;
 use crate::domain::errors::CapitalError;
 use crate::domain::investment::{Investment, InvestmentChange, InvestmentId, NewInvestment};
 use crate::domain::linking::ListedInstrument;
@@ -37,9 +41,11 @@ use crate::ports::{
     AccountStore, InstrumentCatalog, InvestmentStore, Recorded, SnapshotBatch, SnapshotStore,
 };
 
+pub use category::FakeCategoryStore;
 pub use dashboard::{
     FAKE_MARKET_SOURCE, FakeDashboardStore, FakeDayCloses, FakeExchangeRates, FakeMarketPrices,
 };
+pub use transaction::{FakePersonZone, FakeTransactionStore};
 
 // A test that panics while it holds a lock leaves the data as it was, which is all a fake needs.
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -100,6 +106,19 @@ pub struct FakeAccountStore {
     pub outage: Outage,
 }
 
+impl FakeAccountStore {
+    /// Leaves the account at `balance` as its transactions would have, from `opening`. It panics
+    /// on an id that names no account.
+    #[allow(clippy::expect_used)] // test support: a test names an account it opened
+    pub fn hold(&self, id: AccountId, opening: Option<Balance>, balance: Balance) {
+        let mut rows = lock(&self.rows);
+        let row = rows.iter_mut().find(|row| row.account.id == id);
+        let account = &mut row.expect("the account is open").account;
+        account.opening_balance = opening;
+        account.balance = balance;
+    }
+}
+
 #[async_trait]
 impl AccountStore for FakeAccountStore {
     async fn list(&self, user: UserId) -> Result<Vec<Account>, CapitalError> {
@@ -121,7 +140,9 @@ impl AccountStore for FakeAccountStore {
     ) -> Result<Account, CapitalError> {
         self.outage.check()?;
         let mut rows = lock(&self.rows);
-        limits::may_add(rows.iter().filter(|row| row.is_active_of(user)).count())?;
+        let active = rows.iter().filter(|row| row.is_active_of(user)).count();
+        let all = rows.iter().filter(|row| row.user == user).count();
+        limits::may_add(active, all)?;
         let account = new.open(at);
         rows.push(AccountRow {
             user,
@@ -500,6 +521,9 @@ impl SnapshotStore for FakeSnapshotStore {
 pub struct Fakes {
     pub clock: Arc<FixedClock>,
     pub accounts: Arc<FakeAccountStore>,
+    pub categories: Arc<FakeCategoryStore>,
+    pub transactions: Arc<FakeTransactionStore>,
+    pub zones: Arc<FakePersonZone>,
     pub investments: Arc<FakeInvestmentStore>,
     pub catalog: Arc<FakeInstrumentCatalog>,
     pub snapshots: Arc<FakeSnapshotStore>,
@@ -512,14 +536,24 @@ pub struct Fakes {
 impl Default for Fakes {
     fn default() -> Self {
         let accounts = Arc::<FakeAccountStore>::default();
+        let categories = Arc::<FakeCategoryStore>::default();
+        let transactions = FakeTransactionStore::over(accounts.clone(), categories.clone());
+        let transactions = Arc::new(transactions);
         let investments = Arc::<FakeInvestmentStore>::default();
         let snapshots = FakeSnapshotStore::over(accounts.clone(), investments.clone());
         let snapshots = Arc::new(snapshots);
-        let dashboard =
-            FakeDashboardStore::over(accounts.clone(), investments.clone(), snapshots.clone());
+        let dashboard = FakeDashboardStore::over(
+            accounts.clone(),
+            investments.clone(),
+            snapshots.clone(),
+            transactions.clone(),
+        );
         Self {
             clock: Arc::new(FixedClock::new(OffsetDateTime::UNIX_EPOCH)),
             accounts,
+            categories,
+            transactions,
+            zones: Arc::default(),
             investments,
             catalog: Arc::default(),
             snapshots,
@@ -560,6 +594,33 @@ impl Fakes {
     pub fn archive_account(&self) -> ArchiveAccount {
         ArchiveAccount {
             accounts: self.accounts.clone(),
+            clock: self.clock.clone(),
+        }
+    }
+
+    pub fn list_categories(&self) -> ListCategories {
+        ListCategories {
+            categories: self.categories.clone(),
+        }
+    }
+
+    pub fn create_category(&self) -> CreateCategory {
+        CreateCategory {
+            categories: self.categories.clone(),
+            clock: self.clock.clone(),
+        }
+    }
+
+    pub fn rename_category(&self) -> RenameCategory {
+        RenameCategory {
+            categories: self.categories.clone(),
+            clock: self.clock.clone(),
+        }
+    }
+
+    pub fn archive_category(&self) -> ArchiveCategory {
+        ArchiveCategory {
+            categories: self.categories.clone(),
             clock: self.clock.clone(),
         }
     }
@@ -611,6 +672,43 @@ impl Fakes {
     pub fn list_movements(&self) -> ListMovements {
         ListMovements {
             investments: self.investments.clone(),
+        }
+    }
+
+    pub fn record_transaction(&self) -> RecordTransaction {
+        RecordTransaction {
+            transactions: self.transactions.clone(),
+            clock: self.clock.clone(),
+        }
+    }
+
+    pub fn edit_transaction(&self) -> EditTransaction {
+        EditTransaction {
+            transactions: self.transactions.clone(),
+            clock: self.clock.clone(),
+        }
+    }
+
+    pub fn delete_transaction(&self) -> DeleteTransaction {
+        DeleteTransaction {
+            transactions: self.transactions.clone(),
+            clock: self.clock.clone(),
+        }
+    }
+
+    pub fn list_transactions(&self) -> ListTransactions {
+        ListTransactions {
+            transactions: self.transactions.clone(),
+            zones: self.zones.clone(),
+        }
+    }
+
+    pub fn get_month(&self) -> GetMonth {
+        GetMonth {
+            flows: self.transactions.clone(),
+            zones: self.zones.clone(),
+            rates: self.rates.clone(),
+            clock: self.clock.clone(),
         }
     }
 

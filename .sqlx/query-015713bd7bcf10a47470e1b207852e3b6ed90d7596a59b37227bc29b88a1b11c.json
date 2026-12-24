@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "UPDATE barras.accounts SET name = $3, institution = $4, balance = $5, updated_at = $6 WHERE id = $1 AND user_id = $2 RETURNING id, name, kind, institution, currency, balance, created_at, updated_at",
+  "query": "SELECT id, account_id, kind, amount, category_code, category_id, occurred_at, note FROM barras.transactions WHERE id = $1 AND user_id = $2 FOR UPDATE",
   "describe": {
     "columns": [
       {
@@ -9,19 +9,19 @@
         "type_info": "Uuid",
         "origin": {
           "Table": {
-            "table": "accounts",
+            "table": "transactions",
             "name": "id"
           }
         }
       },
       {
         "ordinal": 1,
-        "name": "name",
-        "type_info": "Text",
+        "name": "account_id",
+        "type_info": "Uuid",
         "origin": {
           "Table": {
-            "table": "accounts",
-            "name": "name"
+            "table": "transactions",
+            "name": "account_id"
           }
         }
       },
@@ -31,63 +31,63 @@
         "type_info": "Text",
         "origin": {
           "Table": {
-            "table": "accounts",
+            "table": "transactions",
             "name": "kind"
           }
         }
       },
       {
         "ordinal": 3,
-        "name": "institution",
-        "type_info": "Text",
+        "name": "amount",
+        "type_info": "Numeric",
         "origin": {
           "Table": {
-            "table": "accounts",
-            "name": "institution"
+            "table": "transactions",
+            "name": "amount"
           }
         }
       },
       {
         "ordinal": 4,
-        "name": "currency",
+        "name": "category_code",
         "type_info": "Text",
         "origin": {
           "Table": {
-            "table": "accounts",
-            "name": "currency"
+            "table": "transactions",
+            "name": "category_code"
           }
         }
       },
       {
         "ordinal": 5,
-        "name": "balance",
-        "type_info": "Numeric",
+        "name": "category_id",
+        "type_info": "Uuid",
         "origin": {
           "Table": {
-            "table": "accounts",
-            "name": "balance"
+            "table": "transactions",
+            "name": "category_id"
           }
         }
       },
       {
         "ordinal": 6,
-        "name": "created_at",
+        "name": "occurred_at",
         "type_info": "Timestamptz",
         "origin": {
           "Table": {
-            "table": "accounts",
-            "name": "created_at"
+            "table": "transactions",
+            "name": "occurred_at"
           }
         }
       },
       {
         "ordinal": 7,
-        "name": "updated_at",
-        "type_info": "Timestamptz",
+        "name": "note",
+        "type_info": "Text",
         "origin": {
           "Table": {
-            "table": "accounts",
-            "name": "updated_at"
+            "table": "transactions",
+            "name": "note"
           }
         }
       }
@@ -95,23 +95,19 @@
     "parameters": {
       "Left": [
         "Uuid",
-        "Uuid",
-        "Text",
-        "Text",
-        "Numeric",
-        "Timestamptz"
+        "Uuid"
       ]
     },
     "nullable": [
       false,
       false,
       false,
+      false,
+      true,
       true,
       false,
-      false,
-      false,
-      false
+      true
     ]
   },
-  "hash": "2a52c76347737c2c0a6476f49794e9a7ab2116c4e22aa0827282c425d9aa151b"
+  "hash": "015713bd7bcf10a47470e1b207852e3b6ed90d7596a59b37227bc29b88a1b11c"
 }

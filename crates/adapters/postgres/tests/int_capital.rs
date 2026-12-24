@@ -13,7 +13,7 @@ use std::num::NonZeroU32;
 use barras_adapter_postgres::{CapitalAccountRepository, DatabaseUrl, Pools, migrate};
 use barras_capital::domain::account::{Account, AccountChange, AccountId, NewAccount};
 use barras_capital::domain::account_kind::AccountKind;
-use barras_capital::domain::balance::Balance;
+use barras_capital::domain::balance::{Balance, EnteredBalance};
 use barras_capital::domain::name::Name;
 use barras_capital::ports::AccountStore;
 use barras_kernel::currencies::CURRENCIES;
@@ -95,6 +95,29 @@ impl Stored {
             .fetch_one(&mut self.connect().await)
             .await
             .unwrap()
+    }
+
+    /// Leaves the account at `now` as its transactions would have, from `opening`.
+    async fn hold(&self, id: AccountId, opening: Balance, now: Balance) {
+        sqlx::query("UPDATE barras.accounts SET opening_balance = $2, balance = $3 WHERE id = $1")
+            .bind(id.as_uuid())
+            .bind(opening.amount())
+            .bind(now.amount())
+            .execute(&mut self.connect().await)
+            .await
+            .unwrap();
+    }
+
+    /// Sets a column of every account of `user` to an amount, skipping the repository; answers
+    /// the constraint of its refusal, or `None` when it passed.
+    async fn set(&self, user: UserId, column: &str, amount: &str) -> Option<(String, String)> {
+        let update =
+            format!("UPDATE barras.accounts SET {column} = '{amount}'::numeric WHERE user_id = $1");
+        let written = sqlx::query(sqlx::AssertSqlSafe(update))
+            .bind(user.as_uuid())
+            .execute(&mut self.connect().await)
+            .await;
+        refusal(written.err()?)
     }
 
     /// Returns once `sessions` sessions of the database wait for a lock, polled from a connection
@@ -208,6 +231,10 @@ fn balance(cents: i64) -> Balance {
     Balance::new(Decimal::new(cents, 2)).unwrap()
 }
 
+fn entered(cents: i64) -> EnteredBalance {
+    EnteredBalance::new(Decimal::new(cents, 2)).unwrap()
+}
+
 /// A new account of `kind` at `institution`, empty, in pesos.
 fn opening(kind: AccountKind, institution: Option<Institution>) -> NewAccount {
     NewAccount {
@@ -216,7 +243,7 @@ fn opening(kind: AccountKind, institution: Option<Institution>) -> NewAccount {
         kind,
         institution,
         currency: Currency::COP,
-        balance: balance(0),
+        balance: entered(0),
     }
 }
 
@@ -233,7 +260,7 @@ fn unchanged(account: &Account) -> AccountChange {
     AccountChange {
         name: account.name.clone(),
         institution: account.institution,
-        balance: account.balance,
+        balance: None,
     }
 }
 
@@ -285,7 +312,7 @@ async fn a_create_answers_the_account_as_stored_at_the_time_given() {
     let new = NewAccount {
         name: name("Nómina"),
         currency: Currency::USD,
-        balance: balance(1_250_050),
+        balance: entered(1_250_050),
         ..opening(AccountKind::Broker, Some(Institution::Trii))
     };
 
@@ -305,14 +332,14 @@ async fn an_update_writes_the_name_the_institution_and_the_balance_and_moves_the
     let user = stored.user(1).await;
     let new = NewAccount {
         currency: Currency::EUR,
-        balance: balance(10_000),
+        balance: entered(10_000),
         ..opening(AccountKind::Exchange, Some(Institution::Binance))
     };
     let created = stored.accounts.create(user, new, at(0)).await.unwrap();
     let change = AccountChange {
         name: name("Cripto"),
         institution: Some(Institution::Bitso),
-        balance: balance(50),
+        balance: Some(entered(50)),
     };
 
     let updated = stored
@@ -333,6 +360,77 @@ async fn an_update_writes_the_name_the_institution_and_the_balance_and_moves_the
 }
 
 #[tokio::test]
+async fn a_correction_moves_the_opening_balance_and_a_change_without_one_moves_neither() {
+    let stored = Stored::start().await;
+    let user = stored.user(1).await;
+    let created = stored.accounts.create(user, bank(), at(0)).await.unwrap();
+    assert_eq!(created.opening_balance, None);
+    stored.hold(created.id, balance(1_000), balance(-500)).await;
+    let overdrawn = Account {
+        balance: balance(-500),
+        opening_balance: Some(balance(1_000)),
+        ..created
+    };
+    assert_eq!(
+        stored.accounts.list(user).await.unwrap(),
+        std::slice::from_ref(&overdrawn)
+    );
+
+    let renamed = stored
+        .accounts
+        .update(user, overdrawn.id, unchanged(&overdrawn), at(1))
+        .await
+        .unwrap();
+    let correction = AccountChange {
+        balance: Some(entered(250)),
+        ..unchanged(&overdrawn)
+    };
+    let corrected = stored
+        .accounts
+        .update(user, overdrawn.id, correction, at(2))
+        .await
+        .unwrap();
+
+    assert_eq!(
+        renamed,
+        Account {
+            updated_at: at(1),
+            ..overdrawn.clone()
+        }
+    );
+    let expected = Account {
+        balance: balance(250),
+        opening_balance: Some(balance(1_750)),
+        updated_at: at(2),
+        ..overdrawn
+    };
+    assert_eq!(corrected, expected);
+    assert_eq!(stored.accounts.list(user).await.unwrap(), [expected]);
+}
+
+#[tokio::test]
+async fn a_correction_past_the_bound_is_refused_and_nothing_is_written() {
+    let stored = Stored::start().await;
+    let user = stored.user(1).await;
+    let created = stored.accounts.create(user, bank(), at(0)).await.unwrap();
+    let most = Balance::new("999999999999999999.99".parse().unwrap()).unwrap();
+    stored.hold(created.id, most, balance(-1)).await;
+    let before = stored.accounts.list(user).await.unwrap();
+
+    let correction = AccountChange {
+        balance: Some(entered(0)),
+        ..unchanged(&created)
+    };
+    let refused = stored
+        .accounts
+        .update(user, created.id, correction, at(1))
+        .await;
+
+    assert_eq!(refused.unwrap_err().code(), "BALANCE_OUT_OF_RANGE");
+    assert_eq!(stored.accounts.list(user).await.unwrap(), before);
+}
+
+#[tokio::test]
 async fn an_institution_the_stored_kind_does_not_take_is_refused_and_nothing_is_written() {
     let stored = Stored::start().await;
     let user = stored.user(1).await;
@@ -344,7 +442,7 @@ async fn an_institution_the_stored_kind_does_not_take_is_refused_and_nothing_is_
         let change = AccountChange {
             name: name("Otro"),
             institution,
-            balance: balance(100),
+            balance: Some(entered(100)),
         };
         let error = stored
             .accounts
@@ -391,7 +489,7 @@ async fn an_account_that_holds_money_is_not_archived() {
     let stored = Stored::start().await;
     let user = stored.user(1).await;
     let new = NewAccount {
-        balance: balance(1),
+        balance: entered(1),
         ..bank()
     };
     let created = stored.accounts.create(user, new, at(0)).await.unwrap();
@@ -404,7 +502,14 @@ async fn an_account_that_holds_money_is_not_archived() {
 
     assert_eq!(error.code(), "ACCOUNT_NOT_EMPTY");
     assert_eq!(stored.archived_at(created.id).await, None);
-    assert_eq!(stored.accounts.list(user).await.unwrap(), [created]);
+    assert_eq!(
+        stored.accounts.list(user).await.unwrap(),
+        std::slice::from_ref(&created)
+    );
+
+    stored.hold(created.id, balance(0), balance(-1)).await;
+    let overdrawn = stored.accounts.archive(user, created.id, at(5)).await;
+    assert_eq!(overdrawn.unwrap_err().code(), "ACCOUNT_NOT_EMPTY");
 }
 
 #[tokio::test]
@@ -485,6 +590,23 @@ async fn a_person_at_the_limit_is_refused_and_an_archive_makes_room() {
     after_the_archive.unwrap();
     assert_eq!(stored.accounts.list(user).await.unwrap().len(), 50);
     assert_eq!(stored.rows(user).await, 51);
+}
+
+#[tokio::test]
+async fn a_person_with_200_accounts_in_all_is_refused_though_one_alone_is_active() {
+    let stored = Stored::start().await;
+    let user = stored.user(1).await;
+    stored.accounts_of(user, 199).await;
+    sqlx::query("UPDATE barras.accounts SET archived_at = now()")
+        .execute(&mut stored.connect().await)
+        .await
+        .unwrap();
+
+    stored.accounts.create(user, cash(), at(0)).await.unwrap();
+    let refused = stored.accounts.create(user, cash(), at(1)).await;
+
+    assert_eq!(refused.unwrap_err().code(), "ACCOUNT_LIMIT_REACHED");
+    assert_eq!(stored.rows(user).await, 200);
 }
 
 #[tokio::test]
@@ -591,50 +713,42 @@ async fn cash_names_no_institution_and_every_other_kind_names_one() {
     }
 }
 
+// 10^18 itself never reaches the CHECK: the column's own type refuses it.
 #[tokio::test]
-async fn a_balance_below_zero_is_refused() {
-    let stored = Stored::start().await;
-    let user = stored.user(1).await;
-
-    let largest = Decimal::from_i128_with_scale(99_999_999_999_999_999_999, 2);
-    for amount in [Decimal::ZERO, Decimal::new(1, 2), largest] {
-        let columns = Columns {
-            balance: amount,
-            ..Columns::default()
-        };
-        stored
-            .passed(
-                stored.insert(user, columns).await,
-                user,
-                &amount.to_string(),
-            )
-            .await;
-    }
-    let columns = Columns {
-        balance: Decimal::new(-1, 2),
-        ..Columns::default()
-    };
-    assert_eq!(
-        stored.insert(user, columns).await,
-        refused_by("accounts_balance_check")
-    );
-}
-
-#[tokio::test]
-async fn a_balance_that_is_no_number_is_refused() {
+async fn both_balances_pass_up_to_a_cent_from_10_to_the_18_either_side_and_no_further() {
     let stored = Stored::start().await;
     let user = stored.user(1).await;
     stored.accounts_of(user, 1).await;
 
-    let written = sqlx::query("UPDATE barras.accounts SET balance = 'NaN' WHERE user_id = $1")
-        .bind(user.as_uuid())
-        .execute(&mut stored.connect().await)
-        .await;
+    let most = "999999999999999999.99";
+    let columns = [
+        ("balance", "accounts_balance_bounds_check"),
+        ("opening_balance", "accounts_opening_balance_bounds_check"),
+    ];
+    for (column, constraint) in columns {
+        for amount in ["0", "0.01", "-0.01", most, &format!("-{most}")] {
+            let written = stored.set(user, column, amount).await;
+            stored.passed(written, user, amount).await;
+        }
+        assert_eq!(
+            stored.set(user, column, "NaN").await,
+            refused_by(constraint)
+        );
+    }
+}
 
-    assert_eq!(
-        refusal(written.unwrap_err()),
-        refused_by("accounts_balance_bounds_check")
-    );
+// What a transaction's reference to its account needs, so that it can carry the person too.
+#[tokio::test]
+async fn an_account_and_its_person_are_a_key_a_reference_can_name() {
+    let stored = Stored::start().await;
+    let mut connection = stored.connect().await;
+    sqlx::query(
+        "CREATE TABLE barras.referring (account_id uuid, user_id uuid, \
+             FOREIGN KEY (account_id, user_id) REFERENCES barras.accounts (id, user_id))",
+    )
+    .execute(&mut connection)
+    .await
+    .unwrap();
 }
 
 #[tokio::test]
@@ -746,7 +860,7 @@ async fn a_row_its_types_refuse_answers_an_outage_that_names_its_table() {
     let change = AccountChange {
         name: name("Otro"),
         institution: Some(Institution::Nu),
-        balance: balance(0),
+        balance: Some(entered(0)),
     };
 
     let list = stored.accounts.list(user).await.unwrap_err();
@@ -786,7 +900,7 @@ async fn a_database_out_of_reach_is_an_outage_for_every_method() {
     let change = AccountChange {
         name: name("Otro"),
         institution: None,
-        balance: balance(0),
+        balance: Some(entered(0)),
     };
 
     let (list, create, update, archive) = tokio::join!(

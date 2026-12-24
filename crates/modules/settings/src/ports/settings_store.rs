@@ -1,7 +1,7 @@
 //! `SettingsStore`, where a person's settings live (BAR-19 plan S7).
 
 use async_trait::async_trait;
-use barras_kernel::{Currency, UserId};
+use barras_kernel::{Currency, TimeZone, UserId};
 use time::OffsetDateTime;
 
 use crate::domain::errors::SettingsError;
@@ -14,7 +14,7 @@ use crate::domain::tour::Tour;
 /// A person's settings, in the row `OnboardingStore` shares. A write happens at `now`, the time the
 /// use case read from the kernel's `Clock`: a person's first write makes their row at it, and every
 /// write that changes the row records it as the row's last change. Every failure of the store is
-/// `Unavailable`.
+/// `Unavailable`; a time zone it does not know is the one refusal, `TimeZoneUnknown`.
 #[async_trait]
 pub trait SettingsStore: Send + Sync {
     /// The person's settings, `Settings::new_person()` when they have saved none.
@@ -41,6 +41,15 @@ pub trait SettingsStore: Send + Sync {
         &self,
         user: UserId,
         period: Option<HomePeriod>,
+        now: OffsetDateTime,
+    ) -> Result<Settings, SettingsError>;
+
+    /// Sets the time zone, or clears it with `None`, and answers the settings. The step that saves
+    /// asks whether the name exists: one that does not is `TimeZoneUnknown`, and nothing changes.
+    async fn set_time_zone(
+        &self,
+        user: UserId,
+        time_zone: Option<TimeZone>,
         now: OffsetDateTime,
     ) -> Result<Settings, SettingsError>;
 

@@ -1,0 +1,471 @@
+//! What a transaction recorded, edited or deleted makes of its accounts' balances (BAR-43 spec §3.3;
+//! BAR-44 plan R3; ADR-0054).
+
+use rust_decimal::Decimal;
+use time::OffsetDateTime;
+
+use crate::domain::account::{Account, AccountId};
+use crate::domain::errors::CapitalError;
+use crate::domain::transaction::TransactionDetails;
+use crate::domain::transaction_kind::TransactionKind;
+
+/// A write of a transaction: what it was, as stored and locked, and what it is to be.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LedgerWrite<'a> {
+    Record(&'a TransactionDetails),
+    Edit {
+        before: &'a TransactionDetails,
+        after: &'a TransactionDetails,
+    },
+    Delete(&'a TransactionDetails),
+}
+
+/// The accounts a write changes, as it leaves them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Posting {
+    /// The transaction's account; a deleted one's, that which held it.
+    pub account: Account,
+    /// The account the transaction left, when an edit moved it to another.
+    pub left: Option<Account>,
+}
+
+impl<'a> LedgerWrite<'a> {
+    fn before(self) -> Option<&'a TransactionDetails> {
+        match self {
+            Self::Record(_) => None,
+            Self::Edit { before, .. } | Self::Delete(before) => Some(before),
+        }
+    }
+
+    fn after(self) -> Option<&'a TransactionDetails> {
+        match self {
+            Self::Record(after) | Self::Edit { after, .. } => Some(after),
+            Self::Delete(_) => None,
+        }
+    }
+
+    /// The transaction's account, as `Posting::account` means it.
+    fn account(self) -> AccountId {
+        match self {
+            Self::Record(details) | Self::Delete(details) => details.account,
+            Self::Edit { after, .. } => after.account,
+        }
+    }
+
+    /// The account an edit takes the transaction out of.
+    fn left(self) -> Option<AccountId> {
+        self.before()
+            .map(|before| before.account)
+            .filter(|before| *before != self.account())
+    }
+
+    /// Every account the write changes, which the store locks before it decides: one, or two when
+    /// an edit moves the transaction.
+    pub fn accounts(self) -> impl Iterator<Item = AccountId> {
+        std::iter::once(self.account()).chain(self.left())
+    }
+
+    /// What the write adds to the balance of `account`, below 0 when it takes from it.
+    fn net(self, account: AccountId) -> Decimal {
+        let moved = |details: Option<&TransactionDetails>| {
+            details
+                .filter(|details| details.account == account)
+                .map_or(Decimal::ZERO, signed)
+        };
+        moved(self.after()) - moved(self.before())
+    }
+}
+
+/// What a transaction adds to its account: its amount, or less than 0 for an expense.
+fn signed(details: &TransactionDetails) -> Decimal {
+    match details.kind() {
+        TransactionKind::Income => details.amount.amount(),
+        TransactionKind::Expense => -details.amount.amount(),
+    }
+}
+
+/// The accounts after `write` at `at`, decided on `locked`, the active accounts of the person among
+/// those the write names: one that is missing is another person's, archived or none. Each balance
+/// moves by the whole of what the write does to it, so an edit is refused only by where it ends. An
+/// account without an opening balance has had no transaction, so what it holds is the opening one.
+pub fn decide(
+    write: LedgerWrite<'_>,
+    locked: &[Account],
+    at: OffsetDateTime,
+) -> Result<Posting, CapitalError> {
+    let posted = |id: AccountId| {
+        let account = locked.iter().find(|account| account.id == id);
+        let account = account.ok_or(CapitalError::AccountNotFound)?;
+        account.clone().posted(write.net(id), at)
+    };
+    Ok(Posting {
+        account: posted(write.account())?,
+        left: write.left().map(posted).transpose()?,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeMap;
+
+    use barras_kernel::{AppError, Currency};
+    use time::Duration;
+
+    use super::*;
+    use crate::domain::account::NewAccount;
+    use crate::domain::account_kind::AccountKind;
+    use crate::domain::amount::Amount;
+    use crate::domain::balance::{Balance, EnteredBalance};
+    use crate::domain::category_choice::{CategoryChoice, DefaultCategory};
+    use crate::domain::name::Name;
+    use crate::domain::transaction_kind::TransactionKind::{Expense, Income};
+
+    const AT: OffsetDateTime = OffsetDateTime::UNIX_EPOCH;
+    const MOST: &str = "999999999999999999.99";
+    const LEAST: &str = "-999999999999999999.99";
+
+    fn balance(text: &str) -> Balance {
+        Balance::new(text.parse().unwrap()).unwrap()
+    }
+
+    fn account(opening: Option<&str>, now: &str) -> Account {
+        let opened = NewAccount {
+            id: AccountId::generate(),
+            name: Name::parse("Billetera").unwrap(),
+            kind: AccountKind::Cash,
+            institution: None,
+            currency: Currency::COP,
+            balance: EnteredBalance::new(Decimal::ZERO).unwrap(),
+        }
+        .open(AT);
+        Account {
+            balance: balance(now),
+            opening_balance: opening.map(balance),
+            ..opened
+        }
+    }
+
+    fn details(account: &Account, kind: TransactionKind, amount: &str) -> TransactionDetails {
+        TransactionDetails {
+            account: account.id,
+            amount: Amount::new(amount.parse().unwrap()).unwrap(),
+            category: CategoryChoice::Default(DefaultCategory::read(kind, "other").unwrap()),
+            occurred_at: AT,
+            note: None,
+        }
+    }
+
+    fn held(account: &Account) -> (Option<Balance>, Balance) {
+        (account.opening_balance, account.balance)
+    }
+
+    #[track_caller]
+    fn assert_refused(write: LedgerWrite<'_>, locked: &[Account], code: &str) {
+        assert_eq!(decide(write, locked, AT).unwrap_err().code(), code);
+    }
+
+    #[test]
+    fn the_first_transaction_stores_the_opening_balance_and_moves_the_balance() {
+        for (kind, after) in [(Income, "12.5"), (Expense, "7.5")] {
+            let before = account(None, "10");
+            let later = AT + Duration::HOUR;
+            let new = details(&before, kind, "2.5");
+            let posting = decide(
+                LedgerWrite::Record(&new),
+                std::slice::from_ref(&before),
+                later,
+            )
+            .unwrap();
+            let expected = Account {
+                balance: balance(after),
+                opening_balance: Some(balance("10")),
+                updated_at: later,
+                ..before
+            };
+            assert_eq!((posting.account, posting.left), (expected, None));
+        }
+    }
+
+    #[test]
+    fn a_later_transaction_keeps_the_opening_balance_and_may_pass_below_0() {
+        let before = account(Some("10"), "4");
+        let new = details(&before, Expense, "4.01");
+        let posting = decide(LedgerWrite::Record(&new), &[before], AT).unwrap();
+        assert_eq!(
+            held(&posting.account),
+            (Some(balance("10")), balance("-0.01"))
+        );
+    }
+
+    #[test]
+    fn an_edit_within_an_account_moves_it_by_the_difference() {
+        // Opened with 10, and an expense of 4 left it at 6.
+        let before = account(Some("10"), "6");
+        let old = details(&before, Expense, "4");
+        for (kind, amount, after) in [
+            (Expense, "4", "6"),
+            (Expense, "1", "9"),
+            (Income, "4", "14"),
+        ] {
+            let new = details(&before, kind, amount);
+            let edit = LedgerWrite::Edit {
+                before: &old,
+                after: &new,
+            };
+            let posting = decide(edit, std::slice::from_ref(&before), AT).unwrap();
+            assert_eq!(
+                held(&posting.account),
+                (Some(balance("10")), balance(after))
+            );
+            assert_eq!(posting.left, None);
+        }
+    }
+
+    #[test]
+    fn an_edit_that_moves_it_undoes_it_in_one_account_and_does_it_in_the_other() {
+        let old_account = account(Some("10"), "6");
+        let new_account = account(None, "100");
+        let old = details(&old_account, Expense, "4");
+        let new = details(&new_account, Income, "1");
+        let edit = LedgerWrite::Edit {
+            before: &old,
+            after: &new,
+        };
+        assert_eq!(
+            edit.accounts().collect::<Vec<_>>(),
+            [new_account.id, old_account.id]
+        );
+        // Whichever order they were locked in.
+        for locked in [
+            [old_account.clone(), new_account.clone()],
+            [new_account.clone(), old_account.clone()],
+        ] {
+            let posting = decide(edit, &locked, AT).unwrap();
+            assert_eq!(posting.account.id, new_account.id);
+            assert_eq!(
+                held(&posting.account),
+                (Some(balance("100")), balance("101"))
+            );
+            let left = posting.left.unwrap();
+            assert_eq!(left.id, old_account.id);
+            assert_eq!(held(&left), (Some(balance("10")), balance("10")));
+        }
+    }
+
+    #[test]
+    fn a_deletion_undoes_the_transaction_and_keeps_the_opening_balance() {
+        let before = account(Some("10"), "6");
+        let old = details(&before, Expense, "4");
+        let posting = decide(LedgerWrite::Delete(&old), &[before], AT).unwrap();
+        assert_eq!(held(&posting.account), (Some(balance("10")), balance("10")));
+        assert_eq!(posting.left, None);
+    }
+
+    #[test]
+    fn an_account_that_was_not_locked_is_not_found_whichever_it_is() {
+        let [one, two] = ["1", "2"].map(|now| account(Some("0"), now));
+        let (old, new) = (details(&one, Income, "1"), details(&two, Income, "1"));
+        let edit = LedgerWrite::Edit {
+            before: &old,
+            after: &new,
+        };
+        let not_found = CapitalError::ACCOUNT_NOT_FOUND;
+        assert_refused(
+            LedgerWrite::Record(&new),
+            std::slice::from_ref(&one),
+            not_found,
+        );
+        assert_refused(
+            LedgerWrite::Delete(&old),
+            std::slice::from_ref(&two),
+            not_found,
+        );
+        assert_refused(edit, &[one], not_found);
+        assert_refused(edit, &[two], not_found);
+    }
+
+    #[test]
+    fn a_balance_reaches_its_bounds_and_never_passes_them() {
+        for (kind, bound, inside) in [
+            (Income, MOST, "999999999999999999.98"),
+            (Expense, LEAST, "-999999999999999999.98"),
+        ] {
+            let at_the_bound = account(Some("0"), bound);
+            let near = account(Some("0"), inside);
+            let cent = details(&near, kind, "0.01");
+            let posting = decide(LedgerWrite::Record(&cent), &[near], AT).unwrap();
+            assert_eq!(posting.account.balance, balance(bound));
+            let cent = details(&at_the_bound, kind, "0.01");
+            assert_refused(
+                LedgerWrite::Record(&cent),
+                &[at_the_bound],
+                CapitalError::BALANCE_OUT_OF_RANGE,
+            );
+        }
+    }
+
+    #[test]
+    fn an_edit_is_judged_by_where_it_ends_not_by_what_undoing_first_would_pass() {
+        // Undoing the expense alone would take the balance past the bound.
+        let full = account(Some("0"), MOST);
+        let old = details(&full, Expense, "5");
+        let new = details(&full, Expense, "6");
+        let edit = LedgerWrite::Edit {
+            before: &old,
+            after: &new,
+        };
+        let posting = decide(edit, std::slice::from_ref(&full), AT).unwrap();
+        assert_eq!(posting.account.balance, balance("999999999999999998.99"));
+        assert_refused(
+            LedgerWrite::Delete(&old),
+            &[full],
+            CapitalError::BALANCE_OUT_OF_RANGE,
+        );
+    }
+
+    /// Numbers that look random and are the same on every run (SplitMix64), so that a failure
+    /// comes back under its seed.
+    struct Numbers(u64);
+
+    impl Numbers {
+        fn below(&mut self, limit: u64) -> u64 {
+            self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
+            let mut mixed = self.0;
+            mixed = (mixed ^ (mixed >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+            mixed = (mixed ^ (mixed >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+            (mixed ^ (mixed >> 31)) % limit
+        }
+    }
+
+    /// The accounts and the transactions a run of writes has left, kept by the decision.
+    struct Book {
+        accounts: Vec<Account>,
+        /// What each account opened with, set apart from the decision's own figure.
+        openings: BTreeMap<AccountId, Decimal>,
+        transactions: Vec<TransactionDetails>,
+    }
+
+    impl Book {
+        fn new(numbers: &mut Numbers) -> Self {
+            // The last two are a few units from a bound, so that some writes are refused.
+            let near = ["999999999999999000", "-999999999999999000"].map(str::to_owned);
+            let small =
+                (0..3).map(|_| Decimal::new(numbers.below(1_000_000) as i64, 2).to_string());
+            let holdings: Vec<String> = small.chain(near).collect();
+            let currencies = [Currency::COP, Currency::USD, Currency::EUR];
+            let accounts: Vec<Account> = holdings
+                .iter()
+                .zip(currencies.into_iter().cycle())
+                .map(|(held, currency)| Account {
+                    currency,
+                    ..account(None, held)
+                })
+                .collect();
+            Self {
+                openings: accounts
+                    .iter()
+                    .map(|account| (account.id, account.balance.amount()))
+                    .collect(),
+                accounts,
+                transactions: Vec::new(),
+            }
+        }
+
+        fn random(&self, numbers: &mut Numbers) -> TransactionDetails {
+            let account = &self.accounts[numbers.below(5) as usize];
+            let kind = [Income, Expense][numbers.below(2) as usize];
+            let amount = Decimal::new(1 + numbers.below(50_000) as i64, 2);
+            details(account, kind, &amount.to_string())
+        }
+
+        /// Decides `write` on every account, and keeps what it leaves; whether it was taken.
+        fn take(&mut self, write: LedgerWrite<'_>) -> bool {
+            match decide(write, &self.accounts, AT) {
+                Ok(posting) => {
+                    for changed in std::iter::once(posting.account).chain(posting.left) {
+                        let kept = self.accounts.iter_mut().find(|kept| kept.id == changed.id);
+                        *kept.unwrap() = changed;
+                    }
+                    true
+                }
+                Err(error) => {
+                    assert_eq!(error.code(), CapitalError::BALANCE_OUT_OF_RANGE);
+                    false
+                }
+            }
+        }
+
+        /// One random write: whether it was taken.
+        fn step(&mut self, numbers: &mut Numbers) -> bool {
+            let new = self.random(numbers);
+            let held = self.transactions.len() as u64;
+            match numbers.below(4) {
+                1 | 2 if held > 0 => {
+                    let index = numbers.below(held) as usize;
+                    let old = self.transactions[index].clone();
+                    let taken = self.take(LedgerWrite::Edit {
+                        before: &old,
+                        after: &new,
+                    });
+                    if taken {
+                        self.transactions[index] = new;
+                    }
+                    taken
+                }
+                3 if held > 0 => {
+                    let index = numbers.below(held) as usize;
+                    let old = self.transactions[index].clone();
+                    let taken = self.take(LedgerWrite::Delete(&old));
+                    if taken {
+                        self.transactions.remove(index);
+                    }
+                    taken
+                }
+                _ => {
+                    let taken = self.take(LedgerWrite::Record(&new));
+                    if taken {
+                        self.transactions.push(new);
+                    }
+                    taken
+                }
+            }
+        }
+
+        #[track_caller]
+        fn assert_adds_up(&self, seed: u64) {
+            for account in &self.accounts {
+                let mut expected = self.openings[&account.id];
+                for transaction in &self.transactions {
+                    if transaction.account == account.id {
+                        match transaction.kind() {
+                            Income => expected += transaction.amount.amount(),
+                            Expense => expected -= transaction.amount.amount(),
+                        }
+                    }
+                }
+                assert_eq!(account.balance.amount(), expected, "seed {seed}");
+                if let Some(opening) = account.opening_balance {
+                    assert_eq!(opening.amount(), self.openings[&account.id], "seed {seed}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn after_any_writes_each_balance_is_its_opening_one_and_its_transactions() {
+        let mut refused = 0;
+        for seed in 0..50 {
+            let mut numbers = Numbers(seed);
+            let mut book = Book::new(&mut numbers);
+            for _ in 0..200 {
+                if !book.step(&mut numbers) {
+                    refused += 1;
+                }
+                book.assert_adds_up(seed);
+            }
+            let open = |account: &Account| account.opening_balance.is_some();
+            assert!(book.accounts.iter().all(open), "seed {seed}");
+        }
+        assert!(refused > 0, "no write met a bound");
+    }
+}

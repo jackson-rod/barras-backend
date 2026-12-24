@@ -1,18 +1,23 @@
 //! The capital module's persistence: a person's accounts, in `barras.accounts`, their investments
-//! with each one's movements, in `barras.investments` and `barras.investment_movements`, and
-//! everyone's capital at the end of each day, in `barras.capital_snapshots`, behind the ports the
+//! with each one's movements, in `barras.investments` and `barras.investment_movements`, the
+//! categories they made, in `barras.categories`, their income and expenses, in
+//! `barras.transactions`, and everyone's capital at the end of each day, in `barras.capital_snapshots`, behind the ports the
 //! module declares for them. It takes the primary pool: a person lists what they have right after
 //! changing it, and a replica's lag would show the old figures; and the locks that hold a person
-//! to a limit must be taken where the inserts land (BAR-23 plan S4). Home alone, which puts all of
-//! them together, takes the read pool (BAR-26 plan S2).
+//! to a limit must be taken where the inserts land (BAR-23 plan S4). Home, which puts all of
+//! them together, and the sums of a month, over `barras.transactions`, take the read pool (BAR-26
+//! plan S2; BAR-44 plan R8).
 //!
 //! Every failure answers `CapitalError::Unavailable`, whose cause is a sentence of a fixed set
 //! ([`StoreError`]): never sqlx's text, a value read or a value bound.
 
 mod account_repository;
+mod cash_flow_repository;
+mod category_repository;
 mod dashboard_repository;
 mod investment_repository;
 mod snapshot_repository;
+mod transaction_repository;
 
 use std::fmt;
 
@@ -21,9 +26,12 @@ use barras_capital::domain::errors::CapitalError;
 use crate::DatabaseUnavailable;
 
 pub use account_repository::CapitalAccountRepository;
+pub use cash_flow_repository::CapitalCashFlowRepository;
+pub use category_repository::CapitalCategoryRepository;
 pub use dashboard_repository::CapitalDashboardRepository;
 pub use investment_repository::CapitalInvestmentRepository;
 pub use snapshot_repository::CapitalSnapshotRepository;
+pub use transaction_repository::CapitalTransactionRepository;
 
 /// Why a capital table could not answer: the cause of `CapitalError::Unavailable`.
 #[derive(Debug)]

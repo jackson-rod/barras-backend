@@ -18,7 +18,10 @@ struct ForeignKey {
     referenced: String,
     on_delete: String,
     columns: Vec<String>,
-    /// Whether an index of its table, without a predicate, starts with one of its columns.
+    /// Whether an index of its table starts with the column that names the referenced row's `id`,
+    /// so that the cascade of one row reads that row's alone. One led by `user_id` beside an
+    /// `account_id` would read all the person has for each of their accounts. Its predicate, if it
+    /// has one, is that this column is not null, which the cascade's `=` implies.
     indexed: bool,
 }
 
@@ -58,9 +61,22 @@ const FOREIGN_KEYS: &str = "
            EXISTS (
                SELECT 1 FROM pg_index i
                WHERE i.indrelid = c.conrelid
-                 AND i.indpred IS NULL
                  AND i.indisvalid
-                 AND i.indkey[0] = ANY (c.conkey)
+                 AND i.indkey[0] = (
+                     SELECT k.own
+                     FROM unnest(c.conkey, c.confkey) AS k (own, referenced)
+                     JOIN pg_attribute r ON r.attrelid = c.confrelid AND r.attnum = k.referenced
+                     ORDER BY r.attname = 'id' DESC
+                     LIMIT 1
+                 )
+                 AND (
+                     i.indpred IS NULL
+                     OR pg_get_expr(i.indpred, i.indrelid) = (
+                         SELECT format('(%I IS NOT NULL)', a.attname)
+                         FROM pg_attribute a
+                         WHERE a.attrelid = i.indrelid AND a.attnum = i.indkey[0]
+                     )
+                 )
            ) AS indexed
     FROM pg_constraint c
     WHERE c.contype = 'f'
@@ -110,6 +126,8 @@ async fn every_foreign_key_into_a_persons_rows_cascades_and_has_its_index() {
         "barras.investments",
         "barras.investment_movements",
         "barras.capital_snapshots",
+        "barras.categories",
+        "barras.transactions",
         "barras.notification_preferences",
         "barras.device_tokens",
         "barras.favorites",
@@ -135,7 +153,7 @@ async fn every_foreign_key_into_a_persons_rows_cascades_and_has_its_index() {
         }
         if !key.indexed {
             problems.push(format!(
-                "{} has no index without a predicate that starts with one of its columns",
+                "{} has no index, of all its rows, led by the column of the referenced id",
                 key.describe()
             ));
         }

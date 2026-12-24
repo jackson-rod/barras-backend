@@ -31,7 +31,8 @@ impl RecordMovement {
     pub async fn execute(&self, input: RecordMovementInput) -> Result<Recorded, CapitalError> {
         // Read once: the time the date is judged by is the time the investment changes at.
         let now = self.clock.now();
-        let occurred_at = movement_date::recorded_at(input.movement.occurred_at(), now)?;
+        let occurred_at = movement_date::recorded_at(input.movement.occurred_at(), now)
+            .map_err(|_| CapitalError::MovementDateNotValid)?;
         let movement = input.movement.record(MovementId::generate(), occurred_at);
         self.investments
             .record(input.user, input.investment, movement, now)

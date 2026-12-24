@@ -3,18 +3,24 @@
 //! breaks a rule names every field it breaks at once, each of the module's codes answers its
 //! status, each operation lists its codes, and a path's id is logged and counted under its
 //! template alone. The routes of investments and of their movements are in `investments` and
-//! `movements`, and Home's is in `dashboard`, on the same fixture.
+//! `movements`, those of categories in `categories`, those of income and expenses in
+//! `transactions`, that of a month in `months`, and Home's is in `dashboard`, on the same fixture.
 
+mod categories;
 mod dashboard;
 mod investments;
+mod months;
 mod movement_fields;
 mod movements;
+mod transactions;
 
 use std::sync::Arc;
 
+use barras_capital::domain::account::AccountId;
+use barras_capital::domain::balance::Balance;
 use barras_capital::domain::limits::ACCOUNT_LIMIT;
 use barras_capital::testing::Fakes;
-use barras_kernel::{Clock, Entitlements, FixedTokens, Principal, Role, SessionId, UserId};
+use barras_kernel::{Clock, Entitlements, FixedTokens, Plan, Principal, Role, SessionId, UserId};
 use serde_json::{Value, json};
 use time::macros::datetime;
 use time::{Duration, OffsetDateTime};
@@ -23,7 +29,9 @@ use utoipa::openapi::path::HttpMethod;
 
 use super::support::{assert_error, fixture_metrics, send_logged_json};
 use crate::testing::{TestClient, TestRequest, TestResponse};
-use crate::{CapitalUseCases, HttpApp, Metrics, capital_routes, metadata_problems};
+use crate::{
+    CapitalUseCases, HttpApp, Metrics, TransactionUseCases, capital_routes, metadata_problems,
+};
 
 /// The token of the fixture's person.
 const TOKEN: &str = "token-of-the-fixture";
@@ -31,7 +39,10 @@ const TOKEN: &str = "token-of-the-fixture";
 /// The token of another person, whose accounts the fixture's person never reaches.
 const OTHER_TOKEN: &str = "token-of-another-person";
 
-/// The sessions the two tokens name.
+/// The token of the fixture's person on Pro.
+const PRO_TOKEN: &str = "token-of-the-fixture-on-pro";
+
+/// The sessions the tokens name.
 const SESSION: &str = "0193a5b8-7c2e-7d4f-8a1b-000000000001";
 const OTHER_SESSION: &str = "0193a5b8-7c2e-7d4f-8a1b-000000000002";
 
@@ -70,6 +81,13 @@ impl Fixture {
         };
         let tokens = FixedTokens::new()
             .with(TOKEN, principal(user, SESSION))
+            .with(
+                PRO_TOKEN,
+                Principal {
+                    entitlements: Entitlements::new(Plan::Pro, None),
+                    ..principal(user, SESSION)
+                },
+            )
             .with(OTHER_TOKEN, principal(UserId::generate(), OTHER_SESSION));
         let clock: Arc<dyn Clock> = fakes.clock.clone();
         let metrics = fixture_metrics();
@@ -121,12 +139,23 @@ impl Fixture {
             .await
     }
 
+    /// Leaves the account at `now` as its transactions would have, from `opening`.
+    fn hold(&self, id: &str, opening: &str, now: &str) {
+        let id = AccountId::parse(id).unwrap();
+        let opening = Some(balance(opening));
+        self.fakes.accounts.hold(id, opening, balance(now));
+    }
+
     /// Creates the account `body` describes, and answers its id.
     async fn created(&self, body: Value) -> String {
         let response = self.create(body).await;
         assert_eq!(response.status, 201, "{}", response.json());
         response.json()["data"]["id"].as_str().unwrap().to_owned()
     }
+}
+
+fn balance(amount: &str) -> Balance {
+    Balance::new(amount.parse().unwrap()).unwrap()
 }
 
 fn use_cases(fakes: &Fakes) -> CapitalUseCases {
@@ -142,6 +171,17 @@ fn use_cases(fakes: &Fakes) -> CapitalUseCases {
         record_movement: fakes.record_movement(),
         delete_movement: fakes.delete_movement(),
         list_movements: fakes.list_movements(),
+        list_categories: fakes.list_categories(),
+        create_category: fakes.create_category(),
+        rename_category: fakes.rename_category(),
+        archive_category: fakes.archive_category(),
+        transactions: TransactionUseCases {
+            list: fakes.list_transactions(),
+            record: fakes.record_transaction(),
+            edit: fakes.edit_transaction(),
+            delete: fakes.delete_transaction(),
+        },
+        get_month: fakes.get_month(),
         get_dashboard: fakes.get_dashboard(),
     }
 }
@@ -258,6 +298,44 @@ async fn an_update_answers_the_account_with_its_kind_and_currency_kept() {
             "currency": "COP",
             "balance": "0.50"
         })
+    );
+}
+
+#[tokio::test]
+async fn an_update_whose_balance_is_null_or_left_out_leaves_it_below_zero_as_it_was() {
+    let fixture = Fixture::new();
+    let id = fixture.created(bank()).await;
+    fixture.hold(&id, "10", "-25.5");
+    let left_out = json!({ "name": "Nómina", "institution": "nu" });
+    let null = with(left_out.clone(), "balance", Value::Null);
+
+    for body in [null, left_out] {
+        let response = fixture.update(&id, body).await;
+
+        assert_eq!(response.status, 200);
+        assert_eq!(response.json()["data"]["name"], "Nómina");
+        assert_eq!(response.json()["data"]["balance"], "-25.50");
+    }
+}
+
+#[tokio::test]
+async fn a_correction_past_the_bound_of_the_opening_balance_answers_a_conflict() {
+    let fixture = Fixture::new();
+    let id = fixture.created(bank()).await;
+    fixture.hold(&id, "999999999999999999.99", "-1");
+
+    let response = fixture
+        .update(
+            &id,
+            json!({ "name": "Nómina", "institution": "nu", "balance": "0" }),
+        )
+        .await;
+
+    assert_error(&response, 409, "BALANCE_OUT_OF_RANGE");
+    let listed = fixture.list().await.json()["data"]["accounts"][0].take();
+    assert_eq!(
+        [&listed["name"], &listed["balance"]],
+        [&json!("Ahorros"), &json!("-1.00")]
     );
 }
 
@@ -560,6 +638,7 @@ fn every_route_lists_its_codes_and_documents_their_statuses() {
             HttpMethod::Put,
             json!([
                 "ACCOUNT_NOT_FOUND",
+                "BALANCE_OUT_OF_RANGE",
                 "CAPITAL_UNAVAILABLE",
                 "INSTITUTION_NOT_ALLOWED",
                 "PERMISSION_DENIED",
@@ -567,7 +646,7 @@ fn every_route_lists_its_codes_and_documents_their_statuses() {
                 "UNAUTHENTICATED",
                 "VALIDATION_FAILED"
             ]),
-            json!(["200", "401", "403", "404", "422", "503"]),
+            json!(["200", "401", "403", "404", "409", "422", "503"]),
         ),
         (
             "/api/v1/accounts/{id}/archive",
@@ -681,6 +760,57 @@ fn every_route_lists_its_codes_and_documents_their_statuses() {
             json!(["200", "401", "403", "404", "409", "503"]),
         ),
         (
+            "/api/v1/categories",
+            HttpMethod::Get,
+            json!([
+                "CAPITAL_UNAVAILABLE",
+                "PERMISSION_DENIED",
+                "TOKEN_EXPIRED",
+                "UNAUTHENTICATED"
+            ]),
+            json!(["200", "401", "403", "503"]),
+        ),
+        (
+            "/api/v1/categories",
+            HttpMethod::Post,
+            json!([
+                "CAPITAL_UNAVAILABLE",
+                "CATEGORY_LIMIT_REACHED",
+                "CATEGORY_NAME_TAKEN",
+                "PERMISSION_DENIED",
+                "TOKEN_EXPIRED",
+                "UNAUTHENTICATED",
+                "VALIDATION_FAILED"
+            ]),
+            json!(["201", "401", "403", "409", "422", "503"]),
+        ),
+        (
+            "/api/v1/categories/{id}",
+            HttpMethod::Put,
+            json!([
+                "CAPITAL_UNAVAILABLE",
+                "CATEGORY_NAME_TAKEN",
+                "CATEGORY_NOT_FOUND",
+                "PERMISSION_DENIED",
+                "TOKEN_EXPIRED",
+                "UNAUTHENTICATED",
+                "VALIDATION_FAILED"
+            ]),
+            json!(["200", "401", "403", "404", "409", "422", "503"]),
+        ),
+        (
+            "/api/v1/categories/{id}/archive",
+            HttpMethod::Post,
+            json!([
+                "CAPITAL_UNAVAILABLE",
+                "CATEGORY_NOT_FOUND",
+                "PERMISSION_DENIED",
+                "TOKEN_EXPIRED",
+                "UNAUTHENTICATED"
+            ]),
+            json!(["200", "401", "403", "404", "503"]),
+        ),
+        (
             "/api/v1/dashboard",
             HttpMethod::Get,
             json!([
@@ -711,6 +841,8 @@ fn each_id_of_a_path_is_documented_as_a_uuid() {
     for (path, method, ids) in [
         ("/api/v1/accounts/{id}", "put", &["id"][..]),
         ("/api/v1/accounts/{id}/archive", "post", &["id"]),
+        ("/api/v1/categories/{id}", "put", &["id"]),
+        ("/api/v1/categories/{id}/archive", "post", &["id"]),
         ("/api/v1/investments/{id}", "put", &["id"]),
         ("/api/v1/investments/{id}/archive", "post", &["id"]),
         ("/api/v1/investments/{id}/movements", "get", &["id"]),
@@ -760,5 +892,5 @@ fn a_route_that_changes_nothing_needs_the_permission_to_read_and_any_other_to_wr
             operations += 1;
         }
     }
-    assert_eq!(operations, 12);
+    assert_eq!(operations, 21);
 }

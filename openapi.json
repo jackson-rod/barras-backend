@@ -63,8 +63,8 @@
         "description": "One of the signed-in person's accounts.",
         "properties": {
           "balance": {
-            "description": "The money it holds, 0 or more, as a decimal string with two places.",
-            "pattern": "^[0-9]{1,18}\\.[0-9]{2}$",
+            "description": "The money it holds, as a decimal string with two places; below zero when it owes money.",
+            "pattern": "^-?[0-9]{1,18}\\.[0-9]{2}$",
             "type": "string"
           },
           "currency": {
@@ -126,9 +126,12 @@
         "description": "An account's new name, institution and balance. Its kind and its currency never change.",
         "properties": {
           "balance": {
-            "description": "0 or more, as a decimal string with at most two places.",
+            "description": "What the person counts in it now, 0 or more, as a decimal string with at most two places.\n`null` or left out leaves the balance as it is, so that a change of the name never undoes\nwhat was recorded since the account was read.",
             "pattern": "^[0-9]{1,18}(\\.[0-9]{1,2})?$",
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "institution": {
             "description": "A code of `institutions` in `GET /api/v1/options`: required for every kind but cash,\nand `null` or left out for cash.",
@@ -145,8 +148,7 @@
           }
         },
         "required": [
-          "name",
-          "balance"
+          "name"
         ],
         "type": "object"
       },
@@ -166,67 +168,51 @@
         "type": "object"
       },
       "Activity": {
-        "description": "A movement of the person's latest activity, and the investment it belongs to.",
-        "properties": {
-          "amount": {
-            "description": "The money moved, 0 or more, as a decimal string with two places: of a `buy` or a `sell`,\nthe quantity at its unit price. `null` when that is 10^18 or more.",
-            "pattern": "^[0-9]{1,18}\\.[0-9]{2}$",
-            "type": [
-              "string",
-              "null"
+        "description": "One of the latest things the person did with their money, told apart by `item`: a `movement` of\nan investment, or a `transaction`, an income or an expense.",
+        "oneOf": [
+          {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/MovementActivity"
+              },
+              {
+                "properties": {
+                  "item": {
+                    "enum": [
+                      "movement"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "item"
+                ],
+                "type": "object"
+              }
             ]
           },
-          "class": {
-            "description": "The class of the investment: `crypto`, `stocks` or `bank`.",
-            "type": "string"
-          },
-          "currency": {
-            "description": "The currency of the investment, and so of `amount`.",
-            "pattern": "^[A-Z]{3}$",
-            "type": "string"
-          },
-          "id": {
-            "description": "The id of the movement.",
-            "format": "uuid",
-            "type": "string"
-          },
-          "investmentId": {
-            "description": "The id of its investment, which may be archived.",
-            "format": "uuid",
-            "type": "string"
-          },
-          "kind": {
-            "description": "`buy`, `sell`, `dividend`, `deposit`, `withdrawal` or `interest`.",
-            "type": "string"
-          },
-          "name": {
-            "description": "The name of the investment.",
-            "type": "string"
-          },
-          "occurredAt": {
-            "description": "When it happened, in UTC, to the millisecond.",
-            "format": "date-time",
-            "type": "string"
-          },
-          "quantity": {
-            "description": "How much was bought or sold, above zero. `null` for any other kind.",
-            "pattern": "^[0-9]{1,18}(\\.[0-9]{1,18})?$",
-            "type": [
-              "string",
-              "null"
+          {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TransactionActivity"
+              },
+              {
+                "properties": {
+                  "item": {
+                    "enum": [
+                      "transaction"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "item"
+                ],
+                "type": "object"
+              }
             ]
           }
-        },
-        "required": [
-          "id",
-          "investmentId",
-          "name",
-          "class",
-          "kind",
-          "occurredAt",
-          "currency"
-        ],
-        "type": "object"
+        ]
       },
       "AssertionResponse": {
         "description": "The W3C's `AuthenticatorAssertionResponseJSON`. Its `userHandle`, optional there, is required\nhere: sign-in finds the passkey by its credential and checks it against the user it names.",
@@ -387,8 +373,8 @@
             "type": "array"
           },
           "total": {
-            "description": "All that is held, 0 or more, as a decimal string with two places.",
-            "pattern": "^[0-9]{1,26}\\.[0-9]{2}$",
+            "description": "All that is held, as a decimal string with two places; below zero when the accounts owe\nmore than the rest is worth.",
+            "pattern": "^-?[0-9]{1,26}\\.[0-9]{2}$",
             "type": "string"
           }
         },
@@ -398,6 +384,89 @@
           "change",
           "classes",
           "holdings"
+        ],
+        "type": "object"
+      },
+      "Categories": {
+        "description": "Every category an income or an expense of the signed-in person may name.",
+        "properties": {
+          "defaults": {
+            "$ref": "#/components/schemas/DefaultCategories"
+          },
+          "own": {
+            "description": "The person's own, of both kinds, oldest first, the archived ones included.",
+            "items": {
+              "$ref": "#/components/schemas/Category"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "defaults",
+          "own"
+        ],
+        "type": "object"
+      },
+      "Category": {
+        "description": "A category the signed-in person made.",
+        "properties": {
+          "archived": {
+            "description": "Whether the person archived it: it is there to show what names it, and takes nothing new.",
+            "type": "boolean"
+          },
+          "id": {
+            "description": "The id by which a transaction names the category, and by which it is renamed and archived.",
+            "format": "uuid",
+            "type": "string"
+          },
+          "kind": {
+            "description": "`income` or `expense`. It never changes.",
+            "type": "string"
+          },
+          "name": {
+            "description": "The name the person gave it.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "name",
+          "archived"
+        ],
+        "type": "object"
+      },
+      "CategoryExpense": {
+        "description": "What was spent on one category.",
+        "properties": {
+          "amount": {
+            "pattern": "^[0-9]{1,26}\\.[0-9]{2}$",
+            "type": "string"
+          },
+          "category": {
+            "$ref": "#/components/schemas/TransactionCategory",
+            "description": "One the person made is named by its `id`: `GET /api/v1/categories` holds its name, archived\nsince or not."
+          }
+        },
+        "required": [
+          "category",
+          "amount"
+        ],
+        "type": "object"
+      },
+      "CategoryUpdate": {
+        "additionalProperties": false,
+        "description": "A category's new name. Its kind never changes.",
+        "properties": {
+          "name": {
+            "description": "1 to 64 characters, counted once the white space at both ends is trimmed.",
+            "maxLength": 64,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
         ],
         "type": "object"
       },
@@ -510,8 +579,8 @@
             "type": "string"
           },
           "value": {
-            "description": "What is held of it, 0 or more, as a decimal string with two places.",
-            "pattern": "^[0-9]{1,26}\\.[0-9]{2}$",
+            "description": "What is held of it, as a decimal string with two places. That of `bank` is below zero when\nthe accounts owe more than the rest of it is worth.",
+            "pattern": "^-?[0-9]{1,26}\\.[0-9]{2}$",
             "type": "string"
           }
         },
@@ -626,7 +695,7 @@
         "description": "Everything Home shows of the signed-in person's capital, in every currency at once: the app\nshows the figures of the display currency, or those of COP when that one has none, and does no\narithmetic with money.",
         "properties": {
           "activity": {
-            "description": "The 10 latest movements, newest first, without the price updates. Those of an archived\ninvestment count.",
+            "description": "The 10 latest movements and transactions together, newest first, without the price updates.\nThose of an archived investment or account count.",
             "items": {
               "$ref": "#/components/schemas/Activity"
             },
@@ -690,6 +759,30 @@
           "holdings",
           "activity",
           "sources"
+        ],
+        "type": "object"
+      },
+      "DefaultCategories": {
+        "description": "The codes of the categories everyone has. The app holds their words and their icons, and hides\na code it has no words for.",
+        "properties": {
+          "expense": {
+            "description": "Those of an expense, in the order to show them. `other` is a code of both kinds.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "income": {
+            "description": "Those of an income, in the order to show them.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "income",
+          "expense"
         ],
         "type": "object"
       },
@@ -992,8 +1085,8 @@
             ]
           },
           "value": {
-            "description": "An account's balance or an investment's value, 0 or more, as a decimal string with two\nplaces.",
-            "pattern": "^[0-9]{1,18}\\.[0-9]{2}$",
+            "description": "An account's balance, which may be below zero, or an investment's value, 0 or more, as a\ndecimal string with two places.",
+            "pattern": "^-?[0-9]{1,18}\\.[0-9]{2}$",
             "type": "string"
           },
           "valuedBy": {
@@ -1021,8 +1114,8 @@
             "type": "string"
           },
           "value": {
-            "description": "Its value, 0 or more, as a decimal string with two places. `null` when its own currency\nhas no rate today.",
-            "pattern": "^[0-9]{1,26}\\.[0-9]{2}$",
+            "description": "Its value, as a decimal string with two places; that of an account may be below zero.\n`null` when its own currency has no rate today.",
+            "pattern": "^-?[0-9]{1,26}\\.[0-9]{2}$",
             "type": [
               "string",
               "null"
@@ -1786,6 +1879,83 @@
         ],
         "type": "object"
       },
+      "MonthFigures": {
+        "description": "The figures of a month in one currency, which add up to the cent.",
+        "properties": {
+          "byCategory": {
+            "description": "The expenses of each category that has any, the largest first.",
+            "items": {
+              "$ref": "#/components/schemas/CategoryExpense"
+            },
+            "type": "array"
+          },
+          "currency": {
+            "pattern": "^[A-Z]{3}$",
+            "type": "string"
+          },
+          "expenses": {
+            "description": "What went out: the sum of `byCategory`.",
+            "pattern": "^[0-9]{1,26}\\.[0-9]{2}$",
+            "type": "string"
+          },
+          "income": {
+            "description": "What came in, as a decimal string with two places.",
+            "pattern": "^[0-9]{1,26}\\.[0-9]{2}$",
+            "type": "string"
+          },
+          "left": {
+            "description": "The income less the expenses; below zero when more went out than came in.",
+            "pattern": "^-?[0-9]{1,26}\\.[0-9]{2}$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "currency",
+          "income",
+          "expenses",
+          "left",
+          "byCategory"
+        ],
+        "type": "object"
+      },
+      "MonthSummary": {
+        "description": "What the signed-in person earned and spent in a month, in every currency at once: the app shows\nthe figures of the display currency, or those of COP when that one has none, and does no\narithmetic with money.",
+        "properties": {
+          "figures": {
+            "description": "One per offered currency that has a rate today and had one on the day of every transaction\nit counts, COP always first among them. Each amount is converted at the rate of its day.",
+            "items": {
+              "$ref": "#/components/schemas/MonthFigures"
+            },
+            "type": "array"
+          },
+          "month": {
+            "description": "The month asked for, one of the person's time zone.",
+            "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])$",
+            "type": "string"
+          },
+          "sources": {
+            "description": "Whom the rates of the figures are owed to, each once: the screen that shows the figures must\nsay it.",
+            "items": {
+              "$ref": "#/components/schemas/CapitalAttribution"
+            },
+            "type": "array"
+          },
+          "unconverted": {
+            "description": "What came in and went out in a currency that had no rate on its day, which `figures` does\nnot count: one per currency, in that currency.",
+            "items": {
+              "$ref": "#/components/schemas/MonthFigures"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "month",
+          "figures",
+          "unconverted",
+          "sources"
+        ],
+        "type": "object"
+      },
       "MonthlyValue": {
         "description": "The value of an official figure in a month.",
         "properties": {
@@ -1854,6 +2024,69 @@
           "id",
           "kind",
           "occurredAt"
+        ],
+        "type": "object"
+      },
+      "MovementActivity": {
+        "description": "A movement of the person's latest activity, and the investment it belongs to.",
+        "properties": {
+          "amount": {
+            "description": "The money moved, 0 or more, as a decimal string with two places: of a `buy` or a `sell`,\nthe quantity at its unit price. `null` when that is 10^18 or more.",
+            "pattern": "^[0-9]{1,18}\\.[0-9]{2}$",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "class": {
+            "description": "The class of the investment: `crypto`, `stocks` or `bank`.",
+            "type": "string"
+          },
+          "currency": {
+            "description": "The currency of the investment, and so of `amount`.",
+            "pattern": "^[A-Z]{3}$",
+            "type": "string"
+          },
+          "id": {
+            "description": "The id of the movement.",
+            "format": "uuid",
+            "type": "string"
+          },
+          "investmentId": {
+            "description": "The id of its investment, which may be archived.",
+            "format": "uuid",
+            "type": "string"
+          },
+          "kind": {
+            "description": "`buy`, `sell`, `dividend`, `deposit`, `withdrawal` or `interest`.",
+            "type": "string"
+          },
+          "name": {
+            "description": "The name of the investment.",
+            "type": "string"
+          },
+          "occurredAt": {
+            "description": "When it happened, in UTC, to the millisecond.",
+            "format": "date-time",
+            "type": "string"
+          },
+          "quantity": {
+            "description": "How much was bought or sold, above zero. `null` for any other kind.",
+            "pattern": "^[0-9]{1,18}(\\.[0-9]{1,18})?$",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "investmentId",
+          "name",
+          "class",
+          "kind",
+          "occurredAt",
+          "currency"
         ],
         "type": "object"
       },
@@ -1932,6 +2165,27 @@
           "kind",
           "currency",
           "balance"
+        ],
+        "type": "object"
+      },
+      "NewCategory": {
+        "additionalProperties": false,
+        "description": "A new category of the person's own.",
+        "properties": {
+          "kind": {
+            "description": "`income` or `expense`. It never changes afterwards.",
+            "type": "string"
+          },
+          "name": {
+            "description": "1 to 64 characters, counted once the white space at both ends is trimmed.",
+            "maxLength": 64,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "name"
         ],
         "type": "object"
       },
@@ -2696,7 +2950,7 @@
             "type": "string"
           },
           "percent": {
-            "description": "The same as a percent of what it was, with two places. `null` when it was nothing, and\nwhen the percent is too large to say.",
+            "description": "The same as a percent of what it was, with two places. `null` when it was nothing or\nbelow zero, and when the percent is too large to say.",
             "pattern": "^-?[0-9]{1,26}\\.[0-9]{2}$",
             "type": [
               "string",
@@ -3122,6 +3376,10 @@
           "onboarding": {
             "$ref": "#/components/schemas/OnboardingProgress"
           },
+          "timeZone": {
+            "description": "The time zone the person's months are counted in, by its IANA name: the last the app sent,\nor `America/Bogota` when it sent none.",
+            "type": "string"
+          },
           "toursSeen": {
             "description": "The codes of `tours` in `GET /api/v1/options` the person has seen.",
             "items": {
@@ -3133,6 +3391,7 @@
         "required": [
           "displayCurrency",
           "homePeriod",
+          "timeZone",
           "toursSeen",
           "notifications",
           "onboarding"
@@ -3214,6 +3473,23 @@
         "required": [
           "token"
         ],
+        "type": "object"
+      },
+      "SettingsTimeZone": {
+        "additionalProperties": false,
+        "description": "The time zone; `null` or left out goes back to `America/Bogota`.",
+        "properties": {
+          "timeZone": {
+            "description": "The phone's, by its IANA name, as `America/Bogota`.",
+            "maxLength": 64,
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9_+/-]+$",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
         "type": "object"
       },
       "SettingsTourSeen": {
@@ -3342,8 +3618,8 @@
             "description": "One of the signed-in person's accounts.",
             "properties": {
               "balance": {
-                "description": "The money it holds, 0 or more, as a decimal string with two places.",
-                "pattern": "^[0-9]{1,18}\\.[0-9]{2}$",
+                "description": "The money it holds, as a decimal string with two places; below zero when it owes money.",
+                "pattern": "^-?[0-9]{1,18}\\.[0-9]{2}$",
                 "type": "string"
               },
               "currency": {
@@ -3523,6 +3799,101 @@
         ],
         "type": "object"
       },
+      "SuccessEnvelope_Categories": {
+        "description": "The body of every successful response. `success` is always true and `code` is always the\nHTTP status of the response.",
+        "properties": {
+          "code": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "data": {
+            "description": "Every category an income or an expense of the signed-in person may name.",
+            "properties": {
+              "defaults": {
+                "$ref": "#/components/schemas/DefaultCategories"
+              },
+              "own": {
+                "description": "The person's own, of both kinds, oldest first, the archived ones included.",
+                "items": {
+                  "$ref": "#/components/schemas/Category"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "defaults",
+              "own"
+            ],
+            "type": "object"
+          },
+          "message": {
+            "type": "string"
+          },
+          "success": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "success",
+          "message",
+          "data",
+          "code"
+        ],
+        "type": "object"
+      },
+      "SuccessEnvelope_Category": {
+        "description": "The body of every successful response. `success` is always true and `code` is always the\nHTTP status of the response.",
+        "properties": {
+          "code": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "data": {
+            "description": "A category the signed-in person made.",
+            "properties": {
+              "archived": {
+                "description": "Whether the person archived it: it is there to show what names it, and takes nothing new.",
+                "type": "boolean"
+              },
+              "id": {
+                "description": "The id by which a transaction names the category, and by which it is renamed and archived.",
+                "format": "uuid",
+                "type": "string"
+              },
+              "kind": {
+                "description": "`income` or `expense`. It never changes.",
+                "type": "string"
+              },
+              "name": {
+                "description": "The name the person gave it.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "kind",
+              "name",
+              "archived"
+            ],
+            "type": "object"
+          },
+          "message": {
+            "type": "string"
+          },
+          "success": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "success",
+          "message",
+          "data",
+          "code"
+        ],
+        "type": "object"
+      },
       "SuccessEnvelope_CeremonyStarted": {
         "description": "The body of every successful response. `success` is always true and `code` is always the\nHTTP status of the response.",
         "properties": {
@@ -3624,7 +3995,7 @@
             "description": "Everything Home shows of the signed-in person's capital, in every currency at once: the app\nshows the figures of the display currency, or those of COP when that one has none, and does no\narithmetic with money.",
             "properties": {
               "activity": {
-                "description": "The 10 latest movements, newest first, without the price updates. Those of an archived\ninvestment count.",
+                "description": "The 10 latest movements and transactions together, newest first, without the price updates.\nThose of an archived investment or account count.",
                 "items": {
                   "$ref": "#/components/schemas/Activity"
                 },
@@ -4491,6 +4862,67 @@
         ],
         "type": "object"
       },
+      "SuccessEnvelope_MonthSummary": {
+        "description": "The body of every successful response. `success` is always true and `code` is always the\nHTTP status of the response.",
+        "properties": {
+          "code": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "data": {
+            "description": "What the signed-in person earned and spent in a month, in every currency at once: the app shows\nthe figures of the display currency, or those of COP when that one has none, and does no\narithmetic with money.",
+            "properties": {
+              "figures": {
+                "description": "One per offered currency that has a rate today and had one on the day of every transaction\nit counts, COP always first among them. Each amount is converted at the rate of its day.",
+                "items": {
+                  "$ref": "#/components/schemas/MonthFigures"
+                },
+                "type": "array"
+              },
+              "month": {
+                "description": "The month asked for, one of the person's time zone.",
+                "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])$",
+                "type": "string"
+              },
+              "sources": {
+                "description": "Whom the rates of the figures are owed to, each once: the screen that shows the figures must\nsay it.",
+                "items": {
+                  "$ref": "#/components/schemas/CapitalAttribution"
+                },
+                "type": "array"
+              },
+              "unconverted": {
+                "description": "What came in and went out in a currency that had no rate on its day, which `figures` does\nnot count: one per currency, in that currency.",
+                "items": {
+                  "$ref": "#/components/schemas/MonthFigures"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "month",
+              "figures",
+              "unconverted",
+              "sources"
+            ],
+            "type": "object"
+          },
+          "message": {
+            "type": "string"
+          },
+          "success": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "success",
+          "message",
+          "data",
+          "code"
+        ],
+        "type": "object"
+      },
       "SuccessEnvelope_MovementRecorded": {
         "description": "The body of every successful response. `success` is always true and `code` is always the\nHTTP status of the response.",
         "properties": {
@@ -5123,6 +5555,10 @@
               "onboarding": {
                 "$ref": "#/components/schemas/OnboardingProgress"
               },
+              "timeZone": {
+                "description": "The time zone the person's months are counted in, by its IANA name: the last the app sent,\nor `America/Bogota` when it sent none.",
+                "type": "string"
+              },
               "toursSeen": {
                 "description": "The codes of `tours` in `GET /api/v1/options` the person has seen.",
                 "items": {
@@ -5134,6 +5570,7 @@
             "required": [
               "displayCurrency",
               "homePeriod",
+              "timeZone",
               "toursSeen",
               "notifications",
               "onboarding"
@@ -5193,6 +5630,96 @@
               "refreshToken",
               "newUser",
               "user"
+            ],
+            "type": "object"
+          },
+          "message": {
+            "type": "string"
+          },
+          "success": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "success",
+          "message",
+          "data",
+          "code"
+        ],
+        "type": "object"
+      },
+      "SuccessEnvelope_TransactionRecorded": {
+        "description": "The body of every successful response. `success` is always true and `code` is always the\nHTTP status of the response.",
+        "properties": {
+          "code": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "data": {
+            "description": "The transaction, as the list now gives it, and each account the request changed.",
+            "properties": {
+              "accounts": {
+                "description": "The transaction's account, with its balance after it; then the one it left, when a change\nmoved it to another.",
+                "items": {
+                  "$ref": "#/components/schemas/Account"
+                },
+                "maxItems": 2,
+                "minItems": 1,
+                "type": "array"
+              },
+              "transaction": {
+                "$ref": "#/components/schemas/Transaction"
+              }
+            },
+            "required": [
+              "transaction",
+              "accounts"
+            ],
+            "type": "object"
+          },
+          "message": {
+            "type": "string"
+          },
+          "success": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "success",
+          "message",
+          "data",
+          "code"
+        ],
+        "type": "object"
+      },
+      "SuccessEnvelope_Transactions": {
+        "description": "The body of every successful response. `success` is always true and `code` is always the\nHTTP status of the response.",
+        "properties": {
+          "code": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "data": {
+            "description": "A page of the person's income and expenses, newest first.",
+            "properties": {
+              "items": {
+                "items": {
+                  "$ref": "#/components/schemas/Transaction"
+                },
+                "type": "array"
+              },
+              "next": {
+                "description": "What `after` takes to read the next page; `null` on the last.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "items"
             ],
             "type": "object"
           },
@@ -5329,6 +5856,223 @@
           "tick"
         ],
         "type": "string"
+      },
+      "Transaction": {
+        "description": "An income or an expense.",
+        "properties": {
+          "accountId": {
+            "description": "The account the money came into or went out of, which may be archived since: `GET\n/api/v1/accounts` no longer holds it, and the transaction can no longer change.",
+            "format": "uuid",
+            "type": "string"
+          },
+          "amount": {
+            "description": "How much, above zero, as a decimal string with two places.",
+            "pattern": "^[0-9]{1,18}\\.[0-9]{2}$",
+            "type": "string"
+          },
+          "category": {
+            "$ref": "#/components/schemas/TransactionCategory",
+            "description": "Its category, which may be archived since."
+          },
+          "currency": {
+            "description": "The currency of the amount, its account's.",
+            "pattern": "^[A-Z]{3}$",
+            "type": "string"
+          },
+          "id": {
+            "description": "The id by which the transaction is changed and deleted.",
+            "format": "uuid",
+            "type": "string"
+          },
+          "kind": {
+            "description": "`income` or `expense`.",
+            "type": "string"
+          },
+          "note": {
+            "description": "What the person wrote about it; `null` when nothing.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "occurredAt": {
+            "description": "When it happened, in UTC, to the millisecond.",
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "accountId",
+          "kind",
+          "amount",
+          "currency",
+          "category",
+          "occurredAt"
+        ],
+        "type": "object"
+      },
+      "TransactionActivity": {
+        "description": "An income or an expense of the person's latest activity, and the account it belongs to. Its note\nis not here: `GET /api/v1/transactions` gives it.",
+        "properties": {
+          "accountId": {
+            "description": "The id of its account, which may be archived.",
+            "format": "uuid",
+            "type": "string"
+          },
+          "accountName": {
+            "description": "The name of the account.",
+            "type": "string"
+          },
+          "amount": {
+            "description": "How much, above zero, as a decimal string with two places.",
+            "pattern": "^[0-9]{1,18}\\.[0-9]{2}$",
+            "type": "string"
+          },
+          "category": {
+            "$ref": "#/components/schemas/TransactionCategory",
+            "description": "Its category, which may be archived."
+          },
+          "currency": {
+            "description": "The currency of the account, and so of `amount`.",
+            "pattern": "^[A-Z]{3}$",
+            "type": "string"
+          },
+          "id": {
+            "description": "The id of the transaction.",
+            "format": "uuid",
+            "type": "string"
+          },
+          "kind": {
+            "description": "`income` or `expense`.",
+            "type": "string"
+          },
+          "occurredAt": {
+            "description": "When it happened, in UTC, to the millisecond.",
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "accountId",
+          "accountName",
+          "kind",
+          "category",
+          "occurredAt",
+          "currency",
+          "amount"
+        ],
+        "type": "object"
+      },
+      "TransactionCategory": {
+        "additionalProperties": false,
+        "description": "The category of an income or an expense, by its `code` or by its `id`: one of the two, and the\nother `null` or left out.",
+        "properties": {
+          "code": {
+            "description": "A category everyone has: a code of `defaults` in `GET /api/v1/categories`, of the\ntransaction's kind.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "description": "A category the person made, of the transaction's kind.",
+            "format": "uuid",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "TransactionDetails": {
+        "additionalProperties": false,
+        "description": "What an income or an expense is, whole.",
+        "properties": {
+          "accountId": {
+            "description": "The account the money came into or went out of.",
+            "format": "uuid",
+            "type": "string"
+          },
+          "amount": {
+            "description": "How much, in the account's currency: above zero, as a decimal string with at most two\nplaces.",
+            "pattern": "^[0-9]{1,18}(\\.[0-9]{1,2})?$",
+            "type": "string"
+          },
+          "category": {
+            "$ref": "#/components/schemas/TransactionCategory"
+          },
+          "kind": {
+            "description": "`income` or `expense`.",
+            "type": "string"
+          },
+          "note": {
+            "description": "What the person writes about it, on one line: 1 to 200 characters once trimmed; `null` or\nleft out for none.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "occurredAt": {
+            "description": "When it happened, in RFC 3339 with its offset, from 1900 to now.",
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "accountId",
+          "kind",
+          "amount",
+          "category",
+          "occurredAt"
+        ],
+        "type": "object"
+      },
+      "TransactionRecorded": {
+        "description": "The transaction, as the list now gives it, and each account the request changed.",
+        "properties": {
+          "accounts": {
+            "description": "The transaction's account, with its balance after it; then the one it left, when a change\nmoved it to another.",
+            "items": {
+              "$ref": "#/components/schemas/Account"
+            },
+            "maxItems": 2,
+            "minItems": 1,
+            "type": "array"
+          },
+          "transaction": {
+            "$ref": "#/components/schemas/Transaction"
+          }
+        },
+        "required": [
+          "transaction",
+          "accounts"
+        ],
+        "type": "object"
+      },
+      "Transactions": {
+        "description": "A page of the person's income and expenses, newest first.",
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/Transaction"
+            },
+            "type": "array"
+          },
+          "next": {
+            "description": "What `after` takes to read the next page; `null` on the last.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
       },
       "TrendEvent": {
         "description": "A change of the trends' ranking, on `trends`. Trends are not replayed.",
@@ -5557,8 +6301,8 @@
         "description": "What is held in a currency without a rate today.",
         "properties": {
           "amount": {
-            "description": "The money held in that currency, 0 or more, as a decimal string with two places.",
-            "pattern": "^[0-9]{1,26}\\.[0-9]{2}$",
+            "description": "The money held in that currency, as a decimal string with two places; below zero when the\naccounts in it owe more than the rest is worth.",
+            "pattern": "^-?[0-9]{1,26}\\.[0-9]{2}$",
             "type": "string"
           },
           "currency": {
@@ -5698,7 +6442,7 @@
         "x-plan-feature": "none"
       },
       "post": {
-        "description": "Every kind but cash names its institution, and cash names none. A person holds at most 50\naccounts that are not archived.",
+        "description": "Every kind but cash names its institution, and cash names none. A person holds at most 50\naccounts that are not archived, and makes at most 200: archiving one makes room among the 50,\nnever among the 200.",
         "operationId": "create_account",
         "requestBody": {
           "content": {
@@ -5749,7 +6493,7 @@
                 }
               }
             },
-            "description": "`ACCOUNT_LIMIT_REACHED`: the person holds 50 accounts already"
+            "description": "`ACCOUNT_LIMIT_REACHED`: the person holds 50 accounts that are not archived already, or 200 in all"
           },
           "422": {
             "content": {
@@ -5790,7 +6534,7 @@
     },
     "/api/v1/accounts/{id}": {
       "put": {
-        "description": "Its kind and its currency never change.",
+        "description": "Its kind and its currency never change. A `balance` of `null` stays as it is.",
         "operationId": "update_account",
         "parameters": [
           {
@@ -5855,6 +6599,16 @@
             },
             "description": "`ACCOUNT_NOT_FOUND`: the person has no account of that id that is not archived"
           },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`BALANCE_OUT_OF_RANGE`: with that balance, what the account held before its transactions would pass the largest amount kept"
+          },
           "422": {
             "content": {
               "application/json": {
@@ -5882,6 +6636,7 @@
         ],
         "x-error-codes": [
           "ACCOUNT_NOT_FOUND",
+          "BALANCE_OUT_OF_RANGE",
           "CAPITAL_UNAVAILABLE",
           "INSTITUTION_NOT_ALLOWED",
           "PERMISSION_DENIED",
@@ -6900,6 +7655,355 @@
           "UNAUTHENTICATED"
         ],
         "x-permission": "indicators:read",
+        "x-plan-feature": "none"
+      }
+    },
+    "/api/v1/categories": {
+      "get": {
+        "description": "The archived ones are there too, marked, so that whatever names one can be shown.",
+        "operationId": "list_categories",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuccessEnvelope_Categories"
+                }
+              }
+            },
+            "description": "The categories"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The access token is missing, not valid or expired"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The user's role or plan does not allow this"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`CAPITAL_UNAVAILABLE`: try again later"
+          }
+        },
+        "summary": "The categories an income or an expense may name: the ones everyone has, and the person's own.",
+        "tags": [
+          "capital"
+        ],
+        "x-error-codes": [
+          "CAPITAL_UNAVAILABLE",
+          "PERMISSION_DENIED",
+          "TOKEN_EXPIRED",
+          "UNAUTHENTICATED"
+        ],
+        "x-permission": "capital:read",
+        "x-plan-feature": "none"
+      },
+      "post": {
+        "description": "A person holds at most 30 that are not archived, of both kinds together, and makes at most 200:\narchiving one makes room among the 30, never among the 200.",
+        "operationId": "create_category",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewCategory"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuccessEnvelope_Category"
+                }
+              }
+            },
+            "description": "The category created"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The access token is missing, not valid or expired"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The user's role or plan does not allow this"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`CATEGORY_LIMIT_REACHED`: the person holds 30 categories that are not archived already, or 200 in all; `CATEGORY_NAME_TAKEN`: one of that kind that is not archived has the name, in any case"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`VALIDATION_FAILED`: a field is missing or breaks its rule"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`CAPITAL_UNAVAILABLE`: try again later"
+          }
+        },
+        "summary": "Creates a category of the person's own.",
+        "tags": [
+          "capital"
+        ],
+        "x-error-codes": [
+          "CAPITAL_UNAVAILABLE",
+          "CATEGORY_LIMIT_REACHED",
+          "CATEGORY_NAME_TAKEN",
+          "PERMISSION_DENIED",
+          "TOKEN_EXPIRED",
+          "UNAUTHENTICATED",
+          "VALIDATION_FAILED"
+        ],
+        "x-permission": "capital:write",
+        "x-plan-feature": "none"
+      }
+    },
+    "/api/v1/categories/{id}": {
+      "put": {
+        "description": "Its kind never changes. What names the category shows the new name.",
+        "operationId": "rename_category",
+        "parameters": [
+          {
+            "description": "The category's id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CategoryUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuccessEnvelope_Category"
+                }
+              }
+            },
+            "description": "The category as renamed"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The access token is missing, not valid or expired"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The user's role or plan does not allow this"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`CATEGORY_NOT_FOUND`: the person made no category of that id that is not archived"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`CATEGORY_NAME_TAKEN`: another of its kind that is not archived has the name, in any case"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`VALIDATION_FAILED`: the name is missing or breaks its rule"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`CAPITAL_UNAVAILABLE`: try again later"
+          }
+        },
+        "summary": "Renames a category of the person's own.",
+        "tags": [
+          "capital"
+        ],
+        "x-error-codes": [
+          "CAPITAL_UNAVAILABLE",
+          "CATEGORY_NAME_TAKEN",
+          "CATEGORY_NOT_FOUND",
+          "PERMISSION_DENIED",
+          "TOKEN_EXPIRED",
+          "UNAUTHENTICATED",
+          "VALIDATION_FAILED"
+        ],
+        "x-permission": "capital:write",
+        "x-plan-feature": "none"
+      }
+    },
+    "/api/v1/categories/{id}/archive": {
+      "post": {
+        "description": "It stays in the list, marked, and whatever names it keeps it. It takes nothing new, its name is\nfree again, and its id answers `CATEGORY_NOT_FOUND` to every change from then on.",
+        "operationId": "archive_category",
+        "parameters": [
+          {
+            "description": "The category's id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuccessEnvelope_NoData"
+                }
+              }
+            },
+            "description": "The category is archived"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The access token is missing, not valid or expired"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The user's role or plan does not allow this"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`CATEGORY_NOT_FOUND`: the person made no category of that id that is not archived"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`CAPITAL_UNAVAILABLE`: try again later"
+          }
+        },
+        "summary": "Archives a category of the person's own.",
+        "tags": [
+          "capital"
+        ],
+        "x-error-codes": [
+          "CAPITAL_UNAVAILABLE",
+          "CATEGORY_NOT_FOUND",
+          "PERMISSION_DENIED",
+          "TOKEN_EXPIRED",
+          "UNAUTHENTICATED"
+        ],
+        "x-permission": "capital:write",
         "x-plan-feature": "none"
       }
     },
@@ -9385,6 +10489,90 @@
         "x-plan-feature": "none"
       }
     },
+    "/api/v1/months": {
+      "get": {
+        "description": "The month is one of their time zone. The current one, the one before and those to come are\neveryone's; an older one needs a plan with `FULL_HISTORY`. A month with nothing in it gets every\nfigure at `0.00`. The transactions of archived accounts count.",
+        "operationId": "get_month",
+        "parameters": [
+          {
+            "description": "The month, such as `2026-12`",
+            "in": "query",
+            "name": "month",
+            "required": true,
+            "schema": {
+              "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])$",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuccessEnvelope_MonthSummary"
+                }
+              }
+            },
+            "description": "The month's income, expenses and what is left, in every currency with a rate"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The access token is missing, not valid or expired"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`PERMISSION_DENIED`: the token's role does not grant the permission; `PLAN_REQUIRED`: the month is older than the one before the current one, and the token's plan does not include it"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`VALIDATION_FAILED`: `month` is missing, or is no month"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`CAPITAL_UNAVAILABLE`: try again later"
+          }
+        },
+        "summary": "What the signed-in person earned and spent in a month, and on which categories.",
+        "tags": [
+          "capital"
+        ],
+        "x-error-codes": [
+          "CAPITAL_UNAVAILABLE",
+          "PERMISSION_DENIED",
+          "PLAN_REQUIRED",
+          "TOKEN_EXPIRED",
+          "UNAUTHENTICATED",
+          "VALIDATION_FAILED"
+        ],
+        "x-permission": "capital:read",
+        "x-plan-feature": "none"
+      }
+    },
     "/api/v1/news": {
       "get": {
         "description": "Of every instrument and of none, or of one alone. Each is a title and the link of its article,\nnever the article's text. Every plan sees the 8 newest, and `more` says whether older ones\nexist; with the feature `ALL_NEWS` a page holds 50, and `nextCursor` reads the one after.",
@@ -10804,6 +11992,87 @@
         "x-plan-feature": "none"
       }
     },
+    "/api/v1/settings/time-zone": {
+      "put": {
+        "description": "The app sends the phone's. Past months are counted again in the new zone.",
+        "operationId": "set_time_zone",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SettingsTimeZone"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuccessEnvelope_Settings"
+                }
+              }
+            },
+            "description": "The settings, with the time zone set"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The access token is missing, not valid or expired"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The user's role or plan does not allow this"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`VALIDATION_FAILED`: the name is not in the shape of a time zone's, or no time zone has it"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`SETTINGS_UNAVAILABLE`: try again later"
+          }
+        },
+        "summary": "Sets the time zone the person's months are counted in.",
+        "tags": [
+          "settings"
+        ],
+        "x-error-codes": [
+          "PERMISSION_DENIED",
+          "SETTINGS_UNAVAILABLE",
+          "TOKEN_EXPIRED",
+          "UNAUTHENTICATED",
+          "VALIDATION_FAILED"
+        ],
+        "x-permission": "settings:write",
+        "x-plan-feature": "none"
+      }
+    },
     "/api/v1/settings/tours-seen": {
       "post": {
         "description": "Recording one again changes nothing.",
@@ -10882,6 +12151,464 @@
           "VALIDATION_FAILED"
         ],
         "x-permission": "settings:write",
+        "x-plan-feature": "none"
+      }
+    },
+    "/api/v1/transactions": {
+      "get": {
+        "description": "Those of one instant come in the order of their ids, the highest first. The ones of an archived\naccount or category are there too. Each parameter keeps to what it names, and they add up.",
+        "operationId": "list_transactions",
+        "parameters": [
+          {
+            "description": "A month of the person's time zone, such as `2026-12`",
+            "in": "query",
+            "name": "month",
+            "required": false,
+            "schema": {
+              "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "`income` or `expense`",
+            "in": "query",
+            "name": "kind",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "A category: the code of one everyone has, or the id of one the person made. `other` is a code of both kinds, so `kind` tells them apart",
+            "in": "query",
+            "name": "category",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The id of an account of the person's",
+            "in": "query",
+            "name": "account",
+            "required": false,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "How many at most, 20 when left out",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "format": "int32",
+              "maximum": 50,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "The `next` of the page before, as it was given, with the same other parameters; the newest when left out",
+            "in": "query",
+            "name": "after",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuccessEnvelope_Transactions"
+                }
+              }
+            },
+            "description": "The page"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The access token is missing, not valid or expired"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The user's role or plan does not allow this"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`ACCOUNT_NOT_FOUND`: the person never had the account; `CATEGORY_NOT_FOUND`: the person never made the category"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`VALIDATION_FAILED`: a parameter breaks its rule, `category` is a code `kind` does not have, or `after` is not the `next` of a page"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`CAPITAL_UNAVAILABLE`: try again later"
+          }
+        },
+        "summary": "A page of the person's income and expenses, newest first.",
+        "tags": [
+          "capital"
+        ],
+        "x-error-codes": [
+          "ACCOUNT_NOT_FOUND",
+          "CAPITAL_UNAVAILABLE",
+          "CATEGORY_NOT_FOUND",
+          "PERMISSION_DENIED",
+          "TOKEN_EXPIRED",
+          "UNAUTHENTICATED",
+          "VALIDATION_FAILED"
+        ],
+        "x-permission": "capital:read",
+        "x-plan-feature": "none"
+      },
+      "post": {
+        "description": "The balance changes whatever the date, and an expense may take it below zero. A transaction\nsent twice is recorded twice: when no answer came, or a 503 did, read the list before sending it\nagain. A person keeps at most 100,000 transactions.",
+        "operationId": "record_transaction",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TransactionDetails"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuccessEnvelope_TransactionRecorded"
+                }
+              }
+            },
+            "description": "The transaction recorded, and its account"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The access token is missing, not valid or expired"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The user's role or plan does not allow this"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`ACCOUNT_NOT_FOUND`: the person has no account of that id that is not archived; `CATEGORY_NOT_FOUND`: the person made no category of that id and of the transaction's kind that is not archived"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`BALANCE_OUT_OF_RANGE`: the account's balance would be larger than its figure can say; `TRANSACTION_LIMIT_REACHED`: the person keeps 100,000 transactions already"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`VALIDATION_FAILED`: a field is missing or breaks its rule; `TRANSACTION_DATE_NOT_VALID`: the date is in the future or before 1900"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`CAPITAL_UNAVAILABLE`: try again later"
+          }
+        },
+        "summary": "Records an income or an expense, and changes its account's balance by it.",
+        "tags": [
+          "capital"
+        ],
+        "x-error-codes": [
+          "ACCOUNT_NOT_FOUND",
+          "BALANCE_OUT_OF_RANGE",
+          "CAPITAL_UNAVAILABLE",
+          "CATEGORY_NOT_FOUND",
+          "PERMISSION_DENIED",
+          "TOKEN_EXPIRED",
+          "TRANSACTION_DATE_NOT_VALID",
+          "TRANSACTION_LIMIT_REACHED",
+          "UNAUTHENTICATED",
+          "VALIDATION_FAILED"
+        ],
+        "x-permission": "capital:write",
+        "x-plan-feature": "none"
+      }
+    },
+    "/api/v1/transactions/{id}": {
+      "delete": {
+        "operationId": "delete_transaction",
+        "parameters": [
+          {
+            "description": "The transaction's id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuccessEnvelope_Account"
+                }
+              }
+            },
+            "description": "The account without the transaction"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The access token is missing, not valid or expired"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The user's role or plan does not allow this"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`TRANSACTION_NOT_FOUND`: the person has no transaction of that id; `ACCOUNT_NOT_FOUND`: its account is archived"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`BALANCE_OUT_OF_RANGE`: without it, the account's balance would be larger than its figure can say"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`CAPITAL_UNAVAILABLE`: try again later"
+          }
+        },
+        "summary": "Deletes an income or an expense for good, and undoes what it did to its account's balance.",
+        "tags": [
+          "capital"
+        ],
+        "x-error-codes": [
+          "ACCOUNT_NOT_FOUND",
+          "BALANCE_OUT_OF_RANGE",
+          "CAPITAL_UNAVAILABLE",
+          "PERMISSION_DENIED",
+          "TOKEN_EXPIRED",
+          "TRANSACTION_NOT_FOUND",
+          "UNAUTHENTICATED"
+        ],
+        "x-permission": "capital:write",
+        "x-plan-feature": "none"
+      },
+      "put": {
+        "description": "The balance of each account it touches changes with it. A transaction keeps a category that was\narchived since, as long as neither the category nor the kind changes.",
+        "operationId": "edit_transaction",
+        "parameters": [
+          {
+            "description": "The transaction's id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TransactionDetails"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuccessEnvelope_TransactionRecorded"
+                }
+              }
+            },
+            "description": "The transaction as changed, and each account it changed"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The access token is missing, not valid or expired"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The user's role or plan does not allow this"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`TRANSACTION_NOT_FOUND`: the person has no transaction of that id; `ACCOUNT_NOT_FOUND`: the account it is in, or the one it would be in, is archived or none of the person's; `CATEGORY_NOT_FOUND`: the person made no category of that id and of the transaction's kind that is not archived"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`BALANCE_OUT_OF_RANGE`: an account's balance would be larger than its figure can say"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`VALIDATION_FAILED`: a field is missing or breaks its rule; `TRANSACTION_DATE_NOT_VALID`: the date is in the future or before 1900"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`CAPITAL_UNAVAILABLE`: try again later"
+          }
+        },
+        "summary": "Changes an income or an expense: every part of it, its kind and its account included.",
+        "tags": [
+          "capital"
+        ],
+        "x-error-codes": [
+          "ACCOUNT_NOT_FOUND",
+          "BALANCE_OUT_OF_RANGE",
+          "CAPITAL_UNAVAILABLE",
+          "CATEGORY_NOT_FOUND",
+          "PERMISSION_DENIED",
+          "TOKEN_EXPIRED",
+          "TRANSACTION_DATE_NOT_VALID",
+          "TRANSACTION_NOT_FOUND",
+          "UNAUTHENTICATED",
+          "VALIDATION_FAILED"
+        ],
+        "x-permission": "capital:write",
         "x-plan-feature": "none"
       }
     },

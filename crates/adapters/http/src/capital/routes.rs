@@ -1,15 +1,18 @@
-//! The routes of capital: accounts, investments and their movements, and Home (BAR-22 spec §3.11,
-//! §3.14, §3.15, §3.18; BAR-23 plan S8; BAR-24 plan S9, S11; BAR-26 plan S6).
+//! The routes of capital: accounts, investments and their movements, categories, and Home (BAR-22
+//! spec §3.11, §3.14, §3.15, §3.18; BAR-23 plan S8; BAR-24 plan S9, S11; BAR-26 plan S6; BAR-43
+//! spec §3.14). Those of income and expenses are in `transaction_routes`, and join these here.
 
 use std::sync::Arc;
 
 use axum::extract::State;
 use barras_capital::application::{
-    ArchiveAccount, ArchiveAccountInput, ArchiveInvestment, ArchiveInvestmentInput, CreateAccount,
-    CreateInvestment, DeleteMovement, DeleteMovementInput, GetDashboard, ListAccounts,
-    ListInvestments, ListMovements, RecordMovement, UpdateAccount, UpdateInvestment,
+    ArchiveAccount, ArchiveAccountInput, ArchiveCategory, ArchiveCategoryInput, ArchiveInvestment,
+    ArchiveInvestmentInput, CreateAccount, CreateCategory, CreateInvestment, DeleteMovement,
+    DeleteMovementInput, GetDashboard, GetMonth, ListAccounts, ListCategories, ListInvestments,
+    ListMovements, RecordMovement, RenameCategory, UpdateAccount, UpdateInvestment,
 };
 use barras_capital::domain::account::AccountId;
+use barras_capital::domain::category::CategoryId;
 use barras_capital::domain::errors::CapitalError as E;
 use barras_capital::domain::investment::InvestmentId;
 use barras_capital::domain::movement::MovementId;
@@ -17,9 +20,11 @@ use barras_kernel::Permission;
 use utoipa_axum::routes;
 
 use super::dto::{
-    Account, AccountUpdate, Accounts, Dashboard, Investment, InvestmentUpdate, Investments,
-    MovementPage, MovementRecorded, Movements, NewAccount, NewInvestment, NewMovement,
+    Account, AccountUpdate, Accounts, Categories, Category, CategoryUpdate, Dashboard, Investment,
+    InvestmentUpdate, Investments, MonthQuery, MonthSummary, MovementPage, MovementRecorded,
+    Movements, NewAccount, NewCategory, NewInvestment, NewMovement,
 };
+use super::transaction_routes::{TransactionUseCases, transaction_routes};
 use crate::auth::SignedIn as Bearer;
 use crate::envelope::{ApiResult, ApiSuccess, ErrorEnvelope, NoData, SuccessEnvelope};
 use crate::error::ApiError;
@@ -39,10 +44,19 @@ pub struct CapitalUseCases {
     pub record_movement: RecordMovement,
     pub delete_movement: DeleteMovement,
     pub list_movements: ListMovements,
+    pub list_categories: ListCategories,
+    pub create_category: CreateCategory,
+    pub rename_category: RenameCategory,
+    pub archive_category: ArchiveCategory,
+    pub transactions: TransactionUseCases,
+    pub get_month: GetMonth,
     pub get_dashboard: GetDashboard,
 }
 
-type UseCases = State<Arc<CapitalUseCases>>;
+/// What the handlers of capital share.
+pub(super) type Shared = Arc<CapitalUseCases>;
+
+type UseCases = State<Shared>;
 
 /// The routes of capital, over `use_cases`.
 pub fn capital_routes(use_cases: CapitalUseCases) -> ApiRouter {
@@ -66,6 +80,7 @@ pub fn capital_routes(use_cases: CapitalUseCases) -> ApiRouter {
                 ApiError::VALIDATION_FAILED,
                 E::INSTITUTION_NOT_ALLOWED,
                 E::ACCOUNT_NOT_FOUND,
+                E::BALANCE_OUT_OF_RANGE,
                 E::UNAVAILABLE,
             ],
         )
@@ -138,8 +153,95 @@ pub fn capital_routes(use_cases: CapitalUseCases) -> ApiRouter {
                 E::UNAVAILABLE,
             ],
         )
+        .route(routes!(list_categories), read(), &[E::UNAVAILABLE])
+        .route(
+            routes!(create_category),
+            write(),
+            &[
+                ApiError::VALIDATION_FAILED,
+                E::CATEGORY_LIMIT_REACHED,
+                E::CATEGORY_NAME_TAKEN,
+                E::UNAVAILABLE,
+            ],
+        )
+        .route(
+            routes!(rename_category),
+            write(),
+            &[
+                ApiError::VALIDATION_FAILED,
+                E::CATEGORY_NOT_FOUND,
+                E::CATEGORY_NAME_TAKEN,
+                E::UNAVAILABLE,
+            ],
+        )
+        .route(
+            routes!(archive_category),
+            write(),
+            &[E::CATEGORY_NOT_FOUND, E::UNAVAILABLE],
+        )
+        .merge(transaction_routes())
+        .route(
+            routes!(get_month),
+            read(),
+            &[
+                ApiError::VALIDATION_FAILED,
+                E::PLAN_REQUIRED,
+                E::UNAVAILABLE,
+            ],
+        )
         .route(routes!(get_dashboard), read(), &[E::UNAVAILABLE])
         .with_state(Arc::new(use_cases))
+}
+
+/// What the signed-in person earned and spent in a month, and on which categories.
+///
+/// The month is one of their time zone. The current one, the one before and those to come are
+/// everyone's; an older one needs a plan with `FULL_HISTORY`. A month with nothing in it gets every
+/// figure at `0.00`. The transactions of archived accounts count.
+#[utoipa::path(
+    get,
+    path = "/months",
+    tag = "capital",
+    params(
+        (
+            "month" = String,
+            Query,
+            pattern = "^[0-9]{4}-(0[1-9]|1[0-2])$",
+            description = "The month, such as `2026-12`",
+        ),
+    ),
+    responses(
+        (
+            status = 200,
+            description = "The month's income, expenses and what is left, in every currency with a rate",
+            body = SuccessEnvelope<MonthSummary>,
+        ),
+        (
+            status = 403,
+            description = "`PERMISSION_DENIED`: the token's role does not grant the permission; `PLAN_REQUIRED`: the month is older than the one before the current one, and the token's plan does not include it",
+            body = ErrorEnvelope,
+        ),
+        (
+            status = 422,
+            description = "`VALIDATION_FAILED`: `month` is missing, or is no month",
+            body = ErrorEnvelope,
+        ),
+        (
+            status = 503,
+            description = "`CAPITAL_UNAVAILABLE`: try again later",
+            body = ErrorEnvelope,
+        ),
+    ),
+)]
+async fn get_month(
+    State(use_cases): UseCases,
+    Bearer(principal): Bearer,
+    ValidatedQuery(query): ValidatedQuery<MonthQuery>,
+) -> ApiResult<MonthSummary> {
+    let input = query.into_input(&principal)?;
+    let flows = use_cases.get_month.execute(input).await?;
+    let summary = MonthSummary::of(input.month, flows);
+    Ok(ApiSuccess::ok("Month read", summary))
 }
 
 /// Everything Home shows of the signed-in person's capital, in one request.
@@ -199,7 +301,8 @@ async fn list_accounts(
 /// Opens an account with the money it holds.
 ///
 /// Every kind but cash names its institution, and cash names none. A person holds at most 50
-/// accounts that are not archived.
+/// accounts that are not archived, and makes at most 200: archiving one makes room among the 50,
+/// never among the 200.
 #[utoipa::path(
     post,
     path = "/accounts",
@@ -209,7 +312,8 @@ async fn list_accounts(
         (status = 201, description = "The account opened", body = SuccessEnvelope<Account>),
         (
             status = 409,
-            description = "`ACCOUNT_LIMIT_REACHED`: the person holds 50 accounts already",
+            description = "`ACCOUNT_LIMIT_REACHED`: the person holds 50 accounts that are not archived \
+                           already, or 200 in all",
             body = ErrorEnvelope,
         ),
         (
@@ -236,7 +340,7 @@ async fn create_account(
 
 /// Changes an account's name, institution and balance.
 ///
-/// Its kind and its currency never change.
+/// Its kind and its currency never change. A `balance` of `null` stays as it is.
 #[utoipa::path(
     put,
     path = "/accounts/{id}",
@@ -248,6 +352,11 @@ async fn create_account(
         (
             status = 404,
             description = "`ACCOUNT_NOT_FOUND`: the person has no account of that id that is not archived",
+            body = ErrorEnvelope,
+        ),
+        (
+            status = 409,
+            description = "`BALANCE_OUT_OF_RANGE`: with that balance, what the account held before its transactions would pass the largest amount kept",
             body = ErrorEnvelope,
         ),
         (
@@ -658,4 +767,152 @@ async fn delete_movement(
     };
     let investment = use_cases.delete_movement.execute(input).await?;
     Ok(ApiSuccess::ok("Movement deleted", investment.into()))
+}
+
+/// The categories an income or an expense may name: the ones everyone has, and the person's own.
+///
+/// The archived ones are there too, marked, so that whatever names one can be shown.
+#[utoipa::path(
+    get,
+    path = "/categories",
+    tag = "capital",
+    responses(
+        (status = 200, description = "The categories", body = SuccessEnvelope<Categories>),
+        (
+            status = 503,
+            description = "`CAPITAL_UNAVAILABLE`: try again later",
+            body = ErrorEnvelope,
+        ),
+    ),
+)]
+async fn list_categories(
+    State(use_cases): UseCases,
+    Bearer(principal): Bearer,
+) -> ApiResult<Categories> {
+    let categories = use_cases.list_categories.execute(principal.user_id).await?;
+    Ok(ApiSuccess::ok("Categories read", categories.into()))
+}
+
+/// Creates a category of the person's own.
+///
+/// A person holds at most 30 that are not archived, of both kinds together, and makes at most 200:
+/// archiving one makes room among the 30, never among the 200.
+#[utoipa::path(
+    post,
+    path = "/categories",
+    tag = "capital",
+    request_body = NewCategory,
+    responses(
+        (status = 201, description = "The category created", body = SuccessEnvelope<Category>),
+        (
+            status = 409,
+            description = "`CATEGORY_LIMIT_REACHED`: the person holds 30 categories that are not \
+                           archived already, or 200 in all; \
+                           `CATEGORY_NAME_TAKEN`: one of that kind that is not archived has the \
+                           name, in any case",
+            body = ErrorEnvelope,
+        ),
+        (
+            status = 422,
+            description = "`VALIDATION_FAILED`: a field is missing or breaks its rule",
+            body = ErrorEnvelope,
+        ),
+        (
+            status = 503,
+            description = "`CAPITAL_UNAVAILABLE`: try again later",
+            body = ErrorEnvelope,
+        ),
+    ),
+)]
+async fn create_category(
+    State(use_cases): UseCases,
+    Bearer(principal): Bearer,
+    ValidatedJson(body): ValidatedJson<NewCategory>,
+) -> ApiResult<Category> {
+    let input = body.into_input(principal.user_id)?;
+    let category = use_cases.create_category.execute(input).await?;
+    Ok(ApiSuccess::created("Category created", category.into()))
+}
+
+/// Renames a category of the person's own.
+///
+/// Its kind never changes. What names the category shows the new name.
+#[utoipa::path(
+    put,
+    path = "/categories/{id}",
+    tag = "capital",
+    params(("id" = String, Path, format = "uuid", description = "The category's id")),
+    request_body = CategoryUpdate,
+    responses(
+        (status = 200, description = "The category as renamed", body = SuccessEnvelope<Category>),
+        (
+            status = 404,
+            description = "`CATEGORY_NOT_FOUND`: the person made no category of that id that is not \
+                           archived",
+            body = ErrorEnvelope,
+        ),
+        (
+            status = 409,
+            description = "`CATEGORY_NAME_TAKEN`: another of its kind that is not archived has the \
+                           name, in any case",
+            body = ErrorEnvelope,
+        ),
+        (
+            status = 422,
+            description = "`VALIDATION_FAILED`: the name is missing or breaks its rule",
+            body = ErrorEnvelope,
+        ),
+        (
+            status = 503,
+            description = "`CAPITAL_UNAVAILABLE`: try again later",
+            body = ErrorEnvelope,
+        ),
+    ),
+)]
+async fn rename_category(
+    State(use_cases): UseCases,
+    Bearer(principal): Bearer,
+    PathIds([id]): PathIds<1>,
+    ValidatedJson(body): ValidatedJson<CategoryUpdate>,
+) -> ApiResult<Category> {
+    let input = body.into_input(principal.user_id, CategoryId::from_uuid(id))?;
+    let category = use_cases.rename_category.execute(input).await?;
+    Ok(ApiSuccess::ok("Category renamed", category.into()))
+}
+
+/// Archives a category of the person's own.
+///
+/// It stays in the list, marked, and whatever names it keeps it. It takes nothing new, its name is
+/// free again, and its id answers `CATEGORY_NOT_FOUND` to every change from then on.
+#[utoipa::path(
+    post,
+    path = "/categories/{id}/archive",
+    tag = "capital",
+    params(("id" = String, Path, format = "uuid", description = "The category's id")),
+    responses(
+        (status = 200, description = "The category is archived", body = SuccessEnvelope<NoData>),
+        (
+            status = 404,
+            description = "`CATEGORY_NOT_FOUND`: the person made no category of that id that is not \
+                           archived",
+            body = ErrorEnvelope,
+        ),
+        (
+            status = 503,
+            description = "`CAPITAL_UNAVAILABLE`: try again later",
+            body = ErrorEnvelope,
+        ),
+    ),
+)]
+async fn archive_category(
+    State(use_cases): UseCases,
+    Bearer(principal): Bearer,
+    PathIds([id]): PathIds<1>,
+) -> ApiResult<NoData> {
+    let input = ArchiveCategoryInput {
+        user: principal.user_id,
+        id: CategoryId::from_uuid(id),
+    };
+    use_cases.archive_category.execute(input).await?;
+    Ok(ApiSuccess::ok("Category archived", NoData))
 }

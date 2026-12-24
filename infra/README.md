@@ -96,6 +96,30 @@ sudo reboot                                                             # then t
 
 In GitHub, Actions, "Deploy staging", "Run workflow", from `develop`, with the full SHA of an earlier commit of `develop`. It swaps both images. It neither builds nor migrates, so the database keeps the newer schema, which the older code can read because migrations expand before they contract (ADR-0030). The next merge deploys the newest commit again.
 
+**Not past BAR-44 without a repair.** A commit from before the income and expenses reads the newer schema wrong in two ways:
+
+- It refuses a balance below 0. A person with an overdrawn account, or a day of capital below 0, gets `CAPITAL_UNAVAILABLE` for their accounts and for Home until the newer code is back.
+- It writes an account's `balance` alone. A person who changes an account that has transactions leaves its `opening_balance` stale, and the balance no longer is the opening balance plus the income less the expenses. The newer code never notices, so repair it by hand.
+
+Once the newer commit runs again, set each opening balance from what the account holds, as root. The lock keeps every write of an account or a transaction out until it ends:
+
+```sh
+docker exec --interactive barras-staging-postgres-1 psql --username=postgres --dbname=barras --set=ON_ERROR_STOP=1 <<'SQL'
+BEGIN;
+LOCK TABLE barras.accounts, barras.transactions IN SHARE ROW EXCLUSIVE MODE;
+UPDATE barras.accounts AS a
+SET opening_balance = a.balance - (
+    SELECT COALESCE(sum(CASE t.kind WHEN 'income' THEN t.amount ELSE -t.amount END), 0)
+    FROM barras.transactions AS t
+    WHERE t.account_id = a.id
+)
+WHERE a.opening_balance IS NOT NULL;
+COMMIT;
+SQL
+```
+
+A deploy has the same gap for the seconds in which the old `barras-api` still serves.
+
 ## On the machine
 
 - **What runs:** `sudo docker ps`. **Its logs:** `sudo journalctl CONTAINER_NAME=barras-staging-api-1 -f`. They are kept 14 days.

@@ -6,7 +6,7 @@ use barras_kernel::{Clock, Currency, Institution, UserId};
 
 use crate::domain::account::{Account, AccountId, NewAccount};
 use crate::domain::account_kind::AccountKind;
-use crate::domain::balance::Balance;
+use crate::domain::balance::EnteredBalance;
 use crate::domain::errors::CapitalError;
 use crate::domain::name::Name;
 use crate::ports::AccountStore;
@@ -20,7 +20,7 @@ pub struct CreateAccountInput {
     pub kind: AccountKind,
     pub institution: Option<Institution>,
     pub currency: Currency,
-    pub balance: Balance,
+    pub balance: EnteredBalance,
 }
 
 /// Creates an account under a new id, unless the person holds `ACCOUNT_LIMIT` active accounts
@@ -55,7 +55,7 @@ mod tests {
 
     use crate::application::ArchiveAccountInput;
     use crate::application::tests::{assert_code, assert_unavailable, bank, cash, open};
-    use crate::domain::limits::ACCOUNT_LIMIT;
+    use crate::domain::limits::{ACCOUNT_LIMIT, ACCOUNT_TOTAL_LIMIT};
     use crate::testing::Fakes;
 
     #[tokio::test]
@@ -74,7 +74,7 @@ mod tests {
         );
         assert_eq!(
             (account.currency, account.balance),
-            (input.currency, input.balance)
+            (input.currency, input.balance.into())
         );
         assert_eq!((account.created_at, account.updated_at), (at, at));
         let listed = fakes.list_accounts().execute(user).await.unwrap();
@@ -121,6 +121,21 @@ mod tests {
         let created = fakes.create_account().execute(cash(user, 0)).await;
 
         assert!(created.is_ok());
+    }
+
+    #[tokio::test]
+    async fn the_201st_account_is_refused_though_every_other_is_archived() {
+        let fakes = Fakes::default();
+        let user = UserId::generate();
+        for _ in 0..ACCOUNT_TOTAL_LIMIT {
+            let id = open(&fakes, cash(user, 0)).await.id;
+            let archive = ArchiveAccountInput { user, id };
+            fakes.archive_account().execute(archive).await.unwrap();
+        }
+
+        let refused = fakes.create_account().execute(cash(user, 0)).await;
+
+        assert_code(refused, CapitalError::ACCOUNT_LIMIT_REACHED);
     }
 
     #[tokio::test]

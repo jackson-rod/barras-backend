@@ -189,7 +189,7 @@ mod timestamp;
 pub use app::{BuildError, HttpApp, HttpAppBuilder, ServiceInfo};
 pub use association::AssociationFiles;
 pub use auth::SignedIn;
-pub use capital::{CapitalUseCases, capital_routes};
+pub use capital::{CapitalUseCases, TransactionUseCases, capital_routes};
 pub use envelope::{ApiResult, ApiSuccess, ErrorEnvelope, NoData, SuccessEnvelope};
 pub use error::{ApiError, FieldErrors};
 pub use extract::{PathIds, ValidatedJson, ValidatedQuery};

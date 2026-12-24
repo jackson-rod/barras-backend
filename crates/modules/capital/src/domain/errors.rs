@@ -5,6 +5,8 @@ use std::error::Error as StdError;
 use barras_kernel::{AppError, ErrorKind};
 use thiserror::Error;
 
+use super::figure::FigureTooLarge;
+
 /// What lay behind a failure of a store, for the logs alone.
 pub type Cause = Box<dyn StdError + Send + Sync + 'static>;
 
@@ -16,12 +18,17 @@ pub enum CapitalError {
     /// No active account of the person has that id: none, another person's or an archived one.
     #[error("the account was not found")]
     AccountNotFound,
-    /// The person holds `ACCOUNT_LIMIT` active accounts already.
-    #[error("the person holds the most active accounts allowed")]
+    /// The person holds `ACCOUNT_LIMIT` active accounts already, or `ACCOUNT_TOTAL_LIMIT` with the
+    /// archived ones.
+    #[error("the person holds the most accounts allowed")]
     AccountLimitReached,
     /// An archive of an account whose balance is not 0.
     #[error("an account is archived only with a balance of 0")]
     AccountNotEmpty,
+    /// A correction of a balance by hand, or a transaction, would take the account's balance or its
+    /// opening balance past what is stored exactly.
+    #[error("the account's balance would be out of range")]
+    BalanceOutOfRange,
     /// An institution given to a cash account, or none to an account of another kind.
     #[error("the institution does not fit the account's kind")]
     InstitutionNotAllowed,
@@ -56,6 +63,29 @@ pub enum CapitalError {
     /// A figure of the investment would pass what is stored exactly.
     #[error("the movement would take the investment's figures out of range")]
     HoldingOutOfRange,
+    /// No active category of the person's own has that id: none, another person's or an archived
+    /// one.
+    #[error("the category was not found")]
+    CategoryNotFound,
+    /// The person holds `CATEGORY_LIMIT` active categories of their own already, or
+    /// `CATEGORY_TOTAL_LIMIT` with the archived ones.
+    #[error("the person holds the most categories allowed")]
+    CategoryLimitReached,
+    /// Another active category of the person's, of the same kind, has that name, in any case.
+    #[error("the person has an active category of that kind and name")]
+    CategoryNameTaken,
+    /// The person has no transaction with that id.
+    #[error("the transaction was not found")]
+    TransactionNotFound,
+    /// The person keeps `TRANSACTION_LIMIT` transactions already.
+    #[error("the person keeps the most transactions allowed")]
+    TransactionLimitReached,
+    /// A date after the server's clock, past what is forgiven, or before 1900.
+    #[error("a transaction's date is neither in the future nor before 1900")]
+    TransactionDateNotValid,
+    /// The person's plan does not include the month asked for.
+    #[error("the user's plan does not include this month")]
+    PlanRequired,
     /// Postgres did not answer.
     #[error("the capital store is unavailable")]
     Unavailable(#[source] Cause),
@@ -66,6 +96,7 @@ impl CapitalError {
     pub const ACCOUNT_NOT_FOUND: &'static str = "ACCOUNT_NOT_FOUND";
     pub const ACCOUNT_LIMIT_REACHED: &'static str = "ACCOUNT_LIMIT_REACHED";
     pub const ACCOUNT_NOT_EMPTY: &'static str = "ACCOUNT_NOT_EMPTY";
+    pub const BALANCE_OUT_OF_RANGE: &'static str = "BALANCE_OUT_OF_RANGE";
     pub const INSTITUTION_NOT_ALLOWED: &'static str = "INSTITUTION_NOT_ALLOWED";
     pub const INVESTMENT_NOT_FOUND: &'static str = "INVESTMENT_NOT_FOUND";
     pub const INSTRUMENT_NOT_LINKABLE: &'static str = "INSTRUMENT_NOT_LINKABLE";
@@ -77,7 +108,22 @@ impl CapitalError {
     pub const MOVEMENT_DATE_NOT_VALID: &'static str = "MOVEMENT_DATE_NOT_VALID";
     pub const HOLDING_WOULD_BE_NEGATIVE: &'static str = "HOLDING_WOULD_BE_NEGATIVE";
     pub const HOLDING_OUT_OF_RANGE: &'static str = "HOLDING_OUT_OF_RANGE";
+    pub const CATEGORY_NOT_FOUND: &'static str = "CATEGORY_NOT_FOUND";
+    pub const CATEGORY_LIMIT_REACHED: &'static str = "CATEGORY_LIMIT_REACHED";
+    pub const CATEGORY_NAME_TAKEN: &'static str = "CATEGORY_NAME_TAKEN";
+    pub const TRANSACTION_NOT_FOUND: &'static str = "TRANSACTION_NOT_FOUND";
+    pub const TRANSACTION_LIMIT_REACHED: &'static str = "TRANSACTION_LIMIT_REACHED";
+    pub const TRANSACTION_DATE_NOT_VALID: &'static str = "TRANSACTION_DATE_NOT_VALID";
+    pub const PLAN_REQUIRED: &'static str = "PLAN_REQUIRED";
     pub const UNAVAILABLE: &'static str = "CAPITAL_UNAVAILABLE";
+}
+
+impl CapitalError {
+    /// Money past what the figures hold, which no person's reaches: the person's input is not to
+    /// blame, so it is an outage and its cause goes to the log (BAR-26 plan R1).
+    pub(crate) fn too_large(error: FigureTooLarge) -> Self {
+        Self::Unavailable(Box::new(error))
+    }
 }
 
 impl AppError for CapitalError {
@@ -86,6 +132,7 @@ impl AppError for CapitalError {
             Self::AccountNotFound => Self::ACCOUNT_NOT_FOUND,
             Self::AccountLimitReached => Self::ACCOUNT_LIMIT_REACHED,
             Self::AccountNotEmpty => Self::ACCOUNT_NOT_EMPTY,
+            Self::BalanceOutOfRange => Self::BALANCE_OUT_OF_RANGE,
             Self::InstitutionNotAllowed => Self::INSTITUTION_NOT_ALLOWED,
             Self::InvestmentNotFound => Self::INVESTMENT_NOT_FOUND,
             Self::InstrumentNotLinkable => Self::INSTRUMENT_NOT_LINKABLE,
@@ -97,26 +144,41 @@ impl AppError for CapitalError {
             Self::MovementDateNotValid => Self::MOVEMENT_DATE_NOT_VALID,
             Self::HoldingWouldBeNegative => Self::HOLDING_WOULD_BE_NEGATIVE,
             Self::HoldingOutOfRange => Self::HOLDING_OUT_OF_RANGE,
+            Self::CategoryNotFound => Self::CATEGORY_NOT_FOUND,
+            Self::CategoryLimitReached => Self::CATEGORY_LIMIT_REACHED,
+            Self::CategoryNameTaken => Self::CATEGORY_NAME_TAKEN,
+            Self::TransactionNotFound => Self::TRANSACTION_NOT_FOUND,
+            Self::TransactionLimitReached => Self::TRANSACTION_LIMIT_REACHED,
+            Self::TransactionDateNotValid => Self::TRANSACTION_DATE_NOT_VALID,
+            Self::PlanRequired => Self::PLAN_REQUIRED,
             Self::Unavailable(_) => Self::UNAVAILABLE,
         }
     }
 
     fn kind(&self) -> ErrorKind {
         match self {
-            Self::AccountNotFound | Self::InvestmentNotFound | Self::MovementNotFound => {
-                ErrorKind::NotFound
-            }
+            Self::AccountNotFound
+            | Self::InvestmentNotFound
+            | Self::MovementNotFound
+            | Self::CategoryNotFound
+            | Self::TransactionNotFound => ErrorKind::NotFound,
             Self::AccountLimitReached
             | Self::AccountNotEmpty
+            | Self::BalanceOutOfRange
             | Self::InvestmentLimitReached
             | Self::InvestmentNotEmpty
             | Self::MovementLimitReached
             | Self::HoldingWouldBeNegative
-            | Self::HoldingOutOfRange => ErrorKind::Conflict,
+            | Self::HoldingOutOfRange
+            | Self::CategoryLimitReached
+            | Self::CategoryNameTaken
+            | Self::TransactionLimitReached => ErrorKind::Conflict,
             Self::InstitutionNotAllowed
             | Self::InstrumentNotLinkable
             | Self::MovementKindNotAllowed
-            | Self::MovementDateNotValid => ErrorKind::Validation,
+            | Self::MovementDateNotValid
+            | Self::TransactionDateNotValid => ErrorKind::Validation,
+            Self::PlanRequired => ErrorKind::Forbidden,
             Self::Unavailable(_) => ErrorKind::Unavailable,
         }
     }
@@ -126,8 +188,18 @@ impl AppError for CapitalError {
 mod tests {
     use super::*;
 
-    fn every_error() -> [(CapitalError, &'static str, ErrorKind); 15] {
+    fn every_error() -> [(CapitalError, &'static str, ErrorKind); 23] {
         [
+            (
+                CapitalError::PlanRequired,
+                "PLAN_REQUIRED",
+                ErrorKind::Forbidden,
+            ),
+            (
+                CapitalError::TransactionLimitReached,
+                "TRANSACTION_LIMIT_REACHED",
+                ErrorKind::Conflict,
+            ),
             (
                 CapitalError::AccountNotFound,
                 "ACCOUNT_NOT_FOUND",
@@ -141,6 +213,11 @@ mod tests {
             (
                 CapitalError::AccountNotEmpty,
                 "ACCOUNT_NOT_EMPTY",
+                ErrorKind::Conflict,
+            ),
+            (
+                CapitalError::BalanceOutOfRange,
+                "BALANCE_OUT_OF_RANGE",
                 ErrorKind::Conflict,
             ),
             (
@@ -197,6 +274,31 @@ mod tests {
                 CapitalError::HoldingOutOfRange,
                 "HOLDING_OUT_OF_RANGE",
                 ErrorKind::Conflict,
+            ),
+            (
+                CapitalError::CategoryNotFound,
+                "CATEGORY_NOT_FOUND",
+                ErrorKind::NotFound,
+            ),
+            (
+                CapitalError::CategoryLimitReached,
+                "CATEGORY_LIMIT_REACHED",
+                ErrorKind::Conflict,
+            ),
+            (
+                CapitalError::CategoryNameTaken,
+                "CATEGORY_NAME_TAKEN",
+                ErrorKind::Conflict,
+            ),
+            (
+                CapitalError::TransactionNotFound,
+                "TRANSACTION_NOT_FOUND",
+                ErrorKind::NotFound,
+            ),
+            (
+                CapitalError::TransactionDateNotValid,
+                "TRANSACTION_DATE_NOT_VALID",
+                ErrorKind::Validation,
             ),
             (
                 CapitalError::Unavailable("postgres did not answer".into()),

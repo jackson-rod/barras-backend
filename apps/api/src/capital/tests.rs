@@ -1,16 +1,24 @@
 use barras_capital::application::{
-    ArchiveAccountInput, ArchiveInvestmentInput, CreateAccountInput, CreateInvestmentInput,
-    DeleteMovementInput, ListMovementsInput, RecordMovementInput, UpdateAccountInput,
+    ArchiveAccountInput, ArchiveCategoryInput, ArchiveInvestmentInput, CreateAccountInput,
+    CreateCategoryInput, CreateInvestmentInput, DeleteMovementInput, DeleteTransactionInput,
+    EditTransactionInput, GetMonthInput, ListMovementsInput, ListTransactionsInput,
+    RecordMovementInput, RecordTransactionInput, RenameCategoryInput, UpdateAccountInput,
     UpdateInvestmentInput,
 };
 use barras_capital::domain::account_kind::AccountKind;
+use barras_capital::domain::amount::Amount;
 use barras_capital::domain::asset_class::AssetClass;
-use barras_capital::domain::balance::Balance;
+use barras_capital::domain::balance::EnteredBalance;
+use barras_capital::domain::category_choice::{CategoryChoice, DefaultCategory};
 use barras_capital::domain::movement::{MovementFigures, NewMovement};
 use barras_capital::domain::movement_kind::MovementKind;
-use barras_capital::domain::name::Name;
 use barras_capital::domain::quantity::UnitPrice;
-use barras_kernel::{AppError, Currency, Institution, Money, PageLimit};
+use barras_capital::domain::transaction_kind::TransactionKind;
+use barras_kernel::fixed_code::{self, FixedCode};
+use barras_kernel::{
+    AppError, Currency, Entitlements, ExpenseCategory, Institution, Money, Month, PageLimit,
+};
+use barras_settings::domain::expense_kind::ExpenseKind;
 
 use super::*;
 
@@ -18,8 +26,8 @@ fn name() -> Name {
     Name::parse("Billetera").unwrap()
 }
 
-fn zero() -> Balance {
-    Balance::new(Money::parse_amount("0").unwrap()).unwrap()
+fn zero() -> EnteredBalance {
+    EnteredBalance::new(Money::parse_amount("0").unwrap()).unwrap()
 }
 
 #[track_caller]
@@ -56,7 +64,7 @@ async fn every_offline_use_case_of_accounts_answers_unavailable() {
                 id,
                 name: name(),
                 institution: None,
-                balance: zero(),
+                balance: Some(zero()),
             })
             .await,
     );
@@ -66,6 +74,94 @@ async fn every_offline_use_case_of_accounts_answers_unavailable() {
             .execute(ArchiveAccountInput { user, id })
             .await,
     );
+}
+
+// Onboarding's kinds of fixed expense and the categories of expenses are two lists of two crates, and
+// a first budget starts from the first by reading its codes as the second's (BAR-43 spec §3.4).
+#[test]
+fn every_expense_kind_of_onboarding_is_a_category_of_expenses() {
+    for kind in ExpenseKind::ALL {
+        let category = fixed_code::read::<ExpenseCategory>(kind.code());
+        assert!(category.is_ok(), "{kind:?}");
+    }
+}
+
+#[tokio::test]
+async fn every_offline_use_case_of_categories_answers_unavailable() {
+    let use_cases = CapitalPorts::offline().use_cases();
+    let user = UserId::generate();
+    let id = CategoryId::generate();
+
+    assert_unavailable(use_cases.list_categories.execute(user).await);
+    let create = CreateCategoryInput {
+        user,
+        kind: TransactionKind::Expense,
+        name: name(),
+    };
+    assert_unavailable(use_cases.create_category.execute(create).await);
+    let rename = RenameCategoryInput {
+        user,
+        id,
+        name: name(),
+    };
+    assert_unavailable(use_cases.rename_category.execute(rename).await);
+    let archive = ArchiveCategoryInput { user, id };
+    assert_unavailable(use_cases.archive_category.execute(archive).await);
+}
+
+#[tokio::test]
+async fn every_offline_use_case_of_transactions_answers_unavailable_and_so_do_the_zones() {
+    let ports = CapitalPorts::offline();
+    let user = UserId::generate();
+    assert_unavailable(ports.zones.of(user).await);
+    let use_cases = ports.use_cases().transactions;
+    let id = TransactionId::generate();
+    let details = TransactionDetails {
+        account: AccountId::generate(),
+        amount: Amount::new(Money::parse_amount("1").unwrap()).unwrap(),
+        category: CategoryChoice::Default(DefaultCategory::Expense(ExpenseCategory::Other)),
+        occurred_at: OffsetDateTime::now_utc() - time::Duration::HOUR,
+        note: None,
+    };
+
+    let list = ListTransactionsInput {
+        user,
+        month: None,
+        kind: None,
+        category: None,
+        account: None,
+        limit: PageLimit::DEFAULT,
+        after: None,
+    };
+    assert_unavailable(use_cases.list.execute(list).await);
+    let record = RecordTransactionInput {
+        user,
+        details: details.clone(),
+    };
+    assert_unavailable(use_cases.record.execute(record).await);
+    let edit = EditTransactionInput { user, id, details };
+    assert_unavailable(use_cases.edit.execute(edit).await);
+    let delete = DeleteTransactionInput { user, id };
+    assert_unavailable(use_cases.delete.execute(delete).await);
+}
+
+// The zone is asked for before the sums, so the store is asked by itself too.
+#[tokio::test]
+async fn an_offline_month_answers_unavailable_from_its_store_and_as_a_whole() {
+    let ports = CapitalPorts::offline();
+    let user = UserId::generate();
+    let now = OffsetDateTime::now_utc();
+    let month = Month::of(now.date());
+
+    let days = DaysInZone::of_month(month, TimeZone::DEFAULT);
+    assert_unavailable(ports.flows.sums(user, &days).await);
+    assert_unavailable(ports.flows.day_in(&TimeZone::DEFAULT, now).await);
+    let input = GetMonthInput {
+        user,
+        month,
+        entitlements: Entitlements::lite(),
+    };
+    assert_unavailable(ports.use_cases().get_month.execute(input).await);
 }
 
 #[tokio::test]

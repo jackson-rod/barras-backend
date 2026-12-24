@@ -1,4 +1,5 @@
-//! `Name`: the name a person gives an account or an investment (BAR-22 spec §3.4, §3.5).
+//! `Name`: the name a person gives an account, an investment or a category of their own
+//! (BAR-22 spec §3.4, §3.5; BAR-43 spec §3.4).
 
 use std::fmt;
 
@@ -7,7 +8,7 @@ use barras_kernel::{WrittenNameError, written_name};
 /// The most characters a name keeps, counted as Unicode scalar values.
 const MAX_LENGTH: usize = 64;
 
-/// The name a person writes for what they hold, by the rule of a person's own name at 64
+/// The name a person writes for what they hold or for a category of their own, by the rule of a person's own name at 64
 /// characters (BAR-23 plan R3). `Debug` hides it: a person may write in it what no log carries.
 #[derive(Clone, PartialEq, Eq, Hash)]
 pub struct Name(String);

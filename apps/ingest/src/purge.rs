@@ -11,7 +11,9 @@ use barras_adapter_jobs::{Job, JobError, Schedule};
 use barras_adapter_postgres::{DeletionRepository, Pools};
 use barras_adapter_providers::SmtpMailer;
 use barras_bootstrap::with_sources;
-use barras_identity::application::{PurgeDueAccounts, PurgeDueAccountsInput, PurgeReport};
+use barras_identity::application::{
+    FailedPurges, PurgeDueAccounts, PurgeDueAccountsInput, PurgeReport,
+};
 use barras_kernel::{AppError, Clock};
 use tokio_util::sync::CancellationToken;
 
@@ -41,6 +43,7 @@ impl PurgeAccounts {
             mailer: Arc::new(SmtpDeletionMailer::new(mailer)),
             trail: Arc::new(LoggedDeletions),
             clock,
+            failed_last: FailedPurges::default(),
         })
     }
 

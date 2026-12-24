@@ -21,6 +21,7 @@ mod mail_queue;
 mod market_prices;
 mod markets;
 mod news;
+mod person_zone;
 mod realtime;
 mod retained_consents;
 mod security_events;

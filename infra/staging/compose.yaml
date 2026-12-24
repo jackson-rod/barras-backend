@@ -105,8 +105,10 @@ services:
   postgres:
     <<: *service
     # The image of the root compose.yaml, which `just infra-check` holds equal, so that staging runs
-    # what the tests run. Never its command, which marks the local database (ADR-0030).
+    # what the tests run. Never that file's command, which marks the local database (ADR-0030).
     image: postgres:18.7-trixie@sha256:2ea8630df176ad090ec92136dee850397c5af8781e4bcf2e4162593691c61bbc
+    # An error's DETAIL quotes the row it is about, personal data included: it stays out of the log.
+    command: ["postgres", "-c", "log_error_verbosity=terse"]
     # The superuser's password, which the image wants on its first start, and the three roles',
     # which roles.sql reads from this container's environment (BAR-105 plan R1).
     env_file:

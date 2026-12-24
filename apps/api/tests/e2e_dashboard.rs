@@ -26,16 +26,37 @@ fn day_of(now: OffsetDateTime) -> String {
     now.to_offset(bogota).date().to_string()
 }
 
+/// `schema` with its reference followed and the members of the schemas it is all of put together.
+fn resolved(document: &Value, schema: &Value) -> Value {
+    if let Some(name) = schema["$ref"].as_str() {
+        let pointer = name.strip_prefix('#').unwrap();
+        return resolved(document, document.pointer(pointer).unwrap());
+    }
+    let Some(parts) = schema["allOf"].as_array() else {
+        return schema.clone();
+    };
+    let mut members = serde_json::Map::new();
+    for part in parts {
+        let part = resolved(document, part);
+        members.extend(part["properties"].as_object().unwrap().clone());
+    }
+    json!({ "properties": members })
+}
+
 /// Fails unless `value` is what `schema` of the document describes: every member it requires and
 /// no other, `null` only where it says so, and each text in its pattern.
 fn assert_fits(document: &Value, schema: &Value, value: &Value, at: &str) {
-    if let Some(name) = schema["$ref"].as_str() {
-        let pointer = name.strip_prefix('#').unwrap();
-        return assert_fits(document, document.pointer(pointer).unwrap(), value, at);
-    }
+    let schema = &resolved(document, schema);
     if let Some(options) = schema["oneOf"].as_array() {
         let null = json!({ "type": "null" });
-        assert!(options.contains(&null), "{at}: only an option is read here");
+        if !options.contains(&null) {
+            // Told apart by `item`, as the activity is.
+            let mut options = options.iter().map(|option| resolved(document, option));
+            let told = json!([value["item"]]);
+            let option = options.find(|option| option["properties"]["item"]["enum"] == told);
+            let option = option.unwrap_or_else(|| panic!("{at} is none of its schemas"));
+            return assert_fits(document, &option, value, at);
+        }
         if value.is_null() {
             return;
         }
@@ -249,26 +270,30 @@ async fn the_seeded_person_sees_what_they_hold_and_their_latest_activity() {
         .as_array()
         .unwrap()
         .iter()
-        .map(|moved| {
-            json!([
-                moved["name"],
-                moved["kind"],
-                moved["amount"],
-                moved["quantity"]
-            ])
+        .map(|done| match done["item"].as_str().unwrap() {
+            "movement" => json!([done["name"], done["kind"], done["amount"], done["quantity"]]),
+            _ => json!([
+                done["accountName"],
+                done["kind"],
+                done["amount"],
+                done["category"]["code"]
+            ]),
         })
         .collect();
+    // The transactions follow the day the seeds run on, all of them after the last movement.
     assert_eq!(
         json!(activity),
         json!([
+            ["Wallet", "expense", "92000.00", null],
+            ["Savings", "expense", "642750.50", "groceries"],
+            ["Savings", "expense", "1800000.00", "housing"],
+            ["Savings", "income", "4500000.00", "salary"],
+            ["Wallet", "expense", "85000.00", null],
+            ["Savings", "expense", "1650000.00", "debt"],
+            ["Savings", "expense", "1800000.00", "housing"],
+            ["Savings", "income", "4500000.00", "salary"],
             ["BTC", "sell", "252.90", "0.003"],
-            ["CDT Bancolombia", "interest", "42953.34", null],
-            ["Ecopetrol", "dividend", "38500.00", null],
-            ["BTC", "buy", "285.00", "0.004"],
-            ["CDT Bancolombia", "deposit", "2000000.00", null],
-            ["Ecopetrol", "buy", "297750.00", "150"],
-            ["BTC", "buy", "342.00", "0.005"],
-            ["Ecopetrol", "buy", "410000.00", "200"]
+            ["CDT Bancolombia", "interest", "42953.34", null]
         ])
     );
     let sources: Vec<&Value> = data["sources"]

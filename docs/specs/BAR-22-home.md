@@ -90,9 +90,9 @@ The cards of BAR-23 to BAR-27 date from the board's first day, 2026-11-15; BAR-2
   - a **kind**;
   - an **institution**, a code of `Institution`, required unless the kind is `cash`, which takes none. The kind and the institution's group are not checked against each other (**Call**): a Nu account may be a savings account or a wallet;
   - a **currency**, on the offered list, fixed once created (**Call**);
-  - a **balance**, an amount in its currency of at least 0 with at most 2 decimals, which the person sets (**Call**). A buy or a sale moves no balance this stage (§3.7);
+  - a **balance**, an amount in its currency of at least 0 with at most 2 decimals, which the person sets (**Call**). The BAR-43 spec changes this: the balance follows the income and expenses of the account and may fall below 0; what the person writes by hand stays at least 0 (§3.3). A buy or a sale moves no balance this stage (§3.7);
   - whether it is **archived**.
-- A person holds at most **50 active accounts** (**Call**); the 51st answers 409 `ACCOUNT_LIMIT_REACHED`. So the list has no cursor (ADR-0007's 50 items per page).
+- A person holds at most **50 active accounts** (**Call**); the 51st answers 409 `ACCOUNT_LIMIT_REACHED`. Since BAR-44 they make at most 200, the archived ones included, and the 201st answers the same (BAR-44 plan). So the list has no cursor (ADR-0007's 50 items per page).
 - Archiving needs a balance of 0, else 409 `ACCOUNT_NOT_EMPTY`. An archived account is left out of every list, of the dashboard and of the snapshots; changing one answers `ACCOUNT_NOT_FOUND`, as an account of another person does. Unarchiving and deleting wait for the Capital stage.
 
 ### 3.5 Investments (BAR-24)
@@ -222,10 +222,10 @@ The cards of BAR-23 to BAR-27 date from the board's first day, 2026-11-15; BAR-2
 - `figures[].change` holds the three periods (§3.10), each `{ amount, percent }` or `null`, and `percent` alone may be `null`. `classes` lists `crypto`, `stocks` and `bank` always, in that order, so the layout never moves; an empty class is `0.00`. `figures[].holdings` gives each holding's value in the block's currency, `null` when its currency is unconverted.
 - `classes` gives each class's count of investments and of accounts, the «3 inversiones», «2 cuentas» of the wireframe.
 - `holdings` lists the person's active accounts and investments, accounts with `holding` `account`, their `balance` in `value`, no `quantity` and `change` `null`. Their order is the app's to choose; the server sends them by class, then by value in COP, largest first.
-- `activity` is the latest activity: the 10 latest movements of the person, by date then id, newest first, archived investments included, price updates left out (**Call**). `amount` is the movement's amount, or `quantity × unit price` rounded for a buy or a sale. The wireframe's «gasto» waits for the expenses of C-02 (BAR-44).
+- `activity` is the latest activity: the 10 latest movements of the person, by date then id, newest first, archived investments included, price updates left out (**Call**). `amount` is the movement's amount, or `quantity × unit price` rounded for a buy or a sale. Since C-02 (BAR-44), the wireframe's «gasto» is here too: the 10 latest of the movements and the transactions together, told apart by `item` (BAR-43 spec §3.8).
 - `sources` credits the sources of the rates used (§3.6).
 - **An empty person** gets `0.00` everywhere, every change `null`, and empty lists: the empty state of BAR-27.
-- **Its reads** (**Call**; the BAR-26 card says one round trip). Two reads run at once, on the read pool (ADR-0007): capital's, and the rates of today and the three baseline days through `ExchangeRates`. Capital's is at most four statements on one connection, in one read-only transaction at `REPEATABLE READ`, so that the holdings, the snapshots, the baseline prices and the activity are of one instant; the rates' is one statement. Each aggregates in SQL (ADR-0007), and conversion runs in the use case on at most a few hundred numbers. Two modules own the data, and a port between them is the rule (ADR-0003); the load test (§3.17) is what proves the budget, and a measure that fails it reopens this choice, starting with an in-memory cache of the day's rates.
+- **Its reads** (**Call**; the BAR-26 card says one round trip). Two reads run at once, on the read pool (ADR-0007): capital's, and the rates of today and the three baseline days through `ExchangeRates`. Capital's is at most five statements, four before the transactions of BAR-44, on one connection, in one read-only transaction at `REPEATABLE READ`, so that the holdings, the snapshots, the baseline prices and the activity are of one instant; the rates' is one statement. Each aggregates in SQL (ADR-0007), and conversion runs in the use case on at most a few hundred numbers. Two modules own the data, and a port between them is the rule (ADR-0003); the load test (§3.17) is what proves the budget, and a measure that fails it reopens this choice, starting with an in-memory cache of the day's rates.
 
 ### 3.12 The greeting
 
@@ -300,7 +300,7 @@ Every route is signed in. The access codes are those `ApiRouter::route` adds: `U
 | `ACCOUNT_NOT_FOUND` | 404 | The id names no active account of the person |
 | `INVESTMENT_NOT_FOUND` | 404 | The id names no active investment of the person |
 | `MOVEMENT_NOT_FOUND` | 404 | The id names no movement of that investment |
-| `ACCOUNT_LIMIT_REACHED` | 409 | The person holds 50 active accounts already |
+| `ACCOUNT_LIMIT_REACHED` | 409 | The person holds 50 active accounts already, or 200 with the archived ones |
 | `INVESTMENT_LIMIT_REACHED` | 409 | The person holds 50 active investments already |
 | `ACCOUNT_NOT_EMPTY` | 409 | Archiving an account whose balance is not 0 |
 | `INVESTMENT_NOT_EMPTY` | 409 | Archiving an investment whose quantity is not 0 |
@@ -317,10 +317,10 @@ Every route is signed in. The access codes are those `ApiRouter::route` adds: `U
 Every table is in the schema `barras`; every id is a UUID v7 made by the server; every amount is `numeric(20,2)` and every quantity and unit price `numeric(38,18)` (ADR-0008); every code is `text` with a CHECK that names the codes, as ADR-0042 asks; every currency `REFERENCES barras.currencies (code)` (`migrations/20261216230257_create_currencies.sql`). Each CHECK carries a comment that says why (ADR-0007).
 
 - **`barras.fx_rates`** (indicators): `currency` (not `COP`), `valid_on` `date`, the Bogotá day, `cop_per_unit` `numeric(20,6)` over 0, `source`, a code (`datos_gov_co`, `open_er_api`, or the VES source the spike names), and `fetched_at`. Its key is `(currency, valid_on)`, so the rate in force reads one row per currency from its index.
-- **`barras.accounts`**: `id`, `user_id`, `name`, `kind`, `institution` (null for `cash` alone, a CHECK), `currency`, `balance` of 0 or more, `archived_at` (null while active), `created_at`, `updated_at`. An index on `(user_id) WHERE archived_at IS NULL` reads a person's active accounts.
+- **`barras.accounts`**: `id`, `user_id`, `name`, `kind`, `institution` (null for `cash` alone, a CHECK), `currency`, `balance` of 0 or more (below 0 too since the BAR-43 spec §3.3), `archived_at` (null while active), `created_at`, `updated_at`. An index on `(user_id) WHERE archived_at IS NULL` reads a person's active accounts.
 - **`barras.investments`**: `id`, `user_id`, `name`, `class`, `institution`, `currency`, `quantity` of 0 or more, `last_price` of 0 or more or null, `value` of 0 or more, `archived_at`, `created_at`, `updated_at`; the same index.
 - **`barras.investment_movements`**: `id`, `investment_id`, `user_id`, kept beside it so that the latest activity reads one index, `kind`, `occurred_at`, `quantity` over 0, `unit_price` of 0 or more, `amount` over 0, `created_at`. A CHECK holds each kind's shape, §3.7's table: which of the three it carries and which it leaves null. Indexes on `(investment_id, occurred_at, id)`, for the replay and the list, and on `(user_id, occurred_at DESC, id DESC) WHERE kind <> 'price_update'`, for the latest activity.
-- **`barras.capital_snapshots`**: `user_id`, `day` `date`, `class`, `currency`, `amount` of 0 or more. Its key is `(user_id, day, class, currency)`.
+- **`barras.capital_snapshots`**: `user_id`, `day` `date`, `class`, `currency`, `amount` of 0 or more (below 0 too since the BAR-43 spec §3.3). Its key is `(user_id, day, class, currency)`.
 - **`ON DELETE CASCADE`** (**Call**): every `user_id` references `barras.users (id)` and `investment_id` references `barras.investments (id)` with it, so a person's capital goes with their account, as their settings do (BAR-96 spec §3.15).
 - No table holds banks, exchanges or classes: their codes are the kernel's and capital's (§3.3).
 - **The seeds** add to the demo user (`seeds/20261213144851_demo_user.sql`) accounts in COP and USD, investments of each class with their movements, the snapshots of the last 35 days, and the rates of those days, so that every period of the dashboard has a baseline on a fresh local database. A seed sets the stored quantity, price and value as the use case would; an `int_` test of the seeds replays the movements and compares.

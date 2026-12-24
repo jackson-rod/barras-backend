@@ -8,7 +8,8 @@ use barras_kernel::Money;
 use rust_decimal::Decimal;
 use thiserror::Error;
 
-/// The money a movement carries, at two places: a dividend, a deposit, a withdrawal or interest.
+/// The money a movement carries, at two places: a dividend, a deposit, a withdrawal or interest; or
+/// that of a transaction.
 /// It is over 0, since the kind says which way the money goes.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Amount(Decimal);
@@ -36,7 +37,7 @@ impl fmt::Debug for Value {
 pub enum AmountError {
     #[error("an amount has at most 18 integer digits and 2 decimal places")]
     NotAnAmount,
-    #[error("a movement's amount is over 0")]
+    #[error("an amount is over 0")]
     NotPositive,
     #[error("an investment's value is 0 or more")]
     Negative,

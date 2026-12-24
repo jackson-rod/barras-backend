@@ -16,8 +16,9 @@ use utoipa::ToSchema;
 pub(crate) struct CapitalFigure {
     #[schema(pattern = "^[A-Z]{3}$")]
     currency: String,
-    /// All that is held, 0 or more, as a decimal string with two places.
-    #[schema(pattern = r"^[0-9]{1,26}\.[0-9]{2}$")]
+    /// All that is held, as a decimal string with two places; below zero when the accounts owe
+    /// more than the rest is worth.
+    #[schema(pattern = r"^-?[0-9]{1,26}\.[0-9]{2}$")]
     total: String,
     change: CapitalChange,
     /// The capital of each class: always `crypto`, `stocks` and `bank`, in that order.
@@ -47,8 +48,8 @@ pub(crate) struct PeriodChange {
     /// The money it went up by, or down when below zero, as a decimal string with two places.
     #[schema(pattern = r"^-?[0-9]{1,26}\.[0-9]{2}$")]
     amount: String,
-    /// The same as a percent of what it was, with two places. `null` when it was nothing, and
-    /// when the percent is too large to say.
+    /// The same as a percent of what it was, with two places. `null` when it was nothing or
+    /// below zero, and when the percent is too large to say.
     #[schema(pattern = r"^-?[0-9]{1,26}\.[0-9]{2}$")]
     percent: Option<String>,
 }
@@ -59,8 +60,9 @@ pub(crate) struct PeriodChange {
 pub(crate) struct ClassFigure {
     /// `crypto`, `stocks` or `bank`, which counts every account.
     class: String,
-    /// What is held of it, 0 or more, as a decimal string with two places.
-    #[schema(pattern = r"^[0-9]{1,26}\.[0-9]{2}$")]
+    /// What is held of it, as a decimal string with two places. That of `bank` is below zero when
+    /// the accounts owe more than the rest of it is worth.
+    #[schema(pattern = r"^-?[0-9]{1,26}\.[0-9]{2}$")]
     value: String,
     change: CapitalChange,
 }
@@ -72,9 +74,9 @@ pub(crate) struct HoldingFigure {
     /// The id of the holding in the dashboard's `holdings`.
     #[schema(format = "uuid")]
     id: String,
-    /// Its value, 0 or more, as a decimal string with two places. `null` when its own currency
-    /// has no rate today.
-    #[schema(pattern = r"^[0-9]{1,26}\.[0-9]{2}$")]
+    /// Its value, as a decimal string with two places; that of an account may be below zero.
+    /// `null` when its own currency has no rate today.
+    #[schema(pattern = r"^-?[0-9]{1,26}\.[0-9]{2}$")]
     value: Option<String>,
 }
 

@@ -106,6 +106,17 @@ fn deposit(occurred_at: &str) -> Value {
     json!({ "kind": "deposit", "occurredAt": occurred_at, "amount": "10" })
 }
 
+/// An expense any account takes.
+fn lunch(account: &str) -> Value {
+    json!({
+        "accountId": account,
+        "kind": "expense",
+        "amount": "25000",
+        "category": { "code": "dining" },
+        "occurredAt": "2026-03-01T12:30:00-05:00"
+    })
+}
+
 /// `at`, in UTC, in RFC 3339 with `digits` digits of the second, the rest cut.
 fn rfc_3339(at: OffsetDateTime, digits: usize) -> String {
     let fraction = format!("{:09}", at.nanosecond());
@@ -181,6 +192,55 @@ async fn a_person_creates_lists_updates_and_archives_an_account() {
     assert_eq!(app.accounts(&token).await, json!([]));
 }
 
+// What the person's transactions leave, which no route records yet, is written to the database: the
+// account opened with 10 and owes 25.50. A change of the name alone keeps that; a correction moves
+// the opening balance by the 25.50 it adds; and one that would take the opening balance past its
+// bound changes nothing.
+#[tokio::test]
+async fn an_update_keeps_a_balance_below_zero_unless_the_person_corrects_it() {
+    let app = App::start().await;
+    let token = app.sign_in(ANA).await;
+    let id = app.created(&token, savings()).await;
+    let path = format!("/accounts/{id}");
+    let hold = |opening: &str, balance: &str| {
+        app.postgres.psql(&format!(
+            "UPDATE barras.accounts SET opening_balance = {opening}, balance = {balance} \
+             WHERE id = '{id}'"
+        ))
+    };
+    let stored = || {
+        app.postgres.psql(&format!(
+            "SELECT opening_balance, balance FROM barras.accounts WHERE id = '{id}'"
+        ))
+    };
+    let named =
+        |balance: Value| json!({ "name": "Nómina", "institution": "nu", "balance": balance });
+    hold("10", "-25.5");
+
+    let renamed = app
+        .send("PUT", &path, &token, Some(named(Value::Null)))
+        .await;
+    assert_eq!(renamed.status, 200, "{}", renamed.json());
+    assert_eq!(renamed.json()["data"]["name"], "Nómina");
+    assert_eq!(renamed.json()["data"]["balance"], "-25.50");
+    assert_eq!(stored(), "10.00|-25.50");
+    let home = app.get(&token, "/dashboard").await;
+    assert_eq!(home["figures"][0]["total"], "-25.50");
+
+    let corrected = app
+        .send("PUT", &path, &token, Some(named(json!("0"))))
+        .await;
+    assert_eq!(corrected.json()["data"]["balance"], "0.00");
+    assert_eq!(stored(), "35.50|0.00");
+
+    hold("999999999999999999.99", "-1");
+    let refused = app
+        .send("PUT", &path, &token, Some(named(json!("0"))))
+        .await;
+    assert_error(&refused, 409, "BALANCE_OUT_OF_RANGE");
+    assert_eq!(stored(), "999999999999999999.99|-1.00");
+}
+
 // An account of another person is as missing as one that does not exist: neither its change nor
 // its archive reaches it, and it stays as it was.
 #[tokio::test]
@@ -225,6 +285,49 @@ async fn the_51st_account_answers_account_limit_reached() {
     assert_eq!(
         app.accounts(&token).await.as_array().map(Vec::len),
         Some(ACCOUNT_LIMIT)
+    );
+}
+
+// The flow of a category of one's own (BAR-43 spec §3.4): made, renamed, its name refused twice, and
+// archived, which leaves it in the list, marked, and frees its name. Another person reaches none of
+// it.
+#[tokio::test]
+async fn a_person_makes_renames_and_archives_a_category_no_one_else_reaches() {
+    let app = App::start().await;
+    let ana = app.sign_in(ANA).await;
+    let bea = app.sign_in(BEA).await;
+    let pets = json!({ "kind": "expense", "name": "Mascotas" });
+    let id = id_of(&app.post(&ana, "/categories", pets.clone()).await);
+    let path = format!("/categories/{id}");
+    let archive = format!("{path}/archive");
+    let dogs = json!({ "name": "Perros" });
+
+    let theirs = app.send("PUT", &path, &bea, Some(dogs.clone())).await;
+    assert_error(&theirs, 404, "CATEGORY_NOT_FOUND");
+    let theirs = app.send("POST", &archive, &bea, None).await;
+    assert_error(&theirs, 404, "CATEGORY_NOT_FOUND");
+    assert_eq!(app.get(&bea, "/categories").await["own"], json!([]));
+
+    let renamed = app.send("PUT", &path, &ana, Some(dogs)).await;
+    assert_eq!(renamed.status, 200, "{}", renamed.json());
+    let mut category = json!({ "id": id, "kind": "expense", "name": "Perros", "archived": false });
+    assert_eq!(renamed.json()["data"], category);
+
+    let again = json!({ "kind": "expense", "name": "PERROS" });
+    let taken = app
+        .send("POST", "/categories", &ana, Some(again.clone()))
+        .await;
+    assert_error(&taken, 409, "CATEGORY_NAME_TAKEN");
+
+    let archived = app.send("POST", &archive, &ana, None).await;
+    assert_eq!(archived.status, 200, "{}", archived.json());
+    category["archived"] = json!(true);
+    let second = app.post(&ana, "/categories", again).await;
+    let listed = app.get(&ana, "/categories").await;
+    assert_eq!(listed["own"], json!([category, second]));
+    assert_eq!(
+        listed["defaults"]["income"],
+        json!(["salary", "freelance", "sales", "gift", "other"])
     );
 }
 
@@ -678,6 +781,10 @@ async fn every_route_answers_capital_unavailable_on_the_offline_app() {
         ("GET", "/investments".to_owned(), None),
         ("POST", "/investments".to_owned(), Some(bitcoin())),
         ("GET", "/dashboard".to_owned(), None),
+        ("GET", "/transactions?month=2026-12".to_owned(), None),
+        ("POST", "/transactions".to_owned(), Some(lunch(&id))),
+        ("PUT", format!("/transactions/{id}"), Some(lunch(&id))),
+        ("DELETE", format!("/transactions/{id}"), None),
     ]
     .into_iter()
     .chain(requests_to(&id, &id))

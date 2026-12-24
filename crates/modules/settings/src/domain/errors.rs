@@ -16,6 +16,9 @@ pub enum SettingsError {
     /// A step after the first, or the completion, before the person has saved their name.
     #[error("the name must be saved before this step")]
     NameRequired,
+    /// A time zone whose name Postgres does not hold.
+    #[error("the time zone does not exist")]
+    TimeZoneUnknown,
     /// Postgres did not answer, or the identity use case behind the name was unavailable.
     #[error("the settings store is unavailable")]
     Unavailable(#[source] Cause),
@@ -28,6 +31,7 @@ pub enum SettingsError {
 // The codes as constants too, for the routes that list them.
 impl SettingsError {
     pub const NAME_REQUIRED: &'static str = "ONBOARDING_NAME_REQUIRED";
+    pub const TIME_ZONE_UNKNOWN: &'static str = "TIME_ZONE_UNKNOWN";
     pub const UNAVAILABLE: &'static str = "SETTINGS_UNAVAILABLE";
     pub const PUSH_UNAVAILABLE: &'static str = "PUSH_UNAVAILABLE";
 }
@@ -36,6 +40,7 @@ impl AppError for SettingsError {
     fn code(&self) -> &'static str {
         match self {
             Self::NameRequired => Self::NAME_REQUIRED,
+            Self::TimeZoneUnknown => Self::TIME_ZONE_UNKNOWN,
             Self::Unavailable(_) => Self::UNAVAILABLE,
             Self::PushUnavailable(_) => Self::PUSH_UNAVAILABLE,
         }
@@ -44,6 +49,7 @@ impl AppError for SettingsError {
     fn kind(&self) -> ErrorKind {
         match self {
             Self::NameRequired => ErrorKind::Conflict,
+            Self::TimeZoneUnknown => ErrorKind::Validation,
             Self::Unavailable(_) | Self::PushUnavailable(_) => ErrorKind::Unavailable,
         }
     }
@@ -53,12 +59,17 @@ impl AppError for SettingsError {
 mod tests {
     use super::*;
 
-    fn every_error() -> [(SettingsError, &'static str, ErrorKind); 3] {
+    fn every_error() -> [(SettingsError, &'static str, ErrorKind); 4] {
         [
             (
                 SettingsError::NameRequired,
                 "ONBOARDING_NAME_REQUIRED",
                 ErrorKind::Conflict,
+            ),
+            (
+                SettingsError::TimeZoneUnknown,
+                "TIME_ZONE_UNKNOWN",
+                ErrorKind::Validation,
             ),
             (
                 SettingsError::Unavailable("postgres did not answer".into()),

@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "INSERT INTO barras.user_settings AS s (user_id, display_currency, created_at, updated_at)\n             VALUES ($1, $2, $3, $3)\n             ON CONFLICT (user_id) DO UPDATE\n             SET display_currency = excluded.display_currency, updated_at = excluded.updated_at\n             RETURNING s.display_currency, s.language, s.home_period, s.onboarding_last_step,\n                       s.onboarding_completed_at, s.tours_seen,\n                       ARRAY(SELECT n.kind FROM barras.notification_preferences n\n                             WHERE n.user_id = s.user_id AND n.enabled) AS \"notifications_on!\",\n                       ARRAY(SELECT n.kind FROM barras.notification_preferences n\n                             WHERE n.user_id = s.user_id AND NOT n.enabled) AS \"notifications_off!\"",
+  "query": "INSERT INTO barras.user_settings AS s (user_id, language, created_at, updated_at)\n             VALUES ($1, $2, $3, $3)\n             ON CONFLICT (user_id) DO UPDATE\n             SET language = excluded.language, updated_at = excluded.updated_at\n             RETURNING s.display_currency, s.language, s.home_period, s.time_zone, s.onboarding_last_step,\n                       s.onboarding_completed_at, s.tours_seen,\n                       ARRAY(SELECT n.kind FROM barras.notification_preferences n\n                             WHERE n.user_id = s.user_id AND n.enabled) AS \"notifications_on!\",\n                       ARRAY(SELECT n.kind FROM barras.notification_preferences n\n                             WHERE n.user_id = s.user_id AND NOT n.enabled) AS \"notifications_off!\"",
   "describe": {
     "columns": [
       {
@@ -38,6 +38,17 @@
       },
       {
         "ordinal": 3,
+        "name": "time_zone",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "user_settings",
+            "name": "time_zone"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
         "name": "onboarding_last_step",
         "type_info": "Int2",
         "origin": {
@@ -48,7 +59,7 @@
         }
       },
       {
-        "ordinal": 4,
+        "ordinal": 5,
         "name": "onboarding_completed_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -59,7 +70,7 @@
         }
       },
       {
-        "ordinal": 5,
+        "ordinal": 6,
         "name": "tours_seen",
         "type_info": "TextArray",
         "origin": {
@@ -70,13 +81,13 @@
         }
       },
       {
-        "ordinal": 6,
+        "ordinal": 7,
         "name": "notifications_on!",
         "type_info": "TextArray",
         "origin": "Expression"
       },
       {
-        "ordinal": 7,
+        "ordinal": 8,
         "name": "notifications_off!",
         "type_info": "TextArray",
         "origin": "Expression"
@@ -93,6 +104,7 @@
       true,
       true,
       true,
+      true,
       false,
       true,
       false,
@@ -100,5 +112,5 @@
       null
     ]
   },
-  "hash": "a8c998030d6248e0356d564248d07a934e72214a30a8708fd8d1d79f585d75aa"
+  "hash": "60a2226cc21f2833449810dbfa1768a30e6b22843f2ab425e24f34a3dbb8b6a3"
 }

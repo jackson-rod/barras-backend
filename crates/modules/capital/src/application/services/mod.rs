@@ -1,5 +1,7 @@
 //! What two or more of the module's use cases share.
 
+mod cash_flows;
 mod followed_prices;
 
+pub(super) use cash_flows::cash_flows;
 pub(super) use followed_prices::followed_prices;

@@ -32,8 +32,8 @@ pub(crate) struct Dashboard {
     classes: Vec<ClassCount>,
     /// The active accounts and investments: by class, then by value in COP, largest first.
     holdings: Vec<Holding>,
-    /// The 10 latest movements, newest first, without the price updates. Those of an archived
-    /// investment count.
+    /// The 10 latest movements and transactions together, newest first, without the price updates.
+    /// Those of an archived investment or account count.
     activity: Vec<Activity>,
     /// Whom the rates of the figures are owed to, then whom the quotes behind the holdings whose
     /// `valuedBy` is `market` are, each once: the screen that shows the figures must say it.
@@ -46,8 +46,9 @@ pub(crate) struct Dashboard {
 pub(crate) struct UnconvertedSum {
     #[schema(pattern = "^[A-Z]{3}$")]
     currency: String,
-    /// The money held in that currency, 0 or more, as a decimal string with two places.
-    #[schema(pattern = r"^[0-9]{1,26}\.[0-9]{2}$")]
+    /// The money held in that currency, as a decimal string with two places; below zero when the
+    /// accounts in it owe more than the rest is worth.
+    #[schema(pattern = r"^-?[0-9]{1,26}\.[0-9]{2}$")]
     amount: String,
 }
 

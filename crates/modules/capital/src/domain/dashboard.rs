@@ -1,12 +1,15 @@
 //! `Dashboard`: everything Home shows a person of their capital, put together from what is stored
 //! the market prices and the rates in force (BAR-22 spec §3.8 to §3.11; ADR-0049).
 
-use barras_kernel::Currency;
+use std::fmt;
+
+use barras_kernel::{Currency, Money};
+use rust_decimal::Decimal;
 use time::Date;
 
 use crate::domain::account::Account;
-use crate::domain::activity::Activity;
-use crate::domain::amount::Value;
+use crate::domain::activity::{self, Activity, MovementActivity, TransactionActivity};
+use crate::domain::amount::AmountError;
 use crate::domain::asset_class::AssetClass;
 use crate::domain::capital_figure::{self, CapitalFigure, ClassSum, DayCapital, UnconvertedSum};
 use crate::domain::conversion::DayRates;
@@ -14,9 +17,36 @@ use crate::domain::dashboard_holding::{
     self, ClassCount, Holding, HoldingFigure, PricedInvestment,
 };
 use crate::domain::exchange_rate::{Attribution, ExchangeRate};
-use crate::domain::figure::FigureTooLarge;
+use crate::domain::figure::{Figure, FigureTooLarge};
 use crate::domain::periods::Periods;
 use crate::domain::valuation::{self, InstrumentPrice};
+
+/// What a snapshot keeps of one class in one currency: an amount at two places by the rule of
+/// `Money`, below 0 when the accounts of the class owed more than the class held (ADR-0054).
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub struct DayAmount(Decimal);
+
+/// A person's money is personal data, as an account's `Balance` is: no log shows it.
+impl fmt::Debug for DayAmount {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("DayAmount(******)")
+    }
+}
+
+impl DayAmount {
+    /// Keeps the amount at two places. One with more places or more than 18 integer digits is
+    /// refused, never rounded.
+    pub fn new(amount: Decimal) -> Result<Self, AmountError> {
+        let amount = Money::checked_amount(amount).map_err(|_| AmountError::NotAnAmount)?;
+        Ok(Self(amount))
+    }
+}
+
+impl From<DayAmount> for Figure {
+    fn from(amount: DayAmount) -> Self {
+        Self::of_amount(amount.0)
+    }
+}
 
 /// What a person held of one class in one currency on a past day.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -24,7 +54,7 @@ pub struct DaySum {
     pub day: Date,
     pub class: AssetClass,
     pub currency: Currency,
-    pub amount: Value,
+    pub amount: DayAmount,
 }
 
 /// What is stored of one person, all of one moment.
@@ -36,8 +66,11 @@ pub struct StoredCapital {
     pub investments: Vec<PricedInvestment>,
     /// The snapshots of the baseline days, in any order.
     pub snapshots: Vec<DaySum>,
-    /// The latest activity, newest first.
-    pub activity: Vec<Activity>,
+    /// The newest movements but price updates, those of archived investments included: as many as
+    /// the latest activity shows, or all there are.
+    pub movements: Vec<MovementActivity>,
+    /// The newest transactions, those of archived accounts included: as many too.
+    pub transactions: Vec<TransactionActivity>,
 }
 
 /// The capital shown in one currency, with each holding's part of it.
@@ -58,6 +91,7 @@ pub struct Dashboard {
     pub blocks: Vec<CurrencyBlock>,
     pub classes: Vec<ClassCount>,
     pub holdings: Vec<Holding>,
+    /// The latest activity, newest first.
     pub activity: Vec<Activity>,
     /// Whom the rates are owed to, then whom the market prices that value a holding are, each once.
     pub sources: Vec<Attribution>,
@@ -102,7 +136,7 @@ impl Dashboard {
                 .collect::<Result<_, _>>()?,
             classes: dashboard_holding::count_by_class(&holdings),
             holdings,
-            activity: stored.activity,
+            activity: activity::latest(stored.movements, stored.transactions),
             sources,
         })
     }
@@ -121,12 +155,11 @@ fn held_on(day: Date, snapshots: &[DaySum]) -> Vec<ClassSum> {
 
 #[cfg(test)]
 mod tests {
-    use rust_decimal::Decimal;
     use time::OffsetDateTime;
     use time::macros::date;
 
     use super::*;
-    use crate::application::tests::{balance, name};
+    use crate::application::tests::{entered, name};
     use crate::domain::account::{AccountId, NewAccount};
     use crate::domain::account_kind::AccountKind;
     use crate::domain::exchange_rate::tests::pesos;
@@ -135,13 +168,25 @@ mod tests {
     const DAY: Date = date!(2026 - 12 - 17);
 
     #[test]
+    fn a_day_s_amount_is_signed_within_the_bounds_of_money_and_hidden() {
+        let amount = |text: &str| DayAmount::new(text.parse().unwrap());
+        for text in ["-999999999999999999.99", "-0.01", "0.00", "5.00"] {
+            assert_eq!(Figure::from(amount(text).unwrap()), figure(text));
+        }
+        for text in ["-1000000000000000000", "1000000000000000000", "0.001"] {
+            assert_eq!(amount(text), Err(AmountError::NotAnAmount), "{text}");
+        }
+        assert_eq!(format!("{:?}", amount("5").unwrap()), "DayAmount(******)");
+    }
+
+    #[test]
     fn each_figure_is_of_the_rates_and_the_snapshots_of_its_day() {
         let baselines = Periods::before(DAY);
         let sum = |day, cents| DaySum {
             day,
             class: AssetClass::Bank,
             currency: Currency::COP,
-            amount: Value::new(Decimal::new(cents, 2)).unwrap(),
+            amount: DayAmount::new(Decimal::new(cents, 2)).unwrap(),
         };
         let account = NewAccount {
             id: AccountId::generate(),
@@ -149,7 +194,7 @@ mod tests {
             kind: AccountKind::Cash,
             institution: None,
             currency: Currency::COP,
-            balance: balance(1_000),
+            balance: entered(1_000),
         };
         let stored = StoredCapital {
             accounts: vec![account.open(OffsetDateTime::UNIX_EPOCH)],

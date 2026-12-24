@@ -1,0 +1,133 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT t.id, t.account_id, t.kind, t.amount, t.category_code, t.category_id,\n                      t.occurred_at, t.note, a.currency\n               FROM barras.transactions t\n               JOIN barras.accounts a ON a.id = t.account_id\n               WHERE t.user_id = $1\n                 AND t.occurred_at\n                     >= COALESCE(($2::date)::timestamp AT TIME ZONE $3::text, '-infinity')\n                 AND t.occurred_at\n                     < COALESCE(($2::date + interval '1 month') AT TIME ZONE $3::text, 'infinity')\n                 AND (t.occurred_at, t.id)\n                     < (COALESCE($4, 'infinity'::timestamptz),\n                        COALESCE($5, 'ffffffff-ffff-ffff-ffff-ffffffffffff'::uuid))\n                 AND ($6::text IS NULL OR t.kind = $6)\n                 AND ($7::text IS NULL OR t.category_code = $7)\n                 AND ($8::uuid IS NULL OR t.category_id = $8)\n                 AND ($9::uuid IS NULL OR t.account_id = $9)\n               ORDER BY t.occurred_at DESC, t.id DESC\n               LIMIT $10",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "transactions",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "account_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "transactions",
+            "name": "account_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "kind",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "transactions",
+            "name": "kind"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "amount",
+        "type_info": "Numeric",
+        "origin": {
+          "Table": {
+            "table": "transactions",
+            "name": "amount"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "category_code",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "transactions",
+            "name": "category_code"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "category_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "transactions",
+            "name": "category_id"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "occurred_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "transactions",
+            "name": "occurred_at"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "note",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "transactions",
+            "name": "note"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "currency",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "accounts",
+            "name": "currency"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Date",
+        "Text",
+        "Timestamptz",
+        "Uuid",
+        "Text",
+        "Text",
+        "Uuid",
+        "Uuid",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      true,
+      true,
+      false,
+      true,
+      false
+    ]
+  },
+  "hash": "0b61eb6f1366e4a6d370a57d47dc26e7c3854c9b426ee4d84c8f50dcdb3e748d"
+}

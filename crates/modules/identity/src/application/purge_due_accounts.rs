@@ -3,7 +3,7 @@
 
 use std::collections::HashSet;
 use std::ops::ControlFlow;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use barras_kernel::{Clock, UserId};
 use time::{Duration, OffsetDateTime};
@@ -37,6 +37,21 @@ pub struct PurgeDueAccounts {
     pub mailer: Arc<dyn DeletionMailer>,
     pub trail: Arc<dyn DeletionTrail>,
     pub clock: Arc<dyn Clock>,
+    pub failed_last: FailedPurges,
+}
+
+/// The accounts whose last purge failed, which the next run tries after every other: a purge that
+/// always fails, each up to its statement timeout, would otherwise spend the time of every run
+/// before the accounts behind it. It lives as long as the process, so the first run after a
+/// restart learns them again.
+#[derive(Debug, Default)]
+pub struct FailedPurges(Mutex<HashSet<UserId>>);
+
+impl FailedPurges {
+    /// A panic elsewhere leaves the set whole: each change of it is one call.
+    fn users(&self) -> MutexGuard<'_, HashSet<UserId>> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
 }
 
 pub struct PurgeDueAccountsInput<'a> {
@@ -149,27 +164,57 @@ impl PurgeDueAccounts {
         unsent: &HashSet<UserId>,
         report: &mut PurgeReport,
     ) -> Result<(), IdentityError> {
+        let failed_last = self.failed_last.users().clone();
+        let mut put_off = Vec::new();
         let mut after = None;
         loop {
             let page = self.deletions.due(self.clock.now(), after, PAGE).await?;
-            for due in &page {
-                match run.next(DELETIONS_TIME) {
-                    Next::Account(_) if !due.warned && !unsent.contains(&due.user) => {
-                        report.not_due += 1;
-                    }
-                    Next::Account(now) => self.delete_one(due, now, report).await,
-                    Next::EndStep | Next::EndRun => return Ok(()),
+            after = next_page(&page, |due| (due.due_at, due.user));
+            for due in page {
+                if failed_last.contains(&due.user) {
+                    put_off.push(due);
+                } else if self.reach(&due, run, unsent, report).await.is_break() {
+                    return Ok(());
                 }
             }
-            after = next_page(&page, |due| (due.due_at, due.user));
             if after.is_none() {
-                return Ok(());
+                break;
             }
         }
+        for due in &put_off {
+            if self.reach(due, run, unsent, report).await.is_break() {
+                break;
+            }
+        }
+        Ok(())
+    }
+
+    /// Deletes the account of `due` when it may go, or breaks when the run starts no other.
+    async fn reach(
+        &self,
+        due: &DueDeletion,
+        run: &Run<'_>,
+        unsent: &HashSet<UserId>,
+        report: &mut PurgeReport,
+    ) -> ControlFlow<()> {
+        match run.next(DELETIONS_TIME) {
+            Next::Account(_) if !due.warned && !unsent.contains(&due.user) => {
+                report.not_due += 1;
+            }
+            Next::Account(now) => self.delete_one(due, now, report).await,
+            Next::EndStep | Next::EndRun => return ControlFlow::Break(()),
+        }
+        ControlFlow::Continue(())
     }
 
     async fn delete_one(&self, due: &DueDeletion, now: OffsetDateTime, report: &mut PurgeReport) {
-        let (address, warned) = match self.deletions.purge(due.user, now).await {
+        let purge = self.deletions.purge(due.user, now).await;
+        if purge.is_err() {
+            self.failed_last.users().insert(due.user);
+        } else {
+            self.failed_last.users().remove(&due.user);
+        }
+        let (address, warned) = match purge {
             Ok(Purge::Deleted { address, warned }) => (address, warned),
             Ok(Purge::Passed) => return report.passed += 1,
             Ok(Purge::NotDue) => return report.not_due += 1,
@@ -522,6 +567,33 @@ mod tests {
         assert!(pending(&fakes, ana).is_some(), "the failed one waits");
         assert_eq!(deleted(&fakes), vec![bea]);
         assert_eq!(fakes.deletion_mailer.sent(), vec![last_email("bea")]);
+    }
+
+    #[tokio::test]
+    async fn the_accounts_whose_purge_failed_go_after_the_others_in_the_next_run() {
+        let fakes = Fakes::default();
+        let users = people(&fakes, 3, DeletionTiming::In24Hours).await;
+        for user in &users {
+            fakes.database.warn_deletion(*user, fakes.clock.now());
+        }
+        fakes.clock.advance(Duration::days(2));
+        let purge = fakes.purge_due_accounts();
+        // Each run has the time of two accounts, and the purges of the first two always fail.
+        for _ in 0..2 {
+            fakes.database.fail_next_write_of(users[0]);
+            fakes.database.fail_next_write_of(users[1]);
+            let (asked, stop) = stop_at(3);
+            let stopped = || stop(&asked);
+            let input = PurgeDueAccountsInput { stopped: &stopped };
+            purge.execute(input).await.unwrap();
+        }
+        assert_eq!(deleted(&fakes), vec![users[2]]);
+
+        // One that no longer fails goes too.
+        let input = PurgeDueAccountsInput { stopped: &never };
+        let report = purge.execute(input).await.unwrap();
+
+        assert_eq!((report.deleted, report.failed), (1, 1));
     }
 
     #[tokio::test]

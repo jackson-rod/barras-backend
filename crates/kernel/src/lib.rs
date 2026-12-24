@@ -11,14 +11,17 @@ pub mod currencies;
 mod currency;
 mod entitlements;
 mod error;
+mod expense_category;
 pub mod fixed_code;
 mod id;
 mod institution;
 mod institution_group;
 mod money;
+mod month;
 mod page;
 mod person_name;
 mod phone_number;
+mod time_zone;
 mod written_name;
 
 pub use access::{AccessError, Permission, authorize};
@@ -32,13 +35,16 @@ pub use clock::{BOGOTA, Clock, SystemClock, bogota_date, bogota_midnight};
 pub use currency::Currency;
 pub use entitlements::{Entitlements, Feature, Plan};
 pub use error::{AppError, ErrorKind, KernelError};
+pub use expense_category::ExpenseCategory;
 pub use id::{InstrumentId, SessionId, UserId, parse_canonical as parse_uuid};
 pub use institution::Institution;
 pub use institution_group::InstitutionGroup;
 pub use money::{Money, round_money};
+pub use month::{Month, MonthError};
 pub use page::{Cursor, Page, PageLimit, PageRequest};
 pub use person_name::{PersonName, PersonNameError};
 pub use phone_number::{PhoneNumber, PhoneNumberError};
+pub use time_zone::{TimeZone, TimeZoneError};
 pub use written_name::{WrittenNameError, written_name};
 
 /// What `define_id!` expands to in another crate. Not part of the public API.

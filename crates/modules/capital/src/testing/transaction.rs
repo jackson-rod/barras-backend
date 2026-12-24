@@ -1,0 +1,338 @@
+//! The fakes of `TransactionStore`, which is one of `CashFlowStore` too, and of `PersonZone`.
+
+use std::cmp::Reverse;
+use std::collections::BTreeMap;
+use std::sync::{Arc, Mutex};
+
+use async_trait::async_trait;
+use barras_kernel::{BOGOTA, Month, Page, PageLimit, TimeZone, UserId, bogota_date};
+use time::{Date, OffsetDateTime, UtcOffset};
+
+use super::{AccountRow, FakeAccountStore, FakeCategoryStore, Outage, lock};
+use crate::domain::account::{Account, AccountId};
+use crate::domain::activity::{ACTIVITY_LIMIT, TransactionActivity};
+use crate::domain::cash_flow::{CategorySum, DaysInZone};
+use crate::domain::category_choice::{CategoryChoice, CategoryFilter};
+use crate::domain::errors::CapitalError;
+use crate::domain::figure::Figure;
+use crate::domain::ledger::{self, LedgerWrite, Posting};
+use crate::domain::limits;
+use crate::domain::transaction::{
+    self, MonthInZone, Transaction, TransactionDetails, TransactionFilter, TransactionId,
+    TransactionKey,
+};
+use crate::ports::{CashFlowStore, PersonZone, TransactionRecorded, TransactionStore};
+
+/// Every person's transactions, over the accounts and the categories the other two fakes hold.
+#[derive(Debug, Default)]
+pub struct FakeTransactionStore {
+    accounts: Arc<FakeAccountStore>,
+    categories: Arc<FakeCategoryStore>,
+    rows: Mutex<Vec<(UserId, Transaction)>>,
+    pub outage: Outage,
+}
+
+/// Where the person's transaction stands among the rows.
+fn position(
+    rows: &[(UserId, Transaction)],
+    user: UserId,
+    id: TransactionId,
+) -> Result<usize, CapitalError> {
+    rows.iter()
+        .position(|(owner, kept)| *owner == user && kept.id == id)
+        .ok_or(CapitalError::TransactionNotFound)
+}
+
+/// Decides `write` on the person's active accounts.
+fn decide(
+    accounts: &[AccountRow],
+    user: UserId,
+    write: LedgerWrite<'_>,
+    at: OffsetDateTime,
+) -> Result<Posting, CapitalError> {
+    let active = accounts.iter().filter(|row| row.is_active_of(user));
+    let active: Vec<Account> = active.map(|row| row.account.clone()).collect();
+    ledger::decide(write, &active, at)
+}
+
+/// Keeps the accounts as `posting` leaves them.
+fn keep(accounts: &mut [AccountRow], posting: &Posting) {
+    for changed in std::iter::once(&posting.account).chain(&posting.left) {
+        for row in accounts
+            .iter_mut()
+            .filter(|row| row.account.id == changed.id)
+        {
+            row.account = changed.clone();
+        }
+    }
+}
+
+impl FakeTransactionStore {
+    pub fn over(accounts: Arc<FakeAccountStore>, categories: Arc<FakeCategoryStore>) -> Self {
+        Self {
+            accounts,
+            categories,
+            ..Self::default()
+        }
+    }
+
+    /// Gives the person `count` more transactions like `made`, whose id they share.
+    pub fn repeat(&self, user: UserId, made: &Transaction, count: usize) {
+        let more = std::iter::repeat_n((user, made.clone()), count);
+        lock(&self.rows).extend(more);
+    }
+
+    /// The person's newest transactions, as Home reads them, each with its account's name, archived
+    /// or not.
+    pub(super) fn latest(&self, user: UserId) -> Vec<TransactionActivity> {
+        let rows = lock(&self.rows);
+        let accounts = lock(&self.accounts.rows);
+        let own = rows.iter().filter(|(owner, _)| *owner == user);
+        let mut latest: Vec<&Transaction> = own.map(|(_, kept)| kept).collect();
+        latest.sort_by_key(|kept| Reverse(TransactionKey::of(kept)));
+        let latest = latest.into_iter().take(ACTIVITY_LIMIT);
+        latest
+            .filter_map(|kept| {
+                let details = &kept.details;
+                let row = accounts
+                    .iter()
+                    .find(|row| row.account.id == details.account)?;
+                Some(TransactionActivity {
+                    id: kept.id,
+                    account: details.account,
+                    account_name: row.account.name.clone(),
+                    category: details.category,
+                    amount: details.amount,
+                    currency: kept.currency,
+                    occurred_at: details.occurred_at,
+                })
+            })
+            .collect()
+    }
+
+    /// Refuses an own category a transaction may not take.
+    fn check_category(&self, user: UserId, category: CategoryChoice) -> Result<(), CapitalError> {
+        match category {
+            CategoryChoice::Default(_) => Ok(()),
+            CategoryChoice::Own { id, kind } if self.categories.offers(user, id, kind) => Ok(()),
+            CategoryChoice::Own { .. } => Err(CapitalError::CategoryNotFound),
+        }
+    }
+
+    /// Refuses a filter that names what was never the person's.
+    fn check_filter(&self, user: UserId, filter: &TransactionFilter) -> Result<(), CapitalError> {
+        let has_account = |id: AccountId| {
+            let rows = lock(&self.accounts.rows);
+            rows.iter()
+                .any(|row| row.user == user && row.account.id == id)
+        };
+        if filter.account.is_some_and(|id| !has_account(id)) {
+            return Err(CapitalError::AccountNotFound);
+        }
+        match filter.category {
+            Some(CategoryFilter::Own(id)) if !self.categories.has(user, id) => {
+                Err(CapitalError::CategoryNotFound)
+            }
+            _ => Ok(()),
+        }
+    }
+}
+
+/// Whether the transaction meets every part of the filter.
+fn meets(details: &TransactionDetails, filter: &TransactionFilter) -> bool {
+    filter.kind.is_none_or(|kind| details.kind() == kind)
+        && filter.account.is_none_or(|id| details.account == id)
+        && filter
+            .category
+            .is_none_or(|wanted| wanted.takes(details.category))
+        && filter
+            .month
+            .as_ref()
+            .is_none_or(|month| first_day_of(details.occurred_at, month) == month.month.first_day())
+}
+
+/// The first day of the month `at` falls in.
+fn first_day_of(at: OffsetDateTime, month: &MonthInZone) -> Date {
+    Month::of(day_in(&month.zone, at)).first_day()
+}
+
+/// The day `at` falls in. The fake knows two zones, with no database of them: `UTC`, and Bogotá for
+/// any other.
+fn day_in(zone: &TimeZone, at: OffsetDateTime) -> Date {
+    let offset = if zone.as_str() == "UTC" {
+        UtcOffset::UTC
+    } else {
+        BOGOTA
+    };
+    at.to_offset(offset).date()
+}
+
+#[async_trait]
+impl CashFlowStore for FakeTransactionStore {
+    async fn day_in(&self, zone: &TimeZone, at: OffsetDateTime) -> Result<Date, CapitalError> {
+        self.outage.check()?;
+        Ok(day_in(zone, at))
+    }
+
+    async fn sums(
+        &self,
+        user: UserId,
+        days: &DaysInZone,
+    ) -> Result<Vec<CategorySum>, CapitalError> {
+        self.outage.check()?;
+        let rows = lock(&self.rows);
+        let counted = rows.iter().filter(|(owner, kept)| {
+            let day = day_in(&days.zone, kept.details.occurred_at);
+            *owner == user && (days.first..=days.last).contains(&day)
+        });
+        let mut sums: Vec<CategorySum> = Vec::new();
+        for (_, kept) in counted {
+            let day = bogota_date(kept.details.occurred_at);
+            let key = (kept.details.category, kept.currency, day);
+            let amount = Figure::of_sum(kept.details.amount.amount());
+            let amount = amount.map_err(CapitalError::too_large)?;
+            let same = |sum: &&mut CategorySum| (sum.category, sum.currency, sum.day) == key;
+            match sums.iter_mut().find(same) {
+                Some(sum) => {
+                    let added = sum.amount.checked_add(amount);
+                    sum.amount = added.map_err(CapitalError::too_large)?;
+                }
+                None => sums.push(CategorySum {
+                    category: kept.details.category,
+                    currency: kept.currency,
+                    day,
+                    amount,
+                }),
+            }
+        }
+        Ok(sums)
+    }
+}
+
+#[async_trait]
+impl TransactionStore for FakeTransactionStore {
+    async fn record(
+        &self,
+        user: UserId,
+        id: TransactionId,
+        details: TransactionDetails,
+        at: OffsetDateTime,
+    ) -> Result<TransactionRecorded, CapitalError> {
+        self.outage.check()?;
+        let mut rows = lock(&self.rows);
+        limits::may_record_transaction(rows.iter().filter(|(owner, _)| *owner == user).count())?;
+        let mut accounts = lock(&self.accounts.rows);
+        let posting = decide(&accounts, user, LedgerWrite::Record(&details), at);
+        // As the store has it: an account that is missing, then a category, then the balance.
+        if !matches!(posting, Err(CapitalError::AccountNotFound)) {
+            self.check_category(user, details.category)?;
+        }
+        let posting = posting?;
+        keep(&mut accounts, &posting);
+        let transaction = Transaction {
+            id,
+            details,
+            currency: posting.account.currency,
+        };
+        rows.push((user, transaction.clone()));
+        Ok(TransactionRecorded {
+            transaction,
+            accounts: posting,
+        })
+    }
+
+    async fn edit(
+        &self,
+        user: UserId,
+        id: TransactionId,
+        details: TransactionDetails,
+        at: OffsetDateTime,
+    ) -> Result<TransactionRecorded, CapitalError> {
+        self.outage.check()?;
+        let mut rows = lock(&self.rows);
+        let index = position(&rows, user, id)?;
+        let before = &rows[index].1.details;
+        let mut accounts = lock(&self.accounts.rows);
+        let write = LedgerWrite::Edit {
+            before,
+            after: &details,
+        };
+        let posting = decide(&accounts, user, write, at);
+        let is_kept = before.category == details.category;
+        if !is_kept && !matches!(posting, Err(CapitalError::AccountNotFound)) {
+            self.check_category(user, details.category)?;
+        }
+        let posting = posting?;
+        keep(&mut accounts, &posting);
+        let transaction = Transaction {
+            id,
+            details,
+            currency: posting.account.currency,
+        };
+        rows[index].1 = transaction.clone();
+        Ok(TransactionRecorded {
+            transaction,
+            accounts: posting,
+        })
+    }
+
+    async fn delete(
+        &self,
+        user: UserId,
+        id: TransactionId,
+        at: OffsetDateTime,
+    ) -> Result<Account, CapitalError> {
+        self.outage.check()?;
+        let mut rows = lock(&self.rows);
+        let index = position(&rows, user, id)?;
+        let mut accounts = lock(&self.accounts.rows);
+        let write = LedgerWrite::Delete(&rows[index].1.details);
+        let posting = decide(&accounts, user, write, at)?;
+        keep(&mut accounts, &posting);
+        rows.remove(index);
+        Ok(posting.account)
+    }
+
+    async fn list(
+        &self,
+        user: UserId,
+        filter: TransactionFilter,
+        limit: PageLimit,
+        after: Option<TransactionKey>,
+    ) -> Result<Page<Transaction>, CapitalError> {
+        self.outage.check()?;
+        self.check_filter(user, &filter)?;
+        let mut read: Vec<Transaction> = lock(&self.rows)
+            .iter()
+            .filter(|(owner, _)| *owner == user)
+            .map(|(_, transaction)| transaction.clone())
+            .filter(|kept| meets(&kept.details, &filter))
+            .filter(|kept| after.is_none_or(|after| TransactionKey::of(kept) < after))
+            .collect();
+        read.sort_by_key(|kept| Reverse(TransactionKey::of(kept)));
+        read.truncate(limit.get() as usize + 1);
+        transaction::page_of(read, limit)
+    }
+}
+
+/// The zones people have set; Bogotá's for anyone else.
+#[derive(Debug, Default)]
+pub struct FakePersonZone {
+    zones: Mutex<BTreeMap<UserId, TimeZone>>,
+    pub outage: Outage,
+}
+
+impl FakePersonZone {
+    pub fn set(&self, user: UserId, zone: TimeZone) {
+        lock(&self.zones).insert(user, zone);
+    }
+}
+
+#[async_trait]
+impl PersonZone for FakePersonZone {
+    async fn of(&self, user: UserId) -> Result<TimeZone, CapitalError> {
+        self.outage.check()?;
+        let zone = lock(&self.zones).get(&user).cloned();
+        Ok(zone.unwrap_or(TimeZone::DEFAULT))
+    }
+}

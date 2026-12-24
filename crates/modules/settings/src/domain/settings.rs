@@ -1,8 +1,8 @@
-//! `Settings`: a person's display currency, language, Home's period, tours seen, onboarding
-//! progress and switches of the notifications (BAR-96 spec §3.7; BAR-19 plan S6; BAR-97 spec
-//! §3.13, §3.14).
+//! `Settings`: a person's display currency, language, Home's period, time zone, tours seen,
+//! onboarding progress and switches of the notifications (BAR-96 spec §3.7; BAR-19 plan S6; BAR-97
+//! spec §3.13, §3.14; BAR-43 spec §3.5).
 
-use barras_kernel::Currency;
+use barras_kernel::{Currency, TimeZone};
 
 use super::currencies::DEFAULT_DISPLAY_CURRENCY;
 use super::home_period::HomePeriod;
@@ -17,6 +17,7 @@ pub struct Settings {
     pub display_currency: Option<Currency>,
     pub language: Option<Language>,
     pub home_period: Option<HomePeriod>,
+    pub time_zone: Option<TimeZone>,
     /// In the order the tours were marked seen.
     pub tours_seen: Vec<Tour>,
     pub progress: Progress,
@@ -30,6 +31,7 @@ impl Settings {
             display_currency: None,
             language: None,
             home_period: None,
+            time_zone: None,
             tours_seen: Vec::new(),
             progress: Progress::not_started(),
             notifications: Notifications::default(),
@@ -45,6 +47,12 @@ impl Settings {
     pub fn home_period_in_force(&self) -> HomePeriod {
         self.home_period.unwrap_or(HomePeriod::OneDay)
     }
+
+    /// The time zone the person's months are counted in: theirs, or `America/Bogota` until the app
+    /// sends one.
+    pub fn time_zone_in_force(&self) -> TimeZone {
+        self.time_zone.clone().unwrap_or(TimeZone::DEFAULT)
+    }
 }
 
 #[cfg(test)]
@@ -57,6 +65,7 @@ mod tests {
         assert_eq!(settings.display_currency, None);
         assert_eq!(settings.language, None);
         assert_eq!(settings.home_period, None);
+        assert_eq!(settings.time_zone, None);
         assert!(settings.tours_seen.is_empty());
         assert_eq!(settings.progress, Progress::not_started());
         assert_eq!(settings.notifications, Notifications::default());
@@ -68,6 +77,15 @@ mod tests {
         assert_eq!(settings.home_period_in_force(), HomePeriod::OneDay);
         settings.home_period = Some(HomePeriod::ThirtyDays);
         assert_eq!(settings.home_period_in_force(), HomePeriod::ThirtyDays);
+    }
+
+    #[test]
+    fn the_time_zone_in_force_is_bogota_until_one_is_set() {
+        let mut settings = Settings::new_person();
+        assert_eq!(settings.time_zone_in_force().as_str(), "America/Bogota");
+        let madrid = TimeZone::parse("Europe/Madrid").unwrap();
+        settings.time_zone = Some(madrid.clone());
+        assert_eq!(settings.time_zone_in_force(), madrid);
     }
 
     #[test]

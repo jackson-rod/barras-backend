@@ -1,6 +1,7 @@
-//! The limits on a person's accounts and investments (BAR-22 spec §3.4, §3.5) and on the
-//! movements of one (BAR-24 plan R3), each decided by a pure function that the store calls inside
-//! its step, so that two requests at once cannot both pass it (ADR-0039).
+//! The limits on a person's accounts and investments (BAR-22 spec §3.4, §3.5), on the
+//! movements of one (BAR-24 plan R3), and on their own categories and their transactions (BAR-43
+//! spec §3.2, §3.4), each decided by a pure function that the store calls inside its step
+//! (ADR-0039). Two requests at once cannot both pass one, but for that of the transactions.
 
 use crate::domain::balance::Balance;
 use crate::domain::errors::CapitalError;
@@ -10,16 +11,34 @@ use crate::domain::quantity::HeldQuantity;
 /// items of a page (ADR-0007).
 pub const ACCOUNT_LIMIT: usize = 50;
 
+/// The most accounts a person ever makes, archived ones included. An archived one is kept for good
+/// with its transactions, and deleting the person deletes those account by account, so their number
+/// bounds the time it takes.
+pub const ACCOUNT_TOTAL_LIMIT: usize = 200;
+
 /// The most active investments a person holds, for the reason of `ACCOUNT_LIMIT`.
 pub const INVESTMENT_LIMIT: usize = 50;
+
+/// The most active categories of their own a person holds, of both kinds together (BAR-43 spec
+/// §3.4).
+pub const CATEGORY_LIMIT: usize = 30;
+
+/// The most categories of their own a person ever makes, archived ones included. An archived one is
+/// kept for good and the list answers them all without a cursor, so without this a person who
+/// creates and archives in turn would make it grow without end.
+pub const CATEGORY_TOTAL_LIMIT: usize = 200;
 
 /// The most movements an investment has, of every kind: each new one replays them all in one
 /// request, so their number bounds its time.
 pub const MOVEMENT_LIMIT: usize = 5_000;
 
-/// Whether a person who holds `active` active accounts may add one.
-pub fn may_add(active: usize) -> Result<(), CapitalError> {
-    if active < ACCOUNT_LIMIT {
+/// The most transactions a person keeps, some 27 a day for ten years: a deletion makes room. Their
+/// number bounds the time a month, a page and the deletion of the person take.
+pub const TRANSACTION_LIMIT: usize = 100_000;
+
+/// Whether a person who holds `active` active accounts, of the `all` they ever made, may add one.
+pub fn may_add(active: usize, all: usize) -> Result<(), CapitalError> {
+    if active < ACCOUNT_LIMIT && all < ACCOUNT_TOTAL_LIMIT {
         Ok(())
     } else {
         Err(CapitalError::AccountLimitReached)
@@ -45,12 +64,31 @@ pub fn may_add_investment(active: usize) -> Result<(), CapitalError> {
     }
 }
 
+/// Whether a person who holds `active` active categories of their own, of the `all` they ever made,
+/// may add one.
+pub fn may_add_category(active: usize, all: usize) -> Result<(), CapitalError> {
+    if active < CATEGORY_LIMIT && all < CATEGORY_TOTAL_LIMIT {
+        Ok(())
+    } else {
+        Err(CapitalError::CategoryLimitReached)
+    }
+}
+
 /// Whether an investment with `recorded` movements may take another.
 pub fn may_add_movement(recorded: usize) -> Result<(), CapitalError> {
     if recorded < MOVEMENT_LIMIT {
         Ok(())
     } else {
         Err(CapitalError::MovementLimitReached)
+    }
+}
+
+/// Whether a person who keeps `recorded` transactions may record another.
+pub fn may_record_transaction(recorded: usize) -> Result<(), CapitalError> {
+    if recorded < TRANSACTION_LIMIT {
+        Ok(())
+    } else {
+        Err(CapitalError::TransactionLimitReached)
     }
 }
 
@@ -73,19 +111,39 @@ mod tests {
 
     #[test]
     fn a_person_with_49_accounts_may_add_one_and_with_50_may_not() {
-        assert!(may_add(49).is_ok());
-        let refused = may_add(50).unwrap_err();
+        assert!(may_add(49, 49).is_ok());
+        let refused = may_add(50, 50).unwrap_err();
         assert_eq!(refused.code(), CapitalError::ACCOUNT_LIMIT_REACHED);
+    }
+
+    #[test]
+    fn a_person_with_199_accounts_in_all_may_add_one_and_with_200_or_201_may_not() {
+        assert!(may_add(0, 199).is_ok());
+        for all in [200, 201] {
+            let refused = may_add(0, all).unwrap_err();
+            assert_eq!(refused.code(), CapitalError::ACCOUNT_LIMIT_REACHED);
+        }
+    }
+
+    #[test]
+    fn a_person_with_99999_transactions_records_another_and_with_100000_or_more_does_not() {
+        assert!(may_record_transaction(99_999).is_ok());
+        for recorded in [100_000, 100_001] {
+            let refused = may_record_transaction(recorded).unwrap_err();
+            assert_eq!(refused.code(), CapitalError::TRANSACTION_LIMIT_REACHED);
+        }
     }
 
     #[test]
     fn only_an_account_with_a_balance_of_0_may_be_archived() {
         assert!(may_archive(Balance::new(Decimal::ZERO).unwrap()).is_ok());
-        let cent = Balance::new(Decimal::new(1, 2)).unwrap();
-        assert_eq!(
-            may_archive(cent).unwrap_err().code(),
-            CapitalError::ACCOUNT_NOT_EMPTY
-        );
+        for cents in [1, -1] {
+            let cent = Balance::new(Decimal::new(cents, 2)).unwrap();
+            assert_eq!(
+                may_archive(cent).unwrap_err().code(),
+                CapitalError::ACCOUNT_NOT_EMPTY
+            );
+        }
     }
 
     #[test]
@@ -94,6 +152,24 @@ mod tests {
         for active in [50, 51] {
             let refused = may_add_investment(active).unwrap_err();
             assert_eq!(refused.code(), CapitalError::INVESTMENT_LIMIT_REACHED);
+        }
+    }
+
+    #[test]
+    fn a_person_with_29_active_categories_may_add_one_and_with_30_or_31_may_not() {
+        assert!(may_add_category(29, 29).is_ok());
+        for active in [30, 31] {
+            let refused = may_add_category(active, active).unwrap_err();
+            assert_eq!(refused.code(), CapitalError::CATEGORY_LIMIT_REACHED);
+        }
+    }
+
+    #[test]
+    fn a_person_with_199_categories_in_all_may_add_one_and_with_200_or_201_may_not() {
+        assert!(may_add_category(0, 199).is_ok());
+        for all in [200, 201] {
+            let refused = may_add_category(0, all).unwrap_err();
+            assert_eq!(refused.code(), CapitalError::CATEGORY_LIMIT_REACHED);
         }
     }
 

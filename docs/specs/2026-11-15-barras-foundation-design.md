@@ -44,7 +44,7 @@ Barras is a mobile app for people in Colombia who invest. It shows their money a
 
 ### Non-goals for the first version
 
-- Connecting to bank accounts. No regulated open-finance API will be usable in Colombia before about 2028; banks are a catalog and the user records balances by hand.
+- Connecting to bank accounts. No regulated open-finance API will be usable in Colombia before about 2028; banks are a catalog and the user records balances by hand. The BAR-43 spec changes this: a balance follows the income and expenses the user records, and they may still correct it by hand (§3.3).
 - Real-time prices for Colombian stocks. The exchange (BVC, now nuam) licenses real-time data by contract only.
 - Buying or selling anything through Barras.
 - A web app. iOS and Android only.
@@ -410,9 +410,9 @@ A starting point, built from the owner's table list. Each module's spec refines 
 | Module | Tables |
 | --- | --- |
 | identity | `users`, `user_identities` (Apple, Google, email, passkeys; never a password, ADR-0038), `sessions` (hashed refresh tokens), `email_challenges`, `roles`, `permissions`, `role_permissions`, `account_deletions`, `retained_consents` (BAR-97 spec §3.21) |
-| settings | `user_settings` (display currency, language, time zone, notification preferences, onboarding completed), `currencies`, `device_tokens`; changed by the BAR-96 spec §3.15: no time zone or notification preferences yet, the tours seen and onboarding's progress, and `financial_profiles`; and by the BAR-97 spec §3.21: `notification_preferences` and Home's period |
+| settings | `user_settings` (display currency, language, time zone, notification preferences, onboarding completed), `currencies`, `device_tokens`; changed by the BAR-96 spec §3.15: no time zone or notification preferences yet, the tours seen and onboarding's progress, and `financial_profiles`; by the BAR-97 spec §3.21: `notification_preferences` and Home's period; and by the BAR-43 spec §3.5, §3.15: the time zone |
 | billing | `plans`, `subscriptions`, `subscription_events` (store events, idempotent) |
-| capital | `banks`, `exchanges`, `accounts` (where money is held), `categories`, `transactions` (income and expense), `investments`, `investment_movements`, `capital_snapshots` (one row per user per day, total and per class, written by a daily job), `receipts`. The BAR-22 spec changes this row: no `banks` or `exchanges`, and a snapshot is a row per class and currency (§3.9, §3.20) |
+| capital | `banks`, `exchanges`, `accounts` (where money is held), `categories`, `transactions` (income and expense), `investments`, `investment_movements`, `capital_snapshots` (one row per user per day, total and per class, written by a daily job), `receipts`. The BAR-22 spec changes this row: no `banks` or `exchanges`, and a snapshot is a row per class and currency (§3.9, §3.20). The BAR-43 spec changes it again: `categories` holds only those a person made, the ones everyone has being codes; `accounts` gains `opening_balance`; and `transaction_drafts` takes the place of `receipts` (§3.4, §3.15) |
 | budgets | `budgets` (per category and period; spending is computed from `transactions`) |
 | goals | `goals`, `goal_contributions` (each linked to the account that holds the money) |
 | markets | `instruments`, `instrument_aliases`, `market_bars` (partitioned by month), `quotes_latest`, `trends`, `trend_history`, `favorites`, `watchlists`, `watchlist_items`. The BAR-32 spec changes this row: `market_bars` is not partitioned, and a daily job prunes it (§3.6, §3.21) |

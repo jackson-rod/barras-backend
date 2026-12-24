@@ -45,7 +45,8 @@ impl AccountStore for CapitalAccountRepository {
     async fn list(&self, user: UserId) -> Result<Vec<Account>, CapitalError> {
         let rows = sqlx::query_as!(
             AccountRow,
-            "SELECT id, name, kind, institution, currency, balance, created_at, updated_at \
+            "SELECT id, name, kind, institution, currency, balance, opening_balance, created_at, \
+                    updated_at \
              FROM barras.accounts \
              WHERE user_id = $1 AND archived_at IS NULL \
              ORDER BY created_at, id",
@@ -69,25 +70,28 @@ impl AccountStore for CapitalAccountRepository {
         lock_person(&mut transaction, Namespace::Accounts, user)
             .await
             .map_err(database)?;
-        let active = sqlx::query_scalar!(
-            r#"SELECT count(*) AS "active!" FROM barras.accounts
-               WHERE user_id = $1 AND archived_at IS NULL"#,
+        let made = sqlx::query!(
+            r#"SELECT count(*) FILTER (WHERE archived_at IS NULL) AS "active!",
+                      count(*) AS "all!"
+               FROM barras.accounts
+               WHERE user_id = $1"#,
             user.as_uuid(),
         )
         .fetch_one(&mut *transaction)
         .await
         .map_err(database)?;
-        let active =
-            usize::try_from(active).map_err(|_| StoreError::Unreadable { table: TABLE })?;
-        // A person at the limit is refused here, and the dropped transaction has written nothing.
-        limits::may_add(active)?;
+        let count =
+            |rows: i64| usize::try_from(rows).map_err(|_| StoreError::Unreadable { table: TABLE });
+        // A person at a limit is refused here, and the dropped transaction has written nothing.
+        limits::may_add(count(made.active)?, count(made.all)?)?;
         let row = AccountRow::from(new.open(at));
         let stored = sqlx::query_as!(
             AccountRow,
             "INSERT INTO barras.accounts \
                  (id, user_id, name, kind, institution, currency, balance, created_at, updated_at) \
              VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) \
-             RETURNING id, name, kind, institution, currency, balance, created_at, updated_at",
+             RETURNING id, name, kind, institution, currency, balance, opening_balance, \
+                       created_at, updated_at",
             row.id,
             user.as_uuid(),
             row.name,
@@ -115,27 +119,11 @@ impl AccountStore for CapitalAccountRepository {
     ) -> Result<Account, CapitalError> {
         let mut transaction = self.pool.begin().await.map_err(database)?;
         let account = locked_account(&mut transaction, user, id).await?;
-        // An institution the stored kind does not take is refused here, and the dropped
-        // transaction has written nothing.
-        let row = AccountRow::from(account.changed(change, at)?);
-        let stored = sqlx::query_as!(
-            AccountRow,
-            "UPDATE barras.accounts \
-             SET name = $3, institution = $4, balance = $5, updated_at = $6 \
-             WHERE id = $1 AND user_id = $2 \
-             RETURNING id, name, kind, institution, currency, balance, created_at, updated_at",
-            row.id,
-            user.as_uuid(),
-            row.name,
-            row.institution,
-            row.balance,
-            row.updated_at,
-        )
-        .fetch_one(&mut *transaction)
-        .await
-        .map_err(database)?;
+        // An institution the stored kind does not take, or a correction past the bounds, is refused
+        // here, and the dropped transaction has written nothing.
+        let stored = store_account(&mut transaction, user, account.changed(change, at)?).await?;
         transaction.commit().await.map_err(database)?;
-        Account::try_from(stored)
+        Ok(stored)
     }
 
     async fn archive(
@@ -163,14 +151,15 @@ impl AccountStore for CapitalAccountRepository {
 
 /// The person's active account `id`, locked until the transaction ends, so that a write decides
 /// on what it overwrites; another person's, an archived one or none answers `ACCOUNT_NOT_FOUND`.
-async fn locked_account(
+pub(super) async fn locked_account(
     connection: &mut PgConnection,
     user: UserId,
     id: AccountId,
 ) -> Result<Account, CapitalError> {
     let row = sqlx::query_as!(
         AccountRow,
-        "SELECT id, name, kind, institution, currency, balance, created_at, updated_at \
+        "SELECT id, name, kind, institution, currency, balance, opening_balance, created_at, \
+                    updated_at \
          FROM barras.accounts \
          WHERE id = $1 AND user_id = $2 AND archived_at IS NULL \
          FOR UPDATE",
@@ -183,6 +172,35 @@ async fn locked_account(
     Account::try_from(row.ok_or(CapitalError::AccountNotFound)?)
 }
 
+/// Writes what a change of the person's account, locked, may have changed, and answers the row as
+/// stored.
+pub(super) async fn store_account(
+    connection: &mut PgConnection,
+    user: UserId,
+    account: Account,
+) -> Result<Account, CapitalError> {
+    let row = AccountRow::from(account);
+    let stored = sqlx::query_as!(
+        AccountRow,
+        "UPDATE barras.accounts \
+         SET name = $3, institution = $4, balance = $5, opening_balance = $6, updated_at = $7 \
+         WHERE id = $1 AND user_id = $2 \
+         RETURNING id, name, kind, institution, currency, balance, opening_balance, created_at, \
+                   updated_at",
+        row.id,
+        user.as_uuid(),
+        row.name,
+        row.institution,
+        row.balance,
+        row.opening_balance,
+        row.updated_at,
+    )
+    .fetch_one(&mut *connection)
+    .await
+    .map_err(database)?;
+    Account::try_from(stored)
+}
+
 /// A row of `barras.accounts`, without its person, whom every statement names, and its archive
 /// time, which no account it answers holds.
 pub(super) struct AccountRow {
@@ -192,6 +210,7 @@ pub(super) struct AccountRow {
     pub(super) institution: Option<String>,
     pub(super) currency: String,
     pub(super) balance: Decimal,
+    pub(super) opening_balance: Option<Decimal>,
     pub(super) created_at: OffsetDateTime,
     pub(super) updated_at: OffsetDateTime,
 }
@@ -207,6 +226,7 @@ impl From<Account> for AccountRow {
                 .map(|institution| institution.code().to_owned()),
             currency: account.currency.as_str().to_owned(),
             balance: account.balance.amount(),
+            opening_balance: account.opening_balance.map(Balance::amount),
             created_at: account.created_at,
             updated_at: account.updated_at,
         }
@@ -233,6 +253,11 @@ impl TryFrom<AccountRow> for Account {
                 .map_err(|_| unreadable())?,
             currency: Currency::new(&row.currency).map_err(|_| unreadable())?,
             balance: Balance::new(row.balance).map_err(|_| unreadable())?,
+            opening_balance: row
+                .opening_balance
+                .map(Balance::new)
+                .transpose()
+                .map_err(|_| unreadable())?,
             created_at: row.created_at,
             updated_at: row.updated_at,
         })
@@ -256,7 +281,8 @@ mod tests {
             kind,
             institution,
             currency: Currency::COP,
-            balance: Balance::new(Decimal::new(1_250_050, 2)).unwrap(),
+            balance: Balance::new(Decimal::new(-1_250_050, 2)).unwrap(),
+            opening_balance: Some(Balance::new(Decimal::new(100, 2)).unwrap()),
             created_at: at(),
             updated_at: at() + time::Duration::minutes(5),
         }
@@ -285,7 +311,11 @@ mod tests {
         assert_eq!(row.kind, "bank");
         assert_eq!(row.institution.as_deref(), Some("scotiabank_colpatria"));
         assert_eq!(row.currency, "COP");
-        assert_eq!(row.balance.to_string(), "12500.50");
+        assert_eq!(row.balance.to_string(), "-12500.50");
+        assert_eq!(
+            row.opening_balance.map(|opening| opening.to_string()),
+            Some("1.00".to_owned())
+        );
         assert_eq!(
             (row.created_at, row.updated_at),
             (bank.created_at, bank.updated_at)
@@ -314,8 +344,8 @@ mod tests {
             |row| row.kind = "savings".to_owned(),
             |row| row.institution = Some("nubank".to_owned()),
             |row| row.currency = "cop".to_owned(),
-            |row| row.balance = Decimal::new(-1, 2),
             |row| row.balance = Decimal::new(1, 3),
+            |row| row.opening_balance = Some(Decimal::new(1, 3)),
         ];
         for breaks in broken {
             let mut row = AccountRow::from(account(AccountKind::Bank, Some(Institution::Nu)));

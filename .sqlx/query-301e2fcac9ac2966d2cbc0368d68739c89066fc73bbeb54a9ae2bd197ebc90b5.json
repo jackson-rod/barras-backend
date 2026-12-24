@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE barras.categories SET archived_at = $3 WHERE id = $1 AND user_id = $2 AND archived_at IS NULL",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "301e2fcac9ac2966d2cbc0368d68739c89066fc73bbeb54a9ae2bd197ebc90b5"
+}

@@ -16,6 +16,7 @@ mod set_display_currency;
 mod set_home_period;
 mod set_language;
 mod set_notification;
+mod set_time_zone;
 
 pub use complete_onboarding::CompleteOnboarding;
 pub use forget_push_token::{ForgetPushToken, ForgetPushTokenInput};
@@ -32,6 +33,7 @@ pub use set_display_currency::{SetDisplayCurrency, SetDisplayCurrencyInput};
 pub use set_home_period::{SetHomePeriod, SetHomePeriodInput};
 pub use set_language::{SetLanguage, SetLanguageInput};
 pub use set_notification::{SetNotification, SetNotificationInput};
+pub use set_time_zone::{SetTimeZone, SetTimeZoneInput};
 
 #[cfg(test)]
 pub(crate) mod tests {

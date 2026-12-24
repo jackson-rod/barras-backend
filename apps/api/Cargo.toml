@@ -72,6 +72,9 @@ barras-markets = { workspace = true, features = ["testing"] }
 # The fake headlines, on which the bridge of an instrument's headlines is tested; the feature is on
 # only here, as above.
 barras-news = { workspace = true, features = ["testing"] }
+# The fake settings, on which the bridge of a person's time zone is tested; the feature is on only
+# here, as above.
+barras-settings = { workspace = true, features = ["testing"] }
 # `FixedTokens`, the verifier a test injects so that a session authenticates; the feature is on
 # only here, so no development verifier reaches the binary (BAR-5 spec §3.3).
 barras-kernel = { workspace = true, features = ["testing"] }

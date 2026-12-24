@@ -2,35 +2,49 @@
 
 The module `barras-capital`: what a person holds (BAR-22 spec §3.4; BAR-23 plan). Today, their
 accounts: a bank, an exchange, a broker or cash, each with a name, an institution unless it is
-cash, a currency and a balance the person keeps by hand. An account is archived, never deleted,
-once its balance is 0.
+cash, a currency and a balance. An account is archived, never deleted, once its balance is 0.
+
+It holds their income and expenses, the transactions, each of an account and in a category, one
+everyone has or one of the person's own (BAR-43 spec §3.2 to §3.5; BAR-44 plan). An account's balance
+follows them and may fall below 0; the person may also correct it by hand (ADR-0054). A month of
+them is added up in every currency with a rate.
 
 It also holds their investments and the movements of each, from which an investment's figures come
 (BAR-22 spec §3.5, §3.7; BAR-24 plan), and records everyone's capital at the end of each day
 (BAR-22 spec §3.9; BAR-25 plan). From all of it, and the rates in force, it puts together what
-Home shows: the capital in every currency with a rate, and how it changed (BAR-22 spec §3.8 to
-§3.11; BAR-26 plan). An investment of crypto or stocks may follow a listed instrument of markets'
+Home shows: the capital in every currency with a rate, how it changed, and the latest movements and
+transactions (BAR-22 spec §3.8 to §3.11; BAR-26 plan; BAR-43 spec §3.8). An investment of crypto or stocks may follow a listed instrument of markets'
 catalog, of its class and its currency (BAR-33 plan R8). While that instrument has a quote in
 force, Home and the list of investments show it at the market's price: `valuedBy` says so, and
 `sources` whom the price is owed to (ADR-0049; BAR-36 plan R5, R10).
 
 ## Routes
 
-The HTTP adapter serves them, as the BAR-22 spec §3.18 lists them, with `INSTITUTION_NOT_ALLOWED`
+The HTTP adapter serves them, as the BAR-22 spec §3.18 and the BAR-43 spec §3.14 list them, with `INSTITUTION_NOT_ALLOWED`
 on an account's update (BAR-23 plan R1), and `HOLDING_OUT_OF_RANGE` and `MOVEMENT_LIMIT_REACHED` on
 the movements (BAR-24 plan R1, R3); `openapi.json` holds their bodies and answers. Each handler
 calls one use case, with the user of the accepted token. Every route is signed in: it names a
 permission of the kernel's catalog, `capital:read` to read and `capital:write` to write, and sits
 behind the bearer guard, which answers 401 `UNAUTHENTICATED` or `TOKEN_EXPIRED` unless the token is
 accepted, then 403 `PERMISSION_DENIED` unless the token's role grants the permission. No route here
-needs a plan feature.
+names a plan feature: `GET /api/v1/months` answers `PLAN_REQUIRED` from its use case, since only
+some months need one.
 
 | Route | Access | Use case | Error codes |
 | --- | --- | --- | --- |
 | `GET /api/v1/accounts` | `capital:read` | `ListAccounts` | `CAPITAL_UNAVAILABLE`, `PERMISSION_DENIED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED` |
 | `POST /api/v1/accounts` | `capital:write` | `CreateAccount` | `ACCOUNT_LIMIT_REACHED`, `CAPITAL_UNAVAILABLE`, `PERMISSION_DENIED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED`, `VALIDATION_FAILED` |
-| `PUT /api/v1/accounts/{id}` | `capital:write` | `UpdateAccount` | `ACCOUNT_NOT_FOUND`, `CAPITAL_UNAVAILABLE`, `INSTITUTION_NOT_ALLOWED`, `PERMISSION_DENIED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED`, `VALIDATION_FAILED` |
+| `PUT /api/v1/accounts/{id}` | `capital:write` | `UpdateAccount` | `ACCOUNT_NOT_FOUND`, `BALANCE_OUT_OF_RANGE`, `CAPITAL_UNAVAILABLE`, `INSTITUTION_NOT_ALLOWED`, `PERMISSION_DENIED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED`, `VALIDATION_FAILED` |
 | `POST /api/v1/accounts/{id}/archive` | `capital:write` | `ArchiveAccount` | `ACCOUNT_NOT_EMPTY`, `ACCOUNT_NOT_FOUND`, `CAPITAL_UNAVAILABLE`, `PERMISSION_DENIED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED` |
+| `GET /api/v1/categories` | `capital:read` | `ListCategories` | `CAPITAL_UNAVAILABLE`, `PERMISSION_DENIED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED` |
+| `POST /api/v1/categories` | `capital:write` | `CreateCategory` | `CAPITAL_UNAVAILABLE`, `CATEGORY_LIMIT_REACHED`, `CATEGORY_NAME_TAKEN`, `PERMISSION_DENIED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED`, `VALIDATION_FAILED` |
+| `PUT /api/v1/categories/{id}` | `capital:write` | `RenameCategory` | `CAPITAL_UNAVAILABLE`, `CATEGORY_NAME_TAKEN`, `CATEGORY_NOT_FOUND`, `PERMISSION_DENIED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED`, `VALIDATION_FAILED` |
+| `POST /api/v1/categories/{id}/archive` | `capital:write` | `ArchiveCategory` | `CAPITAL_UNAVAILABLE`, `CATEGORY_NOT_FOUND`, `PERMISSION_DENIED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED` |
+| `GET /api/v1/transactions` | `capital:read` | `ListTransactions` | `ACCOUNT_NOT_FOUND`, `CAPITAL_UNAVAILABLE`, `CATEGORY_NOT_FOUND`, `PERMISSION_DENIED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED`, `VALIDATION_FAILED` |
+| `POST /api/v1/transactions` | `capital:write` | `RecordTransaction` | `ACCOUNT_NOT_FOUND`, `BALANCE_OUT_OF_RANGE`, `CAPITAL_UNAVAILABLE`, `CATEGORY_NOT_FOUND`, `PERMISSION_DENIED`, `TOKEN_EXPIRED`, `TRANSACTION_DATE_NOT_VALID`, `TRANSACTION_LIMIT_REACHED`, `UNAUTHENTICATED`, `VALIDATION_FAILED` |
+| `PUT /api/v1/transactions/{id}` | `capital:write` | `EditTransaction` | `ACCOUNT_NOT_FOUND`, `BALANCE_OUT_OF_RANGE`, `CAPITAL_UNAVAILABLE`, `CATEGORY_NOT_FOUND`, `PERMISSION_DENIED`, `TOKEN_EXPIRED`, `TRANSACTION_DATE_NOT_VALID`, `TRANSACTION_NOT_FOUND`, `UNAUTHENTICATED`, `VALIDATION_FAILED` |
+| `DELETE /api/v1/transactions/{id}` | `capital:write` | `DeleteTransaction` | `ACCOUNT_NOT_FOUND`, `BALANCE_OUT_OF_RANGE`, `CAPITAL_UNAVAILABLE`, `PERMISSION_DENIED`, `TOKEN_EXPIRED`, `TRANSACTION_NOT_FOUND`, `UNAUTHENTICATED` |
+| `GET /api/v1/months` | `capital:read` | `GetMonth` | `CAPITAL_UNAVAILABLE`, `PERMISSION_DENIED`, `PLAN_REQUIRED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED`, `VALIDATION_FAILED` |
 | `GET /api/v1/investments` | `capital:read` | `ListInvestments` | `CAPITAL_UNAVAILABLE`, `PERMISSION_DENIED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED` |
 | `POST /api/v1/investments` | `capital:write` | `CreateInvestment` | `CAPITAL_UNAVAILABLE`, `INSTRUMENT_NOT_LINKABLE`, `INVESTMENT_LIMIT_REACHED`, `PERMISSION_DENIED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED`, `VALIDATION_FAILED` |
 | `PUT /api/v1/investments/{id}` | `capital:write` | `UpdateInvestment` | `CAPITAL_UNAVAILABLE`, `INSTRUMENT_NOT_LINKABLE`, `INVESTMENT_NOT_FOUND`, `PERMISSION_DENIED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED`, `VALIDATION_FAILED` |
@@ -43,7 +57,13 @@ needs a plan feature.
 A create carries its kind, so the boundary judges the institution against it with
 `AccountKind::fits`, and a wrong pair is the field `institution` of `VALIDATION_FAILED`. An update
 carries no kind: only the stored account knows it, so the store judges the institution with the
-same function and answers `INSTITUTION_NOT_ALLOWED`.
+same function and answers `INSTITUTION_NOT_ALLOWED`. An update's `balance` may be `null`, or left
+out, which leaves it as it is.
+
+A transaction names its category by `code`, one everyone has, or by `id`, one the person made: both
+or neither is the field `category` of `VALIDATION_FAILED`. A write of one answers the accounts it
+changed, with their balances after it. Home's `activity` tells a `movement` from a `transaction` by
+`item`, and never carries a transaction's note.
 
 An investment's create and update take `instrumentId`, the canonical UUID of the instrument it
 follows, or `null`; any other text is the field `instrumentId` of `VALIDATION_FAILED`. An update's
@@ -75,15 +95,39 @@ once and hands the time to the store.
 - `ListAccounts`: the person's active accounts, oldest first, then by id; at most 50, so with no
   cursor.
 - `CreateAccount`: an account under a new id, `AccountId::generate()`, a UUID v7, created and last
-  changed at the clock's time. The 51st active account answers `ACCOUNT_LIMIT_REACHED`; an archived
-  one leaves room for another.
+  changed at the clock's time. The 51st active account, or the 201st in all, answers
+  `ACCOUNT_LIMIT_REACHED`; an archived one leaves room among the active.
 - `UpdateAccount`: the name, the institution and the balance of an active account of the person's;
-  its kind and its currency never change. Another person's account, an archived one or none
+  its kind and its currency never change. A balance corrected by hand moves the opening one by the
+  difference, or answers `BALANCE_OUT_OF_RANGE` past a bound; `None` leaves it. Another person's account, an archived one or none
   answers `ACCOUNT_NOT_FOUND`; an institution that does not fit the stored kind,
   `INSTITUTION_NOT_ALLOWED`.
 - `ArchiveAccount`: archives an active account of the person's whose balance is 0, which leaves the
   list and no longer counts against the limit. A balance other than 0 answers `ACCOUNT_NOT_EMPTY`;
   another person's account, an archived one or none, `ACCOUNT_NOT_FOUND`.
+- `ListCategories`: the categories everyone has, by kind, and the person's own, oldest first, the
+  archived ones included.
+- `CreateCategory`: a category of the person's own under a new id, a UUID v7. The 31st active one,
+  or the 201st in all, answers `CATEGORY_LIMIT_REACHED`; a name an active one of its kind has, in
+  any case, `CATEGORY_NAME_TAKEN`.
+- `RenameCategory` and `ArchiveCategory`: of an active one of the person's; any other answers
+  `CATEGORY_NOT_FOUND`. The kind never changes. An archived one stays with its transactions, takes
+  no new one and frees its name.
+- `RecordTransaction`: an income or an expense under a new id, a UUID v7, at the instant that
+  `movement_date::recorded_at` gives, as a movement's; a date it refuses answers
+  `TRANSACTION_DATE_NOT_VALID`, and the 100,001st transaction of the person
+  `TRANSACTION_LIMIT_REACHED`. It answers the transaction and its account after it.
+- `EditTransaction`: every part of a transaction, its kind and its account included, and answers the
+  accounts it changed, one or two. A category it had already stays, archived since or not.
+- `DeleteTransaction`: deletes a transaction for good, and answers its account without it.
+  Recording, editing and deleting answer `ACCOUNT_NOT_FOUND` when an account they change is archived,
+  the one an edit leaves included, and `BALANCE_OUT_OF_RANGE` when a balance would end past a bound.
+- `ListTransactions`: a page of the person's transactions, newest first, then by id, those of
+  archived accounts included, by month, kind, category and account. The month is one of the
+  person's time zone, asked for only then. Everyone may list them all.
+- `GetMonth`: a month's income, expenses, what is left and the expenses by category, as `CashFlows`.
+  The current month in the person's zone, the one before and those to come are everyone's; an older
+  one needs the plan feature `FullHistory`, else `PLAN_REQUIRED`, judged before any money is read.
 - `ListInvestments`: the person's active investments, oldest first, then by id; at most 50, so with
   no cursor. Each is a `ValuedInvestment`: at its market price when the instrument it follows has a
   quote in force, and at its stored value otherwise (ADR-0049). It reads the investments, then the
@@ -134,12 +178,24 @@ are out of reach with it.
 
 - `AccountStore`: `list`, in one query; `create`, `update` and `archive`, each one step that the
   Postgres adapter runs in one transaction and that decides inside it with a function of the
-  domain (ADR-0039): `create` counts the person's active accounts under a lock of the person's and
+  domain (ADR-0039): `create` counts the person's accounts under a lock of the person's and
   decides with `limits::may_add`; `update` reads the active account and applies the change with
   `Account::changed`, which judges the institution with `AccountKind::fits` on the stored kind;
   `archive` reads it the same way and decides with `limits::may_archive`. Each write takes `at`,
   the time of its use case's `Clock`. An account of another person or an archived one is
   `ACCOUNT_NOT_FOUND`, as one that does not exist.
+- `CategoryStore`: `list`, in one query; `create`, which counts under a lock of the person's and
+  decides with `limits::may_add_category`; `rename`, under the same lock, by which either finds a
+  name taken before the unique index would refuse it; and `archive`, which locks the row, so that a
+  transaction that takes the category meanwhile comes first or finds it archived.
+- `TransactionStore`: `record`, `edit` and `delete`, each in one transaction that holds the
+  person, whom the purge holds first too, then locks the transaction's row, then the accounts by id, then the category, decides with `ledger::decide`, and
+  stores the transaction and the balances; `list`, a page by keyset, after a `TransactionKey`.
+- `CashFlowStore`: `sums`, one per category, currency and Bogotá day over a range of days in a time
+  zone, in one query on the read pool; `day_in`, the day it is in a zone, which the database alone
+  knows.
+- `PersonZone`: `of`, the time zone a person's months are counted in. Settings keeps it, so the
+  composition root bridges the two, `apps/api/src/person_zone.rs` on settings' `GetSettings`.
 - `InvestmentStore`: `list`, in one query; `create`, `update` and `archive`, as `AccountStore`'s;
   `record` and `delete`, each in one transaction that locks the investment's row before it reads its
   movements and holds it until it commits, so that two movements of one investment never judge the
@@ -154,13 +210,13 @@ are out of reach with it.
   but for an investment whose instrument is among the closes it is given: its quantity at that
   close, to the cent `holding::value` gives, or its stored value when no value holds that.
   A person who has a row that day gains none, and one whose sum in any class fits no amount, at
-  10^18, is left out whole and counted (BAR-25 plan R1, R2). It answers `SnapshotBatch`, whose
+  10^18 or -10^18, is left out whole and counted (BAR-25 plan R1, R2). It answers `SnapshotBatch`, whose
   `last` is `None` when no one was left.
 - `DashboardStore`: `read`, what Home is put together from, all of one moment, as `StoredCapital`:
   the active accounts; the active investments, each with the unit price it had at the end of each
-  of the three baseline days; the snapshots of those days; and the latest `ACTIVITY_LIMIT`
-  movements, 10, those of archived investments included and price updates left out (BAR-26 plan
-  S2).
+  of the three baseline days; the snapshots of those days; and the latest `ACTIVITY_LIMIT`, 10, of
+  the movements and of the transactions, each apart, those of archived investments and accounts
+  included and price updates left out (BAR-26 plan S2; BAR-44 plan R10).
 - `ExchangeRates`: `in_force`, the rate of each currency in force on each of the days it is asked
   for, as `ExchangeRate`s, the TRM before the rates crossed through it. Another module owns the
   rates, so the composition root bridges the two (BAR-22 spec §3.6).
@@ -176,20 +232,22 @@ are out of reach with it.
   owns the catalog, so the composition root bridges the two, `apps/api/src/instrument_catalog.rs` on
   markets' `GetInstrument` (BAR-33 plan R9).
 
-The fakes, in memory and able to fail, are in `src/testing.rs` and `src/testing/dashboard.rs`,
-behind the `testing` feature: `FakeAccountStore` and `FakeInvestmentStore`, which keep every
-person's rows, archived ones included, and decide with the domain's functions as the adapter does;
-`FakeSnapshotStore`, over what the other two hold, two people a batch; `FakeDashboardStore`, over
-what all three hold; `FakeExchangeRates`, `FakeMarketPrices` and `FakeDayCloses`, the rates, the
+The fakes, in memory and able to fail, are in `src/testing.rs` and `src/testing/`,
+behind the `testing` feature: `FakeAccountStore`, `FakeCategoryStore` and `FakeInvestmentStore`,
+which keep every person's rows, archived ones included, and decide with the domain's functions as
+the adapter does; `FakeTransactionStore`, over the accounts and the categories, a `CashFlowStore`
+too; `FakePersonZone`, the zones a test sets; `FakeSnapshotStore`, over the accounts and the
+investments, two people a batch; `FakeDashboardStore`, over what all of them hold; `FakeExchangeRates`, `FakeMarketPrices` and `FakeDayCloses`, the rates, the
 prices and the closes a test puts in; `FakeInstrumentCatalog`, the
 instruments a test lists and delists; the `Outage` of each; and
 `Fakes`, which builds the use cases on them and on a `FixedClock` at the Unix epoch.
 
 ## Domain
 
-- `Account`: its id, `AccountId`, its name, kind, institution, currency, balance, and the times it
-  was created and last changed. `NewAccount::open` makes one at a time; `Account::changed` applies
-  an `AccountChange`, the name, the institution and the balance.
+- `Account`: its id, `AccountId`, its name, kind, institution, currency, balance, opening balance,
+  `None` until its first transaction, and the times it was created and last changed.
+  `NewAccount::open` makes one at a time; `Account::changed` applies an `AccountChange`, the name,
+  the institution and the balance; `Account::posted`, what its transactions add or take.
 - `AccountKind`, a catalog of the kernel's `FixedCode` (ADR-0042): `bank`, `exchange`, `broker` and
   `cash`, held to its codes by the kernel's `assert_catalog`. `fits` is the rule of the
   institution: `cash` takes none, every other kind one of the kernel's `Institution`, whatever its
@@ -197,9 +255,24 @@ instruments a test lists and delists; the `Outage` of each; and
 - `Name`, an account's or an investment's: 1 to 64 characters after trimming, by the kernel's
   `written_name`, the rule of `PersonName` at another length (BAR-23 plan R3). Its `Debug` shows
   `******`.
-- `Balance`: an amount of 0 or more, by the rule of the kernel's `Money`: at most 2 decimal places
-  and 18 integer digits, so it fits `numeric(20,2)`, kept at two places. Its currency is the
-  account's, which never changes. Its `Debug` shows `******`, as settings' income does.
+- `Balance`: an amount between -10^18 and 10^18, neither included, by the rule of the kernel's
+  `Money`: at most 2 decimal places and 18 integer digits, so it fits `numeric(20,2)`, kept at two
+  places. Its currency is the account's, which never changes. Its `Debug` shows `******`, as
+  settings' income does. `EnteredBalance`, what a person writes by hand, is one of 0 or more.
+- `Transaction`: its id, `TransactionId`, its currency, its account's, and its `TransactionDetails`:
+  the account, an `Amount`, the category, when it happened and a `Note`, if any, of 1 to 200
+  characters by the rule of `Name`, its `Debug` hidden. Its kind is its category's.
+- `TransactionKind`, a catalog: `income` and `expense`. `IncomeCategory`, a catalog of 5, is
+  capital's; `ExpenseCategory`, of 13, the kernel's.
+- `CategoryChoice`: a `DefaultCategory`, a code of one of the two catalogs, or an own category's id
+  with its kind: never both. `Category` is one of the person's own.
+- `ledger::decide`: the accounts after a transaction is recorded, edited or deleted, a pure function
+  of the write and the locked accounts. Each moves by the whole of what the write does to it, so an
+  edit is refused only by where it ends (BAR-44 plan R3).
+- `CashFlows::of`: what came in and went out over a range of days, `DaysInZone`, in each currency
+  with a rate today and on the day of every sum it shows. Each `CategorySum` converts and is rounded
+  once, and every figure adds those parts, so they agree to the cent. A sum without a rate on its
+  day is `unconverted`, in its own currency.
 - `Investment`: its id, `InvestmentId`, its name, class, institution, currency, the instrument it
   follows, if any, the quantity, the last price and the value its movements give it, and the times
   it was created and last changed. `NewInvestment::open` makes one that holds nothing;
@@ -223,8 +296,9 @@ instruments a test lists and delists; the `Outage` of each; and
   that `Decimal` and `numeric(38,18)` both hold it exactly; one past a bound is refused, never
   rounded, and zeros after the last decimal are dropped (BAR-24 plan S3). `Quantity::parse` and
   `UnitPrice::parse` read the wire form. Their `Debug` shows `******`.
-- `Amount`, the money a movement carries, over 0, and `Value`, an investment's, 0 or more: both by
-  the rule of `Balance`, their currency the investment's, their `Debug` hidden.
+- `Amount`, the money a movement or a transaction carries, over 0, and `Value`, an investment's, 0
+  or more: both sized as `Balance`, their currency the investment's or the account's, their `Debug`
+  hidden.
 - `holding::replay`: the `Figures` that an investment's movements give it, its quantity, its last
   price and its value, from all of them in order of instant and then of id. A kind the class does
   not take answers `MOVEMENT_KIND_NOT_ALLOWED`, before any figure. The holding below 0 at any date
@@ -240,19 +314,25 @@ instruments a test lists and delists; the `Outage` of each; and
   back to `Entered` and fails nothing (ADR-0049; BAR-36 plan R6).
 - `movement_date::recorded_at`: the instant a movement is recorded at, in UTC and cut to the
   microsecond: the one sent, or the clock's when the one sent is after it by 5 minutes at most. One
-  later than that, or before 1900 in Bogotá, answers `MOVEMENT_DATE_NOT_VALID` (BAR-24 plan R2).
-- `MovementKey`: a movement's instant and id, the order of the replay and of the list. `encode`
-  writes it into the kernel's `Cursor` as `<Unix microseconds>_<movement id>`, and `decode` refuses
-  any other text, an instant before 1900 included (BAR-24 plan S8). `movement_key::page_of` makes a
-  page of the movements read for it, with the cursor of the next when one movement more was read.
-- `limits`: `ACCOUNT_LIMIT`, 50 active accounts a person; `may_add`, which refuses the 51st with
+  later than that, or before 1900 in Bogotá, answers `MOVEMENT_DATE_NOT_VALID` (BAR-24 plan R2). A
+  transaction's date follows the same rule, with `TRANSACTION_DATE_NOT_VALID`.
+- `RecordKey`: an instant and an id, the order of the replay and of the lists, `MovementKey` for a
+  movement and `TransactionKey` for a transaction. `encode` writes it into the kernel's `Cursor` as
+  `<Unix microseconds>_<id>`, and `decode` refuses any other text, an instant before 1900 included
+  (BAR-24 plan S8). `record_key::page_of` makes a page of the records read for it, with the cursor of
+  the next when one more was read.
+- `limits`: `ACCOUNT_LIMIT`, 50 active accounts a person, and `ACCOUNT_TOTAL_LIMIT`, 200 with the
+  archived ones; `may_add`, which refuses the next past either with
   `ACCOUNT_LIMIT_REACHED`; `may_archive`, which refuses a balance other than 0 with
   `ACCOUNT_NOT_EMPTY`. For the investments, `INVESTMENT_LIMIT`, 50 active ones a person,
   `may_add_investment` and `may_archive_investment` do the same, with `INVESTMENT_LIMIT_REACHED`
   and `INVESTMENT_NOT_EMPTY`; `MOVEMENT_LIMIT`, 5,000 movements an investment, of every kind, and
-  `may_add_movement`, which refuses the next with `MOVEMENT_LIMIT_REACHED` (BAR-24 plan R3).
+  `may_add_movement`, which refuses the next with `MOVEMENT_LIMIT_REACHED` (BAR-24 plan R3). For the
+  own categories, `CATEGORY_LIMIT`, 30 active, `CATEGORY_TOTAL_LIMIT`, 200 with the archived ones,
+  and `may_add_category`, with `CATEGORY_LIMIT_REACHED`. For the transactions, `TRANSACTION_LIMIT`,
+  100,000 a person, and `may_record_transaction`, with `TRANSACTION_LIMIT_REACHED`.
 - `Figure`: money that was computed, a sum, a conversion or a difference: at two places, at most 26
-  digits before its point, below 0 when it is a change. Its `Debug` is hidden. One past that is
+  digits before its point, below 0 when it is a change or when more is owed than held. Its `Debug` is hidden. One past that is
   `FigureTooLarge` (BAR-26 plan R1).
 - `ExchangeRate`: how many pesos a currency is worth on a day, `PesosPerUnit`, and the
   `Attribution`s it must be credited with. `DayRates` are those of one day: `convert` takes a figure
@@ -273,13 +353,15 @@ instruments a test lists and delists; the `Outage` of each; and
   today, which no figure counts.
 - `Holding`: an account or an investment as Home lists it, an account counting as `bank`.
   `Holding::of_investment` values it as `Valuation::of` does, and `quote_at` says when the market
-  gives its value; an account's balance is always what the person entered. Its change is that of
+  gives its value; an account's balance is never the market's. Its change is that of
   the unit price which values it: a market price is compared with the instrument's close of each
   baseline day, or, on a day without one, with the unit price the investment had by then.
   `dashboard_holding::in_order` puts them by class, then by value in pesos, the largest first, then
   by id (BAR-26 plan R4).
-- `Activity`: a movement with its investment's name, class and currency. Its amount is its money, or
-  its quantity at its unit price, `None` when no `Value` holds that (BAR-26 plan R2).
+- `Activity`: a `MovementActivity`, a movement with its investment's name, class and currency, whose
+  amount is its money, or its quantity at its unit price, `None` when no `Value` holds that (BAR-26
+  plan R2); or a `TransactionActivity`, a transaction with its account's name and without its note.
+  `activity::latest` merges the newest of each into the newest 10, by instant and then by id.
 - `Dashboard::of`: all of it put together, from `StoredCapital`, the market prices and the rates,
   with whom they are owed to in `sources`: the rates' first, then the market prices' that value a
   holding, each once (BAR-36 plan R10).
@@ -290,26 +372,35 @@ instruments a test lists and delists; the `Outage` of each; and
 
 - the accounts': `ACCOUNT_NOT_FOUND`, `ACCOUNT_LIMIT_REACHED`, `ACCOUNT_NOT_EMPTY` and
   `INSTITUTION_NOT_ALLOWED`;
+- the categories': `CATEGORY_NOT_FOUND`, `CATEGORY_LIMIT_REACHED` and `CATEGORY_NAME_TAKEN`;
+- the transactions': `TRANSACTION_NOT_FOUND`, `TRANSACTION_LIMIT_REACHED`,
+  `TRANSACTION_DATE_NOT_VALID` and
+  `BALANCE_OUT_OF_RANGE`, which a correction by hand answers too;
+- the month's: `PLAN_REQUIRED`;
 - the investments': `INVESTMENT_NOT_FOUND`, `INVESTMENT_LIMIT_REACHED`, `INVESTMENT_NOT_EMPTY` and
   `INSTRUMENT_NOT_LINKABLE`, of kind validation;
 - the movements': `MOVEMENT_NOT_FOUND`, `MOVEMENT_LIMIT_REACHED`, `MOVEMENT_KIND_NOT_ALLOWED`,
   `MOVEMENT_DATE_NOT_VALID`, `HOLDING_WOULD_BE_NEGATIVE` and `HOLDING_OUT_OF_RANGE`;
-- the store's: `CAPITAL_UNAVAILABLE`, which a failure of the rates or of the prices answers too, and a total that no
+- the store's: `CAPITAL_UNAVAILABLE`, which a failure of the rates, of the prices or of the time zones answers too, and a total that no
   `Figure` holds.
 
 A domain type's constructor returns its own error, with no code, naming the rule broken and never
 the input: `Name`'s is the kernel's `WrittenNameError`, `Balance`'s `BalanceError`, `Amount`'s and
 `Value`'s `AmountError`, the quantities' and the unit price's `FigureError`, a movement's
-`MovementError`, and a cursor's `MovementKeyError`.
+`MovementError`, a note's the kernel's `WrittenNameError`, and a cursor's `RecordKeyError`.
 
 ## Tables
 
-It owns four, which the Postgres adapter reaches on the primary pool, and on the read pool for
-Home. Of another module's tables it reads the ids of `barras.users` alone, to walk everyone when it
+It owns six, which the Postgres adapter reaches on the primary pool, and on the read pool for
+Home and the months. Of another module's tables it reads the ids of `barras.users` alone, to walk everyone when it
 writes the snapshots:
 
 - `barras.accounts`: one row per account, archived ones included, each with its person, going with
-  their account.
+  their account. The balance and the opening balance add up with its transactions (ADR-0054).
+- `barras.categories`: one row per category a person made, archived ones included, going with their
+  account. Those everyone has are codes, with no row.
+- `barras.transactions`: one row per income or expense, going with its account, and so with its
+  person: it has no foreign key to `barras.users`, since the account's holds the person. The keys to the account and to the own category carry the person.
 - `barras.investments`: one row per investment, archived ones included, each with its person, going
   with their account. Its quantity, last price and value are those its movements give, written in
   the transaction that records or deletes one (BAR-24 plan S6). `instrument_id` is the instrument
@@ -331,3 +422,6 @@ one the seeds run on, in the classes and currencies it holds, with invented figu
 `seeds/20261219192901_demo_rates.sql` gives the rates that convert them.
 `seeds/20261221085000_demo_instrument_links.sql` makes its crypto follow BTC-USD and its stock
 ECOPETROL, unless the person has linked them since.
+`seeds/20261224100000_demo_transactions.sql` gives it a category of its own and eight transactions, of
+the month the seeds run in and of the one before, in the two accounts in COP. The balances stay as they
+are and the opening ones are written by hand; `int_seed` adds the transactions up and compares.

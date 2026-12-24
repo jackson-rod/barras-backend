@@ -10,14 +10,14 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use async_trait::async_trait;
-use barras_kernel::{Currency, FixedClock, PersonName, PhoneNumber, SessionId, UserId};
+use barras_kernel::{Currency, FixedClock, PersonName, PhoneNumber, SessionId, TimeZone, UserId};
 use thiserror::Error;
 use time::OffsetDateTime;
 
 use crate::application::{
     CompleteOnboarding, ForgetPushToken, GetOnboarding, GetSettings, KeepPushToken, MarkTourSeen,
     PruneDeviceTokens, SaveName, SaveStep, SendNotification, SetDisplayCurrency, SetHomePeriod,
-    SetLanguage, SetNotification,
+    SetLanguage, SetNotification, SetTimeZone,
 };
 use crate::domain::delivery::Delivery;
 use crate::domain::errors::{Cause, SettingsError};
@@ -68,6 +68,9 @@ impl Outage {
     }
 }
 
+/// A name in the shape of a time zone's that the fake store does not know; it knows every other.
+pub const UNKNOWN_TIME_ZONE: &str = "Mars/Olympus";
+
 /// A person's row, which onboarding and the settings share: the onboarding holds the progress and
 /// the display currency, which the settings answer too.
 #[derive(Debug)]
@@ -75,6 +78,7 @@ struct Row {
     onboarding: Onboarding,
     language: Option<Language>,
     home_period: Option<HomePeriod>,
+    time_zone: Option<TimeZone>,
     tours_seen: Vec<Tour>,
     times: Times,
 }
@@ -85,6 +89,7 @@ impl Row {
             onboarding: Onboarding::new_person(),
             language: None,
             home_period: None,
+            time_zone: None,
             tours_seen: Vec::new(),
             times: Times {
                 created_at: now,
@@ -98,6 +103,7 @@ impl Row {
             display_currency: self.onboarding.preferences.display_currency,
             language: self.language,
             home_period: self.home_period,
+            time_zone: self.time_zone.clone(),
             tours_seen: self.tours_seen.clone(),
             progress: self.onboarding.progress,
             notifications,
@@ -283,6 +289,19 @@ impl SettingsStore for FakeStore {
         now: OffsetDateTime,
     ) -> Result<Settings, SettingsError> {
         self.set(user, now, |row| row.home_period = period)
+    }
+
+    async fn set_time_zone(
+        &self,
+        user: UserId,
+        time_zone: Option<TimeZone>,
+        now: OffsetDateTime,
+    ) -> Result<Settings, SettingsError> {
+        self.outage.check()?;
+        if time_zone.as_ref().map(TimeZone::as_str) == Some(UNKNOWN_TIME_ZONE) {
+            return Err(SettingsError::TimeZoneUnknown);
+        }
+        self.set(user, now, |row| row.time_zone = time_zone)
     }
 
     async fn mark_tour_seen(
@@ -578,6 +597,13 @@ impl Fakes {
 
     pub fn set_home_period(&self) -> SetHomePeriod {
         SetHomePeriod {
+            settings: self.store.clone(),
+            clock: self.clock.clone(),
+        }
+    }
+
+    pub fn set_time_zone(&self) -> SetTimeZone {
+        SetTimeZone {
             settings: self.store.clone(),
             clock: self.clock.clone(),
         }

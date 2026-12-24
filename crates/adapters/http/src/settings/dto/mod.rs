@@ -20,6 +20,7 @@ mod preferences;
 mod progress;
 mod push_token;
 mod settings;
+mod time_zone;
 mod tour_seen;
 
 pub(super) use budget_plan::OnboardingBudgetPlan;
@@ -38,6 +39,7 @@ pub(super) use preferences::OnboardingPreferences;
 pub(super) use progress::OnboardingProgress;
 pub(super) use push_token::SettingsPushToken;
 pub(super) use settings::Settings;
+pub(super) use time_zone::SettingsTimeZone;
 pub(super) use tour_seen::SettingsTourSeen;
 
 use barras_kernel::Currency;
@@ -69,7 +71,8 @@ impl Refusals {
 
 /// The one field of a setting's body, which `null` or left out sets back to its default:
 /// `Ok(None)` then; otherwise what `read` takes from it, or `VALIDATION_FAILED` at the key it
-/// refused. The display currency, the language and Home's period read their bodies through it.
+/// refused. The display currency, the language, Home's period and the time zone read their bodies
+/// through it.
 fn setting<T>(
     field: Option<String>,
     read: impl FnOnce(&mut Refusals, &String) -> Option<T>,
