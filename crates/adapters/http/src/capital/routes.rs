@@ -1,6 +1,6 @@
-//! The routes of capital: accounts, investments and their movements, categories, and Home (BAR-22 spec §3.11,
-//! §3.14, §3.15, §3.18; BAR-23 plan S8; BAR-24 plan S9, S11; BAR-26 plan S6; BAR-43 spec
-//! §3.14).
+//! The routes of capital: accounts, investments and their movements, categories, and Home (BAR-22
+//! spec §3.11, §3.14, §3.15, §3.18; BAR-23 plan S8; BAR-24 plan S9, S11; BAR-26 plan S6; BAR-43
+//! spec §3.14). Those of income and expenses are in `transaction_routes`, and join these here.
 
 use std::sync::Arc;
 
@@ -24,6 +24,7 @@ use super::dto::{
     InvestmentUpdate, Investments, MovementPage, MovementRecorded, Movements, NewAccount,
     NewCategory, NewInvestment, NewMovement,
 };
+use super::transaction_routes::{TransactionUseCases, transaction_routes};
 use crate::auth::SignedIn as Bearer;
 use crate::envelope::{ApiResult, ApiSuccess, ErrorEnvelope, NoData, SuccessEnvelope};
 use crate::error::ApiError;
@@ -47,10 +48,14 @@ pub struct CapitalUseCases {
     pub create_category: CreateCategory,
     pub rename_category: RenameCategory,
     pub archive_category: ArchiveCategory,
+    pub transactions: TransactionUseCases,
     pub get_dashboard: GetDashboard,
 }
 
-type UseCases = State<Arc<CapitalUseCases>>;
+/// What the handlers of capital share.
+pub(super) type Shared = Arc<CapitalUseCases>;
+
+type UseCases = State<Shared>;
 
 /// The routes of capital, over `use_cases`.
 pub fn capital_routes(use_cases: CapitalUseCases) -> ApiRouter {
@@ -173,6 +178,7 @@ pub fn capital_routes(use_cases: CapitalUseCases) -> ApiRouter {
             write(),
             &[E::CATEGORY_NOT_FOUND, E::UNAVAILABLE],
         )
+        .merge(transaction_routes())
         .route(routes!(get_dashboard), read(), &[E::UNAVAILABLE])
         .with_state(Arc::new(use_cases))
 }

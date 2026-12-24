@@ -119,28 +119,9 @@ impl AccountStore for CapitalAccountRepository {
         let account = locked_account(&mut transaction, user, id).await?;
         // An institution the stored kind does not take, or a correction past the bounds, is refused
         // here, and the dropped transaction has written nothing.
-        let row = AccountRow::from(account.changed(change, at)?);
-        let stored = sqlx::query_as!(
-            AccountRow,
-            "UPDATE barras.accounts \
-             SET name = $3, institution = $4, balance = $5, opening_balance = $6, \
-                 updated_at = $7 \
-             WHERE id = $1 AND user_id = $2 \
-             RETURNING id, name, kind, institution, currency, balance, opening_balance, \
-                       created_at, updated_at",
-            row.id,
-            user.as_uuid(),
-            row.name,
-            row.institution,
-            row.balance,
-            row.opening_balance,
-            row.updated_at,
-        )
-        .fetch_one(&mut *transaction)
-        .await
-        .map_err(database)?;
+        let stored = store_account(&mut transaction, user, account.changed(change, at)?).await?;
         transaction.commit().await.map_err(database)?;
-        Account::try_from(stored)
+        Ok(stored)
     }
 
     async fn archive(
@@ -168,7 +149,7 @@ impl AccountStore for CapitalAccountRepository {
 
 /// The person's active account `id`, locked until the transaction ends, so that a write decides
 /// on what it overwrites; another person's, an archived one or none answers `ACCOUNT_NOT_FOUND`.
-async fn locked_account(
+pub(super) async fn locked_account(
     connection: &mut PgConnection,
     user: UserId,
     id: AccountId,
@@ -187,6 +168,35 @@ async fn locked_account(
     .await
     .map_err(database)?;
     Account::try_from(row.ok_or(CapitalError::AccountNotFound)?)
+}
+
+/// Writes what a change of the person's account, locked, may have changed, and answers the row as
+/// stored.
+pub(super) async fn store_account(
+    connection: &mut PgConnection,
+    user: UserId,
+    account: Account,
+) -> Result<Account, CapitalError> {
+    let row = AccountRow::from(account);
+    let stored = sqlx::query_as!(
+        AccountRow,
+        "UPDATE barras.accounts \
+         SET name = $3, institution = $4, balance = $5, opening_balance = $6, updated_at = $7 \
+         WHERE id = $1 AND user_id = $2 \
+         RETURNING id, name, kind, institution, currency, balance, opening_balance, created_at, \
+                   updated_at",
+        row.id,
+        user.as_uuid(),
+        row.name,
+        row.institution,
+        row.balance,
+        row.opening_balance,
+        row.updated_at,
+    )
+    .fetch_one(&mut *connection)
+    .await
+    .map_err(database)?;
+    Account::try_from(stored)
 }
 
 /// A row of `barras.accounts`, without its person, whom every statement names, and its archive

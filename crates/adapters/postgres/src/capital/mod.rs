@@ -1,7 +1,7 @@
 //! The capital module's persistence: a person's accounts, in `barras.accounts`, their investments
-//! with each one's movements, in `barras.investments` and `barras.investment_movements`, the categories
-//! they made, in `barras.categories`, and
-//! everyone's capital at the end of each day, in `barras.capital_snapshots`, behind the ports the
+//! with each one's movements, in `barras.investments` and `barras.investment_movements`, the
+//! categories they made, in `barras.categories`, their income and expenses, in
+//! `barras.transactions`, and everyone's capital at the end of each day, in `barras.capital_snapshots`, behind the ports the
 //! module declares for them. It takes the primary pool: a person lists what they have right after
 //! changing it, and a replica's lag would show the old figures; and the locks that hold a person
 //! to a limit must be taken where the inserts land (BAR-23 plan S4). Home alone, which puts all of
@@ -15,6 +15,7 @@ mod category_repository;
 mod dashboard_repository;
 mod investment_repository;
 mod snapshot_repository;
+mod transaction_repository;
 
 use std::fmt;
 
@@ -27,6 +28,7 @@ pub use category_repository::CapitalCategoryRepository;
 pub use dashboard_repository::CapitalDashboardRepository;
 pub use investment_repository::CapitalInvestmentRepository;
 pub use snapshot_repository::CapitalSnapshotRepository;
+pub use transaction_repository::CapitalTransactionRepository;
 
 /// Why a capital table could not answer: the cause of `CapitalError::Unavailable`.
 #[derive(Debug)]

@@ -21,10 +21,16 @@ mod new_account;
 mod new_category;
 mod new_investment;
 mod new_movement;
+mod transaction;
+mod transaction_details;
+mod transaction_page;
 
+use barras_capital::domain::amount::Amount;
 use barras_capital::domain::balance::EnteredBalance;
 use barras_capital::domain::name::Name;
 use barras_kernel::{Institution, InstrumentId, Money};
+use time::OffsetDateTime;
+use time::format_description::well_known::Rfc3339;
 
 pub(super) use account::{Account, Accounts};
 pub(super) use account_update::AccountUpdate;
@@ -39,6 +45,9 @@ pub(super) use new_account::NewAccount;
 pub(super) use new_category::NewCategory;
 pub(super) use new_investment::NewInvestment;
 pub(super) use new_movement::NewMovement;
+pub(super) use transaction::{TransactionRecorded, Transactions};
+pub(super) use transaction_details::TransactionDetails;
+pub(super) use transaction_page::TransactionPage;
 
 use crate::extract::IS_NOT_VALID;
 use crate::refusals::Refusals;
@@ -72,4 +81,26 @@ fn balance(refusals: &mut Refusals, amount: &str) -> Option<EnteredBalance> {
         .and_then(|amount| Money::parse_amount(amount).ok())
         .and_then(|amount| EnteredBalance::new(amount).ok());
     refusals.read("balance", balance.ok_or(()), IS_NOT_VALID)
+}
+
+/// A field that must be there, read by `read`.
+fn required<T>(
+    refusals: &mut Refusals,
+    key: &str,
+    sent: Option<&str>,
+    read: impl FnOnce(&mut Refusals, &str, &str) -> Option<T>,
+) -> Option<T> {
+    let text = refusals.require(key, sent)?;
+    read(refusals, key, text)
+}
+
+/// An instant in RFC 3339, with its offset.
+fn instant(refusals: &mut Refusals, key: &str, text: &str) -> Option<OffsetDateTime> {
+    refusals.read(key, OffsetDateTime::parse(text, &Rfc3339), IS_NOT_VALID)
+}
+
+/// Money above zero, by the rule of `Amount`.
+fn amount(refusals: &mut Refusals, key: &str, text: &str) -> Option<Amount> {
+    let amount = refusals.amount(key, text)?;
+    refusals.read(key, Amount::new(amount), IS_NOT_VALID)
 }

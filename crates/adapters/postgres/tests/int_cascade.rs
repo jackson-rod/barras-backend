@@ -111,6 +111,7 @@ async fn every_foreign_key_into_a_persons_rows_cascades_and_has_its_index() {
         "barras.investment_movements",
         "barras.capital_snapshots",
         "barras.categories",
+        "barras.transactions",
         "barras.notification_preferences",
         "barras.device_tokens",
         "barras.favorites",

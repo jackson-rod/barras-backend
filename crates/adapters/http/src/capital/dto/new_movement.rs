@@ -1,7 +1,6 @@
 //! `NewMovement`: the body of `POST /api/v1/investments/{id}/movements`.
 
 use barras_capital::application::RecordMovementInput;
-use barras_capital::domain::amount::Amount;
 use barras_capital::domain::investment::InvestmentId;
 use barras_capital::domain::movement::{self, MovementFigures};
 use barras_capital::domain::movement_kind::{MovementKind, MovementShape};
@@ -9,10 +8,9 @@ use barras_capital::domain::quantity::{Quantity, UnitPrice};
 use barras_kernel::UserId;
 use garde::Validate;
 use serde::Deserialize;
-use time::OffsetDateTime;
-use time::format_description::well_known::Rfc3339;
 use utoipa::ToSchema;
 
+use super::{amount, instant, required};
 use crate::error::ApiError;
 use crate::extract::IS_NOT_VALID;
 use crate::refusals::Refusals;
@@ -125,26 +123,11 @@ impl NewMovement {
     }
 }
 
-/// A field that must be there, read by `read`.
-fn required<T>(
-    refusals: &mut Refusals,
-    key: &str,
-    sent: Option<&str>,
-    read: impl FnOnce(&mut Refusals, &str, &str) -> Option<T>,
-) -> Option<T> {
-    let text = refusals.require(key, sent)?;
-    read(refusals, key, text)
-}
-
 /// Refuses a figure the kind does not carry, whatever it says.
 fn refuse_sent(refusals: &mut Refusals, key: &str, sent: Option<&str>) {
     if sent.is_some() {
         refusals.refuse(key, IS_NOT_VALID);
     }
-}
-
-fn instant(refusals: &mut Refusals, key: &str, text: &str) -> Option<OffsetDateTime> {
-    refusals.read(key, OffsetDateTime::parse(text, &Rfc3339), IS_NOT_VALID)
 }
 
 fn quantity(refusals: &mut Refusals, key: &str, text: &str) -> Option<Quantity> {
@@ -153,9 +136,4 @@ fn quantity(refusals: &mut Refusals, key: &str, text: &str) -> Option<Quantity> 
 
 fn unit_price(refusals: &mut Refusals, key: &str, text: &str) -> Option<UnitPrice> {
     refusals.read(key, UnitPrice::parse(text), IS_NOT_VALID)
-}
-
-fn amount(refusals: &mut Refusals, key: &str, text: &str) -> Option<Amount> {
-    let amount = refusals.amount(key, text)?;
-    refusals.read(key, Amount::new(amount), IS_NOT_VALID)
 }

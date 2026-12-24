@@ -8,7 +8,9 @@ mod exchange_rates;
 mod instrument_catalog;
 mod investment_store;
 mod market_prices;
+mod person_zone;
 mod snapshot_store;
+mod transaction_store;
 
 pub use account_store::AccountStore;
 pub use category_store::CategoryStore;
@@ -18,4 +20,6 @@ pub use exchange_rates::ExchangeRates;
 pub use instrument_catalog::InstrumentCatalog;
 pub use investment_store::{InvestmentStore, Recorded};
 pub use market_prices::MarketPrices;
+pub use person_zone::PersonZone;
 pub use snapshot_store::{SnapshotBatch, SnapshotStore};
+pub use transaction_store::{TransactionRecorded, TransactionStore};

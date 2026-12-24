@@ -69,6 +69,21 @@ pub struct FakeCategoryStore {
     pub outage: Outage,
 }
 
+impl FakeCategoryStore {
+    /// Whether the person made the category, archived since or not.
+    pub(super) fn has(&self, user: UserId, id: CategoryId) -> bool {
+        let rows = lock(&self.rows);
+        rows.iter()
+            .any(|row| row.user == user && row.category.id == id)
+    }
+
+    /// Whether a transaction of `kind` may take the category anew.
+    pub(super) fn offers(&self, user: UserId, id: CategoryId, kind: TransactionKind) -> bool {
+        let mut rows = lock(&self.rows);
+        active_category(&mut rows, user, id).is_ok_and(|category| category.kind == kind)
+    }
+}
+
 #[async_trait]
 impl CategoryStore for FakeCategoryStore {
     async fn list(&self, user: UserId) -> Result<Vec<Category>, CapitalError> {

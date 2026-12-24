@@ -3,13 +3,15 @@
 //! breaks a rule names every field it breaks at once, each of the module's codes answers its
 //! status, each operation lists its codes, and a path's id is logged and counted under its
 //! template alone. The routes of investments and of their movements are in `investments` and
-//! `movements`, those of categories in `categories`, and Home's is in `dashboard`, on the same fixture.
+//! `movements`, those of categories in `categories`, those of income and expenses in
+//! `transactions`, and Home's is in `dashboard`, on the same fixture.
 
 mod categories;
 mod dashboard;
 mod investments;
 mod movement_fields;
 mod movements;
+mod transactions;
 
 use std::sync::Arc;
 
@@ -26,7 +28,9 @@ use utoipa::openapi::path::HttpMethod;
 
 use super::support::{assert_error, fixture_metrics, send_logged_json};
 use crate::testing::{TestClient, TestRequest, TestResponse};
-use crate::{CapitalUseCases, HttpApp, Metrics, capital_routes, metadata_problems};
+use crate::{
+    CapitalUseCases, HttpApp, Metrics, TransactionUseCases, capital_routes, metadata_problems,
+};
 
 /// The token of the fixture's person.
 const TOKEN: &str = "token-of-the-fixture";
@@ -160,6 +164,12 @@ fn use_cases(fakes: &Fakes) -> CapitalUseCases {
         create_category: fakes.create_category(),
         rename_category: fakes.rename_category(),
         archive_category: fakes.archive_category(),
+        transactions: TransactionUseCases {
+            list: fakes.list_transactions(),
+            record: fakes.record_transaction(),
+            edit: fakes.edit_transaction(),
+            delete: fakes.delete_transaction(),
+        },
         get_dashboard: fakes.get_dashboard(),
     }
 }
@@ -870,5 +880,5 @@ fn a_route_that_changes_nothing_needs_the_permission_to_read_and_any_other_to_wr
             operations += 1;
         }
     }
-    assert_eq!(operations, 16);
+    assert_eq!(operations, 20);
 }

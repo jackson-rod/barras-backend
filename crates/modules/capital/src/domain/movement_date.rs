@@ -1,9 +1,9 @@
-//! When a movement may have occurred, and the instant it is recorded at (BAR-24 plan R2).
+//! When a movement or a transaction may have occurred, and the instant it is recorded at (BAR-24 plan
+//! R2; BAR-43 spec §3.2).
 
 use barras_kernel::bogota_date;
+use thiserror::Error;
 use time::{Duration, OffsetDateTime, UtcOffset};
-
-use crate::domain::errors::CapitalError;
 
 /// How far after the server's clock a date may be: a phone's clock runs ahead of it, and a
 /// movement dated "now" would be refused for that alone.
@@ -12,7 +12,13 @@ const FORGIVEN: Duration = Duration::minutes(5);
 /// The first year a movement may be dated in, on the Bogotá calendar.
 const FIRST_YEAR: i32 = 1900;
 
-/// The instant to record for a movement the person dates `occurred_at`, when the clock says
+/// The date is in the future, past what is forgiven, or before 1900. What was dated says which code
+/// that is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
+#[error("a date is neither in the future nor before 1900")]
+pub struct DateNotValid;
+
+/// The instant to record for what the person dates `occurred_at`, when the clock says
 /// `now`: the one sent, or the clock's when the one sent is after it by `FORGIVEN` at most, so
 /// that no movement is ever in the future. Both are cut to the microsecond first, and the instant
 /// is given in UTC, whatever the offset sent: it is what Postgres keeps and gives back, so the
@@ -20,12 +26,12 @@ const FIRST_YEAR: i32 = 1900;
 pub fn recorded_at(
     occurred_at: OffsetDateTime,
     now: OffsetDateTime,
-) -> Result<OffsetDateTime, CapitalError> {
+) -> Result<OffsetDateTime, DateNotValid> {
     let occurred_at = occurred_at.truncate_to_microsecond();
     let now = now.truncate_to_microsecond();
     // Subtracted, never added to the clock: a difference of two instants cannot overflow.
     if occurred_at - now > FORGIVEN || !is_in_range(occurred_at) {
-        return Err(CapitalError::MovementDateNotValid);
+        return Err(DateNotValid);
     }
     // `to_offset` panics on an instant its offset takes out of the calendar: this one lies between
     // 1900 and the clock's.
@@ -39,8 +45,6 @@ pub(crate) fn is_in_range(at: OffsetDateTime) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use barras_kernel::AppError;
-
     use super::*;
 
     /// 2026-12-19 12:00:00.000000 UTC.
@@ -61,8 +65,7 @@ mod tests {
     }
 
     fn assert_refused(occurred_at: OffsetDateTime) {
-        let refused = recorded_at(occurred_at, NOW).unwrap_err();
-        assert_eq!(refused.code(), CapitalError::MOVEMENT_DATE_NOT_VALID);
+        assert_eq!(recorded_at(occurred_at, NOW), Err(DateNotValid));
     }
 
     #[test]

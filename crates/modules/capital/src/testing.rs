@@ -7,6 +7,7 @@
 
 mod category;
 mod dashboard;
+mod transaction;
 
 use std::cmp::Reverse;
 use std::collections::BTreeSet;
@@ -21,9 +22,9 @@ use time::{Date, OffsetDateTime};
 
 use crate::application::{
     ArchiveAccount, ArchiveCategory, ArchiveInvestment, CreateAccount, CreateCategory,
-    CreateInvestment, DeleteMovement, GetDashboard, ListAccounts, ListCategories, ListInvestments,
-    ListMovements, RecordMovement, RecordSnapshots, RenameCategory, UpdateAccount,
-    UpdateInvestment,
+    CreateInvestment, DeleteMovement, DeleteTransaction, EditTransaction, GetDashboard,
+    ListAccounts, ListCategories, ListInvestments, ListMovements, ListTransactions, RecordMovement,
+    RecordSnapshots, RecordTransaction, RenameCategory, UpdateAccount, UpdateInvestment,
 };
 use crate::domain::account::{Account, AccountChange, AccountId, NewAccount};
 use crate::domain::amount::Value;
@@ -44,6 +45,7 @@ pub use category::FakeCategoryStore;
 pub use dashboard::{
     FAKE_MARKET_SOURCE, FakeDashboardStore, FakeDayCloses, FakeExchangeRates, FakeMarketPrices,
 };
+pub use transaction::{FakePersonZone, FakeTransactionStore};
 
 // A test that panics while it holds a lock leaves the data as it was, which is all a fake needs.
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -518,6 +520,8 @@ pub struct Fakes {
     pub clock: Arc<FixedClock>,
     pub accounts: Arc<FakeAccountStore>,
     pub categories: Arc<FakeCategoryStore>,
+    pub transactions: Arc<FakeTransactionStore>,
+    pub zones: Arc<FakePersonZone>,
     pub investments: Arc<FakeInvestmentStore>,
     pub catalog: Arc<FakeInstrumentCatalog>,
     pub snapshots: Arc<FakeSnapshotStore>,
@@ -530,6 +534,8 @@ pub struct Fakes {
 impl Default for Fakes {
     fn default() -> Self {
         let accounts = Arc::<FakeAccountStore>::default();
+        let categories = Arc::<FakeCategoryStore>::default();
+        let transactions = FakeTransactionStore::over(accounts.clone(), categories.clone());
         let investments = Arc::<FakeInvestmentStore>::default();
         let snapshots = FakeSnapshotStore::over(accounts.clone(), investments.clone());
         let snapshots = Arc::new(snapshots);
@@ -538,7 +544,9 @@ impl Default for Fakes {
         Self {
             clock: Arc::new(FixedClock::new(OffsetDateTime::UNIX_EPOCH)),
             accounts,
-            categories: Arc::default(),
+            categories,
+            transactions: Arc::new(transactions),
+            zones: Arc::default(),
             investments,
             catalog: Arc::default(),
             snapshots,
@@ -657,6 +665,34 @@ impl Fakes {
     pub fn list_movements(&self) -> ListMovements {
         ListMovements {
             investments: self.investments.clone(),
+        }
+    }
+
+    pub fn record_transaction(&self) -> RecordTransaction {
+        RecordTransaction {
+            transactions: self.transactions.clone(),
+            clock: self.clock.clone(),
+        }
+    }
+
+    pub fn edit_transaction(&self) -> EditTransaction {
+        EditTransaction {
+            transactions: self.transactions.clone(),
+            clock: self.clock.clone(),
+        }
+    }
+
+    pub fn delete_transaction(&self) -> DeleteTransaction {
+        DeleteTransaction {
+            transactions: self.transactions.clone(),
+            clock: self.clock.clone(),
+        }
+    }
+
+    pub fn list_transactions(&self) -> ListTransactions {
+        ListTransactions {
+            transactions: self.transactions.clone(),
+            zones: self.zones.clone(),
         }
     }
 

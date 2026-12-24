@@ -49,6 +49,11 @@ impl Balance {
         Self::new(self.0 + (to.0 - from.0))
     }
 
+    /// This balance with `net` added, an amount below 0 taking it down.
+    pub fn plus(self, net: Decimal) -> Result<Self, BalanceError> {
+        Self::new(self.0 + net)
+    }
+
     pub fn amount(self) -> Decimal {
         self.0
     }

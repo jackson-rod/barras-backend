@@ -15,11 +15,53 @@ pub enum DefaultCategory {
     Expense(ExpenseCategory),
 }
 
-/// A category every person has or one of the person's own: never both, never neither.
+/// A category every person has or one of the person's own: never both, never neither. It carries its
+/// kind, which is the transaction's, so that no transaction has a category of the other one. Whether
+/// an own category is of the kind said here is the store's to check, as it is that it exists.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum CategoryChoice {
     Default(DefaultCategory),
+    Own {
+        id: CategoryId,
+        kind: TransactionKind,
+    },
+}
+
+/// The categories a list of transactions keeps to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum CategoryFilter {
+    /// A code of a default category, of either kind: `other` is of both.
+    Code(&'static str),
+    /// One of the person's own, an archived one included.
     Own(CategoryId),
+}
+
+impl CategoryChoice {
+    pub fn kind(self) -> TransactionKind {
+        match self {
+            Self::Default(category) => category.kind(),
+            Self::Own { kind, .. } => kind,
+        }
+    }
+}
+
+impl CategoryFilter {
+    /// Reads a code of the catalog of `kind`, or of either one without a kind.
+    pub fn code(kind: Option<TransactionKind>, code: &str) -> Result<Self, CodeError> {
+        let read = |kind| DefaultCategory::read(kind, code).map(|found| Self::Code(found.code()));
+        match kind {
+            Some(kind) => read(kind),
+            None => read(TransactionKind::Income).or_else(|_| read(TransactionKind::Expense)),
+        }
+    }
+
+    pub fn takes(self, category: CategoryChoice) -> bool {
+        match (self, category) {
+            (Self::Code(code), CategoryChoice::Default(category)) => category.code() == code,
+            (Self::Own(wanted), CategoryChoice::Own { id, .. }) => id == wanted,
+            _ => false,
+        }
+    }
 }
 
 impl DefaultCategory {
@@ -90,5 +132,56 @@ mod tests {
         ] {
             assert_eq!(DefaultCategory::read(kind, code), Err(CodeError::Unknown));
         }
+    }
+
+    #[test]
+    fn a_choice_is_of_the_kind_of_its_category() {
+        for kind in [TransactionKind::Income, TransactionKind::Expense] {
+            let default = DefaultCategory::read(kind, "other").unwrap();
+            assert_eq!(CategoryChoice::Default(default).kind(), kind);
+            let id = CategoryId::generate();
+            assert_eq!(CategoryChoice::Own { id, kind }.kind(), kind);
+        }
+    }
+
+    #[test]
+    fn a_filter_reads_a_code_of_its_kind_or_of_either() {
+        let income = Some(TransactionKind::Income);
+        let expense = Some(TransactionKind::Expense);
+        for (kind, code, read) in [
+            (None, "salary", true),
+            (None, "groceries", true),
+            (None, "Mascotas", false),
+            (income, "salary", true),
+            (income, "groceries", false),
+            (expense, "groceries", true),
+            (expense, "salary", false),
+        ] {
+            let filter = CategoryFilter::code(kind, code).ok();
+            let expected = match (read, filter) {
+                (true, Some(CategoryFilter::Code(found))) => found == code,
+                (read, filter) => !read && filter.is_none(),
+            };
+            assert!(expected, "{kind:?} {code}");
+        }
+    }
+
+    #[test]
+    fn a_filter_takes_its_code_in_both_kinds_and_its_own_category_alone() {
+        let kinds = [TransactionKind::Income, TransactionKind::Expense];
+        let others = kinds
+            .map(|kind| CategoryChoice::Default(DefaultCategory::read(kind, "other").unwrap()));
+        let id = CategoryId::generate();
+        let own = CategoryChoice::Own {
+            id,
+            kind: TransactionKind::Expense,
+        };
+        let by_code = CategoryFilter::code(None, "other").unwrap();
+        assert!(others.into_iter().all(|other| by_code.takes(other)));
+        assert!(!by_code.takes(own));
+        assert!(!CategoryFilter::Code("salary").takes(others[0]));
+        assert!(CategoryFilter::Own(id).takes(own));
+        assert!(!CategoryFilter::Own(CategoryId::generate()).takes(own));
+        assert!(!CategoryFilter::Own(id).takes(others[1]));
     }
 }

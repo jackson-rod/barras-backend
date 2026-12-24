@@ -1,6 +1,7 @@
 //! `Account`: where a person keeps money they do not invest (BAR-22 spec §3.4).
 
 use barras_kernel::{Currency, Institution, define_id};
+use rust_decimal::Decimal;
 use time::OffsetDateTime;
 
 use crate::domain::account_kind::AccountKind;
@@ -95,12 +96,27 @@ impl Account {
             ..self
         })
     }
+
+    /// The account after a write of its transactions adds `net` to it at `at`, or takes from it
+    /// when `net` is below 0. The first one stores the opening balance: until then the balance is
+    /// it (ADR-0054).
+    pub fn posted(self, net: Decimal, at: OffsetDateTime) -> Result<Self, CapitalError> {
+        let balance = self
+            .balance
+            .plus(net)
+            .map_err(|_| CapitalError::BalanceOutOfRange)?;
+        Ok(Self {
+            opening_balance: self.opening_balance.or(Some(self.balance)),
+            balance,
+            updated_at: at,
+            ..self
+        })
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use barras_kernel::AppError;
-    use rust_decimal::Decimal;
     use time::Duration;
 
     use super::*;

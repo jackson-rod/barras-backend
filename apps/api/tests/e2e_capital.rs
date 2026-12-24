@@ -106,6 +106,17 @@ fn deposit(occurred_at: &str) -> Value {
     json!({ "kind": "deposit", "occurredAt": occurred_at, "amount": "10" })
 }
 
+/// An expense any account takes.
+fn lunch(account: &str) -> Value {
+    json!({
+        "accountId": account,
+        "kind": "expense",
+        "amount": "25000",
+        "category": { "code": "dining" },
+        "occurredAt": "2026-03-01T12:30:00-05:00"
+    })
+}
+
 /// `at`, in UTC, in RFC 3339 with `digits` digits of the second, the rest cut.
 fn rfc_3339(at: OffsetDateTime, digits: usize) -> String {
     let fraction = format!("{:09}", at.nanosecond());
@@ -770,6 +781,10 @@ async fn every_route_answers_capital_unavailable_on_the_offline_app() {
         ("GET", "/investments".to_owned(), None),
         ("POST", "/investments".to_owned(), Some(bitcoin())),
         ("GET", "/dashboard".to_owned(), None),
+        ("GET", "/transactions?month=2026-12".to_owned(), None),
+        ("POST", "/transactions".to_owned(), Some(lunch(&id))),
+        ("PUT", format!("/transactions/{id}"), Some(lunch(&id))),
+        ("DELETE", format!("/transactions/{id}"), None),
     ]
     .into_iter()
     .chain(requests_to(&id, &id))

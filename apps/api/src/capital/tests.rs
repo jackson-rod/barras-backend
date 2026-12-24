@@ -1,11 +1,14 @@
 use barras_capital::application::{
     ArchiveAccountInput, ArchiveCategoryInput, ArchiveInvestmentInput, CreateAccountInput,
-    CreateCategoryInput, CreateInvestmentInput, DeleteMovementInput, ListMovementsInput,
-    RecordMovementInput, RenameCategoryInput, UpdateAccountInput, UpdateInvestmentInput,
+    CreateCategoryInput, CreateInvestmentInput, DeleteMovementInput, DeleteTransactionInput,
+    EditTransactionInput, ListMovementsInput, ListTransactionsInput, RecordMovementInput,
+    RecordTransactionInput, RenameCategoryInput, UpdateAccountInput, UpdateInvestmentInput,
 };
 use barras_capital::domain::account_kind::AccountKind;
+use barras_capital::domain::amount::Amount;
 use barras_capital::domain::asset_class::AssetClass;
 use barras_capital::domain::balance::EnteredBalance;
+use barras_capital::domain::category_choice::{CategoryChoice, DefaultCategory};
 use barras_capital::domain::movement::{MovementFigures, NewMovement};
 use barras_capital::domain::movement_kind::MovementKind;
 use barras_capital::domain::quantity::UnitPrice;
@@ -101,6 +104,42 @@ async fn every_offline_use_case_of_categories_answers_unavailable() {
     assert_unavailable(use_cases.rename_category.execute(rename).await);
     let archive = ArchiveCategoryInput { user, id };
     assert_unavailable(use_cases.archive_category.execute(archive).await);
+}
+
+#[tokio::test]
+async fn every_offline_use_case_of_transactions_answers_unavailable_and_so_do_the_zones() {
+    let ports = CapitalPorts::offline();
+    let user = UserId::generate();
+    assert_unavailable(ports.zones.of(user).await);
+    let use_cases = ports.use_cases().transactions;
+    let id = TransactionId::generate();
+    let details = TransactionDetails {
+        account: AccountId::generate(),
+        amount: Amount::new(Money::parse_amount("1").unwrap()).unwrap(),
+        category: CategoryChoice::Default(DefaultCategory::Expense(ExpenseCategory::Other)),
+        occurred_at: OffsetDateTime::now_utc() - time::Duration::HOUR,
+        note: None,
+    };
+
+    let list = ListTransactionsInput {
+        user,
+        month: None,
+        kind: None,
+        category: None,
+        account: None,
+        limit: PageLimit::DEFAULT,
+        after: None,
+    };
+    assert_unavailable(use_cases.list.execute(list).await);
+    let record = RecordTransactionInput {
+        user,
+        details: details.clone(),
+    };
+    assert_unavailable(use_cases.record.execute(record).await);
+    let edit = EditTransactionInput { user, id, details };
+    assert_unavailable(use_cases.edit.execute(edit).await);
+    let delete = DeleteTransactionInput { user, id };
+    assert_unavailable(use_cases.delete.execute(delete).await);
 }
 
 #[tokio::test]
