@@ -51,7 +51,7 @@ Out of scope:
 - It holds an **account** of the person, an **amount** over 0 with at most 2 decimals, in the account's currency, a **category** of its kind (§3.4), **`occurredAt`**, and an optional **note** of at most 200 characters after trimming.
 - `occurredAt` follows the rule of a movement's date: not in the future, 5 minutes of a fast clock forgiven, and not before 1900-01-01 (BAR-22 spec §3.7). Otherwise 422 `TRANSACTION_DATE_NOT_VALID`.
 - Every field may be edited, its kind and its account included. A transaction may be deleted, for good.
-- An archived account's transactions still show in every list and count in every month. Recording one there, or changing or deleting one of its own, answers 409 `ACCOUNT_ARCHIVED`: its balance is 0 and stays so.
+- An archived account's transactions still show in every list and count in every month. Recording one there, or changing or deleting one of its own, answers `ACCOUNT_NOT_FOUND`, as every write on an archived account does (BAR-22 spec §3.4): its balance is 0 and stays so.
 - The list is newest first, by `occurredAt` then id, with a cursor, 20 a page unless asked and at most 50. It filters by month, kind, category and account.
 - A note is the person's own words: never logged, and its `Debug` shows `******`.
 
@@ -62,15 +62,15 @@ Out of scope:
 - Recording, editing or deleting a transaction changes the balance in the same database transaction, with the account's row locked. An edit that moves a transaction between accounts locks both, in the order of their ids. The decision is a pure function of the domain, which the store calls inside its step (ADR-0039).
 - **A balance corrected by hand** moves the opening balance by the difference, so the sum above still holds and no invented transaction enters the month.
 - `PUT /api/v1/accounts/{id}` takes `balance` as `null` for "leave it". Without that, renaming an account from a phone that has not refreshed would undo the expenses recorded since.
-- **Below zero** (§9 Q1): a balance may fall below 0 through its transactions. The person still enters a balance of 0 or more by hand. The CHECKs of `accounts.balance` and `capital_snapshots.amount` (`migrations/20261219191940_create_capital_snapshots.sql:22`), both 0 or more today, open to negatives, and Home's figures follow. A balance that would reach 10^18 on either side answers 409 `BALANCE_OUT_OF_RANGE`.
+- **Below zero** (§9 Q1): a balance may fall below 0 through its transactions. The person still enters a balance of 0 or more by hand. `Balance::new`, which refuses an amount below 0 (`crates/modules/capital/src/domain/balance.rs:35`), and the CHECKs of `accounts.balance` (`migrations/20261218062541_create_accounts.sql:45`) and `capital_snapshots.amount` (`migrations/20261219191940_create_capital_snapshots.sql:22`), both 0 or more today, open to negatives, and Home's figures follow. A balance that would reach 10^18 on either side answers 409 `BALANCE_OUT_OF_RANGE`.
 - Archiving still needs a balance of exactly 0.
 
 ### 3.4 Categories (BAR-44)
 
-- **The defaults are fixed codes** with no table, as ADR-0042 asks. The app holds their words and icons.
-  - Expenses: the 11 codes of onboarding's `ExpenseKind` (`crates/modules/settings/src/domain/expense_kind.rs`), plus `dining` and `leisure`, which the wireframe shows as «Comida» and «Ocio». `ExpenseKind` keeps its own 11, so onboarding does not change.
+- **The defaults are fixed codes** with no table, as ADR-0042 asks. The list is a **Call**. The app holds their words and icons.
+  - Expenses: the 11 codes of onboarding's `ExpenseKind` (`crates/modules/settings/src/domain/expense_kind.rs:40-50`), plus `dining` and `leisure`. The wireframe's «Comida» holds both the market and eating out; two categories tell them apart. Its «Ocio» is `leisure`.
   - Income: `salary`, `freelance`, `sales`, `gift`, `other`.
-- The expense codes move to the kernel, since settings, capital and budgets all validate them (BAR-22 spec §3.3).
+- The 13 expense codes are a new enum of the kernel, `ExpenseCategory`, since capital and budgets both validate them (BAR-22 spec §3.3). `ExpenseKind` stays in settings, so onboarding does not change; a test of `apps/api` holds each of its 11 codes to one of the 13.
 - **The person's own** live in `barras.categories`: a name of 1 to 64 characters and a kind, fixed once created. At most 30 active, else 409 `CATEGORY_LIMIT_REACHED`. Two active ones of a kind may not share a name, in any case: 409 `CATEGORY_NAME_TAKEN`.
 - An own category is renamed or archived, never deleted: its transactions keep it. An archived one takes no new transaction or budget. Archiving one that has a budget removes no budget: the budget still shows, until the person deletes it.
 - A request names a category as `{ "code": "groceries" }` or `{ "id": "0193…" }`, exactly one of the two.
@@ -79,10 +79,10 @@ Out of scope:
 
 - A month is a calendar month in the **person's time zone**. An expense at 23:30 in Bogotá on the last day of the month counts in that month.
 - `user_settings` gains `time_zone`, an IANA name, `America/Bogota` until the app says otherwise. The app sends the phone's, without asking (the owner's answer on the time zone).
-- **Postgres judges the name** (**Call**; BAR-96 spec §3.9 left it open): the adapter looks it up in `pg_timezone_names` and groups with `AT TIME ZONE`. No crate is added, and the check and the grouping cannot disagree. A name it does not hold answers 422 `VALIDATION_FAILED`.
+- **Postgres judges the name** (**Call**; BAR-96 spec §3.9 left it open): the adapter looks it up in `pg_timezone_names` and groups with `AT TIME ZONE`. No crate is added, and the check and the grouping cannot disagree. Tried on the Postgres of `compose.yaml` (18.7): the lookup takes about 4 ms, only when the zone is saved, and 04:30 UTC on 1 January reads as 23:30 in December. A name it does not hold answers 422 `VALIDATION_FAILED`.
 - Capital and budgets read the zone through a port each declares, `PersonZone`, bridged to settings.
 - A new zone regroups past months too: a transaction near midnight may change month. Transactions keep their instant, so nothing is lost.
-- `GET /api/v1/months/{month}` answers the month's income, expenses and what is left, and the expenses by category, in every offered currency that has a rate, as Home does. Each day's amounts convert at the rate in force that day. A currency without a rate is listed apart, as `unconverted` (BAR-22 spec §3.8).
+- `GET /api/v1/months?month=2026-12` answers one month's income, expenses and what is left, and the expenses by category, in every offered currency that has a rate, as Home does. The month is in the query, since a path takes ids alone (`PathIds`). Each amount converts at the rate in force on its Bogotá day, the day every rate is of (BAR-22 spec §3.6), even when the person's zone is another. A currency without a rate is listed apart, as `unconverted` (BAR-22 spec §3.8).
 - **Which months** is a plan question (§9 Q4). The list of transactions is never cut by plan: it is the person's own data.
 
 ### 3.6 Budgets (BAR-45)
@@ -94,6 +94,7 @@ Out of scope:
 - **Progress** is computed on read and never stored: `spent`, `remaining`, which is negative past the limit, and `percent`, with 2 decimals. The app chooses its colours from `percent`.
 - Only the current month has progress. A past month against today's limit would tell the person something that was never true.
 - An expense in another currency converts at the rate of its day. One without a rate is left out of `spent` and listed in `unconverted`.
+- A budget on one of the person's own categories is checked through budgets' port `ExpenseCategories`, bridged to capital; one that is archived, an income's or not theirs answers `CATEGORY_NOT_FOUND`.
 - Budgets reads no table of capital's. It declares `Spending`, bridged to a use case of capital that answers the month's expenses by category in one currency, in one query plus the rates.
 
 ### 3.7 Where a first budget starts (BAR-45)
@@ -114,19 +115,20 @@ Out of scope:
 - A draft is a transaction that Barras read and the person has not confirmed. It counts nowhere: no balance, month or budget. One table, `barras.transaction_drafts`, serves the three sources: `receipt`, `statement`, `wallet`.
 - Its state is `reading`, `ready` or `unreadable`. A ready one holds what was read, each part `null` when it was not: kind, amount, currency, date, merchant and a proposed category.
 - **Confirming** sends the whole transaction as the person left it. It records the transaction and closes the draft in one step, so confirming twice records once; the second answers 404 `DRAFT_NOT_FOUND`. Discarding closes it and records nothing.
-- **Duplicates.** Each draft carries a fingerprint of what it came from, unique per person, and it outlives the draft: the same payment or statement line sent twice makes one draft. Each ready draft also names a transaction already recorded in the same account, with the same amount and within 3 days, as `possibleDuplicate`, so the person decides (**Call**).
-- What a draft read is erased when it is confirmed or discarded, or after 30 days by a daily job of `barras-ingest`. Its fingerprint stays, a digest that reads as nothing, and goes with the person's account.
+- **Duplicates.** Each draft carries a fingerprint of what it came from, unique per person, and it outlives the draft: the same payment or statement line sent twice makes one draft. A statement line's counts which one it is among the equal lines of its day, so two equal purchases stay two. Each ready draft also names a transaction already recorded in the same account, with the same amount and within 3 days, as `possibleDuplicate`, so the person decides (**Call**).
+- What a draft read is erased when it is confirmed or discarded, or after 30 days by a daily job of `barras-ingest`. Its fingerprint stays, and goes with the person's account. It is an HMAC under a key of the server, not a plain digest, since an amount, a day and a shop can be guessed.
 - The merchant's name is personal data: never logged.
 
 ### 3.10 Reading a receipt (BAR-49)
 
-- `POST /api/v1/receipts` takes `{ image }`, a JPEG or PNG in base64, checked by its first bytes. The app shrinks the photo first, so it fits the 1 MiB of a JSON body (ADR-0029) and needs no new way in.
-- **The request does not wait for the reading.** A model takes seconds, and a write has a p95 of 200 ms and a hard limit of 5 seconds (ADR-0014, ADR-0031). The route answers 201 with a draft in `reading`; a bounded worker inside `barras-api` reads it, as the email worker sends (BAR-14 spec §3.3). A full queue answers 503 `RECEIPT_READER_UNAVAILABLE`.
+- `POST /api/v1/receipts` takes `{ image }`, a JPEG or PNG in base64, checked by its first bytes. The app shrinks the photo first, to 1,500 pixels on its long side and about 300 KB, so it fits the 1 MiB of a JSON body (ADR-0029), needs no new way in, and arrives within the request's 5 seconds on a slow connection.
+- **The request does not wait for the reading.** A model takes seconds, and a write has a p95 of 200 ms and a hard limit of 5 seconds (ADR-0014, ADR-0031). The route answers 201 with a draft in `reading`; a bounded worker inside `barras-api` reads it, as the queue of emails does (`QueuedMailer`, `apps/api/src/mail_queue.rs:47`). A full queue answers 503 `RECEIPT_READER_UNAVAILABLE`.
 - **The photo is never stored**: it lives in memory until it is read. A restart loses it, and a draft still in `reading` after 2 minutes answers `unreadable`.
 - When it ends, the person gets a user event, `draft.updated`, with the draft's id alone. It is the first user event of the product: `EventLog::append` (`crates/adapters/redis/src/event_log.rs:309`) has no caller in production yet. A lost event delays nothing but the refresh: the app also asks for the draft.
-- An unreadable receipt leaves the app on the manual form.
+- An unreadable receipt leaves the app on the manual form. It counts toward the month's readings, since it was paid for.
+- A receipt in another currency than the account's keeps its own in the draft; the person writes the amount in the account's currency when confirming.
 - **The reader is a port**, `ReceiptReader`, with an adapter over a vision model (ADR-0012), and a contract test on recorded answers. Its answer is outside data: parsed into the draft's types, bounded, and only ever a draft. Text on a receipt that tries to instruct the model can at worst fill a draft wrongly.
-- BAR-49 starts with a short test of two models on real Colombian receipts, for accuracy and cost. A dedicated text-extraction service was considered: its published documentation supports receipts in English only.
+- BAR-49 starts with a short test of two models on real Colombian receipts, for accuracy and cost. The owner was told the reader would be chosen in this spec after that test; it needs a key and receipts that only the owner can give, so it moves there (§9 Q6). A dedicated text-extraction service was considered: its published documentation supports receipts in English only.
 - Each person may read 30 receipts a month (§9 Q6): 429 `RECEIPT_LIMIT_REACHED`.
 
 ### 3.11 Statements (BAR-98, then BAR-99)
@@ -155,14 +157,14 @@ Every route is signed in. Those of capital also answer `CAPITAL_UNAVAILABLE`, an
 | Route | Access | Answer | Its own codes |
 | --- | --- | --- | --- |
 | `GET /api/v1/transactions` | `capital:read` | `Page<Transaction>` | |
-| `POST /api/v1/transactions` | `capital:write` | `TransactionRecorded`, 201 | `ACCOUNT_NOT_FOUND`, `ACCOUNT_ARCHIVED`, `CATEGORY_NOT_FOUND`, `TRANSACTION_DATE_NOT_VALID`, `BALANCE_OUT_OF_RANGE` |
+| `POST /api/v1/transactions` | `capital:write` | `TransactionRecorded`, 201 | `ACCOUNT_NOT_FOUND`, `CATEGORY_NOT_FOUND`, `TRANSACTION_DATE_NOT_VALID`, `BALANCE_OUT_OF_RANGE` |
 | `PUT /api/v1/transactions/{id}` | `capital:write` | `TransactionRecorded` | the same, and `TRANSACTION_NOT_FOUND` |
-| `DELETE /api/v1/transactions/{id}` | `capital:write` | `Account` | `TRANSACTION_NOT_FOUND`, `ACCOUNT_ARCHIVED`, `BALANCE_OUT_OF_RANGE` |
+| `DELETE /api/v1/transactions/{id}` | `capital:write` | `Account` | `TRANSACTION_NOT_FOUND`, `ACCOUNT_NOT_FOUND`, `BALANCE_OUT_OF_RANGE` |
 | `GET /api/v1/categories` | `capital:read` | `Categories`, the person's active ones | |
 | `POST /api/v1/categories` | `capital:write` | `Category`, 201 | `CATEGORY_LIMIT_REACHED`, `CATEGORY_NAME_TAKEN` |
 | `PUT /api/v1/categories/{id}` | `capital:write` | `Category` | `CATEGORY_NOT_FOUND`, `CATEGORY_NAME_TAKEN` |
 | `POST /api/v1/categories/{id}/archive` | `capital:write` | `NoData` | `CATEGORY_NOT_FOUND` |
-| `GET /api/v1/months/{month}` | `capital:read` | `MonthSummary` | `PLAN_REQUIRED` (§9 Q4) |
+| `GET /api/v1/months` | `capital:read` | `MonthSummary` | `PLAN_REQUIRED` (§9 Q4) |
 | `GET /api/v1/budgets` | `budgets:read` | `Budgets`, with progress | |
 | `GET /api/v1/budgets/start` | `budgets:read` | `BudgetStart` | |
 | `POST /api/v1/budgets` | `budgets:write` | `Budget`, 201 | `CATEGORY_NOT_FOUND`, `BUDGET_EXISTS` |
@@ -192,7 +194,7 @@ Each `user_id` references `barras.users (id)` with `ON DELETE CASCADE`, so all o
 
 ## 4. Changes by crate
 
-- `kernel`: the expense codes and the two permissions of budgets.
+- `kernel`: `ExpenseCategory` and the two permissions of budgets.
 - `modules/capital`: transactions, categories, the month, drafts, and the ports `PersonZone` and `ReceiptReader`. `modules/budgets`: new. `modules/settings`: the time zone.
 - `adapters/postgres`, `adapters/http`: the repositories, routes and DTOs. `adapters/providers`: the receipt reader. `adapters/redis`: the user event.
 - `apps/api`: the bridges and the receipts' worker. `apps/ingest`: the job that erases old drafts.
@@ -231,9 +233,9 @@ Each has a recommendation; "as you recommend" answers them all.
 1. **May an account go below zero?** Recommended: yes. Someone who records an expense before their salary is not stopped, and an imported statement is not refused halfway. The app shows it in red.
 2. **Transfers, credit cards, and buys that take money from an account?** Recommended: not in this version. The person corrects the balance by hand, and discards the draft of a transfer. A credit card is a debt, which would change what Home calls capital, so it deserves its own ticket.
 3. **What of a budget in the wireframe?** Recommended: monthly budgets over all accounts first. Weekly and biweekly periods, the push alert at 80, 90 or 100%, choosing accounts, and carrying over what is left go to a later ticket. The app still marks a budget near its limit on screen.
-4. **Which months does Lite see?** Recommended: the summary of the current month and the one before; Pro sees all. Everyone can list all their own transactions.
+4. **Which months does Lite see?** Recommended: the summary of the current month and the one before; Pro sees all, under the plan feature `FullHistory` (`crates/kernel/src/entitlements.rs:43`). Everyone can list all their own transactions.
 5. **«Repetir cada mes»?** Recommended: a later ticket. The app hides that switch until then.
-6. **Reading receipts: for whom, and may the photo go to an outside model?** Recommended: Lite and Pro alike, 30 a month each. The estimate is under one US cent a receipt with the cheaper models, to be measured in BAR-49. The photo goes to the model's provider, so the app must say so and the privacy policy must name it (BAR-60).
+6. **Reading receipts: for whom, and may the photo go to an outside model?** Recommended: Lite and Pro alike, 30 a month each. The cost is an estimate from published prices, not a measurement: from about 0.0005 to 0.009 US dollars a receipt, by model. At the worst, 10,000 people using all 30, that is from about 130 to 2,700 dollars a month. BAR-49 measures it before anything is chosen, and the limit can go down. The photo goes to the model's provider, so the app must say so and the privacy policy must name it (BAR-60).
 
 ## 10. Left to the plans
 
