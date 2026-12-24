@@ -23,6 +23,28 @@ const GROCERIES: CategoryChoice =
 const DINING: CategoryChoice =
     CategoryChoice::Default(DefaultCategory::Expense(ExpenseCategory::Dining));
 
+#[test]
+fn a_week_runs_from_its_monday_to_its_sunday_across_months_and_years() {
+    let of = |day| {
+        let week = DaysInZone::of_week(day, TimeZone::DEFAULT);
+        (week.first, week.last)
+    };
+    let week = (date!(2026 - 12 - 28), date!(2027 - 01 - 03));
+    for day in [
+        date!(2026 - 12 - 28),
+        date!(2026 - 12 - 31),
+        date!(2027 - 01 - 01),
+        date!(2027 - 01 - 03),
+    ] {
+        assert_eq!(of(day), week, "{day}");
+    }
+    let next = (date!(2027 - 01 - 04), date!(2027 - 01 - 10));
+    assert_eq!(of(date!(2027 - 01 - 04)), next);
+    // The turn of a leap February.
+    let leap = (date!(2028 - 02 - 28), date!(2028 - 03 - 05));
+    assert_eq!(of(date!(2028 - 02 - 29)), leap);
+}
+
 fn sum(category: CategoryChoice, day: Date, currency: Currency, amount: &str) -> CategorySum {
     CategorySum {
         category,

@@ -24,9 +24,9 @@ use time::{Date, OffsetDateTime};
 use crate::application::{
     ArchiveAccount, ArchiveCategory, ArchiveInvestment, CreateAccount, CreateCategory,
     CreateInvestment, DeleteMovement, DeleteTransaction, DeleteTransfer, EditTransaction,
-    GetDashboard, GetMonth, ListAccounts, ListCategories, ListInvestments, ListMovements,
-    ListTransactions, ListTransfers, RecordMovement, RecordSnapshots, RecordTransaction,
-    RecordTransfer, RenameCategory, UpdateAccount, UpdateInvestment,
+    GetDashboard, GetMonth, GetSpending, ListAccounts, ListCategories, ListInvestments,
+    ListMovements, ListTransactions, ListTransfers, RecordMovement, RecordSnapshots,
+    RecordTransaction, RecordTransfer, RenameCategory, UpdateAccount, UpdateInvestment,
 };
 use crate::domain::account::{Account, AccountChange, AccountId, NewAccount};
 use crate::domain::amount::Value;
@@ -798,6 +798,15 @@ impl Fakes {
 
     pub fn get_month(&self) -> GetMonth {
         GetMonth {
+            flows: self.transactions.clone(),
+            zones: self.zones.clone(),
+            rates: self.rates.clone(),
+            clock: self.clock.clone(),
+        }
+    }
+
+    pub fn get_spending(&self) -> GetSpending {
+        GetSpending {
             flows: self.transactions.clone(),
             zones: self.zones.clone(),
             rates: self.rates.clone(),

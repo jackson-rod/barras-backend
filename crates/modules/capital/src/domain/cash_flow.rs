@@ -5,7 +5,7 @@ use std::cmp::Reverse;
 
 use barras_kernel::currencies::CURRENCIES;
 use barras_kernel::{Currency, Month, TimeZone};
-use time::Date;
+use time::{Date, Duration};
 
 use crate::domain::capital_figure::added_by_key;
 use crate::domain::category_choice::CategoryChoice;
@@ -28,6 +28,17 @@ impl DaysInZone {
         Self {
             first: month.first_day(),
             last: month.last_day(),
+            zone,
+        }
+    }
+
+    /// The week `day` is in, from its Monday to its Sunday (BAR-43 spec §3.6).
+    pub fn of_week(day: Date, zone: TimeZone) -> Self {
+        let since_monday = i64::from(day.weekday().number_days_from_monday());
+        let first = day.saturating_sub(Duration::days(since_monday));
+        Self {
+            first,
+            last: first.saturating_add(Duration::days(6)),
             zone,
         }
     }

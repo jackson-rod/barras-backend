@@ -141,6 +141,10 @@ once and hands the time to the store.
 - `GetMonth`: a month's income, expenses, what is left and the expenses by category, as `CashFlows`.
   The current month in the person's zone, the one before and those to come are everyone's; an older
   one needs the plan feature `FullHistory`, else `PLAN_REQUIRED`, judged before any money is read.
+- `GetSpending`: the current month and the current week of the person's zone, from Monday to Sunday,
+  each with its first and last day and its `CashFlows`, which budgets measures its limits against
+  through a bridge. It reads the zone and the clock once, and asks for the rates of both once (BAR-45
+  plan R2, R3).
 - `ListInvestments`: the person's active investments, oldest first, then by id; at most 50, so with
   no cursor. Each is a `ValuedInvestment`: at its market price when the instrument it follows has a
   quote in force, and at its stored value otherwise (ADR-0049). It reads the investments, then the
