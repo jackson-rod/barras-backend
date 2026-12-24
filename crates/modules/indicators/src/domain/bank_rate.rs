@@ -365,6 +365,7 @@ pub(crate) mod tests {
             (BankProduct::Savings.code(), cdt(30).code()),
             ("savings", "cdt")
         );
+        assert_eq!(BankProduct::Savings.min_days(), 0);
         assert_eq!(BankProduct::Savings.max_days(), None);
         assert_eq!(cdt(31).max_days(), Some(44));
         for (code, min_days) in [("savings", 30), ("cdt", 0), ("cdt", 46), ("loan", 30)] {
