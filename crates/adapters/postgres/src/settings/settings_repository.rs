@@ -9,7 +9,7 @@
 
 use async_trait::async_trait;
 use barras_kernel::fixed_code::{self, FixedCode};
-use barras_kernel::{Currency, UserId};
+use barras_kernel::{Currency, TimeZone, UserId};
 use barras_settings::domain::errors::SettingsError;
 use barras_settings::domain::home_period::HomePeriod;
 use barras_settings::domain::language::Language;
@@ -29,7 +29,7 @@ use crate::Pools;
 const TABLE: &str = "user_settings";
 const PREFERENCES: &str = "notification_preferences";
 
-/// Each person's display currency, language, Home's period, tours seen, place in onboarding and
+/// Each person's display currency, language, Home's period, time zone, tours seen, place in onboarding and
 /// switches of the notifications.
 #[derive(Debug, Clone)]
 pub struct SettingsRepository {
@@ -51,7 +51,7 @@ impl SettingsStore for SettingsRepository {
         // and the two coalesces give such a person a new person's progress and tours.
         let row = sqlx::query_as!(
             SettingsRow,
-            "SELECT s.display_currency, s.language, s.home_period,
+            "SELECT s.display_currency, s.language, s.home_period, s.time_zone,
                     COALESCE(s.onboarding_last_step, 0::smallint) AS \"onboarding_last_step!\",
                     s.onboarding_completed_at,
                     COALESCE(s.tours_seen, '{}') AS \"tours_seen!\",
@@ -82,7 +82,7 @@ impl SettingsStore for SettingsRepository {
              VALUES ($1, $2, $3, $3)
              ON CONFLICT (user_id) DO UPDATE
              SET display_currency = excluded.display_currency, updated_at = excluded.updated_at
-             RETURNING s.display_currency, s.language, s.home_period, s.onboarding_last_step,
+             RETURNING s.display_currency, s.language, s.home_period, s.time_zone, s.onboarding_last_step,
                        s.onboarding_completed_at, s.tours_seen,
                        ARRAY(SELECT n.kind FROM barras.notification_preferences n
                              WHERE n.user_id = s.user_id AND n.enabled) AS \"notifications_on!\",
@@ -111,7 +111,7 @@ impl SettingsStore for SettingsRepository {
              VALUES ($1, $2, $3, $3)
              ON CONFLICT (user_id) DO UPDATE
              SET language = excluded.language, updated_at = excluded.updated_at
-             RETURNING s.display_currency, s.language, s.home_period, s.onboarding_last_step,
+             RETURNING s.display_currency, s.language, s.home_period, s.time_zone, s.onboarding_last_step,
                        s.onboarding_completed_at, s.tours_seen,
                        ARRAY(SELECT n.kind FROM barras.notification_preferences n
                              WHERE n.user_id = s.user_id AND n.enabled) AS \"notifications_on!\",
@@ -140,7 +140,7 @@ impl SettingsStore for SettingsRepository {
              VALUES ($1, $2, $3, $3)
              ON CONFLICT (user_id) DO UPDATE
              SET home_period = excluded.home_period, updated_at = excluded.updated_at
-             RETURNING s.display_currency, s.language, s.home_period, s.onboarding_last_step,
+             RETURNING s.display_currency, s.language, s.home_period, s.time_zone, s.onboarding_last_step,
                        s.onboarding_completed_at, s.tours_seen,
                        ARRAY(SELECT n.kind FROM barras.notification_preferences n
                              WHERE n.user_id = s.user_id AND n.enabled) AS \"notifications_on!\",
@@ -153,6 +153,39 @@ impl SettingsStore for SettingsRepository {
         .fetch_one(&self.pool)
         .await
         .map_err(database)?;
+        Settings::try_from(row)
+    }
+
+    async fn set_time_zone(
+        &self,
+        user: UserId,
+        time_zone: Option<TimeZone>,
+        now: OffsetDateTime,
+    ) -> Result<Settings, SettingsError> {
+        // `None` writes null, which leaves the months in the default zone. The same statement asks
+        // whether the name exists, so one that does not inserts no row and answers none.
+        let row = sqlx::query_as!(
+            SettingsRow,
+            "INSERT INTO barras.user_settings AS s (user_id, time_zone, created_at, updated_at)
+             SELECT $1, $2::text, $3, $3
+             WHERE $2::text IS NULL
+                OR EXISTS (SELECT 1 FROM pg_timezone_names z WHERE z.name = $2::text)
+             ON CONFLICT (user_id) DO UPDATE
+             SET time_zone = excluded.time_zone, updated_at = excluded.updated_at
+             RETURNING s.display_currency, s.language, s.home_period, s.time_zone, s.onboarding_last_step,
+                       s.onboarding_completed_at, s.tours_seen,
+                       ARRAY(SELECT n.kind FROM barras.notification_preferences n
+                             WHERE n.user_id = s.user_id AND n.enabled) AS \"notifications_on!\",
+                       ARRAY(SELECT n.kind FROM barras.notification_preferences n
+                             WHERE n.user_id = s.user_id AND NOT n.enabled) AS \"notifications_off!\"",
+            user.as_uuid(),
+            time_zone.as_ref().map(TimeZone::as_str),
+            now,
+        )
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(database)?
+        .ok_or(SettingsError::TimeZoneUnknown)?;
         Settings::try_from(row)
     }
 
@@ -208,6 +241,7 @@ struct SettingsRow {
     display_currency: Option<String>,
     language: Option<String>,
     home_period: Option<String>,
+    time_zone: Option<String>,
     onboarding_last_step: i16,
     onboarding_completed_at: Option<OffsetDateTime>,
     tours_seen: Vec<String>,
@@ -233,6 +267,7 @@ impl From<Settings> for SettingsRow {
                 .map(|currency| currency.as_str().to_owned()),
             language: settings.language.map(|language| language.code().to_owned()),
             home_period: settings.home_period.map(|period| period.code().to_owned()),
+            time_zone: settings.time_zone.map(|zone| zone.as_str().to_owned()),
             onboarding_last_step: i16::from(settings.progress.last_step()),
             onboarding_completed_at: settings.progress.completed_at(),
             tours_seen: settings
@@ -270,6 +305,12 @@ impl TryFrom<SettingsRow> for Settings {
                 .home_period
                 .as_deref()
                 .map(fixed_code::read::<HomePeriod>)
+                .transpose()
+                .map_err(|_| unreadable())?,
+            time_zone: row
+                .time_zone
+                .as_deref()
+                .map(TimeZone::parse)
                 .transpose()
                 .map_err(|_| unreadable())?,
             tours_seen: row
@@ -310,11 +351,16 @@ mod tests {
         Progress::new(7, Some(at)).unwrap()
     }
 
+    fn madrid() -> TimeZone {
+        TimeZone::parse("Europe/Madrid").unwrap()
+    }
+
     fn every_setting() -> Settings {
         Settings {
             display_currency: Some(Currency::EUR),
             language: Some(Language::En),
             home_period: Some(HomePeriod::ThirtyDays),
+            time_zone: Some(madrid()),
             tours_seen: vec![Tour::Markets, Tour::Home],
             progress: completed(),
             notifications: Notifications::from_choices([
@@ -343,6 +389,7 @@ mod tests {
         assert_eq!(row.display_currency.as_deref(), Some("EUR"));
         assert_eq!(row.language.as_deref(), Some("en"));
         assert_eq!(row.home_period.as_deref(), Some("thirty_days"));
+        assert_eq!(row.time_zone.as_deref(), Some("Europe/Madrid"));
         assert_eq!(row.onboarding_last_step, 7);
         assert_eq!(row.onboarding_completed_at, completed().completed_at());
         assert_eq!(row.tours_seen, ["markets", "home"]);
@@ -358,9 +405,10 @@ mod tests {
             (
                 row.display_currency.as_deref(),
                 row.language.as_deref(),
-                row.home_period.as_deref()
+                row.home_period.as_deref(),
+                row.time_zone.as_deref()
             ),
-            (None, None, None)
+            (None, None, None, None)
         );
         assert_eq!(row.onboarding_last_step, 0);
         assert_eq!(row.onboarding_completed_at, None);
@@ -383,6 +431,10 @@ mod tests {
             },
             Settings {
                 home_period: Some(HomePeriod::SevenDays),
+                ..new_person()
+            },
+            Settings {
+                time_zone: Some(madrid()),
                 ..new_person()
             },
             Settings {

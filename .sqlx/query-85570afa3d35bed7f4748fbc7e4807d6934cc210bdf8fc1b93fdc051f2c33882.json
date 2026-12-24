@@ -1,0 +1,116 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO barras.user_settings AS s (user_id, display_currency, created_at, updated_at)\n             VALUES ($1, $2, $3, $3)\n             ON CONFLICT (user_id) DO UPDATE\n             SET display_currency = excluded.display_currency, updated_at = excluded.updated_at\n             RETURNING s.display_currency, s.language, s.home_period, s.time_zone, s.onboarding_last_step,\n                       s.onboarding_completed_at, s.tours_seen,\n                       ARRAY(SELECT n.kind FROM barras.notification_preferences n\n                             WHERE n.user_id = s.user_id AND n.enabled) AS \"notifications_on!\",\n                       ARRAY(SELECT n.kind FROM barras.notification_preferences n\n                             WHERE n.user_id = s.user_id AND NOT n.enabled) AS \"notifications_off!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "display_currency",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "user_settings",
+            "name": "display_currency"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "language",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "user_settings",
+            "name": "language"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "home_period",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "user_settings",
+            "name": "home_period"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "time_zone",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "user_settings",
+            "name": "time_zone"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "onboarding_last_step",
+        "type_info": "Int2",
+        "origin": {
+          "Table": {
+            "table": "user_settings",
+            "name": "onboarding_last_step"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "onboarding_completed_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "user_settings",
+            "name": "onboarding_completed_at"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "tours_seen",
+        "type_info": "TextArray",
+        "origin": {
+          "Table": {
+            "table": "user_settings",
+            "name": "tours_seen"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "notifications_on!",
+        "type_info": "TextArray",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 8,
+        "name": "notifications_off!",
+        "type_info": "TextArray",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Timestamptz"
+      ]
+    },
+    "nullable": [
+      true,
+      true,
+      true,
+      true,
+      false,
+      true,
+      false,
+      null,
+      null
+    ]
+  },
+  "hash": "85570afa3d35bed7f4748fbc7e4807d6934cc210bdf8fc1b93fdc051f2c33882"
+}

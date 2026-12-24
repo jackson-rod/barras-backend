@@ -20,6 +20,9 @@ pub(crate) struct Settings {
     /// A code of `homePeriods` in `GET /api/v1/options`: the person's, or `one_day` when they
     /// chose none.
     home_period: &'static str,
+    /// The time zone the person's months are counted in, by its IANA name: the last the app sent,
+    /// or `America/Bogota` when it sent none.
+    time_zone: String,
     /// The codes of `tours` in `GET /api/v1/options` the person has seen.
     tours_seen: Vec<String>,
     /// The four kinds of push notification, in this order, each on or off: the person's choice,
@@ -44,6 +47,7 @@ impl From<settings::Settings> for Settings {
             display_currency: currency_code(settings.display_currency_in_force()),
             language: settings.language.map(|language| language.code().to_owned()),
             home_period: settings.home_period_in_force().code(),
+            time_zone: settings.time_zone_in_force().as_str().to_owned(),
             tours_seen: codes(&settings.tours_seen),
             notifications: settings
                 .notifications

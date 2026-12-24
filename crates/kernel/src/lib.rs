@@ -19,6 +19,7 @@ mod money;
 mod page;
 mod person_name;
 mod phone_number;
+mod time_zone;
 mod written_name;
 
 pub use access::{AccessError, Permission, authorize};
@@ -39,6 +40,7 @@ pub use money::{Money, round_money};
 pub use page::{Cursor, Page, PageLimit, PageRequest};
 pub use person_name::{PersonName, PersonNameError};
 pub use phone_number::{PhoneNumber, PhoneNumberError};
+pub use time_zone::{TimeZone, TimeZoneError};
 pub use written_name::{WrittenNameError, written_name};
 
 /// What `define_id!` expands to in another crate. Not part of the public API.

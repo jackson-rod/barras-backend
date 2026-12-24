@@ -3122,6 +3122,10 @@
           "onboarding": {
             "$ref": "#/components/schemas/OnboardingProgress"
           },
+          "timeZone": {
+            "description": "The time zone the person's months are counted in, by its IANA name: the last the app sent,\nor `America/Bogota` when it sent none.",
+            "type": "string"
+          },
           "toursSeen": {
             "description": "The codes of `tours` in `GET /api/v1/options` the person has seen.",
             "items": {
@@ -3133,6 +3137,7 @@
         "required": [
           "displayCurrency",
           "homePeriod",
+          "timeZone",
           "toursSeen",
           "notifications",
           "onboarding"
@@ -3214,6 +3219,23 @@
         "required": [
           "token"
         ],
+        "type": "object"
+      },
+      "SettingsTimeZone": {
+        "additionalProperties": false,
+        "description": "The time zone; `null` or left out goes back to `America/Bogota`.",
+        "properties": {
+          "timeZone": {
+            "description": "The phone's, by its IANA name, as `America/Bogota`.",
+            "maxLength": 64,
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9_+/-]+$",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
         "type": "object"
       },
       "SettingsTourSeen": {
@@ -5123,6 +5145,10 @@
               "onboarding": {
                 "$ref": "#/components/schemas/OnboardingProgress"
               },
+              "timeZone": {
+                "description": "The time zone the person's months are counted in, by its IANA name: the last the app sent,\nor `America/Bogota` when it sent none.",
+                "type": "string"
+              },
               "toursSeen": {
                 "description": "The codes of `tours` in `GET /api/v1/options` the person has seen.",
                 "items": {
@@ -5134,6 +5160,7 @@
             "required": [
               "displayCurrency",
               "homePeriod",
+              "timeZone",
               "toursSeen",
               "notifications",
               "onboarding"
@@ -10790,6 +10817,87 @@
           }
         },
         "summary": "Keeps the push token of the session that asks.",
+        "tags": [
+          "settings"
+        ],
+        "x-error-codes": [
+          "PERMISSION_DENIED",
+          "SETTINGS_UNAVAILABLE",
+          "TOKEN_EXPIRED",
+          "UNAUTHENTICATED",
+          "VALIDATION_FAILED"
+        ],
+        "x-permission": "settings:write",
+        "x-plan-feature": "none"
+      }
+    },
+    "/api/v1/settings/time-zone": {
+      "put": {
+        "description": "The app sends the phone's. Past months are counted again in the new zone.",
+        "operationId": "set_time_zone",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SettingsTimeZone"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuccessEnvelope_Settings"
+                }
+              }
+            },
+            "description": "The settings, with the time zone set"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The access token is missing, not valid or expired"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The user's role or plan does not allow this"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`VALIDATION_FAILED`: the name is not in the shape of a time zone's, or no time zone has it"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`SETTINGS_UNAVAILABLE`: try again later"
+          }
+        },
+        "summary": "Sets the time zone the person's months are counted in.",
         "tags": [
           "settings"
         ],

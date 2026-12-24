@@ -1,5 +1,5 @@
 //! The onboarding and settings routes (BAR-96 spec §3.13; BAR-19 plan S11; BAR-97 spec §3.13,
-//! §3.14).
+//! §3.14; BAR-43 spec §3.5).
 
 use std::sync::Arc;
 
@@ -8,7 +8,7 @@ use barras_kernel::{Permission, UserId};
 use barras_settings::application::{
     CompleteOnboarding, ForgetPushToken, ForgetPushTokenInput, GetOnboarding, GetSettings,
     KeepPushToken, ListOptions, MarkTourSeen, SaveName, SaveStep, SaveStepInput,
-    SetDisplayCurrency, SetHomePeriod, SetLanguage, SetNotification,
+    SetDisplayCurrency, SetHomePeriod, SetLanguage, SetNotification, SetTimeZone,
 };
 use barras_settings::domain::errors::SettingsError as E;
 use barras_settings::domain::step::StepAnswer;
@@ -18,7 +18,7 @@ use super::dto::{
     Onboarding, OnboardingBudgetPlan, OnboardingFixedExpenses, OnboardingGoals, OnboardingIncome,
     OnboardingInstitutions, OnboardingName, OnboardingPreferences, OnboardingProgress, Options,
     Settings, SettingsDisplayCurrency, SettingsHomePeriod, SettingsLanguage, SettingsNotification,
-    SettingsPushToken, SettingsTourSeen,
+    SettingsPushToken, SettingsTimeZone, SettingsTourSeen,
 };
 use crate::auth::SignedIn as Bearer;
 use crate::envelope::{ApiResult, ApiSuccess, ErrorEnvelope, NoData, SuccessEnvelope};
@@ -36,6 +36,7 @@ pub struct SettingsUseCases {
     pub set_display_currency: SetDisplayCurrency,
     pub set_language: SetLanguage,
     pub set_home_period: SetHomePeriod,
+    pub set_time_zone: SetTimeZone,
     pub set_notification: SetNotification,
     pub mark_tour_seen: MarkTourSeen,
     pub keep_push_token: KeepPushToken,
@@ -78,6 +79,7 @@ pub fn settings_routes(use_cases: SettingsUseCases) -> ApiRouter {
         .route(routes!(set_display_currency), write(), WRITE)
         .route(routes!(set_language), write(), WRITE)
         .route(routes!(set_home_period), write(), WRITE)
+        .route(routes!(set_time_zone), write(), WRITE)
         .route(routes!(set_notification), write(), WRITE)
         .route(routes!(mark_tour_seen), write(), WRITE)
         .route(routes!(keep_push_token), write(), WRITE)
@@ -502,6 +504,41 @@ async fn set_home_period(
         .execute(body.into_input(principal.user_id)?)
         .await?;
     Ok(ApiSuccess::ok("Home period set", settings.into()))
+}
+
+/// Sets the time zone the person's months are counted in.
+///
+/// The app sends the phone's. Past months are counted again in the new zone.
+#[utoipa::path(
+    put,
+    path = "/settings/time-zone",
+    tag = "settings",
+    request_body = SettingsTimeZone,
+    responses(
+        (status = 200, description = "The settings, with the time zone set", body = SuccessEnvelope<Settings>),
+        (
+            status = 422,
+            description = "`VALIDATION_FAILED`: the name is not in the shape of a time zone's, or no time zone has it",
+            body = ErrorEnvelope,
+        ),
+        (
+            status = 503,
+            description = "`SETTINGS_UNAVAILABLE`: try again later",
+            body = ErrorEnvelope,
+        ),
+    ),
+)]
+async fn set_time_zone(
+    State(use_cases): UseCases,
+    Bearer(principal): Bearer,
+    ValidatedJson(body): ValidatedJson<SettingsTimeZone>,
+) -> ApiResult<Settings> {
+    let settings = use_cases
+        .set_time_zone
+        .execute(body.into_input(principal.user_id)?)
+        .await
+        .map_err(SettingsTimeZone::refused)?;
+    Ok(ApiSuccess::ok("Time zone set", settings.into()))
 }
 
 /// Turns one kind of push notification on or off.

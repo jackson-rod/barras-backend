@@ -361,6 +361,7 @@ async fn a_person_saves_each_step_resumes_and_completes_the_onboarding() {
             "displayCurrency": "COP",
             "language": null,
             "homePeriod": "one_day",
+            "timeZone": "America/Bogota",
             "toursSeen": [],
             "notifications": default_notifications(),
             "onboarding": progress
@@ -427,6 +428,16 @@ async fn each_setting_s_write_leaves_the_others_as_they_were() {
         )
         .await;
     assert_eq!(period.status, 200, "{}", period.json());
+    let zone = app
+        .send(
+            "PUT",
+            "/settings/time-zone",
+            &token,
+            Some(json!({ "timeZone": "Europe/Madrid" })),
+        )
+        .await;
+    assert_eq!(zone.status, 200, "{}", zone.json());
+    assert_eq!(zone.json()["data"]["timeZone"], "Europe/Madrid");
     for currency in ["COP", "USD", "EUR", "VES"] {
         let set = app
             .send(
@@ -471,6 +482,7 @@ async fn each_setting_s_write_leaves_the_others_as_they_were() {
             "displayCurrency": "USD",
             "language": "en",
             "homePeriod": "thirty_days",
+            "timeZone": "Europe/Madrid",
             "toursSeen": ["home"],
             "notifications": default_notifications(),
             "onboarding": { "lastStep": 0, "completedAt": null }
@@ -486,6 +498,7 @@ async fn each_setting_s_write_leaves_the_others_as_they_were() {
             "displayCurrency": "USD",
             "language": "en",
             "homePeriod": "one_day",
+            "timeZone": "Europe/Madrid",
             "toursSeen": ["home"],
             "notifications": default_notifications(),
             "onboarding": { "lastStep": 0, "completedAt": null }
@@ -494,7 +507,7 @@ async fn each_setting_s_write_leaves_the_others_as_they_were() {
 }
 
 // One refusal per route that takes a body, each keyed at its field, through the real app: an
-// unknown currency, language, period or code answers 422, never a 503 from a table that lacks it.
+// unknown currency, language, period, time zone or code answers 422, never a 503 from a table that lacks it.
 #[tokio::test]
 async fn each_route_with_a_body_answers_422_at_the_field_it_refuses() {
     let app = App::start().await;
@@ -563,6 +576,19 @@ async fn each_route_with_a_body_answers_422_at_the_field_it_refuses() {
             json!({ "homePeriod": [IS_NOT_ACCEPTED] }),
         ),
         (
+            "PUT",
+            "/settings/time-zone",
+            json!({ "timeZone": "America Bogota" }),
+            json!({ "timeZone": [IS_NOT_VALID] }),
+        ),
+        // In the shape of a name, but Postgres holds no such zone.
+        (
+            "PUT",
+            "/settings/time-zone",
+            json!({ "timeZone": "Mars/Olympus" }),
+            json!({ "timeZone": [IS_NOT_ACCEPTED] }),
+        ),
+        (
             "POST",
             "/settings/tours-seen",
             json!({ "tour": "casino" }),
@@ -612,6 +638,7 @@ async fn each_route_with_a_body_answers_422_at_the_field_it_refuses() {
     assert_eq!(app.get("/onboarding", &token).await, before);
     let settings = app.get("/settings", &token).await;
     assert_eq!(settings["displayCurrency"], "USD");
+    assert_eq!(settings["timeZone"], "America/Bogota");
     assert_eq!(settings["notifications"], default_notifications());
 }
 
@@ -658,6 +685,7 @@ async fn a_switch_moved_is_read_back_and_moved_again() {
             "displayCurrency": "USD",
             "language": null,
             "homePeriod": "one_day",
+            "timeZone": "America/Bogota",
             "toursSeen": [],
             "notifications": [
                 { "kind": "price_alerts", "enabled": false },

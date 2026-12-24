@@ -14,7 +14,7 @@ use barras_settings::application::ListOptions;
 use barras_settings::domain::crypto::Crypto;
 use barras_settings::domain::expense_kind::ExpenseKind;
 use barras_settings::domain::picks::Goals;
-use barras_settings::testing::Fakes;
+use barras_settings::testing::{Fakes, UNKNOWN_TIME_ZONE};
 use serde_json::{Value, json};
 use utoipa::openapi::OpenApi;
 use utoipa::openapi::path::{HttpMethod, Operation};
@@ -148,6 +148,7 @@ fn use_cases(fakes: &Fakes) -> SettingsUseCases {
         set_display_currency: fakes.set_display_currency(),
         set_language: fakes.set_language(),
         set_home_period: fakes.set_home_period(),
+        set_time_zone: fakes.set_time_zone(),
         set_notification: fakes.set_notification(),
         mark_tour_seen: fakes.mark_tour_seen(),
         keep_push_token: fakes.keep_push_token(),
@@ -829,6 +830,11 @@ async fn every_route_that_reads_the_store_answers_unavailable_while_it_is_down()
         ),
         (
             "PUT",
+            "/api/v1/settings/time-zone",
+            Some(json!({ "timeZone": "Europe/Madrid" })),
+        ),
+        (
+            "PUT",
             "/api/v1/settings/notifications",
             Some(json!({ "kind": "news", "enabled": true })),
         ),
@@ -892,6 +898,7 @@ async fn a_new_person_s_settings_answer_the_default_currency_in_force() {
             "displayCurrency": "USD",
             "language": null,
             "homePeriod": "one_day",
+            "timeZone": "America/Bogota",
             "toursSeen": [],
             "notifications": defaults(),
             "onboarding": { "lastStep": 0, "completedAt": null }
@@ -976,6 +983,42 @@ async fn each_period_of_home_is_set_and_null_or_absent_goes_back_to_one_day() {
     assert_fields(&refused, &json!({ "homePeriod": [IS_NOT_ACCEPTED] }));
     let settings = fixture.get("/api/v1/settings").await;
     assert_eq!(settings.json()["data"]["homePeriod"], "one_day");
+}
+
+#[tokio::test]
+async fn the_time_zone_is_set_and_null_or_absent_goes_back_to_bogota() {
+    const PATH: &str = "/api/v1/settings/time-zone";
+    let fixture = Fixture::new();
+
+    for body in [json!({ "timeZone": null }), json!({})] {
+        let set = fixture
+            .put(PATH, json!({ "timeZone": "Europe/Madrid" }))
+            .await;
+        assert_eq!(set.status, 200);
+        assert_eq!(set.json()["data"]["timeZone"], "Europe/Madrid");
+        let cleared = fixture.put(PATH, body).await;
+        assert_eq!(cleared.status, 200);
+        assert_eq!(cleared.json()["data"]["timeZone"], "America/Bogota");
+    }
+}
+
+// The body's reader refuses the shape and the store the name: the app meets one field either way.
+#[tokio::test]
+async fn a_time_zone_malformed_or_unknown_is_refused_at_its_field() {
+    let fixture = Fixture::new();
+
+    for (name, message) in [
+        ("America Bogota", IS_NOT_VALID),
+        ("", IS_NOT_VALID),
+        (UNKNOWN_TIME_ZONE, IS_NOT_ACCEPTED),
+    ] {
+        let refused = fixture
+            .put("/api/v1/settings/time-zone", json!({ "timeZone": name }))
+            .await;
+        assert_fields(&refused, &json!({ "timeZone": [message] }));
+    }
+
+    assert!(!fixture.fakes.store.holds(fixture.user));
 }
 
 /// The four kinds in their order, each at its default: a new person's switches.
@@ -1344,6 +1387,7 @@ fn every_route_lists_its_codes_and_documents_their_statuses() {
             HttpMethod::Put,
             write.clone(),
         ),
+        ("/api/v1/settings/time-zone", HttpMethod::Put, write.clone()),
         (
             "/api/v1/settings/notifications",
             HttpMethod::Put,
@@ -1397,6 +1441,7 @@ fn the_schemas_keep_the_names_of_the_spec_and_the_plan() {
         "SettingsDisplayCurrency",
         "SettingsLanguage",
         "SettingsHomePeriod",
+        "SettingsTimeZone",
         "SettingsNotification",
         "NotificationSetting",
         "SettingsTourSeen",

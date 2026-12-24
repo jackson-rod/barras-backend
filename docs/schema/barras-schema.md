@@ -93,7 +93,7 @@ The [BAR-96 spec](../specs/BAR-96-onboarding-and-financial-profile.md) §3.15 se
 
 ### user_settings
 
-One row per user, made by their first write: the display currency, empty until they choose, which the currency list holds; the language, `es`, `en`, or empty to follow the phone; onboarding's progress, the highest step saved from 0 to 7, and the time it was completed, never before step 1, the name; the first-visit tours seen, as codes in the order first seen, each once; the times it was made and changed. The time zone waits for the first stage that groups by a person's date (BAR-19; BAR-96 spec §3.9, §3.12). Home's period, `one_day`, `seven_days` or `thirty_days`, empty until they choose, which reads as `one_day` ([BAR-97 spec](../specs/BAR-97-menu-and-profile.md) §3.13, §3.21).
+One row per user, made by their first write: the display currency, empty until they choose, which the currency list holds; the language, `es`, `en`, or empty to follow the phone; onboarding's progress, the highest step saved from 0 to 7, and the time it was completed, never before step 1, the name; the first-visit tours seen, as codes in the order first seen, each once; the times it was made and changed. Home's period, `one_day`, `seven_days` or `thirty_days`, empty until they choose, which reads as `one_day` ([BAR-97 spec](../specs/BAR-97-menu-and-profile.md) §3.13, §3.21). The time zone, by its IANA name, 1 to 64 characters of `A-Z a-z 0-9 _ + - /`, empty until the app sends the phone's, which reads as `America/Bogota`; the save asks `pg_timezone_names` whether the name exists ([BAR-43 spec](../specs/BAR-43-capital.md) §3.5).
 
 ### financial_profiles
 

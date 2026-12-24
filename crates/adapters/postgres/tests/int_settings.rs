@@ -1,7 +1,7 @@
 //! What settings keeps in Postgres, against a real one in a container of each test's own: the
 //! currencies, equal to the list in code; a person's settings, read before any write, written one
-//! setting at a time at the times given, each period of Home read back as written, and the tours
-//! they have seen, each held once; their
+//! setting at a time at the times given, each period of Home read back as written, a time
+//! zone only when Postgres holds its name, and the tours they have seen, each held once; their
 //! onboarding, each step's answer read back, its progress only ever moving up, under a lock that
 //! two saves at once wait for, and its first finish kept; the CHECKs, equal to the catalogs in
 //! code and to the rules of the domain's types; the rows gone with their account; and every
@@ -15,7 +15,7 @@ use barras_adapter_postgres::{
 };
 use barras_kernel::currencies::CURRENCIES;
 use barras_kernel::fixed_code::FixedCode;
-use barras_kernel::{AppError, Currency, Institution, UserId};
+use barras_kernel::{AppError, Currency, Institution, TimeZone, UserId};
 use barras_settings::domain::budget_plan::{BudgetPlan, Split};
 use barras_settings::domain::crypto::Crypto;
 use barras_settings::domain::expense_kind::ExpenseKind;
@@ -233,6 +233,10 @@ fn at(minutes: i64) -> OffsetDateTime {
     OffsetDateTime::from_unix_timestamp(1_800_000_000).unwrap() + Duration::minutes(minutes)
 }
 
+fn zone(name: &str) -> TimeZone {
+    TimeZone::parse(name).unwrap()
+}
+
 fn refused_by(constraint: &str) -> Option<(String, String)> {
     Some(("23514".to_owned(), constraint.to_owned()))
 }
@@ -289,6 +293,11 @@ async fn each_setting_written_leaves_the_other_as_it_was() {
         .set_display_currency(user, Some(Currency::EUR), at(0))
         .await
         .unwrap();
+    stored
+        .settings
+        .set_time_zone(user, Some(zone("Europe/Madrid")), at(0))
+        .await
+        .unwrap();
     let with_all = stored
         .settings
         .set_home_period(user, Some(HomePeriod::SevenDays), at(0))
@@ -298,6 +307,7 @@ async fn each_setting_written_leaves_the_other_as_it_was() {
         display_currency: Some(Currency::EUR),
         language: Some(Language::En),
         home_period: Some(HomePeriod::SevenDays),
+        time_zone: Some(zone("Europe/Madrid")),
         tours_seen: vec![Tour::News],
         ..Settings::new_person()
     };
@@ -325,6 +335,7 @@ async fn each_setting_written_leaves_the_other_as_it_was() {
         without_currency,
         Settings {
             home_period: Some(HomePeriod::SevenDays),
+            time_zone: Some(zone("Europe/Madrid")),
             tours_seen: vec![Tour::News],
             ..Settings::new_person()
         }
@@ -337,11 +348,24 @@ async fn each_setting_written_leaves_the_other_as_it_was() {
     assert_eq!(
         without_period,
         Settings {
+            time_zone: Some(zone("Europe/Madrid")),
             tours_seen: vec![Tour::News],
             ..Settings::new_person()
         }
     );
-    assert_eq!(stored.settings.read(user).await.unwrap(), without_period);
+    let without_zone = stored
+        .settings
+        .set_time_zone(user, None, at(0))
+        .await
+        .unwrap();
+    assert_eq!(
+        without_zone,
+        Settings {
+            tours_seen: vec![Tour::News],
+            ..Settings::new_person()
+        }
+    );
+    assert_eq!(stored.settings.read(user).await.unwrap(), without_zone);
 }
 
 #[tokio::test]
@@ -395,11 +419,12 @@ async fn a_person_s_first_write_makes_their_row_with_nothing_else_set() {
 #[tokio::test]
 async fn a_first_write_stores_both_times_given_and_a_later_one_moves_the_last_change_alone() {
     let stored = Stored::start().await;
-    let (by_currency, by_language, by_tour, by_period) = (
+    let (by_currency, by_language, by_tour, by_period, by_zone) = (
         stored.user(1).await,
         stored.user(2).await,
         stored.user(3).await,
         stored.user(4).await,
+        stored.user(5).await,
     );
     let settings = &stored.settings;
 
@@ -420,10 +445,15 @@ async fn a_first_write_stores_both_times_given_and_a_later_one_moves_the_last_ch
         .set_home_period(by_period, Some(HomePeriod::SevenDays), at(3))
         .await
         .unwrap();
+    settings
+        .set_time_zone(by_zone, Some(zone("Europe/Madrid")), at(4))
+        .await
+        .unwrap();
     assert_eq!(stored.times(by_currency).await, (at(0), at(0)));
     assert_eq!(stored.times(by_language).await, (at(1), at(1)));
     assert_eq!(stored.times(by_tour).await, (at(2), at(2)));
     assert_eq!(stored.times(by_period).await, (at(3), at(3)));
+    assert_eq!(stored.times(by_zone).await, (at(4), at(4)));
 
     settings
         .set_display_currency(by_currency, None, at(10))
@@ -441,10 +471,12 @@ async fn a_first_write_stores_both_times_given_and_a_later_one_moves_the_last_ch
         .set_home_period(by_period, None, at(13))
         .await
         .unwrap();
+    settings.set_time_zone(by_zone, None, at(14)).await.unwrap();
     assert_eq!(stored.times(by_currency).await, (at(0), at(10)));
     assert_eq!(stored.times(by_language).await, (at(1), at(11)));
     assert_eq!(stored.times(by_tour).await, (at(2), at(12)));
     assert_eq!(stored.times(by_period).await, (at(3), at(13)));
+    assert_eq!(stored.times(by_zone).await, (at(4), at(14)));
 
     // A tour held already changes nothing, the time of the last change included.
     settings
@@ -544,6 +576,74 @@ async fn every_period_of_home_is_read_back_as_written() {
         let read = stored.settings.read(user).await.unwrap();
         assert_eq!(written.home_period, Some(*period));
         assert_eq!(read.home_period, Some(*period));
+    }
+}
+
+#[tokio::test]
+async fn a_name_postgres_does_not_hold_is_refused_and_changes_nothing() {
+    let stored = Stored::start().await;
+    let (fresh, existing) = (stored.user(1).await, stored.user(2).await);
+    let settings = &stored.settings;
+    settings
+        .set_time_zone(existing, Some(zone("Europe/Madrid")), at(0))
+        .await
+        .unwrap();
+
+    for name in ["Mars/Olympus", "america/bogota", "GMT+99"] {
+        for user in [fresh, existing] {
+            let refused = settings.set_time_zone(user, Some(zone(name)), at(1)).await;
+            assert_eq!(refused.unwrap_err().code(), "TIME_ZONE_UNKNOWN", "{name}");
+        }
+    }
+
+    assert_eq!(stored.rows(fresh).await, (0, 0));
+    assert_eq!(stored.times(existing).await, (at(0), at(0)));
+    let kept = settings.read(existing).await.unwrap();
+    assert_eq!(kept.time_zone, Some(zone("Europe/Madrid")));
+}
+
+// The type takes every name a phone may send, and the default is one a save would take.
+#[tokio::test]
+async fn every_name_postgres_holds_is_in_the_shape_of_the_type_the_default_included() {
+    let stored = Stored::start().await;
+
+    let names: Vec<String> = sqlx::query_scalar("SELECT name FROM pg_timezone_names")
+        .fetch_all(&mut stored.connect().await)
+        .await
+        .unwrap();
+
+    for name in &names {
+        assert!(TimeZone::parse(name).is_ok(), "{name}");
+    }
+    assert!(names.iter().any(|name| name == TimeZone::DEFAULT.as_str()));
+}
+
+#[tokio::test]
+async fn the_check_of_time_zone_is_the_shape_of_its_type() {
+    let stored = Stored::start().await;
+    let user = stored.user(1).await;
+    stored.row(user).await;
+    let statement = "UPDATE barras.user_settings SET time_zone = $1 WHERE user_id = $2";
+
+    for name in [
+        "America/Port-au-Prince".to_owned(),
+        "America/Argentina/Buenos_Aires".to_owned(),
+        "Etc/GMT+5".to_owned(),
+        "Z".to_owned(),
+        "a".repeat(64),
+        String::new(),
+        "a".repeat(65),
+        "America/Bogotá".to_owned(),
+        "America Bogota".to_owned(),
+        "America/Bogota\n".to_owned(),
+        "America.Bogota".to_owned(),
+    ] {
+        let expected = match TimeZone::parse(&name) {
+            Ok(_) => None,
+            Err(_) => refused_by("user_settings_time_zone_check"),
+        };
+        let written = stored.write(statement, name.clone(), user).await;
+        assert_eq!(written, expected, "{name:?}");
     }
 }
 
@@ -787,7 +887,13 @@ async fn a_row_its_types_refuse_answers_an_outage() {
         .await
         .unwrap_err();
 
-    for error in [read, language, period] {
+    let time_zone = stored
+        .settings
+        .set_time_zone(user, Some(zone("Europe/Madrid")), at(0))
+        .await
+        .unwrap_err();
+
+    for error in [read, language, period, time_zone] {
         assert_eq!(error.code(), "SETTINGS_UNAVAILABLE");
         let cause = std::error::Error::source(&error).map(ToString::to_string);
         assert_eq!(
@@ -813,11 +919,12 @@ async fn a_database_out_of_reach_is_an_outage_for_every_method() {
     let onboarding = OnboardingRepository::new(&pools);
     let user = UserId::from_uuid(Uuid::from_u128(1));
 
-    let (read, currency, language, period, tour, switch) = tokio::join!(
+    let (read, currency, language, period, time_zone, tour, switch) = tokio::join!(
         settings.read(user),
         settings.set_display_currency(user, Some(Currency::USD), at(0)),
         settings.set_language(user, Some(Language::En), at(0)),
         settings.set_home_period(user, Some(HomePeriod::OneDay), at(0)),
+        settings.set_time_zone(user, Some(TimeZone::DEFAULT), at(0)),
         settings.mark_tour_seen(user, Tour::Home, at(0)),
         settings.set_notification(user, NotificationKind::Goals, false),
     );
@@ -833,6 +940,7 @@ async fn a_database_out_of_reach_is_an_outage_for_every_method() {
         currency.unwrap_err().code(),
         language.unwrap_err().code(),
         period.unwrap_err().code(),
+        time_zone.unwrap_err().code(),
         tour.unwrap_err().code(),
         switch.unwrap_err().code(),
         read_onboarding.unwrap_err().code(),
@@ -840,7 +948,7 @@ async fn a_database_out_of_reach_is_an_outage_for_every_method() {
         named.unwrap_err().code(),
         completed.unwrap_err().code(),
     ];
-    assert_eq!(codes, ["SETTINGS_UNAVAILABLE"; 10]);
+    assert_eq!(codes, ["SETTINGS_UNAVAILABLE"; 11]);
 }
 
 /// Settings with the switches given, and nothing else set.
@@ -934,13 +1042,17 @@ async fn each_write_of_a_setting_answers_the_switches_and_leaves_them() {
         .set_home_period(user, Some(HomePeriod::SevenDays), at(2))
         .await
         .unwrap();
+    let time_zone = settings
+        .set_time_zone(user, Some(zone("Europe/Madrid")), at(2))
+        .await
+        .unwrap();
     settings
         .mark_tour_seen(user, Tour::Home, at(3))
         .await
         .unwrap();
     let read = settings.read(user).await.unwrap();
 
-    for written in [currency, language, period] {
+    for written in [currency, language, period, time_zone] {
         assert_eq!(written.notifications, switches);
     }
     assert_eq!(
@@ -949,6 +1061,7 @@ async fn each_write_of_a_setting_answers_the_switches_and_leaves_them() {
             display_currency: Some(Currency::COP),
             language: Some(Language::En),
             home_period: Some(HomePeriod::SevenDays),
+            time_zone: Some(zone("Europe/Madrid")),
             tours_seen: vec![Tour::Home],
             notifications: switches,
             ..Settings::new_person()

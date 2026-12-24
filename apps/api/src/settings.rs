@@ -14,11 +14,13 @@ use barras_adapter_postgres::{
 };
 use barras_identity::application::{SetAccountDetails, SetAccountDetailsInput};
 use barras_identity::domain::session::SessionLifetimes;
-use barras_kernel::{Clock, Currency, PersonName, PhoneNumber, SessionId, SystemClock, UserId};
+use barras_kernel::{
+    Clock, Currency, PersonName, PhoneNumber, SessionId, SystemClock, TimeZone, UserId,
+};
 use barras_settings::application::{
     CompleteOnboarding, ForgetPushToken, GetOnboarding, GetSettings, KeepPushToken, ListOptions,
     MarkTourSeen, SaveName, SaveStep, SetDisplayCurrency, SetHomePeriod, SetLanguage,
-    SetNotification,
+    SetNotification, SetTimeZone,
 };
 use barras_settings::domain::errors::SettingsError;
 use barras_settings::domain::home_period::HomePeriod;
@@ -111,6 +113,10 @@ impl SettingsPorts {
                 clock: Arc::clone(&self.clock),
             },
             set_home_period: SetHomePeriod {
+                settings: Arc::clone(&self.settings),
+                clock: Arc::clone(&self.clock),
+            },
+            set_time_zone: SetTimeZone {
                 settings: Arc::clone(&self.settings),
                 clock: Arc::clone(&self.clock),
             },
@@ -232,6 +238,15 @@ impl SettingsStore for Unwired {
         &self,
         _user: UserId,
         _period: Option<HomePeriod>,
+        _now: OffsetDateTime,
+    ) -> Result<Settings, SettingsError> {
+        Err(unavailable())
+    }
+
+    async fn set_time_zone(
+        &self,
+        _user: UserId,
+        _time_zone: Option<TimeZone>,
         _now: OffsetDateTime,
     ) -> Result<Settings, SettingsError> {
         Err(unavailable())
