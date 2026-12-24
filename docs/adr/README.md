@@ -62,4 +62,4 @@ When something is not covered: if the decision for an area does not exist, stop 
 | [0052](0052-staging-on-one-machine.md) | Staging on one machine | Accepted |
 | [0053](0053-rules-by-area.md) | Rules by area | Accepted |
 | [0054](0054-a-balance-kept-with-its-transactions.md) | A balance kept with its transactions | Superseded by ADR-0055 |
-| [0055](0055-a-balance-follows-every-move-of-money.md) | A balance follows every move of money | Proposed |
+| [0055](0055-a-balance-follows-every-move-of-money.md) | A balance follows every move of money | Accepted |
