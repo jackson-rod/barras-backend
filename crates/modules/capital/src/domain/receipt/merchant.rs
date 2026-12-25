@@ -230,7 +230,8 @@ fn has_date(row: &Row) -> bool {
 
 /// The name a row holds, up to the tax number: mostly letters, and at least three.
 fn name_of(text: &str) -> Option<Merchant> {
-    let name: Vec<&str> = text
+    let seen: String = text.chars().filter(|c| !is_invisible(*c)).collect();
+    let name: Vec<&str> = seen
         .split_whitespace()
         .take_while(|written| !is_tax_label(written))
         .collect();
@@ -245,6 +246,14 @@ fn name_of(text: &str) -> Option<Merchant> {
         return None;
     }
     Merchant::parse(name).ok()
+}
+
+/// Whether `c` shows nothing, though one of them counts as a letter.
+fn is_invisible(c: char) -> bool {
+    matches!(
+        c,
+        '\u{200B}' | '\u{200E}' | '\u{200F}' | '\u{61C}' | '\u{2060}' | '\u{FEFF}' | '\u{3164}'
+    )
 }
 
 /// Whether `written` begins with `NIT`, its number behind it or not.
@@ -339,5 +348,18 @@ mod tests {
         assert_eq!(read(&["MERCADO\u{7}LUNA"]), None);
         assert_eq!(read(&["MERCADO \u{202E}LUNA"]), None);
         assert_eq!(read(&[]), None);
+    }
+
+    #[test]
+    fn what_no_one_sees_is_not_part_of_a_name() {
+        for hidden in [
+            '\u{200B}', '\u{200E}', '\u{200F}', '\u{61C}', '\u{2060}', '\u{FEFF}', '\u{3164}',
+        ] {
+            let blank = hidden.to_string().repeat(5);
+            assert_eq!(read(&[&blank]), None);
+            assert_eq!(read(&[&format!("AB{blank}")]), None);
+            let row = format!("{hidden}MERCADO {hidden}LU{hidden}NA{hidden}");
+            assert_eq!(read(&[&row]).as_deref(), Some("MERCADO LUNA"));
+        }
     }
 }
