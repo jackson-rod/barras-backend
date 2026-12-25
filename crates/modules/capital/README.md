@@ -99,12 +99,15 @@ confirmed (BAR-43 spec §3.9; BAR-49 plan). It counts nowhere. The routes:
 
 | Route | Answers |
 | --- | --- |
+| `POST /api/v1/receipts` | The draft of a receipt's text: 201, or 200 while it is `ready` already |
 | `GET /api/v1/drafts` | A page of the `ready` ones, newest first |
 | `GET /api/v1/drafts/{id}` | An open one, `unreadable` included, with its `possibleDuplicate` |
 | `POST /api/v1/drafts/{id}/confirm` | The transaction, whose body is that of `POST /transactions`: 201, or 200 to a repeat |
 | `DELETE /api/v1/drafts/{id}` | Nothing: it is discarded |
 
-No route makes a draft yet: `POST /receipts` comes with the rules that read a receipt.
+A receipt comes as the lines the phone read on its photo, each with its box, and is read by the rules
+of `domain::receipt`, which are ours (ADR-0057). A person may send 60 an hour, `RATE_LIMITED` past
+them. The lines are never stored or logged.
 
 ## Use cases
 
@@ -214,6 +217,8 @@ once and hands the time to the store.
   just after midnight. It walks the people batch by batch until one has no one, and answers the
   day, the rows written and the people left out. A batch that fails ends the run and keeps those
   before it; a second run of the same day adds only the people without a row (BAR-25 plan S3, S5).
+- `ReadReceipt` counts the receipt against the person's limit, reads its lines with
+  `receipt::read_receipt`, and keeps what they say through `KeepReading`.
 - `KeepReading` makes one draft of a source however many times it is sent, from what was read of it.
   `ListDrafts` and `GetDraft` read them. `ConfirmDraft` records the transaction sent and closes the
   draft in one step; `DiscardDraft` closes it alone. `ExpireDrafts`, the job's, closes what has waited
@@ -249,6 +254,8 @@ are out of reach with it.
   `TransactionStore::record`; `expire` is of everyone's, a batch at a time.
 - `Fingerprints`: what tells a source read before from a new one, which the crypto adapter makes
   under a key of its own. It cannot fail.
+- `ReadingLimits`: `receipt`, which counts a receipt a person sent and refuses it past 60 an hour, on
+  Valkey's clock. While Valkey does not answer, no receipt is read: `CAPITAL_UNAVAILABLE`.
 - `TransferStore`: `record`, `delete` and `list`, as `TransactionStore`'s, over the same locks,
   deciding with `transfer::record` and `transfer::undo` (BAR-114 plan R8).
 - `CashFlowStore`: `sums`, one per category, currency and Bogotá day over a range of days in a time
@@ -297,7 +304,7 @@ behind the `testing` feature: `FakeAccountStore`, `FakeCategoryStore` and `FakeI
 which keep every person's rows, archived ones included, share the claims of every id, and decide with the domain's functions as
 the adapter does; `FakeTransactionStore`, over the accounts and the categories, a `CashFlowStore`
 too; `FakeTransferStore`, over the accounts; `FakeDraftStore`, over the accounts, the categories and the
-transactions, two drafts expired a batch; `FakeFingerprints`, which numbers the sources; `FakePersonZone`, the zones a test sets; `FakeSnapshotStore`, over the accounts and the
+transactions, two drafts expired a batch; `FakeFingerprints`, which numbers the sources; `FakeReadingLimits`, which refuses whom a test says; `FakePersonZone`, the zones a test sets; `FakeSnapshotStore`, over the accounts and the
 investments, two people a batch; `FakeDashboardStore`, over what all of them hold; `FakeExchangeRates`, `FakeMarketPrices` and `FakeDayCloses`, the rates, the
 prices and the closes a test puts in; `FakeInstrumentCatalog`, the
 instruments a test lists and delists; the `Outage` of each; and
@@ -450,6 +457,10 @@ instruments a test lists and delists; the `Outage` of each; and
   account picked, the `ReadParts`, each part `None` when it could not be told, and the transaction
   that may be its duplicate. `draft::decide` says whether a source makes a draft, is read again on
   the one it made, or answers it as it is. `Merchant` and `Fingerprint` show nothing in `Debug`.
+- `receipt::read_receipt`: from the `ReceiptLine`s of a receipt, each a `LineText` and its `TextBox`,
+  to its `ReadParts`, or `None` when it says neither a total nor a date. It joins the pieces of each
+  row by their boxes, then reads each part by itself (`total`, `date`, `currency`, `merchant`). What
+  two rows say differently and as firmly is `None`, and so is a part its own type refuses.
 
 ## Errors
 
@@ -462,7 +473,7 @@ instruments a test lists and delists; the `Outage` of each; and
   `TRANSACTION_DATE_NOT_VALID` and
   `BALANCE_OUT_OF_RANGE`, which a correction by hand answers too;
 - the drafts': `DRAFT_NOT_FOUND`, for a closed one and for another person's alike,
-  `DRAFT_LIMIT_REACHED` and `RECEIPT_ALREADY_RECORDED`;
+  `DRAFT_LIMIT_REACHED`, `RECEIPT_ALREADY_RECORDED` and `RATE_LIMITED`, which says when to try again;
 - the ids': `RECORD_ID_TAKEN`, for other content and for another person's id alike, `RECORD_DELETED`,
   and `VALIDATION_FAILED` for one too old or ahead, which the HTTP adapter answers as the field `id`;
 - the month's: `PLAN_REQUIRED`;

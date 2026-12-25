@@ -133,8 +133,11 @@ Out of scope:
 
 - **The phone reads the photo** (the owner, 2026-12-24: the cheapest way, or free). Text recognition runs on the phone, so a reading costs nothing and **the photo never leaves it**. The app sends the text it found.
 - `POST /api/v1/receipts` takes `{ accountId, lines }`: the account `null` when none was picked, and at most 300 lines of at most 200 characters, each with its box on the photo, since a total and its amount are often two pieces of text on one row.
+- **The body, exactly:** `lines` holds 1 to 300 of `{ text, box: { x, y, width, height } }`, in the order the phone found them. A text has 1 to 200 characters, counted as Unicode code points. A box is the upright rectangle around it, in whole pixels of the photo once turned upright, from its top left corner: `x` and `y` from 0 to 100,000, `width` and `height` from 1 to 100,000, all of one photo at one scale. The texts in their order are what makes two receipts the same; the boxes are not.
+- **A person sends at most 60 receipts an hour,** 429 `RATE_LIMITED` past them with `Retry-After`. A body that breaks a rule is not counted. While Valkey, which counts them, does not answer, the route answers 503 `CAPITAL_UNAVAILABLE`.
 - **The server finds the merchant, the date and the total**, with rules in capital's domain: a pure function, so a better rule reaches everyone without a new version of the app. It answers in the same request, 201 with a draft, `ready` or `unreadable`.
 - What the rules cannot tell stays `null`, never a guess: two amounts that could both be the total leave it empty. The draft proposes no category.
+- **What the rules hold to.** The total is the amount of a row labelled as what is to be paid, or of the row right below when the label is alone; a label that says so outright, `TOTAL A PAGAR`, outweighs a plain `TOTAL`, and one that holds the tip outweighs both. A date in figures is day first, unless another on the receipt can only be month first; those of the invoicing authorization and of a due day are passed over. Its time is Bogotá's, and a date without one is the start of its day, so a receipt of today is never in the future. The currency is the one it names, or pesos when it prints a NIT or IVA; a `$` alone says none. The merchant is the first row near the top that reads as a name, never the customer's.
 - An unreadable receipt leaves the app on the manual form.
 - A receipt in another currency than the account's keeps its own in the draft; the person writes the amount in the account's currency when confirming.
 - The lines are outside data: never stored, never logged. A receipt can print a name or an identity number, and the draft keeps none but the merchant, at most 64 characters with no control character.
@@ -186,7 +189,7 @@ Every route is signed in. Those of capital also answer `CAPITAL_UNAVAILABLE`, an
 | `POST /api/v1/budgets` | `budgets:write` | `Budget`, 201 | `CATEGORY_NOT_FOUND`, `BUDGET_EXISTS` |
 | `PUT /api/v1/budgets/{id}` | `budgets:write` | `Budget` | `BUDGET_NOT_FOUND` |
 | `DELETE /api/v1/budgets/{id}` | `budgets:write` | `NoData` | `BUDGET_NOT_FOUND` |
-| `POST /api/v1/receipts` | `capital:write` | `Draft`, 201 or 200 | `ACCOUNT_NOT_FOUND`, `RECEIPT_ALREADY_RECORDED` |
+| `POST /api/v1/receipts` | `capital:write` | `Draft`, 201 or 200 | `ACCOUNT_NOT_FOUND`, `RECEIPT_ALREADY_RECORDED`, `DRAFT_LIMIT_REACHED`, `RATE_LIMITED` |
 | `GET /api/v1/drafts` | `capital:read` | `Page<Draft>` | |
 | `GET /api/v1/drafts/{id}` | `capital:read` | `Draft` | `DRAFT_NOT_FOUND` |
 | `POST /api/v1/drafts/{id}/confirm` | `capital:write` | `TransactionRecorded`, 201 | those of recording a transaction, and `DRAFT_NOT_FOUND` |
@@ -231,7 +234,7 @@ A phone that loses its signal sends the same request again. The money is recorde
 
 - `kernel`: `ExpenseCategory`, `Figure`, moved from capital by BAR-45, and the two permissions of budgets.
 - `modules/capital`: transactions, categories, the month, drafts, the rules that read a receipt, and the port `PersonZone`. `modules/budgets`: new. `modules/settings`: the time zone.
-- `adapters/postgres`, `adapters/http`: the repositories, routes and DTOs. `adapters/redis`: the user event of an import.
+- `adapters/postgres`, `adapters/http`: the repositories, routes and DTOs. `adapters/redis`: the user event of an import, and the limit on reading receipts.
 - `apps/api`: the bridges. `apps/ingest`: the job that erases old drafts.
 
 ## 5. Configuration
