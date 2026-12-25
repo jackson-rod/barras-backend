@@ -16,9 +16,10 @@ use std::fs;
 use std::num::NonZeroU32;
 
 use barras_adapter_postgres::{
-    CapitalSnapshotRepository, DatabaseUrl, DeletionRepository, Pools, migrate,
+    CapitalDraftRepository, CapitalSnapshotRepository, DatabaseUrl, DeletionRepository, Pools,
+    migrate,
 };
-use barras_capital::ports::SnapshotStore;
+use barras_capital::ports::{DraftStore, SnapshotStore};
 use barras_identity::ports::{Purge, PurgeStore};
 use barras_kernel::UserId;
 use barras_testkit::{PostgresContainer, repository_file};
@@ -165,7 +166,8 @@ impl Staged {
 
     /// Ana, stored by the superuser in every table a deletion reaches through its cascade that
     /// `barras_ingest` may not read: a session with a refresh token, a passkey, a favourite, a
-    /// category of her own, her consents, a bank account of 1,000 pesos and an income in it, a transfer
+    /// category of her own, her consents, a bank account of 1,000 pesos and an income in it, a draft
+    /// read 31 days ago, a transfer
     /// to another, an archived investment with the movement that emptied it, and the claim of the income; her
     /// deletion, warned two days ago, was due yesterday.
     fn ana(&self) {
@@ -195,6 +197,11 @@ impl Staged {
                  (id, user_id, account_id, kind, amount, category_code, occurred_at, created_at, \
                   updated_at) \
                  SELECT uuidv7(), user_id, id, 'income', 1000, 'salary', now(), now(), now() \
+                 FROM barras.accounts; \
+             INSERT INTO barras.transaction_drafts \
+                 (id, user_id, source, state, fingerprint, account_id, merchant, created_at) \
+                 SELECT uuidv7(), user_id, 'receipt', 'ready', sha256('ana receipt'::bytea), id, \
+                        'Tienda', now() - interval '31 days' \
                  FROM barras.accounts; \
              INSERT INTO barras.accounts \
                  (id, user_id, name, kind, currency, balance, created_at, updated_at) \
@@ -363,6 +370,7 @@ async fn a_purge_as_barras_ingest_deletes_a_person_with_passkeys_and_refresh_tok
         "investment_movements",
         "budgets",
         "record_claims",
+        "transaction_drafts",
     ] {
         assert_eq!(staged.count(table), "0", "{table}");
     }
@@ -391,4 +399,54 @@ async fn the_snapshots_record_as_barras_ingest_still_takes_its_people_and_writes
         ),
         "2026-12-18 bank COP 1000.00"
     );
+}
+
+#[tokio::test]
+async fn barras_ingest_expires_the_drafts_without_reading_what_they_hold() {
+    let staged = Staged::start().await;
+    staged.ana();
+    let mut ingest = staged.connect_as("barras_ingest").await;
+    let mut api = staged.connect_as("barras_api").await;
+
+    for column in [
+        "user_id",
+        "source",
+        "fingerprint",
+        "account_id",
+        "kind",
+        "amount",
+        "currency",
+        "occurred_at",
+        "merchant",
+        "category_code",
+        "category_id",
+        "transaction_id",
+        "closed_at",
+    ] {
+        let read = format!("SELECT {column} FROM barras.transaction_drafts");
+        assert_eq!(
+            running(&mut ingest, &read).await.as_deref(),
+            Some(REFUSED),
+            "{column}"
+        );
+        assert_eq!(running(&mut api, &read).await, None, "{column}");
+    }
+    for write in [
+        "INSERT INTO barras.transaction_drafts DEFAULT VALUES",
+        "DELETE FROM barras.transaction_drafts",
+        "UPDATE barras.transaction_drafts SET fingerprint = NULL",
+        "UPDATE barras.transaction_drafts SET created_at = now()",
+        "UPDATE barras.transaction_drafts SET transaction_id = NULL",
+    ] {
+        let written = running(&mut ingest, write).await;
+        assert_eq!(written.as_deref(), Some(REFUSED), "{write}");
+    }
+
+    let drafts = CapitalDraftRepository::new(&staged.pools_as("barras_ingest"));
+    let now = OffsetDateTime::now_utc();
+    let expired = drafts.expire(now - time::Duration::days(30), now).await;
+
+    assert_eq!(expired.unwrap(), 1);
+    let erased = "transaction_drafts WHERE state = 'expired' AND merchant IS NULL";
+    assert_eq!(staged.count(erased), "1");
 }

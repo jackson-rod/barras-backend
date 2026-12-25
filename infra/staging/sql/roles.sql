@@ -15,7 +15,8 @@
 --                  none of barras.refresh_tokens, barras.passkeys, barras.favorites,
 --                  barras.categories, barras.transactions, barras.transfers,
 --                  barras.investment_movements, barras.budgets and
---                  barras.record_claims, nor writes them
+--                  barras.record_claims, nor writes them, and of barras.transaction_drafts
+--                  only what tells which drafts have waited too long, to erase them
 
 \set ON_ERROR_STOP on
 -- An error names no statement, and so no password.
@@ -82,6 +83,22 @@ FROM unnest(ARRAY[
     'investment_movements', 'budgets', 'record_claims'
 ]) AS name
 WHERE to_regclass(format('barras.%I', name)) IS NOT NULL
+\gexec
+
+-- The job that erases the drafts no one confirmed asks which are old and empties them (BAR-49 plan
+-- R7). It never reads what a draft says of a person's purchases, nor its fingerprint, nor makes or
+-- deletes one: its role loses everything and gets back those columns alone, in one transaction, so
+-- that a run while the job works takes nothing from it. As above, a run before the migration that
+-- makes the table changes nothing.
+SELECT rights
+FROM unnest(ARRAY[
+    'REVOKE ALL ON TABLE barras.transaction_drafts FROM barras_ingest',
+    'GRANT SELECT (id, state, created_at) ON TABLE barras.transaction_drafts TO barras_ingest',
+    'GRANT UPDATE (state, closed_at, account_id, kind, amount, currency, occurred_at, merchant, '
+        'category_code, category_id) ON TABLE barras.transaction_drafts TO barras_ingest'
+]) WITH ORDINALITY AS step (rights, position)
+WHERE to_regclass('barras.transaction_drafts') IS NOT NULL
+ORDER BY position
 \gexec
 
 -- Only the migrations write the instrument catalog (BAR-33 plan) and the list of the official figures

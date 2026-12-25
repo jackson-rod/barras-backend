@@ -100,37 +100,9 @@ impl TransactionStore for CapitalTransactionRepository {
             }
         };
         let details = attempt.judged?;
-        check_limit(&mut step, user, at).await?;
-        let write = LedgerWrite::Record(&details);
-        // Whatever refuses the write returns early, and the dropped step has written nothing.
-        let accounts = post(&mut step, user, write, Some(details.category), at).await?;
-        let row = TransactionRow::of(id, &details);
-        let stored = sqlx::query_as!(
-            TransactionRow,
-            "INSERT INTO barras.transactions \
-                 (id, user_id, account_id, kind, amount, category_code, category_id, occurred_at, \
-                  note, created_at, updated_at) \
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $10) \
-             ON CONFLICT (id) DO NOTHING \
-             RETURNING id, account_id, kind, amount, category_code, category_id, occurred_at, note",
-            row.id,
-            user.as_uuid(),
-            row.account_id,
-            row.kind,
-            row.amount,
-            row.category_code,
-            row.category_id,
-            row.occurred_at,
-            row.note,
-            at,
-        )
-        .fetch_optional(&mut *step)
-        .await
-        .map_err(database)?;
-        // A transaction made with no claim, as those before `barras.record_claims`, holds its id.
-        let stored = stored.ok_or(CapitalError::RecordIdTaken)?;
+        let recorded = record_first(&mut step, user, id, &details, at).await?;
         step.commit().await.map_err(database)?;
-        recorded(stored, accounts).map(Made::First)
+        Ok(Made::First(recorded))
     }
 
     async fn edit(
@@ -273,10 +245,51 @@ impl TransactionStore for CapitalTransactionRepository {
     }
 }
 
+/// Records a transaction whose id the step has claimed, for the first time: the limit, the
+/// accounts and the category, the balance and the row. Whatever refuses it answers before the step
+/// commits, which drops all of it.
+pub(super) async fn record_first(
+    connection: &mut PgConnection,
+    user: UserId,
+    id: TransactionId,
+    details: &TransactionDetails,
+    at: OffsetDateTime,
+) -> Result<TransactionRecorded, CapitalError> {
+    check_limit(&mut *connection, user, at).await?;
+    let write = LedgerWrite::Record(details);
+    let accounts = post(&mut *connection, user, write, Some(details.category), at).await?;
+    let row = TransactionRow::of(id, details);
+    let stored = sqlx::query_as!(
+        TransactionRow,
+        "INSERT INTO barras.transactions \
+             (id, user_id, account_id, kind, amount, category_code, category_id, occurred_at, \
+              note, created_at, updated_at) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $10) \
+         ON CONFLICT (id) DO NOTHING \
+         RETURNING id, account_id, kind, amount, category_code, category_id, occurred_at, note",
+        row.id,
+        user.as_uuid(),
+        row.account_id,
+        row.kind,
+        row.amount,
+        row.category_code,
+        row.category_id,
+        row.occurred_at,
+        row.note,
+        at,
+    )
+    .fetch_optional(&mut *connection)
+    .await
+    .map_err(database)?;
+    // A transaction made with no claim, as those before `barras.record_claims`, holds its id.
+    let stored = stored.ok_or(CapitalError::RecordIdTaken)?;
+    recorded(stored, accounts)
+}
+
 /// The person's transaction and its account as they are now, archived or not, for the repeat that
 /// holds its claim. Both are locked, in the order of every write, so that no edit moves the
 /// transaction between the reading of one and the other.
-async fn as_it_is(
+pub(super) async fn as_it_is(
     connection: &mut PgConnection,
     user: UserId,
     id: TransactionId,
@@ -364,7 +377,7 @@ async fn post(
 
 /// Holds the person's active category of `kind` as it is until the step ends, so that an archive
 /// waits for the transaction that takes it; any other answers `CATEGORY_NOT_FOUND`.
-async fn hold_category(
+pub(super) async fn hold_category(
     connection: &mut PgConnection,
     user: UserId,
     id: CategoryId,
@@ -394,15 +407,15 @@ fn recorded(row: TransactionRow, accounts: Posted) -> Result<TransactionRecorded
 
 /// A row of `barras.transactions`, without its person, whom every statement names, and the times
 /// it was written at, which no answer holds.
-struct TransactionRow {
-    id: Uuid,
-    account_id: Uuid,
-    kind: String,
-    amount: Decimal,
-    category_code: Option<String>,
-    category_id: Option<Uuid>,
-    occurred_at: OffsetDateTime,
-    note: Option<String>,
+pub(super) struct TransactionRow {
+    pub(super) id: Uuid,
+    pub(super) account_id: Uuid,
+    pub(super) kind: String,
+    pub(super) amount: Decimal,
+    pub(super) category_code: Option<String>,
+    pub(super) category_id: Option<Uuid>,
+    pub(super) occurred_at: OffsetDateTime,
+    pub(super) note: Option<String>,
 }
 
 impl TransactionRow {
@@ -436,7 +449,7 @@ impl TransactionRow {
         })
     }
 
-    fn transaction(self, currency: Currency) -> Result<Transaction, CapitalError> {
+    pub(super) fn transaction(self, currency: Currency) -> Result<Transaction, CapitalError> {
         Ok(Transaction {
             id: TransactionId::from_uuid(self.id),
             details: self.details()?,
