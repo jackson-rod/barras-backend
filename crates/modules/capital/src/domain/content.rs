@@ -1,0 +1,214 @@
+//! `Content`: what the app sent to make a record, as the one text a repeat is told by (ADR-0056;
+//! BAR-116 plan R4).
+
+use std::fmt::{self, Display, Write};
+
+use barras_kernel::fixed_code::FixedCode;
+use time::OffsetDateTime;
+
+use crate::domain::category_choice::CategoryChoice;
+use crate::domain::claim::RecordKind;
+use crate::domain::transaction::TransactionDetails;
+
+/// What was sent, written from its parsed values, so that `5` and `5.00` are one content: a line
+/// for each field that was there, with the length of its value, so that no two contents make one
+/// text. The store keeps its digest alone.
+///
+/// Every text here is pinned by a test: an instance that wrote one another way would refuse the
+/// honest repeat of a record that another made.
+///
+/// It says what a person earned, spent and wrote, so `Debug` hides it, and it has no `Display`.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Content {
+    kind: RecordKind,
+    text: String,
+}
+
+impl fmt::Debug for Content {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "Content({:?}, ******)", self.kind)
+    }
+}
+
+impl Content {
+    /// An income or an expense as sent, its date not yet cut to the clock.
+    pub fn of_transaction(details: &TransactionDetails) -> Self {
+        let (code, own) = match details.category {
+            CategoryChoice::Default(category) => (Some(category.code()), None),
+            CategoryChoice::Own { id, .. } => (None, Some(id)),
+        };
+        Self::of(RecordKind::Transaction)
+            .field("account", details.account)
+            .field("kind", details.kind().code())
+            .field("amount", details.amount.amount())
+            .optional("category", code)
+            .optional("own_category", own)
+            .field("occurred_at", instant(details.occurred_at))
+            .optional("note", details.note.as_ref().map(|note| note.as_str()))
+    }
+
+    pub fn kind(&self) -> RecordKind {
+        self.kind
+    }
+
+    /// The text, for the store to digest and for nothing else.
+    pub fn as_str(&self) -> &str {
+        &self.text
+    }
+
+    fn of(kind: RecordKind) -> Self {
+        let text = String::new();
+        Self { kind, text }.field("record", kind.code())
+    }
+
+    fn field(mut self, name: &str, value: impl Display) -> Self {
+        let value = value.to_string();
+        // Writing to a `String` never fails.
+        let _ = writeln!(self.text, "{name}:{}={value}", value.len());
+        self
+    }
+
+    fn optional(self, name: &str, value: Option<impl Display>) -> Self {
+        match value {
+            Some(value) => self.field(name, value),
+            None => self,
+        }
+    }
+}
+
+/// An instant as its microseconds since 1970, whatever the offset it was sent with. It is not
+/// written as a date: `to_offset` panics on the last hours of the calendar, which an app may send.
+fn instant(at: OffsetDateTime) -> i128 {
+    at.truncate_to_microsecond().unix_timestamp_nanos() / 1_000
+}
+
+#[cfg(test)]
+mod tests {
+    use barras_kernel::ExpenseCategory;
+    use time::UtcOffset;
+    use time::macros::datetime;
+
+    use super::*;
+    use crate::domain::account::AccountId;
+    use crate::domain::amount::Amount;
+    use crate::domain::category::CategoryId;
+    use crate::domain::category_choice::DefaultCategory;
+    use crate::domain::note::Note;
+    use crate::domain::transaction_kind::TransactionKind;
+
+    const ACCOUNT: &str = "0193a5b8-7c2e-7d4f-8a1b-3c5d7e9f0a1b";
+    const CATEGORY: &str = "0193a5b8-7c2e-7d4f-8a1b-3c5d7e9f0a1c";
+
+    fn amount(text: &str) -> Amount {
+        Amount::new(text.parse().unwrap()).unwrap()
+    }
+
+    fn lunch() -> TransactionDetails {
+        TransactionDetails {
+            account: AccountId::parse(ACCOUNT).unwrap(),
+            amount: amount("25000.5"),
+            category: CategoryChoice::Default(DefaultCategory::Expense(ExpenseCategory::Dining)),
+            occurred_at: datetime!(2026-01-10 12:30:00.123456 -5),
+            note: Some(Note::parse("Año nuevo").unwrap()),
+        }
+    }
+
+    #[test]
+    fn the_text_of_a_transaction_is_pinned() {
+        assert_eq!(
+            Content::of_transaction(&lunch()).as_str(),
+            "record:11=transaction\n\
+             account:36=0193a5b8-7c2e-7d4f-8a1b-3c5d7e9f0a1b\n\
+             kind:7=expense\n\
+             amount:8=25000.50\n\
+             category:6=dining\n\
+             occurred_at:16=1768066200123456\n\
+             note:10=Año nuevo\n"
+        );
+        let own = TransactionDetails {
+            category: CategoryChoice::Own {
+                id: CategoryId::parse(CATEGORY).unwrap(),
+                kind: TransactionKind::Income,
+            },
+            note: None,
+            ..lunch()
+        };
+        assert_eq!(
+            Content::of_transaction(&own).as_str(),
+            "record:11=transaction\n\
+             account:36=0193a5b8-7c2e-7d4f-8a1b-3c5d7e9f0a1b\n\
+             kind:6=income\n\
+             amount:8=25000.50\n\
+             own_category:36=0193a5b8-7c2e-7d4f-8a1b-3c5d7e9f0a1c\n\
+             occurred_at:16=1768066200123456\n"
+        );
+    }
+
+    #[test]
+    fn the_same_values_written_another_way_are_one_content() {
+        let bogota = lunch();
+        let rewritten = TransactionDetails {
+            amount: amount("25000.50"),
+            occurred_at: datetime!(2026-01-10 17:30:00.123456789 UTC),
+            ..bogota.clone()
+        };
+        assert_eq!(
+            Content::of_transaction(&bogota),
+            Content::of_transaction(&rewritten)
+        );
+    }
+
+    #[test]
+    fn a_change_of_any_field_is_another_content() {
+        let sent = lunch();
+        let changes: [fn(&mut TransactionDetails); 5] = [
+            |details| details.account = AccountId::parse(CATEGORY).unwrap(),
+            |details| details.amount = amount("25000.51"),
+            |details| {
+                let other = DefaultCategory::Expense(ExpenseCategory::Other);
+                details.category = CategoryChoice::Default(other);
+            },
+            |details| details.occurred_at += time::Duration::microseconds(1),
+            |details| details.note = None,
+        ];
+        for change in changes {
+            let mut other = sent.clone();
+            change(&mut other);
+            assert_ne!(
+                Content::of_transaction(&sent),
+                Content::of_transaction(&other)
+            );
+        }
+    }
+
+    // A value that spells the end of its line and the start of another stays one value.
+    #[test]
+    fn no_value_passes_for_two_fields() {
+        let one = Content::of(RecordKind::Account).field("name", "a\ncity:1=b");
+        let two = Content::of(RecordKind::Account)
+            .field("name", "a")
+            .field("city", "b");
+        assert_ne!(one, two);
+    }
+
+    #[test]
+    fn the_ends_of_what_time_holds_are_written_without_a_panic() {
+        for (end, offset) in [
+            (time::PrimitiveDateTime::MAX, -5),
+            (time::PrimitiveDateTime::MIN, 5),
+        ] {
+            let at = end.assume_offset(UtcOffset::from_hms(offset, 0, 0).unwrap());
+            assert_eq!(
+                instant(at),
+                at.unix_timestamp_nanos().div_euclid(1_000),
+                "{at}"
+            );
+        }
+    }
+
+    #[test]
+    fn debug_hides_the_text() {
+        let shown = format!("{:?}", Content::of_transaction(&lunch()));
+        assert_eq!(shown, "Content(Transaction, ******)");
+    }
+}

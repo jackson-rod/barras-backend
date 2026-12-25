@@ -68,7 +68,7 @@ async fn paying_a_card_moves_both_balances_and_leaves_the_month_and_the_capital_
         "accountId": card, "kind": "expense", "amount": "120000",
         "category": { "code": "groceries" }, "occurredAt": "2026-01-05T12:00:00-05:00"
     });
-    app.post(&ana, "/transactions", groceries).await;
+    app.record(&ana, "/transactions", groceries).await;
     let month = app.get(&ana, "/months?month=2026-01").await;
     assert_eq!(month["figures"][0]["expenses"], "120000.00");
     let total = |home: Value| home["figures"][0]["total"].clone();

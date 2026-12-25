@@ -5,6 +5,7 @@ use barras_kernel::{Page, PageLimit, UserId};
 use time::OffsetDateTime;
 
 use crate::domain::account::Account;
+use crate::domain::claim::{Attempt, Made};
 use crate::domain::errors::CapitalError;
 use crate::domain::ledger::Posted;
 use crate::domain::transaction::{
@@ -18,6 +19,9 @@ use crate::domain::transaction::{
 /// changes nothing when anything refuses it (BAR-44 plan R3, R4). Before any of these it holds the
 /// person, whom a deletion of theirs holds first.
 ///
+/// `record` and `delete` claim the transaction's id between the person and everything else, so that
+/// two tries at one id run one after the other (ADR-0056).
+///
 /// Another person's transaction, or none, is `TransactionNotFound`. An account the write names that
 /// is another person's, archived or none is `AccountNotFound`, the one an edit leaves included. An
 /// own category that is another person's, archived, of another kind or none is `CategoryNotFound`;
@@ -25,16 +29,20 @@ use crate::domain::transaction::{
 /// store is `Unavailable`.
 #[async_trait]
 pub trait TransactionStore: Send + Sync {
-    /// Records the transaction under `id`, and answers it with its account. A person at the limit
-    /// of `limits::may_record_transaction` is `TransactionLimitReached`, before anything else is
-    /// looked at; records at once may each pass it, and leave a few over.
+    /// Records the transaction under the id of `attempt`, once, and answers it with its account.
+    ///
+    /// The id is claimed first. One claimed already is `claim::decide`'s: a repeat answers the
+    /// transaction and its account as they are now, archived or not, and changes nothing. For a
+    /// first try, what `judged` refuses is refused; then a person at the limit of
+    /// `limits::may_record_transaction` is `TransactionLimitReached`, before anything else is
+    /// looked at; records at once may each pass it, and leave a few over. A first try refused
+    /// leaves its id free.
     async fn record(
         &self,
         user: UserId,
-        id: TransactionId,
-        details: TransactionDetails,
+        attempt: Attempt<TransactionId, TransactionDetails>,
         at: OffsetDateTime,
-    ) -> Result<TransactionRecorded, CapitalError>;
+    ) -> Result<Made<TransactionRecorded>, CapitalError>;
 
     /// Sets the person's transaction to `details`, and answers it with the accounts it changed.
     async fn edit(
@@ -45,7 +53,9 @@ pub trait TransactionStore: Send + Sync {
         at: OffsetDateTime,
     ) -> Result<TransactionRecorded, CapitalError>;
 
-    /// Deletes the person's transaction for good, and answers the account without it.
+    /// Deletes the person's transaction for good, and answers the account without it. Its id stays
+    /// claimed by a deleted record, with nothing left of what was sent, and the person's claims
+    /// that guard nothing any more (`claim::spent_before`) go.
     async fn delete(
         &self,
         user: UserId,

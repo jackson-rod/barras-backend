@@ -2679,6 +2679,55 @@
         ],
         "type": "object"
       },
+      "NewTransaction": {
+        "additionalProperties": false,
+        "description": "An income or an expense to record, whole, under the id the app gave it.",
+        "properties": {
+          "accountId": {
+            "description": "The account the money came into or went out of.",
+            "format": "uuid",
+            "type": "string"
+          },
+          "amount": {
+            "description": "How much, in the account's currency: above zero, as a decimal string with at most two\nplaces.",
+            "pattern": "^[0-9]{1,18}(\\.[0-9]{1,2})?$",
+            "type": "string"
+          },
+          "category": {
+            "$ref": "#/components/schemas/TransactionCategory"
+          },
+          "id": {
+            "description": "The transaction's id, a UUID version 7 the app makes once and sends on every try.",
+            "format": "uuid",
+            "type": "string"
+          },
+          "kind": {
+            "description": "`income` or `expense`.",
+            "type": "string"
+          },
+          "note": {
+            "description": "What the person writes about it, on one line: 1 to 200 characters once trimmed; `null` or\nleft out for none.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "occurredAt": {
+            "description": "When it happened, in RFC 3339 with its offset, from 1900 to now.",
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "accountId",
+          "kind",
+          "amount",
+          "category",
+          "occurredAt"
+        ],
+        "type": "object"
+      },
       "NewTransfer": {
         "additionalProperties": false,
         "description": "Money to move from one account of the person's to another.",
@@ -13739,19 +13788,29 @@
         "x-plan-feature": "none"
       },
       "post": {
-        "description": "The balance changes whatever the date, and an expense may take it below zero. A transaction\nsent twice is recorded twice: when no answer came, or a 503 did, read the list before sending it\nagain. A person keeps at most 100,000 transactions.",
+        "description": "The balance changes whatever the date, and an expense may take it below zero. A transaction\nsent again under its `id` is recorded once: when no answer came, or a 503 did, send the same\nbody again. A person keeps at most 100,000 transactions.",
         "operationId": "record_transaction",
         "requestBody": {
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/TransactionDetails"
+                "$ref": "#/components/schemas/NewTransaction"
               }
             }
           },
           "required": true
         },
         "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuccessEnvelope_TransactionRecorded"
+                }
+              }
+            },
+            "description": "An earlier try had recorded it: the transaction and its account as they are now, and nothing changed"
+          },
           "201": {
             "content": {
               "application/json": {
@@ -13800,7 +13859,7 @@
                 }
               }
             },
-            "description": "`BALANCE_OUT_OF_RANGE`: the account's balance would be larger than its figure can say; `TRANSACTION_LIMIT_REACHED`: the person keeps 100,000 transactions already"
+            "description": "`BALANCE_OUT_OF_RANGE`: the account's balance would be larger than its figure can say; `TRANSACTION_LIMIT_REACHED`: the person keeps 100,000 transactions already; `RECORD_ID_TAKEN`: the `id` is of another record; `RECORD_DELETED`: the person deleted the transaction of that `id`"
           },
           "422": {
             "content": {
@@ -13810,7 +13869,7 @@
                 }
               }
             },
-            "description": "`VALIDATION_FAILED`: a field is missing or breaks its rule; `TRANSACTION_DATE_NOT_VALID`: the date is in the future or before 1900"
+            "description": "`VALIDATION_FAILED`: a field is missing or breaks its rule, or a new `id` was made over 90 days ago or over a day ahead; `TRANSACTION_DATE_NOT_VALID`: the date is in the future or before 1900"
           },
           "503": {
             "content": {
@@ -13833,6 +13892,8 @@
           "CAPITAL_UNAVAILABLE",
           "CATEGORY_NOT_FOUND",
           "PERMISSION_DENIED",
+          "RECORD_DELETED",
+          "RECORD_ID_TAKEN",
           "TOKEN_EXPIRED",
           "TRANSACTION_DATE_NOT_VALID",
           "TRANSACTION_LIMIT_REACHED",

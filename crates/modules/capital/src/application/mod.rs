@@ -60,7 +60,9 @@ pub use update_investment::{UpdateInvestment, UpdateInvestmentInput};
 pub(crate) mod tests {
     use std::fmt::Debug;
 
-    use barras_kernel::{AppError, Currency, Institution, InstrumentId, PageLimit, UserId};
+    use barras_kernel::{
+        AppError, Clock, Currency, Institution, InstrumentId, PageLimit, UserId, uuid_at,
+    };
     use rust_decimal::Decimal;
     use time::{Duration, OffsetDateTime};
 
@@ -193,14 +195,25 @@ pub(crate) mod tests {
         }
     }
 
+    /// The transaction as an app sends it for the first time, under an id made at the fakes' time.
+    pub(crate) fn sending(
+        fakes: &Fakes,
+        user: UserId,
+        details: TransactionDetails,
+    ) -> RecordTransactionInput {
+        let id = TransactionId::from_uuid(uuid_at(fakes.clock.now()));
+        RecordTransactionInput { user, id, details }
+    }
+
     /// Records the transaction as its person would, at the fakes' time.
     pub(crate) async fn spend(
         fakes: &Fakes,
         user: UserId,
         details: TransactionDetails,
     ) -> TransactionRecorded {
-        let input = RecordTransactionInput { user, details };
-        fakes.record_transaction().execute(input).await.unwrap()
+        let input = sending(fakes, user, details);
+        let made = fakes.record_transaction().execute(input).await;
+        made.unwrap().into_record()
     }
 
     /// The first page of every transaction of the person's.

@@ -90,9 +90,9 @@ mod tests {
     use barras_capital::domain::exchange_rate::{ExchangeRate, PesosPerUnit};
     use barras_capital::domain::income_category::IncomeCategory;
     use barras_capital::domain::name::Name;
-    use barras_capital::domain::transaction::TransactionDetails;
+    use barras_capital::domain::transaction::{TransactionDetails, TransactionId};
     use barras_capital::testing::Fakes;
-    use barras_kernel::{AppError as _, Currency, ExpenseCategory, Figure, Money};
+    use barras_kernel::{AppError as _, Currency, ExpenseCategory, Figure, Money, uuid_at};
     use time::macros::{date, datetime};
 
     use super::*;
@@ -151,7 +151,8 @@ mod tests {
                 occurred_at,
                 note: None,
             };
-            let input = RecordTransactionInput { user, details };
+            let id = TransactionId::from_uuid(uuid_at(now));
+            let input = RecordTransactionInput { user, id, details };
             fakes.record_transaction().execute(input).await.unwrap();
         }
 

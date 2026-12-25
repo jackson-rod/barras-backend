@@ -21,7 +21,9 @@ use barras_capital::domain::account::AccountId;
 use barras_capital::domain::balance::Balance;
 use barras_capital::domain::limits::ACCOUNT_LIMIT;
 use barras_capital::testing::Fakes;
-use barras_kernel::{Clock, Entitlements, FixedTokens, Plan, Principal, Role, SessionId, UserId};
+use barras_kernel::{
+    Clock, Entitlements, FixedTokens, Plan, Principal, Role, SessionId, UserId, uuid_at,
+};
 use serde_json::{Value, json};
 use time::macros::datetime;
 use time::{Duration, OffsetDateTime};
@@ -123,6 +125,11 @@ impl Fixture {
             .await
     }
 
+    /// Sends `body` as an app does the first time: under a new id, unless it holds one.
+    async fn send_new(&self, path: &str, body: Value) -> TestResponse {
+        self.send("POST", path, Some(identified(body))).await
+    }
+
     async fn list(&self) -> TestResponse {
         self.send("GET", "/api/v1/accounts", None).await
     }
@@ -205,6 +212,18 @@ fn bank() -> Value {
 
 fn cash() -> Value {
     json!({ "name": "Billetera", "kind": "cash", "institution": null, "currency": "USD", "balance": "0" })
+}
+
+/// A new id as the app makes it, by the fixture's clock.
+fn new_id() -> String {
+    uuid_at(NOW).to_string()
+}
+
+/// `body` with a new id, unless it holds one.
+fn identified(mut body: Value) -> Value {
+    let fields = body.as_object_mut().unwrap();
+    fields.entry("id").or_insert_with(|| json!(new_id()));
+    body
 }
 
 /// `body` with `field` set to `value`.

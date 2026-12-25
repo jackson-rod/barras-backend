@@ -10,7 +10,10 @@ use barras_kernel::Permission;
 use utoipa_axum::routes;
 
 use super::Shared;
-use super::dto::{Account, TransactionDetails, TransactionPage, TransactionRecorded, Transactions};
+use super::dto::{
+    Account, NewTransaction, TransactionDetails, TransactionPage, TransactionRecorded, Transactions,
+};
+use super::made;
 use crate::auth::SignedIn as Bearer;
 use crate::envelope::{ApiResult, ApiSuccess, ErrorEnvelope, SuccessEnvelope};
 use crate::error::ApiError;
@@ -45,6 +48,8 @@ pub(super) fn transaction_routes() -> ApiRouter<Shared> {
             &[
                 ApiError::VALIDATION_FAILED,
                 E::TRANSACTION_DATE_NOT_VALID,
+                E::RECORD_ID_TAKEN,
+                E::RECORD_DELETED,
                 E::TRANSACTION_LIMIT_REACHED,
                 E::ACCOUNT_NOT_FOUND,
                 E::CATEGORY_NOT_FOUND,
@@ -153,14 +158,20 @@ async fn list_transactions(
 /// Records an income or an expense, and changes its account's balance by it.
 ///
 /// The balance changes whatever the date, and an expense may take it below zero. A transaction
-/// sent twice is recorded twice: when no answer came, or a 503 did, read the list before sending it
-/// again. A person keeps at most 100,000 transactions.
+/// sent again under its `id` is recorded once: when no answer came, or a 503 did, send the same
+/// body again. A person keeps at most 100,000 transactions.
 #[utoipa::path(
     post,
     path = "/transactions",
     tag = "capital",
-    request_body = TransactionDetails,
+    request_body = NewTransaction,
     responses(
+        (
+            status = 200,
+            description = "An earlier try had recorded it: the transaction and its account as they \
+                           are now, and nothing changed",
+            body = SuccessEnvelope<TransactionRecorded>,
+        ),
         (
             status = 201,
             description = "The transaction recorded, and its account",
@@ -177,12 +188,15 @@ async fn list_transactions(
             status = 409,
             description = "`BALANCE_OUT_OF_RANGE`: the account's balance would be larger than its \
                            figure can say; `TRANSACTION_LIMIT_REACHED`: the person keeps 100,000 \
-                           transactions already",
+                           transactions already; `RECORD_ID_TAKEN`: the `id` is of another \
+                           record; `RECORD_DELETED`: the person deleted the transaction of that \
+                           `id`",
             body = ErrorEnvelope,
         ),
         (
             status = 422,
-            description = "`VALIDATION_FAILED`: a field is missing or breaks its rule; \
+            description = "`VALIDATION_FAILED`: a field is missing or breaks its rule, or a new \
+                           `id` was made over 90 days ago or over a day ahead; \
                            `TRANSACTION_DATE_NOT_VALID`: the date is in the future or before 1900",
             body = ErrorEnvelope,
         ),
@@ -196,11 +210,11 @@ async fn list_transactions(
 async fn record_transaction(
     State(use_cases): State<Shared>,
     Bearer(principal): Bearer,
-    ValidatedJson(body): ValidatedJson<TransactionDetails>,
+    ValidatedJson(body): ValidatedJson<NewTransaction>,
 ) -> ApiResult<TransactionRecorded> {
-    let input = body.into_record(principal.user_id)?;
-    let recorded = use_cases.transactions.record.execute(input).await?;
-    Ok(ApiSuccess::created("Transaction recorded", recorded.into()))
+    let input = body.into_input(principal.user_id)?;
+    let recorded = use_cases.transactions.record.execute(input).await;
+    made::answer(recorded, "Transaction recorded")
 }
 
 /// Changes an income or an expense: every part of it, its kind and its account included.

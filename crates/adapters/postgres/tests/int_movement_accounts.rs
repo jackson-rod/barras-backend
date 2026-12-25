@@ -22,6 +22,7 @@ use barras_capital::domain::name::Name;
 use barras_capital::domain::quantity::{Quantity, UnitPrice};
 use barras_capital::domain::transaction::{TransactionDetails, TransactionId};
 use barras_capital::ports::{InvestmentStore, Recorded, TransactionStore, Unrecorded};
+use barras_capital::testing::transaction_attempt;
 use barras_kernel::{Currency, ExpenseCategory, Institution, PageLimit, UserId};
 use rust_decimal::Decimal;
 use tokio::task::JoinHandle;
@@ -275,7 +276,9 @@ async fn a_deletion_beside_an_expense_of_its_account_keeps_both() {
     };
     let expense = tokio::spawn(async move {
         let id = TransactionId::generate();
-        transactions.record(user, id, details, at(2)).await
+        transactions
+            .record(user, transaction_attempt(id, details), at(2))
+            .await
     });
     stored.ledger.waiting_for_a_lock(1).await;
     let deletion = stored.deleting(user, id, bought);

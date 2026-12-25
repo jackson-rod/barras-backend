@@ -45,7 +45,7 @@ fn expense(account: &str, category: &Value, amount: &str, at: &str) -> Value {
 
 /// Records an expense: its id.
 async fn spend(app: &App, token: &str, expense: Value) -> String {
-    let recorded = app.post(token, "/transactions", expense).await;
+    let recorded = app.record(token, "/transactions", expense).await;
     let id = recorded["transaction"]["id"].as_str();
     id.unwrap().to_owned()
 }
@@ -195,7 +195,7 @@ async fn a_salary_of_a_day_without_a_rate_leaves_a_budget_in_dollars_its_progres
         "category": code("salary"),
         "occurredAt": "2026-01-01T12:00:00-05:00"
     });
-    app.post(&ana, "/transactions", salary).await;
+    app.record(&ana, "/transactions", salary).await;
     spend(&app, &ana, expense(&dollars, &code("dining"), "3", TODAY)).await;
 
     let total = budget(&Value::Null, "month", "10", "USD");

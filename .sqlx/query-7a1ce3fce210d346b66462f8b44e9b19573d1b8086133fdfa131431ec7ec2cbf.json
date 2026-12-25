@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO barras.record_claims AS c (id, user_id, kind, deleted_at) VALUES ($1, $2, $3, $4) ON CONFLICT (id) DO UPDATE SET digest = NULL, deleted_at = EXCLUDED.deleted_at WHERE c.user_id = EXCLUDED.user_id AND c.kind = EXCLUDED.kind",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Text",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "7a1ce3fce210d346b66462f8b44e9b19573d1b8086133fdfa131431ec7ec2cbf"
+}

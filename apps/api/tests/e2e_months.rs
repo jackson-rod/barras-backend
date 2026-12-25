@@ -41,7 +41,7 @@ async fn record(
         "category": category,
         "occurredAt": at
     });
-    app.post(token, "/transactions", body).await;
+    app.record(token, "/transactions", body).await;
 }
 
 #[tokio::test]

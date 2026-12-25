@@ -331,9 +331,7 @@ async fn the_latest_activity_tells_a_transaction_from_a_movement_and_never_its_n
         "category": { "code": "groceries" }, "occurredAt": "2026-11-20T12:00:00-05:00",
         "note": "Regalo de cumple"
     });
-    let recorded = fixture
-        .send("POST", "/api/v1/transactions", Some(expense))
-        .await;
+    let recorded = fixture.send_new("/api/v1/transactions", expense).await;
     assert_eq!(recorded.status, 201, "{}", recorded.json());
 
     let data = dashboard(&fixture).await;

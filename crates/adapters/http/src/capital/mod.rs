@@ -4,6 +4,7 @@
 //! move between their accounts (BAR-114 plan).
 
 mod dto;
+mod made;
 mod routes;
 mod transaction_routes;
 mod transfer_routes;

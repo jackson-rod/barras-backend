@@ -8,11 +8,15 @@ use async_trait::async_trait;
 use barras_kernel::{BOGOTA, Month, Page, PageLimit, TimeZone, UserId, bogota_date};
 use time::{Date, OffsetDateTime, UtcOffset};
 
-use super::{AccountRow, FakeAccountStore, FakeCategoryStore, Outage, active_of, keep, lock};
+use super::{
+    AccountRow, FakeAccountStore, FakeCategoryStore, Outage, account_as_it_is, active_of, keep,
+    lock,
+};
 use crate::domain::account::{Account, AccountId};
 use crate::domain::activity::{ACTIVITY_LIMIT, TransactionActivity};
 use crate::domain::cash_flow::{CategorySum, DaysInZone};
 use crate::domain::category_choice::{CategoryChoice, CategoryFilter};
+use crate::domain::claim::{Attempt, ClaimId, Made, RecordKind};
 use crate::domain::errors::CapitalError;
 use crate::domain::figure::Figure;
 use crate::domain::ledger::{self, LedgerWrite, Posted};
@@ -30,6 +34,10 @@ pub struct FakeTransactionStore {
     categories: Arc<FakeCategoryStore>,
     rows: Mutex<Vec<(UserId, Transaction)>>,
     pub outage: Outage,
+}
+
+fn claim_of(id: TransactionId) -> ClaimId {
+    ClaimId::from_uuid(id.as_uuid())
 }
 
 /// Where the person's transaction stands among the rows.
@@ -99,6 +107,25 @@ impl FakeTransactionStore {
                 })
             })
             .collect()
+    }
+
+    /// The person's transaction and its account as they are now, archived or not.
+    fn as_it_is(
+        &self,
+        rows: &[(UserId, Transaction)],
+        user: UserId,
+        id: TransactionId,
+    ) -> Result<TransactionRecorded, CapitalError> {
+        let transaction = rows[position(rows, user, id)?].1.clone();
+        let accounts = lock(&self.accounts.rows);
+        let row = account_as_it_is(&accounts, user, transaction.details.account)?;
+        Ok(TransactionRecorded {
+            transaction,
+            accounts: Posted {
+                account: row.account.clone(),
+                left: None,
+            },
+        })
     }
 
     /// Refuses an own category a transaction may not take.
@@ -205,12 +232,17 @@ impl TransactionStore for FakeTransactionStore {
     async fn record(
         &self,
         user: UserId,
-        id: TransactionId,
-        details: TransactionDetails,
+        attempt: Attempt<TransactionId, TransactionDetails>,
         at: OffsetDateTime,
-    ) -> Result<TransactionRecorded, CapitalError> {
+    ) -> Result<Made<TransactionRecorded>, CapitalError> {
         self.outage.check()?;
         let mut rows = lock(&self.rows);
+        let id = attempt.id;
+        let claims = &self.accounts.claims;
+        if claims.is_repeat(user, claim_of(id), &attempt.sent)? {
+            return self.as_it_is(&rows, user, id).map(Made::Repeat);
+        }
+        let details = attempt.judged?;
         limits::may_record_transaction(rows.iter().filter(|(owner, _)| *owner == user).count())?;
         let mut accounts = lock(&self.accounts.rows);
         let posted = decide(&accounts, user, LedgerWrite::Record(&details), at);
@@ -226,10 +258,11 @@ impl TransactionStore for FakeTransactionStore {
             currency: posted.account.currency,
         };
         rows.push((user, transaction.clone()));
-        Ok(TransactionRecorded {
+        claims.keep(user, claim_of(id), attempt.sent);
+        Ok(Made::First(TransactionRecorded {
             transaction,
             accounts: posted,
-        })
+        }))
     }
 
     async fn edit(
@@ -281,6 +314,8 @@ impl TransactionStore for FakeTransactionStore {
         let posted = decide(&accounts, user, write, at)?;
         keep(&mut accounts, changed(&posted));
         rows.remove(index);
+        let claims = &self.accounts.claims;
+        claims.delete(user, RecordKind::Transaction, claim_of(id), at);
         Ok(posted.account)
     }
 

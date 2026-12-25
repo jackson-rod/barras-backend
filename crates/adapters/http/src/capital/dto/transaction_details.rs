@@ -1,5 +1,5 @@
-//! `TransactionDetails`: the body of `POST /api/v1/transactions` and of `PUT
-//! /api/v1/transactions/{id}`, which sets every part of one.
+//! `TransactionDetails`: the body of `PUT /api/v1/transactions/{id}`, which sets every part of one,
+//! and `NewTransaction`: that of `POST /api/v1/transactions`, the same under the id the app gives.
 
 use barras_capital::application::{EditTransactionInput, RecordTransactionInput};
 use barras_capital::domain::account::AccountId;
@@ -13,7 +13,7 @@ use garde::Validate;
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
-use super::{amount, instant, required};
+use super::{amount, instant, record_id, required};
 use crate::error::ApiError;
 use crate::extract::{IS_NOT_ACCEPTED, IS_NOT_VALID};
 use crate::refusals::Refusals;
@@ -38,6 +38,46 @@ pub(crate) struct TransactionCategory {
 pub(crate) struct TransactionDetails {
     /// The account the money came into or went out of.
     // Each required field is read as an `Option`, for the reason `NewMovement` gives.
+    #[garde(skip)]
+    #[schema(required = true, nullable = false, format = "uuid")]
+    account_id: Option<String>,
+    /// `income` or `expense`.
+    #[garde(skip)]
+    #[schema(required = true, nullable = false)]
+    kind: Option<String>,
+    /// How much, in the account's currency: above zero, as a decimal string with at most two
+    /// places.
+    #[garde(skip)]
+    #[schema(
+        required = true,
+        nullable = false,
+        pattern = r"^[0-9]{1,18}(\.[0-9]{1,2})?$"
+    )]
+    amount: Option<String>,
+    #[garde(skip)]
+    #[schema(required = true, nullable = false)]
+    category: Option<TransactionCategory>,
+    /// When it happened, in RFC 3339 with its offset, from 1900 to now.
+    #[garde(skip)]
+    #[schema(required = true, nullable = false, format = DateTime)]
+    occurred_at: Option<String>,
+    /// What the person writes about it, on one line: 1 to 200 characters once trimmed; `null` or
+    /// left out for none.
+    #[garde(skip)]
+    note: Option<String>,
+}
+
+/// An income or an expense to record, whole, under the id the app gave it.
+// The fields of `TransactionDetails` again: serde refuses an unknown field of a flattened struct by
+// no rule. No `Debug`, for the reason `TransactionDetails` gives.
+#[derive(Deserialize, Validate, ToSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct NewTransaction {
+    /// The transaction's id, a UUID version 7 the app makes once and sends on every try.
+    #[garde(skip)]
+    #[schema(required = true, nullable = false, format = "uuid")]
+    id: Option<String>,
+    /// The account the money came into or went out of.
     #[garde(skip)]
     #[schema(required = true, nullable = false, format = "uuid")]
     account_id: Option<String>,
@@ -106,23 +146,22 @@ impl TransactionCategory {
 }
 
 impl TransactionDetails {
-    fn read(self) -> Result<transaction::TransactionDetails, ApiError> {
-        let mut refusals = Refusals::default();
+    fn read(self, refusals: &mut Refusals) -> Option<transaction::TransactionDetails> {
         let account = self.account_id.as_deref();
-        let account = required(&mut refusals, "accountId", account, |refusals, key, id| {
+        let account = required(refusals, "accountId", account, |refusals, key, id| {
             refusals.read(key, AccountId::parse(id), IS_NOT_VALID)
         });
         let kind = self.kind.as_deref();
-        let kind = required(&mut refusals, "kind", kind, Refusals::code);
-        let amount = required(&mut refusals, "amount", self.amount.as_deref(), amount);
+        let kind = required(refusals, "kind", kind, Refusals::code);
+        let amount = required(refusals, "amount", self.amount.as_deref(), amount);
         let category = refusals.require("category", self.category);
-        let category = category.and_then(|category| category.choice(&mut refusals, kind));
+        let category = category.and_then(|category| category.choice(refusals, kind));
         let occurred_at = self.occurred_at.as_deref();
-        let occurred_at = required(&mut refusals, "occurredAt", occurred_at, instant);
+        let occurred_at = required(refusals, "occurredAt", occurred_at, instant);
         let note = refusals.optional(self.note, |refusals, note| {
             refusals.read("note", Note::parse(note), IS_NOT_VALID)
         });
-        let details = account
+        account
             .zip(amount)
             .zip(category)
             .zip(occurred_at)
@@ -135,13 +174,7 @@ impl TransactionDetails {
                     occurred_at,
                     note,
                 }
-            });
-        refusals.finish(details)
-    }
-
-    pub(crate) fn into_record(self, user: UserId) -> Result<RecordTransactionInput, ApiError> {
-        let details = self.read()?;
-        Ok(RecordTransactionInput { user, details })
+            })
     }
 
     pub(crate) fn into_edit(
@@ -149,7 +182,31 @@ impl TransactionDetails {
         user: UserId,
         id: TransactionId,
     ) -> Result<EditTransactionInput, ApiError> {
-        let details = self.read()?;
+        let mut refusals = Refusals::default();
+        let details = self.read(&mut refusals);
+        let details = refusals.finish(details)?;
         Ok(EditTransactionInput { user, id, details })
+    }
+}
+
+impl NewTransaction {
+    pub(crate) fn into_input(self, user: UserId) -> Result<RecordTransactionInput, ApiError> {
+        let mut refusals = Refusals::default();
+        let id = required(&mut refusals, "id", self.id.as_deref(), record_id);
+        let details = TransactionDetails {
+            account_id: self.account_id,
+            kind: self.kind,
+            amount: self.amount,
+            category: self.category,
+            occurred_at: self.occurred_at,
+            note: self.note,
+        };
+        let details = details.read(&mut refusals);
+        let (id, details) = refusals.finish(id.zip(details))?;
+        Ok(RecordTransactionInput {
+            user,
+            id: TransactionId::from_uuid(id.as_uuid()),
+            details,
+        })
     }
 }

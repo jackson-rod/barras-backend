@@ -23,6 +23,7 @@ use barras_capital::domain::transfer::{
     NewTransfer, Transfer, TransferAccounts, TransferId, TransferKey, TransferSides, Transferred,
 };
 use barras_capital::ports::{AccountStore, TransactionStore, TransferStore};
+use barras_capital::testing::transaction_attempt;
 use barras_kernel::{Currency, ExpenseCategory, PageLimit, UserId};
 use barras_testkit::closed_port;
 use rust_decimal::Decimal;
@@ -179,7 +180,9 @@ async fn a_transfer_beside_an_expense_of_its_account_keeps_both() {
     let transactions = CapitalTransactionRepository::new(&stored.ledger.pools);
     let spent = tokio::spawn(async move {
         let id = TransactionId::generate();
-        transactions.record(user, id, expense, at(2)).await
+        transactions
+            .record(user, transaction_attempt(id, expense), at(2))
+            .await
     });
     stored.ledger.waiting_for_a_lock(2).await;
     held.release().await;

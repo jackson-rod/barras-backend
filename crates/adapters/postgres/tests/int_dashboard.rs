@@ -35,6 +35,7 @@ use barras_capital::domain::transfer::{NewTransfer, TransferAccounts, TransferId
 use barras_capital::ports::{
     AccountStore, CategoryStore, DashboardStore, InvestmentStore, TransactionStore, TransferStore,
 };
+use barras_capital::testing::transaction_attempt;
 use barras_kernel::fixed_code::FixedCode;
 use barras_kernel::{AppError, Currency, ExpenseCategory, Institution, UserId};
 use barras_testkit::{PostgresContainer, closed_port, dropped_at_wait};
@@ -153,7 +154,9 @@ impl Stored {
             occurred_at: at,
             note: None,
         };
-        let recorded = self.transactions.record(user, id, details, noon(TODAY));
+        let recorded =
+            self.transactions
+                .record(user, transaction_attempt(id, details), noon(TODAY));
         recorded.await.unwrap();
         TransactionActivity {
             id,

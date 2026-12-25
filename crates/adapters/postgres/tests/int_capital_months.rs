@@ -21,6 +21,7 @@ use barras_capital::domain::name::Name;
 use barras_capital::domain::transaction::{TransactionDetails, TransactionId};
 use barras_capital::domain::transaction_kind::TransactionKind::{self, Expense, Income};
 use barras_capital::ports::{AccountStore, CashFlowStore, CategoryStore, TransactionStore};
+use barras_capital::testing::transaction_attempt;
 use barras_kernel::{AppError, Currency, Month, TimeZone, UserId};
 use barras_testkit::{PostgresContainer, closed_port};
 use rust_decimal::Decimal;
@@ -92,7 +93,7 @@ impl Stored {
         };
         let id = TransactionId::generate();
         self.transactions
-            .record(user, id, details, WRITTEN)
+            .record(user, transaction_attempt(id, details), WRITTEN)
             .await
             .unwrap();
     }

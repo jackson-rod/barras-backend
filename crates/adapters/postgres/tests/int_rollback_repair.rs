@@ -23,6 +23,7 @@ use barras_capital::domain::quantity::{Quantity, UnitPrice};
 use barras_capital::domain::transaction::{TransactionDetails, TransactionId};
 use barras_capital::domain::transfer::{NewTransfer, TransferAccounts, TransferId};
 use barras_capital::ports::{AccountStore, InvestmentStore, TransactionStore, TransferStore};
+use barras_capital::testing::transaction_attempt;
 use barras_kernel::{Currency, ExpenseCategory, Institution, UserId};
 use barras_testkit::repository_file;
 
@@ -60,7 +61,9 @@ impl Person {
         };
         let transactions = CapitalTransactionRepository::new(&self.ledger.pools);
         let id = TransactionId::generate();
-        let recorded = transactions.record(self.user, id, details, at(1)).await;
+        let recorded = transactions
+            .record(self.user, transaction_attempt(id, details), at(1))
+            .await;
         recorded.unwrap();
     }
 

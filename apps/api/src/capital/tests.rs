@@ -137,6 +137,7 @@ async fn every_offline_use_case_of_transactions_answers_unavailable_and_so_do_th
     assert_unavailable(use_cases.list.execute(list).await);
     let record = RecordTransactionInput {
         user,
+        id: TransactionId::generate(),
         details: details.clone(),
     };
     assert_unavailable(use_cases.record.execute(record).await);

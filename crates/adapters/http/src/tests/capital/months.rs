@@ -40,9 +40,7 @@ async fn a_month_answers_its_figures_in_each_currency_and_whom_the_rates_are_owe
             "category": { "code": "groceries" },
             "occurredAt": at
         });
-        let recorded = fixture
-            .send("POST", "/api/v1/transactions", Some(body))
-            .await;
+        let recorded = fixture.send_new("/api/v1/transactions", body).await;
         assert_eq!(recorded.status, 201, "{}", recorded.json());
     }
 

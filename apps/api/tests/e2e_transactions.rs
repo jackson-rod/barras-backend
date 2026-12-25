@@ -43,7 +43,7 @@ impl App {
 
     /// Records `body`: the id of the transaction.
     async fn recorded(&self, token: &str, body: Value) -> String {
-        let recorded = self.post(token, "/transactions", body).await;
+        let recorded = self.record(token, "/transactions", body).await;
         id_of(&recorded["transaction"])
     }
 
@@ -106,7 +106,7 @@ async fn a_person_records_edits_moves_and_deletes_and_each_answer_holds_the_bala
     let dollars = app.cash(&ana, "USD", "10").await;
 
     let sent = with(lunch(&pesos), "note", json!("  Almuerzo con Bea "));
-    let recorded = app.post(&ana, "/transactions", sent).await;
+    let recorded = app.record(&ana, "/transactions", sent).await;
     let id = id_of(&recorded["transaction"]);
     let mut transaction = json!({
         "id": id,
@@ -277,7 +277,11 @@ async fn what_is_another_person_s_answers_as_what_does_not_exist_by_path_filter_
             "ACCOUNT_NOT_FOUND",
             vec![
                 ("GET", "/transactions?account={id}".to_owned(), None),
-                ("POST", "/transactions".to_owned(), Some(lunch("{id}"))),
+                (
+                    "POST",
+                    "/transactions".to_owned(),
+                    Some(app.identified(lunch("{id}"))),
+                ),
                 (
                     "PUT",
                     format!("/transactions/{my_own}"),
@@ -293,7 +297,7 @@ async fn what_is_another_person_s_answers_as_what_does_not_exist_by_path_filter_
                 (
                     "POST",
                     "/transactions".to_owned(),
-                    Some(with(lunch(&mine), "category", json!({ "id": "{id}" }))),
+                    Some(app.identified(with(lunch(&mine), "category", json!({ "id": "{id}" })))),
                 ),
                 (
                     "PUT",
@@ -334,7 +338,14 @@ async fn every_field_that_breaks_its_rule_is_named_and_nothing_is_recorded() {
         .await;
     assert_error(&empty, 422, "VALIDATION_FAILED");
     let named = fields(&empty.json());
-    let required = ["accountId", "amount", "category", "kind", "occurredAt"];
+    let required = [
+        "accountId",
+        "amount",
+        "category",
+        "id",
+        "kind",
+        "occurredAt",
+    ];
     assert_eq!(named, required);
 
     let both = json!({ "code": "dining", "id": NO_ONE_S });
@@ -355,20 +366,27 @@ async fn every_field_that_breaks_its_rule_is_named_and_nothing_is_recorded() {
         ("note", json!("ñ".repeat(201)), "note"),
     ] {
         let body = with(lunch(&account), field, value.clone());
-        let refused = app.send("POST", "/transactions", &ana, Some(body)).await;
+        let refused = app
+            .send("POST", "/transactions", &ana, Some(app.identified(body)))
+            .await;
         assert_error(&refused, 422, "VALIDATION_FAILED");
         assert_eq!(fields(&refused.json()), [key], "{field} {value}");
     }
     let unknown = json!({ "accountId": account, "kind": "x", "category": { "code": "Mascotas" } });
     let refused = app.send("POST", "/transactions", &ana, Some(unknown)).await;
     let named = fields(&refused.json());
-    assert_eq!(named, ["amount", "category.code", "kind", "occurredAt"]);
+    assert_eq!(
+        named,
+        ["amount", "category.code", "id", "kind", "occurredAt"]
+    );
 
     let ahead = app.now + Duration::minutes(6);
     let ahead = ahead.format(&Rfc3339).unwrap();
     for occurred_at in [ahead.as_str(), "1899-12-31T23:59:59-05:00"] {
         let body = with(lunch(&account), "occurredAt", json!(occurred_at));
-        let refused = app.send("POST", "/transactions", &ana, Some(body)).await;
+        let refused = app
+            .send("POST", "/transactions", &ana, Some(app.identified(body)))
+            .await;
         assert_error(&refused, 422, "TRANSACTION_DATE_NOT_VALID");
     }
 
@@ -390,7 +408,9 @@ async fn every_field_that_breaks_its_rule_is_named_and_nothing_is_recorded() {
 
     let most = with(lunch(&account), "amount", json!("999999999999999999.99"));
     app.recorded(&ana, most.clone()).await;
-    let refused = app.send("POST", "/transactions", &ana, Some(most)).await;
+    let refused = app
+        .send("POST", "/transactions", &ana, Some(app.identified(most)))
+        .await;
     assert_error(&refused, 409, "BALANCE_OUT_OF_RANGE");
     assert_eq!(app.balances(&ana).await, ["-999999999999999999.99"]);
 }
@@ -451,6 +471,20 @@ async fn no_note_nor_amount_is_in_any_log_whatever_becomes_of_the_request() {
     let edited = app.send("PUT", &path, &ana, Some(noted.clone())).await;
     assert_eq!(edited.status, 200);
     app.get(&ana, "/transactions").await;
+    // A repeat, the same id with other words, and the id of a transaction deleted.
+    let repeated = with(noted.clone(), "id", json!(id));
+    let other = with(repeated.clone(), "note", json!(format!("{NOTE} 2")));
+    for (body, status) in [(&repeated, 200), (&other, 409)] {
+        let answer = app
+            .send("POST", "/transactions", &ana, Some(body.clone()))
+            .await;
+        assert_eq!(answer.status, status, "{}", answer.json());
+    }
+    assert_eq!(app.send("DELETE", &path, &ana, None).await.status, 200);
+    let deleted = app
+        .send("POST", "/transactions", &ana, Some(repeated))
+        .await;
+    assert_error(&deleted, 409, "RECORD_DELETED");
     let long = format!("{NOTE}{}", "ñ".repeat(200));
     for (field, value) in [
         ("note", json!(long)),
@@ -458,7 +492,9 @@ async fn no_note_nor_amount_is_in_any_log_whatever_becomes_of_the_request() {
         ("occurredAt", json!("2028-01-01T00:00:00Z")),
     ] {
         let refused = with(noted.clone(), field, value);
-        let refused = app.send("POST", "/transactions", &ana, Some(refused)).await;
+        let refused = app
+            .send("POST", "/transactions", &ana, Some(app.identified(refused)))
+            .await;
         assert!(refused.status >= 400, "{}", refused.status);
     }
     // A refused write rolls back in a task of this thread, which psql blocks: until it has, its lock
@@ -469,7 +505,9 @@ async fn no_note_nor_amount_is_in_any_log_whatever_becomes_of_the_request() {
     }
     app.postgres
         .psql("ALTER TABLE barras.transactions RENAME TO hidden");
-    let failed = app.send("POST", "/transactions", &ana, Some(noted)).await;
+    let failed = app
+        .send("POST", "/transactions", &ana, Some(app.identified(noted)))
+        .await;
     assert_error(&failed, 503, "CAPITAL_UNAVAILABLE");
     drop(logging);
 

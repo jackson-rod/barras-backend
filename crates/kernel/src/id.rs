@@ -85,6 +85,18 @@ pub fn parse_canonical(text: &str) -> Result<Uuid, KernelError> {
         .ok_or(KernelError::InvalidId)
 }
 
+/// A new id as a device whose clock says `at` makes one, for a test whose clock stands still: the
+/// time a UUID version 7 carries is the machine's otherwise. No instant before 1970 has one.
+#[cfg(any(test, feature = "testing"))]
+pub fn uuid_at(at: time::OffsetDateTime) -> Uuid {
+    let seconds = u64::try_from(at.unix_timestamp()).unwrap_or_default();
+    Uuid::new_v7(uuid::Timestamp::from_unix(
+        uuid::NoContext,
+        seconds,
+        at.nanosecond(),
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -102,6 +114,15 @@ mod tests {
         let id = UserId::generate();
         assert_eq!(id.as_uuid().get_version_num(), 7);
         assert_ne!(id, UserId::generate());
+    }
+
+    #[test]
+    fn an_id_made_at_an_instant_carries_it_and_is_like_no_other() {
+        let at = time::macros::datetime!(2026-01-15 17:00:00.25 UTC);
+        let id = uuid_at(at);
+        assert_eq!(id.get_version_num(), 7);
+        assert_eq!(id.as_u128() >> 80, 1_768_496_400_250);
+        assert_ne!(id, uuid_at(at));
     }
 
     #[test]

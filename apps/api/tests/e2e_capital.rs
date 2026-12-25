@@ -19,7 +19,7 @@ use barras_testkit::PostgresContainer;
 use serde_json::{Value, json};
 use time::{Duration, OffsetDateTime};
 
-use support::{ANA, App, BEA, assert_error, signed_in};
+use support::{ANA, App, BEA, assert_error, identified, signed_in};
 
 /// The most active accounts a person holds (BAR-22 spec §3.4).
 const ACCOUNT_LIMIT: usize = 50;
@@ -785,6 +785,7 @@ fn offline_app() -> TestClient {
 async fn every_route_answers_capital_unavailable_on_the_offline_app() {
     let client = offline_app();
     let id = UserId::generate().to_string();
+    let now = OffsetDateTime::now_utc();
 
     for (method, path, body) in [
         ("GET", "/accounts".to_owned(), None),
@@ -795,7 +796,11 @@ async fn every_route_answers_capital_unavailable_on_the_offline_app() {
         ("POST", "/investments".to_owned(), Some(bitcoin())),
         ("GET", "/dashboard".to_owned(), None),
         ("GET", "/transactions?month=2026-12".to_owned(), None),
-        ("POST", "/transactions".to_owned(), Some(lunch(&id))),
+        (
+            "POST",
+            "/transactions".to_owned(),
+            Some(identified(lunch(&id), now)),
+        ),
         ("PUT", format!("/transactions/{id}"), Some(lunch(&id))),
         ("DELETE", format!("/transactions/{id}"), None),
         ("GET", "/transfers".to_owned(), None),

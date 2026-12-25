@@ -25,6 +25,7 @@ use barras_capital::application::{
 use barras_capital::domain::account::{Account, AccountChange, AccountId, NewAccount};
 use barras_capital::domain::cash_flow::{CategorySum, DaysInZone};
 use barras_capital::domain::category::{Category, CategoryId, NewCategory};
+use barras_capital::domain::claim::{Attempt, Made};
 use barras_capital::domain::dashboard::StoredCapital;
 use barras_capital::domain::errors::CapitalError;
 use barras_capital::domain::exchange_rate::ExchangeRate;
@@ -339,10 +340,9 @@ impl TransactionStore for Unwired {
     async fn record(
         &self,
         _user: UserId,
-        _id: TransactionId,
-        _details: TransactionDetails,
+        _attempt: Attempt<TransactionId, TransactionDetails>,
         _at: OffsetDateTime,
-    ) -> Result<TransactionRecorded, CapitalError> {
+    ) -> Result<Made<TransactionRecorded>, CapitalError> {
         Err(unavailable())
     }
 

@@ -96,6 +96,17 @@ pub enum CapitalError {
     /// moves within one came with it.
     #[error("the amount in the other currency goes with two currencies alone")]
     ConvertedAmountNotValid,
+    /// The id a record was sent with holds other content of the person's, or is another person's:
+    /// one answer for both, which never tells whose it is.
+    #[error("the id is of another record")]
+    RecordIdTaken,
+    /// The person deleted the record that was made under that id.
+    #[error("the record of that id was deleted")]
+    RecordDeleted,
+    /// The id a record was sent with is no UUID version 7, or was made too long ago or too far
+    /// ahead to be a new one. The HTTP adapter names the field.
+    #[error("a new record's id is a UUID version 7 of the last 90 days")]
+    RecordIdNotValid,
     /// The person's plan does not include the month asked for.
     #[error("the user's plan does not include this month")]
     PlanRequired,
@@ -131,6 +142,10 @@ impl CapitalError {
     pub const TRANSFER_LIMIT_REACHED: &'static str = "TRANSFER_LIMIT_REACHED";
     pub const CONVERTED_AMOUNT_NOT_VALID: &'static str = "CONVERTED_AMOUNT_NOT_VALID";
     pub const TRANSACTION_DATE_NOT_VALID: &'static str = "TRANSACTION_DATE_NOT_VALID";
+    pub const RECORD_ID_TAKEN: &'static str = "RECORD_ID_TAKEN";
+    pub const RECORD_DELETED: &'static str = "RECORD_DELETED";
+    /// The code of any field that breaks its rule, since the id is one (ADR-0056).
+    pub const RECORD_ID_NOT_VALID: &'static str = "VALIDATION_FAILED";
     pub const PLAN_REQUIRED: &'static str = "PLAN_REQUIRED";
     pub const UNAVAILABLE: &'static str = "CAPITAL_UNAVAILABLE";
 }
@@ -171,6 +186,9 @@ impl AppError for CapitalError {
             Self::TransferNotFound => Self::TRANSFER_NOT_FOUND,
             Self::TransferLimitReached => Self::TRANSFER_LIMIT_REACHED,
             Self::ConvertedAmountNotValid => Self::CONVERTED_AMOUNT_NOT_VALID,
+            Self::RecordIdTaken => Self::RECORD_ID_TAKEN,
+            Self::RecordDeleted => Self::RECORD_DELETED,
+            Self::RecordIdNotValid => Self::RECORD_ID_NOT_VALID,
             Self::PlanRequired => Self::PLAN_REQUIRED,
             Self::Unavailable(_) => Self::UNAVAILABLE,
         }
@@ -195,14 +213,17 @@ impl AppError for CapitalError {
             | Self::CategoryLimitReached
             | Self::CategoryNameTaken
             | Self::TransactionLimitReached
-            | Self::TransferLimitReached => ErrorKind::Conflict,
+            | Self::TransferLimitReached
+            | Self::RecordIdTaken
+            | Self::RecordDeleted => ErrorKind::Conflict,
             Self::BalanceNotAllowed
             | Self::InstitutionNotAllowed
             | Self::InstrumentNotLinkable
             | Self::MovementKindNotAllowed
             | Self::MovementDateNotValid
             | Self::TransactionDateNotValid
-            | Self::ConvertedAmountNotValid => ErrorKind::Validation,
+            | Self::ConvertedAmountNotValid
+            | Self::RecordIdNotValid => ErrorKind::Validation,
             Self::PlanRequired => ErrorKind::Forbidden,
             Self::Unavailable(_) => ErrorKind::Unavailable,
         }
@@ -213,8 +234,23 @@ impl AppError for CapitalError {
 mod tests {
     use super::*;
 
-    fn every_error() -> [(CapitalError, &'static str, ErrorKind); 27] {
+    fn every_error() -> [(CapitalError, &'static str, ErrorKind); 30] {
         [
+            (
+                CapitalError::RecordIdTaken,
+                "RECORD_ID_TAKEN",
+                ErrorKind::Conflict,
+            ),
+            (
+                CapitalError::RecordDeleted,
+                "RECORD_DELETED",
+                ErrorKind::Conflict,
+            ),
+            (
+                CapitalError::RecordIdNotValid,
+                "VALIDATION_FAILED",
+                ErrorKind::Validation,
+            ),
             (
                 CapitalError::PlanRequired,
                 "PLAN_REQUIRED",

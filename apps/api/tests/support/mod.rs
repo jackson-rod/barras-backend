@@ -18,7 +18,7 @@ use barras_api::{
 use barras_identity::domain::email_address::EmailAddress;
 use barras_identity::domain::provider::Provider;
 use barras_identity::testing::{FakeMailer, FakeSecurityEvents};
-use barras_kernel::FixedClock;
+use barras_kernel::{FixedClock, uuid_at};
 use barras_testkit::{PostgresContainer, ValkeyContainer};
 use serde_json::{Value, json};
 use time::OffsetDateTime;
@@ -158,12 +158,34 @@ impl App {
         response.json()["data"].take()
     }
 
+    /// `body` as the app sends it the first time, under a new id by its clock.
+    #[allow(dead_code)] // each test file compiles its own copy, and not every one calls it
+    pub fn identified(&self, body: Value) -> Value {
+        identified(body, self.now)
+    }
+
+    /// The data of the 201 that a record made from `body` under a new id is answered.
+    #[allow(dead_code)] // each test file compiles its own copy, and not every one calls it
+    pub async fn record(&self, token: &str, path: &str, body: Value) -> Value {
+        self.post(token, path, self.identified(body)).await
+    }
+
     /// The data of the 200 that a read of `path` is answered.
     pub async fn get(&self, token: &str, path: &str) -> Value {
         let response = self.send("GET", path, token, None).await;
         assert_eq!(response.status, 200, "{}", response.json());
         response.json()["data"].take()
     }
+}
+
+/// `body` under a new id made at `now`, unless it holds one.
+#[allow(dead_code)] // each test file compiles its own copy, and not every one calls it
+pub fn identified(mut body: Value, now: OffsetDateTime) -> Value {
+    let fields = body.as_object_mut().unwrap();
+    fields
+        .entry("id")
+        .or_insert_with(|| json!(uuid_at(now).to_string()));
+    body
 }
 
 /// What `method` on `path`, under `/api/v1`, answers to the bearer of `token`.

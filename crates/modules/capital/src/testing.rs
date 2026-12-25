@@ -6,6 +6,7 @@
 //! reads what the other two hold; and Home reads what all three do.
 
 mod category;
+mod claims;
 mod dashboard;
 mod transaction;
 mod transfer;
@@ -45,7 +46,10 @@ use crate::ports::{
     Unrecorded,
 };
 
+use claims::FakeClaims;
+
 pub use category::FakeCategoryStore;
+pub use claims::transaction_attempt;
 pub use dashboard::{
     FAKE_MARKET_SOURCE, FakeDashboardStore, FakeDayCloses, FakeExchangeRates, FakeMarketPrices,
 };
@@ -122,10 +126,24 @@ fn active_account(
         .ok_or(CapitalError::AccountNotFound)
 }
 
-/// Every person's accounts, archived ones included.
+/// The person's account with that id, archived or not, as a repeat answers it.
+fn account_as_it_is(
+    accounts: &[AccountRow],
+    user: UserId,
+    id: AccountId,
+) -> Result<&AccountRow, CapitalError> {
+    accounts
+        .iter()
+        .find(|row| row.user == user && row.account.id == id)
+        .ok_or(CapitalError::AccountNotFound)
+}
+
+/// Every person's accounts, archived ones included, and the claims of the ids of every record,
+/// here since each store of a record holds this one.
 #[derive(Debug, Default)]
 pub struct FakeAccountStore {
     rows: Mutex<Vec<AccountRow>>,
+    claims: FakeClaims,
     pub outage: Outage,
 }
 
@@ -380,10 +398,7 @@ impl InvestmentStore for FakeInvestmentStore {
         let mut accounts = lock(&self.accounts.rows);
         let account = match gone.account() {
             Some(moved) => {
-                let held = accounts
-                    .iter()
-                    .find(|row| row.user == user && row.account.id == moved.id)
-                    .ok_or(CapitalError::AccountNotFound)?;
+                let held = account_as_it_is(&accounts, user, moved.id)?;
                 let archived = held.archived_at.is_some();
                 let held = held.account.clone();
                 Some(movement_account::undo(&gone, held, archived, at)?)

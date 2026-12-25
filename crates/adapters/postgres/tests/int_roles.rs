@@ -166,7 +166,7 @@ impl Staged {
     /// Ana, stored by the superuser in every table a deletion reaches through its cascade that
     /// `barras_ingest` may not read: a session with a refresh token, a passkey, a favourite, a
     /// category of her own, her consents, a bank account of 1,000 pesos and an income in it, a transfer
-    /// to another, and an archived investment with the movement that emptied it; her
+    /// to another, an archived investment with the movement that emptied it, and the claim of the income; her
     /// deletion, warned two days ago, was due yesterday.
     fn ana(&self) {
         self.container.psql(&format!(
@@ -214,6 +214,9 @@ impl Staged {
                  SELECT uuidv7(), i.id, i.user_id, 'withdrawal', now(), 10, a.id, 10, now() \
                  FROM barras.investments AS i JOIN barras.accounts AS a USING (user_id) \
                  WHERE a.name = 'Cuenta'; \
+             INSERT INTO barras.record_claims (id, user_id, kind, digest) \
+                 SELECT id, user_id, 'transaction', sha256('ana salary'::bytea) \
+                 FROM barras.transactions; \
              INSERT INTO barras.account_deletions \
                  (id, user_id, address_digest, requested_at, due_at, warned_at) \
                  VALUES (uuidv7(), '{ANA}', sha256('ana'::bytea), now() - interval '40 days', \
@@ -264,6 +267,7 @@ async fn barras_ingest_neither_reads_nor_writes_what_no_job_needs_and_still_read
         "transfers",
         "investment_movements",
         "budgets",
+        "record_claims",
     ];
     for table in refused {
         let read = reading(&mut ingest, table).await;
@@ -358,6 +362,7 @@ async fn a_purge_as_barras_ingest_deletes_a_person_with_passkeys_and_refresh_tok
         "transfers",
         "investment_movements",
         "budgets",
+        "record_claims",
     ] {
         assert_eq!(staged.count(table), "0", "{table}");
     }

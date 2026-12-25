@@ -11,6 +11,8 @@ pub mod cash_flow;
 pub mod category;
 pub mod category_choice;
 pub mod change;
+pub mod claim;
+pub mod content;
 pub mod conversion;
 pub mod dashboard;
 pub mod dashboard_holding;
