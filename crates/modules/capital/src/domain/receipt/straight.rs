@@ -49,9 +49,9 @@ impl Place {
         2 * shared > (self.right - self.left).min(other.right - other.left)
     }
 
-    /// How much lies between the two from side to side: none when they meet.
+    /// How much lies between the two from side to side: under none when one is partly over the other.
     pub(super) fn gap(self, other: Self) -> i64 {
-        (self.left.max(other.left) - self.right.min(other.right)).max(0)
+        self.left.max(other.left) - self.right.min(other.right)
     }
 }
 
@@ -95,7 +95,8 @@ fn turn(unit: Vector, run: Vector) -> i64 {
 
 fn unit_of(run: Vector) -> Option<Vector> {
     let length = length(run);
-    (length > 0).then(|| (run.0 * UNIT / length, run.1 * UNIT / length))
+    let share = |side: i64| (side * UNIT).checked_div(length);
+    share(run.0).zip(share(run.1))
 }
 
 fn length((x, y): Vector) -> i64 {
@@ -117,7 +118,8 @@ fn has_area(corners: Corners) -> bool {
     cross(
         between(top_left, bottom_right),
         between(top_right, bottom_left),
-    ) > 0
+    )
+    .is_positive()
 }
 
 /// The place of a text along `direction`. Its height is that of its sides, not of all it reaches,
@@ -134,10 +136,13 @@ fn place_of(corners: Corners, direction: Vector) -> Option<Place> {
     let place = Place {
         left: along.into_iter().min()?,
         right: along.into_iter().max()?,
-        middle: cross(direction, points.into_iter().fold((0, 0), sum)) / UNIT,
+        middle: cross(
+            direction,
+            sum(sum(top_left, top_right), sum(bottom_right, bottom_left)),
+        ) / UNIT,
         height,
     };
-    (height > 0).then_some(place)
+    height.is_positive().then_some(place)
 }
 
 fn between(from: Vector, to: Vector) -> Vector {
@@ -226,5 +231,27 @@ mod tests {
         let corners = [(-far, -far), (far, -far), (far, far), (-far, far)];
         let side = i64::from(far);
         assert_eq!(places(&[line(corners)]), [[-side, side, 0, 2 * side]]);
+    }
+
+    #[test]
+    fn a_text_at_45_degrees_or_more_from_the_others_has_no_place() {
+        let straight = |y| line([(0, y), (300, y), (300, y + 20), (0, y + 20)]);
+        let slanted = |down| line([(0, 100), (100, 100 + down), (90, 120 + down), (-10, 120)]);
+        assert_eq!(places(&[straight(0), straight(40), slanted(99)]).len(), 3);
+        assert_eq!(places(&[straight(0), straight(40), slanted(100)]).len(), 2);
+    }
+
+    #[test]
+    fn a_text_of_no_area_says_nothing_of_the_direction() {
+        let flat = line([(0, 0), (900, 900), (900, 900), (0, 0)]);
+        let straight = line([(0, 0), (300, 0), (300, 20), (0, 20)]);
+        assert_eq!(places(&[flat, straight]), [[0, 300, 10, 20]]);
+    }
+
+    #[test]
+    fn a_text_whose_sides_lie_along_the_direction_has_no_place() {
+        let straight = |y| line([(0, y), (300, y), (300, y + 20), (0, y + 20)]);
+        let leaning = line([(0, 50), (100, 0), (200, 0), (100, 50)]);
+        assert_eq!(places(&[straight(0), straight(40), leaning]).len(), 2);
     }
 }

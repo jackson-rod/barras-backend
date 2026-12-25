@@ -178,27 +178,32 @@ fn value_of(groups: &[Group<'_>]) -> Option<Decimal> {
         Some((last, others)) if last.digits.len() == 2 => (others, Some(last)),
         _ => (rest, None),
     };
-    let separator = thousands.first().and_then(|group| group.separator);
-    let are_thousands = thousands
-        .iter()
-        .all(|group| group.digits.len() == 3 && group.separator == separator);
-    let is_head = if thousands.is_empty() {
-        head.digits == "0" || !head.digits.starts_with('0')
-    } else {
-        head.digits.len() <= 3 && !head.digits.starts_with('0')
-    };
-    let are_apart =
-        thousands.is_empty() || decimals.is_none_or(|group| group.separator != separator);
-    if !are_thousands || !is_head || !are_apart {
+    if !are_thousands(head, thousands) {
         return None;
     }
-
-    let mut value: i64 = 0;
-    for digit in groups.iter().flat_map(|group| group.digits.chars()) {
-        let digit = i64::from(digit.to_digit(10)?);
-        value = value.checked_mul(10)?.checked_add(digit)?;
+    let separator = thousands.first().map(|group| group.separator);
+    if decimals.is_some_and(|group| separator == Some(group.separator)) {
+        return None;
     }
+    let value = whole_number(groups)?;
     Some(Decimal::new(value, if decimals.is_some() { 2 } else { 0 }))
+}
+
+/// Whether the groups after `head`, if any, are of three digits behind one separator, and `head` begins
+/// a number as people write it.
+fn are_thousands(head: &Group<'_>, thousands: &[Group<'_>]) -> bool {
+    let Some(first) = thousands.first() else {
+        return head.digits == "0" || !head.digits.starts_with('0');
+    };
+    let is_alike =
+        |group: &Group<'_>| group.digits.len() == 3 && group.separator == first.separator;
+    head.digits.len() <= 3 && !head.digits.starts_with('0') && thousands.iter().all(is_alike)
+}
+
+/// The digits of all the groups as one number.
+fn whole_number(groups: &[Group<'_>]) -> Option<i64> {
+    let digits: String = groups.iter().map(|group| group.digits).collect();
+    digits.parse().ok()
 }
 
 #[cfg(test)]
@@ -297,5 +302,17 @@ mod tests {
     #[test]
     fn a_plus_is_a_word() {
         assert_eq!(written("TOTAL + PROPINA"), "TOTAL MAS PROPINA");
+    }
+
+    #[test]
+    fn a_letter_glued_to_an_amount_spoils_it_and_not_the_currency_behind() {
+        assert_eq!(written("S45.900"), "?");
+        assert_eq!(written("S45.900COP"), "? COP");
+    }
+
+    #[test]
+    fn figures_apart_with_no_sign_before_them_are_two() {
+        assert_eq!(written("3 900"), "3 900");
+        assert_eq!(written("TOTAL 3 900"), "TOTAL 3 900");
     }
 }

@@ -540,6 +540,8 @@ mod tests {
             let paid = format!("{label} 55.000");
             assert_total(&[bill[0], bill[1], &paid], "55000.00");
         }
+        let same = ["TOTAL A PAGAR 50.000", "PROPINA 5.000", "TOTAL 50.000"];
+        assert_total(&same, "50000.00");
         // A plain total that a tip may have raised past the one to pay.
         assert_eq!(
             read(&["TOTAL A PAGAR 50.000", "PROPINA 5.000", "TOTAL 55.000"]),
@@ -598,7 +600,7 @@ mod tests {
 
     #[test]
     fn a_letter_glued_to_the_amount_does_not_hide_a_firm_label() {
-        for spoiled in ["S45.900", "S 45.900", "$S45.900", "B 45.900"] {
+        for spoiled in ["S45.900", "M45.900", "S 45.900", "$S45.900", "B 45.900"] {
             let to_pay = format!("TOTAL A PAGAR {spoiled}");
             assert_eq!(read(&["TOTAL 50.000", &to_pay]), None, "{spoiled}");
             assert_eq!(read(&[&to_pay]), None, "{spoiled}");

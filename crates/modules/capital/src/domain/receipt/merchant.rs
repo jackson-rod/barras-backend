@@ -362,4 +362,25 @@ mod tests {
             assert_eq!(read(&[&row]).as_deref(), Some("MERCADO LUNA"));
         }
     }
+
+    #[test]
+    fn a_thing_bought_ends_the_heading_from_a_price_of_1000() {
+        assert_eq!(read(&["PAN 1.000", "MERCADO SOL"]), None);
+        assert_eq!(
+            read(&["MERCADO LUNA 999"]).as_deref(),
+            Some("MERCADO LUNA 999")
+        );
+    }
+
+    #[test]
+    fn a_name_has_three_letters_and_more_letters_than_the_rest() {
+        assert_eq!(read(&["SOL"]).as_deref(), Some("SOL"));
+        for other in ["LUNA 1-23", "LUNA 12-34-56", "05 DIC 2026 ABIERTO LUNES"] {
+            assert_eq!(
+                read(&[other, "MERCADO SOL"]).as_deref(),
+                Some("MERCADO SOL"),
+                "{other}"
+            );
+        }
+    }
 }

@@ -186,4 +186,9 @@ mod tests {
         assert_eq!(read(&["TOTAL USD 5.00", "COP 20.000"]), None);
         assert_eq!(read(&["TOTAL 5,00 €", "TRM COP 4.500"]), None);
     }
+
+    #[test]
+    fn pesos_of_no_known_country_and_another_currency_say_nothing() {
+        assert_eq!(read(&["SON 5.000 PESOS", "TRM USD 4.100"]), None);
+    }
 }

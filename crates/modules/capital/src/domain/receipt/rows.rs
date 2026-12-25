@@ -5,6 +5,7 @@ use super::straight::{Place, straightened};
 use super::token::{Token, tokens_of};
 
 /// A row, its pieces joined from left to right.
+#[derive(Default)]
 pub(super) struct Row {
     pub text: String,
     pub tokens: Vec<Token>,
@@ -20,8 +21,7 @@ impl Row {
         Self {
             text,
             tokens,
-            is_doubtful: false,
-            middle: 0,
+            ..Self::default()
         }
     }
 
@@ -52,7 +52,7 @@ pub(super) fn rows_of(lines: &[ReceiptLine]) -> Vec<Row> {
             None => rows.push(vec![piece]),
         }
     }
-    let doubts: Vec<bool> = (0..rows.len()).map(|at| is_doubtful(&rows, at)).collect();
+    let doubts: Vec<bool> = rows.iter().map(|row| is_doubtful(row, &rows)).collect();
     let rows = rows.into_iter().zip(doubts);
     rows.map(|(row, is_doubtful)| Row {
         is_doubtful,
@@ -82,16 +82,16 @@ fn nearest_of(row: &[Piece<'_>], place: Place) -> Option<Place> {
     beside.min_by_key(|other| place.gap(*other))
 }
 
-/// Whether a piece of the row at `at` is not even twice as near to the rest of it as to another row, or,
+/// Whether a piece of `row`, one of `rows`, is not even twice as near to the rest of it as to another row, or,
 /// alone in its row, shares over an eighth of its height with another: it may be a piece of that one.
-fn is_doubtful(rows: &[Vec<Piece<'_>>], at: usize) -> bool {
-    let Some(row) = rows.get(at) else {
-        return false;
+fn is_doubtful(row: &[Piece<'_>], rows: &[Vec<Piece<'_>>]) -> bool {
+    let others = || {
+        rows.iter()
+            .filter(|other| !std::ptr::eq(other.as_slice(), row))
     };
-    let others = || rows.iter().enumerate().filter(|(other, _)| *other != at);
     row.iter().any(|(_, place)| {
         let own = nearest_of(row, *place).map(|own| place.drop_to(own));
-        let mut nearest = others().filter_map(|(_, other)| nearest_of(other, *place));
+        let mut nearest = others().filter_map(|other| nearest_of(other, *place));
         nearest.any(|other| match own {
             Some(own) => place.drop_to(other) < 2 * own,
             None => 8 * place.shared_height(other) > place.height().min(other.height()),
@@ -101,10 +101,10 @@ fn is_doubtful(rows: &[Vec<Piece<'_>>], at: usize) -> bool {
 
 fn joined(mut pieces: Vec<Piece<'_>>) -> Row {
     pieces.sort_by_key(|(_, place)| place.left());
-    let middle = pieces.first().map_or(0, |(_, place)| place.middle());
+    let first = pieces.first().map(|(_, place)| place.middle());
     let texts: Vec<&str> = pieces.iter().map(|(line, _)| line.text().trim()).collect();
     Row {
-        middle,
+        middle: first.unwrap_or_default(),
         ..Row::new(texts.join(" "))
     }
 }
@@ -115,7 +115,12 @@ mod tests {
     use crate::domain::receipt::{Corners, LineText};
 
     fn piece(text: &str, x: i32, y: i32) -> ReceiptLine {
-        let corners = [(x, y), (x + 100, y), (x + 100, y + 20), (x, y + 20)];
+        sized(text, (x, y), (100, 20))
+    }
+
+    fn sized(text: &str, (x, y): (i32, i32), (width, height): (i32, i32)) -> ReceiptLine {
+        let (right, bottom) = (x + width, y + height);
+        let corners = [(x, y), (right, y), (right, bottom), (x, bottom)];
         let corners = Corners::new(corners).unwrap();
         ReceiptLine::new(LineText::new(text.to_owned()).ok().unwrap(), corners)
     }
@@ -173,6 +178,53 @@ mod tests {
         assert_eq!(doubts(106), [false, true]);
         assert_eq!(doubts(108), [true, true]);
         assert_eq!(doubts(120), [false, false]);
+    }
+
+    #[test]
+    fn a_piece_twice_as_near_to_its_row_as_to_another_is_not_doubtful() {
+        let lines = [
+            piece("TOTAL", 0, 100),
+            piece("5.000", 400, 107),
+            piece("CAMBIO", 0, 121),
+        ];
+        assert!(!rows_of(&lines)[0].is_doubtful);
+    }
+
+    #[test]
+    fn pieces_alone_in_their_rows_are_doubtful_when_they_share_over_an_eighth_of_their_height() {
+        let doubts = |height, y| {
+            let lines = [
+                sized("a", (0, 0), (100, height)),
+                sized("b", (200, y), (100, height)),
+            ];
+            let rows = rows_of(&lines).into_iter();
+            rows.map(|row| row.is_doubtful).collect::<Vec<_>>()
+        };
+        assert_eq!(doubts(16, 13), [true, true]);
+        assert_eq!(doubts(16, 14), [false, false]);
+        // However small, far apart they share nothing.
+        assert_eq!(doubts(1, 100), [false, false]);
+    }
+
+    #[test]
+    fn a_piece_joins_the_row_it_shares_most_of_its_height_with() {
+        // All of the low one's height is within the piece's, and four fifths of the high one's.
+        let lines = [
+            sized("low", (0, 20), (100, 10)),
+            sized("high", (0, 16), (100, 20)),
+            piece("5.000", 300, 20),
+        ];
+        assert_eq!(texts(&lines), ["low 5.000", "high"]);
+    }
+
+    #[test]
+    fn a_piece_over_half_the_width_of_a_narrower_one_is_over_it() {
+        let wide = |y| sized("wide", (900, y), (300, 20));
+        let narrow = |y| sized("narrow", (1000, y), (100, 20));
+        assert_eq!(texts(&[wide(0), narrow(1)]), ["wide", "narrow"]);
+        assert_eq!(texts(&[narrow(0), wide(1)]), ["narrow", "wide"]);
+        assert_eq!(texts(&[piece("a", 0, 0), piece("b", 50, 0)]), ["a b"]);
+        assert_eq!(texts(&[piece("a", 0, 0), piece("b", 49, 0)]), ["a", "b"]);
     }
 
     #[test]

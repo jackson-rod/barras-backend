@@ -99,30 +99,38 @@ pub(super) fn date_at(tokens: &[Token], start: usize) -> Option<(WrittenDate, us
 /// `25/12/2026`, `25-12-26` or `2026.12.25`: one separator, twice. A year of two digits comes last, and
 /// only without spaces around the separators, with which three short figures may be anything.
 fn in_figures(tokens: &[Token], start: usize) -> Option<(WrittenDate, usize)> {
+    let ([first, second, third], end) = three_figures(tokens, start)?;
+    let is_spaced = end - start > 5;
+    let date = if first.len() == 4 {
+        WrittenDate::Plain(date_of(year_of(first)?, month_of(second)?, short(third)?)?)
+    } else if is_spaced && third.len() != 4 {
+        return None;
+    } else {
+        by_each_order(first, second, third)?
+    };
+    Some((date, end))
+}
+
+/// Three figures with one separator between them, twice, and where what follows them begins.
+fn three_figures(tokens: &[Token], start: usize) -> Option<([&str; 3], usize)> {
     let first = tokens.get(start)?.number()?;
     let (separator, second_at) = separator_at(tokens, start + 1)?;
     let second = tokens.get(second_at)?.number()?;
     let (again, third_at) = separator_at(tokens, second_at + 1)?;
     let third = tokens.get(third_at)?.number()?;
-    let end = third_at + 1;
-    let is_spaced = end - start > 5;
-    let has_whole_year = first.len() == 4 || third.len() == 4;
-    if again != separator || (is_spaced && !has_whole_year) {
-        return None;
-    }
-    if first.len() == 4 {
-        let date = date_of(year_of(first)?, month_of(second)?, short(third)?)?;
-        return Some((WrittenDate::Plain(date), end));
-    }
-    let (first, second, year) = (short(first)?, short(second)?, year_of(third)?);
+    (again == separator).then_some(([first, second, third], third_at + 1))
+}
+
+/// The date whose year comes last, when it is one in either order.
+fn by_each_order(first: &str, second: &str, year: &str) -> Option<WrittenDate> {
+    let (first, second, year) = (short(first)?, short(second)?, year_of(year)?);
     let of = |day, month| date_of(year, Month::try_from(month).ok()?, day);
     let (day_first, month_first) = (of(first, second), of(second, first));
     day_first.or(month_first)?;
-    let date = WrittenDate::InFigures {
+    Some(WrittenDate::InFigures {
         day_first,
         month_first,
-    };
-    Some((date, end))
+    })
 }
 
 /// The separator at `at`, a space on either side or not, and where what follows it begins.
@@ -135,36 +143,40 @@ fn separator_at(tokens: &[Token], at: usize) -> Option<(char, usize)> {
 
 /// `25 DIC 2026`, `25 de diciembre de 2026`, `DIC 25, 2026` or `2026-DIC-25`.
 fn with_its_month(tokens: &[Token], start: usize) -> Option<(WrittenDate, usize)> {
-    let second_at = next_part(tokens, start + 1)?;
-    let third_at = next_part(tokens, second_at + 1)?;
+    let second_at = next_part(tokens, start + 1);
+    let third_at = next_part(tokens, second_at + 1);
     let (first, second) = (tokens.get(start)?, tokens.get(second_at)?);
     let third = tokens.get(third_at)?.number()?;
-    let (year, month, day) = match (first, second) {
-        (Token::Number(year), Token::Word(month)) if year.len() == 4 => {
-            (year.as_str(), month, third)
-        }
-        (Token::Number(day), Token::Word(month)) => (third, month, day.as_str()),
-        // `DIC 25 14` may be an hour.
-        (Token::Word(month), Token::Number(day)) if third.len() == 4 => {
-            (third, month, day.as_str())
-        }
-        _ => return None,
-    };
+    let (year, month, day) = year_month_and_day(first, second, third)?;
     let date = date_of(year_of(year)?, month_named(month)?, short(day)?)?;
     Some((WrittenDate::Plain(date), third_at + 1))
 }
 
-/// Where the next part of a date that names its month is, past what may lie between two.
-fn next_part(tokens: &[Token], from: usize) -> Option<usize> {
-    let between = tokens.iter().skip(from).take(MOST_BETWEEN + 1);
-    let count = between
-        .take_while(|token| match token {
-            Token::Space | Token::Symbol('-' | '/' | '.' | ',') => true,
-            Token::Word(word) => matches!(word.as_str(), "DE" | "DEL"),
-            _ => false,
-        })
-        .count();
-    (count <= MOST_BETWEEN).then_some(from + count)
+/// Which part is which, by where the word is.
+fn year_month_and_day<'a>(
+    first: &'a Token,
+    second: &'a Token,
+    third: &'a str,
+) -> Option<(&'a str, &'a str, &'a str)> {
+    match (first, second) {
+        (Token::Number(year), Token::Word(month)) if year.len() == 4 => Some((year, month, third)),
+        (Token::Number(day), Token::Word(month)) => Some((third, month, day)),
+        // `DIC 25 14` may be an hour.
+        (Token::Word(month), Token::Number(day)) if third.len() == 4 => Some((third, month, day)),
+        _ => None,
+    }
+}
+
+/// Where the next part of a date that names its month is, past what may lie between two. When more
+/// lies there, what is found is no part.
+fn next_part(tokens: &[Token], from: usize) -> usize {
+    let between = tokens.iter().skip(from).take(MOST_BETWEEN);
+    let is_between = |token: &&Token| match token {
+        Token::Space | Token::Symbol('-' | '/' | '.' | ',') => true,
+        Token::Word(word) => matches!(word.as_str(), "DE" | "DEL"),
+        _ => false,
+    };
+    from + between.take_while(is_between).count()
 }
 
 /// Whether the digits at `start` are the rest of a longer figure.
@@ -266,6 +278,9 @@ mod tests {
             "05/12/2026-14:30",
             "05/12/2026 14:30",
             "05/12/2026.",
+            "05/12/2026-CAJA 3",
+            "LOCAL 3 FECHA: 05/12/26",
+            "5. de DIC 2026",
         ] {
             assert_eq!(read(text), Some(date!(2026 - 12 - 05)), "{text}");
         }
@@ -294,6 +309,7 @@ mod tests {
             "5 DIC 45.900",
             "DIC 05 26",
             "5 PAN 2026",
+            "5 . de DIC 2026",
             "DIC",
             "2026",
             "99999999999999999999/12/2026",
