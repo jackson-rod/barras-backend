@@ -156,6 +156,21 @@ fn a_large_supermarket_whose_label_names_the_subtotal_and_the_total() {
 }
 
 #[test]
+fn a_receipt_printed_some_seconds_after_the_purchase_keeps_its_time() {
+    assert_told(
+        "FERRETERIA PLUTON
+         NIT 900.000.005-5
+         Fecha: 05/12/2026 Hora: 12:18:10
+         TOTAL | 8.300
+         Impresa el 05/12/2026 Hora: 12:18:18",
+        "8300.00",
+        Some(Currency::COP),
+        datetime!(2026-12-05 12:18 -5),
+        "FERRETERIA PLUTON",
+    );
+}
+
+#[test]
 fn a_petrol_station() {
     assert_told(
         "BIENVENIDOS
@@ -170,7 +185,7 @@ fn a_petrol_station() {
          $ 100 000",
         "100000.00",
         Some(Currency::COP),
-        datetime!(2026-12-05 06:10:22 -5),
+        datetime!(2026-12-05 06:10 -5),
         "ESTACION COMETA AZUL",
     );
 }
@@ -474,6 +489,18 @@ fn amounts_that_slide_from_their_labels_give_the_total_or_none() {
         given.extend(total.map(|_| slide));
     }
     assert!(given.len() > 20, "{given:?}");
+}
+
+#[test]
+fn an_amount_under_its_label_is_read_unless_it_is_clearly_nearer_to_the_next_row() {
+    let read = |next: i32| {
+        let rows = [("TOTAL", 1_000), ("5.000", 1_050), ("GRACIAS", next)];
+        let lines = rows.map(|(text, y)| line(text.to_owned(), upright(0, y, 100, 20)));
+        total(&lines)
+    };
+    assert_eq!(read(1_100).as_deref(), Some("5000.00"));
+    assert_eq!(read(1_090).as_deref(), Some("5000.00"));
+    assert_eq!(read(1_089), None);
 }
 
 #[test]

@@ -62,7 +62,7 @@ Task 4, as built:
 - **`DRAFT_LIMIT_REACHED` and `RATE_LIMITED`** join the codes the spec listed for the route.
 - **A body that breaks a rule is refused before it is counted,** as in the sign-in routes.
 - **A tip the shop only proposes leaves the total empty** when it changes it: nothing on the paper says whether it was paid. So does a plain total above the one to pay on a receipt with a tip, and a payment of the total and the tip together.
-- **Two times beside one date keep the date** and drop the time.
+- **Two times beside one date keep the date** and drop the time, unless they are of the same minute: every time is cut to its minute, since a receipt may print the moment of the purchase and, seconds later, its own.
 - **A letter alone before an amount spoils it,** as in `S45.900`, which may be `$45.900` or `545.900`. So does a minus, set apart or not.
 - **The words of an authorization or of a due day** reach a date up to three rows below them, or before them on their own row. The authorization of a card payment does too, so a voucher that prints it just over its date may lose the date: none is better than another's.
 - **`possibleDuplicate` is sought among the 1,000 newest transactions of its 6 days.** Without a bound, a page read all of them once for each draft. Past it only a hint is lost.

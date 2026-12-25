@@ -229,7 +229,7 @@ mod tests {
     #[test]
     fn a_date_has_the_time_beside_it_or_the_one_labelled_or_starts_its_day() {
         assert_read(&["FECHA: 05/12/2026 02:30 PM"], "2026-12-05T14:30:00");
-        assert_read(&["05/12/2026", "HORA: 14:30:15"], "2026-12-05T14:30:15");
+        assert_read(&["05/12/2026", "HORA: 14:30:15"], "2026-12-05T14:30:00");
         assert_read(&["05/12/2026 HORA 14:30"], "2026-12-05T14:30:00");
         assert_read(&["05/12/2026"], "2026-12-05T00:00:00");
         // Neither says which it was.

@@ -5,12 +5,13 @@ use time::Time;
 
 use super::token::Token;
 
-/// The times the row prints, in its order. One that no clock shows is left out, and so is one that
+/// The times the row prints, in its order, to the minute: the foot of a receipt is printed some seconds
+/// after its head. One that no clock shows is left out, and so is one that
 /// names another offset than Bogotá's, as the text of an electronic invoice may.
 pub(super) fn times_of(tokens: &[Token]) -> Vec<Time> {
     let mut times = Vec::new();
     let mut at = 0;
-    while at < tokens.len() {
+    while tokens.get(at).is_some() {
         match time_at(tokens, at) {
             Some((time, end)) => {
                 times.extend(time);
@@ -38,15 +39,21 @@ fn time_at(tokens: &[Token], start: usize) -> Option<(Option<Time>, usize)> {
         end += 2;
     }
     if let Some((is_bogota, end)) = offset_at(tokens, end) {
-        let time = Time::from_hms(hour, minute, second.unwrap_or(0)).ok();
+        let time = to_the_minute(hour, minute, second);
         return Some((time.filter(|_| is_bogota), end));
     }
-    let (hour, end) = match half_at(tokens, end) {
-        Some((half, end)) => (half.hour(hour), end),
-        None => (Some(hour), end),
+    let hour = match half_at(tokens, end) {
+        Some(half) => half.hour(hour),
+        None => Some(hour),
     };
-    let time = hour.and_then(|hour| Time::from_hms(hour, minute, second.unwrap_or(0)).ok());
+    let time = hour.and_then(|hour| to_the_minute(hour, minute, second));
     Some((time, end))
+}
+
+/// The minute of a time, when a clock shows it whole.
+fn to_the_minute(hour: u8, minute: u8, second: Option<u8>) -> Option<Time> {
+    let time = Time::from_hms(hour, minute, second.unwrap_or_default()).ok()?;
+    time.replace_second(0).ok()
 }
 
 /// A number of one or two digits.
@@ -97,19 +104,19 @@ impl Half {
     }
 }
 
-/// The `AM` or `p. m.` at `at`, and where it ends.
-fn half_at(tokens: &[Token], at: usize) -> Option<(Half, usize)> {
+/// The `AM` or `p. m.` at `at`.
+fn half_at(tokens: &[Token], at: usize) -> Option<Half> {
     let at = past_spaces(tokens, at);
     let word = tokens.get(at)?.word()?;
-    let (half, end) = match word {
-        "AM" => return Some((Half::Morning, at + 1)),
-        "PM" => return Some((Half::Afternoon, at + 1)),
-        "A" => (Half::Morning, at + 1),
-        "P" => (Half::Afternoon, at + 1),
+    let half = match word {
+        "AM" => return Some(Half::Morning),
+        "PM" => return Some(Half::Afternoon),
+        "A" => Half::Morning,
+        "P" => Half::Afternoon,
         _ => return None,
     };
-    let end = past_spaces(tokens, end);
-    (tokens.get(end)?.word()? == "M").then_some((half, end + 1))
+    let end = past_spaces(tokens, at + 1);
+    (tokens.get(end)?.word()? == "M").then_some(half)
 }
 
 /// The first token from `at` that is neither a space nor the point of an initial. There are at most
@@ -139,15 +146,19 @@ mod tests {
         for (text, expected) in [
             ("14:30", time!(14:30)),
             ("8:05", time!(8:05)),
-            ("HORA:14:30:15", time!(14:30:15)),
-            ("14:30:15.123", time!(14:30:15)),
-            ("14:30:15-05:00", time!(14:30:15)),
+            ("HORA:14:30:15", time!(14:30)),
+            ("14:30:59.123", time!(14:30)),
+            ("14:30:15-05:00", time!(14:30)),
+            ("14:30:15.123-05:00", time!(14:30)),
             ("02:30 PM", time!(14:30)),
             ("02:30PM", time!(14:30)),
             ("02:30 p.m.", time!(14:30)),
             ("02:30 p. m.", time!(14:30)),
-            ("02:30:15 a.m.", time!(2:30:15)),
+            ("02:30:15 a.m.", time!(2:30)),
+            ("08:30.PM", time!(20:30)),
             ("12:10 AM", time!(0:10)),
+            ("0:10 AM", time!(0:10)),
+            ("12:10 a. m.", time!(0:10)),
             ("12:10 PM", time!(12:10)),
             ("14:30 PM", time!(14:30)),
             ("8:05 A LAS", time!(8:05)),
@@ -169,6 +180,10 @@ mod tests {
             "114:30",
             "14.30",
             "14:30:15+00:00",
+            "14:30:15+05:00",
+            "14:30:15-04:00",
+            "14:30:15-05:30",
+            "14:30:15.123+00:00",
             ":",
             "",
         ] {
