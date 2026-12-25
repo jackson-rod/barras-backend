@@ -194,6 +194,7 @@ Every route is signed in. Those of capital also answer `CAPITAL_UNAVAILABLE`, an
 
 - `PUT /api/v1/accounts/{id}` also answers `BALANCE_OUT_OF_RANGE` (§3.3), and `BALANCE_NOT_ALLOWED` for a balance below 0 of an account that is no credit card.
 - `POST /api/v1/investments/{id}/movements` takes and answers the account the money came out of or went into, and adds `ACCOUNT_NOT_FOUND`, `CONVERTED_AMOUNT_NOT_VALID` and `BALANCE_OUT_OF_RANGE`; the deletion of a movement answers the investment and that account (BAR-114 plan, Contract).
+- The five routes of §3.16 take `id`, answer 200 to a repeat, and add `RECORD_ID_TAKEN` and `RECORD_DELETED`.
 - `TransactionRecorded` holds the transaction and each account it changed, so the app needs no second request.
 - An id of another person's answers the same 404 as one that does not exist, in the path, a filter or the body: an account or a category of a transaction, a budget, a receipt or a confirmation.
 - The route that saves the time zone is settings'; the BAR-44 plan places it among them.
@@ -211,6 +212,17 @@ Each `user_id` references `barras.users (id)` with `ON DELETE CASCADE`, so all o
 - **`barras.accounts`** gains `opening_balance`, and the kind `credit_card` (BAR-114); **`barras.user_settings`** gains `time_zone`.
 - `infra/staging/sql/roles.sql`: `barras-ingest` neither reads nor writes `transactions`, `transfers`, `categories`, `budgets` and, since BAR-114, `investment_movements`. On the drafts it has only the columns that erasing the old ones needs.
 - The migrations expand first: the running code keeps working until the new one replaces it (ADR-0030). The code before BAR-44 sets `balance` alone, so BAR-44's plan says how `opening_balance` stays true across that deploy.
+
+### 3.16 A record is made once (BAR-116)
+
+A phone that loses its signal sends the same request again. The money is recorded once (ADR-0056).
+
+- The app makes the `id`, a UUID version 7, before it first sends the record, and repeats it on every try. The field is required in the body of `POST /transactions`, `/transfers`, `/investments/{id}/movements`, `/accounts` and `/investments`.
+- The first try answers 201. A repeat with the same content answers 200 with the record and its accounts as they are now, and moves nothing. It does so even when the account was archived since, or a limit was reached.
+- The same id with other content, or another person's, answers 409 `RECORD_ID_TAKEN`. One whose record was deleted answers 409 `RECORD_DELETED`, and the record stays gone.
+- Two equal expenses with different ids are two.
+- An id is good for 90 days, which is how long the app may keep a record made without signal.
+- The confirmation of a draft (§3.9) records a transaction once per draft, by the draft's own state.
 
 ## 4. Changes by crate
 

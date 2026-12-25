@@ -63,3 +63,4 @@ When something is not covered: if the decision for an area does not exist, stop 
 | [0053](0053-rules-by-area.md) | Rules by area | Accepted |
 | [0054](0054-a-balance-kept-with-its-transactions.md) | A balance kept with its transactions | Superseded by ADR-0055 |
 | [0055](0055-a-balance-follows-every-move-of-money.md) | A balance follows every move of money | Accepted |
+| [0056](0056-a-record-is-made-once-under-the-id-the-app-gives-it.md) | A record is made once, under the id the app gives it | Proposed |
