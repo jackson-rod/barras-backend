@@ -93,7 +93,14 @@ impl App {
 }
 
 fn line(text: &str, x: u32, y: u32) -> Value {
-    json!({ "text": text, "box": { "x": x, "y": y, "width": 300, "height": 20 } })
+    let corner = |x, y| json!({ "x": x, "y": y });
+    let corners = [
+        corner(x, y),
+        corner(x + 300, y),
+        corner(x + 300, y + 20),
+        corner(x, y + 20),
+    ];
+    json!({ "text": text, "corners": corners })
 }
 
 fn confirm(draft: &str) -> String {
@@ -326,7 +333,7 @@ async fn nothing_of_what_was_read_is_in_any_log_whatever_becomes_of_the_request(
     let known = app.read(&ana, "one").await;
     assert_error(&known, 409, "RECEIPT_ALREADY_RECORDED");
     let mut broken = app.receipt(LINE);
-    broken["lines"][0]["box"]["x"] = json!(LINE);
+    broken["lines"][0]["corners"][0]["x"] = json!(LINE);
     let broken = app.send("POST", "/receipts", &ana, Some(broken)).await;
     assert_error(&broken, 422, "VALIDATION_FAILED");
     assert!(!broken.json().to_string().contains(LINE));

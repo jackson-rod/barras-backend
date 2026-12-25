@@ -125,18 +125,19 @@ pub(super) fn total_of(rows: &[Row]) -> Option<Amount> {
     let same = said
         .iter()
         .filter(|(label, _)| *label == firmest || *label == Label::Suggested);
-    let total = agreed(same.map(|(_, amount)| Some(*amount)))?;
+    let total = agreed(same.map(|(_, amount)| *amount))?;
 
     let has_tip = rows.iter().any(|row| row.has_any(&TIPS));
-    let is_exceeded = said.iter().any(|(_, amount)| *amount > total);
+    let is_exceeded = said.iter().any(|(_, amount)| *amount > Some(total));
     if has_tip && firmest != Label::WithTip && is_exceeded {
         return None;
     }
     Amount::new(total).ok()
 }
 
-/// Every label of a total with the amount it says.
-fn totals_said(rows: &[Row]) -> Vec<(Label, Decimal)> {
+/// Every label of a total with the amount it says, `None` when it cannot be read or may be
+/// another's.
+fn totals_said(rows: &[Row]) -> Vec<(Label, Option<Decimal>)> {
     let mut said = Vec::new();
     for (at, row) in rows.iter().enumerate() {
         let parts = parts_of(&row.tokens);
@@ -145,12 +146,19 @@ fn totals_said(rows: &[Row]) -> Vec<(Label, Decimal)> {
             let Some(label) = label_of(&segment.words) else {
                 continue;
             };
+            if row.is_doubtful {
+                said.push((label, None));
+                continue;
+            }
             let amount = if has_figures {
                 agreed(segment.figures.into_iter())
             } else {
                 amount_below(rows, at)
             };
-            said.extend(amount.map(|amount| (label, amount)));
+            // A plain total may count the articles; the one to pay is an amount, read or not.
+            if amount.is_some() || label >= Label::ToPay {
+                said.push((label, amount));
+            }
         }
     }
     said
@@ -190,7 +198,8 @@ fn amount_below(rows: &[Row], at: usize) -> Option<Decimal> {
     if above.and_then(amount_alone).is_some() {
         return None;
     }
-    amount_alone(rows.get(at + 1)?)
+    let below = rows.get(at + 1).filter(|below| !below.is_doubtful)?;
+    amount_alone(below)
 }
 
 /// The amount of a row that says nothing else.
@@ -345,8 +354,19 @@ mod tests {
     }
 
     #[test]
+    fn a_firmer_label_whose_amount_is_not_read_leaves_no_total() {
+        assert_eq!(read(&["TOTAL 50.000", "TOTAL A PAGAR 55.000ęł"]), None);
+        assert_eq!(read(&["TOTAL 50.000", "TOTAL A PAGAR", "EFECTIVO"]), None);
+        // A plain label may count the articles.
+        assert_total(
+            &["TOTAL ARTICULOS 5", "TOTAL 50.000", "TOTAL 5 UND"],
+            "50000.00",
+        );
+    }
+
+    #[test]
     fn a_label_between_two_amounts_alone_says_neither() {
-        // On a tilted photo the amounts climb a row over their labels, and the cash is the one below.
+        // On curled paper the amounts may climb over their labels, and the cash is the one below.
         let climbed = [
             "42.000", "SUBTOTAL", "49.980", "TOTAL", "50.000", "EFECTIVO",
         ];

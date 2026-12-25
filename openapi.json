@@ -2830,7 +2830,7 @@
             ]
           },
           "lines": {
-            "description": "The pieces of text the phone found, in the order it found them. The same texts in the same\norder are the same receipt, wherever their boxes are.",
+            "description": "The pieces of text the phone found, in the order it found them. The same texts in the same\norder are the same receipt, wherever their corners are.",
             "items": {
               "$ref": "#/components/schemas/ReceiptLine"
             },
@@ -3806,42 +3806,28 @@
           }
         ]
       },
-      "ReceiptBox": {
+      "ReceiptCorner": {
         "additionalProperties": false,
-        "description": "The upright rectangle around a text, in whole pixels of the photo once turned upright, whose\norigin is its top left corner: `x` grows to the right and `y` downwards. All the boxes of a\nreceipt are of one photo, at one scale.",
+        "description": "A corner of a text, in whole pixels of the photo, whose origin is its top left corner. It may fall\noutside the photo. All the corners of a receipt are of one photo, at one scale.",
         "properties": {
-          "height": {
-            "format": "int32",
-            "maximum": 100000,
-            "minimum": 1,
-            "type": "integer"
-          },
-          "width": {
-            "format": "int32",
-            "maximum": 100000,
-            "minimum": 1,
-            "type": "integer"
-          },
           "x": {
-            "description": "From the left of the photo to the left of the text.",
+            "description": "It grows to the right.",
             "format": "int32",
             "maximum": 100000,
-            "minimum": 0,
+            "minimum": -100000,
             "type": "integer"
           },
           "y": {
-            "description": "From the top of the photo to the top of the text.",
+            "description": "It grows downwards.",
             "format": "int32",
             "maximum": 100000,
-            "minimum": 0,
+            "minimum": -100000,
             "type": "integer"
           }
         },
         "required": [
           "x",
-          "y",
-          "width",
-          "height"
+          "y"
         ],
         "type": "object"
       },
@@ -3849,8 +3835,14 @@
         "additionalProperties": false,
         "description": "A piece of text on a receipt, and where it is.",
         "properties": {
-          "box": {
-            "$ref": "#/components/schemas/ReceiptBox"
+          "corners": {
+            "description": "The four corners of the text, clockwise from the top left of the text as it is read, so that a\nphoto tilted or turned on its side is read too. A line whose corners hold no area is taken, but\nnothing is read from it.",
+            "items": {
+              "$ref": "#/components/schemas/ReceiptCorner"
+            },
+            "maxItems": 4,
+            "minItems": 4,
+            "type": "array"
           },
           "text": {
             "description": "The text as it was recognised: 1 to 200 characters, counted as Unicode code points.",
@@ -3861,7 +3853,7 @@
         },
         "required": [
           "text",
-          "box"
+          "corners"
         ],
         "type": "object"
       },

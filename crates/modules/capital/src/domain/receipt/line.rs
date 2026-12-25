@@ -5,84 +5,37 @@ use thiserror::Error;
 /// The most characters a line holds, counted as Unicode scalar values.
 const MOST_CHARACTERS: usize = 200;
 
-/// The furthest a box may start, and the most it may measure, in pixels.
-const MOST_PIXELS: u32 = 100_000;
+/// How far from the photo's top left a corner may be, either way, in pixels.
+const FURTHEST: i32 = 100_000;
 
 /// A line of no character, or of too many. It never quotes the line.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
 #[error("a line of a receipt has 1 to 200 characters")]
 pub struct LineTextNotValid;
 
-/// A box past the bounds of a photo, or of no area.
+/// A corner too far from the photo.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
-#[error("a box starts within 100,000 pixels and measures 1 to 100,000 on each side")]
-pub struct TextBoxNotValid;
+#[error("a corner lies within 100,000 pixels of the photo's top left, either way")]
+pub struct CornersNotValid;
 
-/// Where a text is on the upright photo, in its pixels, from its top left corner.
+/// The corners of a text on the photo, in its pixels, `x` to the right and `y` down: clockwise from
+/// the top left of the text as it is read, so that they say which way it runs. They may hold no area.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct TextBox {
-    x: u32,
-    y: u32,
-    width: u32,
-    height: u32,
-}
+pub struct Corners([(i32, i32); 4]);
 
-impl TextBox {
-    pub fn new(x: u32, y: u32, width: u32, height: u32) -> Result<Self, TextBoxNotValid> {
-        let is_side = |side: u32| (1..=MOST_PIXELS).contains(&side);
-        if x > MOST_PIXELS || y > MOST_PIXELS || !is_side(width) || !is_side(height) {
-            return Err(TextBoxNotValid);
+impl Corners {
+    /// Each corner is its `x` and its `y`.
+    pub fn new(corners: [(i32, i32); 4]) -> Result<Self, CornersNotValid> {
+        let is_near = |at: i32| (-FURTHEST..=FURTHEST).contains(&at);
+        if !corners.iter().all(|(x, y)| is_near(*x) && is_near(*y)) {
+            return Err(CornersNotValid);
         }
-        Ok(Self {
-            x,
-            y,
-            width,
-            height,
-        })
+        Ok(Self(corners))
     }
 
-    pub(super) fn left(self) -> u32 {
-        self.x
+    pub(super) fn points(self) -> [(i64, i64); 4] {
+        self.0.map(|(x, y)| (x.into(), y.into()))
     }
-
-    pub(super) fn width(self) -> u32 {
-        self.width
-    }
-
-    pub(super) fn height(self) -> u32 {
-        self.height
-    }
-
-    /// Twice the height of its middle, which is whole.
-    pub(super) fn middle(self) -> u32 {
-        2 * self.y + self.height
-    }
-
-    /// How many pixels of height the two share.
-    pub(super) fn shared_height(self, other: Self) -> u32 {
-        shared((self.y, self.height), (other.y, other.height))
-    }
-
-    /// How many pixels of width the two share.
-    pub(super) fn shared_width(self, other: Self) -> u32 {
-        shared((self.x, self.width), (other.x, other.width))
-    }
-
-    /// How many pixels lie between the two from side to side: none when they meet.
-    pub(super) fn gap(self, other: Self) -> u32 {
-        let (left, right) = if self.x <= other.x {
-            (self, other)
-        } else {
-            (other, self)
-        };
-        right.x.saturating_sub(left.x + left.width)
-    }
-}
-
-/// What two spans, each a start and a length, have in common.
-fn shared(one: (u32, u32), other: (u32, u32)) -> u32 {
-    let end = (one.0 + one.1).min(other.0 + other.1);
-    end.saturating_sub(one.0.max(other.0))
 }
 
 /// The text of a line. No `Debug`: a receipt prints names, identity numbers and more.
@@ -99,16 +52,16 @@ impl LineText {
     }
 }
 
-/// A piece of text and its box. No `Debug`, for the reason `LineText` gives.
+/// A piece of text and its corners. No `Debug`, for the reason `LineText` gives.
 #[derive(Clone, PartialEq, Eq)]
 pub struct ReceiptLine {
     text: LineText,
-    place: TextBox,
+    corners: Corners,
 }
 
 impl ReceiptLine {
-    pub fn new(text: LineText, place: TextBox) -> Self {
-        Self { text, place }
+    pub fn new(text: LineText, corners: Corners) -> Self {
+        Self { text, corners }
     }
 
     pub fn text(&self) -> &str {
@@ -119,8 +72,8 @@ impl ReceiptLine {
         self.text.0
     }
 
-    pub(super) fn place(&self) -> TextBox {
-        self.place
+    pub(super) fn corners(&self) -> Corners {
+        self.corners
     }
 }
 
@@ -129,44 +82,33 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_box_lies_within_its_bounds_and_has_an_area() {
-        let most = MOST_PIXELS;
-        for (x, y, width, height) in [(0, 0, 1, 1), (most, most, most, most)] {
-            assert!(TextBox::new(x, y, width, height).is_ok());
+    fn a_corner_lies_near_the_photo_and_may_be_outside_it() {
+        let furthest = FURTHEST;
+        for at in [(0, 0), (-furthest, furthest), (furthest, -furthest)] {
+            assert!(Corners::new([at; 4]).is_ok());
         }
-        for (x, y, width, height) in [
-            (most + 1, 0, 1, 1),
-            (0, most + 1, 1, 1),
-            (0, 0, 0, 1),
-            (0, 0, 1, 0),
-            (0, 0, most + 1, 1),
-            (0, 0, 1, most + 1),
-            (u32::MAX, u32::MAX, u32::MAX, u32::MAX),
+        for at in [
+            (furthest + 1, 0),
+            (0, furthest + 1),
+            (-furthest - 1, 0),
+            (0, -furthest - 1),
+            (i32::MIN, i32::MAX),
         ] {
-            assert_eq!(TextBox::new(x, y, width, height), Err(TextBoxNotValid));
+            let corners = [(0, 0), (0, 0), (0, 0), at];
+            assert_eq!(Corners::new(corners), Err(CornersNotValid));
         }
     }
 
     #[test]
     fn a_line_has_1_to_200_characters_whatever_they_weigh() {
-        let place = TextBox::new(0, 0, 1, 1).unwrap();
+        let corners = Corners::new([(0, 0); 4]).unwrap();
         for text in ["a".to_owned(), " ".to_owned(), "ñ".repeat(200)] {
-            let line = ReceiptLine::new(LineText::new(text.clone()).ok().unwrap(), place);
+            let line = ReceiptLine::new(LineText::new(text.clone()).ok().unwrap(), corners);
             assert_eq!(line.text(), text);
             assert_eq!(line.into_text(), text);
         }
         for text in [String::new(), "a".repeat(201)] {
             assert_eq!(LineText::new(text).err(), Some(LineTextNotValid));
         }
-    }
-
-    #[test]
-    fn two_boxes_share_what_they_have_in_common_and_the_gap_is_between_them() {
-        let one = TextBox::new(10, 10, 20, 10).unwrap();
-        let other = TextBox::new(50, 15, 10, 10).unwrap();
-        assert_eq!((one.shared_height(other), one.shared_width(other)), (5, 0));
-        assert_eq!((one.gap(other), other.gap(one)), (20, 20));
-        assert_eq!((one.shared_width(one), one.gap(one)), (20, 0));
-        assert_eq!(one.middle(), 30);
     }
 }

@@ -11,6 +11,7 @@ mod line;
 mod merchant;
 mod money;
 mod rows;
+mod straight;
 #[cfg(test)]
 mod tests;
 mod time_of_day;
@@ -18,7 +19,7 @@ mod token;
 mod total;
 mod written_date;
 
-pub use line::{LineText, LineTextNotValid, ReceiptLine, TextBox, TextBoxNotValid};
+pub use line::{Corners, CornersNotValid, LineText, LineTextNotValid, ReceiptLine};
 
 use crate::domain::draft::{ReadKind, ReadParts};
 use crate::domain::transaction_kind::TransactionKind;
@@ -26,7 +27,8 @@ use crate::domain::transaction_kind::TransactionKind;
 /// The most lines a receipt is read from.
 pub const MOST_LINES: usize = 300;
 
-/// What the receipt of `lines` says, in whatever order they come: an expense, with each part the
+/// What the receipt of `lines` says, in whatever order they come and whichever
+/// way the photo is turned: an expense, with each part the
 /// rules could tell. `None` when it is unreadable, with neither a total nor a date.
 pub fn read_receipt(lines: &[ReceiptLine]) -> Option<ReadParts> {
     let rows = rows::rows_of(lines);

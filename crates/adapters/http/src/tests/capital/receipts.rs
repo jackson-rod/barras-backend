@@ -14,7 +14,14 @@ use crate::tests::support::assert_error;
 const PATH: &str = "/api/v1/receipts";
 
 fn line(text: &str, x: u32, y: u32) -> Value {
-    json!({ "text": text, "box": { "x": x, "y": y, "width": 200, "height": 20 } })
+    let corner = |x, y| json!({ "x": x, "y": y });
+    let corners = [
+        corner(x, y),
+        corner(x + 200, y),
+        corner(x + 200, y + 20),
+        corner(x, y + 20),
+    ];
+    json!({ "text": text, "corners": corners })
 }
 
 /// A receipt of November, its total apart from its label.
@@ -77,17 +84,23 @@ async fn one_that_says_too_little_is_an_unreadable_draft() {
 #[tokio::test]
 async fn every_rule_of_the_body_that_is_broken_is_named_and_nothing_sent_is_repeated() {
     let fixture = Fixture::new();
-    let place = |x: Value, width: Value| json!({ "x": x, "y": 0, "width": width, "height": 1 });
+    let corners = |first: Value| {
+        let other = json!({ "x": 0, "y": 0 });
+        json!([first, other, other, other])
+    };
+    let at = |x: Value| corners(json!({ "x": x, "y": 0 }));
     let body = json!({
         "accountId": "SECRETO",
         "lines": [
             line("", 0, 0),
             line(&"ñ".repeat(201), 0, 0),
             { "text": "SECRETO" },
-            { "box": place(json!(0), json!(1)) },
-            { "text": "SECRETO", "box": place(json!(100_001), json!(1)) },
-            { "text": "SECRETO", "box": place(json!(0), json!(0)) },
-            { "text": "SECRETO", "box": { "x": 0 } },
+            { "corners": at(json!(0)) },
+            { "text": "SECRETO", "corners": at(json!(100_001)) },
+            { "text": "SECRETO", "corners": at(json!(-100_001)) },
+            { "text": "SECRETO", "corners": corners(json!({})) },
+            { "text": "SECRETO", "corners": [{ "x": 0, "y": 0 }] },
+            { "text": "SECRETO", "corners": vec![json!({ "x": 0, "y": 0 }); 5] },
             line(&"ñ".repeat(200), 0, 0),
         ]
     });
@@ -96,22 +109,29 @@ async fn every_rule_of_the_body_that_is_broken_is_named_and_nothing_sent_is_repe
         "accountId": [IS_NOT_VALID],
         "lines[0].text": [IS_NOT_VALID],
         "lines[1].text": [IS_NOT_VALID],
-        "lines[2].box": [IS_REQUIRED],
+        "lines[2].corners": [IS_REQUIRED],
         "lines[3].text": [IS_REQUIRED],
-        "lines[4].box": [IS_NOT_VALID],
-        "lines[5].box": [IS_NOT_VALID],
-        "lines[6].box.y": [IS_REQUIRED],
-        "lines[6].box.width": [IS_REQUIRED],
-        "lines[6].box.height": [IS_REQUIRED],
+        "lines[4].corners": [IS_NOT_VALID],
+        "lines[5].corners": [IS_NOT_VALID],
+        "lines[6].corners[0].x": [IS_REQUIRED],
+        "lines[6].corners[0].y": [IS_REQUIRED],
+        "lines[7].corners": [IS_NOT_VALID],
+        "lines[8].corners": [IS_NOT_VALID],
     });
     assert_fields(&refused, &fields);
 
     // What serde refuses, one at a time.
-    let half = place(json!(0.5), json!(1));
-    let below = place(json!(-1), json!(1));
+    let half = at(json!(0.5));
+    let upright = json!({ "x": 0, "y": 0, "width": 1, "height": 1 });
     for (line, field) in [
-        (json!({ "text": "SECRETO", "box": half }), "lines[0].box.x"),
-        (json!({ "text": "SECRETO", "box": below }), "lines[0].box.x"),
+        (
+            json!({ "text": "SECRETO", "corners": half }),
+            "lines[0].corners[0].x",
+        ),
+        (
+            json!({ "text": "SECRETO", "corners": upright }),
+            "lines[0].corners",
+        ),
         (json!({ "text": ["SECRETO"] }), "lines[0].text"),
         (json!("SECRETO"), "lines[0]"),
     ] {
@@ -123,6 +143,22 @@ async fn every_rule_of_the_body_that_is_broken_is_named_and_nothing_sent_is_repe
         assert!(refused["error"]["fields"][field].is_array(), "{refused}");
         assert!(!refused.to_string().contains("SECRETO"), "{refused}");
     }
+}
+
+#[tokio::test]
+async fn corners_of_no_area_are_taken_and_their_line_is_not_read() {
+    let fixture = Fixture::new();
+    let nowhere = vec![json!({ "x": -100_000, "y": 100_000 }); 4];
+    let flat = json!({ "text": "TOTAL 9.999", "corners": nowhere });
+    let body = json!({ "lines": [flat, line("TOTAL 5.000", 0, 0)] });
+    let draft = fixture.send("POST", PATH, Some(body)).await;
+    assert_eq!(draft.status, 201, "{}", draft.json());
+    assert_eq!(
+        draft.json()["data"]["amount"],
+        "5000.00",
+        "{}",
+        draft.json()
+    );
 }
 
 #[tokio::test]

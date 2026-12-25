@@ -1,18 +1,25 @@
 //! The rows of a receipt: a label and its amount are often two pieces of text on one row.
 
-use super::line::{ReceiptLine, TextBox};
+use super::line::ReceiptLine;
+use super::straight::{Place, straightened};
 use super::token::{Token, tokens_of};
 
 /// A row, its pieces joined from left to right.
 pub(super) struct Row {
     pub text: String,
     pub tokens: Vec<Token>,
+    /// Whether one of its pieces is about as near to another row, which it may belong to.
+    pub is_doubtful: bool,
 }
 
 impl Row {
     pub(super) fn new(text: String) -> Self {
         let tokens = tokens_of(&text);
-        Self { text, tokens }
+        Self {
+            text,
+            tokens,
+            is_doubtful: false,
+        }
     }
 
     pub(super) fn words(&self) -> impl Iterator<Item = &str> {
@@ -24,61 +31,86 @@ impl Row {
     }
 }
 
-/// The rows of `lines` from top to bottom.
-pub(super) fn rows_of(lines: &[ReceiptLine]) -> Vec<Row> {
-    let mut pieces: Vec<&ReceiptLine> = lines
-        .iter()
-        .filter(|line| !line.text().trim().is_empty())
-        .collect();
-    pieces.sort_by_key(|piece| (piece.place().middle(), piece.place().left()));
+type Piece<'a> = (&'a ReceiptLine, Place);
 
-    let mut rows: Vec<Vec<&ReceiptLine>> = Vec::new();
+/// The rows of `lines` from top to bottom, on the receipt straightened.
+pub(super) fn rows_of(lines: &[ReceiptLine]) -> Vec<Row> {
+    let mut pieces = straightened(lines);
+    pieces.sort_by_key(|(_, place)| (place.middle(), place.left()));
+
+    let mut rows: Vec<Vec<Piece<'_>>> = Vec::new();
     for piece in pieces {
         let closest = rows
             .iter_mut()
-            .filter_map(|row| closeness(row, piece.place()).map(|closeness| (closeness, row)))
+            .filter_map(|row| closeness(row, piece.1).map(|closeness| (closeness, row)))
             .max_by_key(|(closeness, _)| *closeness);
         match closest {
             Some((_, row)) => row.push(piece),
             None => rows.push(vec![piece]),
         }
     }
-    rows.into_iter().map(joined).collect()
+    let doubts: Vec<bool> = (0..rows.len()).map(|at| is_doubtful(&rows, at)).collect();
+    let rows = rows.into_iter().zip(doubts);
+    rows.map(|(row, is_doubtful)| Row {
+        is_doubtful,
+        ..joined(row)
+    })
+    .collect()
 }
 
-/// How much of its height, in thousandths, a piece at `place` shares with the nearest piece of the
-/// row: the nearest, since on a tilted photo a row climbs or falls from one end to the other. `None`
-/// when that is under half, or when the piece lies over or under one of the row's.
-fn closeness(row: &[&ReceiptLine], place: TextBox) -> Option<u32> {
-    let covers = |piece: &&ReceiptLine| {
-        let other = piece.place();
-        2 * place.shared_width(other) > place.width().min(other.width())
-    };
-    if row.iter().any(covers) {
+/// How much of its height, in thousandths, a piece at `place` shares with the nearest of the row.
+/// `None` when that is under half, or when the piece lies over or under one of the row's.
+fn closeness(row: &[Piece<'_>], place: Place) -> Option<i64> {
+    if row.iter().any(|(_, other)| place.covers(*other)) {
         return None;
     }
-    let nearest = row.iter().min_by_key(|piece| place.gap(piece.place()))?;
-    let nearest = nearest.place();
+    let nearest = nearest_of(row, place)?;
     let height = place.height().min(nearest.height());
     let shared = place.shared_height(nearest);
-    // At most 100,000 pixels, a thousand times, is within a `u32`.
     (2 * shared >= height).then(|| shared * 1_000 / height)
 }
 
-fn joined(mut pieces: Vec<&ReceiptLine>) -> Row {
-    pieces.sort_by_key(|piece| piece.place().left());
-    let texts: Vec<&str> = pieces.iter().map(|piece| piece.text().trim()).collect();
+/// The place of the piece of the row nearest to `place` from side to side, among those it is not over
+/// or under. The nearest, since the rows of curled paper, or of a photo taken from one side, climb or
+/// fall a little from one end to the other.
+fn nearest_of(row: &[Piece<'_>], place: Place) -> Option<Place> {
+    let beside = row.iter().map(|(_, other)| *other);
+    let beside = beside.filter(|other| !place.covers(*other));
+    beside.min_by_key(|other| place.gap(*other))
+}
+
+/// Whether a piece of the row at `at` is not even twice as near to the rest of it as to another row, or,
+/// alone in its row, shares over an eighth of its height with another: it may be a piece of that one.
+fn is_doubtful(rows: &[Vec<Piece<'_>>], at: usize) -> bool {
+    let Some(row) = rows.get(at) else {
+        return false;
+    };
+    let others = || rows.iter().enumerate().filter(|(other, _)| *other != at);
+    row.iter().any(|(_, place)| {
+        let own = nearest_of(row, *place).map(|own| place.drop_to(own));
+        let mut nearest = others().filter_map(|(_, other)| nearest_of(other, *place));
+        nearest.any(|other| match own {
+            Some(own) => place.drop_to(other) < 2 * own,
+            None => 8 * place.shared_height(other) > place.height().min(other.height()),
+        })
+    })
+}
+
+fn joined(mut pieces: Vec<Piece<'_>>) -> Row {
+    pieces.sort_by_key(|(_, place)| place.left());
+    let texts: Vec<&str> = pieces.iter().map(|(line, _)| line.text().trim()).collect();
     Row::new(texts.join(" "))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::domain::receipt::LineText;
+    use crate::domain::receipt::{Corners, LineText};
 
-    fn piece(text: &str, x: u32, y: u32) -> ReceiptLine {
-        let place = TextBox::new(x, y, 100, 20).unwrap();
-        ReceiptLine::new(LineText::new(text.to_owned()).ok().unwrap(), place)
+    fn piece(text: &str, x: i32, y: i32) -> ReceiptLine {
+        let corners = [(x, y), (x + 100, y), (x + 100, y + 20), (x, y + 20)];
+        let corners = Corners::new(corners).unwrap();
+        ReceiptLine::new(LineText::new(text.to_owned()).ok().unwrap(), corners)
     }
 
     fn texts(lines: &[ReceiptLine]) -> Vec<String> {
@@ -97,7 +129,7 @@ mod tests {
     }
 
     #[test]
-    fn a_tilted_row_is_followed_from_piece_to_piece() {
+    fn a_row_that_falls_is_followed_from_piece_to_piece() {
         let lines = [
             piece("TOTAL", 0, 100),
             piece("A PAGAR", 200, 108),
@@ -117,6 +149,23 @@ mod tests {
     fn pieces_over_each_other_are_never_one_row() {
         let lines = [piece("a", 0, 0), piece("b", 0, 0), piece("c", 40, 2)];
         assert_eq!(texts(&lines), ["a", "b", "c"]);
+    }
+
+    #[test]
+    fn a_row_with_a_piece_about_as_near_to_another_is_doubtful() {
+        let doubts = |between| {
+            let lines = [
+                piece("TOTAL", 0, 100),
+                piece("5.000", 400, between),
+                piece("CAMBIO", 0, 120),
+            ];
+            let rows = rows_of(&lines).into_iter();
+            rows.map(|row| row.is_doubtful).collect::<Vec<_>>()
+        };
+        assert_eq!(doubts(100), [false, false]);
+        assert_eq!(doubts(106), [false, true]);
+        assert_eq!(doubts(108), [true, true]);
+        assert_eq!(doubts(120), [false, false]);
     }
 
     #[test]

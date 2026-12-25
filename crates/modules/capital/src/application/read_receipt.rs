@@ -58,14 +58,16 @@ mod tests {
         accounts_out_of_reach, assert_code, assert_unavailable, bank, discard, drafts_of, open,
     };
     use crate::domain::draft::DraftState;
-    use crate::domain::receipt::{LineText, TextBox};
+    use crate::domain::receipt::{Corners, LineText};
     use crate::testing::Fakes;
 
     /// The receipt whose rows are `rows`, each `apart` pixels under the one before.
-    fn receipt(user: UserId, rows: &[&str], apart: u32) -> ReadReceiptInput {
+    fn receipt(user: UserId, rows: &[&str], apart: i32) -> ReadReceiptInput {
         let lines = rows.iter().zip(0..).map(|(text, at)| {
-            let place = TextBox::new(0, at * apart, 200, 20).unwrap();
-            ReceiptLine::new(LineText::new((*text).to_owned()).ok().unwrap(), place)
+            let (top, bottom) = (at * apart, at * apart + 20);
+            let corners = [(0, top), (200, top), (200, bottom), (0, bottom)];
+            let corners = Corners::new(corners).unwrap();
+            ReceiptLine::new(LineText::new((*text).to_owned()).ok().unwrap(), corners)
         });
         ReadReceiptInput {
             user,
@@ -109,7 +111,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn the_same_text_is_the_same_receipt_wherever_its_boxes_are() {
+    async fn the_same_text_is_the_same_receipt_wherever_its_lines_are() {
         let fakes = Fakes::default();
         let user = UserId::generate();
         let first = read(&fakes, receipt(user, &LUNCH, 30)).await.unwrap();

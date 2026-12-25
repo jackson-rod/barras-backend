@@ -6,16 +6,27 @@ use time::macros::datetime;
 
 use super::*;
 
-const LINE: u32 = 40;
+mod photos;
 
-fn line(text: String, place: TextBox) -> ReceiptLine {
-    ReceiptLine::new(LineText::new(text).ok().unwrap(), place)
+use photos::PHOTOS;
+
+const LINE: i32 = 40;
+
+fn line(text: String, corners: [(i32, i32); 4]) -> ReceiptLine {
+    let text = LineText::new(text).ok().unwrap();
+    ReceiptLine::new(text, Corners::new(corners).unwrap())
+}
+
+/// The corners of an upright text.
+fn upright(x: i32, y: i32, width: i32, height: i32) -> [(i32, i32); 4] {
+    let (right, bottom) = (x + width, y + height);
+    [(x, y), (right, y), (right, bottom), (x, bottom)]
 }
 
 /// A line of the receipt at the row `row`, `column` hundredths from its left.
-fn piece(text: &str, column: u32, row: u32) -> ReceiptLine {
-    let width = u32::try_from(text.chars().count()).unwrap() * 8;
-    let place = TextBox::new(column * 10, row * LINE, width.max(1), 28).unwrap();
+fn piece(text: &str, column: i32, row: i32) -> ReceiptLine {
+    let width = i32::try_from(text.chars().count()).unwrap() * 8;
+    let place = upright(column * 10, row * LINE, width.max(1), 28);
     line(text.to_owned(), place)
 }
 
@@ -277,8 +288,10 @@ impl Dice {
         usize::try_from(self.0 % u64::try_from(limit).unwrap()).unwrap()
     }
 
-    fn pixels(&mut self, most: usize) -> u32 {
-        u32::try_from(self.below(most)).unwrap()
+    fn corner(&mut self, most: usize) -> (i32, i32) {
+        let mut at =
+            || i32::try_from(self.below(2 * most + 1)).unwrap() - i32::try_from(most).unwrap();
+        (at(), at())
     }
 }
 
@@ -294,13 +307,14 @@ fn no_text_and_no_box_makes_it_panic() {
                     .map(|_| FRAGMENTS[dice.below(FRAGMENTS.len())])
                     .collect();
                 let text: String = text.chars().take(200).collect();
-                let place = TextBox::new(
-                    dice.pixels(most),
-                    dice.pixels(most),
-                    1 + dice.pixels(most),
-                    1 + dice.pixels(most),
-                );
-                line(text, place.unwrap())
+                let corners = if dice.below(2) == 0 {
+                    [(); 4].map(|()| dice.corner(most))
+                } else {
+                    let (x, y) = dice.corner(most / 2);
+                    let (width, height) = dice.corner(most / 2);
+                    upright(x, y, width, height)
+                };
+                line(text, corners)
             })
             .collect();
         read_receipt(&lines);
@@ -309,7 +323,7 @@ fn no_text_and_no_box_makes_it_panic() {
 
 #[test]
 fn the_longest_receipts_are_read_whatever_they_hold() {
-    let most = u32::try_from(MOST_LINES).unwrap();
+    let most = i32::try_from(MOST_LINES).unwrap();
     for fragment in [
         "9", "9.", "123 ", "1:", "1/", "ñ", "A.", " ", "* ", "$1 ", "TOTAL ", "DIC ",
     ] {
@@ -317,12 +331,132 @@ fn the_longest_receipts_are_read_whatever_they_hold() {
         // Each on a row of its own, all on one row, and all in one place.
         for (across, down) in [(0, 30), (300, 0), (0, 0)] {
             let lines: Vec<ReceiptLine> = (0..most)
-                .map(|at| {
-                    let place = TextBox::new(at * across, at * down, 200, 20).unwrap();
-                    line(text.clone(), place)
-                })
+                .map(|at| line(text.clone(), upright(at * across, at * down, 200, 20)))
                 .collect();
             read_receipt(&lines);
         }
     }
+}
+
+type Turn = fn((i32, i32)) -> (i32, i32);
+
+/// The lines of a photo, each corner moved by `turn`.
+fn photographed(lines: &[(&str, [(i32, i32); 4])], turn: Turn) -> Vec<ReceiptLine> {
+    let lines = lines.iter();
+    lines
+        .map(|(text, corners)| line((*text).to_owned(), corners.map(turn)))
+        .collect()
+}
+
+fn total(lines: &[ReceiptLine]) -> Option<String> {
+    let amount = read_receipt(lines)?.amount?;
+    Some(amount.amount().to_string())
+}
+
+/// At one degree the recognizer glued letters to the amount, `20.800ęŚš`. Elsewhere it puts such letters
+/// in the place of a digit, `1.20ęł`, so nothing tells whether the amount is whole.
+fn expected(degrees: i32) -> Option<&'static str> {
+    (degrees != 1).then_some("20800.00")
+}
+
+const QUARTERS: [Turn; 4] = [
+    |(x, y)| (x, y),
+    |(x, y)| (1_000 - y, x),
+    |(x, y)| (1_000 - x, 1_000 - y),
+    |(x, y)| (y, 1_000 - x),
+];
+
+#[test]
+fn a_photo_tilted_or_on_any_side_gives_its_total() {
+    for (degrees, lines) in PHOTOS {
+        for (quarter, turn) in QUARTERS.into_iter().enumerate() {
+            let read = total(&photographed(lines, turn));
+            assert_eq!(read.as_deref(), expected(degrees), "{degrees} {quarter}");
+        }
+    }
+}
+
+#[test]
+fn the_amount_is_on_its_row_at_one_degree_too() {
+    let (_, lines) = PHOTOS
+        .into_iter()
+        .find(|(degrees, _)| *degrees == 1)
+        .unwrap();
+    let whole = lines.iter().map(|(text, corners)| {
+        let text = text.trim_end_matches(|letter: char| !letter.is_ascii());
+        line(text.to_owned(), *corners)
+    });
+    let read = total(&whole.collect::<Vec<_>>());
+    assert_eq!(read.as_deref(), Some("20800.00"));
+}
+
+#[test]
+fn a_text_that_runs_up_the_margin_changes_nothing() {
+    for (degrees, lines) in PHOTOS {
+        let mut lines = photographed(lines, |at| at);
+        for x in [900, 940] {
+            let up = [(x, 700), (x, 100), (x + 25, 100), (x + 25, 700)];
+            lines.push(line("TOTAL A PAGAR 99.999".to_owned(), up));
+        }
+        assert_eq!(total(&lines).as_deref(), expected(degrees), "{degrees}");
+    }
+}
+
+#[test]
+fn a_photo_taken_from_one_side_gives_its_total() {
+    // The slope of the rows goes from one degree down to one degree up, over the 700 pixels of the
+    // receipt: `y` moves by `x` times a slope of 1 in 57 at each end.
+    let skewed: Turn = |(x, y)| (x, y + (x - 500) * (450 - y) / (57 * 260));
+    for (degrees, lines) in PHOTOS {
+        let read = total(&photographed(lines, skewed));
+        assert_eq!(read.as_deref(), expected(degrees), "{degrees}");
+    }
+}
+
+#[test]
+fn amounts_that_slide_from_their_labels_give_the_total_or_none() {
+    let (_, lines) = PHOTOS[6];
+    let mut given = Vec::new();
+    for slide in -88..=88 {
+        let slid = lines.iter().map(|(text, corners)| {
+            let down = if corners[0].0 > 700 { slide } else { 0 };
+            line((*text).to_owned(), corners.map(|(x, y)| (x, y + down)))
+        });
+        let total = total(&slid.collect::<Vec<_>>());
+        // Past half a row, nothing on the photo tells whose each amount is.
+        if (-22..=22).contains(&slide) {
+            assert!(
+                total.is_none() || total.as_deref() == Some("20800.00"),
+                "{slide} {total:?}"
+            );
+            given.extend(total.map(|_| slide));
+        }
+    }
+    assert!(given.len() > 20, "{given:?}");
+}
+
+#[test]
+fn an_amount_beside_the_next_label_is_not_the_one_under_the_total() {
+    let read = |down: i32| {
+        let lines = [
+            ("TOTAL", 0, 100),
+            ("50.000", 600, 100 + down),
+            ("EFECTIVO", 0, 144),
+        ];
+        let lines = lines.map(|(text, x, y)| line(text.to_owned(), upright(x, y, 100, 28)));
+        total(&lines)
+    };
+    // Nearer to `TOTAL` than that, it is on its row.
+    for down in 15..=44 {
+        assert_eq!(read(down), None, "{down}");
+    }
+}
+
+#[test]
+fn lines_of_no_area_are_left_out() {
+    let mut lines = receipt("05/12/2026\nTOTAL | 5.000");
+    lines.push(line("TOTAL 9.999".to_owned(), [(7, 7); 4]));
+    assert_eq!(total(&lines).as_deref(), Some("5000.00"));
+    let nowhere = [line("TOTAL 9.999".to_owned(), [(7, 7); 4])];
+    assert!(read_receipt(&nowhere).is_none());
 }
