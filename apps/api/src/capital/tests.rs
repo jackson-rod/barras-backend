@@ -186,9 +186,9 @@ async fn every_offline_use_case_of_transfers_answers_unavailable() {
         occurred_at: OffsetDateTime::now_utc() - time::Duration::HOUR,
         note: None,
     };
-    let record = RecordTransferInput { user, transfer };
-    assert_unavailable(use_cases.record.execute(record).await);
     let id = TransferId::generate();
+    let record = RecordTransferInput { user, id, transfer };
+    assert_unavailable(use_cases.record.execute(record).await);
     let delete = DeleteTransferInput { user, id };
     assert_unavailable(use_cases.delete.execute(delete).await);
 }
@@ -249,6 +249,7 @@ async fn every_offline_use_case_of_movements_answers_unavailable() {
             .execute(RecordMovementInput {
                 user,
                 investment,
+                id: MovementId::generate(),
                 movement: NewMovement::new(MovementKind::PriceUpdate, an_hour_ago, figures)
                     .unwrap(),
                 account: None,

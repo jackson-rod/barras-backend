@@ -6,37 +6,91 @@
 
 mod ledger;
 
-use barras_adapter_postgres::CapitalTransactionRepository;
+use std::pin::Pin;
+
+use barras_adapter_postgres::{
+    CapitalInvestmentRepository, CapitalTransactionRepository, CapitalTransferRepository,
+};
 use barras_capital::domain::account::AccountId;
 use barras_capital::domain::amount::Amount;
+use barras_capital::domain::asset_class::AssetClass;
 use barras_capital::domain::category_choice::{CategoryChoice, DefaultCategory};
-use barras_capital::domain::claim::{Made, RecordKind};
+use barras_capital::domain::claim::{Attempt, Made, RecordKind};
 use barras_capital::domain::errors::CapitalError;
+use barras_capital::domain::investment::{InvestmentId, NewInvestment};
+use barras_capital::domain::movement::{Movement, MovementFigures, MovementId};
+use barras_capital::domain::movement_account::NamedAccount;
+use barras_capital::domain::movement_kind::MovementKind;
+use barras_capital::domain::name::Name;
 use barras_capital::domain::note::Note;
+use barras_capital::domain::quantity::{Quantity, UnitPrice};
 use barras_capital::domain::transaction::{TransactionDetails, TransactionId};
-use barras_capital::ports::{AccountStore, TransactionRecorded, TransactionStore};
-use barras_capital::testing::transaction_attempt;
+use barras_capital::domain::transfer::{NewTransfer, TransferAccounts, TransferId, Transferred};
+use barras_capital::ports::{
+    AccountStore, InvestmentStore, Recorded, TransactionRecorded, TransactionStore, TransferStore,
+};
+use barras_capital::testing::{movement_attempt, transaction_attempt, transfer_attempt};
 use barras_kernel::fixed_code::FixedCode;
-use barras_kernel::{ExpenseCategory, UserId};
-use time::Duration;
+use barras_kernel::{Currency, ExpenseCategory, Institution, UserId};
+use time::{Duration, OffsetDateTime};
 use tokio::task::JoinHandle;
 use uuid::Uuid;
 
 use ledger::{Held, Ledger, at, code, units};
 
-type Written = Result<Made<TransactionRecorded>, CapitalError>;
+/// The kinds of record a person deletes, each with the table that holds it.
+const DELETED: [(RecordKind, &str); 3] = [
+    (RecordKind::Transaction, "transactions"),
+    (RecordKind::Transfer, "transfers"),
+    (RecordKind::Movement, "investment_movements"),
+];
 
-const TRANSACTIONS: &str = "SELECT FROM barras.transactions WHERE id = ANY($1) FOR UPDATE";
+/// A record of any kind, with what its write answers beside it.
+#[derive(Debug, Clone, PartialEq)]
+enum Record {
+    Transaction(TransactionRecorded),
+    Transfer(Transferred),
+    Movement(Recorded),
+}
+
+type Written = Result<Made<Record>, CapitalError>;
+type Writing<T> = Pin<Box<dyn Future<Output = T> + Send>>;
 
 /// The claims of `$1`: whose, of what kind, whether a digest is kept, and when it was deleted.
 const CLAIMS: &str = "SELECT user_id, kind, digest IS NOT NULL, deleted_at \
                       FROM barras.record_claims WHERE id = $1";
 
-type ClaimRow = (Uuid, String, bool, Option<time::OffsetDateTime>);
+type ClaimRow = (Uuid, String, bool, Option<OffsetDateTime>);
 
 struct Stored {
     ledger: Ledger,
     transactions: CapitalTransactionRepository,
+    transfers: CapitalTransferRepository,
+    investments: CapitalInvestmentRepository,
+}
+
+/// A person with two accounts of 100 pesos and an investment that holds nothing.
+#[derive(Clone, Copy)]
+struct Person {
+    user: UserId,
+    account: AccountId,
+    other: AccountId,
+    coins: InvestmentId,
+}
+
+/// `attempt` as its use case hands it when it refuses what it carries.
+fn refused<I, T>(attempt: Attempt<I, T>) -> Attempt<I, T> {
+    Attempt {
+        judged: Err(CapitalError::TransactionDateNotValid),
+        ..attempt
+    }
+}
+
+fn written<T>(answer: Result<Made<T>, CapitalError>, record: fn(T) -> Record) -> Written {
+    answer.map(|made| match made {
+        Made::First(made) => Made::First(record(made)),
+        Made::Repeat(made) => Made::Repeat(record(made)),
+    })
 }
 
 impl Stored {
@@ -44,35 +98,152 @@ impl Stored {
         let ledger = Ledger::start().await;
         Self {
             transactions: CapitalTransactionRepository::new(&ledger.pools),
+            transfers: CapitalTransferRepository::new(&ledger.pools),
+            investments: CapitalInvestmentRepository::new(&ledger.pools),
             ledger,
         }
     }
 
-    async fn record(
+    async fn person(&self) -> Person {
+        let user = self.ledger.user().await;
+        let new = NewInvestment {
+            id: InvestmentId::generate(),
+            name: Name::parse("Bitcoin").unwrap(),
+            class: AssetClass::Crypto,
+            institution: Institution::Binance,
+            currency: Currency::COP,
+            instrument: None,
+        };
+        let coins = self.investments.create(user, new, at(0)).await.unwrap().id;
+        Person {
+            user,
+            account: self.ledger.account(user, 100).await,
+            other: self.ledger.account(user, 100).await,
+            coins,
+        }
+    }
+
+    /// A try at a record of `kind` that takes `amount` out of the person's account, refused by its
+    /// use case or not.
+    fn trying(
         &self,
-        user: UserId,
-        id: TransactionId,
-        details: TransactionDetails,
-    ) -> Written {
-        let attempt = transaction_attempt(id, details);
-        self.transactions.record(user, attempt, at(1)).await
+        kind: RecordKind,
+        person: Person,
+        id: Uuid,
+        amount: i64,
+        is_refused: bool,
+    ) -> Writing<Written> {
+        let Person {
+            user,
+            account,
+            other,
+            coins,
+        } = person;
+        match kind {
+            RecordKind::Transaction => {
+                let id = TransactionId::from_uuid(id);
+                let mut attempt = transaction_attempt(id, expense(account, amount));
+                if is_refused {
+                    attempt = refused(attempt);
+                }
+                let store = self.transactions.clone();
+                Box::pin(async move {
+                    let answer = store.record(user, attempt, at(1)).await;
+                    written(answer, Record::Transaction)
+                })
+            }
+            RecordKind::Transfer => {
+                let new = NewTransfer {
+                    accounts: TransferAccounts::new(account, other).unwrap(),
+                    sent: Amount::new(units(amount)).unwrap(),
+                    received: None,
+                    occurred_at: at(0),
+                    note: None,
+                };
+                let mut attempt = transfer_attempt(TransferId::from_uuid(id), new);
+                if is_refused {
+                    attempt = refused(attempt);
+                }
+                let store = self.transfers.clone();
+                Box::pin(async move {
+                    let answer = store.record(user, attempt, at(1)).await;
+                    written(answer, Record::Transfer)
+                })
+            }
+            RecordKind::Movement => {
+                let figures = MovementFigures::Trade {
+                    quantity: Quantity::new(units(1)).unwrap(),
+                    unit_price: UnitPrice::new(units(amount)).unwrap(),
+                };
+                let id = MovementId::from_uuid(id);
+                let buy = Movement::new(id, MovementKind::Buy, at(0), figures).unwrap();
+                let named = Some(NamedAccount {
+                    id: account,
+                    amount: None,
+                });
+                let mut attempt = movement_attempt(coins, buy, named);
+                if is_refused {
+                    attempt = refused(attempt);
+                }
+                let store = self.investments.clone();
+                Box::pin(async move {
+                    let answer = store.record(user, coins, attempt, named, at(1)).await;
+                    written(answer, Record::Movement)
+                })
+            }
+            RecordKind::Account | RecordKind::Investment => unreachable!("not deleted"),
+        }
+    }
+
+    async fn record(&self, kind: RecordKind, person: Person, id: Uuid, amount: i64) -> Written {
+        self.trying(kind, person, id, amount, false).await
     }
 
     /// A try that goes on while the test does.
     fn recording(
         &self,
-        user: UserId,
-        id: TransactionId,
-        details: TransactionDetails,
+        kind: RecordKind,
+        person: Person,
+        id: Uuid,
+        amount: i64,
     ) -> JoinHandle<Written> {
-        let transactions = self.transactions.clone();
-        let attempt = transaction_attempt(id, details);
-        tokio::spawn(async move { transactions.record(user, attempt, at(1)).await })
+        tokio::spawn(self.trying(kind, person, id, amount, false))
     }
 
-    fn deleting(&self, user: UserId, id: TransactionId) -> JoinHandle<Option<&'static str>> {
-        let transactions = self.transactions.clone();
-        tokio::spawn(async move { code(&transactions.delete(user, id, at(2)).await) })
+    /// The code that refuses the deletion of the record, if any does.
+    fn deleting(
+        &self,
+        kind: RecordKind,
+        person: Person,
+        id: Uuid,
+    ) -> JoinHandle<Option<&'static str>> {
+        let Person { user, coins, .. } = person;
+        let (transactions, transfers, investments) = (
+            self.transactions.clone(),
+            self.transfers.clone(),
+            self.investments.clone(),
+        );
+        tokio::spawn(async move {
+            match kind {
+                RecordKind::Transaction => {
+                    let id = TransactionId::from_uuid(id);
+                    code(&transactions.delete(user, id, at(2)).await)
+                }
+                RecordKind::Transfer => {
+                    let id = TransferId::from_uuid(id);
+                    code(&transfers.delete(user, id, at(2)).await)
+                }
+                RecordKind::Movement => {
+                    let id = MovementId::from_uuid(id);
+                    code(&investments.delete(user, coins, id, at(2)).await)
+                }
+                RecordKind::Account | RecordKind::Investment => unreachable!("not deleted"),
+            }
+        })
+    }
+
+    async fn delete(&self, kind: RecordKind, person: Person, id: Uuid) -> Option<&'static str> {
+        self.deleting(kind, person, id).await.unwrap()
     }
 
     async fn claim(&self, id: Uuid) -> Option<ClaimRow> {
@@ -93,6 +264,11 @@ impl Stored {
         ));
         (id, refusal.await)
     }
+
+    /// What the person's account holds.
+    async fn left(&self, person: Person) -> i64 {
+        i64::try_from(self.ledger.balance(person.account).await).unwrap()
+    }
 }
 
 fn expense(account: AccountId, amount: i64) -> TransactionDetails {
@@ -110,279 +286,373 @@ fn is_first(written: &Written) -> bool {
     matches!(written.as_ref().unwrap(), Made::First(_))
 }
 
+/// Holds the row of the record, and whatever waits for it.
+async fn held(stored: &Stored, table: &str, id: Uuid) -> Held {
+    let statement = format!("SELECT FROM barras.{table} WHERE id = ANY($1) FOR UPDATE");
+    Held::on(&stored.ledger, &statement, &[id]).await
+}
+
 #[tokio::test]
 async fn two_tries_at_once_record_once_and_the_second_answers_the_first_s_record() {
     let stored = Stored::start().await;
-    let user = stored.ledger.user().await;
-    let account = stored.ledger.account(user, 100).await;
-    let id = TransactionId::generate();
-    let held = Held::accounts(&stored.ledger, &[account]).await;
-    let first = stored.recording(user, id, expense(account, 30));
-    stored.ledger.waiting_for_a_lock(1).await;
-    let second = stored.recording(user, id, expense(account, 30));
-    stored.ledger.waiting_for_a_lock(2).await;
-    held.release().await;
+    for (kind, _) in DELETED {
+        let person = stored.person().await;
+        let id = Uuid::now_v7();
+        let held = Held::accounts(&stored.ledger, &[person.account]).await;
+        let first = stored.recording(kind, person, id, 30);
+        stored.ledger.waiting_for_a_lock(1).await;
+        let second = stored.recording(kind, person, id, 30);
+        stored.ledger.waiting_for_a_lock(2).await;
+        held.release().await;
 
-    let (first, second) = (first.await.unwrap(), second.await.unwrap());
+        let (first, second) = (first.await.unwrap(), second.await.unwrap());
 
-    assert!(is_first(&first) && !is_first(&second));
-    let (first, second) = (first.unwrap(), second.unwrap());
-    assert_eq!(first.into_record(), second.into_record());
-    assert_eq!(stored.ledger.balance(account).await, units(70));
+        assert!(is_first(&first) && !is_first(&second), "{kind:?}");
+        let (first, second) = (first.unwrap(), second.unwrap());
+        assert_eq!(first.into_record(), second.into_record());
+        assert_eq!(stored.left(person).await, 70, "{kind:?}");
+        let kept = (person.user.as_uuid(), kind.code().to_owned(), true, None);
+        assert_eq!(stored.claim(id).await, Some(kept));
+    }
     stored.ledger.assert_adds_up().await;
-    let claim = stored.claim(id.as_uuid()).await;
-    let kept = (user.as_uuid(), "transaction".to_owned(), true, None);
-    assert_eq!(claim, Some(kept));
 }
 
 #[tokio::test]
 async fn a_try_that_waits_for_one_refused_is_the_first() {
     let stored = Stored::start().await;
-    let user = stored.ledger.user().await;
-    let [closed, open] = [
-        stored.ledger.account(user, 0).await,
-        stored.ledger.account(user, 100).await,
-    ];
-    let id = TransactionId::generate();
-    let archived = "UPDATE barras.accounts SET archived_at = now() WHERE id = ANY($1)";
-    let held = Held::on(&stored.ledger, archived, &[closed.as_uuid()]).await;
-    let refused = stored.recording(user, id, expense(closed, 30));
-    stored.ledger.waiting_for_a_lock(1).await;
-    let corrected = stored.recording(user, id, expense(open, 30));
-    stored.ledger.waiting_for_a_lock(2).await;
-    held.release().await;
+    for (kind, _) in DELETED {
+        let person = stored.person().await;
+        let closed = stored.ledger.account(person.user, 0).await;
+        let id = Uuid::now_v7();
+        let archived = "UPDATE barras.accounts SET archived_at = now() WHERE id = ANY($1)";
+        let held = Held::on(&stored.ledger, archived, &[closed.as_uuid()]).await;
+        let of_closed = Person {
+            account: closed,
+            ..person
+        };
+        let refused = stored.recording(kind, of_closed, id, 30);
+        stored.ledger.waiting_for_a_lock(1).await;
+        let corrected = stored.recording(kind, person, id, 30);
+        stored.ledger.waiting_for_a_lock(2).await;
+        held.release().await;
 
-    let refused = refused.await.unwrap();
-    assert_eq!(code(&refused), Some("ACCOUNT_NOT_FOUND"));
-    assert!(is_first(&corrected.await.unwrap()));
-    assert_eq!(stored.ledger.balance(open).await, units(70));
+        let refused = refused.await.unwrap();
+        assert_eq!(code(&refused), Some("ACCOUNT_NOT_FOUND"), "{kind:?}");
+        assert!(is_first(&corrected.await.unwrap()), "{kind:?}");
+        assert_eq!(stored.left(person).await, 70, "{kind:?}");
+    }
 }
 
 #[tokio::test]
 async fn a_refused_try_leaves_no_claim() {
     let stored = Stored::start().await;
-    let user = stored.ledger.user().await;
-    let account = stored.ledger.account(user, 100).await;
-    let id = TransactionId::generate();
-    let missing = expense(AccountId::generate(), 30);
-    let refused = stored.record(user, id, missing).await;
-    assert_eq!(code(&refused), Some("ACCOUNT_NOT_FOUND"));
+    for (kind, _) in DELETED {
+        let person = stored.person().await;
+        let id = Uuid::now_v7();
+        let missing = Person {
+            account: AccountId::generate(),
+            ..person
+        };
+        let refused = stored.record(kind, missing, id, 30).await;
+        assert_eq!(code(&refused), Some("ACCOUNT_NOT_FOUND"), "{kind:?}");
+        let refused = stored.trying(kind, person, id, 30, true).await;
+        assert_eq!(code(&refused), Some("TRANSACTION_DATE_NOT_VALID"));
 
-    let mut judged = transaction_attempt(id, expense(account, 30));
-    judged.judged = Err(CapitalError::TransactionDateNotValid);
-    let refused = stored.transactions.record(user, judged, at(1)).await;
-    assert_eq!(code(&refused), Some("TRANSACTION_DATE_NOT_VALID"));
-
-    assert_eq!(stored.claim(id.as_uuid()).await, None);
-    let made = stored.record(user, id, expense(account, 30)).await;
-    assert!(is_first(&made));
+        assert_eq!(stored.claim(id).await, None);
+        assert!(is_first(&stored.record(kind, person, id, 30).await));
+    }
 }
 
 // What refuses a first try is not asked of a repeat: not what its use case judged, nor whether its
-// account is archived since. What an edit made of it is what it answers.
+// accounts and its investment are archived since. The balances it answers are those of now.
 #[tokio::test]
-async fn a_repeat_answers_the_transaction_as_it_is_now_whatever_would_refuse_a_new_one() {
+async fn a_repeat_answers_the_record_as_it_is_now_whatever_would_refuse_a_new_one() {
     let stored = Stored::start().await;
-    let user = stored.ledger.user().await;
-    let [from, to] = [
-        stored.ledger.account(user, 100).await,
-        stored.ledger.account(user, 7).await,
-    ];
-    let id = TransactionId::generate();
-    stored.record(user, id, expense(from, 30)).await.unwrap();
-    let edited = stored.transactions.edit(user, id, expense(to, 7), at(2));
-    let mut edited = edited.await.unwrap();
+    for (kind, _) in DELETED {
+        let person = stored.person().await;
+        let id = Uuid::now_v7();
+        stored.record(kind, person, id, 30).await.unwrap();
+        // Emptied by hand and by sales, then archived.
+        let person_s = [person.user.as_uuid()];
+        for emptied in [
+            "UPDATE barras.accounts \
+             SET opening_balance = opening_balance - balance, balance = 0, archived_at = now() \
+             WHERE user_id = ANY($1)",
+            "UPDATE barras.investments SET quantity = 0, value = 0, archived_at = now() \
+             WHERE user_id = ANY($1)",
+        ] {
+            stored.ledger.run(emptied, &person_s).await;
+        }
+
+        let repeat = stored.trying(kind, person, id, 30, true).await;
+
+        let Made::Repeat(record) = repeat.unwrap() else {
+            panic!("{kind:?}: a repeat");
+        };
+        let account = match record {
+            Record::Transaction(recorded) => {
+                assert_eq!(recorded.transaction.id.as_uuid(), id);
+                assert_eq!(recorded.accounts.left, None);
+                recorded.accounts.account
+            }
+            Record::Transfer(done) => {
+                assert_eq!(done.transfer.id.as_uuid(), id);
+                assert_eq!(done.sides.to.id, person.other);
+                assert_eq!(done.sides.to.balance.amount(), units(0));
+                done.sides.from
+            }
+            Record::Movement(recorded) => {
+                assert_eq!(recorded.movement.id().as_uuid(), id);
+                assert_eq!(recorded.investment.value.amount(), units(0));
+                recorded.account.unwrap()
+            }
+        };
+        assert_eq!(account.id, person.account);
+        assert_eq!(account.balance.amount(), units(0), "{kind:?}");
+        assert_eq!(stored.left(person).await, 0, "{kind:?}");
+    }
+    stored.ledger.assert_adds_up().await;
+}
+
+#[tokio::test]
+async fn a_repeat_after_an_edit_answers_the_transaction_as_edited() {
+    let stored = Stored::start().await;
+    let person = stored.person().await;
+    let (kind, id) = (RecordKind::Transaction, Uuid::now_v7());
+    stored.record(kind, person, id, 30).await.unwrap();
+    let details = expense(person.other, 100);
+    let edited = TransactionId::from_uuid(id);
+    let edited = stored
+        .transactions
+        .edit(person.user, edited, details, at(2))
+        .await;
+    let mut edited = edited.unwrap();
     edited.accounts.left = None;
-    stored
+    let archived = stored
         .ledger
         .accounts
-        .archive(user, to, at(3))
-        .await
-        .unwrap();
+        .archive(person.user, person.other, at(3));
+    archived.await.unwrap();
 
-    let mut again = transaction_attempt(id, expense(from, 30));
-    again.judged = Err(CapitalError::TransactionDateNotValid);
-    let repeat = stored.transactions.record(user, again, at(4)).await;
+    let repeat = stored.record(kind, person, id, 30).await;
 
-    assert_eq!(repeat.unwrap(), Made::Repeat(edited));
-    assert_eq!(stored.ledger.balance(from).await, units(100));
-    assert_eq!(stored.ledger.balance(to).await, units(0));
+    assert_eq!(repeat.unwrap(), Made::Repeat(Record::Transaction(edited)));
+    assert_eq!(stored.left(person).await, 100);
     stored.ledger.assert_adds_up().await;
+}
+
+// Both ways, so that whichever of the two accounts has the lower id is each side once.
+#[tokio::test]
+async fn a_repeat_of_a_transfer_answers_each_account_on_its_own_side() {
+    let stored = Stored::start().await;
+    let person = stored.person().await;
+    let back = Person {
+        account: person.other,
+        other: person.account,
+        ..person
+    };
+    for person in [person, back] {
+        let id = Uuid::now_v7();
+        let first = stored.record(RecordKind::Transfer, person, id, 30).await;
+        let repeat = stored.record(RecordKind::Transfer, person, id, 30).await;
+        let first = first.unwrap().into_record();
+        assert_eq!(repeat.unwrap(), Made::Repeat(first));
+    }
 }
 
 #[tokio::test]
 async fn an_id_of_other_content_of_another_person_or_of_another_kind_is_taken() {
     let stored = Stored::start().await;
-    let (user, other) = (stored.ledger.user().await, stored.ledger.user().await);
-    let account = stored.ledger.account(user, 100).await;
-    let theirs = stored.ledger.account(other, 100).await;
-    let id = TransactionId::generate();
-    stored.record(user, id, expense(account, 30)).await.unwrap();
-    let (transfer, refusal) = stored
-        .claimed(user, "'transfer', sha256('a transfer'), NULL")
-        .await;
-    assert_eq!(refusal, None);
-    let (deleted, refusal) = stored.claimed(user, "'transfer', NULL, now()").await;
-    assert_eq!(refusal, None);
-
-    for (user, id, details) in [
-        (user, id, expense(account, 31)),
-        (other, id, expense(theirs, 30)),
-        (other, id, expense(account, 30)),
-        (
-            user,
-            TransactionId::from_uuid(transfer),
-            expense(account, 30),
-        ),
-        (
-            other,
-            TransactionId::from_uuid(deleted),
-            expense(theirs, 30),
-        ),
-    ] {
-        let taken = stored.record(user, id, details).await;
-        assert_eq!(code(&taken), Some("RECORD_ID_TAKEN"));
+    let (person, other) = (stored.person().await, stored.person().await);
+    for (kind, _) in DELETED {
+        let id = Uuid::now_v7();
+        stored.record(kind, person, id, 30).await.unwrap();
+        let left = stored.left(person).await;
+        let theirs = Person {
+            user: other.user,
+            ..person
+        };
+        for (person, amount) in [(person, 31), (other, 30), (theirs, 30)] {
+            let taken = stored.record(kind, person, id, amount).await;
+            assert_eq!(code(&taken), Some("RECORD_ID_TAKEN"), "{kind:?}");
+        }
+        for (another, _) in DELETED.into_iter().filter(|(another, _)| *another != kind) {
+            let taken = stored.record(another, person, id, 30).await;
+            assert_eq!(code(&taken), Some("RECORD_ID_TAKEN"), "{another:?}");
+        }
+        assert_eq!(stored.delete(kind, person, id).await, None);
+        let taken = stored.record(kind, other, id, 30).await;
+        assert_eq!(code(&taken), Some("RECORD_ID_TAKEN"), "{kind:?}");
+        assert_eq!(stored.left(person).await, left + 30, "{kind:?}");
     }
-    assert_eq!(stored.ledger.balance(account).await, units(70));
-    assert_eq!(stored.ledger.balance(theirs).await, units(100));
+    assert_eq!(stored.left(other).await, 100);
 }
 
 #[tokio::test]
-async fn a_deleted_transaction_keeps_its_id_and_nothing_of_what_was_sent() {
+async fn a_deleted_record_keeps_its_id_and_nothing_of_what_was_sent() {
     let stored = Stored::start().await;
-    let user = stored.ledger.user().await;
-    let account = stored.ledger.account(user, 100).await;
-    let id = TransactionId::generate();
-    stored.record(user, id, expense(account, 30)).await.unwrap();
-    stored.transactions.delete(user, id, at(2)).await.unwrap();
+    for (kind, _) in DELETED {
+        let person = stored.person().await;
+        let id = Uuid::now_v7();
+        stored.record(kind, person, id, 30).await.unwrap();
+        assert_eq!(stored.delete(kind, person, id).await, None);
 
-    let claim = stored.claim(id.as_uuid()).await;
-    let gone = (user.as_uuid(), "transaction".to_owned(), false, Some(at(2)));
-    assert_eq!(claim, Some(gone));
-    for amount in [30, 31] {
-        let again = stored.record(user, id, expense(account, amount)).await;
-        assert_eq!(code(&again), Some("RECORD_DELETED"));
+        let (user, kind_code) = (person.user.as_uuid(), kind.code().to_owned());
+        let gone = (user, kind_code, false, Some(at(2)));
+        assert_eq!(stored.claim(id).await, Some(gone));
+        for amount in [30, 31] {
+            let again = stored.record(kind, person, id, amount).await;
+            assert_eq!(code(&again), Some("RECORD_DELETED"), "{kind:?}");
+        }
+        assert_eq!(stored.left(person).await, 100, "{kind:?}");
+        let again = stored.delete(kind, person, id).await;
+        assert!(again.unwrap().ends_with("_NOT_FOUND"), "{again:?}");
     }
-    assert_eq!(stored.ledger.balance(account).await, units(100));
-    let again = stored.transactions.delete(user, id, at(3)).await;
-    assert_eq!(code(&again), Some("TRANSACTION_NOT_FOUND"));
 }
 
 #[tokio::test]
 async fn a_repeat_that_meets_a_deletion_answers_deleted() {
     let stored = Stored::start().await;
-    let user = stored.ledger.user().await;
-    let account = stored.ledger.account(user, 100).await;
-    let id = TransactionId::generate();
-    stored.record(user, id, expense(account, 30)).await.unwrap();
-    let held = Held::on(&stored.ledger, TRANSACTIONS, &[id.as_uuid()]).await;
-    let deletion = stored.deleting(user, id);
-    stored.ledger.waiting_for_a_lock(1).await;
-    let repeat = stored.recording(user, id, expense(account, 30));
-    stored.ledger.waiting_for_a_lock(2).await;
-    held.release().await;
+    for (kind, table) in DELETED {
+        let person = stored.person().await;
+        let id = Uuid::now_v7();
+        stored.record(kind, person, id, 30).await.unwrap();
+        let held = held(&stored, table, id).await;
+        let deletion = stored.deleting(kind, person, id);
+        stored.ledger.waiting_for_a_lock(1).await;
+        let repeat = stored.recording(kind, person, id, 30);
+        stored.ledger.waiting_for_a_lock(2).await;
+        held.release().await;
 
-    assert_eq!(deletion.await.unwrap(), None);
-    assert_eq!(code(&repeat.await.unwrap()), Some("RECORD_DELETED"));
-    assert_eq!(stored.ledger.balance(account).await, units(100));
+        assert_eq!(deletion.await.unwrap(), None, "{kind:?}");
+        let repeat = repeat.await.unwrap();
+        assert_eq!(code(&repeat), Some("RECORD_DELETED"), "{kind:?}");
+        assert_eq!(stored.left(person).await, 100, "{kind:?}");
+    }
 }
 
 #[tokio::test]
 async fn a_deletion_that_meets_a_repeat_waits_and_the_repeat_answers_the_record() {
     let stored = Stored::start().await;
-    let user = stored.ledger.user().await;
-    let account = stored.ledger.account(user, 100).await;
-    let id = TransactionId::generate();
-    stored.record(user, id, expense(account, 30)).await.unwrap();
-    let held = Held::on(&stored.ledger, TRANSACTIONS, &[id.as_uuid()]).await;
-    let repeat = stored.recording(user, id, expense(account, 30));
-    stored.ledger.waiting_for_a_lock(1).await;
-    let deletion = stored.deleting(user, id);
-    stored.ledger.waiting_for_a_lock(2).await;
-    held.release().await;
+    for (kind, _) in DELETED {
+        let person = stored.person().await;
+        let id = Uuid::now_v7();
+        stored.record(kind, person, id, 30).await.unwrap();
+        let held = Held::accounts(&stored.ledger, &[person.account]).await;
+        let repeat = stored.recording(kind, person, id, 30);
+        stored.ledger.waiting_for_a_lock(1).await;
+        let deletion = stored.deleting(kind, person, id);
+        stored.ledger.waiting_for_a_lock(2).await;
+        held.release().await;
 
-    assert!(!is_first(&repeat.await.unwrap()));
-    assert_eq!(deletion.await.unwrap(), None);
-    assert_eq!(stored.ledger.balance(account).await, units(100));
+        assert!(!is_first(&repeat.await.unwrap()), "{kind:?}");
+        assert_eq!(deletion.await.unwrap(), None, "{kind:?}");
+        assert_eq!(stored.left(person).await, 100, "{kind:?}");
+    }
+}
+
+// The purge holds the person first, then reaches every row of theirs, the claims among them.
+#[tokio::test]
+async fn a_try_waits_for_who_holds_the_person_with_nothing_the_purge_reaches() {
+    let stored = Stored::start().await;
+    for (kind, table) in DELETED {
+        let person = stored.person().await;
+        let id = Uuid::now_v7();
+        stored.record(kind, person, id, 30).await.unwrap();
+        let purge = Held::person(&stored.ledger, person.user).await;
+        let first = stored.recording(kind, person, Uuid::now_v7(), 30);
+        let repeat = stored.recording(kind, person, id, 30);
+        let deletion = stored.deleting(kind, person, id);
+        stored.ledger.waiting_for_a_lock(3).await;
+        let tables = ["record_claims", table, "accounts", "investments"];
+        purge.purge(person.user, &tables).await;
+
+        for refused in [
+            code(&first.await.unwrap()),
+            code(&repeat.await.unwrap()),
+            deletion.await.unwrap(),
+        ] {
+            assert!(refused.unwrap().ends_with("_NOT_FOUND"), "{refused:?}");
+        }
+        assert_eq!(stored.claim(id).await, None);
+    }
 }
 
 // As those made before the table was, and those of a seed.
 #[tokio::test]
-async fn a_transaction_with_no_claim_holds_its_id_and_its_deletion_claims_it() {
+async fn a_record_with_no_claim_holds_its_id_and_its_deletion_claims_it() {
     let stored = Stored::start().await;
-    let (user, other) = (stored.ledger.user().await, stored.ledger.user().await);
-    let account = stored.ledger.account(user, 100).await;
-    let theirs = stored.ledger.account(other, 100).await;
-    let id = TransactionId::generate();
-    stored.record(user, id, expense(account, 30)).await.unwrap();
-    let ids = [id.as_uuid()];
-    let forget = "DELETE FROM barras.record_claims WHERE id = ANY($1)";
-    stored.ledger.run(forget, &ids).await;
+    for (kind, _) in DELETED {
+        let (person, other) = (stored.person().await, stored.person().await);
+        let id = Uuid::now_v7();
+        stored.record(kind, person, id, 30).await.unwrap();
+        let forget = "DELETE FROM barras.record_claims WHERE id = ANY($1)";
+        stored.ledger.run(forget, &[id]).await;
 
-    for (user, account) in [(user, account), (other, theirs)] {
-        let taken = stored.record(user, id, expense(account, 30)).await;
-        assert_eq!(code(&taken), Some("RECORD_ID_TAKEN"));
+        for person in [person, other] {
+            let taken = stored.record(kind, person, id, 30).await;
+            assert_eq!(code(&taken), Some("RECORD_ID_TAKEN"), "{kind:?}");
+        }
+        assert_eq!(stored.claim(id).await, None);
+        assert_eq!(stored.left(person).await, 70, "{kind:?}");
+        assert_eq!(stored.left(other).await, 100, "{kind:?}");
+
+        assert_eq!(stored.delete(kind, person, id).await, None);
+        let again = stored.record(kind, person, id, 30).await;
+        assert_eq!(code(&again), Some("RECORD_DELETED"), "{kind:?}");
     }
-    assert_eq!(stored.claim(id.as_uuid()).await, None);
-    assert_eq!(stored.ledger.balance(account).await, units(70));
-    assert_eq!(stored.ledger.balance(theirs).await, units(100));
-
-    stored.transactions.delete(user, id, at(2)).await.unwrap();
-    let again = stored.record(user, id, expense(account, 30)).await;
-    assert_eq!(code(&again), Some("RECORD_DELETED"));
+    stored.ledger.assert_adds_up().await;
 }
 
 #[tokio::test]
-async fn a_deletion_that_finds_no_transaction_changes_no_claim() {
+async fn a_deletion_that_finds_no_record_changes_no_claim() {
     let stored = Stored::start().await;
-    let (user, other) = (stored.ledger.user().await, stored.ledger.user().await);
-    let account = stored.ledger.account(user, 100).await;
-    let id = TransactionId::generate();
-    stored.record(user, id, expense(account, 30)).await.unwrap();
-    let kept = stored.claim(id.as_uuid()).await;
-    let (transfer, _) = stored
-        .claimed(user, "'transfer', sha256('a transfer'), NULL")
-        .await;
-    let unknown = TransactionId::generate();
-    for (user, id) in [
-        (other, id),
-        (user, TransactionId::from_uuid(transfer)),
-        (user, unknown),
-    ] {
-        let refused = stored.transactions.delete(user, id, at(2)).await;
-        assert_eq!(code(&refused), Some("TRANSACTION_NOT_FOUND"));
+    let (person, other) = (stored.person().await, stored.person().await);
+    for (kind, _) in DELETED {
+        let (id, unknown) = (Uuid::now_v7(), Uuid::now_v7());
+        stored.record(kind, person, id, 30).await.unwrap();
+        let kept = stored.claim(id).await;
+        let mut refused = vec![
+            stored.delete(kind, other, id).await,
+            stored.delete(kind, person, unknown).await,
+        ];
+        for (another, _) in DELETED.into_iter().filter(|(another, _)| *another != kind) {
+            refused.push(stored.delete(another, person, id).await);
+        }
+        for code in refused {
+            assert!(code.unwrap().ends_with("_NOT_FOUND"), "{kind:?}: {code:?}");
+        }
+        assert_eq!(stored.claim(id).await, kept);
+        assert_eq!(stored.claim(unknown).await, None);
     }
-    assert_eq!(stored.claim(id.as_uuid()).await, kept);
-    let transfer = stored.claim(transfer).await.unwrap();
-    assert_eq!((transfer.2, transfer.3), (true, None));
-    assert_eq!(stored.claim(unknown.as_uuid()).await, None);
 }
 
 #[tokio::test]
 async fn a_deletion_clears_the_person_s_claims_deleted_over_91_days_ago_and_no_other() {
     let stored = Stored::start().await;
-    let (user, other) = (stored.ledger.user().await, stored.ledger.user().await);
-    let account = stored.ledger.account(user, 100).await;
-    let id = TransactionId::generate();
-    stored.record(user, id, expense(account, 30)).await.unwrap();
+    let (person, other) = (stored.person().await, stored.person().await);
     let last_day = at(2) - Duration::days(91);
     let before = last_day - Duration::microseconds(1);
-    let mut claims = Vec::new();
-    for (user, deleted_at, is_kept) in [
-        (user, before, false),
-        (user, last_day, true),
-        (other, before, true),
-    ] {
-        let rest = format!("'movement', NULL, '{deleted_at}'");
-        let (id, refusal) = stored.claimed(user, &rest).await;
-        assert_eq!(refusal, None);
-        claims.push((id, is_kept));
-    }
+    for (kind, _) in DELETED {
+        let id = Uuid::now_v7();
+        stored.record(kind, person, id, 30).await.unwrap();
+        let mut claims = Vec::new();
+        for (user, deleted_at, is_kept) in [
+            (person.user, before, false),
+            (person.user, last_day, true),
+            (other.user, before, true),
+        ] {
+            let rest = format!("'account', NULL, '{deleted_at}'");
+            let (id, refusal) = stored.claimed(user, &rest).await;
+            assert_eq!(refusal, None);
+            claims.push((id, is_kept));
+        }
 
-    stored.transactions.delete(user, id, at(2)).await.unwrap();
+        assert_eq!(stored.delete(kind, person, id).await, None);
 
-    for (id, is_kept) in claims {
-        assert_eq!(stored.claim(id).await.is_some(), is_kept);
+        for (id, is_kept) in claims {
+            assert_eq!(stored.claim(id).await.is_some(), is_kept, "{kind:?}");
+        }
     }
 }
 

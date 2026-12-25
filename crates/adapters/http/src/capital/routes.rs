@@ -25,6 +25,7 @@ use super::dto::{
     InvestmentUpdate, Investments, MonthQuery, MonthSummary, MovementDeleted, MovementPage,
     MovementRecorded, Movements, NewAccount, NewCategory, NewInvestment, NewMovement,
 };
+use super::made;
 use super::transaction_routes::{TransactionUseCases, transaction_routes};
 use super::transfer_routes::{TransferUseCases, transfer_routes};
 use crate::auth::SignedIn as Bearer;
@@ -139,6 +140,8 @@ pub fn capital_routes(use_cases: CapitalUseCases) -> ApiRouter {
                 ApiError::VALIDATION_FAILED,
                 E::MOVEMENT_KIND_NOT_ALLOWED,
                 E::MOVEMENT_DATE_NOT_VALID,
+                E::RECORD_ID_TAKEN,
+                E::RECORD_DELETED,
                 E::INVESTMENT_NOT_FOUND,
                 E::HOLDING_WOULD_BE_NEGATIVE,
                 E::HOLDING_OUT_OF_RANGE,
@@ -666,8 +669,8 @@ async fn list_movements(
 /// and may leave it below zero; a `sell` and a `withdrawal` bring to it. So the
 /// money is not counted twice, in the account and in the investment. A fee is an expense of its own. Without one, no account moves.
 ///
-/// A movement sent twice is recorded twice: when no answer came, or a 503 did, read the
-/// investment's movements before sending it again.
+/// A movement sent again under its `id` is recorded once: when no answer came, or a 503 did, send the
+/// same body again.
 ///
 /// Whatever the investment follows, it is answered at what its
 /// movements give it, `valuedBy` `entered`; `GET /investments` gives the market's value.
@@ -678,6 +681,12 @@ async fn list_movements(
     params(("id" = String, Path, format = "uuid", description = "The investment's id")),
     request_body = NewMovement,
     responses(
+        (
+            status = 200,
+            description = "An earlier try had recorded it: the movement, its investment and its account \
+                           as they are now, and nothing changed",
+            body = SuccessEnvelope<MovementRecorded>,
+        ),
         (
             status = 201,
             description = "The movement recorded, its investment and its account",
@@ -696,13 +705,16 @@ async fn list_movements(
                            less than nothing; `HOLDING_OUT_OF_RANGE`: what it would hold or be \
                            worth is larger than its figures can say; `MOVEMENT_LIMIT_REACHED`: \
                            the investment holds 5,000 movements already; `BALANCE_OUT_OF_RANGE`: \
-                           the account's balance would be larger than its figure can say",
+                           the account's balance would be larger than its figure can say; \
+                           `RECORD_ID_TAKEN`: the `id` is of another record; `RECORD_DELETED`: the \
+                           person deleted the movement of that `id`",
             body = ErrorEnvelope,
         ),
         (
             status = 422,
             description = "`VALIDATION_FAILED`: a field is missing, breaks its rule or is a \
-                           figure, or an account, the kind does not carry; \
+                           figure, or an account, the kind does not carry, or a new `id` was made \
+                           over 90 days ago or over a day ahead; \
                            `MOVEMENT_KIND_NOT_ALLOWED`: the investment's class does not take the \
                            kind; `CONVERTED_AMOUNT_NOT_VALID`: the account is in another currency \
                            than the investment and `account.amount` is missing, or in the same and \
@@ -724,16 +736,16 @@ async fn record_movement(
     ValidatedJson(body): ValidatedJson<NewMovement>,
 ) -> ApiResult<MovementRecorded> {
     let input = body.into_input(principal.user_id, InvestmentId::from_uuid(id))?;
-    let recorded = use_cases.record_movement.execute(input).await?;
-    Ok(ApiSuccess::created("Movement recorded", recorded.into()))
+    let recorded = use_cases.record_movement.execute(input).await;
+    made::answer(recorded, "Movement recorded")
 }
 
 /// Deletes a movement of an investment.
 ///
 /// The investment's figures follow from the movements left. To replace a buy whose units were sold
 /// later, record the right one first, then delete the wrong one: without either, the sale would
-/// leave less than nothing. Movements of one instant count in the order of their ids, so a buy
-/// recorded after a sale, at the sale's own instant, counts after it.
+/// leave less than nothing. Movements of one instant count in the order of their ids, which carry
+/// when the app made them, so a buy made after a sale, at the sale's own instant, counts after it.
 ///
 /// The account it named gets back what the movement moved, whatever its balance then is. One
 /// archived since stays at zero.

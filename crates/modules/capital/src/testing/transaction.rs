@@ -36,10 +36,6 @@ pub struct FakeTransactionStore {
     pub outage: Outage,
 }
 
-fn claim_of(id: TransactionId) -> ClaimId {
-    ClaimId::from_uuid(id.as_uuid())
-}
-
 /// Where the person's transaction stands among the rows.
 fn position(
     rows: &[(UserId, Transaction)],
@@ -238,8 +234,9 @@ impl TransactionStore for FakeTransactionStore {
         self.outage.check()?;
         let mut rows = lock(&self.rows);
         let id = attempt.id;
+        let claim = ClaimId::from_uuid(id.as_uuid());
         let claims = &self.accounts.claims;
-        if claims.is_repeat(user, claim_of(id), &attempt.sent)? {
+        if claims.is_repeat(user, claim, &attempt.sent)? {
             return self.as_it_is(&rows, user, id).map(Made::Repeat);
         }
         let details = attempt.judged?;
@@ -258,7 +255,7 @@ impl TransactionStore for FakeTransactionStore {
             currency: posted.account.currency,
         };
         rows.push((user, transaction.clone()));
-        claims.keep(user, claim_of(id), attempt.sent);
+        claims.keep(user, claim, attempt.sent);
         Ok(Made::First(TransactionRecorded {
             transaction,
             accounts: posted,
@@ -315,7 +312,8 @@ impl TransactionStore for FakeTransactionStore {
         keep(&mut accounts, changed(&posted));
         rows.remove(index);
         let claims = &self.accounts.claims;
-        claims.delete(user, RecordKind::Transaction, claim_of(id), at);
+        let claim = ClaimId::from_uuid(id.as_uuid());
+        claims.delete(user, RecordKind::Transaction, claim, at);
         Ok(posted.account)
     }
 

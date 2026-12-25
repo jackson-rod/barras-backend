@@ -789,11 +789,13 @@ fn every_route_lists_its_codes_and_documents_their_statuses() {
                 "MOVEMENT_KIND_NOT_ALLOWED",
                 "MOVEMENT_LIMIT_REACHED",
                 "PERMISSION_DENIED",
+                "RECORD_DELETED",
+                "RECORD_ID_TAKEN",
                 "TOKEN_EXPIRED",
                 "UNAUTHENTICATED",
                 "VALIDATION_FAILED"
             ]),
-            json!(["201", "401", "403", "404", "409", "422", "503"]),
+            json!(["200", "201", "401", "403", "404", "409", "422", "503"]),
         ),
         (
             "/api/v1/investments/{id}/movements/{movementId}",

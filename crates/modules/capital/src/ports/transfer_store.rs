@@ -6,6 +6,7 @@ use barras_kernel::{Page, PageLimit, UserId};
 use time::OffsetDateTime;
 
 use crate::domain::account::AccountId;
+use crate::domain::claim::{Attempt, Made};
 use crate::domain::errors::CapitalError;
 use crate::domain::transfer::{
     NewTransfer, Transfer, TransferId, TransferKey, TransferSides, Transferred,
@@ -13,26 +14,28 @@ use crate::domain::transfer::{
 
 /// A person's transfers, whose writes keep the balances of both accounts. Each write is one step
 /// (ADR-0039) and happens at `at`, the time the use case read from the kernel's `Clock`. It holds
-/// the person, then the transfer's row, then the accounts by id, as a write of a transaction does,
-/// decides with the functions of `domain::transfer` on what it then holds, and changes nothing when
+/// the person, then the claim of the transfer's id, then its row, then the accounts by id, as a write
+/// of a transaction does, decides with the functions of `domain::transfer` on what it then holds, and changes nothing when
 /// anything refuses it.
 ///
 /// Another person's transfer, or none, is `TransferNotFound`. An account of a write that is another
 /// person's, archived or none is `AccountNotFound`. Every failure of the store is `Unavailable`.
 #[async_trait]
 pub trait TransferStore: Send + Sync {
-    /// Records the transfer under `id`, and answers it with both accounts. A person at the limit of
+    /// Records the transfer under the id of `attempt`, once, as
+    /// [`TransactionStore::record`](crate::ports::TransactionStore::record) does, and answers it
+    /// with both accounts. For a first try that `judged` does not refuse, a person at the limit of
     /// `limits::may_record_transfer` is `TransferLimitReached`, before anything else is looked at;
     /// records at once may each pass it, and leave a few over.
     async fn record(
         &self,
         user: UserId,
-        id: TransferId,
-        new: NewTransfer,
+        attempt: Attempt<TransferId, NewTransfer>,
         at: OffsetDateTime,
-    ) -> Result<Transferred, CapitalError>;
+    ) -> Result<Made<Transferred>, CapitalError>;
 
-    /// Deletes the person's transfer for good, and answers both accounts without it.
+    /// Deletes the person's transfer for good, and answers both accounts without it. Its id stays
+    /// claimed, as a deleted transaction's does.
     async fn delete(
         &self,
         user: UserId,

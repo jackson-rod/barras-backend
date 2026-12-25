@@ -3,13 +3,13 @@
 use barras_capital::application::RecordTransferInput;
 use barras_capital::domain::account::AccountId;
 use barras_capital::domain::note::Note;
-use barras_capital::domain::transfer::{self, TransferAccounts};
+use barras_capital::domain::transfer::{self, TransferAccounts, TransferId};
 use barras_kernel::UserId;
 use garde::Validate;
 use serde::Deserialize;
 use utoipa::ToSchema;
 
-use super::{amount, instant, required};
+use super::{amount, instant, record_id, required};
 use crate::error::ApiError;
 use crate::extract::IS_NOT_VALID;
 use crate::refusals::Refusals;
@@ -19,6 +19,10 @@ use crate::refusals::Refusals;
 #[derive(Deserialize, Validate, ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct NewTransfer {
+    /// The transfer's id, a UUID version 7 the app makes once and sends on every try.
+    #[garde(skip)]
+    #[schema(required = true, nullable = false, format = "uuid")]
+    id: Option<String>,
     /// The account the money leaves.
     // Each required field is read as an `Option`, for the reason `NewMovement` gives.
     #[garde(skip)]
@@ -60,6 +64,7 @@ fn account(refusals: &mut Refusals, key: &str, id: &str) -> Option<AccountId> {
 impl NewTransfer {
     pub(crate) fn into_input(self, user: UserId) -> Result<RecordTransferInput, ApiError> {
         let mut refusals = Refusals::default();
+        let id = required(&mut refusals, "id", self.id.as_deref(), record_id);
         let from = self.from_account_id.as_deref();
         let from = required(&mut refusals, "fromAccountId", from, account);
         let to = self.to_account_id.as_deref();
@@ -77,14 +82,16 @@ impl NewTransfer {
         let note = refusals.optional(self.note, |refusals, note| {
             refusals.read("note", Note::parse(note), IS_NOT_VALID)
         });
-        let input = accounts
+        let input = id
+            .zip(accounts)
             .zip(sent)
             .zip(received)
             .zip(occurred_at)
             .zip(note)
             .map(
-                |((((accounts, sent), received), occurred_at), note)| RecordTransferInput {
+                |(((((id, accounts), sent), received), occurred_at), note)| RecordTransferInput {
                     user,
+                    id: TransferId::from_uuid(id.as_uuid()),
                     transfer: transfer::NewTransfer {
                         accounts,
                         sent,

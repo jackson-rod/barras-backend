@@ -51,7 +51,7 @@ impl App {
     /// Records the movement `body` describes: the movement and its investment, as answered.
     async fn recorded(&self, token: &str, investment: &str, body: Value) -> (Value, Value) {
         let path = format!("/investments/{investment}/movements");
-        let mut data = self.post(token, &path, body).await;
+        let mut data = self.record(token, &path, body).await;
         (data["movement"].take(), data["investment"].take())
     }
 }
@@ -150,7 +150,10 @@ fn requests_to(investment: &str, movement: &str) -> [(&'static str, String, Opti
         (
             "POST",
             format!("{path}/movements"),
-            Some(trade("buy", "1", "1")),
+            Some(identified(
+                trade("buy", "1", "1"),
+                OffsetDateTime::now_utc(),
+            )),
         ),
         ("DELETE", format!("{path}/movements/{movement}"), None),
     ]
@@ -554,7 +557,9 @@ async fn a_movement_refused_answers_its_code_and_changes_nothing() {
             "HOLDING_OUT_OF_RANGE",
         ),
     ] {
-        let response = app.send("POST", &path, &token, Some(body)).await;
+        let response = app
+            .send("POST", &path, &token, Some(app.identified(body)))
+            .await;
         assert_error(&response, status, code);
     }
     for (movement, status, code) in [
@@ -804,7 +809,11 @@ async fn every_route_answers_capital_unavailable_on_the_offline_app() {
         ("PUT", format!("/transactions/{id}"), Some(lunch(&id))),
         ("DELETE", format!("/transactions/{id}"), None),
         ("GET", "/transfers".to_owned(), None),
-        ("POST", "/transfers".to_owned(), Some(moved(&id))),
+        (
+            "POST",
+            "/transfers".to_owned(),
+            Some(identified(moved(&id), now)),
+        ),
         ("DELETE", format!("/transfers/{id}"), None),
     ]
     .into_iter()

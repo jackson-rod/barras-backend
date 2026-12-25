@@ -86,15 +86,18 @@ pub fn parse_canonical(text: &str) -> Result<Uuid, KernelError> {
 }
 
 /// A new id as a device whose clock says `at` makes one, for a test whose clock stands still: the
-/// time a UUID version 7 carries is the machine's otherwise. No instant before 1970 has one.
+/// time a UUID version 7 carries is the machine's otherwise. Those of one instant come in the order
+/// they are made, as a device's do. No instant before 1970 has one.
 #[cfg(any(test, feature = "testing"))]
 pub fn uuid_at(at: time::OffsetDateTime) -> Uuid {
-    let seconds = u64::try_from(at.unix_timestamp()).unwrap_or_default();
-    Uuid::new_v7(uuid::Timestamp::from_unix(
-        uuid::NoContext,
-        seconds,
-        at.nanosecond(),
-    ))
+    use std::sync::atomic::{AtomicU32, Ordering};
+
+    static MADE: AtomicU32 = AtomicU32::new(0);
+    let millis = u64::try_from(at.unix_timestamp_nanos() / 1_000_000).unwrap_or_default();
+    // Past the bits of the version and of the variant, which take the place of what is there.
+    let mut rest = [0; 10];
+    rest[6..].copy_from_slice(&MADE.fetch_add(1, Ordering::SeqCst).to_be_bytes());
+    uuid::Builder::from_unix_timestamp_millis(millis, &rest).into_uuid()
 }
 
 #[cfg(test)]
@@ -122,7 +125,7 @@ mod tests {
         let id = uuid_at(at);
         assert_eq!(id.get_version_num(), 7);
         assert_eq!(id.as_u128() >> 80, 1_768_496_400_250);
-        assert_ne!(id, uuid_at(at));
+        assert!(id < uuid_at(at), "the next one comes after it");
     }
 
     #[test]

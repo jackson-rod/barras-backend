@@ -35,7 +35,7 @@ use barras_capital::domain::transfer::{NewTransfer, TransferAccounts, TransferId
 use barras_capital::ports::{
     AccountStore, CategoryStore, DashboardStore, InvestmentStore, TransactionStore, TransferStore,
 };
-use barras_capital::testing::transaction_attempt;
+use barras_capital::testing::{movement_attempt, transaction_attempt, transfer_attempt};
 use barras_kernel::fixed_code::FixedCode;
 use barras_kernel::{AppError, Currency, ExpenseCategory, Institution, UserId};
 use barras_testkit::{PostgresContainer, closed_port, dropped_at_wait};
@@ -130,9 +130,15 @@ impl Stored {
         for movement in movements {
             let recorded = self
                 .investments
-                .record(user, investment.id, *movement, None, noon(TODAY))
+                .record(
+                    user,
+                    investment.id,
+                    movement_attempt(investment.id, *movement, None),
+                    None,
+                    noon(TODAY),
+                )
                 .await;
-            investment = recorded.unwrap().investment;
+            investment = recorded.unwrap().into_record().investment;
         }
         investment
     }
@@ -186,10 +192,13 @@ impl Stored {
             occurred_at: at,
             note: Some(Note::parse("Cuota").unwrap()),
         };
-        let recorded = self.transfers.record(user, id, new, noon(TODAY)).await;
+        let recorded = self
+            .transfers
+            .record(user, transfer_attempt(id, new), noon(TODAY))
+            .await;
         TransferActivity {
             id,
-            money: recorded.unwrap().transfer.money,
+            money: recorded.unwrap().into_record().transfer.money,
             from_name: from.name.clone(),
             to_name: to.name.clone(),
             sent_currency: from.currency,
@@ -624,7 +633,13 @@ async fn everything_is_read_at_one_moment() {
         let meanwhile = buy(noon(TODAY), "20");
         let recorded = stored
             .investments
-            .record(person, investment.id, meanwhile, None, noon(TODAY))
+            .record(
+                person,
+                investment.id,
+                movement_attempt(investment.id, meanwhile, None),
+                None,
+                noon(TODAY),
+            )
             .await;
         recorded.unwrap();
         let id = TransactionId::generate();

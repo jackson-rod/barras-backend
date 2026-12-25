@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "INSERT INTO barras.transfers\n                   (id, user_id, from_account_id, to_account_id, sent, received, occurred_at, note,\n                    created_at)\n               VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)\n               RETURNING id, from_account_id, to_account_id, sent, received, occurred_at, note,\n                         $10::text AS \"sent_currency!\", $11::text AS \"received_currency!\"",
+  "query": "INSERT INTO barras.transfers\n                   (id, user_id, from_account_id, to_account_id, sent, received, occurred_at, note,\n                    created_at)\n               VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)\n               ON CONFLICT (id) DO NOTHING\n               RETURNING id, from_account_id, to_account_id, sent, received, occurred_at, note,\n                         $10::text AS \"sent_currency!\", $11::text AS \"received_currency!\"",
   "describe": {
     "columns": [
       {
@@ -120,5 +120,5 @@
       null
     ]
   },
-  "hash": "c7e054f75c6564df1a5ecda78b3de923efec4b66640e6f79a463b4104a5c42cd"
+  "hash": "48b26862acfd37e4d46edf88986598ff64abe463fd2d3b3fc685e9a54dd78b1e"
 }

@@ -11,6 +11,7 @@ use utoipa_axum::routes;
 
 use super::Shared;
 use super::dto::{NewTransfer, TransferDeleted, TransferPage, TransferRecorded, Transfers};
+use super::made;
 use crate::auth::SignedIn as Bearer;
 use crate::envelope::{ApiResult, ApiSuccess, ErrorEnvelope, SuccessEnvelope};
 use crate::error::ApiError;
@@ -43,6 +44,8 @@ pub(super) fn transfer_routes() -> ApiRouter<Shared> {
             &[
                 ApiError::VALIDATION_FAILED,
                 E::TRANSACTION_DATE_NOT_VALID,
+                E::RECORD_ID_TAKEN,
+                E::RECORD_DELETED,
                 E::TRANSFER_LIMIT_REACHED,
                 E::ACCOUNT_NOT_FOUND,
                 E::CONVERTED_AMOUNT_NOT_VALID,
@@ -126,15 +129,21 @@ async fn list_transfers(
 ///
 /// It is neither income nor expense, so no month counts it: paying a credit card is a transfer to
 /// it. The balances change whatever the date, and that of the account the money leaves may go below
-/// zero. A transfer is never edited: delete it and record another. One sent twice is recorded
-/// twice: when no answer came, or a 503 did, read the list before sending it again. A person keeps
-/// at most 100,000 transfers.
+/// zero. A transfer is never edited: delete it and record another. One sent again under its
+/// `id` is recorded once: when no answer came, or a 503 did, send the same body again. A person
+/// keeps at most 100,000 transfers.
 #[utoipa::path(
     post,
     path = "/transfers",
     tag = "capital",
     request_body = NewTransfer,
     responses(
+        (
+            status = 200,
+            description = "An earlier try had recorded it: the transfer and both accounts \
+                           as they are now, and nothing changed",
+            body = SuccessEnvelope<TransferRecorded>,
+        ),
         (
             status = 201,
             description = "The transfer recorded, and both accounts",
@@ -150,13 +159,16 @@ async fn list_transfers(
             status = 409,
             description = "`BALANCE_OUT_OF_RANGE`: the balance of one of the accounts would be \
                            larger than its figure can say; `TRANSFER_LIMIT_REACHED`: the person \
-                           keeps 100,000 transfers already",
+                           keeps 100,000 transfers already; `RECORD_ID_TAKEN`: the `id` is of \
+                           another record; `RECORD_DELETED`: the person deleted the transfer of \
+                           that `id`",
             body = ErrorEnvelope,
         ),
         (
             status = 422,
-            description = "`VALIDATION_FAILED`: a field is missing or breaks its rule, or both \
-                           accounts are one; `CONVERTED_AMOUNT_NOT_VALID`: the accounts are in \
+            description = "`VALIDATION_FAILED`: a field is missing or breaks its rule, both \
+                           accounts are one, or a new `id` was made over 90 days ago or over a \
+                           day ahead; `CONVERTED_AMOUNT_NOT_VALID`: the accounts are in \
                            different currencies and `received` is missing, or in one and it was \
                            sent; `TRANSACTION_DATE_NOT_VALID`: the date is in the future or before \
                            1900",
@@ -175,8 +187,8 @@ async fn record_transfer(
     ValidatedJson(body): ValidatedJson<NewTransfer>,
 ) -> ApiResult<TransferRecorded> {
     let input = body.into_input(principal.user_id)?;
-    let done = use_cases.transfers.record.execute(input).await?;
-    Ok(ApiSuccess::created("Transfer recorded", done.into()))
+    let done = use_cases.transfers.record.execute(input).await;
+    made::answer(done, "Transfer recorded")
 }
 
 /// Deletes a transfer for good, and gives back to each account what it moved.

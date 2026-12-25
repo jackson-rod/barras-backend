@@ -1,10 +1,11 @@
 //! `TransferStore` over `barras.transfers` and the balances in `barras.accounts`. Each write is one
 //! database transaction that locks in the order of a write of `barras.transactions`: the person,
-//! then the transfer, then its accounts by id (BAR-114 plan R2 to R4, R8).
+//! then the claim of the transfer's id (`claims`), then the transfer, then its accounts by id (BAR-114 plan R2 to R4, R8).
 
 use async_trait::async_trait;
 use barras_capital::domain::account::AccountId;
 use barras_capital::domain::amount::Amount;
+use barras_capital::domain::claim::{Attempt, Made, RecordKind};
 use barras_capital::domain::errors::CapitalError;
 use barras_capital::domain::note::Note;
 use barras_capital::domain::transfer::{
@@ -19,8 +20,9 @@ use sqlx::{PgConnection, PgPool};
 use time::OffsetDateTime;
 use uuid::Uuid;
 
-use super::account_repository::{locked_accounts, store_account};
-use super::{StoreError, database, holding_person};
+use super::account_repository::{locked_account_or_archived, locked_accounts, store_account};
+use super::claims::{Claimed, claiming, deleting};
+use super::{StoreError, database};
 use crate::Pools;
 
 /// The table the repository holds, as its unreadable rows name it.
@@ -65,11 +67,17 @@ impl TransferStore for CapitalTransferRepository {
     async fn record(
         &self,
         user: UserId,
-        id: TransferId,
-        new: NewTransfer,
+        attempt: Attempt<TransferId, NewTransfer>,
         at: OffsetDateTime,
-    ) -> Result<Transferred, CapitalError> {
-        let mut step = holding_person(&self.pool, user).await?;
+    ) -> Result<Made<Transferred>, CapitalError> {
+        let id = attempt.id;
+        let mut step = match claiming(&self.pool, user, id.as_uuid(), &attempt.sent).await? {
+            Claimed::First(step) => step,
+            Claimed::Repeat(mut step) => {
+                return as_it_is(&mut step, user, id).await.map(Made::Repeat);
+            }
+        };
+        let new = attempt.judged?;
         check_limit(&mut step, user).await?;
         let locked = locked_accounts(&mut step, user, new.accounts.ids().to_vec()).await?;
         // Whatever refuses the write returns early, and the dropped step has written nothing.
@@ -82,6 +90,7 @@ impl TransferStore for CapitalTransferRepository {
                    (id, user_id, from_account_id, to_account_id, sent, received, occurred_at, note,
                     created_at)
                VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+               ON CONFLICT (id) DO NOTHING
                RETURNING id, from_account_id, to_account_id, sent, received, occurred_at, note,
                          $10::text AS "sent_currency!", $11::text AS "received_currency!""#,
             row.id,
@@ -96,14 +105,16 @@ impl TransferStore for CapitalTransferRepository {
             row.sent_currency,
             row.received_currency,
         )
-        .fetch_one(&mut *step)
+        .fetch_optional(&mut *step)
         .await
         .map_err(database)?;
+        // A transfer made with no claim, as those before `barras.record_claims`, holds its id.
+        let stored = stored.ok_or(CapitalError::RecordIdTaken)?;
         step.commit().await.map_err(database)?;
-        Ok(Transferred {
+        Ok(Made::First(Transferred {
             transfer: stored.try_into()?,
             sides,
-        })
+        }))
     }
 
     async fn delete(
@@ -112,7 +123,8 @@ impl TransferStore for CapitalTransferRepository {
         id: TransferId,
         at: OffsetDateTime,
     ) -> Result<TransferSides, CapitalError> {
-        let mut step = holding_person(&self.pool, user).await?;
+        let kind = RecordKind::Transfer;
+        let mut step = deleting(&self.pool, user, kind, id.as_uuid(), at).await?;
         let money = locked_transfer(&mut step, user, id).await?;
         let locked = locked_accounts(&mut step, user, money.accounts.ids().to_vec()).await?;
         let sides = transfer::undo(money, &locked, at)?;
@@ -171,6 +183,51 @@ impl TransferStore for CapitalTransferRepository {
             .collect::<Result<_, _>>()?;
         record_key::page_of(transfers, limit, TransferKey::of)
     }
+}
+
+/// The person's transfer and both its accounts as they are now, archived or not, for the repeat that
+/// holds its claim, which keeps the transfer from being deleted: no write changes one. The accounts
+/// are locked, in the order of every write, so that both are read as one moment left them.
+async fn as_it_is(
+    connection: &mut PgConnection,
+    user: UserId,
+    id: TransferId,
+) -> Result<Transferred, CapitalError> {
+    let row = sqlx::query_as!(
+        TransferRow,
+        "SELECT t.id, t.from_account_id, t.to_account_id, t.sent, t.received, t.occurred_at, \
+                t.note, source.currency AS sent_currency, target.currency AS received_currency \
+         FROM barras.transfers t \
+         JOIN barras.accounts source ON source.id = t.from_account_id \
+         JOIN barras.accounts target ON target.id = t.to_account_id \
+         WHERE t.id = $1 AND t.user_id = $2",
+        id.as_uuid(),
+        user.as_uuid(),
+    )
+    .fetch_optional(&mut *connection)
+    .await
+    .map_err(database)?;
+    let transfer = Transfer::try_from(row.ok_or(CapitalError::TransferNotFound)?)?;
+    let accounts = transfer.money.accounts;
+    let [first, second] = {
+        let mut ids = accounts.ids();
+        ids.sort_unstable();
+        ids
+    };
+    let (first, _) = locked_account_or_archived(connection, user, first).await?;
+    let (second, _) = locked_account_or_archived(connection, user, second).await?;
+    let sides = if first.id == accounts.from() {
+        TransferSides {
+            from: first,
+            to: second,
+        }
+    } else {
+        TransferSides {
+            from: second,
+            to: first,
+        }
+    };
+    Ok(Transferred { transfer, sides })
 }
 
 /// Refuses a person who keeps the most transfers allowed, with no lock of theirs, for the reason

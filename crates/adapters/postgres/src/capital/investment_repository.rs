@@ -8,13 +8,14 @@
 //! An investment's figures are those its movements give, so each write locks the investment's row
 //! first: whatever it then reads and decides on, with the domain's functions as the module's fake
 //! does, no other write changes before it commits. The two that may move the balance of an account,
-//! `record` and `delete`, hold the person before it and the account after it, as every write of a
-//! balance does (BAR-114 plan R8).
+//! `record` and `delete`, hold the person and the claim of the movement's id (`claims`) before it, and
+//! the account after it, as every write of a balance does (BAR-114 plan R8).
 
 use async_trait::async_trait;
 use barras_capital::domain::account::AccountId;
 use barras_capital::domain::amount::{Amount, Value};
 use barras_capital::domain::asset_class::AssetClass;
+use barras_capital::domain::claim::{Attempt, Made, RecordKind};
 use barras_capital::domain::errors::CapitalError;
 use barras_capital::domain::holding::{self, Figures};
 use barras_capital::domain::investment::{
@@ -36,7 +37,8 @@ use time::OffsetDateTime;
 use uuid::Uuid;
 
 use super::account_repository::{locked_account_or_archived, locked_accounts, store_account};
-use super::{StoreError, database, holding_person};
+use super::claims::{Claimed, claiming, deleting};
+use super::{StoreError, database};
 use crate::Pools;
 use crate::person_lock::{Namespace, lock_person};
 
@@ -190,11 +192,19 @@ impl InvestmentStore for CapitalInvestmentRepository {
         &self,
         user: UserId,
         id: InvestmentId,
-        mut movement: Movement,
+        attempt: Attempt<MovementId, Movement>,
         account: Option<NamedAccount>,
         at: OffsetDateTime,
-    ) -> Result<Recorded, CapitalError> {
-        let mut transaction = holding_person(&self.pool, user).await?;
+    ) -> Result<Made<Recorded>, CapitalError> {
+        let claim = attempt.id.as_uuid();
+        let mut transaction = match claiming(&self.pool, user, claim, &attempt.sent).await? {
+            Claimed::First(step) => step,
+            Claimed::Repeat(mut step) => {
+                let recorded = recorded_as_it_is(&mut step, user, id, attempt.id).await;
+                return recorded.map(Made::Repeat);
+            }
+        };
+        let mut movement = attempt.judged?;
         let investment = locked_investment(&mut transaction, user, id).await?;
         let mut movements = movements_of(&mut transaction, id).await?;
         // A movement past the limit, or one that the others do not allow, is refused here, and the
@@ -220,6 +230,7 @@ impl InvestmentStore for CapitalInvestmentRepository {
                  (id, investment_id, user_id, kind, occurred_at, quantity, unit_price, amount, \
                   created_at, account_id, account_amount) \
              VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) \
+             ON CONFLICT (id) DO NOTHING \
              RETURNING id, kind, occurred_at, quantity, unit_price, amount, account_id, \
                        account_amount",
             row.id,
@@ -234,16 +245,18 @@ impl InvestmentStore for CapitalInvestmentRepository {
             row.account_id,
             row.account_amount,
         )
-        .fetch_one(&mut *transaction)
+        .fetch_optional(&mut *transaction)
         .await
         .map_err(database)?;
+        // A movement made with no claim, as those before `barras.record_claims`, holds its id.
+        let stored = stored.ok_or(CapitalError::RecordIdTaken)?;
         let investment = store_figures(&mut transaction, user, id, figures, at).await?;
         transaction.commit().await.map_err(database)?;
-        Ok(Recorded {
+        Ok(Made::First(Recorded {
             movement: Movement::try_from(stored)?,
             investment: Investment::try_from(investment)?,
             account,
-        })
+        }))
     }
 
     async fn delete(
@@ -253,7 +266,8 @@ impl InvestmentStore for CapitalInvestmentRepository {
         movement: MovementId,
         at: OffsetDateTime,
     ) -> Result<Unrecorded, CapitalError> {
-        let mut transaction = holding_person(&self.pool, user).await?;
+        let kind = RecordKind::Movement;
+        let mut transaction = deleting(&self.pool, user, kind, movement.as_uuid(), at).await?;
         let investment = locked_investment(&mut transaction, user, id).await?;
         let mut rest = movements_of(&mut transaction, id).await?;
         // A movement the investment does not have, or one that the rest cannot do without, is
@@ -361,6 +375,65 @@ async fn locked_investment(
     .await
     .map_err(database)?;
     Investment::try_from(row.ok_or(CapitalError::InvestmentNotFound)?)
+}
+
+/// The person's investment `id` as it is now, archived or not, its row locked, for the repeat of
+/// what made it or moved it.
+async fn investment_as_it_is(
+    connection: &mut PgConnection,
+    user: UserId,
+    id: InvestmentId,
+) -> Result<Investment, CapitalError> {
+    let row = sqlx::query_as!(
+        InvestmentRow,
+        "SELECT id, name, class, institution, currency, instrument_id, quantity, last_price, \
+                value, created_at, updated_at \
+         FROM barras.investments \
+         WHERE id = $1 AND user_id = $2 \
+         FOR UPDATE",
+        id.as_uuid(),
+        user.as_uuid(),
+    )
+    .fetch_optional(&mut *connection)
+    .await
+    .map_err(database)?;
+    Investment::try_from(row.ok_or(CapitalError::InvestmentNotFound)?)
+}
+
+/// The movement of the person's investment, with it and its account as they are now, archived or
+/// not, for the repeat that holds its claim. It locks in the order of every write.
+async fn recorded_as_it_is(
+    connection: &mut PgConnection,
+    user: UserId,
+    id: InvestmentId,
+    movement: MovementId,
+) -> Result<Recorded, CapitalError> {
+    let investment = investment_as_it_is(connection, user, id).await?;
+    let row = sqlx::query_as!(
+        MovementRow,
+        "SELECT id, kind, occurred_at, quantity, unit_price, amount, account_id, account_amount \
+         FROM barras.investment_movements \
+         WHERE id = $1 AND investment_id = $2",
+        movement.as_uuid(),
+        id.as_uuid(),
+    )
+    .fetch_optional(&mut *connection)
+    .await
+    .map_err(database)?;
+    let movement = Movement::try_from(row.ok_or(CapitalError::MovementNotFound)?)?;
+    let account = match movement.account() {
+        Some(moved) => Some(
+            locked_account_or_archived(connection, user, moved.id)
+                .await?
+                .0,
+        ),
+        None => None,
+    };
+    Ok(Recorded {
+        movement,
+        investment,
+        account,
+    })
 }
 
 /// Every movement of an investment whose row the transaction has locked, in no order: the replay

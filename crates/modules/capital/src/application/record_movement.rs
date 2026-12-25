@@ -5,6 +5,8 @@ use std::sync::Arc;
 
 use barras_kernel::{Clock, UserId};
 
+use crate::domain::claim::{Attempt, ClaimId, Made};
+use crate::domain::content::Content;
 use crate::domain::errors::CapitalError;
 use crate::domain::investment::InvestmentId;
 use crate::domain::movement::{MovementId, NewMovement};
@@ -18,27 +20,47 @@ use crate::ports::{InvestmentStore, Recorded};
 pub struct RecordMovementInput {
     pub user: UserId,
     pub investment: InvestmentId,
+    /// The one the app gave it, the same on every try.
+    pub id: MovementId,
     pub movement: NewMovement,
     /// The account its money comes out of or goes into, if the person names one.
     pub account: Option<NamedAccount>,
 }
 
-/// Records a movement of an active investment of the person's under a new id, and answers it with
-/// the investment after it, and the account it names after it.
+/// Records a movement of an active investment of the person's once, however many times it is sent
+/// under its id, and answers it with the investment after it, and the account it names after it.
 pub struct RecordMovement {
     pub investments: Arc<dyn InvestmentStore>,
     pub clock: Arc<dyn Clock>,
 }
 
 impl RecordMovement {
-    pub async fn execute(&self, input: RecordMovementInput) -> Result<Recorded, CapitalError> {
+    pub async fn execute(
+        &self,
+        input: RecordMovementInput,
+    ) -> Result<Made<Recorded>, CapitalError> {
         // Read once: the time the date is judged by is the time the investment changes at.
         let now = self.clock.now();
-        let occurred_at = movement_date::recorded_at(input.movement.occurred_at(), now)
-            .map_err(|_| CapitalError::MovementDateNotValid)?;
-        let movement = input.movement.record(MovementId::generate(), occurred_at);
+        let RecordMovementInput {
+            user,
+            investment,
+            id,
+            movement,
+            account,
+        } = input;
+        let is_new = ClaimId::from_uuid(id.as_uuid()).may_be_new(now);
+        let attempt = Attempt {
+            id,
+            // Before the date is cut to the clock, which is another at the next try.
+            sent: Content::of_movement(investment, &movement, account),
+            judged: is_new.and_then(|()| {
+                let occurred_at = movement_date::recorded_at(movement.occurred_at(), now)
+                    .map_err(|_| CapitalError::MovementDateNotValid)?;
+                Ok(movement.record(id, occurred_at))
+            }),
+        };
         self.investments
-            .record(input.user, input.investment, movement, input.account, now)
+            .record(user, investment, attempt, account, now)
             .await
     }
 }
@@ -51,10 +73,11 @@ mod tests {
 
     use super::*;
 
+    use crate::application::DeleteMovementInput;
     use crate::application::tests::{
         accounts_of, accounts_out_of_reach, ago, assert_code, assert_holds, assert_unavailable,
-        balance, bank, buy, cash, cdt, crypto, invest, money, movements_of, open, out_of_reach,
-        price_update, record, record_with, sell, stored_of,
+        balance, bank, buy, cash, cdt, close, crypto, invest, money, movement_id, movements_of,
+        open, out_of_reach, price_update, record, record_with, sell, stored_of,
     };
     use crate::domain::limits::MOVEMENT_LIMIT;
     use crate::domain::movement_kind::MovementKind;
@@ -126,14 +149,13 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_date_not_valid_is_refused_and_reaches_no_store() {
+    async fn a_date_not_valid_is_refused_before_its_investment_is_looked_for() {
         let fakes = Fakes::default();
-        // Were the store reached, the answer would be that it is down.
-        fakes.investments.outage.set(true);
         for at in [NOW + Duration::minutes(6), ago(36_500)] {
             let input = RecordMovementInput {
                 user: UserId::generate(),
                 investment: InvestmentId::generate(),
+                id: movement_id(&fakes),
                 movement: price_update("1", at),
                 account: None,
             };
@@ -192,11 +214,12 @@ mod tests {
         let input = RecordMovementInput {
             user,
             investment,
+            id: movement_id(&fakes),
             movement: price_update("1", NOW + Duration::minutes(3)),
             account: None,
         };
 
-        let recorded = record_movement.execute(input).await.unwrap();
+        let recorded = record_movement.execute(input).await.unwrap().into_record();
 
         assert_eq!(
             recorded.movement.occurred_at(),
@@ -235,6 +258,7 @@ mod tests {
             let input = RecordMovementInput {
                 user,
                 investment,
+                id: movement_id(&fakes),
                 movement,
                 account: None,
             };
@@ -262,6 +286,7 @@ mod tests {
         let input = RecordMovementInput {
             user,
             investment,
+            id: movement_id(&fakes),
             movement: sell("1", "1", ago(1)),
             account: None,
         };
@@ -278,6 +303,7 @@ mod tests {
             let input = RecordMovementInput {
                 user,
                 investment,
+                id: movement_id(&fakes),
                 movement: money(MovementKind::Deposit, "1", ago(1)),
                 account: None,
             };
@@ -295,6 +321,7 @@ mod tests {
         let input = RecordMovementInput {
             user,
             investment,
+            id: movement_id(&fakes),
             movement: buy("1", "1", ago(1)),
             account: None,
         };
@@ -359,5 +386,95 @@ mod tests {
             assert_code(refused, CapitalError::ACCOUNT_NOT_FOUND);
             assert_eq!(movements_of(&fakes, user, savings).await, []);
         }
+    }
+
+    async fn sent(
+        fakes: &Fakes,
+        input: RecordMovementInput,
+    ) -> Result<Made<Recorded>, CapitalError> {
+        fakes.record_movement().execute(input).await
+    }
+
+    /// A buy of 1 coin for 30, paid with the only account of the person's, which opens with 30.
+    async fn buying(fakes: &Fakes, user: UserId) -> RecordMovementInput {
+        let account = open(fakes, cash(user, 3_000)).await.id;
+        RecordMovementInput {
+            user,
+            investment: invest(fakes, crypto(user)).await.id,
+            id: movement_id(fakes),
+            // Its date is ahead of the clock's, which has moved on by a second try.
+            movement: buy("1", "30", fakes.clock.now() + Duration::seconds(1)),
+            account: Some(NamedAccount {
+                id: account,
+                amount: None,
+            }),
+        }
+    }
+
+    #[tokio::test]
+    async fn a_repeat_answers_the_movement_its_investment_and_its_account_as_they_are_now() {
+        let fakes = Fakes::default();
+        let user = UserId::generate();
+        let input = buying(&fakes, user).await;
+        let Made::First(first) = sent(&fakes, input).await.unwrap() else {
+            panic!("the first try makes it");
+        };
+        assert_eq!(first.movement.id(), input.id);
+        close(&fakes, user, input.account.unwrap().id).await;
+        fakes.clock.advance(Duration::days(91));
+        let sold = sell("1", "40", ago(-1));
+        let after = record(&fakes, user, input.investment, sold).await;
+
+        let repeat = sent(&fakes, input).await.unwrap();
+
+        let now = Recorded {
+            investment: after.investment,
+            ..first
+        };
+        assert_eq!(repeat, Made::Repeat(now));
+        let kept = movements_of(&fakes, user, input.investment).await;
+        assert_eq!(kept.len(), 2);
+    }
+
+    #[tokio::test]
+    async fn an_id_that_is_taken_deleted_or_too_old_moves_nothing() {
+        let fakes = Fakes::default();
+        let user = UserId::generate();
+        let input = buying(&fakes, user).await;
+        sent(&fakes, input).await.unwrap();
+        let another_coin = RecordMovementInput {
+            investment: invest(&fakes, crypto(user)).await.id,
+            ..input
+        };
+        let unpaid = RecordMovementInput {
+            account: None,
+            ..input
+        };
+        let another_s = RecordMovementInput {
+            user: UserId::generate(),
+            ..input
+        };
+        for taken in [another_coin, unpaid, another_s] {
+            let refused = sent(&fakes, taken).await;
+            assert_code(refused, CapitalError::RECORD_ID_TAKEN);
+        }
+        let delete = DeleteMovementInput {
+            user,
+            investment: input.investment,
+            movement: input.id,
+        };
+        fakes.delete_movement().execute(delete).await.unwrap();
+        for again in [input, another_coin] {
+            assert_code(sent(&fakes, again).await, CapitalError::RECORD_DELETED);
+        }
+        // Its id is of the machine's clock, half a century after the fakes'.
+        let ahead = RecordMovementInput {
+            id: MovementId::generate(),
+            ..input
+        };
+        let refused = sent(&fakes, ahead).await;
+        assert_code(refused, CapitalError::RECORD_ID_NOT_VALID);
+        assert_eq!(accounts_of(&fakes, user).await[0].balance, balance(3_000));
+        assert_eq!(movements_of(&fakes, user, input.investment).await, []);
     }
 }

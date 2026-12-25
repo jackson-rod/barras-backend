@@ -2625,6 +2625,11 @@
               "null"
             ]
           },
+          "id": {
+            "description": "The movement's id, a UUID version 7 the app makes once and sends on every try. Movements of\none instant count in the order of their ids.",
+            "format": "uuid",
+            "type": "string"
+          },
           "kind": {
             "description": "`buy`, `sell` or `price_update` for `crypto`; those and `dividend` for `stocks`;\n`deposit`, `withdrawal` or `interest` for `bank`.",
             "type": "string"
@@ -2652,6 +2657,7 @@
           }
         },
         "required": [
+          "id",
           "kind",
           "occurredAt"
         ],
@@ -2737,6 +2743,11 @@
             "format": "uuid",
             "type": "string"
           },
+          "id": {
+            "description": "The transfer's id, a UUID version 7 the app makes once and sends on every try.",
+            "format": "uuid",
+            "type": "string"
+          },
           "note": {
             "description": "What the person writes about it, on one line: 1 to 200 characters once trimmed; `null` or\nleft out for none.",
             "type": [
@@ -2769,6 +2780,7 @@
           }
         },
         "required": [
+          "id",
           "fromAccountId",
           "toAccountId",
           "sent",
@@ -10464,7 +10476,7 @@
         "x-plan-feature": "none"
       },
       "post": {
-        "description": "The investment's figures follow from all its movements in the order of their dates, so one\ndated in the past counts where its date puts it. An investment holds at most 5,000 movements.\n\nWith an `account`, its balance moves too, whatever the date: a `buy` and a `deposit` take from it,\nand may leave it below zero; a `sell` and a `withdrawal` bring to it. So the\nmoney is not counted twice, in the account and in the investment. A fee is an expense of its own. Without one, no account moves.\n\nA movement sent twice is recorded twice: when no answer came, or a 503 did, read the\ninvestment's movements before sending it again.\n\nWhatever the investment follows, it is answered at what its\nmovements give it, `valuedBy` `entered`; `GET /investments` gives the market's value.",
+        "description": "The investment's figures follow from all its movements in the order of their dates, so one\ndated in the past counts where its date puts it. An investment holds at most 5,000 movements.\n\nWith an `account`, its balance moves too, whatever the date: a `buy` and a `deposit` take from it,\nand may leave it below zero; a `sell` and a `withdrawal` bring to it. So the\nmoney is not counted twice, in the account and in the investment. A fee is an expense of its own. Without one, no account moves.\n\nA movement sent again under its `id` is recorded once: when no answer came, or a 503 did, send the\nsame body again.\n\nWhatever the investment follows, it is answered at what its\nmovements give it, `valuedBy` `entered`; `GET /investments` gives the market's value.",
         "operationId": "record_movement",
         "parameters": [
           {
@@ -10489,6 +10501,16 @@
           "required": true
         },
         "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuccessEnvelope_MovementRecorded"
+                }
+              }
+            },
+            "description": "An earlier try had recorded it: the movement, its investment and its account as they are now, and nothing changed"
+          },
           "201": {
             "content": {
               "application/json": {
@@ -10537,7 +10559,7 @@
                 }
               }
             },
-            "description": "`HOLDING_WOULD_BE_NEGATIVE`: at some date the investment would hold less than nothing; `HOLDING_OUT_OF_RANGE`: what it would hold or be worth is larger than its figures can say; `MOVEMENT_LIMIT_REACHED`: the investment holds 5,000 movements already; `BALANCE_OUT_OF_RANGE`: the account's balance would be larger than its figure can say"
+            "description": "`HOLDING_WOULD_BE_NEGATIVE`: at some date the investment would hold less than nothing; `HOLDING_OUT_OF_RANGE`: what it would hold or be worth is larger than its figures can say; `MOVEMENT_LIMIT_REACHED`: the investment holds 5,000 movements already; `BALANCE_OUT_OF_RANGE`: the account's balance would be larger than its figure can say; `RECORD_ID_TAKEN`: the `id` is of another record; `RECORD_DELETED`: the person deleted the movement of that `id`"
           },
           "422": {
             "content": {
@@ -10547,7 +10569,7 @@
                 }
               }
             },
-            "description": "`VALIDATION_FAILED`: a field is missing, breaks its rule or is a figure, or an account, the kind does not carry; `MOVEMENT_KIND_NOT_ALLOWED`: the investment's class does not take the kind; `CONVERTED_AMOUNT_NOT_VALID`: the account is in another currency than the investment and `account.amount` is missing, or in the same and it was sent; `MOVEMENT_DATE_NOT_VALID`: the date is in the future or before 1900"
+            "description": "`VALIDATION_FAILED`: a field is missing, breaks its rule or is a figure, or an account, the kind does not carry, or a new `id` was made over 90 days ago or over a day ahead; `MOVEMENT_KIND_NOT_ALLOWED`: the investment's class does not take the kind; `CONVERTED_AMOUNT_NOT_VALID`: the account is in another currency than the investment and `account.amount` is missing, or in the same and it was sent; `MOVEMENT_DATE_NOT_VALID`: the date is in the future or before 1900"
           },
           "503": {
             "content": {
@@ -10576,6 +10598,8 @@
           "MOVEMENT_KIND_NOT_ALLOWED",
           "MOVEMENT_LIMIT_REACHED",
           "PERMISSION_DENIED",
+          "RECORD_DELETED",
+          "RECORD_ID_TAKEN",
           "TOKEN_EXPIRED",
           "UNAUTHENTICATED",
           "VALIDATION_FAILED"
@@ -10586,7 +10610,7 @@
     },
     "/api/v1/investments/{id}/movements/{movementId}": {
       "delete": {
-        "description": "The investment's figures follow from the movements left. To replace a buy whose units were sold\nlater, record the right one first, then delete the wrong one: without either, the sale would\nleave less than nothing. Movements of one instant count in the order of their ids, so a buy\nrecorded after a sale, at the sale's own instant, counts after it.\n\nThe account it named gets back what the movement moved, whatever its balance then is. One\narchived since stays at zero.\n\nWhatever the investment follows, it is answered at what its\nmovements give it, `valuedBy` `entered`; `GET /investments` gives the market's value.",
+        "description": "The investment's figures follow from the movements left. To replace a buy whose units were sold\nlater, record the right one first, then delete the wrong one: without either, the sale would\nleave less than nothing. Movements of one instant count in the order of their ids, which carry\nwhen the app made them, so a buy made after a sale, at the sale's own instant, counts after it.\n\nThe account it named gets back what the movement moved, whatever its balance then is. One\narchived since stays at zero.\n\nWhatever the investment follows, it is answered at what its\nmovements give it, `valuedBy` `entered`; `GET /investments` gives the market's value.",
         "operationId": "delete_movement",
         "parameters": [
           {
@@ -14229,7 +14253,7 @@
         "x-plan-feature": "none"
       },
       "post": {
-        "description": "It is neither income nor expense, so no month counts it: paying a credit card is a transfer to\nit. The balances change whatever the date, and that of the account the money leaves may go below\nzero. A transfer is never edited: delete it and record another. One sent twice is recorded\ntwice: when no answer came, or a 503 did, read the list before sending it again. A person keeps\nat most 100,000 transfers.",
+        "description": "It is neither income nor expense, so no month counts it: paying a credit card is a transfer to\nit. The balances change whatever the date, and that of the account the money leaves may go below\nzero. A transfer is never edited: delete it and record another. One sent again under its\n`id` is recorded once: when no answer came, or a 503 did, send the same body again. A person\nkeeps at most 100,000 transfers.",
         "operationId": "record_transfer",
         "requestBody": {
           "content": {
@@ -14242,6 +14266,16 @@
           "required": true
         },
         "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuccessEnvelope_TransferRecorded"
+                }
+              }
+            },
+            "description": "An earlier try had recorded it: the transfer and both accounts as they are now, and nothing changed"
+          },
           "201": {
             "content": {
               "application/json": {
@@ -14290,7 +14324,7 @@
                 }
               }
             },
-            "description": "`BALANCE_OUT_OF_RANGE`: the balance of one of the accounts would be larger than its figure can say; `TRANSFER_LIMIT_REACHED`: the person keeps 100,000 transfers already"
+            "description": "`BALANCE_OUT_OF_RANGE`: the balance of one of the accounts would be larger than its figure can say; `TRANSFER_LIMIT_REACHED`: the person keeps 100,000 transfers already; `RECORD_ID_TAKEN`: the `id` is of another record; `RECORD_DELETED`: the person deleted the transfer of that `id`"
           },
           "422": {
             "content": {
@@ -14300,7 +14334,7 @@
                 }
               }
             },
-            "description": "`VALIDATION_FAILED`: a field is missing or breaks its rule, or both accounts are one; `CONVERTED_AMOUNT_NOT_VALID`: the accounts are in different currencies and `received` is missing, or in one and it was sent; `TRANSACTION_DATE_NOT_VALID`: the date is in the future or before 1900"
+            "description": "`VALIDATION_FAILED`: a field is missing or breaks its rule, both accounts are one, or a new `id` was made over 90 days ago or over a day ahead; `CONVERTED_AMOUNT_NOT_VALID`: the accounts are in different currencies and `received` is missing, or in one and it was sent; `TRANSACTION_DATE_NOT_VALID`: the date is in the future or before 1900"
           },
           "503": {
             "content": {
@@ -14323,6 +14357,8 @@
           "CAPITAL_UNAVAILABLE",
           "CONVERTED_AMOUNT_NOT_VALID",
           "PERMISSION_DENIED",
+          "RECORD_DELETED",
+          "RECORD_ID_TAKEN",
           "TOKEN_EXPIRED",
           "TRANSACTION_DATE_NOT_VALID",
           "TRANSFER_LIMIT_REACHED",

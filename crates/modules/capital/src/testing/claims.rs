@@ -9,7 +9,11 @@ use super::lock;
 use crate::domain::claim::{self, Attempt, Claim, ClaimId, RecordKind};
 use crate::domain::content::Content;
 use crate::domain::errors::CapitalError;
+use crate::domain::investment::InvestmentId;
+use crate::domain::movement::{Movement, MovementId, NewMovement};
+use crate::domain::movement_account::NamedAccount;
 use crate::domain::transaction::{TransactionDetails, TransactionId};
+use crate::domain::transfer::{NewTransfer, TransferId};
 
 /// A try at a transaction that its use case has nothing against, for a test of a store.
 pub fn transaction_attempt(
@@ -20,6 +24,32 @@ pub fn transaction_attempt(
         id,
         sent: Content::of_transaction(&details),
         judged: Ok(details),
+    }
+}
+
+/// A try at a transfer, as `transaction_attempt` is at a transaction.
+pub fn transfer_attempt(id: TransferId, new: NewTransfer) -> Attempt<TransferId, NewTransfer> {
+    Attempt {
+        id,
+        sent: Content::of_transfer(&new),
+        judged: Ok(new),
+    }
+}
+
+/// A try at a movement of `investment` that names `account`, as `transaction_attempt` is at a
+/// transaction.
+#[allow(clippy::expect_used)] // test support: the figures of a movement fit its kind
+pub fn movement_attempt(
+    investment: InvestmentId,
+    movement: Movement,
+    account: Option<NamedAccount>,
+) -> Attempt<MovementId, Movement> {
+    let new = NewMovement::new(movement.kind(), movement.occurred_at(), movement.figures());
+    let new = new.expect("a movement is one its constructor made");
+    Attempt {
+        id: movement.id(),
+        sent: Content::of_movement(investment, &new, account),
+        judged: Ok(movement),
     }
 }
 

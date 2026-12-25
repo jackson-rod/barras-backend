@@ -12,6 +12,7 @@ use std::num::NonZeroU32;
 use barras_adapter_postgres::{CapitalInvestmentRepository, DatabaseUrl, Pools, migrate};
 use barras_capital::domain::amount::Amount;
 use barras_capital::domain::asset_class::AssetClass;
+use barras_capital::domain::claim::Made;
 use barras_capital::domain::holding;
 use barras_capital::domain::investment::{
     Investment, InvestmentChange, InvestmentId, NewInvestment,
@@ -23,6 +24,7 @@ use barras_capital::domain::movement_kind::MovementKind;
 use barras_capital::domain::name::Name;
 use barras_capital::domain::quantity::{HeldQuantity, Quantity, UnitPrice};
 use barras_capital::ports::InvestmentStore;
+use barras_capital::testing::movement_attempt;
 use barras_kernel::fixed_code::FixedCode;
 use barras_kernel::{
     AppError, Currency, Cursor, Institution, InstrumentId, Page, PageLimit, UserId, round_money,
@@ -92,9 +94,16 @@ impl Stored {
         movement: Movement,
     ) -> Investment {
         self.investments
-            .record(user, investment.id, movement, None, at(0))
+            .record(
+                user,
+                investment.id,
+                movement_attempt(investment.id, movement, None),
+                None,
+                at(0),
+            )
             .await
             .unwrap()
+            .into_record()
             .investment
     }
 
@@ -703,9 +712,16 @@ async fn every_kind_is_recorded_and_the_next_list_and_page_read_the_answer() {
             let clock = (at(60) + Duration::nanoseconds(123_456_789)).to_offset(offset);
 
             let answer = store
-                .record(user, opened.id, sent.unwrap(), None, clock)
+                .record(
+                    user,
+                    opened.id,
+                    movement_attempt(opened.id, sent.unwrap(), None),
+                    None,
+                    clock,
+                )
                 .await
-                .unwrap();
+                .unwrap()
+                .into_record();
 
             let (investment, movements) = stored.read(user).await;
             assert_same_investment(&answer.investment, &investment);
@@ -835,19 +851,21 @@ async fn a_refused_write_changes_nothing() {
 
     let refused = [
         store
-            .record(user, held.id, sell(3, "2"), None, at(9))
+            .record(
+                user,
+                held.id,
+                movement_attempt(held.id, sell(3, "2"), None),
+                None,
+                at(9),
+            )
             .await
             .err(),
         // Dated between the sale and the buy that followed it.
         store
-            .record(user, held.id, sell(1, "1"), None, at(9))
-            .await
-            .err(),
-        store
             .record(
                 user,
                 held.id,
-                buy(3, "999999999999999999", "0"),
+                movement_attempt(held.id, sell(1, "1"), None),
                 None,
                 at(9),
             )
@@ -857,7 +875,17 @@ async fn a_refused_write_changes_nothing() {
             .record(
                 user,
                 held.id,
-                cash(MovementKind::Deposit, 3, "1"),
+                movement_attempt(held.id, buy(3, "999999999999999999", "0"), None),
+                None,
+                at(9),
+            )
+            .await
+            .err(),
+        store
+            .record(
+                user,
+                held.id,
+                movement_attempt(held.id, cash(MovementKind::Deposit, 3, "1"), None),
                 None,
                 at(9),
             )
@@ -911,7 +939,13 @@ async fn another_person_s_investment_an_archived_one_and_none_are_not_found_by_a
             store.update(other, id, change.clone(), at(5)).await.err(),
             store.archive(other, id, at(5)).await.err(),
             store
-                .record(other, id, buy(5, "1", "1"), None, at(5))
+                .record(
+                    other,
+                    id,
+                    movement_attempt(id, buy(5, "1", "1"), None),
+                    None,
+                    at(5),
+                )
                 .await
                 .err(),
             store.delete(other, id, bought, at(5)).await.err(),
@@ -954,15 +988,30 @@ async fn two_sales_of_the_whole_holding_at_once_never_both_pass() {
     let mut holder = stored.row_locked(held.id).await;
 
     let (one, two, ()) = tokio::join!(
-        store.record(user, held.id, sell(1, "2"), None, at(1)),
-        store.record(user, held.id, sell(1, "2"), None, at(1)),
+        store.record(
+            user,
+            held.id,
+            movement_attempt(held.id, sell(1, "2"), None),
+            None,
+            at(1)
+        ),
+        store.record(
+            user,
+            held.id,
+            movement_attempt(held.id, sell(1, "2"), None),
+            None,
+            at(1)
+        ),
         async {
             stored.waiting_for_a_lock(2).await;
             sqlx::raw_sql("COMMIT").execute(&mut holder).await.unwrap();
         },
     );
 
-    let (sold, refused): (Vec<_>, Vec<_>) = [one, two].into_iter().partition(Result::is_ok);
+    let (sold, refused): (Vec<_>, Vec<_>) = [one, two]
+        .into_iter()
+        .map(|sale| sale.map(Made::into_record))
+        .partition(Result::is_ok);
     assert_eq!(sold.len(), 1);
     assert_eq!(
         refused[0].as_ref().unwrap_err().code(),
@@ -986,7 +1035,13 @@ async fn a_sale_and_the_deletion_of_its_buy_at_once_never_both_pass() {
     let bought = stored.read(user).await.1[0].id();
     let mut holder = stored.row_locked(held.id).await;
     let (sold, refused, ()) = tokio::join!(
-        store.record(user, held.id, sell(1, "2"), None, at(1)),
+        store.record(
+            user,
+            held.id,
+            movement_attempt(held.id, sell(1, "2"), None),
+            None,
+            at(1)
+        ),
         async {
             stored.waiting_for_a_lock(1).await;
             store.delete(user, held.id, bought, at(1)).await
@@ -998,7 +1053,7 @@ async fn a_sale_and_the_deletion_of_its_buy_at_once_never_both_pass() {
     );
     assert_eq!(refused.unwrap_err().code(), "HOLDING_WOULD_BE_NEGATIVE");
     let (read, movements) = stored.read(user).await;
-    assert_same_investment(&sold.unwrap().investment, &read);
+    assert_same_investment(&sold.unwrap().into_record().investment, &read);
     assert_eq!(figures(&read), expected("0", Some("10"), "0.00"));
     assert_eq!(movements.len(), 2);
 
@@ -1010,7 +1065,15 @@ async fn a_sale_and_the_deletion_of_its_buy_at_once_never_both_pass() {
         store.delete(user, held.id, bought, at(1)),
         async {
             stored.waiting_for_a_lock(1).await;
-            store.record(user, held.id, sell(1, "2"), None, at(1)).await
+            store
+                .record(
+                    user,
+                    held.id,
+                    movement_attempt(held.id, sell(1, "2"), None),
+                    None,
+                    at(1),
+                )
+                .await
         },
         async {
             stored.waiting_for_a_lock(2).await;
@@ -1039,7 +1102,15 @@ async fn an_archive_and_a_deposit_at_once_never_leave_an_archived_investment_wit
         store.archive(user, opened.id, at(1)),
         async {
             stored.waiting_for_a_lock(1).await;
-            store.record(user, opened.id, deposit(), None, at(1)).await
+            store
+                .record(
+                    user,
+                    opened.id,
+                    movement_attempt(opened.id, deposit(), None),
+                    None,
+                    at(1),
+                )
+                .await
         },
         async {
             stored.waiting_for_a_lock(2).await;
@@ -1054,7 +1125,13 @@ async fn an_archive_and_a_deposit_at_once_never_leave_an_archived_investment_wit
     let opened = stored.open(user, AssetClass::Bank).await;
     let mut holder = stored.row_locked(opened.id).await;
     let (recorded, refused, ()) = tokio::join!(
-        store.record(user, opened.id, deposit(), None, at(1)),
+        store.record(
+            user,
+            opened.id,
+            movement_attempt(opened.id, deposit(), None),
+            None,
+            at(1)
+        ),
         async {
             stored.waiting_for_a_lock(1).await;
             store.archive(user, opened.id, at(1)).await
@@ -1151,11 +1228,23 @@ async fn an_investment_takes_5000_movements_and_a_deletion_makes_room() {
 
     let held = stored.record(user, &opened, last).await;
     let refused = store
-        .record(user, opened.id, buy(10_000, "1", "10"), None, at(0))
+        .record(
+            user,
+            opened.id,
+            movement_attempt(opened.id, buy(10_000, "1", "10"), None),
+            None,
+            at(0),
+        )
         .await;
     let after_the_deletion = store.delete(user, opened.id, last.id(), at(0)).await;
     let again = store
-        .record(user, opened.id, buy(10_001, "1", "10"), None, at(0))
+        .record(
+            user,
+            opened.id,
+            movement_attempt(opened.id, buy(10_001, "1", "10"), None),
+            None,
+            at(0),
+        )
         .await;
 
     assert_eq!(figures(&held), expected("5000", Some("10"), "50000.00"));
@@ -1165,7 +1254,7 @@ async fn an_investment_takes_5000_movements_and_a_deletion_makes_room() {
         expected("4999", Some("10"), "49990.00")
     );
     assert_eq!(
-        figures(&again.unwrap().investment),
+        figures(&again.unwrap().into_record().investment),
         expected("5000", Some("10"), "50000.00")
     );
     assert_eq!(stored.movement_rows().await, 5_000);
@@ -1181,8 +1270,20 @@ async fn two_records_at_once_at_4999_movements_leave_5000() {
     let mut holder = stored.row_locked(opened.id).await;
 
     let (one, two, ()) = tokio::join!(
-        store.record(user, opened.id, buy(0, "1", "10"), None, at(1)),
-        store.record(user, opened.id, buy(0, "1", "10"), None, at(1)),
+        store.record(
+            user,
+            opened.id,
+            movement_attempt(opened.id, buy(0, "1", "10"), None),
+            None,
+            at(1)
+        ),
+        store.record(
+            user,
+            opened.id,
+            movement_attempt(opened.id, buy(0, "1", "10"), None),
+            None,
+            at(1)
+        ),
         async {
             stored.waiting_for_a_lock(2).await;
             sqlx::raw_sql("COMMIT").execute(&mut holder).await.unwrap();
@@ -1685,7 +1786,13 @@ async fn a_row_its_types_refuse_answers_an_outage_that_names_its_table() {
 
     let unreadable_movement = [
         store
-            .record(user, held.id, buy(1, "1", "1"), None, at(1))
+            .record(
+                user,
+                held.id,
+                movement_attempt(held.id, buy(1, "1", "1"), None),
+                None,
+                at(1),
+            )
             .await
             .err(),
         store
@@ -1748,7 +1855,13 @@ async fn a_database_out_of_reach_is_an_outage_for_every_method() {
         store.create(user, opening(AssetClass::Crypto), at(0)),
         store.update(user, id, change, at(0)),
         store.archive(user, id, at(0)),
-        store.record(user, id, buy(0, "1", "1"), None, at(0)),
+        store.record(
+            user,
+            id,
+            movement_attempt(id, buy(0, "1", "1"), None),
+            None,
+            at(0)
+        ),
         store.delete(user, id, MovementId::generate(), at(0)),
         store.movements(user, id, PageLimit::new(20).unwrap(), None),
     );

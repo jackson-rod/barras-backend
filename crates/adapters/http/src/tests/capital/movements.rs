@@ -5,7 +5,7 @@
 use barras_capital::application::RecordMovementInput;
 use barras_capital::domain::investment::InvestmentId;
 use barras_capital::domain::limits::MOVEMENT_LIMIT;
-use barras_capital::domain::movement::{MovementFigures, NewMovement};
+use barras_capital::domain::movement::{MovementFigures, MovementId, NewMovement};
 use barras_capital::domain::movement_kind::MovementKind;
 use barras_capital::domain::quantity::UnitPrice;
 
@@ -29,11 +29,7 @@ fn price_update(unit_price: &str) -> Value {
 
 pub(super) async fn record(fixture: &Fixture, investment: &str, body: Value) -> TestResponse {
     fixture
-        .send(
-            "POST",
-            &format!("/api/v1/investments/{investment}/movements"),
-            Some(body),
-        )
+        .send_new(&format!("/api/v1/investments/{investment}/movements"), body)
         .await
 }
 
@@ -389,9 +385,10 @@ async fn a_holding_out_of_range_answers_a_conflict_on_a_record_and_on_a_delete()
 async fn an_investment_past_its_movements_limit_answers_a_conflict() {
     let fixture = Fixture::new();
     let id = created(&fixture, crypto()).await;
-    let input = RecordMovementInput {
+    let input = || RecordMovementInput {
         user: fixture.user,
         investment: InvestmentId::from_uuid(barras_kernel::parse_uuid(&id).unwrap()),
+        id: MovementId::from_uuid(uuid_at(NOW)),
         movement: NewMovement::new(
             MovementKind::PriceUpdate,
             NOW,
@@ -403,7 +400,7 @@ async fn an_investment_past_its_movements_limit_answers_a_conflict() {
         account: None,
     };
     for _ in 0..MOVEMENT_LIMIT {
-        let recorded = fixture.fakes.record_movement().execute(input).await;
+        let recorded = fixture.fakes.record_movement().execute(input()).await;
         assert!(recorded.is_ok());
     }
 

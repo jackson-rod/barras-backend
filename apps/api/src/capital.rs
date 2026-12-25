@@ -381,10 +381,9 @@ impl TransferStore for Unwired {
     async fn record(
         &self,
         _user: UserId,
-        _id: TransferId,
-        _new: NewTransfer,
+        _attempt: Attempt<TransferId, NewTransfer>,
         _at: OffsetDateTime,
-    ) -> Result<Transferred, CapitalError> {
+    ) -> Result<Made<Transferred>, CapitalError> {
         Err(unavailable())
     }
 
@@ -468,10 +467,10 @@ impl InvestmentStore for Unwired {
         &self,
         _user: UserId,
         _id: InvestmentId,
-        _movement: Movement,
+        _attempt: Attempt<MovementId, Movement>,
         _account: Option<NamedAccount>,
         _at: OffsetDateTime,
-    ) -> Result<Recorded, CapitalError> {
+    ) -> Result<Made<Recorded>, CapitalError> {
         Err(unavailable())
     }
 

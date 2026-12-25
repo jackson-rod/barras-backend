@@ -1,0 +1,125 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT t.id, t.from_account_id, t.to_account_id, t.sent, t.received, t.occurred_at, t.note, source.currency AS sent_currency, target.currency AS received_currency FROM barras.transfers t JOIN barras.accounts source ON source.id = t.from_account_id JOIN barras.accounts target ON target.id = t.to_account_id WHERE t.id = $1 AND t.user_id = $2",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "transfers",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "from_account_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "transfers",
+            "name": "from_account_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "to_account_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "transfers",
+            "name": "to_account_id"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "sent",
+        "type_info": "Numeric",
+        "origin": {
+          "Table": {
+            "table": "transfers",
+            "name": "sent"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "received",
+        "type_info": "Numeric",
+        "origin": {
+          "Table": {
+            "table": "transfers",
+            "name": "received"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "occurred_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "transfers",
+            "name": "occurred_at"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "note",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "transfers",
+            "name": "note"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "sent_currency",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "accounts",
+            "name": "currency"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "received_currency",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "accounts",
+            "name": "currency"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      false,
+      false
+    ]
+  },
+  "hash": "626bfba5cdb440c2bb3b4d675d45b4e5e3762caf5c863efec81810fd23c44281"
+}

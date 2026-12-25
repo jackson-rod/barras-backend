@@ -23,10 +23,12 @@ struct Kind {
     other: (&'static str, Value),
 }
 
-/// Two accounts of a person's, which hold 1,000 pesos each.
+/// What a person holds: two accounts of 1,000 pesos each and an investment of nothing.
 struct Money {
     token: String,
     from: String,
+    to: String,
+    coins: String,
 }
 
 impl App {
@@ -38,13 +40,21 @@ impl App {
 
     async fn money(&self, email: &str) -> Money {
         let token = self.sign_in(email).await;
-        let body = json!({
+        let account = json!({
             "name": "Billetera", "kind": "cash", "currency": "COP", "balance": "1000"
         });
-        let from = self.post(&token, "/accounts", body).await["id"].take();
+        let investment = json!({
+            "name": "Bitcoin", "class": "crypto", "institution": "binance", "currency": "COP"
+        });
+        let made = async |path, body| {
+            let made = self.post(&token, path, body).await;
+            made["id"].as_str().unwrap().to_owned()
+        };
         Money {
+            from: made("/accounts", account.clone()).await,
+            to: made("/accounts", account).await,
+            coins: made("/investments", investment).await,
             token,
-            from: from.as_str().unwrap().to_owned(),
         }
     }
 
@@ -56,18 +66,40 @@ impl App {
             "accountId": money.from, "kind": "expense", "amount": "30",
             "category": { "code": "dining" }, "occurredAt": ahead, "note": "Almuerzo"
         });
-        vec![Kind {
-            path: "/transactions".to_owned(),
-            body: self.identified(expense),
-            other: ("amount", json!("31")),
-        }]
+        let transfer = json!({
+            "fromAccountId": money.from, "toAccountId": money.to, "sent": "30",
+            "occurredAt": ahead
+        });
+        let buy = json!({
+            "kind": "buy", "quantity": "1", "unitPrice": "30", "occurredAt": ahead,
+            "account": { "id": money.from }
+        });
+        vec![
+            Kind {
+                path: "/transactions".to_owned(),
+                body: self.identified(expense),
+                other: ("amount", json!("31")),
+            },
+            Kind {
+                path: "/transfers".to_owned(),
+                body: self.identified(transfer),
+                other: ("sent", json!("31")),
+            },
+            Kind {
+                path: format!("/investments/{}/movements", money.coins),
+                body: self.identified(buy),
+                other: ("unitPrice", json!("31")),
+            },
+        ]
     }
 
     /// Everything the person has: every balance and every list.
-    async fn everything(&self, token: &str) -> Vec<Value> {
+    async fn everything(&self, money: &Money) -> Vec<Value> {
+        let movements = format!("/investments/{}/movements", money.coins);
+        let lists = ["/accounts", "/transactions", "/transfers", "/investments"];
         let mut all = Vec::new();
-        for path in ["/accounts", "/transactions", "/transfers", "/investments"] {
-            all.push(self.get(token, path).await);
+        for path in lists.into_iter().chain([movements.as_str()]) {
+            all.push(self.get(&money.token, path).await);
         }
         all
     }
@@ -87,7 +119,7 @@ async fn a_body_sent_twice_makes_one_record_and_its_id_makes_no_other() {
 
     for Kind { path, body, other } in &kinds {
         let first = app.post(&ana.token, path, body.clone()).await;
-        let after = app.everything(&ana.token).await;
+        let after = app.everything(&ana).await;
 
         let repeat = app.send("POST", path, &ana.token, Some(body.clone())).await;
         assert_eq!(repeat.status, 200, "{path}: {}", repeat.json());
@@ -102,7 +134,7 @@ async fn a_body_sent_twice_makes_one_record_and_its_id_makes_no_other() {
             assert_eq!(stolen.await.json(), taken.json(), "{path} {}", theirs.path);
         }
 
-        assert_eq!(app.everything(&ana.token).await, after, "{path}");
+        assert_eq!(app.everything(&ana).await, after, "{path}");
     }
 }
 
@@ -126,7 +158,7 @@ async fn a_body_sent_twice_at_once_makes_one_record() {
 async fn a_repeat_of_a_deleted_record_makes_nothing() {
     let app = App::in_january().await;
     let ana = app.money(ANA).await;
-    let before = app.everything(&ana.token).await;
+    let before = app.everything(&ana).await;
 
     for Kind { path, body, other } in &app.kinds(&ana) {
         app.post(&ana.token, path, body.clone()).await;
@@ -139,6 +171,6 @@ async fn a_repeat_of_a_deleted_record_makes_nothing() {
             let again = app.send("POST", path, &ana.token, Some(body)).await;
             assert_error(&again, 409, "RECORD_DELETED");
         }
-        assert_eq!(app.everything(&ana.token).await, before, "{path}");
+        assert_eq!(app.everything(&ana).await, before, "{path}");
     }
 }

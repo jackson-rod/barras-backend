@@ -121,7 +121,7 @@ async fn a_person_who_holds_nothing_sees_zeros_and_nothing_of_anothers() {
     let path = format!("/investments/{}/movements", fund["id"].as_str().unwrap());
     let deposit =
         json!({ "kind": "deposit", "occurredAt": "2026-03-01T09:30:00-05:00", "amount": "10" });
-    app.post(&ana, &path, deposit).await;
+    app.record(&ana, &path, deposit).await;
 
     let bea = app.sign_in(BEA).await;
     let data = app.get(&bea, "/dashboard").await;
@@ -355,7 +355,7 @@ async fn a_linked_investment_counts_at_its_market_price_and_moves_from_the_day_s
         "kind": "buy", "occurredAt": "2026-03-01T09:30:00-05:00", "quantity": "0.5",
         "unitPrice": "80"
     });
-    app.post(&token, &path, buy).await;
+    app.record(&token, &path, buy).await;
     let account = json!({
         "name": "Ahorros", "kind": "bank", "institution": "nu", "currency": "COP", "balance": "5"
     });

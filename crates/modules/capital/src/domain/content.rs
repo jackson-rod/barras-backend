@@ -8,7 +8,11 @@ use time::OffsetDateTime;
 
 use crate::domain::category_choice::CategoryChoice;
 use crate::domain::claim::RecordKind;
+use crate::domain::investment::InvestmentId;
+use crate::domain::movement::{MovementFigures, NewMovement};
+use crate::domain::movement_account::NamedAccount;
 use crate::domain::transaction::TransactionDetails;
+use crate::domain::transfer::NewTransfer;
 
 /// What was sent, written from its parsed values, so that `5` and `5.00` are one content: a line
 /// for each field that was there, with the length of its value, so that no two contents make one
@@ -45,6 +49,43 @@ impl Content {
             .optional("own_category", own)
             .field("occurred_at", instant(details.occurred_at))
             .optional("note", details.note.as_ref().map(|note| note.as_str()))
+    }
+
+    /// A transfer as sent.
+    pub fn of_transfer(new: &NewTransfer) -> Self {
+        Self::of(RecordKind::Transfer)
+            .field("from", new.accounts.from())
+            .field("to", new.accounts.to())
+            .field("sent", new.sent.amount())
+            .optional("received", new.received.map(|received| received.amount()))
+            .field("occurred_at", instant(new.occurred_at))
+            .optional("note", new.note.as_ref().map(|note| note.as_str()))
+    }
+
+    /// A movement as sent, of the investment its path named, with the account it named.
+    pub fn of_movement(
+        investment: InvestmentId,
+        new: &NewMovement,
+        account: Option<NamedAccount>,
+    ) -> Self {
+        let (quantity, unit_price, amount) = match new.figures() {
+            MovementFigures::Trade {
+                quantity,
+                unit_price,
+            } => (Some(quantity), Some(unit_price), None),
+            MovementFigures::Price { unit_price } => (None, Some(unit_price), None),
+            MovementFigures::Cash { amount } => (None, None, Some(amount)),
+        };
+        let moved = account.and_then(|named| named.amount);
+        Self::of(RecordKind::Movement)
+            .field("investment", investment)
+            .field("kind", new.kind().code())
+            .optional("quantity", quantity.map(|quantity| quantity.decimal()))
+            .optional("unit_price", unit_price.map(|price| price.decimal()))
+            .optional("amount", amount.map(|amount| amount.amount()))
+            .field("occurred_at", instant(new.occurred_at()))
+            .optional("account", account.map(|named| named.id))
+            .optional("account_amount", moved.map(|amount| amount.amount()))
     }
 
     pub fn kind(&self) -> RecordKind {
@@ -93,8 +134,11 @@ mod tests {
     use crate::domain::amount::Amount;
     use crate::domain::category::CategoryId;
     use crate::domain::category_choice::DefaultCategory;
+    use crate::domain::movement_kind::MovementKind;
     use crate::domain::note::Note;
+    use crate::domain::quantity::{Quantity, UnitPrice};
     use crate::domain::transaction_kind::TransactionKind;
+    use crate::domain::transfer::TransferAccounts;
 
     const ACCOUNT: &str = "0193a5b8-7c2e-7d4f-8a1b-3c5d7e9f0a1b";
     const CATEGORY: &str = "0193a5b8-7c2e-7d4f-8a1b-3c5d7e9f0a1c";
@@ -142,6 +186,98 @@ mod tests {
              own_category:36=0193a5b8-7c2e-7d4f-8a1b-3c5d7e9f0a1c\n\
              occurred_at:16=1768066200123456\n"
         );
+    }
+
+    fn cambio() -> NewTransfer {
+        let id = |text| AccountId::parse(text).unwrap();
+        NewTransfer {
+            accounts: TransferAccounts::new(id(ACCOUNT), id(CATEGORY)).unwrap(),
+            sent: amount("2.5"),
+            received: Some(amount("10000")),
+            occurred_at: datetime!(2026-01-10 17:30 UTC),
+            note: Some(Note::parse("Cambio").unwrap()),
+        }
+    }
+
+    #[test]
+    fn the_text_of_a_transfer_is_pinned() {
+        assert_eq!(
+            Content::of_transfer(&cambio()).as_str(),
+            "record:8=transfer\n\
+             from:36=0193a5b8-7c2e-7d4f-8a1b-3c5d7e9f0a1b\n\
+             to:36=0193a5b8-7c2e-7d4f-8a1b-3c5d7e9f0a1c\n\
+             sent:4=2.50\n\
+             received:8=10000.00\n\
+             occurred_at:16=1768066200000000\n\
+             note:6=Cambio\n"
+        );
+        let within = NewTransfer {
+            received: None,
+            note: None,
+            ..cambio()
+        };
+        assert_eq!(
+            Content::of_transfer(&within).as_str(),
+            "record:8=transfer\n\
+             from:36=0193a5b8-7c2e-7d4f-8a1b-3c5d7e9f0a1b\n\
+             to:36=0193a5b8-7c2e-7d4f-8a1b-3c5d7e9f0a1c\n\
+             sent:4=2.50\n\
+             occurred_at:16=1768066200000000\n"
+        );
+    }
+
+    fn movement(kind: MovementKind, figures: MovementFigures) -> NewMovement {
+        NewMovement::new(kind, datetime!(2026-01-10 17:30 UTC), figures).unwrap()
+    }
+
+    #[test]
+    fn the_text_of_a_movement_of_each_shape_is_pinned() {
+        let investment = InvestmentId::parse(CATEGORY).unwrap();
+        let account = AccountId::parse(ACCOUNT).unwrap();
+        let unit_price = UnitPrice::parse("60000.10").unwrap();
+        let trade = MovementFigures::Trade {
+            quantity: Quantity::parse("0.50").unwrap(),
+            unit_price,
+        };
+        let price = MovementFigures::Price { unit_price };
+        let cash = MovementFigures::Cash {
+            amount: amount("50"),
+        };
+        let named = |amount| {
+            Some(NamedAccount {
+                id: account,
+                amount,
+            })
+        };
+        for (new, account, figures, after) in [
+            (
+                movement(MovementKind::Buy, trade),
+                named(Some(amount("7"))),
+                "kind:3=buy\nquantity:3=0.5\nunit_price:7=60000.1\n",
+                "account:36=0193a5b8-7c2e-7d4f-8a1b-3c5d7e9f0a1b\naccount_amount:4=7.00\n",
+            ),
+            (
+                movement(MovementKind::PriceUpdate, price),
+                None,
+                "kind:12=price_update\nunit_price:7=60000.1\n",
+                "",
+            ),
+            (
+                movement(MovementKind::Deposit, cash),
+                named(None),
+                "kind:7=deposit\namount:5=50.00\n",
+                "account:36=0193a5b8-7c2e-7d4f-8a1b-3c5d7e9f0a1b\n",
+            ),
+        ] {
+            assert_eq!(
+                Content::of_movement(investment, &new, account).as_str(),
+                format!(
+                    "record:8=movement\n\
+                     investment:36=0193a5b8-7c2e-7d4f-8a1b-3c5d7e9f0a1c\n\
+                     {figures}occurred_at:16=1768066200000000\n{after}"
+                )
+            );
+        }
     }
 
     #[test]

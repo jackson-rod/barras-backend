@@ -7,7 +7,7 @@ use utoipa::openapi::path::HttpMethod;
 
 use super::{
     Fixture, IS_NOT_VALID, IS_REQUIRED, UNKNOWN_ID, assert_fields, bank, cash, codes_and_statuses,
-    with,
+    identified, with,
 };
 use crate::tests::support::assert_error;
 
@@ -31,7 +31,7 @@ async fn a_write_answers_the_transfer_and_both_accounts_and_the_list_the_same() 
     let pesos = fixture.created(bank()).await;
 
     let body = transfer(&dollars, &pesos);
-    let recorded = fixture.send("POST", PATH, Some(body)).await;
+    let recorded = fixture.send_new(PATH, body).await;
     assert_eq!(recorded.status, 201, "{}", recorded.json());
     let recorded = recorded.json()["data"].take();
     let id = &recorded["transfer"]["id"];
@@ -74,25 +74,25 @@ async fn every_field_that_breaks_its_rule_is_named_at_once() {
     let empty = fixture.send("POST", PATH, Some(json!({}))).await;
     let required = json!([IS_REQUIRED]);
     let fields = json!({
-        "fromAccountId": required, "toAccountId": required, "sent": required, "occurredAt": required
+        "id": required, "fromAccountId": required, "toAccountId": required, "sent": required, "occurredAt": required
     });
     assert_fields(&empty, &fields);
 
     let broken = json!({
-        "fromAccountId": "x", "toAccountId": "x", "sent": "0", "received": "-1",
+        "id": "x", "fromAccountId": "x", "toAccountId": "x", "sent": "0", "received": "-1",
         "occurredAt": "ayer", "note": ""
     });
     let broken = fixture.send("POST", PATH, Some(broken)).await;
     let invalid = json!([IS_NOT_VALID]);
     let fields = json!({
-        "fromAccountId": invalid, "toAccountId": invalid, "sent": invalid, "received": invalid,
+        "id": invalid, "fromAccountId": invalid, "toAccountId": invalid, "sent": invalid, "received": invalid,
         "occurredAt": invalid, "note": invalid
     });
     assert_fields(&broken, &fields);
 
     // One account on both sides, refused before any store is asked.
     let same = with(transfer(UNKNOWN_ID, UNKNOWN_ID), "sent", json!("0"));
-    let same = fixture.send("POST", PATH, Some(same)).await;
+    let same = fixture.send_new(PATH, same).await;
     assert_fields(&same, &json!({ "sent": invalid, "toAccountId": invalid }));
 
     let query = format!("{PATH}?account=x&limit=51&after=x");
@@ -112,7 +112,7 @@ async fn every_route_answers_unavailable_while_the_store_is_down() {
 
     for (method, path, body) in [
         ("GET", PATH, None),
-        ("POST", PATH, Some(transfer(UNKNOWN_ID, other))),
+        ("POST", PATH, Some(identified(transfer(UNKNOWN_ID, other)))),
         ("DELETE", one.as_str(), None),
     ] {
         let response = fixture.send(method, path, body).await;
@@ -144,8 +144,10 @@ fn every_route_lists_its_own_codes_and_documents_their_statuses() {
                 "CONVERTED_AMOUNT_NOT_VALID",
                 "TRANSACTION_DATE_NOT_VALID",
                 "TRANSFER_LIMIT_REACHED",
+                "RECORD_DELETED",
+                "RECORD_ID_TAKEN",
             ],
-            json!(["201", "401", "403", "404", "409", "422", "503"]),
+            json!(["200", "201", "401", "403", "404", "409", "422", "503"]),
         ),
         (
             &one,

@@ -23,7 +23,7 @@ use barras_capital::domain::quantity::{Quantity, UnitPrice};
 use barras_capital::domain::transaction::{TransactionDetails, TransactionId};
 use barras_capital::domain::transfer::{NewTransfer, TransferAccounts, TransferId};
 use barras_capital::ports::{AccountStore, InvestmentStore, TransactionStore, TransferStore};
-use barras_capital::testing::transaction_attempt;
+use barras_capital::testing::{movement_attempt, transaction_attempt, transfer_attempt};
 use barras_kernel::{Currency, ExpenseCategory, Institution, UserId};
 use barras_testkit::repository_file;
 
@@ -77,7 +77,9 @@ impl Person {
         };
         let transfers = CapitalTransferRepository::new(&self.ledger.pools);
         let id = TransferId::generate();
-        let recorded = transfers.record(self.user, id, new, at(1)).await;
+        let recorded = transfers
+            .record(self.user, transfer_attempt(id, new), at(1))
+            .await;
         recorded.unwrap();
     }
 
@@ -118,7 +120,13 @@ impl Person {
         });
         let recorded = self
             .investments
-            .record(self.user, investment, movement, named, at(1))
+            .record(
+                self.user,
+                investment,
+                movement_attempt(investment, movement, named),
+                named,
+                at(1),
+            )
             .await;
         recorded.unwrap();
         movement.id()

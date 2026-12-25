@@ -5,6 +5,7 @@ use barras_kernel::{Page, PageLimit, UserId};
 use time::OffsetDateTime;
 
 use crate::domain::account::Account;
+use crate::domain::claim::{Attempt, Made};
 use crate::domain::errors::CapitalError;
 use crate::domain::investment::{Investment, InvestmentChange, InvestmentId, NewInvestment};
 use crate::domain::movement::{Movement, MovementId};
@@ -63,24 +64,29 @@ pub trait InvestmentStore: Send + Sync {
     /// of that id or `AccountNotFound`, decides with `movement_account::record`, and stores the
     /// account beside the movement.
     ///
-    /// This and `delete` hold the person first, then the investment's row, then the account's, as
-    /// every write of a balance does (BAR-114 plan R8).
+    /// The movement is made once under the id of `attempt`, as
+    /// [`TransactionStore::record`](crate::ports::TransactionStore::record) makes a transaction: a
+    /// repeat answers it with its investment and its account as they are now, archived or not, and
+    /// for a first try `judged` is read before anything above.
+    ///
+    /// This and `delete` hold the person first, then the claim of the movement's id, then the
+    /// investment's row, then the account's, as every write of a balance does (BAR-114 plan R8).
     ///
     /// The movement's own instant is when it happened; `at` is when it is recorded.
     async fn record(
         &self,
         user: UserId,
         id: InvestmentId,
-        movement: Movement,
+        attempt: Attempt<MovementId, Movement>,
         account: Option<NamedAccount>,
         at: OffsetDateTime,
-    ) -> Result<Recorded, CapitalError>;
+    ) -> Result<Made<Recorded>, CapitalError>;
 
     /// Deletes a movement of the person's active investment, stores the figures that the rest give
     /// it, and answers the investment after it, with the account the movement had named, if any, as
     /// `movement_account::undo` leaves it, archived since or not. It decides in this order: the investment is found,
     /// the movement is one of its own, else `MovementNotFound`, and `holding::replay` takes the
-    /// rest.
+    /// rest. The movement's id stays claimed, as a deleted transaction's does.
     async fn delete(
         &self,
         user: UserId,

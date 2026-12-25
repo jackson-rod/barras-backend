@@ -33,6 +33,7 @@ use crate::domain::account::{Account, AccountChange, AccountId, NewAccount};
 use crate::domain::amount::Value;
 use crate::domain::asset_class::AssetClass;
 use crate::domain::balance::Balance;
+use crate::domain::claim::{Attempt, ClaimId, Made, RecordKind};
 use crate::domain::errors::CapitalError;
 use crate::domain::investment::{Investment, InvestmentChange, InvestmentId, NewInvestment};
 use crate::domain::linking::ListedInstrument;
@@ -49,7 +50,7 @@ use crate::ports::{
 use claims::FakeClaims;
 
 pub use category::FakeCategoryStore;
-pub use claims::transaction_attempt;
+pub use claims::{movement_attempt, transaction_attempt, transfer_attempt};
 pub use dashboard::{
     FAKE_MARKET_SOURCE, FakeDashboardStore, FakeDayCloses, FakeExchangeRates, FakeMarketPrices,
 };
@@ -265,6 +266,17 @@ fn active_investment(
         .ok_or(CapitalError::InvestmentNotFound)
 }
 
+/// The person's investment with that id, archived or not, as a repeat answers it.
+fn investment_as_it_is(
+    rows: &[InvestmentRow],
+    user: UserId,
+    id: InvestmentId,
+) -> Result<&InvestmentRow, CapitalError> {
+    rows.iter()
+        .find(|row| row.user == user && row.investment.id == id)
+        .ok_or(CapitalError::InvestmentNotFound)
+}
+
 /// Every person's investments with their movements, archived ones included, over the accounts
 /// another fake holds.
 #[derive(Debug, Default)]
@@ -280,6 +292,30 @@ impl FakeInvestmentStore {
             accounts,
             ..Self::default()
         }
+    }
+
+    /// The movement of the person's investment, with it and its account as they are now, archived or
+    /// not.
+    fn recorded_as_it_is(
+        &self,
+        rows: &[InvestmentRow],
+        user: UserId,
+        id: InvestmentId,
+        movement: MovementId,
+    ) -> Result<Recorded, CapitalError> {
+        let row = investment_as_it_is(rows, user, id)?;
+        let movement = row.movements.iter().find(|kept| kept.id() == movement);
+        let movement = *movement.ok_or(CapitalError::MovementNotFound)?;
+        let accounts = lock(&self.accounts.rows);
+        let account = movement
+            .account()
+            .map(|moved| account_as_it_is(&accounts, user, moved.id))
+            .transpose()?;
+        Ok(Recorded {
+            movement,
+            investment: row.investment.clone(),
+            account: account.map(|row| row.account.clone()),
+        })
     }
 }
 
@@ -347,12 +383,19 @@ impl InvestmentStore for FakeInvestmentStore {
         &self,
         user: UserId,
         id: InvestmentId,
-        mut movement: Movement,
+        attempt: Attempt<MovementId, Movement>,
         account: Option<NamedAccount>,
         at: OffsetDateTime,
-    ) -> Result<Recorded, CapitalError> {
+    ) -> Result<Made<Recorded>, CapitalError> {
         self.outage.check()?;
         let mut rows = lock(&self.rows);
+        let claim = ClaimId::from_uuid(attempt.id.as_uuid());
+        let claims = &self.accounts.claims;
+        if claims.is_repeat(user, claim, &attempt.sent)? {
+            let recorded = self.recorded_as_it_is(&rows, user, id, attempt.id);
+            return recorded.map(Made::Repeat);
+        }
+        let mut movement = attempt.judged?;
         let row = active_investment(&mut rows, user, id)?;
         limits::may_add_movement(row.movements.len())?;
         let mut movements = row.movements.clone();
@@ -374,11 +417,12 @@ impl InvestmentStore for FakeInvestmentStore {
         movements.push(movement);
         let investment = row.hold(movements, at)?;
         keep(&mut accounts, &account);
-        Ok(Recorded {
+        claims.keep(user, claim, attempt.sent);
+        Ok(Made::First(Recorded {
             movement,
             investment,
             account,
-        })
+        }))
     }
 
     async fn delete(
@@ -407,6 +451,9 @@ impl InvestmentStore for FakeInvestmentStore {
         };
         let investment = row.hold(rest, at)?;
         keep(&mut accounts, &account);
+        let claim = ClaimId::from_uuid(movement.as_uuid());
+        let claims = &self.accounts.claims;
+        claims.delete(user, RecordKind::Movement, claim, at);
         Ok(Unrecorded {
             investment,
             account,

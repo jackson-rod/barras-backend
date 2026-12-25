@@ -400,7 +400,7 @@ fn a_movement_s_document_says_which_fields_it_takes_and_which_may_be_null() {
     let fixture = Fixture::new();
     let schema = &schemas(&fixture)["NewMovement"];
 
-    assert_eq!(schema["required"], json!(["kind", "occurredAt"]));
+    assert_eq!(schema["required"], json!(["id", "kind", "occurredAt"]));
     assert_eq!(schema["additionalProperties"], json!(false));
     for field in ["kind", "occurredAt"] {
         assert_eq!(schema["properties"][field]["type"], "string", "{field}");

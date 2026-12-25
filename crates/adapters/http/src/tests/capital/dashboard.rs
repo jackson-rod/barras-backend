@@ -358,9 +358,7 @@ async fn the_latest_activity_shows_a_transfer_with_both_accounts_and_never_its_n
         "fromAccountId": held.account, "toAccountId": held.euros, "sent": "9000", "received": "2.5",
         "occurredAt": "2026-11-20T12:00:00-05:00", "note": "Para el viaje"
     });
-    let recorded = fixture
-        .send("POST", "/api/v1/transfers", Some(transfer))
-        .await;
+    let recorded = fixture.send_new("/api/v1/transfers", transfer).await;
     assert_eq!(recorded.status, 201, "{}", recorded.json());
 
     let data = dashboard(&fixture).await;
