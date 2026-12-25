@@ -1,9 +1,11 @@
 use barras_capital::application::{
-    ArchiveAccountInput, ArchiveCategoryInput, ArchiveInvestmentInput, CreateAccountInput,
-    CreateCategoryInput, CreateInvestmentInput, DeleteMovementInput, DeleteTransactionInput,
-    DeleteTransferInput, EditTransactionInput, GetMonthInput, ListMovementsInput,
-    ListTransactionsInput, ListTransfersInput, RecordMovementInput, RecordTransactionInput,
-    RecordTransferInput, RenameCategoryInput, UpdateAccountInput, UpdateInvestmentInput,
+    ArchiveAccountInput, ArchiveCategoryInput, ArchiveInvestmentInput, ConfirmDraftInput,
+    CreateAccountInput, CreateCategoryInput, CreateInvestmentInput, DeleteMovementInput,
+    DeleteTransactionInput, DeleteTransferInput, DiscardDraftInput, EditTransactionInput,
+    ExpireDrafts, GetDraftInput, GetMonthInput, KeepReadingInput, ListDraftsInput,
+    ListMovementsInput, ListTransactionsInput, ListTransfersInput, RecordMovementInput,
+    RecordTransactionInput, RecordTransferInput, RenameCategoryInput, UpdateAccountInput,
+    UpdateInvestmentInput,
 };
 use barras_capital::domain::account_kind::AccountKind;
 use barras_capital::domain::amount::Amount;
@@ -192,6 +194,54 @@ async fn every_offline_use_case_of_transfers_answers_unavailable() {
     assert_unavailable(use_cases.record.execute(record).await);
     let delete = DeleteTransferInput { user, id };
     assert_unavailable(use_cases.delete.execute(delete).await);
+}
+
+#[tokio::test]
+async fn every_offline_use_case_of_drafts_answers_unavailable() {
+    let ports = CapitalPorts::offline();
+    let expire = ExpireDrafts {
+        drafts: Arc::clone(&ports.drafts),
+        clock: Arc::clone(&ports.clock),
+    };
+    assert_unavailable(expire.execute().await);
+    let use_cases = ports.use_cases().drafts;
+    let user = UserId::generate();
+    let id = DraftId::generate();
+
+    let keep = KeepReadingInput {
+        user,
+        source: DraftSource::Receipt,
+        text: Vec::new(),
+        account: None,
+        parts: None,
+    };
+    assert_unavailable(use_cases.keep.execute(keep).await);
+    let list = ListDraftsInput {
+        user,
+        limit: PageLimit::DEFAULT,
+        after: None,
+    };
+    assert_unavailable(use_cases.list.execute(list).await);
+    assert_unavailable(use_cases.get.execute(GetDraftInput { user, id }).await);
+    let category = DefaultCategory::read(TransactionKind::Expense, "groceries").unwrap();
+    let transaction = RecordTransactionInput {
+        user,
+        id: TransactionId::generate(),
+        details: TransactionDetails {
+            account: AccountId::generate(),
+            amount: Amount::new(Money::parse_amount("1").unwrap()).unwrap(),
+            category: CategoryChoice::Default(category),
+            occurred_at: OffsetDateTime::now_utc() - time::Duration::HOUR,
+            note: None,
+        },
+    };
+    let confirm = ConfirmDraftInput {
+        draft: id,
+        transaction,
+    };
+    assert_unavailable(use_cases.confirm.execute(confirm).await);
+    let discard = DiscardDraftInput { user, id };
+    assert_unavailable(use_cases.discard.execute(discard).await);
 }
 
 #[tokio::test]

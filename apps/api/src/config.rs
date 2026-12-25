@@ -287,7 +287,7 @@ fn refuse_the_example<T>(
 
 /// `key`, unless it is one of `others`, in every `APP_ENV`. A retention digest is the HMAC of the
 /// same message as a sign-in's digest, so under one key the two would be equal (BAR-112 plan S9);
-/// and a draft's fingerprints, whose key may be changed, share none with what may not. While any is
+/// and a draft's fingerprints have a key of their own by BAR-49 plan R3. While any is
 /// missing or not valid, it is named already.
 fn refuse_a_shared_key(
     env: &mut Environment,
@@ -1200,7 +1200,7 @@ mod tests {
         }
     }
 
-    /// Each of the three keys may have to change alone.
+    /// One key for one use, so that one that leaks opens nothing else.
     #[test]
     fn a_draft_key_that_is_another_of_the_keys_is_refused_wherever_the_binary_runs() {
         let same = TestKeys::generate().draft_key;

@@ -304,7 +304,8 @@ pub async fn run(config: ApiConfig) -> Result<(), RunError> {
     let news = NewsPorts::wire(&pools, identity.clock());
     let indicators = IndicatorsPorts::wire(&pools, identity.clock());
     let markets = MarketsPorts::wire(&pools, identity.clock(), &news);
-    let capital = CapitalPorts::wire(&pools, identity.clock(), &markets);
+    let draft_key = config.draft_key.into_exposed().into_inner();
+    let capital = CapitalPorts::wire(&pools, identity.clock(), &markets, draft_key);
     let budgets = BudgetsPorts::wire(&pools, identity.clock(), &capital, &settings);
     let provider_metrics = ProviderMetrics::register(metrics.registry())
         .map_err(|error| RunError::Mail(Box::new(error)))?;

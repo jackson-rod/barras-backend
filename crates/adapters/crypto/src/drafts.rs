@@ -14,8 +14,8 @@ use crate::keys::{HmacKey, array};
 
 /// The HMAC-SHA-256, under a key of its own, of the person's id, the kind of source and each piece
 /// of what it said, each after its length, so that no two sources make one message. Whoever reads
-/// the table cannot try an amount and a shop against it without the key. Another key would leave
-/// the sources read before unknown: each would make a second draft, and nothing else.
+/// the table cannot try an amount and a shop against it without the key. The key
+/// never changes: a new one would let every source read before in again.
 pub struct DraftFingerprints {
     key: hmac::Key,
 }

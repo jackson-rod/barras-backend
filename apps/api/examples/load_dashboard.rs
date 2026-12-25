@@ -42,7 +42,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use barras_adapter_crypto::testing::TestKeys;
-use barras_adapter_crypto::{AccessTokenKeys, AccessTokens};
+use barras_adapter_crypto::{AccessTokenKeys, AccessTokens, HmacKey};
 use barras_adapter_http::bind;
 use barras_adapter_http::testing::{HttpClient, TestRequest, TestResponse, fetch};
 use barras_adapter_postgres::{DatabaseUrl, Pools, migrate};
@@ -165,9 +165,11 @@ async fn serve_node(database_url: &str, keys: &str) -> Result<(), String> {
     let pools = Pools::new("barras-api", &url, &url, POOL_SIZE);
     let news = NewsPorts::wire(&pools, Arc::new(SystemClock));
     let markets = MarketsPorts::wire(&pools, Arc::new(SystemClock), &news);
+    // No route it asks reads a source, so any key does.
+    let draft_key = HmacKey::parse(&TestKeys::generate().draft_key).map_err(whole)?;
     let dependencies = Dependencies {
         verifier: Arc::new(tokens_of(keys)?),
-        capital: CapitalPorts::wire(&pools, Arc::new(SystemClock), &markets),
+        capital: CapitalPorts::wire(&pools, Arc::new(SystemClock), &markets, draft_key),
         markets,
         ..Dependencies::offline().map_err(whole)?
     };
