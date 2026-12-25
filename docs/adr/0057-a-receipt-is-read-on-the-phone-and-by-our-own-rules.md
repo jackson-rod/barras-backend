@@ -1,6 +1,6 @@
 # ADR-0057: A receipt is read on the phone, and by our own rules
 
-Status: Proposed
+Status: Accepted
 Date: 2026-12-24
 
 ## Context
