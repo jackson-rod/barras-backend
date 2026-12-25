@@ -33,7 +33,7 @@ use crate::domain::account::{Account, AccountChange, AccountId, NewAccount};
 use crate::domain::amount::Value;
 use crate::domain::asset_class::AssetClass;
 use crate::domain::balance::Balance;
-use crate::domain::claim::{Attempt, ClaimId, Made, RecordKind};
+use crate::domain::claim::{Attempt, ClaimId, Made};
 use crate::domain::errors::CapitalError;
 use crate::domain::investment::{Investment, InvestmentChange, InvestmentId, NewInvestment};
 use crate::domain::linking::ListedInstrument;
@@ -151,6 +151,11 @@ pub struct FakeAccountStore {
 }
 
 impl FakeAccountStore {
+    /// Leaves the person `count` claims of records deleted at `at`, as that many deletions would.
+    pub fn delete_more(&self, user: UserId, count: usize, at: OffsetDateTime) {
+        self.claims.delete_more(user, count, at);
+    }
+
     /// Leaves the account at `balance` as its transactions would have, from `opening`. It panics
     /// on an id that names no account.
     #[allow(clippy::expect_used)] // test support: a test names an account it opened
@@ -414,7 +419,7 @@ impl InvestmentStore for FakeInvestmentStore {
         }
         let mut movement = attempt.judged?;
         let row = active_investment(&mut rows, user, id)?;
-        limits::may_add_movement(row.movements.len())?;
+        limits::may_add_movement(row.movements.len(), claims.deleted(user, at))?;
         let mut movements = row.movements.clone();
         movements.push(movement);
         holding::replay(row.investment.class, &movements)?;
@@ -470,7 +475,7 @@ impl InvestmentStore for FakeInvestmentStore {
         keep(&mut accounts, &account);
         let claim = ClaimId::from_uuid(movement.as_uuid());
         let claims = &self.accounts.claims;
-        claims.delete(user, RecordKind::Movement, claim, at);
+        claims.delete(user, claim, at);
         Ok(Unrecorded {
             investment,
             account,

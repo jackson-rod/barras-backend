@@ -37,7 +37,7 @@ use time::OffsetDateTime;
 use uuid::Uuid;
 
 use super::account_repository::{locked_account_or_archived, locked_accounts, store_account};
-use super::claims::{Claimed, claiming, deleting};
+use super::claims::{Claimed, claiming, deleted, deleting};
 use super::{StoreError, database};
 use crate::Pools;
 use crate::person_lock::{Namespace, lock_person};
@@ -220,7 +220,8 @@ impl InvestmentStore for CapitalInvestmentRepository {
         let mut movements = movements_of(&mut transaction, id).await?;
         // A movement past the limit, or one that the others do not allow, is refused here, and the
         // dropped transaction has written nothing.
-        limits::may_add_movement(movements.len())?;
+        let gone = deleted(&mut transaction, user, at).await?;
+        limits::may_add_movement(movements.len(), gone)?;
         movements.push(movement);
         let figures = holding::replay(investment.class, &movements)?;
         let account = match account {

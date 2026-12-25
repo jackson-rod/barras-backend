@@ -62,7 +62,8 @@ pub trait InvestmentStore: Send + Sync {
 
     /// Adds `movement` to the person's active investment, and stores the figures that all its
     /// movements then give it. It decides in this order: the investment is found, its movements
-    /// leave room for one more (`limits::may_add_movement`), and `holding::replay` takes them all,
+    /// leave room for one more, as do the records the person deleted since `claim::spent_before`
+    /// (`limits::may_add_movement`), and `holding::replay` takes them all,
     /// this one included. With an `account` named, it then holds that account, the person's active one
     /// of that id or `AccountNotFound`, decides with `movement_account::record`, and stores the
     /// account beside the movement.

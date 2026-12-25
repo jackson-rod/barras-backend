@@ -69,7 +69,8 @@ mod tests {
         cash, close, open, sending_transfer, transfer, transferred, transfers_of,
     };
     use crate::domain::account::AccountId;
-    use crate::domain::limits::TRANSFER_LIMIT;
+    use crate::domain::limits::{DELETED_LIMIT, TRANSFER_LIMIT};
+    use crate::domain::transfer::Transfer;
     use crate::testing::Fakes;
 
     async fn refused(fakes: &Fakes, user: UserId, transfer: NewTransfer, code: &str) {
@@ -248,5 +249,37 @@ mod tests {
         assert_code(refused, CapitalError::RECORD_ID_NOT_VALID);
         let accounts = accounts_of(&fakes, user).await;
         assert!(accounts.iter().all(|kept| kept.balance == balance(100)));
+    }
+
+    #[tokio::test]
+    async fn after_100000_deletions_of_any_kind_a_person_records_no_transfer() {
+        let fakes = Fakes::default();
+        let user = UserId::generate();
+        let [from, to] = pair(&fakes, user, 100).await;
+        let now = fakes.clock.now();
+        fakes.accounts.delete_more(user, DELETED_LIMIT, now);
+
+        let one = transfer(from, to, 1, ago(1));
+        let code = CapitalError::TRANSFER_LIMIT_REACHED;
+        refused(&fakes, user, one, code).await;
+    }
+
+    // As one recorded before the claims were.
+    #[tokio::test]
+    async fn an_id_that_holds_a_transfer_with_no_claim_is_taken() {
+        let fakes = Fakes::default();
+        let user = UserId::generate();
+        let [from, to] = pair(&fakes, user, 100).await;
+        let one = transfer(from, to, 1, ago(1));
+        let made = transferred(&fakes, user, one.clone()).await.transfer;
+        let input = sending_transfer(&fakes, user, one);
+        let before = Transfer {
+            id: input.id,
+            ..made
+        };
+        fakes.transfers.repeat(user, &before, 1);
+
+        assert_code(sent(&fakes, &input).await, CapitalError::RECORD_ID_TAKEN);
+        assert_eq!(accounts_of(&fakes, user).await[0].balance, balance(99));
     }
 }

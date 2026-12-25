@@ -40,6 +40,13 @@ pub const TRANSACTION_LIMIT: usize = 100_000;
 /// The most transfers a person keeps, for the reasons of `TRANSACTION_LIMIT`.
 pub const TRANSFER_LIMIT: usize = 100_000;
 
+/// The most records a person deletes in the days the claim of a deleted one guards its id
+/// (`claim::spent_before`) before they make no other. Records made and deleted in a loop pass none of
+/// the limits above, and each leaves a claim, which every deletion of theirs and that of the person
+/// go through. A deletion is never refused, so the claims a person holds are at most these and those
+/// of all they keep.
+pub const DELETED_LIMIT: usize = 100_000;
+
 /// Whether a person who holds `active` active accounts, of the `all` they ever made, may add one.
 pub fn may_add(active: usize, all: usize) -> Result<(), CapitalError> {
     if active < ACCOUNT_LIMIT && all < ACCOUNT_TOTAL_LIMIT {
@@ -78,27 +85,30 @@ pub fn may_add_category(active: usize, all: usize) -> Result<(), CapitalError> {
     }
 }
 
-/// Whether an investment with `recorded` movements may take another.
-pub fn may_add_movement(recorded: usize) -> Result<(), CapitalError> {
-    if recorded < MOVEMENT_LIMIT {
+/// Whether an investment with `recorded` movements may take another, of a person with `deleted`
+/// records deleted, of any kind, whose claims still guard their ids.
+pub fn may_add_movement(recorded: usize, deleted: usize) -> Result<(), CapitalError> {
+    if recorded < MOVEMENT_LIMIT && deleted < DELETED_LIMIT {
         Ok(())
     } else {
         Err(CapitalError::MovementLimitReached)
     }
 }
 
-/// Whether a person who keeps `recorded` transactions may record another.
-pub fn may_record_transaction(recorded: usize) -> Result<(), CapitalError> {
-    if recorded < TRANSACTION_LIMIT {
+/// Whether a person who keeps `recorded` transactions may record another, with `deleted` as
+/// `may_add_movement` takes it. The two never add up: whoever deletes one makes room for another.
+pub fn may_record_transaction(recorded: usize, deleted: usize) -> Result<(), CapitalError> {
+    if recorded < TRANSACTION_LIMIT && deleted < DELETED_LIMIT {
         Ok(())
     } else {
         Err(CapitalError::TransactionLimitReached)
     }
 }
 
-/// Whether a person who keeps `recorded` transfers may record another.
-pub fn may_record_transfer(recorded: usize) -> Result<(), CapitalError> {
-    if recorded < TRANSFER_LIMIT {
+/// Whether a person who keeps `recorded` transfers may record another, with `deleted` as
+/// `may_record_transaction` takes it.
+pub fn may_record_transfer(recorded: usize, deleted: usize) -> Result<(), CapitalError> {
+    if recorded < TRANSFER_LIMIT && deleted < DELETED_LIMIT {
         Ok(())
     } else {
         Err(CapitalError::TransferLimitReached)
@@ -139,19 +149,19 @@ mod tests {
     }
 
     #[test]
-    fn a_person_with_99999_transactions_records_another_and_with_100000_or_more_does_not() {
-        assert!(may_record_transaction(99_999).is_ok());
-        for recorded in [100_000, 100_001] {
-            let refused = may_record_transaction(recorded).unwrap_err();
+    fn a_person_with_99999_transactions_kept_or_deleted_records_another_and_with_100000_does_not() {
+        assert!(may_record_transaction(99_999, 99_999).is_ok());
+        for (recorded, deleted) in [(100_000, 0), (100_001, 0), (0, 100_000), (0, 100_001)] {
+            let refused = may_record_transaction(recorded, deleted).unwrap_err();
             assert_eq!(refused.code(), CapitalError::TRANSACTION_LIMIT_REACHED);
         }
     }
 
     #[test]
-    fn a_person_with_99999_transfers_records_another_and_with_100000_or_more_does_not() {
-        assert!(may_record_transfer(99_999).is_ok());
-        for recorded in [100_000, 100_001] {
-            let refused = may_record_transfer(recorded).unwrap_err();
+    fn a_person_with_99999_transfers_kept_or_deleted_records_another_and_with_100000_does_not() {
+        assert!(may_record_transfer(99_999, 99_999).is_ok());
+        for (recorded, deleted) in [(100_000, 0), (100_001, 0), (0, 100_000), (0, 100_001)] {
+            let refused = may_record_transfer(recorded, deleted).unwrap_err();
             assert_eq!(refused.code(), CapitalError::TRANSFER_LIMIT_REACHED);
         }
     }
@@ -197,9 +207,11 @@ mod tests {
 
     #[test]
     fn an_investment_with_4999_movements_takes_another_and_with_5000_does_not() {
-        assert!(may_add_movement(4_999).is_ok());
-        let refused = may_add_movement(5_000).unwrap_err();
-        assert_eq!(refused.code(), CapitalError::MOVEMENT_LIMIT_REACHED);
+        assert!(may_add_movement(4_999, 99_999).is_ok());
+        for (recorded, deleted) in [(5_000, 0), (0, 100_000)] {
+            let refused = may_add_movement(recorded, deleted).unwrap_err();
+            assert_eq!(refused.code(), CapitalError::MOVEMENT_LIMIT_REACHED);
+        }
     }
 
     #[test]

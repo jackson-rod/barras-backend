@@ -23,13 +23,13 @@ CREATE TABLE barras.record_claims (
 -- serve it.
 CREATE INDEX record_claims_user_id_idx ON barras.record_claims (user_id);
 
--- The clearing of a person's claims whose ids are too old to be sent again, which every deletion
--- does: partial, so that it reads the deleted ones alone, never the hundreds of thousands kept.
+-- The clearing of a person's claims whose ids are too old to be sent again, and the count of the
+-- others, which bounds how many a person deletes: partial, so that it reads the deleted ones alone, never the hundreds of thousands kept.
 CREATE INDEX record_claims_user_id_deleted_at_idx ON barras.record_claims (user_id, deleted_at)
     WHERE deleted_at IS NOT NULL;
 
 COMMENT ON TABLE barras.record_claims IS
-    'The id the app gave each record it made, so that a request sent twice records once; a deleted record keeps its own, with nothing of its content, until the id is too old to be sent again.';
+    'The id the app gave each record it made, so that a request sent twice records once; a deleted record keeps its own, with nothing of its content, for 91 days at least, and until a later record or deletion of the person clears it.';
 COMMENT ON COLUMN barras.record_claims.kind IS
     'What was made: a transaction, a transfer, a movement of an investment, an account or an investment.';
 COMMENT ON COLUMN barras.record_claims.digest IS

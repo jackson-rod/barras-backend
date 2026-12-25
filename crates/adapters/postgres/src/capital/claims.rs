@@ -15,7 +15,14 @@ use sqlx::{PgConnection, PgPool, Postgres};
 use time::OffsetDateTime;
 use uuid::Uuid;
 
-use super::{database, step_holding};
+use super::{StoreError, database, step_holding};
+
+/// The table of the claims, as its unreadable rows name it.
+const TABLE: &str = "record_claims";
+
+/// The most spent claims one step clears: a person may hold hundreds of thousands, and no step may
+/// take the time to delete them all. It is over 1, so clearing outruns recording.
+const CLEARED_AT_ONCE: i64 = 1_000;
 
 /// A step whose id is claimed.
 pub(super) enum Claimed {
@@ -113,22 +120,49 @@ pub(super) async fn deleting(
     Ok(step)
 }
 
-/// Deletes the person's claims of deleted records whose ids no try may claim any more. It passes
-/// over one that another step holds, and waits for none: the next deletion clears it.
+/// How many of the person's records deleted by `at` still guard their ids, which a first try is
+/// judged by, once it has cleared some of those that guard none. The spent ones left never count, so
+/// a person is free as soon as theirs expire, however many are still to be cleared.
+pub(super) async fn deleted(
+    step: &mut PgConnection,
+    user: UserId,
+    at: OffsetDateTime,
+) -> Result<usize, CapitalError> {
+    clear_spent(step, user, at).await?;
+    let deleted = sqlx::query_scalar!(
+        r#"SELECT count(*) AS "deleted!" FROM barras.record_claims
+           WHERE user_id = $1 AND deleted_at >= $2"#,
+        user.as_uuid(),
+        claim::spent_before(at),
+    )
+    .fetch_one(step)
+    .await
+    .map_err(database)?;
+    Ok(usize::try_from(deleted).map_err(|_| StoreError::Unreadable { table: TABLE })?)
+}
+
+/// Deletes the oldest of the person's claims of deleted records whose ids no try may claim any more,
+/// at most `CLEARED_AT_ONCE`. It passes over one that another step holds, and waits for none: the
+/// next step clears it.
 async fn clear_spent(
     connection: &mut PgConnection,
     user: UserId,
     at: OffsetDateTime,
 ) -> Result<(), CapitalError> {
+    // An array, which is read once: a plan may run a subquery of `IN` again for each row, and its
+    // limit would start over.
     sqlx::query!(
         "DELETE FROM barras.record_claims \
-         WHERE id IN ( \
+         WHERE id = ANY(ARRAY( \
              SELECT id FROM barras.record_claims \
              WHERE user_id = $1 AND deleted_at < $2 \
+             ORDER BY deleted_at \
+             LIMIT $3 \
              FOR UPDATE SKIP LOCKED \
-         )",
+         ))",
         user.as_uuid(),
         claim::spent_before(at),
+        CLEARED_AT_ONCE,
     )
     .execute(&mut *connection)
     .await

@@ -210,7 +210,8 @@ Each `user_id` references `barras.users (id)` with `ON DELETE CASCADE`, so all o
 - **`barras.budgets`**: `id`, `user_id`, `category_code` or `category_id` or neither, `period`, `amount` over 0, `currency`, `created_at`, `updated_at`; unique by person, category and period, the total included.
 - **`barras.transaction_drafts`**: `id`, `user_id`, `account_id` or null, `source`, `state`, what was read, `fingerprint`, the transaction it became, `closed_at`, `created_at`; unique by person and fingerprint.
 - **`barras.accounts`** gains `opening_balance`, and the kind `credit_card` (BAR-114); **`barras.user_settings`** gains `time_zone`.
-- `infra/staging/sql/roles.sql`: `barras-ingest` neither reads nor writes `transactions`, `transfers`, `categories`, `budgets` and, since BAR-114, `investment_movements`. On the drafts it has only the columns that erasing the old ones needs.
+- **`barras.record_claims`** (BAR-116): `id`, the record's, `user_id`, `kind`, and `digest` or `deleted_at`, exactly one by a CHECK. An index on `user_id` serves the cascade, and a partial one on `(user_id, deleted_at)` the clearing and the count of the deleted ones (§3.16).
+- `infra/staging/sql/roles.sql`: `barras-ingest` neither reads nor writes `transactions`, `transfers`, `categories`, `budgets`, `record_claims` and, since BAR-114, `investment_movements`. On the drafts it has only the columns that erasing the old ones needs.
 - The migrations expand first: the running code keeps working until the new one replaces it (ADR-0030). The code before BAR-44 sets `balance` alone, so BAR-44's plan says how `opening_balance` stays true across that deploy.
 
 ### 3.16 A record is made once (BAR-116)
@@ -222,6 +223,8 @@ A phone that loses its signal sends the same request again. The money is recorde
 - The same id with other content, or another person's, answers 409 `RECORD_ID_TAKEN`. One whose record was deleted answers 409 `RECORD_DELETED`, and the record stays gone.
 - Two equal expenses with different ids are two.
 - An id is good for 90 days, which is how long the app may keep a record made without signal.
+- A person who deleted 100,000 records within 91 days, of any kind, makes no other transaction, transfer or movement until those expire: a first try answers 409 with its kind's limit code, `TRANSACTION_LIMIT_REACHED`, `TRANSFER_LIMIT_REACHED` or `MOVEMENT_LIMIT_REACHED`. A repeat still answers, and a deletion is never refused. The deleted ones never add to the live ones: a person with 100,000 transactions who deletes one may record another.
+- Movements dated at one instant count in the order their ids were made, now by the phone's clock, so an app dates each with an instant of its own.
 - The confirmation of a draft (§3.9) records a transaction once per draft, by the draft's own state.
 
 ## 4. Changes by crate

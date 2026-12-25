@@ -662,6 +662,14 @@ async fn the_activity_is_the_ten_latest_movements_but_price_updates() {
     );
 }
 
+/// An empty bank account called `text`.
+fn named(user: UserId, text: &str) -> CreateAccountInput {
+    CreateAccountInput {
+        name: name(text),
+        ..bank(user, 0)
+    }
+}
+
 #[tokio::test]
 async fn the_activity_holds_the_transactions_of_every_account_among_the_movements() {
     let fakes = at_noon();
@@ -670,7 +678,7 @@ async fn the_activity_holds_the_transactions_of_every_account_among_the_movement
     let others = open(&fakes, bank(another, 500)).await;
     spend(&fakes, another, expense(others.id, 100, noon(0))).await;
     let kept = open(&fakes, bank(user, 500)).await;
-    let closed = open(&fakes, bank(user, 0)).await;
+    let closed = open(&fakes, named(user, "Vieja")).await;
     let earned = spend(&fakes, user, income(closed.id, 700, noon(4))).await;
     let spent = spend(&fakes, user, expense(closed.id, 700, noon(2))).await;
     let latest = spend(&fakes, user, expense(kept.id, 250, noon(1))).await;
@@ -711,7 +719,7 @@ async fn the_activity_holds_a_transfer_with_what_both_accounts_are_called_today(
     let user = UserId::generate();
     let pesos = open(&fakes, bank(user, 500)).await;
     let spent = spend(&fakes, user, expense(pesos.id, 100, noon(2))).await;
-    let closed = open(&fakes, bank(user, 0)).await;
+    let closed = open(&fakes, named(user, "Vieja")).await;
     let made = transferred(&fakes, user, transfer(pesos.id, closed.id, 250, noon(1))).await;
     let back = transferred(&fakes, user, transfer(closed.id, pesos.id, 250, noon(3))).await;
     let archive = ArchiveAccountInput {

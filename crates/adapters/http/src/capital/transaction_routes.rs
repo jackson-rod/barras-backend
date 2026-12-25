@@ -188,7 +188,8 @@ async fn list_transactions(
             status = 409,
             description = "`BALANCE_OUT_OF_RANGE`: the account's balance would be larger than its \
                            figure can say; `TRANSACTION_LIMIT_REACHED`: the person keeps 100,000 \
-                           transactions already; `RECORD_ID_TAKEN`: the `id` is of another \
+                           transactions already, or deleted 100,000 records, of any kind, in the \
+                           last 91 days; `RECORD_ID_TAKEN`: the `id` is of another \
                            record; `RECORD_DELETED`: the person deleted the transaction of that \
                            `id`",
             body = ErrorEnvelope,

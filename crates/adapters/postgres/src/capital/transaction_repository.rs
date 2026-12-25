@@ -32,7 +32,7 @@ use time::OffsetDateTime;
 use uuid::Uuid;
 
 use super::account_repository::{locked_account_or_archived, locked_accounts, store_account};
-use super::claims::{Claimed, claiming, deleting};
+use super::claims::{Claimed, claiming, deleted, deleting};
 use super::{StoreError, database, holding_person};
 use crate::Pools;
 
@@ -100,7 +100,7 @@ impl TransactionStore for CapitalTransactionRepository {
             }
         };
         let details = attempt.judged?;
-        check_limit(&mut step, user).await?;
+        check_limit(&mut step, user, at).await?;
         let write = LedgerWrite::Record(&details);
         // Whatever refuses the write returns early, and the dropped step has written nothing.
         let accounts = post(&mut step, user, write, Some(details.category), at).await?;
@@ -300,7 +300,11 @@ async fn as_it_is(
 /// the counts of their accounts and categories do: records at once may each count before the
 /// others' insert and leave a few over the limit, which does no harm, and a lock would make every
 /// record of a person wait for the others. It reads an index alone, about 7 ms at the limit.
-async fn check_limit(connection: &mut PgConnection, user: UserId) -> Result<(), CapitalError> {
+async fn check_limit(
+    connection: &mut PgConnection,
+    user: UserId,
+    at: OffsetDateTime,
+) -> Result<(), CapitalError> {
     let recorded = sqlx::query_scalar!(
         r#"SELECT count(*) AS "recorded!" FROM barras.transactions WHERE user_id = $1"#,
         user.as_uuid(),
@@ -310,7 +314,7 @@ async fn check_limit(connection: &mut PgConnection, user: UserId) -> Result<(), 
     .map_err(database)?;
     let recorded =
         usize::try_from(recorded).map_err(|_| StoreError::Unreadable { table: TABLE })?;
-    limits::may_record_transaction(recorded)
+    limits::may_record_transaction(recorded, deleted(connection, user, at).await?)
 }
 
 /// The person's transaction `id`, its row locked until the step ends, so that a write undoes what

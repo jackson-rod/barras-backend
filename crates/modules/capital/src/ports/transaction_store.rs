@@ -33,9 +33,10 @@ pub trait TransactionStore: Send + Sync {
     ///
     /// The id is claimed first. One claimed already is `claim::decide`'s: a repeat answers the
     /// transaction and its account as they are now, archived or not, and changes nothing. For a
-    /// first try, what `judged` refuses is refused; then a person at the limit of
-    /// `limits::may_record_transaction` is `TransactionLimitReached`, before anything else is
-    /// looked at; records at once may each pass it, and leave a few over. A first try refused
+    /// first try, what `judged` refuses is refused; then a person at a limit of
+    /// `limits::may_record_transaction`, by the transactions they keep or by the records of any kind
+    /// they deleted since `claim::spent_before`, is `TransactionLimitReached`, before anything else
+    /// is looked at; records at once may each pass it, and leave a few over. A first try refused
     /// leaves its id free.
     async fn record(
         &self,

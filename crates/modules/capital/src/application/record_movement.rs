@@ -79,7 +79,7 @@ mod tests {
         balance, bank, buy, cash, cdt, close, crypto, invest, money, movement_id, movements_of,
         open, out_of_reach, price_update, record, record_with, sell, stored_of,
     };
-    use crate::domain::limits::MOVEMENT_LIMIT;
+    use crate::domain::limits::{DELETED_LIMIT, MOVEMENT_LIMIT};
     use crate::domain::movement_kind::MovementKind;
     use crate::testing::Fakes;
 
@@ -288,6 +288,26 @@ mod tests {
             investment,
             id: movement_id(&fakes),
             movement: sell("1", "1", ago(1)),
+            account: None,
+        };
+        let recorded = fakes.record_movement().execute(input).await;
+
+        assert_code(recorded, CapitalError::MOVEMENT_LIMIT_REACHED);
+    }
+
+    #[tokio::test]
+    async fn after_100000_deletions_of_any_kind_a_person_records_no_movement() {
+        let fakes = Fakes::default();
+        let user = UserId::generate();
+        let investment = invest(&fakes, crypto(user)).await.id;
+        let now = fakes.clock.now();
+        fakes.accounts.delete_more(user, DELETED_LIMIT, now);
+
+        let input = RecordMovementInput {
+            user,
+            investment,
+            id: movement_id(&fakes),
+            movement: price_update("1", ago(1)),
             account: None,
         };
         let recorded = fakes.record_movement().execute(input).await;

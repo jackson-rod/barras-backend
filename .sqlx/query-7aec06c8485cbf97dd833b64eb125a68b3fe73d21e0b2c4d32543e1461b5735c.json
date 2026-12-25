@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM barras.record_claims WHERE id = ANY(ARRAY( SELECT id FROM barras.record_claims WHERE user_id = $1 AND deleted_at < $2 ORDER BY deleted_at LIMIT $3 FOR UPDATE SKIP LOCKED ))",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Timestamptz",
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "7aec06c8485cbf97dd833b64eb125a68b3fe73d21e0b2c4d32543e1461b5735c"
+}

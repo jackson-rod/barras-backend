@@ -39,8 +39,8 @@ pub(crate) struct NewMovementAccount {
 #[derive(Deserialize, Validate, ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct NewMovement {
-    /// The movement's id, a UUID version 7 the app makes once and sends on every try. Movements of
-    /// one instant count in the order of their ids.
+    /// The movement's id, a UUID version 7 the app makes once and sends on every try. Movements
+    /// dated at one instant count in the order their ids were made, by the clock of the phone.
     #[garde(skip)]
     #[schema(required = true, nullable = false, format = "uuid")]
     id: Option<String>,
@@ -51,7 +51,8 @@ pub(crate) struct NewMovement {
     #[garde(skip)]
     #[schema(required = true, nullable = false)]
     kind: Option<String>,
-    /// When it happened, in RFC 3339 with its offset, from 1900 to now.
+    /// When it happened, in RFC 3339 with its offset, from 1900 to now. Give each movement an
+    /// instant of its own: those dated at one count in the order their ids were made.
     #[garde(skip)]
     #[schema(required = true, nullable = false, format = DateTime)]
     occurred_at: Option<String>,

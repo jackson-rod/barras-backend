@@ -2638,7 +2638,7 @@
             ]
           },
           "id": {
-            "description": "The movement's id, a UUID version 7 the app makes once and sends on every try. Movements of\none instant count in the order of their ids.",
+            "description": "The movement's id, a UUID version 7 the app makes once and sends on every try. Movements\ndated at one instant count in the order their ids were made, by the clock of the phone.",
             "format": "uuid",
             "type": "string"
           },
@@ -2647,7 +2647,7 @@
             "type": "string"
           },
           "occurredAt": {
-            "description": "When it happened, in RFC 3339 with its offset, from 1900 to now.",
+            "description": "When it happened, in RFC 3339 with its offset, from 1900 to now. Give each movement an\ninstant of its own: those dated at one count in the order their ids were made.",
             "format": "date-time",
             "type": "string"
           },
@@ -10512,7 +10512,7 @@
         "x-plan-feature": "none"
       },
       "post": {
-        "description": "The investment's figures follow from all its movements in the order of their dates, so one\ndated in the past counts where its date puts it. An investment holds at most 5,000 movements.\n\nWith an `account`, its balance moves too, whatever the date: a `buy` and a `deposit` take from it,\nand may leave it below zero; a `sell` and a `withdrawal` bring to it. So the\nmoney is not counted twice, in the account and in the investment. A fee is an expense of its own. Without one, no account moves.\n\nA movement sent again under its `id` is recorded once: when no answer came, or a 503 did, send the\nsame body again.\n\nWhatever the investment follows, it is answered at what its\nmovements give it, `valuedBy` `entered`; `GET /investments` gives the market's value.",
+        "description": "The investment's figures follow from all its movements in the order of their dates, so one\ndated in the past counts where its date puts it. Movements dated at one instant count in the\norder their ids were made: date each with its own, so that a sale never counts before its buy. An investment holds at most 5,000 movements.\n\nWith an `account`, its balance moves too, whatever the date: a `buy` and a `deposit` take from it,\nand may leave it below zero; a `sell` and a `withdrawal` bring to it. So the\nmoney is not counted twice, in the account and in the investment. A fee is an expense of its own. Without one, no account moves.\n\nA movement sent again under its `id` is recorded once: when no answer came, or a 503 did, send the\nsame body again.\n\nWhatever the investment follows, it is answered at what its\nmovements give it, `valuedBy` `entered`; `GET /investments` gives the market's value.",
         "operationId": "record_movement",
         "parameters": [
           {
@@ -10595,7 +10595,7 @@
                 }
               }
             },
-            "description": "`HOLDING_WOULD_BE_NEGATIVE`: at some date the investment would hold less than nothing; `HOLDING_OUT_OF_RANGE`: what it would hold or be worth is larger than its figures can say; `MOVEMENT_LIMIT_REACHED`: the investment holds 5,000 movements already; `BALANCE_OUT_OF_RANGE`: the account's balance would be larger than its figure can say; `RECORD_ID_TAKEN`: the `id` is of another record; `RECORD_DELETED`: the person deleted the movement of that `id`"
+            "description": "`HOLDING_WOULD_BE_NEGATIVE`: at some date the investment would hold less than nothing; `HOLDING_OUT_OF_RANGE`: what it would hold or be worth is larger than its figures can say; `MOVEMENT_LIMIT_REACHED`: the investment holds 5,000 movements already, or the person deleted 100,000 records, of any kind, in the last 91 days; `BALANCE_OUT_OF_RANGE`: the account's balance would be larger than its figure can say; `RECORD_ID_TAKEN`: the `id` is of another record; `RECORD_DELETED`: the person deleted the movement of that `id`"
           },
           "422": {
             "content": {
@@ -13919,7 +13919,7 @@
                 }
               }
             },
-            "description": "`BALANCE_OUT_OF_RANGE`: the account's balance would be larger than its figure can say; `TRANSACTION_LIMIT_REACHED`: the person keeps 100,000 transactions already; `RECORD_ID_TAKEN`: the `id` is of another record; `RECORD_DELETED`: the person deleted the transaction of that `id`"
+            "description": "`BALANCE_OUT_OF_RANGE`: the account's balance would be larger than its figure can say; `TRANSACTION_LIMIT_REACHED`: the person keeps 100,000 transactions already, or deleted 100,000 records, of any kind, in the last 91 days; `RECORD_ID_TAKEN`: the `id` is of another record; `RECORD_DELETED`: the person deleted the transaction of that `id`"
           },
           "422": {
             "content": {
@@ -14360,7 +14360,7 @@
                 }
               }
             },
-            "description": "`BALANCE_OUT_OF_RANGE`: the balance of one of the accounts would be larger than its figure can say; `TRANSFER_LIMIT_REACHED`: the person keeps 100,000 transfers already; `RECORD_ID_TAKEN`: the `id` is of another record; `RECORD_DELETED`: the person deleted the transfer of that `id`"
+            "description": "`BALANCE_OUT_OF_RANGE`: the balance of one of the accounts would be larger than its figure can say; `TRANSFER_LIMIT_REACHED`: the person keeps 100,000 transfers already, or deleted 100,000 records, of any kind, in the last 91 days; `RECORD_ID_TAKEN`: the `id` is of another record; `RECORD_DELETED`: the person deleted the transfer of that `id`"
           },
           "422": {
             "content": {

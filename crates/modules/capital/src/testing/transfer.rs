@@ -10,7 +10,7 @@ use time::OffsetDateTime;
 use super::{FakeAccountStore, Outage, account_as_it_is, active_of, keep, lock};
 use crate::domain::account::AccountId;
 use crate::domain::activity::{ACTIVITY_LIMIT, TransferActivity};
-use crate::domain::claim::{Attempt, ClaimId, Made, RecordKind};
+use crate::domain::claim::{Attempt, ClaimId, Made};
 use crate::domain::errors::CapitalError;
 use crate::domain::transfer::{
     self, NewTransfer, Transfer, TransferId, TransferKey, TransferSides, Transferred,
@@ -74,7 +74,7 @@ impl FakeTransferStore {
         let rows = lock(&self.rows);
         let accounts = lock(&self.accounts.rows);
         let name_of = |id| {
-            let row = accounts.iter().find(|row| row.account.id == id)?;
+            let row = account_as_it_is(&accounts, user, id).ok()?;
             Some(row.account.name.clone())
         };
         let own = rows.iter().filter(|(owner, _)| *owner == user);
@@ -114,9 +114,14 @@ impl TransferStore for FakeTransferStore {
             return self.as_it_is(&rows, user, id).map(Made::Repeat);
         }
         let new = attempt.judged?;
-        limits::may_record_transfer(rows.iter().filter(|(owner, _)| *owner == user).count())?;
+        let kept = rows.iter().filter(|(owner, _)| *owner == user).count();
+        limits::may_record_transfer(kept, claims.deleted(user, at))?;
         let mut accounts = lock(&self.accounts.rows);
         let done = transfer::record(id, new, &active_of(&accounts, user), at)?;
+        // One that `repeat` gave the person holds its id with no claim.
+        if rows.iter().any(|(_, kept)| kept.id == id) {
+            return Err(CapitalError::RecordIdTaken);
+        }
         keep(&mut accounts, [&done.sides.from, &done.sides.to]);
         rows.push((user, done.transfer.clone()));
         claims.keep(user, claim, attempt.sent);
@@ -138,7 +143,7 @@ impl TransferStore for FakeTransferStore {
         rows.remove(index);
         let claim = ClaimId::from_uuid(id.as_uuid());
         let claims = &self.accounts.claims;
-        claims.delete(user, RecordKind::Transfer, claim, at);
+        claims.delete(user, claim, at);
         Ok(sides)
     }
 
@@ -150,12 +155,8 @@ impl TransferStore for FakeTransferStore {
         after: Option<TransferKey>,
     ) -> Result<Page<Transfer>, CapitalError> {
         self.outage.check()?;
-        if let Some(account) = account
-            && !lock(&self.accounts.rows)
-                .iter()
-                .any(|row| row.user == user && row.account.id == account)
-        {
-            return Err(CapitalError::AccountNotFound);
+        if let Some(account) = account {
+            account_as_it_is(&lock(&self.accounts.rows), user, account)?;
         }
         let rows = lock(&self.rows);
         let mut read: Vec<Transfer> = rows

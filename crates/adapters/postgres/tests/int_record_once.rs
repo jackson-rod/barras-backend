@@ -539,6 +539,11 @@ async fn a_deletion_that_meets_a_repeat_waits_and_the_repeat_answers_the_record(
         let held = Held::accounts(&stored.ledger, &[person.account]).await;
         let repeat = stored.recording(kind, person, id, 30);
         stored.ledger.waiting_for_a_lock(1).await;
+        // The repeat holds the claim it read, before it reaches the record: what keeps the deletion
+        // from coming between the two.
+        let free = format!("SELECT FROM barras.record_claims WHERE id = '{id}' FOR UPDATE NOWAIT");
+        let locked = stored.ledger.refusal(free).await;
+        assert_eq!(locked.unwrap().0, "55P03", "{kind:?}");
         let deletion = stored.deleting(kind, person, id);
         stored.ledger.waiting_for_a_lock(2).await;
         held.release().await;
@@ -652,6 +657,96 @@ async fn a_deletion_clears_the_person_s_claims_deleted_over_91_days_ago_and_no_o
             assert_eq!(stored.claim(id).await.is_some(), is_kept, "{kind:?}");
         }
     }
+}
+
+/// Gives the person of `$1` `count` claims of records deleted at `at`, a microsecond apart from the
+/// last back.
+async fn deleted_before(stored: &Stored, person: Person, count: usize, at: OffsetDateTime) {
+    let fill = format!(
+        "INSERT INTO barras.record_claims (id, user_id, kind, deleted_at) \
+         SELECT uuidv7(), person, 'transfer', \
+                '{at}'::timestamptz - n * interval '1 microsecond' \
+         FROM unnest($1) AS person, generate_series(1, {count}) AS n"
+    );
+    stored.ledger.run(&fill, &[person.user.as_uuid()]).await;
+}
+
+/// When each deleted claim of the person was deleted, the oldest first.
+async fn deletions(stored: &Stored, person: Person) -> Vec<OffsetDateTime> {
+    let read = "SELECT deleted_at FROM barras.record_claims \
+                WHERE user_id = $1 AND deleted_at IS NOT NULL ORDER BY deleted_at";
+    sqlx::query_scalar(read)
+        .bind(person.user.as_uuid())
+        .fetch_all(&mut stored.ledger.connect().await)
+        .await
+        .unwrap()
+}
+
+// A loop of records and deletions leaves one claim each time, so it is stopped: at 100,000 deleted in
+// 91 days a new record waits, while nothing else is refused.
+#[tokio::test]
+async fn a_person_who_deleted_100000_records_makes_no_other_until_their_claims_expire() {
+    let stored = Stored::start().await;
+    let person = stored.person().await;
+    let limits = [
+        (RecordKind::Transaction, "TRANSACTION_LIMIT_REACHED"),
+        (RecordKind::Transfer, "TRANSFER_LIMIT_REACHED"),
+        (RecordKind::Movement, "MOVEMENT_LIMIT_REACHED"),
+    ];
+    let mut made = Vec::new();
+    for (kind, _) in limits {
+        let id = Uuid::now_v7();
+        stored.record(kind, person, id, 1).await.unwrap();
+        made.push(id);
+    }
+    deleted_before(&stored, person, 99_999, at(0)).await;
+    let last = Uuid::now_v7();
+    let kind = RecordKind::Transaction;
+    stored.record(kind, person, last, 1).await.unwrap();
+    assert_eq!(stored.delete(kind, person, last).await, None);
+
+    for ((kind, code_of), id) in limits.into_iter().zip(&made) {
+        let refused = stored.record(kind, person, Uuid::now_v7(), 1).await;
+        assert_eq!(code(&refused), Some(code_of));
+        let repeat = stored.record(kind, person, *id, 1).await;
+        assert!(!is_first(&repeat), "{kind:?}");
+    }
+    let other = stored.person().await;
+    let theirs = stored.record(kind, other, Uuid::now_v7(), 1).await;
+    assert!(is_first(&theirs));
+    // A deletion is never refused, though it leaves one more.
+    assert_eq!(stored.delete(kind, person, made[0]).await, None);
+    let refused = stored.record(kind, person, Uuid::now_v7(), 1).await;
+    assert_eq!(code(&refused), Some("TRANSACTION_LIMIT_REACHED"));
+
+    // Expired, they count no more, however many are still to be cleared.
+    let expire = "UPDATE barras.record_claims SET deleted_at = deleted_at - interval '92 days' \
+                  WHERE user_id = ANY($1)";
+    let ids = [person.user.as_uuid()];
+    stored.ledger.run(expire, &ids).await;
+    for (kind, _) in limits {
+        let first = stored.record(kind, person, Uuid::now_v7(), 1).await;
+        assert!(is_first(&first), "{kind:?}");
+    }
+    assert_eq!(deletions(&stored, person).await.len(), 100_001 - 3_000);
+}
+
+#[tokio::test]
+async fn a_step_clears_the_1000_oldest_of_the_claims_that_expired() {
+    let stored = Stored::start().await;
+    let person = stored.person().await;
+    let expired = at(0) - Duration::days(92);
+    deleted_before(&stored, person, 2_500, expired).await;
+    let all = deletions(&stored, person).await;
+    let (kind, id) = (RecordKind::Transfer, Uuid::now_v7());
+
+    stored.record(kind, person, id, 1).await.unwrap();
+    assert_eq!(deletions(&stored, person).await, all[1_000..]);
+    assert_eq!(stored.delete(kind, person, id).await, None);
+
+    let mut left = all[2_000..].to_vec();
+    left.push(at(2));
+    assert_eq!(deletions(&stored, person).await, left);
 }
 
 /// An account of the person's as an app sends it, under `id`.

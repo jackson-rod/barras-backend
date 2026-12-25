@@ -62,7 +62,7 @@ pub(super) fn dated(
 
 #[cfg(test)]
 mod tests {
-    use barras_kernel::uuid_at;
+    use barras_kernel::{Currency, uuid_at};
     use time::{Duration, OffsetDateTime};
 
     use super::*;
@@ -73,7 +73,7 @@ mod tests {
         transactions_of,
     };
     use crate::application::{DeleteTransactionInput, EditTransactionInput};
-    use crate::domain::limits::TRANSACTION_LIMIT;
+    use crate::domain::limits::{DELETED_LIMIT, TRANSACTION_LIMIT};
     use crate::domain::transaction::Transaction;
     use crate::domain::transaction_kind::TransactionKind::{Expense, Income};
     use crate::testing::Fakes;
@@ -414,5 +414,55 @@ mod tests {
         };
         let made = sent(&fakes, &corrected).await.unwrap();
         assert!(matches!(made, Made::First(_)));
+    }
+
+    #[tokio::test]
+    async fn after_100000_deletions_a_person_records_no_other_until_they_expire() {
+        let fakes = Fakes::default();
+        let user = UserId::generate();
+        let account = open(&fakes, bank(user, 0)).await.id;
+        let made = sending(&fakes, user, income(account, 1, ago(1)));
+        let first = sent(&fakes, &made).await.unwrap().into_record();
+        let deleted_at = fakes_now(&fakes);
+        fakes
+            .accounts
+            .delete_more(user, DELETED_LIMIT - 1, deleted_at);
+        let one = || sending(&fakes, user, income(account, 1, ago(1)));
+        let last = one();
+        sent(&fakes, &last).await.unwrap();
+        let delete = DeleteTransactionInput { user, id: last.id };
+        fakes.delete_transaction().execute(delete).await.unwrap();
+
+        fakes.clock.advance(Duration::days(91));
+        let refused = sent(&fakes, &one()).await;
+        assert_code(refused, CapitalError::TRANSACTION_LIMIT_REACHED);
+        let repeat = sent(&fakes, &made).await.unwrap();
+        assert_eq!(repeat, Made::Repeat(first));
+        let another = UserId::generate();
+        let theirs = open(&fakes, bank(another, 0)).await.id;
+        spend(&fakes, another, income(theirs, 1, ago(1))).await;
+
+        fakes.clock.advance(Duration::microseconds(1));
+        sent(&fakes, &one()).await.unwrap();
+    }
+
+    // As one recorded before the claims were.
+    #[tokio::test]
+    async fn an_id_that_holds_a_transaction_with_no_claim_is_taken() {
+        let fakes = Fakes::default();
+        let user = UserId::generate();
+        let account = open(&fakes, bank(user, 0)).await.id;
+        let input = sending(&fakes, user, income(account, 1, ago(1)));
+        let before = Transaction {
+            id: input.id,
+            details: income(account, 1, ago(1)),
+            currency: Currency::COP,
+        };
+        fakes.transactions.repeat(user, &before, 1);
+
+        let refused = sent(&fakes, &input).await;
+
+        assert_code(refused, CapitalError::RECORD_ID_TAKEN);
+        assert_eq!(accounts_of(&fakes, user).await[0].balance, balance(0));
     }
 }

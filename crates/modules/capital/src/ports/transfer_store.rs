@@ -24,8 +24,9 @@ use crate::domain::transfer::{
 pub trait TransferStore: Send + Sync {
     /// Records the transfer under the id of `attempt`, once, as
     /// [`TransactionStore::record`](crate::ports::TransactionStore::record) does, and answers it
-    /// with both accounts. For a first try that `judged` does not refuse, a person at the limit of
-    /// `limits::may_record_transfer` is `TransferLimitReached`, before anything else is looked at;
+    /// with both accounts. For a first try that `judged` does not refuse, a person at a limit of
+    /// `limits::may_record_transfer`, as of a transaction's, is `TransferLimitReached`, before anything
+    /// else is looked at;
     /// records at once may each pass it, and leave a few over.
     async fn record(
         &self,

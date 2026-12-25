@@ -24,9 +24,10 @@ use time::OffsetDateTime;
 /// their own, 100,000 transfers between the accounts, 5 passkeys, and 50 sessions, each
 /// with a push token and a month of rotations every 15 minutes: 3,000 refresh tokens, each replaced
 /// by the next; and the claim of the id of every record they made: 450,000 movements, transactions
-/// and transfers, 200 accounts and 50 investments.
+/// and transfers, 200 accounts and 50 investments; and those of the 100,000 records they may have
+/// deleted in 91 days.
 /// Last, their deletion, warned and due a day ago.
-const LARGEST: [&str; 21] = [
+const LARGEST: [&str; 22] = [
     "INSERT INTO barras.users (id, email, role, created_at) \
      VALUES ($1, 'largest@example.com', 'trader', now() - interval '1 year')",
     "INSERT INTO barras.user_identities (provider, subject, user_id, email, created_at) \
@@ -129,6 +130,9 @@ const LARGEST: [&str; 21] = [
          UNION ALL SELECT id, 'account' FROM barras.accounts WHERE user_id = $1 \
          UNION ALL SELECT id, 'investment' FROM barras.investments WHERE user_id = $1 \
      ) AS record (id, kind)",
+    "INSERT INTO barras.record_claims (id, user_id, kind, deleted_at) \
+     SELECT uuidv7(), $1, 'transaction', now() - n * interval '1 minute' \
+     FROM generate_series(1, 100000) AS n",
     "INSERT INTO barras.account_deletions \
          (id, user_id, address_digest, requested_at, due_at, warned_at) \
      VALUES (uuidv7(), $1, sha256('largest'), now() - interval '40 days', now() - interval '1 day', \
@@ -219,7 +223,7 @@ async fn the_largest_person_is_purged_whole_within_5_seconds() {
         before,
         [
             10_001, 3, 10_050, 150_000, 1, 5, 1, 1, 10_200, 10_050, 250_000, 4_800, 4, 50, 50, 200,
-            428, 100_000, 100_000, 450_250
+            428, 100_000, 100_000, 550_250
         ]
     );
     let pools = Pools::new("barras-ingest", &url, &url, NonZeroU32::new(2).unwrap());

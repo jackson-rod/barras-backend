@@ -688,7 +688,8 @@ async fn list_movements(
 /// Records a movement of an investment.
 ///
 /// The investment's figures follow from all its movements in the order of their dates, so one
-/// dated in the past counts where its date puts it. An investment holds at most 5,000 movements.
+/// dated in the past counts where its date puts it. Movements dated at one instant count in the
+/// order their ids were made: date each with its own, so that a sale never counts before its buy. An investment holds at most 5,000 movements.
 ///
 /// With an `account`, its balance moves too, whatever the date: a `buy` and a `deposit` take from it,
 /// and may leave it below zero; a `sell` and a `withdrawal` bring to it. So the
@@ -729,7 +730,8 @@ async fn list_movements(
             description = "`HOLDING_WOULD_BE_NEGATIVE`: at some date the investment would hold \
                            less than nothing; `HOLDING_OUT_OF_RANGE`: what it would hold or be \
                            worth is larger than its figures can say; `MOVEMENT_LIMIT_REACHED`: \
-                           the investment holds 5,000 movements already; `BALANCE_OUT_OF_RANGE`: \
+                           the investment holds 5,000 movements already, or the person \
+                           deleted 100,000 records, of any kind, in the last 91 days; `BALANCE_OUT_OF_RANGE`: \
                            the account's balance would be larger than its figure can say; \
                            `RECORD_ID_TAKEN`: the `id` is of another record; `RECORD_DELETED`: the \
                            person deleted the movement of that `id`",

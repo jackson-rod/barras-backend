@@ -29,6 +29,8 @@ What this plan left open, or said otherwise, as built:
 - **`POST /transactions` has a body of its own, `NewTransaction`:** an edit takes no `id`.
 - **The write of a person whom the purge took claims nothing,** since the claim's key would have no row. It goes on and answers as it did: `ACCOUNT_NOT_FOUND` or `INVESTMENT_NOT_FOUND`, and `CAPITAL_UNAVAILABLE` for a create of an account or an investment.
 - **The table came whole in task 1,** its five kinds, its roles and the tests that list the tables, since the hooks run those lists.
+- **The deleted claims are bounded.** A loop of records and deletions left claims without end. A person with 100,000 deleted within the 91 days makes no other of the three kinds, by the code of its limit, and each step clears at most 1,000 spent ones, the oldest first. A create of the three clears them too, not a deletion alone. Only those within the 91 days are counted: counting the spent ones left by a clearing of 1,000 would refuse, and so undo the clearing, for ever.
+- **Movements of one instant count by the phone's clock.** They count in the order of their ids, which the server made and the app makes now. A phone whose clock was set back between a buy and its sale, both dated at one instant, gives the sale the earlier id: it counts first, and is refused with `HOLDING_WOULD_BE_NEGATIVE`. The contract tells the app to date each movement with an instant of its own.
 - **The kernel gained `uuid_at`,** a test's id made at the time its clock says, in the order of its making.
 
 ## Tasks

@@ -159,7 +159,8 @@ async fn list_transfers(
             status = 409,
             description = "`BALANCE_OUT_OF_RANGE`: the balance of one of the accounts would be \
                            larger than its figure can say; `TRANSFER_LIMIT_REACHED`: the person \
-                           keeps 100,000 transfers already; `RECORD_ID_TAKEN`: the `id` is of \
+                           keeps 100,000 transfers already, or deleted 100,000 records, \
+                           of any kind, in the last 91 days; `RECORD_ID_TAKEN`: the `id` is of \
                            another record; `RECORD_DELETED`: the person deleted the transfer of \
                            that `id`",
             body = ErrorEnvelope,

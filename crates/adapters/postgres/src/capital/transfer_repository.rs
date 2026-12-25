@@ -21,7 +21,7 @@ use time::OffsetDateTime;
 use uuid::Uuid;
 
 use super::account_repository::{locked_account_or_archived, locked_accounts, store_account};
-use super::claims::{Claimed, claiming, deleting};
+use super::claims::{Claimed, claiming, deleted, deleting};
 use super::{StoreError, database};
 use crate::Pools;
 
@@ -78,7 +78,7 @@ impl TransferStore for CapitalTransferRepository {
             }
         };
         let new = attempt.judged?;
-        check_limit(&mut step, user).await?;
+        check_limit(&mut step, user, at).await?;
         let locked = locked_accounts(&mut step, user, new.accounts.ids().to_vec()).await?;
         // Whatever refuses the write returns early, and the dropped step has written nothing.
         let done = transfer::record(id, new, &locked, at)?;
@@ -232,7 +232,11 @@ async fn as_it_is(
 
 /// Refuses a person who keeps the most transfers allowed, with no lock of theirs, for the reason
 /// the count of the transactions gives.
-async fn check_limit(connection: &mut PgConnection, user: UserId) -> Result<(), CapitalError> {
+async fn check_limit(
+    connection: &mut PgConnection,
+    user: UserId,
+    at: OffsetDateTime,
+) -> Result<(), CapitalError> {
     let recorded = sqlx::query_scalar!(
         r#"SELECT count(*) AS "recorded!" FROM barras.transfers WHERE user_id = $1"#,
         user.as_uuid(),
@@ -242,7 +246,7 @@ async fn check_limit(connection: &mut PgConnection, user: UserId) -> Result<(), 
     .map_err(database)?;
     let recorded =
         usize::try_from(recorded).map_err(|_| StoreError::Unreadable { table: TABLE })?;
-    limits::may_record_transfer(recorded)
+    limits::may_record_transfer(recorded, deleted(connection, user, at).await?)
 }
 
 /// What the person's transfer `id` moved, its row locked until the step ends, so that two

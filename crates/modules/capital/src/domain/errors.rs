@@ -51,8 +51,11 @@ pub enum CapitalError {
     /// The investment has no movement with that id.
     #[error("the movement was not found")]
     MovementNotFound,
-    /// The investment has `MOVEMENT_LIMIT` movements already.
-    #[error("the investment has the most movements it may have")]
+    /// The investment has `MOVEMENT_LIMIT` movements already, or the person has deleted
+    /// `DELETED_LIMIT` records.
+    #[error(
+        "the investment has the most movements it may have, or the person deleted the most records"
+    )]
     MovementLimitReached,
     /// A kind of movement the investment's class does not take.
     #[error("the investment's class does not take that kind of movement")]
@@ -80,8 +83,9 @@ pub enum CapitalError {
     /// The person has no transaction with that id.
     #[error("the transaction was not found")]
     TransactionNotFound,
-    /// The person keeps `TRANSACTION_LIMIT` transactions already.
-    #[error("the person keeps the most transactions allowed")]
+    /// The person keeps `TRANSACTION_LIMIT` transactions already, or has deleted `DELETED_LIMIT`
+    /// records.
+    #[error("the person keeps the most transactions allowed, or deleted the most records")]
     TransactionLimitReached,
     /// A date after the server's clock, past what is forgiven, or before 1900.
     #[error("a transaction's date is neither in the future nor before 1900")]
@@ -89,8 +93,8 @@ pub enum CapitalError {
     /// The person has no transfer with that id.
     #[error("the transfer was not found")]
     TransferNotFound,
-    /// The person keeps `TRANSFER_LIMIT` transfers already.
-    #[error("the person keeps the most transfers allowed")]
+    /// The person keeps `TRANSFER_LIMIT` transfers already, or has deleted `DELETED_LIMIT` records.
+    #[error("the person keeps the most transfers allowed, or deleted the most records")]
     TransferLimitReached,
     /// Money that moves between two currencies came without the amount in the second, or money that
     /// moves within one came with it.

@@ -385,7 +385,9 @@ instruments a test lists and delists; the `Outage` of each; and
   own categories, `CATEGORY_LIMIT`, 30 active, `CATEGORY_TOTAL_LIMIT`, 200 with the archived ones,
   and `may_add_category`, with `CATEGORY_LIMIT_REACHED`. For the transactions, `TRANSACTION_LIMIT`,
   100,000 a person, and `may_record_transaction`, with `TRANSACTION_LIMIT_REACHED`; for the transfers,
-  the same with `TRANSFER_LIMIT`, `may_record_transfer` and `TRANSFER_LIMIT_REACHED`.
+  the same with `TRANSFER_LIMIT`, `may_record_transfer` and `TRANSFER_LIMIT_REACHED`. The three that
+  record also refuse, each with its code, a person with `DELETED_LIMIT`, 100,000, records of any kind
+  deleted in the last 91 days, counted apart from the live ones (BAR-116 plan).
 - `Figure`, the kernel's, shared with budgets: money that was computed, a sum, a conversion or a difference: at two places, at most 26
   digits before its point, below 0 when it is a change or when more is owed than held. Its `Debug` is hidden. One past that is
   `FigureTooLarge` (BAR-26 plan R1).
@@ -471,8 +473,9 @@ writes the snapshots:
   the others, going with its investment and its person. An archived investment keeps its own.
   `account_id` and `account_amount` are the account it names, if any, and what it moved there.
 - `barras.record_claims`: one row per id the app gave a record, with the SHA-256 of what it sent, or
-  with none and the time once the record is deleted, going with its account. A deletion clears the
-  person's of over 91 days before. A record made before BAR-116, or by a seed, has none.
+  with none and the time once the record is deleted, going with its account. A deletion, and a
+  first try of a transaction, a transfer or a movement, clears the 1,000 oldest of the person's of over
+  91 days before. A record made before BAR-116, or by a seed, has none.
 - `barras.capital_snapshots`: one row per person, day, class and currency, what they held when the
   day ended, a linked investment at the market's close, going with their account. The job `capital_snapshots` writes a person's day once, and
   no read writes one (ADR-0043).

@@ -2,12 +2,12 @@
 
 use std::sync::Mutex;
 
-use barras_kernel::UserId;
+use barras_kernel::{UserId, uuid_at};
 use time::OffsetDateTime;
 
 use super::lock;
 use crate::domain::account::{AccountId, NewAccount};
-use crate::domain::claim::{self, Attempt, Claim, ClaimId, RecordKind};
+use crate::domain::claim::{self, Attempt, Claim, ClaimId};
 use crate::domain::content::Content;
 use crate::domain::errors::CapitalError;
 use crate::domain::investment::{InvestmentId, NewInvestment};
@@ -77,9 +77,19 @@ pub fn investment_attempt(new: NewInvestment) -> Attempt<InvestmentId, NewInvest
 struct ClaimRow {
     id: ClaimId,
     user: UserId,
-    kind: RecordKind,
     claim: Claim<Content>,
     deleted_at: Option<OffsetDateTime>,
+}
+
+impl ClaimRow {
+    fn deleted(user: UserId, id: ClaimId, at: OffsetDateTime) -> Self {
+        Self {
+            id,
+            user,
+            claim: Claim::Deleted,
+            deleted_at: Some(at),
+        }
+    }
 }
 
 /// Everyone's claims.
@@ -109,31 +119,32 @@ impl FakeClaims {
         lock(&self.0).push(ClaimRow {
             id,
             user,
-            kind: sent.kind(),
             claim: Claim::Kept(sent),
             deleted_at: None,
         });
     }
 
-    /// Leaves `id` claimed by a deleted record, and forgets the person's claims that guard nothing
-    /// any more.
-    pub(super) fn delete(&self, user: UserId, kind: RecordKind, id: ClaimId, at: OffsetDateTime) {
+    /// Leaves the `id` of the person's record claimed by a deleted one. The claims that guard nothing
+    /// any more stay here: `deleted` does not count them, and their ids are too old for a try.
+    pub(super) fn delete(&self, user: UserId, id: ClaimId, at: OffsetDateTime) {
         let mut rows = lock(&self.0);
-        let spent = claim::spent_before(at);
-        rows.retain(|row| row.user != user || row.deleted_at.is_none_or(|gone| gone >= spent));
-        let Some(row) = rows.iter_mut().find(|row| row.id == id) else {
-            rows.push(ClaimRow {
-                id,
-                user,
-                kind,
-                claim: Claim::Deleted,
-                deleted_at: Some(at),
-            });
-            return;
-        };
-        if (row.user, row.kind) == (user, kind) {
-            row.claim = Claim::Deleted;
-            row.deleted_at = Some(at);
-        }
+        rows.retain(|row| row.id != id);
+        rows.push(ClaimRow::deleted(user, id, at));
+    }
+
+    /// Leaves the person `count` claims of deleted records, each of an id of its own.
+    pub(super) fn delete_more(&self, user: UserId, count: usize, at: OffsetDateTime) {
+        let id = || ClaimId::from_uuid(uuid_at(at));
+        let more = (0..count).map(|_| ClaimRow::deleted(user, id(), at));
+        lock(&self.0).extend(more);
+    }
+
+    /// How many of the person's records deleted by `now` still guard their ids.
+    pub(super) fn deleted(&self, user: UserId, now: OffsetDateTime) -> usize {
+        let spent = claim::spent_before(now);
+        let rows = lock(&self.0);
+        let own = rows.iter().filter(|row| row.user == user);
+        own.filter(|row| row.deleted_at.is_some_and(|gone| gone >= spent))
+            .count()
     }
 }
