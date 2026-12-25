@@ -643,42 +643,117 @@ async fn the_possible_duplicate_is_the_closest_of_the_same_money_within_3_days()
     assert_eq!(duplicates().await, [Some(closer.min(tied)), Some(edge)]);
 }
 
+/// Gives the account `$1` 100,000 expenses, each `$2` before the one after it.
+fn crowd(apart: &str) -> String {
+    format!(
+        "INSERT INTO barras.transactions \
+             (id, user_id, account_id, kind, amount, category_code, occurred_at, \
+              created_at, updated_at) \
+         SELECT uuidv7(), a.user_id, a.id, 'expense', 1 + n % 50, 'groceries', \
+                now() - n * interval '{apart}', now(), now() \
+         FROM barras.accounts a, generate_series(1, 100000) AS n WHERE a.id = ANY($1)"
+    )
+}
+
+/// Gives the person `$1` 100 drafts that wait, each dated `apart` before the one after it.
+fn waiting(apart: &str) -> String {
+    format!(
+        "INSERT INTO barras.transaction_drafts \
+             (id, user_id, source, state, fingerprint, kind, amount, currency, \
+              occurred_at, created_at) \
+         SELECT uuidv7(), id, 'receipt', 'ready', sha256(convert_to('' || n, 'UTF8')), \
+                'expense', 1 + n % 50, 'COP', now() - n * interval '{apart}', now() \
+         FROM unnest($1) AS id, generate_series(1, 100) AS n"
+    )
+}
+
+/// The largest page of the person's drafts, the quickest of 3 readings: a busy machine slows one, a
+/// slow query slows them all.
+async fn largest_page(stored: &Stored, user: UserId) -> (Vec<Draft>, std::time::Duration) {
+    let mut quickest = std::time::Duration::MAX;
+    let mut items = Vec::new();
+    for _ in 0..3 {
+        let started = Instant::now();
+        let page = stored.drafts.list(user, PageLimit::LARGEST, None).await;
+        quickest = quickest.min(started.elapsed());
+        items = page.unwrap().items;
+    }
+    assert_eq!(items.len(), 50);
+    (items, quickest)
+}
+
 // The most drafts that wait, over the most transactions, whose dates span two years.
 #[tokio::test]
 async fn the_largest_page_of_drafts_over_100000_transactions_is_read_at_once() {
     let stored = Stored::start().await;
     let user = stored.ledger.user().await;
     let account = stored.ledger.account(user, 0).await;
-    let spent = "INSERT INTO barras.transactions \
-                     (id, user_id, account_id, kind, amount, category_code, occurred_at, \
-                      created_at, updated_at) \
-                 SELECT uuidv7(), a.user_id, a.id, 'expense', 1 + n % 50, 'groceries', \
-                        now() - n * interval '10 minutes', now(), now() \
-                 FROM barras.accounts a, generate_series(1, 100000) AS n WHERE a.id = ANY($1)";
-    stored.ledger.run(spent, &[account.as_uuid()]).await;
-    let waiting = "INSERT INTO barras.transaction_drafts \
-                       (id, user_id, source, state, fingerprint, kind, amount, currency, \
-                        occurred_at, created_at) \
-                   SELECT uuidv7(), id, 'receipt', 'ready', sha256(convert_to('' || n, 'UTF8')), \
-                          'expense', 1 + n % 50, 'COP', now() - n * interval '5 days', now() \
-                   FROM unnest($1) AS id, generate_series(1, 100) AS n";
-    stored.ledger.run(waiting, &[user.as_uuid()]).await;
+    let spent = crowd("10 minutes");
+    stored.ledger.run(&spent, &[account.as_uuid()]).await;
+    stored
+        .ledger
+        .run(&waiting("5 days"), &[user.as_uuid()])
+        .await;
     stored.ledger.run("ANALYZE", &[]).await;
 
-    let started = Instant::now();
-    let page = stored
-        .drafts
-        .list(user, PageLimit::LARGEST, None)
-        .await
-        .unwrap();
-    let took = started.elapsed();
-
+    let (page, took) = largest_page(&stored, user).await;
     println!("read in {took:?}");
-    assert_eq!(page.items.len(), 50);
-    for draft in page.items {
+    for draft in page {
         assert!(draft.proposal.unwrap().possible_duplicate.is_some());
     }
-    assert!(took.as_millis() < 1_000, "{took:?}");
+    assert!(took.as_millis() < 100, "{took:?}");
+}
+
+// All the transactions in the 6 days of every draft, beside the most drafts a person can hold.
+#[tokio::test]
+async fn the_largest_page_of_drafts_with_100000_transactions_in_their_days_is_read_at_once() {
+    let stored = Stored::start().await;
+    let user = stored.ledger.user().await;
+    let account = stored.ledger.account(user, 0).await;
+    let spent = crowd("2 seconds");
+    stored.ledger.run(&spent, &[account.as_uuid()]).await;
+    let ready = waiting("1 second");
+    stored.ledger.run(&ready, &[user.as_uuid()]).await;
+    stored.fill(user, "discarded", 99_900, at(0)).await;
+    stored.ledger.run("ANALYZE", &[]).await;
+
+    let (page, took) = largest_page(&stored, user).await;
+    println!("read in {took:?}");
+    for draft in page {
+        assert!(draft.proposal.unwrap().possible_duplicate.is_some());
+    }
+    assert!(took.as_millis() < 100, "{took:?}");
+}
+
+#[tokio::test]
+async fn a_possible_duplicate_is_sought_among_the_1000_newest_of_its_days() {
+    let stored = Stored::start().await;
+    let user = stored.ledger.user().await;
+    let account = stored.ledger.account(user, 0).await;
+    let dollars = stored.ledger.account_in(user, Currency::USD, 0).await;
+    let alike = stored.spend(user, account, 7, at(0)).await;
+    let draft = stored
+        .keep(user, reading("crowded", Some(purchase())))
+        .await
+        .id;
+    let found = async || {
+        let draft = stored.drafts.find(user, draft).await.unwrap();
+        let alike = draft.proposal.unwrap().possible_duplicate;
+        alike.map(|alike| alike.id)
+    };
+    // Of another amount and another currency: they count before either is compared.
+    let newer = "INSERT INTO barras.transactions \
+                     (id, user_id, account_id, kind, amount, category_code, occurred_at, \
+                      created_at, updated_at) \
+                 SELECT uuidv7(), t.user_id, a.id, 'expense', 8, 'groceries', \
+                        t.occurred_at + n * interval '1 second', now(), now() \
+                 FROM barras.transactions t, barras.accounts a, generate_series(1, 999) AS n \
+                 WHERE t.id = $1[1] AND a.id = $1[2]";
+    let ids = [alike.as_uuid(), dollars.as_uuid()];
+    stored.ledger.run(newer, &ids).await;
+    assert_eq!(found().await, Some(alike));
+    stored.spend(user, account, 8, at(1_000)).await;
+    assert_eq!(found().await, None);
 }
 
 #[tokio::test]

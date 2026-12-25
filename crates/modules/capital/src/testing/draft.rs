@@ -11,8 +11,8 @@ use super::{FakeAccountStore, FakeCategoryStore, FakeTransactionStore, Outage, l
 use crate::domain::account::AccountId;
 use crate::domain::claim::{Attempt, Made};
 use crate::domain::draft::{
-    self, DUPLICATE_WITHIN_DAYS, Draft, DraftId, DraftKey, DraftSource, DraftState, EarlierReading,
-    NewReading, Proposal, ReadKind, ReadParts, ReadingStep,
+    self, DUPLICATE_AMONG, DUPLICATE_WITHIN_DAYS, Draft, DraftId, DraftKey, DraftSource,
+    DraftState, EarlierReading, NewReading, Proposal, ReadKind, ReadParts, ReadingStep,
 };
 use crate::domain::errors::CapitalError;
 use crate::domain::fingerprint::Fingerprint;
@@ -80,8 +80,7 @@ fn distance(
     let apart = (details.occurred_at - parts.occurred_at?).abs();
     let is_alike = parts.amount == Some(details.amount)
         && parts.currency == Some(recorded.currency)
-        && account.is_none_or(|account| account == details.account)
-        && apart <= Duration::days(i64::from(DUPLICATE_WITHIN_DAYS));
+        && account.is_none_or(|account| account == details.account);
     is_alike.then_some(apart)
 }
 
@@ -123,8 +122,18 @@ impl FakeDraftStore {
 
     fn answer(&self, row: &DraftRow) -> Draft {
         let proposal = row.held.as_ref().map(|(account, parts)| {
-            let recorded = self.transactions.all_of(row.user).into_iter();
+            let within = Duration::days(i64::from(DUPLICATE_WITHIN_DAYS));
+            let mut recorded = self.transactions.all_of(row.user);
+            recorded.retain(|one| {
+                let at = one.details.occurred_at;
+                parts
+                    .occurred_at
+                    .is_some_and(|read| (at - read).abs() <= within)
+            });
+            recorded.sort_by_key(|one| Reverse((one.details.occurred_at, one.id)));
             let alike = recorded
+                .into_iter()
+                .take(DUPLICATE_AMONG.into())
                 .filter_map(|recorded| Some((distance(*account, parts, &recorded)?, recorded)));
             let closest = alike.min_by_key(|(apart, recorded)| (*apart, recorded.id));
             Proposal {

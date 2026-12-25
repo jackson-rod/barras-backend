@@ -14,8 +14,8 @@ use barras_capital::domain::amount::Amount;
 use barras_capital::domain::category_choice::CategoryChoice;
 use barras_capital::domain::claim::{Attempt, Made};
 use barras_capital::domain::draft::{
-    self, DUPLICATE_WITHIN_DAYS, Draft, DraftId, DraftKey, DraftState, EarlierReading, NewReading,
-    Proposal, ReadKind, ReadParts, ReadingStep,
+    self, DUPLICATE_AMONG, DUPLICATE_WITHIN_DAYS, Draft, DraftId, DraftKey, DraftState,
+    EarlierReading, NewReading, Proposal, ReadKind, ReadParts, ReadingStep,
 };
 use barras_capital::domain::errors::CapitalError;
 use barras_capital::domain::limits;
@@ -361,7 +361,7 @@ async fn open_draft(
 
 /// Reads the drafts sought, newest first, each with the transaction that may be its duplicate, in
 /// one statement: the page is cut first, by its own index, and each draft of it then looks at the
-/// person's transactions of the 6 days around its date. A draft that lacks its amount, its currency
+/// newest 1,000 of the person's transactions of the 6 days around its date. A draft that lacks its amount, its currency
 /// or its date compares with none.
 async fn drafts(
     executor: impl PgExecutor<'_>,
@@ -383,12 +383,18 @@ async fn drafts(
            LEFT JOIN LATERAL (
                SELECT s.id, s.account_id, s.kind, s.amount, s.category_code, s.category_id,
                       s.occurred_at, s.note
-               FROM barras.transactions s
+               FROM (
+                   SELECT n.id, n.account_id, n.kind, n.amount, n.category_code, n.category_id,
+                          n.occurred_at, n.note
+                   FROM barras.transactions n
+                   WHERE n.user_id = $1
+                     AND n.occurred_at >= d.occurred_at - make_interval(hours => $6)
+                     AND n.occurred_at <= d.occurred_at + make_interval(hours => $6)
+                   ORDER BY n.occurred_at DESC, n.id DESC
+                   LIMIT $7
+               ) s
                JOIN barras.accounts a ON a.id = s.account_id AND a.currency = d.currency
-               WHERE s.user_id = $1
-                 AND s.occurred_at >= d.occurred_at - make_interval(hours => $6)
-                 AND s.occurred_at <= d.occurred_at + make_interval(hours => $6)
-                 AND s.amount = d.amount
+               WHERE s.amount = d.amount
                  AND (d.account_id IS NULL OR s.account_id = d.account_id)
                ORDER BY GREATEST(s.occurred_at - d.occurred_at, d.occurred_at - s.occurred_at),
                         s.id
@@ -415,6 +421,7 @@ async fn drafts(
         after.map(|after| after.id().as_uuid()),
         limit,
         24 * DUPLICATE_WITHIN_DAYS,
+        i64::from(DUPLICATE_AMONG),
     )
     .fetch_all(executor)
     .await

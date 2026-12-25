@@ -34,6 +34,10 @@ const WAITS_FOR: Duration = Duration::days(30);
 /// How many days before or after a draft's date a transaction like it may be its duplicate.
 pub const DUPLICATE_WITHIN_DAYS: i32 = 3;
 
+/// Among how many of the transactions of those days, the newest, it is sought: a page of drafts reads
+/// no more for each. Past them only a hint is lost.
+pub const DUPLICATE_AMONG: u16 = 1_000;
+
 /// What a draft was read from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum DraftSource {

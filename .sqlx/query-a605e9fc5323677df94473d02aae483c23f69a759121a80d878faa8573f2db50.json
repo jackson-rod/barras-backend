@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT d.id, d.source, d.state, d.created_at, d.account_id, d.kind, d.amount,\n                  d.currency, d.occurred_at, d.merchant, d.category_code, d.category_id,\n                  t.id AS \"like_id?\", t.account_id AS \"like_account_id?\",\n                  t.kind AS \"like_kind?\", t.amount AS \"like_amount?\",\n                  t.category_code AS \"like_category_code?\", t.category_id AS \"like_category_id?\",\n                  t.occurred_at AS \"like_occurred_at?\", t.note AS \"like_note?\"\n           FROM barras.transaction_drafts d\n           LEFT JOIN LATERAL (\n               SELECT s.id, s.account_id, s.kind, s.amount, s.category_code, s.category_id,\n                      s.occurred_at, s.note\n               FROM barras.transactions s\n               JOIN barras.accounts a ON a.id = s.account_id AND a.currency = d.currency\n               WHERE s.user_id = $1\n                 AND s.occurred_at >= d.occurred_at - make_interval(hours => $6)\n                 AND s.occurred_at <= d.occurred_at + make_interval(hours => $6)\n                 AND s.amount = d.amount\n                 AND (d.account_id IS NULL OR s.account_id = d.account_id)\n               ORDER BY GREATEST(s.occurred_at - d.occurred_at, d.occurred_at - s.occurred_at),\n                        s.id\n               LIMIT 1\n           ) t ON true\n           WHERE d.user_id = $1\n             AND d.state IN ('ready', 'unreadable')\n             AND d.id = ANY(\n                 CASE WHEN $2::uuid IS NOT NULL THEN ARRAY[$2::uuid]\n                 ELSE ARRAY(\n                     SELECT p.id FROM barras.transaction_drafts p\n                     WHERE p.user_id = $1 AND p.state = 'ready'\n                       AND (p.created_at, p.id)\n                           < (COALESCE($3, 'infinity'::timestamptz),\n                              COALESCE($4, 'ffffffff-ffff-ffff-ffff-ffffffffffff'::uuid))\n                     ORDER BY p.created_at DESC, p.id DESC\n                     LIMIT $5\n                 ) END\n             )\n           ORDER BY d.created_at DESC, d.id DESC",
+  "query": "SELECT d.id, d.source, d.state, d.created_at, d.account_id, d.kind, d.amount,\n                  d.currency, d.occurred_at, d.merchant, d.category_code, d.category_id,\n                  t.id AS \"like_id?\", t.account_id AS \"like_account_id?\",\n                  t.kind AS \"like_kind?\", t.amount AS \"like_amount?\",\n                  t.category_code AS \"like_category_code?\", t.category_id AS \"like_category_id?\",\n                  t.occurred_at AS \"like_occurred_at?\", t.note AS \"like_note?\"\n           FROM barras.transaction_drafts d\n           LEFT JOIN LATERAL (\n               SELECT s.id, s.account_id, s.kind, s.amount, s.category_code, s.category_id,\n                      s.occurred_at, s.note\n               FROM (\n                   SELECT n.id, n.account_id, n.kind, n.amount, n.category_code, n.category_id,\n                          n.occurred_at, n.note\n                   FROM barras.transactions n\n                   WHERE n.user_id = $1\n                     AND n.occurred_at >= d.occurred_at - make_interval(hours => $6)\n                     AND n.occurred_at <= d.occurred_at + make_interval(hours => $6)\n                   ORDER BY n.occurred_at DESC, n.id DESC\n                   LIMIT $7\n               ) s\n               JOIN barras.accounts a ON a.id = s.account_id AND a.currency = d.currency\n               WHERE s.amount = d.amount\n                 AND (d.account_id IS NULL OR s.account_id = d.account_id)\n               ORDER BY GREATEST(s.occurred_at - d.occurred_at, d.occurred_at - s.occurred_at),\n                        s.id\n               LIMIT 1\n           ) t ON true\n           WHERE d.user_id = $1\n             AND d.state IN ('ready', 'unreadable')\n             AND d.id = ANY(\n                 CASE WHEN $2::uuid IS NOT NULL THEN ARRAY[$2::uuid]\n                 ELSE ARRAY(\n                     SELECT p.id FROM barras.transaction_drafts p\n                     WHERE p.user_id = $1 AND p.state = 'ready'\n                       AND (p.created_at, p.id)\n                           < (COALESCE($3, 'infinity'::timestamptz),\n                              COALESCE($4, 'ffffffff-ffff-ffff-ffff-ffffffffffff'::uuid))\n                     ORDER BY p.created_at DESC, p.id DESC\n                     LIMIT $5\n                 ) END\n             )\n           ORDER BY d.created_at DESC, d.id DESC",
   "describe": {
     "columns": [
       {
@@ -231,7 +231,8 @@
         "Timestamptz",
         "Uuid",
         "Int8",
-        "Int4"
+        "Int4",
+        "Int8"
       ]
     },
     "nullable": [
@@ -257,5 +258,5 @@
       true
     ]
   },
-  "hash": "b82f7de15af912b84b564f2febe61172d30015730ed6ae92172cb3ae1c02bd94"
+  "hash": "a605e9fc5323677df94473d02aae483c23f69a759121a80d878faa8573f2db50"
 }
