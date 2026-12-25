@@ -51,8 +51,8 @@ mod unavailable;
 pub use budgets::BudgetRepository;
 pub use capital::{
     CapitalAccountRepository, CapitalCashFlowRepository, CapitalCategoryRepository,
-    CapitalDashboardRepository, CapitalInvestmentRepository, CapitalSnapshotRepository,
-    CapitalTransactionRepository, CapitalTransferRepository,
+    CapitalDashboardRepository, CapitalDraftRepository, CapitalInvestmentRepository,
+    CapitalSnapshotRepository, CapitalTransactionRepository, CapitalTransferRepository,
 };
 pub use database_url::{DatabaseUrl, UrlProblem};
 pub use guard::NotLocal;

@@ -37,13 +37,23 @@ impl RecordTransaction {
         let now = self.clock.now();
         // Before the date is cut to the clock, which is another at the next try.
         let sent = Content::of_transaction(&input.details);
-        let is_new = ClaimId::from_uuid(input.id.as_uuid()).may_be_new(now);
-        let attempt = Attempt {
-            id: input.id,
-            sent,
-            judged: is_new.and_then(|()| dated(input.details, now)),
-        };
+        let attempt = attempt(input.id, input.details, sent, now);
         self.transactions.record(input.user, attempt, now).await
+    }
+}
+
+/// The try at recording `details` under `id`, `sent` as it was, judged at `now`.
+pub(super) fn attempt(
+    id: TransactionId,
+    details: TransactionDetails,
+    sent: Content,
+    now: time::OffsetDateTime,
+) -> Attempt<TransactionId, TransactionDetails> {
+    let is_new = ClaimId::from_uuid(id.as_uuid()).may_be_new(now);
+    Attempt {
+        id,
+        sent,
+        judged: is_new.and_then(|()| dated(details, now)),
     }
 }
 

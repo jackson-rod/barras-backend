@@ -8,6 +8,7 @@ use time::OffsetDateTime;
 
 use super::{Outage, lock};
 use crate::domain::category::{Category, CategoryId, NewCategory};
+use crate::domain::category_choice::CategoryChoice;
 use crate::domain::errors::CapitalError;
 use crate::domain::limits;
 use crate::domain::name::Name;
@@ -75,6 +76,15 @@ impl FakeCategoryStore {
         let rows = lock(&self.rows);
         rows.iter()
             .any(|row| row.user == user && row.category.id == id)
+    }
+
+    /// Refuses an own category that a transaction may not take anew.
+    pub(super) fn check(&self, user: UserId, category: CategoryChoice) -> Result<(), CapitalError> {
+        match category {
+            CategoryChoice::Default(_) => Ok(()),
+            CategoryChoice::Own { id, kind } if self.offers(user, id, kind) => Ok(()),
+            CategoryChoice::Own { .. } => Err(CapitalError::CategoryNotFound),
+        }
     }
 
     /// Whether a transaction of `kind` may take the category anew.

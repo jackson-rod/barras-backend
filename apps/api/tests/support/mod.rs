@@ -98,7 +98,15 @@ impl App {
         );
         let news = NewsPorts::wire(&pools, Arc::clone(&clock) as _);
         let markets = MarketsPorts::wire(&pools, Arc::clone(&clock) as _, &news);
-        let capital = CapitalPorts::wire(&pools, Arc::clone(&clock) as _, &markets);
+        let draft_key = HmacKey::parse(&keys.draft_key).unwrap();
+        let capital = CapitalPorts::wire(
+            &pools,
+            &valkey_client,
+            Arc::clone(&clock) as _,
+            &markets,
+            draft_key,
+        )
+        .unwrap();
         let budgets = BudgetsPorts::wire(&pools, Arc::clone(&clock) as _, &capital, &settings);
         let dependencies = Dependencies {
             verifier: tokens,

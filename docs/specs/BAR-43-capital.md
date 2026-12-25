@@ -124,17 +124,21 @@ Out of scope:
 
 - A draft is a transaction that Barras read and the person has not confirmed. It counts nowhere: no balance, month or budget. One table, `barras.transaction_drafts`, serves the three sources: `receipt`, `statement`, `wallet`.
 - Its state is `ready` or `unreadable`. A ready one holds what was read, each part `null` when it was not: kind, amount, currency, date, merchant and a proposed category. It also holds the account, when the person picked it before: always for a statement, and for a receipt when the app sends it.
-- **Confirming** sends the whole transaction as the person left it. It records the transaction and closes the draft in one step, so confirming twice records once; the second answers 404 `DRAFT_NOT_FOUND`. Discarding closes it and records nothing.
-- **Duplicates.** Each draft carries a fingerprint of what it came from, unique per person, and it outlives the draft: the same payment or statement line sent twice makes one draft. A statement line's counts which one it is among the equal lines of its day, so two equal purchases stay two. Each ready draft also names a transaction already recorded in its account, or in any account in the draft's currency when it has none, with the same amount and within 3 days, as `possibleDuplicate`, so the person decides (**Call**).
+- **Confirming** sends the whole transaction as the person left it. It records the transaction and closes the draft in one step, so confirming twice records once. The confirmation carries the transaction's `id` (§3.16): sent again, it answers 200 with what it recorded, and one under another id answers 404 `DRAFT_NOT_FOUND`. Discarding closes it and records nothing.
+- **Duplicates.** Each draft carries a fingerprint of what it came from, unique per person, and it outlives the draft: the same payment or statement line sent twice makes one draft. A statement line's counts which one it is among the equal lines of its day, so two equal purchases stay two. Each ready draft also names a transaction already recorded in its account, or in any account in the draft's currency when it has none, with the same amount and within 3 days, as `possibleDuplicate`, so the person decides (**Call**). It is sought among the 1,000 newest of the person's transactions of those days: past them only the hint is lost.
 - What a draft read is erased when it is confirmed or discarded, or after 30 days by a daily job of `barras-ingest`. Its fingerprint stays, and goes with the person's account. It is an HMAC of the person's id, the source and what identifies it, under `API_DRAFT_KEY` (§5), not a plain digest, since an amount, a day and a shop can be guessed.
 - The merchant's name is personal data, as the name of an own category is: never logged, and their `Debug` shows `******`.
 
 ### 3.10 Reading a receipt (BAR-49)
 
 - **The phone reads the photo** (the owner, 2026-12-24: the cheapest way, or free). Text recognition runs on the phone, so a reading costs nothing and **the photo never leaves it**. The app sends the text it found.
-- `POST /api/v1/receipts` takes `{ accountId, lines }`: the account `null` when none was picked, and at most 300 lines of at most 200 characters, each with its box on the photo, since a total and its amount are often two pieces of text on one row.
+- `POST /api/v1/receipts` takes `{ accountId, lines }`: the account `null` when none was picked, and at most 300 lines of at most 200 characters, each with its corners on the photo, since a total and its amount are often two pieces of text on one row.
+- **The body, exactly:** `lines` holds 1 to 300 of `{ text, corners }`, in the order the phone found them. A text has 1 to 200 characters, counted as Unicode code points. `corners` is exactly four `{ x, y }`, clockwise from the top left of the text as it is read, whichever way the photo is turned: whole pixels of the photo, `x` to the right and `y` down, each from -100,000 to 100,000, since a corner may fall outside it, all of one photo at one scale. Corners that hold no area are not refused: nothing is read from their line. The texts in their order are what makes two receipts the same; the corners are not.
+- **A tilted photo is straightened first:** one direction is taken from all the lines, the long ones weighing more, and each is placed along and across it. A line that runs another way, such as one in the margin, is left out. An amount about as near to the row of another label leaves the total empty.
+- **A person sends at most 60 receipts an hour,** 429 `RATE_LIMITED` past them with `Retry-After`. A body that breaks a rule is not counted. While Valkey, which counts them, does not answer, the route answers 503 `CAPITAL_UNAVAILABLE`.
 - **The server finds the merchant, the date and the total**, with rules in capital's domain: a pure function, so a better rule reaches everyone without a new version of the app. It answers in the same request, 201 with a draft, `ready` or `unreadable`.
 - What the rules cannot tell stays `null`, never a guess: two amounts that could both be the total leave it empty. The draft proposes no category.
+- **What the rules hold to.** The total is the amount of a row labelled as what is to be paid, or of the row right below when the label is alone; a label that says so outright, `TOTAL A PAGAR`, outweighs a plain `TOTAL`, or a `SUBTOTAL/TOTAL` with its slash, which is as good as one, and one that holds the tip outweighs both. With no label at all, it is the amount printed alone between stars, `**** $ 45.900 ****`, when a row of the payment says it too. A figure that another word follows is a count, unless the word names a currency, a way to pay or what usually comes after a total. A tip that is only proposed leaves the total empty when the totals differ, and so does a payment of the total and the tip together, unless a total says that it holds the tip. A date in figures is day first, unless another on the receipt can only be month first; those of the invoicing authorization and of a due day are passed over, whether the words that say so come up to three rows before the date or after it on its row. Its time is Bogotá's, to the minute, since the foot of a receipt may be printed some seconds after its head, and a date without one is the start of its day, so a receipt of today is never in the future. The currency is the one named beside the total; one other than `COP` only when the receipt names no second one. One named elsewhere may be that of an exchange rate, so when it is not `COP` it leaves the currency empty if a total was read or the receipt prints a NIT. When none is named, a receipt with a NIT is in pesos; `IVA` says nothing, since Mexico and Spain print it too, and `PESOS` says `COP` only beside a NIT. A `$` alone says none, and a `€` counts only with neither a `$` nor a NIT, since a phone may read a `%` as one. The merchant is the first row near the top that reads as a name, never the customer's.
 - An unreadable receipt leaves the app on the manual form.
 - A receipt in another currency than the account's keeps its own in the draft; the person writes the amount in the account's currency when confirming.
 - The lines are outside data: never stored, never logged. A receipt can print a name or an identity number, and the draft keeps none but the merchant, at most 64 characters with no control character.
@@ -186,7 +190,7 @@ Every route is signed in. Those of capital also answer `CAPITAL_UNAVAILABLE`, an
 | `POST /api/v1/budgets` | `budgets:write` | `Budget`, 201 | `CATEGORY_NOT_FOUND`, `BUDGET_EXISTS` |
 | `PUT /api/v1/budgets/{id}` | `budgets:write` | `Budget` | `BUDGET_NOT_FOUND` |
 | `DELETE /api/v1/budgets/{id}` | `budgets:write` | `NoData` | `BUDGET_NOT_FOUND` |
-| `POST /api/v1/receipts` | `capital:write` | `Draft`, 201 or 200 | `ACCOUNT_NOT_FOUND`, `RECEIPT_ALREADY_RECORDED` |
+| `POST /api/v1/receipts` | `capital:write` | `Draft`, 201 or 200 | `ACCOUNT_NOT_FOUND`, `RECEIPT_ALREADY_RECORDED`, `DRAFT_LIMIT_REACHED`, `RATE_LIMITED` |
 | `GET /api/v1/drafts` | `capital:read` | `Page<Draft>` | |
 | `GET /api/v1/drafts/{id}` | `capital:read` | `Draft` | `DRAFT_NOT_FOUND` |
 | `POST /api/v1/drafts/{id}/confirm` | `capital:write` | `TransactionRecorded`, 201 | those of recording a transaction, and `DRAFT_NOT_FOUND` |
@@ -225,13 +229,13 @@ A phone that loses its signal sends the same request again. The money is recorde
 - An id is good for 90 days, which is how long the app may keep a record made without signal.
 - A person who deleted 100,000 records within 91 days, of any kind, makes no other transaction, transfer or movement until those expire: a first try answers 409 with its kind's limit code, `TRANSACTION_LIMIT_REACHED`, `TRANSFER_LIMIT_REACHED` or `MOVEMENT_LIMIT_REACHED`. A repeat still answers, and a deletion is never refused. The deleted ones never add to the live ones: a person with 100,000 transactions who deletes one may record another.
 - Movements dated at one instant count in the order their ids were made, now by the phone's clock, so an app dates each with an instant of its own.
-- The confirmation of a draft (§3.9) records a transaction once per draft, by the draft's own state.
+- The confirmation of a draft (§3.9) takes the `id` too, and records one transaction per draft.
 
 ## 4. Changes by crate
 
 - `kernel`: `ExpenseCategory`, `Figure`, moved from capital by BAR-45, and the two permissions of budgets.
 - `modules/capital`: transactions, categories, the month, drafts, the rules that read a receipt, and the port `PersonZone`. `modules/budgets`: new. `modules/settings`: the time zone.
-- `adapters/postgres`, `adapters/http`: the repositories, routes and DTOs. `adapters/redis`: the user event of an import.
+- `adapters/postgres`, `adapters/http`: the repositories, routes and DTOs. `adapters/redis`: the user event of an import, and the limit on reading receipts.
 - `apps/api`: the bridges. `apps/ingest`: the job that erases old drafts.
 
 ## 5. Configuration

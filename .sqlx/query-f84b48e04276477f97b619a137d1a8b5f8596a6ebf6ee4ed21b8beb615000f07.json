@@ -1,0 +1,30 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT (SELECT count(*) FROM barras.transaction_drafts\n                   WHERE user_id = $1 AND state = 'ready') AS \"ready!\",\n                  (SELECT count(*) FROM barras.transaction_drafts\n                   WHERE user_id = $1) AS \"all!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "ready!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "all!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null,
+      null
+    ]
+  },
+  "hash": "f84b48e04276477f97b619a137d1a8b5f8596a6ebf6ee4ed21b8beb615000f07"
+}

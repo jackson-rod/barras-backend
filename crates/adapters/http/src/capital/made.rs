@@ -1,4 +1,5 @@
-//! The answer of the five routes that make a record under the id the app gives it (ADR-0056).
+//! The answer of the routes that make a thing once however many times it is sent: a record, under the id the
+//! app gives it (ADR-0056), or the draft of a receipt, by its text.
 
 use barras_capital::domain::claim::Made;
 use barras_capital::domain::errors::CapitalError;

@@ -5,6 +5,7 @@ use std::net::{IpAddr, Ipv6Addr};
 use std::num::NonZeroU32;
 use std::time::Duration;
 
+use barras_kernel::UserId;
 use redis::Script;
 use thiserror::Error;
 
@@ -42,6 +43,17 @@ pub struct Limit {
     pub seconds: NonZeroU32,
 }
 
+impl Limit {
+    /// A limit of `requests` in `seconds`. Each is counted from one, so that a limit of zero, a
+    /// constant, fails to compile rather than becoming one.
+    pub(crate) const fn of(requests: u32, seconds: u32) -> Self {
+        Self {
+            requests: NonZeroU32::MIN.saturating_add(requests - 1),
+            seconds: NonZeroU32::MIN.saturating_add(seconds - 1),
+        }
+    }
+}
+
 /// What a limit counts requests of. It is built from a typed value alone, so that it stays short
 /// and two kinds of key cannot meet.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -65,6 +77,11 @@ impl RateKey {
     /// so that the caller's text never reaches a key (plan, refinement 13).
     pub fn digest(bytes: &[u8; 32]) -> Self {
         Self(hex_of(bytes))
+    }
+
+    /// A person, by their id: whatever phone or network they ask from.
+    pub fn user(id: UserId) -> Self {
+        Self(id.to_string())
     }
 
     /// The key, as the limiter's keys name it.
@@ -186,6 +203,12 @@ mod tests {
             format!("ab0f{}ff", "00".repeat(29)),
             "two characters a byte, each byte's high half first"
         );
+    }
+
+    #[test]
+    fn a_person_is_a_key_by_their_id() {
+        let id = UserId::generate();
+        assert_eq!(RateKey::user(id).as_str(), id.to_string());
     }
 
     #[test]

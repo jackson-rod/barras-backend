@@ -4,22 +4,29 @@
 mod archive_account;
 mod archive_category;
 mod archive_investment;
+mod confirm_draft;
 mod create_account;
 mod create_category;
 mod create_investment;
 mod delete_movement;
 mod delete_transaction;
 mod delete_transfer;
+mod discard_draft;
 mod edit_transaction;
+mod expire_drafts;
 mod get_dashboard;
+mod get_draft;
 mod get_month;
 mod get_spending;
+mod keep_reading;
 mod list_accounts;
 mod list_categories;
+mod list_drafts;
 mod list_investments;
 mod list_movements;
 mod list_transactions;
 mod list_transfers;
+mod read_receipt;
 mod record_movement;
 mod record_snapshots;
 mod record_transaction;
@@ -32,22 +39,29 @@ mod update_investment;
 pub use archive_account::{ArchiveAccount, ArchiveAccountInput};
 pub use archive_category::{ArchiveCategory, ArchiveCategoryInput};
 pub use archive_investment::{ArchiveInvestment, ArchiveInvestmentInput};
+pub use confirm_draft::{ConfirmDraft, ConfirmDraftInput};
 pub use create_account::{CreateAccount, CreateAccountInput};
 pub use create_category::{CreateCategory, CreateCategoryInput};
 pub use create_investment::{CreateInvestment, CreateInvestmentInput};
 pub use delete_movement::{DeleteMovement, DeleteMovementInput};
 pub use delete_transaction::{DeleteTransaction, DeleteTransactionInput};
 pub use delete_transfer::{DeleteTransfer, DeleteTransferInput};
+pub use discard_draft::{DiscardDraft, DiscardDraftInput};
 pub use edit_transaction::{EditTransaction, EditTransactionInput};
+pub use expire_drafts::ExpireDrafts;
 pub use get_dashboard::GetDashboard;
+pub use get_draft::{GetDraft, GetDraftInput};
 pub use get_month::{GetMonth, GetMonthInput};
 pub use get_spending::{GetSpending, PeriodFlows, Spending};
+pub use keep_reading::{KeepReading, KeepReadingInput};
 pub use list_accounts::ListAccounts;
 pub use list_categories::{ListCategories, ListCategoriesOutput};
+pub use list_drafts::{ListDrafts, ListDraftsInput};
 pub use list_investments::{ListInvestments, ListInvestmentsOutput};
 pub use list_movements::{ListMovements, ListMovementsInput};
 pub use list_transactions::{ListTransactions, ListTransactionsInput};
 pub use list_transfers::{ListTransfers, ListTransfersInput};
+pub use read_receipt::{ReadReceipt, ReadReceiptInput};
 pub use record_movement::{RecordMovement, RecordMovementInput};
 pub use record_snapshots::{RecordSnapshots, RecordedSnapshots};
 pub use record_transaction::{RecordTransaction, RecordTransactionInput};
@@ -67,8 +81,9 @@ pub(crate) mod tests {
     use time::{Duration, OffsetDateTime};
 
     use crate::application::{
-        ArchiveAccountInput, ArchiveCategoryInput, ArchiveInvestmentInput, CreateAccountInput,
-        CreateCategoryInput, CreateInvestmentInput, ListMovementsInput, ListTransactionsInput,
+        ArchiveAccountInput, ArchiveCategoryInput, ArchiveInvestmentInput, ConfirmDraftInput,
+        CreateAccountInput, CreateCategoryInput, CreateInvestmentInput, DiscardDraftInput,
+        KeepReadingInput, ListDraftsInput, ListMovementsInput, ListTransactionsInput,
         ListTransfersInput, RecordMovementInput, RecordTransactionInput, RecordTransferInput,
     };
     use crate::domain::account::{Account, AccountId};
@@ -79,8 +94,10 @@ pub(crate) mod tests {
     use crate::domain::category::{Category, CategoryId};
     use crate::domain::category_choice::{CategoryChoice, DefaultCategory};
     use crate::domain::claim::Made;
+    use crate::domain::draft::{Draft, DraftId, DraftSource, ReadKind, ReadParts};
     use crate::domain::errors::CapitalError;
     use crate::domain::investment::{Investment, InvestmentId};
+    use crate::domain::merchant::Merchant;
     use crate::domain::movement::{Movement, MovementFigures, MovementId, NewMovement};
     use crate::domain::movement_account::NamedAccount;
     use crate::domain::movement_kind::MovementKind;
@@ -222,6 +239,94 @@ pub(crate) mod tests {
         let input = sending(fakes, user, details);
         let made = fakes.record_transaction().execute(input).await;
         made.unwrap().into_record()
+    }
+
+    /// An expense of `cents` in pesos at `Tienda`, read at that time.
+    pub(crate) fn purchase(cents: i64, at: OffsetDateTime) -> ReadParts {
+        ReadParts {
+            kind: Some(ReadKind::Kind(TransactionKind::Expense)),
+            amount: Some(Amount::new(Decimal::new(cents, 2)).unwrap()),
+            currency: Some(Currency::COP),
+            occurred_at: Some(at),
+            merchant: Some(Merchant::parse("Tienda").unwrap()),
+        }
+    }
+
+    /// The receipt that says `text`, read as `parts`.
+    pub(crate) fn receipt(user: UserId, text: &str, parts: Option<ReadParts>) -> KeepReadingInput {
+        KeepReadingInput {
+            user,
+            source: DraftSource::Receipt,
+            text: vec![text.to_owned()],
+            account: None,
+            parts,
+        }
+    }
+
+    /// Reads the receipt as its person would send it for the first time.
+    pub(crate) async fn read(fakes: &Fakes, input: KeepReadingInput) -> Draft {
+        match fakes.keep_reading().execute(input).await.unwrap() {
+            Made::First(draft) => draft,
+            Made::Repeat(_) => panic!("a draft waited already"),
+        }
+    }
+
+    /// The first page of the drafts that wait for the person.
+    pub(crate) async fn drafts_of(fakes: &Fakes, user: UserId) -> Vec<Draft> {
+        let input = ListDraftsInput {
+            user,
+            limit: PageLimit::DEFAULT,
+            after: None,
+        };
+        fakes.list_drafts().execute(input).await.unwrap().items
+    }
+
+    pub(crate) async fn confirm(
+        fakes: &Fakes,
+        draft: DraftId,
+        transaction: RecordTransactionInput,
+    ) -> Result<Made<TransactionRecorded>, CapitalError> {
+        let input = ConfirmDraftInput { draft, transaction };
+        fakes.confirm_draft().execute(input).await
+    }
+
+    /// Records the draft as `details`, under an id made at the fakes' time.
+    pub(crate) async fn confirmed(
+        fakes: &Fakes,
+        user: UserId,
+        draft: DraftId,
+        details: TransactionDetails,
+    ) -> TransactionRecorded {
+        let made = confirm(fakes, draft, sending(fakes, user, details)).await;
+        made.unwrap().into_record()
+    }
+
+    pub(crate) async fn discard(
+        fakes: &Fakes,
+        user: UserId,
+        id: DraftId,
+    ) -> Result<(), CapitalError> {
+        let input = DiscardDraftInput { user, id };
+        fakes.discard_draft().execute(input).await
+    }
+
+    /// The ways an id reaches no draft a person may act on: another person's, one they discarded, one
+    /// they confirmed, and one no one has. No answer may tell them apart.
+    pub(crate) async fn drafts_out_of_reach(fakes: &Fakes) -> Vec<(UserId, DraftId)> {
+        let owner = UserId::generate();
+        let parts = || Some(purchase(100, ago(1)));
+        let theirs = read(fakes, receipt(owner, "theirs", parts())).await.id;
+        let discarded = read(fakes, receipt(owner, "discarded", parts())).await.id;
+        discard(fakes, owner, discarded).await.unwrap();
+        let recorded = read(fakes, receipt(owner, "recorded", parts())).await.id;
+        let account = open(fakes, bank(owner, 0)).await.id;
+        confirmed(fakes, owner, recorded, expense(account, 100, ago(1))).await;
+        vec![
+            (UserId::generate(), theirs),
+            (owner, discarded),
+            (owner, recorded),
+            (owner, DraftId::generate()),
+        ]
     }
 
     /// The first page of every transaction of the person's.

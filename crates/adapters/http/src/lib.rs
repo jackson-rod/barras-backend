@@ -191,7 +191,9 @@ pub use app::{BuildError, HttpApp, HttpAppBuilder, ServiceInfo};
 pub use association::AssociationFiles;
 pub use auth::SignedIn;
 pub use budgets::{BudgetsUseCases, budgets_routes};
-pub use capital::{CapitalUseCases, TransactionUseCases, TransferUseCases, capital_routes};
+pub use capital::{
+    CapitalUseCases, DraftUseCases, TransactionUseCases, TransferUseCases, capital_routes,
+};
 pub use envelope::{ApiResult, ApiSuccess, ErrorEnvelope, NoData, SuccessEnvelope};
 pub use error::{ApiError, FieldErrors};
 pub use extract::{PathIds, ValidatedJson, ValidatedQuery};

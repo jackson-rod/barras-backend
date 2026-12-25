@@ -67,7 +67,7 @@ barras-news = { path = "crates/modules/news" }
 barras-settings = { path = "crates/modules/settings" }
 barras-testkit = { path = "crates/testkit" }
 # Standard base64, at the version sqlx and axum take: the keys of `API_ACCESS_TOKEN_KEYS`,
-# `API_HMAC_KEY` and `API_RETENTION_KEY`, and the refresh tokens in base64url.
+# `API_HMAC_KEY`, `API_RETENTION_KEY` and `API_DRAFT_KEY`, and the refresh tokens in base64url.
 base64 = { version = "0.22.1", default-features = false, features = ["alloc"] }
 cargo_metadata = "0.23.1"
 # The benchmarks of the hot paths (ADR-0014), run by `cargo bench`: no plots, and no threads of its

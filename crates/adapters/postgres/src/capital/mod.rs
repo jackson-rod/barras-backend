@@ -1,7 +1,8 @@
 //! The capital module's persistence: a person's accounts, in `barras.accounts`, their investments
 //! with each one's movements, in `barras.investments` and `barras.investment_movements`, the
 //! categories they made, in `barras.categories`, their income and expenses, in
-//! `barras.transactions`, the money they move between their accounts, in `barras.transfers`, the
+//! `barras.transactions`, what was read and waits for them to confirm it, in
+//! `barras.transaction_drafts`, the money they move between their accounts, in `barras.transfers`, the
 //! ids the app gave those records, in `barras.record_claims`, and everyone's capital at the end of each day, in `barras.capital_snapshots`, behind the ports the
 //! module declares for them. It takes the primary pool: a person lists what they have right after
 //! changing it, and a replica's lag would show the old figures; and the locks that hold a person
@@ -17,6 +18,7 @@ mod cash_flow_repository;
 mod category_repository;
 mod claims;
 mod dashboard_repository;
+mod draft_repository;
 mod investment_repository;
 mod snapshot_repository;
 mod transaction_repository;
@@ -35,6 +37,7 @@ pub use account_repository::CapitalAccountRepository;
 pub use cash_flow_repository::CapitalCashFlowRepository;
 pub use category_repository::CapitalCategoryRepository;
 pub use dashboard_repository::CapitalDashboardRepository;
+pub use draft_repository::CapitalDraftRepository;
 pub use investment_repository::CapitalInvestmentRepository;
 pub use snapshot_repository::CapitalSnapshotRepository;
 pub use transaction_repository::CapitalTransactionRepository;

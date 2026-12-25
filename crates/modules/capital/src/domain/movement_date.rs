@@ -38,6 +38,14 @@ pub fn recorded_at(
     Ok(occurred_at.min(now).to_offset(UtcOffset::UTC))
 }
 
+/// Whether the tables can hold `at`: from 1900 in Bogotá to the end of 9999 in UTC. Unlike
+/// `recorded_at`, it lets a date in the future through, which the person corrects.
+pub(crate) fn is_storable(at: OffsetDateTime) -> bool {
+    /// 10000-01-01 00:00:00 UTC, which the calendar of `time` cannot write.
+    const END: i64 = 253_402_300_800;
+    at.unix_timestamp() < END && is_in_range(at)
+}
+
 /// Whether `at` falls on 1 January 1900 in Bogotá or later.
 pub(crate) fn is_in_range(at: OffsetDateTime) -> bool {
     bogota_date(at).year() >= FIRST_YEAR

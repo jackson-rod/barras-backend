@@ -1,0 +1,18 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE barras.transaction_drafts SET state = $3, transaction_id = $4, closed_at = $5, account_id = NULL, kind = NULL, amount = NULL, currency = NULL, occurred_at = NULL, merchant = NULL, category_code = NULL, category_id = NULL WHERE id = $1 AND user_id = $2",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Text",
+        "Uuid",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "601160d61cb07785b242c6e0b953a0d8b492c42c2435c377f9de04cdfce88035"
+}

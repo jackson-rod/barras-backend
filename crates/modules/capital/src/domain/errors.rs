@@ -1,6 +1,7 @@
 //! `CapitalError`: one variant per failure case of the module, each with a stable code.
 
 use std::error::Error as StdError;
+use std::time::Duration;
 
 use barras_kernel::{AppError, ErrorKind};
 use thiserror::Error;
@@ -100,6 +101,19 @@ pub enum CapitalError {
     /// moves within one came with it.
     #[error("the amount in the other currency goes with two currencies alone")]
     ConvertedAmountNotValid,
+    /// The person has no open draft with that id: none, another person's or a closed one.
+    #[error("the draft was not found")]
+    DraftNotFound,
+    /// The person has `DRAFT_LIMIT` drafts to confirm already, or `DRAFT_TOTAL_LIMIT` with the closed
+    /// ones.
+    #[error("the person has the most drafts allowed")]
+    DraftLimitReached,
+    /// The source was read before, and the transaction made from it is still there.
+    #[error("the receipt was recorded already")]
+    ReceiptAlreadyRecorded,
+    /// The person had read as many receipts as they may in an hour, until `retry_after` has passed.
+    #[error("too many receipts read")]
+    RateLimited { retry_after: Duration },
     /// The id a record was sent with holds other content of the person's, or is another person's:
     /// one answer for both, which never tells whose it is.
     #[error("the id is of another record")]
@@ -114,8 +128,8 @@ pub enum CapitalError {
     /// The person's plan does not include the month asked for.
     #[error("the user's plan does not include this month")]
     PlanRequired,
-    /// Postgres did not answer.
-    #[error("the capital store is unavailable")]
+    /// Postgres did not answer, or Valkey, which counts the readings.
+    #[error("capital is unavailable")]
     Unavailable(#[source] Cause),
 }
 
@@ -146,6 +160,10 @@ impl CapitalError {
     pub const TRANSFER_LIMIT_REACHED: &'static str = "TRANSFER_LIMIT_REACHED";
     pub const CONVERTED_AMOUNT_NOT_VALID: &'static str = "CONVERTED_AMOUNT_NOT_VALID";
     pub const TRANSACTION_DATE_NOT_VALID: &'static str = "TRANSACTION_DATE_NOT_VALID";
+    pub const DRAFT_NOT_FOUND: &'static str = "DRAFT_NOT_FOUND";
+    pub const DRAFT_LIMIT_REACHED: &'static str = "DRAFT_LIMIT_REACHED";
+    pub const RECEIPT_ALREADY_RECORDED: &'static str = "RECEIPT_ALREADY_RECORDED";
+    pub const RATE_LIMITED: &'static str = "RATE_LIMITED";
     pub const RECORD_ID_TAKEN: &'static str = "RECORD_ID_TAKEN";
     pub const RECORD_DELETED: &'static str = "RECORD_DELETED";
     /// The code of any field that breaks its rule, since the id is one (ADR-0056).
@@ -190,6 +208,10 @@ impl AppError for CapitalError {
             Self::TransferNotFound => Self::TRANSFER_NOT_FOUND,
             Self::TransferLimitReached => Self::TRANSFER_LIMIT_REACHED,
             Self::ConvertedAmountNotValid => Self::CONVERTED_AMOUNT_NOT_VALID,
+            Self::DraftNotFound => Self::DRAFT_NOT_FOUND,
+            Self::DraftLimitReached => Self::DRAFT_LIMIT_REACHED,
+            Self::ReceiptAlreadyRecorded => Self::RECEIPT_ALREADY_RECORDED,
+            Self::RateLimited { .. } => Self::RATE_LIMITED,
             Self::RecordIdTaken => Self::RECORD_ID_TAKEN,
             Self::RecordDeleted => Self::RECORD_DELETED,
             Self::RecordIdNotValid => Self::RECORD_ID_NOT_VALID,
@@ -205,8 +227,11 @@ impl AppError for CapitalError {
             | Self::MovementNotFound
             | Self::CategoryNotFound
             | Self::TransactionNotFound
-            | Self::TransferNotFound => ErrorKind::NotFound,
+            | Self::TransferNotFound
+            | Self::DraftNotFound => ErrorKind::NotFound,
             Self::AccountLimitReached
+            | Self::DraftLimitReached
+            | Self::ReceiptAlreadyRecorded
             | Self::AccountNotEmpty
             | Self::BalanceOutOfRange
             | Self::InvestmentLimitReached
@@ -229,7 +254,15 @@ impl AppError for CapitalError {
             | Self::ConvertedAmountNotValid
             | Self::RecordIdNotValid => ErrorKind::Validation,
             Self::PlanRequired => ErrorKind::Forbidden,
+            Self::RateLimited { .. } => ErrorKind::RateLimited,
             Self::Unavailable(_) => ErrorKind::Unavailable,
+        }
+    }
+
+    fn retry_after(&self) -> Option<Duration> {
+        match self {
+            Self::RateLimited { retry_after } => Some(*retry_after),
+            _ => None,
         }
     }
 }
@@ -238,7 +271,7 @@ impl AppError for CapitalError {
 mod tests {
     use super::*;
 
-    fn every_error() -> [(CapitalError, &'static str, ErrorKind); 30] {
+    fn every_error() -> [(CapitalError, &'static str, ErrorKind); 34] {
         [
             (
                 CapitalError::RecordIdTaken,
@@ -381,6 +414,28 @@ mod tests {
                 ErrorKind::Conflict,
             ),
             (
+                CapitalError::DraftNotFound,
+                "DRAFT_NOT_FOUND",
+                ErrorKind::NotFound,
+            ),
+            (
+                CapitalError::DraftLimitReached,
+                "DRAFT_LIMIT_REACHED",
+                ErrorKind::Conflict,
+            ),
+            (
+                CapitalError::ReceiptAlreadyRecorded,
+                "RECEIPT_ALREADY_RECORDED",
+                ErrorKind::Conflict,
+            ),
+            (
+                CapitalError::RateLimited {
+                    retry_after: Duration::from_secs(60),
+                },
+                "RATE_LIMITED",
+                ErrorKind::RateLimited,
+            ),
+            (
                 CapitalError::ConvertedAmountNotValid,
                 "CONVERTED_AMOUNT_NOT_VALID",
                 ErrorKind::Validation,
@@ -399,6 +454,14 @@ mod tests {
             assert_eq!((error.code(), error.kind()), (code, kind));
             assert!(!error.to_string().is_empty(), "{code} has no message");
         }
+    }
+
+    #[test]
+    fn a_limit_on_the_rate_alone_says_when_to_try_again() {
+        let retry_after = Duration::from_secs(60);
+        let limited = CapitalError::RateLimited { retry_after };
+        assert_eq!(limited.retry_after(), Some(retry_after));
+        assert_eq!(CapitalError::DraftLimitReached.retry_after(), None);
     }
 
     #[test]

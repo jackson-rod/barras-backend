@@ -7,7 +7,8 @@
 //! spec §3.5); the jobs of the rates, `fx_trm` and `fx_pairs` (BAR-21 plan S9), the one of the
 //! capital snapshots, `capital_snapshots` (BAR-25 plan S6), the one that warns and deletes
 //! accounts, `purge_accounts` (BAR-112 plan S6), the one that deletes the push tokens of the
-//! sessions ended, `prune_device_tokens` (BAR-31 plan S10), and those of the bars, `market_bars` and
+//! sessions ended, `prune_device_tokens` (BAR-31 plan S10), the one that erases the drafts no one
+//! confirmed, `expire_drafts` (BAR-49 plan R7), and those of the bars, `market_bars` and
 //! `prune_market_bars`, the one of the trends, `trend_scores` (BAR-38 plan, task 4), the one of the
 //! headlines, `news_el_espectador` (BAR-37 plan, task 5), those of the official figures,
 //! `indicators_oecd`, and of the banks' rates, `bank_rates` (BAR-39 plan, task 4), and the feed of
@@ -25,6 +26,7 @@ mod day_closes;
 mod deletion_mail;
 mod deletion_trail;
 pub mod device_tokens;
+pub mod drafts;
 pub mod indicators;
 pub mod market_bars;
 pub mod market_feed;
@@ -55,9 +57,9 @@ use barras_adapter_http::{
 };
 use barras_adapter_jobs::{Feed, Job, Runner, RunnerError};
 use barras_adapter_postgres::{
-    BankRateRepository, CapitalSnapshotRepository, DeviceTokenRepository, HeadlineRepository,
-    IngestRuns, MarketsBarRepository, MarketsInstrumentRepository, MarketsQuoteRepository,
-    MarketsTrendRepository, ObservationRepository, Pools, RateRepository,
+    BankRateRepository, CapitalDraftRepository, CapitalSnapshotRepository, DeviceTokenRepository,
+    HeadlineRepository, IngestRuns, MarketsBarRepository, MarketsInstrumentRepository,
+    MarketsQuoteRepository, MarketsTrendRepository, ObservationRepository, Pools, RateRepository,
 };
 use barras_adapter_providers::{
     BankRatesProvider, BitstampRest, BitstampStream, BuildError, ClientSettings,
@@ -71,6 +73,7 @@ use barras_kernel::SystemClock;
 use tokio_util::sync::CancellationToken;
 
 use crate::device_tokens::PrunePushTokens;
+use crate::drafts::ExpireDrafts;
 use crate::indicators::{BankRates, OfficialFigures};
 use crate::market_bars::{KeepMarketBars, PruneMarketBars};
 use crate::market_feed::{BitstampMarket, FeedPorts, FeedSettings};
@@ -275,6 +278,10 @@ fn binary_work(
             pools,
             SessionLifetimes::STANDARD,
         )),
+        Arc::new(SystemClock),
+    )));
+    jobs.push(Arc::new(ExpireDrafts::new(
+        Arc::new(CapitalDraftRepository::new(pools)),
         Arc::new(SystemClock),
     )));
     let trends = Arc::new(MarketsTrendRepository::new(pools));

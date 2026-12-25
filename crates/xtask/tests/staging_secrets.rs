@@ -128,6 +128,8 @@ fn each_url_logs_in_with_the_password_its_server_knows_and_every_one_is_its_own(
     assert!(passwords.iter().all(|password| password.len() == 32));
     let api = read(&etc, "api.env");
     assert_ne!(api["API_HMAC_KEY"], api["API_RETENTION_KEY"]);
+    assert_ne!(api["API_DRAFT_KEY"], api["API_HMAC_KEY"]);
+    assert_ne!(api["API_DRAFT_KEY"], api["API_RETENTION_KEY"]);
 }
 
 #[test]

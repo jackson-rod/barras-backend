@@ -8,6 +8,8 @@
 mod category;
 mod claims;
 mod dashboard;
+mod draft;
+mod reading_limits;
 mod transaction;
 mod transfer;
 
@@ -23,10 +25,11 @@ use thiserror::Error;
 use time::{Date, OffsetDateTime};
 
 use crate::application::{
-    ArchiveAccount, ArchiveCategory, ArchiveInvestment, CreateAccount, CreateCategory,
-    CreateInvestment, DeleteMovement, DeleteTransaction, DeleteTransfer, EditTransaction,
-    GetDashboard, GetMonth, GetSpending, ListAccounts, ListCategories, ListInvestments,
-    ListMovements, ListTransactions, ListTransfers, RecordMovement, RecordSnapshots,
+    ArchiveAccount, ArchiveCategory, ArchiveInvestment, ConfirmDraft, CreateAccount,
+    CreateCategory, CreateInvestment, DeleteMovement, DeleteTransaction, DeleteTransfer,
+    DiscardDraft, EditTransaction, ExpireDrafts, GetDashboard, GetDraft, GetMonth, GetSpending,
+    KeepReading, ListAccounts, ListCategories, ListDrafts, ListInvestments, ListMovements,
+    ListTransactions, ListTransfers, ReadReceipt, RecordMovement, RecordSnapshots,
     RecordTransaction, RecordTransfer, RenameCategory, UpdateAccount, UpdateInvestment,
 };
 use crate::domain::account::{Account, AccountChange, AccountId, NewAccount};
@@ -56,6 +59,8 @@ pub use claims::{
 pub use dashboard::{
     FAKE_MARKET_SOURCE, FakeDashboardStore, FakeDayCloses, FakeExchangeRates, FakeMarketPrices,
 };
+pub use draft::{FakeDraftStore, FakeFingerprints};
+pub use reading_limits::FakeReadingLimits;
 pub use transaction::{FakePersonZone, FakeTransactionStore};
 pub use transfer::FakeTransferStore;
 
@@ -154,6 +159,10 @@ impl FakeAccountStore {
     /// Leaves the person `count` claims of records deleted at `at`, as that many deletions would.
     pub fn delete_more(&self, user: UserId, count: usize, at: OffsetDateTime) {
         self.claims.delete_more(user, count, at);
+    }
+
+    fn is_active(&self, user: UserId, id: AccountId) -> bool {
+        active_account(&mut lock(&self.rows), user, id).is_ok()
     }
 
     /// Leaves the account at `balance` as its transactions would have, from `opening`. It panics
@@ -677,6 +686,9 @@ pub struct Fakes {
     pub categories: Arc<FakeCategoryStore>,
     pub transactions: Arc<FakeTransactionStore>,
     pub transfers: Arc<FakeTransferStore>,
+    pub drafts: Arc<FakeDraftStore>,
+    pub fingerprints: Arc<FakeFingerprints>,
+    pub reading_limits: Arc<FakeReadingLimits>,
     pub zones: Arc<FakePersonZone>,
     pub investments: Arc<FakeInvestmentStore>,
     pub catalog: Arc<FakeInstrumentCatalog>,
@@ -694,6 +706,8 @@ impl Default for Fakes {
         let transactions = FakeTransactionStore::over(accounts.clone(), categories.clone());
         let transactions = Arc::new(transactions);
         let transfers = Arc::new(FakeTransferStore::over(accounts.clone()));
+        let drafts =
+            FakeDraftStore::over(accounts.clone(), categories.clone(), transactions.clone());
         let investments = Arc::new(FakeInvestmentStore::over(accounts.clone()));
         let snapshots = FakeSnapshotStore::over(accounts.clone(), investments.clone());
         let snapshots = Arc::new(snapshots);
@@ -710,6 +724,9 @@ impl Default for Fakes {
             categories,
             transactions,
             transfers,
+            drafts: Arc::new(drafts),
+            fingerprints: Arc::default(),
+            reading_limits: Arc::default(),
             zones: Arc::default(),
             investments,
             catalog: Arc::default(),
@@ -870,6 +887,54 @@ impl Fakes {
     pub fn list_transfers(&self) -> ListTransfers {
         ListTransfers {
             transfers: self.transfers.clone(),
+        }
+    }
+
+    pub fn keep_reading(&self) -> KeepReading {
+        KeepReading {
+            drafts: self.drafts.clone(),
+            fingerprints: self.fingerprints.clone(),
+            clock: self.clock.clone(),
+        }
+    }
+
+    pub fn read_receipt(&self) -> ReadReceipt {
+        ReadReceipt {
+            limits: self.reading_limits.clone(),
+            keep: self.keep_reading(),
+        }
+    }
+
+    pub fn list_drafts(&self) -> ListDrafts {
+        ListDrafts {
+            drafts: self.drafts.clone(),
+        }
+    }
+
+    pub fn get_draft(&self) -> GetDraft {
+        GetDraft {
+            drafts: self.drafts.clone(),
+        }
+    }
+
+    pub fn confirm_draft(&self) -> ConfirmDraft {
+        ConfirmDraft {
+            drafts: self.drafts.clone(),
+            clock: self.clock.clone(),
+        }
+    }
+
+    pub fn discard_draft(&self) -> DiscardDraft {
+        DiscardDraft {
+            drafts: self.drafts.clone(),
+            clock: self.clock.clone(),
+        }
+    }
+
+    pub fn expire_drafts(&self) -> ExpireDrafts {
+        ExpireDrafts {
+            drafts: self.drafts.clone(),
+            clock: self.clock.clone(),
         }
     }
 

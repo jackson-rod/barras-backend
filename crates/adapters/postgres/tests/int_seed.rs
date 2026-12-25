@@ -22,11 +22,11 @@ use std::time::{Duration, Instant};
 
 use barras_adapter_postgres::{
     AccountRepository, AppliedSeed, BankRateRepository, BudgetRepository, CapitalAccountRepository,
-    CapitalCategoryRepository, CapitalInvestmentRepository, CapitalSnapshotRepository,
-    CapitalTransactionRepository, CapitalTransferRepository, DatabaseUnavailable, DatabaseUrl,
-    ErrorPosition, HeadlineRepository, MarketsInstrumentRepository, MarketsTrendRepository,
-    NotLocal, ObservationRepository, OnboardingRepository, Pools, SeedError, SeedFailure,
-    SettingsRepository, migrate, seed,
+    CapitalCategoryRepository, CapitalDraftRepository, CapitalInvestmentRepository,
+    CapitalSnapshotRepository, CapitalTransactionRepository, CapitalTransferRepository,
+    DatabaseUnavailable, DatabaseUrl, ErrorPosition, HeadlineRepository,
+    MarketsInstrumentRepository, MarketsTrendRepository, NotLocal, ObservationRepository,
+    OnboardingRepository, Pools, SeedError, SeedFailure, SettingsRepository, migrate, seed,
 };
 use barras_budgets::domain::budget::BudgetCategory;
 use barras_budgets::domain::period::Period as BudgetPeriod;
@@ -45,8 +45,8 @@ use barras_capital::domain::transaction::{Transaction, TransactionFilter};
 use barras_capital::domain::transaction_kind::TransactionKind;
 use barras_capital::domain::transfer::Transfer;
 use barras_capital::ports::{
-    AccountStore as _, CategoryStore as _, InvestmentStore as _, SnapshotStore as _,
-    TransactionStore as _, TransferStore as _,
+    AccountStore as _, CategoryStore as _, DraftStore as _, InvestmentStore as _,
+    SnapshotStore as _, TransactionStore as _, TransferStore as _,
 };
 use barras_identity::domain::account::Account;
 use barras_identity::ports::AccountStore;
@@ -755,6 +755,7 @@ struct Demo {
     categories: CapitalCategoryRepository,
     transactions: CapitalTransactionRepository,
     transfers: CapitalTransferRepository,
+    drafts: CapitalDraftRepository,
     investments: CapitalInvestmentRepository,
     budgets: BudgetRepository,
 }
@@ -772,6 +773,7 @@ impl Demo {
             categories: CapitalCategoryRepository::new(&pools),
             transactions: CapitalTransactionRepository::new(&pools),
             transfers: CapitalTransferRepository::new(&pools),
+            drafts: CapitalDraftRepository::new(&pools),
             investments: CapitalInvestmentRepository::new(&pools),
             budgets: BudgetRepository::new(&pools),
         }
@@ -993,7 +995,8 @@ async fn demo_rows(container: &PostgresContainer) -> String {
              (SELECT json_agg(c)::text FROM barras.categories c),
              (SELECT json_agg(t)::text FROM barras.transactions t),
              (SELECT json_agg(t)::text FROM barras.transfers t),
-             (SELECT json_agg(b)::text FROM barras.budgets b))",
+             (SELECT json_agg(b)::text FROM barras.budgets b),
+             (SELECT json_agg(d)::text FROM barras.transaction_drafts d))",
     )
     .fetch_one(&mut connect(container).await)
     .await
@@ -1480,6 +1483,37 @@ async fn the_seeds_give_a_budget_of_each_kind_and_one_deleted_since_stays_delete
         .unwrap();
     let left = demo.budgets.list(Demo::user()).await.unwrap();
     assert_eq!(left, budgets[1..]);
+}
+
+#[tokio::test]
+async fn the_seeds_give_two_drafts_that_wait_and_one_discarded_since_stays_so() {
+    let container = PostgresContainer::start().await;
+    let demo = Demo::migrated(&container).await;
+    seed(&url_of(&container), &repository_seeds())
+        .await
+        .unwrap();
+    let waiting = async || {
+        let page = demo.drafts.list(Demo::user(), PageLimit::DEFAULT, None);
+        page.await.unwrap().items
+    };
+
+    let drafts = waiting().await;
+    let told: Vec<_> = drafts
+        .iter()
+        .map(|draft| {
+            let proposal = draft.proposal.as_ref().unwrap();
+            (proposal.account.is_some(), proposal.parts.amount.is_some())
+        })
+        .collect();
+    assert_eq!(told, [(true, true), (false, false)]);
+
+    let now = OffsetDateTime::now_utc();
+    let discarded = demo.drafts.discard(Demo::user(), drafts[0].id, now);
+    discarded.await.unwrap();
+    seed(&url_of(&container), &repository_seeds())
+        .await
+        .unwrap();
+    assert_eq!(waiting().await, drafts[1..]);
 }
 
 /// Were a deleted one added back alone, the balance would no longer count it.

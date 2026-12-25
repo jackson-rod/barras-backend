@@ -1,0 +1,27 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO barras.transaction_drafts (id, user_id, source, state, fingerprint, account_id, kind, amount, currency, occurred_at, merchant, category_code, category_id, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14) ON CONFLICT (user_id, fingerprint) DO UPDATE SET state = EXCLUDED.state, account_id = EXCLUDED.account_id, kind = EXCLUDED.kind, amount = EXCLUDED.amount, currency = EXCLUDED.currency, occurred_at = EXCLUDED.occurred_at, merchant = EXCLUDED.merchant, category_code = EXCLUDED.category_code, category_id = EXCLUDED.category_id, transaction_id = NULL, closed_at = NULL, created_at = EXCLUDED.created_at",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Text",
+        "Text",
+        "Bytea",
+        "Uuid",
+        "Text",
+        "Numeric",
+        "Text",
+        "Timestamptz",
+        "Text",
+        "Text",
+        "Uuid",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "5bcb9429cd34b78ea495cdd88cf19ae90e2a1a1e823490f53d53815e78a5bde5"
+}

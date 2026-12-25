@@ -1058,6 +1058,126 @@
         ],
         "type": "string"
       },
+      "Draft": {
+        "description": "A transaction that Barras read and the person has not confirmed. It counts in no balance, month\nor budget. Whatever could not be told is `null`, never a guess.",
+        "properties": {
+          "accountId": {
+            "description": "The account the person picked, which may be archived since.",
+            "format": "uuid",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "amount": {
+            "description": "How much, above zero, as a decimal string with two places.",
+            "pattern": "^[0-9]{1,18}\\.[0-9]{2}$",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "category": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/TransactionCategory",
+                "description": "The category proposed, which may be archived since."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "createdAt": {
+            "description": "When it was read, in UTC, to the millisecond. After 30 days a `ready` one is erased.",
+            "format": "date-time",
+            "type": "string"
+          },
+          "currency": {
+            "description": "The currency of the amount as it was read, which may not be the account's: the person then\nwrites the amount in the account's.",
+            "pattern": "^[A-Z]{3}$",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "description": "The id by which the draft is confirmed and discarded.",
+            "format": "uuid",
+            "type": "string"
+          },
+          "kind": {
+            "description": "`income` or `expense`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "merchant": {
+            "description": "Who was paid, as it was printed: at most 64 characters.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "occurredAt": {
+            "description": "When it happened, in UTC, to the millisecond.",
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "possibleDuplicate": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Transaction",
+                "description": "A transaction the person has already that may be this one: of the same amount and currency,\nat most 3 days apart, in the draft's account, or in any when it has none."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "source": {
+            "description": "What it was read from: `receipt`, `statement` or `wallet`.",
+            "type": "string"
+          },
+          "state": {
+            "description": "`ready`, or `unreadable` when too little was read: then all that follows but `createdAt` is\n`null`, and the person may still write the transaction whole and confirm it.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "source",
+          "state",
+          "createdAt"
+        ],
+        "type": "object"
+      },
+      "Drafts": {
+        "description": "A page of the drafts that wait for the person, newest first.",
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/Draft"
+            },
+            "type": "array"
+          },
+          "next": {
+            "description": "What `after` takes to read the next page; `null` on the last.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
       "ErrorDetail": {
         "description": "What failed: the stable code to choose a text by and, on a validation failure only, the\nmessages for each field path.",
         "properties": {
@@ -2697,6 +2817,33 @@
         ],
         "type": "object"
       },
+      "NewReceipt": {
+        "additionalProperties": false,
+        "description": "The text of a receipt, read on the phone. It is never stored: the draft keeps the merchant, the\ndate and the total alone.",
+        "properties": {
+          "accountId": {
+            "description": "The account the person picked; `null` or left out for none.",
+            "format": "uuid",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "lines": {
+            "description": "The pieces of text the phone found, in the order it found them. The same texts in the same\norder are the same receipt, wherever their corners are.",
+            "items": {
+              "$ref": "#/components/schemas/ReceiptLine"
+            },
+            "maxItems": 300,
+            "minItems": 1,
+            "type": "array"
+          }
+        },
+        "required": [
+          "lines"
+        ],
+        "type": "object"
+      },
       "NewTransaction": {
         "additionalProperties": false,
         "description": "An income or an expense to record, whole, under the id the app gave it.",
@@ -3658,6 +3805,57 @@
             "$ref": "#/components/schemas/TrendEvent"
           }
         ]
+      },
+      "ReceiptCorner": {
+        "additionalProperties": false,
+        "description": "A corner of a text, in whole pixels of the photo, whose origin is its top left corner. It may fall\noutside the photo. All the corners of a receipt are of one photo, at one scale.",
+        "properties": {
+          "x": {
+            "description": "It grows to the right.",
+            "format": "int32",
+            "maximum": 100000,
+            "minimum": -100000,
+            "type": "integer"
+          },
+          "y": {
+            "description": "It grows downwards.",
+            "format": "int32",
+            "maximum": 100000,
+            "minimum": -100000,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "x",
+          "y"
+        ],
+        "type": "object"
+      },
+      "ReceiptLine": {
+        "additionalProperties": false,
+        "description": "A piece of text on a receipt, and where it is.",
+        "properties": {
+          "corners": {
+            "description": "The four corners of the text, clockwise from the top left of the text as it is read, so that a\nphoto tilted or turned on its side is read too. A line whose corners hold no area is taken, but\nnothing is read from it.",
+            "items": {
+              "$ref": "#/components/schemas/ReceiptCorner"
+            },
+            "maxItems": 4,
+            "minItems": 4,
+            "type": "array"
+          },
+          "text": {
+            "description": "The text as it was recognised: 1 to 200 characters, counted as Unicode code points.",
+            "maxLength": 200,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "text",
+          "corners"
+        ],
+        "type": "object"
       },
       "RefreshTokenBody": {
         "description": "A session's refresh token.",
@@ -4767,6 +4965,172 @@
               "holdings",
               "activity",
               "sources"
+            ],
+            "type": "object"
+          },
+          "message": {
+            "type": "string"
+          },
+          "success": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "success",
+          "message",
+          "data",
+          "code"
+        ],
+        "type": "object"
+      },
+      "SuccessEnvelope_Draft": {
+        "description": "The body of every successful response. `success` is always true and `code` is always the\nHTTP status of the response.",
+        "properties": {
+          "code": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "data": {
+            "description": "A transaction that Barras read and the person has not confirmed. It counts in no balance, month\nor budget. Whatever could not be told is `null`, never a guess.",
+            "properties": {
+              "accountId": {
+                "description": "The account the person picked, which may be archived since.",
+                "format": "uuid",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "amount": {
+                "description": "How much, above zero, as a decimal string with two places.",
+                "pattern": "^[0-9]{1,18}\\.[0-9]{2}$",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "category": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/TransactionCategory",
+                    "description": "The category proposed, which may be archived since."
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "createdAt": {
+                "description": "When it was read, in UTC, to the millisecond. After 30 days a `ready` one is erased.",
+                "format": "date-time",
+                "type": "string"
+              },
+              "currency": {
+                "description": "The currency of the amount as it was read, which may not be the account's: the person then\nwrites the amount in the account's.",
+                "pattern": "^[A-Z]{3}$",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "id": {
+                "description": "The id by which the draft is confirmed and discarded.",
+                "format": "uuid",
+                "type": "string"
+              },
+              "kind": {
+                "description": "`income` or `expense`.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "merchant": {
+                "description": "Who was paid, as it was printed: at most 64 characters.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "occurredAt": {
+                "description": "When it happened, in UTC, to the millisecond.",
+                "format": "date-time",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "possibleDuplicate": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/Transaction",
+                    "description": "A transaction the person has already that may be this one: of the same amount and currency,\nat most 3 days apart, in the draft's account, or in any when it has none."
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "source": {
+                "description": "What it was read from: `receipt`, `statement` or `wallet`.",
+                "type": "string"
+              },
+              "state": {
+                "description": "`ready`, or `unreadable` when too little was read: then all that follows but `createdAt` is\n`null`, and the person may still write the transaction whole and confirm it.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "source",
+              "state",
+              "createdAt"
+            ],
+            "type": "object"
+          },
+          "message": {
+            "type": "string"
+          },
+          "success": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "success",
+          "message",
+          "data",
+          "code"
+        ],
+        "type": "object"
+      },
+      "SuccessEnvelope_Drafts": {
+        "description": "The body of every successful response. `success` is always true and `code` is always the\nHTTP status of the response.",
+        "properties": {
+          "code": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "data": {
+            "description": "A page of the drafts that wait for the person, newest first.",
+            "properties": {
+              "items": {
+                "items": {
+                  "$ref": "#/components/schemas/Draft"
+                },
+                "type": "array"
+              },
+              "next": {
+                "description": "What `after` takes to read the next page; `null` on the last.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "items"
             ],
             "type": "object"
           },
@@ -9626,6 +9990,393 @@
         "x-plan-feature": "none"
       }
     },
+    "/api/v1/drafts": {
+      "get": {
+        "description": "Only the `ready` ones. A draft waits 30 days, and then it is erased.",
+        "operationId": "list_drafts",
+        "parameters": [
+          {
+            "description": "How many at most, 20 when left out",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "format": "int32",
+              "maximum": 50,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "The `next` of the page before, as it was given; the newest when left out",
+            "in": "query",
+            "name": "after",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuccessEnvelope_Drafts"
+                }
+              }
+            },
+            "description": "The page"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The access token is missing, not valid or expired"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The user's role or plan does not allow this"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`VALIDATION_FAILED`: a parameter breaks its rule, or `after` is not the `next` of a page"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`CAPITAL_UNAVAILABLE`: try again later"
+          }
+        },
+        "summary": "A page of the drafts that wait for the person to confirm or discard them, newest first.",
+        "tags": [
+          "capital"
+        ],
+        "x-error-codes": [
+          "CAPITAL_UNAVAILABLE",
+          "PERMISSION_DENIED",
+          "TOKEN_EXPIRED",
+          "UNAUTHENTICATED",
+          "VALIDATION_FAILED"
+        ],
+        "x-permission": "capital:read",
+        "x-plan-feature": "none"
+      }
+    },
+    "/api/v1/drafts/{id}": {
+      "delete": {
+        "operationId": "discard_draft",
+        "parameters": [
+          {
+            "description": "The draft's id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuccessEnvelope_NoData"
+                }
+              }
+            },
+            "description": "Discarded"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The access token is missing, not valid or expired"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The user's role or plan does not allow this"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`DRAFT_NOT_FOUND`: the person has no draft of that id, or it was confirmed, discarded or erased"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`CAPITAL_UNAVAILABLE`: try again later"
+          }
+        },
+        "summary": "Discards a draft, and erases what was read. No transaction is recorded.",
+        "tags": [
+          "capital"
+        ],
+        "x-error-codes": [
+          "CAPITAL_UNAVAILABLE",
+          "DRAFT_NOT_FOUND",
+          "PERMISSION_DENIED",
+          "TOKEN_EXPIRED",
+          "UNAUTHENTICATED"
+        ],
+        "x-permission": "capital:write",
+        "x-plan-feature": "none"
+      },
+      "get": {
+        "operationId": "get_draft",
+        "parameters": [
+          {
+            "description": "The draft's id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuccessEnvelope_Draft"
+                }
+              }
+            },
+            "description": "The draft"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The access token is missing, not valid or expired"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The user's role or plan does not allow this"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`DRAFT_NOT_FOUND`: the person has no draft of that id, or it was confirmed, discarded or erased"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`CAPITAL_UNAVAILABLE`: try again later"
+          }
+        },
+        "summary": "A draft that waits for the person, an `unreadable` one included.",
+        "tags": [
+          "capital"
+        ],
+        "x-error-codes": [
+          "CAPITAL_UNAVAILABLE",
+          "DRAFT_NOT_FOUND",
+          "PERMISSION_DENIED",
+          "TOKEN_EXPIRED",
+          "UNAUTHENTICATED"
+        ],
+        "x-permission": "capital:read",
+        "x-plan-feature": "none"
+      }
+    },
+    "/api/v1/drafts/{id}/confirm": {
+      "post": {
+        "description": "The body is the whole transaction as the person left it, by the rules of `POST\n/api/v1/transactions`: nothing is taken from the draft. Sent again under its `id`, it is\nrecorded once: when no answer came, or a 503 did, send the same body again. Whatever is refused\nleaves the draft as it was.",
+        "operationId": "confirm_draft",
+        "parameters": [
+          {
+            "description": "The draft's id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewTransaction"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuccessEnvelope_TransactionRecorded"
+                }
+              }
+            },
+            "description": "An earlier try had recorded it: the transaction and its account as they are now, and nothing changed"
+          },
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuccessEnvelope_TransactionRecorded"
+                }
+              }
+            },
+            "description": "The transaction recorded, and its account"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The access token is missing, not valid or expired"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The user's role or plan does not allow this"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`DRAFT_NOT_FOUND`: the person has no draft of that id, or it was discarded, erased, or confirmed under another `id`; `ACCOUNT_NOT_FOUND`: the person has no account of that id that is not archived; `CATEGORY_NOT_FOUND`: the person made no category of that id and of the transaction's kind that is not archived"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`BALANCE_OUT_OF_RANGE`: the account's balance would be larger than its figure can say; `TRANSACTION_LIMIT_REACHED`: the person keeps 100,000 transactions already, or deleted 100,000 records, of any kind, in the last 91 days; `RECORD_ID_TAKEN`: the `id` is of another record, or confirmed another draft; `RECORD_DELETED`: the person deleted the transaction of that `id`"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`VALIDATION_FAILED`: a field is missing or breaks its rule, or a new `id` was made over 90 days ago or over a day ahead; `TRANSACTION_DATE_NOT_VALID`: the date is in the future or before 1900"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`CAPITAL_UNAVAILABLE`: try again later"
+          }
+        },
+        "summary": "Records the transaction a draft became, and closes the draft.",
+        "tags": [
+          "capital"
+        ],
+        "x-error-codes": [
+          "ACCOUNT_NOT_FOUND",
+          "BALANCE_OUT_OF_RANGE",
+          "CAPITAL_UNAVAILABLE",
+          "CATEGORY_NOT_FOUND",
+          "DRAFT_NOT_FOUND",
+          "PERMISSION_DENIED",
+          "RECORD_DELETED",
+          "RECORD_ID_TAKEN",
+          "TOKEN_EXPIRED",
+          "TRANSACTION_DATE_NOT_VALID",
+          "TRANSACTION_LIMIT_REACHED",
+          "UNAUTHENTICATED",
+          "VALIDATION_FAILED"
+        ],
+        "x-permission": "capital:write",
+        "x-plan-feature": "none"
+      }
+    },
     "/api/v1/health": {
       "get": {
         "description": "Every probe of a dependency runs at once, each with two seconds to answer. The answer is\n`ok` when every probe passes and `degraded` when only probes of optional dependencies fail.\nRequests that arrive while the probes run share their answer, and an answer less than one\nsecond old is given again.",
@@ -13020,6 +13771,131 @@
           "UNAUTHENTICATED"
         ],
         "x-permission": "settings:read",
+        "x-plan-feature": "none"
+      }
+    },
+    "/api/v1/receipts": {
+      "post": {
+        "description": "The photo never leaves the phone, and the text is never stored. Whatever could not be told is\n`null`, and a receipt with neither a total nor a date is `unreadable`. The same text sent again is\nthe same receipt: when no answer came, or a 503 did, send the same body again.",
+        "operationId": "read_receipt",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewReceipt"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuccessEnvelope_Draft"
+                }
+              }
+            },
+            "description": "The receipt was read before and its draft is `ready` still: the draft as it was, the account it was read with included"
+          },
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuccessEnvelope_Draft"
+                }
+              }
+            },
+            "description": "The draft of what was read now, `ready` or `unreadable`. A receipt that was unreadable, or whose draft was discarded or erased or whose transaction was deleted, is read again under the same id"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The access token is missing, not valid or expired"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The user's role or plan does not allow this"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`ACCOUNT_NOT_FOUND`: the person has no account of that id that is not archived"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`RECEIPT_ALREADY_RECORDED`: the receipt was confirmed, and its transaction is still there; `DRAFT_LIMIT_REACHED`: the person has 100 drafts to confirm already, or has had 100,000 in all"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`VALIDATION_FAILED`: a field is missing or breaks its rule"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`RATE_LIMITED`: the person sent 60 receipts in the hour; `Retry-After` says when to try again"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`CAPITAL_UNAVAILABLE`: try again later"
+          }
+        },
+        "summary": "Reads a receipt from the text the phone found on its photo, and answers its draft.",
+        "tags": [
+          "capital"
+        ],
+        "x-error-codes": [
+          "ACCOUNT_NOT_FOUND",
+          "CAPITAL_UNAVAILABLE",
+          "DRAFT_LIMIT_REACHED",
+          "PERMISSION_DENIED",
+          "RATE_LIMITED",
+          "RECEIPT_ALREADY_RECORDED",
+          "TOKEN_EXPIRED",
+          "UNAUTHENTICATED",
+          "VALIDATION_FAILED"
+        ],
+        "x-permission": "capital:write",
         "x-plan-feature": "none"
       }
     },

@@ -2,6 +2,7 @@
 //! through a dependency of the crate on itself (ADR-0027).
 
 mod access_tokens;
+mod drafts;
 mod id_tokens;
 mod keys;
 mod passkeys;

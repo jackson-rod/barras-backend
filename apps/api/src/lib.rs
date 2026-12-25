@@ -304,7 +304,9 @@ pub async fn run(config: ApiConfig) -> Result<(), RunError> {
     let news = NewsPorts::wire(&pools, identity.clock());
     let indicators = IndicatorsPorts::wire(&pools, identity.clock());
     let markets = MarketsPorts::wire(&pools, identity.clock(), &news);
-    let capital = CapitalPorts::wire(&pools, identity.clock(), &markets);
+    let draft_key = config.draft_key.into_exposed().into_inner();
+    let capital = CapitalPorts::wire(&pools, &valkey, identity.clock(), &markets, draft_key)
+        .map_err(|error| RunError::Capital(Box::new(error)))?;
     let budgets = BudgetsPorts::wire(&pools, identity.clock(), &capital, &settings);
     let provider_metrics = ProviderMetrics::register(metrics.registry())
         .map_err(|error| RunError::Mail(Box::new(error)))?;
@@ -525,6 +527,8 @@ pub enum RunError {
     /// Identity's ports could not be wired: its limits on signing in, or the count of its security
     /// events.
     Identity(Box<dyn Error + Send + Sync>),
+    /// Capital's ports could not be wired: its limit on reading receipts.
+    Capital(Box<dyn Error + Send + Sync>),
     /// The client of the mail server could not be built, or its metrics made.
     Mail(Box<dyn Error + Send + Sync>),
     /// The clients of Apple's and Google's key sets could not be built.
@@ -547,6 +551,7 @@ impl fmt::Display for RunError {
             Self::Valkey(_) => f.write_str("the Valkey client could not be built"),
             Self::Gateway(_) => f.write_str("the realtime gateway could not be wired"),
             Self::Identity(_) => f.write_str("identity could not be wired"),
+            Self::Capital(_) => f.write_str("capital could not be wired"),
             Self::Mail(_) => f.write_str("the mail server's client could not be built"),
             Self::KeySets(_) => f.write_str("the key sets' clients could not be built"),
             Self::App(error) => error.fmt(f),
@@ -567,6 +572,7 @@ impl Error for RunError {
             Self::Valkey(error) => Some(error),
             Self::Gateway(error)
             | Self::Identity(error)
+            | Self::Capital(error)
             | Self::Mail(error)
             | Self::KeySets(error) => Some(error.as_ref()),
             Self::App(error) => error.source(),
@@ -873,6 +879,7 @@ mod tests {
         let valkey = RunError::Valkey(ValkeyError::NoAnswerInTime);
         let gateway = RunError::Gateway("the registry holds the metrics already".into());
         let identity = RunError::Identity("a scope is 1 to 32 letters".into());
+        let capital = RunError::Capital("a scope is 1 to 32 letters".into());
         let mail = RunError::Mail("the sender is not an email address".into());
         let key_sets = RunError::KeySets("the system's roots could not be read".into());
 
@@ -899,6 +906,11 @@ mod tests {
         assert_eq!(identity.to_string(), "identity could not be wired");
         assert_eq!(
             identity.source().unwrap().to_string(),
+            "a scope is 1 to 32 letters"
+        );
+        assert_eq!(capital.to_string(), "capital could not be wired");
+        assert_eq!(
+            capital.source().unwrap().to_string(),
             "a scope is 1 to 32 letters"
         );
         assert_eq!(

@@ -94,6 +94,21 @@ cents (BAR-22 spec §3.8). A change that is `null` is one the server cannot meas
 0: a day without its snapshot, as any is between midnight and the job's run, or a currency without
 a rate on that day (BAR-26 plan R3). An empty account needs no rate: 0 is worth 0 at any.
 
+A draft is what was read of a receipt, of a statement or of the wallet and its person has not
+confirmed (BAR-43 spec §3.9; BAR-49 plan). It counts nowhere. The routes:
+
+| Route | Answers |
+| --- | --- |
+| `POST /api/v1/receipts` | The draft of a receipt's text: 201, or 200 while it is `ready` already |
+| `GET /api/v1/drafts` | A page of the `ready` ones, newest first |
+| `GET /api/v1/drafts/{id}` | An open one, `unreadable` included, with its `possibleDuplicate` |
+| `POST /api/v1/drafts/{id}/confirm` | The transaction, whose body is that of `POST /transactions`: 201, or 200 to a repeat |
+| `DELETE /api/v1/drafts/{id}` | Nothing: it is discarded |
+
+A receipt comes as the lines the phone read on its photo, each with its corners, and is read by the rules
+of `domain::receipt`, which are ours (ADR-0057). A person may send 60 an hour, `RATE_LIMITED` past
+them. The lines are never stored or logged.
+
 ## Use cases
 
 Each holds its ports as public fields and has one `execute`. Every failure of the store is
@@ -202,6 +217,12 @@ once and hands the time to the store.
   just after midnight. It walks the people batch by batch until one has no one, and answers the
   day, the rows written and the people left out. A batch that fails ends the run and keeps those
   before it; a second run of the same day adds only the people without a row (BAR-25 plan S3, S5).
+- `ReadReceipt` counts the receipt against the person's limit, reads its lines with
+  `receipt::read_receipt`, and keeps what they say through `KeepReading`.
+- `KeepReading` makes one draft of a source however many times it is sent, from what was read of it.
+  `ListDrafts` and `GetDraft` read them. `ConfirmDraft` records the transaction sent and closes the
+  draft in one step; `DiscardDraft` closes it alone. `ExpireDrafts`, the job's, closes what has waited
+  30 days.
 
 Every use case that takes an investment's id answers `INVESTMENT_NOT_FOUND` for another person's, an
 archived one or none, before the store judges anything else. So an archived investment's movements
@@ -228,6 +249,13 @@ are out of reach with it.
 - `TransactionStore`: `record`, `edit` and `delete`, each in one transaction that holds the
   person, whom the purge holds first too, then locks the transaction's row, then the accounts by id, then the category, decides with `ledger::decide`, and
   stores the transaction and the balances; `list`, a page by keyset, after a `TransactionKey`.
+- `DraftStore`: `keep`, `list`, `find`, `confirm`, `discard` and `expire`, over the person's drafts.
+  `confirm` takes the claim of the transaction's id, then the draft, and goes on as
+  `TransactionStore::record`; `expire` is of everyone's, a batch at a time.
+- `Fingerprints`: what tells a source read before from a new one, which the crypto adapter makes
+  under a key of its own. It cannot fail.
+- `ReadingLimits`: `receipt`, which counts a receipt a person sent and refuses it past 60 an hour, on
+  Valkey's clock. While Valkey does not answer, no receipt is read: `CAPITAL_UNAVAILABLE`.
 - `TransferStore`: `record`, `delete` and `list`, as `TransactionStore`'s, over the same locks,
   deciding with `transfer::record` and `transfer::undo` (BAR-114 plan R8).
 - `CashFlowStore`: `sums`, one per category, currency and Bogotá day over a range of days in a time
@@ -275,7 +303,8 @@ The fakes, in memory and able to fail, are in `src/testing.rs` and `src/testing/
 behind the `testing` feature: `FakeAccountStore`, `FakeCategoryStore` and `FakeInvestmentStore`,
 which keep every person's rows, archived ones included, share the claims of every id, and decide with the domain's functions as
 the adapter does; `FakeTransactionStore`, over the accounts and the categories, a `CashFlowStore`
-too; `FakeTransferStore`, over the accounts; `FakePersonZone`, the zones a test sets; `FakeSnapshotStore`, over the accounts and the
+too; `FakeTransferStore`, over the accounts; `FakeDraftStore`, over the accounts, the categories and the
+transactions, two drafts expired a batch; `FakeFingerprints`, which numbers the sources; `FakeReadingLimits`, which refuses whom a test says; `FakePersonZone`, the zones a test sets; `FakeSnapshotStore`, over the accounts and the
 investments, two people a batch; `FakeDashboardStore`, over what all of them hold; `FakeExchangeRates`, `FakeMarketPrices` and `FakeDayCloses`, the rates, the
 prices and the closes a test puts in; `FakeInstrumentCatalog`, the
 instruments a test lists and delists; the `Outage` of each; and
@@ -424,6 +453,17 @@ instruments a test lists and delists; the `Outage` of each; and
   with whom they are owed to in `sources`: the rates' first, then the market prices' that value a
   holding, each once (BAR-36 plan R10).
 
+- `Draft`: an open one, with its `DraftSource` and, unless it is `unreadable`, its `Proposal`: the
+  account picked, the `ReadParts`, each part `None` when it could not be told, and the transaction
+  that may be its duplicate. `draft::decide` says whether a source makes a draft, is read again on
+  the one it made, or answers it as it is. `Merchant` and `Fingerprint` show nothing in `Debug`.
+- `receipt::read_receipt`: from the `ReceiptLine`s of a receipt, each a `LineText` and its `Corners`,
+  to its `ReadParts`, or `None` when it says neither a total nor a date. It straightens
+  the receipt by one direction taken from all its lines (`straight`), joins the pieces of each row
+  (`rows`), then reads each part by itself (`total`, `date`, `currency`, `merchant`). A line of no
+  area, or that runs another way, is left out; an amount as near to two rows gives no total. What
+  two rows say differently and as firmly is `None`, and so is a part its own type refuses.
+
 ## Errors
 
 `CapitalError`, in `src/domain/errors.rs`:
@@ -434,6 +474,8 @@ instruments a test lists and delists; the `Outage` of each; and
 - the transactions': `TRANSACTION_NOT_FOUND`, `TRANSACTION_LIMIT_REACHED`,
   `TRANSACTION_DATE_NOT_VALID` and
   `BALANCE_OUT_OF_RANGE`, which a correction by hand answers too;
+- the drafts': `DRAFT_NOT_FOUND`, for a closed one and for another person's alike,
+  `DRAFT_LIMIT_REACHED`, `RECEIPT_ALREADY_RECORDED` and `RATE_LIMITED`, which says when to try again;
 - the ids': `RECORD_ID_TAKEN`, for other content and for another person's id alike, `RECORD_DELETED`,
   and `VALIDATION_FAILED` for one too old or ahead, which the HTTP adapter answers as the field `id`;
 - the month's: `PLAN_REQUIRED`;
@@ -451,7 +493,7 @@ the input: `Name`'s is the kernel's `WrittenNameError`, `Balance`'s `BalanceErro
 
 ## Tables
 
-It owns eight, which the Postgres adapter reaches on the primary pool, and on the read pool for
+It owns nine, which the Postgres adapter reaches on the primary pool, and on the read pool for
 Home and the months. Of another module's tables it reads the ids of `barras.users` alone, to walk everyone when it
 writes the snapshots:
 
@@ -464,6 +506,9 @@ writes the snapshots:
   person: it has no foreign key to `barras.users`, since the account's holds the person. The keys to the account and to the own category carry the person.
 - `barras.transfers`: one row per transfer, going with either of its accounts, and so with its person,
   as a transaction does.
+- `barras.transaction_drafts`: one row per source read, going with its person. Only a `ready` one holds
+  what was read; of a closed one the fingerprint stays, and the transaction it became until that one
+  is deleted. The job `expire_drafts` of `barras-ingest` closes those of over 30 days.
 - `barras.investments`: one row per investment, archived ones included, each with its person, going
   with their account. Its quantity, last price and value are those its movements give, written in
   the transaction that records or deletes one (BAR-24 plan S6). `instrument_id` is the instrument

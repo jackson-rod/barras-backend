@@ -55,7 +55,7 @@ sudo barras/infra/staging/secrets.sh
 
 Before you close that session, open a second one, to be sure that you still can.
 
-The secrets script asks for the email service's URL and sender, the app's ids at Apple and Google, and Expo's token. A value that does not exist yet takes a well-formed placeholder, as `.env.example` shows: the sign-in it belongs to then refuses everyone, and the email code still works. Keep a copy of `API_RETENTION_KEY` in your password manager: `sudo grep API_RETENTION_KEY /etc/barras/api.env`.
+The secrets script asks for the email service's URL and sender, the app's ids at Apple and Google, and Expo's token. A value that does not exist yet takes a well-formed placeholder, as `.env.example` shows: the sign-in it belongs to then refuses everyone, and the email code still works. Keep a copy of `API_RETENTION_KEY` and of `API_DRAFT_KEY` in your password manager: `sudo grep -E 'API_(RETENTION|DRAFT)_KEY' /etc/barras/api.env`.
 
 ### 5. GitHub
 
@@ -192,6 +192,7 @@ Edit its file with `sudoedit`, in `/etc/barras`, then deploy by hand the commit 
 | `API_ACCESS_TOKEN_KEYS` | Add a second key, `staging-2:<key>`, and deploy; move it first, and deploy; 15 minutes later, remove the old one, and deploy. A key: `openssl genpkey -algorithm ed25519 -outform DER \| base64 -w0` |
 | `API_HMAC_KEY` | Edit it: the email codes on their way stop working |
 | `API_RETENTION_KEY` | **Never**: a new key makes every digest kept useless |
+| `API_DRAFT_KEY` | **Never**: a new key lets every receipt read before in again. A machine set up before it existed adds it once, `openssl rand -base64 32`, before the deploy that brings it |
 | The password of a role of Postgres | The same new value, of letters and digits, in `roles.env` and in the URL of `api.env`, `ingest.env` or `migrate.env`; the deploy sets it |
 | A password of Valkey | The new value in the URL of `api.env` or `ingest.env`, and its SHA-256, in that user's line, in `valkey/users.acl`; then `sudo docker restart barras-staging-valkey-1`, and deploy |
 | GitHub's deploy key | Step 3 again, then `setup.sh` with the new public half, then the secret `DEPLOY_SSH_KEY` |

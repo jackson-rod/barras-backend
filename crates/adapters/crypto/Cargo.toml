@@ -10,6 +10,8 @@ publish.workspace = true
 barras-kernel.workspace = true
 # The ports this adapter implements: the issuer of access tokens, the secrets and the digests.
 barras-identity.workspace = true
+# The port of the drafts' fingerprints, which this adapter implements.
+barras-capital.workspace = true
 # The keys of `API_ACCESS_TOKEN_KEYS` and `API_HMAC_KEY`, written in standard base64; a passkey's
 # answer, rebuilt in base64url for the library.
 base64.workspace = true

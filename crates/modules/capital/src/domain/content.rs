@@ -9,6 +9,7 @@ use time::OffsetDateTime;
 use crate::domain::account::NewAccount;
 use crate::domain::category_choice::CategoryChoice;
 use crate::domain::claim::RecordKind;
+use crate::domain::draft::DraftId;
 use crate::domain::investment::{InvestmentId, NewInvestment};
 use crate::domain::movement::{MovementFigures, NewMovement};
 use crate::domain::movement_account::NamedAccount;
@@ -50,6 +51,12 @@ impl Content {
             .optional("own_category", own)
             .field("occurred_at", instant(details.occurred_at))
             .optional("note", details.note.as_ref().map(|note| note.as_str()))
+    }
+
+    /// The confirmation of a draft as sent: its transaction, and the draft its path named, so that
+    /// one id confirms one draft, and no draft's is that of a transaction recorded by hand.
+    pub fn of_confirmation(draft: DraftId, details: &TransactionDetails) -> Self {
+        Self::of_transaction(details).field("draft", draft)
     }
 
     /// A transfer as sent.
@@ -210,6 +217,20 @@ mod tests {
              amount:8=25000.50\n\
              own_category:36=0193a5b8-7c2e-7d4f-8a1b-3c5d7e9f0a1c\n\
              occurred_at:16=1768066200123456\n"
+        );
+    }
+
+    #[test]
+    fn the_text_of_a_confirmation_is_its_transaction_s_and_its_draft() {
+        let draft = DraftId::parse(CATEGORY).unwrap();
+        let confirmation = Content::of_confirmation(draft, &lunch());
+        assert_eq!(confirmation.kind(), RecordKind::Transaction);
+        assert_eq!(
+            confirmation.as_str(),
+            format!(
+                "{}draft:36=0193a5b8-7c2e-7d4f-8a1b-3c5d7e9f0a1c\n",
+                Content::of_transaction(&lunch()).as_str()
+            )
         );
     }
 

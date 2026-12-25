@@ -1,34 +1,41 @@
 //! Capital's ports as `barras-api` wires them (BAR-23 plan S9, BAR-24 plan S11, BAR-26 plan S6,
 //! BAR-33 plan S5; BAR-43 spec §3.5): Postgres keeps a person's accounts, their investments with
-//! their movements, the categories they made and their income and expenses, on the pools; Home reads
-//! them all at once there, and the rates through indicators; the instruments an investment may
-//! follow, and their prices, come from markets; and a person's time zone, from settings.
+//! their movements, the categories they made, their income and expenses and the drafts of those, on
+//! the pools, and Valkey counts the receipts they send; Home reads them all at once there, and the
+//! rates through indicators; the instruments an investment may follow, and their prices, come from
+//! markets; and a person's time zone, from settings.
 
 use std::error::Error;
 use std::fmt;
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use barras_adapter_http::{CapitalUseCases, TransactionUseCases, TransferUseCases};
+use barras_adapter_crypto::{DraftFingerprints, HmacKey};
+use barras_adapter_http::{CapitalUseCases, DraftUseCases, TransactionUseCases, TransferUseCases};
 use barras_adapter_postgres::{
     CapitalAccountRepository, CapitalCashFlowRepository, CapitalCategoryRepository,
-    CapitalDashboardRepository, CapitalInvestmentRepository, CapitalTransactionRepository,
-    CapitalTransferRepository, Pools, RateRepository, SettingsRepository,
+    CapitalDashboardRepository, CapitalDraftRepository, CapitalInvestmentRepository,
+    CapitalTransactionRepository, CapitalTransferRepository, Pools, RateRepository,
+    SettingsRepository,
 };
+use barras_adapter_redis::{InvalidScope, Valkey, ValkeyReadingLimits};
 use barras_capital::application::{
-    ArchiveAccount, ArchiveCategory, ArchiveInvestment, CreateAccount, CreateCategory,
-    CreateInvestment, DeleteMovement, DeleteTransaction, DeleteTransfer, EditTransaction,
-    GetDashboard, GetMonth, GetSpending, ListAccounts, ListCategories, ListInvestments,
-    ListMovements, ListTransactions, ListTransfers, RecordMovement, RecordTransaction,
-    RecordTransfer, RenameCategory, UpdateAccount, UpdateInvestment,
+    ArchiveAccount, ArchiveCategory, ArchiveInvestment, ConfirmDraft, CreateAccount,
+    CreateCategory, CreateInvestment, DeleteMovement, DeleteTransaction, DeleteTransfer,
+    DiscardDraft, EditTransaction, GetDashboard, GetDraft, GetMonth, GetSpending, KeepReading,
+    ListAccounts, ListCategories, ListDrafts, ListInvestments, ListMovements, ListTransactions,
+    ListTransfers, ReadReceipt, RecordMovement, RecordTransaction, RecordTransfer, RenameCategory,
+    UpdateAccount, UpdateInvestment,
 };
 use barras_capital::domain::account::{Account, AccountChange, AccountId, NewAccount};
 use barras_capital::domain::cash_flow::{CategorySum, DaysInZone};
 use barras_capital::domain::category::{Category, CategoryId, NewCategory};
 use barras_capital::domain::claim::{Attempt, Made};
 use barras_capital::domain::dashboard::StoredCapital;
+use barras_capital::domain::draft::{Draft, DraftId, DraftKey, DraftSource, NewReading};
 use barras_capital::domain::errors::CapitalError;
 use barras_capital::domain::exchange_rate::ExchangeRate;
+use barras_capital::domain::fingerprint::Fingerprint;
 use barras_capital::domain::investment::{
     Investment, InvestmentChange, InvestmentId, NewInvestment,
 };
@@ -46,9 +53,9 @@ use barras_capital::domain::transfer::{
 };
 use barras_capital::domain::valuation::InstrumentPrice;
 use barras_capital::ports::{
-    AccountStore, CashFlowStore, CategoryStore, DashboardStore, ExchangeRates, InstrumentCatalog,
-    InvestmentStore, MarketPrices, PersonZone, Recorded, TransactionRecorded, TransactionStore,
-    TransferStore, Unrecorded,
+    AccountStore, CashFlowStore, CategoryStore, DashboardStore, DraftStore, ExchangeRates,
+    Fingerprints, InstrumentCatalog, InvestmentStore, MarketPrices, PersonZone, ReadingLimits,
+    Recorded, TransactionRecorded, TransactionStore, TransferStore, Unrecorded,
 };
 use barras_indicators::application::GetRatesInForce;
 use barras_kernel::{Clock, InstrumentId, Page, PageLimit, SystemClock, TimeZone, UserId};
@@ -67,6 +74,9 @@ pub struct CapitalPorts {
     categories: Arc<dyn CategoryStore>,
     transactions: Arc<dyn TransactionStore>,
     transfers: Arc<dyn TransferStore>,
+    drafts: Arc<dyn DraftStore>,
+    fingerprints: Arc<dyn Fingerprints>,
+    reading_limits: Arc<dyn ReadingLimits>,
     flows: Arc<dyn CashFlowStore>,
     zones: Arc<dyn PersonZone>,
     investments: Arc<dyn InvestmentStore>,
@@ -79,16 +89,31 @@ pub struct CapitalPorts {
 
 impl CapitalPorts {
     /// The stores, the rates and the time zones on `pools`, the catalog and the prices on `markets`'
-    /// stores, at the time `clock` gives: identity's own, in the binary. Nothing connects until one is used.
-    pub fn wire(pools: &Pools, clock: Arc<dyn Clock>, markets: &MarketsPorts) -> Self {
+    /// stores, at the time `clock` gives: identity's own, in the binary. `draft_key` makes the
+    /// fingerprints of what is read, and `valkey` counts how many receipts a person sends. Nothing
+    /// connects until one is used.
+    ///
+    /// # Errors
+    ///
+    /// The limit on reading, whose scope the rate limiter refuses.
+    pub fn wire(
+        pools: &Pools,
+        valkey: &Valkey,
+        clock: Arc<dyn Clock>,
+        markets: &MarketsPorts,
+        draft_key: HmacKey,
+    ) -> Result<Self, InvalidScope> {
         let rates = GetRatesInForce {
             rates: Arc::new(RateRepository::new(pools)),
         };
-        Self {
+        Ok(Self {
             accounts: Arc::new(CapitalAccountRepository::new(pools)),
             categories: Arc::new(CapitalCategoryRepository::new(pools)),
             transactions: Arc::new(CapitalTransactionRepository::new(pools)),
             transfers: Arc::new(CapitalTransferRepository::new(pools)),
+            drafts: Arc::new(CapitalDraftRepository::new(pools)),
+            fingerprints: Arc::new(DraftFingerprints::new(draft_key)),
+            reading_limits: Arc::new(ValkeyReadingLimits::new(valkey)?),
             flows: Arc::new(CapitalCashFlowRepository::new(pools)),
             zones: Arc::new(ZoneInSettings(GetSettings {
                 settings: Arc::new(SettingsRepository::new(pools)),
@@ -102,7 +127,7 @@ impl CapitalPorts {
                 attributions: attributions(),
             }),
             clock,
-        }
+        })
     }
 
     /// Ports that answer unavailable, for an app that serves nothing, as the one that writes the
@@ -113,6 +138,9 @@ impl CapitalPorts {
             categories: Arc::new(Unwired),
             transactions: Arc::new(Unwired),
             transfers: Arc::new(Unwired),
+            drafts: Arc::new(Unwired),
+            fingerprints: Arc::new(Unwired),
+            reading_limits: Arc::new(Unwired),
             flows: Arc::new(Unwired),
             zones: Arc::new(Unwired),
             investments: Arc::new(Unwired),
@@ -188,6 +216,30 @@ impl CapitalPorts {
                 },
                 delete: DeleteTransaction {
                     transactions: self.transactions,
+                    clock: Arc::clone(&self.clock),
+                },
+            },
+            drafts: DraftUseCases {
+                read_receipt: ReadReceipt {
+                    limits: self.reading_limits,
+                    keep: KeepReading {
+                        drafts: Arc::clone(&self.drafts),
+                        fingerprints: self.fingerprints,
+                        clock: Arc::clone(&self.clock),
+                    },
+                },
+                list: ListDrafts {
+                    drafts: Arc::clone(&self.drafts),
+                },
+                get: GetDraft {
+                    drafts: Arc::clone(&self.drafts),
+                },
+                confirm: ConfirmDraft {
+                    drafts: Arc::clone(&self.drafts),
+                    clock: Arc::clone(&self.clock),
+                },
+                discard: DiscardDraft {
+                    drafts: self.drafts,
                     clock: Arc::clone(&self.clock),
                 },
             },
@@ -403,6 +455,72 @@ impl TransferStore for Unwired {
         _limit: PageLimit,
         _after: Option<TransferKey>,
     ) -> Result<Page<Transfer>, CapitalError> {
+        Err(unavailable())
+    }
+}
+
+#[async_trait]
+impl DraftStore for Unwired {
+    async fn keep(
+        &self,
+        _user: UserId,
+        _reading: NewReading,
+        _at: OffsetDateTime,
+    ) -> Result<Made<Draft>, CapitalError> {
+        Err(unavailable())
+    }
+
+    async fn list(
+        &self,
+        _user: UserId,
+        _limit: PageLimit,
+        _after: Option<DraftKey>,
+    ) -> Result<Page<Draft>, CapitalError> {
+        Err(unavailable())
+    }
+
+    async fn find(&self, _user: UserId, _id: DraftId) -> Result<Draft, CapitalError> {
+        Err(unavailable())
+    }
+
+    async fn confirm(
+        &self,
+        _user: UserId,
+        _id: DraftId,
+        _attempt: Attempt<TransactionId, TransactionDetails>,
+        _at: OffsetDateTime,
+    ) -> Result<Made<TransactionRecorded>, CapitalError> {
+        Err(unavailable())
+    }
+
+    async fn discard(
+        &self,
+        _user: UserId,
+        _id: DraftId,
+        _at: OffsetDateTime,
+    ) -> Result<(), CapitalError> {
+        Err(unavailable())
+    }
+
+    async fn expire(
+        &self,
+        _before: OffsetDateTime,
+        _at: OffsetDateTime,
+    ) -> Result<u64, CapitalError> {
+        Err(unavailable())
+    }
+}
+
+/// The same for every source: the store that would compare them is unavailable.
+impl Fingerprints for Unwired {
+    fn of(&self, _user: UserId, _source: DraftSource, _text: &[String]) -> Fingerprint {
+        Fingerprint::from_bytes([0; 32])
+    }
+}
+
+#[async_trait]
+impl ReadingLimits for Unwired {
+    async fn receipt(&self, _user: UserId) -> Result<(), CapitalError> {
         Err(unavailable())
     }
 }

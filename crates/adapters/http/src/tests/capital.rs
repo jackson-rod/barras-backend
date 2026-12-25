@@ -4,14 +4,16 @@
 //! status, each operation lists its codes, and a path's id is logged and counted under its
 //! template alone. The routes of investments and of their movements are in `investments` and
 //! `movements`, those of categories in `categories`, those of income and expenses in
-//! `transactions`, those of transfers in `transfers`, that of a month in `months`, and Home's is in `dashboard`, on the same fixture.
+//! `transactions`, those of transfers in `transfers`, those of drafts in `drafts`, that of a month in `months`, and Home's is in `dashboard`, on the same fixture.
 
 mod categories;
 mod dashboard;
+mod drafts;
 mod investments;
 mod months;
 mod movement_fields;
 mod movements;
+mod receipts;
 mod transactions;
 mod transfers;
 
@@ -34,8 +36,8 @@ use utoipa::openapi::path::HttpMethod;
 use super::support::{assert_error, fixture_metrics, send_logged_json};
 use crate::testing::{TestClient, TestRequest, TestResponse};
 use crate::{
-    CapitalUseCases, HttpApp, Metrics, TransactionUseCases, TransferUseCases, capital_routes,
-    metadata_problems,
+    CapitalUseCases, DraftUseCases, HttpApp, Metrics, TransactionUseCases, TransferUseCases,
+    capital_routes, metadata_problems,
 };
 
 /// The token of the fixture's person.
@@ -195,6 +197,13 @@ fn use_cases(fakes: &Fakes) -> CapitalUseCases {
             list: fakes.list_transfers(),
             record: fakes.record_transfer(),
             delete: fakes.delete_transfer(),
+        },
+        drafts: DraftUseCases {
+            read_receipt: fakes.read_receipt(),
+            list: fakes.list_drafts(),
+            get: fakes.get_draft(),
+            confirm: fakes.confirm_draft(),
+            discard: fakes.discard_draft(),
         },
         get_month: fakes.get_month(),
         get_dashboard: fakes.get_dashboard(),
@@ -1011,5 +1020,5 @@ fn a_route_that_changes_nothing_needs_the_permission_to_read_and_any_other_to_wr
             operations += 1;
         }
     }
-    assert_eq!(operations, 24);
+    assert_eq!(operations, 29);
 }
