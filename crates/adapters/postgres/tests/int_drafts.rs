@@ -21,12 +21,14 @@ use barras_capital::domain::draft::{
 };
 use barras_capital::domain::errors::CapitalError;
 use barras_capital::domain::fingerprint::Fingerprint;
+use barras_capital::domain::income_category::IncomeCategory;
 use barras_capital::domain::merchant::Merchant;
 use barras_capital::domain::transaction::{TransactionDetails, TransactionId};
 use barras_capital::domain::transaction_kind::TransactionKind;
 use barras_capital::ports::{AccountStore, DraftStore, TransactionRecorded, TransactionStore};
 use barras_capital::testing::transaction_attempt;
-use barras_kernel::{Currency, PageLimit, UserId};
+use barras_kernel::fixed_code::FixedCode as _;
+use barras_kernel::{Currency, ExpenseCategory, PageLimit, UserId};
 use rust_decimal::Decimal;
 use time::{Duration, OffsetDateTime};
 use tokio::task::JoinHandle;
@@ -78,6 +80,28 @@ fn reading(text: &str, parts: Option<ReadParts>) -> NewReading {
         fingerprint: Fingerprint::from_bytes(fingerprint),
         account: None,
         parts,
+    }
+}
+
+/// A code the CHECK of the table lacks would refuse every reading in that category.
+#[tokio::test]
+async fn a_draft_in_each_category_of_the_catalogs_is_kept_and_read_back() {
+    let stored = Stored::start().await;
+    let user = stored.ledger.user().await;
+    let income = IncomeCategory::ALL.iter().copied();
+    let expense = ExpenseCategory::ALL.iter().copied();
+    let every = income
+        .map(DefaultCategory::Income)
+        .chain(expense.map(DefaultCategory::Expense));
+
+    for category in every {
+        let kind = Some(ReadKind::Category(CategoryChoice::Default(category)));
+        let parts = ReadParts { kind, ..purchase() };
+        let text = format!("{:?} {}", category.kind(), category.code());
+        let kept = stored.keep(user, reading(&text, Some(parts))).await;
+
+        let found = stored.drafts.find(user, kept.id).await.unwrap();
+        assert_eq!(found.proposal.unwrap().parts.kind, kind, "{text}");
     }
 }
 

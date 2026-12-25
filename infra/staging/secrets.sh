@@ -111,4 +111,4 @@ API_ANDROID_APPS=$android_apps
 EOF
 mv "$etc/api.env.new" "$etc/api.env"
 
-echo "Staging's secrets are in $etc. Keep a copy of API_RETENTION_KEY, of $etc/api.env, in a password manager: it can never change."
+echo "Staging's secrets are in $etc. Keep a copy of API_RETENTION_KEY and of API_DRAFT_KEY, of $etc/api.env, in a password manager: they can never change."

@@ -55,7 +55,7 @@ sudo barras/infra/staging/secrets.sh
 
 Before you close that session, open a second one, to be sure that you still can.
 
-The secrets script asks for the email service's URL and sender, the app's ids at Apple and Google, and Expo's token. A value that does not exist yet takes a well-formed placeholder, as `.env.example` shows: the sign-in it belongs to then refuses everyone, and the email code still works. Keep a copy of `API_RETENTION_KEY` in your password manager: `sudo grep API_RETENTION_KEY /etc/barras/api.env`.
+The secrets script asks for the email service's URL and sender, the app's ids at Apple and Google, and Expo's token. A value that does not exist yet takes a well-formed placeholder, as `.env.example` shows: the sign-in it belongs to then refuses everyone, and the email code still works. Keep a copy of `API_RETENTION_KEY` and of `API_DRAFT_KEY` in your password manager: `sudo grep -E 'API_(RETENTION|DRAFT)_KEY' /etc/barras/api.env`.
 
 ### 5. GitHub
 

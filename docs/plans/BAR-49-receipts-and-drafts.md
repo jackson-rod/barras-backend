@@ -46,4 +46,8 @@ Tasks 1 and 2, as built:
 - **The use case that keeps a reading is wired and has no route** until task 4, and the fingerprints and `API_DRAFT_KEY` with it.
 - **The currency of a draft is checked by its shape alone,** not against `barras.currencies`: a receipt may be in one no account may have.
 - **A seed** gives the demo user two drafts, since no route makes one yet.
-- **The job runs at 04:00 in Bogotá,** after those that prune.
+- **The job runs at 04:00 in Bogotá,** after those that prune. A restart of the machine at that hour only delays it: the runner runs a missed daily slot at its next start.
+- **A date the table cannot hold,** before 1900 or past 9999, is kept as one that could not be told. One in the future is kept as read, and a confirmation refuses it.
+- **The possible duplicate may be of either kind,** an income for an expense, since R6 names the amount, the currency, the days and the account alone.
+- **A confirmation judges the date before it looks for the draft,** as every use case judges what it can before the store.
+- **A person purged while their receipt is read** gets `CAPITAL_UNAVAILABLE` from the reading, whose row has no person left to belong to.

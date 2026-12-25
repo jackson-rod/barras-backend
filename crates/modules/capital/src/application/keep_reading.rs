@@ -9,6 +9,7 @@ use crate::domain::account::AccountId;
 use crate::domain::claim::Made;
 use crate::domain::draft::{Draft, DraftId, DraftSource, NewReading, ReadParts};
 use crate::domain::errors::CapitalError;
+use crate::domain::movement_date::is_storable;
 use crate::ports::{DraftStore, Fingerprints};
 
 /// A source and what was read of it. No `Debug`: `text` may say anything of a person.
@@ -40,7 +41,10 @@ impl KeepReading {
             source: input.source,
             fingerprint: self.fingerprints.of(input.user, input.source, &input.text),
             account: input.account,
-            parts: input.parts,
+            parts: input.parts.map(|parts| ReadParts {
+                occurred_at: parts.occurred_at.filter(|at| is_storable(*at)),
+                ..parts
+            }),
         };
         self.drafts
             .keep(input.user, reading, self.clock.now())
@@ -52,6 +56,7 @@ impl KeepReading {
 mod tests {
     use barras_kernel::Currency;
     use time::Duration;
+    use time::macros::datetime;
 
     use super::*;
 
@@ -106,6 +111,29 @@ mod tests {
         assert_eq!(drafts_of(&fakes, user).await, [kept]);
         assert_eq!(accounts_of(&fakes, user).await, [account]);
         assert_eq!(transactions_of(&fakes, user).await, []);
+    }
+
+    /// The table refuses such a date, and a refused row would reach Postgres's log whole.
+    #[tokio::test]
+    async fn a_date_no_transaction_may_have_is_one_that_could_not_be_told() {
+        let fakes = Fakes::default();
+        let user = UserId::generate();
+        for (text, occurred_at, is_kept) in [
+            ("before", datetime!(1899-12-31 23:59:59 -5), false),
+            ("first", datetime!(1900-01-01 00:00 -5), true),
+            ("last", datetime!(9999-12-31 23:59:59 UTC), true),
+            ("after", datetime!(9999-12-31 19:00 -5), false),
+        ] {
+            let draft = read(
+                &fakes,
+                receipt(user, text, Some(purchase(1_250, occurred_at))),
+            )
+            .await;
+
+            let parts = draft.proposal.unwrap().parts;
+            assert_eq!(parts.occurred_at, is_kept.then_some(occurred_at), "{text}");
+            assert!(parts.amount.is_some(), "{text}");
+        }
     }
 
     #[tokio::test]
