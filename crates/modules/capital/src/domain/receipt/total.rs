@@ -5,6 +5,7 @@ use rust_decimal::Decimal;
 use super::currency;
 use super::money::{Part, parts_of};
 use super::rows::Row;
+use super::token::Token;
 use crate::domain::amount::Amount;
 
 /// Labels of a total, without their spaces.
@@ -76,6 +77,17 @@ const SUGGESTED: [&str; 3] = ["SUGERIDA", "VOLUNTARIA", "SUGERIDO"];
 
 const TIPS: [&str; 2] = ["PROPINA", "TIP"];
 
+/// Words of a row that says how the receipt was paid.
+const PAID_WITH: [&str; 7] = [
+    "TARJETA",
+    "VISA",
+    "MASTERCARD",
+    "DEBITO",
+    "CREDITO",
+    "EFECTIVO",
+    "PAGO",
+];
+
 /// Words that say nothing in a label.
 const FILLERS: [&str; 9] = ["DE", "DEL", "LA", "EL", "SU", "ES", "M", "CTE", "MCTE"];
 
@@ -117,11 +129,13 @@ struct Segment<'a> {
     figures: Vec<Option<Decimal>>,
 }
 
-/// The one amount the firmest label says. None when there is no label, when two amounts are said as
-/// firmly, or when a tip leaves it in doubt.
+/// The one amount the firmest label says, or the starred one when there is no label. None when two
+/// amounts are said as firmly, or when a tip leaves it in doubt.
 pub(super) fn total_of(rows: &[Row]) -> Option<Amount> {
     let said = totals_said(rows);
-    let firmest = said.iter().map(|(label, _)| *label).max()?;
+    let Some(firmest) = said.iter().map(|(label, _)| *label).max() else {
+        return Amount::new(starred(rows)?).ok();
+    };
     let same = said
         .iter()
         .filter(|(label, _)| *label == firmest || *label == Label::Suggested);
@@ -133,6 +147,24 @@ pub(super) fn total_of(rows: &[Row]) -> Option<Amount> {
         return None;
     }
     Amount::new(total).ok()
+}
+
+/// The one amount printed alone between stars, `**** $ 45.900 ****`, as some shops print the total
+/// with no label. Stars alone say too little: a row of how it was paid has to say the same amount.
+fn starred(rows: &[Row]) -> Option<Decimal> {
+    let is_starred = |row: &&Row| {
+        let symbols: Vec<char> = row.tokens.iter().filter_map(Token::symbol).collect();
+        symbols.starts_with(&['*', '*']) && symbols.contains(&'$') && !row.is_doubtful
+    };
+    let total = agreed(rows.iter().filter(is_starred).filter_map(|row| {
+        let is_silent = row.words().all(|word| currency::named(word).is_some());
+        is_silent.then(|| amount_alone(row))
+    }))?;
+    let is_paid = rows.iter().any(|row| {
+        let says_it = |part: &Part<'_>| *part == Part::Figure(Some(total));
+        row.has_any(&PAID_WITH) && parts_of(&row.tokens).iter().any(says_it)
+    });
+    is_paid.then_some(total)
 }
 
 /// Every label of a total with the amount it says, `None` when it cannot be read or may be
@@ -357,6 +389,30 @@ mod tests {
         // The row has figures, though it says no amount.
         assert_eq!(read(&["TOTAL 45.9O0", "12.000"]), None);
         assert_eq!(read(&["TOTAL"]), None);
+    }
+
+    #[test]
+    fn an_amount_alone_between_stars_is_the_total_when_the_payment_says_it_too() {
+        let starred = "**** $84.700 ****";
+        assert_total(&[starred, "TARJETA 84.700"], "84700.00");
+        assert_total(&[starred, starred, "EFECTIVO $ 84.700"], "84700.00");
+        assert_eq!(read(&[starred]), None);
+        assert_eq!(read(&[starred, "EFECTIVO 200.000"]), None);
+        assert_eq!(read(&[starred, "BILLETERA 84.700"]), None);
+        assert_eq!(read(&["$84.700", "TARJETA 84.700"]), None);
+        assert_eq!(read(&["**** 8470", "TARJETA 8470"]), None);
+        assert_eq!(read(&["** AHORRO $5.000 **", "TARJETA 5.000"]), None);
+        assert_eq!(read(&[starred, "** $5.000 **", "TARJETA 84.700"]), None);
+        // A label says more than stars.
+        assert_total(&[starred, "TARJETA 84.700", "TOTAL 90.000"], "90000.00");
+    }
+
+    #[test]
+    fn a_doubtful_starred_row_says_nothing() {
+        let mut rows = ["** $5.000 **", "TARJETA 5.000"].map(|row| Row::new(row.to_owned()));
+        assert!(total_of(&rows).is_some());
+        rows[0].is_doubtful = true;
+        assert!(total_of(&rows).is_none());
     }
 
     #[test]

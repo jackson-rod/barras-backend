@@ -20,28 +20,34 @@ pub(super) fn named(word: &str) -> Option<Currency> {
     Currency::new(code).ok()
 }
 
-/// The one currency the receipt names. Two of them say nothing, and neither does a `$` alone.
+/// The one currency the receipt names. Two of them say nothing, and neither does a `$` alone. A `€`
+/// is what a phone may read in a `%`: it says euros only on a receipt with no `$`, and nothing on a
+/// Colombian one.
 pub(super) fn currency_of(rows: &[Row]) -> Option<Currency> {
     let mut found = rows.iter().flat_map(|row| {
         let words = row.words().filter_map(named);
-        words.chain(signs(&row.tokens))
+        words.chain(dollars(&row.tokens))
     });
     if let Some(first) = found.next() {
         return found.all(|other| other == first).then_some(first);
     }
+    let has_sign = |sign| {
+        let mut tokens = rows.iter().flat_map(|row| &row.tokens);
+        tokens.any(|token| token.symbol() == Some(sign))
+    };
     let is_colombian = rows.iter().any(|row| row.has_any(&COLOMBIAN));
-    is_colombian.then_some(Currency::COP)
+    match (is_colombian, has_sign('€') && !has_sign('$')) {
+        (true, false) => Some(Currency::COP),
+        (false, true) => Some(Currency::EUR),
+        _ => None,
+    }
 }
 
-/// The currencies of the signs `€`, `US$` and `U$S`.
-fn signs(tokens: &[Token]) -> impl Iterator<Item = Currency> {
-    let nexts = tokens.iter().skip(1).map(Some).chain([None]);
+/// The dollars of the signs `US$` and `U$S`.
+fn dollars(tokens: &[Token]) -> impl Iterator<Item = Currency> {
+    let nexts = tokens.iter().skip(1);
     tokens.iter().zip(nexts).filter_map(|(token, next)| {
-        if token.symbol() == Some('€') {
-            return Some(Currency::EUR);
-        }
-        let is_dollar =
-            matches!(token.word(), Some("US" | "U")) && next.and_then(Token::symbol) == Some('$');
+        let is_dollar = matches!(token.word(), Some("US" | "U")) && next.symbol() == Some('$');
         is_dollar.then_some(Currency::USD)
     })
 }
@@ -80,6 +86,15 @@ mod tests {
         assert_eq!(read(&["NIT 900", "USD 5.00"]), Some(Currency::USD));
         assert_eq!(read(&["USD 5.00", "COP 20.000"]), None);
         assert_eq!(read(&["US$ 5.00", "USD 5.00"]), Some(Currency::USD));
+    }
+
+    #[test]
+    fn a_euro_sign_is_doubted_beside_a_peso_sign_or_a_colombian_mark() {
+        let misread = ["NIT 900", "20€ DESCUENTO", "TOTAL $ 5.000"];
+        assert_eq!(read(&misread), Some(Currency::COP));
+        assert_eq!(read(&["20€ DESCUENTO", "TOTAL $ 5.000"]), None);
+        assert_eq!(read(&["NIT 900", "TOTAL 5,00 €"]), None);
+        assert_eq!(read(&["NIT 900", "TOTAL 5,00 EUR €"]), Some(Currency::EUR));
     }
 
     #[test]

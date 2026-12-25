@@ -57,7 +57,7 @@ Task 4, as built:
 - **An amount that may belong to two rows leaves the total empty,** and the amount under a label alone is taken only when it says nothing else and stands clear of the rows around it.
 - **Letters glued to an amount still leave it empty:** the recognizer puts them in the place of a digit too. An amount to pay that cannot be read leaves the total empty, whatever a plain total says.
 - **Spaces around the separators of a date** are taken when its year has four digits.
-- **The rules were first written on invented receipts,** before the test on real ones (task 3), which still has to run before the pull request. What it finds changes the rules, and its shapes join their tests as invented receipts.
+- **The rules were first written on invented receipts,** before the test on real ones (task 3), which ran on two, not the ten or more first meant: the owner chose to go on with two. The first pass read the shop and the date of both and the total and the currency of one; two rules came of it, the starred total and the doubted `€`, and both now read whole. Two receipts say little of how often the rules are right: more of them, and what people correct in their drafts, will.
 - **`ReadReceipt` is a use case over `KeepReading`,** which stays apart for the statements and the wallet.
 - **`DRAFT_LIMIT_REACHED` and `RATE_LIMITED`** join the codes the spec listed for the route.
 - **A body that breaks a rule is refused before it is counted,** as in the sign-in routes.
