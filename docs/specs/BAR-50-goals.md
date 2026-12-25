@@ -34,14 +34,14 @@ Out of scope:
 
 - Its name, 1 to 60 characters; its target, over 0; its currency, one of those an account may have, which never changes; and its date, a day after today in the person's time zone, or none.
 - The name, the target and the date can be edited. A date that has gone by may stay as it is: only a new one must be after today. Two goals may have one name.
-- A person has at most 50 active goals and makes at most 200, the achieved and the closed included: `GOAL_LIMIT_REACHED` (**Call**). No plan limits them: design §5 gives goals to both.
+- A person has at most 50 active goals, and 1,000 in all, the achieved and the closed included: `GOAL_LIMIT_REACHED` (**Call**). An edit or an undone contribution that would make one active again past the 50 is refused with it too. No plan limits them: design §5 gives goals to both.
 
 ### 3.3 Contributions
 
 - A contribution **adds** money to a goal or **takes it back**: a kind, `add` or `take_back`; an amount over 0; where the money is; and when. Its date follows the rule of a transaction's: not in the future, nor before 1900.
 - **Where the money is held** is one of the person's accounts or investments, active when it is recorded: the wireframe shows savings in a CDT and in Bitcoin (§9 Q1). A credit card is refused, since what it holds is a debt: `GOAL_PLACE_NOT_ALLOWED`.
 - **Its amount is in the goal's currency.** When the place has another, the person also writes what it is there, as in a transfer between two currencies, and only then: `CONVERTED_AMOUNT_NOT_VALID`. Barras does not guess a rate.
-- What a goal has in a place never goes below 0, in the goal's currency or in the place's. A `take_back`, a move or the deletion of an `add` that would do so is refused: `GOAL_MONEY_NOT_THERE`.
+- What a goal has in a place never goes below 0, in the goal's currency or in the place's. A `take_back`, a move or the deletion of an `add` that would do so is refused: `GOAL_MONEY_NOT_THERE`. Taking back all that is left in the goal's currency takes all that is left in the place's, whatever amount was written, so nothing is left behind by a rate that changed.
 - Moving a goal's money to another place, the wireframe's «Mover dinero», is a `take_back` and an `add` in one step, `POST /goals/{id}/moves`. It never changes what is saved. Deleting either of the two deletes both.
 - A contribution is not edited: it is deleted, and made again.
 - «Ya tengo ahorrado», on the form of a new goal, is a first contribution, which the app sends right after the goal.
@@ -67,11 +67,11 @@ active ---- saved reaches the target, or the person says so ----> achieved
     ----------------------- the person closes it --------------------+--> closed
 ```
 
-- **Achieved.** The contribution that reaches the target marks it, in the same step, with the date of that contribution. The person may also mark it by hand short of the target, as the wireframe shows (§9 Q2).
+- **Achieved.** The contribution that reaches the target marks it, in the same step. The person may also mark it by hand short of the target, as the wireframe shows (§9 Q2). `achievedAt` is always the server's time of the step that achieved it, never the date written on a contribution, which may be before the goal was made. How long it took runs from the goal's creation to it.
 - An achieved goal takes no other `add`, and gives money back, since that is what it was saved for: it stays achieved.
 - Two things decide its state again, by what is saved then: an edit that changes the target, so one lowered to what is saved achieves the goal and one raised above it makes it active; and the deletion of an `add`, unless the person marked the goal by hand.
-- **Closed.** The person stops following it. Its money is no longer set aside, and nothing else changes. It takes no edit and no contribution, and is not opened again: `GOAL_CLOSED`. It leaves both lists.
-- `GET /goals?state=active` or `achieved`. An achieved goal says when, and how long it took.
+- **Closed.** The person stops following it. Its money is no longer set aside, and nothing else changes. It takes no edit and no contribution, and is not opened again: `GOAL_CLOSED`. It leaves the active and the achieved lists, and the person can still read it among the closed (§9 Q6).
+- `GET /goals?state=active`, `achieved` or `closed`, newest first, in pages of 50, so all the active ones come in one. An achieved goal says when, and how long it took.
 
 ### 3.6 The summary
 
@@ -82,11 +82,12 @@ active ---- saved reaches the target, or the person says so ----> achieved
 Goals, contributions and moves take the `id` that the app makes, by the rules of ADR-0056 and BAR-43 spec §3.16: 201 first, 200 to a repeat, `RECORD_ID_TAKEN`, `RECORD_DELETED`. A move carries the ids of its two contributions.
 
 - `barras.record_claims` gains the kinds `goal` and `contribution`. The pure decision is capital's today. A module depends on no other, so BAR-51 moves it to the kernel, as BAR-45 moved `Figure`, and capital uses it from there.
-- The limit of 100,000 records deleted in 91 days counts these too, under `CONTRIBUTION_LIMIT_REACHED`. A goal is never deleted, only closed.
+- The limit of 100,000 records deleted in 91 days counts these too, under `CONTRIBUTION_LIMIT_REACHED`. It is one limit on purpose: it bounds the rows the deletion of an account must clear, over 1,000 deletions a day, which no person reaches by hand. A goal is never deleted, only closed.
 
 ### 3.8 Between the modules
 
 - The `goals` module reads no table of capital's. A port, `Places`, asks for the person's accounts and investments with their currency, their kind, what they hold and whether they are archived. The composition root bridges it to capital, as budgets' `Spending` is. The rates come through a port too.
+- An account and an investment are archived, never deleted, so a contribution never loses its place.
 - **Archiving or emptying an account is never refused by a goal** (**Call**). The goal keeps saying that the money was there, not covered, until the person moves it or takes it back.
 - Each write holds the person first, then the claim, then the goal's row, the order of capital's writes, so that it and the purge never wait for each other.
 - No user event is sent: each write answers the goal as it now is, which is enough for the phone that made it (**Call**). Another phone sees it on its next read.
@@ -97,16 +98,16 @@ Every route is signed in, under two new permissions, `goals:read` and `goals:wri
 
 | Route | Access | Answer | Its own codes |
 | --- | --- | --- | --- |
-| `GET /api/v1/goals` | `goals:read` | `Goals`: the summary, and the goals of a state | |
+| `GET /api/v1/goals` | `goals:read` | `Goals`: the summary, and a page of the goals of a state | |
 | `POST /api/v1/goals` | `goals:write` | `Goal`, 201 or 200 | `GOAL_DATE_NOT_VALID`, `GOAL_LIMIT_REACHED`, `RECORD_ID_TAKEN` |
 | `GET /api/v1/goals/{id}` | `goals:read` | `Goal` | `GOAL_NOT_FOUND` |
-| `PUT /api/v1/goals/{id}` | `goals:write` | `Goal` | `GOAL_NOT_FOUND`, `GOAL_CLOSED`, `GOAL_DATE_NOT_VALID` |
+| `PUT /api/v1/goals/{id}` | `goals:write` | `Goal` | `GOAL_NOT_FOUND`, `GOAL_CLOSED`, `GOAL_DATE_NOT_VALID`, `GOAL_LIMIT_REACHED` |
 | `POST /api/v1/goals/{id}/achieve` | `goals:write` | `Goal` | `GOAL_NOT_FOUND`, `GOAL_CLOSED` |
 | `POST /api/v1/goals/{id}/close` | `goals:write` | `NoData` | `GOAL_NOT_FOUND` |
 | `GET /api/v1/goals/{id}/contributions` | `goals:read` | `Page<Contribution>`, newest first | `GOAL_NOT_FOUND` |
 | `POST /api/v1/goals/{id}/contributions` | `goals:write` | `Goal`, 201 or 200 | `GOAL_NOT_FOUND`, `GOAL_CLOSED`, `GOAL_ACHIEVED`, `GOAL_PLACE_NOT_FOUND`, `GOAL_PLACE_NOT_ALLOWED`, `GOAL_MONEY_NOT_THERE`, `CONVERTED_AMOUNT_NOT_VALID`, `CONTRIBUTION_DATE_NOT_VALID`, `CONTRIBUTION_LIMIT_REACHED`, `RECORD_ID_TAKEN`, `RECORD_DELETED` |
 | `POST /api/v1/goals/{id}/moves` | `goals:write` | `Goal`, 201 or 200 | those of a contribution, but `GOAL_ACHIEVED` |
-| `DELETE /api/v1/goals/{id}/contributions/{id}` | `goals:write` | `Goal` | `GOAL_NOT_FOUND`, `GOAL_CLOSED`, `CONTRIBUTION_NOT_FOUND`, `GOAL_MONEY_NOT_THERE` |
+| `DELETE /api/v1/goals/{id}/contributions/{contributionId}` | `goals:write` | `Goal` | `GOAL_NOT_FOUND`, `GOAL_CLOSED`, `CONTRIBUTION_NOT_FOUND`, `GOAL_MONEY_NOT_THERE`, `GOAL_LIMIT_REACHED` |
 
 - Achieving an achieved goal and closing a closed one answer as the first time did.
 - An id of another person's answers the same 404 as one that does not exist, in the path and in the body.
@@ -140,7 +141,7 @@ Besides the definition of done:
 - **Sent again:** each write repeated, one after the other and at once.
 - **Privacy:** another person's goal, account and investment, by the path and by the body.
 - **e2e:** a whole life: create, set aside from two places, move, reach the target, take the money back, close.
-- **Speed:** the list for a person with 200 goals and 10,000 contributions, within the budget of a read.
+- **Speed:** the list for a person with 1,000 goals and 10,000 contributions, within the budget of a read.
 
 ## 7. Done when
 
@@ -149,17 +150,20 @@ Besides the definition of done:
 
 ## 8. Decisions to record
 
-- **ADR-0058, with BAR-51:** money for a goal is set aside, never moved.
-- **Glossary:** goal and contribution, corrected; set aside; covered.
+- **ADR-0058, with BAR-51:** money for a goal is set aside, never moved; and goals and contributions join the records that ADR-0056 covers, which it extends and does not supersede.
+- All that follows goes in BAR-51 too. **Glossary:** goal and contribution, corrected; set aside; covered.
 - **Schema and design:** the tables of §3.10, and the row of goals in the design's schema.
 
 ## 9. Questions for the owner
 
-1. **Where may a goal's money be?** Recommended: in accounts and in investments, as the wireframe shows. The card says accounts only.
-2. **When is a goal achieved?** Recommended: by itself when it reaches the target, and also by hand before that.
-3. **Pause a goal?** Recommended: not now. The wireframe has the option, but nothing would change while no reminder exists.
-4. **What if the account holds less than what was set aside?** Recommended: warn, and refuse nothing. The other way is to refuse setting aside more than the account has free, which an expense would undo the next day anyway.
-5. **Does the app say how much to set aside each month?** Recommended: yes, as the wireframe shows: a division of the person's own figures, and no advice on where to put the money.
+Each states the answer this spec is written on. Merging it accepts them; a different answer changes the spec first.
+
+1. **Where may a goal's money be?** In accounts and in investments, as the wireframe shows. The card says accounts only.
+2. **When is a goal achieved?** By itself when it reaches the target, and also by hand before that.
+3. **Pause a goal?** Not now. The wireframe has the option, but nothing would change while no reminder exists.
+4. **What if the account holds less than what was set aside?** Barras warns, and refuses nothing. The other way, refusing to set aside more than the account has free, would be undone by the next day's expense.
+5. **Does the app say how much to set aside each month?** Yes, as the wireframe shows: a division of the person's own figures, and no advice on where to put the money.
+6. **What happens to a closed goal?** It is kept, and the person can read it, but not open it again. The other way is to delete it with its contributions.
 
 ## 10. Risks
 
