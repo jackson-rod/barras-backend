@@ -34,3 +34,16 @@ The text of a receipt becomes a draft with its merchant, date and total. The per
 - Another person's draft answers as one that does not exist.
 - A merchant and a line of a receipt appear in no log, `Debug`, error or panic.
 - The total among a subtotal, a tax, the cash and the change; a date in each order; thousands with points and with commas; no total at all.
+
+## Where the build departs
+
+Tasks 1 and 2, as built:
+
+- **`possibleDuplicate` is the transaction itself,** not its id: no route reads one transaction by its id, and the app has to show it.
+- **What counts as open (R5).** The 100 are the `ready` drafts, those the list shows. An `unreadable` one holds nothing: it counts among the 100,000 rows, and the job leaves it. The person may still read, confirm or discard it by its id.
+- **A source read again meets neither bound,** a discarded one included, so a person may pass the 100 by reading again what they discarded. R5 asks it, and the 100,000 rows still bound them.
+- **The deletion of a transaction locks its accounts before the draft it came from,** the reverse of a confirmation, since the draft's key turns null inside that `DELETE`. It is no cycle: that draft is confirmed, and no step locks an account while it holds one. `int_drafts` makes the two meet.
+- **The use case that keeps a reading is wired and has no route** until task 4, and the fingerprints and `API_DRAFT_KEY` with it.
+- **The currency of a draft is checked by its shape alone,** not against `barras.currencies`: a receipt may be in one no account may have.
+- **A seed** gives the demo user two drafts, since no route makes one yet.
+- **The job runs at 04:00 in Bogotá,** after those that prune.

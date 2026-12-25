@@ -192,6 +192,7 @@ Edit its file with `sudoedit`, in `/etc/barras`, then deploy by hand the commit 
 | `API_ACCESS_TOKEN_KEYS` | Add a second key, `staging-2:<key>`, and deploy; move it first, and deploy; 15 minutes later, remove the old one, and deploy. A key: `openssl genpkey -algorithm ed25519 -outform DER \| base64 -w0` |
 | `API_HMAC_KEY` | Edit it: the email codes on their way stop working |
 | `API_RETENTION_KEY` | **Never**: a new key makes every digest kept useless |
+| `API_DRAFT_KEY` | **Never**: a new key lets every receipt read before in again. A machine set up before it existed adds it once, `openssl rand -base64 32`, before the deploy that brings it |
 | The password of a role of Postgres | The same new value, of letters and digits, in `roles.env` and in the URL of `api.env`, `ingest.env` or `migrate.env`; the deploy sets it |
 | A password of Valkey | The new value in the URL of `api.env` or `ingest.env`, and its SHA-256, in that user's line, in `valkey/users.acl`; then `sudo docker restart barras-staging-valkey-1`, and deploy |
 | GitHub's deploy key | Step 3 again, then `setup.sh` with the new public half, then the secret `DEPLOY_SSH_KEY` |
