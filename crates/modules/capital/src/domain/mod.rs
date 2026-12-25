@@ -37,6 +37,7 @@ pub mod name;
 pub mod note;
 pub mod periods;
 pub mod quantity;
+pub mod receipt;
 pub mod record_key;
 pub mod transaction;
 pub mod transaction_kind;
