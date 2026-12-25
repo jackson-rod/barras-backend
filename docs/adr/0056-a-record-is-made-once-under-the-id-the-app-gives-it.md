@@ -1,6 +1,6 @@
 # ADR-0056: A record is made once, under the id the app gives it
 
-Status: Proposed
+Status: Accepted
 Date: 2026-12-24
 
 ## Context

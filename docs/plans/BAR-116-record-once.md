@@ -1,6 +1,6 @@
 # BAR-116 plan: the same money is never recorded twice
 
-Ticket: BAR-116 (C-14), <https://trello.com/c/pnZ0PILm>. It carries out §3.16 of the [stage 6 spec](../specs/BAR-43-capital.md), which it adds, and [ADR-0056](../adr/0056-a-record-is-made-once-under-the-id-the-app-gives-it.md). Both wait for the owner's yes before any code.
+Ticket: BAR-116 (C-14), <https://trello.com/c/pnZ0PILm>. It carries out §3.16 of the [stage 6 spec](../specs/BAR-43-capital.md), which it adds, and [ADR-0056](../adr/0056-a-record-is-made-once-under-the-id-the-app-gives-it.md). The owner approved both on 2026-12-24, with accounts and investments included.
 
 ## Goal
 
