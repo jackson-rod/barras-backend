@@ -410,6 +410,7 @@ fn every_command_refuses_a_database_address_in_the_environment_before_any_connec
                 ("APP_ENV", "local"),
                 ("API_DATABASE_URL", &url),
                 ("API_RETENTION_KEY", &keys.retention_key),
+                ("API_DRAFT_KEY", &keys.draft_key),
                 ("PGHOSTADDR", "127.0.0.1"),
             ],
         );

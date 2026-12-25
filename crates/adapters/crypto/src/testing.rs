@@ -42,6 +42,8 @@ pub struct TestKeys {
     pub hmac_key: String,
     /// 32 random bytes, in standard base64, drawn apart from `hmac_key`.
     pub retention_key: String,
+    /// 32 random bytes, in standard base64, drawn apart from the other two.
+    pub draft_key: String,
     signing_der: Vec<u8>,
 }
 
@@ -53,6 +55,7 @@ impl TestKeys {
             access_token_keys: format!("test:{}", STANDARD.encode(&signing_der)),
             hmac_key: STANDARD.encode(random_bytes::<32>()),
             retention_key: STANDARD.encode(random_bytes::<32>()),
+            draft_key: STANDARD.encode(random_bytes::<32>()),
             signing_der,
         }
     }

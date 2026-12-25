@@ -104,6 +104,7 @@ fn with_database(database: &str) -> BinaryCommand {
         .env("API_ACCESS_TOKEN_KEYS", keys.access_token_keys)
         .env("API_HMAC_KEY", keys.hmac_key)
         .env("API_RETENTION_KEY", keys.retention_key)
+        .env("API_DRAFT_KEY", keys.draft_key)
         .env(
             "API_SMTP_URL",
             format!("smtp://127.0.0.1:{}", closed_port()),
@@ -189,6 +190,7 @@ fn outside_local_the_env_example_keys_stop_the_binary_each_named() {
         .env("API_ACCESS_TOKEN_KEYS", example("API_ACCESS_TOKEN_KEYS"))
         .env("API_HMAC_KEY", example("API_HMAC_KEY"))
         .env("API_RETENTION_KEY", example("API_RETENTION_KEY"))
+        .env("API_DRAFT_KEY", example("API_DRAFT_KEY"))
         .run_within(PATIENCE);
 
     assert_eq!(output.status.code(), Some(1), "{}", describe(&output));
@@ -199,12 +201,21 @@ fn outside_local_the_env_example_keys_stop_the_binary_each_named() {
         .collect();
     assert_eq!(
         named,
-        ["API_ACCESS_TOKEN_KEYS", "API_HMAC_KEY", "API_RETENTION_KEY"],
+        [
+            "API_ACCESS_TOKEN_KEYS",
+            "API_HMAC_KEY",
+            "API_RETENTION_KEY",
+            "API_DRAFT_KEY"
+        ],
         "{stderr}"
     );
     assert!(!stderr.contains(&example("API_HMAC_KEY")[..12]), "{stderr}");
     assert!(
         !stderr.contains(&example("API_RETENTION_KEY")[..12]),
+        "{stderr}"
+    );
+    assert!(
+        !stderr.contains(&example("API_DRAFT_KEY")[..12]),
         "{stderr}"
     );
     assert_eq!(text(&output.stdout), "");

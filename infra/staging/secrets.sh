@@ -53,6 +53,7 @@ ingest_valkey="$(password)"
 token_key="$(openssl genpkey -algorithm ed25519 -outform DER | openssl base64 -A)"
 hmac_key="$(openssl rand -base64 32)"
 retention_key="$(openssl rand -base64 32)"
+draft_key="$(openssl rand -base64 32)"
 api_database="postgres://barras_api:$api@postgres:5432/barras"
 
 cat >"$etc/roles.env" <<EOF
@@ -100,6 +101,7 @@ API_VALKEY_URL=redis://barras:$valkey@valkey:6379
 API_ACCESS_TOKEN_KEYS=staging-1:$token_key
 API_HMAC_KEY=$hmac_key
 API_RETENTION_KEY=$retention_key
+API_DRAFT_KEY=$draft_key
 API_SMTP_URL=$smtp_url
 API_EMAIL_FROM=$email_from
 API_APPLE_AUDIENCES=$apple_audiences

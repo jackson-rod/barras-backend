@@ -77,6 +77,7 @@ fn serve(database: &str, valkey: &str, roots: &Path) -> Serving {
         .env("API_ACCESS_TOKEN_KEYS", keys.access_token_keys)
         .env("API_HMAC_KEY", keys.hmac_key)
         .env("API_RETENTION_KEY", keys.retention_key)
+        .env("API_DRAFT_KEY", keys.draft_key)
         .env(
             "API_SMTP_URL",
             format!("smtp://127.0.0.1:{}", closed_port()),

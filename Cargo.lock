@@ -356,6 +356,7 @@ dependencies = [
 name = "barras-adapter-crypto"
 version = "0.1.0"
 dependencies = [
+ "barras-capital",
  "barras-identity",
  "barras-kernel",
  "base64 0.22.1",
