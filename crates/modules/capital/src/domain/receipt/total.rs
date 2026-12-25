@@ -138,9 +138,7 @@ pub(super) fn total_of(rows: &[Row]) -> Option<Amount> {
 /// Every label of a total with the amount it says.
 fn totals_said(rows: &[Row]) -> Vec<(Label, Decimal)> {
     let mut said = Vec::new();
-    let mut belows = rows.iter().skip(1);
-    for row in rows {
-        let below = belows.next();
+    for (at, row) in rows.iter().enumerate() {
         let parts = parts_of(&row.tokens);
         let has_figures = parts.iter().any(|part| matches!(part, Part::Figure(_)));
         for segment in segments_of(&parts) {
@@ -150,7 +148,7 @@ fn totals_said(rows: &[Row]) -> Vec<(Label, Decimal)> {
             let amount = if has_figures {
                 agreed(segment.figures.into_iter())
             } else {
-                below.and_then(amount_alone)
+                amount_below(rows, at)
             };
             said.extend(amount.map(|amount| (label, amount)));
         }
@@ -183,6 +181,16 @@ fn segments_of<'a>(parts: &[Part<'a>]) -> Vec<Segment<'a>> {
 fn agreed(mut figures: impl Iterator<Item = Option<Decimal>>) -> Option<Decimal> {
     let first = figures.next()??;
     figures.all(|figure| figure == Some(first)).then_some(first)
+}
+
+/// The amount of the row under the label at `at`, when it says nothing else. None when the row over the
+/// label is an amount alone too: it may be the label's, and the one below the next label's.
+fn amount_below(rows: &[Row], at: usize) -> Option<Decimal> {
+    let above = at.checked_sub(1).and_then(|above| rows.get(above));
+    if above.and_then(amount_alone).is_some() {
+        return None;
+    }
+    amount_alone(rows.get(at + 1)?)
 }
 
 /// The amount of a row that says nothing else.
@@ -334,6 +342,15 @@ mod tests {
         // The row has figures, though it says no amount.
         assert_eq!(read(&["TOTAL 45.9O0", "12.000"]), None);
         assert_eq!(read(&["TOTAL"]), None);
+    }
+
+    #[test]
+    fn a_label_between_two_amounts_alone_says_neither() {
+        // On a tilted photo the amounts climb a row over their labels, and the cash is the one below.
+        let climbed = [
+            "42.000", "SUBTOTAL", "49.980", "TOTAL", "50.000", "EFECTIVO",
+        ];
+        assert_eq!(read(&climbed), None);
     }
 
     #[test]
