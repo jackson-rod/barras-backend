@@ -124,7 +124,7 @@ Out of scope:
 
 - A draft is a transaction that Barras read and the person has not confirmed. It counts nowhere: no balance, month or budget. One table, `barras.transaction_drafts`, serves the three sources: `receipt`, `statement`, `wallet`.
 - Its state is `ready` or `unreadable`. A ready one holds what was read, each part `null` when it was not: kind, amount, currency, date, merchant and a proposed category. It also holds the account, when the person picked it before: always for a statement, and for a receipt when the app sends it.
-- **Confirming** sends the whole transaction as the person left it. It records the transaction and closes the draft in one step, so confirming twice records once; the second answers 404 `DRAFT_NOT_FOUND`. Discarding closes it and records nothing.
+- **Confirming** sends the whole transaction as the person left it. It records the transaction and closes the draft in one step, so confirming twice records once. The confirmation carries the transaction's `id` (§3.16): sent again, it answers 200 with what it recorded, and one under another id answers 404 `DRAFT_NOT_FOUND`. Discarding closes it and records nothing.
 - **Duplicates.** Each draft carries a fingerprint of what it came from, unique per person, and it outlives the draft: the same payment or statement line sent twice makes one draft. A statement line's counts which one it is among the equal lines of its day, so two equal purchases stay two. Each ready draft also names a transaction already recorded in its account, or in any account in the draft's currency when it has none, with the same amount and within 3 days, as `possibleDuplicate`, so the person decides (**Call**).
 - What a draft read is erased when it is confirmed or discarded, or after 30 days by a daily job of `barras-ingest`. Its fingerprint stays, and goes with the person's account. It is an HMAC of the person's id, the source and what identifies it, under `API_DRAFT_KEY` (§5), not a plain digest, since an amount, a day and a shop can be guessed.
 - The merchant's name is personal data, as the name of an own category is: never logged, and their `Debug` shows `******`.
@@ -225,7 +225,7 @@ A phone that loses its signal sends the same request again. The money is recorde
 - An id is good for 90 days, which is how long the app may keep a record made without signal.
 - A person who deleted 100,000 records within 91 days, of any kind, makes no other transaction, transfer or movement until those expire: a first try answers 409 with its kind's limit code, `TRANSACTION_LIMIT_REACHED`, `TRANSFER_LIMIT_REACHED` or `MOVEMENT_LIMIT_REACHED`. A repeat still answers, and a deletion is never refused. The deleted ones never add to the live ones: a person with 100,000 transactions who deletes one may record another.
 - Movements dated at one instant count in the order their ids were made, now by the phone's clock, so an app dates each with an instant of its own.
-- The confirmation of a draft (§3.9) records a transaction once per draft, by the draft's own state.
+- The confirmation of a draft (§3.9) takes the `id` too, and records one transaction per draft.
 
 ## 4. Changes by crate
 

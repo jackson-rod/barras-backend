@@ -1,0 +1,36 @@
+# BAR-49 plan: a receipt becomes a draft
+
+Ticket: BAR-49 (C-07), <https://trello.com/c/f2F2heV5>. It carries out §3.9 and §3.10 of the [stage 6 spec](../specs/BAR-43-capital.md), with their parts of §3.14 to §3.16, §5 and §6, and [ADR-0057](../adr/0057-a-receipt-is-read-on-the-phone-and-by-our-own-rules.md). The backend alone: the camera and the reading on the phone come with the app.
+
+## Goal
+
+The text of a receipt becomes a draft with its merchant, date and total. The person confirms it as an expense or discards it, and nothing counts before.
+
+## Decisions (R)
+
+- **R1. The drafts come first, the rules after.** The table, the confirmation and the job do not depend on how a receipt reads. The rules wait for the test on real receipts, whose photos and texts never enter the repository; its tests use invented receipts in the shapes found.
+- **R2. A confirmation takes the transaction's `id`** and claims it, as `POST /transactions` does (ADR-0056). Sent again, it answers 200 with what it recorded, so the app can tell a repeat from an error. A second confirmation under another id answers `DRAFT_NOT_FOUND`. This goes further than the spec's §3.9 and §3.16, which answered 404 to both; the spec is changed to say so. The locks go in this order: person, claim, draft, accounts by id, category.
+- **R3. The fingerprint** is an HMAC-SHA256 under `API_DRAFT_KEY` of the person's id, the source and the text of the lines in their order, each delimited, without their boxes. The module declares a port for it and the crypto adapter makes it. The key follows `API_RETENTION_KEY` in all: a secret, refused outside local when it is the example's.
+- **R4. One table, `barras.transaction_drafts`,** for the three sources, with the states `ready`, `unreadable`, `confirmed`, `discarded` and `expired`. A CHECK holds that only a `ready` one keeps what was read. The transaction it became is a reference that turns null when that transaction is deleted, which is what lets the same receipt be read again.
+- **R5. Bounds.** At most 100 open drafts a person, and 100,000 rows in all, since a fingerprint outlives its draft; past either, 409 `DRAFT_LIMIT_REACHED`. The same text again is never refused by them. Readings have a rate limit of 60 an hour a person, through the limiter that exists.
+- **R6. `possibleDuplicate`** is computed on reading, never stored: the closest in time of the transactions of §3.9, one query for a page.
+- **R7. Expiry** is a daily job of `barras-ingest` that erases what `ready` drafts over 30 days old hold, in batches. Its role has only the columns that needs.
+- **R8. The rules are a pure function** from lines with boxes to a merchant, a date and a total. Pieces that share a row are joined by their boxes first. Two amounts that could both be the total leave it empty. A reading with neither a total nor a date is `unreadable`.
+
+## Tasks
+
+1. **Drafts.** Domain, ports, fakes, migration, store, fingerprint, configuration, roles, and `GET /drafts`, `GET /drafts/{id}`, `POST /drafts/{id}/confirm`, `DELETE /drafts/{id}`, end to end.
+2. **Expiry.** The job, its role and its tests.
+3. **The test on real receipts,** outside the repository: how often each part comes out right. Its figures go in the pull request.
+4. **The rules and `POST /receipts`,** end to end.
+5. **The papers.** `capital.md`, `jobs.md`, `staging.md`, `configuration.md`, the spec where the build departs, the glossary, the schema, the READMEs, the lists that name tables, `int_purge_size` with the most drafts.
+6. **Close.** One code review and one security audit of the whole branch, `just quality`, `just load-dashboard`, the push through the hooks, the pull request.
+
+## Tests that decide it
+
+- An open draft changes no balance, month or budget.
+- Two confirmations at once record one transaction; a repeat answers it again; a confirmation refused by its account or its date leaves the draft open.
+- The same text twice, and twice at once, makes one draft. After a discard or a deleted transaction it is read again on the same row; while its transaction exists it answers `RECEIPT_ALREADY_RECORDED`.
+- Another person's draft answers as one that does not exist.
+- A merchant and a line of a receipt appear in no log, `Debug`, error or panic.
+- The total among a subtotal, a tax, the cash and the change; a date in each order; thousands with points and with commas; no total at all.
