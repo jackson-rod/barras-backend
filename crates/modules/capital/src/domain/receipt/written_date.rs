@@ -96,17 +96,20 @@ pub(super) fn date_at(tokens: &[Token], start: usize) -> Option<(WrittenDate, us
     (!goes_on_after(tokens, end)).then_some((date, end))
 }
 
-/// `25/12/2026`, `25-12-26` or `2026.12.25`: one separator, twice. A year of two digits comes last.
+/// `25/12/2026`, `25-12-26` or `2026.12.25`: one separator, twice. A year of two digits comes last, and
+/// only without spaces around the separators, with which three short figures may be anything.
 fn in_figures(tokens: &[Token], start: usize) -> Option<(WrittenDate, usize)> {
     let first = tokens.get(start)?.number()?;
-    let separator = tokens.get(start + 1)?.symbol()?;
-    let second = tokens.get(start + 2)?.number()?;
-    let is_alike = tokens.get(start + 3)?.symbol()? == separator;
-    let third = tokens.get(start + 4)?.number()?;
-    if !matches!(separator, '/' | '-' | '.') || !is_alike {
+    let (separator, second_at) = separator_at(tokens, start + 1)?;
+    let second = tokens.get(second_at)?.number()?;
+    let (again, third_at) = separator_at(tokens, second_at + 1)?;
+    let third = tokens.get(third_at)?.number()?;
+    let end = third_at + 1;
+    let is_spaced = end - start > 5;
+    let has_whole_year = first.len() == 4 || third.len() == 4;
+    if again != separator || (is_spaced && !has_whole_year) {
         return None;
     }
-    let end = start + 5;
     if first.len() == 4 {
         let date = date_of(year_of(first)?, month_of(second)?, short(third)?)?;
         return Some((WrittenDate::Plain(date), end));
@@ -120,6 +123,14 @@ fn in_figures(tokens: &[Token], start: usize) -> Option<(WrittenDate, usize)> {
         month_first,
     };
     Some((date, end))
+}
+
+/// The separator at `at`, a space on either side or not, and where what follows it begins.
+fn separator_at(tokens: &[Token], at: usize) -> Option<(char, usize)> {
+    let past_space = |at| at + usize::from(tokens.get(at) == Some(&Token::Space));
+    let at = past_space(at);
+    let separator = tokens.get(at)?.symbol()?;
+    matches!(separator, '/' | '-' | '.').then(|| (separator, past_space(at + 1)))
 }
 
 /// `25 DIC 2026`, `25 de diciembre de 2026`, `DIC 25, 2026` or `2026-DIC-25`.
@@ -236,6 +247,9 @@ mod tests {
             "2026/12/05",
             "2026-12-05",
             "2026.12.5",
+            "05 / 12 / 2026",
+            "05/12/ 2026",
+            "2026 - 12 - 05",
             "05 DIC 2026",
             "05-dic-2026",
             "05/Dic/26",
@@ -268,6 +282,8 @@ mod tests {
             "05/12/1999",
             "31/12/9999",
             "05/12-2026",
+            "05 / 12 / 26",
+            "05  12 2026",
             "1/05/12/2026",
             "05/12/2026/3",
             "05-12-2026-3",
