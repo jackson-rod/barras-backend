@@ -10,7 +10,7 @@ Date: 2026-12-24
 
 ## Decision
 
-- **The phone turns the photo into lines of text,** each with its box. The photo never leaves it.
+- **The phone turns the photo into lines of text,** each with its four corners. The photo never leaves it.
 - **The server finds the merchant, the date and the total** in those lines with a pure function of capital's domain. What it cannot tell stays empty, never a guess.
 - **The result is a draft.** It counts nowhere until the person confirms it, whole, as they left it.
 - **The lines are never stored or logged.** The draft keeps what was read, until it is confirmed or discarded, or for 30 days, and after that a keyed fingerprint alone.

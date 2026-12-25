@@ -13,7 +13,7 @@ The text of a receipt becomes a draft with its merchant, date and total. The per
 - **R3. The fingerprint** is an HMAC-SHA256 under `API_DRAFT_KEY` of the person's id, the source and the text of the lines in their order, each delimited, without their corners. The module declares a port for it and the crypto adapter makes it. The key follows `API_RETENTION_KEY` in all: a secret, refused outside local when it is the example's.
 - **R4. One table, `barras.transaction_drafts`,** for the three sources, with the states `ready`, `unreadable`, `confirmed`, `discarded` and `expired`. A CHECK holds that only a `ready` one keeps what was read. The transaction it became is a reference that turns null when that transaction is deleted, which is what lets the same receipt be read again.
 - **R5. Bounds.** At most 100 open drafts a person, and 100,000 rows in all, since a fingerprint outlives its draft; past either, 409 `DRAFT_LIMIT_REACHED`. The same text again is never refused by them. Readings have a rate limit of 60 an hour a person, through the limiter that exists.
-- **R6. `possibleDuplicate`** is computed on reading, never stored: the closest in time of the transactions of §3.9, one query for a page.
+- **R6. `possibleDuplicate`** is computed on reading, never stored: the closest in time of the transactions of §3.9, one query for a page, among the 1,000 newest of those days.
 - **R7. Expiry** is a daily job of `barras-ingest` that erases what `ready` drafts over 30 days old hold, in batches. Its role has only the columns that needs.
 - **R8. The rules are a pure function** from lines with corners to a merchant, a date and a total. The receipt is straightened by its lines' corners and the pieces that share a row are joined first. Two amounts that could both be the total leave it empty. A reading with neither a total nor a date is `unreadable`.
 
@@ -61,6 +61,9 @@ Task 4, as built:
 - **`ReadReceipt` is a use case over `KeepReading`,** which stays apart for the statements and the wallet.
 - **`DRAFT_LIMIT_REACHED` and `RATE_LIMITED`** join the codes the spec listed for the route.
 - **A body that breaks a rule is refused before it is counted,** as in the sign-in routes.
-- **A tip the shop only proposes leaves the total empty** when it changes it: nothing on the paper says whether it was paid. So does a plain total above the one to pay on a receipt with a tip.
+- **A tip the shop only proposes leaves the total empty** when it changes it: nothing on the paper says whether it was paid. So does a plain total above the one to pay on a receipt with a tip, and a payment of the total and the tip together.
 - **Two times beside one date keep the date** and drop the time.
+- **A letter alone before an amount spoils it,** as in `S45.900`, which may be `$45.900` or `545.900`. So does a minus, set apart or not.
+- **The words of an authorization or of a due day** reach a date up to three rows below them, or before them on their own row. The authorization of a card payment does too, so a voucher that prints it just over its date may lose the date: none is better than another's.
+- **`possibleDuplicate` is sought among the 1,000 newest transactions of its 6 days.** Without a bound, a page read all of them once for each draft. Past it only a hint is lost.
 - **A year is from 2000 to 2099,** and one of two digits is only read last: `26/12/25` is 26 December 2025.
