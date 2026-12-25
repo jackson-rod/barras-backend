@@ -13,6 +13,7 @@ mod investments;
 mod months;
 mod movement_fields;
 mod movements;
+mod receipts;
 mod transactions;
 mod transfers;
 
@@ -198,7 +199,7 @@ fn use_cases(fakes: &Fakes) -> CapitalUseCases {
             delete: fakes.delete_transfer(),
         },
         drafts: DraftUseCases {
-            keep: fakes.keep_reading(),
+            read_receipt: fakes.read_receipt(),
             list: fakes.list_drafts(),
             get: fakes.get_draft(),
             confirm: fakes.confirm_draft(),
@@ -1019,5 +1020,5 @@ fn a_route_that_changes_nothing_needs_the_permission_to_read_and_any_other_to_wr
             operations += 1;
         }
     }
-    assert_eq!(operations, 28);
+    assert_eq!(operations, 29);
 }

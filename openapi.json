@@ -2817,6 +2817,33 @@
         ],
         "type": "object"
       },
+      "NewReceipt": {
+        "additionalProperties": false,
+        "description": "The text of a receipt, read on the phone. It is never stored: the draft keeps the merchant, the\ndate and the total alone.",
+        "properties": {
+          "accountId": {
+            "description": "The account the person picked; `null` or left out for none.",
+            "format": "uuid",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "lines": {
+            "description": "The pieces of text the phone found, in the order it found them. The same texts in the same\norder are the same receipt, wherever their boxes are.",
+            "items": {
+              "$ref": "#/components/schemas/ReceiptLine"
+            },
+            "maxItems": 300,
+            "minItems": 1,
+            "type": "array"
+          }
+        },
+        "required": [
+          "lines"
+        ],
+        "type": "object"
+      },
       "NewTransaction": {
         "additionalProperties": false,
         "description": "An income or an expense to record, whole, under the id the app gave it.",
@@ -3778,6 +3805,65 @@
             "$ref": "#/components/schemas/TrendEvent"
           }
         ]
+      },
+      "ReceiptBox": {
+        "additionalProperties": false,
+        "description": "The upright rectangle around a text, in whole pixels of the photo once turned upright, whose\norigin is its top left corner: `x` grows to the right and `y` downwards. All the boxes of a\nreceipt are of one photo, at one scale.",
+        "properties": {
+          "height": {
+            "format": "int32",
+            "maximum": 100000,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "width": {
+            "format": "int32",
+            "maximum": 100000,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "x": {
+            "description": "From the left of the photo to the left of the text.",
+            "format": "int32",
+            "maximum": 100000,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "y": {
+            "description": "From the top of the photo to the top of the text.",
+            "format": "int32",
+            "maximum": 100000,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "x",
+          "y",
+          "width",
+          "height"
+        ],
+        "type": "object"
+      },
+      "ReceiptLine": {
+        "additionalProperties": false,
+        "description": "A piece of text on a receipt, and where it is.",
+        "properties": {
+          "box": {
+            "$ref": "#/components/schemas/ReceiptBox"
+          },
+          "text": {
+            "description": "The text as it was recognised: 1 to 200 characters, counted as Unicode code points.",
+            "maxLength": 200,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "text",
+          "box"
+        ],
+        "type": "object"
       },
       "RefreshTokenBody": {
         "description": "A session's refresh token.",
@@ -13693,6 +13779,131 @@
           "UNAUTHENTICATED"
         ],
         "x-permission": "settings:read",
+        "x-plan-feature": "none"
+      }
+    },
+    "/api/v1/receipts": {
+      "post": {
+        "description": "The photo never leaves the phone, and the text is never stored. Whatever could not be told is\n`null`, and a receipt with neither a total nor a date is `unreadable`. The same text sent again is\nthe same receipt: when no answer came, or a 503 did, send the same body again.",
+        "operationId": "read_receipt",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewReceipt"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuccessEnvelope_Draft"
+                }
+              }
+            },
+            "description": "The receipt was read before and its draft is `ready` still: the draft as it was, the account it was read with included"
+          },
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuccessEnvelope_Draft"
+                }
+              }
+            },
+            "description": "The draft of what was read now, `ready` or `unreadable`. A receipt that was unreadable, or whose draft was discarded or erased or whose transaction was deleted, is read again under the same id"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The access token is missing, not valid or expired"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The user's role or plan does not allow this"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`ACCOUNT_NOT_FOUND`: the person has no account of that id that is not archived"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`RECEIPT_ALREADY_RECORDED`: the receipt was confirmed, and its transaction is still there; `DRAFT_LIMIT_REACHED`: the person has 100 drafts to confirm already, or has had 100,000 in all"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`VALIDATION_FAILED`: a field is missing or breaks its rule"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`RATE_LIMITED`: the person sent 60 receipts in the hour; `Retry-After` says when to try again"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`CAPITAL_UNAVAILABLE`: try again later"
+          }
+        },
+        "summary": "Reads a receipt from the text the phone found on its photo, and answers its draft.",
+        "tags": [
+          "capital"
+        ],
+        "x-error-codes": [
+          "ACCOUNT_NOT_FOUND",
+          "CAPITAL_UNAVAILABLE",
+          "DRAFT_LIMIT_REACHED",
+          "PERMISSION_DENIED",
+          "RATE_LIMITED",
+          "RECEIPT_ALREADY_RECORDED",
+          "TOKEN_EXPIRED",
+          "UNAUTHENTICATED",
+          "VALIDATION_FAILED"
+        ],
+        "x-permission": "capital:write",
         "x-plan-feature": "none"
       }
     },

@@ -3,7 +3,7 @@
 use axum::extract::State;
 use barras_capital::application::{
     ConfirmDraft, ConfirmDraftInput, DiscardDraft, DiscardDraftInput, GetDraft, GetDraftInput,
-    KeepReading, ListDrafts,
+    ListDrafts, ReadReceipt,
 };
 use barras_capital::domain::draft::DraftId;
 use barras_capital::domain::errors::CapitalError as E;
@@ -11,7 +11,7 @@ use barras_kernel::Permission;
 use utoipa_axum::routes;
 
 use super::Shared;
-use super::dto::{Draft, DraftPage, Drafts, NewTransaction, TransactionRecorded};
+use super::dto::{Draft, DraftPage, Drafts, NewReceipt, NewTransaction, TransactionRecorded};
 use super::made;
 use crate::auth::SignedIn as Bearer;
 use crate::envelope::{ApiResult, ApiSuccess, ErrorEnvelope, NoData, SuccessEnvelope};
@@ -21,9 +21,7 @@ use crate::router::{Access, ApiRouter};
 
 /// The use cases of a person's drafts.
 pub struct DraftUseCases {
-    /// Of no route yet: `POST /receipts` comes with the rules that read a receipt (BAR-49 plan,
-    /// task 4).
-    pub keep: KeepReading,
+    pub read_receipt: ReadReceipt,
     pub list: ListDrafts,
     pub get: GetDraft,
     pub confirm: ConfirmDraft,
@@ -35,6 +33,18 @@ pub(super) fn draft_routes() -> ApiRouter<Shared> {
     let read = || Access::to(Permission::CapitalRead);
     let write = || Access::to(Permission::CapitalWrite);
     ApiRouter::new()
+        .route(
+            routes!(read_receipt),
+            write(),
+            &[
+                ApiError::VALIDATION_FAILED,
+                E::ACCOUNT_NOT_FOUND,
+                E::RECEIPT_ALREADY_RECORDED,
+                E::DRAFT_LIMIT_REACHED,
+                E::RATE_LIMITED,
+                E::UNAVAILABLE,
+            ],
+        )
         .route(
             routes!(list_drafts),
             read(),
@@ -66,6 +76,71 @@ pub(super) fn draft_routes() -> ApiRouter<Shared> {
             write(),
             &[E::DRAFT_NOT_FOUND, E::UNAVAILABLE],
         )
+}
+
+/// Reads a receipt from the text the phone found on its photo, and answers its draft.
+///
+/// The photo never leaves the phone, and the text is never stored. Whatever could not be told is
+/// `null`, and a receipt with neither a total nor a date is `unreadable`. The same text sent again is
+/// the same receipt: when no answer came, or a 503 did, send the same body again.
+#[utoipa::path(
+    post,
+    path = "/receipts",
+    tag = "capital",
+    request_body = NewReceipt,
+    responses(
+        (
+            status = 200,
+            description = "The receipt was read before and its draft is `ready` still: the draft as \
+                           it was, the account it was read with included",
+            body = SuccessEnvelope<Draft>,
+        ),
+        (
+            status = 201,
+            description = "The draft of what was read now, `ready` or `unreadable`. A receipt that \
+                           was unreadable, or whose draft was discarded or erased or whose \
+                           transaction was deleted, is read again under the same id",
+            body = SuccessEnvelope<Draft>,
+        ),
+        (
+            status = 404,
+            description = "`ACCOUNT_NOT_FOUND`: the person has no account of that id that is not \
+                           archived",
+            body = ErrorEnvelope,
+        ),
+        (
+            status = 409,
+            description = "`RECEIPT_ALREADY_RECORDED`: the receipt was confirmed, and its \
+                           transaction is still there; `DRAFT_LIMIT_REACHED`: the person has 100 \
+                           drafts to confirm already, or has had 100,000 in all",
+            body = ErrorEnvelope,
+        ),
+        (
+            status = 422,
+            description = "`VALIDATION_FAILED`: a field is missing or breaks its rule",
+            body = ErrorEnvelope,
+        ),
+        (
+            status = 429,
+            description = "`RATE_LIMITED`: the person sent 60 receipts in the hour; `Retry-After` \
+                           says when to try again",
+            body = ErrorEnvelope,
+        ),
+        (
+            status = 503,
+            description = "`CAPITAL_UNAVAILABLE`: try again later",
+            body = ErrorEnvelope,
+        ),
+    ),
+)]
+async fn read_receipt(
+    State(use_cases): State<Shared>,
+    Bearer(principal): Bearer,
+    ValidatedJson(body): ValidatedJson<NewReceipt>,
+) -> ApiResult<Draft> {
+    let input = body.into_input(principal.user_id)?;
+    let made = use_cases.drafts.read_receipt.execute(input).await;
+    made::answer(made, "Receipt read")
 }
 
 /// A page of the drafts that wait for the person to confirm or discard them, newest first.

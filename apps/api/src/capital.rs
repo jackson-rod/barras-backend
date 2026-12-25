@@ -1,9 +1,9 @@
 //! Capital's ports as `barras-api` wires them (BAR-23 plan S9, BAR-24 plan S11, BAR-26 plan S6,
 //! BAR-33 plan S5; BAR-43 spec §3.5): Postgres keeps a person's accounts, their investments with
 //! their movements, the categories they made, their income and expenses and the drafts of those, on
-//! the pools; Home reads
-//! them all at once there, and the rates through indicators; the instruments an investment may
-//! follow, and their prices, come from markets; and a person's time zone, from settings.
+//! the pools, and Valkey counts the receipts they send; Home reads them all at once there, and the
+//! rates through indicators; the instruments an investment may follow, and their prices, come from
+//! markets; and a person's time zone, from settings.
 
 use std::error::Error;
 use std::fmt;
@@ -18,12 +18,13 @@ use barras_adapter_postgres::{
     CapitalTransactionRepository, CapitalTransferRepository, Pools, RateRepository,
     SettingsRepository,
 };
+use barras_adapter_redis::{InvalidScope, Valkey, ValkeyReadingLimits};
 use barras_capital::application::{
     ArchiveAccount, ArchiveCategory, ArchiveInvestment, ConfirmDraft, CreateAccount,
     CreateCategory, CreateInvestment, DeleteMovement, DeleteTransaction, DeleteTransfer,
     DiscardDraft, EditTransaction, GetDashboard, GetDraft, GetMonth, GetSpending, KeepReading,
     ListAccounts, ListCategories, ListDrafts, ListInvestments, ListMovements, ListTransactions,
-    ListTransfers, RecordMovement, RecordTransaction, RecordTransfer, RenameCategory,
+    ListTransfers, ReadReceipt, RecordMovement, RecordTransaction, RecordTransfer, RenameCategory,
     UpdateAccount, UpdateInvestment,
 };
 use barras_capital::domain::account::{Account, AccountChange, AccountId, NewAccount};
@@ -53,8 +54,8 @@ use barras_capital::domain::transfer::{
 use barras_capital::domain::valuation::InstrumentPrice;
 use barras_capital::ports::{
     AccountStore, CashFlowStore, CategoryStore, DashboardStore, DraftStore, ExchangeRates,
-    Fingerprints, InstrumentCatalog, InvestmentStore, MarketPrices, PersonZone, Recorded,
-    TransactionRecorded, TransactionStore, TransferStore, Unrecorded,
+    Fingerprints, InstrumentCatalog, InvestmentStore, MarketPrices, PersonZone, ReadingLimits,
+    Recorded, TransactionRecorded, TransactionStore, TransferStore, Unrecorded,
 };
 use barras_indicators::application::GetRatesInForce;
 use barras_kernel::{Clock, InstrumentId, Page, PageLimit, SystemClock, TimeZone, UserId};
@@ -75,6 +76,7 @@ pub struct CapitalPorts {
     transfers: Arc<dyn TransferStore>,
     drafts: Arc<dyn DraftStore>,
     fingerprints: Arc<dyn Fingerprints>,
+    reading_limits: Arc<dyn ReadingLimits>,
     flows: Arc<dyn CashFlowStore>,
     zones: Arc<dyn PersonZone>,
     investments: Arc<dyn InvestmentStore>,
@@ -88,23 +90,30 @@ pub struct CapitalPorts {
 impl CapitalPorts {
     /// The stores, the rates and the time zones on `pools`, the catalog and the prices on `markets`'
     /// stores, at the time `clock` gives: identity's own, in the binary. `draft_key` makes the
-    /// fingerprints of what is read. Nothing connects until one is used.
+    /// fingerprints of what is read, and `valkey` counts how many receipts a person sends. Nothing
+    /// connects until one is used.
+    ///
+    /// # Errors
+    ///
+    /// The limit on reading, whose scope the rate limiter refuses.
     pub fn wire(
         pools: &Pools,
+        valkey: &Valkey,
         clock: Arc<dyn Clock>,
         markets: &MarketsPorts,
         draft_key: HmacKey,
-    ) -> Self {
+    ) -> Result<Self, InvalidScope> {
         let rates = GetRatesInForce {
             rates: Arc::new(RateRepository::new(pools)),
         };
-        Self {
+        Ok(Self {
             accounts: Arc::new(CapitalAccountRepository::new(pools)),
             categories: Arc::new(CapitalCategoryRepository::new(pools)),
             transactions: Arc::new(CapitalTransactionRepository::new(pools)),
             transfers: Arc::new(CapitalTransferRepository::new(pools)),
             drafts: Arc::new(CapitalDraftRepository::new(pools)),
             fingerprints: Arc::new(DraftFingerprints::new(draft_key)),
+            reading_limits: Arc::new(ValkeyReadingLimits::new(valkey)?),
             flows: Arc::new(CapitalCashFlowRepository::new(pools)),
             zones: Arc::new(ZoneInSettings(GetSettings {
                 settings: Arc::new(SettingsRepository::new(pools)),
@@ -118,7 +127,7 @@ impl CapitalPorts {
                 attributions: attributions(),
             }),
             clock,
-        }
+        })
     }
 
     /// Ports that answer unavailable, for an app that serves nothing, as the one that writes the
@@ -131,6 +140,7 @@ impl CapitalPorts {
             transfers: Arc::new(Unwired),
             drafts: Arc::new(Unwired),
             fingerprints: Arc::new(Unwired),
+            reading_limits: Arc::new(Unwired),
             flows: Arc::new(Unwired),
             zones: Arc::new(Unwired),
             investments: Arc::new(Unwired),
@@ -210,10 +220,13 @@ impl CapitalPorts {
                 },
             },
             drafts: DraftUseCases {
-                keep: KeepReading {
-                    drafts: Arc::clone(&self.drafts),
-                    fingerprints: self.fingerprints,
-                    clock: Arc::clone(&self.clock),
+                read_receipt: ReadReceipt {
+                    limits: self.reading_limits,
+                    keep: KeepReading {
+                        drafts: Arc::clone(&self.drafts),
+                        fingerprints: self.fingerprints,
+                        clock: Arc::clone(&self.clock),
+                    },
                 },
                 list: ListDrafts {
                     drafts: Arc::clone(&self.drafts),
@@ -502,6 +515,13 @@ impl DraftStore for Unwired {
 impl Fingerprints for Unwired {
     fn of(&self, _user: UserId, _source: DraftSource, _text: &[String]) -> Fingerprint {
         Fingerprint::from_bytes([0; 32])
+    }
+}
+
+#[async_trait]
+impl ReadingLimits for Unwired {
+    async fn receipt(&self, _user: UserId) -> Result<(), CapitalError> {
+        Err(unavailable())
     }
 }
 

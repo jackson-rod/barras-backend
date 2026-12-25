@@ -2,91 +2,61 @@
 //! plan), in-process through `TestClient`, on the app of `support`, with a Postgres and a Valkey
 //! container of each test's own: a draft counts nowhere until it is confirmed, once; what is refused
 //! leaves it open; another person's is found by no route; and nothing of what was read is in any log.
-//!
-//! No route makes a draft yet, so a test keeps each through the use case and the store of the binary.
+//! And the one that makes them, `POST /receipts`: one draft a receipt, at most 60 an hour.
 #![allow(clippy::unwrap_used, clippy::expect_used)] // integration test crate: every item is test code
 
 mod support;
 
 use std::io;
-use std::num::NonZeroU32;
 use std::sync::{Arc, Mutex};
 
-use barras_adapter_crypto::testing::TestKeys;
-use barras_adapter_crypto::{DraftFingerprints, HmacKey};
-use barras_adapter_postgres::{CapitalDraftRepository, DatabaseUrl, Pools};
-use barras_capital::application::{KeepReading, KeepReadingInput};
-use barras_capital::domain::amount::Amount;
-use barras_capital::domain::claim::Made;
-use barras_capital::domain::draft::{DraftSource, ReadKind, ReadParts};
-use barras_capital::domain::errors::CapitalError;
-use barras_capital::domain::merchant::Merchant;
-use barras_capital::domain::transaction_kind::TransactionKind;
-use barras_kernel::{AppError, Currency, FixedClock, UserId};
+use barras_adapter_http::testing::TestResponse;
+use barras_kernel::BOGOTA;
 use barras_testkit::PostgresContainer;
 use serde_json::{Value, json};
+use time::Duration;
 use time::format_description::well_known::Rfc3339;
 use time::macros::datetime;
-use time::{Duration, OffsetDateTime};
 use tracing_subscriber::fmt::MakeWriter;
 
 use support::{ANA, App, BEA, assert_error};
 
-const MERCHANT: &str = "Droguería San Jorge";
+const MERCHANT: &str = "Droguería Saturno";
 
-/// What makes the drafts, on the app's own database.
-struct Reader {
-    keep: KeepReading,
-    now: OffsetDateTime,
-}
-
-impl Reader {
-    fn on(app: &App) -> Self {
-        let url = DatabaseUrl::parse(app.postgres.url()).unwrap();
-        let pools = Pools::new("barras-api", &url, &url, NonZeroU32::new(2).unwrap());
-        let key = HmacKey::parse(&TestKeys::generate().draft_key).unwrap();
-        Self {
-            keep: KeepReading {
-                drafts: Arc::new(CapitalDraftRepository::new(&pools)),
-                fingerprints: Arc::new(DraftFingerprints::new(key)),
-                clock: Arc::new(FixedClock::new(app.now)),
-            },
-            now: app.now,
-        }
-    }
-
-    /// Reads the receipt `text` of an expense of 12,500.50 pesos made an hour ago: the draft's id,
-    /// and whether it is a new reading.
-    async fn read(&self, user: UserId, text: &str) -> Result<(String, bool), CapitalError> {
-        let input = KeepReadingInput {
-            user,
-            source: DraftSource::Receipt,
-            text: vec![MERCHANT.to_owned(), text.to_owned()],
-            account: None,
-            parts: Some(ReadParts {
-                kind: Some(ReadKind::Kind(TransactionKind::Expense)),
-                amount: Some(Amount::new("12500.50".parse().unwrap()).unwrap()),
-                currency: Some(Currency::COP),
-                occurred_at: Some(self.now - Duration::HOUR),
-                merchant: Some(Merchant::parse(MERCHANT).unwrap()),
-            }),
-        };
-        let made = self.keep.execute(input).await?;
-        let is_new = matches!(made, Made::First(_));
-        Ok((made.into_record().id.to_string(), is_new))
-    }
-
-    async fn draft(&self, user: UserId, text: &str) -> String {
-        self.read(user, text).await.unwrap().0
-    }
-}
+/// A line that no answer and no log may repeat.
+const LINE: &str = "CLIENTE PERSONA INVENTADA";
 
 impl App {
-    /// Signs in: the token and the person's id.
-    async fn person(&self, email: &str) -> (String, UserId) {
-        let token = self.sign_in(email).await;
-        let id = format!("SELECT id FROM barras.users WHERE email = '{email}'");
-        (token, UserId::parse(&self.postgres.psql(&id)).unwrap())
+    /// The receipt `text` of an expense of 12,500.50 pesos made an hour ago, its label apart from its
+    /// amount.
+    fn receipt(&self, text: &str) -> Value {
+        let at = (self.now - Duration::HOUR).to_offset(BOGOTA);
+        let (year, month, day) = at.to_calendar_date();
+        let date = format!(
+            "FECHA {day:02}/{:02}/{year} {:02}:{:02}",
+            u8::from(month),
+            at.hour(),
+            at.minute()
+        );
+        json!({ "lines": [
+            line(MERCHANT, 0, 0),
+            line("NIT 900.000.001-1", 0, 30),
+            line(&date, 0, 60),
+            line("TOTAL", 0, 90),
+            line("$ 12.500,50", 600, 92),
+            line(text, 0, 120),
+        ] })
+    }
+
+    async fn read(&self, token: &str, text: &str) -> TestResponse {
+        let body = self.receipt(text);
+        self.send("POST", "/receipts", token, Some(body)).await
+    }
+
+    /// The id of the draft that the receipt `text` makes.
+    async fn draft(&self, token: &str, text: &str) -> String {
+        let draft = self.post(token, "/receipts", self.receipt(text)).await;
+        draft["id"].as_str().unwrap().to_owned()
     }
 
     async fn account(&self, token: &str) -> String {
@@ -122,6 +92,10 @@ impl App {
     }
 }
 
+fn line(text: &str, x: u32, y: u32) -> Value {
+    json!({ "text": text, "box": { "x": x, "y": y, "width": 300, "height": 20 } })
+}
+
 fn confirm(draft: &str) -> String {
     format!("/drafts/{draft}/confirm")
 }
@@ -130,7 +104,7 @@ fn confirm(draft: &str) -> String {
 async fn a_draft_changes_no_figure_until_it_is_confirmed_and_then_counts_once() {
     let postgres = PostgresContainer::start().await;
     let app = App::start_on(postgres, datetime!(2026-01-15 17:00 UTC)).await;
-    let (ana, user) = app.person(ANA).await;
+    let ana = app.sign_in(ANA).await;
     let account = app.account(&ana).await;
     let budget = json!({
         "category": { "code": "groceries" }, "period": "month", "limit": "50000",
@@ -138,10 +112,9 @@ async fn a_draft_changes_no_figure_until_it_is_confirmed_and_then_counts_once() 
     });
     app.post(&ana, "/budgets", budget).await;
     let before = app.figures(&ana).await;
-    let reader = Reader::on(&app);
 
-    let draft = reader.draft(user, "one").await;
-    let discarded = reader.draft(user, "two").await;
+    let draft = app.draft(&ana, "one").await;
+    let discarded = app.draft(&ana, "two").await;
     assert_eq!(app.figures(&ana).await, before);
     let page = app.get(&ana, "/drafts").await;
     assert_eq!(page["items"][0]["merchant"], json!(MERCHANT));
@@ -190,25 +163,25 @@ async fn a_draft_changes_no_figure_until_it_is_confirmed_and_then_counts_once() 
     assert_eq!(app.figures(&ana).await, after);
 
     // The receipt is known while its transaction is there, and read again once it is deleted.
-    let known = reader.read(user, "one").await.unwrap_err();
-    assert_eq!(known.code(), CapitalError::RECEIPT_ALREADY_RECORDED);
+    let known = app.read(&ana, "one").await;
+    assert_error(&known, 409, "RECEIPT_ALREADY_RECORDED");
     // Another receipt of the same purchase says which transaction it may be.
-    let twin = reader.draft(user, "three").await;
+    let twin = app.draft(&ana, "three").await;
     let twin = app.get(&ana, &format!("/drafts/{twin}")).await;
     assert_eq!(twin["possibleDuplicate"], first["transaction"]);
     let transaction = first["transaction"]["id"].as_str().unwrap();
     let path = format!("/transactions/{transaction}");
     assert_eq!(app.send("DELETE", &path, &ana, None).await.status, 200);
-    assert_eq!(reader.read(user, "one").await.unwrap(), (draft, true));
+    assert_eq!(app.draft(&ana, "one").await, draft);
 }
 
 #[tokio::test]
 async fn another_person_s_draft_is_found_by_no_route() {
     let app = App::start().await;
-    let (_, ana) = app.person(ANA).await;
-    let (bea, _) = app.person(BEA).await;
+    let ana = app.sign_in(ANA).await;
+    let bea = app.sign_in(BEA).await;
     let account = app.account(&bea).await;
-    let draft = Reader::on(&app).draft(ana, "one").await;
+    let draft = app.draft(&ana, "one").await;
 
     let one = format!("/drafts/{draft}");
     for (method, path, body) in [
@@ -222,6 +195,85 @@ async fn another_person_s_draft_is_found_by_no_route() {
     let empty = json!({ "items": [], "next": null });
     assert_eq!(app.get(&bea, "/drafts").await, empty);
     assert_eq!(app.get(&bea, "/transactions").await, empty);
+}
+
+#[tokio::test]
+async fn a_receipt_makes_one_draft_however_many_times_it_is_sent() {
+    let app = App::start().await;
+    let ana = app.sign_in(ANA).await;
+
+    let first = app.post(&ana, "/receipts", app.receipt("one")).await;
+    assert_eq!(first["state"], json!("ready"));
+    assert_eq!(first["merchant"], json!(MERCHANT));
+    assert_eq!(first["amount"], json!("12500.50"));
+    assert_eq!(first["currency"], json!("COP"));
+    let id = first["id"].as_str().unwrap();
+    let path = format!("/drafts/{id}");
+    assert_eq!(app.get(&ana, &path).await, first);
+
+    let again = app.read(&ana, "one").await;
+    assert_eq!(again.status, 200, "{}", again.json());
+    assert_eq!(again.json()["data"], first);
+    // Discarded, it is read again on the same draft.
+    assert_eq!(app.send("DELETE", &path, &ana, None).await.status, 200);
+    assert_eq!(app.draft(&ana, "one").await, id);
+
+    let unreadable = json!({ "lines": [line(MERCHANT, 0, 0)] });
+    let draft = app.post(&ana, "/receipts", unreadable.clone()).await;
+    assert_eq!(draft["state"], json!("unreadable"));
+    let anew = app.post(&ana, "/receipts", unreadable).await;
+    assert_eq!(anew["id"], draft["id"]);
+}
+
+#[tokio::test]
+async fn a_receipt_reaches_nothing_of_another_person_s() {
+    let app = App::start().await;
+    let ana = app.sign_in(ANA).await;
+    let bea = app.sign_in(BEA).await;
+    let theirs = app.account(&bea).await;
+    let spent = app.expense(&theirs);
+    app.post(&bea, "/transactions", spent).await;
+    let empty = json!({ "name": "Vieja", "kind": "cash", "currency": "COP", "balance": "0" });
+    let archived = app.record(&ana, "/accounts", empty).await;
+    let archived = archived["id"].as_str().unwrap().to_owned();
+    let path = format!("/accounts/{archived}/archive");
+    assert_eq!(app.send("POST", &path, &ana, None).await.status, 200);
+
+    for account in [theirs, archived] {
+        let mut receipt = app.receipt("one");
+        receipt["accountId"] = json!(account);
+        let refused = app.send("POST", "/receipts", &ana, Some(receipt)).await;
+        assert_error(&refused, 404, "ACCOUNT_NOT_FOUND");
+    }
+    // The same purchase, of the other person alone.
+    let draft = app.post(&ana, "/receipts", app.receipt("one")).await;
+    assert_eq!(draft["possibleDuplicate"], Value::Null);
+    let draft = app.post(&bea, "/receipts", app.receipt("one")).await;
+    assert_ne!(draft["possibleDuplicate"], Value::Null);
+}
+
+#[tokio::test]
+async fn past_sixty_receipts_an_hour_a_person_waits_and_no_one_else_does() {
+    let app = App::start().await;
+    let ana = app.sign_in(ANA).await;
+    let bea = app.sign_in(BEA).await;
+
+    // Twice the limit, so that one hour refuses though it turns in between.
+    let mut read = 0;
+    let refused = loop {
+        let answer = app.read(&ana, "one").await;
+        if answer.status == 429 {
+            break answer;
+        }
+        read += 1;
+        assert!(read <= 120, "no receipt was refused");
+    };
+
+    assert!(read >= 60, "refused after {read}");
+    assert_error(&refused, 429, "RATE_LIMITED");
+    let wait: u32 = refused.header("retry-after").unwrap().parse().unwrap();
+    assert!((1..=3_600).contains(&wait), "{wait}");
+    app.draft(&bea, "one").await;
 }
 
 /// What a subscriber of a test writes.
@@ -250,9 +302,8 @@ impl<'writer> MakeWriter<'writer> for Capture {
 #[tokio::test]
 async fn nothing_of_what_was_read_is_in_any_log_whatever_becomes_of_the_request() {
     let app = App::start().await;
-    let (ana, user) = app.person(ANA).await;
+    let ana = app.sign_in(ANA).await;
     let account = app.account(&ana).await;
-    let reader = Reader::on(&app);
     let capture = Capture::default();
     // The default of this thread alone, where the test's runtime runs every task.
     let logging = tracing::subscriber::set_default(
@@ -263,16 +314,22 @@ async fn nothing_of_what_was_read_is_in_any_log_whatever_becomes_of_the_request(
             .finish(),
     );
 
-    let confirmed = reader.draft(user, "one").await;
-    reader.draft(user, "one").await;
-    let discarded = reader.draft(user, "two").await;
+    let confirmed = app.draft(&ana, "one").await;
+    assert_eq!(app.read(&ana, "one").await.status, 200);
+    let discarded = app.draft(&ana, "two").await;
     app.get(&ana, "/drafts").await;
     let path = format!("/drafts/{discarded}");
     app.get(&ana, &path).await;
     assert_eq!(app.send("DELETE", &path, &ana, None).await.status, 200);
     let body = app.expense(&account);
     app.post(&ana, &confirm(&confirmed), body).await;
-    reader.read(user, "one").await.unwrap_err();
+    let known = app.read(&ana, "one").await;
+    assert_error(&known, 409, "RECEIPT_ALREADY_RECORDED");
+    let mut broken = app.receipt(LINE);
+    broken["lines"][0]["box"]["x"] = json!(LINE);
+    let broken = app.send("POST", "/receipts", &ana, Some(broken)).await;
+    assert_error(&broken, 422, "VALIDATION_FAILED");
+    assert!(!broken.json().to_string().contains(LINE));
     // The refused reading rolls back in a task of this thread, which psql blocks: until it has, its
     // lock on the table would keep the rename waiting for good.
     let open = "SELECT count(*) FROM pg_stat_activity WHERE state LIKE 'idle in transaction%'";
@@ -281,14 +338,15 @@ async fn nothing_of_what_was_read_is_in_any_log_whatever_becomes_of_the_request(
     }
     app.postgres
         .psql("ALTER TABLE barras.transaction_drafts RENAME TO hidden");
-    reader.read(user, "three").await.unwrap_err();
+    let failed = app.read(&ana, LINE).await;
+    assert_error(&failed, 503, "CAPITAL_UNAVAILABLE");
     let failed = app.send("GET", "/drafts", &ana, None).await;
     assert_error(&failed, 503, "CAPITAL_UNAVAILABLE");
     drop(logging);
 
     let logged = String::from_utf8(capture.0.lock().unwrap().clone()).unwrap();
     assert!(logged.contains("request failed"), "{logged}");
-    for secret in [MERCHANT, "San Jorge", "12500"] {
+    for secret in [LINE, MERCHANT, "Saturno", "12500"] {
         assert!(!logged.contains(secret), "{secret}: {logged}");
     }
 }

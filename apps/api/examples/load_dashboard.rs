@@ -46,6 +46,7 @@ use barras_adapter_crypto::{AccessTokenKeys, AccessTokens, HmacKey};
 use barras_adapter_http::bind;
 use barras_adapter_http::testing::{HttpClient, TestRequest, TestResponse, fetch};
 use barras_adapter_postgres::{DatabaseUrl, Pools, migrate};
+use barras_adapter_redis::{Valkey, ValkeyUrl};
 use barras_api::{CapitalPorts, Dependencies, MarketsPorts, NewsPorts, build_app, serve};
 use barras_bootstrap::{
     AppEnv, LogLevel, ShutdownSignal, build_runtime, init_logging, install_panic_hook,
@@ -54,8 +55,8 @@ use barras_bootstrap::{
 use barras_capital::domain::activity::ACTIVITY_LIMIT;
 use barras_identity::ports::AccessTokenIssuer;
 use barras_kernel::{Entitlements, Role, SessionId, SystemClock, UserId, bogota_date};
-use barras_testkit::PostgresContainer;
 use barras_testkit::process::{BinaryCommand, RunningBinary, address_in, describe, is_listening};
+use barras_testkit::{PostgresContainer, closed_port};
 use serde_json::Value;
 use time::{Date, OffsetDateTime};
 use tokio::task::{JoinError, JoinSet};
@@ -165,11 +166,14 @@ async fn serve_node(database_url: &str, keys: &str) -> Result<(), String> {
     let pools = Pools::new("barras-api", &url, &url, POOL_SIZE);
     let news = NewsPorts::wire(&pools, Arc::new(SystemClock));
     let markets = MarketsPorts::wire(&pools, Arc::new(SystemClock), &news);
-    // No route it asks reads a source, so any key does.
+    // No route it asks reads a source, so any key does, and a Valkey that is never there.
     let draft_key = HmacKey::parse(&TestKeys::generate().draft_key).map_err(whole)?;
+    let valkey = format!("redis://127.0.0.1:{}", closed_port());
+    let valkey = Valkey::new(&ValkeyUrl::parse(&valkey).map_err(whole)?).map_err(whole)?;
+    let capital = CapitalPorts::wire(&pools, &valkey, Arc::new(SystemClock), &markets, draft_key);
     let dependencies = Dependencies {
         verifier: Arc::new(tokens_of(keys)?),
-        capital: CapitalPorts::wire(&pools, Arc::new(SystemClock), &markets, draft_key),
+        capital: capital.map_err(whole)?,
         markets,
         ..Dependencies::offline().map_err(whole)?
     };

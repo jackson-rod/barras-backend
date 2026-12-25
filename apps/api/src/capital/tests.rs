@@ -3,9 +3,9 @@ use barras_capital::application::{
     CreateAccountInput, CreateCategoryInput, CreateInvestmentInput, DeleteMovementInput,
     DeleteTransactionInput, DeleteTransferInput, DiscardDraftInput, EditTransactionInput,
     ExpireDrafts, GetDraftInput, GetMonthInput, KeepReadingInput, ListDraftsInput,
-    ListMovementsInput, ListTransactionsInput, ListTransfersInput, RecordMovementInput,
-    RecordTransactionInput, RecordTransferInput, RenameCategoryInput, UpdateAccountInput,
-    UpdateInvestmentInput,
+    ListMovementsInput, ListTransactionsInput, ListTransfersInput, ReadReceiptInput,
+    RecordMovementInput, RecordTransactionInput, RecordTransferInput, RenameCategoryInput,
+    UpdateAccountInput, UpdateInvestmentInput,
 };
 use barras_capital::domain::account_kind::AccountKind;
 use barras_capital::domain::amount::Amount;
@@ -208,6 +208,14 @@ async fn every_offline_use_case_of_drafts_answers_unavailable() {
     let user = UserId::generate();
     let id = DraftId::generate();
 
+    let receipt = ReadReceiptInput {
+        user,
+        account: None,
+        lines: Vec::new(),
+    };
+    let read = use_cases.read_receipt;
+    assert_unavailable(read.execute(receipt).await);
+    // The store behind the limit.
     let keep = KeepReadingInput {
         user,
         source: DraftSource::Receipt,
@@ -215,7 +223,7 @@ async fn every_offline_use_case_of_drafts_answers_unavailable() {
         account: None,
         parts: None,
     };
-    assert_unavailable(use_cases.keep.execute(keep).await);
+    assert_unavailable(read.keep.execute(keep).await);
     let list = ListDraftsInput {
         user,
         limit: PageLimit::DEFAULT,

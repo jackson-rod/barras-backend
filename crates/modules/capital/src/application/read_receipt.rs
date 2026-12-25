@@ -58,14 +58,14 @@ mod tests {
         accounts_out_of_reach, assert_code, assert_unavailable, bank, discard, drafts_of, open,
     };
     use crate::domain::draft::DraftState;
-    use crate::domain::receipt::TextBox;
+    use crate::domain::receipt::{LineText, TextBox};
     use crate::testing::Fakes;
 
     /// The receipt whose rows are `rows`, each `apart` pixels under the one before.
     fn receipt(user: UserId, rows: &[&str], apart: u32) -> ReadReceiptInput {
         let lines = rows.iter().zip(0..).map(|(text, at)| {
             let place = TextBox::new(0, at * apart, 200, 20).unwrap();
-            ReceiptLine::new((*text).to_owned(), place).ok().unwrap()
+            ReceiptLine::new(LineText::new((*text).to_owned()).ok().unwrap(), place)
         });
         ReadReceiptInput {
             user,

@@ -8,11 +8,15 @@ use super::*;
 
 const LINE: u32 = 40;
 
+fn line(text: String, place: TextBox) -> ReceiptLine {
+    ReceiptLine::new(LineText::new(text).ok().unwrap(), place)
+}
+
 /// A line of the receipt at the row `row`, `column` hundredths from its left.
 fn piece(text: &str, column: u32, row: u32) -> ReceiptLine {
     let width = u32::try_from(text.chars().count()).unwrap() * 8;
     let place = TextBox::new(column * 10, row * LINE, width.max(1), 28).unwrap();
-    ReceiptLine::new(text.to_owned(), place).ok().unwrap()
+    line(text.to_owned(), place)
 }
 
 /// The lines of a receipt written as it looks: a row a line, its pieces apart by ` | `.
@@ -296,7 +300,7 @@ fn no_text_and_no_box_makes_it_panic() {
                     1 + dice.pixels(most),
                     1 + dice.pixels(most),
                 );
-                ReceiptLine::new(text, place.unwrap()).ok().unwrap()
+                line(text, place.unwrap())
             })
             .collect();
         read_receipt(&lines);
@@ -315,7 +319,7 @@ fn the_longest_receipts_are_read_whatever_they_hold() {
             let lines: Vec<ReceiptLine> = (0..most)
                 .map(|at| {
                     let place = TextBox::new(at * across, at * down, 200, 20).unwrap();
-                    ReceiptLine::new(text.clone(), place).ok().unwrap()
+                    line(text.clone(), place)
                 })
                 .collect();
             read_receipt(&lines);

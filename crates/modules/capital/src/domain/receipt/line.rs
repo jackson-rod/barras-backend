@@ -85,28 +85,38 @@ fn shared(one: (u32, u32), other: (u32, u32)) -> u32 {
     end.saturating_sub(one.0.max(other.0))
 }
 
-/// A piece of text and its box. No `Debug`: a receipt prints names, identity numbers and more.
+/// The text of a line. No `Debug`: a receipt prints names, identity numbers and more.
+#[derive(Clone, PartialEq, Eq)]
+pub struct LineText(String);
+
+impl LineText {
+    /// Keeps the text as it was sent, which is what tells one receipt from another.
+    pub fn new(text: String) -> Result<Self, LineTextNotValid> {
+        if !(1..=MOST_CHARACTERS).contains(&text.chars().count()) {
+            return Err(LineTextNotValid);
+        }
+        Ok(Self(text))
+    }
+}
+
+/// A piece of text and its box. No `Debug`, for the reason `LineText` gives.
 #[derive(Clone, PartialEq, Eq)]
 pub struct ReceiptLine {
-    text: String,
+    text: LineText,
     place: TextBox,
 }
 
 impl ReceiptLine {
-    /// Keeps the text as it was sent, which is what tells one receipt from another.
-    pub fn new(text: String, place: TextBox) -> Result<Self, LineTextNotValid> {
-        if !(1..=MOST_CHARACTERS).contains(&text.chars().count()) {
-            return Err(LineTextNotValid);
-        }
-        Ok(Self { text, place })
+    pub fn new(text: LineText, place: TextBox) -> Self {
+        Self { text, place }
     }
 
     pub fn text(&self) -> &str {
-        &self.text
+        &self.text.0
     }
 
     pub fn into_text(self) -> String {
-        self.text
+        self.text.0
     }
 
     pub(super) fn place(&self) -> TextBox {
@@ -141,12 +151,12 @@ mod tests {
     fn a_line_has_1_to_200_characters_whatever_they_weigh() {
         let place = TextBox::new(0, 0, 1, 1).unwrap();
         for text in ["a".to_owned(), " ".to_owned(), "ñ".repeat(200)] {
-            let line = ReceiptLine::new(text.clone(), place).ok().unwrap();
+            let line = ReceiptLine::new(LineText::new(text.clone()).ok().unwrap(), place);
             assert_eq!(line.text(), text);
             assert_eq!(line.into_text(), text);
         }
         for text in [String::new(), "a".repeat(201)] {
-            assert_eq!(ReceiptLine::new(text, place).err(), Some(LineTextNotValid));
+            assert_eq!(LineText::new(text).err(), Some(LineTextNotValid));
         }
     }
 

@@ -18,7 +18,7 @@ mod token;
 mod total;
 mod written_date;
 
-pub use line::{LineTextNotValid, ReceiptLine, TextBox, TextBoxNotValid};
+pub use line::{LineText, LineTextNotValid, ReceiptLine, TextBox, TextBoxNotValid};
 
 use crate::domain::draft::{ReadKind, ReadParts};
 use crate::domain::transaction_kind::TransactionKind;

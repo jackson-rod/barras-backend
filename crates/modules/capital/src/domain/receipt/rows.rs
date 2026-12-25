@@ -74,10 +74,11 @@ fn joined(mut pieces: Vec<&ReceiptLine>) -> Row {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::domain::receipt::LineText;
 
     fn piece(text: &str, x: u32, y: u32) -> ReceiptLine {
         let place = TextBox::new(x, y, 100, 20).unwrap();
-        ReceiptLine::new(text.to_owned(), place).ok().unwrap()
+        ReceiptLine::new(LineText::new(text.to_owned()).ok().unwrap(), place)
     }
 
     fn texts(lines: &[ReceiptLine]) -> Vec<String> {
