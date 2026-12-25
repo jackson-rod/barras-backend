@@ -9,6 +9,7 @@ mod category;
 mod claims;
 mod dashboard;
 mod draft;
+mod reading_limits;
 mod transaction;
 mod transfer;
 
@@ -28,8 +29,8 @@ use crate::application::{
     CreateCategory, CreateInvestment, DeleteMovement, DeleteTransaction, DeleteTransfer,
     DiscardDraft, EditTransaction, ExpireDrafts, GetDashboard, GetDraft, GetMonth, GetSpending,
     KeepReading, ListAccounts, ListCategories, ListDrafts, ListInvestments, ListMovements,
-    ListTransactions, ListTransfers, RecordMovement, RecordSnapshots, RecordTransaction,
-    RecordTransfer, RenameCategory, UpdateAccount, UpdateInvestment,
+    ListTransactions, ListTransfers, ReadReceipt, RecordMovement, RecordSnapshots,
+    RecordTransaction, RecordTransfer, RenameCategory, UpdateAccount, UpdateInvestment,
 };
 use crate::domain::account::{Account, AccountChange, AccountId, NewAccount};
 use crate::domain::amount::Value;
@@ -59,6 +60,7 @@ pub use dashboard::{
     FAKE_MARKET_SOURCE, FakeDashboardStore, FakeDayCloses, FakeExchangeRates, FakeMarketPrices,
 };
 pub use draft::{FakeDraftStore, FakeFingerprints};
+pub use reading_limits::FakeReadingLimits;
 pub use transaction::{FakePersonZone, FakeTransactionStore};
 pub use transfer::FakeTransferStore;
 
@@ -686,6 +688,7 @@ pub struct Fakes {
     pub transfers: Arc<FakeTransferStore>,
     pub drafts: Arc<FakeDraftStore>,
     pub fingerprints: Arc<FakeFingerprints>,
+    pub reading_limits: Arc<FakeReadingLimits>,
     pub zones: Arc<FakePersonZone>,
     pub investments: Arc<FakeInvestmentStore>,
     pub catalog: Arc<FakeInstrumentCatalog>,
@@ -723,6 +726,7 @@ impl Default for Fakes {
             transfers,
             drafts: Arc::new(drafts),
             fingerprints: Arc::default(),
+            reading_limits: Arc::default(),
             zones: Arc::default(),
             investments,
             catalog: Arc::default(),
@@ -891,6 +895,13 @@ impl Fakes {
             drafts: self.drafts.clone(),
             fingerprints: self.fingerprints.clone(),
             clock: self.clock.clone(),
+        }
+    }
+
+    pub fn read_receipt(&self) -> ReadReceipt {
+        ReadReceipt {
+            limits: self.reading_limits.clone(),
+            keep: self.keep_reading(),
         }
     }
 
