@@ -54,6 +54,7 @@
 //! rest of the adapter speaks in its own terms; the realtime adapter declares the ports it needs,
 //! which `barras-api` bridges to this one.
 
+mod capital;
 mod client;
 mod error;
 mod event_log;
@@ -64,6 +65,7 @@ mod rate_limiter;
 mod valkey_url;
 mod wire;
 
+pub use capital::ValkeyReadingLimits;
 pub use client::Valkey;
 pub use error::{Cause, ValkeyError, ValkeyUnavailable};
 pub use event_log::{

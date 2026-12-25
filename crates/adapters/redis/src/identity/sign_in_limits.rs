@@ -3,7 +3,6 @@
 //! Valkey's clock (BAR-14 spec §3.9).
 
 use std::net::IpAddr;
-use std::num::NonZeroU32;
 
 use async_trait::async_trait;
 use barras_identity::domain::digests::AddressDigest;
@@ -14,33 +13,24 @@ use super::code_challenges::unavailable;
 use crate::{InvalidScope, Limit, RateDecision, RateKey, RateLimiter, Valkey};
 
 /// The codes one client's address asks for: 60 an hour.
-const CODE_PEER: (&str, Limit) = ("code_peer", limit(60, HOUR));
+const CODE_PEER: (&str, Limit) = ("code_peer", Limit::of(60, HOUR));
 
 /// The codes asked for one email address: 5 an hour.
-const CODE_EMAIL_HOUR: (&str, Limit) = ("code_email_hour", limit(5, HOUR));
+const CODE_EMAIL_HOUR: (&str, Limit) = ("code_email_hour", Limit::of(5, HOUR));
 
 /// The codes asked for one email address: 10 a day.
-const CODE_EMAIL_DAY: (&str, Limit) = ("code_email_day", limit(10, DAY));
+const CODE_EMAIL_DAY: (&str, Limit) = ("code_email_day", Limit::of(10, DAY));
 
 /// The guesses one client's address makes: 120 an hour.
-const VERIFY_PEER: (&str, Limit) = ("verify_peer", limit(120, HOUR));
+const VERIFY_PEER: (&str, Limit) = ("verify_peer", Limit::of(120, HOUR));
 
 /// The nonces asked for and the sign-ins with Apple or Google from one client's address: 60 a
 /// minute.
-const SIGN_IN_PEER: (&str, Limit) = ("sign_in_peer", limit(60, MINUTE));
+const SIGN_IN_PEER: (&str, Limit) = ("sign_in_peer", Limit::of(60, MINUTE));
 
 const MINUTE: u32 = 60;
 const HOUR: u32 = 60 * MINUTE;
 const DAY: u32 = 24 * HOUR;
-
-/// A limit of `requests` in `seconds`. Each is counted from one, so that a limit of zero, a
-/// constant, fails to compile rather than becoming one.
-const fn limit(requests: u32, seconds: u32) -> Limit {
-    Limit {
-        requests: NonZeroU32::MIN.saturating_add(requests - 1),
-        seconds: NonZeroU32::MIN.saturating_add(seconds - 1),
-    }
-}
 
 /// The sign-in limits in Valkey. Cloning shares the connection.
 #[derive(Clone)]

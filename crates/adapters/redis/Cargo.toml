@@ -9,6 +9,8 @@ publish.workspace = true
 # The identity module's ports for the email codes, the nonces, the passkeys' ceremonies and the
 # sign-in limits.
 async-trait.workspace = true
+# The capital module's port for the limit on reading receipts.
+barras-capital.workspace = true
 barras-identity.workspace = true
 # A user's id names the user's stream, and a registration's user.
 barras-kernel.workspace = true
