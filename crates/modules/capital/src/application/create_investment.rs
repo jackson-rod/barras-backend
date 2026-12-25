@@ -6,6 +6,8 @@ use std::sync::Arc;
 use barras_kernel::{Clock, Currency, Institution, InstrumentId, UserId};
 
 use crate::domain::asset_class::AssetClass;
+use crate::domain::claim::{Attempt, ClaimId, Made};
+use crate::domain::content::Content;
 use crate::domain::errors::CapitalError;
 use crate::domain::investment::{Investment, InvestmentId, NewInvestment};
 use crate::domain::linking::{self, LinkRequest};
@@ -17,6 +19,8 @@ use crate::ports::{InstrumentCatalog, InvestmentStore};
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CreateInvestmentInput {
     pub user: UserId,
+    /// The one the app gave it, the same on every try.
+    pub id: InvestmentId,
     pub name: Name,
     pub class: AssetClass,
     pub institution: Institution,
@@ -25,9 +29,9 @@ pub struct CreateInvestmentInput {
     pub instrument: Option<InstrumentId>,
 }
 
-/// Creates an investment under a new id, holding nothing, unless its link does not hold
-/// (`linking::decide`) or the person has `INVESTMENT_LIMIT` active investments already, and
-/// answers it. It asks the catalog only for an instrument given.
+/// Creates an investment once, however many times it is sent under its id, holding nothing, unless
+/// its link does not hold (`linking::decide`) or the person has `INVESTMENT_LIMIT` active
+/// investments already, and answers it. It asks the catalog only for an instrument given.
 pub struct CreateInvestment {
     pub investments: Arc<dyn InvestmentStore>,
     pub catalog: Arc<dyn InstrumentCatalog>,
@@ -35,25 +39,45 @@ pub struct CreateInvestment {
 }
 
 impl CreateInvestment {
-    pub async fn execute(&self, input: CreateInvestmentInput) -> Result<Investment, CapitalError> {
-        let requested = match input.instrument {
+    pub async fn execute(
+        &self,
+        input: CreateInvestmentInput,
+    ) -> Result<Made<Investment>, CapitalError> {
+        let now = self.clock.now();
+        let new = NewInvestment {
+            id: input.id,
+            name: input.name,
+            class: input.class,
+            institution: input.institution,
+            currency: input.currency,
+            instrument: input.instrument,
+        };
+        let sent = Content::of_investment(&new);
+        let judged = match ClaimId::from_uuid(input.id.as_uuid()).may_be_new(now) {
+            Ok(()) => self.linked(new).await,
+            Err(error) => Err(error),
+        };
+        // An instrument delisted since, or a catalog that is down, refuses a first try alone, so
+        // the store is asked whatever the catalog said.
+        let attempt = Attempt {
+            id: input.id,
+            sent,
+            judged,
+        };
+        self.investments.create(input.user, attempt, now).await
+    }
+
+    /// The investment with the link it asks for, once the catalog says that it holds.
+    async fn linked(&self, new: NewInvestment) -> Result<NewInvestment, CapitalError> {
+        let requested = match new.instrument {
             Some(id) => Some(LinkRequest {
                 id,
                 listed: self.catalog.listed(id).await?,
             }),
             None => None,
         };
-        let new = NewInvestment {
-            id: InvestmentId::generate(),
-            instrument: linking::decide(input.class, input.currency, None, requested)?,
-            name: input.name,
-            class: input.class,
-            institution: input.institution,
-            currency: input.currency,
-        };
-        self.investments
-            .create(input.user, new, self.clock.now())
-            .await
+        let instrument = linking::decide(new.class, new.currency, None, requested)?;
+        Ok(NewInvestment { instrument, ..new })
     }
 }
 
@@ -65,7 +89,8 @@ mod tests {
 
     use crate::application::ArchiveInvestmentInput;
     use crate::application::tests::{
-        assert_code, assert_holds, assert_unavailable, cdt, crypto, invest, stored_of,
+        ago, assert_code, assert_holds, assert_unavailable, buy, cdt, crypto, invest, record, sell,
+        stored_of,
     };
     use crate::domain::limits::INVESTMENT_LIMIT;
     use crate::testing::Fakes;
@@ -198,5 +223,71 @@ mod tests {
 
         let listed = stored_of(&fakes, user).await;
         assert_eq!(listed.len(), 1);
+    }
+
+    async fn sent(
+        fakes: &Fakes,
+        input: &CreateInvestmentInput,
+    ) -> Result<Made<Investment>, CapitalError> {
+        fakes.create_investment().execute(input.clone()).await
+    }
+
+    #[tokio::test]
+    async fn a_repeat_answers_the_investment_as_it_is_now_whatever_the_catalog_says() {
+        let fakes = Fakes::default();
+        let user = UserId::generate();
+        let btc = fakes.catalog.list(AssetClass::Crypto, Currency::USD);
+        let input = following(crypto(user), btc);
+        let Made::First(first) = sent(&fakes, &input).await.unwrap() else {
+            panic!("the first try makes it");
+        };
+        assert_eq!(first.id, input.id);
+        for _ in 1..INVESTMENT_LIMIT {
+            invest(&fakes, crypto(user)).await;
+        }
+        let bought = record(&fakes, user, first.id, buy("1", "10", ago(1))).await;
+        fakes.clock.advance(Duration::days(91));
+        fakes.catalog.outage.set(true);
+
+        let repeat = sent(&fakes, &input).await.unwrap();
+
+        assert_eq!(repeat, Made::Repeat(bought.investment));
+        assert_eq!(stored_of(&fakes, user).await.len(), INVESTMENT_LIMIT);
+
+        record(&fakes, user, first.id, sell("1", "10", ago(0))).await;
+        let archive = ArchiveInvestmentInput { user, id: first.id };
+        fakes.archive_investment().execute(archive).await.unwrap();
+        let Made::Repeat(archived) = sent(&fakes, &input).await.unwrap() else {
+            panic!("a repeat");
+        };
+        assert_eq!(archived.id, first.id);
+        assert_eq!(stored_of(&fakes, user).await.len(), INVESTMENT_LIMIT - 1);
+    }
+
+    #[tokio::test]
+    async fn an_id_that_is_taken_or_too_old_creates_nothing() {
+        let fakes = Fakes::default();
+        let user = UserId::generate();
+        let btc = fakes.catalog.list(AssetClass::Crypto, Currency::USD);
+        let input = crypto(user);
+        sent(&fakes, &input).await.unwrap();
+        let other = following(input.clone(), btc);
+        let another_s = CreateInvestmentInput {
+            user: UserId::generate(),
+            ..input.clone()
+        };
+        for taken in [&other, &another_s] {
+            let refused = sent(&fakes, taken).await;
+            assert_code(refused, CapitalError::RECORD_ID_TAKEN);
+        }
+        // Its id is of the machine's clock, half a century after the fakes'.
+        let ahead = CreateInvestmentInput {
+            id: InvestmentId::generate(),
+            ..input
+        };
+        let refused = sent(&fakes, &ahead).await;
+        assert_code(refused, CapitalError::RECORD_ID_NOT_VALID);
+        assert_eq!(stored_of(&fakes, user).await.len(), 1);
+        assert_eq!(stored_of(&fakes, another_s.user).await, []);
     }
 }

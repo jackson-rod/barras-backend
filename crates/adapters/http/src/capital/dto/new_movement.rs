@@ -3,7 +3,7 @@
 use barras_capital::application::RecordMovementInput;
 use barras_capital::domain::account::AccountId;
 use barras_capital::domain::investment::InvestmentId;
-use barras_capital::domain::movement::{self, MovementFigures};
+use barras_capital::domain::movement::{self, MovementFigures, MovementId};
 use barras_capital::domain::movement_account::NamedAccount;
 use barras_capital::domain::movement_kind::{MovementKind, MovementShape};
 use barras_capital::domain::quantity::{Quantity, UnitPrice};
@@ -13,7 +13,7 @@ use rust_decimal::Decimal;
 use serde::Deserialize;
 use utoipa::ToSchema;
 
-use super::{amount, instant, required};
+use super::{amount, instant, record_id, required};
 use crate::error::ApiError;
 use crate::extract::IS_NOT_VALID;
 use crate::refusals::Refusals;
@@ -39,6 +39,11 @@ pub(crate) struct NewMovementAccount {
 #[derive(Deserialize, Validate, ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct NewMovement {
+    /// The movement's id, a UUID version 7 the app makes once and sends on every try. Movements
+    /// dated at one instant count in the order their ids were made, by the clock of the phone.
+    #[garde(skip)]
+    #[schema(required = true, nullable = false, format = "uuid")]
+    id: Option<String>,
     /// `buy`, `sell` or `price_update` for `crypto`; those and `dividend` for `stocks`;
     /// `deposit`, `withdrawal` or `interest` for `bank`.
     // Read as an `Option`, as the date is, so that one answer names them missing beside every
@@ -46,7 +51,8 @@ pub(crate) struct NewMovement {
     #[garde(skip)]
     #[schema(required = true, nullable = false)]
     kind: Option<String>,
-    /// When it happened, in RFC 3339 with its offset, from 1900 to now.
+    /// When it happened, in RFC 3339 with its offset, from 1900 to now. Give each movement an
+    /// instant of its own: those dated at one count in the order their ids were made.
     #[garde(skip)]
     #[schema(required = true, nullable = false, format = DateTime)]
     occurred_at: Option<String>,
@@ -100,6 +106,7 @@ impl NewMovement {
         investment: InvestmentId,
     ) -> Result<RecordMovementInput, ApiError> {
         let mut refusals = Refusals::default();
+        let id = required(&mut refusals, "id", self.id.as_deref(), record_id);
         let kind = required(&mut refusals, "kind", self.kind.as_deref(), Refusals::code);
         let occurred_at = required(
             &mut refusals,
@@ -119,11 +126,13 @@ impl NewMovement {
                 let movement = movement::NewMovement::new(kind, at, figures);
                 refusals.read("kind", movement, IS_NOT_VALID)
             });
-        let input = movement
+        let input = id
+            .zip(movement)
             .zip(account)
-            .map(|(movement, account)| RecordMovementInput {
+            .map(|((id, movement), account)| RecordMovementInput {
                 user,
                 investment,
+                id: MovementId::from_uuid(id.as_uuid()),
                 movement,
                 account,
             });

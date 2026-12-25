@@ -25,6 +25,7 @@ use barras_capital::application::{
 use barras_capital::domain::account::{Account, AccountChange, AccountId, NewAccount};
 use barras_capital::domain::cash_flow::{CategorySum, DaysInZone};
 use barras_capital::domain::category::{Category, CategoryId, NewCategory};
+use barras_capital::domain::claim::{Attempt, Made};
 use barras_capital::domain::dashboard::StoredCapital;
 use barras_capital::domain::errors::CapitalError;
 use barras_capital::domain::exchange_rate::ExchangeRate;
@@ -273,9 +274,9 @@ impl AccountStore for Unwired {
     async fn create(
         &self,
         _user: UserId,
-        _new: NewAccount,
+        _attempt: Attempt<AccountId, NewAccount>,
         _at: OffsetDateTime,
-    ) -> Result<Account, CapitalError> {
+    ) -> Result<Made<Account>, CapitalError> {
         Err(unavailable())
     }
 
@@ -339,10 +340,9 @@ impl TransactionStore for Unwired {
     async fn record(
         &self,
         _user: UserId,
-        _id: TransactionId,
-        _details: TransactionDetails,
+        _attempt: Attempt<TransactionId, TransactionDetails>,
         _at: OffsetDateTime,
-    ) -> Result<TransactionRecorded, CapitalError> {
+    ) -> Result<Made<TransactionRecorded>, CapitalError> {
         Err(unavailable())
     }
 
@@ -381,10 +381,9 @@ impl TransferStore for Unwired {
     async fn record(
         &self,
         _user: UserId,
-        _id: TransferId,
-        _new: NewTransfer,
+        _attempt: Attempt<TransferId, NewTransfer>,
         _at: OffsetDateTime,
-    ) -> Result<Transferred, CapitalError> {
+    ) -> Result<Made<Transferred>, CapitalError> {
         Err(unavailable())
     }
 
@@ -439,9 +438,9 @@ impl InvestmentStore for Unwired {
     async fn create(
         &self,
         _user: UserId,
-        _new: NewInvestment,
+        _attempt: Attempt<InvestmentId, NewInvestment>,
         _at: OffsetDateTime,
-    ) -> Result<Investment, CapitalError> {
+    ) -> Result<Made<Investment>, CapitalError> {
         Err(unavailable())
     }
 
@@ -468,10 +467,10 @@ impl InvestmentStore for Unwired {
         &self,
         _user: UserId,
         _id: InvestmentId,
-        _movement: Movement,
+        _attempt: Attempt<MovementId, Movement>,
         _account: Option<NamedAccount>,
         _at: OffsetDateTime,
-    ) -> Result<Recorded, CapitalError> {
+    ) -> Result<Made<Recorded>, CapitalError> {
         Err(unavailable())
     }
 

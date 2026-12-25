@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "INSERT INTO barras.investment_movements (id, investment_id, user_id, kind, occurred_at, quantity, unit_price, amount, created_at, account_id, account_amount) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) RETURNING id, kind, occurred_at, quantity, unit_price, amount, account_id, account_amount",
+  "query": "SELECT id, kind, occurred_at, quantity, unit_price, amount, account_id, account_amount FROM barras.investment_movements WHERE id = $1 AND investment_id = $2",
   "describe": {
     "columns": [
       {
@@ -95,16 +95,7 @@
     "parameters": {
       "Left": [
         "Uuid",
-        "Uuid",
-        "Uuid",
-        "Text",
-        "Timestamptz",
-        "Numeric",
-        "Numeric",
-        "Numeric",
-        "Timestamptz",
-        "Uuid",
-        "Numeric"
+        "Uuid"
       ]
     },
     "nullable": [
@@ -118,5 +109,5 @@
       true
     ]
   },
-  "hash": "007969e84c8acfc1cedbf382d0190e8c2c8587fba0113804b666b5bdd2dbf9c1"
+  "hash": "887e7b33e132b2ca877340d16a6d7536fa746a70fbe1915b172029f99a7dedb5"
 }

@@ -3,9 +3,10 @@
 //! person's id beside the transaction's, and every time it writes is the one the use case's clock
 //! gave.
 //!
-//! Each write is one transaction of the database. It holds the person first, as the purge does, then
-//! locks the row of the transaction it changes, then the accounts by id, then the category, decides with the domain's `ledger::decide` on what
-//! it then holds, and writes both. The accounts to lock are read from the locked row, never before:
+//! Each write is one transaction of the database. It holds the person first, as the purge does; then,
+//! to record or to delete, the claim of the transaction's id (`claims`); then locks the row of the
+//! transaction it changes, then the accounts by id, then the category, decides with the domain's
+//! `ledger::decide` on what it then holds, and writes both. The accounts to lock are read from the locked row, never before:
 //! another edit may have moved the transaction while this one waited.
 
 use async_trait::async_trait;
@@ -13,6 +14,7 @@ use barras_capital::domain::account::{Account, AccountId};
 use barras_capital::domain::amount::Amount;
 use barras_capital::domain::category::CategoryId;
 use barras_capital::domain::category_choice::{CategoryChoice, CategoryFilter, DefaultCategory};
+use barras_capital::domain::claim::{Attempt, Made, RecordKind};
 use barras_capital::domain::errors::CapitalError;
 use barras_capital::domain::ledger::{self, LedgerWrite, Posted};
 use barras_capital::domain::limits;
@@ -29,7 +31,8 @@ use sqlx::{PgConnection, PgPool};
 use time::OffsetDateTime;
 use uuid::Uuid;
 
-use super::account_repository::{locked_accounts, store_account};
+use super::account_repository::{locked_account_or_archived, locked_accounts, store_account};
+use super::claims::{Claimed, claiming, deleted, deleting};
 use super::{StoreError, database, holding_person};
 use crate::Pools;
 
@@ -86,12 +89,18 @@ impl TransactionStore for CapitalTransactionRepository {
     async fn record(
         &self,
         user: UserId,
-        id: TransactionId,
-        details: TransactionDetails,
+        attempt: Attempt<TransactionId, TransactionDetails>,
         at: OffsetDateTime,
-    ) -> Result<TransactionRecorded, CapitalError> {
-        let mut step = holding_person(&self.pool, user).await?;
-        check_limit(&mut step, user).await?;
+    ) -> Result<Made<TransactionRecorded>, CapitalError> {
+        let id = attempt.id;
+        let mut step = match claiming(&self.pool, user, id.as_uuid(), &attempt.sent).await? {
+            Claimed::First(step) => step,
+            Claimed::Repeat(mut step) => {
+                return as_it_is(&mut step, user, id).await.map(Made::Repeat);
+            }
+        };
+        let details = attempt.judged?;
+        check_limit(&mut step, user, at).await?;
         let write = LedgerWrite::Record(&details);
         // Whatever refuses the write returns early, and the dropped step has written nothing.
         let accounts = post(&mut step, user, write, Some(details.category), at).await?;
@@ -102,6 +111,7 @@ impl TransactionStore for CapitalTransactionRepository {
                  (id, user_id, account_id, kind, amount, category_code, category_id, occurred_at, \
                   note, created_at, updated_at) \
              VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $10) \
+             ON CONFLICT (id) DO NOTHING \
              RETURNING id, account_id, kind, amount, category_code, category_id, occurred_at, note",
             row.id,
             user.as_uuid(),
@@ -114,11 +124,13 @@ impl TransactionStore for CapitalTransactionRepository {
             row.note,
             at,
         )
-        .fetch_one(&mut *step)
+        .fetch_optional(&mut *step)
         .await
         .map_err(database)?;
+        // A transaction made with no claim, as those before `barras.record_claims`, holds its id.
+        let stored = stored.ok_or(CapitalError::RecordIdTaken)?;
         step.commit().await.map_err(database)?;
-        recorded(stored, accounts)
+        recorded(stored, accounts).map(Made::First)
     }
 
     async fn edit(
@@ -169,7 +181,8 @@ impl TransactionStore for CapitalTransactionRepository {
         id: TransactionId,
         at: OffsetDateTime,
     ) -> Result<Account, CapitalError> {
-        let mut step = holding_person(&self.pool, user).await?;
+        let kind = RecordKind::Transaction;
+        let mut step = deleting(&self.pool, user, kind, id.as_uuid(), at).await?;
         let before = locked_transaction(&mut step, user, id).await?;
         let accounts = post(&mut step, user, LedgerWrite::Delete(&before), None, at).await?;
         sqlx::query!(
@@ -260,11 +273,38 @@ impl TransactionStore for CapitalTransactionRepository {
     }
 }
 
+/// The person's transaction and its account as they are now, archived or not, for the repeat that
+/// holds its claim. Both are locked, in the order of every write, so that no edit moves the
+/// transaction between the reading of one and the other.
+async fn as_it_is(
+    connection: &mut PgConnection,
+    user: UserId,
+    id: TransactionId,
+) -> Result<TransactionRecorded, CapitalError> {
+    let details = locked_transaction(connection, user, id).await?;
+    let (account, _) = locked_account_or_archived(connection, user, details.account).await?;
+    Ok(TransactionRecorded {
+        transaction: Transaction {
+            id,
+            details,
+            currency: account.currency,
+        },
+        accounts: Posted {
+            account,
+            left: None,
+        },
+    })
+}
+
 /// Refuses a person who keeps the most transactions allowed. No lock of the person's is taken, as
 /// the counts of their accounts and categories do: records at once may each count before the
 /// others' insert and leave a few over the limit, which does no harm, and a lock would make every
 /// record of a person wait for the others. It reads an index alone, about 7 ms at the limit.
-async fn check_limit(connection: &mut PgConnection, user: UserId) -> Result<(), CapitalError> {
+async fn check_limit(
+    connection: &mut PgConnection,
+    user: UserId,
+    at: OffsetDateTime,
+) -> Result<(), CapitalError> {
     let recorded = sqlx::query_scalar!(
         r#"SELECT count(*) AS "recorded!" FROM barras.transactions WHERE user_id = $1"#,
         user.as_uuid(),
@@ -274,7 +314,7 @@ async fn check_limit(connection: &mut PgConnection, user: UserId) -> Result<(), 
     .map_err(database)?;
     let recorded =
         usize::try_from(recorded).map_err(|_| StoreError::Unreadable { table: TABLE })?;
-    limits::may_record_transaction(recorded)
+    limits::may_record_transaction(recorded, deleted(connection, user, at).await?)
 }
 
 /// The person's transaction `id`, its row locked until the step ends, so that a write undoes what

@@ -60,7 +60,9 @@ pub use update_investment::{UpdateInvestment, UpdateInvestmentInput};
 pub(crate) mod tests {
     use std::fmt::Debug;
 
-    use barras_kernel::{AppError, Currency, Institution, InstrumentId, PageLimit, UserId};
+    use barras_kernel::{
+        AppError, Clock, Currency, Institution, InstrumentId, PageLimit, UserId, uuid_at,
+    };
     use rust_decimal::Decimal;
     use time::{Duration, OffsetDateTime};
 
@@ -76,16 +78,19 @@ pub(crate) mod tests {
     use crate::domain::balance::Balance;
     use crate::domain::category::{Category, CategoryId};
     use crate::domain::category_choice::{CategoryChoice, DefaultCategory};
+    use crate::domain::claim::Made;
     use crate::domain::errors::CapitalError;
     use crate::domain::investment::{Investment, InvestmentId};
-    use crate::domain::movement::{Movement, MovementFigures, NewMovement};
+    use crate::domain::movement::{Movement, MovementFigures, MovementId, NewMovement};
     use crate::domain::movement_account::NamedAccount;
     use crate::domain::movement_kind::MovementKind;
     use crate::domain::name::Name;
     use crate::domain::quantity::{HeldQuantity, Quantity, UnitPrice};
     use crate::domain::transaction::{Transaction, TransactionDetails, TransactionId};
     use crate::domain::transaction_kind::TransactionKind;
-    use crate::domain::transfer::{NewTransfer, Transfer, TransferAccounts, Transferred};
+    use crate::domain::transfer::{
+        NewTransfer, Transfer, TransferAccounts, TransferId, Transferred,
+    };
     use crate::ports::{Recorded, TransactionRecorded};
     use crate::testing::Fakes;
 
@@ -101,6 +106,7 @@ pub(crate) mod tests {
     pub(crate) fn bank(user: UserId, cents: i64) -> CreateAccountInput {
         CreateAccountInput {
             user,
+            id: AccountId::from_uuid(uuid_at(OffsetDateTime::UNIX_EPOCH)),
             name: name("Ahorros"),
             kind: AccountKind::Bank,
             institution: Some(Institution::Bancolombia),
@@ -113,6 +119,7 @@ pub(crate) mod tests {
     pub(crate) fn cash(user: UserId, cents: i64) -> CreateAccountInput {
         CreateAccountInput {
             user,
+            id: AccountId::from_uuid(uuid_at(OffsetDateTime::UNIX_EPOCH)),
             name: name("Billetera"),
             kind: AccountKind::Cash,
             institution: None,
@@ -121,9 +128,12 @@ pub(crate) mod tests {
         }
     }
 
-    /// Creates the account as its person would, at the fakes' time.
+    /// Creates the account as its person would, at the fakes' time and under an id made then.
     pub(crate) async fn open(fakes: &Fakes, input: CreateAccountInput) -> Account {
-        fakes.create_account().execute(input).await.unwrap()
+        let id = AccountId::from_uuid(uuid_at(fakes.clock.now()));
+        let input = CreateAccountInput { id, ..input };
+        let made = fakes.create_account().execute(input).await;
+        made.unwrap().into_record()
     }
 
     /// Archives the person's account, which holds nothing.
@@ -193,14 +203,25 @@ pub(crate) mod tests {
         }
     }
 
+    /// The transaction as an app sends it for the first time, under an id made at the fakes' time.
+    pub(crate) fn sending(
+        fakes: &Fakes,
+        user: UserId,
+        details: TransactionDetails,
+    ) -> RecordTransactionInput {
+        let id = TransactionId::from_uuid(uuid_at(fakes.clock.now()));
+        RecordTransactionInput { user, id, details }
+    }
+
     /// Records the transaction as its person would, at the fakes' time.
     pub(crate) async fn spend(
         fakes: &Fakes,
         user: UserId,
         details: TransactionDetails,
     ) -> TransactionRecorded {
-        let input = RecordTransactionInput { user, details };
-        fakes.record_transaction().execute(input).await.unwrap()
+        let input = sending(fakes, user, details);
+        let made = fakes.record_transaction().execute(input).await;
+        made.unwrap().into_record()
     }
 
     /// The first page of every transaction of the person's.
@@ -237,13 +258,24 @@ pub(crate) mod tests {
         }
     }
 
+    /// The transfer as an app sends it for the first time, under an id made at the fakes' time.
+    pub(crate) fn sending_transfer(
+        fakes: &Fakes,
+        user: UserId,
+        transfer: NewTransfer,
+    ) -> RecordTransferInput {
+        let id = TransferId::from_uuid(uuid_at(fakes.clock.now()));
+        RecordTransferInput { user, id, transfer }
+    }
+
     pub(crate) async fn transferred(
         fakes: &Fakes,
         user: UserId,
         transfer: NewTransfer,
     ) -> Transferred {
-        let input = RecordTransferInput { user, transfer };
-        fakes.record_transfer().execute(input).await.unwrap()
+        let input = sending_transfer(fakes, user, transfer);
+        let made = fakes.record_transfer().execute(input).await;
+        made.unwrap().into_record()
     }
 
     /// The first page of the person's transfers.
@@ -315,6 +347,7 @@ pub(crate) mod tests {
     pub(crate) fn crypto(user: UserId) -> CreateInvestmentInput {
         CreateInvestmentInput {
             user,
+            id: InvestmentId::from_uuid(uuid_at(OffsetDateTime::UNIX_EPOCH)),
             name: name("BTC"),
             class: AssetClass::Crypto,
             institution: Institution::Binance,
@@ -335,6 +368,7 @@ pub(crate) mod tests {
     pub(crate) fn cdt(user: UserId) -> CreateInvestmentInput {
         CreateInvestmentInput {
             user,
+            id: InvestmentId::from_uuid(uuid_at(OffsetDateTime::UNIX_EPOCH)),
             name: name("CDT 90 días"),
             class: AssetClass::Bank,
             institution: Institution::Bancolombia,
@@ -343,9 +377,12 @@ pub(crate) mod tests {
         }
     }
 
-    /// Creates the investment as its person would, at the fakes' time.
+    /// Creates the investment as its person would, at the fakes' time and under an id made then.
     pub(crate) async fn invest(fakes: &Fakes, input: CreateInvestmentInput) -> Investment {
-        fakes.create_investment().execute(input).await.unwrap()
+        let id = InvestmentId::from_uuid(uuid_at(fakes.clock.now()));
+        let input = CreateInvestmentInput { id, ..input };
+        let made = fakes.create_investment().execute(input).await;
+        made.unwrap().into_record()
     }
 
     /// The person's investments as they are stored, whatever values them.
@@ -395,6 +432,11 @@ pub(crate) mod tests {
         NewMovement::new(kind, at, figures).unwrap()
     }
 
+    /// A new id of a movement, made at the fakes' time.
+    pub(crate) fn movement_id(fakes: &Fakes) -> MovementId {
+        MovementId::from_uuid(uuid_at(fakes.clock.now()))
+    }
+
     /// Records the movement as its person would, at the fakes' time.
     pub(crate) async fn record(
         fakes: &Fakes,
@@ -405,10 +447,12 @@ pub(crate) mod tests {
         let input = RecordMovementInput {
             user,
             investment,
+            id: movement_id(fakes),
             movement,
             account: None,
         };
-        fakes.record_movement().execute(input).await.unwrap()
+        let made = fakes.record_movement().execute(input).await;
+        made.unwrap().into_record()
     }
 
     /// Records the movement with the money of `account`, in the investment's own currency.
@@ -422,13 +466,15 @@ pub(crate) mod tests {
         let input = RecordMovementInput {
             user,
             investment,
+            id: movement_id(fakes),
             movement,
             account: Some(NamedAccount {
                 id: account,
                 amount: None,
             }),
         };
-        fakes.record_movement().execute(input).await
+        let made = fakes.record_movement().execute(input).await;
+        made.map(Made::into_record)
     }
 
     /// The investment's movements, newest first, as its first page gives them.

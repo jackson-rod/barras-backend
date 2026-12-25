@@ -5,6 +5,7 @@ use barras_kernel::{Page, PageLimit, UserId};
 use time::OffsetDateTime;
 
 use crate::domain::account::Account;
+use crate::domain::claim::{Attempt, Made};
 use crate::domain::errors::CapitalError;
 use crate::domain::investment::{Investment, InvestmentChange, InvestmentId, NewInvestment};
 use crate::domain::movement::{Movement, MovementId};
@@ -29,14 +30,17 @@ pub trait InvestmentStore: Send + Sync {
     /// The person's active investments, oldest first, then by id.
     async fn list(&self, user: UserId) -> Result<Vec<Investment>, CapitalError>;
 
-    /// Opens the investment for the person, unless their active ones have reached the limit
-    /// (`limits::may_add_investment`). Two creates of one person at once never pass it together.
+    /// Claims the id the app gave, which `claim::decide` judges when it is claimed already. A first
+    /// try is as its use case judged it, and opens the investment for the person, unless their
+    /// active ones have reached the limit (`limits::may_add_investment`): two creates of one person
+    /// at once never pass it together. A repeat answers it as it is now, archived or not, and opens
+    /// nothing.
     async fn create(
         &self,
         user: UserId,
-        new: NewInvestment,
+        attempt: Attempt<InvestmentId, NewInvestment>,
         at: OffsetDateTime,
-    ) -> Result<Investment, CapitalError>;
+    ) -> Result<Made<Investment>, CapitalError>;
 
     /// Applies the change to the person's active investment (`Investment::changed`).
     async fn update(
@@ -58,29 +62,35 @@ pub trait InvestmentStore: Send + Sync {
 
     /// Adds `movement` to the person's active investment, and stores the figures that all its
     /// movements then give it. It decides in this order: the investment is found, its movements
-    /// leave room for one more (`limits::may_add_movement`), and `holding::replay` takes them all,
+    /// leave room for one more, as do the records the person deleted since `claim::spent_before`
+    /// (`limits::may_add_movement`), and `holding::replay` takes them all,
     /// this one included. With an `account` named, it then holds that account, the person's active one
     /// of that id or `AccountNotFound`, decides with `movement_account::record`, and stores the
     /// account beside the movement.
     ///
-    /// This and `delete` hold the person first, then the investment's row, then the account's, as
-    /// every write of a balance does (BAR-114 plan R8).
+    /// The movement is made once under the id of `attempt`, as
+    /// [`TransactionStore::record`](crate::ports::TransactionStore::record) makes a transaction: a
+    /// repeat answers it with its investment and its account as they are now, archived or not, and
+    /// for a first try `judged` is read before anything above.
+    ///
+    /// This and `delete` hold the person first, then the claim of the movement's id, then the
+    /// investment's row, then the account's, as every write of a balance does (BAR-114 plan R8).
     ///
     /// The movement's own instant is when it happened; `at` is when it is recorded.
     async fn record(
         &self,
         user: UserId,
         id: InvestmentId,
-        movement: Movement,
+        attempt: Attempt<MovementId, Movement>,
         account: Option<NamedAccount>,
         at: OffsetDateTime,
-    ) -> Result<Recorded, CapitalError>;
+    ) -> Result<Made<Recorded>, CapitalError>;
 
     /// Deletes a movement of the person's active investment, stores the figures that the rest give
     /// it, and answers the investment after it, with the account the movement had named, if any, as
     /// `movement_account::undo` leaves it, archived since or not. It decides in this order: the investment is found,
     /// the movement is one of its own, else `MovementNotFound`, and `holding::replay` takes the
-    /// rest.
+    /// rest. The movement's id stays claimed, as a deleted transaction's does.
     async fn delete(
         &self,
         user: UserId,

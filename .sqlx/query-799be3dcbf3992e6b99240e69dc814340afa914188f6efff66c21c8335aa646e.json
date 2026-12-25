@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "INSERT INTO barras.accounts (id, user_id, name, kind, institution, currency, balance, created_at, updated_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING id, name, kind, institution, currency, balance, opening_balance, created_at, updated_at",
+  "query": "SELECT id, name, class, institution, currency, instrument_id, quantity, last_price, value, created_at, updated_at FROM barras.investments WHERE id = $1 AND user_id = $2 FOR UPDATE",
   "describe": {
     "columns": [
       {
@@ -9,7 +9,7 @@
         "type_info": "Uuid",
         "origin": {
           "Table": {
-            "table": "accounts",
+            "table": "investments",
             "name": "id"
           }
         }
@@ -20,19 +20,19 @@
         "type_info": "Text",
         "origin": {
           "Table": {
-            "table": "accounts",
+            "table": "investments",
             "name": "name"
           }
         }
       },
       {
         "ordinal": 2,
-        "name": "kind",
+        "name": "class",
         "type_info": "Text",
         "origin": {
           "Table": {
-            "table": "accounts",
-            "name": "kind"
+            "table": "investments",
+            "name": "class"
           }
         }
       },
@@ -42,7 +42,7 @@
         "type_info": "Text",
         "origin": {
           "Table": {
-            "table": "accounts",
+            "table": "investments",
             "name": "institution"
           }
         }
@@ -53,51 +53,73 @@
         "type_info": "Text",
         "origin": {
           "Table": {
-            "table": "accounts",
+            "table": "investments",
             "name": "currency"
           }
         }
       },
       {
         "ordinal": 5,
-        "name": "balance",
-        "type_info": "Numeric",
+        "name": "instrument_id",
+        "type_info": "Uuid",
         "origin": {
           "Table": {
-            "table": "accounts",
-            "name": "balance"
+            "table": "investments",
+            "name": "instrument_id"
           }
         }
       },
       {
         "ordinal": 6,
-        "name": "opening_balance",
+        "name": "quantity",
         "type_info": "Numeric",
         "origin": {
           "Table": {
-            "table": "accounts",
-            "name": "opening_balance"
+            "table": "investments",
+            "name": "quantity"
           }
         }
       },
       {
         "ordinal": 7,
-        "name": "created_at",
-        "type_info": "Timestamptz",
+        "name": "last_price",
+        "type_info": "Numeric",
         "origin": {
           "Table": {
-            "table": "accounts",
-            "name": "created_at"
+            "table": "investments",
+            "name": "last_price"
           }
         }
       },
       {
         "ordinal": 8,
+        "name": "value",
+        "type_info": "Numeric",
+        "origin": {
+          "Table": {
+            "table": "investments",
+            "name": "value"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "created_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "investments",
+            "name": "created_at"
+          }
+        }
+      },
+      {
+        "ordinal": 10,
         "name": "updated_at",
         "type_info": "Timestamptz",
         "origin": {
           "Table": {
-            "table": "accounts",
+            "table": "investments",
             "name": "updated_at"
           }
         }
@@ -106,27 +128,22 @@
     "parameters": {
       "Left": [
         "Uuid",
-        "Uuid",
-        "Text",
-        "Text",
-        "Text",
-        "Text",
-        "Numeric",
-        "Timestamptz",
-        "Timestamptz"
+        "Uuid"
       ]
     },
     "nullable": [
       false,
       false,
       false,
-      true,
       false,
       false,
       true,
+      false,
+      true,
+      false,
       false,
       false
     ]
   },
-  "hash": "e76a8bd75d79b73871b9c41f7b98ba39940c7f55199517fc17760df040585ae3"
+  "hash": "799be3dcbf3992e6b99240e69dc814340afa914188f6efff66c21c8335aa646e"
 }

@@ -157,6 +157,24 @@ The second list has each account that the repair skipped, since its opening bala
 
 A deploy has the same gap for the seconds in which the old `barras-api` still serves.
 
+**Nor past BAR-116.** A commit from before the ids of the app deletes a transaction, a transfer or a movement and leaves its claim as if the record were there, with the digest of what was sent. A late repeat of it then answers that the record is not found, rather than `RECORD_DELETED`, and something derived from what the person deleted stays. Once the newer commit runs again, mark those claims as a deletion does. The apps may run meanwhile; should Postgres stop it for a deadlock with a purge, run it again.
+
+```sh
+docker exec --interactive barras-staging-postgres-1 psql --username=postgres --dbname=barras --set=ON_ERROR_STOP=1 <<'SQL'
+UPDATE barras.record_claims AS c
+SET digest = NULL, deleted_at = now()
+WHERE c.digest IS NOT NULL
+  AND ((c.kind = 'transaction'
+        AND NOT EXISTS (SELECT FROM barras.transactions AS t WHERE t.id = c.id))
+    OR (c.kind = 'transfer'
+        AND NOT EXISTS (SELECT FROM barras.transfers AS t WHERE t.id = c.id))
+    OR (c.kind = 'movement'
+        AND NOT EXISTS (SELECT FROM barras.investment_movements AS m WHERE m.id = c.id)));
+SQL
+```
+
+It prints how many it marked. A second run marks none.
+
 ## On the machine
 
 - **What runs:** `sudo docker ps`. **Its logs:** `sudo journalctl CONTAINER_NAME=barras-staging-api-1 -f`. They are kept 14 days.

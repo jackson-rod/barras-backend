@@ -8,6 +8,7 @@ use async_trait::async_trait;
 use barras_capital::domain::account::{Account, AccountChange, AccountId, NewAccount};
 use barras_capital::domain::account_kind::AccountKind;
 use barras_capital::domain::balance::Balance;
+use barras_capital::domain::claim::{Attempt, Made};
 use barras_capital::domain::errors::CapitalError;
 use barras_capital::domain::limits;
 use barras_capital::domain::name::Name;
@@ -19,6 +20,7 @@ use sqlx::{PgConnection, PgPool};
 use time::OffsetDateTime;
 use uuid::Uuid;
 
+use super::claims::{Claimed, claiming};
 use super::{StoreError, database};
 use crate::Pools;
 use crate::person_lock::{Namespace, lock_person};
@@ -61,13 +63,21 @@ impl AccountStore for CapitalAccountRepository {
     async fn create(
         &self,
         user: UserId,
-        new: NewAccount,
+        attempt: Attempt<AccountId, NewAccount>,
         at: OffsetDateTime,
-    ) -> Result<Account, CapitalError> {
-        let mut transaction = self.pool.begin().await.map_err(database)?;
+    ) -> Result<Made<Account>, CapitalError> {
+        let id = attempt.id;
+        let mut step = match claiming(&self.pool, user, id.as_uuid(), &attempt.sent).await? {
+            Claimed::First(step) => step,
+            Claimed::Repeat(mut step) => {
+                let (account, _) = locked_account_or_archived(&mut step, user, id).await?;
+                return Ok(Made::Repeat(account));
+            }
+        };
+        let new = attempt.judged?;
         // Two creates of one person at once would each count the accounts before the other's
         // insert, and both pass at 49: under the person's lock the second waits, then counts 50.
-        lock_person(&mut transaction, Namespace::Accounts, user)
+        lock_person(&mut step, Namespace::Accounts, user)
             .await
             .map_err(database)?;
         let made = sqlx::query!(
@@ -77,12 +87,12 @@ impl AccountStore for CapitalAccountRepository {
                WHERE user_id = $1"#,
             user.as_uuid(),
         )
-        .fetch_one(&mut *transaction)
+        .fetch_one(&mut *step)
         .await
         .map_err(database)?;
         let count =
             |rows: i64| usize::try_from(rows).map_err(|_| StoreError::Unreadable { table: TABLE });
-        // A person at a limit is refused here, and the dropped transaction has written nothing.
+        // A person at a limit is refused here, and the dropped step has written nothing.
         limits::may_add(count(made.active)?, count(made.all)?)?;
         let row = AccountRow::from(new.open(at));
         let stored = sqlx::query_as!(
@@ -90,6 +100,7 @@ impl AccountStore for CapitalAccountRepository {
             "INSERT INTO barras.accounts \
                  (id, user_id, name, kind, institution, currency, balance, created_at, updated_at) \
              VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) \
+             ON CONFLICT (id) DO NOTHING \
              RETURNING id, name, kind, institution, currency, balance, opening_balance, \
                        created_at, updated_at",
             row.id,
@@ -102,12 +113,14 @@ impl AccountStore for CapitalAccountRepository {
             row.created_at,
             row.updated_at,
         )
-        .fetch_one(&mut *transaction)
+        .fetch_optional(&mut *step)
         .await
         .map_err(database)?;
-        transaction.commit().await.map_err(database)?;
+        // An account made with no claim, as those before `barras.record_claims`, holds its id.
+        let stored = stored.ok_or(CapitalError::RecordIdTaken)?;
+        step.commit().await.map_err(database)?;
         // The row as stored, so that the answer is what the next list reads.
-        Account::try_from(stored)
+        Account::try_from(stored).map(Made::First)
     }
 
     async fn update(

@@ -16,6 +16,7 @@ use barras_adapter_postgres::{
 use barras_capital::domain::account::AccountId;
 use barras_capital::domain::amount::Amount;
 use barras_capital::domain::category_choice::{CategoryChoice, DefaultCategory};
+use barras_capital::domain::claim::Made;
 use barras_capital::domain::errors::CapitalError;
 use barras_capital::domain::note::Note;
 use barras_capital::domain::transaction::{TransactionDetails, TransactionId};
@@ -23,6 +24,7 @@ use barras_capital::domain::transfer::{
     NewTransfer, Transfer, TransferAccounts, TransferId, TransferKey, TransferSides, Transferred,
 };
 use barras_capital::ports::{AccountStore, TransactionStore, TransferStore};
+use barras_capital::testing::{transaction_attempt, transfer_attempt};
 use barras_kernel::{Currency, ExpenseCategory, PageLimit, UserId};
 use barras_testkit::closed_port;
 use rust_decimal::Decimal;
@@ -56,7 +58,10 @@ impl Stored {
 
     async fn record(&self, user: UserId, new: NewTransfer) -> Result<Transferred, CapitalError> {
         let id = TransferId::generate();
-        self.transfers.record(user, id, new, at(1)).await
+        self.transfers
+            .record(user, transfer_attempt(id, new), at(1))
+            .await
+            .map(Made::into_record)
     }
 
     async fn add(&self, user: UserId, new: NewTransfer) -> Transfer {
@@ -71,7 +76,12 @@ impl Stored {
     ) -> JoinHandle<Result<Transferred, CapitalError>> {
         let transfers = self.transfers.clone();
         let id = TransferId::generate();
-        tokio::spawn(async move { transfers.record(user, id, new, at(2)).await })
+        tokio::spawn(async move {
+            transfers
+                .record(user, transfer_attempt(id, new), at(2))
+                .await
+                .map(Made::into_record)
+        })
     }
 
     fn deleting(
@@ -179,7 +189,9 @@ async fn a_transfer_beside_an_expense_of_its_account_keeps_both() {
     let transactions = CapitalTransactionRepository::new(&stored.ledger.pools);
     let spent = tokio::spawn(async move {
         let id = TransactionId::generate();
-        transactions.record(user, id, expense, at(2)).await
+        transactions
+            .record(user, transaction_attempt(id, expense), at(2))
+            .await
     });
     stored.ledger.waiting_for_a_lock(2).await;
     held.release().await;
@@ -450,7 +462,9 @@ async fn a_database_that_does_not_answer_is_the_code_of_an_outage() {
     let id = TransferId::generate();
 
     let new = between(AccountId::generate(), AccountId::generate(), 1);
-    let recorded = transfers.record(user, id, new, at(0)).await;
+    let recorded = transfers
+        .record(user, transfer_attempt(id, new), at(0))
+        .await;
     assert_eq!(code(&recorded), Some("CAPITAL_UNAVAILABLE"));
     let deleted = transfers.delete(user, id, at(0)).await;
     assert_eq!(code(&deleted), Some("CAPITAL_UNAVAILABLE"));

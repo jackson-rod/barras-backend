@@ -85,6 +85,14 @@ impl NewMovement {
         })
     }
 
+    pub fn kind(&self) -> MovementKind {
+        self.kind
+    }
+
+    pub fn figures(&self) -> MovementFigures {
+        self.figures
+    }
+
     /// When the person says it happened.
     pub fn occurred_at(&self) -> OffsetDateTime {
         self.occurred_at

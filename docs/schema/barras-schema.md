@@ -127,7 +127,7 @@ Store events, handled idempotently. Columns are defined in this module's spec.
 
 ## capital
 
-The [BAR-22 spec](../specs/BAR-22-home.md) §3.20 settles these tables, but `categories`, `transactions` and `transfers`, which the [BAR-43 spec](../specs/BAR-43-capital.md) §3.15 settles, and `receipts`, which waits for its ticket. Each list of fixed codes is a CHECK on its column ([ADR-0042](../adr/0042-fixed-codes-for-the-lists-a-person-picks-from.md)); every amount is in its own currency ([ADR-0043](../adr/0043-valuation-conversion-and-rounding-of-money.md)). No table holds banks, exchanges or classes: their codes are the kernel's and capital's. Every row goes with its user.
+The [BAR-22 spec](../specs/BAR-22-home.md) §3.20 settles these tables, but `categories`, `transactions` and `transfers`, which the [BAR-43 spec](../specs/BAR-43-capital.md) §3.15 settles, `record_claims`, which ADR-0056 does, and `receipts`, which waits for its ticket. Each list of fixed codes is a CHECK on its column ([ADR-0042](../adr/0042-fixed-codes-for-the-lists-a-person-picks-from.md)); every amount is in its own currency ([ADR-0043](../adr/0043-valuation-conversion-and-rounding-of-money.md)). No table holds banks, exchanges or classes: their codes are the kernel's and capital's. Every row goes with its user.
 
 ### accounts
 
@@ -144,6 +144,10 @@ A person's income and expenses: the person, the account, the kind, `income` or `
 ### transfers
 
 The money a person moved between two of their accounts, neither income nor expense: the person, the account it left and the one it reached, which a CHECK keeps apart, what was sent and what was received, each over 0 in the currency of its account, when it happened, a note as a transaction's, if any, and the time it was recorded. Never edited; one recorded by mistake is deleted. Both keys to the accounts carry the person and cascade, and there is no key to `users`, as for `transactions`. An index on `(user_id, occurred_at DESC, id DESC)` serves the list, Home and the count that holds a person to 100,000; one on `(from_account_id, user_id)` and one on `(to_account_id, user_id)` serve the cascade ([BAR-114 plan](../plans/BAR-114-transfers-and-cards.md) R2 to R4, R11).
+
+### record_claims
+
+The ids the app gave the records it made, so that a request sent again makes no other: the id, the person, the kind of the record, `transaction`, `transfer`, `movement`, `account` or `investment`, and either the SHA-256 of what was sent or when the record was deleted, exactly one by a CHECK. The key on the id puts two tries at once in order. It has a key to `users` alone, and none to its record: a record made before the table, or by a seed, has no claim, and the claim of a deleted one stays for 91 days at least, by when its id is too old to be sent again, and goes at a later deletion, or a later record of a transaction, a transfer or a movement, of the person, at most 1,000 at a time and the oldest first. At 100,000 claims of records deleted within the 91 days, the person records no other of those three. An index on `user_id` serves the cascade that deletes a person, and a partial one on `(user_id, deleted_at)`, of the deleted, their clearing and their count ([ADR-0056](../adr/0056-a-record-is-made-once-under-the-id-the-app-gives-it.md); [BAR-116 plan](../plans/BAR-116-record-once.md) R1, R7).
 
 ### investments
 

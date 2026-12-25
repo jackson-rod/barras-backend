@@ -212,6 +212,8 @@ mod tests {
         // The archived one of the three is the person's own, and lists what it has.
         let [another, _, none] = accounts_out_of_reach(&fakes).await;
         for (user, account) in [another, none] {
+            // Their own is found, and is not this one.
+            open(&fakes, bank(user, 0)).await;
             let input = ListTransactionsInput {
                 account: Some(account),
                 ..listing(user)

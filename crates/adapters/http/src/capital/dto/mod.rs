@@ -32,6 +32,7 @@ mod transfer_page;
 
 use barras_capital::domain::amount::Amount;
 use barras_capital::domain::balance::Balance;
+use barras_capital::domain::claim::ClaimId;
 use barras_capital::domain::name::Name;
 use barras_kernel::{Institution, InstrumentId, Money};
 use time::OffsetDateTime;
@@ -54,7 +55,7 @@ pub(super) use new_investment::NewInvestment;
 pub(super) use new_movement::NewMovement;
 pub(super) use new_transfer::NewTransfer;
 pub(super) use transaction::{TransactionRecorded, Transactions};
-pub(super) use transaction_details::TransactionDetails;
+pub(super) use transaction_details::{NewTransaction, TransactionDetails};
 pub(super) use transaction_page::TransactionPage;
 pub(super) use transfer::{TransferDeleted, TransferRecorded, Transfers};
 pub(super) use transfer_page::TransferPage;
@@ -101,6 +102,14 @@ fn required<T>(
 ) -> Option<T> {
     let text = refusals.require(key, sent)?;
     read(refusals, key, text)
+}
+
+/// The id the app gives a record it makes, a UUID version 7 in the canonical form (ADR-0056). How
+/// old it may be is the module's rule, which spares one claimed already.
+fn record_id(refusals: &mut Refusals, key: &str, text: &str) -> Option<ClaimId> {
+    let id = ClaimId::parse(text).ok();
+    let id = id.filter(|id| id.made_at().is_some());
+    refusals.read(key, id.ok_or(()), IS_NOT_VALID)
 }
 
 /// An instant in RFC 3339, with its offset.

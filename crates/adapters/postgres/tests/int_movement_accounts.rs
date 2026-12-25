@@ -13,6 +13,7 @@ use barras_capital::domain::account::AccountId;
 use barras_capital::domain::amount::Amount;
 use barras_capital::domain::asset_class::AssetClass;
 use barras_capital::domain::category_choice::{CategoryChoice, DefaultCategory};
+use barras_capital::domain::claim::Made;
 use barras_capital::domain::errors::CapitalError;
 use barras_capital::domain::investment::{InvestmentId, NewInvestment};
 use barras_capital::domain::movement::{Movement, MovementFigures, MovementId};
@@ -22,6 +23,7 @@ use barras_capital::domain::name::Name;
 use barras_capital::domain::quantity::{Quantity, UnitPrice};
 use barras_capital::domain::transaction::{TransactionDetails, TransactionId};
 use barras_capital::ports::{InvestmentStore, Recorded, TransactionStore, Unrecorded};
+use barras_capital::testing::{investment_attempt, movement_attempt, transaction_attempt};
 use barras_kernel::{Currency, ExpenseCategory, Institution, PageLimit, UserId};
 use rust_decimal::Decimal;
 use tokio::task::JoinHandle;
@@ -65,8 +67,11 @@ impl Stored {
             currency: Currency::COP,
             instrument: None,
         };
-        let opened = self.investments.create(user, new, at(0)).await;
-        opened.unwrap().id
+        let opened = self
+            .investments
+            .create(user, investment_attempt(new), at(0))
+            .await;
+        opened.unwrap().into_record().id
     }
 
     /// A write that goes on while the test does.
@@ -78,7 +83,18 @@ impl Stored {
         account: Option<NamedAccount>,
     ) -> JoinHandle<Result<Recorded, CapitalError>> {
         let store = self.investments.clone();
-        tokio::spawn(async move { store.record(user, id, movement, account, at(1)).await })
+        tokio::spawn(async move {
+            store
+                .record(
+                    user,
+                    id,
+                    movement_attempt(id, movement, account),
+                    account,
+                    at(1),
+                )
+                .await
+                .map(Made::into_record)
+        })
     }
 
     async fn record(
@@ -275,7 +291,9 @@ async fn a_deletion_beside_an_expense_of_its_account_keeps_both() {
     };
     let expense = tokio::spawn(async move {
         let id = TransactionId::generate();
-        transactions.record(user, id, details, at(2)).await
+        transactions
+            .record(user, transaction_attempt(id, details), at(2))
+            .await
     });
     stored.ledger.waiting_for_a_lock(1).await;
     let deletion = stored.deleting(user, id, bought);

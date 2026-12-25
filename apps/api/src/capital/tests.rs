@@ -49,6 +49,7 @@ async fn every_offline_use_case_of_accounts_answers_unavailable() {
             .create_account
             .execute(CreateAccountInput {
                 user,
+                id,
                 name: name(),
                 kind: AccountKind::Cash,
                 institution: None,
@@ -137,6 +138,7 @@ async fn every_offline_use_case_of_transactions_answers_unavailable_and_so_do_th
     assert_unavailable(use_cases.list.execute(list).await);
     let record = RecordTransactionInput {
         user,
+        id: TransactionId::generate(),
         details: details.clone(),
     };
     assert_unavailable(use_cases.record.execute(record).await);
@@ -185,9 +187,9 @@ async fn every_offline_use_case_of_transfers_answers_unavailable() {
         occurred_at: OffsetDateTime::now_utc() - time::Duration::HOUR,
         note: None,
     };
-    let record = RecordTransferInput { user, transfer };
-    assert_unavailable(use_cases.record.execute(record).await);
     let id = TransferId::generate();
+    let record = RecordTransferInput { user, id, transfer };
+    assert_unavailable(use_cases.record.execute(record).await);
     let delete = DeleteTransferInput { user, id };
     assert_unavailable(use_cases.delete.execute(delete).await);
 }
@@ -204,6 +206,7 @@ async fn every_offline_use_case_of_investments_answers_unavailable() {
             .create_investment
             .execute(CreateInvestmentInput {
                 user,
+                id,
                 name: name(),
                 class: AssetClass::Crypto,
                 institution: Institution::Binance,
@@ -248,6 +251,7 @@ async fn every_offline_use_case_of_movements_answers_unavailable() {
             .execute(RecordMovementInput {
                 user,
                 investment,
+                id: MovementId::generate(),
                 movement: NewMovement::new(MovementKind::PriceUpdate, an_hour_ago, figures)
                     .unwrap(),
                 account: None,
@@ -310,6 +314,7 @@ async fn the_offline_catalog_answers_unavailable() {
             .create_investment
             .execute(CreateInvestmentInput {
                 user: UserId::generate(),
+                id: InvestmentId::generate(),
                 name: name(),
                 class: AssetClass::Crypto,
                 institution: Institution::Binance,

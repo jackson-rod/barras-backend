@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO barras.record_claims (id, user_id, kind, digest) VALUES ($1, $2, $3, sha256(convert_to($4, 'UTF8'))) ON CONFLICT (id) DO NOTHING",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "b79b21def1e7a1e333f649b1cf18eb4fd515f78502af2846af4512f94177b969"
+}

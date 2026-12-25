@@ -1,7 +1,8 @@
 //! The repair that `infra/README.md` gives for after a rollback, run as it is written there against a
 //! real Postgres: what an older commit leaves wrong, and every kind of write that moves a balance,
 //! after which each opening balance adds up again but one that no opening balance could hold; and what
-//! it lists: the money a deleted movement left astray, and the account it skipped.
+//! it lists: the money a deleted movement left astray, and the account it skipped. And the one of the
+//! claims: what an older commit deleted is marked so, with no digest, and nothing else changes.
 #![allow(clippy::unwrap_used, clippy::expect_used)] // an integration test: a step that fails must fail the test
 
 mod ledger;
@@ -23,8 +24,13 @@ use barras_capital::domain::quantity::{Quantity, UnitPrice};
 use barras_capital::domain::transaction::{TransactionDetails, TransactionId};
 use barras_capital::domain::transfer::{NewTransfer, TransferAccounts, TransferId};
 use barras_capital::ports::{AccountStore, InvestmentStore, TransactionStore, TransferStore};
+use barras_capital::testing::{
+    investment_attempt, movement_attempt, transaction_attempt, transfer_attempt,
+};
 use barras_kernel::{Currency, ExpenseCategory, Institution, UserId};
 use barras_testkit::repository_file;
+use time::OffsetDateTime;
+use uuid::Uuid;
 
 use ledger::{Ledger, at, units};
 
@@ -32,6 +38,9 @@ const SALARY: CategoryChoice =
     CategoryChoice::Default(DefaultCategory::Income(IncomeCategory::Salary));
 const GROCERIES: CategoryChoice =
     CategoryChoice::Default(DefaultCategory::Expense(ExpenseCategory::Groceries));
+
+/// A claim's id, its digest and when its record was deleted.
+type Claim = (Uuid, Option<Vec<u8>>, Option<OffsetDateTime>);
 
 /// A person whose accounts every kind of write moves.
 struct Person {
@@ -50,7 +59,12 @@ impl Person {
         }
     }
 
-    async fn transaction(&self, account: AccountId, category: CategoryChoice, amount: i64) {
+    async fn transaction(
+        &self,
+        account: AccountId,
+        category: CategoryChoice,
+        amount: i64,
+    ) -> TransactionId {
         let details = TransactionDetails {
             account,
             amount: Amount::new(units(amount)).unwrap(),
@@ -60,11 +74,14 @@ impl Person {
         };
         let transactions = CapitalTransactionRepository::new(&self.ledger.pools);
         let id = TransactionId::generate();
-        let recorded = transactions.record(self.user, id, details, at(1)).await;
+        let recorded = transactions
+            .record(self.user, transaction_attempt(id, details), at(1))
+            .await;
         recorded.unwrap();
+        id
     }
 
-    async fn transfer(&self, from: AccountId, to: AccountId, amount: i64) {
+    async fn transfer(&self, from: AccountId, to: AccountId, amount: i64) -> TransferId {
         let new = NewTransfer {
             accounts: TransferAccounts::new(from, to).unwrap(),
             sent: Amount::new(units(amount)).unwrap(),
@@ -74,8 +91,11 @@ impl Person {
         };
         let transfers = CapitalTransferRepository::new(&self.ledger.pools);
         let id = TransferId::generate();
-        let recorded = transfers.record(self.user, id, new, at(1)).await;
+        let recorded = transfers
+            .record(self.user, transfer_attempt(id, new), at(1))
+            .await;
         recorded.unwrap();
+        id
     }
 
     async fn investment(&self, class: AssetClass) -> InvestmentId {
@@ -87,8 +107,11 @@ impl Person {
             currency: Currency::COP,
             instrument: None,
         };
-        let opened = self.investments.create(self.user, new, at(0)).await;
-        opened.unwrap().id
+        let opened = self
+            .investments
+            .create(self.user, investment_attempt(new), at(0))
+            .await;
+        opened.unwrap().into_record().id
     }
 
     /// A movement worth `amount`: one unit at that price, or the money itself.
@@ -115,11 +138,25 @@ impl Person {
         });
         let recorded = self
             .investments
-            .record(self.user, investment, movement, named, at(1))
+            .record(
+                self.user,
+                investment,
+                movement_attempt(investment, movement, named),
+                named,
+                at(1),
+            )
             .await;
         recorded.unwrap();
         movement.id()
     }
+}
+
+/// The scripts of `infra/README.md`, that of the opening balances and that of the claims.
+fn repairs() -> [String; 2] {
+    let guide = std::fs::read_to_string(repository_file("infra/README.md")).unwrap();
+    let after = guide.split("<<'SQL'\n").skip(1);
+    let scripts = after.map(|from| from.split_once("\nSQL\n").unwrap().0.to_owned());
+    scripts.collect::<Vec<_>>().try_into().unwrap()
 }
 
 #[tokio::test]
@@ -165,10 +202,8 @@ async fn the_repair_makes_every_opening_balance_add_up_again() {
     let most = "UPDATE barras.accounts SET balance = 999999999999999999.99 WHERE id = ANY($1)";
     ledger.run(most, &[full.as_uuid()]).await;
 
-    let guide = std::fs::read_to_string(repository_file("infra/README.md")).unwrap();
-    let (_, from) = guide.split_once("<<'SQL'\n").unwrap();
-    let (repair, _) = from.split_once("\nSQL\n").unwrap();
-    let listed = ledger.script(repair);
+    let [repair, _] = repairs();
+    let listed = ledger.script(&repair);
 
     // The money of the deleted buy, then what each other balance is away from its sum.
     let astray = |id: AccountId, drift: &str| format!("{id}|{drift}");
@@ -197,4 +232,48 @@ async fn the_repair_makes_every_opening_balance_add_up_again() {
     let correct = "UPDATE barras.accounts SET balance = -206 WHERE id = ANY($1)";
     ledger.run(correct, &[full.as_uuid()]).await;
     ledger.assert_adds_up().await;
+}
+
+#[tokio::test]
+async fn the_claims_of_what_an_older_commit_deleted_are_marked_and_no_other() {
+    let person = Person::new().await;
+    let ledger = &person.ledger;
+    let one = ledger.account(person.user, 100).await;
+    let other = ledger.account(person.user, 100).await;
+    let shares = person.investment(AssetClass::Stocks).await;
+    let mut kept = vec![one.as_uuid(), other.as_uuid(), shares.as_uuid()];
+    let mut gone = Vec::new();
+    for ids in [&mut kept, &mut gone] {
+        let transaction = person.transaction(one, SALARY, 1).await;
+        let transfer = person.transfer(one, other, 2).await;
+        let movement = person.movement(shares, MovementKind::Buy, 3, one).await;
+        ids.extend([
+            transaction.as_uuid(),
+            transfer.as_uuid(),
+            movement.as_uuid(),
+        ]);
+    }
+    let read = "SELECT id, digest, deleted_at FROM barras.record_claims \
+                WHERE id = ANY($1) ORDER BY id";
+    let claims = async |ids: &[Uuid]| -> Vec<Claim> {
+        let rows = sqlx::query_as(read).bind(ids.to_vec());
+        rows.fetch_all(&mut ledger.connect().await).await.unwrap()
+    };
+    let before = claims(&kept).await;
+    for table in ["transactions", "transfers", "investment_movements"] {
+        let delete = format!("DELETE FROM barras.{table} WHERE id = ANY($1)");
+        ledger.run(&delete, &gone).await;
+    }
+
+    let [_, repair] = repairs();
+    ledger.script(&repair);
+
+    let marked = claims(&gone).await;
+    assert_eq!(marked.len(), 3);
+    for (id, digest, deleted_at) in &marked {
+        assert!(digest.is_none() && deleted_at.is_some(), "{id}");
+    }
+    assert_eq!(claims(&kept).await, before);
+    ledger.script(&repair);
+    assert_eq!(claims(&gone).await, marked);
 }

@@ -25,6 +25,7 @@ use super::dto::{
     InvestmentUpdate, Investments, MonthQuery, MonthSummary, MovementDeleted, MovementPage,
     MovementRecorded, Movements, NewAccount, NewCategory, NewInvestment, NewMovement,
 };
+use super::made;
 use super::transaction_routes::{TransactionUseCases, transaction_routes};
 use super::transfer_routes::{TransferUseCases, transfer_routes};
 use crate::auth::SignedIn as Bearer;
@@ -72,6 +73,8 @@ pub fn capital_routes(use_cases: CapitalUseCases) -> ApiRouter {
             write(),
             &[
                 ApiError::VALIDATION_FAILED,
+                E::RECORD_ID_TAKEN,
+                E::RECORD_DELETED,
                 E::ACCOUNT_LIMIT_REACHED,
                 E::UNAVAILABLE,
             ],
@@ -100,6 +103,8 @@ pub fn capital_routes(use_cases: CapitalUseCases) -> ApiRouter {
             &[
                 ApiError::VALIDATION_FAILED,
                 E::INSTRUMENT_NOT_LINKABLE,
+                E::RECORD_ID_TAKEN,
+                E::RECORD_DELETED,
                 E::INVESTMENT_LIMIT_REACHED,
                 E::UNAVAILABLE,
             ],
@@ -139,6 +144,8 @@ pub fn capital_routes(use_cases: CapitalUseCases) -> ApiRouter {
                 ApiError::VALIDATION_FAILED,
                 E::MOVEMENT_KIND_NOT_ALLOWED,
                 E::MOVEMENT_DATE_NOT_VALID,
+                E::RECORD_ID_TAKEN,
+                E::RECORD_DELETED,
                 E::INVESTMENT_NOT_FOUND,
                 E::HOLDING_WOULD_BE_NEGATIVE,
                 E::HOLDING_OUT_OF_RANGE,
@@ -311,23 +318,33 @@ async fn list_accounts(
 ///
 /// Every kind but cash names its institution, and cash names none. A person holds at most 50
 /// accounts that are not archived, and makes at most 200: archiving one makes room among the 50,
-/// never among the 200.
+/// never among the 200. One sent again under its `id` is opened once: when no answer came, or a 503
+/// did, send the same body again.
 #[utoipa::path(
     post,
     path = "/accounts",
     tag = "capital",
     request_body = NewAccount,
     responses(
+        (
+            status = 200,
+            description = "An earlier try had opened it: the account as it is now, archived or \
+                           not, and nothing changed",
+            body = SuccessEnvelope<Account>,
+        ),
         (status = 201, description = "The account opened", body = SuccessEnvelope<Account>),
         (
             status = 409,
             description = "`ACCOUNT_LIMIT_REACHED`: the person holds 50 accounts that are not archived \
-                           already, or 200 in all",
+                           already, or 200 in all; `RECORD_ID_TAKEN`: the `id` is of another record; \
+                           `RECORD_DELETED`: it is of one the person deleted",
             body = ErrorEnvelope,
         ),
         (
             status = 422,
-            description = "`VALIDATION_FAILED`: a field is missing or breaks its rule, an institution for cash or none for another kind included",
+            description = "`VALIDATION_FAILED`: a field is missing or breaks its rule, an \
+                           institution for cash or none for another kind included, or a new `id` \
+                           was made over 90 days ago or over a day ahead",
             body = ErrorEnvelope,
         ),
         (
@@ -343,8 +360,8 @@ async fn create_account(
     ValidatedJson(body): ValidatedJson<NewAccount>,
 ) -> ApiResult<Account> {
     let input = body.into_input(principal.user_id)?;
-    let account = use_cases.create_account.execute(input).await?;
-    Ok(ApiSuccess::created("Account opened", account.into()))
+    let account = use_cases.create_account.execute(input).await;
+    made::answer(account, "Account opened")
 }
 
 /// Changes an account's name, institution and balance.
@@ -466,6 +483,8 @@ async fn list_investments(
 /// Opens an investment, which holds nothing yet.
 ///
 /// Its movements say what it holds. A person holds at most 50 investments that are not archived.
+/// One sent again under its `id` is opened once: when no answer came, or a 503 did, send the same
+/// body again.
 /// It may follow an instrument of the catalog of its class and its currency.
 ///
 /// Whatever it follows, it is answered at what its
@@ -476,15 +495,24 @@ async fn list_investments(
     tag = "capital",
     request_body = NewInvestment,
     responses(
+        (
+            status = 200,
+            description = "An earlier try had opened it: the investment as it is now, archived or \
+                           not, and nothing changed",
+            body = SuccessEnvelope<Investment>,
+        ),
         (status = 201, description = "The investment opened", body = SuccessEnvelope<Investment>),
         (
             status = 409,
-            description = "`INVESTMENT_LIMIT_REACHED`: the person holds 50 investments already",
+            description = "`INVESTMENT_LIMIT_REACHED`: the person holds 50 investments already; \
+                           `RECORD_ID_TAKEN`: the `id` is of another record; `RECORD_DELETED`: it \
+                           is of one the person deleted",
             body = ErrorEnvelope,
         ),
         (
             status = 422,
-            description = "`VALIDATION_FAILED`: a field is missing or breaks its rule; \
+            description = "`VALIDATION_FAILED`: a field is missing or breaks its rule, or a \
+                           new `id` was made over 90 days ago or over a day ahead; \
                            `INSTRUMENT_NOT_LINKABLE`: the instrument is not listed, or not of \
                            the investment's class and currency, or the investment is a `bank`",
             body = ErrorEnvelope,
@@ -502,8 +530,8 @@ async fn create_investment(
     ValidatedJson(body): ValidatedJson<NewInvestment>,
 ) -> ApiResult<Investment> {
     let input = body.into_input(principal.user_id)?;
-    let investment = use_cases.create_investment.execute(input).await?;
-    Ok(ApiSuccess::created("Investment opened", investment.into()))
+    let investment = use_cases.create_investment.execute(input).await;
+    made::answer(investment, "Investment opened")
 }
 
 /// Changes an investment's name, institution and instrument.
@@ -660,14 +688,15 @@ async fn list_movements(
 /// Records a movement of an investment.
 ///
 /// The investment's figures follow from all its movements in the order of their dates, so one
-/// dated in the past counts where its date puts it. An investment holds at most 5,000 movements.
+/// dated in the past counts where its date puts it. Movements dated at one instant count in the
+/// order their ids were made: date each with its own, so that a sale never counts before its buy. An investment holds at most 5,000 movements.
 ///
 /// With an `account`, its balance moves too, whatever the date: a `buy` and a `deposit` take from it,
 /// and may leave it below zero; a `sell` and a `withdrawal` bring to it. So the
 /// money is not counted twice, in the account and in the investment. A fee is an expense of its own. Without one, no account moves.
 ///
-/// A movement sent twice is recorded twice: when no answer came, or a 503 did, read the
-/// investment's movements before sending it again.
+/// A movement sent again under its `id` is recorded once: when no answer came, or a 503 did, send the
+/// same body again.
 ///
 /// Whatever the investment follows, it is answered at what its
 /// movements give it, `valuedBy` `entered`; `GET /investments` gives the market's value.
@@ -678,6 +707,12 @@ async fn list_movements(
     params(("id" = String, Path, format = "uuid", description = "The investment's id")),
     request_body = NewMovement,
     responses(
+        (
+            status = 200,
+            description = "An earlier try had recorded it: the movement, its investment and its account \
+                           as they are now, and nothing changed",
+            body = SuccessEnvelope<MovementRecorded>,
+        ),
         (
             status = 201,
             description = "The movement recorded, its investment and its account",
@@ -695,14 +730,18 @@ async fn list_movements(
             description = "`HOLDING_WOULD_BE_NEGATIVE`: at some date the investment would hold \
                            less than nothing; `HOLDING_OUT_OF_RANGE`: what it would hold or be \
                            worth is larger than its figures can say; `MOVEMENT_LIMIT_REACHED`: \
-                           the investment holds 5,000 movements already; `BALANCE_OUT_OF_RANGE`: \
-                           the account's balance would be larger than its figure can say",
+                           the investment holds 5,000 movements already, or the person \
+                           deleted 100,000 records, of any kind, in the last 91 days; `BALANCE_OUT_OF_RANGE`: \
+                           the account's balance would be larger than its figure can say; \
+                           `RECORD_ID_TAKEN`: the `id` is of another record; `RECORD_DELETED`: the \
+                           person deleted the movement of that `id`",
             body = ErrorEnvelope,
         ),
         (
             status = 422,
             description = "`VALIDATION_FAILED`: a field is missing, breaks its rule or is a \
-                           figure, or an account, the kind does not carry; \
+                           figure, or an account, the kind does not carry, or a new `id` was made \
+                           over 90 days ago or over a day ahead; \
                            `MOVEMENT_KIND_NOT_ALLOWED`: the investment's class does not take the \
                            kind; `CONVERTED_AMOUNT_NOT_VALID`: the account is in another currency \
                            than the investment and `account.amount` is missing, or in the same and \
@@ -724,16 +763,16 @@ async fn record_movement(
     ValidatedJson(body): ValidatedJson<NewMovement>,
 ) -> ApiResult<MovementRecorded> {
     let input = body.into_input(principal.user_id, InvestmentId::from_uuid(id))?;
-    let recorded = use_cases.record_movement.execute(input).await?;
-    Ok(ApiSuccess::created("Movement recorded", recorded.into()))
+    let recorded = use_cases.record_movement.execute(input).await;
+    made::answer(recorded, "Movement recorded")
 }
 
 /// Deletes a movement of an investment.
 ///
 /// The investment's figures follow from the movements left. To replace a buy whose units were sold
 /// later, record the right one first, then delete the wrong one: without either, the sale would
-/// leave less than nothing. Movements of one instant count in the order of their ids, so a buy
-/// recorded after a sale, at the sale's own instant, counts after it.
+/// leave less than nothing. Movements of one instant count in the order of their ids, which carry
+/// when the app made them, so a buy made after a sale, at the sale's own instant, counts after it.
 ///
 /// The account it named gets back what the movement moved, whatever its balance then is. One
 /// archived since stays at zero.

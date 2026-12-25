@@ -51,8 +51,11 @@ pub enum CapitalError {
     /// The investment has no movement with that id.
     #[error("the movement was not found")]
     MovementNotFound,
-    /// The investment has `MOVEMENT_LIMIT` movements already.
-    #[error("the investment has the most movements it may have")]
+    /// The investment has `MOVEMENT_LIMIT` movements already, or the person has deleted
+    /// `DELETED_LIMIT` records.
+    #[error(
+        "the investment has the most movements it may have, or the person deleted the most records"
+    )]
     MovementLimitReached,
     /// A kind of movement the investment's class does not take.
     #[error("the investment's class does not take that kind of movement")]
@@ -80,8 +83,9 @@ pub enum CapitalError {
     /// The person has no transaction with that id.
     #[error("the transaction was not found")]
     TransactionNotFound,
-    /// The person keeps `TRANSACTION_LIMIT` transactions already.
-    #[error("the person keeps the most transactions allowed")]
+    /// The person keeps `TRANSACTION_LIMIT` transactions already, or has deleted `DELETED_LIMIT`
+    /// records.
+    #[error("the person keeps the most transactions allowed, or deleted the most records")]
     TransactionLimitReached,
     /// A date after the server's clock, past what is forgiven, or before 1900.
     #[error("a transaction's date is neither in the future nor before 1900")]
@@ -89,13 +93,24 @@ pub enum CapitalError {
     /// The person has no transfer with that id.
     #[error("the transfer was not found")]
     TransferNotFound,
-    /// The person keeps `TRANSFER_LIMIT` transfers already.
-    #[error("the person keeps the most transfers allowed")]
+    /// The person keeps `TRANSFER_LIMIT` transfers already, or has deleted `DELETED_LIMIT` records.
+    #[error("the person keeps the most transfers allowed, or deleted the most records")]
     TransferLimitReached,
     /// Money that moves between two currencies came without the amount in the second, or money that
     /// moves within one came with it.
     #[error("the amount in the other currency goes with two currencies alone")]
     ConvertedAmountNotValid,
+    /// The id a record was sent with holds other content of the person's, or is another person's:
+    /// one answer for both, which never tells whose it is.
+    #[error("the id is of another record")]
+    RecordIdTaken,
+    /// The person deleted the record that was made under that id.
+    #[error("the record of that id was deleted")]
+    RecordDeleted,
+    /// The id a record was sent with is no UUID version 7, or was made too long ago or too far
+    /// ahead to be a new one. The HTTP adapter names the field.
+    #[error("a new record's id is a UUID version 7 of the last 90 days")]
+    RecordIdNotValid,
     /// The person's plan does not include the month asked for.
     #[error("the user's plan does not include this month")]
     PlanRequired,
@@ -131,6 +146,10 @@ impl CapitalError {
     pub const TRANSFER_LIMIT_REACHED: &'static str = "TRANSFER_LIMIT_REACHED";
     pub const CONVERTED_AMOUNT_NOT_VALID: &'static str = "CONVERTED_AMOUNT_NOT_VALID";
     pub const TRANSACTION_DATE_NOT_VALID: &'static str = "TRANSACTION_DATE_NOT_VALID";
+    pub const RECORD_ID_TAKEN: &'static str = "RECORD_ID_TAKEN";
+    pub const RECORD_DELETED: &'static str = "RECORD_DELETED";
+    /// The code of any field that breaks its rule, since the id is one (ADR-0056).
+    pub const RECORD_ID_NOT_VALID: &'static str = "VALIDATION_FAILED";
     pub const PLAN_REQUIRED: &'static str = "PLAN_REQUIRED";
     pub const UNAVAILABLE: &'static str = "CAPITAL_UNAVAILABLE";
 }
@@ -171,6 +190,9 @@ impl AppError for CapitalError {
             Self::TransferNotFound => Self::TRANSFER_NOT_FOUND,
             Self::TransferLimitReached => Self::TRANSFER_LIMIT_REACHED,
             Self::ConvertedAmountNotValid => Self::CONVERTED_AMOUNT_NOT_VALID,
+            Self::RecordIdTaken => Self::RECORD_ID_TAKEN,
+            Self::RecordDeleted => Self::RECORD_DELETED,
+            Self::RecordIdNotValid => Self::RECORD_ID_NOT_VALID,
             Self::PlanRequired => Self::PLAN_REQUIRED,
             Self::Unavailable(_) => Self::UNAVAILABLE,
         }
@@ -195,14 +217,17 @@ impl AppError for CapitalError {
             | Self::CategoryLimitReached
             | Self::CategoryNameTaken
             | Self::TransactionLimitReached
-            | Self::TransferLimitReached => ErrorKind::Conflict,
+            | Self::TransferLimitReached
+            | Self::RecordIdTaken
+            | Self::RecordDeleted => ErrorKind::Conflict,
             Self::BalanceNotAllowed
             | Self::InstitutionNotAllowed
             | Self::InstrumentNotLinkable
             | Self::MovementKindNotAllowed
             | Self::MovementDateNotValid
             | Self::TransactionDateNotValid
-            | Self::ConvertedAmountNotValid => ErrorKind::Validation,
+            | Self::ConvertedAmountNotValid
+            | Self::RecordIdNotValid => ErrorKind::Validation,
             Self::PlanRequired => ErrorKind::Forbidden,
             Self::Unavailable(_) => ErrorKind::Unavailable,
         }
@@ -213,8 +238,23 @@ impl AppError for CapitalError {
 mod tests {
     use super::*;
 
-    fn every_error() -> [(CapitalError, &'static str, ErrorKind); 27] {
+    fn every_error() -> [(CapitalError, &'static str, ErrorKind); 30] {
         [
+            (
+                CapitalError::RecordIdTaken,
+                "RECORD_ID_TAKEN",
+                ErrorKind::Conflict,
+            ),
+            (
+                CapitalError::RecordDeleted,
+                "RECORD_DELETED",
+                ErrorKind::Conflict,
+            ),
+            (
+                CapitalError::RecordIdNotValid,
+                "VALIDATION_FAILED",
+                ErrorKind::Validation,
+            ),
             (
                 CapitalError::PlanRequired,
                 "PLAN_REQUIRED",

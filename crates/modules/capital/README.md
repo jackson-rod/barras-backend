@@ -10,6 +10,9 @@ follows them, its transfers and the movements that name it, and may fall below 0
 an account whose balance below 0 is what is owed on it (BAR-114 plan R9). A month of
 them is added up in every currency with a rate.
 
+The app gives each account, investment, transaction, transfer and movement its id, and each is made
+once under it, however many times its request arrives (BAR-43 spec §3.16; ADR-0056; BAR-116 plan).
+
 It also holds their investments and the movements of each, from which an investment's figures come
 (BAR-22 spec §3.5, §3.7; BAR-24 plan), and records everyone's capital at the end of each day
 (BAR-22 spec §3.9; BAR-25 plan). From all of it, and the rates in force, it puts together what
@@ -34,7 +37,7 @@ some months need one.
 | Route | Access | Use case | Error codes |
 | --- | --- | --- | --- |
 | `GET /api/v1/accounts` | `capital:read` | `ListAccounts` | `CAPITAL_UNAVAILABLE`, `PERMISSION_DENIED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED` |
-| `POST /api/v1/accounts` | `capital:write` | `CreateAccount` | `ACCOUNT_LIMIT_REACHED`, `CAPITAL_UNAVAILABLE`, `PERMISSION_DENIED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED`, `VALIDATION_FAILED` |
+| `POST /api/v1/accounts` | `capital:write` | `CreateAccount` | `ACCOUNT_LIMIT_REACHED`, `CAPITAL_UNAVAILABLE`, `PERMISSION_DENIED`, `RECORD_DELETED`, `RECORD_ID_TAKEN`, `TOKEN_EXPIRED`, `UNAUTHENTICATED`, `VALIDATION_FAILED` |
 | `PUT /api/v1/accounts/{id}` | `capital:write` | `UpdateAccount` | `ACCOUNT_NOT_FOUND`, `BALANCE_NOT_ALLOWED`, `BALANCE_OUT_OF_RANGE`, `CAPITAL_UNAVAILABLE`, `INSTITUTION_NOT_ALLOWED`, `PERMISSION_DENIED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED`, `VALIDATION_FAILED` |
 | `POST /api/v1/accounts/{id}/archive` | `capital:write` | `ArchiveAccount` | `ACCOUNT_NOT_EMPTY`, `ACCOUNT_NOT_FOUND`, `CAPITAL_UNAVAILABLE`, `PERMISSION_DENIED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED` |
 | `GET /api/v1/categories` | `capital:read` | `ListCategories` | `CAPITAL_UNAVAILABLE`, `PERMISSION_DENIED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED` |
@@ -42,19 +45,19 @@ some months need one.
 | `PUT /api/v1/categories/{id}` | `capital:write` | `RenameCategory` | `CAPITAL_UNAVAILABLE`, `CATEGORY_NAME_TAKEN`, `CATEGORY_NOT_FOUND`, `PERMISSION_DENIED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED`, `VALIDATION_FAILED` |
 | `POST /api/v1/categories/{id}/archive` | `capital:write` | `ArchiveCategory` | `CAPITAL_UNAVAILABLE`, `CATEGORY_NOT_FOUND`, `PERMISSION_DENIED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED` |
 | `GET /api/v1/transactions` | `capital:read` | `ListTransactions` | `ACCOUNT_NOT_FOUND`, `CAPITAL_UNAVAILABLE`, `CATEGORY_NOT_FOUND`, `PERMISSION_DENIED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED`, `VALIDATION_FAILED` |
-| `POST /api/v1/transactions` | `capital:write` | `RecordTransaction` | `ACCOUNT_NOT_FOUND`, `BALANCE_OUT_OF_RANGE`, `CAPITAL_UNAVAILABLE`, `CATEGORY_NOT_FOUND`, `PERMISSION_DENIED`, `TOKEN_EXPIRED`, `TRANSACTION_DATE_NOT_VALID`, `TRANSACTION_LIMIT_REACHED`, `UNAUTHENTICATED`, `VALIDATION_FAILED` |
+| `POST /api/v1/transactions` | `capital:write` | `RecordTransaction` | `ACCOUNT_NOT_FOUND`, `BALANCE_OUT_OF_RANGE`, `CAPITAL_UNAVAILABLE`, `CATEGORY_NOT_FOUND`, `PERMISSION_DENIED`, `RECORD_DELETED`, `RECORD_ID_TAKEN`, `TOKEN_EXPIRED`, `TRANSACTION_DATE_NOT_VALID`, `TRANSACTION_LIMIT_REACHED`, `UNAUTHENTICATED`, `VALIDATION_FAILED` |
 | `PUT /api/v1/transactions/{id}` | `capital:write` | `EditTransaction` | `ACCOUNT_NOT_FOUND`, `BALANCE_OUT_OF_RANGE`, `CAPITAL_UNAVAILABLE`, `CATEGORY_NOT_FOUND`, `PERMISSION_DENIED`, `TOKEN_EXPIRED`, `TRANSACTION_DATE_NOT_VALID`, `TRANSACTION_NOT_FOUND`, `UNAUTHENTICATED`, `VALIDATION_FAILED` |
 | `DELETE /api/v1/transactions/{id}` | `capital:write` | `DeleteTransaction` | `ACCOUNT_NOT_FOUND`, `BALANCE_OUT_OF_RANGE`, `CAPITAL_UNAVAILABLE`, `PERMISSION_DENIED`, `TOKEN_EXPIRED`, `TRANSACTION_NOT_FOUND`, `UNAUTHENTICATED` |
 | `GET /api/v1/transfers` | `capital:read` | `ListTransfers` | `ACCOUNT_NOT_FOUND`, `CAPITAL_UNAVAILABLE`, `PERMISSION_DENIED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED`, `VALIDATION_FAILED` |
-| `POST /api/v1/transfers` | `capital:write` | `RecordTransfer` | `ACCOUNT_NOT_FOUND`, `BALANCE_OUT_OF_RANGE`, `CAPITAL_UNAVAILABLE`, `CONVERTED_AMOUNT_NOT_VALID`, `PERMISSION_DENIED`, `TOKEN_EXPIRED`, `TRANSACTION_DATE_NOT_VALID`, `TRANSFER_LIMIT_REACHED`, `UNAUTHENTICATED`, `VALIDATION_FAILED` |
+| `POST /api/v1/transfers` | `capital:write` | `RecordTransfer` | `ACCOUNT_NOT_FOUND`, `BALANCE_OUT_OF_RANGE`, `CAPITAL_UNAVAILABLE`, `CONVERTED_AMOUNT_NOT_VALID`, `PERMISSION_DENIED`, `RECORD_DELETED`, `RECORD_ID_TAKEN`, `TOKEN_EXPIRED`, `TRANSACTION_DATE_NOT_VALID`, `TRANSFER_LIMIT_REACHED`, `UNAUTHENTICATED`, `VALIDATION_FAILED` |
 | `DELETE /api/v1/transfers/{id}` | `capital:write` | `DeleteTransfer` | `ACCOUNT_NOT_FOUND`, `BALANCE_OUT_OF_RANGE`, `CAPITAL_UNAVAILABLE`, `PERMISSION_DENIED`, `TOKEN_EXPIRED`, `TRANSFER_NOT_FOUND`, `UNAUTHENTICATED` |
 | `GET /api/v1/months` | `capital:read` | `GetMonth` | `CAPITAL_UNAVAILABLE`, `PERMISSION_DENIED`, `PLAN_REQUIRED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED`, `VALIDATION_FAILED` |
 | `GET /api/v1/investments` | `capital:read` | `ListInvestments` | `CAPITAL_UNAVAILABLE`, `PERMISSION_DENIED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED` |
-| `POST /api/v1/investments` | `capital:write` | `CreateInvestment` | `CAPITAL_UNAVAILABLE`, `INSTRUMENT_NOT_LINKABLE`, `INVESTMENT_LIMIT_REACHED`, `PERMISSION_DENIED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED`, `VALIDATION_FAILED` |
+| `POST /api/v1/investments` | `capital:write` | `CreateInvestment` | `CAPITAL_UNAVAILABLE`, `INSTRUMENT_NOT_LINKABLE`, `INVESTMENT_LIMIT_REACHED`, `PERMISSION_DENIED`, `RECORD_DELETED`, `RECORD_ID_TAKEN`, `TOKEN_EXPIRED`, `UNAUTHENTICATED`, `VALIDATION_FAILED` |
 | `PUT /api/v1/investments/{id}` | `capital:write` | `UpdateInvestment` | `CAPITAL_UNAVAILABLE`, `INSTRUMENT_NOT_LINKABLE`, `INVESTMENT_NOT_FOUND`, `PERMISSION_DENIED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED`, `VALIDATION_FAILED` |
 | `POST /api/v1/investments/{id}/archive` | `capital:write` | `ArchiveInvestment` | `CAPITAL_UNAVAILABLE`, `INVESTMENT_NOT_EMPTY`, `INVESTMENT_NOT_FOUND`, `PERMISSION_DENIED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED` |
 | `GET /api/v1/investments/{id}/movements` | `capital:read` | `ListMovements` | `CAPITAL_UNAVAILABLE`, `INVESTMENT_NOT_FOUND`, `PERMISSION_DENIED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED`, `VALIDATION_FAILED` |
-| `POST /api/v1/investments/{id}/movements` | `capital:write` | `RecordMovement` | `ACCOUNT_NOT_FOUND`, `BALANCE_OUT_OF_RANGE`, `CAPITAL_UNAVAILABLE`, `CONVERTED_AMOUNT_NOT_VALID`, `HOLDING_OUT_OF_RANGE`, `HOLDING_WOULD_BE_NEGATIVE`, `INVESTMENT_NOT_FOUND`, `MOVEMENT_DATE_NOT_VALID`, `MOVEMENT_KIND_NOT_ALLOWED`, `MOVEMENT_LIMIT_REACHED`, `PERMISSION_DENIED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED`, `VALIDATION_FAILED` |
+| `POST /api/v1/investments/{id}/movements` | `capital:write` | `RecordMovement` | `ACCOUNT_NOT_FOUND`, `BALANCE_OUT_OF_RANGE`, `CAPITAL_UNAVAILABLE`, `CONVERTED_AMOUNT_NOT_VALID`, `HOLDING_OUT_OF_RANGE`, `HOLDING_WOULD_BE_NEGATIVE`, `INVESTMENT_NOT_FOUND`, `MOVEMENT_DATE_NOT_VALID`, `MOVEMENT_KIND_NOT_ALLOWED`, `MOVEMENT_LIMIT_REACHED`, `PERMISSION_DENIED`, `RECORD_DELETED`, `RECORD_ID_TAKEN`, `TOKEN_EXPIRED`, `UNAUTHENTICATED`, `VALIDATION_FAILED` |
 | `DELETE /api/v1/investments/{id}/movements/{movementId}` | `capital:write` | `DeleteMovement` | `BALANCE_OUT_OF_RANGE`, `CAPITAL_UNAVAILABLE`, `HOLDING_OUT_OF_RANGE`, `HOLDING_WOULD_BE_NEGATIVE`, `INVESTMENT_NOT_FOUND`, `MOVEMENT_NOT_FOUND`, `PERMISSION_DENIED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED` |
 | `GET /api/v1/dashboard` | `capital:read` | `GetDashboard` | `CAPITAL_UNAVAILABLE`, `PERMISSION_DENIED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED` |
 
@@ -99,9 +102,15 @@ once and hands the time to the store.
 
 - `ListAccounts`: the person's active accounts, oldest first, then by id; at most 50, so with no
   cursor.
-- `CreateAccount`: an account under a new id, `AccountId::generate()`, a UUID v7, created and last
-  changed at the clock's time. The 51st active account, or the 201st in all, answers
+- `CreateAccount`: an account under the id the app gave it, created and last changed at the clock's
+  time. The 51st active account, or the 201st in all, answers
   `ACCOUNT_LIMIT_REACHED`; an archived one leaves room among the active.
+  This one, `CreateInvestment`, `RecordTransaction`, `RecordTransfer` and `RecordMovement` answer
+  `Made`: `First` for the try that made the record, `Repeat` for one sent again, with the record as it
+  is now. Each hands its store an `Attempt`: the id, the `Content` that was sent, read before
+  anything cuts it to the clock, and `judged`, the record to make or why this use case refuses it,
+  which the store reads for a first try alone. So a date, the age of the id, a link or a catalog that
+  is down never refuses a repeat.
 - `UpdateAccount`: the name, the institution and the balance of an active account of the person's;
   its kind and its currency never change. A balance corrected by hand moves the opening one by the
   difference, or answers `BALANCE_OUT_OF_RANGE` past a bound; `None` leaves it. Another person's account, an archived one or none
@@ -118,7 +127,7 @@ once and hands the time to the store.
 - `RenameCategory` and `ArchiveCategory`: of an active one of the person's; any other answers
   `CATEGORY_NOT_FOUND`. The kind never changes. An archived one stays with its transactions, takes
   no new one and frees its name.
-- `RecordTransaction`: an income or an expense under a new id, a UUID v7, at the instant that
+- `RecordTransaction`: an income or an expense under the app's id, at the instant that
   `movement_date::recorded_at` gives, as a movement's; a date it refuses answers
   `TRANSACTION_DATE_NOT_VALID`, and the 100,001st transaction of the person
   `TRANSACTION_LIMIT_REACHED`. It answers the transaction and its account after it.
@@ -130,7 +139,7 @@ once and hands the time to the store.
 - `ListTransactions`: a page of the person's transactions, newest first, then by id, those of
   archived accounts included, by month, kind, category and account. The month is one of the
   person's time zone, asked for only then. Everyone may list them all.
-- `RecordTransfer`: money moved between two of the person's active accounts under a new id, neither
+- `RecordTransfer`: money moved between two of the person's active accounts under the app's id, neither
   income nor expense, by the rules of a transaction's date, and answers it with both accounts after
   it. Between two currencies the person writes what arrives too, and within one they do not:
   otherwise `CONVERTED_AMOUNT_NOT_VALID`. The 100,001st answers `TRANSFER_LIMIT_REACHED` (BAR-114
@@ -154,7 +163,7 @@ once and hands the time to the store.
   today's. `sources` is whom the prices that value one are owed to, each once (BAR-36 plan R10).
   The use cases that write ask for no price: each answers the stored value, which its
   route says is `entered` (BAR-36 plan R5).
-- `CreateInvestment`: an investment under a new id, a UUID v7, which holds nothing until its first
+- `CreateInvestment`: an investment under the app's id, which holds nothing until its first
   movement. The 51st active investment answers `INVESTMENT_LIMIT_REACHED`; an archived one leaves
   room for another. Given an instrument, it asks the catalog, and `linking::decide` judges the link
   before anything is written; given none, the catalog is not asked.
@@ -164,9 +173,9 @@ once and hands the time to the store.
   store as a `LinkRequest`, which the store judges on the locked row.
 - `ArchiveInvestment`: archives an investment whose quantity is 0; any other answers
   `INVESTMENT_NOT_EMPTY`, even when its value is 0.
-- `RecordMovement`: a movement under a new id, a UUID v7, at the instant that
+- `RecordMovement`: a movement under the app's id, at the instant that
   `movement_date::recorded_at` gives from the clock's reading, the one that is also the investment's
-  last change; a date it refuses reaches no store. It answers `Recorded`, the stored movement and
+  last change; a date it refuses refuses a first try. It answers `Recorded`, the stored movement and
   the investment after it. The 5,001st movement answers `MOVEMENT_LIMIT_REACHED`; one that the
   replay refuses, the code of `holding::replay`.
   With an account named, a buy and a deposit take from it and a sell and a withdrawal bring to it,
@@ -200,6 +209,10 @@ are out of reach with it.
 
 ## Ports
 
+- A step that makes a record claims its id first, in `barras.record_claims`, right after it holds the
+  person: `claim::decide` says whether one claimed already is a repeat, which only reads, or is
+  refused. A step refused leaves no claim. A deletion marks the claim at the same point, so that both
+  lock in one order (BAR-116 plan R2, R7).
 - `AccountStore`: `list`, in one query; `create`, `update` and `archive`, each one step that the
   Postgres adapter runs in one transaction and that decides inside it with a function of the
   domain (ADR-0039): `create` counts the person's accounts under a lock of the person's and
@@ -260,7 +273,7 @@ are out of reach with it.
 
 The fakes, in memory and able to fail, are in `src/testing.rs` and `src/testing/`,
 behind the `testing` feature: `FakeAccountStore`, `FakeCategoryStore` and `FakeInvestmentStore`,
-which keep every person's rows, archived ones included, and decide with the domain's functions as
+which keep every person's rows, archived ones included, share the claims of every id, and decide with the domain's functions as
 the adapter does; `FakeTransactionStore`, over the accounts and the categories, a `CashFlowStore`
 too; `FakeTransferStore`, over the accounts; `FakePersonZone`, the zones a test sets; `FakeSnapshotStore`, over the accounts and the
 investments, two people a batch; `FakeDashboardStore`, over what all of them hold; `FakeExchangeRates`, `FakeMarketPrices` and `FakeDayCloses`, the rates, the
@@ -286,6 +299,12 @@ instruments a test lists and delists; the `Outage` of each; and
   `Money`: at most 2 decimal places and 18 integer digits, so it fits `numeric(20,2)`, kept at two
   places. Its currency is the account's, which never changes. Below 0 it is
   what the account owes. Its `Debug` shows `******`, as settings' income does.
+- `claim::decide`: a repeat, `RECORD_DELETED` or `RECORD_ID_TAKEN`, from the person's claim of the id,
+  if any, and what was sent. `ClaimId` is any record's id, a UUID v7: `may_be_new` refuses one made
+  over 90 days ago or over a day ahead, by the time it carries.
+- `Content`: what was sent, written from its parsed values as one text, of which the store keeps the
+  digest alone. A test pins the text of each kind: another text would refuse the honest repeats of
+  what an earlier release recorded. Its `Debug` is hidden (BAR-116 plan R4).
 - `Transaction`: its id, `TransactionId`, its currency, its account's, and its `TransactionDetails`:
   the account, an `Amount`, the category, when it happened and a `Note`, if any, of 1 to 200
   characters by the rule of `Name`, its `Debug` hidden. Its kind is its category's.
@@ -366,7 +385,9 @@ instruments a test lists and delists; the `Outage` of each; and
   own categories, `CATEGORY_LIMIT`, 30 active, `CATEGORY_TOTAL_LIMIT`, 200 with the archived ones,
   and `may_add_category`, with `CATEGORY_LIMIT_REACHED`. For the transactions, `TRANSACTION_LIMIT`,
   100,000 a person, and `may_record_transaction`, with `TRANSACTION_LIMIT_REACHED`; for the transfers,
-  the same with `TRANSFER_LIMIT`, `may_record_transfer` and `TRANSFER_LIMIT_REACHED`.
+  the same with `TRANSFER_LIMIT`, `may_record_transfer` and `TRANSFER_LIMIT_REACHED`. The three that
+  record also refuse, each with its code, a person with `DELETED_LIMIT`, 100,000, records of any kind
+  deleted in the last 91 days, counted apart from the live ones (BAR-116 plan).
 - `Figure`, the kernel's, shared with budgets: money that was computed, a sum, a conversion or a difference: at two places, at most 26
   digits before its point, below 0 when it is a change or when more is owed than held. Its `Debug` is hidden. One past that is
   `FigureTooLarge` (BAR-26 plan R1).
@@ -413,6 +434,8 @@ instruments a test lists and delists; the `Outage` of each; and
 - the transactions': `TRANSACTION_NOT_FOUND`, `TRANSACTION_LIMIT_REACHED`,
   `TRANSACTION_DATE_NOT_VALID` and
   `BALANCE_OUT_OF_RANGE`, which a correction by hand answers too;
+- the ids': `RECORD_ID_TAKEN`, for other content and for another person's id alike, `RECORD_DELETED`,
+  and `VALIDATION_FAILED` for one too old or ahead, which the HTTP adapter answers as the field `id`;
 - the month's: `PLAN_REQUIRED`;
 - the investments': `INVESTMENT_NOT_FOUND`, `INVESTMENT_LIMIT_REACHED`, `INVESTMENT_NOT_EMPTY` and
   `INSTRUMENT_NOT_LINKABLE`, of kind validation;
@@ -428,7 +451,7 @@ the input: `Name`'s is the kernel's `WrittenNameError`, `Balance`'s `BalanceErro
 
 ## Tables
 
-It owns seven, which the Postgres adapter reaches on the primary pool, and on the read pool for
+It owns eight, which the Postgres adapter reaches on the primary pool, and on the read pool for
 Home and the months. Of another module's tables it reads the ids of `barras.users` alone, to walk everyone when it
 writes the snapshots:
 
@@ -449,6 +472,10 @@ writes the snapshots:
 - `barras.investment_movements`: one row per movement, with the figures of its kind and nulls for
   the others, going with its investment and its person. An archived investment keeps its own.
   `account_id` and `account_amount` are the account it names, if any, and what it moved there.
+- `barras.record_claims`: one row per id the app gave a record, with the SHA-256 of what it sent, or
+  with none and the time once the record is deleted, going with its account. A deletion, and a
+  first try of a transaction, a transfer or a movement, clears the 1,000 oldest of the person's of over
+  91 days before. A record made before BAR-116, or by a seed, has none.
 - `barras.capital_snapshots`: one row per person, day, class and currency, what they held when the
   day ended, a linked investment at the market's close, going with their account. The job `capital_snapshots` writes a person's day once, and
   no read writes one (ADR-0043).

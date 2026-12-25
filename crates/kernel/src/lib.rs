@@ -38,6 +38,8 @@ pub use entitlements::{Entitlements, Feature, Plan};
 pub use error::{AppError, ErrorKind, KernelError};
 pub use expense_category::ExpenseCategory;
 pub use figure::{Figure, FigureTooLarge};
+#[cfg(any(test, feature = "testing"))]
+pub use id::uuid_at;
 pub use id::{InstrumentId, SessionId, UserId, parse_canonical as parse_uuid};
 pub use institution::Institution;
 pub use institution_group::InstitutionGroup;

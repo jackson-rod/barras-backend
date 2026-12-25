@@ -23,9 +23,11 @@ use time::OffsetDateTime;
 /// the 200), 100,000 transactions spread over the accounts and the categories, half in categories of
 /// their own, 100,000 transfers between the accounts, 5 passkeys, and 50 sessions, each
 /// with a push token and a month of rotations every 15 minutes: 3,000 refresh tokens, each replaced
-/// by the next.
+/// by the next; and the claim of the id of every record they made: 450,000 movements, transactions
+/// and transfers, 200 accounts and 50 investments; and those of the 100,000 records they may have
+/// deleted in 91 days.
 /// Last, their deletion, warned and due a day ago.
-const LARGEST: [&str; 20] = [
+const LARGEST: [&str; 22] = [
     "INSERT INTO barras.users (id, email, role, created_at) \
      VALUES ($1, 'largest@example.com', 'trader', now() - interval '1 year')",
     "INSERT INTO barras.user_identities (provider, subject, user_id, email, created_at) \
@@ -120,6 +122,17 @@ const LARGEST: [&str; 20] = [
             CASE WHEN n < 3000 THEN sha256(convert_to(session.id || ' ' || n + 1, 'UTF8')) END \
      FROM barras.sessions AS session CROSS JOIN generate_series(1, 3000) AS n \
      WHERE session.user_id = $1",
+    "INSERT INTO barras.record_claims (id, user_id, kind, digest) \
+     SELECT id, $1, kind, sha256(convert_to(id::text, 'UTF8')) FROM ( \
+         SELECT id, 'transaction' FROM barras.transactions WHERE user_id = $1 \
+         UNION ALL SELECT id, 'transfer' FROM barras.transfers WHERE user_id = $1 \
+         UNION ALL SELECT id, 'movement' FROM barras.investment_movements WHERE user_id = $1 \
+         UNION ALL SELECT id, 'account' FROM barras.accounts WHERE user_id = $1 \
+         UNION ALL SELECT id, 'investment' FROM barras.investments WHERE user_id = $1 \
+     ) AS record (id, kind)",
+    "INSERT INTO barras.record_claims (id, user_id, kind, deleted_at) \
+     SELECT uuidv7(), $1, 'transaction', now() - n * interval '1 minute' \
+     FROM generate_series(1, 100000) AS n",
     "INSERT INTO barras.account_deletions \
          (id, user_id, address_digest, requested_at, due_at, warned_at) \
      VALUES (uuidv7(), $1, sha256('largest'), now() - interval '40 days', now() - interval '1 day', \
@@ -147,7 +160,7 @@ const OTHERS: &str = "WITH other AS ( \
      SELECT uuidv7(), id, now(), now() FROM other";
 
 /// How many rows each table of the deletion's path holds, of everyone.
-const ROWS: [&str; 19] = [
+const ROWS: [&str; 20] = [
     "SELECT count(*) FROM barras.users",
     "SELECT count(*) FROM barras.user_identities",
     "SELECT count(*) FROM barras.sessions",
@@ -167,6 +180,7 @@ const ROWS: [&str; 19] = [
     "SELECT count(*) FROM barras.budgets",
     "SELECT count(*) FROM barras.transactions",
     "SELECT count(*) FROM barras.transfers",
+    "SELECT count(*) FROM barras.record_claims",
 ];
 
 async fn rows(connection: &mut PgConnection) -> Vec<i64> {
@@ -209,7 +223,7 @@ async fn the_largest_person_is_purged_whole_within_5_seconds() {
         before,
         [
             10_001, 3, 10_050, 150_000, 1, 5, 1, 1, 10_200, 10_050, 250_000, 4_800, 4, 50, 50, 200,
-            428, 100_000, 100_000
+            428, 100_000, 100_000, 550_250
         ]
     );
     let pools = Pools::new("barras-ingest", &url, &url, NonZeroU32::new(2).unwrap());
@@ -237,7 +251,7 @@ async fn the_largest_person_is_purged_whole_within_5_seconds() {
     assert_eq!(
         after,
         [
-            10_000, 0, 10_000, 0, 0, 0, 0, 0, 10_000, 10_000, 0, 0, 0, 0, 0, 0, 0, 0, 0
+            10_000, 0, 10_000, 0, 0, 0, 0, 0, 10_000, 10_000, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
         ]
     );
 }

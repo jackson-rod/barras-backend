@@ -160,13 +160,17 @@ async fn without_a_known_kind_each_figure_sent_is_judged_by_its_form_alone() {
 }
 
 #[tokio::test]
-async fn an_empty_body_has_its_kind_and_its_date_required() {
+async fn an_empty_body_has_its_id_its_kind_and_its_date_required() {
     let fixture = Fixture::new();
     let id = created(&fixture, crypto()).await;
+    let path = format!("/api/v1/investments/{id}/movements");
 
-    assert_eq!(
-        refused_fields(&fixture, &id, json!({})).await,
-        json!({ "kind": [IS_REQUIRED], "occurredAt": [IS_REQUIRED] })
+    let empty = fixture.send("POST", &path, Some(json!({}))).await;
+
+    let required = json!([IS_REQUIRED]);
+    assert_fields(
+        &empty,
+        &json!({ "id": required, "kind": required, "occurredAt": required }),
     );
 }
 
@@ -400,7 +404,7 @@ fn a_movement_s_document_says_which_fields_it_takes_and_which_may_be_null() {
     let fixture = Fixture::new();
     let schema = &schemas(&fixture)["NewMovement"];
 
-    assert_eq!(schema["required"], json!(["kind", "occurredAt"]));
+    assert_eq!(schema["required"], json!(["id", "kind", "occurredAt"]));
     assert_eq!(schema["additionalProperties"], json!(false));
     for field in ["kind", "occurredAt"] {
         assert_eq!(schema["properties"][field]["type"], "string", "{field}");

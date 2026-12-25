@@ -5,6 +5,7 @@ use barras_kernel::UserId;
 use time::OffsetDateTime;
 
 use crate::domain::account::{Account, AccountChange, AccountId, NewAccount};
+use crate::domain::claim::{Attempt, Made};
 use crate::domain::errors::CapitalError;
 
 /// A person's accounts. Each write is one step, which the Postgres adapter runs in one
@@ -17,14 +18,16 @@ pub trait AccountStore: Send + Sync {
     /// The person's active accounts, oldest first, then by id.
     async fn list(&self, user: UserId) -> Result<Vec<Account>, CapitalError>;
 
-    /// Counts the person's active accounts, decides with `limits::may_add`, then creates the
-    /// account and answers it.
+    /// Claims the id the app gave, which `claim::decide` judges when it is claimed already. A first
+    /// try is as its use case judged it: it counts the person's active accounts, decides with
+    /// `limits::may_add`, then creates the account and answers it. A repeat answers it as it is
+    /// now, archived or not, and creates nothing.
     async fn create(
         &self,
         user: UserId,
-        new: NewAccount,
+        attempt: Attempt<AccountId, NewAccount>,
         at: OffsetDateTime,
-    ) -> Result<Account, CapitalError>;
+    ) -> Result<Made<Account>, CapitalError>;
 
     /// Reads the person's active account, applies the change with `Account::changed`, which
     /// judges the institution and the balance against the stored kind, and answers the account.

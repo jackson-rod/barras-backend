@@ -40,7 +40,7 @@ async fn account(app: &App, token: &str, kind: &str, currency: &str, balance: &s
         "name": "Cuenta", "kind": kind, "institution": institution, "currency": currency,
         "balance": balance
     });
-    id_of(&app.post(token, "/accounts", body).await)
+    id_of(&app.record(token, "/accounts", body).await)
 }
 
 fn transfer(from: &str, to: &str, sent: &str) -> Value {
@@ -68,14 +68,14 @@ async fn paying_a_card_moves_both_balances_and_leaves_the_month_and_the_capital_
         "accountId": card, "kind": "expense", "amount": "120000",
         "category": { "code": "groceries" }, "occurredAt": "2026-01-05T12:00:00-05:00"
     });
-    app.post(&ana, "/transactions", groceries).await;
+    app.record(&ana, "/transactions", groceries).await;
     let month = app.get(&ana, "/months?month=2026-01").await;
     assert_eq!(month["figures"][0]["expenses"], "120000.00");
     let total = |home: Value| home["figures"][0]["total"].clone();
     assert_eq!(total(app.get(&ana, "/dashboard").await), "380000.00");
 
     let paid = app
-        .post(&ana, "/transfers", transfer(&bank, &card, "120000"))
+        .record(&ana, "/transfers", transfer(&bank, &card, "120000"))
         .await;
 
     assert_eq!(paid["from"]["balance"], "380000.00");
@@ -121,11 +121,13 @@ async fn two_currencies_take_both_amounts_one_takes_one_and_the_date_is_judged()
         ),
         (transfer(&pesos, &pesos, "1"), "VALIDATION_FAILED"),
     ] {
-        let refused = app.send("POST", "/transfers", &ana, Some(body)).await;
+        let refused = app
+            .send("POST", "/transfers", &ana, Some(app.identified(body)))
+            .await;
         assert_error(&refused, 422, code);
     }
     let done = app
-        .post(&ana, "/transfers", with(bare, "received", "100"))
+        .record(&ana, "/transfers", with(bare, "received", "100"))
         .await;
     assert_eq!(done["transfer"]["receivedCurrency"], "USD");
     assert_eq!(balances(&app, &ana).await, ["100000.00", "0.00", "100.00"]);
@@ -136,7 +138,7 @@ async fn investment(app: &App, token: &str, class: &str, currency: &str) -> Stri
     let body = json!({
         "name": "Inversión", "class": class, "institution": "nu", "currency": currency
     });
-    let id = id_of(&app.post(token, "/investments", body).await);
+    let id = id_of(&app.record(token, "/investments", body).await);
     format!("/investments/{id}/movements")
 }
 
@@ -157,7 +159,7 @@ async fn what_an_account_pays_for_leaves_the_capital_as_it_was_and_a_deletion_gi
     let total = |home: Value| home["figures"][0]["total"].clone();
 
     let body = deposit("600000", json!({ "id": cash }));
-    let paid = app.post(&ana, &fund, body).await;
+    let paid = app.record(&ana, &fund, body).await;
 
     assert_eq!(paid["account"]["balance"], "-100000.00");
     assert_eq!(paid["movement"]["account"]["amount"], "600000.00");
@@ -169,14 +171,14 @@ async fn what_an_account_pays_for_leaves_the_capital_as_it_was_and_a_deletion_gi
         "kind": "buy", "occurredAt": "2026-01-10T12:30:00-05:00", "quantity": "0.5",
         "unitPrice": "50000.5", "account": { "id": cash }
     });
-    let bought = app.post(&ana, &coins, buy).await;
+    let bought = app.record(&ana, &coins, buy).await;
     assert_eq!(bought["account"]["balance"], "-125000.25");
     assert_eq!(total(app.get(&ana, "/dashboard").await), "500000.00");
     let path = format!("{coins}/{}", id_of(&bought["movement"]));
     assert_eq!(app.send("DELETE", &path, &ana, None).await.status, 200);
 
     // One that names no account changes none: the money comes from outside.
-    let bare = app.post(&ana, &fund, deposit("1000", Value::Null)).await;
+    let bare = app.record(&ana, &fund, deposit("1000", Value::Null)).await;
     assert_eq!(bare["account"], Value::Null);
     assert_eq!(balances(&app, &ana).await, ["-100000.00"]);
     assert_eq!(total(app.get(&ana, "/dashboard").await), "501000.00");
@@ -197,11 +199,13 @@ async fn the_deletion_of_a_movement_whose_account_is_archived_leaves_it_at_zero(
     let cash = account(&app, &ana, "cash", "COP", "100").await;
     let fund = investment(&app, &ana, "bank", "COP").await;
     let body = deposit("100", json!({ "id": cash }));
-    let paid = app.post(&ana, &fund, body.clone()).await;
+    let paid = app.record(&ana, &fund, body.clone()).await;
     let archive = format!("/accounts/{cash}/archive");
     assert_eq!(app.send("POST", &archive, &ana, None).await.status, 200);
 
-    let refused = app.send("POST", &fund, &ana, Some(body)).await;
+    let refused = app
+        .send("POST", &fund, &ana, Some(app.identified(body)))
+        .await;
     assert_error(&refused, 404, "ACCOUNT_NOT_FOUND");
     let path = format!("{fund}/{}", id_of(&paid["movement"]));
     let deleted = app.send("DELETE", &path, &ana, None).await;
@@ -222,7 +226,7 @@ async fn what_is_another_person_s_answers_as_what_does_not_exist_by_path_filter_
     let theirs = account(&app, &ana, "cash", "COP", "100").await;
     let other = account(&app, &ana, "cash", "COP", "0").await;
     let done = app
-        .post(&ana, "/transfers", transfer(&theirs, &other, "40"))
+        .record(&ana, "/transfers", transfer(&theirs, &other, "40"))
         .await;
     let moved = id_of(&done["transfer"]);
     let mine = account(&app, &bea, "cash", "COP", "0").await;
@@ -248,21 +252,21 @@ async fn what_is_another_person_s_answers_as_what_does_not_exist_by_path_filter_
             "ACCOUNT_NOT_FOUND",
             "POST",
             "/transfers",
-            Some(transfer("{id}", &mine, "1")),
+            Some(app.identified(transfer("{id}", &mine, "1"))),
         ),
         (
             &theirs,
             "ACCOUNT_NOT_FOUND",
             "POST",
             "/transfers",
-            Some(transfer(&mine, "{id}", "1")),
+            Some(app.identified(transfer(&mine, "{id}", "1"))),
         ),
         (
             &theirs,
             "ACCOUNT_NOT_FOUND",
             "POST",
             fund.as_str(),
-            Some(deposit("1", json!({ "id": "{id}" }))),
+            Some(app.identified(deposit("1", json!({ "id": "{id}" })))),
         ),
     ] {
         let mut answers = Vec::new();
@@ -322,7 +326,7 @@ async fn no_note_nor_amount_is_in_any_log_whether_the_transfer_passes_or_not() {
 
     let mut noted = transfer(&one, &two, "7654321.09");
     noted["note"] = json!("Regalo secreto");
-    app.post(&ana, "/transfers", noted.clone()).await;
+    app.record(&ana, "/transfers", noted.clone()).await;
     app.get(&ana, "/transfers").await;
     for (field, value) in [
         ("note", json!("Regalo secreto\nde Ana")),
@@ -331,7 +335,9 @@ async fn no_note_nor_amount_is_in_any_log_whether_the_transfer_passes_or_not() {
     ] {
         let mut refused = noted.clone();
         refused[field] = value;
-        let refused = app.send("POST", "/transfers", &ana, Some(refused)).await;
+        let refused = app
+            .send("POST", "/transfers", &ana, Some(app.identified(refused)))
+            .await;
         assert!(refused.status >= 400, "{field}: {}", refused.status);
     }
     drop(logging);

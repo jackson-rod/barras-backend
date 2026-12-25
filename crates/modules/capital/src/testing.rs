@@ -6,6 +6,7 @@
 //! reads what the other two hold; and Home reads what all three do.
 
 mod category;
+mod claims;
 mod dashboard;
 mod transaction;
 mod transfer;
@@ -32,6 +33,7 @@ use crate::domain::account::{Account, AccountChange, AccountId, NewAccount};
 use crate::domain::amount::Value;
 use crate::domain::asset_class::AssetClass;
 use crate::domain::balance::Balance;
+use crate::domain::claim::{Attempt, ClaimId, Made};
 use crate::domain::errors::CapitalError;
 use crate::domain::investment::{Investment, InvestmentChange, InvestmentId, NewInvestment};
 use crate::domain::linking::ListedInstrument;
@@ -45,7 +47,12 @@ use crate::ports::{
     Unrecorded,
 };
 
+use claims::FakeClaims;
+
 pub use category::FakeCategoryStore;
+pub use claims::{
+    account_attempt, investment_attempt, movement_attempt, transaction_attempt, transfer_attempt,
+};
 pub use dashboard::{
     FAKE_MARKET_SOURCE, FakeDashboardStore, FakeDayCloses, FakeExchangeRates, FakeMarketPrices,
 };
@@ -122,14 +129,33 @@ fn active_account(
         .ok_or(CapitalError::AccountNotFound)
 }
 
-/// Every person's accounts, archived ones included.
+/// The person's account with that id, archived or not, as a repeat answers it.
+fn account_as_it_is(
+    accounts: &[AccountRow],
+    user: UserId,
+    id: AccountId,
+) -> Result<&AccountRow, CapitalError> {
+    accounts
+        .iter()
+        .find(|row| row.user == user && row.account.id == id)
+        .ok_or(CapitalError::AccountNotFound)
+}
+
+/// Every person's accounts, archived ones included, and the claims of the ids of every record,
+/// here since each store of a record holds this one.
 #[derive(Debug, Default)]
 pub struct FakeAccountStore {
     rows: Mutex<Vec<AccountRow>>,
+    claims: FakeClaims,
     pub outage: Outage,
 }
 
 impl FakeAccountStore {
+    /// Leaves the person `count` claims of records deleted at `at`, as that many deletions would.
+    pub fn delete_more(&self, user: UserId, count: usize, at: OffsetDateTime) {
+        self.claims.delete_more(user, count, at);
+    }
+
     /// Leaves the account at `balance` as its transactions would have, from `opening`. It panics
     /// on an id that names no account.
     #[allow(clippy::expect_used)] // test support: a test names an account it opened
@@ -158,11 +184,17 @@ impl AccountStore for FakeAccountStore {
     async fn create(
         &self,
         user: UserId,
-        new: NewAccount,
+        attempt: Attempt<AccountId, NewAccount>,
         at: OffsetDateTime,
-    ) -> Result<Account, CapitalError> {
+    ) -> Result<Made<Account>, CapitalError> {
         self.outage.check()?;
         let mut rows = lock(&self.rows);
+        let claim = ClaimId::from_uuid(attempt.id.as_uuid());
+        if self.claims.is_repeat(user, claim, &attempt.sent)? {
+            let row = account_as_it_is(&rows, user, attempt.id)?;
+            return Ok(Made::Repeat(row.account.clone()));
+        }
+        let new = attempt.judged?;
         let active = rows.iter().filter(|row| row.is_active_of(user)).count();
         let all = rows.iter().filter(|row| row.user == user).count();
         limits::may_add(active, all)?;
@@ -172,7 +204,8 @@ impl AccountStore for FakeAccountStore {
             account: account.clone(),
             archived_at: None,
         });
-        Ok(account)
+        self.claims.keep(user, claim, attempt.sent);
+        Ok(Made::First(account))
     }
 
     async fn update(
@@ -247,6 +280,17 @@ fn active_investment(
         .ok_or(CapitalError::InvestmentNotFound)
 }
 
+/// The person's investment with that id, archived or not, as a repeat answers it.
+fn investment_as_it_is(
+    rows: &[InvestmentRow],
+    user: UserId,
+    id: InvestmentId,
+) -> Result<&InvestmentRow, CapitalError> {
+    rows.iter()
+        .find(|row| row.user == user && row.investment.id == id)
+        .ok_or(CapitalError::InvestmentNotFound)
+}
+
 /// Every person's investments with their movements, archived ones included, over the accounts
 /// another fake holds.
 #[derive(Debug, Default)]
@@ -262,6 +306,30 @@ impl FakeInvestmentStore {
             accounts,
             ..Self::default()
         }
+    }
+
+    /// The movement of the person's investment, with it and its account as they are now, archived or
+    /// not.
+    fn recorded_as_it_is(
+        &self,
+        rows: &[InvestmentRow],
+        user: UserId,
+        id: InvestmentId,
+        movement: MovementId,
+    ) -> Result<Recorded, CapitalError> {
+        let row = investment_as_it_is(rows, user, id)?;
+        let movement = row.movements.iter().find(|kept| kept.id() == movement);
+        let movement = *movement.ok_or(CapitalError::MovementNotFound)?;
+        let accounts = lock(&self.accounts.rows);
+        let account = movement
+            .account()
+            .map(|moved| account_as_it_is(&accounts, user, moved.id))
+            .transpose()?;
+        Ok(Recorded {
+            movement,
+            investment: row.investment.clone(),
+            account: account.map(|row| row.account.clone()),
+        })
     }
 }
 
@@ -281,11 +349,18 @@ impl InvestmentStore for FakeInvestmentStore {
     async fn create(
         &self,
         user: UserId,
-        new: NewInvestment,
+        attempt: Attempt<InvestmentId, NewInvestment>,
         at: OffsetDateTime,
-    ) -> Result<Investment, CapitalError> {
+    ) -> Result<Made<Investment>, CapitalError> {
         self.outage.check()?;
         let mut rows = lock(&self.rows);
+        let claim = ClaimId::from_uuid(attempt.id.as_uuid());
+        let claims = &self.accounts.claims;
+        if claims.is_repeat(user, claim, &attempt.sent)? {
+            let row = investment_as_it_is(&rows, user, attempt.id)?;
+            return Ok(Made::Repeat(row.investment.clone()));
+        }
+        let new = attempt.judged?;
         limits::may_add_investment(rows.iter().filter(|row| row.is_active_of(user)).count())?;
         let investment = new.open(at);
         rows.push(InvestmentRow {
@@ -294,7 +369,8 @@ impl InvestmentStore for FakeInvestmentStore {
             movements: Vec::new(),
             archived_at: None,
         });
-        Ok(investment)
+        claims.keep(user, claim, attempt.sent);
+        Ok(Made::First(investment))
     }
 
     async fn update(
@@ -329,14 +405,21 @@ impl InvestmentStore for FakeInvestmentStore {
         &self,
         user: UserId,
         id: InvestmentId,
-        mut movement: Movement,
+        attempt: Attempt<MovementId, Movement>,
         account: Option<NamedAccount>,
         at: OffsetDateTime,
-    ) -> Result<Recorded, CapitalError> {
+    ) -> Result<Made<Recorded>, CapitalError> {
         self.outage.check()?;
         let mut rows = lock(&self.rows);
+        let claim = ClaimId::from_uuid(attempt.id.as_uuid());
+        let claims = &self.accounts.claims;
+        if claims.is_repeat(user, claim, &attempt.sent)? {
+            let recorded = self.recorded_as_it_is(&rows, user, id, attempt.id);
+            return recorded.map(Made::Repeat);
+        }
+        let mut movement = attempt.judged?;
         let row = active_investment(&mut rows, user, id)?;
-        limits::may_add_movement(row.movements.len())?;
+        limits::may_add_movement(row.movements.len(), claims.deleted(user, at))?;
         let mut movements = row.movements.clone();
         movements.push(movement);
         holding::replay(row.investment.class, &movements)?;
@@ -356,11 +439,12 @@ impl InvestmentStore for FakeInvestmentStore {
         movements.push(movement);
         let investment = row.hold(movements, at)?;
         keep(&mut accounts, &account);
-        Ok(Recorded {
+        claims.keep(user, claim, attempt.sent);
+        Ok(Made::First(Recorded {
             movement,
             investment,
             account,
-        })
+        }))
     }
 
     async fn delete(
@@ -380,10 +464,7 @@ impl InvestmentStore for FakeInvestmentStore {
         let mut accounts = lock(&self.accounts.rows);
         let account = match gone.account() {
             Some(moved) => {
-                let held = accounts
-                    .iter()
-                    .find(|row| row.user == user && row.account.id == moved.id)
-                    .ok_or(CapitalError::AccountNotFound)?;
+                let held = account_as_it_is(&accounts, user, moved.id)?;
                 let archived = held.archived_at.is_some();
                 let held = held.account.clone();
                 Some(movement_account::undo(&gone, held, archived, at)?)
@@ -392,6 +473,9 @@ impl InvestmentStore for FakeInvestmentStore {
         };
         let investment = row.hold(rest, at)?;
         keep(&mut accounts, &account);
+        let claim = ClaimId::from_uuid(movement.as_uuid());
+        let claims = &self.accounts.claims;
+        claims.delete(user, claim, at);
         Ok(Unrecorded {
             investment,
             account,

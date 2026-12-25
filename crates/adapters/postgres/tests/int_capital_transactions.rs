@@ -19,6 +19,7 @@ use barras_capital::domain::amount::Amount;
 use barras_capital::domain::balance::Balance;
 use barras_capital::domain::category::{CategoryId, NewCategory};
 use barras_capital::domain::category_choice::{CategoryChoice, CategoryFilter, DefaultCategory};
+use barras_capital::domain::claim::Made;
 use barras_capital::domain::errors::CapitalError;
 use barras_capital::domain::income_category::IncomeCategory;
 use barras_capital::domain::name::Name;
@@ -28,6 +29,7 @@ use barras_capital::domain::transaction::{
 };
 use barras_capital::domain::transaction_kind::TransactionKind::{self, Expense, Income};
 use barras_capital::ports::{AccountStore, CategoryStore, TransactionRecorded, TransactionStore};
+use barras_capital::testing::{account_attempt, transaction_attempt};
 use barras_kernel::fixed_code::FixedCode;
 use barras_kernel::{AppError, Currency, ExpenseCategory, Month, PageLimit, TimeZone, UserId};
 use barras_testkit::{PostgresContainer, closed_port};
@@ -91,7 +93,12 @@ impl Stored {
             currency,
             balance: Balance::new(Decimal::from(units)).unwrap(),
         };
-        self.accounts.create(user, new, at(0)).await.unwrap().id
+        self.accounts
+            .create(user, account_attempt(new), at(0))
+            .await
+            .unwrap()
+            .into_record()
+            .id
     }
 
     async fn account(&self, user: UserId, units: i64) -> AccountId {
@@ -109,7 +116,10 @@ impl Stored {
 
     async fn record(&self, user: UserId, details: TransactionDetails) -> Written {
         let id = TransactionId::generate();
-        self.transactions.record(user, id, details, at(1)).await
+        self.transactions
+            .record(user, transaction_attempt(id, details), at(1))
+            .await
+            .map(Made::into_record)
     }
 
     async fn add(&self, user: UserId, details: TransactionDetails) -> Transaction {
@@ -124,7 +134,12 @@ impl Stored {
     fn recording(&self, user: UserId, details: TransactionDetails) -> JoinHandle<Written> {
         let transactions = self.transactions.clone();
         let id = TransactionId::generate();
-        tokio::spawn(async move { transactions.record(user, id, details, at(2)).await })
+        tokio::spawn(async move {
+            transactions
+                .record(user, transaction_attempt(id, details), at(2))
+                .await
+                .map(Made::into_record)
+        })
     }
 
     fn editing(
@@ -410,7 +425,9 @@ async fn ten_writes_at_once_on_one_account_all_count() {
         };
         writes.spawn(async move {
             let id = TransactionId::generate();
-            transactions.record(user, id, details, at(1)).await
+            transactions
+                .record(user, transaction_attempt(id, details), at(1))
+                .await
         });
     }
     stored.waiting_for_a_lock(10).await;
@@ -1126,7 +1143,7 @@ async fn a_database_that_does_not_answer_is_the_code_of_an_outage() {
 
     let (list, record, edit, delete) = tokio::join!(
         transactions.list(user, TransactionFilter::default(), PageLimit::DEFAULT, None),
-        transactions.record(user, id, details(), at(0)),
+        transactions.record(user, transaction_attempt(id, details()), at(0)),
         transactions.edit(user, id, details(), at(0)),
         transactions.delete(user, id, at(0)),
     );

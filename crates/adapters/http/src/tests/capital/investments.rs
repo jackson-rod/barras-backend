@@ -22,9 +22,7 @@ fn rename() -> Value {
 }
 
 pub(super) async fn create(fixture: &Fixture, body: Value) -> TestResponse {
-    fixture
-        .send("POST", "/api/v1/investments", Some(body))
-        .await
+    fixture.send_new("/api/v1/investments", body).await
 }
 
 /// Creates the investment `body` describes, and answers its id.
@@ -36,7 +34,12 @@ pub(super) async fn created(fixture: &Fixture, body: Value) -> String {
 
 /// Creates an investment of another person, and answers its id.
 pub(super) async fn created_by_another(fixture: &Fixture) -> String {
-    let request = Fixture::request("POST", "/api/v1/investments", OTHER_TOKEN, Some(savings()));
+    let request = Fixture::request(
+        "POST",
+        "/api/v1/investments",
+        OTHER_TOKEN,
+        Some(identified(savings())),
+    );
     let response = fixture.client.send(request).await;
     assert_eq!(response.status, 201, "{}", response.json());
     response.json()["data"]["id"].as_str().unwrap().to_owned()
@@ -205,6 +208,10 @@ async fn a_missing_field_is_required_and_an_unknown_one_is_malformed() {
 
         assert_fields(&response, &json!({ field: [IS_REQUIRED] }));
     }
+    let without = fixture
+        .send("POST", "/api/v1/investments", Some(crypto()))
+        .await;
+    assert_fields(&without, &json!({ "id": [IS_REQUIRED] }));
     let response = create(&fixture, with(crypto(), "color", json!("blue"))).await;
     assert_error(&response, 400, "MALFORMED_REQUEST");
 

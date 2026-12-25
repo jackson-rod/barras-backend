@@ -7,15 +7,27 @@ use async_trait::async_trait;
 use barras_kernel::{Page, PageLimit, UserId};
 use time::OffsetDateTime;
 
-use super::{FakeAccountStore, Outage, active_of, keep, lock};
+use super::{FakeAccountStore, Outage, account_as_it_is, active_of, keep, lock};
 use crate::domain::account::AccountId;
 use crate::domain::activity::{ACTIVITY_LIMIT, TransferActivity};
+use crate::domain::claim::{Attempt, ClaimId, Made};
 use crate::domain::errors::CapitalError;
 use crate::domain::transfer::{
     self, NewTransfer, Transfer, TransferId, TransferKey, TransferSides, Transferred,
 };
 use crate::domain::{limits, record_key};
 use crate::ports::TransferStore;
+
+/// Where the person's transfer is.
+fn position(
+    rows: &[(UserId, Transfer)],
+    user: UserId,
+    id: TransferId,
+) -> Result<usize, CapitalError> {
+    rows.iter()
+        .position(|(owner, kept)| *owner == user && kept.id == id)
+        .ok_or(CapitalError::TransferNotFound)
+}
 
 /// Every person's transfers, over the accounts another fake holds.
 #[derive(Debug, Default)]
@@ -39,13 +51,30 @@ impl FakeTransferStore {
         lock(&self.rows).extend(more);
     }
 
+    /// The person's transfer and both its accounts as they are now, archived or not.
+    fn as_it_is(
+        &self,
+        rows: &[(UserId, Transfer)],
+        user: UserId,
+        id: TransferId,
+    ) -> Result<Transferred, CapitalError> {
+        let transfer = rows[position(rows, user, id)?].1.clone();
+        let accounts = lock(&self.accounts.rows);
+        let side = |id| Ok(account_as_it_is(&accounts, user, id)?.account.clone());
+        let sides = TransferSides {
+            from: side(transfer.money.accounts.from())?,
+            to: side(transfer.money.accounts.to())?,
+        };
+        Ok(Transferred { transfer, sides })
+    }
+
     /// The person's newest transfers, as Home reads them, each with its accounts' names, archived
     /// or not.
     pub(super) fn latest(&self, user: UserId) -> Vec<TransferActivity> {
         let rows = lock(&self.rows);
         let accounts = lock(&self.accounts.rows);
         let name_of = |id| {
-            let row = accounts.iter().find(|row| row.account.id == id)?;
+            let row = account_as_it_is(&accounts, user, id).ok()?;
             Some(row.account.name.clone())
         };
         let own = rows.iter().filter(|(owner, _)| *owner == user);
@@ -73,18 +102,30 @@ impl TransferStore for FakeTransferStore {
     async fn record(
         &self,
         user: UserId,
-        id: TransferId,
-        new: NewTransfer,
+        attempt: Attempt<TransferId, NewTransfer>,
         at: OffsetDateTime,
-    ) -> Result<Transferred, CapitalError> {
+    ) -> Result<Made<Transferred>, CapitalError> {
         self.outage.check()?;
         let mut rows = lock(&self.rows);
-        limits::may_record_transfer(rows.iter().filter(|(owner, _)| *owner == user).count())?;
+        let id = attempt.id;
+        let claim = ClaimId::from_uuid(id.as_uuid());
+        let claims = &self.accounts.claims;
+        if claims.is_repeat(user, claim, &attempt.sent)? {
+            return self.as_it_is(&rows, user, id).map(Made::Repeat);
+        }
+        let new = attempt.judged?;
+        let kept = rows.iter().filter(|(owner, _)| *owner == user).count();
+        limits::may_record_transfer(kept, claims.deleted(user, at))?;
         let mut accounts = lock(&self.accounts.rows);
         let done = transfer::record(id, new, &active_of(&accounts, user), at)?;
+        // One that `repeat` gave the person holds its id with no claim.
+        if rows.iter().any(|(_, kept)| kept.id == id) {
+            return Err(CapitalError::RecordIdTaken);
+        }
         keep(&mut accounts, [&done.sides.from, &done.sides.to]);
         rows.push((user, done.transfer.clone()));
-        Ok(done)
+        claims.keep(user, claim, attempt.sent);
+        Ok(Made::First(done))
     }
 
     async fn delete(
@@ -95,14 +136,14 @@ impl TransferStore for FakeTransferStore {
     ) -> Result<TransferSides, CapitalError> {
         self.outage.check()?;
         let mut rows = lock(&self.rows);
-        let index = rows
-            .iter()
-            .position(|(owner, kept)| *owner == user && kept.id == id)
-            .ok_or(CapitalError::TransferNotFound)?;
+        let index = position(&rows, user, id)?;
         let mut accounts = lock(&self.accounts.rows);
         let sides = transfer::undo(rows[index].1.money, &active_of(&accounts, user), at)?;
         keep(&mut accounts, [&sides.from, &sides.to]);
         rows.remove(index);
+        let claim = ClaimId::from_uuid(id.as_uuid());
+        let claims = &self.accounts.claims;
+        claims.delete(user, claim, at);
         Ok(sides)
     }
 
@@ -114,12 +155,8 @@ impl TransferStore for FakeTransferStore {
         after: Option<TransferKey>,
     ) -> Result<Page<Transfer>, CapitalError> {
         self.outage.check()?;
-        if let Some(account) = account
-            && !lock(&self.accounts.rows)
-                .iter()
-                .any(|row| row.user == user && row.account.id == account)
-        {
-            return Err(CapitalError::AccountNotFound);
+        if let Some(account) = account {
+            account_as_it_is(&lock(&self.accounts.rows), user, account)?;
         }
         let rows = lock(&self.rows);
         let mut read: Vec<Transfer> = rows

@@ -14,8 +14,11 @@ use barras_adapter_postgres::{CapitalAccountRepository, DatabaseUrl, Pools, migr
 use barras_capital::domain::account::{Account, AccountChange, AccountId, NewAccount};
 use barras_capital::domain::account_kind::AccountKind;
 use barras_capital::domain::balance::Balance;
+use barras_capital::domain::claim::Made;
+use barras_capital::domain::errors::CapitalError;
 use barras_capital::domain::name::Name;
 use barras_capital::ports::AccountStore;
+use barras_capital::testing::account_attempt;
 use barras_kernel::currencies::CURRENCIES;
 use barras_kernel::fixed_code::FixedCode;
 use barras_kernel::{AppError, Currency, Institution, UserId};
@@ -29,6 +32,17 @@ use uuid::Uuid;
 struct Stored {
     container: PostgresContainer,
     accounts: CapitalAccountRepository,
+}
+
+/// Creates the account under an id of its own.
+async fn create(
+    accounts: &CapitalAccountRepository,
+    user: UserId,
+    new: NewAccount,
+    at: OffsetDateTime,
+) -> Result<Account, CapitalError> {
+    let made = accounts.create(user, account_attempt(new), at).await;
+    made.map(Made::into_record)
 }
 
 impl Stored {
@@ -271,28 +285,24 @@ async fn the_list_holds_the_person_s_active_accounts_oldest_first_then_by_id() {
         ..new
     };
 
-    let newest = stored
-        .accounts
-        .create(user, with_id(1, cash()), at(9))
+    let newest = create(&stored.accounts, user, with_id(1, cash()), at(9))
         .await
         .unwrap();
-    let second = stored
-        .accounts
-        .create(user, with_id(3, bank()), at(0))
+    let second = create(&stored.accounts, user, with_id(3, bank()), at(0))
         .await
         .unwrap();
-    let first = stored
-        .accounts
-        .create(user, with_id(2, bank()), at(0))
+    let first = create(&stored.accounts, user, with_id(2, bank()), at(0))
         .await
         .unwrap();
-    let archived = stored.accounts.create(user, cash(), at(1)).await.unwrap();
+    let archived = create(&stored.accounts, user, cash(), at(1)).await.unwrap();
     stored
         .accounts
         .archive(user, archived.id, at(2))
         .await
         .unwrap();
-    let theirs = stored.accounts.create(other, cash(), at(0)).await.unwrap();
+    let theirs = create(&stored.accounts, other, cash(), at(0))
+        .await
+        .unwrap();
 
     assert_eq!(
         stored.accounts.list(user).await.unwrap(),
@@ -312,9 +322,7 @@ async fn a_create_answers_the_account_as_stored_at_the_time_given() {
         ..opening(AccountKind::Broker, Some(Institution::Trii))
     };
 
-    let created = stored
-        .accounts
-        .create(user, new.clone(), at(3))
+    let created = create(&stored.accounts, user, new.clone(), at(3))
         .await
         .unwrap();
 
@@ -331,7 +339,7 @@ async fn an_update_writes_the_name_the_institution_and_the_balance_and_moves_the
         balance: balance(10_000),
         ..opening(AccountKind::Exchange, Some(Institution::Binance))
     };
-    let created = stored.accounts.create(user, new, at(0)).await.unwrap();
+    let created = create(&stored.accounts, user, new, at(0)).await.unwrap();
     let change = AccountChange {
         name: name("Cripto"),
         institution: Some(Institution::Bitso),
@@ -359,7 +367,7 @@ async fn an_update_writes_the_name_the_institution_and_the_balance_and_moves_the
 async fn a_correction_moves_the_opening_balance_and_a_change_without_one_moves_neither() {
     let stored = Stored::start().await;
     let user = stored.user(1).await;
-    let created = stored.accounts.create(user, bank(), at(0)).await.unwrap();
+    let created = create(&stored.accounts, user, bank(), at(0)).await.unwrap();
     assert_eq!(created.opening_balance, None);
     stored.hold(created.id, balance(1_000), balance(-500)).await;
     let overdrawn = Account {
@@ -408,7 +416,7 @@ async fn a_correction_moves_the_opening_balance_and_a_change_without_one_moves_n
 async fn a_correction_past_the_bound_is_refused_and_nothing_is_written() {
     let stored = Stored::start().await;
     let user = stored.user(1).await;
-    let created = stored.accounts.create(user, bank(), at(0)).await.unwrap();
+    let created = create(&stored.accounts, user, bank(), at(0)).await.unwrap();
     let most = Balance::new("999999999999999999.99".parse().unwrap()).unwrap();
     stored.hold(created.id, most, balance(-1)).await;
     let before = stored.accounts.list(user).await.unwrap();
@@ -430,8 +438,8 @@ async fn a_correction_past_the_bound_is_refused_and_nothing_is_written() {
 async fn an_institution_the_stored_kind_does_not_take_is_refused_and_nothing_is_written() {
     let stored = Stored::start().await;
     let user = stored.user(1).await;
-    let wallet = stored.accounts.create(user, cash(), at(0)).await.unwrap();
-    let savings = stored.accounts.create(user, bank(), at(1)).await.unwrap();
+    let wallet = create(&stored.accounts, user, cash(), at(0)).await.unwrap();
+    let savings = create(&stored.accounts, user, bank(), at(1)).await.unwrap();
     let refused = [(wallet.id, Some(Institution::Nequi)), (savings.id, None)];
 
     for (id, institution) in refused {
@@ -459,8 +467,8 @@ async fn a_debt_is_stored_in_a_card_and_refused_in_a_bank_with_nothing_written()
         balance: balance(-1_200_050),
         ..opening(AccountKind::CreditCard, Some(Institution::Nu))
     };
-    let card = stored.accounts.create(user, owed, at(0)).await.unwrap();
-    let savings = stored.accounts.create(user, bank(), at(1)).await.unwrap();
+    let card = create(&stored.accounts, user, owed, at(0)).await.unwrap();
+    let savings = create(&stored.accounts, user, bank(), at(1)).await.unwrap();
     let debt = AccountChange {
         name: name("Otro"),
         institution: Some(Institution::Nu),
@@ -482,8 +490,8 @@ async fn a_debt_is_stored_in_a_card_and_refused_in_a_bank_with_nothing_written()
 async fn an_archived_account_leaves_the_list_at_the_time_given_and_is_found_no_more() {
     let stored = Stored::start().await;
     let user = stored.user(1).await;
-    let kept = stored.accounts.create(user, bank(), at(0)).await.unwrap();
-    let archived = stored.accounts.create(user, cash(), at(1)).await.unwrap();
+    let kept = create(&stored.accounts, user, bank(), at(0)).await.unwrap();
+    let archived = create(&stored.accounts, user, cash(), at(1)).await.unwrap();
 
     stored
         .accounts
@@ -515,7 +523,7 @@ async fn an_account_that_holds_money_is_not_archived() {
         balance: balance(1),
         ..bank()
     };
-    let created = stored.accounts.create(user, new, at(0)).await.unwrap();
+    let created = create(&stored.accounts, user, new, at(0)).await.unwrap();
 
     let error = stored
         .accounts
@@ -539,7 +547,7 @@ async fn an_account_that_holds_money_is_not_archived() {
 async fn an_archive_waits_for_a_write_under_way_and_judges_the_balance_it_left() {
     let stored = Stored::start().await;
     let user = stored.user(1).await;
-    let created = stored.accounts.create(user, bank(), at(0)).await.unwrap();
+    let created = create(&stored.accounts, user, bank(), at(0)).await.unwrap();
 
     // The test puts money in the account and holds its row, so that the archive waits for it: an
     // archive that read the account without locking it would read the balance before, zero, and
@@ -567,7 +575,9 @@ async fn another_person_s_account_and_an_unknown_one_are_not_found_by_either_wri
     let stored = Stored::start().await;
     let owner = stored.user(1).await;
     let other = stored.user(2).await;
-    let theirs = stored.accounts.create(owner, cash(), at(0)).await.unwrap();
+    let theirs = create(&stored.accounts, owner, cash(), at(0))
+        .await
+        .unwrap();
     let unknown = AccountId::generate();
 
     let mut codes = Vec::new();
@@ -595,11 +605,9 @@ async fn a_person_at_the_limit_is_refused_and_an_archive_makes_room() {
     let other = stored.user(2).await;
     stored.accounts_of(other, 50).await;
     stored.accounts_of(user, 49).await;
-    let fiftieth = stored.accounts.create(user, cash(), at(0)).await.unwrap();
+    let fiftieth = create(&stored.accounts, user, cash(), at(0)).await.unwrap();
 
-    let refused = stored
-        .accounts
-        .create(user, cash(), at(1))
+    let refused = create(&stored.accounts, user, cash(), at(1))
         .await
         .unwrap_err();
     stored
@@ -607,7 +615,7 @@ async fn a_person_at_the_limit_is_refused_and_an_archive_makes_room() {
         .archive(user, fiftieth.id, at(2))
         .await
         .unwrap();
-    let after_the_archive = stored.accounts.create(user, cash(), at(3)).await;
+    let after_the_archive = create(&stored.accounts, user, cash(), at(3)).await;
 
     assert_eq!(refused.code(), "ACCOUNT_LIMIT_REACHED");
     after_the_archive.unwrap();
@@ -625,8 +633,8 @@ async fn a_person_with_200_accounts_in_all_is_refused_though_one_alone_is_active
         .await
         .unwrap();
 
-    stored.accounts.create(user, cash(), at(0)).await.unwrap();
-    let refused = stored.accounts.create(user, cash(), at(1)).await;
+    create(&stored.accounts, user, cash(), at(0)).await.unwrap();
+    let refused = create(&stored.accounts, user, cash(), at(1)).await;
 
     assert_eq!(refused.unwrap_err().code(), "ACCOUNT_LIMIT_REACHED");
     assert_eq!(stored.rows(user).await, 200);
@@ -641,7 +649,7 @@ async fn ten_creates_at_once_from_45_accounts_leave_the_person_with_50() {
     let mut creates = JoinSet::new();
     for minute in 0..10 {
         let accounts = stored.accounts.clone();
-        creates.spawn(async move { accounts.create(user, cash(), at(minute)).await });
+        creates.spawn(async move { create(&accounts, user, cash(), at(minute)).await });
     }
     let answers = creates.join_all().await;
 
@@ -929,7 +937,7 @@ async fn a_database_out_of_reach_is_an_outage_for_every_method() {
 
     let (list, create, update, archive) = tokio::join!(
         accounts.list(user),
-        accounts.create(user, cash(), at(0)),
+        create(&accounts, user, cash(), at(0)),
         accounts.update(user, id, change, at(0)),
         accounts.archive(user, id, at(0)),
     );
