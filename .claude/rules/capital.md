@@ -6,6 +6,7 @@ paths:
   - "apps/ingest/src/day_closes.rs"
   - "**/tests/**/*capital*.rs"
   - "**/tests/**/*dashboard*.rs"
+  - "**/tests/**/*record_once*.rs"
   - "apps/api/examples/load_dashboard.rs"
   - "**/src/capital.rs"
   - "apps/api/src/{exchange_rates,instrument_catalog,market_prices}.rs"

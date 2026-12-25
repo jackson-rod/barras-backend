@@ -160,13 +160,17 @@ async fn without_a_known_kind_each_figure_sent_is_judged_by_its_form_alone() {
 }
 
 #[tokio::test]
-async fn an_empty_body_has_its_kind_and_its_date_required() {
+async fn an_empty_body_has_its_id_its_kind_and_its_date_required() {
     let fixture = Fixture::new();
     let id = created(&fixture, crypto()).await;
+    let path = format!("/api/v1/investments/{id}/movements");
 
-    assert_eq!(
-        refused_fields(&fixture, &id, json!({})).await,
-        json!({ "kind": [IS_REQUIRED], "occurredAt": [IS_REQUIRED] })
+    let empty = fixture.send("POST", &path, Some(json!({}))).await;
+
+    let required = json!([IS_REQUIRED]);
+    assert_fields(
+        &empty,
+        &json!({ "id": required, "kind": required, "occurredAt": required }),
     );
 }
 
