@@ -274,9 +274,9 @@ impl AccountStore for Unwired {
     async fn create(
         &self,
         _user: UserId,
-        _new: NewAccount,
+        _attempt: Attempt<AccountId, NewAccount>,
         _at: OffsetDateTime,
-    ) -> Result<Account, CapitalError> {
+    ) -> Result<Made<Account>, CapitalError> {
         Err(unavailable())
     }
 
@@ -438,9 +438,9 @@ impl InvestmentStore for Unwired {
     async fn create(
         &self,
         _user: UserId,
-        _new: NewInvestment,
+        _attempt: Attempt<InvestmentId, NewInvestment>,
         _at: OffsetDateTime,
-    ) -> Result<Investment, CapitalError> {
+    ) -> Result<Made<Investment>, CapitalError> {
         Err(unavailable())
     }
 

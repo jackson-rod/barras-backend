@@ -29,7 +29,7 @@ use barras_capital::domain::transaction::{
 };
 use barras_capital::domain::transaction_kind::TransactionKind::{self, Expense, Income};
 use barras_capital::ports::{AccountStore, CategoryStore, TransactionRecorded, TransactionStore};
-use barras_capital::testing::transaction_attempt;
+use barras_capital::testing::{account_attempt, transaction_attempt};
 use barras_kernel::fixed_code::FixedCode;
 use barras_kernel::{AppError, Currency, ExpenseCategory, Month, PageLimit, TimeZone, UserId};
 use barras_testkit::{PostgresContainer, closed_port};
@@ -93,7 +93,12 @@ impl Stored {
             currency,
             balance: Balance::new(Decimal::from(units)).unwrap(),
         };
-        self.accounts.create(user, new, at(0)).await.unwrap().id
+        self.accounts
+            .create(user, account_attempt(new), at(0))
+            .await
+            .unwrap()
+            .into_record()
+            .id
     }
 
     async fn account(&self, user: UserId, units: i64) -> AccountId {

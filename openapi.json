@@ -2478,6 +2478,11 @@
             "pattern": "^[A-Z]{3}$",
             "type": "string"
           },
+          "id": {
+            "description": "The account's id, a UUID version 7 the app makes once and sends on every try.",
+            "format": "uuid",
+            "type": "string"
+          },
           "institution": {
             "description": "A code of `institutions` in `GET /api/v1/options`: required for every kind but cash,\nand `null` or left out for cash.",
             "type": [
@@ -2497,6 +2502,7 @@
           }
         },
         "required": [
+          "id",
           "name",
           "kind",
           "currency",
@@ -2575,6 +2581,11 @@
             "pattern": "^[A-Z]{3}$",
             "type": "string"
           },
+          "id": {
+            "description": "The investment's id, a UUID version 7 the app makes once and sends on every try.",
+            "format": "uuid",
+            "type": "string"
+          },
           "institution": {
             "description": "A code of `institutions` in `GET /api/v1/options`: where it is held. Any goes with any\nclass.",
             "type": "string"
@@ -2595,6 +2606,7 @@
           }
         },
         "required": [
+          "id",
           "name",
           "class",
           "institution",
@@ -7535,7 +7547,7 @@
         "x-plan-feature": "none"
       },
       "post": {
-        "description": "Every kind but cash names its institution, and cash names none. A person holds at most 50\naccounts that are not archived, and makes at most 200: archiving one makes room among the 50,\nnever among the 200.",
+        "description": "Every kind but cash names its institution, and cash names none. A person holds at most 50\naccounts that are not archived, and makes at most 200: archiving one makes room among the 50,\nnever among the 200. One sent again under its `id` is opened once: when no answer came, or a 503\ndid, send the same body again.",
         "operationId": "create_account",
         "requestBody": {
           "content": {
@@ -7548,6 +7560,16 @@
           "required": true
         },
         "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuccessEnvelope_Account"
+                }
+              }
+            },
+            "description": "An earlier try had opened it: the account as it is now, archived or not, and nothing changed"
+          },
           "201": {
             "content": {
               "application/json": {
@@ -7586,7 +7608,7 @@
                 }
               }
             },
-            "description": "`ACCOUNT_LIMIT_REACHED`: the person holds 50 accounts that are not archived already, or 200 in all"
+            "description": "`ACCOUNT_LIMIT_REACHED`: the person holds 50 accounts that are not archived already, or 200 in all; `RECORD_ID_TAKEN`: the `id` is of another record; `RECORD_DELETED`: it is of one the person deleted"
           },
           "422": {
             "content": {
@@ -7596,7 +7618,7 @@
                 }
               }
             },
-            "description": "`VALIDATION_FAILED`: a field is missing or breaks its rule, an institution for cash or none for another kind included"
+            "description": "`VALIDATION_FAILED`: a field is missing or breaks its rule, an institution for cash or none for another kind included, or a new `id` was made over 90 days ago or over a day ahead"
           },
           "503": {
             "content": {
@@ -7617,6 +7639,8 @@
           "ACCOUNT_LIMIT_REACHED",
           "CAPITAL_UNAVAILABLE",
           "PERMISSION_DENIED",
+          "RECORD_DELETED",
+          "RECORD_ID_TAKEN",
           "TOKEN_EXPIRED",
           "UNAUTHENTICATED",
           "VALIDATION_FAILED"
@@ -10071,7 +10095,7 @@
         "x-plan-feature": "none"
       },
       "post": {
-        "description": "Its movements say what it holds. A person holds at most 50 investments that are not archived.\nIt may follow an instrument of the catalog of its class and its currency.\n\nWhatever it follows, it is answered at what its\nmovements give it, `valuedBy` `entered`; `GET /investments` gives the market's value.",
+        "description": "Its movements say what it holds. A person holds at most 50 investments that are not archived.\nOne sent again under its `id` is opened once: when no answer came, or a 503 did, send the same\nbody again.\nIt may follow an instrument of the catalog of its class and its currency.\n\nWhatever it follows, it is answered at what its\nmovements give it, `valuedBy` `entered`; `GET /investments` gives the market's value.",
         "operationId": "create_investment",
         "requestBody": {
           "content": {
@@ -10084,6 +10108,16 @@
           "required": true
         },
         "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuccessEnvelope_Investment"
+                }
+              }
+            },
+            "description": "An earlier try had opened it: the investment as it is now, archived or not, and nothing changed"
+          },
           "201": {
             "content": {
               "application/json": {
@@ -10122,7 +10156,7 @@
                 }
               }
             },
-            "description": "`INVESTMENT_LIMIT_REACHED`: the person holds 50 investments already"
+            "description": "`INVESTMENT_LIMIT_REACHED`: the person holds 50 investments already; `RECORD_ID_TAKEN`: the `id` is of another record; `RECORD_DELETED`: it is of one the person deleted"
           },
           "422": {
             "content": {
@@ -10132,7 +10166,7 @@
                 }
               }
             },
-            "description": "`VALIDATION_FAILED`: a field is missing or breaks its rule; `INSTRUMENT_NOT_LINKABLE`: the instrument is not listed, or not of the investment's class and currency, or the investment is a `bank`"
+            "description": "`VALIDATION_FAILED`: a field is missing or breaks its rule, or a new `id` was made over 90 days ago or over a day ahead; `INSTRUMENT_NOT_LINKABLE`: the instrument is not listed, or not of the investment's class and currency, or the investment is a `bank`"
           },
           "503": {
             "content": {
@@ -10154,6 +10188,8 @@
           "INSTRUMENT_NOT_LINKABLE",
           "INVESTMENT_LIMIT_REACHED",
           "PERMISSION_DENIED",
+          "RECORD_DELETED",
+          "RECORD_ID_TAKEN",
           "TOKEN_EXPIRED",
           "UNAUTHENTICATED",
           "VALIDATION_FAILED"

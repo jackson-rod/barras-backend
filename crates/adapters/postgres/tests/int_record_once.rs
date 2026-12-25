@@ -11,9 +11,11 @@ use std::pin::Pin;
 use barras_adapter_postgres::{
     CapitalInvestmentRepository, CapitalTransactionRepository, CapitalTransferRepository,
 };
-use barras_capital::domain::account::AccountId;
+use barras_capital::domain::account::{AccountChange, AccountId, NewAccount};
+use barras_capital::domain::account_kind::AccountKind;
 use barras_capital::domain::amount::Amount;
 use barras_capital::domain::asset_class::AssetClass;
+use barras_capital::domain::balance::Balance;
 use barras_capital::domain::category_choice::{CategoryChoice, DefaultCategory};
 use barras_capital::domain::claim::{Attempt, Made, RecordKind};
 use barras_capital::domain::errors::CapitalError;
@@ -29,7 +31,9 @@ use barras_capital::domain::transfer::{NewTransfer, TransferAccounts, TransferId
 use barras_capital::ports::{
     AccountStore, InvestmentStore, Recorded, TransactionRecorded, TransactionStore, TransferStore,
 };
-use barras_capital::testing::{movement_attempt, transaction_attempt, transfer_attempt};
+use barras_capital::testing::{
+    account_attempt, investment_attempt, movement_attempt, transaction_attempt, transfer_attempt,
+};
 use barras_kernel::fixed_code::FixedCode;
 use barras_kernel::{Currency, ExpenseCategory, Institution, UserId};
 use time::{Duration, OffsetDateTime};
@@ -106,15 +110,9 @@ impl Stored {
 
     async fn person(&self) -> Person {
         let user = self.ledger.user().await;
-        let new = NewInvestment {
-            id: InvestmentId::generate(),
-            name: Name::parse("Bitcoin").unwrap(),
-            class: AssetClass::Crypto,
-            institution: Institution::Binance,
-            currency: Currency::COP,
-            instrument: None,
-        };
-        let coins = self.investments.create(user, new, at(0)).await.unwrap().id;
+        let coins = investment_attempt(coins(Uuid::now_v7(), "Bitcoin"));
+        let coins = self.investments.create(user, coins, at(0)).await;
+        let coins = coins.unwrap().into_record().id;
         Person {
             user,
             account: self.ledger.account(user, 100).await,
@@ -654,6 +652,216 @@ async fn a_deletion_clears_the_person_s_claims_deleted_over_91_days_ago_and_no_o
             assert_eq!(stored.claim(id).await.is_some(), is_kept, "{kind:?}");
         }
     }
+}
+
+/// An account of the person's as an app sends it, under `id`.
+fn savings(id: Uuid, cents: i64) -> NewAccount {
+    NewAccount {
+        id: AccountId::from_uuid(id),
+        name: Name::parse("Ahorros").unwrap(),
+        kind: AccountKind::Bank,
+        institution: Some(Institution::Nu),
+        currency: Currency::COP,
+        balance: Balance::new(units(cents)).unwrap(),
+    }
+}
+
+/// An investment of the person's as an app sends it, under `id`.
+fn coins(id: Uuid, name: &str) -> NewInvestment {
+    NewInvestment {
+        id: InvestmentId::from_uuid(id),
+        name: Name::parse(name).unwrap(),
+        class: AssetClass::Crypto,
+        institution: Institution::Binance,
+        currency: Currency::COP,
+        instrument: None,
+    }
+}
+
+// The tries at once meet at the unique key, before the lock that orders the person's creates.
+#[tokio::test]
+async fn an_account_and_an_investment_sent_at_once_are_opened_once() {
+    let stored = Stored::start().await;
+    let user = stored.ledger.user().await;
+    let (account, investment) = (Uuid::now_v7(), Uuid::now_v7());
+    let open = || {
+        stored
+            .ledger
+            .accounts
+            .create(user, account_attempt(savings(account, 5)), at(0))
+    };
+    let invest = || {
+        stored
+            .investments
+            .create(user, investment_attempt(coins(investment, "BTC")), at(0))
+    };
+
+    let (one, two) = tokio::join!(open(), open());
+    let (one, two) = (one.unwrap(), two.unwrap());
+    let firsts = [&one, &two].map(|made| matches!(made, Made::First(_)));
+    assert_ne!(firsts[0], firsts[1]);
+    assert_eq!(one.into_record(), two.into_record());
+
+    let (one, two) = tokio::join!(invest(), invest());
+    let (one, two) = (one.unwrap(), two.unwrap());
+    let firsts = [&one, &two].map(|made| matches!(made, Made::First(_)));
+    assert_ne!(firsts[0], firsts[1]);
+    assert_eq!(one.into_record(), two.into_record());
+
+    assert_eq!(stored.ledger.accounts.list(user).await.unwrap().len(), 1);
+    assert_eq!(stored.investments.list(user).await.unwrap().len(), 1);
+    for (id, kind) in [(account, "account"), (investment, "investment")] {
+        let kept = (user.as_uuid(), kind.to_owned(), true, None);
+        assert_eq!(stored.claim(id).await, Some(kept));
+    }
+}
+
+// Archived, refused by its use case and the person at the limit: none of it is asked of a repeat.
+#[tokio::test]
+async fn a_repeat_of_an_account_answers_it_as_it_is_now_and_other_content_is_taken() {
+    let stored = Stored::start().await;
+    let (user, other) = (stored.ledger.user().await, stored.ledger.user().await);
+    let accounts = &stored.ledger.accounts;
+    let id = Uuid::now_v7();
+    let sent = || account_attempt(savings(id, 5));
+    accounts.create(user, sent(), at(0)).await.unwrap();
+    for _ in 1..50 {
+        stored.ledger.account(user, 0).await;
+    }
+    let change = AccountChange {
+        name: Name::parse("Viejos").unwrap(),
+        institution: Some(Institution::Nequi),
+        balance: Some(Balance::new(units(0)).unwrap()),
+    };
+    let changed = accounts.update(user, AccountId::from_uuid(id), change, at(1));
+    let changed = changed.await.unwrap();
+
+    let repeat = accounts.create(user, refused(sent()), at(2)).await;
+    assert_eq!(repeat.unwrap(), Made::Repeat(changed.clone()));
+    let archive = accounts.archive(user, changed.id, at(2));
+    archive.await.unwrap();
+    let repeat = accounts.create(user, refused(sent()), at(3)).await;
+    assert_eq!(repeat.unwrap(), Made::Repeat(changed));
+
+    let taken = accounts.create(user, account_attempt(savings(id, 6)), at(3));
+    assert_eq!(code(&taken.await), Some("RECORD_ID_TAKEN"));
+    let taken = accounts.create(other, sent(), at(3)).await;
+    assert_eq!(code(&taken), Some("RECORD_ID_TAKEN"));
+    assert_eq!(accounts.list(other).await.unwrap(), []);
+    assert_eq!(accounts.list(user).await.unwrap().len(), 49);
+}
+
+#[tokio::test]
+async fn a_repeat_of_an_investment_answers_it_as_it_is_now_and_other_content_is_taken() {
+    let stored = Stored::start().await;
+    let (person, other) = (stored.person().await, stored.person().await);
+    let id = Uuid::now_v7();
+    let sent = || investment_attempt(coins(id, "Ethereum"));
+    let investments = &stored.investments;
+    let first = investments.create(person.user, sent(), at(0)).await;
+    let first = first.unwrap().into_record();
+    let held = Person {
+        coins: first.id,
+        ..person
+    };
+    let bought = stored.record(RecordKind::Movement, held, Uuid::now_v7(), 30);
+    let Record::Movement(bought) = bought.await.unwrap().into_record() else {
+        panic!("a movement");
+    };
+
+    let repeat = investments.create(person.user, refused(sent()), at(2));
+    assert_eq!(repeat.await.unwrap(), Made::Repeat(bought.investment));
+    let emptied = "UPDATE barras.investments SET quantity = 0, value = 0, archived_at = now() \
+                   WHERE id = ANY($1)";
+    stored.ledger.run(emptied, &[id]).await;
+    let repeat = investments.create(person.user, refused(sent()), at(3));
+    let Made::Repeat(archived) = repeat.await.unwrap() else {
+        panic!("a repeat");
+    };
+    assert_eq!((archived.id, archived.value), (first.id, first.value));
+
+    let changed = investment_attempt(coins(id, "Solana"));
+    let taken = investments.create(person.user, changed, at(3)).await;
+    assert_eq!(code(&taken), Some("RECORD_ID_TAKEN"));
+    let taken = investments.create(other.user, sent(), at(3)).await;
+    assert_eq!(code(&taken), Some("RECORD_ID_TAKEN"));
+    assert_eq!(investments.list(other.user).await.unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn an_account_or_an_investment_refused_leaves_no_claim_and_one_with_no_claim_holds_its_id() {
+    let stored = Stored::start().await;
+    let user = stored.ledger.user().await;
+    let accounts = &stored.ledger.accounts;
+    let id = Uuid::now_v7();
+    let account = || account_attempt(savings(id, 5));
+    let investment = || investment_attempt(coins(id, "BTC"));
+    let answer = accounts.create(user, refused(account()), at(0)).await;
+    assert_eq!(code(&answer), Some("TRANSACTION_DATE_NOT_VALID"));
+    let answer = stored
+        .investments
+        .create(user, refused(investment()), at(0));
+    assert_eq!(code(&answer.await), Some("TRANSACTION_DATE_NOT_VALID"));
+    assert_eq!(stored.claim(id).await, None);
+
+    let forget = "DELETE FROM barras.record_claims WHERE id = ANY($1)";
+    accounts.create(user, account(), at(0)).await.unwrap();
+    stored.ledger.run(forget, &[id]).await;
+    let taken = accounts.create(user, account(), at(1)).await;
+    assert_eq!(code(&taken), Some("RECORD_ID_TAKEN"));
+
+    let made = stored.investments.create(user, investment(), at(0)).await;
+    made.unwrap();
+    stored.ledger.run(forget, &[id]).await;
+    let taken = stored.investments.create(user, investment(), at(1)).await;
+    assert_eq!(code(&taken), Some("RECORD_ID_TAKEN"));
+    assert_eq!(stored.claim(id).await, None);
+}
+
+// The id of a deleted record of theirs makes no account either.
+#[tokio::test]
+async fn an_account_or_an_investment_under_the_id_of_a_deleted_record_is_not_opened() {
+    let stored = Stored::start().await;
+    let (person, other) = (stored.person().await, stored.person().await);
+    let id = Uuid::now_v7();
+    let kind = RecordKind::Transaction;
+    stored.record(kind, person, id, 30).await.unwrap();
+    assert_eq!(stored.delete(kind, person, id).await, None);
+
+    for (user, refusal) in [
+        (person.user, "RECORD_DELETED"),
+        (other.user, "RECORD_ID_TAKEN"),
+    ] {
+        let account = account_attempt(savings(id, 5));
+        let answer = stored.ledger.accounts.create(user, account, at(3)).await;
+        assert_eq!(code(&answer), Some(refusal));
+        let investment = investment_attempt(coins(id, "BTC"));
+        let answer = stored.investments.create(user, investment, at(3)).await;
+        assert_eq!(code(&answer), Some(refusal));
+    }
+}
+
+// As the other kinds: a create waits for the purge with nothing the purge reaches, and the person
+// gone, it opens nothing.
+#[tokio::test]
+async fn a_create_waits_for_who_holds_the_person() {
+    let stored = Stored::start().await;
+    let person = stored.person().await;
+    let purge = Held::person(&stored.ledger, person.user).await;
+    let accounts = stored.ledger.accounts.clone();
+    let investments = stored.investments.clone();
+    let user = person.user;
+    let account = account_attempt(savings(Uuid::now_v7(), 5));
+    let investment = investment_attempt(coins(Uuid::now_v7(), "BTC"));
+    let opening = tokio::spawn(async move { code(&accounts.create(user, account, at(1)).await) });
+    let investing =
+        tokio::spawn(async move { code(&investments.create(user, investment, at(1)).await) });
+    stored.ledger.waiting_for_a_lock(2).await;
+    let tables = ["record_claims", "accounts", "investments"];
+    purge.purge(user, &tables).await;
+
+    assert_eq!(opening.await.unwrap(), Some("CAPITAL_UNAVAILABLE"));
+    assert_eq!(investing.await.unwrap(), Some("CAPITAL_UNAVAILABLE"));
 }
 
 #[tokio::test]

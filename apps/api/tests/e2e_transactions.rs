@@ -33,7 +33,7 @@ impl App {
         let body = json!({
             "name": "Billetera", "kind": "cash", "currency": currency, "balance": balance
         });
-        id_of(&self.post(token, "/accounts", body).await)
+        id_of(&self.record(token, "/accounts", body).await)
     }
 
     async fn category(&self, token: &str, kind: &str) -> String {
@@ -171,7 +171,7 @@ async fn a_card_owes_from_the_day_it_is_added_and_lowers_the_capital_by_its_debt
         "name": "Visa", "kind": "credit_card", "institution": "nu", "currency": "COP",
         "balance": "-400000"
     });
-    let created = app.post(&ana, "/accounts", card).await;
+    let created = app.record(&ana, "/accounts", card).await;
     assert_eq!(created["balance"], "-400000.00");
     let card = id_of(&created);
 

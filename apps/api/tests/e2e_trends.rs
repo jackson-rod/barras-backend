@@ -21,7 +21,7 @@ async fn hold_and_star(app: &App, token: &str, name: &str, instrument: &str) {
         "name": name, "class": "crypto", "institution": "binance", "currency": "USD",
         "instrumentId": instrument
     });
-    app.post(token, "/investments", investment).await;
+    app.record(token, "/investments", investment).await;
     let star = format!("/me/favorites/{instrument}");
     assert_eq!(app.send("PUT", &star, token, None).await.status, 200);
 }

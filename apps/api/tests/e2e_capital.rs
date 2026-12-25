@@ -30,7 +30,7 @@ const INVESTMENT_LIMIT: usize = 50;
 impl App {
     /// Creates the account `body` describes: its id.
     async fn created(&self, token: &str, body: Value) -> String {
-        id_of(&self.post(token, "/accounts", body).await)
+        id_of(&self.record(token, "/accounts", body).await)
     }
 
     /// The person's accounts, as the list answers them.
@@ -40,7 +40,7 @@ impl App {
 
     /// Opens the investment `body` describes: its id.
     async fn opened(&self, token: &str, body: Value) -> String {
-        id_of(&self.post(token, "/investments", body).await)
+        id_of(&self.record(token, "/investments", body).await)
     }
 
     /// The person's investments, as the list answers them.
@@ -292,7 +292,9 @@ async fn the_51st_account_answers_account_limit_reached() {
         app.created(&token, wallet()).await;
     }
 
-    let refused = app.send("POST", "/accounts", &token, Some(wallet())).await;
+    let refused = app
+        .send("POST", "/accounts", &token, Some(app.identified(wallet())))
+        .await;
 
     assert_error(&refused, 409, "ACCOUNT_LIMIT_REACHED");
     assert_eq!(
@@ -585,7 +587,9 @@ async fn the_51st_investment_answers_investment_limit_reached() {
         app.opened(&token, fund()).await;
     }
 
-    let refused = app.send("POST", "/investments", &token, Some(fund())).await;
+    let refused = app
+        .send("POST", "/investments", &token, Some(app.identified(fund())))
+        .await;
 
     assert_error(&refused, 409, "INVESTMENT_LIMIT_REACHED");
     assert_eq!(
@@ -614,7 +618,7 @@ async fn an_investment_follows_a_listed_instrument_until_an_update_names_none() 
     let token = app.sign_in(ANA).await;
 
     let mut investment = app
-        .post(&token, "/investments", following(bitcoin(), json!(BTC_USD)))
+        .record(&token, "/investments", following(bitcoin(), json!(BTC_USD)))
         .await;
     assert_eq!(investment["instrumentId"], BTC_USD);
     assert_eq!(app.investments(&token).await, json!([investment]));
@@ -712,25 +716,29 @@ async fn a_link_that_does_not_hold_answers_instrument_not_linkable_and_changes_n
     let crypto_in_pesos =
         json!({ "name": "Cripto", "class": "crypto", "institution": "binance", "currency": "COP" });
     let unknown = json!(InstrumentId::generate().to_string());
-    let investment = app.post(&token, "/investments", bitcoin()).await;
+    let investment = app.record(&token, "/investments", bitcoin()).await;
     let path = format!("/investments/{}", id_of(&investment));
 
     let refused = [
         (
             "POST",
             "/investments",
-            following(crypto_in_pesos.clone(), json!(ETH_USD)),
+            app.identified(following(crypto_in_pesos.clone(), json!(ETH_USD))),
         ),
         (
             "POST",
             "/investments",
-            following(crypto_in_pesos, json!(ECOPETROL)),
+            app.identified(following(crypto_in_pesos, json!(ECOPETROL))),
         ),
-        ("POST", "/investments", following(fund(), json!(ECOPETROL))),
         (
             "POST",
             "/investments",
-            following(bitcoin(), unknown.clone()),
+            app.identified(following(fund(), json!(ECOPETROL))),
+        ),
+        (
+            "POST",
+            "/investments",
+            app.identified(following(bitcoin(), unknown.clone())),
         ),
         ("PUT", path.as_str(), following(renamed(), unknown)),
     ];
@@ -752,7 +760,7 @@ async fn an_instrument_id_that_is_not_a_canonical_uuid_answers_validation_failed
             "POST",
             "/investments",
             &token,
-            Some(following(bitcoin(), json!("BTC-USD"))),
+            Some(app.identified(following(bitcoin(), json!("BTC-USD")))),
         )
         .await;
 
@@ -794,11 +802,19 @@ async fn every_route_answers_capital_unavailable_on_the_offline_app() {
 
     for (method, path, body) in [
         ("GET", "/accounts".to_owned(), None),
-        ("POST", "/accounts".to_owned(), Some(savings())),
+        (
+            "POST",
+            "/accounts".to_owned(),
+            Some(identified(savings(), now)),
+        ),
         ("PUT", format!("/accounts/{id}"), Some(emptied())),
         ("POST", format!("/accounts/{id}/archive"), None),
         ("GET", "/investments".to_owned(), None),
-        ("POST", "/investments".to_owned(), Some(bitcoin())),
+        (
+            "POST",
+            "/investments".to_owned(),
+            Some(identified(bitcoin(), now)),
+        ),
         ("GET", "/dashboard".to_owned(), None),
         ("GET", "/transactions?month=2026-12".to_owned(), None),
         (

@@ -23,7 +23,9 @@ use barras_capital::domain::quantity::{Quantity, UnitPrice};
 use barras_capital::domain::transaction::{TransactionDetails, TransactionId};
 use barras_capital::domain::transfer::{NewTransfer, TransferAccounts, TransferId};
 use barras_capital::ports::{AccountStore, InvestmentStore, TransactionStore, TransferStore};
-use barras_capital::testing::{movement_attempt, transaction_attempt, transfer_attempt};
+use barras_capital::testing::{
+    investment_attempt, movement_attempt, transaction_attempt, transfer_attempt,
+};
 use barras_kernel::{Currency, ExpenseCategory, Institution, UserId};
 use barras_testkit::repository_file;
 
@@ -92,8 +94,11 @@ impl Person {
             currency: Currency::COP,
             instrument: None,
         };
-        let opened = self.investments.create(self.user, new, at(0)).await;
-        opened.unwrap().id
+        let opened = self
+            .investments
+            .create(self.user, investment_attempt(new), at(0))
+            .await;
+        opened.unwrap().into_record().id
     }
 
     /// A movement worth `amount`: one unit at that price, or the money itself.

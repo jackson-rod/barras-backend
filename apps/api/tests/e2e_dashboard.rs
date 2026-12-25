@@ -115,9 +115,9 @@ async fn a_person_who_holds_nothing_sees_zeros_and_nothing_of_anothers() {
     let account = json!({
         "name": "Ahorros", "kind": "bank", "institution": "nu", "currency": "COP", "balance": "5"
     });
-    app.post(&ana, "/accounts", account).await;
+    app.record(&ana, "/accounts", account).await;
     let fund = json!({ "name": "Fondo", "class": "bank", "institution": "nu", "currency": "COP" });
-    let fund = app.post(&ana, "/investments", fund).await;
+    let fund = app.record(&ana, "/investments", fund).await;
     let path = format!("/investments/{}/movements", fund["id"].as_str().unwrap());
     let deposit =
         json!({ "kind": "deposit", "occurredAt": "2026-03-01T09:30:00-05:00", "amount": "10" });
@@ -349,7 +349,7 @@ async fn a_linked_investment_counts_at_its_market_price_and_moves_from_the_day_s
         "name": "Bitcoin", "class": "crypto", "institution": "binance", "currency": "USD",
         "instrumentId": BTC_USD
     });
-    let opened = app.post(&token, "/investments", bitcoin).await;
+    let opened = app.record(&token, "/investments", bitcoin).await;
     let path = format!("/investments/{}/movements", opened["id"].as_str().unwrap());
     let buy = json!({
         "kind": "buy", "occurredAt": "2026-03-01T09:30:00-05:00", "quantity": "0.5",
@@ -359,7 +359,7 @@ async fn a_linked_investment_counts_at_its_market_price_and_moves_from_the_day_s
     let account = json!({
         "name": "Ahorros", "kind": "bank", "institution": "nu", "currency": "COP", "balance": "5"
     });
-    app.post(&token, "/accounts", account).await;
+    app.record(&token, "/accounts", account).await;
 
     let data = app.get(&token, "/dashboard").await;
 

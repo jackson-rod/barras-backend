@@ -13,6 +13,7 @@ use barras_adapter_postgres::{CapitalInvestmentRepository, DatabaseUrl, Pools, m
 use barras_capital::domain::amount::Amount;
 use barras_capital::domain::asset_class::AssetClass;
 use barras_capital::domain::claim::Made;
+use barras_capital::domain::errors::CapitalError;
 use barras_capital::domain::holding;
 use barras_capital::domain::investment::{
     Investment, InvestmentChange, InvestmentId, NewInvestment,
@@ -24,7 +25,7 @@ use barras_capital::domain::movement_kind::MovementKind;
 use barras_capital::domain::name::Name;
 use barras_capital::domain::quantity::{HeldQuantity, Quantity, UnitPrice};
 use barras_capital::ports::InvestmentStore;
-use barras_capital::testing::movement_attempt;
+use barras_capital::testing::{investment_attempt, movement_attempt};
 use barras_kernel::fixed_code::FixedCode;
 use barras_kernel::{
     AppError, Currency, Cursor, Institution, InstrumentId, Page, PageLimit, UserId, round_money,
@@ -38,6 +39,17 @@ use uuid::Uuid;
 struct Stored {
     container: PostgresContainer,
     investments: CapitalInvestmentRepository,
+}
+
+/// Opens the investment under an id of its own.
+async fn open(
+    investments: &CapitalInvestmentRepository,
+    user: UserId,
+    new: NewInvestment,
+    at: OffsetDateTime,
+) -> Result<Investment, CapitalError> {
+    let made = investments.create(user, investment_attempt(new), at).await;
+    made.map(Made::into_record)
 }
 
 impl Stored {
@@ -74,8 +86,7 @@ impl Stored {
 
     /// An investment of `user` with no movement, created at `at(0)`.
     async fn open(&self, user: UserId, class: AssetClass) -> Investment {
-        self.investments
-            .create(user, opening(class), at(0))
+        open(&self.investments, user, opening(class), at(0))
             .await
             .unwrap()
     }
@@ -191,7 +202,7 @@ impl Stored {
         id: InvestmentId,
         limit: u32,
         after: Option<&Cursor>,
-    ) -> Result<Page<Movement>, barras_capital::domain::errors::CapitalError> {
+    ) -> Result<Page<Movement>, CapitalError> {
         let after = after.map(|cursor| MovementKey::decode(cursor.as_str()).unwrap());
         self.investments
             .movements(user, id, PageLimit::new(limit).unwrap(), after)
@@ -503,9 +514,7 @@ async fn an_investment_is_created_with_no_figures_and_the_next_list_reads_the_an
     let clock = at(0) + Duration::nanoseconds(123_456_789);
     let clock = clock.to_offset(UtcOffset::from_hms(-5, 0, 0).unwrap());
 
-    let created = stored
-        .investments
-        .create(user, new.clone(), clock)
+    let created = open(&stored.investments, user, new.clone(), clock)
         .await
         .unwrap();
 
@@ -535,17 +544,15 @@ async fn a_list_gives_the_person_s_own_active_ones_oldest_first_then_by_id() {
     let [first, second] = twins;
     let store = &stored.investments;
     // Written against both orders: the newest first, and of the two at one time the later id.
-    let newest = store.create(user, opening(AssetClass::Stocks), at(2)).await;
-    let second = store.create(user, second, at(1)).await;
-    let first = store.create(user, first, at(1)).await;
-    let archived = store.create(user, opening(AssetClass::Crypto), at(0)).await;
+    let newest = open(store, user, opening(AssetClass::Stocks), at(2)).await;
+    let second = open(store, user, second, at(1)).await;
+    let first = open(store, user, first, at(1)).await;
+    let archived = open(store, user, opening(AssetClass::Crypto), at(0)).await;
     store
         .archive(user, archived.unwrap().id, at(3))
         .await
         .unwrap();
-    let theirs = store
-        .create(other, opening(AssetClass::Crypto), at(0))
-        .await;
+    let theirs = open(store, other, opening(AssetClass::Crypto), at(0)).await;
 
     let listed = store.list(user).await.unwrap();
 
@@ -585,7 +592,7 @@ async fn the_instrument_an_investment_follows_is_stored_and_read_back() {
         ..opening(AssetClass::Crypto)
     };
 
-    let created = stored.investments.create(user, new, at(0)).await.unwrap();
+    let created = open(&stored.investments, user, new, at(0)).await.unwrap();
 
     assert_eq!(created.instrument, Some(bitcoin));
     assert_same_investment(&created, &stored.read(user).await.0);
@@ -1159,9 +1166,9 @@ async fn a_person_at_the_limit_is_refused_and_an_archive_makes_room() {
     stored.investments_of(user, 49).await;
     let fiftieth = stored.open(user, AssetClass::Crypto).await;
 
-    let refused = store.create(user, opening(AssetClass::Crypto), at(1)).await;
+    let refused = open(store, user, opening(AssetClass::Crypto), at(1)).await;
     store.archive(user, fiftieth.id, at(2)).await.unwrap();
-    let after_the_archive = store.create(user, opening(AssetClass::Crypto), at(3)).await;
+    let after_the_archive = open(store, user, opening(AssetClass::Crypto), at(3)).await;
 
     assert_eq!(refused.unwrap_err().code(), "INVESTMENT_LIMIT_REACHED");
     after_the_archive.unwrap();
@@ -1188,8 +1195,8 @@ async fn two_creates_at_once_at_49_leave_the_person_with_50() {
     let other = stored.user(2).await;
     stored.open(other, AssetClass::Crypto).await;
     let (one, two, ()) = tokio::join!(
-        store.create(user, opening(AssetClass::Crypto), at(0)),
-        store.create(user, opening(AssetClass::Crypto), at(0)),
+        open(store, user, opening(AssetClass::Crypto), at(0)),
+        open(store, user, opening(AssetClass::Crypto), at(0)),
         async {
             stored.waiting_for_a_lock(2).await;
             // Commits with one more, which the two can only count after the lock.
@@ -1852,7 +1859,7 @@ async fn a_database_out_of_reach_is_an_outage_for_every_method() {
 
     let (list, create, update, archive, record, delete, movements) = tokio::join!(
         store.list(user),
-        store.create(user, opening(AssetClass::Crypto), at(0)),
+        open(&store, user, opening(AssetClass::Crypto), at(0)),
         store.update(user, id, change, at(0)),
         store.archive(user, id, at(0)),
         store.record(

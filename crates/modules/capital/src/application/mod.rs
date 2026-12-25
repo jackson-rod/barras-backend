@@ -106,6 +106,7 @@ pub(crate) mod tests {
     pub(crate) fn bank(user: UserId, cents: i64) -> CreateAccountInput {
         CreateAccountInput {
             user,
+            id: AccountId::from_uuid(uuid_at(OffsetDateTime::UNIX_EPOCH)),
             name: name("Ahorros"),
             kind: AccountKind::Bank,
             institution: Some(Institution::Bancolombia),
@@ -118,6 +119,7 @@ pub(crate) mod tests {
     pub(crate) fn cash(user: UserId, cents: i64) -> CreateAccountInput {
         CreateAccountInput {
             user,
+            id: AccountId::from_uuid(uuid_at(OffsetDateTime::UNIX_EPOCH)),
             name: name("Billetera"),
             kind: AccountKind::Cash,
             institution: None,
@@ -126,9 +128,12 @@ pub(crate) mod tests {
         }
     }
 
-    /// Creates the account as its person would, at the fakes' time.
+    /// Creates the account as its person would, at the fakes' time and under an id made then.
     pub(crate) async fn open(fakes: &Fakes, input: CreateAccountInput) -> Account {
-        fakes.create_account().execute(input).await.unwrap()
+        let id = AccountId::from_uuid(uuid_at(fakes.clock.now()));
+        let input = CreateAccountInput { id, ..input };
+        let made = fakes.create_account().execute(input).await;
+        made.unwrap().into_record()
     }
 
     /// Archives the person's account, which holds nothing.
@@ -342,6 +347,7 @@ pub(crate) mod tests {
     pub(crate) fn crypto(user: UserId) -> CreateInvestmentInput {
         CreateInvestmentInput {
             user,
+            id: InvestmentId::from_uuid(uuid_at(OffsetDateTime::UNIX_EPOCH)),
             name: name("BTC"),
             class: AssetClass::Crypto,
             institution: Institution::Binance,
@@ -362,6 +368,7 @@ pub(crate) mod tests {
     pub(crate) fn cdt(user: UserId) -> CreateInvestmentInput {
         CreateInvestmentInput {
             user,
+            id: InvestmentId::from_uuid(uuid_at(OffsetDateTime::UNIX_EPOCH)),
             name: name("CDT 90 días"),
             class: AssetClass::Bank,
             institution: Institution::Bancolombia,
@@ -370,9 +377,12 @@ pub(crate) mod tests {
         }
     }
 
-    /// Creates the investment as its person would, at the fakes' time.
+    /// Creates the investment as its person would, at the fakes' time and under an id made then.
     pub(crate) async fn invest(fakes: &Fakes, input: CreateInvestmentInput) -> Investment {
-        fakes.create_investment().execute(input).await.unwrap()
+        let id = InvestmentId::from_uuid(uuid_at(fakes.clock.now()));
+        let input = CreateInvestmentInput { id, ..input };
+        let made = fakes.create_investment().execute(input).await;
+        made.unwrap().into_record()
     }
 
     /// The person's investments as they are stored, whatever values them.

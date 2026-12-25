@@ -50,7 +50,9 @@ use crate::ports::{
 use claims::FakeClaims;
 
 pub use category::FakeCategoryStore;
-pub use claims::{movement_attempt, transaction_attempt, transfer_attempt};
+pub use claims::{
+    account_attempt, investment_attempt, movement_attempt, transaction_attempt, transfer_attempt,
+};
 pub use dashboard::{
     FAKE_MARKET_SOURCE, FakeDashboardStore, FakeDayCloses, FakeExchangeRates, FakeMarketPrices,
 };
@@ -177,11 +179,17 @@ impl AccountStore for FakeAccountStore {
     async fn create(
         &self,
         user: UserId,
-        new: NewAccount,
+        attempt: Attempt<AccountId, NewAccount>,
         at: OffsetDateTime,
-    ) -> Result<Account, CapitalError> {
+    ) -> Result<Made<Account>, CapitalError> {
         self.outage.check()?;
         let mut rows = lock(&self.rows);
+        let claim = ClaimId::from_uuid(attempt.id.as_uuid());
+        if self.claims.is_repeat(user, claim, &attempt.sent)? {
+            let row = account_as_it_is(&rows, user, attempt.id)?;
+            return Ok(Made::Repeat(row.account.clone()));
+        }
+        let new = attempt.judged?;
         let active = rows.iter().filter(|row| row.is_active_of(user)).count();
         let all = rows.iter().filter(|row| row.user == user).count();
         limits::may_add(active, all)?;
@@ -191,7 +199,8 @@ impl AccountStore for FakeAccountStore {
             account: account.clone(),
             archived_at: None,
         });
-        Ok(account)
+        self.claims.keep(user, claim, attempt.sent);
+        Ok(Made::First(account))
     }
 
     async fn update(
@@ -335,11 +344,18 @@ impl InvestmentStore for FakeInvestmentStore {
     async fn create(
         &self,
         user: UserId,
-        new: NewInvestment,
+        attempt: Attempt<InvestmentId, NewInvestment>,
         at: OffsetDateTime,
-    ) -> Result<Investment, CapitalError> {
+    ) -> Result<Made<Investment>, CapitalError> {
         self.outage.check()?;
         let mut rows = lock(&self.rows);
+        let claim = ClaimId::from_uuid(attempt.id.as_uuid());
+        let claims = &self.accounts.claims;
+        if claims.is_repeat(user, claim, &attempt.sent)? {
+            let row = investment_as_it_is(&rows, user, attempt.id)?;
+            return Ok(Made::Repeat(row.investment.clone()));
+        }
+        let new = attempt.judged?;
         limits::may_add_investment(rows.iter().filter(|row| row.is_active_of(user)).count())?;
         let investment = new.open(at);
         rows.push(InvestmentRow {
@@ -348,7 +364,8 @@ impl InvestmentStore for FakeInvestmentStore {
             movements: Vec::new(),
             archived_at: None,
         });
-        Ok(investment)
+        claims.keep(user, claim, attempt.sent);
+        Ok(Made::First(investment))
     }
 
     async fn update(

@@ -14,6 +14,9 @@ use time::macros::datetime;
 
 use support::{ANA, App, BEA, assert_error};
 
+/// The listed Ethereum, priced in dollars, as the migrations list it.
+const ETH_USD: &str = "01a295e5-e000-7000-8000-0000000a0003";
+
 /// A request that makes a record, and what tells it apart.
 struct Kind {
     path: String,
@@ -47,7 +50,7 @@ impl App {
             "name": "Bitcoin", "class": "crypto", "institution": "binance", "currency": "COP"
         });
         let made = async |path, body| {
-            let made = self.post(&token, path, body).await;
+            let made = self.record(&token, path, body).await;
             made["id"].as_str().unwrap().to_owned()
         };
         Money {
@@ -60,6 +63,32 @@ impl App {
 
     /// Every kind of record, as `money`'s person sends it.
     fn kinds(&self, money: &Money) -> Vec<Kind> {
+        let account = json!({
+            "name": "Ahorros", "kind": "bank", "institution": "nu", "currency": "COP",
+            "balance": "50"
+        });
+        let investment = json!({
+            "name": "Ethereum", "class": "crypto", "institution": "binance", "currency": "USD",
+            "instrumentId": ETH_USD
+        });
+        let mut kinds = self.moves(money);
+        kinds.extend([
+            Kind {
+                path: "/accounts".to_owned(),
+                body: self.identified(account),
+                other: ("balance", json!("51")),
+            },
+            Kind {
+                path: "/investments".to_owned(),
+                body: self.identified(investment),
+                other: ("instrumentId", Value::Null),
+            },
+        ]);
+        kinds
+    }
+
+    /// The kinds a person may delete, which move money.
+    fn moves(&self, money: &Money) -> Vec<Kind> {
         // A second ahead of the server's clock, as a phone's may be: it is stored cut to the clock.
         let ahead = (self.now + Duration::seconds(1)).format(&Rfc3339).unwrap();
         let expense = json!({
@@ -160,7 +189,7 @@ async fn a_repeat_of_a_deleted_record_makes_nothing() {
     let ana = app.money(ANA).await;
     let before = app.everything(&ana).await;
 
-    for Kind { path, body, other } in &app.kinds(&ana) {
+    for Kind { path, body, other } in &app.moves(&ana) {
         app.post(&ana.token, path, body.clone()).await;
         let one = format!("{path}/{}", body["id"].as_str().unwrap());
         let deleted = app.send("DELETE", &one, &ana.token, None).await;

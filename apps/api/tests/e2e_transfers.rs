@@ -40,7 +40,7 @@ async fn account(app: &App, token: &str, kind: &str, currency: &str, balance: &s
         "name": "Cuenta", "kind": kind, "institution": institution, "currency": currency,
         "balance": balance
     });
-    id_of(&app.post(token, "/accounts", body).await)
+    id_of(&app.record(token, "/accounts", body).await)
 }
 
 fn transfer(from: &str, to: &str, sent: &str) -> Value {
@@ -138,7 +138,7 @@ async fn investment(app: &App, token: &str, class: &str, currency: &str) -> Stri
     let body = json!({
         "name": "Inversión", "class": class, "institution": "nu", "currency": currency
     });
-    let id = id_of(&app.post(token, "/investments", body).await);
+    let id = id_of(&app.record(token, "/investments", body).await);
     format!("/investments/{id}/movements")
 }
 

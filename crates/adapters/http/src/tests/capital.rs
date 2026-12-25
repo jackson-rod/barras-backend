@@ -25,6 +25,7 @@ use barras_kernel::{
     Clock, Entitlements, FixedTokens, Plan, Principal, Role, SessionId, UserId, uuid_at,
 };
 use serde_json::{Value, json};
+use time::format_description::well_known::Rfc3339;
 use time::macros::datetime;
 use time::{Duration, OffsetDateTime};
 use utoipa::openapi::OpenApi;
@@ -135,7 +136,7 @@ impl Fixture {
     }
 
     async fn create(&self, body: Value) -> TestResponse {
-        self.send("POST", "/api/v1/accounts", Some(body)).await
+        self.send_new("/api/v1/accounts", body).await
     }
 
     async fn update(&self, id: &str, body: Value) -> TestResponse {
@@ -261,6 +262,51 @@ async fn a_create_answers_201_with_the_account_and_its_balance_as_a_string() {
     );
 }
 
+// The transactions have a test of their own beside their other answers.
+#[tokio::test]
+async fn the_same_body_again_answers_200_with_the_same_record_and_another_is_taken() {
+    let fixture = Fixture::new();
+    let (from, to) = (fixture.created(cash()).await, fixture.created(cash()).await);
+    let coins = investments::created(&fixture, investments::savings()).await;
+    let occurred_at = NOW.format(&Rfc3339).unwrap();
+    let movements = format!("/api/v1/investments/{coins}/movements");
+    for (path, body, (field, other)) in [
+        ("/api/v1/accounts", bank(), ("balance", "3")),
+        (
+            "/api/v1/investments",
+            investments::savings(),
+            ("name", "Otro"),
+        ),
+        (
+            "/api/v1/transfers",
+            json!({
+                "fromAccountId": from, "toAccountId": to, "sent": "2", "occurredAt": occurred_at
+            }),
+            ("sent", "3"),
+        ),
+        (
+            movements.as_str(),
+            json!({ "kind": "deposit", "amount": "2", "occurredAt": occurred_at }),
+            ("amount", "3"),
+        ),
+    ] {
+        let body = identified(body);
+        let first = fixture.send("POST", path, Some(body.clone())).await;
+        assert_eq!(first.status, 201, "{path}: {}", first.json());
+        let repeat = fixture.send("POST", path, Some(body.clone())).await;
+        assert_eq!(repeat.status, 200, "{path}: {}", repeat.json());
+        assert_eq!(repeat.json()["data"], first.json()["data"], "{path}");
+        let taken = with(body.clone(), field, json!(other));
+        let taken = fixture.send("POST", path, Some(taken)).await;
+        assert_error(&taken, 409, "RECORD_ID_TAKEN");
+
+        let old = uuid_at(NOW - Duration::days(91)).to_string();
+        let refused = with(body, "id", json!(old));
+        let refused = fixture.send("POST", path, Some(refused)).await;
+        assert_fields(&refused, &json!({ "id": [IS_NOT_VALID] }));
+    }
+}
+
 #[tokio::test]
 async fn a_cash_account_answers_its_institution_as_null() {
     let fixture = Fixture::new();
@@ -282,7 +328,12 @@ async fn the_list_answers_the_active_accounts_of_the_person_alone() {
     let kept = fixture.created(bank()).await;
     let archived = fixture.created(cash()).await;
     assert_eq!(fixture.archive(&archived).await.status, 200);
-    let others = Fixture::request("POST", "/api/v1/accounts", OTHER_TOKEN, Some(bank()));
+    let others = Fixture::request(
+        "POST",
+        "/api/v1/accounts",
+        OTHER_TOKEN,
+        Some(identified(bank())),
+    );
     assert_eq!(fixture.client.send(others).await.status, 201);
 
     let response = fixture.list().await;
@@ -399,6 +450,7 @@ async fn each_field_of_a_create_that_breaks_its_rule_is_named_at_once() {
 
     let response = fixture
         .create(json!({
+            "id": "7",
             "name": "a".repeat(65),
             "kind": "savings",
             "institution": "banco_de_marte",
@@ -412,6 +464,7 @@ async fn each_field_of_a_create_that_breaks_its_rule_is_named_at_once() {
         &json!({
             "balance": [IS_NOT_VALID],
             "currency": [IS_NOT_ACCEPTED],
+            "id": [IS_NOT_VALID],
             "institution": [IS_NOT_ACCEPTED],
             "kind": [IS_NOT_ACCEPTED],
             "name": [IS_NOT_VALID]
@@ -458,6 +511,9 @@ async fn a_missing_field_is_required_and_an_unknown_one_is_malformed() {
 
         assert_fields(&response, &json!({ field: [IS_REQUIRED] }));
     }
+
+    let without = fixture.send("POST", "/api/v1/accounts", Some(bank())).await;
+    assert_fields(&without, &json!({ "id": [IS_REQUIRED] }));
 
     let response = fixture.create(with(bank(), "color", json!("blue"))).await;
     assert_error(&response, 400, "MALFORMED_REQUEST");
@@ -538,7 +594,12 @@ async fn a_card_is_created_and_corrected_with_a_debt_and_another_kind_is_not() {
 #[tokio::test]
 async fn an_id_that_names_no_account_of_the_person_answers_not_found() {
     let fixture = Fixture::new();
-    let others = Fixture::request("POST", "/api/v1/accounts", OTHER_TOKEN, Some(cash()));
+    let others = Fixture::request(
+        "POST",
+        "/api/v1/accounts",
+        OTHER_TOKEN,
+        Some(identified(cash())),
+    );
     let response = fixture.client.send(others).await;
     let others_id = response.json()["data"]["id"].as_str().unwrap().to_owned();
 
@@ -674,11 +735,13 @@ fn every_route_lists_its_codes_and_documents_their_statuses() {
                 "ACCOUNT_LIMIT_REACHED",
                 "CAPITAL_UNAVAILABLE",
                 "PERMISSION_DENIED",
+                "RECORD_DELETED",
+                "RECORD_ID_TAKEN",
                 "TOKEN_EXPIRED",
                 "UNAUTHENTICATED",
                 "VALIDATION_FAILED"
             ]),
-            json!(["201", "401", "403", "409", "422", "503"]),
+            json!(["200", "201", "401", "403", "409", "422", "503"]),
         ),
         (
             "/api/v1/accounts/{id}",
@@ -728,11 +791,13 @@ fn every_route_lists_its_codes_and_documents_their_statuses() {
                 "INSTRUMENT_NOT_LINKABLE",
                 "INVESTMENT_LIMIT_REACHED",
                 "PERMISSION_DENIED",
+                "RECORD_DELETED",
+                "RECORD_ID_TAKEN",
                 "TOKEN_EXPIRED",
                 "UNAUTHENTICATED",
                 "VALIDATION_FAILED"
             ]),
-            json!(["201", "401", "403", "409", "422", "503"]),
+            json!(["200", "201", "401", "403", "409", "422", "503"]),
         ),
         (
             "/api/v1/investments/{id}",

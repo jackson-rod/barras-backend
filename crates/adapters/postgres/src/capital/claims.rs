@@ -1,8 +1,9 @@
 //! The claims of the ids the app gives its records, in `barras.record_claims`: the first write of
 //! each step that makes a record or deletes one (ADR-0056; BAR-116 plan R1, R2, R7).
 //!
-//! Every such step takes its locks in one order: the person, the claim, the record's row, the
-//! accounts by id, then the category. A deletion takes its claim there too, though it only marks
+//! Every such step takes its locks in one order: the person, the claim, the lock that orders a
+//! person's creates of accounts or of investments, the record's row, the accounts by id, then the
+//! category. A deletion takes its claim there too, though it only marks
 //! it: taken last, it would wait, its accounts held, for a try at the same id that waits for them.
 
 use barras_capital::domain::claim::{self, Claim, RecordKind};

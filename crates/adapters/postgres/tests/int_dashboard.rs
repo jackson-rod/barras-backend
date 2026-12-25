@@ -35,7 +35,9 @@ use barras_capital::domain::transfer::{NewTransfer, TransferAccounts, TransferId
 use barras_capital::ports::{
     AccountStore, CategoryStore, DashboardStore, InvestmentStore, TransactionStore, TransferStore,
 };
-use barras_capital::testing::{movement_attempt, transaction_attempt, transfer_attempt};
+use barras_capital::testing::{
+    account_attempt, investment_attempt, movement_attempt, transaction_attempt, transfer_attempt,
+};
 use barras_kernel::fixed_code::FixedCode;
 use barras_kernel::{AppError, Currency, ExpenseCategory, Institution, UserId};
 use barras_testkit::{PostgresContainer, closed_port, dropped_at_wait};
@@ -107,7 +109,11 @@ impl Stored {
             currency: Currency::COP,
             balance: Balance::new(Decimal::new(balance, 2)).unwrap(),
         };
-        self.accounts.create(user, new, noon(TODAY)).await.unwrap()
+        self.accounts
+            .create(user, account_attempt(new), noon(TODAY))
+            .await
+            .unwrap()
+            .into_record()
     }
 
     /// An investment of `user` with `movements`, as the last of them leaves it.
@@ -125,8 +131,11 @@ impl Stored {
             currency: Currency::USD,
             instrument: None,
         };
-        let opened = self.investments.create(user, new, noon(TODAY)).await;
-        let mut investment = opened.unwrap();
+        let opened = self
+            .investments
+            .create(user, investment_attempt(new), noon(TODAY))
+            .await;
+        let mut investment = opened.unwrap().into_record();
         for movement in movements {
             let recorded = self
                 .investments

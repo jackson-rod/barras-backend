@@ -81,13 +81,21 @@ impl InvestmentStore for CapitalInvestmentRepository {
     async fn create(
         &self,
         user: UserId,
-        new: NewInvestment,
+        attempt: Attempt<InvestmentId, NewInvestment>,
         at: OffsetDateTime,
-    ) -> Result<Investment, CapitalError> {
-        let mut transaction = self.pool.begin().await.map_err(database)?;
+    ) -> Result<Made<Investment>, CapitalError> {
+        let id = attempt.id;
+        let mut step = match claiming(&self.pool, user, id.as_uuid(), &attempt.sent).await? {
+            Claimed::First(step) => step,
+            Claimed::Repeat(mut step) => {
+                let investment = investment_as_it_is(&mut step, user, id).await?;
+                return Ok(Made::Repeat(investment));
+            }
+        };
+        let new = attempt.judged?;
         // Two creates of one person at once would each count the investments before the other's
         // insert, and both pass at 49: under the person's lock the second waits, then counts 50.
-        lock_person(&mut transaction, Namespace::Investments, user)
+        lock_person(&mut step, Namespace::Investments, user)
             .await
             .map_err(database)?;
         let active = sqlx::query_scalar!(
@@ -95,12 +103,12 @@ impl InvestmentStore for CapitalInvestmentRepository {
                WHERE user_id = $1 AND archived_at IS NULL"#,
             user.as_uuid(),
         )
-        .fetch_one(&mut *transaction)
+        .fetch_one(&mut *step)
         .await
         .map_err(database)?;
         let active =
             usize::try_from(active).map_err(|_| StoreError::Unreadable { table: INVESTMENTS })?;
-        // A person at the limit is refused here, and the dropped transaction has written nothing.
+        // A person at the limit is refused here, and the dropped step has written nothing.
         limits::may_add_investment(active)?;
         let row = InvestmentRow::from(new.open(at));
         let stored = sqlx::query_as!(
@@ -109,6 +117,7 @@ impl InvestmentStore for CapitalInvestmentRepository {
                  (id, user_id, name, class, institution, currency, instrument_id, quantity, \
                   last_price, value, created_at, updated_at) \
              VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) \
+             ON CONFLICT (id) DO NOTHING \
              RETURNING id, name, class, institution, currency, instrument_id, quantity, \
                        last_price, value, created_at, updated_at",
             row.id,
@@ -124,12 +133,14 @@ impl InvestmentStore for CapitalInvestmentRepository {
             row.created_at,
             row.updated_at,
         )
-        .fetch_one(&mut *transaction)
+        .fetch_optional(&mut *step)
         .await
         .map_err(database)?;
-        transaction.commit().await.map_err(database)?;
+        // An investment made with no claim, as those before `barras.record_claims`, holds its id.
+        let stored = stored.ok_or(CapitalError::RecordIdTaken)?;
+        step.commit().await.map_err(database)?;
         // The row as stored, so that the answer is what the next list reads.
-        Investment::try_from(stored)
+        Investment::try_from(stored).map(Made::First)
     }
 
     async fn update(

@@ -21,7 +21,7 @@ async fn in_january() -> App {
 async fn cash(app: &App, token: &str, currency: &str) -> String {
     let body =
         json!({ "name": "Billetera", "kind": "cash", "currency": currency, "balance": "100" });
-    let account = app.post(token, "/accounts", body).await;
+    let account = app.record(token, "/accounts", body).await;
     account["id"].as_str().unwrap().to_owned()
 }
 

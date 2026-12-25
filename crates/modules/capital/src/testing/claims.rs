@@ -6,10 +6,11 @@ use barras_kernel::UserId;
 use time::OffsetDateTime;
 
 use super::lock;
+use crate::domain::account::{AccountId, NewAccount};
 use crate::domain::claim::{self, Attempt, Claim, ClaimId, RecordKind};
 use crate::domain::content::Content;
 use crate::domain::errors::CapitalError;
-use crate::domain::investment::InvestmentId;
+use crate::domain::investment::{InvestmentId, NewInvestment};
 use crate::domain::movement::{Movement, MovementId, NewMovement};
 use crate::domain::movement_account::NamedAccount;
 use crate::domain::transaction::{TransactionDetails, TransactionId};
@@ -50,6 +51,24 @@ pub fn movement_attempt(
         id: movement.id(),
         sent: Content::of_movement(investment, &new, account),
         judged: Ok(movement),
+    }
+}
+
+/// A try at an account, as `transaction_attempt` is at a transaction.
+pub fn account_attempt(new: NewAccount) -> Attempt<AccountId, NewAccount> {
+    Attempt {
+        id: new.id,
+        sent: Content::of_account(&new),
+        judged: Ok(new),
+    }
+}
+
+/// A try at an investment, as `transaction_attempt` is at a transaction.
+pub fn investment_attempt(new: NewInvestment) -> Attempt<InvestmentId, NewInvestment> {
+    Attempt {
+        id: new.id,
+        sent: Content::of_investment(&new),
+        judged: Ok(new),
     }
 }
 

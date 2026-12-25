@@ -49,6 +49,7 @@ async fn every_offline_use_case_of_accounts_answers_unavailable() {
             .create_account
             .execute(CreateAccountInput {
                 user,
+                id,
                 name: name(),
                 kind: AccountKind::Cash,
                 institution: None,
@@ -205,6 +206,7 @@ async fn every_offline_use_case_of_investments_answers_unavailable() {
             .create_investment
             .execute(CreateInvestmentInput {
                 user,
+                id,
                 name: name(),
                 class: AssetClass::Crypto,
                 institution: Institution::Binance,
@@ -312,6 +314,7 @@ async fn the_offline_catalog_answers_unavailable() {
             .create_investment
             .execute(CreateInvestmentInput {
                 user: UserId::generate(),
+                id: InvestmentId::generate(),
                 name: name(),
                 class: AssetClass::Crypto,
                 institution: Institution::Binance,

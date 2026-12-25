@@ -23,7 +23,7 @@ use barras_capital::domain::name::Name;
 use barras_capital::domain::quantity::{Quantity, UnitPrice};
 use barras_capital::domain::transaction::{TransactionDetails, TransactionId};
 use barras_capital::ports::{InvestmentStore, Recorded, TransactionStore, Unrecorded};
-use barras_capital::testing::{movement_attempt, transaction_attempt};
+use barras_capital::testing::{investment_attempt, movement_attempt, transaction_attempt};
 use barras_kernel::{Currency, ExpenseCategory, Institution, PageLimit, UserId};
 use rust_decimal::Decimal;
 use tokio::task::JoinHandle;
@@ -67,8 +67,11 @@ impl Stored {
             currency: Currency::COP,
             instrument: None,
         };
-        let opened = self.investments.create(user, new, at(0)).await;
-        opened.unwrap().id
+        let opened = self
+            .investments
+            .create(user, investment_attempt(new), at(0))
+            .await;
+        opened.unwrap().into_record().id
     }
 
     /// A write that goes on while the test does.

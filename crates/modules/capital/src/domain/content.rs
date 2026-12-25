@@ -6,9 +6,10 @@ use std::fmt::{self, Display, Write};
 use barras_kernel::fixed_code::FixedCode;
 use time::OffsetDateTime;
 
+use crate::domain::account::NewAccount;
 use crate::domain::category_choice::CategoryChoice;
 use crate::domain::claim::RecordKind;
-use crate::domain::investment::InvestmentId;
+use crate::domain::investment::{InvestmentId, NewInvestment};
 use crate::domain::movement::{MovementFigures, NewMovement};
 use crate::domain::movement_account::NamedAccount;
 use crate::domain::transaction::TransactionDetails;
@@ -60,6 +61,26 @@ impl Content {
             .optional("received", new.received.map(|received| received.amount()))
             .field("occurred_at", instant(new.occurred_at))
             .optional("note", new.note.as_ref().map(|note| note.as_str()))
+    }
+
+    /// An account as sent.
+    pub fn of_account(new: &NewAccount) -> Self {
+        Self::of(RecordKind::Account)
+            .field("name", new.name.as_str())
+            .field("kind", new.kind.code())
+            .optional("institution", new.institution.map(FixedCode::code))
+            .field("currency", new.currency.as_str())
+            .field("balance", new.balance.amount())
+    }
+
+    /// An investment as sent, with the instrument it asked to follow.
+    pub fn of_investment(new: &NewInvestment) -> Self {
+        Self::of(RecordKind::Investment)
+            .field("name", new.name.as_str())
+            .field("class", new.class.code())
+            .field("institution", new.institution.code())
+            .field("currency", new.currency.as_str())
+            .optional("instrument", new.instrument)
     }
 
     /// A movement as sent, of the investment its path named, with the account it named.
@@ -125,16 +146,20 @@ fn instant(at: OffsetDateTime) -> i128 {
 
 #[cfg(test)]
 mod tests {
-    use barras_kernel::ExpenseCategory;
+    use barras_kernel::{Currency, ExpenseCategory, Institution, InstrumentId};
     use time::UtcOffset;
     use time::macros::datetime;
 
     use super::*;
     use crate::domain::account::AccountId;
+    use crate::domain::account_kind::AccountKind;
     use crate::domain::amount::Amount;
+    use crate::domain::asset_class::AssetClass;
+    use crate::domain::balance::Balance;
     use crate::domain::category::CategoryId;
     use crate::domain::category_choice::DefaultCategory;
     use crate::domain::movement_kind::MovementKind;
+    use crate::domain::name::Name;
     use crate::domain::note::Note;
     use crate::domain::quantity::{Quantity, UnitPrice};
     use crate::domain::transaction_kind::TransactionKind;
@@ -278,6 +303,67 @@ mod tests {
                 )
             );
         }
+    }
+
+    #[test]
+    fn the_text_of_an_account_is_pinned_and_holds_no_id() {
+        let card = NewAccount {
+            id: AccountId::parse(ACCOUNT).unwrap(),
+            name: Name::parse("Visa").unwrap(),
+            kind: AccountKind::CreditCard,
+            institution: Some(Institution::Nu),
+            currency: Currency::COP,
+            balance: Balance::new("-400000.5".parse().unwrap()).unwrap(),
+        };
+        assert_eq!(
+            Content::of_account(&card).as_str(),
+            "record:7=account\n\
+             name:4=Visa\n\
+             kind:11=credit_card\n\
+             institution:2=nu\n\
+             currency:3=COP\n\
+             balance:10=-400000.50\n"
+        );
+        let cash = NewAccount {
+            kind: AccountKind::Cash,
+            institution: None,
+            balance: Balance::new("0".parse().unwrap()).unwrap(),
+            ..card
+        };
+        assert_eq!(
+            Content::of_account(&cash).as_str(),
+            "record:7=account\n\
+             name:4=Visa\n\
+             kind:4=cash\n\
+             currency:3=COP\n\
+             balance:4=0.00\n"
+        );
+    }
+
+    #[test]
+    fn the_text_of_an_investment_is_pinned_and_holds_no_id() {
+        let coins = NewInvestment {
+            id: InvestmentId::parse(ACCOUNT).unwrap(),
+            name: Name::parse("Bitcoin").unwrap(),
+            class: AssetClass::Crypto,
+            institution: Institution::Binance,
+            currency: Currency::USD,
+            instrument: Some(InstrumentId::parse(CATEGORY).unwrap()),
+        };
+        let bare = "record:10=investment\n\
+                    name:7=Bitcoin\n\
+                    class:6=crypto\n\
+                    institution:7=binance\n\
+                    currency:3=USD\n";
+        assert_eq!(
+            Content::of_investment(&coins).as_str(),
+            format!("{bare}instrument:36=0193a5b8-7c2e-7d4f-8a1b-3c5d7e9f0a1c\n")
+        );
+        let unlinked = NewInvestment {
+            instrument: None,
+            ..coins
+        };
+        assert_eq!(Content::of_investment(&unlinked).as_str(), bare);
     }
 
     #[test]

@@ -12,6 +12,7 @@ use barras_capital::domain::balance::Balance;
 use barras_capital::domain::errors::CapitalError;
 use barras_capital::domain::name::Name;
 use barras_capital::ports::AccountStore;
+use barras_capital::testing::account_attempt;
 use barras_kernel::{AppError, Currency, UserId};
 use barras_testkit::PostgresContainer;
 use rust_decimal::Decimal;
@@ -73,7 +74,12 @@ impl Ledger {
             currency,
             balance: Balance::new(Decimal::from(units)).unwrap(),
         };
-        self.accounts.create(user, new, at(0)).await.unwrap().id
+        self.accounts
+            .create(user, account_attempt(new), at(0))
+            .await
+            .unwrap()
+            .into_record()
+            .id
     }
 
     pub async fn account(&self, user: UserId, units: i64) -> AccountId {

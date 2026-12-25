@@ -1,13 +1,14 @@
 //! `NewAccount`: the body of `POST /api/v1/accounts`.
 
 use barras_capital::application::CreateAccountInput;
+use barras_capital::domain::account::AccountId;
 use barras_capital::domain::account_kind::AccountKind;
 use barras_kernel::UserId;
 use garde::Validate;
 use serde::Deserialize;
 use utoipa::ToSchema;
 
-use super::{balance, institution, name};
+use super::{balance, institution, name, record_id};
 use crate::error::ApiError;
 use crate::extract::{IS_NOT_VALID, IS_REQUIRED};
 use crate::refusals::Refusals;
@@ -17,6 +18,10 @@ use crate::refusals::Refusals;
 #[derive(Deserialize, Validate, ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct NewAccount {
+    /// The account's id, a UUID version 7 the app makes once and sends on every try.
+    #[garde(skip)]
+    #[schema(format = "uuid")]
+    id: String,
     /// 1 to 64 characters, counted once the white space at both ends is trimmed.
     #[garde(skip)]
     #[schema(min_length = 1, max_length = 64)]
@@ -42,6 +47,7 @@ pub(crate) struct NewAccount {
 impl NewAccount {
     pub(crate) fn into_input(self, user: UserId) -> Result<CreateAccountInput, ApiError> {
         let mut refusals = Refusals::default();
+        let id = record_id(&mut refusals, "id", &self.id);
         let name = name(&mut refusals, &self.name);
         let kind = refusals.code::<AccountKind>("kind", &self.kind);
         let institution = institution(&mut refusals, self.institution);
@@ -64,10 +70,16 @@ impl NewAccount {
         {
             refusals.refuse("balance", IS_NOT_VALID);
         }
-        let ((((name, kind), institution), currency), balance) =
-            refusals.finish(name.zip(kind).zip(institution).zip(currency).zip(balance))?;
+        let (((((id, name), kind), institution), currency), balance) = refusals.finish(
+            id.zip(name)
+                .zip(kind)
+                .zip(institution)
+                .zip(currency)
+                .zip(balance),
+        )?;
         Ok(CreateAccountInput {
             user,
+            id: AccountId::from_uuid(id.as_uuid()),
             name,
             kind,
             institution,

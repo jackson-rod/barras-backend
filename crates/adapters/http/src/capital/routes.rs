@@ -73,6 +73,8 @@ pub fn capital_routes(use_cases: CapitalUseCases) -> ApiRouter {
             write(),
             &[
                 ApiError::VALIDATION_FAILED,
+                E::RECORD_ID_TAKEN,
+                E::RECORD_DELETED,
                 E::ACCOUNT_LIMIT_REACHED,
                 E::UNAVAILABLE,
             ],
@@ -101,6 +103,8 @@ pub fn capital_routes(use_cases: CapitalUseCases) -> ApiRouter {
             &[
                 ApiError::VALIDATION_FAILED,
                 E::INSTRUMENT_NOT_LINKABLE,
+                E::RECORD_ID_TAKEN,
+                E::RECORD_DELETED,
                 E::INVESTMENT_LIMIT_REACHED,
                 E::UNAVAILABLE,
             ],
@@ -314,23 +318,33 @@ async fn list_accounts(
 ///
 /// Every kind but cash names its institution, and cash names none. A person holds at most 50
 /// accounts that are not archived, and makes at most 200: archiving one makes room among the 50,
-/// never among the 200.
+/// never among the 200. One sent again under its `id` is opened once: when no answer came, or a 503
+/// did, send the same body again.
 #[utoipa::path(
     post,
     path = "/accounts",
     tag = "capital",
     request_body = NewAccount,
     responses(
+        (
+            status = 200,
+            description = "An earlier try had opened it: the account as it is now, archived or \
+                           not, and nothing changed",
+            body = SuccessEnvelope<Account>,
+        ),
         (status = 201, description = "The account opened", body = SuccessEnvelope<Account>),
         (
             status = 409,
             description = "`ACCOUNT_LIMIT_REACHED`: the person holds 50 accounts that are not archived \
-                           already, or 200 in all",
+                           already, or 200 in all; `RECORD_ID_TAKEN`: the `id` is of another record; \
+                           `RECORD_DELETED`: it is of one the person deleted",
             body = ErrorEnvelope,
         ),
         (
             status = 422,
-            description = "`VALIDATION_FAILED`: a field is missing or breaks its rule, an institution for cash or none for another kind included",
+            description = "`VALIDATION_FAILED`: a field is missing or breaks its rule, an \
+                           institution for cash or none for another kind included, or a new `id` \
+                           was made over 90 days ago or over a day ahead",
             body = ErrorEnvelope,
         ),
         (
@@ -346,8 +360,8 @@ async fn create_account(
     ValidatedJson(body): ValidatedJson<NewAccount>,
 ) -> ApiResult<Account> {
     let input = body.into_input(principal.user_id)?;
-    let account = use_cases.create_account.execute(input).await?;
-    Ok(ApiSuccess::created("Account opened", account.into()))
+    let account = use_cases.create_account.execute(input).await;
+    made::answer(account, "Account opened")
 }
 
 /// Changes an account's name, institution and balance.
@@ -469,6 +483,8 @@ async fn list_investments(
 /// Opens an investment, which holds nothing yet.
 ///
 /// Its movements say what it holds. A person holds at most 50 investments that are not archived.
+/// One sent again under its `id` is opened once: when no answer came, or a 503 did, send the same
+/// body again.
 /// It may follow an instrument of the catalog of its class and its currency.
 ///
 /// Whatever it follows, it is answered at what its
@@ -479,15 +495,24 @@ async fn list_investments(
     tag = "capital",
     request_body = NewInvestment,
     responses(
+        (
+            status = 200,
+            description = "An earlier try had opened it: the investment as it is now, archived or \
+                           not, and nothing changed",
+            body = SuccessEnvelope<Investment>,
+        ),
         (status = 201, description = "The investment opened", body = SuccessEnvelope<Investment>),
         (
             status = 409,
-            description = "`INVESTMENT_LIMIT_REACHED`: the person holds 50 investments already",
+            description = "`INVESTMENT_LIMIT_REACHED`: the person holds 50 investments already; \
+                           `RECORD_ID_TAKEN`: the `id` is of another record; `RECORD_DELETED`: it \
+                           is of one the person deleted",
             body = ErrorEnvelope,
         ),
         (
             status = 422,
-            description = "`VALIDATION_FAILED`: a field is missing or breaks its rule; \
+            description = "`VALIDATION_FAILED`: a field is missing or breaks its rule, or a \
+                           new `id` was made over 90 days ago or over a day ahead; \
                            `INSTRUMENT_NOT_LINKABLE`: the instrument is not listed, or not of \
                            the investment's class and currency, or the investment is a `bank`",
             body = ErrorEnvelope,
@@ -505,8 +530,8 @@ async fn create_investment(
     ValidatedJson(body): ValidatedJson<NewInvestment>,
 ) -> ApiResult<Investment> {
     let input = body.into_input(principal.user_id)?;
-    let investment = use_cases.create_investment.execute(input).await?;
-    Ok(ApiSuccess::created("Investment opened", investment.into()))
+    let investment = use_cases.create_investment.execute(input).await;
+    made::answer(investment, "Investment opened")
 }
 
 /// Changes an investment's name, institution and instrument.

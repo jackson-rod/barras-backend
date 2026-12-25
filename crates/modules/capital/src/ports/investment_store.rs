@@ -30,14 +30,17 @@ pub trait InvestmentStore: Send + Sync {
     /// The person's active investments, oldest first, then by id.
     async fn list(&self, user: UserId) -> Result<Vec<Investment>, CapitalError>;
 
-    /// Opens the investment for the person, unless their active ones have reached the limit
-    /// (`limits::may_add_investment`). Two creates of one person at once never pass it together.
+    /// Claims the id the app gave, which `claim::decide` judges when it is claimed already. A first
+    /// try is as its use case judged it, and opens the investment for the person, unless their
+    /// active ones have reached the limit (`limits::may_add_investment`): two creates of one person
+    /// at once never pass it together. A repeat answers it as it is now, archived or not, and opens
+    /// nothing.
     async fn create(
         &self,
         user: UserId,
-        new: NewInvestment,
+        attempt: Attempt<InvestmentId, NewInvestment>,
         at: OffsetDateTime,
-    ) -> Result<Investment, CapitalError>;
+    ) -> Result<Made<Investment>, CapitalError>;
 
     /// Applies the change to the person's active investment (`Investment::changed`).
     async fn update(
