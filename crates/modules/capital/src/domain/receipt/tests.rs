@@ -162,7 +162,7 @@ fn a_pharmacy_whose_things_expire() {
          NETO A PAGAR | 8,000.00
          IVA INCLUIDO",
         "8000.00",
-        Some(Currency::COP),
+        None,
         datetime!(2026-12-05 00:00 -5),
         "DROGUERIA SATURNO",
     );
@@ -180,7 +180,7 @@ fn a_card_voucher() {
          TOTAL | $ 12.000
          APROBADA 000001",
         "12000.00",
-        Some(Currency::COP),
+        None,
         datetime!(2026-12-05 09:31 -5),
         "CAFE NEBULOSA",
     );
@@ -231,6 +231,24 @@ fn whatever_a_moment_says_it_is_told_in_bogota() {
     let at = at.unwrap();
     assert_eq!(at.to_offset(BOGOTA).hour(), 23);
     assert_eq!(at, datetime!(2026-12-06 04:59 UTC));
+}
+
+#[test]
+fn a_row_of_300_pieces_half_dates_and_half_times_is_read() {
+    let most = i32::try_from(MOST_LINES).unwrap();
+    let lines: Vec<ReceiptLine> = (0..most)
+        .map(|at| {
+            let text = if at % 2 == 0 {
+                "05/12/2026 "
+            } else {
+                "12:30 13:45 "
+            };
+            let text: String = text.chars().cycle().take(200).collect();
+            line(text, upright(at * 300, 0, 200, 20))
+        })
+        .collect();
+    let (_, _, at, _) = told(&lines);
+    assert_eq!(at, Some(datetime!(2026-12-05 00:00 -5)));
 }
 
 /// The fragments of receipts, of dates and of amounts, and what no receipt should hold.

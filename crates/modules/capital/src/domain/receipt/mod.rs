@@ -32,15 +32,15 @@ pub const MOST_LINES: usize = 300;
 /// rules could tell. `None` when it is unreadable, with neither a total nor a date.
 pub fn read_receipt(lines: &[ReceiptLine]) -> Option<ReadParts> {
     let rows = rows::rows_of(lines);
-    let amount = total::total_of(&rows);
+    let total = total::total_of(&rows);
     let occurred_at = date::occurred_at(&rows);
-    if amount.is_none() && occurred_at.is_none() {
+    if total.is_none() && occurred_at.is_none() {
         return None;
     }
     Some(ReadParts {
         kind: Some(ReadKind::Kind(TransactionKind::Expense)),
-        amount,
-        currency: currency::currency_of(&rows),
+        currency: currency::currency_of(&rows, total.as_ref()),
+        amount: total.map(|total| total.amount),
         occurred_at,
         merchant: merchant::merchant_of(&rows),
     })

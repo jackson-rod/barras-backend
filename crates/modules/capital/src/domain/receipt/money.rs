@@ -19,6 +19,13 @@ pub(super) fn parts_of(tokens: &[Token]) -> Vec<Part<'_>> {
     let mut at = 0;
     while let Some(token) = tokens.get(at) {
         match token {
+            // `S45.900` may be `$45.900`, or `545.900`.
+            Token::Word(word) if is_letter(word) && is_number(tokens, at + 1) => {
+                let (_, end) = figure_at(tokens, at + 1);
+                parts.push(Part::Figure(None));
+                at = end;
+                continue;
+            }
             Token::Word(word) => parts.push(Part::Word(word)),
             Token::Symbol('+') => parts.push(Part::Word("MAS")),
             Token::Symbol(_) | Token::Space => {}
@@ -32,6 +39,15 @@ pub(super) fn parts_of(tokens: &[Token]) -> Vec<Part<'_>> {
         at += 1;
     }
     parts
+}
+
+/// Whether the word is one letter alone.
+pub(super) fn is_letter(word: &str) -> bool {
+    word.chars().nth(1).is_none()
+}
+
+fn is_number(tokens: &[Token], at: usize) -> bool {
+    tokens.get(at).and_then(Token::number).is_some()
 }
 
 /// A group of digits, and what stands before it in its figure.
@@ -87,8 +103,16 @@ fn follows_a_sign(before: &[Token]) -> bool {
 }
 
 /// Whether what touches the first digit makes them no amount: a minus, a parenthesis, which means
-/// one too, or a separator that lost its first digits.
+/// one too, or a separator that lost its first digits. The minus and the parenthesis may stand apart.
 fn is_spoiled_before(before: &[Token]) -> bool {
+    let is_apart = |token: &&Token| **token == Token::Space || token.symbol() == Some('$');
+    let sign = before.iter().rev().find(|token| !is_apart(token));
+    if matches!(
+        sign.and_then(Token::symbol),
+        Some('-' | '\u{2212}' | '\u{2013}' | '\u{2014}' | '(')
+    ) {
+        return true;
+    }
     let mut touching = before.iter().rev();
     let mut last = touching.next();
     if last.and_then(Token::symbol) == Some('$') {
@@ -96,7 +120,7 @@ fn is_spoiled_before(before: &[Token]) -> bool {
     }
     matches!(
         last.and_then(Token::symbol),
-        Some('-' | '(' | '.' | ',' | '\'' | '’' | '#' | '/')
+        Some('.' | ',' | '\'' | '’' | '#' | '/')
     )
 }
 
