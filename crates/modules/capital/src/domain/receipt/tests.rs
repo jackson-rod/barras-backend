@@ -131,6 +131,31 @@ fn a_restaurant_with_a_tip() {
 }
 
 #[test]
+fn a_large_supermarket_whose_label_names_the_subtotal_and_the_total() {
+    for arrow in ["**SUBTOTAL/TOTAL --->", "SUBTOTAL/TOTAL >>>>"] {
+        assert_told(
+            &format!(
+                "HIPERMERCADO VIA LACTEA
+                 NIT 900.000.004-4
+                 05/12/2026 17:20
+                 CAFE MOLIDO | 23.801
+                 PAN TAJADO | 12.400
+                 {arrow} | 36.200
+                 TARJETA DEBITO | 36.200
+                 CAMBIO | 0
+                 TARIFA | COMPRA | BASE | IMPUESTO
+                 19% | 36.201 | 30.421 | 5.780
+                 TOTAL | 36.201 | 30.421 | 5.780"
+            ),
+            "36200.00",
+            Some(Currency::COP),
+            datetime!(2026-12-05 17:20 -5),
+            "HIPERMERCADO VIA LACTEA",
+        );
+    }
+}
+
+#[test]
 fn a_petrol_station() {
     assert_told(
         "BIENVENIDOS

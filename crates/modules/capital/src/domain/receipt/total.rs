@@ -5,14 +5,15 @@ use std::collections::HashSet;
 use rust_decimal::Decimal;
 
 use super::currency;
-use super::money::{Part, is_letter, parts_of};
+use super::money::{Part, SUBTOTAL_AND_TOTAL, is_letter, parts_of};
 use super::rows::Row;
 use super::token::Token;
 use crate::domain::amount::Amount;
 
 /// Labels of a total, without their spaces.
-const TOTALS: [&str; 20] = [
+const TOTALS: [&str; 21] = [
     "TOTAL",
+    SUBTOTAL_AND_TOTAL,
     "TOTALCOMPRA",
     "TOTALCOMPRAS",
     "TOTALCUENTA",
@@ -182,7 +183,7 @@ fn is_paid_with_tip(rows: &[Row], total: Decimal) -> bool {
     let tips: HashSet<Decimal> = figures_of(rows, &TIPS).collect();
     figures_of(rows, &PAID_WITH)
         .filter_map(|paid| paid.checked_sub(total))
-        .any(|tip| tips.contains(&tip))
+        .any(|tip| !tip.is_zero() && tips.contains(&tip))
 }
 
 /// The amounts of the rows that hold any of `words`.
@@ -590,6 +591,7 @@ mod tests {
         assert_eq!(read(&[bill[0], bill[1], "TARJETA 55.000"]), None);
         assert_total(&[bill[0], bill[1], "TARJETA 50.000"], "50000.00");
         assert_total(&[bill[0], bill[1], "EFECTIVO 60.000"], "50000.00");
+        assert_total(&[bill[0], "PROPINA 0", "TARJETA 50.000"], "50000.00");
         let with_tip = "TOTAL CON PROPINA 55.000";
         assert_total(&[bill[0], bill[1], with_tip, "TARJETA 55.000"], "55000.00");
     }
@@ -604,6 +606,34 @@ mod tests {
         assert_total(&["TOTAL45.900"], "45900.00");
         assert_total(&["TOTAL COP$45.900"], "45900.00");
         assert_total(&["T O T A L 45.900"], "45900.00");
+    }
+
+    #[test]
+    fn one_label_that_names_the_subtotal_and_the_total_is_a_plain_total() {
+        for label in [
+            "SUBTOTAL/TOTAL",
+            "**SUBTOTAL/TOTAL --->",
+            "SUBTOTAL/TOTAL >>>>",
+            "Subtotal / Total ->",
+            "SUBTOTAL/TOTAL ----",
+            "SUBTOTAL/TOTAL \u{2192} $",
+        ] {
+            let said = format!("{label}  45.900");
+            assert_total(&[&said], "45900.00");
+            assert_total(&[&said, "TOTAL 45.901 38.572 7.329"], "45900.00");
+            assert_total(&[&said, "TOTAL A PAGAR 44.000"], "44000.00");
+            assert_eq!(read(&[&said, "TOTAL 44.000"]), None, "{label}");
+        }
+        for other in [
+            "SUBTOTAL 45.900",
+            "SUBTOTAL TOTAL 45.900",
+            "SUBTOTAL/IVA 45.900",
+            "SUBTOTAL/TOTAL IVA 45.900",
+            "SUBTOTAL/TOTAL - 45.900",
+            "SUBTOTAL/TOTAL -$ 45.900",
+        ] {
+            assert_eq!(read(&[other]), None, "{other}");
+        }
     }
 
     #[test]

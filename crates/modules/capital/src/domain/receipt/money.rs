@@ -5,6 +5,10 @@ use rust_decimal::Decimal;
 use super::currency;
 use super::token::Token;
 
+/// The one label that large supermarkets print for the subtotal and the total, when they are the same.
+/// Without its slash, the two words may be the headings of two columns.
+pub(super) const SUBTOTAL_AND_TOTAL: &str = "SUBTOTAL/TOTAL";
+
 /// A word or a figure of a row.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Part<'a> {
@@ -13,7 +17,8 @@ pub(super) enum Part<'a> {
     Figure(Option<Decimal>),
 }
 
-/// The words and the figures of a row, in their order. A `+` is the word it reads as.
+/// The words and the figures of a row, in their order. A `+` is the word it reads as, and
+/// `SUBTOTAL/TOTAL` is one word.
 pub(super) fn parts_of(tokens: &[Token]) -> Vec<Part<'_>> {
     let mut parts = Vec::new();
     let mut at = 0;
@@ -26,7 +31,14 @@ pub(super) fn parts_of(tokens: &[Token]) -> Vec<Part<'_>> {
                 at = end;
                 continue;
             }
-            Token::Word(word) => parts.push(Part::Word(word)),
+            Token::Word(word) => {
+                if let Some(end) = end_of_both(tokens, at) {
+                    parts.push(Part::Word(SUBTOTAL_AND_TOTAL));
+                    at = end;
+                    continue;
+                }
+                parts.push(Part::Word(word));
+            }
             Token::Symbol('+') => parts.push(Part::Word("MAS")),
             Token::Symbol(_) | Token::Space => {}
             Token::Number(_) => {
@@ -39,6 +51,18 @@ pub(super) fn parts_of(tokens: &[Token]) -> Vec<Part<'_>> {
         at += 1;
     }
     parts
+}
+
+/// Where what follows the `SUBTOTAL/TOTAL` at `start` begins, when it is there.
+fn end_of_both(tokens: &[Token], start: usize) -> Option<usize> {
+    let past_space = |at| at + usize::from(tokens.get(at) == Some(&Token::Space));
+    let is_word = |at: usize, word| tokens.get(at).and_then(Token::word) == Some(word);
+    let slash = past_space(start + 1);
+    let total = past_space(slash + 1);
+    let is_both = is_word(start, "SUBTOTAL")
+        && tokens.get(slash).and_then(Token::symbol) == Some('/')
+        && is_word(total, "TOTAL");
+    is_both.then_some(total + 1)
 }
 
 /// Whether the word is one letter alone.
@@ -102,16 +126,20 @@ fn follows_a_sign(before: &[Token]) -> bool {
     }
 }
 
-/// Whether what touches the first digit makes them no amount: a minus, a parenthesis, which means
-/// one too, or a separator that lost its first digits. The minus and the parenthesis may stand apart.
+/// Whether what comes before the first digit makes them no amount: a minus or a parenthesis, which
+/// means one too, touching it or apart, or a separator that touches it and lost its first digits.
 fn is_spoiled_before(before: &[Token]) -> bool {
-    let is_apart = |token: &&Token| **token == Token::Space || token.symbol() == Some('$');
-    let sign = before.iter().rev().find(|token| !is_apart(token));
-    if matches!(
-        sign.and_then(Token::symbol),
-        Some('-' | '\u{2212}' | '\u{2013}' | '\u{2014}' | '(')
-    ) {
-        return true;
+    let is_apart = |token: &Token| *token == Token::Space || token.symbol() == Some('$');
+    let sign = before.iter().rposition(|token| !is_apart(token));
+    let symbol = |at: usize| before.get(at).and_then(Token::symbol);
+    if let Some(at) = sign {
+        let is_minus = symbol(at).is_some_and(is_dash);
+        // Two dashes or more, set apart, lead to the amount as an arrow does: `---- 45.900`.
+        let leads = at.checked_sub(1).and_then(symbol).is_some_and(is_dash)
+            && before.get(at + 1) == Some(&Token::Space);
+        if (is_minus && !leads) || symbol(at) == Some('(') {
+            return true;
+        }
     }
     let mut touching = before.iter().rev();
     let mut last = touching.next();
@@ -122,6 +150,10 @@ fn is_spoiled_before(before: &[Token]) -> bool {
         last.and_then(Token::symbol),
         Some('.' | ',' | '\'' | '’' | '#' | '/')
     )
+}
+
+fn is_dash(symbol: char) -> bool {
+    matches!(symbol, '-' | '\u{2212}' | '\u{2013}' | '\u{2014}')
 }
 
 /// Whether what touches the last digit makes them no amount: a letter or a digit, past any stray
