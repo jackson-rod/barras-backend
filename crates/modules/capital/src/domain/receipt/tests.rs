@@ -417,38 +417,41 @@ fn a_photo_taken_from_one_side_gives_its_total() {
 fn amounts_that_slide_from_their_labels_give_the_total_or_none() {
     let (_, lines) = PHOTOS[6];
     let mut given = Vec::new();
-    for slide in -88..=88 {
+    // Up to half a row: past it, nothing on the photo tells whose each amount is.
+    for slide in -22..=22 {
         let slid = lines.iter().map(|(text, corners)| {
             let down = if corners[0].0 > 700 { slide } else { 0 };
             line((*text).to_owned(), corners.map(|(x, y)| (x, y + down)))
         });
         let total = total(&slid.collect::<Vec<_>>());
-        // Past half a row, nothing on the photo tells whose each amount is.
-        if (-22..=22).contains(&slide) {
-            assert!(
-                total.is_none() || total.as_deref() == Some("20800.00"),
-                "{slide} {total:?}"
-            );
-            given.extend(total.map(|_| slide));
-        }
+        assert!(
+            total.is_none() || total.as_deref() == Some("20800.00"),
+            "{slide} {total:?}"
+        );
+        given.extend(total.map(|_| slide));
     }
     assert!(given.len() > 20, "{given:?}");
 }
 
 #[test]
 fn an_amount_beside_the_next_label_is_not_the_one_under_the_total() {
-    let read = |down: i32| {
+    let read = |down: i32, next: i32| {
         let lines = [
             ("TOTAL", 0, 100),
             ("50.000", 600, 100 + down),
-            ("EFECTIVO", 0, 144),
+            ("EFECTIVO", 0, 100 + next),
         ];
         let lines = lines.map(|(text, x, y)| line(text.to_owned(), upright(x, y, 100, 28)));
         total(&lines)
     };
     // Nearer to `TOTAL` than that, it is on its row.
     for down in 15..=44 {
-        assert_eq!(read(down), None, "{down}");
+        assert_eq!(read(down, 44), None, "{down}");
+    }
+    for next in [56, 70, 100] {
+        for down in next * 5 / 9 + 1..=next {
+            assert_eq!(read(down, next), None, "{down} {next}");
+        }
     }
 }
 

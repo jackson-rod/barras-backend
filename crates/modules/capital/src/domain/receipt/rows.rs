@@ -10,6 +10,8 @@ pub(super) struct Row {
     pub tokens: Vec<Token>,
     /// Whether one of its pieces is about as near to another row, which it may belong to.
     pub is_doubtful: bool,
+    /// The height of its first piece's middle, growing downwards, to tell which row is nearer.
+    pub middle: i64,
 }
 
 impl Row {
@@ -19,6 +21,7 @@ impl Row {
             text,
             tokens,
             is_doubtful: false,
+            middle: 0,
         }
     }
 
@@ -98,8 +101,12 @@ fn is_doubtful(rows: &[Vec<Piece<'_>>], at: usize) -> bool {
 
 fn joined(mut pieces: Vec<Piece<'_>>) -> Row {
     pieces.sort_by_key(|(_, place)| place.left());
+    let middle = pieces.first().map_or(0, |(_, place)| place.middle());
     let texts: Vec<&str> = pieces.iter().map(|(line, _)| line.text().trim()).collect();
-    Row::new(texts.join(" "))
+    Row {
+        middle,
+        ..Row::new(texts.join(" "))
+    }
 }
 
 #[cfg(test)]

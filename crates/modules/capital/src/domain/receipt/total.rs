@@ -199,6 +199,12 @@ fn amount_below(rows: &[Row], at: usize) -> Option<Decimal> {
         return None;
     }
     let below = rows.get(at + 1).filter(|below| !below.is_doubtful)?;
+    // Clearly nearer to the row after it, by a fifth, since rows are not evenly apart to the pixel.
+    let from_label = below.middle - rows.get(at)?.middle;
+    let is_nearer = |next: &Row| 5 * (next.middle - below.middle) < 4 * from_label;
+    if rows.get(at + 2).is_some_and(is_nearer) {
+        return None;
+    }
     amount_alone(below)
 }
 
@@ -362,6 +368,14 @@ mod tests {
             &["TOTAL ARTICULOS 5", "TOTAL 50.000", "TOTAL 5 UND"],
             "50000.00",
         );
+    }
+
+    #[test]
+    fn a_label_whose_row_may_hold_another_amount_leaves_no_total() {
+        let mut rows = ["TOTAL 50.000", "TOTAL 50.000"].map(|row| Row::new(row.to_owned()));
+        assert!(total_of(&rows).is_some());
+        rows[0].is_doubtful = true;
+        assert!(total_of(&rows).is_none());
     }
 
     #[test]
