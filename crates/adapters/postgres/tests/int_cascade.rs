@@ -1,7 +1,7 @@
 //! The deletion's path in the catalog (BAR-112 plan S14): `barras.users` and every table that a
 //! foreign key ties to it, walked to the end. Deleting a person's row takes the rest by cascade, so
-//! every foreign key into the path cascades, a token's reference to its replacement aside, and each
-//! has an index by which the cascade finds its rows rather than scanning its table.
+//! every foreign key into the path cascades, a token's reference to its replacement and a draft's to
+//! the transaction it became aside, and each has an index by which the cascade finds its rows rather than scanning its table.
 #![allow(clippy::unwrap_used, clippy::expect_used)] // an integration test: a step that fails must fail the test
 
 use std::collections::BTreeSet;
@@ -32,6 +32,14 @@ impl ForeignKey {
         self.table == "barras.refresh_tokens"
             && self.referenced == "barras.refresh_tokens"
             && self.columns == ["replaced_by"]
+    }
+
+    /// A draft outlives the transaction it became, for its fingerprint, so its reference turns null
+    /// when a person deletes that one. It goes with its person through a key of its own.
+    fn is_what_a_draft_became(&self) -> bool {
+        self.table == "barras.transaction_drafts"
+            && self.referenced == "barras.transactions"
+            && self.columns == ["transaction_id"]
     }
 
     fn describe(&self) -> String {
@@ -130,6 +138,7 @@ async fn every_foreign_key_into_a_persons_rows_cascades_and_has_its_index() {
         "barras.transactions",
         "barras.transfers",
         "barras.budgets",
+        "barras.transaction_drafts",
         "barras.record_claims",
         "barras.notification_preferences",
         "barras.device_tokens",
@@ -145,8 +154,14 @@ async fn every_foreign_key_into_a_persons_rows_cascades_and_has_its_index() {
     );
     let mut problems = Vec::new();
     for key in keys.iter().filter(|key| path.contains(&key.referenced)) {
-        // In `pg_constraint`, `a` is NO ACTION and `c` is CASCADE.
-        let expected = if key.is_the_chain() { "a" } else { "c" };
+        // In `pg_constraint`, `a` is NO ACTION, `n` is SET NULL and `c` is CASCADE.
+        let expected = if key.is_the_chain() {
+            "a"
+        } else if key.is_what_a_draft_became() {
+            "n"
+        } else {
+            "c"
+        };
         if key.on_delete != expected {
             problems.push(format!(
                 "{} deletes with {:?}, not {expected:?}",
