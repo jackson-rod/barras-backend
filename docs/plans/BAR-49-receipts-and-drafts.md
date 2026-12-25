@@ -10,12 +10,12 @@ The text of a receipt becomes a draft with its merchant, date and total. The per
 
 - **R1. The drafts come first, the rules after.** The table, the confirmation and the job do not depend on how a receipt reads. The rules wait for the test on real receipts, whose photos and texts never enter the repository; its tests use invented receipts in the shapes found.
 - **R2. A confirmation takes the transaction's `id`** and claims it, as `POST /transactions` does (ADR-0056). Sent again, it answers 200 with what it recorded, so the app can tell a repeat from an error. A second confirmation under another id answers `DRAFT_NOT_FOUND`. This goes further than the spec's §3.9 and §3.16, which answered 404 to both; the spec is changed to say so. The locks go in this order: person, claim, draft, accounts by id, category.
-- **R3. The fingerprint** is an HMAC-SHA256 under `API_DRAFT_KEY` of the person's id, the source and the text of the lines in their order, each delimited, without their boxes. The module declares a port for it and the crypto adapter makes it. The key follows `API_RETENTION_KEY` in all: a secret, refused outside local when it is the example's.
+- **R3. The fingerprint** is an HMAC-SHA256 under `API_DRAFT_KEY` of the person's id, the source and the text of the lines in their order, each delimited, without their corners. The module declares a port for it and the crypto adapter makes it. The key follows `API_RETENTION_KEY` in all: a secret, refused outside local when it is the example's.
 - **R4. One table, `barras.transaction_drafts`,** for the three sources, with the states `ready`, `unreadable`, `confirmed`, `discarded` and `expired`. A CHECK holds that only a `ready` one keeps what was read. The transaction it became is a reference that turns null when that transaction is deleted, which is what lets the same receipt be read again.
 - **R5. Bounds.** At most 100 open drafts a person, and 100,000 rows in all, since a fingerprint outlives its draft; past either, 409 `DRAFT_LIMIT_REACHED`. The same text again is never refused by them. Readings have a rate limit of 60 an hour a person, through the limiter that exists.
 - **R6. `possibleDuplicate`** is computed on reading, never stored: the closest in time of the transactions of §3.9, one query for a page.
 - **R7. Expiry** is a daily job of `barras-ingest` that erases what `ready` drafts over 30 days old hold, in batches. Its role has only the columns that needs.
-- **R8. The rules are a pure function** from lines with boxes to a merchant, a date and a total. Pieces that share a row are joined by their boxes first. Two amounts that could both be the total leave it empty. A reading with neither a total nor a date is `unreadable`.
+- **R8. The rules are a pure function** from lines with corners to a merchant, a date and a total. The receipt is straightened by its lines' corners and the pieces that share a row are joined first. Two amounts that could both be the total leave it empty. A reading with neither a total nor a date is `unreadable`.
 
 ## Tasks
 
@@ -53,6 +53,10 @@ Tasks 1 and 2, as built:
 
 Task 4, as built:
 
+- **A line comes with four corners, not a box.** The upright rectangle around a tilted text does not say its tilt, and at 3 degrees the total took the amount of another row. The direction of the receipt is a median of its lines', each weighed by its length, in whole numbers. A photo on its side or upside down reads too.
+- **An amount that may belong to two rows leaves the total empty,** and the amount under a label alone is taken only when it says nothing else and stands clear of the rows around it.
+- **Letters glued to an amount still leave it empty:** the recognizer puts them in the place of a digit too. An amount to pay that cannot be read leaves the total empty, whatever a plain total says.
+- **Spaces around the separators of a date** are taken when its year has four digits.
 - **The rules were first written on invented receipts,** before the test on real ones (task 3), which still has to run before the pull request. What it finds changes the rules, and its shapes join their tests as invented receipts.
 - **`ReadReceipt` is a use case over `KeepReading`,** which stays apart for the statements and the wallet.
 - **`DRAFT_LIMIT_REACHED` and `RATE_LIMITED`** join the codes the spec listed for the route.

@@ -105,7 +105,7 @@ confirmed (BAR-43 spec §3.9; BAR-49 plan). It counts nowhere. The routes:
 | `POST /api/v1/drafts/{id}/confirm` | The transaction, whose body is that of `POST /transactions`: 201, or 200 to a repeat |
 | `DELETE /api/v1/drafts/{id}` | Nothing: it is discarded |
 
-A receipt comes as the lines the phone read on its photo, each with its box, and is read by the rules
+A receipt comes as the lines the phone read on its photo, each with its corners, and is read by the rules
 of `domain::receipt`, which are ours (ADR-0057). A person may send 60 an hour, `RATE_LIMITED` past
 them. The lines are never stored or logged.
 
@@ -457,9 +457,11 @@ instruments a test lists and delists; the `Outage` of each; and
   account picked, the `ReadParts`, each part `None` when it could not be told, and the transaction
   that may be its duplicate. `draft::decide` says whether a source makes a draft, is read again on
   the one it made, or answers it as it is. `Merchant` and `Fingerprint` show nothing in `Debug`.
-- `receipt::read_receipt`: from the `ReceiptLine`s of a receipt, each a `LineText` and its `TextBox`,
-  to its `ReadParts`, or `None` when it says neither a total nor a date. It joins the pieces of each
-  row by their boxes, then reads each part by itself (`total`, `date`, `currency`, `merchant`). What
+- `receipt::read_receipt`: from the `ReceiptLine`s of a receipt, each a `LineText` and its `Corners`,
+  to its `ReadParts`, or `None` when it says neither a total nor a date. It straightens
+  the receipt by one direction taken from all its lines (`straight`), joins the pieces of each row
+  (`rows`), then reads each part by itself (`total`, `date`, `currency`, `merchant`). A line of no
+  area, or that runs another way, is left out; an amount as near to two rows gives no total. What
   two rows say differently and as firmly is `None`, and so is a part its own type refuses.
 
 ## Errors
