@@ -18,6 +18,19 @@ A request sent twice, one after the other or at once, leaves one record and one 
 - **R8. The id's age** is checked by the use case with its clock, but refuses only an id that has no claim: a late repeat of what was recorded still answers.
 - **R9. `id` is required.** The app calls none of these routes yet, so nothing breaks.
 
+## Where the build departs
+
+What this plan left open, or said otherwise, as built:
+
+- **The use case hands the store its verdict.** `Attempt` holds the id, what was sent and `judged`, the record or the refusal of the date, of the id's age or of the link. The store reads it for a first try alone, so that R8's rule holds for every check made before the store, the catalog's outage included.
+- **A deletion marks the claim right after it holds the person,** not at its end. Marked last, it would wait, its accounts locked, for a repeat that waits for them.
+- **`RECORD_DELETED` is an answer of all five routes.** An account or an investment is never deleted, but one sent under the id of a transaction the person deleted finds that claim.
+- **The id's age answers `VALIDATION_FAILED` on the field `id`,** as any field that breaks its rule; the module has the error, and the HTTP adapter names the field.
+- **`POST /transactions` has a body of its own, `NewTransaction`:** an edit takes no `id`.
+- **The write of a person whom the purge took claims nothing,** since the claim's key would have no row. It goes on and answers as it did: `ACCOUNT_NOT_FOUND` or `INVESTMENT_NOT_FOUND`, and `CAPITAL_UNAVAILABLE` for a create of an account or an investment.
+- **The table came whole in task 1,** its five kinds, its roles and the tests that list the tables, since the hooks run those lists.
+- **The kernel gained `uuid_at`,** a test's id made at the time its clock says, in the order of its making.
+
 ## Tasks
 
 1. **Domain and ports.** The claim, its decision, the canonical text, the id's window, the errors, and the ports that take them, with the fakes. Migration, store and roles for the transaction, whole: route, e2e, OpenAPI.

@@ -31,6 +31,13 @@ paths:
 - A person holds at most 50 active accounts, makes at most 200, the archived ones included, and keeps at most 100,000 transactions, `TRANSACTION_LIMIT_REACHED` past them, and as many transfers, `TRANSFER_LIMIT_REACHED`, limits that records at once may pass by a few (BAR-44 plan).
 - `barras.transactions` and `barras.transfers` have no key to `barras.users`: each cascades through the accounts, whose key holds the person already. The key to each parent has an index led by the parent's id, which `int_cascade` asks of every key into a person's rows (BAR-44 plan).
 
+## A record is made once
+
+- The app makes the `id` of an account, an investment, a transaction, a transfer or a movement, a UUID version 7, and sends it on every try. The first try answers 201; a repeat of the same content answers 200 with the record as it is now, and moves nothing. The same id with other content, or another person's, is `RECORD_ID_TAKEN`; that of a deleted record of the person's, `RECORD_DELETED` (ADR-0056; BAR-43 spec §3.16).
+- `claims::claiming` is the first write of a step that makes one, right after the person's hold and before any limit or lock of a row, and `claims::deleting` that of a deletion: the order is the person, the claim, a create's advisory lock, the record's row, the accounts by id, the category. An edit takes no claim (BAR-116 plan R2, R7).
+- Whatever a use case judges before the store, a date, the id's age, a link, goes in `Attempt::judged`, never in an early return: a repeat must not be refused by it (BAR-116 plan R8).
+- `Content` is the text of what was sent, before anything cuts it to the clock, and a test pins that of each kind. A new field of a body is an `optional` line, absent when it was not sent, so that the repeats of older apps keep their digest. It is personal data: never logged, never in an error (BAR-116 plan R4).
+
 ## Jobs
 
 They run under the runner of `jobs.md`.
