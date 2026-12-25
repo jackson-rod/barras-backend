@@ -1,6 +1,6 @@
 //! The limits on a person's accounts and investments (BAR-22 spec §3.4, §3.5), on the
 //! movements of one (BAR-24 plan R3), and on their own categories, their transactions (BAR-43
-//! spec §3.2, §3.4) and their transfers (BAR-114 plan R11), each decided by a pure function that the store calls inside its step
+//! spec §3.2, §3.4), their transfers (BAR-114 plan R11) and their drafts (BAR-49 plan R5), each decided by a pure function that the store calls inside its step
 //! (ADR-0039). Two requests at once cannot both pass one, but for those of the transactions and the
 //! transfers.
 
@@ -39,6 +39,13 @@ pub const TRANSACTION_LIMIT: usize = 100_000;
 
 /// The most transfers a person keeps, for the reasons of `TRANSACTION_LIMIT`.
 pub const TRANSFER_LIMIT: usize = 100_000;
+
+/// The most drafts that wait for a person at once.
+pub const DRAFT_LIMIT: usize = 100;
+
+/// The most drafts a person ever has, closed ones included. What is left of a closed one stays for
+/// good, to tell its source, so their number bounds the time the deletion of the person takes.
+pub const DRAFT_TOTAL_LIMIT: usize = 100_000;
 
 /// The most records a person deletes in the days the claim of a deleted one guards its id
 /// (`claim::spent_before`) before they make no other. Records made and deleted in a loop pass none of
@@ -115,6 +122,16 @@ pub fn may_record_transfer(recorded: usize, deleted: usize) -> Result<(), Capita
     }
 }
 
+/// Whether a source never read before may make a draft of a person who has `ready` drafts waiting, of
+/// the `all` they ever had.
+pub fn may_draft(ready: usize, all: usize) -> Result<(), CapitalError> {
+    if ready < DRAFT_LIMIT && all < DRAFT_TOTAL_LIMIT {
+        Ok(())
+    } else {
+        Err(CapitalError::DraftLimitReached)
+    }
+}
+
 /// Whether an investment that holds `quantity` may be archived: only one that holds nothing, for
 /// the reason of `may_archive`.
 pub fn may_archive_investment(quantity: HeldQuantity) -> Result<(), CapitalError> {
@@ -163,6 +180,15 @@ mod tests {
         for (recorded, deleted) in [(100_000, 0), (100_001, 0), (0, 100_000), (0, 100_001)] {
             let refused = may_record_transfer(recorded, deleted).unwrap_err();
             assert_eq!(refused.code(), CapitalError::TRANSFER_LIMIT_REACHED);
+        }
+    }
+
+    #[test]
+    fn a_person_with_99_drafts_ready_of_99999_may_have_another_and_past_either_may_not() {
+        assert!(may_draft(99, 99_999).is_ok());
+        for (ready, all) in [(100, 100), (101, 101), (0, 100_000), (0, 100_001)] {
+            let refused = may_draft(ready, all).unwrap_err();
+            assert_eq!(refused.code(), CapitalError::DRAFT_LIMIT_REACHED);
         }
     }
 

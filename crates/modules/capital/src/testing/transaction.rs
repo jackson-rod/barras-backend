@@ -15,7 +15,7 @@ use super::{
 use crate::domain::account::Account;
 use crate::domain::activity::{ACTIVITY_LIMIT, TransactionActivity};
 use crate::domain::cash_flow::{CategorySum, DaysInZone};
-use crate::domain::category_choice::{CategoryChoice, CategoryFilter};
+use crate::domain::category_choice::CategoryFilter;
 use crate::domain::claim::{Attempt, ClaimId, Made};
 use crate::domain::errors::CapitalError;
 use crate::domain::figure::Figure;
@@ -103,6 +103,58 @@ impl FakeTransactionStore {
             .collect()
     }
 
+    /// Every transaction of the person's.
+    pub(super) fn all_of(&self, user: UserId) -> Vec<Transaction> {
+        let rows = lock(&self.rows);
+        let own = rows.iter().filter(|(owner, _)| *owner == user);
+        own.map(|(_, kept)| kept.clone()).collect()
+    }
+
+    /// Records the transaction of a try, unless `allowed` refuses a first one, which it is asked
+    /// after `judged` and before anything else.
+    pub(super) fn record_if(
+        &self,
+        user: UserId,
+        attempt: Attempt<TransactionId, TransactionDetails>,
+        at: OffsetDateTime,
+        allowed: impl FnOnce() -> Result<(), CapitalError>,
+    ) -> Result<Made<TransactionRecorded>, CapitalError> {
+        let mut rows = lock(&self.rows);
+        let id = attempt.id;
+        let claim = ClaimId::from_uuid(id.as_uuid());
+        let claims = &self.accounts.claims;
+        if claims.is_repeat(user, claim, &attempt.sent)? {
+            return self.as_it_is(&rows, user, id).map(Made::Repeat);
+        }
+        let details = attempt.judged?;
+        allowed()?;
+        let kept = rows.iter().filter(|(owner, _)| *owner == user).count();
+        limits::may_record_transaction(kept, claims.deleted(user, at))?;
+        let mut accounts = lock(&self.accounts.rows);
+        let posted = decide(&accounts, user, LedgerWrite::Record(&details), at);
+        // As the store has it: an account that is missing, then a category, then the balance.
+        if !matches!(posted, Err(CapitalError::AccountNotFound)) {
+            self.categories.check(user, details.category)?;
+        }
+        let posted = posted?;
+        // One that `repeat` gave the person holds its id with no claim.
+        if rows.iter().any(|(_, kept)| kept.id == id) {
+            return Err(CapitalError::RecordIdTaken);
+        }
+        keep(&mut accounts, changed(&posted));
+        let transaction = Transaction {
+            id,
+            details,
+            currency: posted.account.currency,
+        };
+        rows.push((user, transaction.clone()));
+        claims.keep(user, claim, attempt.sent);
+        Ok(Made::First(TransactionRecorded {
+            transaction,
+            accounts: posted,
+        }))
+    }
+
     /// The person's transaction and its account as they are now, archived or not.
     fn as_it_is(
         &self,
@@ -120,15 +172,6 @@ impl FakeTransactionStore {
                 left: None,
             },
         })
-    }
-
-    /// Refuses an own category a transaction may not take.
-    fn check_category(&self, user: UserId, category: CategoryChoice) -> Result<(), CapitalError> {
-        match category {
-            CategoryChoice::Default(_) => Ok(()),
-            CategoryChoice::Own { id, kind } if self.categories.offers(user, id, kind) => Ok(()),
-            CategoryChoice::Own { .. } => Err(CapitalError::CategoryNotFound),
-        }
     }
 
     /// Refuses a filter that names what was never the person's.
@@ -225,39 +268,7 @@ impl TransactionStore for FakeTransactionStore {
         at: OffsetDateTime,
     ) -> Result<Made<TransactionRecorded>, CapitalError> {
         self.outage.check()?;
-        let mut rows = lock(&self.rows);
-        let id = attempt.id;
-        let claim = ClaimId::from_uuid(id.as_uuid());
-        let claims = &self.accounts.claims;
-        if claims.is_repeat(user, claim, &attempt.sent)? {
-            return self.as_it_is(&rows, user, id).map(Made::Repeat);
-        }
-        let details = attempt.judged?;
-        let kept = rows.iter().filter(|(owner, _)| *owner == user).count();
-        limits::may_record_transaction(kept, claims.deleted(user, at))?;
-        let mut accounts = lock(&self.accounts.rows);
-        let posted = decide(&accounts, user, LedgerWrite::Record(&details), at);
-        // As the store has it: an account that is missing, then a category, then the balance.
-        if !matches!(posted, Err(CapitalError::AccountNotFound)) {
-            self.check_category(user, details.category)?;
-        }
-        let posted = posted?;
-        // One that `repeat` gave the person holds its id with no claim.
-        if rows.iter().any(|(_, kept)| kept.id == id) {
-            return Err(CapitalError::RecordIdTaken);
-        }
-        keep(&mut accounts, changed(&posted));
-        let transaction = Transaction {
-            id,
-            details,
-            currency: posted.account.currency,
-        };
-        rows.push((user, transaction.clone()));
-        claims.keep(user, claim, attempt.sent);
-        Ok(Made::First(TransactionRecorded {
-            transaction,
-            accounts: posted,
-        }))
+        self.record_if(user, attempt, at, || Ok(()))
     }
 
     async fn edit(
@@ -279,7 +290,7 @@ impl TransactionStore for FakeTransactionStore {
         let posted = decide(&accounts, user, write, at);
         let is_kept = before.category == details.category;
         if !is_kept && !matches!(posted, Err(CapitalError::AccountNotFound)) {
-            self.check_category(user, details.category)?;
+            self.categories.check(user, details.category)?;
         }
         let posted = posted?;
         keep(&mut accounts, changed(&posted));
