@@ -1,6 +1,6 @@
 //! The namespaces of every advisory lock of ours, and the lock of one person within one of them,
 //! by which a store counts what the person has before it adds to it; and the lock of a namespace
-//! whole.
+//! whole; and the hold of the person's own row, which keeps a write and the purge apart.
 
 use barras_kernel::UserId;
 use sqlx::PgConnection;
@@ -48,6 +48,23 @@ pub(crate) async fn lock_person(
     .execute(&mut *connection)
     .await?;
     Ok(())
+}
+
+/// Holds the row of `user` until the transaction ends, before a write touches anything of theirs,
+/// and says whether they are there. The purge holds a person first too, then reaches what is theirs:
+/// it passes over one held here, and one it holds makes the write wait with nothing the purge
+/// needs.
+pub(crate) async fn hold_person(
+    connection: &mut PgConnection,
+    user: UserId,
+) -> Result<bool, sqlx::Error> {
+    let held = sqlx::query!(
+        "SELECT id FROM barras.users WHERE id = $1 FOR KEY SHARE",
+        user.as_uuid(),
+    )
+    .fetch_optional(&mut *connection)
+    .await?;
+    Ok(held.is_some())
 }
 
 /// Locks all that `namespace` guards until the transaction ends, for a write that is of no person.

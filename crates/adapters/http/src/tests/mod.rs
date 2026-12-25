@@ -6,6 +6,7 @@
 //! itself, which `check-arch` refuses as an adapter depending on an adapter.
 
 mod association;
+mod budgets;
 mod capital;
 mod code_guard;
 mod field_guard;

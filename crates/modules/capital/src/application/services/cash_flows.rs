@@ -4,7 +4,7 @@
 use barras_kernel::UserId;
 use time::Date;
 
-use crate::domain::cash_flow::{CashFlows, DaysInZone};
+use crate::domain::cash_flow::{CashFlows, CategorySum, DaysInZone};
 use crate::domain::errors::CapitalError;
 use crate::ports::{CashFlowStore, ExchangeRates};
 
@@ -18,15 +18,23 @@ pub(in crate::application) async fn cash_flows(
     today: Date,
 ) -> Result<CashFlows, CapitalError> {
     let sums = store.sums(user, days).await?;
-    // The rates of a month's days are asked for once, today's first.
-    let mut dated = vec![today];
-    for sum in &sums {
-        if !dated.contains(&sum.day) {
-            dated.push(sum.day);
+    let rates = rates.in_force(&rated_days(today, &sums)).await?;
+    CashFlows::of(today, &sums, &rates).map_err(CapitalError::too_large)
+}
+
+/// The days whose rates `sums` need, each once, `today`'s first, so that the rates are asked for
+/// once.
+pub(in crate::application) fn rated_days<'a>(
+    today: Date,
+    sums: impl IntoIterator<Item = &'a CategorySum>,
+) -> Vec<Date> {
+    let mut days = vec![today];
+    for sum in sums {
+        if !days.contains(&sum.day) {
+            days.push(sum.day);
         }
     }
-    let rates = rates.in_force(&dated).await?;
-    CashFlows::of(today, &sums, &rates).map_err(CapitalError::too_large)
+    days
 }
 
 #[cfg(test)]

@@ -7,7 +7,7 @@
 //! stored figures are those their movements give, and the listed instruments two of them follow,
 //! a link the person changed kept; its snapshots and their rates, of the days before the one
 //! the seeds run on; its income and expenses of two months and its transfer, which add up to the
-//! balances with the movement that names an account; the headlines, dated back from the run and tagged by the job's rule; the
+//! balances with the movement that names an account; its budgets; the headlines, dated back from the run and tagged by the job's rule; the
 //! quotes, their bars and the trends, ranked as the domain ranks them; and the official figures and
 //! the banks' rates, a figure a job stored kept.
 #![allow(clippy::unwrap_used, clippy::expect_used)] // an integration test: a step that fails must fail the test
@@ -21,13 +21,16 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use barras_adapter_postgres::{
-    AccountRepository, AppliedSeed, BankRateRepository, CapitalAccountRepository,
+    AccountRepository, AppliedSeed, BankRateRepository, BudgetRepository, CapitalAccountRepository,
     CapitalCategoryRepository, CapitalInvestmentRepository, CapitalSnapshotRepository,
     CapitalTransactionRepository, CapitalTransferRepository, DatabaseUnavailable, DatabaseUrl,
     ErrorPosition, HeadlineRepository, MarketsInstrumentRepository, MarketsTrendRepository,
     NotLocal, ObservationRepository, OnboardingRepository, Pools, SeedError, SeedFailure,
     SettingsRepository, migrate, seed,
 };
+use barras_budgets::domain::budget::BudgetCategory;
+use barras_budgets::domain::period::Period as BudgetPeriod;
+use barras_budgets::ports::BudgetStore as _;
 use barras_capital::domain::account::{Account as CapitalAccount, AccountId};
 use barras_capital::domain::account_kind::AccountKind;
 use barras_capital::domain::asset_class::AssetClass;
@@ -753,6 +756,7 @@ struct Demo {
     transactions: CapitalTransactionRepository,
     transfers: CapitalTransferRepository,
     investments: CapitalInvestmentRepository,
+    budgets: BudgetRepository,
 }
 
 impl Demo {
@@ -769,6 +773,7 @@ impl Demo {
             transactions: CapitalTransactionRepository::new(&pools),
             transfers: CapitalTransferRepository::new(&pools),
             investments: CapitalInvestmentRepository::new(&pools),
+            budgets: BudgetRepository::new(&pools),
         }
     }
 
@@ -987,7 +992,8 @@ async fn demo_rows(container: &PostgresContainer) -> String {
              (SELECT json_agg(m)::text FROM barras.investment_movements m),
              (SELECT json_agg(c)::text FROM barras.categories c),
              (SELECT json_agg(t)::text FROM barras.transactions t),
-             (SELECT json_agg(t)::text FROM barras.transfers t))",
+             (SELECT json_agg(t)::text FROM barras.transfers t),
+             (SELECT json_agg(b)::text FROM barras.budgets b))",
     )
     .fetch_one(&mut connect(container).await)
     .await
@@ -1437,6 +1443,43 @@ async fn the_seeds_give_two_months_and_a_card_payment_that_add_up_to_the_balance
         assert!(!late, "{now}");
         assert_adds_up(&mut connect(&container).await).await;
     }
+}
+
+#[tokio::test]
+async fn the_seeds_give_a_budget_of_each_kind_and_one_deleted_since_stays_deleted() {
+    let container = PostgresContainer::start().await;
+    let demo = Demo::migrated(&container).await;
+    seed(&url_of(&container), &repository_seeds())
+        .await
+        .unwrap();
+
+    let budgets = demo.budgets.list(Demo::user()).await.unwrap();
+    let told: Vec<_> = budgets
+        .iter()
+        .map(|budget| {
+            let category = budget.category.map(|category| match category {
+                BudgetCategory::Default(category) => category.code(),
+                BudgetCategory::Own(_) => "their own",
+            });
+            (category, budget.period, budget.limit.amount().to_string())
+        })
+        .collect();
+    let expected = [
+        (None, BudgetPeriod::Month, "3500000.00"),
+        (Some("groceries"), BudgetPeriod::Month, "800000.00"),
+        (Some("their own"), BudgetPeriod::Month, "90000.00"),
+        (Some("dining"), BudgetPeriod::Week, "120000.00"),
+    ]
+    .map(|(category, period, limit)| (category, period, limit.to_owned()));
+    assert_eq!(told, expected);
+
+    let deleted = budgets[0].id;
+    demo.budgets.delete(Demo::user(), deleted).await.unwrap();
+    seed(&url_of(&container), &repository_seeds())
+        .await
+        .unwrap();
+    let left = demo.budgets.list(Demo::user()).await.unwrap();
+    assert_eq!(left, budgets[1..]);
 }
 
 /// Were a deleted one added back alone, the balance would no longer count it.

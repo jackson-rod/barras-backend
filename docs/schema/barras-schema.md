@@ -165,7 +165,7 @@ Scanned receipts that become expense drafts. Columns are defined in this module'
 
 ### budgets
 
-Budgets per category and period; spending is computed from `transactions`. Columns are defined in this module's spec.
+A person's limits on what they spend: the person, a category of expenses, `category_code` or `category_id`, or neither for all expenses together, the period, `month` or `week`, the limit, `amount`, over 0, its currency, and the times it was made and changed. What was spent is never stored: it is computed from `transactions` on every read. A unique index on `(user_id, period, category_code, category_id)`, `NULLS NOT DISTINCT`, holds one per category and period, the total's included, and serves the list and the cascade from the person. The key to the own category carries the person, so no budget is on another person's; it cascades, served by an index on `(category_id, user_id)` ([BAR-45 plan](../plans/BAR-45-budgets.md) R5 to R7).
 
 ## goals
 

@@ -82,12 +82,17 @@ impl SettingsPorts {
         }
     }
 
+    /// The use case of a person's onboarding, on which budgets' `DeclaredProfile` is bridged.
+    pub(crate) fn get_onboarding(&self) -> GetOnboarding {
+        GetOnboarding {
+            onboarding: Arc::clone(&self.onboarding),
+        }
+    }
+
     /// The use cases of the onboarding and settings routes, on these ports.
     pub(crate) fn use_cases(self) -> SettingsUseCases {
         SettingsUseCases {
-            get_onboarding: GetOnboarding {
-                onboarding: Arc::clone(&self.onboarding),
-            },
+            get_onboarding: self.get_onboarding(),
             save_name: SaveName {
                 accounts: self.accounts,
                 onboarding: Arc::clone(&self.onboarding),

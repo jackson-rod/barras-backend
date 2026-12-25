@@ -1,6 +1,6 @@
 # ADR-0055: A balance follows every move of money
 
-Status: Proposed
+Status: Accepted
 Date: 2026-12-24
 
 Supersedes ADR-0054. It keeps that decision and widens what moves a balance.

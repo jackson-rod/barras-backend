@@ -306,6 +306,237 @@
         ],
         "type": "object"
       },
+      "Budget": {
+        "description": "A limit on what the person spends in each month or each week.",
+        "properties": {
+          "category": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/BudgetCategory",
+                "description": "The category of expenses it is on, archived since or not: `GET /api/v1/categories` holds\nits name. `null` for all expenses together."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "currency": {
+            "pattern": "^[A-Z]{3}$",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "limit": {
+            "description": "The most to spend, as a decimal string with two places.",
+            "pattern": "^[0-9]{1,18}\\.[0-9]{2}$",
+            "type": "string"
+          },
+          "period": {
+            "description": "`month` or `week`.",
+            "type": "string"
+          },
+          "progress": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/BudgetProgress",
+                "description": "How it is going in the current period; `null` when its currency lacks a rate on one of the\ndays that count, since a part would be missing, or one of its numbers is too large to show."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "period",
+          "limit",
+          "currency"
+        ],
+        "type": "object"
+      },
+      "BudgetCategory": {
+        "additionalProperties": false,
+        "description": "A category of expenses, by its `code` or by its `id`: one of the two, and the other `null` or\nleft out.",
+        "properties": {
+          "code": {
+            "description": "A category everyone has: a code of `defaults` in `GET /api/v1/categories`, of kind\n`expense`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "description": "A category of expenses the person made.",
+            "format": "uuid",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "BudgetDays": {
+        "description": "The first and the last day of a period, both included, in the person's time zone.",
+        "properties": {
+          "first": {
+            "format": "date",
+            "type": "string"
+          },
+          "last": {
+            "format": "date",
+            "type": "string"
+          }
+        },
+        "required": [
+          "first",
+          "last"
+        ],
+        "type": "object"
+      },
+      "BudgetProgress": {
+        "description": "What was spent against a budget's limit in its current period, in its currency.",
+        "properties": {
+          "percent": {
+            "description": "What was spent over the limit, times 100, rounded: `100.00` may be just under the limit, on\nit or just past it, which the sign of `remaining` tells.",
+            "pattern": "^[0-9]{1,26}\\.[0-9]{2}$",
+            "type": "string"
+          },
+          "remaining": {
+            "description": "The limit less what was spent. Its sign says whether the limit is passed: below zero once it\nis, `0.00` when it is exactly met.",
+            "pattern": "^-?[0-9]{1,26}\\.[0-9]{2}$",
+            "type": "string"
+          },
+          "spent": {
+            "description": "Each expense in another currency is converted at the rate of its day.",
+            "pattern": "^[0-9]{1,26}\\.[0-9]{2}$",
+            "type": "string"
+          },
+          "unconverted": {
+            "description": "The expenses `spent` does not count, since their currency had no rate on their day: one per\ncurrency, in that currency.",
+            "items": {
+              "$ref": "#/components/schemas/UnconvertedExpenses"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "spent",
+          "remaining",
+          "percent",
+          "unconverted"
+        ],
+        "type": "object"
+      },
+      "BudgetStart": {
+        "description": "What the signed-in person already said at the onboarding that a first budget may start from. The\napp fills the form with it, and the person saves what they want.",
+        "properties": {
+          "categories": {
+            "description": "The categories of the fixed expenses they marked, without an amount, since they gave the\ntotal alone; `null` when they left them out.",
+            "items": {
+              "$ref": "#/components/schemas/BudgetCategory"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "monthlyLimit": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/MonthlyLimit",
+                "description": "For all expenses of a month: the net income times the part of it their plan spends. `null`\nwhen they left out either, and when it comes to nothing."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "BudgetUpdate": {
+        "additionalProperties": false,
+        "description": "What a budget becomes. Its category and its period never change: delete it and create another.",
+        "properties": {
+          "currency": {
+            "description": "A code of `currencies` in `GET /api/v1/options`.",
+            "pattern": "^[A-Z]{3}$",
+            "type": "string"
+          },
+          "limit": {
+            "description": "The most to spend: above zero, as a decimal string with at most two places.",
+            "pattern": "^[0-9]{1,18}(\\.[0-9]{1,2})?$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "limit",
+          "currency"
+        ],
+        "type": "object"
+      },
+      "Budgets": {
+        "description": "The signed-in person's budgets, and the days their progress is of.",
+        "properties": {
+          "budgets": {
+            "description": "The oldest first.",
+            "items": {
+              "$ref": "#/components/schemas/Budget"
+            },
+            "type": "array"
+          },
+          "month": {
+            "$ref": "#/components/schemas/BudgetDays",
+            "description": "The current month."
+          },
+          "sources": {
+            "description": "Whom the rates of the progress are owed to, each once: the screen that shows the progress\nmust say it.",
+            "items": {
+              "$ref": "#/components/schemas/BudgetsAttribution"
+            },
+            "type": "array"
+          },
+          "week": {
+            "$ref": "#/components/schemas/BudgetDays",
+            "description": "The current week, from Monday to Sunday."
+          }
+        },
+        "required": [
+          "month",
+          "week",
+          "budgets",
+          "sources"
+        ],
+        "type": "object"
+      },
+      "BudgetsAttribution": {
+        "description": "Whom the rates behind the progress of a person's budgets are owed to.",
+        "properties": {
+          "link": {
+            "description": "The page the sentence links to.",
+            "format": "uri",
+            "type": "string"
+          },
+          "source": {
+            "description": "The source, named as it asks to be.",
+            "type": "string"
+          },
+          "text": {
+            "description": "The sentence to show beside the figures.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "source",
+          "text",
+          "link"
+        ],
+        "type": "object"
+      },
       "CapitalAttribution": {
         "description": "Whom the rates, or the market prices, behind the figures of a person's capital are owed to.",
         "properties": {
@@ -1977,6 +2208,25 @@
         ],
         "type": "object"
       },
+      "MonthlyLimit": {
+        "description": "A limit with its currency, as `NewBudget` takes them.",
+        "properties": {
+          "currency": {
+            "pattern": "^[A-Z]{3}$",
+            "type": "string"
+          },
+          "limit": {
+            "description": "As a decimal string with two places.",
+            "pattern": "^[0-9]{1,18}\\.[0-9]{2}$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "limit",
+          "currency"
+        ],
+        "type": "object"
+      },
       "MonthlyValue": {
         "description": "The value of an official figure in a month.",
         "properties": {
@@ -2251,6 +2501,43 @@
           "kind",
           "currency",
           "balance"
+        ],
+        "type": "object"
+      },
+      "NewBudget": {
+        "additionalProperties": false,
+        "description": "A new limit for each month or each week.",
+        "properties": {
+          "category": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/BudgetCategory",
+                "description": "The category of expenses it is on; `null` or left out for all expenses together."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "currency": {
+            "description": "A code of `currencies` in `GET /api/v1/options`.",
+            "pattern": "^[A-Z]{3}$",
+            "type": "string"
+          },
+          "limit": {
+            "description": "The most to spend: above zero, as a decimal string with at most two places.",
+            "pattern": "^[0-9]{1,18}(\\.[0-9]{1,2})?$",
+            "type": "string"
+          },
+          "period": {
+            "description": "`month`, or `week` for one from Monday to Sunday.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "period",
+          "limit",
+          "currency"
         ],
         "type": "object"
       },
@@ -3947,6 +4234,187 @@
             },
             "required": [
               "items",
+              "sources"
+            ],
+            "type": "object"
+          },
+          "message": {
+            "type": "string"
+          },
+          "success": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "success",
+          "message",
+          "data",
+          "code"
+        ],
+        "type": "object"
+      },
+      "SuccessEnvelope_Budget": {
+        "description": "The body of every successful response. `success` is always true and `code` is always the\nHTTP status of the response.",
+        "properties": {
+          "code": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "data": {
+            "description": "A limit on what the person spends in each month or each week.",
+            "properties": {
+              "category": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/BudgetCategory",
+                    "description": "The category of expenses it is on, archived since or not: `GET /api/v1/categories` holds\nits name. `null` for all expenses together."
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "currency": {
+                "pattern": "^[A-Z]{3}$",
+                "type": "string"
+              },
+              "id": {
+                "format": "uuid",
+                "type": "string"
+              },
+              "limit": {
+                "description": "The most to spend, as a decimal string with two places.",
+                "pattern": "^[0-9]{1,18}\\.[0-9]{2}$",
+                "type": "string"
+              },
+              "period": {
+                "description": "`month` or `week`.",
+                "type": "string"
+              },
+              "progress": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/BudgetProgress",
+                    "description": "How it is going in the current period; `null` when its currency lacks a rate on one of the\ndays that count, since a part would be missing, or one of its numbers is too large to show."
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "id",
+              "period",
+              "limit",
+              "currency"
+            ],
+            "type": "object"
+          },
+          "message": {
+            "type": "string"
+          },
+          "success": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "success",
+          "message",
+          "data",
+          "code"
+        ],
+        "type": "object"
+      },
+      "SuccessEnvelope_BudgetStart": {
+        "description": "The body of every successful response. `success` is always true and `code` is always the\nHTTP status of the response.",
+        "properties": {
+          "code": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "data": {
+            "description": "What the signed-in person already said at the onboarding that a first budget may start from. The\napp fills the form with it, and the person saves what they want.",
+            "properties": {
+              "categories": {
+                "description": "The categories of the fixed expenses they marked, without an amount, since they gave the\ntotal alone; `null` when they left them out.",
+                "items": {
+                  "$ref": "#/components/schemas/BudgetCategory"
+                },
+                "type": [
+                  "array",
+                  "null"
+                ]
+              },
+              "monthlyLimit": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/MonthlyLimit",
+                    "description": "For all expenses of a month: the net income times the part of it their plan spends. `null`\nwhen they left out either, and when it comes to nothing."
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "type": "object"
+          },
+          "message": {
+            "type": "string"
+          },
+          "success": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "success",
+          "message",
+          "data",
+          "code"
+        ],
+        "type": "object"
+      },
+      "SuccessEnvelope_Budgets": {
+        "description": "The body of every successful response. `success` is always true and `code` is always the\nHTTP status of the response.",
+        "properties": {
+          "code": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "data": {
+            "description": "The signed-in person's budgets, and the days their progress is of.",
+            "properties": {
+              "budgets": {
+                "description": "The oldest first.",
+                "items": {
+                  "$ref": "#/components/schemas/Budget"
+                },
+                "type": "array"
+              },
+              "month": {
+                "$ref": "#/components/schemas/BudgetDays",
+                "description": "The current month."
+              },
+              "sources": {
+                "description": "Whom the rates of the progress are owed to, each once: the screen that shows the progress\nmust say it.",
+                "items": {
+                  "$ref": "#/components/schemas/BudgetsAttribution"
+                },
+                "type": "array"
+              },
+              "week": {
+                "$ref": "#/components/schemas/BudgetDays",
+                "description": "The current week, from Monday to Sunday."
+              }
+            },
+            "required": [
+              "month",
+              "week",
+              "budgets",
               "sources"
             ],
             "type": "object"
@@ -6843,6 +7311,24 @@
         ],
         "type": "object"
       },
+      "UnconvertedExpenses": {
+        "description": "Some expenses in a currency without a rate.",
+        "properties": {
+          "amount": {
+            "pattern": "^[0-9]{1,26}\\.[0-9]{2}$",
+            "type": "string"
+          },
+          "currency": {
+            "pattern": "^[A-Z]{3}$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "currency",
+          "amount"
+        ],
+        "type": "object"
+      },
       "UnconvertedSum": {
         "description": "What is held in a currency without a rate today.",
         "properties": {
@@ -8202,6 +8688,410 @@
           "UNAUTHENTICATED"
         ],
         "x-permission": "indicators:read",
+        "x-plan-feature": "none"
+      }
+    },
+    "/api/v1/budgets": {
+      "get": {
+        "description": "The progress is that of the current month or the current week in the person's time zone. A past\none has none, since the limit may have been another. A budget on an archived category is there\ntoo, until the person deletes it.",
+        "operationId": "list_budgets",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuccessEnvelope_Budgets"
+                }
+              }
+            },
+            "description": "The budgets"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The access token is missing, not valid or expired"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The user's role or plan does not allow this"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`BUDGETS_UNAVAILABLE`: try again later"
+          }
+        },
+        "summary": "The person's budgets, each with how it is going.",
+        "tags": [
+          "budgets"
+        ],
+        "x-error-codes": [
+          "BUDGETS_UNAVAILABLE",
+          "PERMISSION_DENIED",
+          "TOKEN_EXPIRED",
+          "UNAUTHENTICATED"
+        ],
+        "x-permission": "budgets:read",
+        "x-plan-feature": "none"
+      },
+      "post": {
+        "description": "A person has at most one per category and period, and one per period for all expenses together.",
+        "operationId": "create_budget",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewBudget"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuccessEnvelope_Budget"
+                }
+              }
+            },
+            "description": "The budget created, with its progress"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The access token is missing, not valid or expired"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The user's role or plan does not allow this"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`CATEGORY_NOT_FOUND`: the person has no category of expenses of that id that is not archived"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`BUDGET_EXISTS`: the person has one on that category and period already"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`VALIDATION_FAILED`: a field is missing or breaks its rule"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`BUDGETS_UNAVAILABLE`: try again later"
+          }
+        },
+        "summary": "Creates a budget: a limit for each month or each week.",
+        "tags": [
+          "budgets"
+        ],
+        "x-error-codes": [
+          "BUDGETS_UNAVAILABLE",
+          "BUDGET_EXISTS",
+          "CATEGORY_NOT_FOUND",
+          "PERMISSION_DENIED",
+          "TOKEN_EXPIRED",
+          "UNAUTHENTICATED",
+          "VALIDATION_FAILED"
+        ],
+        "x-permission": "budgets:write",
+        "x-plan-feature": "none"
+      }
+    },
+    "/api/v1/budgets/start": {
+      "get": {
+        "description": "It is arithmetic on their own answers, and creates nothing: they save the budgets they want.",
+        "operationId": "get_start",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuccessEnvelope_BudgetStart"
+                }
+              }
+            },
+            "description": "The start; what the onboarding lacks is `null`"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The access token is missing, not valid or expired"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The user's role or plan does not allow this"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`BUDGETS_UNAVAILABLE`: try again later"
+          }
+        },
+        "summary": "What a first budget may start from: what the person already said at the onboarding.",
+        "tags": [
+          "budgets"
+        ],
+        "x-error-codes": [
+          "BUDGETS_UNAVAILABLE",
+          "PERMISSION_DENIED",
+          "TOKEN_EXPIRED",
+          "UNAUTHENTICATED"
+        ],
+        "x-permission": "budgets:read",
+        "x-plan-feature": "none"
+      }
+    },
+    "/api/v1/budgets/{id}": {
+      "delete": {
+        "operationId": "delete_budget",
+        "parameters": [
+          {
+            "description": "The budget's id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuccessEnvelope_NoData"
+                }
+              }
+            },
+            "description": "The budget is gone"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The access token is missing, not valid or expired"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The user's role or plan does not allow this"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`BUDGET_NOT_FOUND`: the person has no budget of that id"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`BUDGETS_UNAVAILABLE`: try again later"
+          }
+        },
+        "summary": "Deletes a budget for good. No expense changes.",
+        "tags": [
+          "budgets"
+        ],
+        "x-error-codes": [
+          "BUDGETS_UNAVAILABLE",
+          "BUDGET_NOT_FOUND",
+          "PERMISSION_DENIED",
+          "TOKEN_EXPIRED",
+          "UNAUTHENTICATED"
+        ],
+        "x-permission": "budgets:write",
+        "x-plan-feature": "none"
+      },
+      "put": {
+        "operationId": "update_budget",
+        "parameters": [
+          {
+            "description": "The budget's id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BudgetUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuccessEnvelope_Budget"
+                }
+              }
+            },
+            "description": "The budget as it is now, with its progress"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The access token is missing, not valid or expired"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The user's role or plan does not allow this"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`BUDGET_NOT_FOUND`: the person has no budget of that id"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`VALIDATION_FAILED`: a field is missing or breaks its rule"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`BUDGETS_UNAVAILABLE`: try again later"
+          }
+        },
+        "summary": "Changes a budget's limit and its currency, for the current period at once.",
+        "tags": [
+          "budgets"
+        ],
+        "x-error-codes": [
+          "BUDGETS_UNAVAILABLE",
+          "BUDGET_NOT_FOUND",
+          "PERMISSION_DENIED",
+          "TOKEN_EXPIRED",
+          "UNAUTHENTICATED",
+          "VALIDATION_FAILED"
+        ],
+        "x-permission": "budgets:write",
         "x-plan-feature": "none"
       }
     },

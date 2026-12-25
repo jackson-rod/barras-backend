@@ -199,6 +199,45 @@ async fn a_month_holds_the_instants_from_its_first_midnight_in_the_zone_to_the_n
 }
 
 #[tokio::test]
+async fn a_week_holds_the_instants_from_its_monday_s_midnight_in_the_zone_to_the_next_s() {
+    let stored = Stored::start().await;
+    let other = category(Expense, "other");
+    for (zone, day, first, last) in [
+        // Across two months and two years.
+        (
+            "America/Bogota",
+            date!(2026 - 12 - 31),
+            datetime!(2026-12-28 05:00 UTC),
+            datetime!(2027-01-04 04:59:59 UTC),
+        ),
+        // The clocks go back on Sunday 1 November 2026: it starts 4 hours from UTC and ends 5.
+        (
+            "America/New_York",
+            date!(2026 - 11 - 01),
+            datetime!(2026-10-26 04:00 UTC),
+            datetime!(2026-11-02 04:59:59 UTC),
+        ),
+    ] {
+        let user = stored.user();
+        let account = stored.account(user, Currency::COP, 0).await;
+        for inside in [first, last] {
+            stored.add(user, account, other, 1, inside).await;
+        }
+        for outside in [
+            first - time::Duration::SECOND,
+            last + time::Duration::SECOND,
+        ] {
+            stored.add(user, account, other, 10_000, outside).await;
+        }
+
+        let week = DaysInZone::of_week(day, TimeZone::parse(zone).unwrap());
+        let sums = stored.flows.sums(user, &week).await.unwrap();
+        let total: Decimal = sums.iter().map(|sum| sum.amount.amount()).sum();
+        assert_eq!(total, Decimal::new(2, 2), "{zone}");
+    }
+}
+
+#[tokio::test]
 async fn the_sums_are_by_category_currency_and_bogota_day_and_of_the_person_alone() {
     let stored = Stored::start().await;
     let (ana, bea) = (stored.user(), stored.user());

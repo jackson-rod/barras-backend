@@ -26,6 +26,7 @@ Before you plan or change an area, read its file in `.claude/rules/`, unless it 
 | Identity | `identity.md` | sign-in, sessions, passkeys, permissions, account deletion |
 | Settings and push notifications | `settings.md` | settings, push notifications, `notify` |
 | Capital | `capital.md` | accounts, investments, Home, snapshots |
+| Budgets | `budgets.md` | budgets, progress |
 | Markets and trends | `markets.md` | instruments, quotes, bars, trends, favourites |
 | News | `news.md` | headlines |
 | Official figures, bank rates and exchange rates | `indicators.md` | official figures, bank rates, exchange rates |

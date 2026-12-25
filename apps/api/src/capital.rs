@@ -18,9 +18,9 @@ use barras_adapter_postgres::{
 use barras_capital::application::{
     ArchiveAccount, ArchiveCategory, ArchiveInvestment, CreateAccount, CreateCategory,
     CreateInvestment, DeleteMovement, DeleteTransaction, DeleteTransfer, EditTransaction,
-    GetDashboard, GetMonth, ListAccounts, ListCategories, ListInvestments, ListMovements,
-    ListTransactions, ListTransfers, RecordMovement, RecordTransaction, RecordTransfer,
-    RenameCategory, UpdateAccount, UpdateInvestment,
+    GetDashboard, GetMonth, GetSpending, ListAccounts, ListCategories, ListInvestments,
+    ListMovements, ListTransactions, ListTransfers, RecordMovement, RecordTransaction,
+    RecordTransfer, RenameCategory, UpdateAccount, UpdateInvestment,
 };
 use barras_capital::domain::account::{Account, AccountChange, AccountId, NewAccount};
 use barras_capital::domain::cash_flow::{CategorySum, DaysInZone};
@@ -123,8 +123,26 @@ impl CapitalPorts {
         }
     }
 
+    /// The use case of what was spent lately, on which budgets' `Spending` is bridged.
+    pub(crate) fn get_spending(&self) -> GetSpending {
+        GetSpending {
+            flows: Arc::clone(&self.flows),
+            zones: Arc::clone(&self.zones),
+            rates: Arc::clone(&self.rates),
+            clock: Arc::clone(&self.clock),
+        }
+    }
+
+    /// The use case of the categories, on which budgets' `ExpenseCategories` is bridged.
+    pub(crate) fn list_categories(&self) -> ListCategories {
+        ListCategories {
+            categories: Arc::clone(&self.categories),
+        }
+    }
+
     /// The use cases of the routes of capital, on these ports.
     pub(crate) fn use_cases(self) -> CapitalUseCases {
+        let list_categories = self.list_categories();
         CapitalUseCases {
             list_accounts: ListAccounts {
                 accounts: Arc::clone(&self.accounts),
@@ -141,9 +159,7 @@ impl CapitalPorts {
                 accounts: self.accounts,
                 clock: Arc::clone(&self.clock),
             },
-            list_categories: ListCategories {
-                categories: Arc::clone(&self.categories),
-            },
+            list_categories,
             create_category: CreateCategory {
                 categories: Arc::clone(&self.categories),
                 clock: Arc::clone(&self.clock),

@@ -8,6 +8,8 @@ publish.workspace = true
 [dependencies]
 # `tokio` and `http1` for `axum::serve`.
 axum = { workspace = true, features = ["http1", "matched-path", "tokio"] }
+# The routes of budgets call its use cases.
+barras-budgets.workspace = true
 # The routes of accounts and of investments call its use cases (BAR-23 plan S8, BAR-24 plan S11).
 barras-capital.workspace = true
 barras-identity.workspace = true
@@ -57,6 +59,8 @@ workspace-hack.workspace = true
 testing = ["dep:hyper-util"]
 
 [dev-dependencies]
+# The fakes of budgets' ports, which the tests of its routes run the use cases on.
+barras-budgets = { workspace = true, features = ["testing"] }
 # The fakes of capital's ports, which the tests of its routes run the use cases on.
 barras-capital = { workspace = true, features = ["testing"] }
 # The fakes of identity's ports, which the tests of its routes run the use cases on.

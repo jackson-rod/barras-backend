@@ -10,6 +10,7 @@ members = [
   "crates/modules/indicators",
   "crates/modules/markets",
   "crates/modules/news",
+  "crates/modules/budgets",
   "crates/adapters/postgres", "crates/adapters/http", "crates/adapters/realtime",
   "crates/adapters/redis", "crates/adapters/providers", "crates/adapters/jobs",
   "crates/adapters/crypto",
@@ -31,6 +32,7 @@ default-members = [
   "crates/modules/indicators",
   "crates/modules/markets",
   "crates/modules/news",
+  "crates/modules/budgets",
   "crates/adapters/postgres", "crates/adapters/http", "crates/adapters/realtime",
   "crates/adapters/redis", "crates/adapters/providers", "crates/adapters/jobs",
   "crates/adapters/crypto",
@@ -55,6 +57,7 @@ barras-adapter-providers = { path = "crates/adapters/providers" }
 barras-adapter-realtime = { path = "crates/adapters/realtime" }
 barras-adapter-redis = { path = "crates/adapters/redis" }
 barras-bootstrap = { path = "crates/bootstrap" }
+barras-budgets = { path = "crates/modules/budgets" }
 barras-capital = { path = "crates/modules/capital" }
 barras-identity = { path = "crates/modules/identity" }
 barras-indicators = { path = "crates/modules/indicators" }
