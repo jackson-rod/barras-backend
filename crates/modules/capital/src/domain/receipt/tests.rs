@@ -160,12 +160,12 @@ fn a_receipt_printed_some_seconds_after_the_purchase_keeps_its_time() {
     assert_told(
         "FERRETERIA PLUTON
          NIT 900.000.005-5
-         Fecha: 05/12/2026 Hora: 12:18:10
+         Fecha: 05/12/2026 Hora: 16:42:07
          TOTAL | 8.300
-         Impresa el 05/12/2026 Hora: 12:18:18",
+         Impresa el 05/12/2026 Hora: 16:42:31",
         "8300.00",
         Some(Currency::COP),
-        datetime!(2026-12-05 12:18 -5),
+        datetime!(2026-12-05 16:42 -5),
         "FERRETERIA PLUTON",
     );
 }
