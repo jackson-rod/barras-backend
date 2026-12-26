@@ -321,6 +321,8 @@ mod tests {
     struct Scripted {
         due: Vec<DueRepetition>,
         step: fn(usize) -> Result<(), CapitalError>,
+        /// The one that recorded its month and fails at the next, if any: the others owe one alone.
+        fails_after: Option<usize>,
         /// Where each one that a step was asked for stands, in order.
         asked: Mutex<Vec<usize>>,
         recorded: Mutex<Vec<usize>>,
@@ -332,17 +334,25 @@ mod tests {
             users: impl IntoIterator<Item = UserId>,
             step: fn(usize) -> Result<(), CapitalError>,
         ) -> Arc<Self> {
+            Arc::new(Self::script(users, step))
+        }
+
+        fn script(
+            users: impl IntoIterator<Item = UserId>,
+            step: fn(usize) -> Result<(), CapitalError>,
+        ) -> Self {
             let due = users.into_iter().enumerate().map(|(index, user)| {
                 let id = format!("00000000-0000-7000-8000-{index:012}");
                 let id = RepetitionId::parse(&id).unwrap();
                 DueRepetition { user, id }
             });
-            Arc::new(Self {
+            Self {
                 due: due.collect(),
                 step,
+                fails_after: None,
                 asked: Mutex::default(),
                 recorded: Mutex::default(),
-            })
+            }
         }
 
         async fn run(self: &Arc<Self>) -> Result<RecordedRepetitions, CapitalError> {
@@ -396,6 +406,9 @@ mod tests {
             let index = self.due.iter().position(|one| *one == due).unwrap();
             let mut recorded = self.recorded.lock().unwrap();
             if recorded.contains(&index) {
+                if self.fails_after == Some(index) {
+                    return Err(down());
+                }
                 return Ok(RepetitionStep::NotDue);
             }
             self.asked.lock().unwrap().push(index);
@@ -431,18 +444,31 @@ mod tests {
         assert_unavailable(store.run().await);
         assert_eq!(store.asked(), [0, 1, 2, 3, 4]);
 
+        // Four fail on each side of the one that works, and the last is reached.
         for works in [
-            (|index| if index == 4 { Ok(()) } else { Err(down()) }) as fn(usize) -> _,
+            (|index| if index % 5 == 4 { Ok(()) } else { Err(down()) }) as fn(usize) -> _,
             // One passed over is a store that answers.
             |index| match index {
-                4 => Err(CapitalError::BalanceOutOfRange),
+                4 | 9 => Err(CapitalError::BalanceOutOfRange),
                 _ => Err(down()),
             },
         ] {
-            let store = Scripted::of(people(9), works);
+            let store = Scripted::of(people(10), works);
             assert_unavailable(store.run().await);
-            assert_eq!(store.asked().len(), 9);
+            assert_eq!(store.asked().len(), 10);
         }
+    }
+
+    #[tokio::test]
+    async fn a_month_recorded_starts_the_count_again_though_the_next_one_fails() {
+        let works = |index| if index == 0 { Ok(()) } else { Err(down()) };
+        let store = Arc::new(Scripted {
+            fails_after: Some(0),
+            ..Scripted::script(people(6), works)
+        });
+        assert_unavailable(store.run().await);
+        assert_eq!(*store.recorded.lock().unwrap(), [0]);
+        assert_eq!(store.asked(), [0, 1, 2, 3, 4]);
     }
 
     #[tokio::test]
