@@ -50,6 +50,9 @@ const PLAN_REQUIRED: &str = "PLAN_REQUIRED";
 /// The 403 the guard documents.
 const REFUSED_ACCESS: &str = "The user's role or plan does not allow this";
 
+/// The 429 the guard documents.
+const TOO_MANY: &str = "The user sent too many requests; `Retry-After` says when to try again";
+
 /// What the signed-in routes answer with the user their token belongs to.
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
@@ -461,6 +464,26 @@ async fn a_plan_with_the_feature_runs_the_handler_until_the_plan_ends_by_the_clo
 }
 
 #[tokio::test]
+async fn past_the_writes_of_a_minute_the_guard_answers_429_and_still_reads() {
+    let fixture = Fixture::new();
+    // Each is refused by its route, and counts as any other.
+    for _ in 0..120 {
+        let refused = fixture.deposit(&json!({ "amount": 0 }), &[&bearer()]).await;
+        assert_error(&refused, 422, ApiError::VALIDATION_FAILED);
+    }
+
+    let unread = fixture.deposit(&json!({ "amount": 0 }), &[&bearer()]).await;
+
+    assert_error(&unread, 429, ApiError::RATE_LIMITED);
+    let wait: u64 = unread.header("retry-after").unwrap().parse().unwrap();
+    assert!((1..=60).contains(&wait), "{wait}");
+    // The token and the plan are weighed first, and a read has a count of its own.
+    let stranger = fixture.deposit(&json!({ "amount": 1 }), &[]).await;
+    assert_refused(&stranger, UNAUTHENTICATED);
+    assert_owner(&fixture.read_owner(&[&bearer()]).await, fixture.user_id);
+}
+
+#[tokio::test]
 async fn a_refused_token_is_answered_401_before_the_plan_is_weighed() {
     let fixture = Fixture::new();
     let bearer = bearer();
@@ -542,8 +565,8 @@ fn operation_of<'a>(
     document.paths.get_path_operation(path, method).unwrap()
 }
 
-/// The keys `route` writes, and the descriptions of the 401 and the 403, `null` where one is
-/// missing.
+/// The keys `route` writes, and the descriptions of the 401, the 403 and the 429, `null`
+/// where one is missing.
 fn access_of(document: &OpenApi, path: &str, method: HttpMethod) -> Value {
     let operation = operation_of(document, path, method);
     let extensions = operation.extensions.as_ref().unwrap();
@@ -557,11 +580,12 @@ fn access_of(document: &OpenApi, path: &str, method: HttpMethod) -> Value {
         "x-error-codes": extensions.get("x-error-codes"),
         "401": description("401"),
         "403": description("403"),
+        "429": description("429"),
     })
 }
 
 #[test]
-fn a_signed_in_route_lists_the_codes_of_the_guard_and_documents_its_401_and_403() {
+fn a_signed_in_route_lists_the_codes_of_the_guard_and_documents_its_401_403_and_429() {
     let fixture = Fixture::new();
     let document = fixture.app.openapi();
 
@@ -570,14 +594,10 @@ fn a_signed_in_route_lists_the_codes_of_the_guard_and_documents_its_401_and_403(
         json!({
             "x-permission": "account:write",
             "x-plan-feature": "none",
-            "x-error-codes": [
-                PERMISSION_DENIED,
-                TOKEN_EXPIRED,
-                UNAUTHENTICATED,
-                ApiError::VALIDATION_FAILED,
-            ],
+            "x-error-codes": [PERMISSION_DENIED, ApiError::RATE_LIMITED, TOKEN_EXPIRED, UNAUTHENTICATED, ApiError::VALIDATION_FAILED],
             "401": "The access token is missing, not valid or expired",
             "403": REFUSED_ACCESS,
+            "429": TOO_MANY,
         })
     );
     assert_eq!(metadata_problems(document), Vec::<String>::new());
@@ -593,15 +613,10 @@ fn a_route_of_a_plan_feature_names_it_and_lists_plan_required() {
         json!({
             "x-permission": "account:read",
             "x-plan-feature": "ASSISTANT",
-            "x-error-codes": [
-                PERMISSION_DENIED,
-                PLAN_REQUIRED,
-                TOKEN_EXPIRED,
-                UNAUTHENTICATED,
-                ApiError::VALIDATION_FAILED,
-            ],
+            "x-error-codes": [PERMISSION_DENIED, PLAN_REQUIRED, ApiError::RATE_LIMITED, TOKEN_EXPIRED, UNAUTHENTICATED, ApiError::VALIDATION_FAILED],
             "401": "The access token is missing, not valid or expired",
             "403": REFUSED_ACCESS,
+            "429": TOO_MANY,
         })
     );
 }
@@ -619,6 +634,7 @@ fn a_public_route_keeps_its_own_codes_and_its_own_401() {
             "x-error-codes": [TOKEN_EXPIRED, UNAUTHENTICATED],
             "401": "No accepted token",
             "403": null,
+            "429": null,
         })
     );
     let live = operation_of(document, "/api/v1/health/live", HttpMethod::Get);

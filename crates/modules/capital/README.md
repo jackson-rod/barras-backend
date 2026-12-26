@@ -27,45 +27,46 @@ force, Home and the list of investments show it at the market's price: `valuedBy
 
 ## Routes
 
-The HTTP adapter serves them, as the BAR-22 spec §3.18 and the BAR-43 spec §3.14 list them, with `INSTITUTION_NOT_ALLOWED`
-and `BALANCE_NOT_ALLOWED` on an account's update (BAR-23 plan R1; BAR-114 plan R9), and `HOLDING_OUT_OF_RANGE` and `MOVEMENT_LIMIT_REACHED` on
-the movements (BAR-24 plan R1, R3); `openapi.json` holds their bodies and answers. Each handler
-calls one use case, with the user of the accepted token. Every route is signed in: it names a
-permission of the kernel's catalog, `capital:read` to read and `capital:write` to write, and sits
-behind the bearer guard, which answers 401 `UNAUTHENTICATED` or `TOKEN_EXPIRED` unless the token is
-accepted, then 403 `PERMISSION_DENIED` unless the token's role grants the permission. No route here
-names a plan feature: `GET /api/v1/months` answers `PLAN_REQUIRED` from its use case, since only
-some months need one.
+The HTTP adapter serves them, as the BAR-22 spec §3.18 and the BAR-43 spec §3.14 list them, with
+`INSTITUTION_NOT_ALLOWED` and `BALANCE_NOT_ALLOWED` on an account's update (BAR-23 plan R1; BAR-114
+plan R9), and `HOLDING_OUT_OF_RANGE` and `MOVEMENT_LIMIT_REACHED` on the movements (BAR-24 plan R1,
+R3); `openapi.json` holds their bodies and answers. Each handler calls one use case, with the user
+of the accepted token. Every route is signed in: it names a permission of the kernel's catalog,
+`capital:read` to read and `capital:write` to write, and sits behind the bearer guard, which answers
+401 `UNAUTHENTICATED` or `TOKEN_EXPIRED` unless the token is accepted, then 403 `PERMISSION_DENIED`
+unless the token's role grants the permission, then 429 `RATE_LIMITED` past what a person may ask of
+the node (ADR-0062). No route here names a plan feature: `GET /api/v1/months` answers
+`PLAN_REQUIRED` from its use case, since only some months need one.
 
 | Route | Access | Use case | Error codes |
 | --- | --- | --- | --- |
-| `GET /api/v1/accounts` | `capital:read` | `ListAccounts` | `CAPITAL_UNAVAILABLE`, `PERMISSION_DENIED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED` |
-| `POST /api/v1/accounts` | `capital:write` | `CreateAccount` | `ACCOUNT_LIMIT_REACHED`, `CAPITAL_UNAVAILABLE`, `PERMISSION_DENIED`, `RECORD_DELETED`, `RECORD_ID_TAKEN`, `TOKEN_EXPIRED`, `UNAUTHENTICATED`, `VALIDATION_FAILED` |
-| `PUT /api/v1/accounts/{id}` | `capital:write` | `UpdateAccount` | `ACCOUNT_NOT_FOUND`, `BALANCE_NOT_ALLOWED`, `BALANCE_OUT_OF_RANGE`, `CAPITAL_UNAVAILABLE`, `INSTITUTION_NOT_ALLOWED`, `PERMISSION_DENIED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED`, `VALIDATION_FAILED` |
-| `POST /api/v1/accounts/{id}/archive` | `capital:write` | `ArchiveAccount` | `ACCOUNT_NOT_EMPTY`, `ACCOUNT_NOT_FOUND`, `CAPITAL_UNAVAILABLE`, `PERMISSION_DENIED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED` |
-| `GET /api/v1/categories` | `capital:read` | `ListCategories` | `CAPITAL_UNAVAILABLE`, `PERMISSION_DENIED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED` |
-| `POST /api/v1/categories` | `capital:write` | `CreateCategory` | `CAPITAL_UNAVAILABLE`, `CATEGORY_LIMIT_REACHED`, `CATEGORY_NAME_TAKEN`, `PERMISSION_DENIED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED`, `VALIDATION_FAILED` |
-| `PUT /api/v1/categories/{id}` | `capital:write` | `RenameCategory` | `CAPITAL_UNAVAILABLE`, `CATEGORY_NAME_TAKEN`, `CATEGORY_NOT_FOUND`, `PERMISSION_DENIED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED`, `VALIDATION_FAILED` |
-| `POST /api/v1/categories/{id}/archive` | `capital:write` | `ArchiveCategory` | `CAPITAL_UNAVAILABLE`, `CATEGORY_NOT_FOUND`, `PERMISSION_DENIED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED` |
-| `GET /api/v1/transactions` | `capital:read` | `ListTransactions` | `ACCOUNT_NOT_FOUND`, `CAPITAL_UNAVAILABLE`, `CATEGORY_NOT_FOUND`, `PERMISSION_DENIED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED`, `VALIDATION_FAILED` |
-| `POST /api/v1/transactions` | `capital:write` | `RecordTransaction` | `ACCOUNT_NOT_FOUND`, `BALANCE_OUT_OF_RANGE`, `CAPITAL_UNAVAILABLE`, `CATEGORY_NOT_FOUND`, `PERMISSION_DENIED`, `RECORD_DELETED`, `RECORD_ID_TAKEN`, `REPETITION_LIMIT_REACHED`, `TOKEN_EXPIRED`, `TRANSACTION_DATE_NOT_VALID`, `TRANSACTION_LIMIT_REACHED`, `UNAUTHENTICATED`, `VALIDATION_FAILED` |
-| `PUT /api/v1/transactions/{id}` | `capital:write` | `EditTransaction` | `ACCOUNT_NOT_FOUND`, `BALANCE_OUT_OF_RANGE`, `CAPITAL_UNAVAILABLE`, `CATEGORY_NOT_FOUND`, `PERMISSION_DENIED`, `TOKEN_EXPIRED`, `TRANSACTION_DATE_NOT_VALID`, `TRANSACTION_NOT_FOUND`, `UNAUTHENTICATED`, `VALIDATION_FAILED` |
-| `DELETE /api/v1/transactions/{id}` | `capital:write` | `DeleteTransaction` | `ACCOUNT_NOT_FOUND`, `BALANCE_OUT_OF_RANGE`, `CAPITAL_UNAVAILABLE`, `PERMISSION_DENIED`, `TOKEN_EXPIRED`, `TRANSACTION_NOT_FOUND`, `UNAUTHENTICATED` |
-| `GET /api/v1/repetitions` | `capital:read` | `ListRepetitions` | `CAPITAL_UNAVAILABLE`, `PERMISSION_DENIED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED` |
-| `PUT /api/v1/repetitions/{id}` | `capital:write` | `ChangeRepetition` | `ACCOUNT_NOT_FOUND`, `CAPITAL_UNAVAILABLE`, `CATEGORY_NOT_FOUND`, `PERMISSION_DENIED`, `REPETITION_NOT_FOUND`, `TOKEN_EXPIRED`, `UNAUTHENTICATED`, `VALIDATION_FAILED` |
-| `DELETE /api/v1/repetitions/{id}` | `capital:write` | `StopRepetition` | `CAPITAL_UNAVAILABLE`, `PERMISSION_DENIED`, `REPETITION_NOT_FOUND`, `TOKEN_EXPIRED`, `UNAUTHENTICATED` |
-| `GET /api/v1/transfers` | `capital:read` | `ListTransfers` | `ACCOUNT_NOT_FOUND`, `CAPITAL_UNAVAILABLE`, `PERMISSION_DENIED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED`, `VALIDATION_FAILED` |
-| `POST /api/v1/transfers` | `capital:write` | `RecordTransfer` | `ACCOUNT_NOT_FOUND`, `BALANCE_OUT_OF_RANGE`, `CAPITAL_UNAVAILABLE`, `CONVERTED_AMOUNT_NOT_VALID`, `PERMISSION_DENIED`, `RECORD_DELETED`, `RECORD_ID_TAKEN`, `TOKEN_EXPIRED`, `TRANSACTION_DATE_NOT_VALID`, `TRANSFER_LIMIT_REACHED`, `UNAUTHENTICATED`, `VALIDATION_FAILED` |
-| `DELETE /api/v1/transfers/{id}` | `capital:write` | `DeleteTransfer` | `ACCOUNT_NOT_FOUND`, `BALANCE_OUT_OF_RANGE`, `CAPITAL_UNAVAILABLE`, `PERMISSION_DENIED`, `TOKEN_EXPIRED`, `TRANSFER_NOT_FOUND`, `UNAUTHENTICATED` |
-| `GET /api/v1/months` | `capital:read` | `GetMonth` | `CAPITAL_UNAVAILABLE`, `PERMISSION_DENIED`, `PLAN_REQUIRED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED`, `VALIDATION_FAILED` |
-| `GET /api/v1/investments` | `capital:read` | `ListInvestments` | `CAPITAL_UNAVAILABLE`, `PERMISSION_DENIED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED` |
-| `POST /api/v1/investments` | `capital:write` | `CreateInvestment` | `CAPITAL_UNAVAILABLE`, `INSTRUMENT_NOT_LINKABLE`, `INVESTMENT_LIMIT_REACHED`, `PERMISSION_DENIED`, `RECORD_DELETED`, `RECORD_ID_TAKEN`, `TOKEN_EXPIRED`, `UNAUTHENTICATED`, `VALIDATION_FAILED` |
-| `PUT /api/v1/investments/{id}` | `capital:write` | `UpdateInvestment` | `CAPITAL_UNAVAILABLE`, `INSTRUMENT_NOT_LINKABLE`, `INVESTMENT_NOT_FOUND`, `PERMISSION_DENIED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED`, `VALIDATION_FAILED` |
-| `POST /api/v1/investments/{id}/archive` | `capital:write` | `ArchiveInvestment` | `CAPITAL_UNAVAILABLE`, `INVESTMENT_NOT_EMPTY`, `INVESTMENT_NOT_FOUND`, `PERMISSION_DENIED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED` |
-| `GET /api/v1/investments/{id}/movements` | `capital:read` | `ListMovements` | `CAPITAL_UNAVAILABLE`, `INVESTMENT_NOT_FOUND`, `PERMISSION_DENIED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED`, `VALIDATION_FAILED` |
-| `POST /api/v1/investments/{id}/movements` | `capital:write` | `RecordMovement` | `ACCOUNT_NOT_FOUND`, `BALANCE_OUT_OF_RANGE`, `CAPITAL_UNAVAILABLE`, `CONVERTED_AMOUNT_NOT_VALID`, `HOLDING_OUT_OF_RANGE`, `HOLDING_WOULD_BE_NEGATIVE`, `INVESTMENT_NOT_FOUND`, `MOVEMENT_DATE_NOT_VALID`, `MOVEMENT_KIND_NOT_ALLOWED`, `MOVEMENT_LIMIT_REACHED`, `PERMISSION_DENIED`, `RECORD_DELETED`, `RECORD_ID_TAKEN`, `TOKEN_EXPIRED`, `UNAUTHENTICATED`, `VALIDATION_FAILED` |
-| `DELETE /api/v1/investments/{id}/movements/{movementId}` | `capital:write` | `DeleteMovement` | `BALANCE_OUT_OF_RANGE`, `CAPITAL_UNAVAILABLE`, `HOLDING_OUT_OF_RANGE`, `HOLDING_WOULD_BE_NEGATIVE`, `INVESTMENT_NOT_FOUND`, `MOVEMENT_NOT_FOUND`, `PERMISSION_DENIED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED` |
-| `GET /api/v1/dashboard` | `capital:read` | `GetDashboard` | `CAPITAL_UNAVAILABLE`, `PERMISSION_DENIED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED` |
+| `GET /api/v1/accounts` | `capital:read` | `ListAccounts` | `CAPITAL_UNAVAILABLE`, `PERMISSION_DENIED`, `RATE_LIMITED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED` |
+| `POST /api/v1/accounts` | `capital:write` | `CreateAccount` | `ACCOUNT_LIMIT_REACHED`, `CAPITAL_UNAVAILABLE`, `PERMISSION_DENIED`, `RATE_LIMITED`, `RECORD_DELETED`, `RECORD_ID_TAKEN`, `TOKEN_EXPIRED`, `UNAUTHENTICATED`, `VALIDATION_FAILED` |
+| `PUT /api/v1/accounts/{id}` | `capital:write` | `UpdateAccount` | `ACCOUNT_NOT_FOUND`, `BALANCE_NOT_ALLOWED`, `BALANCE_OUT_OF_RANGE`, `CAPITAL_UNAVAILABLE`, `INSTITUTION_NOT_ALLOWED`, `PERMISSION_DENIED`, `RATE_LIMITED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED`, `VALIDATION_FAILED` |
+| `POST /api/v1/accounts/{id}/archive` | `capital:write` | `ArchiveAccount` | `ACCOUNT_NOT_EMPTY`, `ACCOUNT_NOT_FOUND`, `CAPITAL_UNAVAILABLE`, `PERMISSION_DENIED`, `RATE_LIMITED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED` |
+| `GET /api/v1/categories` | `capital:read` | `ListCategories` | `CAPITAL_UNAVAILABLE`, `PERMISSION_DENIED`, `RATE_LIMITED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED` |
+| `POST /api/v1/categories` | `capital:write` | `CreateCategory` | `CAPITAL_UNAVAILABLE`, `CATEGORY_LIMIT_REACHED`, `CATEGORY_NAME_TAKEN`, `PERMISSION_DENIED`, `RATE_LIMITED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED`, `VALIDATION_FAILED` |
+| `PUT /api/v1/categories/{id}` | `capital:write` | `RenameCategory` | `CAPITAL_UNAVAILABLE`, `CATEGORY_NAME_TAKEN`, `CATEGORY_NOT_FOUND`, `PERMISSION_DENIED`, `RATE_LIMITED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED`, `VALIDATION_FAILED` |
+| `POST /api/v1/categories/{id}/archive` | `capital:write` | `ArchiveCategory` | `CAPITAL_UNAVAILABLE`, `CATEGORY_NOT_FOUND`, `PERMISSION_DENIED`, `RATE_LIMITED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED` |
+| `GET /api/v1/transactions` | `capital:read` | `ListTransactions` | `ACCOUNT_NOT_FOUND`, `CAPITAL_UNAVAILABLE`, `CATEGORY_NOT_FOUND`, `PERMISSION_DENIED`, `RATE_LIMITED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED`, `VALIDATION_FAILED` |
+| `POST /api/v1/transactions` | `capital:write` | `RecordTransaction` | `ACCOUNT_NOT_FOUND`, `BALANCE_OUT_OF_RANGE`, `CAPITAL_UNAVAILABLE`, `CATEGORY_NOT_FOUND`, `PERMISSION_DENIED`, `RATE_LIMITED`, `RECORD_DELETED`, `RECORD_ID_TAKEN`, `REPETITION_LIMIT_REACHED`, `TOKEN_EXPIRED`, `TRANSACTION_DATE_NOT_VALID`, `TRANSACTION_LIMIT_REACHED`, `UNAUTHENTICATED`, `VALIDATION_FAILED` |
+| `PUT /api/v1/transactions/{id}` | `capital:write` | `EditTransaction` | `ACCOUNT_NOT_FOUND`, `BALANCE_OUT_OF_RANGE`, `CAPITAL_UNAVAILABLE`, `CATEGORY_NOT_FOUND`, `PERMISSION_DENIED`, `RATE_LIMITED`, `TOKEN_EXPIRED`, `TRANSACTION_DATE_NOT_VALID`, `TRANSACTION_NOT_FOUND`, `UNAUTHENTICATED`, `VALIDATION_FAILED` |
+| `DELETE /api/v1/transactions/{id}` | `capital:write` | `DeleteTransaction` | `ACCOUNT_NOT_FOUND`, `BALANCE_OUT_OF_RANGE`, `CAPITAL_UNAVAILABLE`, `PERMISSION_DENIED`, `RATE_LIMITED`, `TOKEN_EXPIRED`, `TRANSACTION_NOT_FOUND`, `UNAUTHENTICATED` |
+| `GET /api/v1/repetitions` | `capital:read` | `ListRepetitions` | `CAPITAL_UNAVAILABLE`, `PERMISSION_DENIED`, `RATE_LIMITED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED` |
+| `PUT /api/v1/repetitions/{id}` | `capital:write` | `ChangeRepetition` | `ACCOUNT_NOT_FOUND`, `CAPITAL_UNAVAILABLE`, `CATEGORY_NOT_FOUND`, `PERMISSION_DENIED`, `RATE_LIMITED`, `REPETITION_NOT_FOUND`, `TOKEN_EXPIRED`, `UNAUTHENTICATED`, `VALIDATION_FAILED` |
+| `DELETE /api/v1/repetitions/{id}` | `capital:write` | `StopRepetition` | `CAPITAL_UNAVAILABLE`, `PERMISSION_DENIED`, `RATE_LIMITED`, `REPETITION_NOT_FOUND`, `TOKEN_EXPIRED`, `UNAUTHENTICATED` |
+| `GET /api/v1/transfers` | `capital:read` | `ListTransfers` | `ACCOUNT_NOT_FOUND`, `CAPITAL_UNAVAILABLE`, `PERMISSION_DENIED`, `RATE_LIMITED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED`, `VALIDATION_FAILED` |
+| `POST /api/v1/transfers` | `capital:write` | `RecordTransfer` | `ACCOUNT_NOT_FOUND`, `BALANCE_OUT_OF_RANGE`, `CAPITAL_UNAVAILABLE`, `CONVERTED_AMOUNT_NOT_VALID`, `PERMISSION_DENIED`, `RATE_LIMITED`, `RECORD_DELETED`, `RECORD_ID_TAKEN`, `TOKEN_EXPIRED`, `TRANSACTION_DATE_NOT_VALID`, `TRANSFER_LIMIT_REACHED`, `UNAUTHENTICATED`, `VALIDATION_FAILED` |
+| `DELETE /api/v1/transfers/{id}` | `capital:write` | `DeleteTransfer` | `ACCOUNT_NOT_FOUND`, `BALANCE_OUT_OF_RANGE`, `CAPITAL_UNAVAILABLE`, `PERMISSION_DENIED`, `RATE_LIMITED`, `TOKEN_EXPIRED`, `TRANSFER_NOT_FOUND`, `UNAUTHENTICATED` |
+| `GET /api/v1/months` | `capital:read` | `GetMonth` | `CAPITAL_UNAVAILABLE`, `PERMISSION_DENIED`, `PLAN_REQUIRED`, `RATE_LIMITED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED`, `VALIDATION_FAILED` |
+| `GET /api/v1/investments` | `capital:read` | `ListInvestments` | `CAPITAL_UNAVAILABLE`, `PERMISSION_DENIED`, `RATE_LIMITED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED` |
+| `POST /api/v1/investments` | `capital:write` | `CreateInvestment` | `CAPITAL_UNAVAILABLE`, `INSTRUMENT_NOT_LINKABLE`, `INVESTMENT_LIMIT_REACHED`, `PERMISSION_DENIED`, `RATE_LIMITED`, `RECORD_DELETED`, `RECORD_ID_TAKEN`, `TOKEN_EXPIRED`, `UNAUTHENTICATED`, `VALIDATION_FAILED` |
+| `PUT /api/v1/investments/{id}` | `capital:write` | `UpdateInvestment` | `CAPITAL_UNAVAILABLE`, `INSTRUMENT_NOT_LINKABLE`, `INVESTMENT_NOT_FOUND`, `PERMISSION_DENIED`, `RATE_LIMITED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED`, `VALIDATION_FAILED` |
+| `POST /api/v1/investments/{id}/archive` | `capital:write` | `ArchiveInvestment` | `CAPITAL_UNAVAILABLE`, `INVESTMENT_NOT_EMPTY`, `INVESTMENT_NOT_FOUND`, `PERMISSION_DENIED`, `RATE_LIMITED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED` |
+| `GET /api/v1/investments/{id}/movements` | `capital:read` | `ListMovements` | `CAPITAL_UNAVAILABLE`, `INVESTMENT_NOT_FOUND`, `PERMISSION_DENIED`, `RATE_LIMITED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED`, `VALIDATION_FAILED` |
+| `POST /api/v1/investments/{id}/movements` | `capital:write` | `RecordMovement` | `ACCOUNT_NOT_FOUND`, `BALANCE_OUT_OF_RANGE`, `CAPITAL_UNAVAILABLE`, `CONVERTED_AMOUNT_NOT_VALID`, `HOLDING_OUT_OF_RANGE`, `HOLDING_WOULD_BE_NEGATIVE`, `INVESTMENT_NOT_FOUND`, `MOVEMENT_DATE_NOT_VALID`, `MOVEMENT_KIND_NOT_ALLOWED`, `MOVEMENT_LIMIT_REACHED`, `PERMISSION_DENIED`, `RATE_LIMITED`, `RECORD_DELETED`, `RECORD_ID_TAKEN`, `TOKEN_EXPIRED`, `UNAUTHENTICATED`, `VALIDATION_FAILED` |
+| `DELETE /api/v1/investments/{id}/movements/{movementId}` | `capital:write` | `DeleteMovement` | `BALANCE_OUT_OF_RANGE`, `CAPITAL_UNAVAILABLE`, `HOLDING_OUT_OF_RANGE`, `HOLDING_WOULD_BE_NEGATIVE`, `INVESTMENT_NOT_FOUND`, `MOVEMENT_NOT_FOUND`, `PERMISSION_DENIED`, `RATE_LIMITED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED` |
+| `GET /api/v1/dashboard` | `capital:read` | `GetDashboard` | `CAPITAL_UNAVAILABLE`, `PERMISSION_DENIED`, `RATE_LIMITED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED` |
 
 A create carries its kind, so the boundary judges the institution against it with
 `AccountKind::fits`, and the balance with `AccountKind::takes`: a wrong pair is the field

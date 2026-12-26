@@ -178,6 +178,7 @@ mod metrics;
 mod middleware;
 mod news;
 mod openapi;
+mod person_limits;
 mod realtime;
 mod refusals;
 mod router;

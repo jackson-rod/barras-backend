@@ -564,6 +564,23 @@ async fn compressed(app: &App, token: &str, path: &str) -> usize {
     response.bytes().len()
 }
 
+/// 49 goals like the only one there is, with its contributions, each of another amount. Written in
+/// the database: a person makes at most 120 writes a minute (ADR-0062).
+const FORTY_NINE_MORE: &str = "
+WITH numbers AS MATERIALIZED (
+    SELECT n, uuidv7() AS id FROM generate_series(1, 49) n
+), made AS (
+    INSERT INTO barras.goals (id, user_id, name, target, currency, due_on, achieved_by_hand,
+                              created_at, updated_at)
+    SELECT numbers.id, user_id, rtrim(name, '0') || n, target, currency, due_on, achieved_by_hand,
+           created_at + n * interval '1 second', updated_at
+    FROM barras.goals CROSS JOIN numbers
+)
+INSERT INTO barras.goal_contributions (id, user_id, goal_id, kind, amount, account_id, occurred_at,
+                                       created_at)
+SELECT uuidv7(), user_id, numbers.id, kind, amount + n * 37, account_id, occurred_at, created_at
+FROM barras.goal_contributions CROSS JOIN numbers";
+
 #[tokio::test]
 async fn fifty_goals_in_twenty_places_each_and_a_page_of_contributions_stay_within_the_budget() {
     let app = in_january().await;
@@ -572,19 +589,17 @@ async fn fifty_goals_in_twenty_places_each_and_a_page_of_contributions_stay_with
     for _ in 0..20 {
         places.push(account(&app, &ana, "cash", "COP", "1000000").await);
     }
-    let mut path = String::new();
-    for number in 0..50 {
-        let name = format!("Una meta de sesenta letras, que es lo más que lleva una: {number}");
-        let new = with(goal("987654321.09", "COP"), "name", name);
-        let made = app.post(&ana, "/goals", at_random(&app, new)).await;
-        path = format!("/goals/{}/contributions", id_of(&made));
-        for (nth, place) in places.iter().enumerate() {
-            let amount = format!("{}.{:02}", 1000 + number * 37 + nth * 101, nth * 5);
-            let add = at_random(&app, contribution("add", &amount, place));
-            app.post(&ana, &path, add).await;
-        }
+    let name = "Una meta de sesenta letras, que es lo más que lleva una: 0";
+    let new = with(goal("987654321.09", "COP"), "name", name);
+    let made = app.post(&ana, "/goals", at_random(&app, new)).await;
+    let path = format!("/goals/{}/contributions", id_of(&made));
+    for (nth, place) in places.iter().enumerate() {
+        let amount = format!("{}.{:02}", 1000 + nth * 101, nth * 5);
+        let add = at_random(&app, contribution("add", &amount, place));
+        app.post(&ana, &path, add).await;
     }
-    // The page of the last goal is filled to its 50.
+    app.postgres.psql(FORTY_NINE_MORE);
+    // The page of the first goal is filled to its 50.
     for nth in 0..35 {
         let place = &places[nth % places.len()];
         let amount = format!("{}.13", 200 + nth * 17);

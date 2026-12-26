@@ -164,7 +164,7 @@ fn every_route_lists_its_own_codes_and_documents_their_statuses() {
             PATH,
             HttpMethod::Get,
             vec![],
-            json!(["200", "401", "403", "503"]),
+            json!(["200", "401", "403", "429", "503"]),
         ),
         (
             &one,
@@ -175,18 +175,19 @@ fn every_route_lists_its_own_codes_and_documents_their_statuses() {
                 "CATEGORY_NOT_FOUND",
                 "VALIDATION_FAILED",
             ],
-            json!(["200", "401", "403", "404", "422", "503"]),
+            json!(["200", "401", "403", "404", "422", "429", "503"]),
         ),
         (
             &one,
             HttpMethod::Delete,
             vec![not_found],
-            json!(["200", "401", "403", "404", "503"]),
+            json!(["200", "401", "403", "404", "429", "503"]),
         ),
     ] {
         own.extend([
             "CAPITAL_UNAVAILABLE",
             "PERMISSION_DENIED",
+            "RATE_LIMITED",
             "TOKEN_EXPIRED",
             "UNAUTHENTICATED",
         ]);

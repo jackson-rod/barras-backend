@@ -110,16 +110,9 @@ async fn an_older_month_needs_a_plan_and_an_outage_has_its_code() {
 fn it_lists_its_codes_and_documents_their_statuses() {
     let fixture = Fixture::new();
     let expected = json!({
-        "codes": [
-            "CAPITAL_UNAVAILABLE",
-            "PERMISSION_DENIED",
-            "PLAN_REQUIRED",
-            "TOKEN_EXPIRED",
-            "UNAUTHENTICATED",
-            "VALIDATION_FAILED",
-        ],
+        "codes": ["CAPITAL_UNAVAILABLE", "PERMISSION_DENIED", "PLAN_REQUIRED", "RATE_LIMITED", "TOKEN_EXPIRED", "UNAUTHENTICATED", "VALIDATION_FAILED"],
         "tag": ["capital"],
-        "statuses": ["200", "401", "403", "422", "503"],
+        "statuses": ["200", "401", "403", "422", "429", "503"],
     });
     let document = fixture.app.openapi();
     assert_eq!(

@@ -10,35 +10,35 @@ and the phone's time zone, in which the person's months are counted.
 
 ## Routes
 
-The HTTP adapter serves them, in `crates/adapters/http/src/settings/`, as the BAR-96 spec §3.13
-and the BAR-97 spec §3.19 list them; `openapi.json` holds their bodies and answers. Each handler calls one use case, with
-the user of the accepted token. Every route is signed in: it names a permission of the kernel's
-catalog, `settings:read` to read and `settings:write` to write, and sits behind the bearer guard,
-which answers 401 `UNAUTHENTICATED` or `TOKEN_EXPIRED` unless the token is accepted, then 403
-`PERMISSION_DENIED` unless the token's role grants the permission. No route here needs a plan
-feature.
+The HTTP adapter serves them, in `crates/adapters/http/src/settings/`, as the BAR-96 spec §3.13 and
+the BAR-97 spec §3.19 list them; `openapi.json` holds their bodies and answers. Each handler calls
+one use case, with the user of the accepted token. Every route is signed in: it names a permission
+of the kernel's catalog, `settings:read` to read and `settings:write` to write, and sits behind the
+bearer guard, which answers 401 `UNAUTHENTICATED` or `TOKEN_EXPIRED` unless the token is accepted,
+then 403 `PERMISSION_DENIED` unless the token's role grants the permission, then 429 `RATE_LIMITED`
+past what a person may ask of the node (ADR-0062). No route here needs a plan feature.
 
 | Route | Access | Use case | Error codes |
 | --- | --- | --- | --- |
-| `GET /api/v1/onboarding` | `settings:read` | `GetOnboarding` | `PERMISSION_DENIED`, `SETTINGS_UNAVAILABLE`, `TOKEN_EXPIRED`, `UNAUTHENTICATED` |
-| `PUT /api/v1/onboarding/name` | `settings:write` | `SaveName` | `PERMISSION_DENIED`, `SETTINGS_UNAVAILABLE`, `TOKEN_EXPIRED`, `UNAUTHENTICATED`, `VALIDATION_FAILED` |
-| `PUT /api/v1/onboarding/preferences` | `settings:write` | `SaveStep` | `ONBOARDING_NAME_REQUIRED`, `PERMISSION_DENIED`, `SETTINGS_UNAVAILABLE`, `TOKEN_EXPIRED`, `UNAUTHENTICATED`, `VALIDATION_FAILED` |
-| `PUT /api/v1/onboarding/institutions` | `settings:write` | `SaveStep` | `ONBOARDING_NAME_REQUIRED`, `PERMISSION_DENIED`, `SETTINGS_UNAVAILABLE`, `TOKEN_EXPIRED`, `UNAUTHENTICATED`, `VALIDATION_FAILED` |
-| `PUT /api/v1/onboarding/income` | `settings:write` | `SaveStep` | `ONBOARDING_NAME_REQUIRED`, `PERMISSION_DENIED`, `SETTINGS_UNAVAILABLE`, `TOKEN_EXPIRED`, `UNAUTHENTICATED`, `VALIDATION_FAILED` |
-| `PUT /api/v1/onboarding/fixed-expenses` | `settings:write` | `SaveStep` | `ONBOARDING_NAME_REQUIRED`, `PERMISSION_DENIED`, `SETTINGS_UNAVAILABLE`, `TOKEN_EXPIRED`, `UNAUTHENTICATED`, `VALIDATION_FAILED` |
-| `PUT /api/v1/onboarding/budget-plan` | `settings:write` | `SaveStep` | `ONBOARDING_NAME_REQUIRED`, `PERMISSION_DENIED`, `SETTINGS_UNAVAILABLE`, `TOKEN_EXPIRED`, `UNAUTHENTICATED`, `VALIDATION_FAILED` |
-| `PUT /api/v1/onboarding/goals` | `settings:write` | `SaveStep` | `ONBOARDING_NAME_REQUIRED`, `PERMISSION_DENIED`, `SETTINGS_UNAVAILABLE`, `TOKEN_EXPIRED`, `UNAUTHENTICATED`, `VALIDATION_FAILED` |
-| `POST /api/v1/onboarding/complete` | `settings:write` | `CompleteOnboarding` | `ONBOARDING_NAME_REQUIRED`, `PERMISSION_DENIED`, `SETTINGS_UNAVAILABLE`, `TOKEN_EXPIRED`, `UNAUTHENTICATED` |
-| `GET /api/v1/settings` | `settings:read` | `GetSettings` | `PERMISSION_DENIED`, `SETTINGS_UNAVAILABLE`, `TOKEN_EXPIRED`, `UNAUTHENTICATED` |
-| `PUT /api/v1/settings/display-currency` | `settings:write` | `SetDisplayCurrency` | `PERMISSION_DENIED`, `SETTINGS_UNAVAILABLE`, `TOKEN_EXPIRED`, `UNAUTHENTICATED`, `VALIDATION_FAILED` |
-| `PUT /api/v1/settings/language` | `settings:write` | `SetLanguage` | `PERMISSION_DENIED`, `SETTINGS_UNAVAILABLE`, `TOKEN_EXPIRED`, `UNAUTHENTICATED`, `VALIDATION_FAILED` |
-| `PUT /api/v1/settings/home-period` | `settings:write` | `SetHomePeriod` | `PERMISSION_DENIED`, `SETTINGS_UNAVAILABLE`, `TOKEN_EXPIRED`, `UNAUTHENTICATED`, `VALIDATION_FAILED` |
-| `PUT /api/v1/settings/time-zone` | `settings:write` | `SetTimeZone` | `PERMISSION_DENIED`, `SETTINGS_UNAVAILABLE`, `TOKEN_EXPIRED`, `UNAUTHENTICATED`, `VALIDATION_FAILED` |
-| `PUT /api/v1/settings/notifications` | `settings:write` | `SetNotification` | `PERMISSION_DENIED`, `SETTINGS_UNAVAILABLE`, `TOKEN_EXPIRED`, `UNAUTHENTICATED`, `VALIDATION_FAILED` |
-| `POST /api/v1/settings/tours-seen` | `settings:write` | `MarkTourSeen` | `PERMISSION_DENIED`, `SETTINGS_UNAVAILABLE`, `TOKEN_EXPIRED`, `UNAUTHENTICATED`, `VALIDATION_FAILED` |
-| `PUT /api/v1/settings/push-token` | `settings:write` | `KeepPushToken` | `PERMISSION_DENIED`, `SETTINGS_UNAVAILABLE`, `TOKEN_EXPIRED`, `UNAUTHENTICATED`, `VALIDATION_FAILED` |
-| `DELETE /api/v1/settings/push-token` | `settings:write` | `ForgetPushToken` | `PERMISSION_DENIED`, `SETTINGS_UNAVAILABLE`, `TOKEN_EXPIRED`, `UNAUTHENTICATED` |
-| `GET /api/v1/options` | `settings:read` | `ListOptions` | `PERMISSION_DENIED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED` |
+| `GET /api/v1/onboarding` | `settings:read` | `GetOnboarding` | `PERMISSION_DENIED`, `RATE_LIMITED`, `SETTINGS_UNAVAILABLE`, `TOKEN_EXPIRED`, `UNAUTHENTICATED` |
+| `PUT /api/v1/onboarding/name` | `settings:write` | `SaveName` | `PERMISSION_DENIED`, `RATE_LIMITED`, `SETTINGS_UNAVAILABLE`, `TOKEN_EXPIRED`, `UNAUTHENTICATED`, `VALIDATION_FAILED` |
+| `PUT /api/v1/onboarding/preferences` | `settings:write` | `SaveStep` | `ONBOARDING_NAME_REQUIRED`, `PERMISSION_DENIED`, `RATE_LIMITED`, `SETTINGS_UNAVAILABLE`, `TOKEN_EXPIRED`, `UNAUTHENTICATED`, `VALIDATION_FAILED` |
+| `PUT /api/v1/onboarding/institutions` | `settings:write` | `SaveStep` | `ONBOARDING_NAME_REQUIRED`, `PERMISSION_DENIED`, `RATE_LIMITED`, `SETTINGS_UNAVAILABLE`, `TOKEN_EXPIRED`, `UNAUTHENTICATED`, `VALIDATION_FAILED` |
+| `PUT /api/v1/onboarding/income` | `settings:write` | `SaveStep` | `ONBOARDING_NAME_REQUIRED`, `PERMISSION_DENIED`, `RATE_LIMITED`, `SETTINGS_UNAVAILABLE`, `TOKEN_EXPIRED`, `UNAUTHENTICATED`, `VALIDATION_FAILED` |
+| `PUT /api/v1/onboarding/fixed-expenses` | `settings:write` | `SaveStep` | `ONBOARDING_NAME_REQUIRED`, `PERMISSION_DENIED`, `RATE_LIMITED`, `SETTINGS_UNAVAILABLE`, `TOKEN_EXPIRED`, `UNAUTHENTICATED`, `VALIDATION_FAILED` |
+| `PUT /api/v1/onboarding/budget-plan` | `settings:write` | `SaveStep` | `ONBOARDING_NAME_REQUIRED`, `PERMISSION_DENIED`, `RATE_LIMITED`, `SETTINGS_UNAVAILABLE`, `TOKEN_EXPIRED`, `UNAUTHENTICATED`, `VALIDATION_FAILED` |
+| `PUT /api/v1/onboarding/goals` | `settings:write` | `SaveStep` | `ONBOARDING_NAME_REQUIRED`, `PERMISSION_DENIED`, `RATE_LIMITED`, `SETTINGS_UNAVAILABLE`, `TOKEN_EXPIRED`, `UNAUTHENTICATED`, `VALIDATION_FAILED` |
+| `POST /api/v1/onboarding/complete` | `settings:write` | `CompleteOnboarding` | `ONBOARDING_NAME_REQUIRED`, `PERMISSION_DENIED`, `RATE_LIMITED`, `SETTINGS_UNAVAILABLE`, `TOKEN_EXPIRED`, `UNAUTHENTICATED` |
+| `GET /api/v1/settings` | `settings:read` | `GetSettings` | `PERMISSION_DENIED`, `RATE_LIMITED`, `SETTINGS_UNAVAILABLE`, `TOKEN_EXPIRED`, `UNAUTHENTICATED` |
+| `PUT /api/v1/settings/display-currency` | `settings:write` | `SetDisplayCurrency` | `PERMISSION_DENIED`, `RATE_LIMITED`, `SETTINGS_UNAVAILABLE`, `TOKEN_EXPIRED`, `UNAUTHENTICATED`, `VALIDATION_FAILED` |
+| `PUT /api/v1/settings/language` | `settings:write` | `SetLanguage` | `PERMISSION_DENIED`, `RATE_LIMITED`, `SETTINGS_UNAVAILABLE`, `TOKEN_EXPIRED`, `UNAUTHENTICATED`, `VALIDATION_FAILED` |
+| `PUT /api/v1/settings/home-period` | `settings:write` | `SetHomePeriod` | `PERMISSION_DENIED`, `RATE_LIMITED`, `SETTINGS_UNAVAILABLE`, `TOKEN_EXPIRED`, `UNAUTHENTICATED`, `VALIDATION_FAILED` |
+| `PUT /api/v1/settings/time-zone` | `settings:write` | `SetTimeZone` | `PERMISSION_DENIED`, `RATE_LIMITED`, `SETTINGS_UNAVAILABLE`, `TOKEN_EXPIRED`, `UNAUTHENTICATED`, `VALIDATION_FAILED` |
+| `PUT /api/v1/settings/notifications` | `settings:write` | `SetNotification` | `PERMISSION_DENIED`, `RATE_LIMITED`, `SETTINGS_UNAVAILABLE`, `TOKEN_EXPIRED`, `UNAUTHENTICATED`, `VALIDATION_FAILED` |
+| `POST /api/v1/settings/tours-seen` | `settings:write` | `MarkTourSeen` | `PERMISSION_DENIED`, `RATE_LIMITED`, `SETTINGS_UNAVAILABLE`, `TOKEN_EXPIRED`, `UNAUTHENTICATED`, `VALIDATION_FAILED` |
+| `PUT /api/v1/settings/push-token` | `settings:write` | `KeepPushToken` | `PERMISSION_DENIED`, `RATE_LIMITED`, `SETTINGS_UNAVAILABLE`, `TOKEN_EXPIRED`, `UNAUTHENTICATED`, `VALIDATION_FAILED` |
+| `DELETE /api/v1/settings/push-token` | `settings:write` | `ForgetPushToken` | `PERMISSION_DENIED`, `RATE_LIMITED`, `SETTINGS_UNAVAILABLE`, `TOKEN_EXPIRED`, `UNAUTHENTICATED` |
+| `GET /api/v1/options` | `settings:read` | `ListOptions` | `PERMISSION_DENIED`, `RATE_LIMITED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED` |
 
 The two push token routes take the session from the accepted token too, and answer `data: null`:
 the answer never quotes the token.

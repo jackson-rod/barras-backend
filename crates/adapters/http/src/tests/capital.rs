@@ -738,10 +738,11 @@ fn every_route_lists_its_codes_and_documents_their_statuses() {
             json!([
                 "CAPITAL_UNAVAILABLE",
                 "PERMISSION_DENIED",
+                "RATE_LIMITED",
                 "TOKEN_EXPIRED",
                 "UNAUTHENTICATED"
             ]),
-            json!(["200", "401", "403", "503"]),
+            json!(["200", "401", "403", "429", "503"]),
         ),
         (
             "/api/v1/accounts",
@@ -750,13 +751,14 @@ fn every_route_lists_its_codes_and_documents_their_statuses() {
                 "ACCOUNT_LIMIT_REACHED",
                 "CAPITAL_UNAVAILABLE",
                 "PERMISSION_DENIED",
+                "RATE_LIMITED",
                 "RECORD_DELETED",
                 "RECORD_ID_TAKEN",
                 "TOKEN_EXPIRED",
                 "UNAUTHENTICATED",
                 "VALIDATION_FAILED"
             ]),
-            json!(["200", "201", "401", "403", "409", "422", "503"]),
+            json!(["200", "201", "401", "403", "409", "422", "429", "503"]),
         ),
         (
             "/api/v1/accounts/{id}",
@@ -768,11 +770,12 @@ fn every_route_lists_its_codes_and_documents_their_statuses() {
                 "CAPITAL_UNAVAILABLE",
                 "INSTITUTION_NOT_ALLOWED",
                 "PERMISSION_DENIED",
+                "RATE_LIMITED",
                 "TOKEN_EXPIRED",
                 "UNAUTHENTICATED",
                 "VALIDATION_FAILED"
             ]),
-            json!(["200", "401", "403", "404", "409", "422", "503"]),
+            json!(["200", "401", "403", "404", "409", "422", "429", "503"]),
         ),
         (
             "/api/v1/accounts/{id}/archive",
@@ -782,10 +785,11 @@ fn every_route_lists_its_codes_and_documents_their_statuses() {
                 "ACCOUNT_NOT_FOUND",
                 "CAPITAL_UNAVAILABLE",
                 "PERMISSION_DENIED",
+                "RATE_LIMITED",
                 "TOKEN_EXPIRED",
                 "UNAUTHENTICATED"
             ]),
-            json!(["200", "401", "403", "404", "409", "503"]),
+            json!(["200", "401", "403", "404", "409", "429", "503"]),
         ),
         (
             "/api/v1/investments",
@@ -793,10 +797,11 @@ fn every_route_lists_its_codes_and_documents_their_statuses() {
             json!([
                 "CAPITAL_UNAVAILABLE",
                 "PERMISSION_DENIED",
+                "RATE_LIMITED",
                 "TOKEN_EXPIRED",
                 "UNAUTHENTICATED"
             ]),
-            json!(["200", "401", "403", "503"]),
+            json!(["200", "401", "403", "429", "503"]),
         ),
         (
             "/api/v1/investments",
@@ -806,13 +811,14 @@ fn every_route_lists_its_codes_and_documents_their_statuses() {
                 "INSTRUMENT_NOT_LINKABLE",
                 "INVESTMENT_LIMIT_REACHED",
                 "PERMISSION_DENIED",
+                "RATE_LIMITED",
                 "RECORD_DELETED",
                 "RECORD_ID_TAKEN",
                 "TOKEN_EXPIRED",
                 "UNAUTHENTICATED",
                 "VALIDATION_FAILED"
             ]),
-            json!(["200", "201", "401", "403", "409", "422", "503"]),
+            json!(["200", "201", "401", "403", "409", "422", "429", "503"]),
         ),
         (
             "/api/v1/investments/{id}",
@@ -822,11 +828,12 @@ fn every_route_lists_its_codes_and_documents_their_statuses() {
                 "INSTRUMENT_NOT_LINKABLE",
                 "INVESTMENT_NOT_FOUND",
                 "PERMISSION_DENIED",
+                "RATE_LIMITED",
                 "TOKEN_EXPIRED",
                 "UNAUTHENTICATED",
                 "VALIDATION_FAILED"
             ]),
-            json!(["200", "401", "403", "404", "422", "503"]),
+            json!(["200", "401", "403", "404", "422", "429", "503"]),
         ),
         (
             "/api/v1/investments/{id}/archive",
@@ -836,10 +843,11 @@ fn every_route_lists_its_codes_and_documents_their_statuses() {
                 "INVESTMENT_NOT_EMPTY",
                 "INVESTMENT_NOT_FOUND",
                 "PERMISSION_DENIED",
+                "RATE_LIMITED",
                 "TOKEN_EXPIRED",
                 "UNAUTHENTICATED"
             ]),
-            json!(["200", "401", "403", "404", "409", "503"]),
+            json!(["200", "401", "403", "404", "409", "429", "503"]),
         ),
         (
             "/api/v1/investments/{id}/movements",
@@ -848,11 +856,12 @@ fn every_route_lists_its_codes_and_documents_their_statuses() {
                 "CAPITAL_UNAVAILABLE",
                 "INVESTMENT_NOT_FOUND",
                 "PERMISSION_DENIED",
+                "RATE_LIMITED",
                 "TOKEN_EXPIRED",
                 "UNAUTHENTICATED",
                 "VALIDATION_FAILED"
             ]),
-            json!(["200", "401", "403", "404", "422", "503"]),
+            json!(["200", "401", "403", "404", "422", "429", "503"]),
         ),
         (
             "/api/v1/investments/{id}/movements",
@@ -869,13 +878,16 @@ fn every_route_lists_its_codes_and_documents_their_statuses() {
                 "MOVEMENT_KIND_NOT_ALLOWED",
                 "MOVEMENT_LIMIT_REACHED",
                 "PERMISSION_DENIED",
+                "RATE_LIMITED",
                 "RECORD_DELETED",
                 "RECORD_ID_TAKEN",
                 "TOKEN_EXPIRED",
                 "UNAUTHENTICATED",
                 "VALIDATION_FAILED"
             ]),
-            json!(["200", "201", "401", "403", "404", "409", "422", "503"]),
+            json!([
+                "200", "201", "401", "403", "404", "409", "422", "429", "503"
+            ]),
         ),
         (
             "/api/v1/investments/{id}/movements/{movementId}",
@@ -888,10 +900,11 @@ fn every_route_lists_its_codes_and_documents_their_statuses() {
                 "INVESTMENT_NOT_FOUND",
                 "MOVEMENT_NOT_FOUND",
                 "PERMISSION_DENIED",
+                "RATE_LIMITED",
                 "TOKEN_EXPIRED",
                 "UNAUTHENTICATED"
             ]),
-            json!(["200", "401", "403", "404", "409", "503"]),
+            json!(["200", "401", "403", "404", "409", "429", "503"]),
         ),
         (
             "/api/v1/categories",
@@ -899,10 +912,11 @@ fn every_route_lists_its_codes_and_documents_their_statuses() {
             json!([
                 "CAPITAL_UNAVAILABLE",
                 "PERMISSION_DENIED",
+                "RATE_LIMITED",
                 "TOKEN_EXPIRED",
                 "UNAUTHENTICATED"
             ]),
-            json!(["200", "401", "403", "503"]),
+            json!(["200", "401", "403", "429", "503"]),
         ),
         (
             "/api/v1/categories",
@@ -912,11 +926,12 @@ fn every_route_lists_its_codes_and_documents_their_statuses() {
                 "CATEGORY_LIMIT_REACHED",
                 "CATEGORY_NAME_TAKEN",
                 "PERMISSION_DENIED",
+                "RATE_LIMITED",
                 "TOKEN_EXPIRED",
                 "UNAUTHENTICATED",
                 "VALIDATION_FAILED"
             ]),
-            json!(["201", "401", "403", "409", "422", "503"]),
+            json!(["201", "401", "403", "409", "422", "429", "503"]),
         ),
         (
             "/api/v1/categories/{id}",
@@ -926,11 +941,12 @@ fn every_route_lists_its_codes_and_documents_their_statuses() {
                 "CATEGORY_NAME_TAKEN",
                 "CATEGORY_NOT_FOUND",
                 "PERMISSION_DENIED",
+                "RATE_LIMITED",
                 "TOKEN_EXPIRED",
                 "UNAUTHENTICATED",
                 "VALIDATION_FAILED"
             ]),
-            json!(["200", "401", "403", "404", "409", "422", "503"]),
+            json!(["200", "401", "403", "404", "409", "422", "429", "503"]),
         ),
         (
             "/api/v1/categories/{id}/archive",
@@ -939,10 +955,11 @@ fn every_route_lists_its_codes_and_documents_their_statuses() {
                 "CAPITAL_UNAVAILABLE",
                 "CATEGORY_NOT_FOUND",
                 "PERMISSION_DENIED",
+                "RATE_LIMITED",
                 "TOKEN_EXPIRED",
                 "UNAUTHENTICATED"
             ]),
-            json!(["200", "401", "403", "404", "503"]),
+            json!(["200", "401", "403", "404", "429", "503"]),
         ),
         (
             "/api/v1/dashboard",
@@ -950,10 +967,11 @@ fn every_route_lists_its_codes_and_documents_their_statuses() {
             json!([
                 "CAPITAL_UNAVAILABLE",
                 "PERMISSION_DENIED",
+                "RATE_LIMITED",
                 "TOKEN_EXPIRED",
                 "UNAUTHENTICATED"
             ]),
-            json!(["200", "401", "403", "503"]),
+            json!(["200", "401", "403", "429", "503"]),
         ),
     ];
 

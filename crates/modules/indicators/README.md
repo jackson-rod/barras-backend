@@ -21,8 +21,9 @@ Barras calls none the best (ADR-0022).
 
 The HTTP adapter serves them, and `openapi.json` holds their answers. Each is signed in: it names
 `indicators:read` of the kernel's catalog, and sits behind the bearer guard, which answers 401
-`UNAUTHENTICATED` or `TOKEN_EXPIRED` unless the token is accepted, then 403 `PERMISSION_DENIED` unless
-the token's role grants the permission.
+`UNAUTHENTICATED` or `TOKEN_EXPIRED` unless the token is accepted, then 403 `PERMISSION_DENIED`
+unless the token's role grants the permission, then 429 `RATE_LIMITED` past what a person may ask of
+the node (ADR-0062).
 
 | Route | Access | Use case | Error codes besides the guard's |
 | --- | --- | --- | --- |

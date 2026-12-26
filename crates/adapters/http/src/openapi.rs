@@ -53,6 +53,10 @@ const REFUSED_TOKEN: &str = "The access token is missing, not valid or expired";
 /// document its own. It names neither the permission nor the plan: `error.code` does.
 const REFUSED_ACCESS: &str = "The user's role or plan does not allow this";
 
+/// The 429 the bearer guard answers, as a signed-in route documents it when it does not
+/// document its own.
+const TOO_MANY: &str = "The user sent too many requests; `Retry-After` says when to try again";
+
 /// Documents the bearer guard's 401 on `operation`, unless it documents a 401 of its own.
 pub(crate) fn document_refused_token(operation: &mut Operation) {
     document_guard_answer(operation, "401", REFUSED_TOKEN);
@@ -61,6 +65,11 @@ pub(crate) fn document_refused_token(operation: &mut Operation) {
 /// Documents the bearer guard's 403 on `operation`, unless it documents a 403 of its own.
 pub(crate) fn document_refused_access(operation: &mut Operation) {
     document_guard_answer(operation, "403", REFUSED_ACCESS);
+}
+
+/// Documents the bearer guard's 429 on `operation`, unless it documents a 429 of its own.
+pub(crate) fn document_too_many(operation: &mut Operation) {
+    document_guard_answer(operation, "429", TOO_MANY);
 }
 
 /// An error envelope at `status`, described by `description`, unless `operation` documents

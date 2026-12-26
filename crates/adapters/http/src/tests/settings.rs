@@ -1326,46 +1326,55 @@ fn every_route_lists_its_codes_and_documents_their_statuses() {
     let read = (
         json!([
             "PERMISSION_DENIED",
+            "RATE_LIMITED",
             "SETTINGS_UNAVAILABLE",
             "TOKEN_EXPIRED",
             "UNAUTHENTICATED"
         ]),
-        json!(["200", "401", "403", "503"]),
+        json!(["200", "401", "403", "429", "503"]),
     );
     let write = (
         json!([
             "PERMISSION_DENIED",
+            "RATE_LIMITED",
             "SETTINGS_UNAVAILABLE",
             "TOKEN_EXPIRED",
             "UNAUTHENTICATED",
             "VALIDATION_FAILED"
         ]),
-        json!(["200", "401", "403", "422", "503"]),
+        json!(["200", "401", "403", "422", "429", "503"]),
     );
     let step = (
         json!([
             "ONBOARDING_NAME_REQUIRED",
             "PERMISSION_DENIED",
+            "RATE_LIMITED",
             "SETTINGS_UNAVAILABLE",
             "TOKEN_EXPIRED",
             "UNAUTHENTICATED",
             "VALIDATION_FAILED"
         ]),
-        json!(["200", "401", "403", "409", "422", "503"]),
+        json!(["200", "401", "403", "409", "422", "429", "503"]),
     );
     let complete = (
         json!([
             "ONBOARDING_NAME_REQUIRED",
             "PERMISSION_DENIED",
+            "RATE_LIMITED",
             "SETTINGS_UNAVAILABLE",
             "TOKEN_EXPIRED",
             "UNAUTHENTICATED"
         ]),
-        json!(["200", "401", "403", "409", "503"]),
+        json!(["200", "401", "403", "409", "429", "503"]),
     );
     let options = (
-        json!(["PERMISSION_DENIED", "TOKEN_EXPIRED", "UNAUTHENTICATED"]),
-        json!(["200", "401", "403"]),
+        json!([
+            "PERMISSION_DENIED",
+            "RATE_LIMITED",
+            "TOKEN_EXPIRED",
+            "UNAUTHENTICATED"
+        ]),
+        json!(["200", "401", "403", "429"]),
     );
     let mut expected = vec![
         ("/api/v1/onboarding", HttpMethod::Get, read.clone()),

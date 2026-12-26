@@ -6,14 +6,15 @@ plan), and the instruments each one's title names.
 
 ## Routes
 
-The HTTP adapter serves it, and `openapi.json` holds its answer. It is signed in: it names `news:read`
-of the kernel's catalog, and sits behind the bearer guard, which answers 401 `UNAUTHENTICATED` or
-`TOKEN_EXPIRED` unless the token is accepted, then 403 `PERMISSION_DENIED` unless the token's role
-grants the permission.
+The HTTP adapter serves it, and `openapi.json` holds its answer. It is signed in: it names
+`news:read` of the kernel's catalog, and sits behind the bearer guard, which answers 401
+`UNAUTHENTICATED` or `TOKEN_EXPIRED` unless the token is accepted, then 403 `PERMISSION_DENIED`
+unless the token's role grants the permission, then 429 `RATE_LIMITED` past what a person may ask of
+the node (ADR-0062).
 
 | Route | Access | Use case | Error codes |
 | --- | --- | --- | --- |
-| `GET /api/v1/news` | `news:read` | `ListHeadlines` | `NEWS_UNAVAILABLE`, `PERMISSION_DENIED`, `PLAN_REQUIRED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED`, `VALIDATION_FAILED` |
+| `GET /api/v1/news` | `news:read` | `ListHeadlines` | `NEWS_UNAVAILABLE`, `PERMISSION_DENIED`, `PLAN_REQUIRED`, `RATE_LIMITED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED`, `VALIDATION_FAILED` |
 
 It takes `instrumentId`, the headlines of one instrument, and `cursor`, the `nextCursor` of the page
 before, each a canonical UUID, or a field of `VALIDATION_FAILED`. An id no instrument has answers an

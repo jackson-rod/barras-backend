@@ -13,9 +13,10 @@ use utoipa::openapi::{OpenApi, RefOr};
 use utoipa_axum::router::{OpenApiRouter, UtoipaMethodRouter};
 
 use crate::auth;
+use crate::error::ApiError;
 use crate::openapi::{
     X_ERROR_CODES, X_PERMISSION, X_PLAN_FEATURE, document_refused_access, document_refused_token,
-    error_envelope_schemas, operations, operations_mut, operations_of,
+    document_too_many, error_envelope_schemas, operations, operations_mut, operations_of,
 };
 
 /// What a route needs from the caller: nothing, or a permission and, optionally, a plan
@@ -61,8 +62,8 @@ impl Access {
     }
 
     /// The error codes the route can return: its own; with a permission, those of a refused
-    /// token and of a role that does not grant it; with a feature, that of a plan without it.
-    /// Sorted, each once.
+    /// token, of a role that does not grant it and of too many requests; with a feature, that of a
+    /// plan without it. Sorted, each once.
     fn error_codes(self, own: &[&'static str]) -> Vec<&'static str> {
         let mut codes = own.to_vec();
         if self.needs_token() {
@@ -70,6 +71,7 @@ impl Access {
                 AuthError::Invalid.code(),
                 AuthError::Expired.code(),
                 AccessError::PermissionDenied.code(),
+                ApiError::RATE_LIMITED,
             ]);
         }
         if self.feature.is_some() {
@@ -129,7 +131,7 @@ pub struct ApiRouter<S = ()> {
 type Schemas = BTreeMap<String, RefOr<Schema>>;
 
 /// `route` behind the bearer guard, which checks `access`, the value the document states, each
-/// of its operations documenting the guard's 401 and 403.
+/// of its operations documenting the guard's 401, 403 and 429.
 fn guarded<S: Clone + Send + Sync + 'static>(
     route: UtoipaMethodRouter<S>,
     access: Access,
@@ -139,6 +141,7 @@ fn guarded<S: Clone + Send + Sync + 'static>(
     for operation in paths.paths.values_mut().flat_map(operations_mut) {
         document_refused_token(operation);
         document_refused_access(operation);
+        document_too_many(operation);
     }
     let guard = from_fn_with_state(access, auth::guard);
     (schemas, paths, method_router.layer(guard))
@@ -165,9 +168,10 @@ impl<S: Clone + Send + Sync + 'static> ApiRouter<S> {
     /// A route whose access is not public sits behind the bearer guard, which answers before
     /// the handler runs, its body unread: 401 unless the request carries an accepted access
     /// token, then 403 unless the token's role grants the permission and its plan, at the same
-    /// time, includes the feature. Its codes then include `UNAUTHENTICATED`, `TOKEN_EXPIRED`
-    /// and `PERMISSION_DENIED`, and `PLAN_REQUIRED` with a feature; each of its operations that
-    /// does not document a 401 or a 403 gets the guard's.
+    /// time, includes the feature, then 429 past what a person may ask of the node.
+    /// Its codes then include `UNAUTHENTICATED`, `TOKEN_EXPIRED`, `PERMISSION_DENIED` and
+    /// `RATE_LIMITED`, and `PLAN_REQUIRED` with a feature; each of its operations that
+    /// does not document a 401, a 403 or a 429 gets the guard's.
     ///
     /// A route the document cannot describe is not added; a problem is recorded instead. That
     /// is a route that names other than exactly one path (utoipa-axum serves each handler of a
@@ -559,9 +563,7 @@ mod tests {
             json!({
                 "x-permission": "account:read",
                 "x-plan-feature": "none",
-                "x-error-codes": [
-                    "FIXTURE_GONE", "PERMISSION_DENIED", "TOKEN_EXPIRED", "UNAUTHENTICATED",
-                ],
+                "x-error-codes": ["FIXTURE_GONE", "PERMISSION_DENIED", "RATE_LIMITED", "TOKEN_EXPIRED", "UNAUTHENTICATED"],
             })
         );
     }
@@ -578,9 +580,7 @@ mod tests {
             json!({
                 "x-permission": "account:write",
                 "x-plan-feature": "FULL_HISTORY",
-                "x-error-codes": [
-                    "PERMISSION_DENIED", "PLAN_REQUIRED", "TOKEN_EXPIRED", "UNAUTHENTICATED",
-                ],
+                "x-error-codes": ["PERMISSION_DENIED", "PLAN_REQUIRED", "RATE_LIMITED", "TOKEN_EXPIRED", "UNAUTHENTICATED"],
             })
         );
     }
@@ -611,7 +611,7 @@ mod tests {
     }
 
     #[test]
-    fn a_guarded_route_documents_the_guards_401_and_403_unless_it_documents_its_own() {
+    fn a_guarded_route_documents_the_guards_401_403_and_429_unless_it_documents_its_own() {
         let router: ApiRouter = ApiRouter::new()
             .route(
                 routes!(read_fixture),
@@ -632,6 +632,7 @@ mod tests {
                 "401": "The access token is missing, not valid or expired",
                 "403": "The user's role or plan does not allow this",
                 "404": "No fixture",
+                "429": "The user sent too many requests; `Retry-After` says when to try again",
             })
         );
         assert_eq!(
@@ -639,6 +640,7 @@ mod tests {
             json!({
                 "401": "The access token is missing, not valid or expired",
                 "403": "Not yours",
+                "429": "The user sent too many requests; `Retry-After` says when to try again",
             })
         );
     }

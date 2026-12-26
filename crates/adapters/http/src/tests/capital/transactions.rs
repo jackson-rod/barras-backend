@@ -145,13 +145,13 @@ fn every_route_lists_its_own_codes_and_documents_their_statuses() {
     let (not_found, category) = ("ACCOUNT_NOT_FOUND", "CATEGORY_NOT_FOUND");
     let (range, date) = ("BALANCE_OUT_OF_RANGE", "TRANSACTION_DATE_NOT_VALID");
     let (transaction, field) = ("TRANSACTION_NOT_FOUND", "VALIDATION_FAILED");
-    let all = ["200", "401", "403", "404", "409", "422", "503"];
+    let all = ["200", "401", "403", "404", "409", "422", "429", "503"];
     for (path, method, mut own, statuses) in [
         (
             PATH,
             HttpMethod::Get,
             vec![not_found, category, field],
-            json!(["200", "401", "403", "404", "422", "503"]),
+            json!(["200", "401", "403", "404", "422", "429", "503"]),
         ),
         (
             PATH,
@@ -167,7 +167,9 @@ fn every_route_lists_its_own_codes_and_documents_their_statuses() {
                 "REPETITION_LIMIT_REACHED",
                 "TRANSACTION_LIMIT_REACHED",
             ],
-            json!(["200", "201", "401", "403", "404", "409", "422", "503"]),
+            json!([
+                "200", "201", "401", "403", "404", "409", "422", "429", "503"
+            ]),
         ),
         (
             &one,
@@ -179,12 +181,13 @@ fn every_route_lists_its_own_codes_and_documents_their_statuses() {
             &one,
             HttpMethod::Delete,
             vec![not_found, range, transaction],
-            json!(["200", "401", "403", "404", "409", "503"]),
+            json!(["200", "401", "403", "404", "409", "429", "503"]),
         ),
     ] {
         own.extend([
             "CAPITAL_UNAVAILABLE",
             "PERMISSION_DENIED",
+            "RATE_LIMITED",
             "TOKEN_EXPIRED",
             "UNAUTHENTICATED",
         ]);

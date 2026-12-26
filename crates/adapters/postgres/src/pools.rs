@@ -9,7 +9,9 @@ use crate::unavailable::ACQUIRE_TIMEOUT;
 use crate::{DatabaseUnavailable, DatabaseUrl};
 
 /// How long Postgres lets a statement on a serving pool run before it cancels it: the request
-/// timeout, so that no statement outlives its request for long (spec §6.1, §6.4).
+/// timeout, so that no statement outlives its request for long (spec §6.1, §6.4). The HTTP adapter
+/// keeps the turn of a dropped request for as long, `ABANDONED` in `person_limits.rs`: change both
+/// together.
 const STATEMENT_TIMEOUT: &str = "5s";
 
 /// When an idle connection closes, and when every connection does. sqlx's defaults, written out
