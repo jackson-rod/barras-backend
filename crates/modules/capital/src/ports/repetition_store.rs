@@ -11,7 +11,8 @@ use crate::domain::transaction::TransactionId;
 
 /// People's repetitions. The store reads each person's time zone itself, `TimeZone::DEFAULT` until
 /// they have one, since the database alone knows the zones: from it come the day it is there, the
-/// time their clock says and the first instant of a day, and the domain decides on those.
+/// time their clock says and the start of a day, and the domain decides on those. Where
+/// midnight happens twice, it is the one Postgres gives, the later, as for the start of a month.
 ///
 /// Each write is one step (ADR-0039) at `at`, the time of the use case's clock, and changes nothing
 /// when anything refuses it. It holds the person first, then locks the repetition's row, then the
@@ -52,7 +53,7 @@ pub trait RepetitionStore: Send + Sync {
 
     /// Records one month of a repetition, the next, as the transaction `transaction`, and moves
     /// `next_on` to `Repetition::following`, in one step. The transaction is
-    /// `Repetition::occurrence` at the first instant of `next_on` in the person's zone, says it was
+    /// `Repetition::occurrence` at the start of `next_on` in the person's zone, says it was
     /// repeated, and takes no claim. Its category may have been archived since.
     ///
     /// The locked row is judged again. One no longer due, as when another run recorded it, or its

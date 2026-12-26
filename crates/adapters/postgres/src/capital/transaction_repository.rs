@@ -6,9 +6,9 @@
 //! Each write is one transaction of the database. It holds the person first, as the purge does; then,
 //! to record or to delete, the claim of the transaction's id (`claims`); then locks the row of the
 //! transaction it changes, then the accounts by id, then the category, decides with the domain's
-//! `ledger::decide` on what it then holds, and writes both. The accounts to lock are read from the locked row, never before:
-//! another edit may have moved the transaction while this one waited. A record that starts a
-//! repetition (`repetition_repository`) does so last.
+//! `ledger::decide` on what it then holds, and writes both. The accounts
+//! to lock are read from the locked row, never before: another edit may have moved the transaction
+//! while this one waited. A record that starts a repetition (`repetition_repository`) does so last.
 
 use async_trait::async_trait;
 use barras_capital::domain::account::{Account, AccountId};

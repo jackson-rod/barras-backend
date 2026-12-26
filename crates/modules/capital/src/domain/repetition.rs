@@ -19,8 +19,10 @@ define_id!(
     RepetitionId
 );
 
-/// How long after its day begins a repetition records: by then the snapshot of the day before is
-/// written, so the money never counts in a day it is not of.
+/// How long after its day begins a repetition records. In Bogotá and the zones west of it the
+/// snapshot of the day before is written by then, so the money never counts in a day it is not of.
+/// East of it, a day begins while Bogotá's, which the snapshots go by, is still the one before: the
+/// money and that day's snapshot fall on the same one, and no figure is wrong either.
 const RECORDS_AFTER: Duration = Duration::HOUR;
 
 /// The day of each month a repetition records on, from 1 to 31, as the person chose it: a month
@@ -150,8 +152,9 @@ impl Repetition {
         self.state == RepetitionState::Active && from <= local
     }
 
-    /// The transaction of its next day, dated at `day_start`, the first instant of that day in the
-    /// person's zone, however late it is recorded.
+    /// The transaction of its next day, dated at `day_start`, the start of that day in
+    /// the person's zone, however late it is recorded: where midnight happens twice, the one
+    /// Postgres gives, the later, as for the start of a month.
     pub fn occurrence(&self, day_start: OffsetDateTime) -> TransactionDetails {
         TransactionDetails {
             account: self.details.account,

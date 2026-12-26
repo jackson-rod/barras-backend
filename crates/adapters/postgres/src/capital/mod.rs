@@ -2,8 +2,9 @@
 //! with each one's movements, in `barras.investments` and `barras.investment_movements`, the
 //! categories they made, in `barras.categories`, their income and expenses, in
 //! `barras.transactions`, what was read and waits for them to confirm it, in
-//! `barras.transaction_drafts`, what repeats every month, in `barras.repetitions`, the money they move between their accounts, in `barras.transfers`,
-//! and everyone's capital at the end of each day, in `barras.capital_snapshots`, behind the ports the
+//! `barras.transaction_drafts`, what repeats every month, in `barras.repetitions`, the money they
+//! move between their accounts, in `barras.transfers`, and everyone's capital at the end of each
+//! day, in `barras.capital_snapshots`, behind the ports the
 //! module declares for them. It takes the primary pool: a person lists what they have right after
 //! changing it, and a replica's lag would show the old figures; and the locks that hold a person
 //! to a limit must be taken where the inserts land (BAR-23 plan S4). Home, which puts all of

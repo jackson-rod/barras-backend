@@ -37,8 +37,9 @@ pub(crate) struct Repetition {
     #[schema(minimum = 1, maximum = 31)]
     day: u8,
     /// The day it records next, in the person's time zone, such as `2027-01-31`; one that has gone
-    /// by is about to be recorded, on that date. `null` while `state` is `account_archived`, since
-    /// it records nothing.
+    /// by is recorded soon, on that date, but stays so while the person is at the limit of
+    /// transactions or the account cannot hold the result. `null` while `state` is
+    /// `account_archived`, since it records nothing.
     #[schema(format = Date)]
     next_on: Option<String>,
     /// `active`, or `account_archived` when its account was archived: it then records nothing until

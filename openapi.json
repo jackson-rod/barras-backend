@@ -4565,7 +4565,7 @@
             "type": "string"
           },
           "nextOn": {
-            "description": "The day it records next, in the person's time zone, such as `2027-01-31`; one that has gone\nby is about to be recorded, on that date. `null` while `state` is `account_archived`, since\nit records nothing.",
+            "description": "The day it records next, in the person's time zone, such as `2027-01-31`; one that has gone\nby is recorded soon, on that date, but stays so while the person is at the limit of\ntransactions or the account cannot hold the result. `null` while `state` is\n`account_archived`, since it records nothing.",
             "format": "date",
             "type": [
               "string",
@@ -7584,7 +7584,7 @@
                 "type": "string"
               },
               "nextOn": {
-                "description": "The day it records next, in the person's time zone, such as `2027-01-31`; one that has gone\nby is about to be recorded, on that date. `null` while `state` is `account_archived`, since\nit records nothing.",
+                "description": "The day it records next, in the person's time zone, such as `2027-01-31`; one that has gone\nby is recorded soon, on that date, but stays so while the person is at the limit of\ntransactions or the account cannot hold the result. `null` while `state` is\n`account_archived`, since it records nothing.",
                 "format": "date",
                 "type": [
                   "string",

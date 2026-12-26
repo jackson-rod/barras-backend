@@ -20,5 +20,5 @@ Date: 2026-12-26
 
 - The balance may move with the person away. The app shows which transactions repeated, and each may be edited or deleted.
 - A person whose rent changed sees the old amount until they correct it.
-- An intruder in `barras-ingest` could add false transactions and move balances, which they could not before.
+- An intruder in `barras-ingest` could add false transactions, which they could not before. Balances they could move already. The role also reads the amount and the note of each repetition, since it must record them.
 - A repetition records with the app closed and no signal, since the server does it.
