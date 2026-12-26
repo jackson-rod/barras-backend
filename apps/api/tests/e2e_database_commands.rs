@@ -254,7 +254,7 @@ async fn reset_rebuilds_the_database_with_only_the_migrations_and_the_seeds() {
          barras.indicator_series,barras.ingest_runs,barras.instrument_aliases,\
          barras.instruments,barras.investment_movements,barras.investments,barras.market_bars,\
          barras.notification_preferences,barras.passkeys,barras.permissions,barras.quotes_latest,\
-         barras.record_claims,barras.refresh_tokens,barras.retained_consents,\
+         barras.record_claims,barras.refresh_tokens,barras.repetitions,barras.retained_consents,\
          barras.role_permissions,barras.roles,\
          barras.sessions,barras.transaction_drafts,barras.transactions,barras.transfers,barras.trend_history,barras.trends,\
          barras.user_consents,\
