@@ -5,7 +5,8 @@
 //! people made, their transfers, the movements of their investments, their budgets and their goals
 //! with the contributions to them, which no job needs, and still reads the sessions; it records what
 //! repeats every month, and of the transactions and the claims reads only what counts a person's, and
-//! changes and deletes none (BAR-115 plan R10); a purge as
+//! changes and deletes none; it moves a repetition's next day and an account's balance on, and
+//! neither makes nor deletes one of either (BAR-115 plan R10); a purge as
 //! `barras_ingest` deletes a person whole, since Postgres runs a cascade with the rights of the
 //! table's owner; the snapshots' `record`, whose `FOR KEY SHARE` asks for
 //! `UPDATE` on `barras.users`, still writes; and neither `barras_api` nor `barras_ingest` writes
@@ -248,6 +249,16 @@ impl Staged {
                  VALUES (uuidv7(), '{ANA}', sha256('ana'::bytea), now() - interval '40 days', \
                          now() - interval '1 day', now() - interval '2 days')"
         ));
+    }
+
+    /// The columns of `table` that `barras_ingest` may update, in order of name.
+    fn changed_by_ingest(&self, table: &str) -> String {
+        self.container.psql(&format!(
+            "SELECT string_agg(attname, ',' ORDER BY attname::text COLLATE \"C\") \
+             FROM pg_attribute \
+             WHERE attrelid = 'barras.{table}'::regclass AND attnum > 0 AND NOT attisdropped \
+               AND has_column_privilege('barras_ingest', attrelid, attnum, 'UPDATE')"
+        ))
     }
 
     /// How many rows `table` holds, as the superuser counts them.
@@ -511,10 +522,26 @@ async fn barras_ingest_records_what_repeats_and_neither_reads_nor_changes_a_tran
         "INSERT INTO barras.record_claims DEFAULT VALUES",
         "UPDATE barras.record_claims SET deleted_at = NULL",
         "DELETE FROM barras.record_claims",
+        "INSERT INTO barras.repetitions DEFAULT VALUES",
+        "UPDATE barras.repetitions SET amount = 1",
+        "UPDATE barras.repetitions SET account_id = account_id",
+        "DELETE FROM barras.repetitions",
+        "INSERT INTO barras.accounts DEFAULT VALUES",
+        "UPDATE barras.accounts SET user_id = user_id",
+        "UPDATE barras.accounts SET archived_at = now()",
+        "DELETE FROM barras.accounts",
     ] {
         let written = running(&mut ingest, write).await;
         assert_eq!(written.as_deref(), Some(REFUSED), "{write}");
     }
+    assert_eq!(
+        staged.changed_by_ingest("repetitions"),
+        "next_on,updated_at"
+    );
+    assert_eq!(
+        staged.changed_by_ingest("accounts"),
+        "balance,institution,name,opening_balance,updated_at"
+    );
 
     let job = RecordRepetitions {
         repetitions: Arc::new(CapitalRepetitionRepository::new(
@@ -536,13 +563,16 @@ async fn barras_ingest_records_what_repeats_and_neither_reads_nor_changes_a_tran
     assert_eq!(staged.count("accounts WHERE balance = 700"), "1");
 }
 
-// The state a deploy finds before the migrations of BAR-115: the table without its column.
+// The state a deploy finds before the migrations of BAR-115, and before the one that brought the
+// opening balance: the tables without their columns, and no repetitions.
 #[tokio::test]
 async fn before_the_migration_the_roles_run_and_give_nothing_on_the_transactions() {
     let staged = Staged::start().await;
-    staged
-        .container
-        .psql("ALTER TABLE barras.transactions DROP COLUMN repeated");
+    staged.container.psql(
+        "ALTER TABLE barras.transactions DROP COLUMN repeated; \
+         DROP TABLE barras.repetitions; \
+         ALTER TABLE barras.accounts DROP COLUMN opening_balance",
+    );
 
     staged.roles();
 
@@ -554,4 +584,6 @@ async fn before_the_migration_the_roles_run_and_give_nothing_on_the_transactions
         let read = running(&mut ingest, read).await;
         assert_eq!(read.as_deref(), Some(REFUSED));
     }
+    // The snapshots read them at every stage.
+    assert_eq!(reading(&mut ingest, "accounts").await, None);
 }

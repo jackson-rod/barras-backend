@@ -18,7 +18,9 @@
 --                  of barras.transaction_drafts only what tells which drafts have waited too long,
 --                  to erase them; and of barras.transactions and barras.record_claims only what
 --                  counts a person's, to add the transactions they asked to repeat, of which it
---                  changes, deletes and reads none
+--                  changes, deletes and reads none; it reads barras.repetitions and barras.accounts,
+--                  makes and deletes none of either, and changes only a repetition's next day and
+--                  what a balance's move writes of an account
 
 \set ON_ERROR_STOP on
 -- An error names no statement, and so no password.
@@ -74,39 +76,65 @@ REVOKE ALL ON SCHEMA public FROM PUBLIC;
 -- No job of barras-ingest reads the refresh tokens' digests, the passkeys, the favourites, the
 -- categories people made, their transfers, their investments' movements, their budgets or their goals
 -- with the contributions to them, nor what their transactions and the claims of their records' ids
--- say, so its role loses what the default privileges gave it on them, and the next statement gives
--- back the little that one job needs of the last two (BAR-97 spec §3.11; BAR-32 spec §3.21; BAR-43 spec §3.15; BAR-114 plan;
+-- say, nor makes or deletes what a person asked to repeat, so its role loses what the default
+-- privileges gave it on them, and the next statement gives back the little that one job needs of the
+-- last three (BAR-97 spec §3.11; BAR-32 spec §3.21; BAR-43 spec §3.15; BAR-114 plan;
 -- BAR-116 plan; BAR-50 spec §3.10).
--- Its deletion of a person still reaches the eleven, since Postgres runs a cascade with the rights of
+-- Its deletion of a person still reaches the twelve, since Postgres runs a cascade with the rights of
 -- the table's owner. The tables come with the migrations, which the first run of this script precedes: it runs again after them
 -- (infra/staging/deploy.sh), and a run before them revokes nothing.
 SELECT format('REVOKE ALL ON TABLE barras.%I FROM barras_ingest', name)
 FROM unnest(ARRAY[
     'refresh_tokens', 'passkeys', 'favorites', 'categories', 'transactions', 'transfers',
-    'investment_movements', 'budgets', 'goals', 'goal_contributions', 'record_claims'
+    'investment_movements', 'budgets', 'goals', 'goal_contributions', 'record_claims',
+    'repetitions'
 ]) AS name
 WHERE to_regclass(format('barras.%I', name)) IS NOT NULL
 \gexec
 
 -- The job that records what people asked to repeat every month (BAR-115 plan R10; ADR-0059) counts a
 -- person's transactions and the claims of those they deleted, which bound how many they may have, and
--- adds a transaction. It never reads an amount or a note, nor changes or deletes one: its role gets
--- back those columns alone, in the transaction that took them, so that a run while the job works takes
--- nothing from it. The repetitions, the accounts and the settings it has by the default privileges.
+-- adds a transaction. It never reads the amount or the note of one, nor changes or deletes one. It
+-- reads a repetition whole, since it records its amount and its note, and moves its next day on, but
+-- makes, deletes and changes nothing else of one. Its role gets back those columns alone, in the transaction that took them, so that a run while the job works takes
+-- nothing from it. The accounts have a statement of their own, below; the settings it has by the
+-- default privileges.
 -- `transactions` was there before the column `repeated`, which one of the migrations of BAR-115
--- brings, so it is the column that is asked for: as above, a run before it gives nothing.
+-- brings, after the one that makes `repetitions`, so it is the column that is asked for: as above, a
+-- run before it gives nothing.
 SELECT rights
 FROM unnest(ARRAY[
     'GRANT SELECT (id, user_id) ON TABLE barras.transactions TO barras_ingest',
     'GRANT INSERT (id, user_id, account_id, kind, amount, category_code, category_id, occurred_at, '
         'note, repeated, created_at, updated_at) ON TABLE barras.transactions TO barras_ingest',
-    'GRANT SELECT (user_id, deleted_at) ON TABLE barras.record_claims TO barras_ingest'
+    'GRANT SELECT (user_id, deleted_at) ON TABLE barras.record_claims TO barras_ingest',
+    'GRANT SELECT, UPDATE (next_on, updated_at) ON TABLE barras.repetitions TO barras_ingest'
 ]) AS rights
 WHERE EXISTS (
     SELECT FROM pg_attribute
     WHERE attrelid = to_regclass('barras.transactions') AND attname = 'repeated'
       AND NOT attisdropped
 )
+\gexec
+
+-- The snapshots read the accounts, and the job above locks one and writes its balance with the
+-- statement that `barras-api` writes an account with, `store_account`: those columns, and no other,
+-- are its to change (BAR-115 plan R10). It makes none and deletes none, since a deletion there would
+-- take the account's transactions with it; the purge's cascade runs with the owner's rights, as
+-- above. It keeps its SELECT, and all in one transaction, so that a run while a job works takes
+-- nothing from it. A run before the migration that brings `opening_balance` changes nothing.
+SELECT rights
+FROM unnest(ARRAY[
+    'REVOKE INSERT, UPDATE, DELETE ON TABLE barras.accounts FROM barras_ingest',
+    'GRANT UPDATE (name, institution, balance, opening_balance, updated_at) '
+        'ON TABLE barras.accounts TO barras_ingest'
+]) WITH ORDINALITY AS step (rights, position)
+WHERE EXISTS (
+    SELECT FROM pg_attribute
+    WHERE attrelid = to_regclass('barras.accounts') AND attname = 'opening_balance'
+      AND NOT attisdropped
+)
+ORDER BY position
 \gexec
 
 -- The job that erases the drafts no one confirmed asks which are old and empties them (BAR-49 plan
