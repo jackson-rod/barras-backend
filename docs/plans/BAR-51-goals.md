@@ -39,6 +39,7 @@ A person saves toward a goal, sees how far they are and where that money is, and
 
 - The spec names a port for the rates and one each for the zone and the display currency. R6 and R7 give them other shapes, so that one conversion serves both modules and settings is read once.
 - The 10,000 contributions may be passed by a few sent at once (R9).
+- The money of a goal is in at most 20 places, accounts and investments together: `GOAL_PLACE_LIMIT_REACHED`, 409, on a contribution, a move and the deletion of a contribution. The spec has no such limit, and without it one person's list could weigh megabytes.
 - Of a move's two ids, one that belongs to a deleted record answers `RECORD_DELETED`, as it does alone. Any other mix is `RECORD_ID_TAKEN`.
 - `goal_contributions` has a partial unique index on `(move_id, kind)`, which the spec does not list: it holds a move to one half of each kind, and finds the other half of the one deleted.
 - A credit card is refused for a take-back too, with `GOAL_PLACE_NOT_ALLOWED`. No goal can have money in one, so the code says why.

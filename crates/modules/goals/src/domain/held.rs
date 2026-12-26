@@ -54,7 +54,7 @@ pub struct SavedGoal {
 impl SavedGoal {
     /// What was added less what was taken back, in the goal's currency.
     pub fn saved(&self) -> Figure {
-        // At most 10,000 places under 10^18 each, which a `Decimal` adds exactly.
+        // At most 20 places under 10^18 each, which a `Decimal` adds exactly.
         Figure::of_amount(self.held.iter().map(|held| held.amount.amount()).sum())
     }
 }

@@ -59,6 +59,8 @@ pub enum GoalsError {
     /// The goal would have more than an amount holds.
     #[error("the goal would have more money than an amount holds")]
     MoneyOutOfRange,
+    #[error("the goal's money is in as many places as it may be")]
+    PlaceLimitReached,
     /// What the money is in the place's currency is missing, or is written when the place's
     /// currency is the goal's.
     #[error("the converted amount is written between two currencies, and only then")]
@@ -96,6 +98,7 @@ impl GoalsError {
     pub const PLACE_NOT_ALLOWED: &'static str = "GOAL_PLACE_NOT_ALLOWED";
     pub const MONEY_NOT_THERE: &'static str = "GOAL_MONEY_NOT_THERE";
     pub const MONEY_OUT_OF_RANGE: &'static str = "GOAL_MONEY_OUT_OF_RANGE";
+    pub const PLACE_LIMIT_REACHED: &'static str = "GOAL_PLACE_LIMIT_REACHED";
     /// Capital's, as are the three of an id, so that the app reads one code for one rule.
     pub const CONVERTED_AMOUNT_NOT_VALID: &'static str = "CONVERTED_AMOUNT_NOT_VALID";
     pub const RECORD_ID_NOT_VALID: &'static str = "VALIDATION_FAILED";
@@ -119,6 +122,7 @@ impl AppError for GoalsError {
             Self::PlaceNotAllowed => Self::PLACE_NOT_ALLOWED,
             Self::MoneyNotThere => Self::MONEY_NOT_THERE,
             Self::MoneyOutOfRange => Self::MONEY_OUT_OF_RANGE,
+            Self::PlaceLimitReached => Self::PLACE_LIMIT_REACHED,
             Self::ConvertedAmountNotValid => Self::CONVERTED_AMOUNT_NOT_VALID,
             Self::RecordIdNotValid | Self::MoveIdNotValid(_) => Self::RECORD_ID_NOT_VALID,
             Self::RecordIdTaken => Self::RECORD_ID_TAKEN,
@@ -144,6 +148,7 @@ impl AppError for GoalsError {
             | Self::ContributionLimitReached
             | Self::MoneyNotThere
             | Self::MoneyOutOfRange
+            | Self::PlaceLimitReached
             | Self::RecordIdTaken
             | Self::RecordDeleted => ErrorKind::Conflict,
             Self::Unavailable(_) => ErrorKind::Unavailable,
@@ -218,6 +223,11 @@ mod tests {
             (
                 GoalsError::MoneyOutOfRange,
                 "GOAL_MONEY_OUT_OF_RANGE",
+                Conflict,
+            ),
+            (
+                GoalsError::PlaceLimitReached,
+                "GOAL_PLACE_LIMIT_REACHED",
                 Conflict,
             ),
             (

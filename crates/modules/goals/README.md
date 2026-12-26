@@ -81,7 +81,8 @@ The composition root bridges the last three, in `goal_places.rs`, `goal_conversi
 - `Summary`: the active goals together. A currency without a rate stays out of the sums and is listed;
   every one is when the currency shown has none.
 - `limits`: 50 active goals and 1,000 in all, `GOAL_LIMIT_REACHED`; 10,000 contributions, and the
-  kernel's limit of deleted records, `CONTRIBUTION_LIMIT_REACHED`.
+  kernel's limit of deleted records, `CONTRIBUTION_LIMIT_REACHED`; the money of a goal in 20 places,
+  `GOAL_PLACE_LIMIT_REACHED`.
 - `content`: what each record was sent with, by which a repeat is told, every text pinned by a test.
 - `GoalsError`: each failure, with its code.
 

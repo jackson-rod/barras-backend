@@ -11937,7 +11937,7 @@
                 }
               }
             },
-            "description": "`GOAL_CLOSED`: the goal is closed, for good; `GOAL_ACHIEVED`: an achieved goal takes no `add`; `GOAL_MONEY_NOT_THERE`: the goal has less in the place than it takes; `GOAL_MONEY_OUT_OF_RANGE`: the goal would have more than an amount can say; `CONTRIBUTION_LIMIT_REACHED`: the person keeps 10,000 contributions, or deleted 100,000 records, of any kind, in the last 91 days; `RECORD_ID_TAKEN`: the `id` is of another record; `RECORD_DELETED`: the person deleted the contribution of that `id`"
+            "description": "`GOAL_CLOSED`: the goal is closed, for good; `GOAL_ACHIEVED`: an achieved goal takes no `add`; `GOAL_MONEY_NOT_THERE`: the goal has less in the place than it takes; `GOAL_MONEY_OUT_OF_RANGE`: the goal would have more than an amount can say; `GOAL_PLACE_LIMIT_REACHED`: its money would be in more than 20 places; `CONTRIBUTION_LIMIT_REACHED`: the person keeps 10,000 contributions, or deleted 100,000 records, of any kind, in the last 91 days; `RECORD_ID_TAKEN`: the `id` is of another record; `RECORD_DELETED`: the person deleted the contribution of that `id`"
           },
           "422": {
             "content": {
@@ -11974,6 +11974,7 @@
           "GOAL_MONEY_NOT_THERE",
           "GOAL_MONEY_OUT_OF_RANGE",
           "GOAL_NOT_FOUND",
+          "GOAL_PLACE_LIMIT_REACHED",
           "GOAL_PLACE_NOT_ALLOWED",
           "GOAL_PLACE_NOT_FOUND",
           "PERMISSION_DENIED",
@@ -12062,7 +12063,7 @@
                 }
               }
             },
-            "description": "`GOAL_CLOSED`: the goal is closed, for good; `GOAL_MONEY_NOT_THERE`: the goal would be left with less than nothing in the place; `GOAL_MONEY_OUT_OF_RANGE`: the goal would have more than an amount can say; `GOAL_LIMIT_REACHED`: the goal would be active again, past the 50 a person may have"
+            "description": "`GOAL_CLOSED`: the goal is closed, for good; `GOAL_MONEY_NOT_THERE`: the goal would be left with less than nothing in the place; `GOAL_MONEY_OUT_OF_RANGE`: the goal would have more than an amount can say; `GOAL_PLACE_LIMIT_REACHED`: its money would be in more than 20 places; `GOAL_LIMIT_REACHED`: the goal would be active again, past the 50 a person may have"
           },
           "503": {
             "content": {
@@ -12087,6 +12088,7 @@
           "GOAL_MONEY_NOT_THERE",
           "GOAL_MONEY_OUT_OF_RANGE",
           "GOAL_NOT_FOUND",
+          "GOAL_PLACE_LIMIT_REACHED",
           "PERMISSION_DENIED",
           "TOKEN_EXPIRED",
           "UNAUTHENTICATED"
@@ -12180,7 +12182,7 @@
                 }
               }
             },
-            "description": "`GOAL_CLOSED`: the goal is closed, for good; `GOAL_MONEY_NOT_THERE`: the goal has less in the place than it takes; `GOAL_MONEY_OUT_OF_RANGE`: the goal would have more than an amount can say; `CONTRIBUTION_LIMIT_REACHED`: the person keeps 10,000 contributions, or deleted 100,000 records, of any kind, in the last 91 days, and a move is two; `RECORD_ID_TAKEN`: the `takeBackId` or the `addId` is of another record; `RECORD_DELETED`: the person deleted the contribution of that `takeBackId` or the `addId`"
+            "description": "`GOAL_CLOSED`: the goal is closed, for good; `GOAL_MONEY_NOT_THERE`: the goal has less in the place than it takes; `GOAL_MONEY_OUT_OF_RANGE`: the goal would have more than an amount can say; `GOAL_PLACE_LIMIT_REACHED`: its money would be in more than 20 places; `CONTRIBUTION_LIMIT_REACHED`: the person keeps 10,000 contributions, or deleted 100,000 records, of any kind, in the last 91 days, and a move is two; `RECORD_ID_TAKEN`: the `takeBackId` or the `addId` is of another record; `RECORD_DELETED`: the person deleted the contribution of that `takeBackId` or the `addId`"
           },
           "422": {
             "content": {
@@ -12216,6 +12218,7 @@
           "GOAL_MONEY_NOT_THERE",
           "GOAL_MONEY_OUT_OF_RANGE",
           "GOAL_NOT_FOUND",
+          "GOAL_PLACE_LIMIT_REACHED",
           "GOAL_PLACE_NOT_ALLOWED",
           "GOAL_PLACE_NOT_FOUND",
           "PERMISSION_DENIED",

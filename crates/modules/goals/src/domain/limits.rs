@@ -14,6 +14,9 @@ pub const GOAL_TOTAL_LIMIT: usize = 1_000;
 /// The most contributions a person keeps, since what a goal has is added up on every read.
 pub const CONTRIBUTION_LIMIT: usize = 10_000;
 
+/// The most places one goal's money is in, since every answer about the goal lists them all.
+pub const PLACE_LIMIT: usize = 20;
+
 /// How many goals a person has.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct GoalCounts {
@@ -45,6 +48,15 @@ pub fn may_open(goals: GoalCounts) -> Result<(), GoalsError> {
         return Err(GoalsError::GoalLimitReached);
     }
     may_be_active(goals.active)
+}
+
+/// Whether the money of a goal that was in `before` places may be in `after`.
+pub fn may_be_in(before: usize, after: usize) -> Result<(), GoalsError> {
+    if after <= PLACE_LIMIT.max(before) {
+        Ok(())
+    } else {
+        Err(GoalsError::PlaceLimitReached)
+    }
 }
 
 /// Whether a person may keep `more` contributions.

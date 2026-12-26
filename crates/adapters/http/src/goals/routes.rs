@@ -124,6 +124,7 @@ fn contribution_routes() -> ApiRouter<Shared> {
                 E::PLACE_NOT_ALLOWED,
                 E::MONEY_NOT_THERE,
                 E::MONEY_OUT_OF_RANGE,
+                E::PLACE_LIMIT_REACHED,
                 E::CONVERTED_AMOUNT_NOT_VALID,
                 E::CONTRIBUTION_DATE_NOT_VALID,
                 E::CONTRIBUTION_LIMIT_REACHED,
@@ -143,6 +144,7 @@ fn contribution_routes() -> ApiRouter<Shared> {
                 E::PLACE_NOT_ALLOWED,
                 E::MONEY_NOT_THERE,
                 E::MONEY_OUT_OF_RANGE,
+                E::PLACE_LIMIT_REACHED,
                 E::CONVERTED_AMOUNT_NOT_VALID,
                 E::CONTRIBUTION_DATE_NOT_VALID,
                 E::CONTRIBUTION_LIMIT_REACHED,
@@ -160,6 +162,7 @@ fn contribution_routes() -> ApiRouter<Shared> {
                 E::CONTRIBUTION_NOT_FOUND,
                 E::MONEY_NOT_THERE,
                 E::MONEY_OUT_OF_RANGE,
+                E::PLACE_LIMIT_REACHED,
                 E::GOAL_LIMIT_REACHED,
                 E::UNAVAILABLE,
             ],
@@ -529,7 +532,9 @@ async fn list_contributions(
             description = "`GOAL_CLOSED`: the goal is closed, for good; `GOAL_ACHIEVED`: an \
                            achieved goal takes no `add`; `GOAL_MONEY_NOT_THERE`: the goal has \
                            less in the place than it takes; `GOAL_MONEY_OUT_OF_RANGE`: the goal \
-                           would have more than an amount can say; `CONTRIBUTION_LIMIT_REACHED`: \
+                           would have more than an amount can say; \
+                           `GOAL_PLACE_LIMIT_REACHED`: its money would be in more than 20 places; \
+                           `CONTRIBUTION_LIMIT_REACHED`: \
                            the person keeps 10,000 contributions, or deleted 100,000 records, of \
                            any kind, in the last 91 days; `RECORD_ID_TAKEN`: the `id` is of \
                            another record; `RECORD_DELETED`: the person deleted the contribution \
@@ -600,7 +605,9 @@ async fn record_contribution(
             description = "`GOAL_CLOSED`: the goal is closed, for good; `GOAL_MONEY_NOT_THERE`: \
                            the goal has less in the place than it takes; \
                            `GOAL_MONEY_OUT_OF_RANGE`: the goal would have more than an amount \
-                           can say; `CONTRIBUTION_LIMIT_REACHED`: the person keeps 10,000 \
+                           can say; \
+                           `GOAL_PLACE_LIMIT_REACHED`: its money would be in more than 20 places; \
+                           `CONTRIBUTION_LIMIT_REACHED`: the person keeps 10,000 \
                            contributions, or deleted 100,000 records, of any kind, in the last \
                            91 days, and a move is two; `RECORD_ID_TAKEN`: the `takeBackId` or \
                            the `addId` is of another record; `RECORD_DELETED`: the person \
@@ -670,7 +677,9 @@ async fn move_money(
             description = "`GOAL_CLOSED`: the goal is closed, for good; `GOAL_MONEY_NOT_THERE`: \
                            the goal would be left with less than nothing in the place; \
                            `GOAL_MONEY_OUT_OF_RANGE`: the goal would have more than an amount \
-                           can say; `GOAL_LIMIT_REACHED`: the goal would be active again, past \
+                           can say; \
+                           `GOAL_PLACE_LIMIT_REACHED`: its money would be in more than 20 places; \
+                           `GOAL_LIMIT_REACHED`: the goal would be active again, past \
                            the 50 a person may have",
             body = ErrorEnvelope,
         ),

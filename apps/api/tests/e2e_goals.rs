@@ -565,11 +565,11 @@ async fn compressed(app: &App, token: &str, path: &str) -> usize {
 }
 
 #[tokio::test]
-async fn fifty_goals_in_ten_places_each_and_a_page_of_contributions_stay_within_the_budget() {
+async fn fifty_goals_in_twenty_places_each_and_a_page_of_contributions_stay_within_the_budget() {
     let app = in_january().await;
     let ana = app.sign_in(ANA).await;
     let mut places = Vec::new();
-    for _ in 0..10 {
+    for _ in 0..20 {
         places.push(account(&app, &ana, "cash", "COP", "1000000").await);
     }
     let mut path = String::new();
@@ -579,13 +579,13 @@ async fn fifty_goals_in_ten_places_each_and_a_page_of_contributions_stay_within_
         let made = app.post(&ana, "/goals", at_random(&app, new)).await;
         path = format!("/goals/{}/contributions", id_of(&made));
         for (nth, place) in places.iter().enumerate() {
-            let amount = format!("{}.{:02}", 1000 + number * 37 + nth * 101, nth * 7);
+            let amount = format!("{}.{:02}", 1000 + number * 37 + nth * 101, nth * 5);
             let add = at_random(&app, contribution("add", &amount, place));
             app.post(&ana, &path, add).await;
         }
     }
     // The page of the last goal is filled to its 50.
-    for nth in 0..45 {
+    for nth in 0..35 {
         let place = &places[nth % places.len()];
         let amount = format!("{}.13", 200 + nth * 17);
         let add = at_random(&app, contribution("add", &amount, place));
@@ -593,7 +593,7 @@ async fn fifty_goals_in_ten_places_each_and_a_page_of_contributions_stay_within_
     }
     let listed = app.get(&ana, "/goals").await;
     assert_eq!(listed["items"].as_array().unwrap().len(), 50);
-    assert_eq!(listed["items"][49]["heldIn"].as_array().unwrap().len(), 10);
+    assert_eq!(listed["items"][49]["heldIn"].as_array().unwrap().len(), 20);
     assert_eq!(listed["nextCursor"], Value::Null);
     let page = app.get(&ana, &path).await;
     assert_eq!(page["items"].as_array().unwrap().len(), 50);

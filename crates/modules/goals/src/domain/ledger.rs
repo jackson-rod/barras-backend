@@ -349,6 +349,7 @@ fn post(
     mut held: Vec<Held>,
     postings: impl Iterator<Item = Posting>,
 ) -> Result<Vec<Held>, GoalsError> {
+    let places = held.len();
     for posting in postings {
         let index = held.iter().position(|held| held.place == posting.place);
         let there = index.map(|index| held.swap_remove(index));
@@ -363,6 +364,7 @@ fn post(
         )?;
         held.extend(after);
     }
+    limits::may_be_in(places, held.len())?;
     // What is saved is an amount too, though no one place passes it.
     let saved: Decimal = held.iter().map(|held| held.amount.amount()).sum();
     if !saved.is_zero() {

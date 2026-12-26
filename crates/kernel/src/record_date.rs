@@ -144,4 +144,16 @@ mod tests {
             assert_refused(end.with_time(Time::MIDNIGHT).assume_utc());
         }
     }
+
+    #[test]
+    fn the_tables_hold_from_1900_in_bogota_to_the_end_of_9999_in_utc() {
+        assert!(is_storable(time::macros::datetime!(1900-01-01 00:00 -5)));
+        assert!(!is_storable(
+            time::macros::datetime!(1899-12-31 23:59:59 -5)
+        ));
+        assert!(is_storable(
+            time::macros::datetime!(9999-12-31 22:59:59.999999 -1)
+        ));
+        assert!(!is_storable(time::macros::datetime!(9999-12-31 23:00 -1)));
+    }
 }

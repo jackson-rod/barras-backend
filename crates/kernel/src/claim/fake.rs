@@ -134,4 +134,15 @@ mod tests {
         assert_eq!(claims.deleted(user, now), 1);
         assert_eq!(claims.deleted(user, now + Duration::days(92)), 0);
     }
+
+    #[test]
+    fn a_deleted_record_guards_its_id_to_the_last_instant() {
+        let claims = FakeClaims::default();
+        let user = UserId::generate();
+        let now = OffsetDateTime::UNIX_EPOCH + time::Duration::days(10_000);
+        claims.delete_more(user, 2, spent_before(now));
+        assert_eq!(claims.deleted(user, now), 2);
+        assert_eq!(claims.deleted(user, now + time::Duration::SECOND), 0);
+        assert_eq!(claims.deleted(UserId::generate(), now), 0);
+    }
 }

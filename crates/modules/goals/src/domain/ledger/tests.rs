@@ -483,6 +483,52 @@ fn undoing_a_take_back_leaves_an_achieved_goal_achieved_though_it_is_short() {
 }
 
 #[test]
+fn a_goal_left_at_its_target_keeps_the_day_it_was_achieved() {
+    let mut book = Book::of("100");
+    let bank = account(Currency::COP);
+    let first = book.add(bank, "20", None).unwrap();
+    book.add(bank, "100", None).unwrap();
+    let achieved = book.saved.goal.achieved;
+    assert!(achieved.is_some());
+    book.delete(first).unwrap();
+    assert_eq!(book.saved.goal.achieved, achieved);
+
+    let mut book = Book::of("100");
+    book.add(bank, "120", None).unwrap();
+    let achieved = book.saved.goal.achieved;
+    let raised = change("120", None);
+    let edit = Write::Edit {
+        change: &raised,
+        today: TODAY,
+        active_goals: 0,
+    };
+    book.write(edit).unwrap();
+    assert_eq!(book.saved.goal.achieved, achieved);
+}
+
+#[test]
+fn the_money_of_a_goal_is_in_at_most_20_places() {
+    let mut book = Book::of("1000");
+    let places: Vec<At> = (0..20).map(|_| account(Currency::COP)).collect();
+    for place in &places {
+        book.add(*place, "2", None).unwrap();
+    }
+    let another = investment(Currency::COP);
+    let full = Err("GOAL_PLACE_LIMIT_REACHED");
+    assert_eq!(book.add(another, "1", None).map(drop), full);
+    let part = moving(places[0], another, "1", [None, None]);
+    assert_eq!(book.relocate(&part).map(drop), full);
+    // One it is in already takes more, and all of it moves to another.
+    book.add(places[0], "1", None).unwrap();
+    let whole = moving(places[0], another, "3", [None, None]);
+    book.relocate(&whole).unwrap();
+    let taken = book.take(another, "3", None).unwrap();
+    book.add(account(Currency::COP), "1", None).unwrap();
+    assert_eq!(book.delete(taken).map(drop), full);
+    assert_eq!(book.saved.held.len(), 20);
+}
+
+#[test]
 fn a_goal_becomes_active_again_only_while_the_person_has_under_50() {
     let mut book = Book::of("100");
     let id = book.add(account(Currency::COP), "100", None).unwrap();
