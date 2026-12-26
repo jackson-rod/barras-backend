@@ -67,3 +67,5 @@ When something is not covered: if the decision for an area does not exist, stop 
 | [0057](0057-a-receipt-is-read-on-the-phone-and-by-our-own-rules.md) | A receipt is read on the phone, and by our own rules | Accepted |
 | [0058](0058-money-for-a-goal-is-set-aside-never-moved.md) | Money for a goal is set aside, never moved | Accepted |
 | [0059](0059-what-a-person-asked-to-repeat-records-itself.md) | What a person asked to repeat records itself | Accepted |
+| [0060](0060-pro-follows-the-account-whatever-sold-it.md) | Pro follows the account, whatever sold it | Proposed |
+| [0061](0061-the-chatbot-reads-a-persons-numbers-only-with-their-permission.md) | The chatbot reads a person's numbers only with their permission | Proposed |
