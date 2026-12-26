@@ -1237,6 +1237,55 @@
         ],
         "type": "object"
       },
+      "DraftConfirmation": {
+        "additionalProperties": false,
+        "description": "The income or the expense a draft became, whole, under the id the app gave it.",
+        "properties": {
+          "accountId": {
+            "description": "The account the money came into or went out of.",
+            "format": "uuid",
+            "type": "string"
+          },
+          "amount": {
+            "description": "How much, in the account's currency: above zero, as a decimal string with at most two\nplaces.",
+            "pattern": "^[0-9]{1,18}(\\.[0-9]{1,2})?$",
+            "type": "string"
+          },
+          "category": {
+            "$ref": "#/components/schemas/TransactionCategory"
+          },
+          "id": {
+            "description": "The transaction's id, a UUID version 7 the app makes once and sends on every try.",
+            "format": "uuid",
+            "type": "string"
+          },
+          "kind": {
+            "description": "`income` or `expense`.",
+            "type": "string"
+          },
+          "note": {
+            "description": "What the person writes about it, on one line: 1 to 200 characters once trimmed; `null` or\nleft out for none.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "occurredAt": {
+            "description": "When it happened, in RFC 3339 with its offset, from 1900 to now.",
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "accountId",
+          "kind",
+          "amount",
+          "category",
+          "occurredAt"
+        ],
+        "type": "object"
+      },
       "Drafts": {
         "description": "A page of the drafts that wait for the person, newest first.",
         "properties": {
@@ -3425,6 +3474,13 @@
             "description": "When it happened, in RFC 3339 with its offset, from 1900 to now.",
             "format": "date-time",
             "type": "string"
+          },
+          "repeatsMonthly": {
+            "description": "Whether it also starts a repetition, which records the same again on its day of each month\nfrom the next one on: the day of `occurredAt` in the person's time zone, or the last of a\nmonth that lacks it. `false`, `null` or left out for none.",
+            "type": [
+              "boolean",
+              "null"
+            ]
           }
         },
         "required": [
@@ -4467,6 +4523,133 @@
           "rawId",
           "type",
           "response"
+        ],
+        "type": "object"
+      },
+      "Repetition": {
+        "description": "An income or an expense that Barras records on its day of every month.",
+        "properties": {
+          "accountId": {
+            "description": "The account the money comes into or goes out of, which `GET /api/v1/accounts` no longer\nholds when `state` is `account_archived`.",
+            "format": "uuid",
+            "type": "string"
+          },
+          "amount": {
+            "description": "How much, above zero, as a decimal string with two places.",
+            "pattern": "^[0-9]{1,18}\\.[0-9]{2}$",
+            "type": "string"
+          },
+          "category": {
+            "$ref": "#/components/schemas/TransactionCategory",
+            "description": "Its category, which may be archived since: it goes on recording under it."
+          },
+          "currency": {
+            "description": "The currency of the amount, its account's.",
+            "pattern": "^[A-Z]{3}$",
+            "type": "string"
+          },
+          "day": {
+            "description": "The day of the month it records on, as the person chose it. A month that lacks it takes its\nlast one.",
+            "format": "int32",
+            "maximum": 31,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "id": {
+            "description": "The id by which the repetition is changed and stopped.",
+            "format": "uuid",
+            "type": "string"
+          },
+          "kind": {
+            "description": "`income` or `expense`. It never changes.",
+            "type": "string"
+          },
+          "nextOn": {
+            "description": "The day it records next, in the person's time zone, such as `2027-01-31`; one that has gone\nby is recorded soon, on that date, but stays so while the person is at the limit of\ntransactions or the account cannot hold the result. `null` while `state` is\n`account_archived`, since it records nothing.",
+            "format": "date",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "note": {
+            "description": "What the person wrote about it, which each transaction takes; `null` when nothing.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "state": {
+            "description": "`active`, or `account_archived` when its account was archived: it then records nothing until\nthe person gives it another account.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "accountId",
+          "kind",
+          "amount",
+          "currency",
+          "category",
+          "day",
+          "state"
+        ],
+        "type": "object"
+      },
+      "RepetitionUpdate": {
+        "additionalProperties": false,
+        "description": "What a repetition is to be, whole. Its kind is not here, since it never changes.",
+        "properties": {
+          "accountId": {
+            "description": "The account the money is to come into or go out of, one that is not archived.",
+            "format": "uuid",
+            "type": "string"
+          },
+          "amount": {
+            "description": "How much, in the account's currency: above zero, as a decimal string with at most two\nplaces.",
+            "pattern": "^[0-9]{1,18}(\\.[0-9]{1,2})?$",
+            "type": "string"
+          },
+          "category": {
+            "$ref": "#/components/schemas/TransactionCategory",
+            "description": "A category of the repetition's kind."
+          },
+          "day": {
+            "description": "The day of the month to record on. A month that lacks it takes its last one.",
+            "format": "int32",
+            "maximum": 31,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "note": {
+            "description": "What the person writes about it, on one line: 1 to 200 characters once trimmed; `null` or\nleft out for none.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "accountId",
+          "amount",
+          "category",
+          "day"
+        ],
+        "type": "object"
+      },
+      "Repetitions": {
+        "description": "Every repetition of the person, in the order they were started.",
+        "properties": {
+          "repetitions": {
+            "items": {
+              "$ref": "#/components/schemas/Repetition"
+            },
+            "maxItems": 50,
+            "type": "array"
+          }
+        },
+        "required": [
+          "repetitions"
         ],
         "type": "object"
       },
@@ -7354,6 +7537,138 @@
         ],
         "type": "object"
       },
+      "SuccessEnvelope_Repetition": {
+        "description": "The body of every successful response. `success` is always true and `code` is always the\nHTTP status of the response.",
+        "properties": {
+          "code": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "data": {
+            "description": "An income or an expense that Barras records on its day of every month.",
+            "properties": {
+              "accountId": {
+                "description": "The account the money comes into or goes out of, which `GET /api/v1/accounts` no longer\nholds when `state` is `account_archived`.",
+                "format": "uuid",
+                "type": "string"
+              },
+              "amount": {
+                "description": "How much, above zero, as a decimal string with two places.",
+                "pattern": "^[0-9]{1,18}\\.[0-9]{2}$",
+                "type": "string"
+              },
+              "category": {
+                "$ref": "#/components/schemas/TransactionCategory",
+                "description": "Its category, which may be archived since: it goes on recording under it."
+              },
+              "currency": {
+                "description": "The currency of the amount, its account's.",
+                "pattern": "^[A-Z]{3}$",
+                "type": "string"
+              },
+              "day": {
+                "description": "The day of the month it records on, as the person chose it. A month that lacks it takes its\nlast one.",
+                "format": "int32",
+                "maximum": 31,
+                "minimum": 1,
+                "type": "integer"
+              },
+              "id": {
+                "description": "The id by which the repetition is changed and stopped.",
+                "format": "uuid",
+                "type": "string"
+              },
+              "kind": {
+                "description": "`income` or `expense`. It never changes.",
+                "type": "string"
+              },
+              "nextOn": {
+                "description": "The day it records next, in the person's time zone, such as `2027-01-31`; one that has gone\nby is recorded soon, on that date, but stays so while the person is at the limit of\ntransactions or the account cannot hold the result. `null` while `state` is\n`account_archived`, since it records nothing.",
+                "format": "date",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "note": {
+                "description": "What the person wrote about it, which each transaction takes; `null` when nothing.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "state": {
+                "description": "`active`, or `account_archived` when its account was archived: it then records nothing until\nthe person gives it another account.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "accountId",
+              "kind",
+              "amount",
+              "currency",
+              "category",
+              "day",
+              "state"
+            ],
+            "type": "object"
+          },
+          "message": {
+            "type": "string"
+          },
+          "success": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "success",
+          "message",
+          "data",
+          "code"
+        ],
+        "type": "object"
+      },
+      "SuccessEnvelope_Repetitions": {
+        "description": "The body of every successful response. `success` is always true and `code` is always the\nHTTP status of the response.",
+        "properties": {
+          "code": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "data": {
+            "description": "Every repetition of the person, in the order they were started.",
+            "properties": {
+              "repetitions": {
+                "items": {
+                  "$ref": "#/components/schemas/Repetition"
+                },
+                "maxItems": 50,
+                "type": "array"
+              }
+            },
+            "required": [
+              "repetitions"
+            ],
+            "type": "object"
+          },
+          "message": {
+            "type": "string"
+          },
+          "success": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "success",
+          "message",
+          "data",
+          "code"
+        ],
+        "type": "object"
+      },
       "SuccessEnvelope_Sessions": {
         "description": "The body of every successful response. `success` is always true and `code` is always the\nHTTP status of the response.",
         "properties": {
@@ -7942,6 +8257,10 @@
             "description": "When it happened, in UTC, to the millisecond.",
             "format": "date-time",
             "type": "string"
+          },
+          "repeated": {
+            "description": "Whether a repetition recorded it, on its day, and not the person: `false` for the one that\nstarted the repetition too. It is changed and deleted as any other.",
+            "type": "boolean"
           }
         },
         "required": [
@@ -7951,7 +8270,8 @@
           "amount",
           "currency",
           "category",
-          "occurredAt"
+          "occurredAt",
+          "repeated"
         ],
         "type": "object"
       },
@@ -11054,7 +11374,7 @@
     },
     "/api/v1/drafts/{id}/confirm": {
       "post": {
-        "description": "The body is the whole transaction as the person left it, by the rules of `POST\n/api/v1/transactions`: nothing is taken from the draft. Sent again under its `id`, it is\nrecorded once: when no answer came, or a 503 did, send the same body again. Whatever is refused\nleaves the draft as it was.",
+        "description": "The body is the whole transaction as the person left it, by the rules of `POST\n/api/v1/transactions`: nothing is taken from the draft. Sent again under its `id`, it is\nrecorded once: when no answer came, or a 503 did, send the same body again. Whatever is refused\nleaves the draft as it was. It starts no repetition, so it takes no `repeatsMonthly`.",
         "operationId": "confirm_draft",
         "parameters": [
           {
@@ -11072,7 +11392,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/NewTransaction"
+                "$ref": "#/components/schemas/DraftConfirmation"
               }
             }
           },
@@ -15754,6 +16074,253 @@
         "x-plan-feature": "none"
       }
     },
+    "/api/v1/repetitions": {
+      "get": {
+        "description": "All of them, at most 50, those that an archived account stopped included. `POST\n/api/v1/transactions` with `repeatsMonthly` starts one.",
+        "operationId": "list_repetitions",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuccessEnvelope_Repetitions"
+                }
+              }
+            },
+            "description": "The repetitions"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The access token is missing, not valid or expired"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The user's role or plan does not allow this"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`CAPITAL_UNAVAILABLE`: try again later"
+          }
+        },
+        "summary": "What the person asked to repeat every month, in the order they were started.",
+        "tags": [
+          "capital"
+        ],
+        "x-error-codes": [
+          "CAPITAL_UNAVAILABLE",
+          "PERMISSION_DENIED",
+          "TOKEN_EXPIRED",
+          "UNAUTHENTICATED"
+        ],
+        "x-permission": "capital:read",
+        "x-plan-feature": "none"
+      }
+    },
+    "/api/v1/repetitions/{id}": {
+      "delete": {
+        "description": "To start again, record another transaction with `repeatsMonthly`.",
+        "operationId": "stop_repetition",
+        "parameters": [
+          {
+            "description": "The repetition's id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuccessEnvelope_NoData"
+                }
+              }
+            },
+            "description": "Stopped"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The access token is missing, not valid or expired"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The user's role or plan does not allow this"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`REPETITION_NOT_FOUND`: the person has no repetition of that id"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`CAPITAL_UNAVAILABLE`: try again later"
+          }
+        },
+        "summary": "Stops a repetition for good. The transactions it recorded stay.",
+        "tags": [
+          "capital"
+        ],
+        "x-error-codes": [
+          "CAPITAL_UNAVAILABLE",
+          "PERMISSION_DENIED",
+          "REPETITION_NOT_FOUND",
+          "TOKEN_EXPIRED",
+          "UNAUTHENTICATED"
+        ],
+        "x-permission": "capital:write",
+        "x-plan-feature": "none"
+      },
+      "put": {
+        "description": "Nothing it recorded changes, and a month recorded stays the only one of its month. A new `day`\ntakes effect in the month that comes next, or in the one after when that day has gone by there. An\nactive account in place of an archived one makes it record again, from today on. It keeps a\ncategory that was archived since, as long as the category does not change.",
+        "operationId": "change_repetition",
+        "parameters": [
+          {
+            "description": "The repetition's id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RepetitionUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuccessEnvelope_Repetition"
+                }
+              }
+            },
+            "description": "The repetition as changed, with the day it records next"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The access token is missing, not valid or expired"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The user's role or plan does not allow this"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`REPETITION_NOT_FOUND`: the person has no repetition of that id; `ACCOUNT_NOT_FOUND`: the person has no account of that id that is not archived; `CATEGORY_NOT_FOUND`: the code is of the other kind, or the person made no category of that id and of the repetition's kind that is not archived"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`VALIDATION_FAILED`: a field is missing or breaks its rule"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`CAPITAL_UNAVAILABLE`: try again later"
+          }
+        },
+        "summary": "Changes a repetition: every part of it but its kind.",
+        "tags": [
+          "capital"
+        ],
+        "x-error-codes": [
+          "ACCOUNT_NOT_FOUND",
+          "CAPITAL_UNAVAILABLE",
+          "CATEGORY_NOT_FOUND",
+          "PERMISSION_DENIED",
+          "REPETITION_NOT_FOUND",
+          "TOKEN_EXPIRED",
+          "UNAUTHENTICATED",
+          "VALIDATION_FAILED"
+        ],
+        "x-permission": "capital:write",
+        "x-plan-feature": "none"
+      }
+    },
     "/api/v1/settings": {
       "get": {
         "operationId": "get_settings",
@@ -16579,7 +17146,7 @@
         "x-plan-feature": "none"
       },
       "post": {
-        "description": "The balance changes whatever the date, and an expense may take it below zero. A transaction\nsent again under its `id` is recorded once: when no answer came, or a 503 did, send the same\nbody again. A person keeps at most 100,000 transactions.",
+        "description": "The balance changes whatever the date, and an expense may take it below zero. A transaction\nsent again under its `id` is recorded once: when no answer came, or a 503 did, send the same\nbody again. A person keeps at most 100,000 transactions.\n\nWith `repeatsMonthly` it also starts a repetition, of `GET /api/v1/repetitions`: both are made or\nneither is, and a body sent again starts no second one.",
         "operationId": "record_transaction",
         "requestBody": {
           "content": {
@@ -16650,7 +17217,7 @@
                 }
               }
             },
-            "description": "`BALANCE_OUT_OF_RANGE`: the account's balance would be larger than its figure can say; `TRANSACTION_LIMIT_REACHED`: the person keeps 100,000 transactions already, or deleted 100,000 records, of any kind, in the last 91 days; `RECORD_ID_TAKEN`: the `id` is of another record; `RECORD_DELETED`: the person deleted the transaction of that `id`"
+            "description": "`BALANCE_OUT_OF_RANGE`: the account's balance would be larger than its figure can say; `TRANSACTION_LIMIT_REACHED`: the person keeps 100,000 transactions already, or deleted 100,000 records, of any kind, in the last 91 days; `REPETITION_LIMIT_REACHED`: the person has 50 repetitions already, so nothing was recorded; `RECORD_ID_TAKEN`: the `id` is of another record; `RECORD_DELETED`: the person deleted the transaction of that `id`"
           },
           "422": {
             "content": {
@@ -16685,6 +17252,7 @@
           "PERMISSION_DENIED",
           "RECORD_DELETED",
           "RECORD_ID_TAKEN",
+          "REPETITION_LIMIT_REACHED",
           "TOKEN_EXPIRED",
           "TRANSACTION_DATE_NOT_VALID",
           "TRANSACTION_LIMIT_REACHED",
@@ -16789,7 +17357,7 @@
         "x-plan-feature": "none"
       },
       "put": {
-        "description": "The balance of each account it touches changes with it. A transaction keeps a category that was\narchived since, as long as neither the category nor the kind changes.",
+        "description": "It starts no repetition, nor changes the one that recorded it or that it started.\nThe balance of each account it touches changes with it. A transaction keeps a category that was\narchived since, as long as neither the category nor the kind changes.",
         "operationId": "edit_transaction",
         "parameters": [
           {

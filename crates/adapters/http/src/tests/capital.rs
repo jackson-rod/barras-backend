@@ -4,7 +4,7 @@
 //! status, each operation lists its codes, and a path's id is logged and counted under its
 //! template alone. The routes of investments and of their movements are in `investments` and
 //! `movements`, those of categories in `categories`, those of income and expenses in
-//! `transactions`, those of transfers in `transfers`, those of drafts in `drafts`, that of a month in `months`, and Home's is in `dashboard`, on the same fixture.
+//! `transactions`, those of transfers in `transfers`, those of what repeats in `repetitions`, those of drafts in `drafts`, that of a month in `months`, and Home's is in `dashboard`, on the same fixture.
 
 mod categories;
 mod dashboard;
@@ -14,6 +14,7 @@ mod months;
 mod movement_fields;
 mod movements;
 mod receipts;
+mod repetitions;
 mod transactions;
 mod transfers;
 
@@ -36,8 +37,8 @@ use utoipa::openapi::path::HttpMethod;
 use super::support::{assert_error, fixture_metrics, send_logged_json};
 use crate::testing::{TestClient, TestRequest, TestResponse};
 use crate::{
-    CapitalUseCases, DraftUseCases, HttpApp, Metrics, TransactionUseCases, TransferUseCases,
-    capital_routes, metadata_problems,
+    CapitalUseCases, DraftUseCases, HttpApp, Metrics, RepetitionUseCases, TransactionUseCases,
+    TransferUseCases, capital_routes, metadata_problems,
 };
 
 /// The token of the fixture's person.
@@ -192,6 +193,11 @@ fn use_cases(fakes: &Fakes) -> CapitalUseCases {
             record: fakes.record_transaction(),
             edit: fakes.edit_transaction(),
             delete: fakes.delete_transaction(),
+        },
+        repetitions: RepetitionUseCases {
+            list: fakes.list_repetitions(),
+            change: fakes.change_repetition(),
+            stop: fakes.stop_repetition(),
         },
         transfers: TransferUseCases {
             list: fakes.list_transfers(),
@@ -1020,5 +1026,5 @@ fn a_route_that_changes_nothing_needs_the_permission_to_read_and_any_other_to_wr
             operations += 1;
         }
     }
-    assert_eq!(operations, 29);
+    assert_eq!(operations, 32);
 }

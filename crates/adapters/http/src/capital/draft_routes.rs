@@ -2,8 +2,7 @@
 
 use axum::extract::State;
 use barras_capital::application::{
-    ConfirmDraft, ConfirmDraftInput, DiscardDraft, DiscardDraftInput, GetDraft, GetDraftInput,
-    ListDrafts, ReadReceipt,
+    ConfirmDraft, DiscardDraft, DiscardDraftInput, GetDraft, GetDraftInput, ListDrafts, ReadReceipt,
 };
 use barras_capital::domain::draft::DraftId;
 use barras_capital::domain::errors::CapitalError as E;
@@ -11,7 +10,7 @@ use barras_kernel::Permission;
 use utoipa_axum::routes;
 
 use super::Shared;
-use super::dto::{Draft, DraftPage, Drafts, NewReceipt, NewTransaction, TransactionRecorded};
+use super::dto::{Draft, DraftConfirmation, DraftPage, Drafts, NewReceipt, TransactionRecorded};
 use super::made;
 use crate::auth::SignedIn as Bearer;
 use crate::envelope::{ApiResult, ApiSuccess, ErrorEnvelope, NoData, SuccessEnvelope};
@@ -228,13 +227,13 @@ async fn get_draft(
 /// The body is the whole transaction as the person left it, by the rules of `POST
 /// /api/v1/transactions`: nothing is taken from the draft. Sent again under its `id`, it is
 /// recorded once: when no answer came, or a 503 did, send the same body again. Whatever is refused
-/// leaves the draft as it was.
+/// leaves the draft as it was. It starts no repetition, so it takes no `repeatsMonthly`.
 #[utoipa::path(
     post,
     path = "/drafts/{id}/confirm",
     tag = "capital",
     params(("id" = String, Path, format = "uuid", description = "The draft's id")),
-    request_body = NewTransaction,
+    request_body = DraftConfirmation,
     responses(
         (
             status = 200,
@@ -284,12 +283,9 @@ async fn confirm_draft(
     State(use_cases): State<Shared>,
     Bearer(principal): Bearer,
     PathIds([id]): PathIds<1>,
-    ValidatedJson(body): ValidatedJson<NewTransaction>,
+    ValidatedJson(body): ValidatedJson<DraftConfirmation>,
 ) -> ApiResult<TransactionRecorded> {
-    let input = ConfirmDraftInput {
-        draft: DraftId::from_uuid(id),
-        transaction: body.into_input(principal.user_id)?,
-    };
+    let input = body.into_input(principal.user_id, DraftId::from_uuid(id))?;
     let recorded = use_cases.drafts.confirm.execute(input).await;
     made::answer(recorded, "Transaction recorded")
 }

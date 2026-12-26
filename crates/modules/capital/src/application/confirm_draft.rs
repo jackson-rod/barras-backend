@@ -3,21 +3,25 @@
 
 use std::sync::Arc;
 
-use barras_kernel::Clock;
+use barras_kernel::{Clock, UserId};
 
-use crate::application::RecordTransactionInput;
 use crate::application::record_transaction::attempt;
 use crate::domain::claim::Made;
 use crate::domain::content;
 use crate::domain::draft::DraftId;
 use crate::domain::errors::CapitalError;
+use crate::domain::transaction::{TransactionDetails, TransactionId};
 use crate::ports::{DraftStore, TransactionRecorded};
 
-/// The draft to confirm, and the whole transaction it becomes: nothing is taken from what was read.
+/// The draft to confirm, and the whole transaction it becomes: nothing is taken from what was read,
+/// and it starts no repetition, which only recording by hand does (BAR-43 spec §3.17).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ConfirmDraftInput {
+    pub user: UserId,
     pub draft: DraftId,
-    pub transaction: RecordTransactionInput,
+    /// The transaction's id, which the app gave it, the same on every try.
+    pub id: TransactionId,
+    pub details: TransactionDetails,
 }
 
 /// Records the transaction once and closes the draft with it, however many times it is sent under
@@ -32,19 +36,23 @@ impl ConfirmDraft {
         &self,
         input: ConfirmDraftInput,
     ) -> Result<Made<TransactionRecorded>, CapitalError> {
-        let RecordTransactionInput { user, id, details } = input.transaction;
+        let ConfirmDraftInput {
+            user,
+            draft,
+            id,
+            details,
+        } = input;
         // Read once: the time the date is judged by is the time the account changes at.
         let now = self.clock.now();
         // Before the date is cut to the clock, which is another at the next try.
-        let sent = content::of_confirmation(input.draft, &details);
+        let sent = content::of_confirmation(draft, &details);
         let attempt = attempt(id, details, sent, now);
-        self.drafts.confirm(user, input.draft, attempt, now).await
+        self.drafts.confirm(user, draft, attempt, now).await
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use barras_kernel::UserId;
     use time::Duration;
 
     use super::*;
@@ -58,7 +66,6 @@ mod tests {
     use crate::domain::account::AccountId;
     use crate::domain::draft::Draft;
     use crate::domain::limits::DELETED_LIMIT;
-    use crate::domain::transaction::TransactionDetails;
     use crate::domain::transaction_kind::TransactionKind;
     use crate::testing::Fakes;
 

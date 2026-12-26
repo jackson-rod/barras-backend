@@ -27,15 +27,19 @@ mod new_investment;
 mod new_movement;
 mod new_receipt;
 mod new_transfer;
+mod repetition;
+mod repetition_update;
 mod transaction;
 mod transaction_details;
 mod transaction_page;
 mod transfer;
 mod transfer_page;
 
+use barras_capital::domain::account::AccountId;
 use barras_capital::domain::amount::Amount;
 use barras_capital::domain::balance::Balance;
 use barras_capital::domain::name::Name;
+use barras_capital::domain::note::Note;
 use barras_kernel::{Institution, InstrumentId, Money};
 
 pub(super) use account::{Account, Accounts};
@@ -57,8 +61,10 @@ pub(super) use new_investment::NewInvestment;
 pub(super) use new_movement::NewMovement;
 pub(super) use new_receipt::NewReceipt;
 pub(super) use new_transfer::NewTransfer;
+pub(super) use repetition::{Repetition, Repetitions};
+pub(super) use repetition_update::RepetitionUpdate;
 pub(super) use transaction::{TransactionRecorded, Transactions};
-pub(super) use transaction_details::{NewTransaction, TransactionDetails};
+pub(super) use transaction_details::{DraftConfirmation, NewTransaction, TransactionDetails};
 pub(super) use transaction_page::TransactionPage;
 pub(super) use transfer::{TransferDeleted, TransferRecorded, Transfers};
 pub(super) use transfer_page::TransferPage;
@@ -94,6 +100,18 @@ fn balance(refusals: &mut Refusals, amount: &str) -> Option<Balance> {
         .ok()
         .and_then(|amount| Balance::new(amount).ok());
     refusals.read("balance", balance.ok_or(()), IS_NOT_VALID)
+}
+
+/// The account the money moves in, in the canonical form of a UUID.
+fn account(refusals: &mut Refusals, key: &str, id: &str) -> Option<AccountId> {
+    refusals.read(key, AccountId::parse(id), IS_NOT_VALID)
+}
+
+/// What a person writes about it, or none when the field is `null` or left out.
+fn note(refusals: &mut Refusals, note: Option<String>) -> Option<Option<Note>> {
+    refusals.optional(note, |refusals, note| {
+        refusals.read("note", Note::parse(note), IS_NOT_VALID)
+    })
 }
 
 /// Money above zero, by the rule of `Amount`.

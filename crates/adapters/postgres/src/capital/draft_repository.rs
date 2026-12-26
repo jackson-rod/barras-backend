@@ -378,14 +378,15 @@ async fn drafts(
                   t.id AS "like_id?", t.account_id AS "like_account_id?",
                   t.kind AS "like_kind?", t.amount AS "like_amount?",
                   t.category_code AS "like_category_code?", t.category_id AS "like_category_id?",
-                  t.occurred_at AS "like_occurred_at?", t.note AS "like_note?"
+                  t.occurred_at AS "like_occurred_at?", t.note AS "like_note?",
+                  t.repeated AS "like_repeated?"
            FROM barras.transaction_drafts d
            LEFT JOIN LATERAL (
                SELECT s.id, s.account_id, s.kind, s.amount, s.category_code, s.category_id,
-                      s.occurred_at, s.note
+                      s.occurred_at, s.note, s.repeated
                FROM (
                    SELECT n.id, n.account_id, n.kind, n.amount, n.category_code, n.category_id,
-                          n.occurred_at, n.note
+                          n.occurred_at, n.note, n.repeated
                    FROM barras.transactions n
                    WHERE n.user_id = $1
                      AND n.occurred_at >= d.occurred_at - make_interval(hours => $6)
@@ -434,19 +435,26 @@ async fn drafts(
                 read.like_kind,
                 read.like_amount,
                 read.like_occurred_at,
+                read.like_repeated,
             ) {
-                (Some(id), Some(account_id), Some(kind), Some(amount), Some(occurred_at)) => {
-                    Some(TransactionRow {
-                        id,
-                        account_id,
-                        kind,
-                        amount,
-                        category_code: read.like_category_code,
-                        category_id: read.like_category_id,
-                        occurred_at,
-                        note: read.like_note,
-                    })
-                }
+                (
+                    Some(id),
+                    Some(account_id),
+                    Some(kind),
+                    Some(amount),
+                    Some(occurred_at),
+                    Some(repeated),
+                ) => Some(TransactionRow {
+                    id,
+                    account_id,
+                    kind,
+                    amount,
+                    category_code: read.like_category_code,
+                    category_id: read.like_category_id,
+                    occurred_at,
+                    note: read.like_note,
+                    repeated,
+                }),
                 _ => None,
             };
             let row = DraftRow {

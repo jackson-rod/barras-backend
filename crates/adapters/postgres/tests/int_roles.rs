@@ -2,8 +2,11 @@
 //! S16): run once before the migrations, which run as `barras_owner`, as the deploy's `migrate`
 //! runs them, and once after them, as `infra/staging/deploy.sh` does. Then `barras_ingest` reads
 //! and writes none of the refresh tokens' digests, the passkeys, the favourites, the categories
-//! people made, their transactions, their transfers, the movements of their investments, their budgets and their goals with
-//! the contributions to them, which no job needs, and still reads the sessions; a purge as
+//! people made, their transfers, the movements of their investments, their budgets and their goals
+//! with the contributions to them, which no job needs, and still reads the sessions; it records what
+//! repeats every month, and of the transactions and the claims reads only what counts a person's, and
+//! changes and deletes none; it moves a repetition's next day and an account's balance on, and
+//! neither makes nor deletes one of either (BAR-115 plan R10); a purge as
 //! `barras_ingest` deletes a person whole, since Postgres runs a cascade with the rights of the
 //! table's owner; the snapshots' `record`, whose `FOR KEY SHARE` asks for
 //! `UPDATE` on `barras.users`, still writes; and neither `barras_api` nor `barras_ingest` writes
@@ -14,14 +17,16 @@
 
 use std::fs;
 use std::num::NonZeroU32;
+use std::sync::Arc;
 
 use barras_adapter_postgres::{
-    CapitalDraftRepository, CapitalSnapshotRepository, DatabaseUrl, DeletionRepository, Pools,
-    migrate,
+    CapitalDraftRepository, CapitalRepetitionRepository, CapitalSnapshotRepository, DatabaseUrl,
+    DeletionRepository, Pools, migrate,
 };
+use barras_capital::application::{RecordRepetitions, RecordedRepetitions};
 use barras_capital::ports::{DraftStore, SnapshotStore};
 use barras_identity::ports::{Purge, PurgeStore};
-use barras_kernel::UserId;
+use barras_kernel::{FixedClock, UserId};
 use barras_testkit::{PostgresContainer, repository_file};
 use sqlx::{Connection, PgConnection};
 use time::OffsetDateTime;
@@ -168,7 +173,7 @@ impl Staged {
     /// `barras_ingest` may not read: a session with a refresh token, a passkey, a favourite, a
     /// category of her own, her consents, a bank account of 1,000 pesos and an income in it, a draft
     /// read 31 days ago, a transfer
-    /// to another, an archived investment with the movement that emptied it, a goal with a contribution in the bank account, and the claim of the income; her
+    /// to another, a repetition under her own category whose day was yesterday, an archived investment with the movement that emptied it, a goal with a contribution in the bank account, and the claim of the income; her
     /// deletion, warned two days ago, was due yesterday.
     fn ana(&self) {
         self.container.psql(&format!(
@@ -198,6 +203,13 @@ impl Staged {
                   updated_at) \
                  SELECT uuidv7(), user_id, id, 'income', 1000, 'salary', now(), now(), now() \
                  FROM barras.accounts; \
+             INSERT INTO barras.repetitions \
+                 (id, user_id, account_id, kind, amount, category_id, note, day, next_on, \
+                  created_at, updated_at) \
+                 SELECT uuidv7(), a.user_id, a.id, 'expense', 300, c.id, 'Veterinario', \
+                        extract(day FROM now() - interval '1 day'), \
+                        (now() - interval '1 day')::date, now(), now() \
+                 FROM barras.accounts AS a JOIN barras.categories AS c USING (user_id); \
              INSERT INTO barras.transaction_drafts \
                  (id, user_id, source, state, fingerprint, account_id, merchant, created_at) \
                  SELECT uuidv7(), user_id, 'receipt', 'ready', sha256('ana receipt'::bytea), id, \
@@ -239,6 +251,16 @@ impl Staged {
         ));
     }
 
+    /// The columns of `table` that `barras_ingest` may update, in order of name.
+    fn changed_by_ingest(&self, table: &str) -> String {
+        self.container.psql(&format!(
+            "SELECT string_agg(attname, ',' ORDER BY attname::text COLLATE \"C\") \
+             FROM pg_attribute \
+             WHERE attrelid = 'barras.{table}'::regclass AND attnum > 0 AND NOT attisdropped \
+               AND has_column_privilege('barras_ingest', attrelid, attnum, 'UPDATE')"
+        ))
+    }
+
     /// How many rows `table` holds, as the superuser counts them.
     fn count(&self, table: &str) -> String {
         self.container
@@ -278,13 +300,11 @@ async fn barras_ingest_neither_reads_nor_writes_what_no_job_needs_and_still_read
         "passkeys",
         "favorites",
         "categories",
-        "transactions",
         "transfers",
         "investment_movements",
         "budgets",
         "goals",
         "goal_contributions",
-        "record_claims",
     ];
     for table in refused {
         let read = reading(&mut ingest, table).await;
@@ -382,6 +402,7 @@ async fn a_purge_as_barras_ingest_deletes_a_person_with_passkeys_and_refresh_tok
         "goals",
         "goal_contributions",
         "record_claims",
+        "repetitions",
         "transaction_drafts",
     ] {
         assert_eq!(staged.count(table), "0", "{table}");
@@ -461,4 +482,108 @@ async fn barras_ingest_expires_the_drafts_without_reading_what_they_hold() {
     assert_eq!(expired.unwrap(), 1);
     let erased = "transaction_drafts WHERE state = 'expired' AND merchant IS NULL";
     assert_eq!(staged.count(erased), "1");
+}
+
+/// Every column of the transactions but the two that count a person's.
+const UNREAD_OF_A_TRANSACTION: [&str; 10] = [
+    "account_id",
+    "kind",
+    "amount",
+    "category_code",
+    "category_id",
+    "occurred_at",
+    "note",
+    "repeated",
+    "created_at",
+    "updated_at",
+];
+
+#[tokio::test]
+async fn barras_ingest_records_what_repeats_and_neither_reads_nor_changes_a_transaction() {
+    let staged = Staged::start().await;
+    staged.ana();
+    let mut ingest = staged.connect_as("barras_ingest").await;
+    let mut api = staged.connect_as("barras_api").await;
+
+    let claims = ["id", "kind", "digest"].map(|column| (column, "record_claims"));
+    let unread = UNREAD_OF_A_TRANSACTION.map(|column| (column, "transactions"));
+    for (column, table) in unread.into_iter().chain(claims) {
+        let read = format!("SELECT {column} FROM barras.{table}");
+        let refused = running(&mut ingest, &read).await;
+        assert_eq!(refused.as_deref(), Some(REFUSED), "{read}");
+        assert_eq!(running(&mut api, &read).await, None, "{read}");
+    }
+    for write in [
+        "UPDATE barras.transactions SET amount = 1",
+        "UPDATE barras.transactions SET note = NULL",
+        "UPDATE barras.transactions SET repeated = true",
+        "DELETE FROM barras.transactions",
+        "SELECT id FROM barras.transactions FOR UPDATE",
+        "INSERT INTO barras.record_claims DEFAULT VALUES",
+        "UPDATE barras.record_claims SET deleted_at = NULL",
+        "DELETE FROM barras.record_claims",
+        "INSERT INTO barras.repetitions DEFAULT VALUES",
+        "UPDATE barras.repetitions SET amount = 1",
+        "UPDATE barras.repetitions SET account_id = account_id",
+        "DELETE FROM barras.repetitions",
+        "INSERT INTO barras.accounts DEFAULT VALUES",
+        "UPDATE barras.accounts SET user_id = user_id",
+        "UPDATE barras.accounts SET archived_at = now()",
+        "DELETE FROM barras.accounts",
+    ] {
+        let written = running(&mut ingest, write).await;
+        assert_eq!(written.as_deref(), Some(REFUSED), "{write}");
+    }
+    assert_eq!(
+        staged.changed_by_ingest("repetitions"),
+        "next_on,updated_at"
+    );
+    assert_eq!(
+        staged.changed_by_ingest("accounts"),
+        "balance,institution,name,opening_balance,updated_at"
+    );
+
+    let job = RecordRepetitions {
+        repetitions: Arc::new(CapitalRepetitionRepository::new(
+            &staged.pools_as("barras_ingest"),
+        )),
+        clock: Arc::new(FixedClock::new(OffsetDateTime::now_utc())),
+    };
+    // A deploy between two runs takes nothing from the job.
+    staged.roles();
+    let run = job.execute().await.unwrap();
+
+    let expected = RecordedRepetitions {
+        transactions: 1,
+        passed_over: 0,
+    };
+    assert_eq!(run, expected);
+    let repeated = "transactions WHERE repeated AND amount = 300 AND note = 'Veterinario'";
+    assert_eq!(staged.count(repeated), "1");
+    assert_eq!(staged.count("accounts WHERE balance = 700"), "1");
+}
+
+// The state a deploy finds before the migrations of BAR-115, and before the one that brought the
+// opening balance: the tables without their columns, and no repetitions.
+#[tokio::test]
+async fn before_the_migration_the_roles_run_and_give_nothing_on_the_transactions() {
+    let staged = Staged::start().await;
+    staged.container.psql(
+        "ALTER TABLE barras.transactions DROP COLUMN repeated; \
+         DROP TABLE barras.repetitions; \
+         ALTER TABLE barras.accounts DROP COLUMN opening_balance",
+    );
+
+    staged.roles();
+
+    let mut ingest = staged.connect_as("barras_ingest").await;
+    for read in [
+        "SELECT id FROM barras.transactions",
+        "SELECT user_id FROM barras.record_claims",
+    ] {
+        let read = running(&mut ingest, read).await;
+        assert_eq!(read.as_deref(), Some(REFUSED));
+    }
+    // The snapshots read them at every stage.
+    assert_eq!(reading(&mut ingest, "accounts").await, None);
 }

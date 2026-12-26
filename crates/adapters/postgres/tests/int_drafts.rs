@@ -641,6 +641,13 @@ async fn the_possible_duplicate_is_the_closest_of_the_same_money_within_3_days()
     assert_eq!(duplicates().await, [Some(closer), Some(edge)]);
     let tied = stored.spend(user, second, 7, at(60)).await;
     assert_eq!(duplicates().await, [Some(closer.min(tied)), Some(edge)]);
+
+    // One that a repetition recorded says so here too.
+    let repeats = "UPDATE barras.transactions SET repeated = true WHERE id = ANY($1)";
+    stored.ledger.run(repeats, &[edge.as_uuid()]).await;
+    let draft = stored.drafts.find(user, picked).await.unwrap();
+    let alike = draft.proposal.unwrap().possible_duplicate.unwrap();
+    assert_eq!((alike.id, alike.is_repeated), (edge, true));
 }
 
 /// Gives the account `$1` 100,000 expenses, each `$2` before the one after it.

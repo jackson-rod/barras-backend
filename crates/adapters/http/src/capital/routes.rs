@@ -1,7 +1,8 @@
 //! The routes of capital: accounts, investments and their movements, categories, and Home (BAR-22
 //! spec §3.11, §3.14, §3.15, §3.18; BAR-23 plan S8; BAR-24 plan S9, S11; BAR-26 plan S6; BAR-43
 //! spec §3.14). Those of income and expenses are in `transaction_routes`, those of transfers in
-//! `transfer_routes`, those of drafts in `draft_routes`, and all join these here.
+//! `transfer_routes`, those of drafts in `draft_routes`, those of what repeats in
+//! `repetition_routes`, and all join these here.
 
 use std::sync::Arc;
 
@@ -27,6 +28,7 @@ use super::dto::{
     MovementRecorded, Movements, NewAccount, NewCategory, NewInvestment, NewMovement,
 };
 use super::made;
+use super::repetition_routes::{RepetitionUseCases, repetition_routes};
 use super::transaction_routes::{TransactionUseCases, transaction_routes};
 use super::transfer_routes::{TransferUseCases, transfer_routes};
 use crate::auth::SignedIn as Bearer;
@@ -53,6 +55,7 @@ pub struct CapitalUseCases {
     pub rename_category: RenameCategory,
     pub archive_category: ArchiveCategory,
     pub transactions: TransactionUseCases,
+    pub repetitions: RepetitionUseCases,
     pub transfers: TransferUseCases,
     pub drafts: DraftUseCases,
     pub get_month: GetMonth,
@@ -197,6 +200,7 @@ pub fn capital_routes(use_cases: CapitalUseCases) -> ApiRouter {
             &[E::CATEGORY_NOT_FOUND, E::UNAVAILABLE],
         )
         .merge(transaction_routes())
+        .merge(repetition_routes())
         .merge(transfer_routes())
         .merge(draft_routes())
         .route(

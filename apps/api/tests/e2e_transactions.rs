@@ -116,7 +116,8 @@ async fn a_person_records_edits_moves_and_deletes_and_each_answer_holds_the_bala
         "currency": "COP",
         "category": { "code": "dining", "id": null },
         "occurredAt": "2026-01-10T17:30:00.000Z",
-        "note": "Almuerzo con Bea"
+        "note": "Almuerzo con Bea",
+        "repeated": false
     });
     assert_eq!(recorded["transaction"], transaction);
     assert_eq!(recorded["accounts"].as_array().unwrap().len(), 1);
@@ -137,7 +138,8 @@ async fn a_person_records_edits_moves_and_deletes_and_each_answer_holds_the_bala
         "currency": "USD",
         "category": { "code": "salary", "id": null },
         "occurredAt": "2026-01-01T13:00:00.000Z",
-        "note": null
+        "note": null,
+        "repeated": false
     });
     assert_eq!(edited["transaction"], transaction);
     let changed: Vec<_> = edited["accounts"].as_array().unwrap().iter().collect();

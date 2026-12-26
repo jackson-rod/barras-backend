@@ -27,7 +27,8 @@ pub enum CategoryChoice {
     },
 }
 
-/// The categories a list of transactions keeps to.
+/// A category named without a kind: those a list of transactions keeps to, and the one a repetition
+/// changes to, whose kind is the repetition's.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum CategoryFilter {
     /// A code of a default category, of either kind: `other` is of both.
@@ -52,6 +53,17 @@ impl CategoryFilter {
         match kind {
             Some(kind) => read(kind),
             None => read(TransactionKind::Income).or_else(|_| read(TransactionKind::Expense)),
+        }
+    }
+
+    /// The category of `kind` it names, or none for a code the catalog of `kind` lacks.
+    pub fn of_kind(self, kind: TransactionKind) -> Option<CategoryChoice> {
+        match self {
+            Self::Code(code) => {
+                let category = DefaultCategory::read(kind, code).ok();
+                category.map(CategoryChoice::Default)
+            }
+            Self::Own(id) => Some(CategoryChoice::Own { id, kind }),
         }
     }
 

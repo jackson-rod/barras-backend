@@ -9,7 +9,8 @@ use crate::domain::claim::{Attempt, Made};
 use crate::domain::errors::CapitalError;
 use crate::domain::ledger::Posted;
 use crate::domain::transaction::{
-    Transaction, TransactionDetails, TransactionFilter, TransactionId, TransactionKey,
+    NewTransaction, Transaction, TransactionDetails, TransactionFilter, TransactionId,
+    TransactionKey,
 };
 
 /// A person's transactions, whose writes keep the balances of their accounts. Each write is one
@@ -38,10 +39,15 @@ pub trait TransactionStore: Send + Sync {
     /// they deleted since `claim::spent_before`, is `TransactionLimitReached`, before anything else
     /// is looked at; records at once may each pass it, and leave a few over. A first try refused
     /// leaves its id free.
+    ///
+    /// The repetition of the attempt, if any, is made in the same step, as `Repetition::started`
+    /// says with the transaction's day and the day it is in the person's time zone, which the store
+    /// reads as `RepetitionStore` does. Its limit, `limits::may_add_repetition`, is the last thing
+    /// that refuses a first try, `RepetitionLimitReached`, and no two at once both pass it.
     async fn record(
         &self,
         user: UserId,
-        attempt: Attempt<TransactionId, TransactionDetails>,
+        attempt: Attempt<TransactionId, NewTransaction>,
         at: OffsetDateTime,
     ) -> Result<Made<TransactionRecorded>, CapitalError>;
 

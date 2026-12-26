@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id, account_id, kind, amount, category_code, category_id, occurred_at, note FROM barras.transactions WHERE id = $1 AND user_id = $2 FOR UPDATE",
+  "query": "SELECT id, account_id, kind, amount, category_code, category_id, note, day, next_on FROM barras.repetitions WHERE id = $1 AND user_id = $2 FOR UPDATE",
   "describe": {
     "columns": [
       {
@@ -9,7 +9,7 @@
         "type_info": "Uuid",
         "origin": {
           "Table": {
-            "table": "transactions",
+            "table": "repetitions",
             "name": "id"
           }
         }
@@ -20,7 +20,7 @@
         "type_info": "Uuid",
         "origin": {
           "Table": {
-            "table": "transactions",
+            "table": "repetitions",
             "name": "account_id"
           }
         }
@@ -31,7 +31,7 @@
         "type_info": "Text",
         "origin": {
           "Table": {
-            "table": "transactions",
+            "table": "repetitions",
             "name": "kind"
           }
         }
@@ -42,7 +42,7 @@
         "type_info": "Numeric",
         "origin": {
           "Table": {
-            "table": "transactions",
+            "table": "repetitions",
             "name": "amount"
           }
         }
@@ -53,7 +53,7 @@
         "type_info": "Text",
         "origin": {
           "Table": {
-            "table": "transactions",
+            "table": "repetitions",
             "name": "category_code"
           }
         }
@@ -64,30 +64,41 @@
         "type_info": "Uuid",
         "origin": {
           "Table": {
-            "table": "transactions",
+            "table": "repetitions",
             "name": "category_id"
           }
         }
       },
       {
         "ordinal": 6,
-        "name": "occurred_at",
-        "type_info": "Timestamptz",
+        "name": "note",
+        "type_info": "Text",
         "origin": {
           "Table": {
-            "table": "transactions",
-            "name": "occurred_at"
+            "table": "repetitions",
+            "name": "note"
           }
         }
       },
       {
         "ordinal": 7,
-        "name": "note",
-        "type_info": "Text",
+        "name": "day",
+        "type_info": "Int2",
         "origin": {
           "Table": {
-            "table": "transactions",
-            "name": "note"
+            "table": "repetitions",
+            "name": "day"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "next_on",
+        "type_info": "Date",
+        "origin": {
+          "Table": {
+            "table": "repetitions",
+            "name": "next_on"
           }
         }
       }
@@ -105,9 +116,10 @@
       false,
       true,
       true,
+      true,
       false,
-      true
+      false
     ]
   },
-  "hash": "015713bd7bcf10a47470e1b207852e3b6ed90d7596a59b37227bc29b88a1b11c"
+  "hash": "b6997f92d5cc051f465859e7d73a6b5e49e079e35b285b88fecc8afb91131ada"
 }

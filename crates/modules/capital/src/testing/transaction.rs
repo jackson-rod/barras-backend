@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
 use barras_kernel::{BOGOTA, Month, Page, PageLimit, TimeZone, UserId, bogota_date};
-use time::{Date, OffsetDateTime, UtcOffset};
+use time::{Date, OffsetDateTime, PrimitiveDateTime, UtcOffset};
 
 use super::{
     AccountRow, FakeAccountStore, FakeCategoryStore, Outage, account_as_it_is, active_of, keep,
@@ -21,19 +21,33 @@ use crate::domain::errors::CapitalError;
 use crate::domain::figure::Figure;
 use crate::domain::ledger::{self, LedgerWrite, Posted};
 use crate::domain::limits;
+use crate::domain::repetition::{Repetition, RepetitionId};
 use crate::domain::transaction::{
-    self, MonthInZone, Transaction, TransactionDetails, TransactionFilter, TransactionId,
-    TransactionKey,
+    self, MonthInZone, NewTransaction, Transaction, TransactionDetails, TransactionFilter,
+    TransactionId, TransactionKey,
 };
 use crate::ports::{CashFlowStore, PersonZone, TransactionRecorded, TransactionStore};
 
-/// Every person's transactions, over the accounts and the categories the other two fakes hold.
+/// Every person's transactions, over the accounts and the categories the other two fakes hold, and
+/// what repeats of them, here since recording starts one: `FakeRepetitionStore` does the rest.
 #[derive(Debug, Default)]
 pub struct FakeTransactionStore {
-    accounts: Arc<FakeAccountStore>,
-    categories: Arc<FakeCategoryStore>,
+    pub(super) accounts: Arc<FakeAccountStore>,
+    pub(super) categories: Arc<FakeCategoryStore>,
+    pub(super) zones: Arc<FakePersonZone>,
     rows: Mutex<Vec<(UserId, Transaction)>>,
+    /// Each with the state it was written with, which a reading replaces by its account's.
+    pub(super) repetitions: Mutex<Vec<(UserId, Repetition)>>,
     pub outage: Outage,
+}
+
+/// How a transaction comes to be recorded.
+pub(super) enum Recording {
+    /// By its person, who starts a repetition with it or not.
+    ByHand {
+        starts: Option<RepetitionId>,
+    },
+    Repeated,
 }
 
 /// Where the person's transaction stands among the rows.
@@ -63,10 +77,15 @@ fn changed(posted: &Posted) -> impl Iterator<Item = &Account> {
 }
 
 impl FakeTransactionStore {
-    pub fn over(accounts: Arc<FakeAccountStore>, categories: Arc<FakeCategoryStore>) -> Self {
+    pub fn over(
+        accounts: Arc<FakeAccountStore>,
+        categories: Arc<FakeCategoryStore>,
+        zones: Arc<FakePersonZone>,
+    ) -> Self {
         Self {
             accounts,
             categories,
+            zones,
             ..Self::default()
         }
     }
@@ -115,7 +134,7 @@ impl FakeTransactionStore {
     pub(super) fn record_if(
         &self,
         user: UserId,
-        attempt: Attempt<TransactionId, TransactionDetails>,
+        attempt: Attempt<TransactionId, NewTransaction>,
         at: OffsetDateTime,
         allowed: impl FnOnce() -> Result<(), CapitalError>,
     ) -> Result<Made<TransactionRecorded>, CapitalError> {
@@ -126,14 +145,45 @@ impl FakeTransactionStore {
         if claims.is_repeat(user, claim, &attempt.sent)? {
             return self.as_it_is(&rows, user, id).map(Made::Repeat);
         }
-        let details = attempt.judged?;
+        let new = attempt.judged?;
         allowed()?;
+        let starts = new.repetition;
+        let recording = Recording::ByHand { starts };
+        let recorded = self.add(&mut rows, user, id, new.details, recording, at)?;
+        claims.keep(user, claim, attempt.sent);
+        Ok(Made::First(recorded))
+    }
+
+    /// Records one month of a repetition, with no claim.
+    pub(super) fn repeat_as(
+        &self,
+        user: UserId,
+        id: TransactionId,
+        details: TransactionDetails,
+        at: OffsetDateTime,
+    ) -> Result<TransactionRecorded, CapitalError> {
+        let mut rows = lock(&self.rows);
+        self.add(&mut rows, user, id, details, Recording::Repeated, at)
+    }
+
+    /// The step every transaction goes through, and the repetition it starts with it.
+    fn add(
+        &self,
+        rows: &mut Vec<(UserId, Transaction)>,
+        user: UserId,
+        id: TransactionId,
+        details: TransactionDetails,
+        recording: Recording,
+        at: OffsetDateTime,
+    ) -> Result<TransactionRecorded, CapitalError> {
         let kept = rows.iter().filter(|(owner, _)| *owner == user).count();
-        limits::may_record_transaction(kept, claims.deleted(user, at))?;
+        limits::may_record_transaction(kept, self.accounts.claims.deleted(user, at))?;
         let mut accounts = lock(&self.accounts.rows);
         let posted = decide(&accounts, user, LedgerWrite::Record(&details), at);
-        // As the store has it: an account that is missing, then a category, then the balance.
-        if !matches!(posted, Err(CapitalError::AccountNotFound)) {
+        let is_repeated = matches!(recording, Recording::Repeated);
+        // As the store has it: an account that is missing, then a category, then the balance. What
+        // repeats keeps a category archived since.
+        if !is_repeated && !matches!(posted, Err(CapitalError::AccountNotFound)) {
             self.categories.check(user, details.category)?;
         }
         let posted = posted?;
@@ -141,18 +191,28 @@ impl FakeTransactionStore {
         if rows.iter().any(|(_, kept)| kept.id == id) {
             return Err(CapitalError::RecordIdTaken);
         }
+        let currency = posted.account.currency;
+        if let Recording::ByHand { starts: Some(id) } = recording {
+            let zone = self.zones.zone_of(user);
+            let days = [details.occurred_at, at].map(|at| day_in(&zone, at));
+            let started = Repetition::started(id, &details, currency, days[0], days[1]);
+            let mut repetitions = lock(&self.repetitions);
+            let kept = repetitions.iter().filter(|(owner, _)| *owner == user);
+            limits::may_add_repetition(kept.count())?;
+            repetitions.push((user, started));
+        }
         keep(&mut accounts, changed(&posted));
         let transaction = Transaction {
             id,
             details,
-            currency: posted.account.currency,
+            currency,
+            is_repeated,
         };
         rows.push((user, transaction.clone()));
-        claims.keep(user, claim, attempt.sent);
-        Ok(Made::First(TransactionRecorded {
+        Ok(TransactionRecorded {
             transaction,
             accounts: posted,
-        }))
+        })
     }
 
     /// The person's transaction and its account as they are now, archived or not.
@@ -206,15 +266,30 @@ fn first_day_of(at: OffsetDateTime, month: &MonthInZone) -> Date {
     Month::of(day_in(&month.zone, at)).first_day()
 }
 
-/// The day `at` falls in. The fake knows two zones, with no database of them: `UTC`, and Bogotá for
-/// any other.
-fn day_in(zone: &TimeZone, at: OffsetDateTime) -> Date {
-    let offset = if zone.as_str() == "UTC" {
+/// The zone's offset. The fake knows two zones, with no database of them: `UTC`, and Bogotá for any
+/// other.
+fn offset_of(zone: &TimeZone) -> UtcOffset {
+    if zone.as_str() == "UTC" {
         UtcOffset::UTC
     } else {
         BOGOTA
-    };
-    at.to_offset(offset).date()
+    }
+}
+
+/// The day `at` falls in.
+pub(super) fn day_in(zone: &TimeZone, at: OffsetDateTime) -> Date {
+    local_in(zone, at).date()
+}
+
+/// What a clock of the zone says at `at`.
+pub(super) fn local_in(zone: &TimeZone, at: OffsetDateTime) -> PrimitiveDateTime {
+    let local = at.to_offset(offset_of(zone));
+    PrimitiveDateTime::new(local.date(), local.time())
+}
+
+/// The first instant of the day in the zone.
+pub(super) fn start_of(zone: &TimeZone, day: Date) -> OffsetDateTime {
+    day.midnight().assume_offset(offset_of(zone))
 }
 
 #[async_trait]
@@ -264,7 +339,7 @@ impl TransactionStore for FakeTransactionStore {
     async fn record(
         &self,
         user: UserId,
-        attempt: Attempt<TransactionId, TransactionDetails>,
+        attempt: Attempt<TransactionId, NewTransaction>,
         at: OffsetDateTime,
     ) -> Result<Made<TransactionRecorded>, CapitalError> {
         self.outage.check()?;
@@ -298,6 +373,7 @@ impl TransactionStore for FakeTransactionStore {
             id,
             details,
             currency: posted.account.currency,
+            is_repeated: rows[index].1.is_repeated,
         };
         rows[index].1 = transaction.clone();
         Ok(TransactionRecorded {
@@ -359,13 +435,18 @@ impl FakePersonZone {
     pub fn set(&self, user: UserId, zone: TimeZone) {
         lock(&self.zones).insert(user, zone);
     }
+
+    /// The person's zone, as the store of what repeats reads it, whatever the outage of settings.
+    pub(super) fn zone_of(&self, user: UserId) -> TimeZone {
+        let zone = lock(&self.zones).get(&user).cloned();
+        zone.unwrap_or(TimeZone::DEFAULT)
+    }
 }
 
 #[async_trait]
 impl PersonZone for FakePersonZone {
     async fn of(&self, user: UserId) -> Result<TimeZone, CapitalError> {
         self.outage.check()?;
-        let zone = lock(&self.zones).get(&user).cloned();
-        Ok(zone.unwrap_or(TimeZone::DEFAULT))
+        Ok(self.zone_of(user))
     }
 }

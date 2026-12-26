@@ -1,11 +1,14 @@
-//! `TransactionDetails`: the body of `PUT /api/v1/transactions/{id}`, which sets every part of one,
-//! and `NewTransaction`: that of `POST /api/v1/transactions`, the same under the id the app gives.
+//! `TransactionDetails`: the body of `PUT /api/v1/transactions/{id}`, which sets every part of one;
+//! `DraftConfirmation`: that of `POST /api/v1/drafts/{id}/confirm`, the same under the id the app
+//! gives; and `NewTransaction`: that of `POST /api/v1/transactions`, which alone may start a
+//! repetition (BAR-43 spec §3.17), so the other two refuse its field as any unknown one.
 
-use barras_capital::application::{EditTransactionInput, RecordTransactionInput};
-use barras_capital::domain::account::AccountId;
+use barras_capital::application::{
+    ConfirmDraftInput, EditTransactionInput, RecordTransactionInput,
+};
 use barras_capital::domain::category::CategoryId;
-use barras_capital::domain::category_choice::{CategoryChoice, CategoryFilter, DefaultCategory};
-use barras_capital::domain::note::Note;
+use barras_capital::domain::category_choice::{CategoryChoice, CategoryFilter};
+use barras_capital::domain::draft::DraftId;
 use barras_capital::domain::transaction::{self, TransactionId};
 use barras_capital::domain::transaction_kind::TransactionKind;
 use barras_kernel::UserId;
@@ -13,7 +16,7 @@ use garde::Validate;
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
-use super::{amount, instant, record_id, required};
+use super::{account, amount, instant, note, record_id, required};
 use crate::error::ApiError;
 use crate::extract::{IS_NOT_ACCEPTED, IS_NOT_VALID};
 use crate::refusals::Refusals;
@@ -105,6 +108,50 @@ pub(crate) struct NewTransaction {
     /// left out for none.
     #[garde(skip)]
     note: Option<String>,
+    /// Whether it also starts a repetition, which records the same again on its day of each month
+    /// from the next one on: the day of `occurredAt` in the person's time zone, or the last of a
+    /// month that lacks it. `false`, `null` or left out for none.
+    #[garde(skip)]
+    repeats_monthly: Option<bool>,
+}
+
+/// The income or the expense a draft became, whole, under the id the app gave it.
+// The fields of `TransactionDetails` again, for the reason `NewTransaction` gives, and no `Debug`.
+#[derive(Deserialize, Validate, ToSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct DraftConfirmation {
+    /// The transaction's id, a UUID version 7 the app makes once and sends on every try.
+    #[garde(skip)]
+    #[schema(required = true, nullable = false, format = "uuid")]
+    id: Option<String>,
+    /// The account the money came into or went out of.
+    #[garde(skip)]
+    #[schema(required = true, nullable = false, format = "uuid")]
+    account_id: Option<String>,
+    /// `income` or `expense`.
+    #[garde(skip)]
+    #[schema(required = true, nullable = false)]
+    kind: Option<String>,
+    /// How much, in the account's currency: above zero, as a decimal string with at most two
+    /// places.
+    #[garde(skip)]
+    #[schema(
+        required = true,
+        nullable = false,
+        pattern = r"^[0-9]{1,18}(\.[0-9]{1,2})?$"
+    )]
+    amount: Option<String>,
+    #[garde(skip)]
+    #[schema(required = true, nullable = false)]
+    category: Option<TransactionCategory>,
+    /// When it happened, in RFC 3339 with its offset, from 1900 to now.
+    #[garde(skip)]
+    #[schema(required = true, nullable = false, format = DateTime)]
+    occurred_at: Option<String>,
+    /// What the person writes about it, on one line: 1 to 200 characters once trimmed; `null` or
+    /// left out for none.
+    #[garde(skip)]
+    note: Option<String>,
 }
 
 impl TransactionCategory {
@@ -116,41 +163,41 @@ impl TransactionCategory {
         Self { code, id }
     }
 
-    /// The category of a transaction of `kind`. Without a kind, a code is judged by both catalogs.
-    fn choice(
+    /// The category it names, a code judged by the catalog of `kind`, or by both without one.
+    pub(super) fn named(
         &self,
         refusals: &mut Refusals,
         kind: Option<TransactionKind>,
-    ) -> Option<CategoryChoice> {
-        match (self.code.as_deref(), self.id.as_deref(), kind) {
-            (Some(code), None, Some(kind)) => {
-                let category = DefaultCategory::read(kind, code);
-                let category = refusals.read("category.code", category, IS_NOT_ACCEPTED);
-                category.map(CategoryChoice::Default)
+    ) -> Option<CategoryFilter> {
+        match (self.code.as_deref(), self.id.as_deref()) {
+            (Some(code), None) => {
+                let named = CategoryFilter::code(kind, code);
+                refusals.read("category.code", named, IS_NOT_ACCEPTED)
             }
-            (Some(code), None, None) => {
-                let known = CategoryFilter::code(None, code);
-                refusals.read("category.code", known, IS_NOT_ACCEPTED);
-                None
+            (None, Some(id)) => {
+                let id = refusals.read("category.id", CategoryId::parse(id), IS_NOT_VALID);
+                id.map(CategoryFilter::Own)
             }
-            (None, Some(id), kind) => {
-                let id = refusals.read("category.id", CategoryId::parse(id), IS_NOT_VALID)?;
-                kind.map(|kind| CategoryChoice::Own { id, kind })
-            }
-            (Some(_), Some(_), _) | (None, None, _) => {
+            (Some(_), Some(_)) | (None, None) => {
                 refusals.refuse("category", IS_NOT_VALID);
                 None
             }
         }
     }
+
+    /// The category of a transaction of `kind`, or none without a kind.
+    fn choice(
+        &self,
+        refusals: &mut Refusals,
+        kind: Option<TransactionKind>,
+    ) -> Option<CategoryChoice> {
+        self.named(refusals, kind)?.of_kind(kind?)
+    }
 }
 
 impl TransactionDetails {
     fn read(self, refusals: &mut Refusals) -> Option<transaction::TransactionDetails> {
-        let account = self.account_id.as_deref();
-        let account = required(refusals, "accountId", account, |refusals, key, id| {
-            refusals.read(key, AccountId::parse(id), IS_NOT_VALID)
-        });
+        let account = required(refusals, "accountId", self.account_id.as_deref(), account);
         let kind = self.kind.as_deref();
         let kind = required(refusals, "kind", kind, Refusals::code);
         let amount = required(refusals, "amount", self.amount.as_deref(), amount);
@@ -158,9 +205,7 @@ impl TransactionDetails {
         let category = category.and_then(|category| category.choice(refusals, kind));
         let occurred_at = self.occurred_at.as_deref();
         let occurred_at = required(refusals, "occurredAt", occurred_at, instant);
-        let note = refusals.optional(self.note, |refusals, note| {
-            refusals.read("note", Note::parse(note), IS_NOT_VALID)
-        });
+        let note = note(refusals, self.note);
         account
             .zip(amount)
             .zip(category)
@@ -189,10 +234,20 @@ impl TransactionDetails {
     }
 }
 
+/// The id and the details of a transaction to record, every field that breaks its rule named at once.
+fn read_new(
+    id: Option<&str>,
+    details: TransactionDetails,
+) -> Result<(TransactionId, transaction::TransactionDetails), ApiError> {
+    let mut refusals = Refusals::default();
+    let id = required(&mut refusals, "id", id, record_id);
+    let details = details.read(&mut refusals);
+    let (id, details) = refusals.finish(id.zip(details))?;
+    Ok((TransactionId::from_uuid(id.as_uuid()), details))
+}
+
 impl NewTransaction {
     pub(crate) fn into_input(self, user: UserId) -> Result<RecordTransactionInput, ApiError> {
-        let mut refusals = Refusals::default();
-        let id = required(&mut refusals, "id", self.id.as_deref(), record_id);
         let details = TransactionDetails {
             account_id: self.account_id,
             kind: self.kind,
@@ -201,11 +256,35 @@ impl NewTransaction {
             occurred_at: self.occurred_at,
             note: self.note,
         };
-        let details = details.read(&mut refusals);
-        let (id, details) = refusals.finish(id.zip(details))?;
+        let (id, details) = read_new(self.id.as_deref(), details)?;
         Ok(RecordTransactionInput {
             user,
-            id: TransactionId::from_uuid(id.as_uuid()),
+            id,
+            details,
+            repeats_monthly: self.repeats_monthly.unwrap_or(false),
+        })
+    }
+}
+
+impl DraftConfirmation {
+    pub(crate) fn into_input(
+        self,
+        user: UserId,
+        draft: DraftId,
+    ) -> Result<ConfirmDraftInput, ApiError> {
+        let details = TransactionDetails {
+            account_id: self.account_id,
+            kind: self.kind,
+            amount: self.amount,
+            category: self.category,
+            occurred_at: self.occurred_at,
+            note: self.note,
+        };
+        let (id, details) = read_new(self.id.as_deref(), details)?;
+        Ok(ConfirmDraftInput {
+            user,
+            draft,
+            id,
             details,
         })
     }

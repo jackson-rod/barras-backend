@@ -4,6 +4,7 @@
 mod archive_account;
 mod archive_category;
 mod archive_investment;
+mod change_repetition;
 mod confirm_draft;
 mod convert_sums;
 mod create_account;
@@ -27,21 +28,25 @@ mod list_categories;
 mod list_drafts;
 mod list_investments;
 mod list_movements;
+mod list_repetitions;
 mod list_transactions;
 mod list_transfers;
 mod read_receipt;
 mod record_movement;
+mod record_repetitions;
 mod record_snapshots;
 mod record_transaction;
 mod record_transfer;
 mod rename_category;
 mod services;
+mod stop_repetition;
 mod update_account;
 mod update_investment;
 
 pub use archive_account::{ArchiveAccount, ArchiveAccountInput};
 pub use archive_category::{ArchiveCategory, ArchiveCategoryInput};
 pub use archive_investment::{ArchiveInvestment, ArchiveInvestmentInput};
+pub use change_repetition::{ChangeRepetition, ChangeRepetitionInput};
 pub use confirm_draft::{ConfirmDraft, ConfirmDraftInput};
 pub use convert_sums::ConvertSums;
 pub use create_account::{CreateAccount, CreateAccountInput};
@@ -65,14 +70,17 @@ pub use list_categories::{ListCategories, ListCategoriesOutput};
 pub use list_drafts::{ListDrafts, ListDraftsInput};
 pub use list_investments::{ListInvestments, ListInvestmentsOutput};
 pub use list_movements::{ListMovements, ListMovementsInput};
+pub use list_repetitions::ListRepetitions;
 pub use list_transactions::{ListTransactions, ListTransactionsInput};
 pub use list_transfers::{ListTransfers, ListTransfersInput};
 pub use read_receipt::{ReadReceipt, ReadReceiptInput};
 pub use record_movement::{RecordMovement, RecordMovementInput};
+pub use record_repetitions::{RecordRepetitions, RecordedRepetitions};
 pub use record_snapshots::{RecordSnapshots, RecordedSnapshots};
 pub use record_transaction::{RecordTransaction, RecordTransactionInput};
 pub use record_transfer::{RecordTransfer, RecordTransferInput};
 pub use rename_category::{RenameCategory, RenameCategoryInput};
+pub use stop_repetition::{StopRepetition, StopRepetitionInput};
 pub use update_account::{UpdateAccount, UpdateAccountInput};
 pub use update_investment::{UpdateInvestment, UpdateInvestmentInput};
 
@@ -109,6 +117,7 @@ pub(crate) mod tests {
     use crate::domain::movement_kind::MovementKind;
     use crate::domain::name::Name;
     use crate::domain::quantity::{HeldQuantity, Quantity, UnitPrice};
+    use crate::domain::repetition::{Repetition, RepetitionId};
     use crate::domain::transaction::{Transaction, TransactionDetails, TransactionId};
     use crate::domain::transaction_kind::TransactionKind;
     use crate::domain::transfer::{
@@ -233,7 +242,12 @@ pub(crate) mod tests {
         details: TransactionDetails,
     ) -> RecordTransactionInput {
         let id = TransactionId::from_uuid(uuid_at(fakes.clock.now()));
-        RecordTransactionInput { user, id, details }
+        RecordTransactionInput {
+            user,
+            id,
+            details,
+            repeats_monthly: false,
+        }
     }
 
     /// Records the transaction as its person would, at the fakes' time.
@@ -245,6 +259,42 @@ pub(crate) mod tests {
         let input = sending(fakes, user, details);
         let made = fakes.record_transaction().execute(input).await;
         made.unwrap().into_record()
+    }
+
+    /// Records the transaction as its person would, and answers the repetition it starts.
+    pub(crate) async fn repeating(
+        fakes: &Fakes,
+        user: UserId,
+        details: TransactionDetails,
+    ) -> Repetition {
+        let input = RecordTransactionInput {
+            repeats_monthly: true,
+            ..sending(fakes, user, details)
+        };
+        fakes.record_transaction().execute(input).await.unwrap();
+        repetitions_of(fakes, user).await.pop().unwrap()
+    }
+
+    pub(crate) async fn repetitions_of(fakes: &Fakes, user: UserId) -> Vec<Repetition> {
+        fakes.list_repetitions().execute(user).await.unwrap()
+    }
+
+    /// Runs the job at the fakes' time: how many it recorded, and how many it passed over.
+    pub(crate) async fn repeated(fakes: &Fakes) -> (u64, u64) {
+        let run = fakes.record_repetitions().execute().await.unwrap();
+        (run.transactions, run.passed_over)
+    }
+
+    /// The two ways an id reaches no repetition of the person asking: another person's, and one no
+    /// one has.
+    pub(crate) async fn repetitions_out_of_reach(fakes: &Fakes) -> [(UserId, RepetitionId); 2] {
+        let owner = UserId::generate();
+        let account = open(fakes, bank(owner, 0)).await.id;
+        let theirs = repeating(fakes, owner, expense(account, 1, ago(1))).await;
+        [
+            (UserId::generate(), theirs.id),
+            (UserId::generate(), RepetitionId::generate()),
+        ]
     }
 
     /// An expense of `cents` in pesos at `Tienda`, read at that time.
@@ -292,7 +342,12 @@ pub(crate) mod tests {
         draft: DraftId,
         transaction: RecordTransactionInput,
     ) -> Result<Made<TransactionRecorded>, CapitalError> {
-        let input = ConfirmDraftInput { draft, transaction };
+        let input = ConfirmDraftInput {
+            user: transaction.user,
+            draft,
+            id: transaction.id,
+            details: transaction.details,
+        };
         fakes.confirm_draft().execute(input).await
     }
 

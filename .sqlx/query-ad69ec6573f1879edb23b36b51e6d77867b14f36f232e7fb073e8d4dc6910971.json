@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE barras.repetitions SET account_id = $3, amount = $4, category_code = $5, category_id = $6, note = $7, day = $8, next_on = $9, updated_at = $10 WHERE id = $1 AND user_id = $2",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Numeric",
+        "Text",
+        "Uuid",
+        "Text",
+        "Int2",
+        "Date",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "ad69ec6573f1879edb23b36b51e6d77867b14f36f232e7fb073e8d4dc6910971"
+}

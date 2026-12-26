@@ -4,6 +4,7 @@ paths:
   - "**/src/capital/**"
   - "apps/ingest/src/snapshots.rs"
   - "apps/ingest/src/day_closes.rs"
+  - "apps/ingest/src/repetitions.rs"
   - "**/tests/**/*capital*.rs"
   - "**/tests/**/*dashboard*.rs"
   - "**/tests/**/*record_once*.rs"
@@ -11,6 +12,7 @@ paths:
   - "**/src/capital.rs"
   - "apps/api/src/{exchange_rates,instrument_catalog,market_prices}.rs"
   - "**/tests/**/*snapshots*.rs"
+  - "**/tests/**/*repetitions*.rs"
 ---
 
 # Capital
@@ -30,7 +32,7 @@ paths:
 - A write of a transaction holds the person first, `FOR KEY SHARE`, then locks the transaction's row, then the accounts by id, then the category; a write of a transfer or of a movement does the same with its own row, the transfer's or the investment's. Keep that order: it is what keeps two writes, or a write and the purge, from waiting for each other (BAR-44 plan R4).
 - Money between two of a person's accounts is a transfer, a row of `barras.transfers` that no month counts, never edited. A movement may name an account, whose balance it moves; its deletion gives that back, and with the account archived since moves the opening balance, so that the balance stays 0. Between two currencies the person writes the second amount, and only then: `ledger::converted`, `CONVERTED_AMOUNT_NOT_VALID` (ADR-0055; BAR-114 plan R2 to R7).
 - A person holds at most 50 active accounts, makes at most 200, the archived ones included, and keeps at most 100,000 transactions, `TRANSACTION_LIMIT_REACHED` past them, and as many transfers, `TRANSFER_LIMIT_REACHED`, limits that records at once may pass by a few (BAR-44 plan).
-- `barras.transactions` and `barras.transfers` have no key to `barras.users`: each cascades through the accounts, whose key holds the person already. The key to each parent has an index led by the parent's id, which `int_cascade` asks of every key into a person's rows (BAR-44 plan).
+- `barras.transactions`, `barras.transfers` and `barras.repetitions` have no key to `barras.users`: each cascades through the accounts, whose key holds the person already. The key to each parent has an index led by the parent's id, which `int_cascade` asks of every key into a person's rows (BAR-44 plan).
 - A person holds at most 50 active investments and makes at most 200, the archived ones included, `INVESTMENT_LIMIT_REACHED` past either: each keeps up to 5,000 movements, so their number bounds the time the deletion of the person takes (BAR-117).
 
 ## A record is made once
@@ -40,6 +42,16 @@ paths:
 - Whatever a use case judges before the store, a date, the id's age, a link, goes in `Attempt::judged`, never in an early return: a repeat must not be refused by it (BAR-116 plan R8).
 - A person with 100,000 records deleted in the last 91 days, whose claims still guard their ids, makes no other transaction, transfer or movement: `barras_kernel::claim::DELETED_LIMIT`, under each kind's limit code, counted apart from the live ones. It is what bounds the claims, so a new kind of record that a person deletes checks it too. A deletion is never refused by it, and `clear_spent` takes 1,000 at a time (ADR-0056).
 - The kernel's `claim::Content` is the text of what was sent, before anything cuts it to the clock, and a test pins that of each kind. A new field of a body is an `optional` line, absent when it was not sent, so that the repeats of older apps keep their digest. It is personal data: never logged, never in an error (BAR-116 plan R4).
+
+## Repetitions
+
+- A repetition is an income or an expense that records itself on its day of each month, a row of `barras.repetitions`. `next_on` is the only memory of what was recorded: the step that adds the transaction moves it on, under the row's lock. Never ask whether a transaction exists: its person may have deleted it, and it must not come back (ADR-0059; BAR-115 plan R2).
+- A write of one locks the person, the repetition's row, the accounts by id, then the category. A record by hand that starts one locks no row of a repetition: it takes the person's advisory lock, `Namespace::Repetitions`, last, after its accounts and its category, and counts them under it (BAR-115 plan R3, R4).
+- That its account is archived is read from the account, never stored, so an archive locks no repetition. The `state` is then `account_archived`, `nextOn` is `null` and nothing is recorded, until a change gives it an active account (BAR-43 spec §3.17).
+- Only `POST /transactions` starts one, with `repeatsMonthly`. The edit of a transaction and the confirmation of a draft, whose body is `DraftConfirmation`, refuse the field. `PUT /repetitions/{id}` takes no kind, since it never changes (BAR-43 spec §3.14, §3.17).
+- A change that keeps the day and an account still active keeps `next_on`, and with it the months owed; any other goes to the first of the new days from today on, never before the month of `next_on` (BAR-115 plan R1).
+- A person has at most 50, those of archived accounts included, `REPETITION_LIMIT_REACHED` past them, and then the transaction is not recorded either. A stopped one is deleted, so there is no limit on how many they ever make (BAR-43 spec §3.17).
+- The server makes the id of a repetition and of each transaction it records, and neither takes a claim. The deletion of such a transaction leaves a deleted claim, as any does (BAR-115 plan R7).
 
 ## Drafts
 
@@ -57,3 +69,4 @@ They run under the runner of `jobs.md`.
 
 - The capital snapshots' job, of `apps/ingest/src/snapshots.rs`: `capital_snapshots`, daily at 00:05, writes what each person holds, by class and currency, as the capital of the Bogotá day before the run's, whatever the hour it runs at. An investment that follows an instrument counts at what the instrument closed that day at, the close of its last 1-minute bar of the 7 days that end with it, and at its stored value without one; the closes are read once, before the first batch, through `apps/ingest/src/day_closes.rs`, and when they cannot be read the run fails with nothing written. A person's day is written once, and a day missed is never rebuilt. A person whose sum in a class and a currency reaches 10^18 or -10^18, which no amount holds, is left out whole that day: the run succeeds and logs how many at `warn`, never who. It reads its people `FOR KEY SHARE`, the lock a snapshot's foreign key takes, only earlier, so that no purge deletes a person between the read and the write: a purge that holds the person first makes the batch wait and pass over them, gone, and one that comes second passes over the person to its next run (ADR-0043, ADR-0049; BAR-25 plan R1, R2, S4; BAR-97 spec §3.11; BAR-112 plan R5).
 - The drafts' job, of `apps/ingest/src/drafts.rs`: `expire_drafts`, daily at 04:00, closes the `ready` drafts read over 30 days before and erases what they hold, 1,000 a statement, and logs a count alone. It passes over a draft another step holds. Its role reads a draft's id, state and time and writes only what it erases, which `int_roles` checks: a statement of the job that names another column fails in staging (BAR-49 plan R7).
+- The repetitions' job, of `apps/ingest/src/repetitions.rs`: `record_repetitions`, every hour, records each repetition whose day has come where its person is, from 01:00 there: in Bogotá and west of it the snapshot of the day before is written by then, and east of it the money and the snapshot fall on the same day of Bogotá. Each step records one month, dated at the start of its day, so one that is three months late takes three, the oldest first. One that meets `TRANSACTION_LIMIT_REACHED` or `BALANCE_OUT_OF_RANGE` is passed over and stays due, and after the first of the two so are that person's others, without a step each. A step that fails otherwise holds no one back: the run goes on and ends with the first error, or at once after five in a row or when `due` fails. The log holds two counts, `recorded` and `passed_over`, never who. Its role may add a transaction and read only what counts a person's, and change only the columns of an account that `store_account` writes and the `next_on` and `updated_at` of a repetition, so `record_repeated` locks no category, clears no claim and reads back the id alone: a statement of the step that names another column fails in staging, and `int_roles` runs the job as that role (BAR-115 plan R5 to R10).

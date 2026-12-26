@@ -5,9 +5,10 @@
 //! Every such step takes its locks in one order: the person, the claim, the lock that orders a
 //! person's creates of accounts or of investments, or their goals, the record's row, the accounts by
 //! id, then the category. A contribution to a goal takes the goal's row as its own, then the
-//! investments by id, then the accounts. A step with several ids claims them from the lowest. A deletion takes its claim there
-//! too, though it only marks it: taken last, it would wait, its accounts held, for a try at the same
-//! id that waits for them.
+//! investments by id, then the accounts. A record that starts a repetition takes the lock that counts
+//! those last, once it has its category. A step with several ids claims them from the lowest. A
+//! deletion takes its claim there too, though it only marks it: taken last, it would wait, its
+//! accounts held, for a try at the same id that waits for them.
 
 #[cfg(any(test, feature = "testing"))]
 mod steps;
@@ -197,6 +198,16 @@ pub(crate) async fn deleted(
     at: OffsetDateTime,
 ) -> Result<usize, ClaimsError> {
     clear_spent(step, user, at).await?;
+    deleted_uncleared(step, user, at).await
+}
+
+/// As `deleted`, but clearing none: the job that records what repeats may read the claims and never
+/// delete one (BAR-115 plan R10).
+pub(crate) async fn deleted_uncleared(
+    step: &mut PgConnection,
+    user: UserId,
+    at: OffsetDateTime,
+) -> Result<usize, ClaimsError> {
     let deleted = sqlx::query_scalar!(
         r#"SELECT count(*) AS "deleted!" FROM barras.record_claims
            WHERE user_id = $1 AND deleted_at >= $2"#,

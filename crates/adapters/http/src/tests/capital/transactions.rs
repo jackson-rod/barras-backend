@@ -40,6 +40,7 @@ async fn a_write_answers_the_transaction_and_its_accounts_and_the_list_the_same(
         transaction["category"],
         json!({ "code": "groceries", "id": null })
     );
+    assert_eq!(transaction["repeated"], json!(false));
     assert_eq!(recorded["accounts"][0]["id"], json!(account));
 
     let listed = fixture.send("GET", PATH, None).await;
@@ -108,14 +109,15 @@ async fn the_id_is_required_and_is_a_uuid_version_7_of_the_last_90_days() {
 }
 
 #[tokio::test]
-async fn an_edit_takes_no_id_in_its_body() {
+async fn an_edit_takes_no_id_nor_a_repetition_in_its_body() {
     let fixture = Fixture::new();
     let account = fixture.created(cash()).await;
     let path = format!("{PATH}/{}", new_id());
-    let refused = fixture
-        .send("PUT", &path, Some(identified(expense(&account))))
-        .await;
-    assert_error(&refused, 400, "MALFORMED_REQUEST");
+    let repeats = with(expense(&account), "repeatsMonthly", json!(true));
+    for body in [identified(expense(&account)), repeats] {
+        let refused = fixture.send("PUT", &path, Some(body)).await;
+        assert_error(&refused, 400, "MALFORMED_REQUEST");
+    }
 }
 
 #[tokio::test]
@@ -162,6 +164,7 @@ fn every_route_lists_its_own_codes_and_documents_their_statuses() {
                 field,
                 "RECORD_DELETED",
                 "RECORD_ID_TAKEN",
+                "REPETITION_LIMIT_REACHED",
                 "TRANSACTION_LIMIT_REACHED",
             ],
             json!(["200", "201", "401", "403", "404", "409", "422", "503"]),

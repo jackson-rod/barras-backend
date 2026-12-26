@@ -2,7 +2,7 @@
 //! reads back, oldest first and the person's alone; one per category and period, two creates at once
 //! included; what the database itself refuses; a create beside the purge; and every failure the one
 //! code of an outage.
-#![allow(clippy::unwrap_used, clippy::expect_used)] // an integration test: a step that fails must fail the test
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)] // an integration test: a step that fails must fail the test
 
 use std::num::NonZeroU32;
 use std::time::Duration;
@@ -212,7 +212,7 @@ async fn a_create_beside_the_purge_waits_with_nothing_it_reaches_and_leaves_no_b
         .unwrap();
 
     let deleted = async {
-        waiting_for_a_lock(&stored.container).await;
+        waiting_for_a_lock(stored.container.url()).await;
         sqlx::query("DELETE FROM barras.users WHERE id = $1")
             .bind(user.as_uuid())
             .execute(&mut *step)
@@ -230,13 +230,24 @@ async fn a_create_beside_the_purge_waits_with_nothing_it_reaches_and_leaves_no_b
     assert_eq!(stored.container.psql(count), "0");
 }
 
-/// Returns once a session waits for a lock.
-async fn waiting_for_a_lock(container: &PostgresContainer) {
-    let waiting = "SELECT count(*) FROM pg_stat_activity \
-                   WHERE datname = current_database() AND wait_event_type = 'Lock'";
-    while container.psql(waiting) == "0" {
-        tokio::time::sleep(Duration::from_millis(20)).await;
+/// Returns once a session waits for a lock. It asks through a connection, since `psql` would hold
+/// the one thread of the test, and what it waits for with it.
+async fn waiting_for_a_lock(url: &str) {
+    let mut watcher = PgConnection::connect(url).await.unwrap();
+    for _ in 0..500 {
+        let waiting: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM pg_stat_activity \
+             WHERE datname = current_database() AND wait_event_type = 'Lock'",
+        )
+        .fetch_one(&mut watcher)
+        .await
+        .unwrap();
+        if waiting > 0 {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
     }
+    panic!("no session waits for a lock");
 }
 
 #[tokio::test]

@@ -20,16 +20,16 @@ use time::OffsetDateTime;
 /// of its notifications, 50 favourites, the 200 accounts and the 200 categories a person ever
 /// makes, the 428 budgets those allow (for the month and for the week, one on all expenses, one on
 /// each of the 13 categories everyone has and one on each of the 200), 100,000 transactions spread
-/// over the accounts and the categories, half in categories of their own, 100,000 transfers between
-/// the accounts, the 1,000 goals they ever make and the 10,000 contributions they may keep, one in
-/// ten in an investment, 5 passkeys, and 50 sessions, each with a push token and a month of
+/// over the accounts and the categories, half in categories of their own, the 50 repetitions they may
+/// have, 100,000 transfers between the accounts, the 1,000 goals they ever make and the 10,000
+/// contributions they may keep, one in ten in an investment, 5 passkeys, and 50 sessions, each with a push token and a month of
 /// rotations every 15 minutes: 3,000 refresh tokens, each replaced by the next; and the claim of
 /// the id of every record they made: 1,200,000 movements, transactions and transfers, 200 accounts,
 /// 200 investments, 1,000 goals and 10,000 contributions; and those of the 100,000 records they may
 /// have deleted in 91 days; and the 100,000 drafts they may keep, 100 of them open, in their
 /// accounts and categories, and each other the one of a transaction, whose deletion looks for it.
 /// Last, their deletion, warned and due a day ago.
-const LARGEST: [&str; 25] = [
+const LARGEST: [&str; 26] = [
     "INSERT INTO barras.users (id, email, role, created_at) \
      VALUES ($1, 'largest@example.com', 'trader', now() - interval '1 year')",
     "INSERT INTO barras.user_identities (provider, subject, user_id, email, created_at) \
@@ -73,6 +73,13 @@ const LARGEST: [&str; 25] = [
             CASE WHEN n % 2 = 1 THEN category.ids[1 + n / 2 % 200] END, \
             now() - n * interval '1 hour', now(), now() \
      FROM generate_series(1, 100000) AS n, \
+          (SELECT array_agg(id) AS ids FROM barras.accounts WHERE user_id = $1) AS account, \
+          (SELECT array_agg(id) AS ids FROM barras.categories WHERE user_id = $1) AS category",
+    "INSERT INTO barras.repetitions \
+         (id, user_id, account_id, kind, amount, category_id, day, next_on, created_at, updated_at) \
+     SELECT uuidv7(), $1, account.ids[n], 'expense', 1, category.ids[n], 1, current_date, now(), \
+            now() \
+     FROM generate_series(1, 50) AS n, \
           (SELECT array_agg(id) AS ids FROM barras.accounts WHERE user_id = $1) AS account, \
           (SELECT array_agg(id) AS ids FROM barras.categories WHERE user_id = $1) AS category",
     // The most a person keeps, each between two of every account.
@@ -190,7 +197,7 @@ const OTHERS: &str = "WITH other AS ( \
      SELECT uuidv7(), id, now(), now() FROM other";
 
 /// How many rows each table of the deletion's path holds, of everyone.
-const ROWS: [&str; 23] = [
+const ROWS: [&str; 24] = [
     "SELECT count(*) FROM barras.users",
     "SELECT count(*) FROM barras.user_identities",
     "SELECT count(*) FROM barras.sessions",
@@ -209,6 +216,7 @@ const ROWS: [&str; 23] = [
     "SELECT count(*) FROM barras.categories",
     "SELECT count(*) FROM barras.budgets",
     "SELECT count(*) FROM barras.transactions",
+    "SELECT count(*) FROM barras.repetitions",
     "SELECT count(*) FROM barras.transfers",
     "SELECT count(*) FROM barras.record_claims",
     "SELECT count(*) FROM barras.transaction_drafts",
@@ -262,7 +270,7 @@ async fn the_largest_person_is_purged_whole_within_5_seconds() {
         before,
         [
             10_001, 3, 10_050, 150_000, 1, 5, 1, 1, 10_200, 10_200, 1_000_000, 4_800, 4, 50, 50,
-            200, 428, 100_000, 100_000, 1_311_400, 100_000, 1_000, 10_000
+            200, 428, 100_000, 50, 100_000, 1_311_400, 100_000, 1_000, 10_000
         ]
     );
     let pools = Pools::new("barras-ingest", &url, &url, NonZeroU32::new(2).unwrap());
@@ -290,7 +298,8 @@ async fn the_largest_person_is_purged_whole_within_5_seconds() {
     assert_eq!(
         after,
         [
-            10_000, 0, 10_000, 0, 0, 0, 0, 0, 10_000, 10_000, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
+            10_000, 0, 10_000, 0, 0, 0, 0, 0, 10_000, 10_000, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+            0, 0
         ]
     );
 }

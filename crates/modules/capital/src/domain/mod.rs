@@ -40,6 +40,7 @@ pub mod place;
 pub mod quantity;
 pub mod receipt;
 pub mod record_key;
+pub mod repetition;
 pub mod transaction;
 pub mod transaction_kind;
 pub mod transfer;

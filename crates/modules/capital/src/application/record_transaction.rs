@@ -8,7 +8,8 @@ use barras_kernel::{Clock, UserId, record_date};
 use crate::domain::claim::{Attempt, ClaimId, Content, Made};
 use crate::domain::content;
 use crate::domain::errors::CapitalError;
-use crate::domain::transaction::{TransactionDetails, TransactionId};
+use crate::domain::repetition::RepetitionId;
+use crate::domain::transaction::{NewTransaction, TransactionDetails, TransactionId};
 use crate::ports::{TransactionRecorded, TransactionStore};
 
 /// The transaction to record, at the instant the person says it happened.
@@ -18,10 +19,13 @@ pub struct RecordTransactionInput {
     /// The one the app gave it, the same on every try.
     pub id: TransactionId,
     pub details: TransactionDetails,
+    /// Whether it starts a repetition, which records it again on its day of every month (BAR-43
+    /// spec §3.17).
+    pub repeats_monthly: bool,
 }
 
 /// Records a transaction of the person's once, however many times it is sent under its id, and
-/// answers it with its account after it.
+/// answers it with its account after it. The repetition it starts is made with it or not at all.
 pub struct RecordTransaction {
     pub transactions: Arc<dyn TransactionStore>,
     pub clock: Arc<dyn Clock>,
@@ -35,8 +39,14 @@ impl RecordTransaction {
         // Read once: the time the date is judged by is the time the account changes at.
         let now = self.clock.now();
         // Before the date is cut to the clock, which is another at the next try.
-        let sent = content::of_transaction(&input.details);
-        let attempt = attempt(input.id, input.details, sent, now);
+        let sent = content::of_recording(&input.details, input.repeats_monthly);
+        let Attempt { id, sent, judged } = attempt(input.id, input.details, sent, now);
+        let repetition = input.repeats_monthly.then(RepetitionId::generate);
+        let judged = judged.map(|details| NewTransaction {
+            details,
+            repetition,
+        });
+        let attempt = Attempt { id, sent, judged };
         self.transactions.record(input.user, attempt, now).await
     }
 }
@@ -73,18 +83,19 @@ pub(super) fn dated(
 
 #[cfg(test)]
 mod tests {
-    use barras_kernel::{Currency, uuid_at};
+    use barras_kernel::{Currency, TimeZone, uuid_at};
+    use time::macros::date;
     use time::{Duration, OffsetDateTime};
 
     use super::*;
 
     use crate::application::tests::{
         accounts_of, accounts_out_of_reach, add, ago, assert_code, assert_unavailable, balance,
-        bank, categories_out_of_reach, category, close, expense, income, open, own, sending, spend,
-        transactions_of,
+        bank, categories_out_of_reach, category, close, expense, income, open, own, repetitions_of,
+        sending, spend, transactions_of,
     };
     use crate::application::{DeleteTransactionInput, EditTransactionInput};
-    use crate::domain::limits::{DELETED_LIMIT, TRANSACTION_LIMIT};
+    use crate::domain::limits::{DELETED_LIMIT, REPETITION_LIMIT, TRANSACTION_LIMIT};
     use crate::domain::transaction::Transaction;
     use crate::domain::transaction_kind::TransactionKind::{Expense, Income};
     use crate::testing::Fakes;
@@ -125,6 +136,7 @@ mod tests {
             id: recorded.transaction.id,
             details: sent,
             currency: account.currency,
+            is_repeated: false,
         };
         assert_eq!(recorded.transaction, transaction);
         let after = recorded.accounts.account;
@@ -367,7 +379,12 @@ mod tests {
             (other, input.details.clone()),
         ] {
             let id = input.id;
-            let taken = RecordTransactionInput { user, id, details };
+            let taken = RecordTransactionInput {
+                user,
+                id,
+                details,
+                repeats_monthly: false,
+            };
             assert_code(sent(&fakes, &taken).await, CapitalError::RECORD_ID_TAKEN);
         }
         assert_eq!(accounts_of(&fakes, user).await[0].balance, balance(70));
@@ -468,6 +485,7 @@ mod tests {
             id: input.id,
             details: income(account, 1, ago(1)),
             currency: Currency::COP,
+            is_repeated: false,
         };
         fakes.transactions.repeat(user, &before, 1);
 
@@ -475,5 +493,105 @@ mod tests {
 
         assert_code(refused, CapitalError::RECORD_ID_TAKEN);
         assert_eq!(accounts_of(&fakes, user).await[0].balance, balance(0));
+    }
+
+    /// The request to record the transaction and repeat it every month.
+    fn repeats(fakes: &Fakes, user: UserId, details: TransactionDetails) -> RecordTransactionInput {
+        RecordTransactionInput {
+            repeats_monthly: true,
+            ..sending(fakes, user, details)
+        }
+    }
+
+    #[tokio::test]
+    async fn a_transaction_that_repeats_starts_one_repetition_however_many_times_it_is_sent() {
+        let fakes = Fakes::default();
+        let user = UserId::generate();
+        let account = open(&fakes, bank(user, 100)).await.id;
+        // 31 December in Bogotá, and 1 January at UTC.
+        let input = repeats(&fakes, user, expense(account, 30, fakes_now(&fakes)));
+
+        let made = sent(&fakes, &input).await.unwrap().into_record();
+        assert!(matches!(
+            sent(&fakes, &input).await.unwrap(),
+            Made::Repeat(_)
+        ));
+
+        assert!(!made.transaction.is_repeated);
+        let started = repetitions_of(&fakes, user).await;
+        assert_eq!(started.len(), 1);
+        assert_eq!(started[0].details.account, account);
+        assert_eq!(started[0].details.amount, input.details.amount);
+        assert_eq!(started[0].details.day.get(), 31);
+        assert_eq!(started[0].next_on, date!(1970 - 01 - 31));
+        assert_eq!(accounts_of(&fakes, user).await[0].balance, balance(70));
+    }
+
+    #[tokio::test]
+    async fn a_repetition_s_day_is_that_of_the_person_s_zone() {
+        let fakes = Fakes::default();
+        let user = UserId::generate();
+        fakes.zones.set(user, TimeZone::parse("UTC").unwrap());
+        let account = open(&fakes, bank(user, 100)).await.id;
+        let input = repeats(&fakes, user, expense(account, 30, fakes_now(&fakes)));
+        sent(&fakes, &input).await.unwrap();
+        let started = repetitions_of(&fakes, user).await;
+        assert_eq!(started[0].details.day.get(), 1);
+        assert_eq!(started[0].next_on, date!(1970 - 02 - 01));
+    }
+
+    #[tokio::test]
+    async fn the_same_id_with_and_without_repeating_is_other_content() {
+        let fakes = Fakes::default();
+        let user = UserId::generate();
+        let account = open(&fakes, bank(user, 100)).await.id;
+        let alone = sending(&fakes, user, expense(account, 30, ago(1)));
+        sent(&fakes, &alone).await.unwrap();
+        let repeating = RecordTransactionInput {
+            repeats_monthly: true,
+            ..alone
+        };
+        let refused = sent(&fakes, &repeating).await;
+        assert_code(refused, CapitalError::RECORD_ID_TAKEN);
+        assert_eq!(repetitions_of(&fakes, user).await, []);
+    }
+
+    #[tokio::test]
+    async fn the_51st_repetition_is_refused_with_its_transaction() {
+        let fakes = Fakes::default();
+        let user = UserId::generate();
+        let account = open(&fakes, bank(user, 0)).await.id;
+        for _ in 0..REPETITION_LIMIT {
+            let input = repeats(&fakes, user, income(account, 1, ago(1)));
+            sent(&fakes, &input).await.unwrap();
+        }
+
+        let input = repeats(&fakes, user, income(account, 1, ago(1)));
+        let refused = sent(&fakes, &input).await;
+
+        assert_code(refused, CapitalError::REPETITION_LIMIT_REACHED);
+        assert_eq!(repetitions_of(&fakes, user).await.len(), REPETITION_LIMIT);
+        assert_eq!(accounts_of(&fakes, user).await[0].balance, balance(50));
+        // Its id is free, and a transaction that does not repeat is still taken.
+        let alone = RecordTransactionInput {
+            repeats_monthly: false,
+            ..input
+        };
+        assert!(matches!(
+            sent(&fakes, &alone).await.unwrap(),
+            Made::First(_)
+        ));
+    }
+
+    #[tokio::test]
+    async fn a_transaction_refused_starts_no_repetition() {
+        let fakes = Fakes::default();
+        let user = UserId::generate();
+        open(&fakes, bank(user, 0)).await;
+        let missing = crate::domain::account::AccountId::generate();
+        let input = repeats(&fakes, user, income(missing, 1, ago(1)));
+        let refused = sent(&fakes, &input).await;
+        assert_code(refused, CapitalError::ACCOUNT_NOT_FOUND);
+        assert_eq!(repetitions_of(&fakes, user).await, []);
     }
 }

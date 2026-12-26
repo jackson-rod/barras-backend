@@ -80,7 +80,7 @@ Repository tags: BE backend, FE frontend, DOC docs, DS design, OWN the owner.
 | 100 | C-10 | Capital | FE | Spike: what Apple Pay and Google Wallet let an app in Colombia learn of a payment |
 | 101 | C-11 | Capital | BE+FE | Wallet payments into expense drafts |
 | 114 | C-12 | Capital | BE+FE | Transfers, credit cards and buys that move an account: its backend before C-03 |
-| 115 | C-13 | Capital | BE+FE | Repeat an expense or an income every month: after the first version |
+| 115 | C-13 | Capital | BE+FE | Repeat an expense or an income every month |
 | 116 | C-14 | Capital | BE+FE | Never record the same money twice when the signal is lost: right after C-03, before C-07 |
 | 117 | C-15 | Capital | BE | Limit all the investments a person makes, the archived ones included |
 | 50 | G-01 | Goals | DOC | Goals spec |
