@@ -176,7 +176,9 @@ reads it once and hands the time to the store.
 - `RecordRepetitions`: every month that is due of everyone's, each in a step of its own, the oldest of
   a repetition first. No route calls it: `barras-ingest` does, as its job `record_repetitions`, every
   hour. One that `TRANSACTION_LIMIT_REACHED` or `BALANCE_OUT_OF_RANGE` refuses is passed over and stays
-  due; any other failure ends the run and keeps what it recorded. It answers both counts.
+  due, and after the first of the two so are that person's others, without a step each. One whose step
+  fails otherwise holds no one back, and the run ends with the first such error; five in a row, or a
+  failure to read which are due, end it at once. What it recorded is kept. It answers both counts.
 - `RecordTransfer`: money moved between two of the person's active accounts under the app's id, neither
   income nor expense, by the rules of a transaction's date, and answers it with both accounts after
   it. Between two currencies the person writes what arrives too, and within one they do not:

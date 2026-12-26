@@ -1,9 +1,10 @@
 //! `RecordRepetitions`: what people asked to repeat is recorded on its day, without asking again
 //! (BAR-43 spec §3.17; BAR-115 plan R5 to R8; ADR-0059).
 
+use std::collections::HashSet;
 use std::sync::Arc;
 
-use barras_kernel::Clock;
+use barras_kernel::{Clock, UserId};
 use time::OffsetDateTime;
 
 use crate::domain::errors::CapitalError;
@@ -20,28 +21,52 @@ pub struct RecordedRepetitions {
     pub passed_over: u64,
 }
 
+/// How many steps may fail one after another before the run ends: by then it is the store that is
+/// down, and not one row that cannot be recorded.
+const FAILURES_IN_A_ROW: u32 = 5;
+
 /// Records every month that is due of everyone's repetitions, page by page until none is left. Each
-/// is a step of its own, so a failure of the store keeps what was recorded before it, and a run
-/// after it, or beside it, records only what is still due.
+/// is a step of its own, so what was recorded is kept whatever becomes of the rest, and a run after
+/// this one, or beside it, records only what is still due.
+///
+/// One whose step fails holds no one back: the run goes on and ends with the first of those errors,
+/// so that it is tried again. It ends at once after `FAILURES_IN_A_ROW`, or when the store cannot say
+/// which are due.
 pub struct RecordRepetitions {
     pub repetitions: Arc<dyn RepetitionStore>,
     pub clock: Arc<dyn Clock>,
 }
 
+/// What a run has come to so far.
+#[derive(Default)]
+struct Progress {
+    done: RecordedRepetitions,
+    /// Who is at the limit of transactions, whose others need no step to say so: each would count
+    /// all of theirs again. It holds an id for each such person alone, and they are few.
+    full: HashSet<UserId>,
+    first_error: Option<CapitalError>,
+    failures_in_a_row: u32,
+}
+
 impl RecordRepetitions {
     pub async fn execute(&self) -> Result<RecordedRepetitions, CapitalError> {
         let now = self.clock.now();
-        let mut run = RecordedRepetitions::default();
+        let mut run = Progress::default();
         let mut after = None;
         loop {
             // By id, never from the start: one that is passed over stays due, and would come again.
             let page = self.repetitions.due(now, after).await?;
             let Some(last) = page.last() else {
-                return Ok(run);
+                return run.first_error.map_or(Ok(run.done), Err);
             };
             after = Some(last.id);
             for due in page {
-                self.catch_up(due, now, &mut run).await?;
+                if run.full.contains(&due.user) {
+                    run.done.passed_over += 1;
+                    continue;
+                }
+                let caught_up = self.catch_up(due, now, &mut run).await;
+                run.note(due.user, caught_up)?;
             }
         }
     }
@@ -51,34 +76,65 @@ impl RecordRepetitions {
         &self,
         due: DueRepetition,
         now: OffsetDateTime,
-        run: &mut RecordedRepetitions,
+        run: &mut Progress,
     ) -> Result<(), CapitalError> {
         loop {
             let id = TransactionId::generate();
-            match self.repetitions.record_next(due, id, now).await {
-                Ok(RepetitionStep::Recorded) => run.transactions += 1,
-                Ok(RepetitionStep::NotDue) => return Ok(()),
-                // Only their person can make room, so the others do not wait for them.
-                Err(CapitalError::TransactionLimitReached | CapitalError::BalanceOutOfRange) => {
-                    run.passed_over += 1;
-                    return Ok(());
+            match self.repetitions.record_next(due, id, now).await? {
+                RepetitionStep::Recorded => {
+                    run.done.transactions += 1;
+                    run.failures_in_a_row = 0;
                 }
-                Err(error) => return Err(error),
+                RepetitionStep::NotDue => return Ok(()),
             }
         }
     }
 }
 
+impl Progress {
+    /// Takes in how one of `user`'s ended, and answers the error that ends the run, if it does.
+    fn note(
+        &mut self,
+        user: UserId,
+        caught_up: Result<(), CapitalError>,
+    ) -> Result<(), CapitalError> {
+        match caught_up {
+            Ok(()) => {}
+            // Only their person can make room, so the others do not wait for them.
+            Err(CapitalError::TransactionLimitReached) => {
+                self.full.insert(user);
+                self.done.passed_over += 1;
+            }
+            // Of this one alone: an expense may fit where an income does not.
+            Err(CapitalError::BalanceOutOfRange) => self.done.passed_over += 1,
+            Err(error) => {
+                self.failures_in_a_row += 1;
+                let first = self.first_error.take().unwrap_or(error);
+                if self.failures_in_a_row == FAILURES_IN_A_ROW {
+                    return Err(first);
+                }
+                self.first_error = Some(first);
+                return Ok(());
+            }
+        }
+        self.failures_in_a_row = 0;
+        Ok(())
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use barras_kernel::{TimeZone, UserId};
+    use std::sync::Mutex;
+
+    use barras_kernel::TimeZone;
     use time::macros::datetime;
     use time::{Duration, UtcOffset};
 
     use super::*;
     use crate::application::tests::{
-        accounts_of, add, ago, assert_unavailable, balance, bank, category, close, expense, income,
-        open, own, repeated, repeating, repetitions_of, retire, spend, transactions_of,
+        accounts_of, add, ago, assert_code, assert_unavailable, balance, bank, category, close,
+        expense, income, open, own, repeated, repeating, repetitions_of, retire, spend,
+        transactions_of,
     };
     use crate::application::{DeleteTransactionInput, EditTransactionInput};
     use crate::domain::balance::Balance;
@@ -261,11 +317,49 @@ mod tests {
         assert_eq!(repeated(&fakes).await, (1, 0));
     }
 
-    /// A store that finds one due, then fails to record it.
-    struct FailsToRecord;
+    /// Repetitions that are all due, by id, whose steps end as `step` says of where each stands.
+    struct Scripted {
+        due: Vec<DueRepetition>,
+        step: fn(usize) -> Result<(), CapitalError>,
+        /// Where each one that a step was asked for stands, in order.
+        asked: Mutex<Vec<usize>>,
+        recorded: Mutex<Vec<usize>>,
+    }
+
+    impl Scripted {
+        /// One for each of `users`, in their order.
+        fn of(
+            users: impl IntoIterator<Item = UserId>,
+            step: fn(usize) -> Result<(), CapitalError>,
+        ) -> Arc<Self> {
+            let due = users.into_iter().enumerate().map(|(index, user)| {
+                let id = format!("00000000-0000-7000-8000-{index:012}");
+                let id = RepetitionId::parse(&id).unwrap();
+                DueRepetition { user, id }
+            });
+            Arc::new(Self {
+                due: due.collect(),
+                step,
+                asked: Mutex::default(),
+                recorded: Mutex::default(),
+            })
+        }
+
+        async fn run(self: &Arc<Self>) -> Result<RecordedRepetitions, CapitalError> {
+            let run = RecordRepetitions {
+                repetitions: self.clone(),
+                clock: Fakes::default().clock,
+            };
+            run.execute().await
+        }
+
+        fn asked(&self) -> Vec<usize> {
+            self.asked.lock().unwrap().clone()
+        }
+    }
 
     #[async_trait::async_trait]
-    impl RepetitionStore for FailsToRecord {
+    impl RepetitionStore for Scripted {
         async fn list(&self, _: UserId) -> Result<Vec<Repetition>, CapitalError> {
             unreachable!("a run lists no one's")
         }
@@ -287,30 +381,96 @@ mod tests {
         async fn due(
             &self,
             _: OffsetDateTime,
-            _: Option<RepetitionId>,
+            after: Option<RepetitionId>,
         ) -> Result<Vec<DueRepetition>, CapitalError> {
-            Ok(vec![DueRepetition {
-                user: UserId::generate(),
-                id: RepetitionId::generate(),
-            }])
+            let later = self.due.iter().filter(|due| Some(due.id) > after);
+            Ok(later.take(2).copied().collect())
         }
 
         async fn record_next(
             &self,
-            _: DueRepetition,
+            due: DueRepetition,
             _: TransactionId,
             _: OffsetDateTime,
         ) -> Result<RepetitionStep, CapitalError> {
-            Err(CapitalError::Unavailable("the step failed".into()))
+            let index = self.due.iter().position(|one| *one == due).unwrap();
+            let mut recorded = self.recorded.lock().unwrap();
+            if recorded.contains(&index) {
+                return Ok(RepetitionStep::NotDue);
+            }
+            self.asked.lock().unwrap().push(index);
+            (self.step)(index)?;
+            recorded.push(index);
+            Ok(RepetitionStep::Recorded)
+        }
+    }
+
+    fn down() -> CapitalError {
+        CapitalError::Unavailable("the step failed".into())
+    }
+
+    fn people(count: usize) -> impl Iterator<Item = UserId> {
+        std::iter::repeat_with(UserId::generate).take(count)
+    }
+
+    #[tokio::test]
+    async fn a_step_that_fails_holds_no_one_back_and_its_error_ends_the_run() {
+        let store = Scripted::of(people(3), |index| match index {
+            0 => Err(CapitalError::RecordIdTaken),
+            1 => Ok(()),
+            _ => Err(down()),
+        });
+        assert_code(store.run().await, CapitalError::RECORD_ID_TAKEN);
+        assert_eq!(*store.recorded.lock().unwrap(), [1]);
+        assert_eq!(store.asked(), [0, 1, 2]);
+    }
+
+    #[tokio::test]
+    async fn five_failures_in_a_row_end_the_run_and_a_step_that_works_starts_the_count_again() {
+        let store = Scripted::of(people(9), |_| Err(down()));
+        assert_unavailable(store.run().await);
+        assert_eq!(store.asked(), [0, 1, 2, 3, 4]);
+
+        for works in [
+            (|index| if index == 4 { Ok(()) } else { Err(down()) }) as fn(usize) -> _,
+            // One passed over is a store that answers.
+            |index| match index {
+                4 => Err(CapitalError::BalanceOutOfRange),
+                _ => Err(down()),
+            },
+        ] {
+            let store = Scripted::of(people(9), works);
+            assert_unavailable(store.run().await);
+            assert_eq!(store.asked().len(), 9);
         }
     }
 
     #[tokio::test]
-    async fn a_step_that_fails_is_not_one_passed_over() {
-        let run = RecordRepetitions {
-            repetitions: Arc::new(FailsToRecord),
-            clock: Fakes::default().clock,
-        };
-        assert_unavailable(run.execute().await);
+    async fn one_step_tells_that_a_person_is_at_the_limit_and_a_balance_tells_of_one_alone() {
+        let [full, other] = [UserId::generate(), UserId::generate()];
+        let users = [full, other, full, full];
+        for (step, asked, expected) in [
+            (
+                (|index| match index {
+                    1 => Ok(()),
+                    _ => Err(CapitalError::TransactionLimitReached),
+                }) as fn(usize) -> _,
+                vec![0, 1],
+                (1, 3),
+            ),
+            (
+                |index| match index {
+                    0 => Err(CapitalError::BalanceOutOfRange),
+                    _ => Ok(()),
+                },
+                vec![0, 1, 2, 3],
+                (3, 1),
+            ),
+        ] {
+            let store = Scripted::of(users, step);
+            let run = store.run().await.unwrap();
+            assert_eq!(store.asked(), asked);
+            assert_eq!((run.transactions, run.passed_over), expected);
+        }
     }
 }
