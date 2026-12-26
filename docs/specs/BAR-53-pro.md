@@ -1,6 +1,6 @@
 # BAR-53: Pro
 
-Date: 2026-12-26. Status: proposed. The owner answers §9; merging it approves it.
+Date: 2026-12-26. Status: approved. The owner accepted every answer of §9 on 2026-12-26.
 
 Ticket: BAR-53 (S-01), <https://trello.com/c/baqGYyDZ>. The spec of stage 8 of the [work plan](../backlog/work-plan.md), Pro. It governs the contract of four backend tickets: BAR-54 (S-02), the plan and the subscription; BAR-56 (S-04), the full history; BAR-57 (S-05), lists and price alerts; and BAR-58 (S-06), the chatbot. BAR-55, 56, 57 and 59 show them in the app.
 
@@ -35,7 +35,7 @@ Out of scope:
 
 ### 3.2 What is sold
 
-- One product, Pro, by the month or by the year, in the App Store and Google Play, through RevenueCat (ADR-0023).
+- One product, Pro, by the month or by the year, in the App Store and Google Play, through RevenueCat (ADR-0060).
 - The price is set in each store, and the app shows the one the store gives it. The server keeps no price. §9 Q1 proposes them.
 - **The trial is the store's own introductory offer, 7 days** (§9 Q2). The store remembers who used it, so another Barras account does not repeat it, and it becomes a paid subscription unless the person cancels. A trial that the server gives away was discarded: it repeats with each new account, and the App Store's rule 3.1.1 forbids an app's own mechanism to unlock content.
 - A subscription that somebody cancels lasts until the end of what they paid. Then they are on Lite.
@@ -221,7 +221,7 @@ The order: BAR-54, 56, 57, 58.
 
 ## 9. Questions for the owner
 
-Each states the answer this spec is written on. Merging it accepts them; a different answer changes the spec first.
+Each states the answer this spec is written on. The owner accepted all six on 2026-12-26.
 
 1. **What does Pro cost?** 14,900 COP a month or 99,900 a year. In the Colombian App Store on 2026-12-26, Money Manager asked 11,900 and 94,900, and Spendee's highest plan 24,900 or more and 98,900. It is set in the stores and can change without a new version.
 2. **The trial?** 7 days, with the store's own offer, for the month and for the year.

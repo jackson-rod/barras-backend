@@ -1,6 +1,6 @@
 # ADR-0061: The chatbot reads a person's numbers only with their permission
 
-Status: Proposed
+Status: Accepted
 Date: 2026-12-26
 
 ## Context

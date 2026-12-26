@@ -1,6 +1,6 @@
 # ADR-0060: Pro follows the account, whatever sold it
 
-Status: Proposed
+Status: Accepted
 Date: 2026-12-26
 
 ## Context
