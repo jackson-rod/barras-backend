@@ -32,7 +32,7 @@ use super::account_repository::{locked_account, locked_account_or_archived};
 use super::transaction_repository::{category, hold_category, record_repeated};
 use super::{StoreError, database, holding_person};
 use crate::Pools;
-use crate::person_lock::{Namespace, lock_person};
+use crate::person_lock::{Namespace, hold_person_unless_purged, lock_person};
 
 /// The table the repository holds, as its unreadable rows name it.
 const TABLE: &str = "repetitions";
@@ -204,7 +204,14 @@ impl RepetitionStore for CapitalRepetitionRepository {
         at: OffsetDateTime,
     ) -> Result<RepetitionStep, CapitalError> {
         let DueRepetition { user, id } = due;
-        let mut step = holding_person(&self.pool, user).await?;
+        let mut step = self.pool.begin().await.map_err(database)?;
+        // A long purge of one person must not hold back the run, which is everyone's.
+        if !hold_person_unless_purged(&mut step, user)
+            .await
+            .map_err(database)?
+        {
+            return Ok(RepetitionStep::NotDue);
+        }
         let Some(row) = locked_repetition(&mut step, user, id).await? else {
             return Ok(RepetitionStep::NotDue);
         };
