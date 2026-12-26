@@ -2,8 +2,8 @@
 //! S16): run once before the migrations, which run as `barras_owner`, as the deploy's `migrate`
 //! runs them, and once after them, as `infra/staging/deploy.sh` does. Then `barras_ingest` reads
 //! and writes none of the refresh tokens' digests, the passkeys, the favourites, the categories
-//! people made, their transactions, their transfers, the movements of their investments and their budgets, which no
-//! job needs, and still reads the sessions; a purge as
+//! people made, their transactions, their transfers, the movements of their investments, their budgets and their goals with
+//! the contributions to them, which no job needs, and still reads the sessions; a purge as
 //! `barras_ingest` deletes a person whole, since Postgres runs a cascade with the rights of the
 //! table's owner; the snapshots' `record`, whose `FOR KEY SHARE` asks for
 //! `UPDATE` on `barras.users`, still writes; and neither `barras_api` nor `barras_ingest` writes
@@ -168,7 +168,7 @@ impl Staged {
     /// `barras_ingest` may not read: a session with a refresh token, a passkey, a favourite, a
     /// category of her own, her consents, a bank account of 1,000 pesos and an income in it, a draft
     /// read 31 days ago, a transfer
-    /// to another, an archived investment with the movement that emptied it, and the claim of the income; her
+    /// to another, an archived investment with the movement that emptied it, a goal with a contribution in the bank account, and the claim of the income; her
     /// deletion, warned two days ago, was due yesterday.
     fn ana(&self) {
         self.container.psql(&format!(
@@ -220,6 +220,14 @@ impl Staged {
                   account_amount, created_at) \
                  SELECT uuidv7(), i.id, i.user_id, 'withdrawal', now(), 10, a.id, 10, now() \
                  FROM barras.investments AS i JOIN barras.accounts AS a USING (user_id) \
+                 WHERE a.name = 'Cuenta'; \
+             INSERT INTO barras.goals \
+                 (id, user_id, name, target, currency, achieved_by_hand, created_at, updated_at) \
+                 VALUES (uuidv7(), '{ANA}', 'Viaje', 100, 'COP', false, now(), now()); \
+             INSERT INTO barras.goal_contributions \
+                 (id, user_id, goal_id, kind, amount, account_id, occurred_at, created_at) \
+                 SELECT uuidv7(), g.user_id, g.id, 'add', 10, a.id, now(), now() \
+                 FROM barras.goals AS g JOIN barras.accounts AS a USING (user_id) \
                  WHERE a.name = 'Cuenta'; \
              INSERT INTO barras.record_claims (id, user_id, kind, digest) \
                  SELECT id, user_id, 'transaction', sha256('ana salary'::bytea) \
@@ -274,6 +282,8 @@ async fn barras_ingest_neither_reads_nor_writes_what_no_job_needs_and_still_read
         "transfers",
         "investment_movements",
         "budgets",
+        "goals",
+        "goal_contributions",
         "record_claims",
     ];
     for table in refused {
@@ -369,6 +379,8 @@ async fn a_purge_as_barras_ingest_deletes_a_person_with_passkeys_and_refresh_tok
         "transfers",
         "investment_movements",
         "budgets",
+        "goals",
+        "goal_contributions",
         "record_claims",
         "transaction_drafts",
     ] {

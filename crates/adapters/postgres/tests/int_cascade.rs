@@ -138,6 +138,8 @@ async fn every_foreign_key_into_a_persons_rows_cascades_and_has_its_index() {
         "barras.transactions",
         "barras.transfers",
         "barras.budgets",
+        "barras.goals",
+        "barras.goal_contributions",
         "barras.transaction_drafts",
         "barras.record_claims",
         "barras.notification_preferences",

@@ -14,8 +14,8 @@
 --                  barras.bank_rates, which barras_ingest alone writes; and barras_ingest reads
 --                  none of barras.refresh_tokens, barras.passkeys, barras.favorites,
 --                  barras.categories, barras.transactions, barras.transfers,
---                  barras.investment_movements, barras.budgets and
---                  barras.record_claims, nor writes them, and of barras.transaction_drafts
+--                  barras.investment_movements, barras.budgets, barras.goals,
+--                  barras.goal_contributions and barras.record_claims, nor writes them, and of barras.transaction_drafts
 --                  only what tells which drafts have waited too long, to erase them
 
 \set ON_ERROR_STOP on
@@ -71,16 +71,16 @@ REVOKE ALL ON SCHEMA public FROM PUBLIC;
 
 -- No job of barras-ingest reads the refresh tokens' digests, the passkeys, the favourites, the
 -- categories people made, their transactions, their transfers, their investments' movements, their
--- budgets or the claims of their records' ids, so its
+-- budgets, their goals with the contributions to them or the claims of their records' ids, so its
 -- role loses what the default privileges gave it on them (BAR-97 spec §3.11; BAR-32 spec §3.21; BAR-43 spec §3.15; BAR-114 plan;
--- BAR-116 plan).
--- Its deletion of a person still reaches the nine, since Postgres runs a cascade with the rights of
+-- BAR-116 plan; BAR-50 spec §3.10).
+-- Its deletion of a person still reaches the eleven, since Postgres runs a cascade with the rights of
 -- the table's owner. The tables come with the migrations, which the first run of this script precedes: it runs again after them
 -- (infra/staging/deploy.sh), and a run before them revokes nothing.
 SELECT format('REVOKE ALL ON TABLE barras.%I FROM barras_ingest', name)
 FROM unnest(ARRAY[
     'refresh_tokens', 'passkeys', 'favorites', 'categories', 'transactions', 'transfers',
-    'investment_movements', 'budgets', 'record_claims'
+    'investment_movements', 'budgets', 'goals', 'goal_contributions', 'record_claims'
 ]) AS name
 WHERE to_regclass(format('barras.%I', name)) IS NOT NULL
 \gexec
