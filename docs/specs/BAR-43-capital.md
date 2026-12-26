@@ -8,7 +8,7 @@ Ticket: BAR-43 (C-01), <https://trello.com/c/VinTwWaP>. The spec of stage 6 of t
 
 ## 1. Intent
 
-A person records what comes in and what goes out in a few seconds, sees how the month is going, and sets a limit per category. A receipt, a bank statement or a wallet payment saves the typing, and never records anything on its own: the person confirms.
+A person records what comes in and what goes out in a few seconds, sees how the month is going, and sets a limit per category. A receipt, a bank statement or a wallet payment saves the typing, and never records anything on its own: the person confirms. What the person asked to repeat is the one thing that records itself (§3.17).
 
 §3.1 to §3.9 are settled here. Statements (§3.11) and wallet payments (§3.12) fix only the flow and its limits: their spikes, BAR-98 and BAR-100, have not run, and each amends this spec before its ticket's code.
 
@@ -23,13 +23,14 @@ In scope, by ticket:
 - **BAR-98.** The spike on the statements of Bancolombia, Davivienda and Nu.
 - **BAR-99.** Importing a statement into drafts.
 - **BAR-101.** The route that takes a wallet payment as a draft.
+- **BAR-115.** An expense or an income that repeats every month (§3.17).
 
 Out of scope:
 
 - The app's screens (BAR-46 to BAR-48), which wait for the designs.
 - Advice on a budget: the wireframe's «Sugerencia de Barras» speaks to one person about their own spending, which ADR-0022 forbids.
 - Debts other than a credit card's.
-- Repeating a transaction every month (§9 Q5), and what the wireframe adds to a budget (§9 Q3).
+- Repeating by the week or the fortnight, repeating a transfer or a movement, and a notification of what repeated (§9 Q5); and what the wireframe adds to a budget (§9 Q3).
 - Unarchiving or deleting an account or an investment, and editing an investment's movement, which BAR-22 left to this stage: no card of it asks for them. A movement recorded by mistake is still deleted and recorded again.
 - Rewriting snapshots: a back-dated transaction changes none, as a back-dated movement does not (BAR-22 spec §3.9).
 
@@ -174,9 +175,12 @@ Every route is signed in. Those of capital also answer `CAPITAL_UNAVAILABLE`, an
 | Route | Access | Answer | Its own codes |
 | --- | --- | --- | --- |
 | `GET /api/v1/transactions` | `capital:read` | `Page<Transaction>` | |
-| `POST /api/v1/transactions` | `capital:write` | `TransactionRecorded`, 201 | `ACCOUNT_NOT_FOUND`, `CATEGORY_NOT_FOUND`, `TRANSACTION_DATE_NOT_VALID`, `TRANSACTION_LIMIT_REACHED`, `BALANCE_OUT_OF_RANGE` |
-| `PUT /api/v1/transactions/{id}` | `capital:write` | `TransactionRecorded` | the same, and `TRANSACTION_NOT_FOUND` |
+| `POST /api/v1/transactions` | `capital:write` | `TransactionRecorded`, 201 | `ACCOUNT_NOT_FOUND`, `CATEGORY_NOT_FOUND`, `TRANSACTION_DATE_NOT_VALID`, `TRANSACTION_LIMIT_REACHED`, `BALANCE_OUT_OF_RANGE`, `REPETITION_LIMIT_REACHED` |
+| `PUT /api/v1/transactions/{id}` | `capital:write` | `TransactionRecorded` | the same but the last, and `TRANSACTION_NOT_FOUND` |
 | `DELETE /api/v1/transactions/{id}` | `capital:write` | `Account` | `TRANSACTION_NOT_FOUND`, `ACCOUNT_NOT_FOUND`, `BALANCE_OUT_OF_RANGE` |
+| `GET /api/v1/repetitions` | `capital:read` | `Repetitions`, the at most 50 of the person (§3.17) | |
+| `PUT /api/v1/repetitions/{id}` | `capital:write` | `Repetition` | `REPETITION_NOT_FOUND`, `ACCOUNT_NOT_FOUND`, `CATEGORY_NOT_FOUND` |
+| `DELETE /api/v1/repetitions/{id}` | `capital:write` | `NoData` | `REPETITION_NOT_FOUND` |
 | `GET /api/v1/transfers` | `capital:read` | `Page<Transfer>`, by `account` if asked | `ACCOUNT_NOT_FOUND` |
 | `POST /api/v1/transfers` | `capital:write` | `TransferRecorded`, 201 | `ACCOUNT_NOT_FOUND`, `CONVERTED_AMOUNT_NOT_VALID`, `TRANSACTION_DATE_NOT_VALID`, `TRANSFER_LIMIT_REACHED`, `BALANCE_OUT_OF_RANGE` |
 | `DELETE /api/v1/transfers/{id}` | `capital:write` | both accounts | `TRANSFER_NOT_FOUND`, `ACCOUNT_NOT_FOUND`, `BALANCE_OUT_OF_RANGE` |
@@ -208,6 +212,7 @@ Every route is signed in. Those of capital also answer `CAPITAL_UNAVAILABLE`, an
 Each `user_id` references `barras.users (id)` with `ON DELETE CASCADE`, so all of it goes with the account. Amounts are `numeric(20,2)`. A reference to an account or an own category carries the `user_id` too, a composite foreign key, so the database itself refuses another person's row.
 
 - **`barras.transactions`**: `id`, `user_id`, `account_id`, `kind`, `amount` over 0, `category_code` or `category_id`, exactly one by a CHECK, `occurred_at`, `note`, `created_at`, `updated_at`. An index on `(user_id, occurred_at DESC, id DESC)` serves the list, the month and Home; one on each key's pair serves the cascade (BAR-44 plan). The currency is the account's, which never changes.
+- **`barras.repetitions`** (BAR-115): `id`, `user_id`, `account_id`, `kind`, `amount` over 0, `category_code` or `category_id`, exactly one, `note`, `day` from 1 to 31, `next_on`, `created_at`, `updated_at`. An index on `next_on` serves the job. `barras.transactions` gains `repeated`, false for every one made by hand.
 - **`barras.transfers`** (BAR-114): `id`, `user_id`, `from_account_id`, `to_account_id`, never the same, `sent` and `received`, each over 0 in its account's currency, `occurred_at`, `note`, `created_at`. Indexed as the transactions are, with one for each account's key.
 - **`barras.investment_movements`** gains `account_id` and `account_amount` (BAR-114), both or neither, on a buy, a sale, a deposit or a withdrawal alone.
 - **`barras.categories`**: `id`, `user_id`, `kind`, `name`, `archived_at`, `created_at`, `updated_at`; unique by person, kind and lower-case name while active.
@@ -215,7 +220,7 @@ Each `user_id` references `barras.users (id)` with `ON DELETE CASCADE`, so all o
 - **`barras.transaction_drafts`**: `id`, `user_id`, `account_id` or null, `source`, `state`, what was read, `fingerprint`, the transaction it became, `closed_at`, `created_at`; unique by person and fingerprint.
 - **`barras.accounts`** gains `opening_balance`, and the kind `credit_card` (BAR-114); **`barras.user_settings`** gains `time_zone`.
 - **`barras.record_claims`** (BAR-116): `id`, the record's, `user_id`, `kind`, and `digest` or `deleted_at`, exactly one by a CHECK. An index on `user_id` serves the cascade, and a partial one on `(user_id, deleted_at)` the clearing and the count of the deleted ones (§3.16).
-- `infra/staging/sql/roles.sql`: `barras-ingest` neither reads nor writes `transactions`, `transfers`, `categories`, `budgets`, `record_claims` and, since BAR-114, `investment_movements`. On the drafts it has only the columns that erasing the old ones needs.
+- `infra/staging/sql/roles.sql`: `barras-ingest` neither reads nor writes `transactions`, `transfers`, `categories`, `budgets`, `record_claims` and, since BAR-114, `investment_movements`. On the drafts it has only the columns that erasing the old ones needs. Since BAR-115 it may add a transaction, and read of the others only what the count of a person's needs; it still changes and deletes none, and reads no amount or note of them. What each right is comes with its plan, and `int_roles` checks it.
 - The migrations expand first: the running code keeps working until the new one replaces it (ADR-0030). The code before BAR-44 sets `balance` alone, so BAR-44's plan says how `opening_balance` stays true across that deploy.
 
 ### 3.16 A record is made once (BAR-116)
@@ -231,12 +236,39 @@ A phone that loses its signal sends the same request again. The money is recorde
 - Movements dated at one instant count in the order their ids were made, now by the phone's clock, so an app dates each with an instant of its own.
 - The confirmation of a draft (§3.9) takes the `id` too, and records one transaction per draft.
 
+### 3.17 What repeats every month (BAR-115)
+
+The person writes the rent or the salary once, turns on «Repetir cada mes», and Barras records it on its day of each month without asking. That is a **repetition**.
+
+**Starting one**
+
+- `POST /transactions` takes an optional `repeatsMonthly`. When true, the transaction and its repetition are made in one database transaction, so neither exists without the other, and a request sent again makes neither twice (§3.16). Only recording starts one.
+- That transaction is its month's. The repetition's day is the day of `occurredAt` in the person's time zone (§3.5), 1 to 31.
+- A month without that day takes its last one: a repetition of the 31st records on 28 February, then on 31 March. The day kept is always the chosen one.
+- The first one falls on the first month after the transaction's whose day is today or later. An expense back-dated by three months fills none of the months between.
+
+**Recording**
+
+- A job of `barras-ingest` runs every hour and records each repetition whose day has come in its person's time zone, from 01:00 there, once the snapshot of the day before is written. It is dated at the first instant of its day, however late the job runs, and every month missed while the job was down is recorded on its own day.
+- The repetition's row says which day comes next. The step that records moves it on, under that row's lock, so a run done twice, late or beside another records each month once. Deleting what was recorded does not bring it back.
+- It goes through the one step that records a transaction by hand: the balance follows, and the month, the budgets and Home count it. It says `repeated: true`, and the person may edit or delete it as any other.
+- A person at the limit of transactions, or whose account cannot hold the result, is passed over and tried again at each run; the others are recorded. The log carries counts, never who.
+- A category of the person's that was archived since does not stop it: it records under that category, as the older ones keep it.
+
+**Changing and stopping**
+
+- `GET /repetitions` lists them with the day each records next. The account, the amount, the category, the note and the day may change; the kind may not. A change touches nothing recorded.
+- A month recorded stays the only one of its month. With a new day, the next one falls on that day of the month that was next, or of the month after when that day has passed.
+- Stopping deletes the repetition, and what it recorded stays. Starting again is recording another.
+- **An archived account stops its repetitions.** They stay in the list with `state: "account_archived"` and record nothing, until the person gives them another account or stops them. That is read from the account and never stored, so an archive takes no other lock.
+- A person has at most 50 in that list, on Lite and Pro alike; the next answers 409 `REPETITION_LIMIT_REACHED`, and nothing is recorded. A stopped one leaves no row, so nothing else needs a limit.
+
 ## 4. Changes by crate
 
 - `kernel`: `ExpenseCategory`, `Figure`, moved from capital by BAR-45, and the two permissions of budgets.
 - `modules/capital`: transactions, categories, the month, drafts, the rules that read a receipt, and the port `PersonZone`. `modules/budgets`: new. `modules/settings`: the time zone.
 - `adapters/postgres`, `adapters/http`: the repositories, routes and DTOs. `adapters/redis`: the user event of an import, and the limit on reading receipts.
-- `apps/api`: the bridges. `apps/ingest`: the job that erases old drafts.
+- `apps/api`: the bridges. `apps/ingest`: the jobs that erase old drafts and record what repeats.
 
 ## 5. Configuration
 
@@ -252,6 +284,7 @@ Besides the definition of done:
 - **Privacy:** another person's account, category, budget, draft and transaction each answer 404, by the path and by the body, on recording, editing, confirming and budgeting. No log line holds a note, a merchant or a password.
 - **Drafts:** confirming twice at once records once; the same source twice makes one draft.
 - **Receipts:** the rules on invented receipts, in the shapes the test of BAR-49 finds: the total among a subtotal, a tax and the change; a date in each order; thousands with points and with commas; no total at all.
+- **Repetitions:** the 31st through February and a leap year; the turn of the year; a zone changed; a run twice, late, and two at once; this month's deleted, then a run; a day changed before and after this month's; an account archived; a person at a limit beside one who is not.
 - **Home:** `load_dashboard` within its budget with transactions.
 
 ## 7. Done when
@@ -265,7 +298,8 @@ Besides the definition of done:
 - **ADR, with BAR-114:** the balance follows transfers and movements too (ADR-0055, which supersedes the one of BAR-44).
 - **ADR, with BAR-49:** receipts read on the phone and by our own rules.
 - **ADR, with BAR-99:** statements read outside the request, in memory and never stored.
-- **Glossary:** transaction, category, opening balance, transfer, credit card, budget, draft, statement, each in the pull request that builds it.
+- **ADR, with BAR-115:** what a person asked to repeat is recorded without asking again.
+- **Glossary:** repetition, transaction, category, opening balance, transfer, credit card, budget, draft, statement, each in the pull request that builds it.
 - **Schema and design:** the tables of §3.15, and the row of capital in the design's schema.
 
 ## 9. The owner's answers
@@ -276,7 +310,7 @@ Given on 2026-12-24:
 2. **Transfers, credit cards, and buys that take money from an account?** First answer: later. **Answered anew on 2026-12-24: now, in BAR-114 (C-12), before the budgets.** A buy asks which account the money came from and a sale where it went, an account of the person or none, and so do a deposit and a withdrawal; between two currencies the person writes the amount. A transfer counts as neither income nor expense. A credit card is an account whose balance below 0 is what is owed: a purchase with it is an expense, and paying it is a transfer.
 3. **Budgets?** Monthly and weekly, over all accounts. Periods of two weeks, a push alert near the limit, choosing accounts and carrying over what is left wait. The app marks a budget near its limit on screen.
 4. **Which months does Lite see?** The summary of the current month and the one before; Pro sees all, under the plan feature `FullHistory` (`crates/kernel/src/entitlements.rs:43`). Everyone can list all their own transactions.
-5. **«Repetir cada mes»**, the switch by which an expense such as the rent would record itself each month: not answered yet. Recommended: later, in a ticket of its own, with the app hiding the switch until then.
+5. **«Repetir cada mes»**, by which an expense such as the rent records itself each month? First answer: later. **Answered on 2026-12-26, in BAR-115:** it records itself on its day, without asking; a month without that day takes its last one; monthly alone for now; it may be changed or stopped, and what was recorded stays; an archived account stops it, and the app shows so; no notification for now; at most 50 a person, on Lite and Pro.
 6. **Reading receipts?** The cheapest way, or free: on the phone and with our own rules (§3.10).
 
 ## 10. Left to the plans
