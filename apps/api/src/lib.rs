@@ -30,6 +30,8 @@ mod markets;
 mod news;
 mod person_settings;
 mod person_zone;
+mod plan_events;
+mod plans;
 mod realtime;
 mod retained_consents;
 mod security_events;
@@ -44,7 +46,7 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
-use barras_adapter_crypto::{AccessTokens, IdTokens};
+use barras_adapter_crypto::{AccessTokens, IdTokens, WebhookSignatures};
 use barras_adapter_http::{
     AssociationFiles, BuildError, Criticality, HealthProbe, HttpApp, HttpAppBuilder, Listener,
     Metrics, MetricsError, ProxyHops, ServeError, ServiceInfo, billing_routes, bind,
@@ -53,10 +55,12 @@ use barras_adapter_http::{
 };
 use barras_adapter_postgres::Pools;
 use barras_adapter_providers::{
-    ClientSettings, KeySetSource, ProviderMetrics, SmtpMailer, SmtpSettings, UserAgent,
+    ClientSettings, KeySetSource, ProviderMetrics, RevenueCat, SmtpMailer, SmtpSettings, SourceUrl,
+    UserAgent,
 };
 use barras_adapter_realtime::{ConnectLimiter, EventFeed, Gateway};
 use barras_adapter_redis::{Valkey, ValkeyError};
+use barras_billing::domain::reading::TestPurchases;
 use barras_bootstrap::{LoggingError, ShutdownSignal, init_logging, install_panic_hook};
 use barras_kernel::{AccessTokenVerifier, RefuseEveryToken, SystemClock};
 use tokio::sync::oneshot;
@@ -69,7 +73,7 @@ pub use billing::BillingPorts;
 pub use budgets::BudgetsPorts;
 pub use capital::CapitalPorts;
 pub use config::{
-    ApiConfig, DatabaseUrlValue, LocalDatabaseConfig, MigrateConfig, ProxyHopsValue,
+    ApiConfig, BillingConfig, DatabaseUrlValue, LocalDatabaseConfig, MigrateConfig, ProxyHopsValue,
     RetainedConsentsConfig, ValkeyUrlValue,
 };
 pub use goals::GoalsPorts;
@@ -312,13 +316,16 @@ pub async fn run(config: ApiConfig) -> Result<(), RunError> {
         retention_key: config.retention_key.into_exposed().into_inner(),
         relying_party: config.relying_party,
     };
+    let clock = Arc::new(SystemClock);
+    let billing = BillingPorts::wire(&pools, Arc::clone(&clock) as _);
     let identity = IdentityPorts::wire(
         &pools,
         &valkey,
         crypto,
         Arc::new(mailer),
         security_events(&metrics)?,
-        Arc::new(SystemClock),
+        &billing,
+        clock,
     )
     .map_err(|error| RunError::Identity(Box::new(error)))?;
     // On the same pools and clock as identity, whose accounts keep the name the onboarding saves.
@@ -330,12 +337,26 @@ pub async fn run(config: ApiConfig) -> Result<(), RunError> {
     let capital = CapitalPorts::wire(&pools, &valkey, identity.clock(), &markets, draft_key)
         .map_err(|error| RunError::Capital(Box::new(error)))?;
     let budgets = BudgetsPorts::wire(&pools, identity.clock(), &capital, &settings);
-    let billing = BillingPorts::wire(&pools, identity.clock());
     let goals = GoalsPorts::wire(&pools, identity.clock(), &capital, &settings);
     let provider_metrics = ProviderMetrics::register(metrics.registry())
         .map_err(|error| RunError::Mail(Box::new(error)))?;
     let user_agent = UserAgent::new(SERVICE.name, SERVICE.version)
         .map_err(|error| RunError::KeySets(Box::new(error)))?;
+    let billing = match config.billing {
+        Some(revenuecat) => switch_billing_on(
+            billing,
+            revenuecat,
+            config.test_purchases.get(),
+            &valkey,
+            &user_agent,
+            &provider_metrics,
+        )
+        .map_err(RunError::Billing)?,
+        None => {
+            tracing::info!("billing is off: RevenueCat is not configured");
+            billing
+        }
+    };
     let smtp = SmtpMailer::new(
         config.smtp_url.expose().get(),
         config.email_from.get().as_str(),
@@ -540,6 +561,27 @@ fn valkey_probe(valkey: &Valkey) -> HealthProbe {
     })
 }
 
+/// `billing` with RevenueCat behind it, as `config` says.
+fn switch_billing_on(
+    billing: BillingPorts,
+    config: BillingConfig,
+    test_purchases: TestPurchases,
+    valkey: &Valkey,
+    user_agent: &UserAgent,
+    metrics: &ProviderMetrics,
+) -> Result<BillingPorts, Box<dyn Error + Send + Sync>> {
+    let revenuecat = RevenueCat::new(
+        &SourceUrl::parse(RevenueCat::API)?,
+        config.project.get(),
+        config.secret_key.into_exposed(),
+        user_agent,
+        BillingPorts::request_settings(),
+        metrics,
+    )?;
+    let signatures = WebhookSignatures::new(config.webhook_secret.expose())?;
+    Ok(billing.switched_on(valkey, revenuecat, signatures, test_purchases)?)
+}
+
 /// Why the binary stopped on a failure. Its text says what failed, and its sources say why.
 #[derive(Debug)]
 pub enum RunError {
@@ -555,6 +597,9 @@ pub enum RunError {
     Identity(Box<dyn Error + Send + Sync>),
     /// Capital's ports could not be wired: its limit on reading receipts.
     Capital(Box<dyn Error + Send + Sync>),
+    /// Billing could not be switched on: RevenueCat's client, its notices' signature or the limit on
+    /// readings.
+    Billing(Box<dyn Error + Send + Sync>),
     /// The client of the mail server could not be built, or its metrics made.
     Mail(Box<dyn Error + Send + Sync>),
     /// The clients of Apple's and Google's key sets could not be built.
@@ -578,6 +623,7 @@ impl fmt::Display for RunError {
             Self::Gateway(_) => f.write_str("the realtime gateway could not be wired"),
             Self::Identity(_) => f.write_str("identity could not be wired"),
             Self::Capital(_) => f.write_str("capital could not be wired"),
+            Self::Billing(_) => f.write_str("billing could not be switched on"),
             Self::Mail(_) => f.write_str("the mail server's client could not be built"),
             Self::KeySets(_) => f.write_str("the key sets' clients could not be built"),
             Self::App(error) => error.fmt(f),
@@ -599,6 +645,7 @@ impl Error for RunError {
             Self::Gateway(error)
             | Self::Identity(error)
             | Self::Capital(error)
+            | Self::Billing(error)
             | Self::Mail(error)
             | Self::KeySets(error) => Some(error.as_ref()),
             Self::App(error) => error.source(),
@@ -905,6 +952,7 @@ mod tests {
         let valkey = RunError::Valkey(ValkeyError::NoAnswerInTime);
         let gateway = RunError::Gateway("the registry holds the metrics already".into());
         let identity = RunError::Identity("a scope is 1 to 32 letters".into());
+        let billing = RunError::Billing("a scope is 1 to 32 letters".into());
         let capital = RunError::Capital("a scope is 1 to 32 letters".into());
         let mail = RunError::Mail("the sender is not an email address".into());
         let key_sets = RunError::KeySets("the system's roots could not be read".into());
@@ -919,6 +967,8 @@ mod tests {
             "the OpenAPI document could not be written as JSON"
         );
         assert!(document.source().unwrap().is::<serde_json::Error>());
+        assert_eq!(billing.to_string(), "billing could not be switched on");
+        assert!(billing.source().is_some());
         assert_eq!(valkey.to_string(), "the Valkey client could not be built");
         assert!(valkey.source().unwrap().is::<ValkeyError>());
         assert_eq!(

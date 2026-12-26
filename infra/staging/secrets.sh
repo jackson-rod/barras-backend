@@ -21,19 +21,25 @@ password() {
     printf '%s' "${drawn:0:32}"
 }
 
-# Asks for a value until one is given; `secret` does not show it as it is typed.
-ask() {
+# Asks for a value once; `secret` does not show it as it is typed. An empty answer leaves it out.
+ask_optional() {
     local value=""
-    while [ -z "$value" ]; do
-        printf '%s: ' "$2" >&2
-        if [ "${3:-}" = secret ]; then
-            IFS= read -r -s value
-            echo >&2
-        else
-            IFS= read -r value
-        fi
-    done
+    printf '%s: ' "$2" >&2
+    if [ "${3:-}" = secret ]; then
+        IFS= read -r -s value
+        echo >&2
+    else
+        IFS= read -r value
+    fi
     printf -v "$1" '%s' "$value"
+}
+
+# Asks for a value until one is given.
+ask() {
+    printf -v "$1" '%s' ""
+    while [ -z "${!1}" ]; do
+        ask_optional "$@"
+    done
 }
 
 ask smtp_url "The mail server's URL, smtp://user:password@host:587" secret
@@ -43,6 +49,10 @@ ask google_audiences "Google's audiences, the app's OAuth client ids, separated 
 ask apple_app_ids "The iOS apps, <team id>.<bundle id>"
 ask android_apps "The Android apps, <package>@<SHA-256 fingerprint>"
 ask expo_token "The access token of Expo's robot user" secret
+# All three or none: without them billing is off, and nobody can buy Pro.
+ask_optional revenuecat_project "RevenueCat's project id, or nothing to leave billing off"
+ask_optional revenuecat_key "RevenueCat's secret key of the API v2, or nothing" secret
+ask_optional revenuecat_webhook "The secret that signs RevenueCat's notices, or nothing" secret
 
 superuser="$(password)"
 owner="$(password)"
@@ -108,6 +118,9 @@ API_APPLE_AUDIENCES=$apple_audiences
 API_GOOGLE_AUDIENCES=$google_audiences
 API_APPLE_APP_IDS=$apple_app_ids
 API_ANDROID_APPS=$android_apps
+API_REVENUECAT_PROJECT=$revenuecat_project
+API_REVENUECAT_SECRET_KEY=$revenuecat_key
+API_REVENUECAT_WEBHOOK_SECRET=$revenuecat_webhook
 EOF
 mv "$etc/api.env.new" "$etc/api.env"
 

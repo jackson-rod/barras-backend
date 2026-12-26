@@ -27,8 +27,8 @@ impl Secrets {
             .stderr(Stdio::null())
             .spawn()
             .unwrap();
-        // Its seven questions, none of which reaches Valkey's users.
-        let answers = "made-up\n".repeat(7);
+        // Its ten questions, none of which reaches Valkey's users.
+        let answers = "made-up\n".repeat(10);
         let mut input = script.stdin.take().unwrap();
         input.write_all(answers.as_bytes()).unwrap();
         drop(input);

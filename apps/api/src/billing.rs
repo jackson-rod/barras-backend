@@ -1,8 +1,8 @@
 //! Billing's wiring: the ports of its use cases, which its routes and the webhook's door call.
 //!
-//! Billing is off until the configuration of RevenueCat is read here (BAR-54 plan R12, task 6): the
-//! subscription still reads from the database, and everything else answers `BILLING_UNAVAILABLE`
-//! before it reaches a port, so the ports to RevenueCat and Valkey are [`Unwired`].
+//! Without the settings of RevenueCat billing is off (BAR-54 plan R12): the subscription and the plan
+//! still read from the database, and everything else answers `BILLING_UNAVAILABLE` before it
+//! reaches a port, so the ports to RevenueCat and Valkey are [`Unwired`].
 
 use std::error::Error;
 use std::fmt;
@@ -10,10 +10,13 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
+use barras_adapter_crypto::{RandomCustomerIds, WebhookSignatures};
 use barras_adapter_http::{BillingUseCases, SubscriptionNotices};
 use barras_adapter_postgres::{NoticeRepository, Pools, SubscriptionRepository};
+use barras_adapter_providers::{ClientSettings, RevenueCat};
+use barras_adapter_redis::{InvalidScope, Valkey, ValkeySyncLimit};
 use barras_billing::application::{
-    CustomerReader, GetCustomer, GetSubscription, HandleNotice, SyncSubscription,
+    CustomerReader, GetCustomer, GetPlan, GetSubscription, HandleNotice, SyncSubscription,
 };
 use barras_billing::domain::billing_switch::BillingSwitch;
 use barras_billing::domain::customer::{Customer, CustomerId};
@@ -24,8 +27,12 @@ use barras_billing::ports::{
     CustomerIds, DueCursor, DueCustomer, Kept, NoticeSignatures, NoticeStore, PlanEvents,
     SubscriptionSource, SubscriptionStore, SyncLimit,
 };
+use barras_identity::ports::Plans;
 use barras_kernel::{Clock, SystemClock, UserId};
 use time::OffsetDateTime;
+
+use crate::plan_events::UserPlanEvents;
+use crate::plans::BilledPlans;
 
 /// Every port billing's use cases take, and the clock they read.
 pub struct BillingPorts {
@@ -42,8 +49,8 @@ pub struct BillingPorts {
 }
 
 impl BillingPorts {
-    /// The stores on `pools`, at the time `clock` gives: identity's own, in the binary. Nothing
-    /// connects until one is used.
+    /// The stores on `pools`, at the time `clock` gives, identity's too in the binary, with billing
+    /// off. Nothing connects until one is used.
     pub fn wire(pools: &Pools, clock: Arc<dyn Clock>) -> Self {
         Self {
             store: Arc::new(SubscriptionRepository::new(pools)),
@@ -51,6 +58,53 @@ impl BillingPorts {
             clock,
             ..Self::offline()
         }
+    }
+
+    /// These ports with billing on: a person's subscriptions read at `revenuecat`, whose notices
+    /// `signatures` checks, and whose `test_purchases` count or not; their limit and the events
+    /// of a change of plan, on `valkey`. Nothing connects until a port is used.
+    ///
+    /// # Errors
+    ///
+    /// A limit whose scope the rate limiter refuses.
+    pub fn switched_on(
+        self,
+        valkey: &Valkey,
+        revenuecat: RevenueCat,
+        signatures: WebhookSignatures,
+        test_purchases: TestPurchases,
+    ) -> Result<Self, InvalidScope> {
+        Ok(Self {
+            switch: BillingSwitch::On,
+            signatures: Arc::new(signatures),
+            source: Arc::new(revenuecat),
+            limit: Arc::new(ValkeySyncLimit::new(valkey)?),
+            ids: Arc::new(RandomCustomerIds::new()),
+            events: Arc::new(UserPlanEvents {
+                log: valkey.event_log(),
+                clock: self.clock.clone(),
+            }),
+            test_purchases,
+            ..self
+        })
+    }
+
+    /// How RevenueCat is asked while a request waits: two attempts of 1.5 seconds each, which fit in
+    /// the 3.5 that the use cases give one request's readings (BAR-54 plan R8b).
+    pub fn request_settings() -> ClientSettings {
+        ClientSettings {
+            request_timeout: Duration::from_millis(1_500),
+            attempts: 2,
+            ..ClientSettings::default()
+        }
+    }
+
+    /// The plan of each person as these ports' store has it, for identity.
+    pub(crate) fn plans(&self) -> Arc<dyn Plans> {
+        Arc::new(BilledPlans(GetPlan {
+            store: self.store.clone(),
+            clock: self.clock.clone(),
+        }))
     }
 
     /// Ports that answer unavailable, for an app that serves nothing, as the one that writes the

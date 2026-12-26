@@ -161,6 +161,15 @@ impl Environment {
         None
     }
 
+    /// Whether any of `names` is set to something: for variables that go together, all of them or
+    /// none, where none switches off what they configure. Ask for each with
+    /// [`required`](Self::required) when one is set, so that each one left out is a problem.
+    pub fn any_is_set(&self, names: &[&'static str]) -> bool {
+        names
+            .iter()
+            .any(|name| (self.lookup)(name).is_some_and(|value| !value.is_empty()))
+    }
+
     /// Records `name` as not valid, though its value is one of its type: for a rule that only
     /// the caller knows, such as a key that must not be the example's outside `local`. Call it
     /// right after [`required`](Self::required) read `name`, so that the problems stay in the
@@ -629,6 +638,15 @@ mod tests {
             error.to_string().lines().next(),
             Some("API_HMAC_KEY is not valid: expected a key of its own")
         );
+    }
+
+    #[test]
+    fn of_variables_that_go_together_an_empty_one_is_not_set() {
+        let env = Environment::from_pairs([("ONE", ""), ("TWO", "2")]);
+
+        assert!(env.any_is_set(&["ONE", "TWO"]));
+        assert!(!env.any_is_set(&["ONE", "THREE"]));
+        assert!(env.finish(Some(())).is_ok(), "asking records no problem");
     }
 
     #[test]

@@ -519,6 +519,7 @@ name = "barras-adapter-redis"
 version = "0.1.0"
 dependencies = [
  "async-trait",
+ "barras-billing",
  "barras-capital",
  "barras-identity",
  "barras-kernel",

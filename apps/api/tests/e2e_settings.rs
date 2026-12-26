@@ -16,7 +16,9 @@ use barras_adapter_crypto::{
 use barras_adapter_http::testing::{TestClient, TestRequest, TestResponse};
 use barras_adapter_postgres::{DatabaseUrl, Pools, migrate};
 use barras_adapter_redis::{Valkey, ValkeyUrl};
-use barras_api::{Dependencies, IdentityCrypto, IdentityPorts, SettingsPorts, build_app};
+use barras_api::{
+    BillingPorts, Dependencies, IdentityCrypto, IdentityPorts, SettingsPorts, build_app,
+};
 use barras_identity::domain::email_address::EmailAddress;
 use barras_identity::domain::provider::Provider;
 use barras_identity::testing::{FakeMailer, FakeSecurityEvents};
@@ -123,6 +125,7 @@ impl App {
             crypto,
             Arc::clone(&mailer) as _,
             Arc::new(FakeSecurityEvents::default()),
+            &BillingPorts::wire(&pools, Arc::clone(&clock) as _),
             Arc::clone(&clock) as _,
         )
         .unwrap();

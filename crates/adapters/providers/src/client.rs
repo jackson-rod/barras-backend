@@ -22,7 +22,7 @@ use crate::bearer::{BearerToken, NotABearerToken};
 use crate::error::{Cause, Kind, ProviderError, error_of_status};
 use crate::metrics::{ProviderMetrics, Series};
 use crate::pace::Pace;
-use crate::retry::{RandomJitter, Retry, retrying};
+use crate::retry::{ATTEMPTS, Attempts, RandomJitter, Retry, retrying};
 
 /// What a provider's client sends as its user agent: the binary that runs it and the binary's
 /// version, as in `barras-ingest/0.1.0`, naming no person and no company contact (BAR-6 spec
@@ -60,6 +60,8 @@ pub struct ClientSettings {
     /// The longest body read, in bytes: 8 MiB by default. A longer one is an answer the adapter
     /// cannot read, so that no source can fill the memory.
     pub max_body_bytes: usize,
+    /// How many attempts a request gets at most, the first included: 3 by default.
+    pub attempts: u32,
 }
 
 impl Default for ClientSettings {
@@ -68,6 +70,7 @@ impl Default for ClientSettings {
             connect_timeout: Duration::from_secs(2),
             request_timeout: Duration::from_secs(10),
             max_body_bytes: 8 * 1024 * 1024,
+            attempts: ATTEMPTS,
         }
     }
 }
@@ -178,7 +181,8 @@ impl ProviderClient {
         if !is_allowed_origin(url) {
             return Err(ProviderError::InsecureOrigin);
         }
-        retrying(self.provider, &RandomJitter, Retry::Always, || {
+        let attempts = Attempts::at_most(self.settings.attempts, Retry::Always);
+        retrying(self.provider, &RandomJitter, attempts, || {
             let request = self.http.get(url.clone());
             self.attempt(request.header(ACCEPT, self.accept.clone()), &decode)
         })
@@ -215,7 +219,8 @@ impl ProviderClient {
         let body = serde_json::to_vec(body)
             .map_err(|_| ProviderError::UnexpectedResponse(Cause::new(Kind::BodyNotJson)))?;
         let json_type = HeaderValue::from_static("application/json");
-        retrying(self.provider, &RandomJitter, Retry::UnlessSent, || {
+        let attempts = Attempts::at_most(self.settings.attempts, Retry::UnlessSent);
+        retrying(self.provider, &RandomJitter, attempts, || {
             let request = self
                 .http
                 .post(url.clone())
@@ -249,7 +254,9 @@ impl ProviderClient {
             Idempotent::Get => Method::GET,
             Idempotent::Delete => Method::DELETE,
         };
-        let answer = retrying(self.provider, &RandomJitter, Retry::Always, || async {
+        let attempts =
+            Attempts::at_most(self.settings.attempts, Retry::Always).until(call.deadline);
+        let answer = retrying(self.provider, &RandomJitter, attempts, || async {
             if let Some(pace) = &self.pace {
                 pace.turn().await;
             }
@@ -690,13 +697,14 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn the_defaults_are_2_seconds_to_connect_10_for_an_attempt_and_8_mib_of_body() {
+    fn the_defaults_are_2_seconds_to_connect_10_for_each_of_3_attempts_and_8_mib_of_body() {
         assert_eq!(
             ClientSettings::default(),
             ClientSettings {
                 connect_timeout: Duration::from_secs(2),
                 request_timeout: Duration::from_secs(10),
                 max_body_bytes: 8 * 1024 * 1024,
+                attempts: 3,
             }
         );
     }

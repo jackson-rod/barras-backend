@@ -20,7 +20,7 @@ use super::settings::SmtpSettings;
 use super::url::{SmtpUrl, TlsMode};
 use crate::error::{Cause, Kind, ProviderError};
 use crate::metrics::{ProviderMetrics, Series};
-use crate::retry::{Jitter, RandomJitter, Retry, retrying};
+use crate::retry::{ATTEMPTS, Attempts, Jitter, RandomJitter, Retry, retrying};
 
 /// The provider's name, in its metrics and its logs.
 const PROVIDER: &str = "smtp";
@@ -131,7 +131,8 @@ impl SmtpMailer {
     /// Sends `email`, making the attempts the template allows. An attempt that timed out may have
     /// delivered it, so the person may get it twice: the same bytes, with the same `Message-ID`.
     pub async fn send(&self, email: &OutgoingEmail) -> Result<(), ProviderError> {
-        retrying(PROVIDER, self.jitter.as_ref(), Retry::Always, || {
+        let attempts = Attempts::at_most(ATTEMPTS, Retry::Always);
+        retrying(PROVIDER, self.jitter.as_ref(), attempts, || {
             self.attempt(email)
         })
         .await

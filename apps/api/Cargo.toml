@@ -72,6 +72,8 @@ barras-adapter-redis = { workspace = true, features = ["testing"] }
 # code it was sent; the feature is on only here, as above.
 barras-identity = { workspace = true, features = ["testing"] }
 # The fake stores of capital, on which the bridges of budgets' ports are tested; the feature is on
+# The store and the subscriptions that the plan's bridge is tested on.
+barras-billing = { workspace = true, features = ["testing"] }
 # only here, as above.
 barras-capital = { workspace = true, features = ["testing"] }
 # The fake store of the rates, on which the bridge of them is tested; the feature is on only here,

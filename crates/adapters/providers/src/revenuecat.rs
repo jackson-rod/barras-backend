@@ -48,6 +48,21 @@ const PAGES: usize = 10;
 /// Far more than a page of 100 takes, at some 2 KB each.
 const MAX_BODY_BYTES: usize = 1024 * 1024;
 
+/// The id of a project of RevenueCat, such as `proj1ab2c3d4`: letters, digits, `_` and `-`, 64 at
+/// most, so that it is one segment of a path as it is written.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RevenueCatProject(String);
+
+impl RevenueCatProject {
+    pub fn parse(text: &str) -> Option<Self> {
+        let is_one = (1..=64).contains(&text.len())
+            && text
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'));
+        is_one.then(|| Self(text.to_owned()))
+    }
+}
+
 /// What RevenueCat holds of each customer, read and deleted with the secret key of the project.
 pub struct RevenueCat {
     client: ProviderClient,
@@ -57,11 +72,14 @@ pub struct RevenueCat {
 }
 
 impl RevenueCat {
-    /// The project `project` of the API at `base`, such as `https://api.revenuecat.com`, with its
-    /// secret `key`. A key that is not a bearer token is refused, quoting nothing.
+    /// Where RevenueCat serves its API.
+    pub const API: &str = "https://api.revenuecat.com";
+
+    /// The project `project` of the API at `base`, [`Self::API`] but in a test, with its secret
+    /// `key`. A key that is not a bearer token is refused, quoting nothing.
     pub fn new(
         base: &SourceUrl,
-        project: &str,
+        project: &RevenueCatProject,
         key: String,
         user_agent: &UserAgent,
         settings: ClientSettings,
@@ -78,7 +96,7 @@ impl RevenueCat {
             metrics,
         )?;
         let base = base.url();
-        let customers = below(base, &["v2", "projects", project, "customers"])
+        let customers = below(base, &["v2", "projects", &project.0, "customers"])
             .ok_or(BuildError::BaseUrl { provider: NAME })?;
         Ok(Self {
             client: client.accepting_json(),

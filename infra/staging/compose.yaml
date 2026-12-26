@@ -57,6 +57,8 @@ services:
       API_DATABASE_POOL_SIZE: "10"
       # Caddy, which alone reaches the port.
       API_PROXY_HOPS: "1"
+      # Staging sells through the stores' test accounts (BAR-53 spec §3.18).
+      API_REVENUECAT_TEST_PURCHASES: counted
       API_APPLE_KEYS_URL: https://appleid.apple.com/auth/keys
       API_GOOGLE_KEYS_URL: https://www.googleapis.com/oauth2/v3/certs
       # Staging's passkeys are bound to the API's own host (BAR-95 plan Q3): changing it makes every

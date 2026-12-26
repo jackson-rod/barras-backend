@@ -245,7 +245,8 @@ async fn reset_rebuilds_the_database_with_only_the_migrations_and_the_seeds() {
     // The seed's table, and the migrations', sqlx's history among them.
     assert_eq!(
         container.psql(tables),
-        "barras.account_deletions,barras.accounts,barras.bank_rates,barras.budgets,\
+        "barras.account_deletions,barras.accounts,barras.bank_rates,barras.billing_customers,\
+         barras.billing_removals,barras.budgets,\
          barras.capital_snapshots,\
          barras.categories,barras.consent_versions,barras.currencies,barras.demo,barras.device_tokens,\
          barras.favorites,barras.financial_profiles,barras.fx_rates,\
@@ -256,7 +257,8 @@ async fn reset_rebuilds_the_database_with_only_the_migrations_and_the_seeds() {
          barras.notification_preferences,barras.passkeys,barras.permissions,barras.quotes_latest,\
          barras.record_claims,barras.refresh_tokens,barras.repetitions,barras.retained_consents,\
          barras.role_permissions,barras.roles,\
-         barras.sessions,barras.transaction_drafts,barras.transactions,barras.transfers,barras.trend_history,barras.trends,\
+         barras.sessions,barras.subscription_events,barras.subscriptions,\
+         barras.transaction_drafts,barras.transactions,barras.transfers,barras.trend_history,barras.trends,\
          barras.user_consents,\
          barras.user_identities,barras.user_settings,\
          barras.users,public._sqlx_migrations"

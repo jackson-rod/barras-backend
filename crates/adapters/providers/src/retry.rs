@@ -1,4 +1,5 @@
-//! The attempts at a request (BAR-6 spec §4.3): at most three in all, made again after a timeout,
+//! The attempts at a request (BAR-6 spec §4.3): at most three in all, unless its client's settings
+//! say otherwise, made again after a timeout,
 //! a connection error, a 5xx or a 429, each after a wait of full jitter from 250 ms; a 429's
 //! `Retry-After` is waited for, up to a cap. A request that must not reach the provider twice, a
 //! POST's, is made again only when the provider cannot have taken it (BAR-97 spec §3.16).
@@ -7,12 +8,13 @@ use std::fmt;
 use std::future::Future;
 use std::time::Duration;
 
+use tokio::time::Instant;
 use uuid::Uuid;
 
 use crate::error::{Kind, ProviderError};
 
-/// The attempts at one request, the first included.
-const ATTEMPTS: u32 = 3;
+/// The attempts at one request, the first included, of a client that does not set its own.
+pub(crate) const ATTEMPTS: u32 = 3;
 
 /// The longest wait before the first retry; it doubles for each retry after it.
 const FIRST_BACKOFF: Duration = Duration::from_millis(250);
@@ -61,13 +63,58 @@ impl Retry {
     }
 }
 
+/// How many attempts a request gets, after which failures, and until when.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Attempts {
+    policy: Retry,
+    /// The first included.
+    most: u32,
+    /// No attempt starts from then on.
+    until: Option<Instant>,
+}
+
+impl Attempts {
+    pub(crate) fn at_most(most: u32, policy: Retry) -> Self {
+        Self {
+            policy,
+            most,
+            until: None,
+        }
+    }
+
+    pub(crate) fn until(self, deadline: Instant) -> Self {
+        Self {
+            until: Some(deadline),
+            ..self
+        }
+    }
+
+    /// The wait before another attempt, once the `tries`-th has failed with `error`; none when the
+    /// error goes back to the caller.
+    fn wait_after(
+        &self,
+        tries: u32,
+        error: &ProviderError,
+        jitter: &dyn Jitter,
+    ) -> Option<Duration> {
+        if tries >= self.most || !self.policy.may_try_again(error) {
+            return None;
+        }
+        // An attempt that the deadline leaves no time for is never made, so it is not waited for.
+        wait_before_retry(tries, error, jitter).filter(|wait| {
+            self.until
+                .is_none_or(|until| Instant::now() + *wait < until)
+        })
+    }
+}
+
 /// Makes the attempts at a request, each by calling `attempt`, until one succeeds, one fails in a
-/// way another would not mend or that `policy` does not make again, or three have failed; then
+/// way another would not mend or that `attempts` does not make again, or none is left; then
 /// answers what the last one did.
 pub(crate) async fn retrying<T, F, Fut>(
     provider: &'static str,
     jitter: &dyn Jitter,
-    policy: Retry,
+    attempts: Attempts,
     mut attempt: F,
 ) -> Result<T, ProviderError>
 where
@@ -80,7 +127,7 @@ where
             Ok(value) => return Ok(value),
             Err(error) => error,
         };
-        let Some(wait) = wait_before_retry(tries, &error, policy, jitter) else {
+        let Some(wait) = attempts.wait_after(tries, &error, jitter) else {
             return Err(error);
         };
         tracing::warn!(
@@ -95,17 +142,9 @@ where
     }
 }
 
-/// The wait before another attempt, once the `tries`-th has failed with `error`; none when the
-/// error goes back to the caller.
-fn wait_before_retry(
-    tries: u32,
-    error: &ProviderError,
-    policy: Retry,
-    jitter: &dyn Jitter,
-) -> Option<Duration> {
-    if tries >= ATTEMPTS || !policy.may_try_again(error) {
-        return None;
-    }
+/// The wait before another attempt, once the `tries`-th has failed with `error`; none for an error
+/// that no wait mends.
+fn wait_before_retry(tries: u32, error: &ProviderError, jitter: &dyn Jitter) -> Option<Duration> {
     match error {
         ProviderError::Timeout(_)
         | ProviderError::Unavailable(_)
@@ -154,8 +193,6 @@ impl Jitter for RandomJitter {
 mod tests {
     use std::collections::VecDeque;
     use std::sync::Mutex;
-
-    use tokio::time::Instant;
 
     use super::*;
     use crate::error::{Cause, Kind};
@@ -214,10 +251,18 @@ mod tests {
         jitter: &dyn Jitter,
         outcomes: Vec<Result<&'static str, ProviderError>>,
     ) -> Run {
+        run_at_most(Attempts::at_most(ATTEMPTS, policy), jitter, outcomes).await
+    }
+
+    async fn run_at_most(
+        allowed: Attempts,
+        jitter: &dyn Jitter,
+        outcomes: Vec<Result<&'static str, ProviderError>>,
+    ) -> Run {
         let mut outcomes = VecDeque::from(outcomes);
         let mut attempts = 0;
         let started = Instant::now();
-        let result = retrying("sample", jitter, policy, || {
+        let result = retrying("sample", jitter, allowed, || {
             attempts += 1;
             std::future::ready(outcomes.pop_front().expect("an attempt too many"))
         })
@@ -258,6 +303,30 @@ mod tests {
         assert_eq!(run.attempts, 3);
         assert_eq!(run.result.unwrap_err().code(), "PROVIDER_TIMEOUT");
         assert_eq!(run.took, Duration::from_millis(250 + 500));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_client_that_allows_two_attempts_makes_no_third() {
+        let two = Attempts::at_most(2, Retry::Always);
+
+        let run = run_at_most(two, &Longest, vec![Err(timeout()), Err(unavailable())]).await;
+
+        assert_eq!(run.attempts, 2);
+        assert_eq!(run.result.unwrap_err().code(), "PROVIDER_UNAVAILABLE");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_attempt_the_deadline_leaves_no_time_for_is_not_waited_for() {
+        for (left, attempts) in [(250, 1), (251, 2)] {
+            let deadline = Instant::now() + Duration::from_millis(left);
+            let until = Attempts::at_most(ATTEMPTS, Retry::Always).until(deadline);
+            let outcomes = vec![Err(unavailable()), Err(rate_limited(Some(9)))];
+
+            let run = run_at_most(until, &Longest, outcomes).await;
+
+            assert_eq!(run.attempts, attempts, "{left} ms left");
+            assert!(run.took < Duration::from_millis(left), "{left} ms left");
+        }
     }
 
     #[tokio::test(start_paused = true)]

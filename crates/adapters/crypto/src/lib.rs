@@ -20,6 +20,7 @@
 //! crypto provider of rustls and rcgen (`deny.toml`).
 
 mod access_tokens;
+mod customer_ids;
 mod drafts;
 mod id_tokens;
 mod keys;
@@ -29,6 +30,7 @@ mod retention;
 mod secrets;
 
 pub use access_tokens::AccessTokens;
+pub use customer_ids::RandomCustomerIds;
 pub use drafts::DraftFingerprints;
 pub use id_tokens::{IdTokens, KeyMissing, NoUsableKey, PublishedKey};
 pub use keys::{AccessTokenKeys, HmacKey, KeysProblem};

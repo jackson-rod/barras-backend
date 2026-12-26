@@ -61,6 +61,7 @@ use barras_kernel::{
 };
 use time::{Duration, OffsetDateTime};
 
+use crate::billing::BillingPorts;
 use crate::deletion_trail::LoggedDeletions;
 
 /// Every port identity's use cases take, and the clock they read.
@@ -103,8 +104,8 @@ pub struct IdentityCrypto {
 
 impl IdentityPorts {
     /// The ports on `pools`, `valkey` and `crypto`, queueing the emails on `mailer` and telling
-    /// the security events to `security_events`, at the time `clock` gives. Nothing connects until
-    /// a port is used.
+    /// the security events to `security_events`, with the plan that `billing` reads, at the time
+    /// `clock` gives. Nothing connects until a port is used.
     ///
     /// # Errors
     ///
@@ -115,6 +116,7 @@ impl IdentityPorts {
         crypto: IdentityCrypto,
         mailer: Arc<dyn IdentityMailer>,
         security_events: Arc<dyn SecurityEvents>,
+        billing: &BillingPorts,
         clock: Arc<dyn Clock>,
     ) -> Result<Self, InvalidScope> {
         let secrets = Arc::new(RingSecrets::new(crypto.hmac_key));
@@ -137,7 +139,7 @@ impl IdentityPorts {
             retention: Arc::new(RetentionDigests::new(crypto.retention_key)),
             deletion_trail: Arc::new(LoggedDeletions),
             security_events,
-            plans: Arc::new(EverybodyOnLite),
+            plans: billing.plans(),
             clock,
         })
     }
@@ -328,23 +330,9 @@ impl IdentityPorts {
     }
 }
 
-/// Identity's `Plans` until Pro is sold: the wiring of billing takes its place (BAR-54 plan, task 6).
-struct EverybodyOnLite;
-
-#[async_trait]
-impl Plans for EverybodyOnLite {
-    async fn of(&self, _user: UserId) -> Result<Entitlements, IdentityError> {
-        Ok(Entitlements::lite())
-    }
-
-    fn report_unread(&self, error: &IdentityError) {
-        warn_plan_unread(error);
-    }
-}
-
 /// The line of a sign-in or a refresh that went on with Lite (BAR-54 plan R2). It says why, and
 /// never whose plan it was.
-fn warn_plan_unread(error: &IdentityError) {
+pub(crate) fn warn_plan_unread(error: &IdentityError) {
     tracing::warn!(
         code = error.code(),
         error = %with_sources(error),

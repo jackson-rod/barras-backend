@@ -55,7 +55,7 @@ sudo barras/infra/staging/secrets.sh
 
 Before you close that session, open a second one, to be sure that you still can.
 
-The secrets script asks for the email service's URL and sender, the app's ids at Apple and Google, and Expo's token. A value that does not exist yet takes a well-formed placeholder, as `.env.example` shows: the sign-in it belongs to then refuses everyone, and the email code still works. Keep a copy of `API_RETENTION_KEY` and of `API_DRAFT_KEY` in your password manager: `sudo grep -E 'API_(RETENTION|DRAFT)_KEY' /etc/barras/api.env`.
+The secrets script asks for the email service's URL and sender, the app's ids at Apple and Google, and Expo's token. RevenueCat's project, secret key and webhook secret may be left empty, all three, which leaves billing off. Any other value that does not exist yet takes a well-formed placeholder, as `.env.example` shows: the sign-in it belongs to then refuses everyone, and the email code still works. Keep a copy of `API_RETENTION_KEY` and of `API_DRAFT_KEY` in your password manager: `sudo grep -E 'API_(RETENTION|DRAFT)_KEY' /etc/barras/api.env`.
 
 ### 5. GitHub
 
@@ -189,6 +189,7 @@ Edit its file with `sudoedit`, in `/etc/barras`, then deploy by hand the commit 
 | Secret | How |
 | --- | --- |
 | The mail server's, Expo's, the app's ids | Edit `api.env` and `ingest.env` |
+| RevenueCat's three, `API_REVENUECAT_…` | Add or edit them in `api.env`, all three at once: with one missing the API does not start, and with none billing is off |
 | `API_ACCESS_TOKEN_KEYS` | Add a second key, `staging-2:<key>`, and deploy; move it first, and deploy; 15 minutes later, remove the old one, and deploy. A key: `openssl genpkey -algorithm ed25519 -outform DER \| base64 -w0` |
 | `API_HMAC_KEY` | Edit it: the email codes on their way stop working |
 | `API_RETENTION_KEY` | **Never**: a new key makes every digest kept useless |

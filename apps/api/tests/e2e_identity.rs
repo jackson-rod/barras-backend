@@ -25,7 +25,9 @@ use barras_adapter_http::testing::{TestClient, TestRequest, TestResponse, fetch}
 use barras_adapter_http::{Metrics, ServiceInfo};
 use barras_adapter_postgres::{DatabaseUrl, Pools, migrate};
 use barras_adapter_redis::{Valkey, ValkeyUrl};
-use barras_api::{Dependencies, IdentityCrypto, IdentityPorts, LoggedSecurityEvents, build_app};
+use barras_api::{
+    BillingPorts, Dependencies, IdentityCrypto, IdentityPorts, LoggedSecurityEvents, build_app,
+};
 use barras_identity::domain::email_address::EmailAddress;
 use barras_identity::domain::nonce::Nonce;
 use barras_identity::domain::passkey::{
@@ -170,6 +172,7 @@ impl Identity {
             crypto,
             Arc::clone(&mailer) as _,
             Arc::new(security_events),
+            &BillingPorts::wire(&pools, Arc::clone(&clock) as _),
             Arc::clone(&clock) as _,
         )
         .unwrap();

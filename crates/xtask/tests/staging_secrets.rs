@@ -20,7 +20,12 @@ co.barras.app
 TEAMID1234.co.barras.app
 co.barras.app@00:11
 expo-token
+proj1ab2c3d4
+sk_revenuecat
+whsec_revenuecat
 ";
+/// Lines of `ANSWERS` that may be left empty, RevenueCat's: the last three.
+const OPTIONAL: usize = 3;
 const FILES: [&str; 4] = ["api.env", "ingest.env", "migrate.env", "roles.env"];
 
 fn workspace(file: &str) -> PathBuf {
@@ -30,6 +35,10 @@ fn workspace(file: &str) -> PathBuf {
 }
 
 fn run(etc: &TempDir) -> Option<i32> {
+    run_answering(etc, ANSWERS)
+}
+
+fn run_answering(etc: &TempDir, answers: &str) -> Option<i32> {
     let mut child = Command::new(workspace("infra/staging/secrets.sh"))
         .env("BARRAS_ETC", etc.path())
         .stdin(Stdio::piped())
@@ -38,7 +47,7 @@ fn run(etc: &TempDir) -> Option<i32> {
         .spawn()
         .unwrap();
     // A run that refuses to start asks nothing, and may have closed its input already.
-    let _ = child.stdin.take().unwrap().write_all(ANSWERS.as_bytes());
+    let _ = child.stdin.take().unwrap().write_all(answers.as_bytes());
     child.wait().unwrap().code()
 }
 
@@ -74,6 +83,21 @@ fn every_variable_of_the_example_is_drawn_asked_or_set_by_the_compose_file() {
             1,
             "{name} is given by {given:?} of api.env, ingest.env and compose.yaml, not by one"
         );
+    }
+}
+
+#[test]
+fn staging_goes_without_revenuecat_whose_three_answers_may_be_empty() {
+    let etc = tempfile::tempdir().unwrap();
+    let typed: Vec<&str> = ANSWERS.lines().collect();
+    let required = &typed[..typed.len() - OPTIONAL];
+    let answers = format!("{}\n{}", required.join("\n"), "\n".repeat(OPTIONAL));
+
+    assert_eq!(run_answering(&etc, &answers), Some(0));
+
+    let api = read(&etc, "api.env");
+    for name in ["PROJECT", "SECRET_KEY", "WEBHOOK_SECRET"] {
+        assert_eq!(api[&format!("API_REVENUECAT_{name}")], "", "{name}");
     }
 }
 

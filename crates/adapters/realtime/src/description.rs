@@ -12,6 +12,7 @@ use crate::events::{
     ErrorEvent, ReadyEvent, RealtimeEvent, ResyncEvent, TickEvent, TrendEvent, UserEventFrame,
 };
 use crate::frames::ClientFrame;
+use crate::module_events::EntitlementsChangedEvent;
 
 /// The path of the gateway's route, which the HTTP adapter serves it at.
 pub const PATH: &str = "/api/v1/realtime";
@@ -52,7 +53,7 @@ pub struct CloseCodeDescription {
 
 /// The description of the gateway. `user:{id}` lists the events the gateway itself sends there,
 /// and `UserEvent`, the envelope every event of the user's own shares, whose `id` alone a client
-/// resumes from; each module documents the events it sends a user when it starts sending them.
+/// resumes from, and then each event a module sends a user.
 pub fn description() -> GatewayDescription {
     let channel = |name: &str, events: &[String]| ChannelDescription {
         name: name.to_owned(),
@@ -68,6 +69,7 @@ pub fn description() -> GatewayDescription {
                     ErrorEvent::name().into_owned(),
                     ResyncEvent::name().into_owned(),
                     UserEventFrame::name().into_owned(),
+                    EntitlementsChangedEvent::name().into_owned(),
                 ],
             ),
             channel("market:{symbol}", &[TickEvent::name().into_owned()]),
@@ -108,6 +110,11 @@ pub fn schemas() -> Vec<(String, RefOr<Schema>)> {
     schemas.push((
         UserEventFrame::name().into_owned(),
         UserEventFrame::schema(),
+    ));
+    EntitlementsChangedEvent::schemas(&mut schemas);
+    schemas.push((
+        EntitlementsChangedEvent::name().into_owned(),
+        EntitlementsChangedEvent::schema(),
     ));
     ClientFrame::schemas(&mut schemas);
     schemas.push((ClientFrame::name().into_owned(), ClientFrame::schema()));
@@ -442,7 +449,13 @@ mod tests {
             [
                 (
                     "user:{id}",
-                    vec!["ReadyEvent", "ErrorEvent", "ResyncEvent", "UserEvent"]
+                    vec![
+                        "ReadyEvent",
+                        "ErrorEvent",
+                        "ResyncEvent",
+                        "UserEvent",
+                        "EntitlementsChangedEvent"
+                    ]
                 ),
                 ("market:{symbol}", vec!["TickEvent"]),
                 ("trends", vec!["TrendEvent"]),

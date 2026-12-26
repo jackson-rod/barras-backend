@@ -21,7 +21,8 @@ use time::macros::datetime;
 
 use super::attempts;
 use crate::{
-    BuildError, ClientSettings, ProviderError, ProviderMetrics, RevenueCat, SourceUrl, UserAgent,
+    BuildError, ClientSettings, ProviderError, ProviderMetrics, RevenueCat, RevenueCatProject,
+    SourceUrl, UserAgent,
 };
 
 const KEY: &str = "sk_test_key";
@@ -44,7 +45,7 @@ async fn recorded(name: &str) -> RecordedSource {
 fn built(url: &str, key: &str, registry: &Registry) -> Result<RevenueCat, BuildError> {
     RevenueCat::new(
         &SourceUrl::parse(url).unwrap(),
-        "proj_test",
+        &RevenueCatProject::parse("proj_test").unwrap(),
         key.to_owned(),
         &UserAgent::new("barras-api", "1.2.3").unwrap(),
         ClientSettings::default(),
@@ -180,6 +181,19 @@ async fn an_answer_that_is_not_whole_is_an_error_and_never_a_shorter_list() {
 
         assert_eq!(provider_code(&error), code, "{name}");
     }
+}
+
+#[test]
+fn a_project_is_one_segment_of_a_path_and_the_api_a_url_a_provider_takes() {
+    let longest = "p".repeat(64);
+    for taken in ["proj1ab2c3d4", "a_b-C", longest.as_str()] {
+        assert!(RevenueCatProject::parse(taken).is_some(), "{taken}");
+    }
+    let too_long = "p".repeat(65);
+    for refused in ["", "a/b", "..", "a b", "ñ", "a?b", too_long.as_str()] {
+        assert_eq!(RevenueCatProject::parse(refused), None, "{refused}");
+    }
+    assert!(built(RevenueCat::API, KEY, &Registry::new()).is_ok());
 }
 
 #[tokio::test]

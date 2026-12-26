@@ -40,6 +40,9 @@ const PATIENCE: Duration = Duration::from_secs(30);
 /// A free port of the loopback interface, which the system picks when the binary binds it.
 const ANY_PORT: &str = "127.0.0.1:0";
 
+/// The first line of a binary that sells nothing.
+const BILLING_OFF: &str = "billing is off: RevenueCat is not configured";
+
 /// The password of every database URL a test gives the binary, which no output may show.
 const PASSWORD: &str = "hunter2-secret";
 
@@ -167,13 +170,17 @@ fn wait_until_no_session_is_left(container: &PostgresContainer) {
 }
 
 #[test]
-fn an_empty_environment_stops_the_binary_naming_every_variable() {
+fn an_empty_environment_stops_the_binary_naming_every_variable_it_cannot_go_without() {
     let output = BinaryCommand::new(BINARY).run_within(PATIENCE);
 
     assert_eq!(output.status.code(), Some(1), "{}", describe(&output));
     let lines: Vec<&str> = text(&output.stderr).lines().collect();
-    assert_eq!(lines.len(), ApiConfig::VARIABLES.len(), "{lines:?}");
-    for (line, name) in lines.iter().zip(ApiConfig::VARIABLES) {
+    let required: Vec<_> = ApiConfig::VARIABLES
+        .iter()
+        .filter(|name| !ApiConfig::OPTIONAL.contains(name))
+        .collect();
+    assert_eq!(lines.len(), required.len(), "{lines:?}");
+    for (line, name) in lines.iter().zip(required) {
         assert!(
             line.starts_with(&format!("{name} is missing: expected ")),
             "{line}"
@@ -339,7 +346,8 @@ fn key_sets_that_cannot_be_fetched_leave_the_binary_serving_and_are_logged_once_
     assert_eq!(live.status, 200);
     assert_eq!(output.status.code(), Some(0), "{}", describe(&output));
     let lines = json_lines(&output.stdout);
-    assert_eq!(lines[0]["fields"]["message"], "listening");
+    assert_eq!(lines[0]["fields"]["message"], BILLING_OFF);
+    assert_eq!(lines[1]["fields"]["message"], "listening");
     let failures: Vec<&Value> = lines
         .iter()
         .filter(|line| line["fields"]["message"] == "a key set was not fetched")
@@ -615,12 +623,34 @@ fn outside_local_every_line_of_the_log_is_json_from_listening_to_stopped() {
         .iter()
         .map(|line| line["fields"]["message"].as_str().unwrap())
         .collect();
-    assert_eq!(messages.first(), Some(&"listening"), "{messages:?}");
+    assert!(
+        messages.starts_with(&[BILLING_OFF, "listening"]),
+        "{messages:?}"
+    );
     assert!(
         messages.ends_with(&["shutting down", "stopped"]),
         "{messages:?}"
     );
     assert!(messages.len() > 3, "the request left no line: {messages:?}");
+}
+
+#[test]
+fn revenuecat_s_settings_switch_billing_on_and_no_log_shows_them() {
+    let secrets = [
+        ("API_REVENUECAT_PROJECT", "proj_hunter2"),
+        ("API_REVENUECAT_SECRET_KEY", "sk_hunter2"),
+        ("API_REVENUECAT_WEBHOOK_SECRET", "whsec_hunter2"),
+    ];
+    let serving = serve(&unreachable_database(), &secrets);
+
+    let live = get(serving.public, "/api/v1/health/live");
+    let output = serving.binary.terminate(PATIENCE);
+
+    assert_eq!(live.status, 200);
+    let log = text(&output.stdout);
+    assert!(!log.contains(BILLING_OFF), "{log}");
+    assert!(!log.contains("hunter2"), "{log}");
+    assert_eq!(output.status.code(), Some(0), "{}", describe(&output));
 }
 
 #[test]

@@ -1308,6 +1308,41 @@
         ],
         "type": "object"
       },
+      "EntitlementsChangedEvent": {
+        "description": "The person's plan changed, or the time it ends did: the app refreshes its session, whose new\naccess token carries the plan, and reads `GET /api/v1/subscription` again. It says neither, and\nis lost when it cannot be sent: the next refresh brings the plan all the same.",
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/NoEventData"
+          },
+          "id": {
+            "description": "The id the user's history gave it, which a client resumes from.",
+            "example": "1795887455087-3",
+            "pattern": "^[0-9]+-[0-9]+$",
+            "type": "string"
+          },
+          "ts": {
+            "description": "When the plan was read. RFC 3339, UTC.",
+            "format": "date-time",
+            "type": "string"
+          },
+          "type": {
+            "$ref": "#/components/schemas/EntitlementsChangedEventType"
+          }
+        },
+        "required": [
+          "id",
+          "type",
+          "ts",
+          "data"
+        ],
+        "type": "object"
+      },
+      "EntitlementsChangedEventType": {
+        "enum": [
+          "entitlements.changed"
+        ],
+        "type": "string"
+      },
       "ErrorDetail": {
         "description": "What failed: the stable code to choose a text by and, on a validation failure only, the\nmessages for each field path.",
         "properties": {
@@ -3573,6 +3608,10 @@
       },
       "NoData": {
         "type": "null"
+      },
+      "NoEventData": {
+        "description": "An empty object: the event says that something changed, and the app reads what.",
+        "type": "object"
       },
       "NotificationSetting": {
         "description": "One switch of the notifications as it applies now.",
@@ -19295,7 +19334,8 @@
           "ReadyEvent",
           "ErrorEvent",
           "ResyncEvent",
-          "UserEvent"
+          "UserEvent",
+          "EntitlementsChangedEvent"
         ],
         "name": "user:{id}"
       },

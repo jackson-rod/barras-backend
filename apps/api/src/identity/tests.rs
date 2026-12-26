@@ -464,18 +464,12 @@ async fn offline_each_port_refuses_by_its_kind_of_failure() {
     );
 }
 
-#[tokio::test]
-async fn everybody_is_on_lite_until_pro_is_sold() {
-    let plan = EverybodyOnLite.of(UserId::generate()).await.unwrap();
-
-    assert_eq!(plan, Entitlements::lite());
-}
-
 #[tokio::test(flavor = "current_thread")]
 async fn a_plan_that_could_not_be_read_is_one_warning_that_names_nobody() {
     let error = store_unavailable();
+    let billed = BillingPorts::offline().plans();
 
-    for plans in [&EverybodyOnLite as &dyn Plans, &Unwired] {
+    for plans in [billed.as_ref(), &Unwired] {
         let ((), text, lines) = logged(async { plans.report_unread(&error) }).await;
 
         assert_eq!(lines.len(), 1, "{text}");
