@@ -19,6 +19,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use async_trait::async_trait;
+use barras_kernel::claim::FakeClaims;
 use barras_kernel::{Currency, FixedClock, InstrumentId, Money, Page, PageLimit, UserId};
 use rust_decimal::Decimal;
 use thiserror::Error;
@@ -49,8 +50,6 @@ use crate::ports::{
     AccountStore, InstrumentCatalog, InvestmentStore, Recorded, SnapshotBatch, SnapshotStore,
     Unrecorded,
 };
-
-use claims::FakeClaims;
 
 pub use category::FakeCategoryStore;
 pub use claims::{

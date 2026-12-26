@@ -21,9 +21,9 @@ use time::OffsetDateTime;
 use uuid::Uuid;
 
 use super::account_repository::{locked_account_or_archived, locked_accounts, store_account};
-use super::claims::{Claimed, claiming, deleted, deleting};
 use super::{StoreError, database};
 use crate::Pools;
+use crate::claims::{Claimed, claiming, deleted, deleting};
 
 /// The table the repository holds, as its unreadable rows name it.
 const TABLE: &str = "transfers";
@@ -71,7 +71,7 @@ impl TransferStore for CapitalTransferRepository {
         at: OffsetDateTime,
     ) -> Result<Made<Transferred>, CapitalError> {
         let id = attempt.id;
-        let mut step = match claiming(&self.pool, user, id.as_uuid(), &attempt.sent).await? {
+        let mut step = match claiming(&self.pool, user, &[(id.as_uuid(), &attempt.sent)]).await? {
             Claimed::First(step) => step,
             Claimed::Repeat(mut step) => {
                 return as_it_is(&mut step, user, id).await.map(Made::Repeat);
@@ -124,7 +124,7 @@ impl TransferStore for CapitalTransferRepository {
         at: OffsetDateTime,
     ) -> Result<TransferSides, CapitalError> {
         let kind = RecordKind::Transfer;
-        let mut step = deleting(&self.pool, user, kind, id.as_uuid(), at).await?;
+        let mut step = deleting(&self.pool, user, kind, &[id.as_uuid()], at).await?;
         let money = locked_transfer(&mut step, user, id).await?;
         let locked = locked_accounts(&mut step, user, money.accounts.ids().to_vec()).await?;
         let sides = transfer::undo(money, &locked, at)?;

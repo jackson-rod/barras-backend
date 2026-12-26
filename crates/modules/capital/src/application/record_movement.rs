@@ -6,7 +6,7 @@ use std::sync::Arc;
 use barras_kernel::{Clock, UserId};
 
 use crate::domain::claim::{Attempt, ClaimId, Made};
-use crate::domain::content::Content;
+use crate::domain::content;
 use crate::domain::errors::CapitalError;
 use crate::domain::investment::InvestmentId;
 use crate::domain::movement::{MovementId, NewMovement};
@@ -48,11 +48,13 @@ impl RecordMovement {
             movement,
             account,
         } = input;
-        let is_new = ClaimId::from_uuid(id.as_uuid()).may_be_new(now);
+        let is_new = ClaimId::from_uuid(id.as_uuid())
+            .may_be_new(now)
+            .map_err(CapitalError::from);
         let attempt = Attempt {
             id,
             // Before the date is cut to the clock, which is another at the next try.
-            sent: Content::of_movement(investment, &movement, account),
+            sent: content::of_movement(investment, &movement, account),
             judged: is_new.and_then(|()| {
                 let occurred_at = movement_date::recorded_at(movement.occurred_at(), now)
                     .map_err(|_| CapitalError::MovementDateNotValid)?;

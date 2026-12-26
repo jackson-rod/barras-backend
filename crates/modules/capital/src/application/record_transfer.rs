@@ -6,7 +6,7 @@ use barras_kernel::{Clock, UserId};
 use time::OffsetDateTime;
 
 use crate::domain::claim::{Attempt, ClaimId, Made};
-use crate::domain::content::Content;
+use crate::domain::content;
 use crate::domain::errors::CapitalError;
 use crate::domain::movement_date;
 use crate::domain::transfer::{NewTransfer, TransferId, Transferred};
@@ -36,8 +36,10 @@ impl RecordTransfer {
         // Read once: the time the date is judged by is the time the accounts change at.
         let now = self.clock.now();
         // Before the date is cut to the clock, which is another at the next try.
-        let sent = Content::of_transfer(&input.transfer);
-        let is_new = ClaimId::from_uuid(input.id.as_uuid()).may_be_new(now);
+        let sent = content::of_transfer(&input.transfer);
+        let is_new = ClaimId::from_uuid(input.id.as_uuid())
+            .may_be_new(now)
+            .map_err(CapitalError::from);
         let attempt = Attempt {
             id: input.id,
             sent,

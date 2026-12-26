@@ -1,14 +1,12 @@
-//! `Content`: what the app sent to make a record, as the one text a repeat is told by (ADR-0056;
-//! BAR-116 plan R4).
+//! What the app sent to make each of capital's records, as the kernel's `Content` (ADR-0056;
+//! BAR-116 plan R4). Every text here is pinned by a test.
 
-use std::fmt::{self, Display, Write};
-
+use barras_kernel::claim::instant;
 use barras_kernel::fixed_code::FixedCode;
-use time::OffsetDateTime;
 
 use crate::domain::account::NewAccount;
 use crate::domain::category_choice::CategoryChoice;
-use crate::domain::claim::RecordKind;
+use crate::domain::claim::{Content, RecordKind};
 use crate::domain::draft::DraftId;
 use crate::domain::investment::{InvestmentId, NewInvestment};
 use crate::domain::movement::{MovementFigures, NewMovement};
@@ -16,145 +14,88 @@ use crate::domain::movement_account::NamedAccount;
 use crate::domain::transaction::TransactionDetails;
 use crate::domain::transfer::NewTransfer;
 
-/// What was sent, written from its parsed values, so that `5` and `5.00` are one content: a line
-/// for each field that was there, with the length of its value, so that no two contents make one
-/// text. The store keeps its digest alone.
-///
-/// Every text here is pinned by a test: an instance that wrote one another way would refuse the
-/// honest repeat of a record that another made.
-///
-/// It says what a person earned, spent and wrote, so `Debug` hides it, and it has no `Display`.
-#[derive(Clone, PartialEq, Eq)]
-pub struct Content {
-    kind: RecordKind,
-    text: String,
+/// An income or an expense as sent, its date not yet cut to the clock.
+pub fn of_transaction(details: &TransactionDetails) -> Content {
+    let (code, own) = match details.category {
+        CategoryChoice::Default(category) => (Some(category.code()), None),
+        CategoryChoice::Own { id, .. } => (None, Some(id)),
+    };
+    Content::of(RecordKind::Transaction)
+        .field("account", details.account)
+        .field("kind", details.kind().code())
+        .field("amount", details.amount.amount())
+        .optional("category", code)
+        .optional("own_category", own)
+        .field("occurred_at", instant(details.occurred_at))
+        .optional("note", details.note.as_ref().map(|note| note.as_str()))
 }
 
-impl fmt::Debug for Content {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "Content({:?}, ******)", self.kind)
-    }
+/// The confirmation of a draft as sent: its transaction, and the draft its path named, so that
+/// one id confirms one draft, and no draft's is that of a transaction recorded by hand.
+pub fn of_confirmation(draft: DraftId, details: &TransactionDetails) -> Content {
+    of_transaction(details).field("draft", draft)
 }
 
-impl Content {
-    /// An income or an expense as sent, its date not yet cut to the clock.
-    pub fn of_transaction(details: &TransactionDetails) -> Self {
-        let (code, own) = match details.category {
-            CategoryChoice::Default(category) => (Some(category.code()), None),
-            CategoryChoice::Own { id, .. } => (None, Some(id)),
-        };
-        Self::of(RecordKind::Transaction)
-            .field("account", details.account)
-            .field("kind", details.kind().code())
-            .field("amount", details.amount.amount())
-            .optional("category", code)
-            .optional("own_category", own)
-            .field("occurred_at", instant(details.occurred_at))
-            .optional("note", details.note.as_ref().map(|note| note.as_str()))
-    }
-
-    /// The confirmation of a draft as sent: its transaction, and the draft its path named, so that
-    /// one id confirms one draft, and no draft's is that of a transaction recorded by hand.
-    pub fn of_confirmation(draft: DraftId, details: &TransactionDetails) -> Self {
-        Self::of_transaction(details).field("draft", draft)
-    }
-
-    /// A transfer as sent.
-    pub fn of_transfer(new: &NewTransfer) -> Self {
-        Self::of(RecordKind::Transfer)
-            .field("from", new.accounts.from())
-            .field("to", new.accounts.to())
-            .field("sent", new.sent.amount())
-            .optional("received", new.received.map(|received| received.amount()))
-            .field("occurred_at", instant(new.occurred_at))
-            .optional("note", new.note.as_ref().map(|note| note.as_str()))
-    }
-
-    /// An account as sent.
-    pub fn of_account(new: &NewAccount) -> Self {
-        Self::of(RecordKind::Account)
-            .field("name", new.name.as_str())
-            .field("kind", new.kind.code())
-            .optional("institution", new.institution.map(FixedCode::code))
-            .field("currency", new.currency.as_str())
-            .field("balance", new.balance.amount())
-    }
-
-    /// An investment as sent, with the instrument it asked to follow.
-    pub fn of_investment(new: &NewInvestment) -> Self {
-        Self::of(RecordKind::Investment)
-            .field("name", new.name.as_str())
-            .field("class", new.class.code())
-            .field("institution", new.institution.code())
-            .field("currency", new.currency.as_str())
-            .optional("instrument", new.instrument)
-    }
-
-    /// A movement as sent, of the investment its path named, with the account it named.
-    pub fn of_movement(
-        investment: InvestmentId,
-        new: &NewMovement,
-        account: Option<NamedAccount>,
-    ) -> Self {
-        let (quantity, unit_price, amount) = match new.figures() {
-            MovementFigures::Trade {
-                quantity,
-                unit_price,
-            } => (Some(quantity), Some(unit_price), None),
-            MovementFigures::Price { unit_price } => (None, Some(unit_price), None),
-            MovementFigures::Cash { amount } => (None, None, Some(amount)),
-        };
-        let moved = account.and_then(|named| named.amount);
-        Self::of(RecordKind::Movement)
-            .field("investment", investment)
-            .field("kind", new.kind().code())
-            .optional("quantity", quantity.map(|quantity| quantity.decimal()))
-            .optional("unit_price", unit_price.map(|price| price.decimal()))
-            .optional("amount", amount.map(|amount| amount.amount()))
-            .field("occurred_at", instant(new.occurred_at()))
-            .optional("account", account.map(|named| named.id))
-            .optional("account_amount", moved.map(|amount| amount.amount()))
-    }
-
-    pub fn kind(&self) -> RecordKind {
-        self.kind
-    }
-
-    /// The text, for the store to digest and for nothing else.
-    pub fn as_str(&self) -> &str {
-        &self.text
-    }
-
-    fn of(kind: RecordKind) -> Self {
-        let text = String::new();
-        Self { kind, text }.field("record", kind.code())
-    }
-
-    fn field(mut self, name: &str, value: impl Display) -> Self {
-        let value = value.to_string();
-        // Writing to a `String` never fails.
-        let _ = writeln!(self.text, "{name}:{}={value}", value.len());
-        self
-    }
-
-    fn optional(self, name: &str, value: Option<impl Display>) -> Self {
-        match value {
-            Some(value) => self.field(name, value),
-            None => self,
-        }
-    }
+/// A transfer as sent.
+pub fn of_transfer(new: &NewTransfer) -> Content {
+    Content::of(RecordKind::Transfer)
+        .field("from", new.accounts.from())
+        .field("to", new.accounts.to())
+        .field("sent", new.sent.amount())
+        .optional("received", new.received.map(|received| received.amount()))
+        .field("occurred_at", instant(new.occurred_at))
+        .optional("note", new.note.as_ref().map(|note| note.as_str()))
 }
 
-/// An instant as its microseconds since 1970, whatever the offset it was sent with. It is not
-/// written as a date: `to_offset` panics on the last hours of the calendar, which an app may send.
-fn instant(at: OffsetDateTime) -> i128 {
-    at.truncate_to_microsecond().unix_timestamp_nanos() / 1_000
+/// An account as sent.
+pub fn of_account(new: &NewAccount) -> Content {
+    Content::of(RecordKind::Account)
+        .field("name", new.name.as_str())
+        .field("kind", new.kind.code())
+        .optional("institution", new.institution.map(FixedCode::code))
+        .field("currency", new.currency.as_str())
+        .field("balance", new.balance.amount())
+}
+
+/// An investment as sent, with the instrument it asked to follow.
+pub fn of_investment(new: &NewInvestment) -> Content {
+    Content::of(RecordKind::Investment)
+        .field("name", new.name.as_str())
+        .field("class", new.class.code())
+        .field("institution", new.institution.code())
+        .field("currency", new.currency.as_str())
+        .optional("instrument", new.instrument)
+}
+
+/// A movement as sent, of the investment its path named, with the account it named.
+pub fn of_movement(
+    investment: InvestmentId,
+    new: &NewMovement,
+    account: Option<NamedAccount>,
+) -> Content {
+    let (quantity, unit_price, amount) = match new.figures() {
+        MovementFigures::Trade {
+            quantity,
+            unit_price,
+        } => (Some(quantity), Some(unit_price), None),
+        MovementFigures::Price { unit_price } => (None, Some(unit_price), None),
+        MovementFigures::Cash { amount } => (None, None, Some(amount)),
+    };
+    let moved = account.and_then(|named| named.amount);
+    Content::of(RecordKind::Movement)
+        .field("investment", investment)
+        .field("kind", new.kind().code())
+        .optional("quantity", quantity.map(|quantity| quantity.decimal()))
+        .optional("unit_price", unit_price.map(|price| price.decimal()))
+        .optional("amount", amount.map(|amount| amount.amount()))
+        .field("occurred_at", instant(new.occurred_at()))
+        .optional("account", account.map(|named| named.id))
+        .optional("account_amount", moved.map(|amount| amount.amount()))
 }
 
 #[cfg(test)]
 mod tests {
     use barras_kernel::{Currency, ExpenseCategory, Institution, InstrumentId};
-    use time::UtcOffset;
     use time::macros::datetime;
 
     use super::*;
@@ -192,7 +133,7 @@ mod tests {
     #[test]
     fn the_text_of_a_transaction_is_pinned() {
         assert_eq!(
-            Content::of_transaction(&lunch()).as_str(),
+            of_transaction(&lunch()).as_str(),
             "record:11=transaction\n\
              account:36=0193a5b8-7c2e-7d4f-8a1b-3c5d7e9f0a1b\n\
              kind:7=expense\n\
@@ -210,7 +151,7 @@ mod tests {
             ..lunch()
         };
         assert_eq!(
-            Content::of_transaction(&own).as_str(),
+            of_transaction(&own).as_str(),
             "record:11=transaction\n\
              account:36=0193a5b8-7c2e-7d4f-8a1b-3c5d7e9f0a1b\n\
              kind:6=income\n\
@@ -223,13 +164,13 @@ mod tests {
     #[test]
     fn the_text_of_a_confirmation_is_its_transaction_s_and_its_draft() {
         let draft = DraftId::parse(CATEGORY).unwrap();
-        let confirmation = Content::of_confirmation(draft, &lunch());
+        let confirmation = of_confirmation(draft, &lunch());
         assert_eq!(confirmation.kind(), RecordKind::Transaction);
         assert_eq!(
             confirmation.as_str(),
             format!(
                 "{}draft:36=0193a5b8-7c2e-7d4f-8a1b-3c5d7e9f0a1c\n",
-                Content::of_transaction(&lunch()).as_str()
+                of_transaction(&lunch()).as_str()
             )
         );
     }
@@ -248,7 +189,7 @@ mod tests {
     #[test]
     fn the_text_of_a_transfer_is_pinned() {
         assert_eq!(
-            Content::of_transfer(&cambio()).as_str(),
+            of_transfer(&cambio()).as_str(),
             "record:8=transfer\n\
              from:36=0193a5b8-7c2e-7d4f-8a1b-3c5d7e9f0a1b\n\
              to:36=0193a5b8-7c2e-7d4f-8a1b-3c5d7e9f0a1c\n\
@@ -263,7 +204,7 @@ mod tests {
             ..cambio()
         };
         assert_eq!(
-            Content::of_transfer(&within).as_str(),
+            of_transfer(&within).as_str(),
             "record:8=transfer\n\
              from:36=0193a5b8-7c2e-7d4f-8a1b-3c5d7e9f0a1b\n\
              to:36=0193a5b8-7c2e-7d4f-8a1b-3c5d7e9f0a1c\n\
@@ -316,7 +257,7 @@ mod tests {
             ),
         ] {
             assert_eq!(
-                Content::of_movement(investment, &new, account).as_str(),
+                of_movement(investment, &new, account).as_str(),
                 format!(
                     "record:8=movement\n\
                      investment:36=0193a5b8-7c2e-7d4f-8a1b-3c5d7e9f0a1c\n\
@@ -337,7 +278,7 @@ mod tests {
             balance: Balance::new("-400000.5".parse().unwrap()).unwrap(),
         };
         assert_eq!(
-            Content::of_account(&card).as_str(),
+            of_account(&card).as_str(),
             "record:7=account\n\
              name:4=Visa\n\
              kind:11=credit_card\n\
@@ -352,7 +293,7 @@ mod tests {
             ..card
         };
         assert_eq!(
-            Content::of_account(&cash).as_str(),
+            of_account(&cash).as_str(),
             "record:7=account\n\
              name:4=Visa\n\
              kind:4=cash\n\
@@ -377,14 +318,14 @@ mod tests {
                     institution:7=binance\n\
                     currency:3=USD\n";
         assert_eq!(
-            Content::of_investment(&coins).as_str(),
+            of_investment(&coins).as_str(),
             format!("{bare}instrument:36=0193a5b8-7c2e-7d4f-8a1b-3c5d7e9f0a1c\n")
         );
         let unlinked = NewInvestment {
             instrument: None,
             ..coins
         };
-        assert_eq!(Content::of_investment(&unlinked).as_str(), bare);
+        assert_eq!(of_investment(&unlinked).as_str(), bare);
     }
 
     #[test]
@@ -395,10 +336,7 @@ mod tests {
             occurred_at: datetime!(2026-01-10 17:30:00.123456789 UTC),
             ..bogota.clone()
         };
-        assert_eq!(
-            Content::of_transaction(&bogota),
-            Content::of_transaction(&rewritten)
-        );
+        assert_eq!(of_transaction(&bogota), of_transaction(&rewritten));
     }
 
     #[test]
@@ -417,41 +355,13 @@ mod tests {
         for change in changes {
             let mut other = sent.clone();
             change(&mut other);
-            assert_ne!(
-                Content::of_transaction(&sent),
-                Content::of_transaction(&other)
-            );
-        }
-    }
-
-    // A value that spells the end of its line and the start of another stays one value.
-    #[test]
-    fn no_value_passes_for_two_fields() {
-        let one = Content::of(RecordKind::Account).field("name", "a\ncity:1=b");
-        let two = Content::of(RecordKind::Account)
-            .field("name", "a")
-            .field("city", "b");
-        assert_ne!(one, two);
-    }
-
-    #[test]
-    fn the_ends_of_what_time_holds_are_written_without_a_panic() {
-        for (end, offset) in [
-            (time::PrimitiveDateTime::MAX, -5),
-            (time::PrimitiveDateTime::MIN, 5),
-        ] {
-            let at = end.assume_offset(UtcOffset::from_hms(offset, 0, 0).unwrap());
-            assert_eq!(
-                instant(at),
-                at.unix_timestamp_nanos().div_euclid(1_000),
-                "{at}"
-            );
+            assert_ne!(of_transaction(&sent), of_transaction(&other));
         }
     }
 
     #[test]
     fn debug_hides_the_text() {
-        let shown = format!("{:?}", Content::of_transaction(&lunch()));
+        let shown = format!("{:?}", of_transaction(&lunch()));
         assert_eq!(shown, "Content(Transaction, ******)");
     }
 }

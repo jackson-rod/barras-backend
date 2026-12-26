@@ -37,9 +37,9 @@ use time::OffsetDateTime;
 use uuid::Uuid;
 
 use super::account_repository::{locked_account_or_archived, locked_accounts, store_account};
-use super::claims::{Claimed, claiming, deleted, deleting};
 use super::{StoreError, database};
 use crate::Pools;
+use crate::claims::{Claimed, claiming, deleted, deleting};
 use crate::person_lock::{Namespace, lock_person};
 
 /// The tables the repository holds, as their unreadable rows name them.
@@ -85,7 +85,7 @@ impl InvestmentStore for CapitalInvestmentRepository {
         at: OffsetDateTime,
     ) -> Result<Made<Investment>, CapitalError> {
         let id = attempt.id;
-        let mut step = match claiming(&self.pool, user, id.as_uuid(), &attempt.sent).await? {
+        let mut step = match claiming(&self.pool, user, &[(id.as_uuid(), &attempt.sent)]).await? {
             Claimed::First(step) => step,
             Claimed::Repeat(mut step) => {
                 let investment = investment_as_it_is(&mut step, user, id).await?;
@@ -208,7 +208,7 @@ impl InvestmentStore for CapitalInvestmentRepository {
         at: OffsetDateTime,
     ) -> Result<Made<Recorded>, CapitalError> {
         let claim = attempt.id.as_uuid();
-        let mut transaction = match claiming(&self.pool, user, claim, &attempt.sent).await? {
+        let mut transaction = match claiming(&self.pool, user, &[(claim, &attempt.sent)]).await? {
             Claimed::First(step) => step,
             Claimed::Repeat(mut step) => {
                 let recorded = recorded_as_it_is(&mut step, user, id, attempt.id).await;
@@ -279,7 +279,7 @@ impl InvestmentStore for CapitalInvestmentRepository {
         at: OffsetDateTime,
     ) -> Result<Unrecorded, CapitalError> {
         let kind = RecordKind::Movement;
-        let mut transaction = deleting(&self.pool, user, kind, movement.as_uuid(), at).await?;
+        let mut transaction = deleting(&self.pool, user, kind, &[movement.as_uuid()], at).await?;
         let investment = locked_investment(&mut transaction, user, id).await?;
         let mut rest = movements_of(&mut transaction, id).await?;
         // A movement the investment does not have, or one that the rest cannot do without, is

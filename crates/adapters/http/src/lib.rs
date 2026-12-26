@@ -171,6 +171,7 @@ mod health;
 mod identity;
 mod indicators;
 mod internal;
+mod made;
 mod markets;
 mod metrics;
 mod middleware;

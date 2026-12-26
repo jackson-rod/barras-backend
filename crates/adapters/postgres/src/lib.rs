@@ -33,6 +33,7 @@
 
 mod budgets;
 mod capital;
+mod claims;
 mod database_url;
 mod guard;
 mod identity;
@@ -54,6 +55,8 @@ pub use capital::{
     CapitalDashboardRepository, CapitalDraftRepository, CapitalInvestmentRepository,
     CapitalSnapshotRepository, CapitalTransactionRepository, CapitalTransferRepository,
 };
+#[cfg(any(test, feature = "testing"))]
+pub use claims::{ClaimSteps, ClaimsError};
 pub use database_url::{DatabaseUrl, UrlProblem};
 pub use guard::NotLocal;
 pub use identity::{

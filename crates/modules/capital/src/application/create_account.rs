@@ -8,7 +8,7 @@ use crate::domain::account::{Account, AccountId, NewAccount};
 use crate::domain::account_kind::AccountKind;
 use crate::domain::balance::Balance;
 use crate::domain::claim::{Attempt, ClaimId, Made};
-use crate::domain::content::Content;
+use crate::domain::content;
 use crate::domain::errors::CapitalError;
 use crate::domain::name::Name;
 use crate::ports::AccountStore;
@@ -47,10 +47,11 @@ impl CreateAccount {
         };
         let attempt = Attempt {
             id: input.id,
-            sent: Content::of_account(&new),
+            sent: content::of_account(&new),
             judged: ClaimId::from_uuid(input.id.as_uuid())
                 .may_be_new(now)
-                .map(|()| new),
+                .map(|()| new)
+                .map_err(CapitalError::from),
         };
         self.accounts.create(input.user, attempt, now).await
     }

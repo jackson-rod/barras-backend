@@ -231,7 +231,7 @@ are out of reach with it.
 ## Ports
 
 - A step that makes a record claims its id first, in `barras.record_claims`, right after it holds the
-  person: `claim::decide` says whether one claimed already is a repeat, which only reads, or is
+  person: the kernel's `claim::decide` says whether one claimed already is a repeat, which only reads, or is
   refused. A step refused leaves no claim. A deletion marks the claim at the same point, so that both
   lock in one order (BAR-116 plan R2, R7).
 - `AccountStore`: `list`, in one query; `create`, `update` and `archive`, each one step that the
@@ -328,10 +328,10 @@ instruments a test lists and delists; the `Outage` of each; and
   `Money`: at most 2 decimal places and 18 integer digits, so it fits `numeric(20,2)`, kept at two
   places. Its currency is the account's, which never changes. Below 0 it is
   what the account owes. Its `Debug` shows `******`, as settings' income does.
-- `claim::decide`: a repeat, `RECORD_DELETED` or `RECORD_ID_TAKEN`, from the person's claim of the id,
+- `claim::decide`, the kernel's, whose `ClaimError` becomes the module's here: a repeat, `RECORD_DELETED` or `RECORD_ID_TAKEN`, from the person's claim of the id,
   if any, and what was sent. `ClaimId` is any record's id, a UUID v7: `may_be_new` refuses one made
   over 90 days ago or over a day ahead, by the time it carries.
-- `Content`: what was sent, written from its parsed values as one text, of which the store keeps the
+- `Content`, the kernel's, which `domain::content` writes for each kind of capital's: what was sent, written from its parsed values as one text, of which the store keeps the
   digest alone. A test pins the text of each kind: another text would refuse the honest repeats of
   what an earlier release recorded. Its `Debug` is hidden (BAR-116 plan R4).
 - `Transaction`: its id, `TransactionId`, its currency, its account's, and its `TransactionDetails`:
@@ -415,7 +415,7 @@ instruments a test lists and delists; the `Outage` of each; and
   and `may_add_category`, with `CATEGORY_LIMIT_REACHED`. For the transactions, `TRANSACTION_LIMIT`,
   100,000 a person, and `may_record_transaction`, with `TRANSACTION_LIMIT_REACHED`; for the transfers,
   the same with `TRANSFER_LIMIT`, `may_record_transfer` and `TRANSFER_LIMIT_REACHED`. The three that
-  record also refuse, each with its code, a person with `DELETED_LIMIT`, 100,000, records of any kind
+  record also refuse, each with its code, a person with the kernel's `DELETED_LIMIT`, 100,000, records of any kind
   deleted in the last 91 days, counted apart from the live ones (BAR-116 plan).
 - `Figure`, the kernel's, shared with budgets: money that was computed, a sum, a conversion or a difference: at two places, at most 26
   digits before its point, below 0 when it is a change or when more is owed than held. Its `Debug` is hidden. One past that is

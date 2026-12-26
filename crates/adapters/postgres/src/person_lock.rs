@@ -3,7 +3,7 @@
 //! whole; and the hold of the person's own row, which keeps a write and the purge apart.
 
 use barras_kernel::UserId;
-use sqlx::PgConnection;
+use sqlx::{PgConnection, PgPool, Postgres};
 
 /// The first key of a lock of Postgres's two-key form, `(int4, int4)`: four letters of ASCII, so
 /// that no lock meets one of another namespace. All of ours are here, and the compiler refuses two
@@ -85,6 +85,16 @@ pub(crate) async fn lock_whole(
 fn person_key(user: UserId) -> i32 {
     let [.., a, b, c, d] = *user.as_uuid().as_bytes();
     i32::from_be_bytes([a, b, c, d])
+}
+
+/// A step that holds the person before anything else, and whether they are there.
+pub(crate) async fn step_holding(
+    pool: &PgPool,
+    user: UserId,
+) -> Result<(sqlx::Transaction<'static, Postgres>, bool), sqlx::Error> {
+    let mut step = pool.begin().await?;
+    let is_there = hold_person(&mut step, user).await?;
+    Ok((step, is_there))
 }
 
 #[cfg(test)]

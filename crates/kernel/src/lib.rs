@@ -6,6 +6,7 @@ use workspace_hack as _;
 mod access;
 mod auth;
 mod both;
+pub mod claim;
 mod clock;
 pub mod currencies;
 mod currency;

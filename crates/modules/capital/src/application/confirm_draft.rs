@@ -8,7 +8,7 @@ use barras_kernel::Clock;
 use crate::application::RecordTransactionInput;
 use crate::application::record_transaction::attempt;
 use crate::domain::claim::Made;
-use crate::domain::content::Content;
+use crate::domain::content;
 use crate::domain::draft::DraftId;
 use crate::domain::errors::CapitalError;
 use crate::ports::{DraftStore, TransactionRecorded};
@@ -36,7 +36,7 @@ impl ConfirmDraft {
         // Read once: the time the date is judged by is the time the account changes at.
         let now = self.clock.now();
         // Before the date is cut to the clock, which is another at the next try.
-        let sent = Content::of_confirmation(input.draft, &details);
+        let sent = content::of_confirmation(input.draft, &details);
         let attempt = attempt(id, details, sent, now);
         self.drafts.confirm(user, input.draft, attempt, now).await
     }

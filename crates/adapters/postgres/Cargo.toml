@@ -40,8 +40,15 @@ uuid = { workspace = true, features = ["v7"] }
 workspace-hack.workspace = true
 
 [features]
-# `AppliedMigration::new`, for the tests of the crates that tell what a migration run applied.
+# `AppliedMigration::new`, for the tests of the crates that tell what a migration run applied;
+# and `ClaimSteps`, for `int_claims`.
 testing = []
+
+# Built where `testing` is on: for the whole workspace, as `just test-int` builds it, or with
+# `--features testing`.
+[[test]]
+name = "int_claims"
+required-features = ["testing"]
 
 [dev-dependencies]
 # Home's prices and rates, to run its use case over the repositories of a person's capital.

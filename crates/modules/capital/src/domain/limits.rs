@@ -8,6 +8,8 @@ use crate::domain::balance::Balance;
 use crate::domain::errors::CapitalError;
 use crate::domain::quantity::HeldQuantity;
 
+pub use barras_kernel::claim::DELETED_LIMIT;
+
 /// The most active accounts a person holds. So the list has no cursor: it never passes the 50
 /// items of a page (ADR-0007).
 pub const ACCOUNT_LIMIT: usize = 50;
@@ -46,13 +48,6 @@ pub const DRAFT_LIMIT: usize = 100;
 /// The most drafts a person ever has, closed ones included. What is left of a closed one stays for
 /// good, to tell its source, so their number bounds the time the deletion of the person takes.
 pub const DRAFT_TOTAL_LIMIT: usize = 100_000;
-
-/// The most records a person deletes in the days the claim of a deleted one guards its id
-/// (`claim::spent_before`) before they make no other. Records made and deleted in a loop pass none of
-/// the limits above, and each leaves a claim, which every deletion of theirs and that of the person
-/// go through. A deletion is never refused, so the claims a person holds are at most these and those
-/// of all they keep.
-pub const DELETED_LIMIT: usize = 100_000;
 
 /// Whether a person who holds `active` active accounts, of the `all` they ever made, may add one.
 pub fn may_add(active: usize, all: usize) -> Result<(), CapitalError> {

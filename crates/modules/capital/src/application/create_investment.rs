@@ -7,7 +7,7 @@ use barras_kernel::{Clock, Currency, Institution, InstrumentId, UserId};
 
 use crate::domain::asset_class::AssetClass;
 use crate::domain::claim::{Attempt, ClaimId, Made};
-use crate::domain::content::Content;
+use crate::domain::content;
 use crate::domain::errors::CapitalError;
 use crate::domain::investment::{Investment, InvestmentId, NewInvestment};
 use crate::domain::linking::{self, LinkRequest};
@@ -52,10 +52,10 @@ impl CreateInvestment {
             currency: input.currency,
             instrument: input.instrument,
         };
-        let sent = Content::of_investment(&new);
+        let sent = content::of_investment(&new);
         let judged = match ClaimId::from_uuid(input.id.as_uuid()).may_be_new(now) {
             Ok(()) => self.linked(new).await,
-            Err(error) => Err(error),
+            Err(error) => Err(error.into()),
         };
         // An instrument delisted since, or a catalog that is down, refuses a first try alone, so
         // the store is asked whatever the catalog said.

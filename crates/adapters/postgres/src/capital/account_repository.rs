@@ -20,9 +20,9 @@ use sqlx::{PgConnection, PgPool};
 use time::OffsetDateTime;
 use uuid::Uuid;
 
-use super::claims::{Claimed, claiming};
 use super::{StoreError, database};
 use crate::Pools;
+use crate::claims::{Claimed, claiming};
 use crate::person_lock::{Namespace, lock_person};
 
 /// The table the repository holds, as its unreadable rows name it.
@@ -67,7 +67,7 @@ impl AccountStore for CapitalAccountRepository {
         at: OffsetDateTime,
     ) -> Result<Made<Account>, CapitalError> {
         let id = attempt.id;
-        let mut step = match claiming(&self.pool, user, id.as_uuid(), &attempt.sent).await? {
+        let mut step = match claiming(&self.pool, user, &[(id.as_uuid(), &attempt.sent)]).await? {
             Claimed::First(step) => step,
             Claimed::Repeat(mut step) => {
                 let (account, _) = locked_account_or_archived(&mut step, user, id).await?;

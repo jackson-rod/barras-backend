@@ -29,12 +29,12 @@ use sqlx::{PgConnection, PgExecutor, PgPool};
 use time::OffsetDateTime;
 use uuid::Uuid;
 
-use super::claims::{Claimed, claiming};
 use super::transaction_repository::{
     TransactionRow, as_it_is, category, hold_category, record_first,
 };
 use super::{StoreError, database, holding_person};
 use crate::Pools;
+use crate::claims::{Claimed, claiming};
 use crate::person_lock::{Namespace, lock_person};
 
 /// The table the repository holds, as its unreadable rows name it.
@@ -111,7 +111,7 @@ impl DraftStore for CapitalDraftRepository {
         at: OffsetDateTime,
     ) -> Result<Made<TransactionRecorded>, CapitalError> {
         let transaction = attempt.id;
-        let claimed = claiming(&self.pool, user, transaction.as_uuid(), &attempt.sent).await?;
+        let claimed = claiming(&self.pool, user, &[(transaction.as_uuid(), &attempt.sent)]).await?;
         let mut step = match claimed {
             Claimed::First(step) => step,
             // The draft is closed since, and is not looked at.
