@@ -12,6 +12,6 @@ Date: 2026-12-26. Spec: [BAR-108](../specs/BAR-108-request-limits.md). Decision:
 
 1. The limits, with their tests on a paused clock.
 2. The guard, the document, `openapi.json` and the tests that list a route's codes.
-3. `e2e_request_limits`: every signed-in route past each limit; one person stuck on a lock beside another; ten reads at once.
+3. `e2e_request_limits`: every signed-in route past each limit; one person stuck on a lock, hanging up again and again or listing goals, beside another; ten reads at once.
 4. `http.md`, the READMEs that list codes.
 5. The measure: Home alone, and eight reads at once.
