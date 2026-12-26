@@ -105,13 +105,14 @@ async fn a_run_records_every_month_owed_once_and_logs_counts_alone() {
 }
 
 // As the runner does when the shutdown or the deadline has cancelled a run that has not ended: it
-// drops it where it is.
-#[tokio::test]
+// drops it where it is. `psql` holds its thread, so the run has one of its own: on a busy machine it
+// would hardly go on between two questions, and its step would be missed.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_run_cut_short_keeps_the_steps_it_finished_and_the_next_records_the_rest() {
     let (database, pools) = database(TWO_RENTS).await;
     database.psql(
         "CREATE FUNCTION barras.wait() RETURNS trigger LANGUAGE plpgsql \
-             AS $$ BEGIN PERFORM pg_sleep(2); RETURN NEW; END $$; \
+             AS $$ BEGIN PERFORM pg_sleep(4); RETURN NEW; END $$; \
          CREATE TRIGGER wait BEFORE INSERT ON barras.transactions \
              FOR EACH ROW WHEN (NEW.note = 'Bea') EXECUTE FUNCTION barras.wait()",
     );
@@ -119,6 +120,7 @@ async fn a_run_cut_short_keeps_the_steps_it_finished_and_the_next_records_the_re
     let run = tokio::spawn(async move { job.run(CancellationToken::new()).await });
     let waiting = "SELECT count(*) FROM pg_stat_activity WHERE wait_event = 'PgSleep'";
     while database.psql(waiting) != "1" {
+        assert!(!run.is_finished(), "the run ended before its last step");
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
 
