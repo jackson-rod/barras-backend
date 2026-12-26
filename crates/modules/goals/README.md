@@ -76,5 +76,9 @@ A name, an amount and a figure are personal data: their `Debug` shows `******`, 
 
 ## Tables
 
-None yet: task 3 of the BAR-51 plan adds `barras.goals` and `barras.goal_contributions`. The claims are
-in `barras.record_claims`, which capital's records share. The module reads no table of capital's.
+`barras.goals` and `barras.goal_contributions`, which go with their person by cascade; the claims are in
+`barras.record_claims`, which capital's records share. `GoalRepository`, of the postgres adapter's
+`src/goals/`, keeps them. Its writes take their locks in the order of capital's: the person, the claims
+by id, the person's goals when the write may leave one more active, the goal, then the places by id, the
+investments first. The module reads no table of capital's; the store holds the rows of the places it
+names, and refuses one that is not the person's.

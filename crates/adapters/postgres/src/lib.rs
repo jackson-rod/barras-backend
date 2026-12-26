@@ -16,7 +16,8 @@
 //! ([`CapitalCategoryRepository`]), their income and expenses ([`CapitalTransactionRepository`]),
 //! what they add up to ([`CapitalCashFlowRepository`]), what they move between their accounts
 //! ([`CapitalTransferRepository`])
-//! and daily snapshots ([`CapitalSnapshotRepository`]); indicators' rates ([`RateRepository`]), official figures
+//! and daily snapshots ([`CapitalSnapshotRepository`]); goals' goals with the contributions to them
+//! ([`GoalRepository`]); indicators' rates ([`RateRepository`]), official figures
 //! ([`ObservationRepository`]) and rates of the banks ([`BankRateRepository`]); markets' catalog
 //! of instruments ([`MarketsInstrumentRepository`]), latest quotes ([`MarketsQuoteRepository`]),
 //! bars ([`MarketsBarRepository`]), the reads of Mercados over the three
@@ -35,6 +36,7 @@ mod budgets;
 mod capital;
 mod claims;
 mod database_url;
+mod goals;
 mod guard;
 mod identity;
 mod indicators;
@@ -58,6 +60,7 @@ pub use capital::{
 #[cfg(any(test, feature = "testing"))]
 pub use claims::{ClaimSteps, ClaimsError};
 pub use database_url::{DatabaseUrl, UrlProblem};
+pub use goals::GoalRepository;
 pub use guard::NotLocal;
 pub use identity::{
     AccountRepository, ConsentRepository, DeletionRepository, PasskeyRepository, SessionRepository,

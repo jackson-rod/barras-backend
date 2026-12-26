@@ -3,8 +3,9 @@
 //! R1, R2, R7; BAR-51 plan R2).
 //!
 //! Every such step takes its locks in one order: the person, the claim, the lock that orders a
-//! person's creates of accounts or of investments, the record's row, the accounts by id, then the
-//! category. A step with several ids claims them from the lowest. A deletion takes its claim there
+//! person's creates of accounts or of investments, or their goals, the record's row, the accounts by
+//! id, then the category. A contribution to a goal takes the goal's row as its own, then the
+//! investments by id, then the accounts. A step with several ids claims them from the lowest. A deletion takes its claim there
 //! too, though it only marks it: taken last, it would wait, its accounts held, for a try at the same
 //! id that waits for them.
 

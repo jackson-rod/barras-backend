@@ -1,0 +1,49 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT g.currency, count(*) AS \"count!\", sum(g.target) AS \"targets!\",\n                  COALESCE(sum(c.saved), 0) AS \"saved!\"\n           FROM barras.goals g\n           CROSS JOIN LATERAL (\n               SELECT sum(CASE kind WHEN 'add' THEN amount ELSE -amount END) AS saved\n               FROM barras.goal_contributions\n               WHERE goal_id = g.id\n           ) c\n           WHERE g.user_id = $1 AND g.achieved_at IS NULL AND g.closed_at IS NULL\n           GROUP BY g.currency\n           ORDER BY g.currency COLLATE \"C\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "currency",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "goals",
+            "name": "currency"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "count!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 2,
+        "name": "targets!",
+        "type_info": "Numeric",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 3,
+        "name": "saved!",
+        "type_info": "Numeric",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      null,
+      null,
+      null
+    ]
+  },
+  "hash": "66aab30c333cb82fa981519043748508170cad4e1db129034dd8e1b02e325b63"
+}

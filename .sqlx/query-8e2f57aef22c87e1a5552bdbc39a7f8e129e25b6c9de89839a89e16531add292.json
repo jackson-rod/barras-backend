@@ -1,0 +1,67 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT goal_id, account_id, investment_id,\n                  sum(CASE kind WHEN 'add' THEN amount ELSE -amount END) AS \"amount!\",\n                  sum(CASE kind WHEN 'add' THEN 1 ELSE -1 END * COALESCE(place_amount, amount))\n                      AS \"in_place!\"\n           FROM barras.goal_contributions\n           WHERE goal_id = ANY($1) AND user_id = $2\n           GROUP BY goal_id, account_id, investment_id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "goal_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "goal_contributions",
+            "name": "goal_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "account_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "goal_contributions",
+            "name": "account_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "investment_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "goal_contributions",
+            "name": "investment_id"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "amount!",
+        "type_info": "Numeric",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 4,
+        "name": "in_place!",
+        "type_info": "Numeric",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "UuidArray",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      true,
+      true,
+      null,
+      null
+    ]
+  },
+  "hash": "8e2f57aef22c87e1a5552bdbc39a7f8e129e25b6c9de89839a89e16531add292"
+}

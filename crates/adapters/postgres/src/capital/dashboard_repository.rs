@@ -32,13 +32,10 @@ use super::transaction_repository::{TABLE as TRANSACTIONS, category};
 use super::transfer_repository::money;
 use super::{StoreError, database};
 use crate::Pools;
+use crate::pools::ONE_MOMENT;
 
 /// The table this repository alone reads a row of, as an unreadable one names it.
 const SNAPSHOTS: &str = "capital_snapshots";
-
-/// Every statement of the transaction sees what was committed when the first of them started; and
-/// none can write, so that it runs on a replica.
-const ONE_MOMENT: &str = "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY";
 
 /// What a person has, on the read pool: Home is asked for again whenever something changes, and
 /// stands for a moment, not for the write just made.

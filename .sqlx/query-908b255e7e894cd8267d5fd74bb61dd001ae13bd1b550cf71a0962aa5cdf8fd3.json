@@ -1,0 +1,140 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT c.id AS \"id?\", c.goal_id AS \"goal_id?\", c.kind AS \"kind?\",\n                      c.amount AS \"amount?\", c.account_id AS \"account_id?\",\n                      c.investment_id AS \"investment_id?\", c.place_amount AS \"place_amount?\",\n                      c.move_id AS \"move_id?\", c.occurred_at AS \"occurred_at?\",\n                      c.created_at AS \"created_at?\"\n               FROM barras.goals g\n               LEFT JOIN LATERAL (\n                   SELECT id, goal_id, kind, amount, account_id, investment_id, place_amount,\n                          move_id, occurred_at, created_at\n                   FROM barras.goal_contributions\n                   WHERE goal_id = g.id\n                     AND (occurred_at, id)\n                         < (COALESCE($3, 'infinity'::timestamptz),\n                            COALESCE($4, 'ffffffff-ffff-ffff-ffff-ffffffffffff'::uuid))\n                   ORDER BY occurred_at DESC, id DESC\n                   LIMIT $5\n               ) c ON true\n               WHERE g.id = $1 AND g.user_id = $2\n               ORDER BY c.occurred_at DESC, c.id DESC",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id?",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "goal_contributions",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "goal_id?",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "goal_contributions",
+            "name": "goal_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "kind?",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "goal_contributions",
+            "name": "kind"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "amount?",
+        "type_info": "Numeric",
+        "origin": {
+          "Table": {
+            "table": "goal_contributions",
+            "name": "amount"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "account_id?",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "goal_contributions",
+            "name": "account_id"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "investment_id?",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "goal_contributions",
+            "name": "investment_id"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "place_amount?",
+        "type_info": "Numeric",
+        "origin": {
+          "Table": {
+            "table": "goal_contributions",
+            "name": "place_amount"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "move_id?",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "goal_contributions",
+            "name": "move_id"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "occurred_at?",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "goal_contributions",
+            "name": "occurred_at"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "created_at?",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "goal_contributions",
+            "name": "created_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Timestamptz",
+        "Uuid",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      true,
+      true,
+      true,
+      true,
+      false,
+      false
+    ]
+  },
+  "hash": "908b255e7e894cd8267d5fd74bb61dd001ae13bd1b550cf71a0962aa5cdf8fd3"
+}
