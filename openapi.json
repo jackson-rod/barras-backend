@@ -5063,7 +5063,7 @@
         "description": "The plan of the signed-in user, and the subscription it comes from.",
         "properties": {
           "endsAt": {
-            "description": "When the store renews or ends it, by `state`; `null` without a subscription, or for one that\nnever ends.",
+            "description": "When the store renews or ends it, by `state`; `null` without a subscription, or for one\npaused with no date to go on or without an end.",
             "format": "date-time",
             "type": [
               "string",
@@ -8011,7 +8011,7 @@
             "description": "The plan of the signed-in user, and the subscription it comes from.",
             "properties": {
               "endsAt": {
-                "description": "When the store renews or ends it, by `state`; `null` without a subscription, or for one that\nnever ends.",
+                "description": "When the store renews or ends it, by `state`; `null` without a subscription, or for one\npaused with no date to go on or without an end.",
                 "format": "date-time",
                 "type": [
                   "string",

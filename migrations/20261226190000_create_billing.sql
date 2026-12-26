@@ -1,4 +1,4 @@
--- Who is on Pro and how the server finds out (BAR-53 spec §3.4; BAR-54 plan R4, R5, R8, R11).
+-- Who is on Pro and how the server finds out (BAR-53 spec §3.18; BAR-54 plan R4, R5, R8, R11).
 -- The plans have no table: they live in code.
 
 -- The person's id at RevenueCat and when they were last read there.

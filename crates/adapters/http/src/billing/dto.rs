@@ -21,8 +21,8 @@ pub(super) struct Subscription {
     plan_expires_at: Option<Timestamp>,
     #[schema(inline)]
     state: SubscriptionState,
-    /// When the store renews or ends it, by `state`; `null` without a subscription, or for one that
-    /// never ends.
+    /// When the store renews or ends it, by `state`; `null` without a subscription, or for one
+    /// paused with no date to go on or without an end.
     #[schema(value_type = Option<String>, format = DateTime)]
     ends_at: Option<Timestamp>,
     #[schema(inline)]

@@ -1,4 +1,4 @@
-//! `RemoveCustomers`: the daily job that deletes at RevenueCat whoever deleted their account
+//! `RemoveCustomers`: the daily job that has RevenueCat delete whoever deleted their account
 //! (BAR-53 spec §3.8).
 
 use std::sync::Arc;
