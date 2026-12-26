@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT c.account_id, c.investment_id,\n                  sum(CASE c.kind WHEN 'add' THEN 1 ELSE -1 END\n                      * COALESCE(c.place_amount, c.amount)) AS \"amount!\"\n           FROM barras.goal_contributions c\n           JOIN barras.goals g ON g.id = c.goal_id\n           WHERE g.user_id = $1 AND g.closed_at IS NULL\n             AND (c.account_id = ANY($2) OR c.investment_id = ANY($3))\n           GROUP BY c.account_id, c.investment_id",
+  "query": "SELECT c.account_id, c.investment_id,\n                  sum(CASE c.kind WHEN 'add' THEN 1 ELSE -1 END\n                      * COALESCE(c.place_amount, c.amount)) AS \"amount!\"\n           FROM barras.goal_contributions c\n           JOIN barras.goals g ON g.id = c.goal_id\n           WHERE g.user_id = $1 AND g.closed_at IS NULL\n             AND (c.account_id = ANY($2) OR c.investment_id = ANY($3))\n           GROUP BY c.account_id, c.investment_id\n           HAVING sum(CASE c.kind WHEN 'add' THEN 1 ELSE -1 END\n                      * COALESCE(c.place_amount, c.amount)) <> 0",
   "describe": {
     "columns": [
       {
@@ -45,5 +45,5 @@
       null
     ]
   },
-  "hash": "15f01e476d628aa59e71a5ea93e5e79328930fc1031720b75be9ef007813be09"
+  "hash": "bef40284e906659ae6ece7798d1ebf78f593115ebb3367fffb83d10d63781f45"
 }

@@ -120,7 +120,9 @@ pub(super) async fn set_aside(
            JOIN barras.goals g ON g.id = c.goal_id
            WHERE g.user_id = $1 AND g.closed_at IS NULL
              AND (c.account_id = ANY($2) OR c.investment_id = ANY($3))
-           GROUP BY c.account_id, c.investment_id"#,
+           GROUP BY c.account_id, c.investment_id
+           HAVING sum(CASE c.kind WHEN 'add' THEN 1 ELSE -1 END
+                      * COALESCE(c.place_amount, c.amount)) <> 0"#,
         user.as_uuid(),
         &accounts,
         &investments,

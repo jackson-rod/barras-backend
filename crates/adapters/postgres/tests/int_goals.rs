@@ -169,7 +169,6 @@ impl Told<'_> {
         self.answers.push(told(active, Answer::Active));
         let set_aside = self.store.set_aside(self.user, places).await;
         self.answers.push(told(set_aside, |mut set_aside| {
-            set_aside.retain(|row| !row.amount.amount().is_zero());
             set_aside.sort_by_key(|row| row.place);
             Answer::SetAside(set_aside)
         }));

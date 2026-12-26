@@ -102,7 +102,8 @@ impl GoalRepository {
                    ON c.goal_id = g.id
                        AND (c.id = $3
                             OR c.move_id
-                               = (SELECT move_id FROM barras.goal_contributions WHERE id = $3))
+                               = (SELECT move_id FROM barras.goal_contributions
+                                  WHERE id = $3 AND user_id = $2))
                WHERE g.id = $1 AND g.user_id = $2"#,
             goal.as_uuid(),
             user.as_uuid(),
