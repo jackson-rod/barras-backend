@@ -49,9 +49,11 @@ ask google_audiences "Google's audiences, the app's OAuth client ids, separated 
 ask apple_app_ids "The iOS apps, <team id>.<bundle id>"
 ask android_apps "The Android apps, <package>@<SHA-256 fingerprint>"
 ask expo_token "The access token of Expo's robot user" secret
-# All three or none: without them billing is off, and nobody can buy Pro.
+# All four or none: without them billing is off, and nobody can buy Pro. Two keys, so that the binary
+# behind the public port holds none that can delete a customer.
 ask_optional revenuecat_project "RevenueCat's project id, or nothing to leave billing off"
-ask_optional revenuecat_key "RevenueCat's secret key of the API v2, or nothing" secret
+ask_optional revenuecat_reads "RevenueCat's key that only reads customers' information, for barras-api, or nothing" secret
+ask_optional revenuecat_writes "RevenueCat's key that also writes customers, for barras-ingest, or nothing" secret
 ask_optional revenuecat_webhook "The secret that signs RevenueCat's notices, or nothing" secret
 
 superuser="$(password)"
@@ -84,7 +86,7 @@ INGEST_SMTP_URL=$smtp_url
 INGEST_EMAIL_FROM=$email_from
 INGEST_EXPO_ACCESS_TOKEN=$expo_token
 INGEST_REVENUECAT_PROJECT=$revenuecat_project
-INGEST_REVENUECAT_SECRET_KEY=$revenuecat_key
+INGEST_REVENUECAT_SECRET_KEY=$revenuecat_writes
 EOF
 
 # barras-api has every command but the dangerous ones, on the keys and channels under `barras:` alone.
@@ -121,7 +123,7 @@ API_GOOGLE_AUDIENCES=$google_audiences
 API_APPLE_APP_IDS=$apple_app_ids
 API_ANDROID_APPS=$android_apps
 API_REVENUECAT_PROJECT=$revenuecat_project
-API_REVENUECAT_SECRET_KEY=$revenuecat_key
+API_REVENUECAT_SECRET_KEY=$revenuecat_reads
 API_REVENUECAT_WEBHOOK_SECRET=$revenuecat_webhook
 EOF
 mv "$etc/api.env.new" "$etc/api.env"

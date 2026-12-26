@@ -157,7 +157,7 @@ ORDER BY position
 \gexec
 
 -- The hourly job reads again at RevenueCat whom it is time to, the purge moves the id of the person it
--- deletes into `billing_removals`, another job deletes there what that table names, and another
+-- deletes into `billing_removals`, another job has RevenueCat delete whom that table names, and another
 -- deletes the notices handled long ago (BAR-54 plan R5, R8, R11). None makes an id nor changes one,
 -- nor reads what a notice was: the role loses everything and gets back those rights alone, in one
 -- transaction, so that a run while a job works takes nothing from it. barras_api does nothing with
