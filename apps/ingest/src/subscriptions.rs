@@ -110,7 +110,7 @@ impl Job for RemoveBillingCustomers {
         "remove_billing_customers"
     }
 
-    /// After the purge's runs of the night, and before the day's traffic.
+    /// At night, so that it shares RevenueCat's limit with few requests of `barras-api`.
     fn schedule(&self) -> Schedule {
         Schedule::Daily(time!(04:30))
     }

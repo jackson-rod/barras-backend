@@ -134,7 +134,7 @@ pub struct Dependencies {
     /// needs none.
     pub valkey: Option<Valkey>,
     /// The jobs the runner runs besides the one that prunes the old runs: in the binary, those of
-    /// the rates, the one of the capital snapshots, the one that warns and deletes accounts, the
+    /// the rates, the three of billing, the one of the capital snapshots, the one that warns and deletes accounts, the
     /// one that deletes the push tokens of the sessions ended, those of the bars, the one of the
     /// trends, the one of the headlines, and those of the official figures and of the banks' rates, which [`run`] wires; a test hands in its own.
     pub jobs: Vec<Arc<dyn Job>>,
@@ -247,7 +247,8 @@ struct Work {
 /// deletes accounts, through the mail server of `INGEST_SMTP_URL` (BAR-112 plan S6), the one that
 /// deletes the push tokens of the sessions ended, a session judged live by identity's lifetimes
 /// (BAR-31 plan S4, S10), the one that erases the drafts no one confirmed (BAR-49 plan R7), the one
-/// that records what repeats every month (BAR-115 plan R5), those of the bars, the one of the trends (BAR-38 plan, task 4), the one
+/// that records what repeats every month (BAR-115 plan R5), those of billing, of which two need
+/// RevenueCat's configuration (BAR-54 plan, task 7), those of the bars, the one of the trends (BAR-38 plan, task 4), the one
 /// of the headlines (BAR-37 plan, task 5), and those of the official figures and of the banks' rates
 /// (BAR-39 plan, task 4); and its feed (BAR-34 plan R14). The providers' metrics, the sources' and the mail server's, `smtp`,
 /// are registered here, once, in the app's registry, which refuses a second registration.

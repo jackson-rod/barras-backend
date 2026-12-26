@@ -8,7 +8,7 @@ paths:
 
 ## Outside systems
 
-- Each ingestion job runs on one instance at a time under its own Postgres advisory lock, and records each run in `ingest_runs` (ADR-0013). The jobs and their frequencies are listed in ADR-0013, and the rates' in ADR-0043; those that came later are in the rules of their area, as `record_repetitions`, every hour, in `capital.md`.
+- Each ingestion job runs on one instance at a time under its own Postgres advisory lock, and records each run in `ingest_runs` (ADR-0013). The jobs and their frequencies are listed in ADR-0013, and the rates' in ADR-0043; those that came later are in the rules of their area, as `record_repetitions`, every hour, in `capital.md`, and billing's three in `billing.md`.
 - The jobs run under the runner of `barras-adapter-jobs`, a driving adapter that declares its ports, `JobLock`, `HeldLock` and `RunLog`, which `apps/ingest/src/runner.rs` bridges to the Postgres adapter (ADR-0035):
   - A `Job` has a snake_case, stable name, which names its lock, its metrics and its runs; a schedule; a `RetryPolicy`; a deadline; and a `run` that takes a cancellation token and returns `Result<(), JobError>`. A `JobError` carries a stable code; its message names the code alone. A `Feed` runs until it fails or is cancelled, with no deadline.
   - A job is idempotent: it writes with upserts keyed by natural keys, so a run done twice is harmless. `record_repetitions` adds transactions, which have no such key: each of its steps records one month and moves the repetition's `next_on` on in one transaction of the database, so a second run finds nothing due. It logs counts alone (ADR-0059).

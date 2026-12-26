@@ -16,11 +16,11 @@ Date: 2026-12-26. Spec: [BAR-53](../specs/BAR-53-pro.md), §3.1 to §3.8, §3.17
 - **R7b. RevenueCat does not know a customer who never opened its library,** and answers 404. That is somebody without subscriptions, unless what we hold still puts them on Pro by `plan_of` when the reading starts: then the reading fails and changes nothing, since a wrong project in the configuration must not take Pro from everybody. Once that Pro has run out, the answer is taken, so that nobody stays due for ever.
 - **R7c. The next page is asked for by the id of the last subscription,** not by the address RevenueCat gives, so no address of an answer is ever followed. Ten pages of 100 at most.
 - **R8. A notice names people in five fields:** `app_user_id`, `original_app_user_id`, `aliases`, `transferred_from` and `transferred_to`. The union of them is looked up among our random ids in one query, and each person found is read, at most 4, or the answer is 503. `TEST` and a notice about nobody of ours answer 200. The notice's id is stored last, after the readings. A repeated id answers 200 and reads nothing. Two of the same at once read twice, which is harmless by R4.
-- **R8b. A reading fits in the 5 seconds of a request.** RevenueCat's client has 1.5 seconds for each attempt, two attempts, and the use case 3.5 seconds for all that one request reads; past them it answers 503 `BILLING_UNAVAILABLE`, never `REQUEST_TIMEOUT`. The job has its own, longer times, and a pace of 4 readings a second: RevenueCat allows 480 a minute.
+- **R8b. A reading fits in the 5 seconds of a request.** RevenueCat's client has 1.5 seconds for each attempt, two attempts, and the use case 3.5 seconds for all that one request reads; past them it answers 503 `BILLING_UNAVAILABLE`, never `REQUEST_TIMEOUT`. A job gives each customer 20 seconds, its retries and its wait included, and starts none after 8 minutes, so that a run ends within its 10. The two jobs that ask RevenueCat share one client, at 4 requests a second: RevenueCat allows 480 a minute.
 - **R8c. The random id of a customer is treated as a credential:** no log, error or `Debug` shows it.
 - **R9. The webhook's signature is checked by the adapter `crypto`** through a port of billing, over the bytes as they came, before anything reads them. The door takes at most 256 KiB. Nothing of the body is logged or kept but the id and the type.
 - **R10. The event is sent after the commit**, when the plan or its end changed. If Valkey is down, it is lost and logged, and the next refresh brings the plan.
-- **R11. The purge leaves the random id in `billing_removals`**, without the person, in the same transaction that deletes them, as it does with `retained_consents`. A job of `barras-ingest` deletes that customer at RevenueCat and then the row. A 404 there means that it is gone.
+- **R11. The purge leaves the random id in `billing_removals`**, without the person, in the same transaction that deletes them, as it does with `retained_consents`. A job of `barras-ingest` deletes that customer at RevenueCat and then the row. A 404 there whose body says `resource_missing` means that it is gone; any other fails, and the id stays for the next day.
 - **R12. Without its configuration billing is off, whole:** no key or no signing secret is an error of configuration when the others are there. Off, `GET /subscription` still answers Lite from the database, and `customer`, `sync` and the webhook answer 503 `BILLING_UNAVAILABLE`.
 
 ## Tasks
@@ -34,6 +34,17 @@ Date: 2026-12-26. Spec: [BAR-53](../specs/BAR-53-pro.md), §3.1 to §3.8, §3.17
 7. The jobs `renew_subscriptions`, hourly, `remove_billing_customers` and `prune_billing_notices`, daily, in `barras-ingest`.
 8. The documents: the module's README, a rules file `billing.md`, the schema, which loses `plans`, the glossary.
 9. One code review and one security audit of the branch; `just quality`; the pull request, which says that R2, R3b and R7b were decided after the spec was approved.
+
+## What changed while it was built
+
+- **A 404 counts only with the type `resource_missing` in its body,** when reading (R7b) and when deleting (R11), so that a wrong address is not taken for a customer who is gone.
+- **The routes ask for `account:read` and `account:write`,** which every person has: buying is for those on Lite.
+- **`barras_api` has no right on `billing_removals`,** which only the purge and its job need.
+- **RevenueCat's variables are the first that a binary can go without** (R12): all or none, and one alone stops the start. Whether test purchases count is always required, in both binaries, and production refuses `counted`.
+- **RevenueCat's address is a constant,** not a variable. A machine without a key calls nobody.
+- **A retry that would not fit the time left is not waited for,** in every provider: the last real failure returns at once.
+- **The renewal sends no event** (R10): `barras-ingest` may not write to a person's channel.
+- **The pruning runs with billing off** (R12): a server that stops selling still forgets.
 
 ## What only the real accounts can tell
 

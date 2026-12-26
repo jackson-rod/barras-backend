@@ -3,7 +3,7 @@
 The module `barras-billing`: who is on Pro, until when, and how the server finds out (BAR-53 spec
 §3.1 to §3.8, ADR-0060). Pro is sold in the stores through RevenueCat. A notice from RevenueCat
 says that something changed, never what, so the module reads the person's subscriptions again and
-keeps what that reading says. Nothing here is wired yet: BAR-54's next tasks bring the adapters.
+keeps what that reading says. The rules of the area are in `.claude/rules/billing.md`.
 
 ## What decides
 
@@ -21,7 +21,25 @@ Each is one pure function of the domain:
 
 ## Routes
 
-None yet.
+In the HTTP adapter's `src/billing/`, under `account:read` for the `GET` and `account:write` for the
+rest, on Lite too:
+
+- `GET /api/v1/subscription`: the plan and its end, the state, when it renews or ends, the store and
+  its link to manage it.
+- `POST /api/v1/subscription/customer`: the id with which the app sets up RevenueCat.
+- `POST /api/v1/subscription/sync`: reads the person again, and answers as the `GET` does.
+- `POST /api/v1/webhooks/revenuecat`: RevenueCat's notices, by a door of its own, without a session
+  and out of `openapi.json`.
+
+## Jobs
+
+In `apps/ingest/src/subscriptions.rs`, as `barras_ingest`:
+
+| Job | When | Without RevenueCat's configuration |
+| --- | --- | --- |
+| `renew_subscriptions` | every hour | does not run |
+| `remove_billing_customers` | every day at 04:30 in Bogotá | does not run |
+| `prune_billing_notices` | every day at 03:45 in Bogotá | runs |
 
 ## Use cases
 
@@ -36,8 +54,8 @@ None yet.
 | `RemoveCustomers` | Daily: deletes at RevenueCat whoever deleted their account, then forgets their id |
 | `PruneNotices` | Daily: forgets the notices older than 90 days |
 
-`CustomerReader` is the reading that `SyncSubscription`, `HandleNotice` and `RenewSubscriptions` share: it drops the test purchases where they
-do not count, keeps the rest, and says whether the plan changed. `SyncSubscription` and
+`CustomerReader` is the reading that `SyncSubscription`, `HandleNotice` and `RenewSubscriptions`
+share: it drops the test purchases where they do not count, keeps the rest, and says whether the plan changed. `SyncSubscription` and
 `HandleNotice` then send the event; the job sends none.
 
 `BillingSwitch::Off`, for a server without billing's configuration, makes `GetCustomer`,
@@ -73,5 +91,6 @@ and no error holds it.
 
 ## Tables
 
-None yet. It will own `billing_customers`, `subscriptions`, `subscription_events` and
-`billing_removals`.
+`billing_customers`, `subscriptions`, `subscription_events` and `billing_removals`, as the
+[schema](../../../docs/schema/barras-schema.md#billing) says. A person's rows go with them, and the
+purge leaves their random id in `billing_removals`.
