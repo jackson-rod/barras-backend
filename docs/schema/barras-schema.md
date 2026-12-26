@@ -121,7 +121,7 @@ The random id by which RevenueCat knows a person, a UUID version 4 made for that
 
 ### subscriptions
 
-What the last reading said of each subscription of a person, as RevenueCat said it: the customer, whose row takes them along when it is deleted; RevenueCat's id of the subscription, unique within the person; whether it gives access; its end, null for one that never ends; whether it renews; its state, its store and its environment, as codes; and the link to manage it. A reading replaces them all. The code decides the plan on each read.
+What the last reading said of each subscription of a person, as RevenueCat said it: the customer, whose row takes them along when it is deleted; RevenueCat's id of the subscription, unique within the person; whether it gives access; its end, null for one paused with no date to go on or without an end, which whether it gives access tells apart; whether it renews; its state, its store and its environment, as codes; and the link to manage it. A reading replaces them all. The code decides the plan on each read.
 
 ### subscription_events
 
@@ -129,7 +129,7 @@ The notices of RevenueCat handled, so that one repeated is known: its id, its ty
 
 ### billing_removals
 
-The random ids still to delete at RevenueCat, of people who deleted their account: the id and when the purge left it, in the transaction that deleted the person. It has no reference to a person on purpose. A job deletes the row once RevenueCat has deleted the customer.
+The random ids still to delete at RevenueCat, of people who deleted their account: the id alone, which the purge leaves in the transaction that deletes the person. It has no reference to a person on purpose, and no time either, since the time of an account's deletion is kept and would say whose the id was. A job deletes the row once RevenueCat no longer knows the customer.
 
 ## capital
 
