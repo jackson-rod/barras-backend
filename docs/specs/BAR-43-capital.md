@@ -197,7 +197,7 @@ Every route is signed in. Those of capital also answer `CAPITAL_UNAVAILABLE`, an
 | `POST /api/v1/receipts` | `capital:write` | `Draft`, 201 or 200 | `ACCOUNT_NOT_FOUND`, `RECEIPT_ALREADY_RECORDED`, `DRAFT_LIMIT_REACHED`, `RATE_LIMITED` |
 | `GET /api/v1/drafts` | `capital:read` | `Page<Draft>` | |
 | `GET /api/v1/drafts/{id}` | `capital:read` | `Draft` | `DRAFT_NOT_FOUND` |
-| `POST /api/v1/drafts/{id}/confirm` | `capital:write` | `TransactionRecorded`, 201 | those of recording a transaction, and `DRAFT_NOT_FOUND` |
+| `POST /api/v1/drafts/{id}/confirm` | `capital:write` | `TransactionRecorded`, 201 | those of recording a transaction but `REPETITION_LIMIT_REACHED`, since a confirmation starts none, and `DRAFT_NOT_FOUND` |
 | `DELETE /api/v1/drafts/{id}` | `capital:write` | `NoData` | `DRAFT_NOT_FOUND` |
 
 - `PUT /api/v1/accounts/{id}` also answers `BALANCE_OUT_OF_RANGE` (§3.3), and `BALANCE_NOT_ALLOWED` for a balance below 0 of an account that is no credit card.
@@ -258,7 +258,7 @@ The person writes the rent or the salary once, turns on «Repetir cada mes», an
 **Changing and stopping**
 
 - `GET /repetitions` lists them with the day each records next. The account, the amount, the category, the note and the day may change; the kind may not. A change touches nothing recorded.
-- A month recorded stays the only one of its month. With a new day, the next one falls on that day of the month that was next, or of the month after when that day has passed.
+- A month recorded stays the only one of its month. With a new day, the next one falls on that day of the month that was next, or of the month after when that day has passed. When months are owed because the job was down, a change that keeps the day keeps them, with the new details; a new day, or another account in place of an archived one, starts from today and fills none.
 - Stopping deletes the repetition, and what it recorded stays. Starting again is recording another.
 - **An archived account stops its repetitions.** They stay in the list with `state: "account_archived"` and record nothing, until the person gives them another account or stops them. That is read from the account and never stored, so an archive takes no other lock.
 - A person has at most 50 in that list, on Lite and Pro alike; the next answers 409 `REPETITION_LIMIT_REACHED`, and nothing is recorded. A stopped one leaves no row, so nothing else needs a limit.
