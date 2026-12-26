@@ -83,6 +83,8 @@ INGEST_VALKEY_URL=redis://ingest:$ingest_valkey@valkey:6379
 INGEST_SMTP_URL=$smtp_url
 INGEST_EMAIL_FROM=$email_from
 INGEST_EXPO_ACCESS_TOKEN=$expo_token
+INGEST_REVENUECAT_PROJECT=$revenuecat_project
+INGEST_REVENUECAT_SECRET_KEY=$revenuecat_key
 EOF
 
 # barras-api has every command but the dangerous ones, on the keys and channels under `barras:` alone.

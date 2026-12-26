@@ -87,6 +87,7 @@ services:
       INGEST_EL_ESPECTADOR_URL: https://www.elespectador.com/arc/outboundfeeds/discover/category/economia/
       INGEST_OECD_URL: https://sdmx.oecd.org/public/rest/data
       INGEST_BANK_RATES_URL: https://www.datos.gov.co/resource/axk9-g2nh.json
+      INGEST_REVENUECAT_TEST_PURCHASES: counted
       INGEST_EXPO_PUSH_URL: https://exp.host/--/api/v2/push/send
     networks: [data, egress]
     mem_limit: 512m

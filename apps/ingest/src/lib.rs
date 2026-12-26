@@ -9,14 +9,16 @@
 //! accounts, `purge_accounts` (BAR-112 plan S6), the one that deletes the push tokens of the
 //! sessions ended, `prune_device_tokens` (BAR-31 plan S10), the one that erases the drafts no one
 //! confirmed, `expire_drafts` (BAR-49 plan R7), the one that records what repeats every month,
-//! `record_repetitions` (BAR-115 plan R5), and those of the bars, `market_bars` and
+//! `record_repetitions` (BAR-115 plan R5), billing's, `renew_subscriptions`,
+//! `remove_billing_customers` and `prune_billing_notices` (BAR-54 plan, task 7), those of the bars, `market_bars` and
 //! `prune_market_bars`, the one of the trends, `trend_scores` (BAR-38 plan, task 4), the one of the
 //! headlines, `news_el_espectador` (BAR-37 plan, task 5), those of the official figures,
 //! `indicators_oecd`, and of the banks' rates, `bank_rates` (BAR-39 plan, task 4), and the feed of
 //! the live quotes, `bitstamp_market` (BAR-34 plan R14), are those [`run`] hands in through
 //! [`Dependencies`], as a test hands in its own. The feed and `market_bars` run only while
 //! `INGEST_SOURCES` names `bitstamp`, `news_el_espectador` while it names `el_espectador`, and
-//! `indicators_oecd` while it names `oecd`.
+//! `indicators_oecd` while it names `oecd`; `renew_subscriptions` and `remove_billing_customers`
+//! only while RevenueCat is configured.
 
 // Taken for its features, not code; named so that cargo never reports it as an unused dependency.
 use workspace_hack as _;
@@ -42,6 +44,7 @@ pub mod rates;
 pub mod repetitions;
 mod runner;
 pub mod snapshots;
+pub mod subscriptions;
 pub mod trend_publisher;
 pub mod trends;
 
@@ -66,8 +69,8 @@ use barras_adapter_postgres::{
 };
 use barras_adapter_providers::{
     BankRatesProvider, BitstampRest, BitstampStream, BuildError, ClientSettings,
-    ElEspectadorProvider, OecdProvider, ProviderMetrics, SmtpMailer, SmtpSettings, StreamSettings,
-    UserAgent,
+    ElEspectadorProvider, OecdProvider, ProviderMetrics, RevenueCat, SmtpMailer, SmtpSettings,
+    SourceUrl, StreamSettings, UserAgent,
 };
 use barras_adapter_redis::{Valkey, ValkeyError};
 use barras_bootstrap::{LoggingError, ShutdownSignal, init_logging, install_panic_hook};
@@ -87,12 +90,15 @@ use crate::purge::PurgeAccounts;
 use crate::quote_publisher::ValkeyQuotePublisher;
 use crate::repetitions::RecordRepetitions;
 use crate::snapshots::CapitalSnapshots;
+use crate::subscriptions::{
+    PACE, PruneBillingNotices, RemoveBillingCustomers, RenewSubscriptionsJob,
+};
 use crate::trend_publisher::ValkeyTrendPublisher;
 use crate::trends::TrendScores;
 
 pub use config::{
-    ApiUrlValue, DatabaseUrlValue, EmailFromValue, IngestConfig, MarketDataSource, SmtpUrlValue,
-    SourceUrlValue, SourcesValue, StreamUrlValue, ValkeyUrlValue,
+    ApiUrlValue, BillingConfig, DatabaseUrlValue, EmailFromValue, IngestConfig, MarketDataSource,
+    SmtpUrlValue, SourceUrlValue, SourcesValue, StreamUrlValue, ValkeyUrlValue,
 };
 pub use notify::NotifyConfig;
 
@@ -293,6 +299,27 @@ fn binary_work(
         Arc::new(CapitalRepetitionRepository::new(pools)),
         Arc::new(SystemClock),
     )));
+    jobs.push(Arc::new(PruneBillingNotices::new(
+        pools,
+        Arc::new(SystemClock),
+    )));
+    match &config.billing {
+        Some(billing) => {
+            let revenuecat = Arc::new(revenuecat(billing, &user_agent, &provider_metrics)?);
+            jobs.push(Arc::new(RenewSubscriptionsJob::new(
+                pools,
+                revenuecat.clone(),
+                config.test_purchases.get(),
+                Arc::new(SystemClock),
+            )));
+            jobs.push(Arc::new(RemoveBillingCustomers::new(
+                pools,
+                revenuecat,
+                Arc::new(SystemClock),
+            )));
+        }
+        None => tracing::info!("billing is off: RevenueCat is not configured"),
+    }
     let trends = Arc::new(MarketsTrendRepository::new(pools));
     let headlines = Arc::new(HeadlineRepository::new(pools));
     let bank_rates = Arc::new(BankRateRepository::new(pools));
@@ -371,6 +398,23 @@ fn binary_work(
         )));
     }
     Ok(Work { jobs, feeds })
+}
+
+/// RevenueCat for the jobs, which share one client, so that together they keep one pace.
+fn revenuecat(
+    config: &BillingConfig,
+    user_agent: &UserAgent,
+    metrics: &ProviderMetrics,
+) -> Result<RevenueCat, Box<dyn Error + Send + Sync>> {
+    let revenuecat = RevenueCat::new(
+        &SourceUrl::parse(RevenueCat::API)?,
+        config.project.get(),
+        config.secret_key.expose().clone(),
+        user_agent,
+        ClientSettings::default(),
+        metrics,
+    )?;
+    Ok(revenuecat.paced(PACE))
 }
 
 /// Bitstamp at the two URLs of the configuration, with requests paced on their own.

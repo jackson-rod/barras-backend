@@ -26,10 +26,14 @@ use barras_adapter_postgres::{
     DeletionRepository, NoticeRepository, Pools, RemovalRepository, SubscriptionRepository,
     migrate,
 };
+use barras_billing::application::{
+    CustomerReader, PruneNotices, RemoveCustomers, RemoveCustomersInput, RenewSubscriptions,
+    RenewSubscriptionsInput,
+};
 use barras_billing::domain::customer::Customer;
 use barras_billing::domain::reading::{CustomerAnswer, NewReading};
 use barras_billing::ports::{Kept, NoticeStore, RemovalStore, SubscriptionStore};
-use barras_billing::testing::{at_hour, customer_id, subscription};
+use barras_billing::testing::{Fakes, at_hour, customer_id, subscription};
 use barras_capital::application::{RecordRepetitions, RecordedRepetitions};
 use barras_capital::ports::{DraftStore, SnapshotStore};
 use barras_identity::ports::{Purge, PurgeStore};
@@ -687,4 +691,73 @@ async fn as_barras_ingest_a_reading_is_kept_and_a_purge_leaves_the_id_to_remove(
     assert_eq!(staged.count("billing_removals"), "0");
     let pruned = NoticeRepository::new(&pools).prune(at_hour(0)).await;
     assert_eq!(pruned.unwrap(), 0);
+}
+
+// The three jobs of billing whole, on what a purge and a notice leave them.
+#[tokio::test]
+async fn the_jobs_of_billing_run_as_barras_ingest() {
+    let staged = Staged::start().await;
+    staged.ana();
+    let user = UserId::from_uuid(Uuid::parse_str(ANA).unwrap());
+    let api = staged.pools_as("barras_api");
+    let subscriptions = SubscriptionRepository::new(&api);
+    let id = subscriptions
+        .keep_customer(user, customer_id(1), at_hour(0))
+        .await
+        .unwrap();
+    let first = NewReading {
+        started_at: at_hour(0),
+        answer: CustomerAnswer::Known(vec![subscription("a")]),
+    };
+    subscriptions
+        .keep(Customer { user, id }, first)
+        .await
+        .unwrap();
+    staged.container.psql(
+        "UPDATE barras.billing_customers SET next_read_at = read_at; \
+         INSERT INTO barras.subscription_events (notice_id, kind, handled_at) \
+         VALUES ('old', 'RENEWAL', '1969-01-01Z')",
+    );
+    let gone = customer_id(2);
+    staged.container.psql(&format!(
+        "INSERT INTO barras.billing_removals (customer_id, created_at) VALUES ('{}', now())",
+        gone.expose()
+    ));
+    let fakes = Fakes::default();
+    fakes.revenuecat.know(id, vec![]);
+    let pools = staged.pools_as("barras_ingest");
+    let store = Arc::new(SubscriptionRepository::for_a_job(&pools));
+
+    let renewed = RenewSubscriptions {
+        store: store.clone(),
+        reader: CustomerReader {
+            store,
+            ..fakes.reader()
+        },
+        clock: fakes.clock.clone(),
+    }
+    .execute(RenewSubscriptionsInput { stopped: &|| false })
+    .await
+    .unwrap();
+    let removed = RemoveCustomers {
+        removals: Arc::new(RemovalRepository::new(&pools)),
+        ..fakes.remove_customers()
+    }
+    .execute(RemoveCustomersInput { stopped: &|| false })
+    .await
+    .unwrap();
+    let pruned = PruneNotices {
+        notices: Arc::new(NoticeRepository::new(&pools)),
+        clock: fakes.clock.clone(),
+    }
+    .execute()
+    .await
+    .unwrap();
+
+    assert_eq!((renewed.read, renewed.failed), (1, 0), "{renewed:?}");
+    assert_eq!((removed.removed, removed.failed), (1, 0), "{removed:?}");
+    assert_eq!(pruned, 1);
+    assert_eq!(fakes.revenuecat.removed(), [gone]);
+    assert_eq!(staged.count("subscriptions"), "0");
+    assert_eq!(staged.count("billing_removals"), "0");
 }

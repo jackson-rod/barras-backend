@@ -191,7 +191,7 @@ Every route is under `/api/v1` and signed in, the webhook aside.
 ## 5. Configuration
 
 - `barras-api`: RevenueCat's project, its secret key and the webhook's signing secret; whether test purchases count; the model, its key and the month's limit in dollars.
-- `barras-ingest`: RevenueCat's project and key; Expo's.
+- `barras-ingest`: RevenueCat's project and key; whether test purchases count, as `barras-api` has it, since the hourly job reads the same purchases; Expo's.
 - Without them the app starts: billing and the chatbot answer that they are unavailable, and whoever is on Lite notices nothing.
 
 ## 6. Tests

@@ -668,6 +668,7 @@ dependencies = [
  "barras-adapter-postgres",
  "barras-adapter-providers",
  "barras-adapter-redis",
+ "barras-billing",
  "barras-bootstrap",
  "barras-capital",
  "barras-identity",

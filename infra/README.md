@@ -189,7 +189,7 @@ Edit its file with `sudoedit`, in `/etc/barras`, then deploy by hand the commit 
 | Secret | How |
 | --- | --- |
 | The mail server's, Expo's, the app's ids | Edit `api.env` and `ingest.env` |
-| RevenueCat's three, `API_REVENUECAT_…` | Add or edit them in `api.env`, all three at once: with one missing the API does not start, and with none billing is off |
+| RevenueCat's, `API_REVENUECAT_…` and `INGEST_REVENUECAT_…` | Add or edit the three of `api.env` and the two of `ingest.env` at once: with only some of a file's the binary does not start, and with none billing is off |
 | `API_ACCESS_TOKEN_KEYS` | Add a second key, `staging-2:<key>`, and deploy; move it first, and deploy; 15 minutes later, remove the old one, and deploy. A key: `openssl genpkey -algorithm ed25519 -outform DER \| base64 -w0` |
 | `API_HMAC_KEY` | Edit it: the email codes on their way stop working |
 | `API_RETENTION_KEY` | **Never**: a new key makes every digest kept useless |

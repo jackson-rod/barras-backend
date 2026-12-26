@@ -99,6 +99,10 @@ fn staging_goes_without_revenuecat_whose_three_answers_may_be_empty() {
     for name in ["PROJECT", "SECRET_KEY", "WEBHOOK_SECRET"] {
         assert_eq!(api[&format!("API_REVENUECAT_{name}")], "", "{name}");
     }
+    let ingest = read(&etc, "ingest.env");
+    for name in ["PROJECT", "SECRET_KEY"] {
+        assert_eq!(ingest[&format!("INGEST_REVENUECAT_{name}")], "", "{name}");
+    }
 }
 
 #[test]
