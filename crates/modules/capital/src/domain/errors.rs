@@ -45,7 +45,7 @@ pub enum CapitalError {
     InstrumentNotLinkable,
     /// The person holds `INVESTMENT_LIMIT` active investments already, or `INVESTMENT_TOTAL_LIMIT`
     /// with the archived ones.
-    #[error("the person holds the most active investments allowed")]
+    #[error("the person holds the most investments allowed")]
     InvestmentLimitReached,
     /// An archive of an investment whose quantity is not 0.
     #[error("an investment is archived only with a quantity of 0")]

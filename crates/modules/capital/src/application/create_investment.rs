@@ -31,7 +31,8 @@ pub struct CreateInvestmentInput {
 
 /// Creates an investment once, however many times it is sent under its id, holding nothing, unless
 /// its link does not hold (`linking::decide`) or the person has `INVESTMENT_LIMIT` active
-/// investments already, or `INVESTMENT_TOTAL_LIMIT` with the archived ones, and answers it. It asks the catalog only for an instrument given.
+/// investments already, or `INVESTMENT_TOTAL_LIMIT` with the archived ones, and answers it. It asks
+/// the catalog only for an instrument given.
 pub struct CreateInvestment {
     pub investments: Arc<dyn InvestmentStore>,
     pub catalog: Arc<dyn InstrumentCatalog>,

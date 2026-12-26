@@ -13,21 +13,21 @@ use barras_testkit::PostgresContainer;
 use sqlx::{Connection, PgConnection};
 use time::OffsetDateTime;
 
-/// The largest person, `$1`, in every table of the deletion's path: the largest person of the
-/// load test of Home (here with the 200 investments a person ever makes, not 50, and the 5,000 movements each may hold, every one naming
-/// an account, 400 days of snapshots in
-/// three classes and four currencies), three identities, the consent, settings and a financial
-/// profile, the four switches of its notifications, 50 favourites, the 200 accounts
-/// and the 200 categories a person ever makes, the 428 budgets those allow (for the month and for
-/// the week, one on all expenses, one on each of the 13 categories everyone has and one on each of
-/// the 200), 100,000 transactions spread over the accounts and the categories, half in categories of
-/// their own, 100,000 transfers between the accounts, the 1,000 goals they ever
-/// make and the 10,000 contributions they may keep, one in ten in an investment, 5 passkeys, and 50 sessions, each
-/// with a push token and a month of rotations every 15 minutes: 3,000 refresh tokens, each replaced
-/// by the next; and the claim of the id of every record they made: 450,000 movements, transactions
-/// and transfers, 200 accounts, 200 investments, 1,000 goals and 10,000 contributions; and those of the 100,000 records they may have
-/// deleted in 91 days; and the 100,000 drafts they may keep, 100 of them open, in their accounts and
-/// categories, and each other the one of a transaction, whose deletion looks for it.
+/// The largest person, `$1`, in every table of the deletion's path: the largest person of the load
+/// test of Home (here with the 200 investments a person ever makes, not 50, and the 5,000 movements
+/// each may hold, every one naming an account, 400 days of snapshots in three classes and four
+/// currencies), three identities, the consent, settings and a financial profile, the four switches
+/// of its notifications, 50 favourites, the 200 accounts and the 200 categories a person ever
+/// makes, the 428 budgets those allow (for the month and for the week, one on all expenses, one on
+/// each of the 13 categories everyone has and one on each of the 200), 100,000 transactions spread
+/// over the accounts and the categories, half in categories of their own, 100,000 transfers between
+/// the accounts, the 1,000 goals they ever make and the 10,000 contributions they may keep, one in
+/// ten in an investment, 5 passkeys, and 50 sessions, each with a push token and a month of
+/// rotations every 15 minutes: 3,000 refresh tokens, each replaced by the next; and the claim of
+/// the id of every record they made: 1,200,000 movements, transactions and transfers, 200 accounts,
+/// 200 investments, 1,000 goals and 10,000 contributions; and those of the 100,000 records they may
+/// have deleted in 91 days; and the 100,000 drafts they may keep, 100 of them open, in their
+/// accounts and categories, and each other the one of a transaction, whose deletion looks for it.
 /// Last, their deletion, warned and due a day ago.
 const LARGEST: [&str; 25] = [
     "INSERT INTO barras.users (id, email, role, created_at) \

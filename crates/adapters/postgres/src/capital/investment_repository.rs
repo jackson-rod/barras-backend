@@ -135,7 +135,8 @@ impl InvestmentStore for CapitalInvestmentRepository {
         };
         let new = attempt.judged?;
         // Two creates of one person at once would each count the investments before the other's
-        // insert, and both pass at 49: under the person's lock the second waits, then counts 50.
+        // insert, and both pass at 49, or at 199 in all: under the person's lock the second waits,
+        // then counts one more.
         lock_person(&mut step, Namespace::Investments, user)
             .await
             .map_err(database)?;
