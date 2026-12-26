@@ -74,6 +74,8 @@ impl Outage {
 pub struct FakePlaces {
     rows: Mutex<Vec<(UserId, Place)>>,
     pub outage: Outage,
+    /// Of the market prices alone, which a place's currency does without.
+    pub prices_outage: Outage,
 }
 
 impl FakePlaces {
@@ -88,16 +90,31 @@ impl FakePlaces {
             change(place);
         }
     }
+
+    fn named(&self, user: UserId, ids: &[PlaceId]) -> Vec<Place> {
+        let rows = lock(&self.rows);
+        let own = rows.iter().filter(|(owner, _)| *owner == user);
+        let named = own.filter(|(_, place)| ids.contains(&place.id));
+        named.map(|(_, place)| place.clone()).collect()
+    }
 }
 
 #[async_trait]
 impl Places for FakePlaces {
     async fn of(&self, user: UserId, ids: &[PlaceId]) -> Result<Vec<Place>, GoalsError> {
         self.outage.check()?;
-        let rows = lock(&self.rows);
-        let own = rows.iter().filter(|(owner, _)| *owner == user);
-        let named = own.filter(|(_, place)| ids.contains(&place.id));
-        Ok(named.map(|(_, place)| place.clone()).collect())
+        self.prices_outage.check()?;
+        Ok(self.named(user, ids))
+    }
+
+    async fn currencies(
+        &self,
+        user: UserId,
+        ids: &[PlaceId],
+    ) -> Result<BTreeMap<PlaceId, Currency>, GoalsError> {
+        self.outage.check()?;
+        let named = self.named(user, ids).into_iter();
+        Ok(named.map(|place| (place.id, place.currency)).collect())
     }
 }
 

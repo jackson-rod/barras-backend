@@ -39,7 +39,7 @@ pub struct MeasuredGoal {
 pub struct PlaceMissing;
 
 /// The place `id`, which holds or held money of a goal.
-pub fn place_of(places: &[Place], id: PlaceId) -> Result<&Place, GoalsError> {
+fn place_of(places: &[Place], id: PlaceId) -> Result<&Place, GoalsError> {
     among(places, id).map_err(|_| GoalsError::Unavailable(Box::new(PlaceMissing)))
 }
 

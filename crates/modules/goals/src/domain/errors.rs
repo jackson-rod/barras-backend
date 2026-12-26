@@ -10,6 +10,14 @@ use thiserror::Error;
 /// What lay behind a failure of a port, for the logs alone.
 pub type Cause = Box<dyn StdError + Send + Sync + 'static>;
 
+/// Which ids of a move cannot be new ones: the `take_back`'s, the `add`'s, or both.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RefusedIds {
+    From,
+    To,
+    Both,
+}
+
 /// A failure of the goals module. Its `Display` is the message for developers, which the client
 /// receives verbatim for every kind but `Internal` and `Unavailable`: it never quotes what the
 /// caller sent, nor the cause of a failure.
@@ -59,6 +67,9 @@ pub enum GoalsError {
     /// ahead to be a new one. The HTTP adapter names the field.
     #[error("{}", ClaimError::IdNotValid)]
     RecordIdNotValid,
+    /// The same of a move, which is sent with two ids: which of them.
+    #[error("{}", ClaimError::IdNotValid)]
+    MoveIdNotValid(RefusedIds),
     /// The id a record was sent with holds other content of the person's, or is another person's:
     /// one answer for both, which never tells whose it is.
     #[error("{}", ClaimError::Taken)]
@@ -109,7 +120,7 @@ impl AppError for GoalsError {
             Self::MoneyNotThere => Self::MONEY_NOT_THERE,
             Self::MoneyOutOfRange => Self::MONEY_OUT_OF_RANGE,
             Self::ConvertedAmountNotValid => Self::CONVERTED_AMOUNT_NOT_VALID,
-            Self::RecordIdNotValid => Self::RECORD_ID_NOT_VALID,
+            Self::RecordIdNotValid | Self::MoveIdNotValid(_) => Self::RECORD_ID_NOT_VALID,
             Self::RecordIdTaken => Self::RECORD_ID_TAKEN,
             Self::RecordDeleted => Self::RECORD_DELETED,
             Self::Unavailable(_) => Self::UNAVAILABLE,
@@ -125,7 +136,8 @@ impl AppError for GoalsError {
             | Self::ContributionDateNotValid
             | Self::ConvertedAmountNotValid
             | Self::PlaceNotAllowed
-            | Self::RecordIdNotValid => ErrorKind::Validation,
+            | Self::RecordIdNotValid
+            | Self::MoveIdNotValid(_) => ErrorKind::Validation,
             Self::GoalClosed
             | Self::GoalAchieved
             | Self::GoalLimitReached
@@ -215,6 +227,11 @@ mod tests {
             ),
             (
                 GoalsError::from(ClaimError::IdNotValid),
+                "VALIDATION_FAILED",
+                Validation,
+            ),
+            (
+                GoalsError::MoveIdNotValid(RefusedIds::Both),
                 "VALIDATION_FAILED",
                 Validation,
             ),

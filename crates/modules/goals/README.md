@@ -44,7 +44,8 @@ still answer `GOALS_UNAVAILABLE`, when the places cannot be read after it: sent 
 - `GoalStore`: the goals, their contributions and their claims, and `day_in`, the calendar of the time
   zones. Each write is one step that decides by `domain::ledger` under the goal's lock.
 - `Places`: the accounts and the investments of the person among some ids, each with its currency,
-  whether it may hold a goal's money, what it holds and whether it is archived. Capital keeps them.
+  whether it may hold a goal's money, what it holds and whether it is archived. Capital keeps them. It
+  also answers their currencies alone, which need no price, for the list of contributions.
 - `Conversion`: sums turned into one currency, at the rates Home uses. Capital has the one conversion
   (ADR-0043).
 - `Person`: the person's time zone and display currency, in one read. Settings keeps them.

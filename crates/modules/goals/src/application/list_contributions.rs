@@ -1,6 +1,6 @@
 //! `ListContributions`: what was set aside for a goal and taken back (BAR-50 spec §3.9).
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use barras_kernel::{Currency, Page, PageLimit, UserId};
@@ -8,8 +8,8 @@ use barras_kernel::{Currency, Page, PageLimit, UserId};
 use crate::domain::contribution::{Contribution, ContributionKey};
 use crate::domain::errors::GoalsError;
 use crate::domain::goal::GoalId;
-use crate::domain::measured::place_of;
-use crate::domain::place::{Place, PlaceId};
+use crate::domain::measured::PlaceMissing;
+use crate::domain::place::PlaceId;
 use crate::ports::{GoalStore, Places};
 
 /// Which contributions, and from where.
@@ -50,13 +50,13 @@ impl ListContributions {
         // Only those places whose currency the answer needs: most are in the goal's.
         let converted = page.items.iter().filter(|row| row.place_amount.is_some());
         let ids: BTreeSet<PlaceId> = converted.map(|row| row.place).collect();
-        let places = if ids.is_empty() {
-            vec![]
+        let currencies = if ids.is_empty() {
+            BTreeMap::new()
         } else {
             let ids: Vec<PlaceId> = ids.into_iter().collect();
-            self.places.of(user, &ids).await?
+            self.places.currencies(user, &ids).await?
         };
-        let items = page.items.into_iter().map(|row| listed(row, &places));
+        let items = page.items.into_iter().map(|row| listed(row, &currencies));
         Ok(Page {
             items: items.collect::<Result<_, _>>()?,
             next: page.next,
@@ -64,12 +64,21 @@ impl ListContributions {
     }
 }
 
-fn listed(contribution: Contribution, places: &[Place]) -> Result<ListedContribution, GoalsError> {
-    let is_converted = contribution.place_amount.is_some();
-    let place = is_converted.then(|| place_of(places, contribution.place));
+fn listed(
+    contribution: Contribution,
+    currencies: &BTreeMap<PlaceId, Currency>,
+) -> Result<ListedContribution, GoalsError> {
+    let place_currency = match contribution.place_amount {
+        Some(_) => Some(
+            *currencies
+                .get(&contribution.place)
+                .ok_or_else(|| GoalsError::Unavailable(Box::new(PlaceMissing)))?,
+        ),
+        None => None,
+    };
     Ok(ListedContribution {
-        place_currency: place.transpose()?.map(|place| place.currency),
         contribution,
+        place_currency,
     })
 }
 
@@ -143,6 +152,8 @@ mod tests {
         dollars.contribution.place_amount = Some(amount("0.01"));
         fakes.record_contribution().execute(dollars).await.unwrap();
         let list = fakes.list_contributions();
+        // A currency needs no price.
+        fakes.places.prices_outage.set(true);
         let page = list.execute(input(user, goal, 50)).await.unwrap();
         let shown = page.items.iter().map(|listed| listed.place_currency);
         assert_eq!(shown.collect::<Vec<_>>(), [Some(Currency::USD), None]);
