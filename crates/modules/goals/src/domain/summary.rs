@@ -48,7 +48,7 @@ pub struct Converted {
 pub struct Sums {
     pub saved: Figure,
     pub targets: Figure,
-    /// `progress::percent` of the two, `None` when the targets add up to 0, as those of no goal do.
+    /// `progress::percent` of the two, at most 99, `None` when the targets add up to 0, as those of no goal do.
     pub percent: Option<Figure>,
 }
 
@@ -107,10 +107,13 @@ impl Summary {
                 });
             }
         }
+        // Each active goal is short of its target, though the sums, once converted and rounded to the
+        // cent, may be equal.
+        let short = Figure::from_thousandths(99_000)?;
         let sums = Sums {
             saved,
             targets,
-            percent: percent(saved, targets),
+            percent: percent(saved, targets).map(|percent| percent.min(short)),
         };
         Ok(Self {
             count: active.iter().map(|goals| goals.count).sum(),
@@ -186,6 +189,14 @@ mod tests {
         };
         assert_eq!(summary.sums, Some(sums));
         assert_eq!(summary.unconverted, [left_out(active[1])]);
+    }
+
+    #[test]
+    fn sums_that_only_rounding_makes_equal_never_say_100() {
+        let active = [goals(Currency::COP, 1, "999990", "1000000")];
+        let answer = vec![Some("250"), Some("250")];
+        let summary = Summary::of(&active, Currency::USD, &converted(Some(answer))).unwrap();
+        assert_eq!(summary.sums.unwrap().percent, Some(figure("99")));
     }
 
     #[test]

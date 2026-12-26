@@ -52,6 +52,12 @@ impl Measuring<'_> {
         MeasuredGoal::of(saved, &coverage, today)
     }
 
+    /// Reads what an answer about the goal would, so that a write that cannot be sent again stops
+    /// before it when the places cannot be read.
+    pub async fn can_answer(&self, saved: SavedGoal) -> Result<(), GoalsError> {
+        self.coverage(&[saved]).await.map(drop)
+    }
+
     /// What a try answers, whichever made the record.
     pub async fn made(
         &self,

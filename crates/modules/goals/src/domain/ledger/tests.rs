@@ -471,6 +471,18 @@ fn undoing_a_take_back_achieves_a_goal_whose_target_it_reaches() {
 }
 
 #[test]
+fn undoing_a_take_back_leaves_an_achieved_goal_achieved_though_it_is_short() {
+    let mut book = Book::of("100");
+    let bank = account(Currency::COP);
+    book.add(bank, "100", None).unwrap();
+    book.take(bank, "50", None).unwrap();
+    let taken = book.take(bank, "10", None).unwrap();
+    book.delete(taken).unwrap();
+    assert_eq!(book.saved.saved(), figure("50"));
+    assert_eq!(book.state(), GoalState::Achieved);
+}
+
+#[test]
 fn a_goal_becomes_active_again_only_while_the_person_has_under_50() {
     let mut book = Book::of("100");
     let id = book.add(account(Currency::COP), "100", None).unwrap();

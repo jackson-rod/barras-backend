@@ -40,6 +40,10 @@ impl DeleteContribution {
             user,
         };
         let today = measuring.today(&*self.person, now).await?;
+        // A deletion sent again finds nothing, so one that could not be answered is not made.
+        measuring
+            .can_answer(self.goals.find(user, goal).await?)
+            .await?;
         let saved = self.goals.delete_contribution(user, goal, id, now).await?;
         measuring.one(saved, today).await
     }
@@ -148,7 +152,11 @@ mod tests {
             ..input
         };
         assert_code(delete.execute(another).await, "GOAL_NOT_FOUND");
-        for outage in [&fakes.person.outage, &fakes.goals.outage] {
+        for outage in [
+            &fakes.person.outage,
+            &fakes.places.outage,
+            &fakes.goals.outage,
+        ] {
             outage.set(true);
             assert_unavailable(delete.execute(input).await);
             outage.set(false);

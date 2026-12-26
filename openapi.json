@@ -11459,7 +11459,7 @@
         "x-plan-feature": "none"
       },
       "put": {
-        "description": "An active goal becomes achieved when the new target is not over what is saved, and an achieved one\nactive again when it is.",
+        "description": "An active goal becomes achieved when the new target is not over what is saved, and an achieved one\nactive again when it is raised above what is saved.",
         "operationId": "update_goal",
         "parameters": [
           {
@@ -11989,7 +11989,7 @@
     },
     "/api/v1/goals/{id}/contributions/{contributionId}": {
       "delete": {
-        "description": "An achieved goal that is left under its target is active again, unless the person marked it by\nhand or the contribution was of a move.",
+        "description": "An achieved goal is active again when money added to it, and not by a move, is deleted and that\nleaves it under its target, unless the person marked it by hand.",
         "operationId": "delete_contribution",
         "parameters": [
           {

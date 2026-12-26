@@ -123,10 +123,10 @@ mod tests {
     fn an_id_made_at_an_instant_carries_it_and_is_like_no_other() {
         let at = time::macros::datetime!(2026-01-15 17:00:00.25 UTC);
         let id = uuid_at(at);
-        // The time, the version, the variant, and nothing else in the first one made: no other test of
-        // this crate makes one.
+        // The time, the version, the variant, and nothing else but the count of those made, which the
+        // tests of one process share.
         let first = (1_768_496_400_250 << 80) | (7 << 76) | (2 << 62);
-        assert_eq!(id.as_u128(), first);
+        assert_eq!(id.as_u128() >> 32, first >> 32);
         assert!(id < uuid_at(at), "the next one comes after it");
     }
 

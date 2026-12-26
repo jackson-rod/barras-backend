@@ -317,7 +317,7 @@ async fn get_goal(
 /// Changes a goal's name, its target and its date.
 ///
 /// An active goal becomes achieved when the new target is not over what is saved, and an achieved one
-/// active again when it is.
+/// active again when it is raised above what is saved.
 #[utoipa::path(
     put,
     path = "/goals/{id}",
@@ -638,8 +638,8 @@ async fn move_money(
 
 /// Deletes a contribution, and the other half of a move with one of its halves.
 ///
-/// An achieved goal that is left under its target is active again, unless the person marked it by
-/// hand or the contribution was of a move.
+/// An achieved goal is active again when money added to it, and not by a move, is deleted and that
+/// leaves it under its target, unless the person marked it by hand.
 #[utoipa::path(
     delete,
     path = "/goals/{id}/contributions/{contributionId}",
