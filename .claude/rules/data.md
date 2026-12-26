@@ -19,6 +19,7 @@ paths:
 - Read models aggregate in SQL. Lists use cursor pagination, never `OFFSET`, with at most 50 items per page (ADR-0007).
 - Each repository has an explicit mapper in both directions (ADR-0007).
 - SQL names the schema of every table it touches (`barras.users`): no query depends on a connection's `search_path` (ADR-0030).
+- A job that serves everyone and holds a person takes their row `FOR KEY SHARE SKIP LOCKED`, and passes over whom it does not get: a long purge of one person never holds back the others. A person's own write waits, with `hold_person` (ADR-0045; BAR-118 plan R1, R2).
 - The schema changes only through migrations in `migrations/` (ADR-0007). Every non-hidden entry in `migrations/` must be a regular file named `YYYYMMDDHHMMSS_snake_case.sql`, with ASCII digits, and no two may share a version; `migrations/` itself must be a folder, not a link (`check-structure`). `just db-migrate <name>` creates one.
 - A migration that cannot run inside a transaction, such as `CREATE INDEX CONCURRENTLY`, starts with sqlx's `-- no-transaction` line and a comment that says why (ADR-0030).
 - sqlx's history table is `public._sqlx_migrations`, named in the postgres adapter's `migrate.rs` and, for sqlx-cli, in `sqlx.toml`; a test fails when the two differ (ADR-0030).

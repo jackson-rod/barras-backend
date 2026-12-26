@@ -57,7 +57,7 @@ pub trait RepetitionStore: Send + Sync {
     /// repeated, and takes no claim. Its category may have been archived since.
     ///
     /// The locked row is judged again. One no longer due, as when another run recorded it, or its
-    /// person changed or stopped it, archived its account or was deleted, is
+    /// person changed or stopped it, archived its account, or was deleted or is being deleted, is
     /// `RepetitionStep::NotDue`, and nothing changes. What refuses a transaction made by hand
     /// refuses this one, in the same order: `TransactionLimitReached`, then `BalanceOutOfRange`.
     /// The repetition then stays due.

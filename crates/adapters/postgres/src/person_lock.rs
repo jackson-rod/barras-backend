@@ -74,6 +74,21 @@ pub(crate) async fn hold_person(
     Ok(held.is_some())
 }
 
+/// Holds the row of `user` as `hold_person` does, but waits for no purge: false says that one holds
+/// them, or that they are gone. For a job, which serves everyone and comes back later.
+pub(crate) async fn hold_person_unless_purged(
+    connection: &mut PgConnection,
+    user: UserId,
+) -> Result<bool, sqlx::Error> {
+    let held = sqlx::query!(
+        "SELECT id FROM barras.users WHERE id = $1 FOR KEY SHARE SKIP LOCKED",
+        user.as_uuid(),
+    )
+    .fetch_optional(&mut *connection)
+    .await?;
+    Ok(held.is_some())
+}
+
 /// Locks all that `namespace` guards until the transaction ends, for a write that is of no person.
 pub(crate) async fn lock_whole(
     connection: &mut PgConnection,

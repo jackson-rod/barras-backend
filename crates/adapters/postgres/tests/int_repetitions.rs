@@ -646,19 +646,20 @@ async fn a_step_beside_the_purge_of_its_person_never_waits_in_a_circle() {
     let repeating = Repeating::start().await;
     let at = datetime!(2027-02-28 12:00 UTC);
 
-    // The purge first: the step waits with nothing of theirs, then finds nothing.
+    // The purge first: the step passes over the person at once, and a change and a stop wait with
+    // nothing of theirs, then find nothing.
     let user = repeating.ledger.user().await;
     let account = repeating.ledger.account(user, 100).await;
     let started = repeating.begin(user, expense(account, START)).await;
     let purge = Held::person(&repeating.ledger, user).await;
-    let step = repeating.recording(user, started.id, at);
+    let step = repeating.step(user, started.id, at).await;
+    assert_eq!(step.unwrap(), RepetitionStep::NotDue);
     let (store, id, to) = (repeating.repetitions.clone(), started.id, started.details);
     let change = tokio::spawn(async move { store.change(user, id, to, at).await });
     let store = repeating.repetitions.clone();
     let stop = tokio::spawn(async move { store.stop(user, id).await });
-    repeating.ledger.waiting_for_a_lock(3).await;
+    repeating.ledger.waiting_for_a_lock(2).await;
     purge.purge(user, &["repetitions", "accounts"]).await;
-    assert_eq!(step.await.unwrap().unwrap(), RepetitionStep::NotDue);
     let found = [code(&change.await.unwrap()), code(&stop.await.unwrap())];
     assert_eq!(found, [Some("REPETITION_NOT_FOUND"); 2]);
 

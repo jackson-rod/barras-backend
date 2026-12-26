@@ -284,8 +284,8 @@ async fn the_largest_person_is_purged_whole_within_10_seconds() {
     let purged = purging.elapsed();
 
     println!("filled in {filled:?}, purged in {purged:?}");
-    // A guard against a missing index or a table without a limit: only a sign-in of the person
-    // being deleted waits for the purge (BAR-118 plan R2).
+    // A guard against a missing index or a table without a limit: what serves everyone
+    // no longer waits for the purge, but the pruning of old push tokens (BAR-118 plan R3).
     assert!(purged < Duration::from_secs(10), "purged in {purged:?}");
     let address = EmailAddress::parse("largest@example.com").unwrap();
     assert_eq!(
