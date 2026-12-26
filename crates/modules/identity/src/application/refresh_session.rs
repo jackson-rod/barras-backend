@@ -4,12 +4,13 @@ use std::sync::Arc;
 
 use barras_kernel::Clock;
 
+use crate::application::services::plan_or_lite::plan_or_lite;
 use crate::domain::errors::IdentityError;
 use crate::domain::refresh_token::RefreshToken;
 use crate::domain::session::SessionLifetimes;
 use crate::domain::sign_in::SignedIn;
 use crate::ports::{
-    AccessTokenIssuer, Digester, Refreshed, SecretSource, SecurityEvent, SecurityEvents,
+    AccessTokenIssuer, Digester, Plans, Refreshed, SecretSource, SecurityEvent, SecurityEvents,
     SessionStore,
 };
 
@@ -22,6 +23,7 @@ pub struct RefreshSession {
     pub secrets: Arc<dyn SecretSource>,
     pub digester: Arc<dyn Digester>,
     pub sessions: Arc<dyn SessionStore>,
+    pub plans: Arc<dyn Plans>,
     pub issuer: Arc<dyn AccessTokenIssuer>,
     pub events: Arc<dyn SecurityEvents>,
     pub clock: Arc<dyn Clock>,
@@ -49,7 +51,8 @@ impl RefreshSession {
             }
             Refreshed::Refused => return Err(IdentityError::SessionEnded),
         };
-        let user = rotated.account.me();
+        let entitlements = plan_or_lite(&*self.plans, rotated.account.id).await;
+        let user = rotated.account.me(entitlements, now);
         let access_token = self.issuer.issue(
             user.id,
             rotated.session,
@@ -69,7 +72,7 @@ impl RefreshSession {
 
 #[cfg(test)]
 mod tests {
-    use barras_kernel::AppError;
+    use barras_kernel::{AppError, Entitlements, Plan};
     use time::Duration;
 
     use super::*;
@@ -266,5 +269,39 @@ mod tests {
             assert_eq!(down.unwrap_err().code(), "IDENTITY_UNAVAILABLE");
         }
         assert!(refresh(&fakes, &first.refresh_token).await.is_ok());
+    }
+
+    #[tokio::test]
+    async fn the_account_and_its_token_are_on_the_persons_plan() {
+        let fakes = Fakes::default();
+        let first = signed_in(&fakes).await;
+        let user = first.user.id;
+        let pro = Entitlements::new(Plan::Pro, None);
+        fakes.plans.put(user, pro);
+
+        let signed = refresh(&fakes, &first.refresh_token).await.unwrap();
+
+        assert_eq!(signed.user.entitlements, pro);
+        assert!(FakeIssuer::issued_for(&signed.access_token, &signed.user));
+        assert_eq!(fakes.plans.unread(), 0);
+    }
+
+    // What it presented is spent by then, so a refusal could sign the person out.
+    #[tokio::test]
+    async fn a_plan_that_cannot_be_read_goes_on_with_lite_and_is_reported() {
+        let fakes = Fakes::default();
+        let first = signed_in(&fakes).await;
+        let user = first.user.id;
+        fakes.plans.put(user, Entitlements::new(Plan::Pro, None));
+        fakes.plans.outage.set(true);
+
+        let signed = refresh(&fakes, &first.refresh_token).await.unwrap();
+
+        assert_eq!(signed.user.entitlements, Entitlements::lite());
+        assert!(FakeIssuer::issued_for(&signed.access_token, &signed.user));
+        assert_eq!(fakes.plans.unread(), 1);
+        fakes.plans.outage.set(false);
+        let refreshed = fakes.refresh_session().execute(signed.refresh_token).await;
+        assert_eq!(refreshed.unwrap().user.entitlements.plan(), Plan::Pro);
     }
 }

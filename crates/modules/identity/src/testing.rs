@@ -56,7 +56,7 @@ use crate::ports::{
     AccessTokenIssuer, AccountStore, Attempt, CeremonyStore, CodeChallenges, ConsentCatalog,
     DeletionFact, DeletionMailer, DeletionStore, DeletionTrail, Digester, DueDeletion,
     IdTokenVerifier, IdentityMailer, NonceStore, PasskeyCheck, PasskeyStore, PasskeyVerifier,
-    Purge, PurgeStore, QueuePlace, Refreshed, Requested, RetainedConsent, RetainedProof,
+    Plans, Purge, PurgeStore, QueuePlace, Refreshed, Requested, RetainedConsent, RetainedProof,
     RetentionDigester, Rotated, SecretSource, SecurityEvent, SecurityEvents, SessionStore,
     SignInLimits, SignedUpOrIn, UnwarnedDeletion, Warned,
 };
@@ -1459,6 +1459,38 @@ impl SecurityEvents for FakeSecurityEvents {
     }
 }
 
+/// The billing module as identity sees it: everybody is on Lite until a test puts them on a plan.
+#[derive(Debug, Default)]
+pub struct FakePlans {
+    plans: Mutex<HashMap<UserId, Entitlements>>,
+    unread: Mutex<usize>,
+    pub outage: Outage,
+}
+
+impl FakePlans {
+    pub fn put(&self, user: UserId, entitlements: Entitlements) {
+        lock(&self.plans).insert(user, entitlements);
+    }
+
+    /// How many sign-ins and refreshes went on with Lite since their plan could not be read.
+    pub fn unread(&self) -> usize {
+        *lock(&self.unread)
+    }
+}
+
+#[async_trait]
+impl Plans for FakePlans {
+    async fn of(&self, user: UserId) -> Result<Entitlements, IdentityError> {
+        self.outage.check(IdentityError::Unavailable)?;
+        let plan = lock(&self.plans).get(&user).copied();
+        Ok(plan.unwrap_or(Entitlements::lite()))
+    }
+
+    fn report_unread(&self, _error: &IdentityError) {
+        *lock(&self.unread) += 1;
+    }
+}
+
 /// The passkey library, which answers options and states of its own, and accepts every answer
 /// until it is told to refuse them, or a sign-in's for its counter alone: a registration's as the
 /// passkey of the credential it names, a sign-in's as changing the record to the one it is told
@@ -1760,6 +1792,7 @@ pub struct Fakes {
     pub passkeys: Arc<FakePasskeys>,
     pub trail: Arc<FakeTrail>,
     pub events: Arc<FakeSecurityEvents>,
+    pub plans: Arc<FakePlans>,
     pub deletion_mailer: Arc<FakeDeletionMailer>,
 }
 
@@ -1803,6 +1836,7 @@ impl Default for Fakes {
             passkeys: Arc::default(),
             trail: Arc::default(),
             events: Arc::default(),
+            plans: Arc::default(),
             clock,
             catalog,
             limits: Arc::default(),
@@ -1877,6 +1911,7 @@ impl Fakes {
             &self.ceremonies.outage,
             &self.passkeys.outage,
             &self.mailer.outage,
+            &self.plans.outage,
         ] {
             outage.set(true);
         }
@@ -1907,6 +1942,7 @@ impl Fakes {
             digester: self.digester.clone(),
             challenges: self.challenges.clone(),
             accounts: self.database.clone(),
+            plans: self.plans.clone(),
             issuer: self.issuer.clone(),
             clock: self.clock.clone(),
         }
@@ -1917,6 +1953,7 @@ impl Fakes {
             secrets: self.secrets.clone(),
             digester: self.digester.clone(),
             sessions: self.database.clone(),
+            plans: self.plans.clone(),
             issuer: self.issuer.clone(),
             events: self.events.clone(),
             clock: self.clock.clone(),
@@ -1955,6 +1992,8 @@ impl Fakes {
     pub fn get_me(&self) -> GetMe {
         GetMe {
             accounts: self.database.clone(),
+            plans: self.plans.clone(),
+            clock: self.clock.clone(),
         }
     }
 
@@ -1977,6 +2016,7 @@ impl Fakes {
             verifier: self.verifier.clone(),
             nonces: self.nonces.clone(),
             accounts: self.database.clone(),
+            plans: self.plans.clone(),
             issuer: self.issuer.clone(),
             clock: self.clock.clone(),
         }
@@ -2019,6 +2059,7 @@ impl Fakes {
             ceremonies: self.ceremonies.clone(),
             passkeys: self.database.clone(),
             verifier: self.passkeys.clone(),
+            plans: self.plans.clone(),
             issuer: self.issuer.clone(),
             events: self.events.clone(),
             clock: self.clock.clone(),
@@ -2049,6 +2090,7 @@ impl Fakes {
         AcceptConsent {
             catalog: self.catalog.clone(),
             accounts: self.database.clone(),
+            plans: self.plans.clone(),
             clock: self.clock.clone(),
         }
     }
@@ -2073,6 +2115,7 @@ impl Fakes {
         CancelDeletion {
             deletions: self.database.clone(),
             accounts: self.database.clone(),
+            plans: self.plans.clone(),
             trail: self.trail.clone(),
             clock: self.clock.clone(),
         }

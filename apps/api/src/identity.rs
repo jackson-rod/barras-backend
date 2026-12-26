@@ -21,6 +21,7 @@ use barras_adapter_postgres::{
     SessionRepository,
 };
 use barras_adapter_redis::{InvalidScope, Valkey, ValkeySignInLimits};
+use barras_bootstrap::with_sources;
 use barras_identity::application::{
     AcceptConsent, CancelDeletion, CloseOtherSessions, CloseSession, GetConsent, GetMe, IssueNonce,
     ListConsents, ListPasskeys, ListSessions, RefreshSession, RegisterPasskey, RemovePasskey,
@@ -51,11 +52,12 @@ use barras_identity::domain::sign_in::IssuedToken;
 use barras_identity::ports::{
     AccessTokenIssuer, AccountStore, Attempt, CeremonyStore, CodeChallenges, ConsentCatalog,
     DeletionStore, DeletionTrail, Digester, IdTokenVerifier, IdentityMailer, NonceStore,
-    PasskeyCheck, PasskeyStore, PasskeyVerifier, QueuePlace, Refreshed, Requested, RetainedProof,
-    RetentionDigester, SecretSource, SecurityEvents, SessionStore, SignInLimits, SignedUpOrIn,
+    PasskeyCheck, PasskeyStore, PasskeyVerifier, Plans, QueuePlace, Refreshed, Requested,
+    RetainedProof, RetentionDigester, SecretSource, SecurityEvents, SessionStore, SignInLimits,
+    SignedUpOrIn,
 };
 use barras_kernel::{
-    Clock, Entitlements, PersonName, PhoneNumber, Role, SessionId, SystemClock, UserId,
+    AppError, Clock, Entitlements, PersonName, PhoneNumber, Role, SessionId, SystemClock, UserId,
 };
 use time::{Duration, OffsetDateTime};
 
@@ -81,6 +83,7 @@ pub struct IdentityPorts {
     retention: Arc<dyn RetentionDigester>,
     deletion_trail: Arc<dyn DeletionTrail>,
     security_events: Arc<dyn SecurityEvents>,
+    plans: Arc<dyn Plans>,
     clock: Arc<dyn Clock>,
 }
 
@@ -134,6 +137,7 @@ impl IdentityPorts {
             retention: Arc::new(RetentionDigests::new(crypto.retention_key)),
             deletion_trail: Arc::new(LoggedDeletions),
             security_events,
+            plans: Arc::new(EverybodyOnLite),
             clock,
         })
     }
@@ -160,7 +164,8 @@ impl IdentityPorts {
             passkeys: Arc::clone(&unwired) as Arc<dyn PasskeyStore>,
             passkey_verifier: Arc::clone(&unwired) as Arc<dyn PasskeyVerifier>,
             deletions: Arc::clone(&unwired) as Arc<dyn DeletionStore>,
-            retention: unwired,
+            retention: Arc::clone(&unwired) as Arc<dyn RetentionDigester>,
+            plans: unwired,
             deletion_trail: Arc::new(LoggedDeletions),
             security_events,
             clock: Arc::new(SystemClock),
@@ -202,6 +207,7 @@ impl IdentityPorts {
                 digester: Arc::clone(&self.digester),
                 challenges: self.challenges,
                 accounts: Arc::clone(&self.accounts),
+                plans: Arc::clone(&self.plans),
                 issuer: Arc::clone(&self.issuer),
                 clock: Arc::clone(&self.clock),
             },
@@ -209,6 +215,7 @@ impl IdentityPorts {
                 secrets: Arc::clone(&self.secrets),
                 digester: Arc::clone(&self.digester),
                 sessions: Arc::clone(&self.sessions),
+                plans: Arc::clone(&self.plans),
                 issuer: Arc::clone(&self.issuer),
                 events: Arc::clone(&self.security_events),
                 clock: Arc::clone(&self.clock),
@@ -232,6 +239,8 @@ impl IdentityPorts {
             },
             get_me: GetMe {
                 accounts: Arc::clone(&self.accounts),
+                plans: Arc::clone(&self.plans),
+                clock: Arc::clone(&self.clock),
             },
             list_consents: ListConsents {
                 accounts: Arc::clone(&self.accounts),
@@ -251,6 +260,7 @@ impl IdentityPorts {
                 verifier: self.id_tokens,
                 nonces: self.nonces,
                 accounts: Arc::clone(&self.accounts),
+                plans: Arc::clone(&self.plans),
                 issuer: Arc::clone(&self.issuer),
                 clock: Arc::clone(&self.clock),
             },
@@ -287,6 +297,7 @@ impl IdentityPorts {
             cancel_deletion: CancelDeletion {
                 deletions: self.deletions,
                 accounts: Arc::clone(&self.accounts),
+                plans: Arc::clone(&self.plans),
                 trail: self.deletion_trail,
                 clock: Arc::clone(&self.clock),
             },
@@ -302,6 +313,7 @@ impl IdentityPorts {
                 ceremonies: self.ceremonies,
                 passkeys: self.passkeys,
                 verifier: self.passkey_verifier,
+                plans: Arc::clone(&self.plans),
                 issuer: self.issuer,
                 events: self.security_events,
                 clock: Arc::clone(&self.clock),
@@ -309,10 +321,35 @@ impl IdentityPorts {
             accept_consent: AcceptConsent {
                 catalog: self.catalog,
                 accounts: self.accounts,
+                plans: self.plans,
                 clock: self.clock,
             },
         }
     }
+}
+
+/// Identity's `Plans` until Pro is sold: the wiring of billing takes its place (BAR-54 plan, task 6).
+struct EverybodyOnLite;
+
+#[async_trait]
+impl Plans for EverybodyOnLite {
+    async fn of(&self, _user: UserId) -> Result<Entitlements, IdentityError> {
+        Ok(Entitlements::lite())
+    }
+
+    fn report_unread(&self, error: &IdentityError) {
+        warn_plan_unread(error);
+    }
+}
+
+/// The line of a sign-in or a refresh that went on with Lite (BAR-54 plan R2). It says why, and
+/// never whose plan it was.
+fn warn_plan_unread(error: &IdentityError) {
+    tracing::warn!(
+        code = error.code(),
+        error = %with_sources(error),
+        "a plan could not be read: the session went on with Lite"
+    );
 }
 
 /// Every port of an app that serves nothing. The stores answer `IDENTITY_UNAVAILABLE`, as
@@ -338,6 +375,17 @@ fn store_unavailable() -> IdentityError {
 
 fn sign_in_unavailable() -> IdentityError {
     IdentityError::SignInUnavailable(Box::new(Unwired))
+}
+
+#[async_trait]
+impl Plans for Unwired {
+    async fn of(&self, _user: UserId) -> Result<Entitlements, IdentityError> {
+        Err(store_unavailable())
+    }
+
+    fn report_unread(&self, error: &IdentityError) {
+        warn_plan_unread(error);
+    }
 }
 
 #[async_trait]

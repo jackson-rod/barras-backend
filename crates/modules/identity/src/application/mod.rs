@@ -18,6 +18,7 @@ mod register_passkey;
 mod remove_passkey;
 mod request_deletion;
 mod request_email_code;
+mod services;
 mod set_account_details;
 mod sign_in_with_passkey;
 mod sign_in_with_provider;

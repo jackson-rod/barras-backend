@@ -7,7 +7,7 @@ use barras_kernel::{Clock, UserId};
 use crate::domain::consent::ConsentVersion;
 use crate::domain::errors::IdentityError;
 use crate::domain::sign_in::Me;
-use crate::ports::{AccountStore, ConsentCatalog};
+use crate::ports::{AccountStore, ConsentCatalog, Plans};
 
 /// What `AcceptConsent` takes: the user, and the version the app showed them.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -21,6 +21,7 @@ pub struct AcceptConsentInput {
 pub struct AcceptConsent {
     pub catalog: Arc<dyn ConsentCatalog>,
     pub accounts: Arc<dyn AccountStore>,
+    pub plans: Arc<dyn Plans>,
     pub clock: Arc<dyn Clock>,
 }
 
@@ -29,17 +30,20 @@ impl AcceptConsent {
         if self.catalog.current().await?.version != input.consent {
             return Err(IdentityError::ConsentOutdated);
         }
+        // Read before the write, so that a plan that cannot be read leaves nothing accepted.
+        let entitlements = self.plans.of(input.user).await?;
+        let now = self.clock.now();
         let account = self
             .accounts
-            .accept(input.user, &input.consent, self.clock.now())
+            .accept(input.user, &input.consent, now)
             .await?;
-        Ok(account.me())
+        Ok(account.me(entitlements, now))
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use barras_kernel::{AppError, Clock};
+    use barras_kernel::{AppError, Clock, Entitlements, Plan};
 
     use super::*;
     use crate::domain::email_address::EmailAddress;
@@ -124,5 +128,43 @@ mod tests {
 
         assert_eq!(accounts_down.unwrap_err().code(), "IDENTITY_UNAVAILABLE");
         assert_eq!(catalog_down.unwrap_err().code(), "IDENTITY_UNAVAILABLE");
+    }
+
+    #[tokio::test]
+    async fn the_account_is_on_its_plan() {
+        let fakes = Fakes::default();
+        let user = signed_in_before_a_new_version(&fakes).await;
+        let pro = Entitlements::new(Plan::Pro, None);
+        fakes.plans.put(user, pro);
+
+        let me = fakes
+            .accept_consent()
+            .execute(AcceptConsentInput {
+                user,
+                consent: fakes.consent(),
+            })
+            .await
+            .unwrap();
+
+        assert_eq!(me.entitlements, pro);
+    }
+
+    #[tokio::test]
+    async fn a_plan_that_cannot_be_read_is_unavailable_and_accepts_nothing() {
+        let fakes = Fakes::default();
+        let user = signed_in_before_a_new_version(&fakes).await;
+        fakes.plans.outage.set(true);
+
+        let refused = fakes
+            .accept_consent()
+            .execute(AcceptConsentInput {
+                user,
+                consent: fakes.consent(),
+            })
+            .await;
+
+        assert_eq!(refused.unwrap_err().code(), "IDENTITY_UNAVAILABLE");
+        fakes.plans.outage.set(false);
+        assert!(!fakes.get_me().execute(user).await.unwrap().consent_current);
     }
 }

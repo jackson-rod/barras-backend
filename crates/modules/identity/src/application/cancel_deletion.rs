@@ -7,7 +7,7 @@ use barras_kernel::Clock;
 use crate::domain::errors::IdentityError;
 use crate::domain::session::{Asker, SessionLifetimes};
 use crate::domain::sign_in::Me;
-use crate::ports::{AccountStore, DeletionFact, DeletionStore, DeletionTrail};
+use crate::ports::{AccountStore, DeletionFact, DeletionStore, DeletionTrail, Plans};
 
 /// Cancels the deletion pending for the asker's person, if one is, then answers the account. With
 /// none pending it answers the same, and the trail is told nothing. Signing in cancels nothing:
@@ -15,6 +15,7 @@ use crate::ports::{AccountStore, DeletionFact, DeletionStore, DeletionTrail};
 pub struct CancelDeletion {
     pub deletions: Arc<dyn DeletionStore>,
     pub accounts: Arc<dyn AccountStore>,
+    pub plans: Arc<dyn Plans>,
     pub trail: Arc<dyn DeletionTrail>,
     pub clock: Arc<dyn Clock>,
 }
@@ -30,13 +31,17 @@ impl CancelDeletion {
             self.trail
                 .record(DeletionFact::DeletionCancelled { user: asker.user });
         }
-        Ok(self.accounts.me(asker.user).await?.me())
+        // Read after the write: a plan that cannot be read must not keep somebody from saving their
+        // account. They get an error, and asking again answers the same.
+        let account = self.accounts.me(asker.user).await?;
+        let entitlements = self.plans.of(asker.user).await?;
+        Ok(account.me(entitlements, now))
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use barras_kernel::{AppError, UserId};
+    use barras_kernel::{AppError, Entitlements, Plan, UserId};
 
     use super::*;
     use crate::application::RequestDeletionInput;
@@ -119,5 +124,28 @@ mod tests {
 
         assert!(fakes.database.pending_deletion(ana.user).is_some());
         assert_eq!(fakes.trail.facts().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn the_account_is_on_its_plan() {
+        let fakes = Fakes::default();
+        let ana = fakes.asker("ana@example.com").await;
+        let pro = Entitlements::new(Plan::Pro, None);
+        fakes.plans.put(ana.user, pro);
+
+        assert_eq!(cancel(&fakes, ana).await.unwrap().entitlements, pro);
+    }
+
+    #[tokio::test]
+    async fn a_plan_that_cannot_be_read_is_unavailable_and_the_account_is_kept_all_the_same() {
+        let fakes = Fakes::default();
+        let asked = fakes.asker("ana@example.com").await;
+        ask(&fakes, asked).await;
+        let ana = fakes.asker("ana@example.com").await;
+        fakes.plans.outage.set(true);
+
+        assert_eq!(cancel(&fakes, ana).await, Err("IDENTITY_UNAVAILABLE"));
+
+        assert_eq!(fakes.database.pending_deletion(ana.user), None);
     }
 }

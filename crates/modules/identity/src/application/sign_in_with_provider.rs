@@ -6,6 +6,7 @@ use std::sync::Arc;
 
 use barras_kernel::Clock;
 
+use crate::application::services::plan_or_lite::plan_or_lite;
 use crate::domain::consent::ConsentVersion;
 use crate::domain::device_name::DeviceName;
 use crate::domain::errors::IdentityError;
@@ -15,7 +16,7 @@ use crate::domain::provider::Provider;
 use crate::domain::session::NewSession;
 use crate::domain::sign_in::SignedIn;
 use crate::ports::{
-    AccessTokenIssuer, AccountStore, ConsentCatalog, Digester, IdTokenVerifier, NonceStore,
+    AccessTokenIssuer, AccountStore, ConsentCatalog, Digester, IdTokenVerifier, NonceStore, Plans,
     SecretSource, SignInLimits,
 };
 
@@ -41,6 +42,7 @@ pub struct SignInWithProvider {
     pub verifier: Arc<dyn IdTokenVerifier>,
     pub nonces: Arc<dyn NonceStore>,
     pub accounts: Arc<dyn AccountStore>,
+    pub plans: Arc<dyn Plans>,
     pub issuer: Arc<dyn AccessTokenIssuer>,
     pub clock: Arc<dyn Clock>,
 }
@@ -76,7 +78,8 @@ impl SignInWithProvider {
                 now,
             )
             .await?;
-        let user = signed.account.me();
+        let entitlements = plan_or_lite(&*self.plans, signed.account.id).await;
+        let user = signed.account.me(entitlements, now);
         let access_token = self.issuer.issue(
             user.id,
             signed.session,
@@ -98,7 +101,7 @@ impl SignInWithProvider {
 mod tests {
     use std::time::Duration as StdDuration;
 
-    use barras_kernel::{AppError, Entitlements};
+    use barras_kernel::{AppError, Entitlements, Plan};
 
     use super::*;
     use crate::domain::email_address::EmailAddress;
@@ -416,5 +419,39 @@ mod tests {
         // Postgres: the app asks for a new nonce and a new token.
         assert_eq!(code_of(down), "IDENTITY_UNAVAILABLE");
         assert_eq!(code_of(sign_in(&fakes, &nonce).await), "ID_TOKEN_INVALID");
+    }
+
+    #[tokio::test]
+    async fn the_account_and_its_token_are_on_the_persons_plan() {
+        let fakes = Fakes::default();
+        let ana = apple(Some("ana@example.com"));
+        let user = sign_in_as(&fakes, ana.clone()).await.unwrap().user.id;
+        let pro = Entitlements::new(Plan::Pro, None);
+        fakes.plans.put(user, pro);
+
+        let signed = sign_in_as(&fakes, ana).await.unwrap();
+
+        assert_eq!(signed.user.entitlements, pro);
+        assert!(FakeIssuer::issued_for(&signed.access_token, &signed.user));
+        assert_eq!(fakes.plans.unread(), 0);
+    }
+
+    // What it presented is spent by then, so a refusal could sign the person out.
+    #[tokio::test]
+    async fn a_plan_that_cannot_be_read_goes_on_with_lite_and_is_reported() {
+        let fakes = Fakes::default();
+        let ana = apple(Some("ana@example.com"));
+        let user = sign_in_as(&fakes, ana.clone()).await.unwrap().user.id;
+        fakes.plans.put(user, Entitlements::new(Plan::Pro, None));
+        fakes.plans.outage.set(true);
+
+        let signed = sign_in_as(&fakes, ana).await.unwrap();
+
+        assert_eq!(signed.user.entitlements, Entitlements::lite());
+        assert!(FakeIssuer::issued_for(&signed.access_token, &signed.user));
+        assert_eq!(fakes.plans.unread(), 1);
+        fakes.plans.outage.set(false);
+        let refreshed = fakes.refresh_session().execute(signed.refresh_token).await;
+        assert_eq!(refreshed.unwrap().user.entitlements.plan(), Plan::Pro);
     }
 }
