@@ -485,7 +485,8 @@ async fn list_investments(
 
 /// Opens an investment, which holds nothing yet.
 ///
-/// Its movements say what it holds. A person holds at most 50 investments that are not archived.
+/// Its movements say what it holds. A person holds at most 50 investments that are not archived,
+/// and makes at most 200 in all.
 /// One sent again under its `id` is opened once: when no answer came, or a 503 did, send the same
 /// body again.
 /// It may follow an instrument of the catalog of its class and its currency.
@@ -507,8 +508,8 @@ async fn list_investments(
         (status = 201, description = "The investment opened", body = SuccessEnvelope<Investment>),
         (
             status = 409,
-            description = "`INVESTMENT_LIMIT_REACHED`: the person holds 50 investments already; \
-                           `RECORD_ID_TAKEN`: the `id` is of another record; `RECORD_DELETED`: it \
+            description = "`INVESTMENT_LIMIT_REACHED`: the person holds 50 investments that are not \
+                           archived already, or 200 in all; `RECORD_ID_TAKEN`: the `id` is of another record; `RECORD_DELETED`: it \
                            is of one the person deleted",
             body = ErrorEnvelope,
         ),

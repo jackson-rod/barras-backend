@@ -135,22 +135,26 @@ impl InvestmentStore for CapitalInvestmentRepository {
         };
         let new = attempt.judged?;
         // Two creates of one person at once would each count the investments before the other's
-        // insert, and both pass at 49: under the person's lock the second waits, then counts 50.
+        // insert, and both pass at 49, or at 199 in all: under the person's lock the second waits,
+        // then counts one more.
         lock_person(&mut step, Namespace::Investments, user)
             .await
             .map_err(database)?;
-        let active = sqlx::query_scalar!(
-            r#"SELECT count(*) AS "active!" FROM barras.investments
-               WHERE user_id = $1 AND archived_at IS NULL"#,
+        let made = sqlx::query!(
+            r#"SELECT count(*) FILTER (WHERE archived_at IS NULL) AS "active!",
+                      count(*) AS "all!"
+               FROM barras.investments
+               WHERE user_id = $1"#,
             user.as_uuid(),
         )
         .fetch_one(&mut *step)
         .await
         .map_err(database)?;
-        let active =
-            usize::try_from(active).map_err(|_| StoreError::Unreadable { table: INVESTMENTS })?;
-        // A person at the limit is refused here, and the dropped step has written nothing.
-        limits::may_add_investment(active)?;
+        let count = |rows: i64| {
+            usize::try_from(rows).map_err(|_| StoreError::Unreadable { table: INVESTMENTS })
+        };
+        // A person at a limit is refused here, and the dropped step has written nothing.
+        limits::may_add_investment(count(made.active)?, count(made.all)?)?;
         let row = InvestmentRow::from(new.open(at));
         let stored = sqlx::query_as!(
             InvestmentRow,

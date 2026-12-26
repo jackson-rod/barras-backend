@@ -1201,6 +1201,24 @@ async fn a_person_at_the_limit_is_refused_and_an_archive_makes_room() {
     assert_eq!(stored.investment_rows(user).await, 51);
 }
 
+#[tokio::test]
+async fn a_person_with_200_investments_in_all_is_refused_though_one_alone_is_active() {
+    let stored = Stored::start().await;
+    let user = stored.user(1).await;
+    let store = &stored.investments;
+    stored.investments_of(user, 199).await;
+    sqlx::query("UPDATE barras.investments SET archived_at = now(), quantity = 0, value = 0")
+        .execute(&mut stored.connect().await)
+        .await
+        .unwrap();
+
+    stored.open(user, AssetClass::Crypto).await;
+    let refused = open(store, user, opening(AssetClass::Crypto), at(1)).await;
+
+    assert_eq!(refused.unwrap_err().code(), "INVESTMENT_LIMIT_REACHED");
+    assert_eq!(stored.investment_rows(user).await, 200);
+}
+
 /// The two meet at the person's lock under `INVS`, which a create must take before it counts; and
 /// the lock of a create of an account, under `ACCT`, is none of theirs.
 #[tokio::test]

@@ -31,6 +31,7 @@ paths:
 - Money between two of a person's accounts is a transfer, a row of `barras.transfers` that no month counts, never edited. A movement may name an account, whose balance it moves; its deletion gives that back, and with the account archived since moves the opening balance, so that the balance stays 0. Between two currencies the person writes the second amount, and only then: `ledger::converted`, `CONVERTED_AMOUNT_NOT_VALID` (ADR-0055; BAR-114 plan R2 to R7).
 - A person holds at most 50 active accounts, makes at most 200, the archived ones included, and keeps at most 100,000 transactions, `TRANSACTION_LIMIT_REACHED` past them, and as many transfers, `TRANSFER_LIMIT_REACHED`, limits that records at once may pass by a few (BAR-44 plan).
 - `barras.transactions` and `barras.transfers` have no key to `barras.users`: each cascades through the accounts, whose key holds the person already. The key to each parent has an index led by the parent's id, which `int_cascade` asks of every key into a person's rows (BAR-44 plan).
+- A person holds at most 50 active investments and makes at most 200, the archived ones included, `INVESTMENT_LIMIT_REACHED` past either: each keeps up to 5,000 movements, so their number bounds the time the deletion of the person takes (BAR-117).
 
 ## A record is made once
 

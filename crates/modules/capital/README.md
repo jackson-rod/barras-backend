@@ -186,8 +186,8 @@ once and hands the time to the store.
   The use cases that write ask for no price: each answers the stored value, which its
   route says is `entered` (BAR-36 plan R5).
 - `CreateInvestment`: an investment under the app's id, which holds nothing until its first
-  movement. The 51st active investment answers `INVESTMENT_LIMIT_REACHED`; an archived one leaves
-  room for another. Given an instrument, it asks the catalog, and `linking::decide` judges the link
+  movement. The 51st active investment, or the 201st in all, answers
+  `INVESTMENT_LIMIT_REACHED`; an archived one leaves room for another active one. Given an instrument, it asks the catalog, and `linking::decide` judges the link
   before anything is written; given none, the catalog is not asked.
 - `UpdateInvestment`: the name, the institution and the instrument an investment follows; its class,
   its currency and its figures never change here. Given an instrument, it asks the catalog before
@@ -415,6 +415,7 @@ instruments a test lists and delists; the `Outage` of each; and
   archived ones; `may_add`, which refuses the next past either with
   `ACCOUNT_LIMIT_REACHED`; `may_archive`, which refuses a balance other than 0 with
   `ACCOUNT_NOT_EMPTY`. For the investments, `INVESTMENT_LIMIT`, 50 active ones a person,
+  and `INVESTMENT_TOTAL_LIMIT`, 200 with the archived ones;
   `may_add_investment` and `may_archive_investment` do the same, with `INVESTMENT_LIMIT_REACHED`
   and `INVESTMENT_NOT_EMPTY`; `MOVEMENT_LIMIT`, 5,000 movements an investment, of every kind, and
   `may_add_movement`, which refuses the next with `MOVEMENT_LIMIT_REACHED` (BAR-24 plan R3). For the

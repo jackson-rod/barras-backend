@@ -31,7 +31,8 @@ pub struct CreateInvestmentInput {
 
 /// Creates an investment once, however many times it is sent under its id, holding nothing, unless
 /// its link does not hold (`linking::decide`) or the person has `INVESTMENT_LIMIT` active
-/// investments already, and answers it. It asks the catalog only for an instrument given.
+/// investments already, or `INVESTMENT_TOTAL_LIMIT` with the archived ones, and answers it. It asks
+/// the catalog only for an instrument given.
 pub struct CreateInvestment {
     pub investments: Arc<dyn InvestmentStore>,
     pub catalog: Arc<dyn InstrumentCatalog>,
@@ -92,7 +93,7 @@ mod tests {
         ago, assert_code, assert_holds, assert_unavailable, buy, cdt, crypto, invest, record, sell,
         stored_of,
     };
-    use crate::domain::limits::INVESTMENT_LIMIT;
+    use crate::domain::limits::{INVESTMENT_LIMIT, INVESTMENT_TOTAL_LIMIT};
     use crate::testing::Fakes;
 
     /// `input` asking to follow the instrument of `id`.
@@ -148,6 +149,21 @@ mod tests {
 
         assert_code(refused, CapitalError::INVESTMENT_LIMIT_REACHED);
         invest(&fakes, crypto(UserId::generate())).await;
+    }
+
+    #[tokio::test]
+    async fn the_201st_investment_is_refused_though_every_other_is_archived() {
+        let fakes = Fakes::default();
+        let user = UserId::generate();
+        for _ in 0..INVESTMENT_TOTAL_LIMIT {
+            let id = invest(&fakes, crypto(user)).await.id;
+            let archive = ArchiveInvestmentInput { user, id };
+            fakes.archive_investment().execute(archive).await.unwrap();
+        }
+
+        let refused = fakes.create_investment().execute(crypto(user)).await;
+
+        assert_code(refused, CapitalError::INVESTMENT_LIMIT_REACHED);
     }
 
     #[tokio::test]

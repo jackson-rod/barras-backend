@@ -126,8 +126,10 @@ async fn a_statement_longer_than_five_seconds_is_cancelled_by_postgres() {
             sqlstate: Some("57014".to_owned())
         }
     );
+    // Postgres counts its 5 seconds by the clock of the container's machine, which may run a little
+    // apart from this one's.
     assert!(
-        elapsed >= Duration::from_secs(5) && elapsed < Duration::from_secs(6),
+        elapsed >= Duration::from_millis(4_900) && elapsed < Duration::from_secs(6),
         "{elapsed:?}"
     );
 }
