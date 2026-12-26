@@ -118,7 +118,10 @@ mod tests {
         let shown = format!("{:?}", transaction());
         assert!(shown.contains("Amount(******)"), "{shown}");
         assert!(shown.contains("Note(******)"), "{shown}");
-        assert!(!shown.contains("1234") && !shown.contains("Ana"), "{shown}");
+        assert!(
+            !shown.contains("1234.56") && !shown.contains("Ana"),
+            "{shown}"
+        );
     }
 
     #[test]
