@@ -13,10 +13,12 @@
 --                  barras.trend_history, barras.indicator_observations and
 --                  barras.bank_rates, which barras_ingest alone writes; and barras_ingest reads
 --                  none of barras.refresh_tokens, barras.passkeys, barras.favorites,
---                  barras.categories, barras.transactions, barras.transfers,
---                  barras.investment_movements, barras.budgets, barras.goals,
---                  barras.goal_contributions and barras.record_claims, nor writes them, and of barras.transaction_drafts
---                  only what tells which drafts have waited too long, to erase them
+--                  barras.categories, barras.transfers, barras.investment_movements,
+--                  barras.budgets, barras.goals and barras.goal_contributions, nor writes them;
+--                  of barras.transaction_drafts only what tells which drafts have waited too long,
+--                  to erase them; and of barras.transactions and barras.record_claims only what
+--                  counts a person's, to add the transactions they asked to repeat, of which it
+--                  changes, deletes and reads none
 
 \set ON_ERROR_STOP on
 -- An error names no statement, and so no password.
@@ -70,9 +72,10 @@ ALTER DEFAULT PRIVILEGES GRANT USAGE, SELECT ON SEQUENCES TO barras_api, barras_
 REVOKE ALL ON SCHEMA public FROM PUBLIC;
 
 -- No job of barras-ingest reads the refresh tokens' digests, the passkeys, the favourites, the
--- categories people made, their transactions, their transfers, their investments' movements, their
--- budgets, their goals with the contributions to them or the claims of their records' ids, so its
--- role loses what the default privileges gave it on them (BAR-97 spec §3.11; BAR-32 spec §3.21; BAR-43 spec §3.15; BAR-114 plan;
+-- categories people made, their transfers, their investments' movements, their budgets or their goals
+-- with the contributions to them, nor what their transactions and the claims of their records' ids
+-- say, so its role loses what the default privileges gave it on them, and the next statement gives
+-- back the little that one job needs of the last two (BAR-97 spec §3.11; BAR-32 spec §3.21; BAR-43 spec §3.15; BAR-114 plan;
 -- BAR-116 plan; BAR-50 spec §3.10).
 -- Its deletion of a person still reaches the eleven, since Postgres runs a cascade with the rights of
 -- the table's owner. The tables come with the migrations, which the first run of this script precedes: it runs again after them
@@ -83,6 +86,27 @@ FROM unnest(ARRAY[
     'investment_movements', 'budgets', 'goals', 'goal_contributions', 'record_claims'
 ]) AS name
 WHERE to_regclass(format('barras.%I', name)) IS NOT NULL
+\gexec
+
+-- The job that records what people asked to repeat every month (BAR-115 plan R10; ADR-0059) counts a
+-- person's transactions and the claims of those they deleted, which bound how many they may have, and
+-- adds a transaction. It never reads an amount or a note, nor changes or deletes one: its role gets
+-- back those columns alone, in the transaction that took them, so that a run while the job works takes
+-- nothing from it. The repetitions, the accounts and the settings it has by the default privileges.
+-- `transactions` was there before the column `repeated`, which one of the migrations of BAR-115
+-- brings, so it is the column that is asked for: as above, a run before it gives nothing.
+SELECT rights
+FROM unnest(ARRAY[
+    'GRANT SELECT (id, user_id) ON TABLE barras.transactions TO barras_ingest',
+    'GRANT INSERT (id, user_id, account_id, kind, amount, category_code, category_id, occurred_at, '
+        'note, repeated, created_at, updated_at) ON TABLE barras.transactions TO barras_ingest',
+    'GRANT SELECT (user_id, deleted_at) ON TABLE barras.record_claims TO barras_ingest'
+]) AS rights
+WHERE EXISTS (
+    SELECT FROM pg_attribute
+    WHERE attrelid = to_regclass('barras.transactions') AND attname = 'repeated'
+      AND NOT attisdropped
+)
 \gexec
 
 -- The job that erases the drafts no one confirmed asks which are old and empties them (BAR-49 plan
