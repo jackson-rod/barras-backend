@@ -26,6 +26,9 @@ barras-bootstrap.workspace = true
 barras-budgets.workspace = true
 # The accounts' use cases and ports, which the composition root wires (BAR-23 plan S9).
 barras-capital.workspace = true
+# The goals' use cases and ports, which the composition root wires, what holds their money and its
+# conversion bridged to capital's (BAR-50 spec §3.8).
+barras-goals.workspace = true
 # The sign-in's use cases and ports, which the composition root wires (ADR-0003).
 barras-identity.workspace = true
 # The rates in force, which capital's port of them is bridged to (BAR-26 plan S6).

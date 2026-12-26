@@ -543,6 +543,7 @@ dependencies = [
  "barras-bootstrap",
  "barras-budgets",
  "barras-capital",
+ "barras-goals",
  "barras-identity",
  "barras-indicators",
  "barras-kernel",

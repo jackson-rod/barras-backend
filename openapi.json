@@ -943,6 +943,87 @@
         ],
         "type": "object"
       },
+      "Contribution": {
+        "description": "Money set aside for a goal, or taken back from it. It moved no money of any account.",
+        "properties": {
+          "amount": {
+            "description": "In the goal's currency.",
+            "pattern": "^[0-9]{1,18}\\.[0-9]{2}$",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "kind": {
+            "description": "`add` or `take_back`.",
+            "type": "string"
+          },
+          "moveId": {
+            "description": "What the two contributions of one move share; `null` for any other. Deleting one of them\ndeletes both.",
+            "format": "uuid",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "occurredAt": {
+            "description": "When the person says it happened. RFC 3339, UTC.",
+            "format": "date-time",
+            "type": "string"
+          },
+          "place": {
+            "$ref": "#/components/schemas/GoalPlace"
+          },
+          "placeAmount": {
+            "description": "The same money in the place's currency; `null` when that is the goal's.",
+            "pattern": "^[0-9]{1,18}\\.[0-9]{2}$",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "placeCurrency": {
+            "description": "The currency of `placeAmount`, and `null` with it.",
+            "pattern": "^[A-Z]{3}$",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "amount",
+          "place",
+          "occurredAt"
+        ],
+        "type": "object"
+      },
+      "Contributions": {
+        "description": "A page of a goal's contributions, the newest first.",
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/Contribution"
+            },
+            "maxItems": 50,
+            "type": "array"
+          },
+          "nextCursor": {
+            "description": "What `cursor` takes to read the next page; `null` on the last.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
       "Dashboard": {
         "description": "Everything Home shows of the signed-in person's capital, in every currency at once: the app\nshows the figures of the display currency, or those of COP when that one has none, and does no\narithmetic with money.",
         "properties": {
@@ -1291,6 +1372,325 @@
         },
         "required": [
           "items"
+        ],
+        "type": "object"
+      },
+      "Goal": {
+        "description": "Something the person saves for.",
+        "properties": {
+          "achievedAt": {
+            "description": "When it was achieved, by the server's clock; `null` until then. A closed goal keeps it.\nRFC 3339, UTC.",
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "achievedByHand": {
+            "description": "Whether the person said it was achieved, rather than what they set aside; `false` until it\nis.",
+            "type": "boolean"
+          },
+          "closedAt": {
+            "description": "When the person closed it, for good; `null` until then. RFC 3339, UTC.",
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "createdAt": {
+            "description": "RFC 3339, UTC.",
+            "format": "date-time",
+            "type": "string"
+          },
+          "currency": {
+            "description": "The currency of every amount of the goal but those said to be in a place's. It never changes.",
+            "pattern": "^[A-Z]{3}$",
+            "type": "string"
+          },
+          "dueOn": {
+            "description": "The day the person wants to have it by, if any.",
+            "format": "date",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "heldIn": {
+            "description": "Where its money is, the largest amount first; empty when nothing is set aside.",
+            "items": {
+              "$ref": "#/components/schemas/GoalHolding"
+            },
+            "type": "array"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "monthly": {
+            "description": "What to set aside each month, the current one and that of `dueOn` included, to have it all by\nthen: arithmetic on the person's own figures, never advice. `null` without a date, once it has\ngone by, with nothing left to save, and when the goal is not active.",
+            "pattern": "^[0-9]{1,26}\\.[0-9]{2}$",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "percent": {
+            "description": "`saved` over the target, times 100, whole and rounded down: from `100.00` on, the target is\nreached. It may pass it.",
+            "pattern": "^[0-9]{1,26}\\.[0-9]{2}$",
+            "type": "string"
+          },
+          "remaining": {
+            "description": "What is left to save; `0.00` once the target is reached.",
+            "pattern": "^[0-9]{1,26}\\.[0-9]{2}$",
+            "type": "string"
+          },
+          "saved": {
+            "description": "What is set aside for it. It may pass the target.",
+            "pattern": "^[0-9]{1,26}\\.[0-9]{2}$",
+            "type": "string"
+          },
+          "state": {
+            "description": "`active`, `achieved` or `closed`.",
+            "type": "string"
+          },
+          "target": {
+            "description": "How much to save, in `currency`.",
+            "pattern": "^[0-9]{1,18}\\.[0-9]{2}$",
+            "type": "string"
+          },
+          "tookDays": {
+            "description": "The whole days from its creation to `achievedAt`, and `null` with it.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "target",
+          "currency",
+          "state",
+          "saved",
+          "percent",
+          "remaining",
+          "heldIn",
+          "achievedByHand",
+          "createdAt"
+        ],
+        "type": "object"
+      },
+      "GoalHolding": {
+        "description": "A goal's money in one place.",
+        "properties": {
+          "amount": {
+            "description": "In the goal's currency.",
+            "pattern": "^[0-9]{1,18}\\.[0-9]{2}$",
+            "type": "string"
+          },
+          "isCovered": {
+            "description": "Whether the place holds at least all that the person's active and achieved goals have in it,\nan investment at what `GET /api/v1/investments` says it is worth. An archived one covers\nnothing.",
+            "type": "boolean"
+          },
+          "place": {
+            "$ref": "#/components/schemas/GoalPlace"
+          },
+          "placeAmount": {
+            "description": "The same money in the place's currency: `amount` itself when that is the goal's.",
+            "pattern": "^[0-9]{1,18}\\.[0-9]{2}$",
+            "type": "string"
+          },
+          "placeCurrency": {
+            "pattern": "^[A-Z]{3}$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "place",
+          "amount",
+          "placeAmount",
+          "placeCurrency",
+          "isCovered"
+        ],
+        "type": "object"
+      },
+      "GoalPlace": {
+        "additionalProperties": false,
+        "description": "One of the person's accounts or investments, by its id: one of the two, and the other `null` or\nleft out.",
+        "properties": {
+          "accountId": {
+            "format": "uuid",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "investmentId": {
+            "format": "uuid",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "GoalUpdate": {
+        "additionalProperties": false,
+        "description": "What a goal becomes. The currency never changes: a goal in another one is another goal.",
+        "properties": {
+          "dueOn": {
+            "description": "The day to have it by: the one it has, or one after today in the person's time zone; `null`\nor left out for none.",
+            "format": "date",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "description": "1 to 60 characters once trimmed, on one line.",
+            "type": "string"
+          },
+          "target": {
+            "description": "How much to save: above zero, as a decimal string with at most two places.",
+            "pattern": "^[0-9]{1,18}(\\.[0-9]{1,2})?$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "target"
+        ],
+        "type": "object"
+      },
+      "Goals": {
+        "description": "The signed-in person's goals.",
+        "properties": {
+          "items": {
+            "description": "The goals of the state asked for.",
+            "items": {
+              "$ref": "#/components/schemas/Goal"
+            },
+            "maxItems": 50,
+            "type": "array"
+          },
+          "nextCursor": {
+            "description": "What `cursor` takes to read the next page; `null` on the last.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "sources": {
+            "description": "Whom the rates of `summary` are owed to, each once: the screen that shows it must say it.\nEmpty when no rate was used.",
+            "items": {
+              "$ref": "#/components/schemas/GoalsAttribution"
+            },
+            "type": "array"
+          },
+          "summary": {
+            "$ref": "#/components/schemas/GoalsSummary"
+          }
+        },
+        "required": [
+          "summary",
+          "items",
+          "sources"
+        ],
+        "type": "object"
+      },
+      "GoalsAttribution": {
+        "description": "Whom the rates that add up a person's goals are owed to.",
+        "properties": {
+          "link": {
+            "description": "The page the sentence links to.",
+            "format": "uri",
+            "type": "string"
+          },
+          "source": {
+            "description": "The source, named as it asks to be.",
+            "type": "string"
+          },
+          "text": {
+            "description": "The sentence to show beside the figures.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "source",
+          "text",
+          "link"
+        ],
+        "type": "object"
+      },
+      "GoalsSummary": {
+        "description": "The person's active goals together, whatever state was asked for.",
+        "properties": {
+          "count": {
+            "description": "How many are active.",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "currency": {
+            "description": "The person's display currency.",
+            "pattern": "^[A-Z]{3}$",
+            "type": "string"
+          },
+          "sums": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/GoalsSums",
+                "description": "`null` when `currency` has no rate today: every goal is then in `unconverted`."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "unconverted": {
+            "description": "What `sums` leaves out, since its currency has no rate today: one per currency, in that\ncurrency.",
+            "items": {
+              "$ref": "#/components/schemas/UnconvertedGoals"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "count",
+          "currency",
+          "unconverted"
+        ],
+        "type": "object"
+      },
+      "GoalsSums": {
+        "description": "What the active goals add up to, in the summary's currency, at the rates of today.",
+        "properties": {
+          "percent": {
+            "description": "`saved` over `targets`, times 100, whole and rounded down; `null` when `targets` is `0.00`.",
+            "pattern": "^[0-9]{1,26}\\.[0-9]{2}$",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "saved": {
+            "pattern": "^[0-9]{1,26}\\.[0-9]{2}$",
+            "type": "string"
+          },
+          "targets": {
+            "pattern": "^[0-9]{1,26}\\.[0-9]{2}$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "saved",
+          "targets"
         ],
         "type": "object"
       },
@@ -2688,6 +3088,91 @@
         ],
         "type": "object"
       },
+      "NewContribution": {
+        "additionalProperties": false,
+        "description": "Money to set aside for a goal, or to take back from it.",
+        "properties": {
+          "amount": {
+            "description": "How much, in the goal's currency: above zero, as a decimal string with at most two places.",
+            "pattern": "^[0-9]{1,18}(\\.[0-9]{1,2})?$",
+            "type": "string"
+          },
+          "id": {
+            "description": "The contribution's id, a UUID version 7 the app makes once and sends on every try.",
+            "format": "uuid",
+            "type": "string"
+          },
+          "kind": {
+            "description": "`add` or `take_back`.",
+            "type": "string"
+          },
+          "occurredAt": {
+            "description": "When it happened, in RFC 3339 with its offset, from 1900 to now.",
+            "format": "date-time",
+            "type": "string"
+          },
+          "place": {
+            "$ref": "#/components/schemas/GoalPlace",
+            "description": "The account or the investment the money is in. A credit card holds none."
+          },
+          "placeAmount": {
+            "description": "The same money in the place's currency, written as `amount` is: when that is not the goal's,\nand only then. `null` or left out within one.",
+            "pattern": "^[0-9]{1,18}(\\.[0-9]{1,2})?$",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "amount",
+          "place",
+          "occurredAt"
+        ],
+        "type": "object"
+      },
+      "NewGoal": {
+        "additionalProperties": false,
+        "description": "Something new to save for.",
+        "properties": {
+          "currency": {
+            "description": "A code of `currencies` in `GET /api/v1/options`. It never changes.",
+            "pattern": "^[A-Z]{3}$",
+            "type": "string"
+          },
+          "dueOn": {
+            "description": "The day to have it by, after today in the person's time zone; `null` or left out for none.",
+            "format": "date",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "description": "The goal's id, a UUID version 7 the app makes once and sends on every try.",
+            "format": "uuid",
+            "type": "string"
+          },
+          "name": {
+            "description": "1 to 60 characters once trimmed, on one line.",
+            "type": "string"
+          },
+          "target": {
+            "description": "How much to save: above zero, as a decimal string with at most two places.",
+            "pattern": "^[0-9]{1,18}(\\.[0-9]{1,2})?$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "target",
+          "currency"
+        ],
+        "type": "object"
+      },
       "NewInvestment": {
         "additionalProperties": false,
         "description": "A new investment, which holds nothing until a movement says so.",
@@ -2731,6 +3216,65 @@
           "class",
           "institution",
           "currency"
+        ],
+        "type": "object"
+      },
+      "NewMove": {
+        "additionalProperties": false,
+        "description": "A goal's money to move from one place to another: a `take_back` and an `add` of the same amount.",
+        "properties": {
+          "addId": {
+            "description": "The id of the `add` it makes, made and sent as the first, and another.",
+            "format": "uuid",
+            "type": "string"
+          },
+          "amount": {
+            "description": "How much, in the goal's currency: above zero, as a decimal string with at most two places.",
+            "pattern": "^[0-9]{1,18}(\\.[0-9]{1,2})?$",
+            "type": "string"
+          },
+          "from": {
+            "$ref": "#/components/schemas/GoalPlace",
+            "description": "The place the money leaves."
+          },
+          "fromAmount": {
+            "description": "The same money in the currency of `from`, written as `amount` is: when that is not the\ngoal's, and only then.",
+            "pattern": "^[0-9]{1,18}(\\.[0-9]{1,2})?$",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "occurredAt": {
+            "description": "When it happened, in RFC 3339 with its offset, from 1900 to now.",
+            "format": "date-time",
+            "type": "string"
+          },
+          "takeBackId": {
+            "description": "The id of the `take_back` it makes, a UUID version 7 the app makes once and sends on every\ntry.",
+            "format": "uuid",
+            "type": "string"
+          },
+          "to": {
+            "$ref": "#/components/schemas/GoalPlace",
+            "description": "The place it reaches, another than the first. A credit card holds none."
+          },
+          "toAmount": {
+            "description": "The same money in the currency of `to`, written as `amount` is: when that is not the goal's,\nand only then.",
+            "pattern": "^[0-9]{1,18}(\\.[0-9]{1,2})?$",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "takeBackId",
+          "addId",
+          "from",
+          "to",
+          "amount",
+          "occurredAt"
         ],
         "type": "object"
       },
@@ -4889,6 +5433,52 @@
         ],
         "type": "object"
       },
+      "SuccessEnvelope_Contributions": {
+        "description": "The body of every successful response. `success` is always true and `code` is always the\nHTTP status of the response.",
+        "properties": {
+          "code": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "data": {
+            "description": "A page of a goal's contributions, the newest first.",
+            "properties": {
+              "items": {
+                "items": {
+                  "$ref": "#/components/schemas/Contribution"
+                },
+                "maxItems": 50,
+                "type": "array"
+              },
+              "nextCursor": {
+                "description": "What `cursor` takes to read the next page; `null` on the last.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "items"
+            ],
+            "type": "object"
+          },
+          "message": {
+            "type": "string"
+          },
+          "success": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "success",
+          "message",
+          "data",
+          "code"
+        ],
+        "type": "object"
+      },
       "SuccessEnvelope_Dashboard": {
         "description": "The body of every successful response. `success` is always true and `code` is always the\nHTTP status of the response.",
         "properties": {
@@ -5170,6 +5760,199 @@
             },
             "required": [
               "items"
+            ],
+            "type": "object"
+          },
+          "message": {
+            "type": "string"
+          },
+          "success": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "success",
+          "message",
+          "data",
+          "code"
+        ],
+        "type": "object"
+      },
+      "SuccessEnvelope_Goal": {
+        "description": "The body of every successful response. `success` is always true and `code` is always the\nHTTP status of the response.",
+        "properties": {
+          "code": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "data": {
+            "description": "Something the person saves for.",
+            "properties": {
+              "achievedAt": {
+                "description": "When it was achieved, by the server's clock; `null` until then. A closed goal keeps it.\nRFC 3339, UTC.",
+                "format": "date-time",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "achievedByHand": {
+                "description": "Whether the person said it was achieved, rather than what they set aside; `false` until it\nis.",
+                "type": "boolean"
+              },
+              "closedAt": {
+                "description": "When the person closed it, for good; `null` until then. RFC 3339, UTC.",
+                "format": "date-time",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "createdAt": {
+                "description": "RFC 3339, UTC.",
+                "format": "date-time",
+                "type": "string"
+              },
+              "currency": {
+                "description": "The currency of every amount of the goal but those said to be in a place's. It never changes.",
+                "pattern": "^[A-Z]{3}$",
+                "type": "string"
+              },
+              "dueOn": {
+                "description": "The day the person wants to have it by, if any.",
+                "format": "date",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "heldIn": {
+                "description": "Where its money is, the largest amount first; empty when nothing is set aside.",
+                "items": {
+                  "$ref": "#/components/schemas/GoalHolding"
+                },
+                "type": "array"
+              },
+              "id": {
+                "format": "uuid",
+                "type": "string"
+              },
+              "monthly": {
+                "description": "What to set aside each month, the current one and that of `dueOn` included, to have it all by\nthen: arithmetic on the person's own figures, never advice. `null` without a date, once it has\ngone by, with nothing left to save, and when the goal is not active.",
+                "pattern": "^[0-9]{1,26}\\.[0-9]{2}$",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "name": {
+                "type": "string"
+              },
+              "percent": {
+                "description": "`saved` over the target, times 100, whole and rounded down: from `100.00` on, the target is\nreached. It may pass it.",
+                "pattern": "^[0-9]{1,26}\\.[0-9]{2}$",
+                "type": "string"
+              },
+              "remaining": {
+                "description": "What is left to save; `0.00` once the target is reached.",
+                "pattern": "^[0-9]{1,26}\\.[0-9]{2}$",
+                "type": "string"
+              },
+              "saved": {
+                "description": "What is set aside for it. It may pass the target.",
+                "pattern": "^[0-9]{1,26}\\.[0-9]{2}$",
+                "type": "string"
+              },
+              "state": {
+                "description": "`active`, `achieved` or `closed`.",
+                "type": "string"
+              },
+              "target": {
+                "description": "How much to save, in `currency`.",
+                "pattern": "^[0-9]{1,18}\\.[0-9]{2}$",
+                "type": "string"
+              },
+              "tookDays": {
+                "description": "The whole days from its creation to `achievedAt`, and `null` with it.",
+                "format": "int64",
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "id",
+              "name",
+              "target",
+              "currency",
+              "state",
+              "saved",
+              "percent",
+              "remaining",
+              "heldIn",
+              "achievedByHand",
+              "createdAt"
+            ],
+            "type": "object"
+          },
+          "message": {
+            "type": "string"
+          },
+          "success": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "success",
+          "message",
+          "data",
+          "code"
+        ],
+        "type": "object"
+      },
+      "SuccessEnvelope_Goals": {
+        "description": "The body of every successful response. `success` is always true and `code` is always the\nHTTP status of the response.",
+        "properties": {
+          "code": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "data": {
+            "description": "The signed-in person's goals.",
+            "properties": {
+              "items": {
+                "description": "The goals of the state asked for.",
+                "items": {
+                  "$ref": "#/components/schemas/Goal"
+                },
+                "maxItems": 50,
+                "type": "array"
+              },
+              "nextCursor": {
+                "description": "What `cursor` takes to read the next page; `null` on the last.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "sources": {
+                "description": "Whom the rates of `summary` are owed to, each once: the screen that shows it must say it.\nEmpty when no rate was used.",
+                "items": {
+                  "$ref": "#/components/schemas/GoalsAttribution"
+                },
+                "type": "array"
+              },
+              "summary": {
+                "$ref": "#/components/schemas/GoalsSummary"
+              }
+            },
+            "required": [
+              "summary",
+              "items",
+              "sources"
             ],
             "type": "object"
           },
@@ -7763,6 +8546,29 @@
         "required": [
           "currency",
           "amount"
+        ],
+        "type": "object"
+      },
+      "UnconvertedGoals": {
+        "description": "The active goals in a currency without a rate.",
+        "properties": {
+          "currency": {
+            "pattern": "^[A-Z]{3}$",
+            "type": "string"
+          },
+          "saved": {
+            "pattern": "^[0-9]{1,26}\\.[0-9]{2}$",
+            "type": "string"
+          },
+          "targets": {
+            "pattern": "^[0-9]{1,26}\\.[0-9]{2}$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "currency",
+          "saved",
+          "targets"
         ],
         "type": "object"
       },
@@ -10374,6 +11180,1052 @@
           "VALIDATION_FAILED"
         ],
         "x-permission": "capital:write",
+        "x-plan-feature": "none"
+      }
+    },
+    "/api/v1/goals": {
+      "get": {
+        "description": "A page holds 50, so all the active goals come in one. The summary is of the active goals whatever\nthe state asked for.",
+        "operationId": "list_goals",
+        "parameters": [
+          {
+            "description": "`active`, `achieved` or `closed`; `active` when left out",
+            "in": "query",
+            "name": "state",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The `nextCursor` of the page before, as it was given, with the same `state`; the newest when left out",
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuccessEnvelope_Goals"
+                }
+              }
+            },
+            "description": "The goals"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The access token is missing, not valid or expired"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The user's role or plan does not allow this"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`VALIDATION_FAILED`: `state` is not one of the states, or `cursor` is not the `nextCursor` of a page"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`GOALS_UNAVAILABLE`: try again later"
+          }
+        },
+        "summary": "A page of the person's goals of one state, newest first, and the summary of the active ones.",
+        "tags": [
+          "goals"
+        ],
+        "x-error-codes": [
+          "GOALS_UNAVAILABLE",
+          "PERMISSION_DENIED",
+          "TOKEN_EXPIRED",
+          "UNAUTHENTICATED",
+          "VALIDATION_FAILED"
+        ],
+        "x-permission": "goals:read",
+        "x-plan-feature": "none"
+      },
+      "post": {
+        "description": "One sent again under its `id` is created once: when no answer came, or a 503 did, send the same\nbody again. A person has at most 50 active goals, and 1,000 in all.",
+        "operationId": "create_goal",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewGoal"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuccessEnvelope_Goal"
+                }
+              }
+            },
+            "description": "An earlier try had created it: the goal as it is now, and nothing changed"
+          },
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuccessEnvelope_Goal"
+                }
+              }
+            },
+            "description": "The goal created"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The access token is missing, not valid or expired"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The user's role or plan does not allow this"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`GOAL_LIMIT_REACHED`: the person has 50 active goals, or 1,000 in all; `RECORD_ID_TAKEN`: the `id` is of another record; `RECORD_DELETED`: the person deleted the record of that `id`"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`VALIDATION_FAILED`: a field is missing or breaks its rule, or a new `id` was made over 90 days ago or over a day ahead; `GOAL_DATE_NOT_VALID`: `dueOn` is not after today in the person's time zone"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`GOALS_UNAVAILABLE`: try again later"
+          }
+        },
+        "summary": "Creates a goal: how much the person wants to save, and by when if they say so.",
+        "tags": [
+          "goals"
+        ],
+        "x-error-codes": [
+          "GOALS_UNAVAILABLE",
+          "GOAL_DATE_NOT_VALID",
+          "GOAL_LIMIT_REACHED",
+          "PERMISSION_DENIED",
+          "RECORD_DELETED",
+          "RECORD_ID_TAKEN",
+          "TOKEN_EXPIRED",
+          "UNAUTHENTICATED",
+          "VALIDATION_FAILED"
+        ],
+        "x-permission": "goals:write",
+        "x-plan-feature": "none"
+      }
+    },
+    "/api/v1/goals/{id}": {
+      "get": {
+        "operationId": "get_goal",
+        "parameters": [
+          {
+            "description": "The goal's id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuccessEnvelope_Goal"
+                }
+              }
+            },
+            "description": "The goal"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The access token is missing, not valid or expired"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The user's role or plan does not allow this"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`GOAL_NOT_FOUND`: the person has no goal of that id"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`GOALS_UNAVAILABLE`: try again later"
+          }
+        },
+        "summary": "One goal of the person's, whatever its state.",
+        "tags": [
+          "goals"
+        ],
+        "x-error-codes": [
+          "GOALS_UNAVAILABLE",
+          "GOAL_NOT_FOUND",
+          "PERMISSION_DENIED",
+          "TOKEN_EXPIRED",
+          "UNAUTHENTICATED"
+        ],
+        "x-permission": "goals:read",
+        "x-plan-feature": "none"
+      },
+      "put": {
+        "description": "An active goal becomes achieved when the new target is not over what is saved, and an achieved one\nactive again when it is.",
+        "operationId": "update_goal",
+        "parameters": [
+          {
+            "description": "The goal's id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GoalUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuccessEnvelope_Goal"
+                }
+              }
+            },
+            "description": "The goal as it is now"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The access token is missing, not valid or expired"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The user's role or plan does not allow this"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`GOAL_NOT_FOUND`: the person has no goal of that id"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`GOAL_CLOSED`: the goal is closed, for good; `GOAL_LIMIT_REACHED`: it would be active again, past the 50 a person may have"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`VALIDATION_FAILED`: a field is missing or breaks its rule; `GOAL_DATE_NOT_VALID`: `dueOn` changes and is not after today in the person's time zone"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`GOALS_UNAVAILABLE`: try again later"
+          }
+        },
+        "summary": "Changes a goal's name, its target and its date.",
+        "tags": [
+          "goals"
+        ],
+        "x-error-codes": [
+          "GOALS_UNAVAILABLE",
+          "GOAL_CLOSED",
+          "GOAL_DATE_NOT_VALID",
+          "GOAL_LIMIT_REACHED",
+          "GOAL_NOT_FOUND",
+          "PERMISSION_DENIED",
+          "TOKEN_EXPIRED",
+          "UNAUTHENTICATED",
+          "VALIDATION_FAILED"
+        ],
+        "x-permission": "goals:write",
+        "x-plan-feature": "none"
+      }
+    },
+    "/api/v1/goals/{id}/achieve": {
+      "post": {
+        "description": "One that is achieved already stays as it is, and answers the same.",
+        "operationId": "achieve_goal",
+        "parameters": [
+          {
+            "description": "The goal's id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuccessEnvelope_Goal"
+                }
+              }
+            },
+            "description": "The goal, achieved"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The access token is missing, not valid or expired"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The user's role or plan does not allow this"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`GOAL_NOT_FOUND`: the person has no goal of that id"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`GOAL_CLOSED`: the goal is closed, for good"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`GOALS_UNAVAILABLE`: try again later"
+          }
+        },
+        "summary": "Marks a goal as achieved, short of its target or not.",
+        "tags": [
+          "goals"
+        ],
+        "x-error-codes": [
+          "GOALS_UNAVAILABLE",
+          "GOAL_CLOSED",
+          "GOAL_NOT_FOUND",
+          "PERMISSION_DENIED",
+          "TOKEN_EXPIRED",
+          "UNAUTHENTICATED"
+        ],
+        "x-permission": "goals:write",
+        "x-plan-feature": "none"
+      }
+    },
+    "/api/v1/goals/{id}/close": {
+      "post": {
+        "description": "No account and no investment changes. One that is closed already answers the same.",
+        "operationId": "close_goal",
+        "parameters": [
+          {
+            "description": "The goal's id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuccessEnvelope_NoData"
+                }
+              }
+            },
+            "description": "The goal is closed"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The access token is missing, not valid or expired"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The user's role or plan does not allow this"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`GOAL_NOT_FOUND`: the person has no goal of that id"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`GOALS_UNAVAILABLE`: try again later"
+          }
+        },
+        "summary": "Closes a goal for good: its money is no longer set aside.",
+        "tags": [
+          "goals"
+        ],
+        "x-error-codes": [
+          "GOALS_UNAVAILABLE",
+          "GOAL_NOT_FOUND",
+          "PERMISSION_DENIED",
+          "TOKEN_EXPIRED",
+          "UNAUTHENTICATED"
+        ],
+        "x-permission": "goals:write",
+        "x-plan-feature": "none"
+      }
+    },
+    "/api/v1/goals/{id}/contributions": {
+      "get": {
+        "description": "A page holds 50. Those of one instant come in the order of their ids, the highest first.",
+        "operationId": "list_contributions",
+        "parameters": [
+          {
+            "description": "The goal's id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The `nextCursor` of the page before, as it was given; the newest when left out",
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuccessEnvelope_Contributions"
+                }
+              }
+            },
+            "description": "The page"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The access token is missing, not valid or expired"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The user's role or plan does not allow this"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`GOAL_NOT_FOUND`: the person has no goal of that id"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`VALIDATION_FAILED`: `cursor` is not the `nextCursor` of a page"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`GOALS_UNAVAILABLE`: try again later"
+          }
+        },
+        "summary": "A page of what the person set aside for a goal and took back, newest first.",
+        "tags": [
+          "goals"
+        ],
+        "x-error-codes": [
+          "GOALS_UNAVAILABLE",
+          "GOAL_NOT_FOUND",
+          "PERMISSION_DENIED",
+          "TOKEN_EXPIRED",
+          "UNAUTHENTICATED",
+          "VALIDATION_FAILED"
+        ],
+        "x-permission": "goals:read",
+        "x-plan-feature": "none"
+      },
+      "post": {
+        "description": "It moves no money: it says that part of what an account or an investment holds is for the goal, so\nno balance, no month and no budget changes. The one that reaches the target makes the goal achieved.\nOne sent again under its `id` is recorded once: when no answer came, or a 503 did, send the same\nbody again.",
+        "operationId": "record_contribution",
+        "parameters": [
+          {
+            "description": "The goal's id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewContribution"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuccessEnvelope_Goal"
+                }
+              }
+            },
+            "description": "An earlier try had recorded it: the goal as it is now, and nothing changed"
+          },
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuccessEnvelope_Goal"
+                }
+              }
+            },
+            "description": "The contribution recorded: the goal with it"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The access token is missing, not valid or expired"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The user's role or plan does not allow this"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`GOAL_NOT_FOUND`: the person has no goal of that id; `GOAL_PLACE_NOT_FOUND`: the person has no account and no investment of that id, or it is archived and would receive money"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`GOAL_CLOSED`: the goal is closed, for good; `GOAL_ACHIEVED`: an achieved goal takes no `add`; `GOAL_MONEY_NOT_THERE`: the goal has less in the place than it takes; `GOAL_MONEY_OUT_OF_RANGE`: the goal would have more than an amount can say; `CONTRIBUTION_LIMIT_REACHED`: the person keeps 10,000 contributions, or deleted 100,000 records, of any kind, in the last 91 days; `RECORD_ID_TAKEN`: the `id` is of another record; `RECORD_DELETED`: the person deleted the contribution of that `id`"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`VALIDATION_FAILED`: a field is missing or breaks its rule, or a new `id` was made over 90 days ago or over a day ahead; `GOAL_PLACE_NOT_ALLOWED`: the place is a credit card; `CONVERTED_AMOUNT_NOT_VALID`: the place is in another currency than the goal and `placeAmount` is missing, or in the same and it was sent; `CONTRIBUTION_DATE_NOT_VALID`: the date is in the future or before 1900"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`GOALS_UNAVAILABLE`: try again later"
+          }
+        },
+        "summary": "Sets money aside for a goal, or takes it back.",
+        "tags": [
+          "goals"
+        ],
+        "x-error-codes": [
+          "CONTRIBUTION_DATE_NOT_VALID",
+          "CONTRIBUTION_LIMIT_REACHED",
+          "CONVERTED_AMOUNT_NOT_VALID",
+          "GOALS_UNAVAILABLE",
+          "GOAL_ACHIEVED",
+          "GOAL_CLOSED",
+          "GOAL_MONEY_NOT_THERE",
+          "GOAL_MONEY_OUT_OF_RANGE",
+          "GOAL_NOT_FOUND",
+          "GOAL_PLACE_NOT_ALLOWED",
+          "GOAL_PLACE_NOT_FOUND",
+          "PERMISSION_DENIED",
+          "RECORD_DELETED",
+          "RECORD_ID_TAKEN",
+          "TOKEN_EXPIRED",
+          "UNAUTHENTICATED",
+          "VALIDATION_FAILED"
+        ],
+        "x-permission": "goals:write",
+        "x-plan-feature": "none"
+      }
+    },
+    "/api/v1/goals/{id}/contributions/{contributionId}": {
+      "delete": {
+        "description": "An achieved goal that is left under its target is active again, unless the person marked it by\nhand or the contribution was of a move.",
+        "operationId": "delete_contribution",
+        "parameters": [
+          {
+            "description": "The goal's id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The contribution's id",
+            "in": "path",
+            "name": "contributionId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuccessEnvelope_Goal"
+                }
+              }
+            },
+            "description": "The goal without it"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The access token is missing, not valid or expired"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The user's role or plan does not allow this"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`GOAL_NOT_FOUND`: the person has no goal of that id; `CONTRIBUTION_NOT_FOUND`: the goal has no contribution of that id"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`GOAL_CLOSED`: the goal is closed, for good; `GOAL_MONEY_NOT_THERE`: the goal would be left with less than nothing in the place; `GOAL_MONEY_OUT_OF_RANGE`: the goal would have more than an amount can say; `GOAL_LIMIT_REACHED`: the goal would be active again, past the 50 a person may have"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`GOALS_UNAVAILABLE`: try again later"
+          }
+        },
+        "summary": "Deletes a contribution, as if it had never been; one that is half of a move takes the other half too.",
+        "tags": [
+          "goals"
+        ],
+        "x-error-codes": [
+          "CONTRIBUTION_NOT_FOUND",
+          "GOALS_UNAVAILABLE",
+          "GOAL_CLOSED",
+          "GOAL_LIMIT_REACHED",
+          "GOAL_MONEY_NOT_THERE",
+          "GOAL_MONEY_OUT_OF_RANGE",
+          "GOAL_NOT_FOUND",
+          "PERMISSION_DENIED",
+          "TOKEN_EXPIRED",
+          "UNAUTHENTICATED"
+        ],
+        "x-permission": "goals:write",
+        "x-plan-feature": "none"
+      }
+    },
+    "/api/v1/goals/{id}/moves": {
+      "post": {
+        "description": "What is saved stays the same, and so does the state, so an achieved goal takes one too. No account\nand no investment changes. One sent again under its two ids is recorded once, as a contribution is.",
+        "operationId": "move_money",
+        "parameters": [
+          {
+            "description": "The goal's id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewMove"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuccessEnvelope_Goal"
+                }
+              }
+            },
+            "description": "An earlier try had recorded it: the goal as it is now, and nothing changed"
+          },
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuccessEnvelope_Goal"
+                }
+              }
+            },
+            "description": "The move recorded: the goal with it"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The access token is missing, not valid or expired"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The user's role or plan does not allow this"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`GOAL_NOT_FOUND`: the person has no goal of that id; `GOAL_PLACE_NOT_FOUND`: the person has no account and no investment of that id, or it is archived and would receive money"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`GOAL_CLOSED`: the goal is closed, for good; `GOAL_MONEY_NOT_THERE`: the goal has less in the place than it takes; `GOAL_MONEY_OUT_OF_RANGE`: the goal would have more than an amount can say; `CONTRIBUTION_LIMIT_REACHED`: the person keeps 10,000 contributions, or deleted 100,000 records, of any kind, in the last 91 days, and a move is two; `RECORD_ID_TAKEN`: the `takeBackId` or the `addId` is of another record; `RECORD_DELETED`: the person deleted the contribution of that `takeBackId` or the `addId`"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`VALIDATION_FAILED`: a field is missing or breaks its rule, both places or both ids are one, or a new id was made over 90 days ago or over a day ahead; `GOAL_PLACE_NOT_ALLOWED`: a place is a credit card; `CONVERTED_AMOUNT_NOT_VALID`: a place is in another currency than the goal and its amount is missing, or in the same and it was sent; `CONTRIBUTION_DATE_NOT_VALID`: the date is in the future or before 1900"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`GOALS_UNAVAILABLE`: try again later"
+          }
+        },
+        "summary": "Moves a goal's money from one place to another: a `take_back` and an `add`, recorded together.",
+        "tags": [
+          "goals"
+        ],
+        "x-error-codes": [
+          "CONTRIBUTION_DATE_NOT_VALID",
+          "CONTRIBUTION_LIMIT_REACHED",
+          "CONVERTED_AMOUNT_NOT_VALID",
+          "GOALS_UNAVAILABLE",
+          "GOAL_CLOSED",
+          "GOAL_MONEY_NOT_THERE",
+          "GOAL_MONEY_OUT_OF_RANGE",
+          "GOAL_NOT_FOUND",
+          "GOAL_PLACE_NOT_ALLOWED",
+          "GOAL_PLACE_NOT_FOUND",
+          "PERMISSION_DENIED",
+          "RECORD_DELETED",
+          "RECORD_ID_TAKEN",
+          "TOKEN_EXPIRED",
+          "UNAUTHENTICATED",
+          "VALIDATION_FAILED"
+        ],
+        "x-permission": "goals:write",
         "x-plan-feature": "none"
       }
     },
