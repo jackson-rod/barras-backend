@@ -39,3 +39,4 @@ A person saves toward a goal, sees how far they are and where that money is, and
 
 - The spec names a port for the rates and one each for the zone and the display currency. R6 and R7 give them other shapes, so that one conversion serves both modules and settings is read once.
 - The 10,000 contributions may be passed by a few sent at once (R9).
+- Of a move's two ids, one that belongs to a deleted record answers `RECORD_DELETED`, as it does alone. Any other mix is `RECORD_ID_TAKEN`.

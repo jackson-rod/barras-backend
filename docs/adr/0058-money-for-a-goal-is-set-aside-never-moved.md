@@ -1,6 +1,6 @@
 # ADR-0058: Money for a goal is set aside, never moved
 
-Status: Proposed
+Status: Accepted
 Date: 2026-12-25
 
 ## Context
