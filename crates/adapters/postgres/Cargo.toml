@@ -7,6 +7,8 @@ publish.workspace = true
 
 [dependencies]
 async-trait.workspace = true
+# The billing module's persistence ports, which its repositories implement.
+barras-billing.workspace = true
 # The budgets module's persistence port, which its repository implements.
 barras-budgets.workspace = true
 # The capital module's persistence port, which its repository implements.
@@ -53,6 +55,8 @@ name = "int_claims"
 required-features = ["testing"]
 
 [dev-dependencies]
+# Billing's sample of a subscription, and its fakes of what the repositories do not implement.
+barras-billing = { workspace = true, features = ["testing"] }
 # Home's prices and rates, to run its use case over the repositories of a person's capital.
 barras-capital = { workspace = true, features = ["testing"] }
 # The fake of the store of goals, which the repository must answer as.

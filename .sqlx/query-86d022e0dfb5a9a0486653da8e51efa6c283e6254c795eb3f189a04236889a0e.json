@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO barras.billing_customers (user_id, customer_id, created_at)\n             VALUES ($1, $2, $3)\n             ON CONFLICT (user_id) DO NOTHING",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "86d022e0dfb5a9a0486653da8e51efa6c283e6254c795eb3f189a04236889a0e"
+}

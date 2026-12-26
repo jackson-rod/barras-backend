@@ -33,6 +33,7 @@
 //! prints the password, and every failure it reports before a connection is made is a sentence
 //! of a fixed set ([`DatabaseUnavailable`]), never sqlx's text.
 
+mod billing;
 mod budgets;
 mod capital;
 mod claims;
@@ -52,6 +53,7 @@ mod seed;
 mod settings;
 mod unavailable;
 
+pub use billing::{NoticeRepository, RemovalRepository, SubscriptionRepository};
 pub use budgets::BudgetRepository;
 pub use capital::{
     CapitalAccountRepository, CapitalCashFlowRepository, CapitalCategoryRepository,

@@ -60,7 +60,8 @@ pub enum Kept {
     Later(Reading),
     /// `reading::decide` refused the answer: the reading fails.
     Refused,
-    /// The person was deleted meanwhile.
+    /// The person was deleted meanwhile, or a purge holds them and the store of a job passes over
+    /// them: they are still due, if they stay.
     Gone,
 }
 

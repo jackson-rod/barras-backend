@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE barras.billing_customers SET read_at = $2, next_read_at = $3 WHERE user_id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Timestamptz",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "dc486a733d80e7bf8da5c0aee7768920faa2437a8b81f2f654114e0b27a0ebc7"
+}

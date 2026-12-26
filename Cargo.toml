@@ -61,6 +61,7 @@ barras-adapter-providers = { path = "crates/adapters/providers" }
 barras-adapter-realtime = { path = "crates/adapters/realtime" }
 barras-adapter-redis = { path = "crates/adapters/redis" }
 barras-bootstrap = { path = "crates/bootstrap" }
+barras-billing = { path = "crates/modules/billing" }
 barras-budgets = { path = "crates/modules/budgets" }
 barras-capital = { path = "crates/modules/capital" }
 barras-goals = { path = "crates/modules/goals" }

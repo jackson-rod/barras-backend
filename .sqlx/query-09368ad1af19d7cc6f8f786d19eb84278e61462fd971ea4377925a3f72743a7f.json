@@ -1,0 +1,124 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT c.read_at AS \"read_at!\", s.subscription_id AS \"subscription_id?\",\n                  s.gives_access AS \"gives_access?\", s.ends_at, s.renews AS \"renews?\",\n                  s.state AS \"state?\", s.store AS \"store?\", s.environment AS \"environment?\",\n                  s.management_link\n           FROM barras.billing_customers c\n           LEFT JOIN barras.subscriptions s ON s.user_id = c.user_id\n           WHERE c.user_id = $1 AND c.read_at IS NOT NULL\n           ORDER BY s.subscription_id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "read_at!",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "billing_customers",
+            "name": "read_at"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "subscription_id?",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "subscriptions",
+            "name": "subscription_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "gives_access?",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "subscriptions",
+            "name": "gives_access"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "ends_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "subscriptions",
+            "name": "ends_at"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "renews?",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "subscriptions",
+            "name": "renews"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "state?",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "subscriptions",
+            "name": "state"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "store?",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "subscriptions",
+            "name": "store"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "environment?",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "subscriptions",
+            "name": "environment"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "management_link",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "subscriptions",
+            "name": "management_link"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      true,
+      false,
+      false,
+      true,
+      false,
+      false,
+      false,
+      false,
+      true
+    ]
+  },
+  "hash": "09368ad1af19d7cc6f8f786d19eb84278e61462fd971ea4377925a3f72743a7f"
+}
