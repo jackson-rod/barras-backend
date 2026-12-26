@@ -12,6 +12,8 @@ axum = { workspace = true, features = ["http1", "matched-path", "tokio"] }
 barras-budgets.workspace = true
 # The routes of accounts and of investments call its use cases (BAR-23 plan S8, BAR-24 plan S11).
 barras-capital.workspace = true
+# The routes of goals call its use cases (BAR-50 spec §3.9).
+barras-goals.workspace = true
 barras-identity.workspace = true
 # The routes of the official figures and of the bank rates call its use cases (BAR-39 plan, task 5).
 barras-indicators.workspace = true
@@ -63,6 +65,8 @@ testing = ["dep:hyper-util"]
 barras-budgets = { workspace = true, features = ["testing"] }
 # The fakes of capital's ports, which the tests of its routes run the use cases on.
 barras-capital = { workspace = true, features = ["testing"] }
+# The fakes of goals' ports, which the tests of its routes run the use cases on.
+barras-goals = { workspace = true, features = ["testing"] }
 # The fakes of identity's ports, which the tests of its routes run the use cases on.
 barras-identity = { workspace = true, features = ["testing"] }
 # `FixedTokens` and `FixedClock`, which the tests of the signed-in routes verify tokens with.

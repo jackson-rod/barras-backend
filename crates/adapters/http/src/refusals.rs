@@ -3,10 +3,13 @@
 //! `VALIDATION_FAILED`, with the same messages whichever module reads it. A reader that builds a
 //! module's own type, as settings' `picks`, stays in that module.
 
+use barras_kernel::claim::ClaimId;
 use barras_kernel::currencies;
 use barras_kernel::fixed_code::{self, FixedCode};
 use barras_kernel::{Currency, Money};
 use rust_decimal::Decimal;
+use time::format_description::well_known::{Iso8601, Rfc3339};
+use time::{Date, OffsetDateTime};
 
 use crate::error::{ApiError, FieldErrors};
 use crate::extract::{IS_NOT_ACCEPTED, IS_NOT_VALID, IS_REQUIRED};
@@ -106,6 +109,37 @@ impl Refusals {
     }
 }
 
+/// A field that must be there, read by `read`.
+pub(crate) fn required<T>(
+    refusals: &mut Refusals,
+    key: &str,
+    sent: Option<&str>,
+    read: impl FnOnce(&mut Refusals, &str, &str) -> Option<T>,
+) -> Option<T> {
+    let text = refusals.require(key, sent)?;
+    read(refusals, key, text)
+}
+
+/// The id the app gives a record it makes, a UUID version 7 in the canonical form (ADR-0056). How
+/// old it may be is the module's rule, which spares one claimed already.
+pub(crate) fn record_id(refusals: &mut Refusals, key: &str, text: &str) -> Option<ClaimId> {
+    let id = ClaimId::parse(text).ok();
+    let id = id.filter(|id| id.made_at().is_some());
+    refusals.read(key, id.ok_or(()), IS_NOT_VALID)
+}
+
+/// An instant in RFC 3339, with its offset.
+pub(crate) fn instant(refusals: &mut Refusals, key: &str, text: &str) -> Option<OffsetDateTime> {
+    refusals.read(key, OffsetDateTime::parse(text, &Rfc3339), IS_NOT_VALID)
+}
+
+/// A day of the calendar, as `2026-12-25` and in no other form of ISO 8601.
+pub(crate) fn date(refusals: &mut Refusals, key: &str, text: &str) -> Option<Date> {
+    let date = Date::parse(text, &Iso8601::DATE).ok();
+    let date = date.filter(|date| date.to_string() == text);
+    refusals.read(key, date.ok_or(()), IS_NOT_VALID)
+}
+
 /// Each key refused, with its messages, in the order of the keys: what a module's tests of its
 /// own readers assert, without the field leaving this file.
 #[cfg(test)]
@@ -134,6 +168,24 @@ mod tests {
         refusals.refuse("net", IS_NOT_VALID);
 
         assert!(refusals.finish(Some(())).is_err());
+    }
+
+    #[test]
+    fn a_date_is_read_in_the_form_it_is_written_in_and_in_no_other() {
+        let mut refusals = Refusals::default();
+        let read = date(&mut refusals, "good", "2028-02-29").unwrap();
+        assert_eq!(read.to_string(), "2028-02-29");
+        for text in [
+            "2027-02-29",
+            "20280229",
+            "2028-060",
+            "2028-W09-2",
+            "+002028-02-29",
+            "",
+        ] {
+            assert_eq!(date(&mut refusals, "bad", text), None, "{text}");
+        }
+        assert_eq!(keys(&refusals).len(), 1);
     }
 
     /// A catalog with a retired code, which no catalog of Barras has yet.

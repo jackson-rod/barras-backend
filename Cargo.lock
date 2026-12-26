@@ -378,6 +378,7 @@ dependencies = [
  "axum",
  "barras-budgets",
  "barras-capital",
+ "barras-goals",
  "barras-identity",
  "barras-indicators",
  "barras-kernel",
@@ -432,6 +433,7 @@ dependencies = [
  "async-trait",
  "barras-budgets",
  "barras-capital",
+ "barras-goals",
  "barras-identity",
  "barras-indicators",
  "barras-kernel",
@@ -541,6 +543,7 @@ dependencies = [
  "barras-bootstrap",
  "barras-budgets",
  "barras-capital",
+ "barras-goals",
  "barras-identity",
  "barras-indicators",
  "barras-kernel",
@@ -587,6 +590,19 @@ dependencies = [
 
 [[package]]
 name = "barras-capital"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "barras-kernel",
+ "rust_decimal",
+ "thiserror 2.0.21",
+ "time",
+ "tokio",
+ "workspace-hack",
+]
+
+[[package]]
+name = "barras-goals"
 version = "0.1.0"
 dependencies = [
  "async-trait",

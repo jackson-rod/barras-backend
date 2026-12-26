@@ -1,15 +1,16 @@
-//! When a movement or a transaction may have occurred, and the instant it is recorded at (BAR-24 plan
-//! R2; BAR-43 spec §3.2).
+//! When something a person records may have occurred, a movement, a transaction or a contribution, and
+//! the instant it is recorded at (BAR-24 plan R2; BAR-43 spec §3.2; BAR-50 spec §3.3).
 
-use barras_kernel::bogota_date;
 use thiserror::Error;
 use time::{Duration, OffsetDateTime, UtcOffset};
 
+use crate::bogota_date;
+
 /// How far after the server's clock a date may be: a phone's clock runs ahead of it, and a
-/// movement dated "now" would be refused for that alone.
+/// record dated "now" would be refused for that alone.
 const FORGIVEN: Duration = Duration::minutes(5);
 
-/// The first year a movement may be dated in, on the Bogotá calendar.
+/// The first year a record may be dated in, on the Bogotá calendar.
 const FIRST_YEAR: i32 = 1900;
 
 /// The date is in the future, past what is forgiven, or before 1900. What was dated says which code
@@ -20,7 +21,7 @@ pub struct DateNotValid;
 
 /// The instant to record for what the person dates `occurred_at`, when the clock says
 /// `now`: the one sent, or the clock's when the one sent is after it by `FORGIVEN` at most, so
-/// that no movement is ever in the future. Both are cut to the microsecond first, and the instant
+/// that no record is ever in the future. Both are cut to the microsecond first, and the instant
 /// is given in UTC, whatever the offset sent: it is what Postgres keeps and gives back, so the
 /// answer to a record is what the list answers later.
 pub fn recorded_at(
@@ -40,14 +41,14 @@ pub fn recorded_at(
 
 /// Whether the tables can hold `at`: from 1900 in Bogotá to the end of 9999 in UTC. Unlike
 /// `recorded_at`, it lets a date in the future through, which the person corrects.
-pub(crate) fn is_storable(at: OffsetDateTime) -> bool {
+pub fn is_storable(at: OffsetDateTime) -> bool {
     /// 10000-01-01 00:00:00 UTC, which the calendar of `time` cannot write.
     const END: i64 = 253_402_300_800;
     at.unix_timestamp() < END && is_in_range(at)
 }
 
 /// Whether `at` falls on 1 January 1900 in Bogotá or later.
-pub(crate) fn is_in_range(at: OffsetDateTime) -> bool {
+pub fn is_in_range(at: OffsetDateTime) -> bool {
     bogota_date(at).year() >= FIRST_YEAR
 }
 
@@ -142,5 +143,17 @@ mod tests {
         for end in [Date::MIN, Date::MAX] {
             assert_refused(end.with_time(Time::MIDNIGHT).assume_utc());
         }
+    }
+
+    #[test]
+    fn the_tables_hold_from_1900_in_bogota_to_the_end_of_9999_in_utc() {
+        assert!(is_storable(time::macros::datetime!(1900-01-01 00:00 -5)));
+        assert!(!is_storable(
+            time::macros::datetime!(1899-12-31 23:59:59 -5)
+        ));
+        assert!(is_storable(
+            time::macros::datetime!(9999-12-31 22:59:59.999999 -1)
+        ));
+        assert!(!is_storable(time::macros::datetime!(9999-12-31 23:00 -1)));
     }
 }

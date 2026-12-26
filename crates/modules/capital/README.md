@@ -143,7 +143,7 @@ once and hands the time to the store.
   `CATEGORY_NOT_FOUND`. The kind never changes. An archived one stays with its transactions, takes
   no new one and frees its name.
 - `RecordTransaction`: an income or an expense under the app's id, at the instant that
-  `movement_date::recorded_at` gives, as a movement's; a date it refuses answers
+  the kernel's `record_date::recorded_at` gives, as a movement's; a date it refuses answers
   `TRANSACTION_DATE_NOT_VALID`, and the 100,001st transaction of the person
   `TRANSACTION_LIMIT_REACHED`. It answers the transaction and its account after it.
 - `EditTransaction`: every part of a transaction, its kind and its account included, and answers the
@@ -170,6 +170,13 @@ once and hands the time to the store.
   its limits against through a bridge. An income is left out before the rates are asked for, so that
   one on a day without a rate takes no currency from the expenses. It reads the zone and the clock once, and asks for the rates of both once (BAR-45
   plan R2, R3).
+- `GetPlaces`: some of the person's accounts and investments, active or archived, each a `Place` with
+  its kind, its currency and what it holds, an investment valued as `ListInvestments` values it. Goals
+  reads through a bridge what holds a person's money. One query for the accounts, one for the
+  investments and one for the prices, and none that has nothing to ask (BAR-51 plan R5).
+- `GetPlaceCurrencies`: the currency of each, with no price asked for.
+- `ConvertSums`: sums of several currencies in one, at the rates in force today in Bogotá, with whom
+  the rates used are owed to: the one conversion, for another module (ADR-0043; BAR-51 plan R6).
 - `ListInvestments`: the person's active investments, oldest first, then by id; at most 50, so with
   no cursor. Each is a `ValuedInvestment`: at its market price when the instrument it follows has a
   quote in force, and at its stored value otherwise (ADR-0049). It reads the investments, then the
@@ -189,7 +196,7 @@ once and hands the time to the store.
 - `ArchiveInvestment`: archives an investment whose quantity is 0; any other answers
   `INVESTMENT_NOT_EMPTY`, even when its value is 0.
 - `RecordMovement`: a movement under the app's id, at the instant that
-  `movement_date::recorded_at` gives from the clock's reading, the one that is also the investment's
+  the kernel's `record_date::recorded_at` gives from the clock's reading, the one that is also the investment's
   last change; a date it refuses refuses a first try. It answers `Recorded`, the stored movement and
   the investment after it. The 5,001st movement answers `MOVEMENT_LIMIT_REACHED`; one that the
   replay refuses, the code of `holding::replay`.
@@ -231,10 +238,10 @@ are out of reach with it.
 ## Ports
 
 - A step that makes a record claims its id first, in `barras.record_claims`, right after it holds the
-  person: `claim::decide` says whether one claimed already is a repeat, which only reads, or is
+  person: the kernel's `claim::decide` says whether one claimed already is a repeat, which only reads, or is
   refused. A step refused leaves no claim. A deletion marks the claim at the same point, so that both
   lock in one order (BAR-116 plan R2, R7).
-- `AccountStore`: `list`, in one query; `create`, `update` and `archive`, each one step that the
+- `AccountStore`: `list`, in one query; `among`, those of some ids, the archived ones included; `create`, `update` and `archive`, each one step that the
   Postgres adapter runs in one transaction and that decides inside it with a function of the
   domain (ADR-0039): `create` counts the person's accounts under a lock of the person's and
   decides with `limits::may_add`; `update` reads the active account and applies the change with
@@ -263,7 +270,7 @@ are out of reach with it.
   knows.
 - `PersonZone`: `of`, the time zone a person's months are counted in. Settings keeps it, so the
   composition root bridges the two, `apps/api/src/person_zone.rs` on settings' `GetSettings`.
-- `InvestmentStore`: `list`, in one query; `create`, `update` and `archive`, as `AccountStore`'s;
+- `InvestmentStore`: `list` and `among`, each in one query; `create`, `update` and `archive`, as `AccountStore`'s;
   `record` and `delete`, each in one transaction that holds the person, then locks the investment's row before it reads its
   movements and holds it until it commits, so that two movements of one investment never judge the
   same past. `record` decides in this order: the active investment of the person, then
@@ -328,10 +335,10 @@ instruments a test lists and delists; the `Outage` of each; and
   `Money`: at most 2 decimal places and 18 integer digits, so it fits `numeric(20,2)`, kept at two
   places. Its currency is the account's, which never changes. Below 0 it is
   what the account owes. Its `Debug` shows `******`, as settings' income does.
-- `claim::decide`: a repeat, `RECORD_DELETED` or `RECORD_ID_TAKEN`, from the person's claim of the id,
+- `claim::decide`, the kernel's, whose `ClaimError` becomes the module's here: a repeat, `RECORD_DELETED` or `RECORD_ID_TAKEN`, from the person's claim of the id,
   if any, and what was sent. `ClaimId` is any record's id, a UUID v7: `may_be_new` refuses one made
   over 90 days ago or over a day ahead, by the time it carries.
-- `Content`: what was sent, written from its parsed values as one text, of which the store keeps the
+- `Content`, the kernel's, which `domain::content` writes for each kind of capital's: what was sent, written from its parsed values as one text, of which the store keeps the
   digest alone. A test pins the text of each kind: another text would refuse the honest repeats of
   what an earlier release recorded. Its `Debug` is hidden (BAR-116 plan R4).
 - `Transaction`: its id, `TransactionId`, its currency, its account's, and its `TransactionDetails`:
@@ -395,11 +402,11 @@ instruments a test lists and delists; the `Outage` of each; and
   the price in force of the instrument it follows, through `holding::value`, with the time of the
   quote. Nothing is stored. A price past the bounds of a `UnitPrice`, or a product at 10^18, falls
   back to `Entered` and fails nothing (ADR-0049; BAR-36 plan R6).
-- `movement_date::recorded_at`: the instant a movement is recorded at, in UTC and cut to the
+- The kernel's `record_date::recorded_at`: the instant a movement is recorded at, in UTC and cut to the
   microsecond: the one sent, or the clock's when the one sent is after it by 5 minutes at most. One
   later than that, or before 1900 in Bogotá, answers `MOVEMENT_DATE_NOT_VALID` (BAR-24 plan R2). A
   transaction's date follows the same rule, with `TRANSACTION_DATE_NOT_VALID`.
-- `RecordKey`: an instant and an id, the order of the replay and of the lists, `MovementKey` for a
+- The kernel's `RecordKey`: an instant and an id, the order of the replay and of the lists, `MovementKey` for a
   movement, `TransactionKey` for a transaction and `TransferKey` for a transfer. `encode` writes it into the kernel's `Cursor` as
   `<Unix microseconds>_<id>`, and `decode` refuses any other text, an instant before 1900 included
   (BAR-24 plan S8). `record_key::page_of` makes a page of the records read for it, with the cursor of
@@ -415,7 +422,7 @@ instruments a test lists and delists; the `Outage` of each; and
   and `may_add_category`, with `CATEGORY_LIMIT_REACHED`. For the transactions, `TRANSACTION_LIMIT`,
   100,000 a person, and `may_record_transaction`, with `TRANSACTION_LIMIT_REACHED`; for the transfers,
   the same with `TRANSFER_LIMIT`, `may_record_transfer` and `TRANSFER_LIMIT_REACHED`. The three that
-  record also refuse, each with its code, a person with `DELETED_LIMIT`, 100,000, records of any kind
+  record also refuse, each with its code, a person with the kernel's `DELETED_LIMIT`, 100,000, records of any kind
   deleted in the last 91 days, counted apart from the live ones (BAR-116 plan).
 - `Figure`, the kernel's, shared with budgets: money that was computed, a sum, a conversion or a difference: at two places, at most 26
   digits before its point, below 0 when it is a change or when more is owed than held. Its `Debug` is hidden. One past that is

@@ -89,8 +89,16 @@ impl SettingsPorts {
         }
     }
 
+    /// The use case of a person's settings, on which goals' `Person` is bridged.
+    pub(crate) fn get_settings(&self) -> GetSettings {
+        GetSettings {
+            settings: Arc::clone(&self.settings),
+        }
+    }
+
     /// The use cases of the onboarding and settings routes, on these ports.
     pub(crate) fn use_cases(self) -> SettingsUseCases {
+        let get_settings = self.get_settings();
         SettingsUseCases {
             get_onboarding: self.get_onboarding(),
             save_name: SaveName {
@@ -106,9 +114,7 @@ impl SettingsPorts {
                 onboarding: self.onboarding,
                 clock: Arc::clone(&self.clock),
             },
-            get_settings: GetSettings {
-                settings: Arc::clone(&self.settings),
-            },
+            get_settings,
             set_display_currency: SetDisplayCurrency {
                 settings: Arc::clone(&self.settings),
                 clock: Arc::clone(&self.clock),

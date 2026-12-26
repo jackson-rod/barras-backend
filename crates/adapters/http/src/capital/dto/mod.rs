@@ -35,11 +35,8 @@ mod transfer_page;
 
 use barras_capital::domain::amount::Amount;
 use barras_capital::domain::balance::Balance;
-use barras_capital::domain::claim::ClaimId;
 use barras_capital::domain::name::Name;
 use barras_kernel::{Institution, InstrumentId, Money};
-use time::OffsetDateTime;
-use time::format_description::well_known::Rfc3339;
 
 pub(super) use account::{Account, Accounts};
 pub(super) use account_update::AccountUpdate;
@@ -67,7 +64,7 @@ pub(super) use transfer::{TransferDeleted, TransferRecorded, Transfers};
 pub(super) use transfer_page::TransferPage;
 
 use crate::extract::IS_NOT_VALID;
-use crate::refusals::Refusals;
+use crate::refusals::{Refusals, instant, record_id, required};
 
 /// The name a person wrote, by its rule.
 fn name(refusals: &mut Refusals, name: &str) -> Option<Name> {
@@ -97,30 +94,6 @@ fn balance(refusals: &mut Refusals, amount: &str) -> Option<Balance> {
         .ok()
         .and_then(|amount| Balance::new(amount).ok());
     refusals.read("balance", balance.ok_or(()), IS_NOT_VALID)
-}
-
-/// A field that must be there, read by `read`.
-fn required<T>(
-    refusals: &mut Refusals,
-    key: &str,
-    sent: Option<&str>,
-    read: impl FnOnce(&mut Refusals, &str, &str) -> Option<T>,
-) -> Option<T> {
-    let text = refusals.require(key, sent)?;
-    read(refusals, key, text)
-}
-
-/// The id the app gives a record it makes, a UUID version 7 in the canonical form (ADR-0056). How
-/// old it may be is the module's rule, which spares one claimed already.
-fn record_id(refusals: &mut Refusals, key: &str, text: &str) -> Option<ClaimId> {
-    let id = ClaimId::parse(text).ok();
-    let id = id.filter(|id| id.made_at().is_some());
-    refusals.read(key, id.ok_or(()), IS_NOT_VALID)
-}
-
-/// An instant in RFC 3339, with its offset.
-fn instant(refusals: &mut Refusals, key: &str, text: &str) -> Option<OffsetDateTime> {
-    refusals.read(key, OffsetDateTime::parse(text, &Rfc3339), IS_NOT_VALID)
 }
 
 /// Money above zero, by the rule of `Amount`.

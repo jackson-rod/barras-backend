@@ -20,12 +20,12 @@ use barras_adapter_postgres::{
 };
 use barras_adapter_redis::{InvalidScope, Valkey, ValkeyReadingLimits};
 use barras_capital::application::{
-    ArchiveAccount, ArchiveCategory, ArchiveInvestment, ConfirmDraft, CreateAccount,
+    ArchiveAccount, ArchiveCategory, ArchiveInvestment, ConfirmDraft, ConvertSums, CreateAccount,
     CreateCategory, CreateInvestment, DeleteMovement, DeleteTransaction, DeleteTransfer,
-    DiscardDraft, EditTransaction, GetDashboard, GetDraft, GetMonth, GetSpending, KeepReading,
-    ListAccounts, ListCategories, ListDrafts, ListInvestments, ListMovements, ListTransactions,
-    ListTransfers, ReadReceipt, RecordMovement, RecordTransaction, RecordTransfer, RenameCategory,
-    UpdateAccount, UpdateInvestment,
+    DiscardDraft, EditTransaction, GetDashboard, GetDraft, GetMonth, GetPlaceCurrencies, GetPlaces,
+    GetSpending, KeepReading, ListAccounts, ListCategories, ListDrafts, ListInvestments,
+    ListMovements, ListTransactions, ListTransfers, ReadReceipt, RecordMovement, RecordTransaction,
+    RecordTransfer, RenameCategory, UpdateAccount, UpdateInvestment,
 };
 use barras_capital::domain::account::{Account, AccountChange, AccountId, NewAccount};
 use barras_capital::domain::cash_flow::{CategorySum, DaysInZone};
@@ -45,6 +45,7 @@ use barras_capital::domain::movement_account::NamedAccount;
 use barras_capital::domain::movement_key::MovementKey;
 use barras_capital::domain::name::Name;
 use barras_capital::domain::periods::Periods;
+use barras_capital::domain::place::Kept;
 use barras_capital::domain::transaction::{
     Transaction, TransactionDetails, TransactionFilter, TransactionId, TransactionKey,
 };
@@ -166,6 +167,32 @@ impl CapitalPorts {
     pub(crate) fn list_categories(&self) -> ListCategories {
         ListCategories {
             categories: Arc::clone(&self.categories),
+        }
+    }
+
+    /// The use case of what a person's accounts and investments hold, on which goals' `Places` is
+    /// bridged.
+    pub(crate) fn get_places(&self) -> GetPlaces {
+        GetPlaces {
+            accounts: Arc::clone(&self.accounts),
+            investments: Arc::clone(&self.investments),
+            prices: Arc::clone(&self.prices),
+        }
+    }
+
+    /// The use case of their currencies alone, on which `Places` is bridged too.
+    pub(crate) fn get_place_currencies(&self) -> GetPlaceCurrencies {
+        GetPlaceCurrencies {
+            accounts: Arc::clone(&self.accounts),
+            investments: Arc::clone(&self.investments),
+        }
+    }
+
+    /// The use case of the conversion, on which goals' `Conversion` is bridged.
+    pub(crate) fn convert_sums(&self) -> ConvertSums {
+        ConvertSums {
+            rates: Arc::clone(&self.rates),
+            clock: Arc::clone(&self.clock),
         }
     }
 
@@ -320,6 +347,14 @@ fn unavailable() -> CapitalError {
 #[async_trait]
 impl AccountStore for Unwired {
     async fn list(&self, _user: UserId) -> Result<Vec<Account>, CapitalError> {
+        Err(unavailable())
+    }
+
+    async fn among(
+        &self,
+        _user: UserId,
+        _ids: &[AccountId],
+    ) -> Result<Vec<Kept<Account>>, CapitalError> {
         Err(unavailable())
     }
 
@@ -550,6 +585,14 @@ impl PersonZone for Unwired {
 #[async_trait]
 impl InvestmentStore for Unwired {
     async fn list(&self, _user: UserId) -> Result<Vec<Investment>, CapitalError> {
+        Err(unavailable())
+    }
+
+    async fn among(
+        &self,
+        _user: UserId,
+        _ids: &[InvestmentId],
+    ) -> Result<Vec<Kept<Investment>>, CapitalError> {
         Err(unavailable())
     }
 

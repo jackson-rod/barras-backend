@@ -2,8 +2,8 @@
 //! with each one's movements, in `barras.investments` and `barras.investment_movements`, the
 //! categories they made, in `barras.categories`, their income and expenses, in
 //! `barras.transactions`, what was read and waits for them to confirm it, in
-//! `barras.transaction_drafts`, the money they move between their accounts, in `barras.transfers`, the
-//! ids the app gave those records, in `barras.record_claims`, and everyone's capital at the end of each day, in `barras.capital_snapshots`, behind the ports the
+//! `barras.transaction_drafts`, the money they move between their accounts, in `barras.transfers`,
+//! and everyone's capital at the end of each day, in `barras.capital_snapshots`, behind the ports the
 //! module declares for them. It takes the primary pool: a person lists what they have right after
 //! changing it, and a replica's lag would show the old figures; and the locks that hold a person
 //! to a limit must be taken where the inserts land (BAR-23 plan S4). Home, which puts all of
@@ -16,7 +16,6 @@
 mod account_repository;
 mod cash_flow_repository;
 mod category_repository;
-mod claims;
 mod dashboard_repository;
 mod draft_repository;
 mod investment_repository;
@@ -31,7 +30,8 @@ use barras_kernel::UserId;
 use sqlx::{PgPool, Postgres};
 
 use crate::DatabaseUnavailable;
-use crate::person_lock::hold_person;
+use crate::claims::{self, ClaimsError};
+use crate::person_lock::step_holding;
 
 pub use account_repository::CapitalAccountRepository;
 pub use cash_flow_repository::CapitalCashFlowRepository;
@@ -70,6 +70,19 @@ impl From<StoreError> for CapitalError {
     }
 }
 
+impl From<ClaimsError> for CapitalError {
+    fn from(error: ClaimsError) -> Self {
+        match error {
+            ClaimsError::Refused(refusal) => refusal.into(),
+            ClaimsError::Database(cause) => StoreError::Database(cause).into(),
+            ClaimsError::Unreadable => {
+                let table = claims::TABLE;
+                StoreError::Unreadable { table }.into()
+            }
+        }
+    }
+}
+
 /// The step of a write that moves a balance, which holds the person before anything else. Whom the
 /// purge took meanwhile is no error of its own, since the write then finds neither the account nor the
 /// row it names.
@@ -77,17 +90,7 @@ async fn holding_person(
     pool: &PgPool,
     user: UserId,
 ) -> Result<sqlx::Transaction<'static, Postgres>, CapitalError> {
-    Ok(step_holding(pool, user).await?.0)
-}
-
-/// A step that holds the person, and whether they are there.
-async fn step_holding(
-    pool: &PgPool,
-    user: UserId,
-) -> Result<(sqlx::Transaction<'static, Postgres>, bool), CapitalError> {
-    let mut step = pool.begin().await.map_err(database)?;
-    let is_there = hold_person(&mut step, user).await.map_err(database)?;
-    Ok((step, is_there))
+    Ok(step_holding(pool, user).await.map_err(database)?.0)
 }
 
 /// The answer to a statement that failed: what the database said, never its text.
@@ -98,6 +101,7 @@ fn database(error: sqlx::Error) -> CapitalError {
 #[cfg(test)]
 mod tests {
     use barras_kernel::AppError;
+    use barras_kernel::claim::ClaimError;
 
     use super::*;
 
@@ -119,6 +123,32 @@ mod tests {
             assert_eq!(error.code(), "CAPITAL_UNAVAILABLE");
             let cause = std::error::Error::source(&error).map(ToString::to_string);
             assert_eq!(cause.as_deref(), Some(sentence));
+        }
+    }
+
+    #[test]
+    fn a_failure_of_the_claims_answers_as_any_other_of_capital_s() {
+        for (failure, code, cause) in [
+            (
+                ClaimsError::Refused(ClaimError::Taken),
+                CapitalError::RECORD_ID_TAKEN,
+                None,
+            ),
+            (
+                ClaimsError::Database(DatabaseUnavailable::PoolClosed),
+                CapitalError::UNAVAILABLE,
+                Some("cannot use the capital tables: the pool is closed"),
+            ),
+            (
+                ClaimsError::Unreadable,
+                CapitalError::UNAVAILABLE,
+                Some("a row of barras.record_claims cannot be read"),
+            ),
+        ] {
+            let error = CapitalError::from(failure);
+            assert_eq!(error.code(), code);
+            let source = std::error::Error::source(&error).map(ToString::to_string);
+            assert_eq!(source.as_deref(), cause);
         }
     }
 

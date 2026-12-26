@@ -23,6 +23,7 @@ use barras_capital::domain::movement::{Movement, MovementFigures, MovementId};
 use barras_capital::domain::movement_key::MovementKey;
 use barras_capital::domain::movement_kind::MovementKind;
 use barras_capital::domain::name::Name;
+use barras_capital::domain::place::Kept;
 use barras_capital::domain::quantity::{HeldQuantity, Quantity, UnitPrice};
 use barras_capital::ports::InvestmentStore;
 use barras_capital::testing::{investment_attempt, movement_attempt};
@@ -969,6 +970,30 @@ async fn another_person_s_investment_an_archived_one_and_none_are_not_found_by_a
 }
 
 #[tokio::test]
+async fn the_investments_among_some_ids_are_the_person_s_the_archived_ones_too() {
+    let stored = Stored::start().await;
+    let (user, another) = (stored.user(1).await, stored.user(2).await);
+    let active = stored.holding(user, "1.5").await;
+    let archived = stored.open(user, AssetClass::Bank).await.id;
+    stored.open(user, AssetClass::Bank).await;
+    let theirs = stored.holding(another, "1").await.id;
+    let archive = stored.investments.archive(user, archived, at(1)).await;
+    archive.unwrap();
+
+    let asked = [active.id, archived, theirs, InvestmentId::generate()];
+    let mut found = stored.investments.among(user, &asked).await.unwrap();
+
+    found.sort_by_key(|kept| kept.is_archived);
+    assert_eq!(found.len(), 2);
+    let expected = Kept {
+        record: active,
+        is_archived: false,
+    };
+    assert_eq!(found[0], expected);
+    assert_eq!((found[1].record.id, found[1].is_archived), (archived, true));
+}
+
+#[tokio::test]
 async fn an_emptied_investment_is_archived_and_its_movements_stay() {
     let stored = Stored::start().await;
     let user = stored.user(1).await;
@@ -1873,6 +1898,8 @@ async fn a_database_out_of_reach_is_an_outage_for_every_method() {
         store.movements(user, id, PageLimit::new(20).unwrap(), None),
     );
 
+    let among = store.among(user, &[id]).await;
+    assert_eq!(among.unwrap_err().code(), "CAPITAL_UNAVAILABLE");
     let codes = [
         list.unwrap_err().code(),
         create.unwrap_err().code(),

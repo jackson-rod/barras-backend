@@ -26,6 +26,10 @@ pub enum Permission {
     BudgetsRead,
     /// Changing the user's own budgets.
     BudgetsWrite,
+    /// Reading the user's own goals, with their progress and their contributions.
+    GoalsRead,
+    /// Changing the user's own goals.
+    GoalsWrite,
     /// Reading the catalog, quotes, charts and trends.
     MarketsRead,
     /// Changing the user's own watchlist and alerts.
@@ -46,6 +50,8 @@ impl Permission {
         Self::CapitalWrite,
         Self::BudgetsRead,
         Self::BudgetsWrite,
+        Self::GoalsRead,
+        Self::GoalsWrite,
         Self::MarketsRead,
         Self::MarketsWrite,
         Self::NewsRead,
@@ -64,6 +70,8 @@ impl Permission {
             Self::CapitalWrite => "capital:write",
             Self::BudgetsRead => "budgets:read",
             Self::BudgetsWrite => "budgets:write",
+            Self::GoalsRead => "goals:read",
+            Self::GoalsWrite => "goals:write",
             Self::MarketsRead => "markets:read",
             Self::MarketsWrite => "markets:write",
             Self::NewsRead => "news:read",
@@ -179,6 +187,8 @@ mod tests {
             Permission::CapitalWrite => "capital:write",
             Permission::BudgetsRead => "budgets:read",
             Permission::BudgetsWrite => "budgets:write",
+            Permission::GoalsRead => "goals:read",
+            Permission::GoalsWrite => "goals:write",
             Permission::MarketsRead => "markets:read",
             Permission::MarketsWrite => "markets:write",
             Permission::NewsRead => "news:read",
@@ -199,6 +209,8 @@ mod tests {
                 Permission::CapitalWrite,
                 Permission::BudgetsRead,
                 Permission::BudgetsWrite,
+                Permission::GoalsRead,
+                Permission::GoalsWrite,
                 Permission::MarketsRead,
                 Permission::MarketsWrite,
                 Permission::NewsRead,

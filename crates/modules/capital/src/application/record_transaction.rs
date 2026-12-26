@@ -3,12 +3,11 @@
 
 use std::sync::Arc;
 
-use barras_kernel::{Clock, UserId};
+use barras_kernel::{Clock, UserId, record_date};
 
-use crate::domain::claim::{Attempt, ClaimId, Made};
-use crate::domain::content::Content;
+use crate::domain::claim::{Attempt, ClaimId, Content, Made};
+use crate::domain::content;
 use crate::domain::errors::CapitalError;
-use crate::domain::movement_date;
 use crate::domain::transaction::{TransactionDetails, TransactionId};
 use crate::ports::{TransactionRecorded, TransactionStore};
 
@@ -36,7 +35,7 @@ impl RecordTransaction {
         // Read once: the time the date is judged by is the time the account changes at.
         let now = self.clock.now();
         // Before the date is cut to the clock, which is another at the next try.
-        let sent = Content::of_transaction(&input.details);
+        let sent = content::of_transaction(&input.details);
         let attempt = attempt(input.id, input.details, sent, now);
         self.transactions.record(input.user, attempt, now).await
     }
@@ -49,7 +48,9 @@ pub(super) fn attempt(
     sent: Content,
     now: time::OffsetDateTime,
 ) -> Attempt<TransactionId, TransactionDetails> {
-    let is_new = ClaimId::from_uuid(id.as_uuid()).may_be_new(now);
+    let is_new = ClaimId::from_uuid(id.as_uuid())
+        .may_be_new(now)
+        .map_err(CapitalError::from);
     Attempt {
         id,
         sent,
@@ -62,7 +63,7 @@ pub(super) fn dated(
     details: TransactionDetails,
     now: time::OffsetDateTime,
 ) -> Result<TransactionDetails, CapitalError> {
-    let occurred_at = movement_date::recorded_at(details.occurred_at, now)
+    let occurred_at = record_date::recorded_at(details.occurred_at, now)
         .map_err(|_| CapitalError::TransactionDateNotValid)?;
     Ok(TransactionDetails {
         occurred_at,

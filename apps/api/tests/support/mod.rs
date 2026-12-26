@@ -12,8 +12,8 @@ use barras_adapter_http::testing::{TestClient, TestRequest, TestResponse};
 use barras_adapter_postgres::{DatabaseUrl, Pools, migrate};
 use barras_adapter_redis::{Valkey, ValkeyUrl};
 use barras_api::{
-    BudgetsPorts, CapitalPorts, Dependencies, IdentityCrypto, IdentityPorts, MarketsPorts,
-    NewsPorts, SettingsPorts, build_app,
+    BudgetsPorts, CapitalPorts, Dependencies, GoalsPorts, IdentityCrypto, IdentityPorts,
+    MarketsPorts, NewsPorts, SettingsPorts, build_app,
 };
 use barras_identity::domain::email_address::EmailAddress;
 use barras_identity::domain::provider::Provider;
@@ -108,11 +108,13 @@ impl App {
         )
         .unwrap();
         let budgets = BudgetsPorts::wire(&pools, Arc::clone(&clock) as _, &capital, &settings);
+        let goals = GoalsPorts::wire(&pools, Arc::clone(&clock) as _, &capital, &settings);
         let dependencies = Dependencies {
             verifier: tokens,
             identity,
             capital,
             budgets,
+            goals,
             settings,
             markets,
             valkey: Some(valkey_client),

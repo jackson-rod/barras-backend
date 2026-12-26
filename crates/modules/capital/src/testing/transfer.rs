@@ -60,7 +60,7 @@ impl FakeTransferStore {
     ) -> Result<Transferred, CapitalError> {
         let transfer = rows[position(rows, user, id)?].1.clone();
         let accounts = lock(&self.accounts.rows);
-        let side = |id| Ok(account_as_it_is(&accounts, user, id)?.account.clone());
+        let side = |id| account_as_it_is(&accounts, user, id).map(|row| row.account.clone());
         let sides = TransferSides {
             from: side(transfer.money.accounts.from())?,
             to: side(transfer.money.accounts.to())?,
@@ -169,6 +169,6 @@ impl TransferStore for FakeTransferStore {
             .collect();
         read.sort_by_key(|kept| Reverse(TransferKey::of(kept)));
         read.truncate(limit.get() as usize + 1);
-        record_key::page_of(read, limit, TransferKey::of)
+        record_key::page_of(read, limit)
     }
 }

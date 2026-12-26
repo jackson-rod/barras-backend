@@ -13,7 +13,7 @@ use crate::domain::category_choice::CategoryChoice;
 use crate::domain::errors::CapitalError;
 use crate::domain::fingerprint::Fingerprint;
 use crate::domain::merchant::Merchant;
-use crate::domain::record_key::{self, RecordId, RecordKey};
+use crate::domain::record_key::{self, Keyed, RecordId, RecordKey};
 use crate::domain::transaction::Transaction;
 use crate::domain::transaction_kind::TransactionKind;
 
@@ -228,15 +228,15 @@ pub fn expired_before(now: OffsetDateTime) -> OffsetDateTime {
 /// Where a draft stands among those of its person, by when it was read.
 pub type DraftKey = RecordKey<DraftId>;
 
-impl DraftKey {
-    pub fn of(draft: &Draft) -> Self {
-        Self::new(draft.created_at, draft.id)
+impl Keyed<DraftId> for Draft {
+    fn key(&self) -> DraftKey {
+        RecordKey::new(self.created_at, self.id)
     }
 }
 
 /// The page that `read` makes of a person's drafts, as `record_key::page_of` says.
 pub fn page_of(read: Vec<Draft>, limit: PageLimit) -> Result<Page<Draft>, CapitalError> {
-    record_key::page_of(read, limit, DraftKey::of)
+    record_key::page_of(read, limit)
 }
 
 #[cfg(test)]

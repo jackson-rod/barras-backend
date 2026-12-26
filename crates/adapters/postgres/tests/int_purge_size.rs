@@ -21,14 +21,15 @@ use time::OffsetDateTime;
 /// and the 200 categories a person ever makes, the 428 budgets those allow (for the month and for
 /// the week, one on all expenses, one on each of the 13 categories everyone has and one on each of
 /// the 200), 100,000 transactions spread over the accounts and the categories, half in categories of
-/// their own, 100,000 transfers between the accounts, 5 passkeys, and 50 sessions, each
+/// their own, 100,000 transfers between the accounts, the 1,000 goals they ever
+/// make and the 10,000 contributions they may keep, one in ten in an investment, 5 passkeys, and 50 sessions, each
 /// with a push token and a month of rotations every 15 minutes: 3,000 refresh tokens, each replaced
 /// by the next; and the claim of the id of every record they made: 450,000 movements, transactions
-/// and transfers, 200 accounts and 50 investments; and those of the 100,000 records they may have
+/// and transfers, 200 accounts, 50 investments, 1,000 goals and 10,000 contributions; and those of the 100,000 records they may have
 /// deleted in 91 days; and the 100,000 drafts they may keep, 100 of them open, in their accounts and
 /// categories, and each other the one of a transaction, whose deletion looks for it.
 /// Last, their deletion, warned and due a day ago.
-const LARGEST: [&str; 23] = [
+const LARGEST: [&str; 25] = [
     "INSERT INTO barras.users (id, email, role, created_at) \
      VALUES ($1, 'largest@example.com', 'trader', now() - interval '1 year')",
     "INSERT INTO barras.user_identities (provider, subject, user_id, email, created_at) \
@@ -96,6 +97,21 @@ const LARGEST: [&str; 23] = [
           CROSS JOIN (SELECT array_agg(id) AS ids FROM barras.accounts WHERE user_id = $1) \
               AS account \
      WHERE investment.user_id = $1",
+    "INSERT INTO barras.goals \
+         (id, user_id, name, target, currency, achieved_by_hand, closed_at, created_at, updated_at) \
+     SELECT uuidv7(), $1, 'Meta ' || n, 1000, 'COP', false, CASE WHEN n > 50 THEN now() END, \
+            now(), now() \
+     FROM generate_series(1, 1000) AS n",
+    "INSERT INTO barras.goal_contributions \
+         (id, user_id, goal_id, kind, amount, account_id, investment_id, occurred_at, created_at) \
+     SELECT uuidv7(), $1, goal.ids[1 + n % 1000], 'add', 1, \
+            CASE WHEN n % 10 > 0 THEN account.ids[1 + n % 200] END, \
+            CASE WHEN n % 10 = 0 THEN investment.ids[1 + n / 10 % 50] END, \
+            now() - n * interval '1 hour', now() \
+     FROM generate_series(1, 10000) AS n, \
+          (SELECT array_agg(id) AS ids FROM barras.goals WHERE user_id = $1) AS goal, \
+          (SELECT array_agg(id) AS ids FROM barras.accounts WHERE user_id = $1) AS account, \
+          (SELECT array_agg(id) AS ids FROM barras.investments WHERE user_id = $1) AS investment",
     "INSERT INTO barras.capital_snapshots (user_id, day, class, currency, amount) \
      SELECT $1, current_date - n, class, currency, 1000 \
      FROM generate_series(1, 400) AS n, \
@@ -130,6 +146,8 @@ const LARGEST: [&str; 23] = [
          UNION ALL SELECT id, 'movement' FROM barras.investment_movements WHERE user_id = $1 \
          UNION ALL SELECT id, 'account' FROM barras.accounts WHERE user_id = $1 \
          UNION ALL SELECT id, 'investment' FROM barras.investments WHERE user_id = $1 \
+         UNION ALL SELECT id, 'goal' FROM barras.goals WHERE user_id = $1 \
+         UNION ALL SELECT id, 'contribution' FROM barras.goal_contributions WHERE user_id = $1 \
      ) AS record (id, kind)",
     "INSERT INTO barras.record_claims (id, user_id, kind, deleted_at) \
      SELECT uuidv7(), $1, 'transaction', now() - n * interval '1 minute' \
@@ -172,7 +190,7 @@ const OTHERS: &str = "WITH other AS ( \
      SELECT uuidv7(), id, now(), now() FROM other";
 
 /// How many rows each table of the deletion's path holds, of everyone.
-const ROWS: [&str; 21] = [
+const ROWS: [&str; 23] = [
     "SELECT count(*) FROM barras.users",
     "SELECT count(*) FROM barras.user_identities",
     "SELECT count(*) FROM barras.sessions",
@@ -194,6 +212,8 @@ const ROWS: [&str; 21] = [
     "SELECT count(*) FROM barras.transfers",
     "SELECT count(*) FROM barras.record_claims",
     "SELECT count(*) FROM barras.transaction_drafts",
+    "SELECT count(*) FROM barras.goals",
+    "SELECT count(*) FROM barras.goal_contributions",
 ];
 
 async fn rows(connection: &mut PgConnection) -> Vec<i64> {
@@ -236,7 +256,7 @@ async fn the_largest_person_is_purged_whole_within_5_seconds() {
         before,
         [
             10_001, 3, 10_050, 150_000, 1, 5, 1, 1, 10_200, 10_050, 250_000, 4_800, 4, 50, 50, 200,
-            428, 100_000, 100_000, 550_250, 100_000
+            428, 100_000, 100_000, 561_250, 100_000, 1_000, 10_000
         ]
     );
     let pools = Pools::new("barras-ingest", &url, &url, NonZeroU32::new(2).unwrap());
@@ -264,7 +284,7 @@ async fn the_largest_person_is_purged_whole_within_5_seconds() {
     assert_eq!(
         after,
         [
-            10_000, 0, 10_000, 0, 0, 0, 0, 0, 10_000, 10_000, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
+            10_000, 0, 10_000, 0, 0, 0, 0, 0, 10_000, 10_000, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
         ]
     );
 }

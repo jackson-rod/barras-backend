@@ -1,0 +1,30 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT c.id AS \"id?\"\n               FROM barras.goals g\n               LEFT JOIN barras.goal_contributions c\n                   ON c.goal_id = g.id\n                       AND (c.id = $3\n                            OR c.move_id\n                               = (SELECT move_id FROM barras.goal_contributions\n                                  WHERE id = $3 AND user_id = $2))\n               WHERE g.id = $1 AND g.user_id = $2",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id?",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "goal_contributions",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      true
+    ]
+  },
+  "hash": "55412f880aac78aacfe258701b602ff742db966d011d4fd547416cf088f86e65"
+}

@@ -3,7 +3,7 @@
 //! whole; and the hold of the person's own row, which keeps a write and the purge apart.
 
 use barras_kernel::UserId;
-use sqlx::PgConnection;
+use sqlx::{PgConnection, PgPool, Postgres};
 
 /// The first key of a lock of Postgres's two-key form, `(int4, int4)`: four letters of ASCII, so
 /// that no lock meets one of another namespace. All of ours are here, and the compiler refuses two
@@ -23,6 +23,9 @@ pub(crate) enum Namespace {
     Categories = i32::from_be_bytes(*b"CATS"),
     /// A reading of a source, which makes a draft.
     Drafts = i32::from_be_bytes(*b"DRFT"),
+    /// A create or an edit of a goal, or the deletion of a contribution, any of which may leave the
+    /// person one more active goal.
+    Goals = i32::from_be_bytes(*b"GOAL"),
     /// A star on an instrument.
     Favorites = i32::from_be_bytes(*b"FAVS"),
     /// A replacement of the ranking of the trends, which is of no person: `lock_whole` takes it.
@@ -87,6 +90,16 @@ fn person_key(user: UserId) -> i32 {
     i32::from_be_bytes([a, b, c, d])
 }
 
+/// A step that holds the person before anything else, and whether they are there.
+pub(crate) async fn step_holding(
+    pool: &PgPool,
+    user: UserId,
+) -> Result<(sqlx::Transaction<'static, Postgres>, bool), sqlx::Error> {
+    let mut step = pool.begin().await?;
+    let is_there = hold_person(&mut step, user).await?;
+    Ok((step, is_there))
+}
+
 #[cfg(test)]
 mod tests {
     use uuid::Uuid;
@@ -102,6 +115,7 @@ mod tests {
             (Namespace::Investments, 0x494E_5653),
             (Namespace::Categories, 0x4341_5453),
             (Namespace::Drafts, 0x4452_4654),
+            (Namespace::Goals, 0x474F_414C),
             (Namespace::Favorites, 0x4641_5653),
             (Namespace::Trends, 0x5452_4E44),
         ] {

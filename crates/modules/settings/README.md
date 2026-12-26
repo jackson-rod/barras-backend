@@ -73,7 +73,8 @@ which read the live sessions at that time.
   `ONBOARDING_NAME_REQUIRED`; a second finish answers the time of the first.
 - `GetSettings`: the display currency, the language, Home's period, the time zone, the tours seen,
   the switches of the notifications and the progress; `Settings::new_person()` for a person who has
-  saved none. `barras-api` hands its time zone to capital, which counts the person's months in it.
+  saved none. `barras-api` hands its time zone to capital, which counts the person's months in it,
+  and its time zone and display currency to goals.
 - `SetDisplayCurrency`, `SetLanguage` and `SetHomePeriod`: set or clear the setting, and answer
   the settings.
 - `SetTimeZone`: sets or clears the time zone, and answers the settings. A name Postgres does not

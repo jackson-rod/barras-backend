@@ -6,6 +6,7 @@ use workspace_hack as _;
 mod access;
 mod auth;
 mod both;
+pub mod claim;
 mod clock;
 pub mod currencies;
 mod currency;
@@ -22,6 +23,8 @@ mod month;
 mod page;
 mod person_name;
 mod phone_number;
+pub mod record_date;
+pub mod record_key;
 mod time_zone;
 mod written_name;
 

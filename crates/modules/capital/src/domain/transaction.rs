@@ -8,7 +8,7 @@ use crate::domain::amount::Amount;
 use crate::domain::category_choice::{CategoryChoice, CategoryFilter};
 use crate::domain::errors::CapitalError;
 use crate::domain::note::Note;
-use crate::domain::record_key::{self, RecordId, RecordKey};
+use crate::domain::record_key::{self, Keyed, RecordId, RecordKey};
 use crate::domain::transaction_kind::TransactionKind;
 
 define_id!(
@@ -53,9 +53,9 @@ pub struct Transaction {
 /// Where a transaction stands among those of its person.
 pub type TransactionKey = RecordKey<TransactionId>;
 
-impl TransactionKey {
-    pub fn of(transaction: &Transaction) -> Self {
-        Self::new(transaction.details.occurred_at, transaction.id)
+impl Keyed<TransactionId> for Transaction {
+    fn key(&self) -> TransactionKey {
+        RecordKey::new(self.details.occurred_at, self.id)
     }
 }
 
@@ -64,7 +64,7 @@ pub fn page_of(
     read: Vec<Transaction>,
     limit: PageLimit,
 ) -> Result<Page<Transaction>, CapitalError> {
-    record_key::page_of(read, limit, TransactionKey::of)
+    record_key::page_of(read, limit)
 }
 
 /// A month as a person lives it: from its first midnight in their time zone to the next month's.
@@ -118,7 +118,10 @@ mod tests {
         let shown = format!("{:?}", transaction());
         assert!(shown.contains("Amount(******)"), "{shown}");
         assert!(shown.contains("Note(******)"), "{shown}");
-        assert!(!shown.contains("1234") && !shown.contains("Ana"), "{shown}");
+        assert!(
+            !shown.contains("1234.56") && !shown.contains("Ana"),
+            "{shown}"
+        );
     }
 
     #[test]

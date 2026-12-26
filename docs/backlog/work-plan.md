@@ -84,7 +84,7 @@ Repository tags: BE backend, FE frontend, DOC docs, DS design, OWN the owner.
 | 116 | C-14 | Capital | BE+FE | Never record the same money twice when the signal is lost: right after C-03, before C-07 |
 | 117 | C-15 | Capital | BE | Limit all the investments a person makes, the archived ones included |
 | 50 | G-01 | Goals | DOC | Goals spec |
-| 51 | G-02 | Goals | BE | Goals: create, contribute from an account, progress and time, close, achieved |
+| 51 | G-02 | Goals | BE | Goals: create, contribute from an account or an investment, progress and time, close, achieved |
 | 52 | G-03 | Goals | FE | Metas screens |
 | 53 | S-01 | Pro | DOC | Billing and assistant spec |
 | 54 | S-02 | Pro | BE | Plans, store webhook, subscription state, entitlement change event |

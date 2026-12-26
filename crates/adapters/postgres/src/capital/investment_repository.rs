@@ -27,6 +27,7 @@ use barras_capital::domain::movement_account::{self, MovedAccount, NamedAccount}
 use barras_capital::domain::movement_key::{self, MovementKey};
 use barras_capital::domain::movement_kind::MovementKind;
 use barras_capital::domain::name::Name;
+use barras_capital::domain::place::Kept;
 use barras_capital::domain::quantity::{HeldQuantity, Quantity, UnitPrice};
 use barras_capital::ports::{InvestmentStore, Recorded, Unrecorded};
 use barras_kernel::fixed_code::{self, FixedCode};
@@ -37,9 +38,9 @@ use time::OffsetDateTime;
 use uuid::Uuid;
 
 use super::account_repository::{locked_account_or_archived, locked_accounts, store_account};
-use super::claims::{Claimed, claiming, deleted, deleting};
 use super::{StoreError, database};
 use crate::Pools;
+use crate::claims::{Claimed, claiming, deleted, deleting};
 use crate::person_lock::{Namespace, lock_person};
 
 /// The tables the repository holds, as their unreadable rows name them.
@@ -78,6 +79,46 @@ impl InvestmentStore for CapitalInvestmentRepository {
         rows.into_iter().map(Investment::try_from).collect()
     }
 
+    async fn among(
+        &self,
+        user: UserId,
+        ids: &[InvestmentId],
+    ) -> Result<Vec<Kept<Investment>>, CapitalError> {
+        let ids: Vec<Uuid> = ids.iter().map(InvestmentId::as_uuid).collect();
+        let rows = sqlx::query!(
+            "SELECT id, name, class, institution, currency, instrument_id, quantity, last_price, \
+                    value, created_at, updated_at, \
+                    archived_at IS NOT NULL AS \"is_archived!\" \
+             FROM barras.investments \
+             WHERE user_id = $1 AND id = ANY($2)",
+            user.as_uuid(),
+            &ids,
+        )
+        .fetch_all(&self.pool)
+        .await
+        .map_err(database)?;
+        let kept = rows.into_iter().map(|row| {
+            let stored = InvestmentRow {
+                id: row.id,
+                name: row.name,
+                class: row.class,
+                institution: row.institution,
+                currency: row.currency,
+                instrument_id: row.instrument_id,
+                quantity: row.quantity,
+                last_price: row.last_price,
+                value: row.value,
+                created_at: row.created_at,
+                updated_at: row.updated_at,
+            };
+            Ok(Kept {
+                record: stored.try_into()?,
+                is_archived: row.is_archived,
+            })
+        });
+        kept.collect()
+    }
+
     async fn create(
         &self,
         user: UserId,
@@ -85,7 +126,7 @@ impl InvestmentStore for CapitalInvestmentRepository {
         at: OffsetDateTime,
     ) -> Result<Made<Investment>, CapitalError> {
         let id = attempt.id;
-        let mut step = match claiming(&self.pool, user, id.as_uuid(), &attempt.sent).await? {
+        let mut step = match claiming(&self.pool, user, &[(id.as_uuid(), &attempt.sent)]).await? {
             Claimed::First(step) => step,
             Claimed::Repeat(mut step) => {
                 let investment = investment_as_it_is(&mut step, user, id).await?;
@@ -208,7 +249,7 @@ impl InvestmentStore for CapitalInvestmentRepository {
         at: OffsetDateTime,
     ) -> Result<Made<Recorded>, CapitalError> {
         let claim = attempt.id.as_uuid();
-        let mut transaction = match claiming(&self.pool, user, claim, &attempt.sent).await? {
+        let mut transaction = match claiming(&self.pool, user, &[(claim, &attempt.sent)]).await? {
             Claimed::First(step) => step,
             Claimed::Repeat(mut step) => {
                 let recorded = recorded_as_it_is(&mut step, user, id, attempt.id).await;
@@ -279,7 +320,7 @@ impl InvestmentStore for CapitalInvestmentRepository {
         at: OffsetDateTime,
     ) -> Result<Unrecorded, CapitalError> {
         let kind = RecordKind::Movement;
-        let mut transaction = deleting(&self.pool, user, kind, movement.as_uuid(), at).await?;
+        let mut transaction = deleting(&self.pool, user, kind, &[movement.as_uuid()], at).await?;
         let investment = locked_investment(&mut transaction, user, id).await?;
         let mut rest = movements_of(&mut transaction, id).await?;
         // A movement the investment does not have, or one that the rest cannot do without, is

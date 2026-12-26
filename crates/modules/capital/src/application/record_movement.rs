@@ -3,15 +3,14 @@
 
 use std::sync::Arc;
 
-use barras_kernel::{Clock, UserId};
+use barras_kernel::{Clock, UserId, record_date};
 
 use crate::domain::claim::{Attempt, ClaimId, Made};
-use crate::domain::content::Content;
+use crate::domain::content;
 use crate::domain::errors::CapitalError;
 use crate::domain::investment::InvestmentId;
 use crate::domain::movement::{MovementId, NewMovement};
 use crate::domain::movement_account::NamedAccount;
-use crate::domain::movement_date;
 use crate::ports::{InvestmentStore, Recorded};
 
 /// The movement to record, at the instant the person says it happened. Its figures are those its
@@ -48,13 +47,15 @@ impl RecordMovement {
             movement,
             account,
         } = input;
-        let is_new = ClaimId::from_uuid(id.as_uuid()).may_be_new(now);
+        let is_new = ClaimId::from_uuid(id.as_uuid())
+            .may_be_new(now)
+            .map_err(CapitalError::from);
         let attempt = Attempt {
             id,
             // Before the date is cut to the clock, which is another at the next try.
-            sent: Content::of_movement(investment, &movement, account),
+            sent: content::of_movement(investment, &movement, account),
             judged: is_new.and_then(|()| {
-                let occurred_at = movement_date::recorded_at(movement.occurred_at(), now)
+                let occurred_at = record_date::recorded_at(movement.occurred_at(), now)
                     .map_err(|_| CapitalError::MovementDateNotValid)?;
                 Ok(movement.record(id, occurred_at))
             }),

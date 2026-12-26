@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT count(*) AS \"kept!\"\n           FROM barras.goals g\n           JOIN barras.goal_contributions c ON c.goal_id = g.id\n           WHERE g.user_id = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "kept!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "7cd14e5c9fc80d2fbfc429164f4647c67df2c5b68ec2eb54b1319b9d9d8d6c01"
+}

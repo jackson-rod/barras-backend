@@ -11,6 +11,8 @@ async-trait.workspace = true
 barras-budgets.workspace = true
 # The capital module's persistence port, which its repository implements.
 barras-capital.workspace = true
+# The goals module's persistence port, which its repository implements.
+barras-goals.workspace = true
 # The identity module's persistence ports, which its repositories implement.
 barras-identity.workspace = true
 # The indicators module's persistence port, which its repository implements.
@@ -40,12 +42,21 @@ uuid = { workspace = true, features = ["v7"] }
 workspace-hack.workspace = true
 
 [features]
-# `AppliedMigration::new`, for the tests of the crates that tell what a migration run applied.
+# `AppliedMigration::new`, for the tests of the crates that tell what a migration run applied;
+# and `ClaimSteps`, for `int_claims`.
 testing = []
+
+# Built where `testing` is on: for the whole workspace, as `just test-int` builds it, or with
+# `--features testing`.
+[[test]]
+name = "int_claims"
+required-features = ["testing"]
 
 [dev-dependencies]
 # Home's prices and rates, to run its use case over the repositories of a person's capital.
 barras-capital = { workspace = true, features = ["testing"] }
+# The fake of the store of goals, which the repository must answer as.
+barras-goals = { workspace = true, features = ["testing"] }
 # The fakes of the ports the repositories do not implement, to run the use cases over them.
 barras-identity = { workspace = true, features = ["testing"] }
 # Indicators' samples of a month and a term.

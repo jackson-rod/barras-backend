@@ -15,7 +15,7 @@ use barras_capital::domain::amount::Amount;
 use barras_capital::domain::category::CategoryId;
 use barras_capital::domain::category_choice::{CategoryChoice, DefaultCategory};
 use barras_capital::domain::claim::{Attempt, Made};
-use barras_capital::domain::content::Content;
+use barras_capital::domain::content;
 use barras_capital::domain::draft::{
     Draft, DraftId, DraftKey, DraftSource, NewReading, Proposal, ReadKind, ReadParts,
 };
@@ -142,7 +142,7 @@ impl Stored {
         Box::pin(async move {
             let attempt = Attempt {
                 id,
-                sent: Content::of_confirmation(draft, &details),
+                sent: content::of_confirmation(draft, &details),
                 judged: Ok(details),
             };
             drafts.confirm(user, draft, attempt, at(1)).await

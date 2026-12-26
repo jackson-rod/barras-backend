@@ -32,9 +32,9 @@ use time::OffsetDateTime;
 use uuid::Uuid;
 
 use super::account_repository::{locked_account_or_archived, locked_accounts, store_account};
-use super::claims::{Claimed, claiming, deleted, deleting};
 use super::{StoreError, database, holding_person};
 use crate::Pools;
+use crate::claims::{Claimed, claiming, deleted, deleting};
 
 /// The table the repository holds, as its unreadable rows name it.
 pub(super) const TABLE: &str = "transactions";
@@ -93,7 +93,7 @@ impl TransactionStore for CapitalTransactionRepository {
         at: OffsetDateTime,
     ) -> Result<Made<TransactionRecorded>, CapitalError> {
         let id = attempt.id;
-        let mut step = match claiming(&self.pool, user, id.as_uuid(), &attempt.sent).await? {
+        let mut step = match claiming(&self.pool, user, &[(id.as_uuid(), &attempt.sent)]).await? {
             Claimed::First(step) => step,
             Claimed::Repeat(mut step) => {
                 return as_it_is(&mut step, user, id).await.map(Made::Repeat);
@@ -154,7 +154,7 @@ impl TransactionStore for CapitalTransactionRepository {
         at: OffsetDateTime,
     ) -> Result<Account, CapitalError> {
         let kind = RecordKind::Transaction;
-        let mut step = deleting(&self.pool, user, kind, id.as_uuid(), at).await?;
+        let mut step = deleting(&self.pool, user, kind, &[id.as_uuid()], at).await?;
         let before = locked_transaction(&mut step, user, id).await?;
         let accounts = post(&mut step, user, LedgerWrite::Delete(&before), None, at).await?;
         sqlx::query!(

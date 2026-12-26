@@ -17,6 +17,10 @@ const STATEMENT_TIMEOUT: &str = "5s";
 const IDLE_TIMEOUT: Duration = Duration::from_secs(10 * 60);
 const MAX_LIFETIME: Duration = Duration::from_secs(30 * 60);
 
+/// Every statement of the transaction sees what was committed when the first of them started; and
+/// none can write, so that it runs on a replica.
+pub(crate) const ONE_MOMENT: &str = "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY";
+
 /// The primary pool, for writes and for the reads that follow a write, and the read pool, for
 /// the read models: a replica when there is one (ADR-0007). When the two URLs are equal, one
 /// pool serves both roles.

@@ -9,8 +9,8 @@ use crate::domain::account::AccountId;
 use crate::domain::claim::Made;
 use crate::domain::draft::{Draft, DraftId, DraftSource, NewReading, ReadParts};
 use crate::domain::errors::CapitalError;
-use crate::domain::movement_date::is_storable;
 use crate::ports::{DraftStore, Fingerprints};
+use barras_kernel::record_date::is_storable;
 
 /// A source and what was read of it. No `Debug`: `text` may say anything of a person.
 #[derive(Clone)]

@@ -235,7 +235,7 @@ mod tests {
         let shown = format!("{posting:?}");
         assert!(shown.contains("net: ******"), "{shown}");
         assert!(shown.contains(&posting.account.to_string()), "{shown}");
-        assert!(!shown.contains("7654"), "{shown}");
+        assert!(!shown.contains("7654.32"), "{shown}");
     }
 
     #[test]

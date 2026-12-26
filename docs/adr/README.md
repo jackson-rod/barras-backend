@@ -65,3 +65,4 @@ When something is not covered: if the decision for an area does not exist, stop 
 | [0055](0055-a-balance-follows-every-move-of-money.md) | A balance follows every move of money | Accepted |
 | [0056](0056-a-record-is-made-once-under-the-id-the-app-gives-it.md) | A record is made once, under the id the app gives it | Accepted |
 | [0057](0057-a-receipt-is-read-on-the-phone-and-by-our-own-rules.md) | A receipt is read on the phone, and by our own rules | Accepted |
+| [0058](0058-money-for-a-goal-is-set-aside-never-moved.md) | Money for a goal is set aside, never moved | Accepted |
