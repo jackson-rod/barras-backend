@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT t.id, t.account_id, t.kind, t.amount, t.category_code, t.category_id,\n                      t.occurred_at, t.note, a.currency\n               FROM barras.transactions t\n               JOIN barras.accounts a ON a.id = t.account_id\n               WHERE t.user_id = $1\n                 AND t.occurred_at\n                     >= COALESCE(($2::date)::timestamp AT TIME ZONE $3::text, '-infinity')\n                 AND t.occurred_at\n                     < COALESCE(($2::date + interval '1 month') AT TIME ZONE $3::text, 'infinity')\n                 AND (t.occurred_at, t.id)\n                     < (COALESCE($4, 'infinity'::timestamptz),\n                        COALESCE($5, 'ffffffff-ffff-ffff-ffff-ffffffffffff'::uuid))\n                 AND ($6::text IS NULL OR t.kind = $6)\n                 AND ($7::text IS NULL OR t.category_code = $7)\n                 AND ($8::uuid IS NULL OR t.category_id = $8)\n                 AND ($9::uuid IS NULL OR t.account_id = $9)\n               ORDER BY t.occurred_at DESC, t.id DESC\n               LIMIT $10",
+  "query": "SELECT t.id, t.account_id, t.kind, t.amount, t.category_code, t.category_id,\n                      t.occurred_at, t.note, t.repeated, a.currency\n               FROM barras.transactions t\n               JOIN barras.accounts a ON a.id = t.account_id\n               WHERE t.user_id = $1\n                 AND t.occurred_at\n                     >= COALESCE(($2::date)::timestamp AT TIME ZONE $3::text, '-infinity')\n                 AND t.occurred_at\n                     < COALESCE(($2::date + interval '1 month') AT TIME ZONE $3::text, 'infinity')\n                 AND (t.occurred_at, t.id)\n                     < (COALESCE($4, 'infinity'::timestamptz),\n                        COALESCE($5, 'ffffffff-ffff-ffff-ffff-ffffffffffff'::uuid))\n                 AND ($6::text IS NULL OR t.kind = $6)\n                 AND ($7::text IS NULL OR t.category_code = $7)\n                 AND ($8::uuid IS NULL OR t.category_id = $8)\n                 AND ($9::uuid IS NULL OR t.account_id = $9)\n               ORDER BY t.occurred_at DESC, t.id DESC\n               LIMIT $10",
   "describe": {
     "columns": [
       {
@@ -93,6 +93,17 @@
       },
       {
         "ordinal": 8,
+        "name": "repeated",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "transactions",
+            "name": "repeated"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
         "name": "currency",
         "type_info": "Text",
         "origin": {
@@ -126,8 +137,9 @@
       true,
       false,
       true,
+      false,
       false
     ]
   },
-  "hash": "0b61eb6f1366e4a6d370a57d47dc26e7c3854c9b426ee4d84c8f50dcdb3e748d"
+  "hash": "ed7938f1addd272eafd9561a668ee4646289ed2009cf63f349b9f45c3e7cb7dd"
 }

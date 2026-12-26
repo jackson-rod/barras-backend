@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "INSERT INTO barras.transactions (id, user_id, account_id, kind, amount, category_code, category_id, occurred_at, note, created_at, updated_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $10) ON CONFLICT (id) DO NOTHING RETURNING id, account_id, kind, amount, category_code, category_id, occurred_at, note",
+  "query": "UPDATE barras.transactions SET account_id = $3, kind = $4, amount = $5, category_code = $6, category_id = $7, occurred_at = $8, note = $9, updated_at = $10 WHERE id = $1 AND user_id = $2 RETURNING id, account_id, kind, amount, category_code, category_id, occurred_at, note, repeated",
   "describe": {
     "columns": [
       {
@@ -90,6 +90,17 @@
             "name": "note"
           }
         }
+      },
+      {
+        "ordinal": 8,
+        "name": "repeated",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "transactions",
+            "name": "repeated"
+          }
+        }
       }
     ],
     "parameters": {
@@ -114,8 +125,9 @@
       true,
       true,
       false,
-      true
+      true,
+      false
     ]
   },
-  "hash": "7851f7b1d0d47cb7cb95744bf0e2c7d4fb12ab0674825046cb5a008208ad9506"
+  "hash": "0f3f960384541ecc7bf7f9f6e6d1c7d5f330d092f25d66d8871f120e314ea06a"
 }

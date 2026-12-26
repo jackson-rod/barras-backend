@@ -7,7 +7,8 @@
 //! to record or to delete, the claim of the transaction's id (`claims`); then locks the row of the
 //! transaction it changes, then the accounts by id, then the category, decides with the domain's
 //! `ledger::decide` on what it then holds, and writes both. The accounts to lock are read from the locked row, never before:
-//! another edit may have moved the transaction while this one waited.
+//! another edit may have moved the transaction while this one waited. A record that starts a
+//! repetition (`repetition_repository`) does so last.
 
 use async_trait::async_trait;
 use barras_capital::domain::account::{Account, AccountId};
@@ -33,9 +34,10 @@ use time::OffsetDateTime;
 use uuid::Uuid;
 
 use super::account_repository::{locked_account_or_archived, locked_accounts, store_account};
+use super::repetition_repository::start_repetition;
 use super::{StoreError, database, holding_person};
 use crate::Pools;
-use crate::claims::{Claimed, claiming, deleted, deleting};
+use crate::claims::{Claimed, claiming, deleted, deleted_uncleared, deleting};
 
 /// The table the repository holds, as its unreadable rows name it.
 pub(super) const TABLE: &str = "transactions";
@@ -100,9 +102,11 @@ impl TransactionStore for CapitalTransactionRepository {
                 return as_it_is(&mut step, user, id).await.map(Made::Repeat);
             }
         };
-        // BAR-115, task 2: the repetition the attempt starts. No route asks for one yet.
-        let details = attempt.judged?.details;
-        let recorded = record_first(&mut step, user, id, &details, at).await?;
+        let new = attempt.judged?;
+        let recorded = record_first(&mut step, user, id, &new.details, at).await?;
+        if let Some(repetition) = new.repetition {
+            start_repetition(&mut step, user, repetition, &recorded.transaction, at).await?;
+        }
         step.commit().await.map_err(database)?;
         Ok(Made::First(recorded))
     }
@@ -116,6 +120,8 @@ impl TransactionStore for CapitalTransactionRepository {
     ) -> Result<TransactionRecorded, CapitalError> {
         let mut step = holding_person(&self.pool, user).await?;
         let before = locked_transaction(&mut step, user, id).await?;
+        let is_repeated = before.repeated;
+        let before = before.details()?;
         let write = LedgerWrite::Edit {
             before: &before,
             after: &details,
@@ -123,14 +129,15 @@ impl TransactionStore for CapitalTransactionRepository {
         // One it had stays, archived since or not.
         let taken = Some(details.category).filter(|category| *category != before.category);
         let accounts = post(&mut step, user, write, taken, at).await?;
-        let row = TransactionRow::of(id, &details);
+        let row = TransactionRow::of(id, &details, is_repeated);
         let stored = sqlx::query_as!(
             TransactionRow,
             "UPDATE barras.transactions \
              SET account_id = $3, kind = $4, amount = $5, category_code = $6, category_id = $7, \
                  occurred_at = $8, note = $9, updated_at = $10 \
              WHERE id = $1 AND user_id = $2 \
-             RETURNING id, account_id, kind, amount, category_code, category_id, occurred_at, note",
+             RETURNING id, account_id, kind, amount, category_code, category_id, occurred_at, note, \
+                       repeated",
             row.id,
             user.as_uuid(),
             row.account_id,
@@ -157,7 +164,7 @@ impl TransactionStore for CapitalTransactionRepository {
     ) -> Result<Account, CapitalError> {
         let kind = RecordKind::Transaction;
         let mut step = deleting(&self.pool, user, kind, &[id.as_uuid()], at).await?;
-        let before = locked_transaction(&mut step, user, id).await?;
+        let before = locked_transaction(&mut step, user, id).await?.details()?;
         let accounts = post(&mut step, user, LedgerWrite::Delete(&before), None, at).await?;
         sqlx::query!(
             "DELETE FROM barras.transactions WHERE id = $1 AND user_id = $2",
@@ -190,7 +197,7 @@ impl TransactionStore for CapitalTransactionRepository {
         // comparison in the index in a plan made for any parameters.
         let read = sqlx::query!(
             r#"SELECT t.id, t.account_id, t.kind, t.amount, t.category_code, t.category_id,
-                      t.occurred_at, t.note, a.currency
+                      t.occurred_at, t.note, t.repeated, a.currency
                FROM barras.transactions t
                JOIN barras.accounts a ON a.id = t.account_id
                WHERE t.user_id = $1
@@ -237,6 +244,7 @@ impl TransactionStore for CapitalTransactionRepository {
                     category_id: read.category_id,
                     occurred_at: read.occurred_at,
                     note: read.note,
+                    repeated: read.repeated,
                 };
                 let currency = Currency::new(&read.currency)
                     .map_err(|_| StoreError::Unreadable { table: "accounts" })?;
@@ -247,9 +255,8 @@ impl TransactionStore for CapitalTransactionRepository {
     }
 }
 
-/// Records a transaction whose id the step has claimed, for the first time: the limit, the
-/// accounts and the category, the balance and the row. Whatever refuses it answers before the step
-/// commits, which drops all of it.
+/// Records a transaction whose id the step has claimed, for the first time. Whatever refuses it
+/// answers before the step commits, which drops all of it.
 pub(super) async fn record_first(
     connection: &mut PgConnection,
     user: UserId,
@@ -257,18 +264,61 @@ pub(super) async fn record_first(
     details: &TransactionDetails,
     at: OffsetDateTime,
 ) -> Result<TransactionRecorded, CapitalError> {
-    check_limit(&mut *connection, user, at).await?;
+    let deleted = deleted(&mut *connection, user, at).await?;
+    check_limit(&mut *connection, user, deleted).await?;
+    add(connection, user, id, details, Recording::ByHand, at).await
+}
+
+/// Records one month of a repetition whose row and account the step has locked, under the limit and
+/// the balance rules of `record_first`, with no claim. The category may be archived since, and its
+/// row is held by the transaction's own key to it. `barras-ingest` runs this, and its role may add
+/// a transaction but neither read one's amount or note nor lock a category or delete a claim, so no
+/// statement here does (BAR-115 plan R9, R10).
+pub(super) async fn record_repeated(
+    connection: &mut PgConnection,
+    user: UserId,
+    id: TransactionId,
+    details: &TransactionDetails,
+    at: OffsetDateTime,
+) -> Result<(), CapitalError> {
+    let deleted = deleted_uncleared(&mut *connection, user, at).await?;
+    check_limit(&mut *connection, user, deleted).await?;
+    add(connection, user, id, details, Recording::Repeated, at).await?;
+    Ok(())
+}
+
+/// How a transaction comes to be recorded.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Recording {
+    /// By its person, who takes its category anew.
+    ByHand,
+    /// As a month of a repetition, which has its category already.
+    Repeated,
+}
+
+/// Moves the balance and stores the row.
+async fn add(
+    connection: &mut PgConnection,
+    user: UserId,
+    id: TransactionId,
+    details: &TransactionDetails,
+    recording: Recording,
+    at: OffsetDateTime,
+) -> Result<TransactionRecorded, CapitalError> {
+    let is_repeated = recording == Recording::Repeated;
+    let taken = (!is_repeated).then_some(details.category);
     let write = LedgerWrite::Record(details);
-    let accounts = post(&mut *connection, user, write, Some(details.category), at).await?;
-    let row = TransactionRow::of(id, details);
-    let stored = sqlx::query_as!(
-        TransactionRow,
+    let accounts = post(&mut *connection, user, write, taken, at).await?;
+    let row = TransactionRow::of(id, details, is_repeated);
+    // It answers the id alone, for the role of `record_repeated`. What the details say is what the
+    // row says: an amount has two places already and a date is cut to the microsecond.
+    let stored = sqlx::query_scalar!(
         "INSERT INTO barras.transactions \
              (id, user_id, account_id, kind, amount, category_code, category_id, occurred_at, \
-              note, created_at, updated_at) \
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $10) \
+              note, repeated, created_at, updated_at) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $11) \
          ON CONFLICT (id) DO NOTHING \
-         RETURNING id, account_id, kind, amount, category_code, category_id, occurred_at, note",
+         RETURNING id",
         row.id,
         user.as_uuid(),
         row.account_id,
@@ -278,14 +328,23 @@ pub(super) async fn record_first(
         row.category_id,
         row.occurred_at,
         row.note,
+        row.repeated,
         at,
     )
     .fetch_optional(&mut *connection)
     .await
     .map_err(database)?;
     // A transaction made with no claim, as those before `barras.record_claims`, holds its id.
-    let stored = stored.ok_or(CapitalError::RecordIdTaken)?;
-    recorded(stored, accounts)
+    stored.ok_or(CapitalError::RecordIdTaken)?;
+    Ok(TransactionRecorded {
+        transaction: Transaction {
+            id,
+            details: details.clone(),
+            currency: accounts.account.currency,
+            is_repeated,
+        },
+        accounts,
+    })
 }
 
 /// The person's transaction and its account as they are now, archived or not, for the repeat that
@@ -296,16 +355,11 @@ pub(super) async fn as_it_is(
     user: UserId,
     id: TransactionId,
 ) -> Result<TransactionRecorded, CapitalError> {
-    let details = locked_transaction(connection, user, id).await?;
-    let (account, _) = locked_account_or_archived(connection, user, details.account).await?;
+    let row = locked_transaction(connection, user, id).await?;
+    let account = AccountId::from_uuid(row.account_id);
+    let (account, _) = locked_account_or_archived(connection, user, account).await?;
     Ok(TransactionRecorded {
-        transaction: Transaction {
-            id,
-            details,
-            currency: account.currency,
-            // BAR-115, task 2: what the row says.
-            is_repeated: false,
-        },
+        transaction: row.transaction(account.currency)?,
         accounts: Posted {
             account,
             left: None,
@@ -320,7 +374,7 @@ pub(super) async fn as_it_is(
 async fn check_limit(
     connection: &mut PgConnection,
     user: UserId,
-    at: OffsetDateTime,
+    deleted: usize,
 ) -> Result<(), CapitalError> {
     let recorded = sqlx::query_scalar!(
         r#"SELECT count(*) AS "recorded!" FROM barras.transactions WHERE user_id = $1"#,
@@ -331,7 +385,7 @@ async fn check_limit(
     .map_err(database)?;
     let recorded =
         usize::try_from(recorded).map_err(|_| StoreError::Unreadable { table: TABLE })?;
-    limits::may_record_transaction(recorded, deleted(connection, user, at).await?)
+    limits::may_record_transaction(recorded, deleted)
 }
 
 /// The person's transaction `id`, its row locked until the step ends, so that a write undoes what
@@ -341,10 +395,11 @@ async fn locked_transaction(
     connection: &mut PgConnection,
     user: UserId,
     id: TransactionId,
-) -> Result<TransactionDetails, CapitalError> {
+) -> Result<TransactionRow, CapitalError> {
     let row = sqlx::query_as!(
         TransactionRow,
-        "SELECT id, account_id, kind, amount, category_code, category_id, occurred_at, note \
+        "SELECT id, account_id, kind, amount, category_code, category_id, occurred_at, note, \
+                repeated \
          FROM barras.transactions \
          WHERE id = $1 AND user_id = $2 \
          FOR UPDATE",
@@ -354,7 +409,7 @@ async fn locked_transaction(
     .fetch_optional(&mut *connection)
     .await
     .map_err(database)?;
-    row.ok_or(CapitalError::TransactionNotFound)?.details()
+    row.ok_or(CapitalError::TransactionNotFound)
 }
 
 /// Locks the accounts `write` names, then `taken`, the category it takes anew; decides, and stores
@@ -420,10 +475,11 @@ pub(super) struct TransactionRow {
     pub(super) category_id: Option<Uuid>,
     pub(super) occurred_at: OffsetDateTime,
     pub(super) note: Option<String>,
+    pub(super) repeated: bool,
 }
 
 impl TransactionRow {
-    fn of(id: TransactionId, details: &TransactionDetails) -> Self {
+    fn of(id: TransactionId, details: &TransactionDetails, repeated: bool) -> Self {
         let (category_code, category_id) = match details.category {
             CategoryChoice::Default(category) => (Some(category.code().to_owned()), None),
             CategoryChoice::Own { id, .. } => (None, Some(id.as_uuid())),
@@ -437,6 +493,7 @@ impl TransactionRow {
             category_id,
             occurred_at: details.occurred_at,
             note: details.note.as_ref().map(|note| note.as_str().to_owned()),
+            repeated,
         }
     }
 
@@ -456,10 +513,9 @@ impl TransactionRow {
     pub(super) fn transaction(self, currency: Currency) -> Result<Transaction, CapitalError> {
         Ok(Transaction {
             id: TransactionId::from_uuid(self.id),
-            details: self.details()?,
             currency,
-            // BAR-115, task 2: what the row says.
-            is_repeated: false,
+            is_repeated: self.repeated,
+            details: self.details()?,
         })
     }
 }
@@ -531,7 +587,7 @@ mod tests {
                 Some(own.as_uuid()),
             ),
         ] {
-            let row = TransactionRow::of(transaction.id, &transaction.details);
+            let row = TransactionRow::of(transaction.id, &transaction.details, false);
             assert_eq!((row.kind.as_str(), row.category_code.as_deref()), codes);
             assert_eq!(row.category_id, id);
             assert_eq!(row.transaction(Currency::USD).unwrap(), transaction);
@@ -550,7 +606,7 @@ mod tests {
         ];
         for breaks in broken {
             let stored = transaction(default(TransactionKind::Expense, "other"), None);
-            let mut row = TransactionRow::of(stored.id, &stored.details);
+            let mut row = TransactionRow::of(stored.id, &stored.details, false);
             breaks(&mut row);
             let error = row.transaction(Currency::USD).unwrap_err();
             assert_eq!(error.code(), "CAPITAL_UNAVAILABLE");

@@ -26,6 +26,8 @@ pub(crate) enum Namespace {
     /// A create or an edit of a goal, or the deletion of a contribution, any of which may leave the
     /// person one more active goal.
     Goals = i32::from_be_bytes(*b"GOAL"),
+    /// A record of a transaction that starts a repetition.
+    Repetitions = i32::from_be_bytes(*b"REPT"),
     /// A star on an instrument.
     Favorites = i32::from_be_bytes(*b"FAVS"),
     /// A replacement of the ranking of the trends, which is of no person: `lock_whole` takes it.
@@ -116,6 +118,7 @@ mod tests {
             (Namespace::Categories, 0x4341_5453),
             (Namespace::Drafts, 0x4452_4654),
             (Namespace::Goals, 0x474F_414C),
+            (Namespace::Repetitions, 0x5245_5054),
             (Namespace::Favorites, 0x4641_5653),
             (Namespace::Trends, 0x5452_4E44),
         ] {

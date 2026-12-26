@@ -14,6 +14,7 @@
 //! ([`OnboardingRepository`]); capital's accounts ([`CapitalAccountRepository`]), investments
 //! with their movements ([`CapitalInvestmentRepository`]), people's own categories
 //! ([`CapitalCategoryRepository`]), their income and expenses ([`CapitalTransactionRepository`]),
+//! those that repeat every month ([`CapitalRepetitionRepository`]),
 //! what they add up to ([`CapitalCashFlowRepository`]), what they move between their accounts
 //! ([`CapitalTransferRepository`])
 //! and daily snapshots ([`CapitalSnapshotRepository`]); goals' goals with the contributions to them
@@ -55,7 +56,8 @@ pub use budgets::BudgetRepository;
 pub use capital::{
     CapitalAccountRepository, CapitalCashFlowRepository, CapitalCategoryRepository,
     CapitalDashboardRepository, CapitalDraftRepository, CapitalInvestmentRepository,
-    CapitalSnapshotRepository, CapitalTransactionRepository, CapitalTransferRepository,
+    CapitalRepetitionRepository, CapitalSnapshotRepository, CapitalTransactionRepository,
+    CapitalTransferRepository,
 };
 #[cfg(any(test, feature = "testing"))]
 pub use claims::{ClaimSteps, ClaimsError};

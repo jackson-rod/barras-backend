@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "UPDATE barras.transactions SET account_id = $3, kind = $4, amount = $5, category_code = $6, category_id = $7, occurred_at = $8, note = $9, updated_at = $10 WHERE id = $1 AND user_id = $2 RETURNING id, account_id, kind, amount, category_code, category_id, occurred_at, note",
+  "query": "SELECT r.id, r.account_id, r.kind, r.amount, r.category_code, r.category_id, r.note,\n                      r.day, r.next_on, a.currency, a.archived_at IS NOT NULL AS \"is_archived!\"\n               FROM barras.repetitions r\n               JOIN barras.accounts a ON a.id = r.account_id\n               WHERE r.user_id = $1\n               ORDER BY r.created_at, r.id",
   "describe": {
     "columns": [
       {
@@ -9,7 +9,7 @@
         "type_info": "Uuid",
         "origin": {
           "Table": {
-            "table": "transactions",
+            "table": "repetitions",
             "name": "id"
           }
         }
@@ -20,7 +20,7 @@
         "type_info": "Uuid",
         "origin": {
           "Table": {
-            "table": "transactions",
+            "table": "repetitions",
             "name": "account_id"
           }
         }
@@ -31,7 +31,7 @@
         "type_info": "Text",
         "origin": {
           "Table": {
-            "table": "transactions",
+            "table": "repetitions",
             "name": "kind"
           }
         }
@@ -42,7 +42,7 @@
         "type_info": "Numeric",
         "origin": {
           "Table": {
-            "table": "transactions",
+            "table": "repetitions",
             "name": "amount"
           }
         }
@@ -53,7 +53,7 @@
         "type_info": "Text",
         "origin": {
           "Table": {
-            "table": "transactions",
+            "table": "repetitions",
             "name": "category_code"
           }
         }
@@ -64,46 +64,65 @@
         "type_info": "Uuid",
         "origin": {
           "Table": {
-            "table": "transactions",
+            "table": "repetitions",
             "name": "category_id"
           }
         }
       },
       {
         "ordinal": 6,
-        "name": "occurred_at",
-        "type_info": "Timestamptz",
+        "name": "note",
+        "type_info": "Text",
         "origin": {
           "Table": {
-            "table": "transactions",
-            "name": "occurred_at"
+            "table": "repetitions",
+            "name": "note"
           }
         }
       },
       {
         "ordinal": 7,
-        "name": "note",
+        "name": "day",
+        "type_info": "Int2",
+        "origin": {
+          "Table": {
+            "table": "repetitions",
+            "name": "day"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "next_on",
+        "type_info": "Date",
+        "origin": {
+          "Table": {
+            "table": "repetitions",
+            "name": "next_on"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "currency",
         "type_info": "Text",
         "origin": {
           "Table": {
-            "table": "transactions",
-            "name": "note"
+            "table": "accounts",
+            "name": "currency"
           }
         }
+      },
+      {
+        "ordinal": 10,
+        "name": "is_archived!",
+        "type_info": "Bool",
+        "origin": "Expression"
       }
     ],
     "parameters": {
       "Left": [
-        "Uuid",
-        "Uuid",
-        "Uuid",
-        "Text",
-        "Numeric",
-        "Text",
-        "Uuid",
-        "Timestamptz",
-        "Text",
-        "Timestamptz"
+        "Uuid"
       ]
     },
     "nullable": [
@@ -113,9 +132,12 @@
       false,
       true,
       true,
+      true,
       false,
-      true
+      false,
+      false,
+      null
     ]
   },
-  "hash": "398ed6c226bf3e8557029e3c50af68d3c7317ae101d037068965175cf8eac58e"
+  "hash": "9f946086f2359b52b8a1d4c2e56944bade0a9e8f3fbcad38112acf41cffeacca"
 }

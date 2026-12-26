@@ -1,0 +1,32 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT z.name AS \"zone!\", $2::timestamptz AT TIME ZONE z.name AS \"local!\"\n           FROM (SELECT $1::uuid AS user_id) p\n           LEFT JOIN barras.user_settings s ON s.user_id = p.user_id\n           CROSS JOIN LATERAL (\n               SELECT CASE WHEN pg_input_is_valid('2000-01-01 00:00 ' || s.time_zone, 'timestamptz')\n                           THEN s.time_zone ELSE $3::text END AS name\n           ) z",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "zone!",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "local!",
+        "type_info": "Timestamp",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Timestamptz",
+        "Text"
+      ]
+    },
+    "nullable": [
+      null,
+      null
+    ]
+  },
+  "hash": "45641f210f483346ccc407652a3460ca6cd0a2ee537a3af8140d5f0b250191de"
+}

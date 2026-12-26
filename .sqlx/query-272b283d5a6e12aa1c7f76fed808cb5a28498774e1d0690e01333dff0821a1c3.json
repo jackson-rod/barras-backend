@@ -1,0 +1,43 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT r.id, r.user_id\n               FROM barras.repetitions r\n               JOIN barras.accounts a ON a.id = r.account_id\n               LEFT JOIN barras.user_settings s ON s.user_id = r.user_id\n               WHERE a.archived_at IS NULL\n                 AND r.next_on <= (($1::timestamptz AT TIME ZONE 'UTC') + interval '1 day')::date\n                 AND r.next_on + interval '1 hour'\n                     <= $1::timestamptz AT TIME ZONE\n                        CASE WHEN pg_input_is_valid('2000-01-01 00:00 ' || s.time_zone, 'timestamptz')\n                             THEN s.time_zone ELSE $2::text END\n                 AND r.id > COALESCE($3, '00000000-0000-0000-0000-000000000000'::uuid)\n               ORDER BY r.id\n               LIMIT $4",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "repetitions",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "user_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "repetitions",
+            "name": "user_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Timestamptz",
+        "Text",
+        "Uuid",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      false
+    ]
+  },
+  "hash": "272b283d5a6e12aa1c7f76fed808cb5a28498774e1d0690e01333dff0821a1c3"
+}

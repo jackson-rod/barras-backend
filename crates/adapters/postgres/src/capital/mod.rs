@@ -2,7 +2,7 @@
 //! with each one's movements, in `barras.investments` and `barras.investment_movements`, the
 //! categories they made, in `barras.categories`, their income and expenses, in
 //! `barras.transactions`, what was read and waits for them to confirm it, in
-//! `barras.transaction_drafts`, the money they move between their accounts, in `barras.transfers`,
+//! `barras.transaction_drafts`, what repeats every month, in `barras.repetitions`, the money they move between their accounts, in `barras.transfers`,
 //! and everyone's capital at the end of each day, in `barras.capital_snapshots`, behind the ports the
 //! module declares for them. It takes the primary pool: a person lists what they have right after
 //! changing it, and a replica's lag would show the old figures; and the locks that hold a person
@@ -19,6 +19,7 @@ mod category_repository;
 mod dashboard_repository;
 mod draft_repository;
 mod investment_repository;
+mod repetition_repository;
 mod snapshot_repository;
 mod transaction_repository;
 mod transfer_repository;
@@ -39,6 +40,7 @@ pub use category_repository::CapitalCategoryRepository;
 pub use dashboard_repository::CapitalDashboardRepository;
 pub use draft_repository::CapitalDraftRepository;
 pub use investment_repository::CapitalInvestmentRepository;
+pub use repetition_repository::CapitalRepetitionRepository;
 pub use snapshot_repository::CapitalSnapshotRepository;
 pub use transaction_repository::CapitalTransactionRepository;
 pub use transfer_repository::CapitalTransferRepository;
