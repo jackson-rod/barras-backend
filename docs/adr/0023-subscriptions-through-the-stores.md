@@ -1,6 +1,6 @@
 # ADR-0023: Subscriptions through the stores
 
-Status: Accepted
+Status: Superseded by ADR-0060
 Date: 2026-11-15
 
 ## Context
