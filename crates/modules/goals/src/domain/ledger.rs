@@ -54,7 +54,7 @@ pub struct Written {
     /// The goal after it, with what it has in each place. The goal is equal to the one before when
     /// its own row does not change.
     pub saved: SavedGoal,
-    /// The contributions to keep. Those of a deletion are the rows it was given.
+    /// The contributions to insert. A deletion has none: it removes those its `Write::Delete` names.
     pub rows: Vec<Contribution>,
 }
 

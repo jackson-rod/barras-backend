@@ -53,7 +53,7 @@ mod tests {
         place,
     };
     use crate::domain::amount::tests::figure;
-    use crate::domain::contribution::ContributionKind;
+    use crate::domain::contribution::{ContributionKind, MoveIds};
     use crate::domain::goal::GoalState;
     use crate::testing::Fakes;
 
@@ -94,8 +94,13 @@ mod tests {
             let left = fakes.delete_contribution().execute(input).await.unwrap();
             assert_eq!(left.held_in.len(), 1);
             assert_eq!(contributions_of(&fakes, user, goal).await.len(), 1);
-            let again = fakes.move_money().execute(moved).await;
-            assert_code(again, "RECORD_DELETED");
+            // One of its ids alone says so too.
+            let mut mixed = moving(&fakes, user, goal, places, "10");
+            mixed.ids = MoveIds::new(mixed.ids.from(), moved.ids.to()).unwrap();
+            for again in [moved, mixed] {
+                let again = fakes.move_money().execute(again).await;
+                assert_code(again, "RECORD_DELETED");
+            }
         }
     }
 
