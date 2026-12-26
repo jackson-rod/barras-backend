@@ -1,6 +1,6 @@
 # ADR-0062: One person has a few requests at once, counted in the node
 
-Status: Proposed
+Status: Accepted
 Date: 2026-12-26
 
 ## Context

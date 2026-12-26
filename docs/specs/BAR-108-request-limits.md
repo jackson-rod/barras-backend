@@ -1,6 +1,6 @@
 # BAR-108: a limit on what one person asks of the API
 
-Date: 2026-12-26. Status: proposed. Merging it approves it.
+Date: 2026-12-26. Status: approved by the owner on 2026-12-26, with ADR-0062.
 
 Ticket: BAR-108 (F-23), <https://trello.com/c/Y8U7JRMo>. It is a Foundations ticket, so it has a spec of its own. ADR-0062 records its decision.
 
