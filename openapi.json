@@ -11854,7 +11854,7 @@
         "x-plan-feature": "none"
       },
       "post": {
-        "description": "It moves no money: it says that part of what an account or an investment holds is for the goal, so\nno balance, no month and no budget changes. The one that reaches the target makes the goal achieved.\nOne sent again under its `id` is recorded once: when no answer came, or a 503 did, send the same\nbody again.",
+        "description": "It moves no money: it says that part of what an account or an investment holds is for the goal,\nso no balance, no month and no budget changes. The one that reaches the target makes the goal\nachieved. One sent again under its `id` is recorded once: when no answer came, or a 503 did, send\nthe same body again.",
         "operationId": "record_contribution",
         "parameters": [
           {
@@ -12075,7 +12075,7 @@
             "description": "`GOALS_UNAVAILABLE`: try again later"
           }
         },
-        "summary": "Deletes a contribution, as if it had never been; one that is half of a move takes the other half too.",
+        "summary": "Deletes a contribution, and the other half of a move with one of its halves.",
         "tags": [
           "goals"
         ],
@@ -12097,7 +12097,7 @@
     },
     "/api/v1/goals/{id}/moves": {
       "post": {
-        "description": "What is saved stays the same, and so does the state, so an achieved goal takes one too. No account\nand no investment changes. One sent again under its two ids is recorded once, as a contribution is.",
+        "description": "What is saved stays the same, and so does the state, so an achieved goal takes one too. No\naccount and no investment changes. One sent again under its two ids is recorded once, as a\ncontribution is.",
         "operationId": "move_money",
         "parameters": [
           {

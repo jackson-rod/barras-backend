@@ -495,10 +495,10 @@ async fn list_contributions(
 
 /// Sets money aside for a goal, or takes it back.
 ///
-/// It moves no money: it says that part of what an account or an investment holds is for the goal, so
-/// no balance, no month and no budget changes. The one that reaches the target makes the goal achieved.
-/// One sent again under its `id` is recorded once: when no answer came, or a 503 did, send the same
-/// body again.
+/// It moves no money: it says that part of what an account or an investment holds is for the goal,
+/// so no balance, no month and no budget changes. The one that reaches the target makes the goal
+/// achieved. One sent again under its `id` is recorded once: when no answer came, or a 503 did, send
+/// the same body again.
 #[utoipa::path(
     post,
     path = "/goals/{id}/contributions",
@@ -567,8 +567,9 @@ async fn record_contribution(
 
 /// Moves a goal's money from one place to another: a `take_back` and an `add`, recorded together.
 ///
-/// What is saved stays the same, and so does the state, so an achieved goal takes one too. No account
-/// and no investment changes. One sent again under its two ids is recorded once, as a contribution is.
+/// What is saved stays the same, and so does the state, so an achieved goal takes one too. No
+/// account and no investment changes. One sent again under its two ids is recorded once, as a
+/// contribution is.
 #[utoipa::path(
     post,
     path = "/goals/{id}/moves",
@@ -635,7 +636,7 @@ async fn move_money(
     answer(made, "Money moved")
 }
 
-/// Deletes a contribution, as if it had never been; one that is half of a move takes the other half too.
+/// Deletes a contribution, and the other half of a move with one of its halves.
 ///
 /// An achieved goal that is left under its target is active again, unless the person marked it by
 /// hand or the contribution was of a move.
