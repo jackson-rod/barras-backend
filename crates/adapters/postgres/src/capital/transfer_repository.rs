@@ -181,7 +181,7 @@ impl TransferStore for CapitalTransferRepository {
             .into_iter()
             .map(Transfer::try_from)
             .collect::<Result<_, _>>()?;
-        record_key::page_of(transfers, limit, TransferKey::of)
+        record_key::page_of(transfers, limit)
     }
 }
 

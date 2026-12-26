@@ -46,7 +46,7 @@ pub fn replay(class: AssetClass, movements: &[Movement]) -> Result<Figures, Capi
         return Err(CapitalError::MovementKindNotAllowed);
     }
     let mut in_order: Vec<&Movement> = movements.iter().collect();
-    in_order.sort_by_key(|movement| MovementKey::of(movement));
+    in_order.sort_by_key(MovementKey::of);
 
     let (mut held, mut last_price) = (0, None);
     for movement in in_order {

@@ -30,7 +30,6 @@ pub mod linking;
 pub mod merchant;
 pub mod movement;
 pub mod movement_account;
-pub mod movement_date;
 pub mod movement_key;
 pub mod movement_kind;
 pub mod name;

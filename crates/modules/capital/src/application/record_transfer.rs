@@ -2,13 +2,12 @@
 
 use std::sync::Arc;
 
-use barras_kernel::{Clock, UserId};
+use barras_kernel::{Clock, UserId, record_date};
 use time::OffsetDateTime;
 
 use crate::domain::claim::{Attempt, ClaimId, Made};
 use crate::domain::content;
 use crate::domain::errors::CapitalError;
-use crate::domain::movement_date;
 use crate::domain::transfer::{NewTransfer, TransferId, Transferred};
 use crate::ports::TransferStore;
 
@@ -51,7 +50,7 @@ impl RecordTransfer {
 
 /// The transfer with the instant its date is recorded as.
 fn dated(transfer: NewTransfer, now: OffsetDateTime) -> Result<NewTransfer, CapitalError> {
-    let occurred_at = movement_date::recorded_at(transfer.occurred_at, now)
+    let occurred_at = record_date::recorded_at(transfer.occurred_at, now)
         .map_err(|_| CapitalError::TransactionDateNotValid)?;
     Ok(NewTransfer {
         occurred_at,

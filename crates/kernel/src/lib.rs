@@ -23,6 +23,8 @@ mod month;
 mod page;
 mod person_name;
 mod phone_number;
+pub mod record_date;
+pub mod record_key;
 mod time_zone;
 mod written_name;
 

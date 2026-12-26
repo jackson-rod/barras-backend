@@ -143,7 +143,7 @@ once and hands the time to the store.
   `CATEGORY_NOT_FOUND`. The kind never changes. An archived one stays with its transactions, takes
   no new one and frees its name.
 - `RecordTransaction`: an income or an expense under the app's id, at the instant that
-  `movement_date::recorded_at` gives, as a movement's; a date it refuses answers
+  the kernel's `record_date::recorded_at` gives, as a movement's; a date it refuses answers
   `TRANSACTION_DATE_NOT_VALID`, and the 100,001st transaction of the person
   `TRANSACTION_LIMIT_REACHED`. It answers the transaction and its account after it.
 - `EditTransaction`: every part of a transaction, its kind and its account included, and answers the
@@ -189,7 +189,7 @@ once and hands the time to the store.
 - `ArchiveInvestment`: archives an investment whose quantity is 0; any other answers
   `INVESTMENT_NOT_EMPTY`, even when its value is 0.
 - `RecordMovement`: a movement under the app's id, at the instant that
-  `movement_date::recorded_at` gives from the clock's reading, the one that is also the investment's
+  the kernel's `record_date::recorded_at` gives from the clock's reading, the one that is also the investment's
   last change; a date it refuses refuses a first try. It answers `Recorded`, the stored movement and
   the investment after it. The 5,001st movement answers `MOVEMENT_LIMIT_REACHED`; one that the
   replay refuses, the code of `holding::replay`.
@@ -395,11 +395,11 @@ instruments a test lists and delists; the `Outage` of each; and
   the price in force of the instrument it follows, through `holding::value`, with the time of the
   quote. Nothing is stored. A price past the bounds of a `UnitPrice`, or a product at 10^18, falls
   back to `Entered` and fails nothing (ADR-0049; BAR-36 plan R6).
-- `movement_date::recorded_at`: the instant a movement is recorded at, in UTC and cut to the
+- The kernel's `record_date::recorded_at`: the instant a movement is recorded at, in UTC and cut to the
   microsecond: the one sent, or the clock's when the one sent is after it by 5 minutes at most. One
   later than that, or before 1900 in Bogotá, answers `MOVEMENT_DATE_NOT_VALID` (BAR-24 plan R2). A
   transaction's date follows the same rule, with `TRANSACTION_DATE_NOT_VALID`.
-- `RecordKey`: an instant and an id, the order of the replay and of the lists, `MovementKey` for a
+- The kernel's `RecordKey`: an instant and an id, the order of the replay and of the lists, `MovementKey` for a
   movement, `TransactionKey` for a transaction and `TransferKey` for a transfer. `encode` writes it into the kernel's `Cursor` as
   `<Unix microseconds>_<id>`, and `decode` refuses any other text, an instant before 1900 included
   (BAR-24 plan S8). `record_key::page_of` makes a page of the records read for it, with the cursor of

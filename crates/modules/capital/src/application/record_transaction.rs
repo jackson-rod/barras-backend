@@ -3,12 +3,11 @@
 
 use std::sync::Arc;
 
-use barras_kernel::{Clock, UserId};
+use barras_kernel::{Clock, UserId, record_date};
 
 use crate::domain::claim::{Attempt, ClaimId, Content, Made};
 use crate::domain::content;
 use crate::domain::errors::CapitalError;
-use crate::domain::movement_date;
 use crate::domain::transaction::{TransactionDetails, TransactionId};
 use crate::ports::{TransactionRecorded, TransactionStore};
 
@@ -64,7 +63,7 @@ pub(super) fn dated(
     details: TransactionDetails,
     now: time::OffsetDateTime,
 ) -> Result<TransactionDetails, CapitalError> {
-    let occurred_at = movement_date::recorded_at(details.occurred_at, now)
+    let occurred_at = record_date::recorded_at(details.occurred_at, now)
         .map_err(|_| CapitalError::TransactionDateNotValid)?;
     Ok(TransactionDetails {
         occurred_at,

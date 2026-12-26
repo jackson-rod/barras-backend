@@ -169,6 +169,6 @@ impl TransferStore for FakeTransferStore {
             .collect();
         read.sort_by_key(|kept| Reverse(TransferKey::of(kept)));
         read.truncate(limit.get() as usize + 1);
-        record_key::page_of(read, limit, TransferKey::of)
+        record_key::page_of(read, limit)
     }
 }

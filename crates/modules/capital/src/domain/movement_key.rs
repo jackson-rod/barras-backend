@@ -4,7 +4,7 @@ use barras_kernel::{Page, PageLimit};
 
 use crate::domain::errors::CapitalError;
 use crate::domain::movement::{Movement, MovementId};
-use crate::domain::record_key::{self, RecordId, RecordKey};
+use crate::domain::record_key::{self, Keyed, RecordId, RecordKey};
 
 /// Where a movement stands among those of its investment.
 pub type MovementKey = RecordKey<MovementId>;
@@ -15,15 +15,15 @@ impl RecordId for MovementId {
     }
 }
 
-impl MovementKey {
-    pub fn of(movement: &Movement) -> Self {
-        Self::new(movement.occurred_at(), movement.id())
+impl Keyed<MovementId> for Movement {
+    fn key(&self) -> MovementKey {
+        RecordKey::new(self.occurred_at(), self.id())
     }
 }
 
 /// The page that `read` makes of an investment's movements, as `record_key::page_of` says.
 pub fn page_of(read: Vec<Movement>, limit: PageLimit) -> Result<Page<Movement>, CapitalError> {
-    record_key::page_of(read, limit, MovementKey::of)
+    record_key::page_of(read, limit)
 }
 
 #[cfg(test)]

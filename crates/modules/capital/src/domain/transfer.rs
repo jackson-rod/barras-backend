@@ -10,7 +10,7 @@ use crate::domain::amount::Amount;
 use crate::domain::errors::CapitalError;
 use crate::domain::ledger::{self, Posting};
 use crate::domain::note::Note;
-use crate::domain::record_key::{RecordId, RecordKey};
+use crate::domain::record_key::{Keyed, RecordId, RecordKey};
 
 define_id!(
     /// Identifies a transfer.
@@ -108,9 +108,9 @@ pub struct Transferred {
 /// Where a transfer stands among those of its person.
 pub type TransferKey = RecordKey<TransferId>;
 
-impl TransferKey {
-    pub fn of(transfer: &Transfer) -> Self {
-        Self::new(transfer.occurred_at, transfer.id)
+impl Keyed<TransferId> for Transfer {
+    fn key(&self) -> TransferKey {
+        RecordKey::new(self.occurred_at, self.id)
     }
 }
 
