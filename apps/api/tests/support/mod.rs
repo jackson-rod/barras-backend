@@ -61,7 +61,7 @@ impl App {
         let valkey = ValkeyContainer::start().await;
         let url = DatabaseUrl::parse(postgres.url()).unwrap();
         migrate(&url).await.unwrap();
-        let pools = Pools::new("barras-api", &url, &url, NonZeroU32::new(4).unwrap());
+        let pools = Pools::new("barras-api", &url, &url, NonZeroU32::new(10).unwrap());
         let valkey_client = Valkey::new(&ValkeyUrl::parse(valkey.url()).unwrap()).unwrap();
         let keys = TestKeys::generate();
         let tokens = Arc::new(AccessTokens::new(
@@ -181,6 +181,7 @@ impl App {
     }
 
     /// The data of the 200 that a read of `path` is answered.
+    #[allow(dead_code)] // each test file compiles its own copy, and not every one calls it
     pub async fn get(&self, token: &str, path: &str) -> Value {
         let response = self.send("GET", path, token, None).await;
         assert_eq!(response.status, 200, "{}", response.json());

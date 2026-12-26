@@ -63,7 +63,8 @@ impl ApiError {
     /// more of a body that the client had not finished sending.
     pub const REQUEST_BODY_TIMEOUT: &'static str = "REQUEST_BODY_TIMEOUT";
     /// The code of the answer to a request that a layer limiting the rate refused. It is not
-    /// common to every route: a route behind such a layer lists it among its own codes.
+    /// common to every route: `ApiRouter::route` adds it to those of a signed-in route, and any other
+    /// behind such a layer lists it among its own codes.
     pub const RATE_LIMITED: &'static str = "RATE_LIMITED";
 
     /// 422 `VALIDATION_FAILED`, with every field that failed in `error.fields`.

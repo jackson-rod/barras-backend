@@ -8,8 +8,9 @@ use std::time::Duration;
 
 use axum::http::Method;
 use barras_kernel::{AppError, ErrorKind, UserId};
+use tokio::runtime::Handle;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
-use tokio::time::{Instant, timeout};
+use tokio::time::{Instant, sleep, timeout};
 
 use crate::error::ApiError;
 
@@ -37,6 +38,11 @@ const WINDOW: Duration = Duration::from_secs(60);
 
 /// How long to wait before asking again for a turn that did not come.
 const BUSY: Duration = Duration::from_secs(1);
+
+/// How long the turn of a request that was dropped stays taken: the longest a statement of a
+/// serving pool runs. Nobody tells Postgres of the drop, so the statement goes on, and its
+/// connection with it.
+const ABANDONED: Duration = Duration::from_secs(5);
 
 /// The person asked for too much: too often, or too much at once.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -66,10 +72,32 @@ impl AppError for TooManyRequests {
     }
 }
 
-/// The turn of one request, which ends when it is dropped.
+/// The turn of one request. It ends with [`Turn::answered`]; dropped before that, because the
+/// phone hung up or the time ran out, it ends once no statement of the request can be running.
 #[derive(Debug)]
 pub(crate) struct Turn {
-    _permit: OwnedSemaphorePermit,
+    permit: Option<OwnedSemaphorePermit>,
+}
+
+impl Turn {
+    /// The handler answered, so it holds no connection.
+    pub(crate) fn answered(mut self) {
+        self.permit = None;
+    }
+}
+
+impl Drop for Turn {
+    fn drop(&mut self) {
+        let Some(permit) = self.permit.take() else {
+            return;
+        };
+        if let Ok(runtime) = Handle::try_current() {
+            runtime.spawn(async move {
+                sleep(ABANDONED).await;
+                drop(permit);
+            });
+        }
+    }
 }
 
 /// The limits of everyone on this node. In memory: the connections they protect are the node's
@@ -129,7 +157,9 @@ impl PersonLimits {
     ) -> Result<Turn, TooManyRequests> {
         let turns = self.count(user, method)?;
         match timeout(self.allowance.patience, turns.acquire_owned()).await {
-            Ok(Ok(permit)) => Ok(Turn { _permit: permit }),
+            Ok(Ok(permit)) => Ok(Turn {
+                permit: Some(permit),
+            }),
             // Nobody closes the turns, so in practice only the wait ends here.
             Ok(Err(_)) | Err(_) => Err(TooManyRequests { retry_after: BUSY }),
         }
@@ -198,7 +228,7 @@ mod tests {
 
     async fn times(limits: &PersonLimits, user: UserId, method: Method, times: u32) {
         for _ in 0..times {
-            limits.enter(user, &method).await.unwrap();
+            limits.enter(user, &method).await.unwrap().answered();
         }
     }
 
@@ -265,7 +295,7 @@ mod tests {
             .unwrap();
         assert_eq!(asked.elapsed(), Duration::ZERO);
 
-        drop(first);
+        first.answered();
         third.await.unwrap().unwrap();
     }
 
@@ -291,10 +321,38 @@ mod tests {
         let waiting = timeout(Duration::from_secs(1), limits.enter(user, &Method::POST));
         assert!(waiting.await.is_err());
 
-        drop(first);
+        first.answered();
         let asked = Instant::now();
         limits.enter(user, &Method::POST).await.unwrap();
         assert_eq!(asked.elapsed(), Duration::ZERO);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_turn_of_a_dropped_request_ends_when_its_statements_must_have() {
+        let limits = PersonLimits::of(SMALL);
+        let user = UserId::generate();
+        drop(limits.enter(user, &Method::GET).await.unwrap());
+        drop(limits.enter(user, &Method::GET).await.unwrap());
+        let dropped = Instant::now();
+
+        let third = limits.enter(user, &Method::GET).await;
+        assert_eq!(third.unwrap_err(), refused_for(1));
+        sleep(Duration::from_secs(2)).await;
+        limits.enter(user, &Method::POST).await.unwrap().answered();
+        assert_eq!(dropped.elapsed(), Duration::from_secs(5));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn who_has_a_request_running_when_the_minute_ends_starts_their_counts_again_too() {
+        let limits = PersonLimits::of(SMALL);
+        let user = UserId::generate();
+        let _running = limits.enter(user, &Method::GET).await.unwrap();
+
+        tokio::time::advance(WINDOW).await;
+        times(&limits, user, Method::GET, 3).await;
+        times(&limits, user, Method::POST, 2).await;
+        assert!(limits.enter(user, &Method::GET).await.is_err());
+        assert!(limits.enter(user, &Method::POST).await.is_err());
     }
 
     #[tokio::test(start_paused = true)]

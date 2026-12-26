@@ -23,7 +23,7 @@ No signed-in person can keep everybody else waiting, by mistake or on purpose. S
 - It is what protects the others: 2 of the heaviest requests take 8 of the 10 connections, and 2 writes that wait for a lock take 2. With 3 at once, three lists of goals would ask for twelve.
 - One that gets no turn in 2 seconds, as long as a request waits for a connection today, answers 429 `RATE_LIMITED` with `Retry-After: 1`. Not a 503: it is not a failure of the server, and nobody must be able to fill the log with failures.
 - The cost: an app that opens with eight reads at once gets them in four rounds. Each read takes a few milliseconds, and the ticket measures it (§5).
-- A turn ends with its request, also when the phone hangs up or the time runs out.
+- A turn ends when its request is answered. When the phone hangs up or the time runs out first, it ends 5 seconds later: the query that was running goes on in Postgres for up to that long, and keeps its connection (found by the audit of this ticket).
 
 ### 3.2 At most 300 reads and 120 writes a minute for each person
 
@@ -56,16 +56,17 @@ No signed-in person can keep everybody else waiting, by mistake or on purpose. S
 | Crate | Change |
 | --- | --- |
 | `crates/adapters/http` | The limits, by person; the guard asks them; `ApiRouter::route` documents the 429 |
-| `apps/api` | No variable: the numbers are constants. A test may hand the builder smaller ones |
+| `apps/api` | No variable: the numbers are constants, the same in every test through the routes |
 | `openapi.json`, `.claude/rules/http.md` | The code on every signed-in route |
 
 No table, no variable and no crate is added.
 
 ## 5. Tests
 
-- The limits alone, with a clock of the test: the count of each kind, the next minute, two people apart, a turn given back when a request is dropped, a wait of 2 seconds that ends in a refusal.
+- The limits alone, with a clock of the test: the count of each kind, the next minute, two people apart, the turn of a dropped request given back 5 seconds later, a wait of 2 seconds that ends in a refusal.
 - `e2e_`: on every signed-in route, the request past the limit is refused, and one of another person is not. Requests that were refused by their route count too.
 - `e2e_`: with every request of one person stuck on a lock, another person is answered.
+- `e2e_`: with one person who asks and hangs up again and again, another person is answered.
 - `e2e_`: with 2 lists of goals of one person running, another person is answered.
 - `e2e_`: ten reads at once of one person are all answered.
 - `just load-dashboard` keeps its budget. It sends each request as another person, so the limit does not stop it. A second measurement, eight reads at once of one person, goes to the pull request.

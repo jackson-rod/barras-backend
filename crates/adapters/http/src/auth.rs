@@ -82,7 +82,7 @@ fn authenticate(
 /// Answers before the handler runs, its body unread: 401 unless the request carries an accepted
 /// token, then 403 unless the token's role grants the route's permission and its plan includes
 /// the route's feature, then 429 past what the person may ask of the node (ADR-0062). The
-/// request keeps its turn until the handler answered, or was dropped.
+/// request keeps its turn until the handler answered.
 pub(crate) async fn guard(
     State(access): State<Access>,
     mut request: Request,
@@ -93,12 +93,14 @@ pub(crate) async fn guard(
         Ok(admitted) => admitted,
         Err(refused) => return refused.into_response(),
     };
-    let _turn = match limits.enter(principal.user_id, request.method()).await {
+    let turn = match limits.enter(principal.user_id, request.method()).await {
         Ok(turn) => turn,
         Err(refused) => return ApiError::from(refused).into_response(),
     };
     request.extensions_mut().insert(Verified(principal));
-    next.run(request).await
+    let answer = next.run(request).await;
+    turn.answered();
+    answer
 }
 
 /// The principal the guard of a signed-in route verified, for its handler. On any other route

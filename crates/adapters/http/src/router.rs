@@ -62,8 +62,8 @@ impl Access {
     }
 
     /// The error codes the route can return: its own; with a permission, those of a refused
-    /// token, of a role that does not grant it and of too many requests; with a feature, that of a plan without it.
-    /// Sorted, each once.
+    /// token, of a role that does not grant it and of too many requests; with a feature, that of a
+    /// plan without it. Sorted, each once.
     fn error_codes(self, own: &[&'static str]) -> Vec<&'static str> {
         let mut codes = own.to_vec();
         if self.needs_token() {
