@@ -695,8 +695,11 @@ fn every_route_lists_its_own_codes_and_documents_their_statuses() {
         ]);
         own.sort_unstable();
         let path = format!("/api/v1/goals{path}");
+        let is_read = method == HttpMethod::Get;
         let operation = document.paths.get_path_operation(&path, method).unwrap();
         let operation = serde_json::to_value(operation).unwrap();
+        let permission = if is_read { "goals:read" } else { "goals:write" };
+        assert_eq!(operation["x-permission"], permission, "{path}");
         let mut codes: Vec<&str> = operation["x-error-codes"]
             .as_array()
             .unwrap()
