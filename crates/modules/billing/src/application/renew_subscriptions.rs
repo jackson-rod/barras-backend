@@ -132,12 +132,13 @@ mod tests {
         assert_eq!(run(&fakes).await.read, 0);
     }
 
-    // Two pages and a part of a third, each read once though those that fail stay due.
+    // Two pages and a part of a third, each read once though those that fail stay due, the last of
+    // the first page among them.
     #[tokio::test]
     async fn every_page_is_read_once_and_one_that_fails_stays_due() {
         let fakes = Fakes::default();
         let people = all_due(&fakes, 120);
-        for customer in &people[..12] {
+        for customer in &people[44..56] {
             fakes.revenuecat.fail(customer.id);
         }
 

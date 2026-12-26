@@ -101,7 +101,8 @@ mod tests {
             let customer = fakes.customer(byte);
             fakes.database.delete(customer.user);
         }
-        for byte in 1..=12 {
+        // The last of the first page among them.
+        for byte in 45..=56 {
             fakes.revenuecat.fail(customer_id(byte));
         }
 
