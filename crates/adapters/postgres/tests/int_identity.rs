@@ -3646,16 +3646,14 @@ async fn of_a_snapshot_batch_and_a_purge_at_once_the_purge_first_leaves_the_pers
     let mut held = holder.begin().await.unwrap();
     identity.hold_the_deletion(&mut held, ana.user).await;
 
-    // The purge holds the person and waits on the deletion; the batch waits on the person.
+    // The purge holds the person and waits on the deletion; the batch passes over the person and
+    // ends while the purge still holds them.
     let both = async {
         tokio::join!(identity.deletions.purge(ana.user, due(30)), async {
             identity.wait_for_a_lock().await;
-            let batch = identity.snapshots.record(SNAPSHOT_DAY, &[], None);
-            let release = async {
-                identity.wait_for_locks(2).await;
-                held.rollback().await.unwrap();
-            };
-            tokio::join!(batch, release).0
+            let batch = identity.snapshots.record(SNAPSHOT_DAY, &[], None).await;
+            held.rollback().await.unwrap();
+            batch
         })
     };
     let (purge, batch) = tokio::time::timeout(std::time::Duration::from_secs(20), both)
@@ -3700,13 +3698,18 @@ async fn of_a_snapshot_batch_and_a_purge_at_once_the_batch_first_keeps_the_perso
     identity.request(first, due(30), at(60)).await.unwrap();
     let mut holder = identity.connect().await;
     let mut held = holder.begin().await.unwrap();
-    sqlx::query("SELECT id FROM barras.users WHERE id = $1 FOR UPDATE")
-        .bind(second.user.as_uuid())
-        .execute(&mut *held)
-        .await
-        .unwrap();
+    // A row of the batch's own key, not committed: the batch waits on it to know if it conflicts.
+    sqlx::query(
+        "INSERT INTO barras.capital_snapshots (user_id, day, class, currency, amount) \
+         VALUES ($1, $2, 'bank', 'COP', 1)",
+    )
+    .bind(second.user.as_uuid())
+    .bind(SNAPSHOT_DAY)
+    .execute(&mut *held)
+    .await
+    .unwrap();
 
-    // The batch holds the first person and waits on the second; the purge passes the first.
+    // The batch holds both people and waits on that row; the purge passes the first.
     let both = async {
         tokio::join!(identity.snapshots.record(SNAPSHOT_DAY, &[], None), async {
             identity.wait_for_a_lock().await;

@@ -237,7 +237,7 @@ async fn rows(connection: &mut PgConnection) -> Vec<i64> {
 }
 
 #[tokio::test]
-async fn the_largest_person_is_purged_whole_within_5_seconds() {
+async fn the_largest_person_is_purged_whole_within_10_seconds() {
     let container = PostgresContainer::start().await;
     let url = DatabaseUrl::parse(container.url()).unwrap();
     migrate(&url).await.unwrap();
@@ -284,8 +284,9 @@ async fn the_largest_person_is_purged_whole_within_5_seconds() {
     let purged = purging.elapsed();
 
     println!("filled in {filled:?}, purged in {purged:?}");
-    // A snapshot batch and a sign-in that meet the purge wait for its lock with their own 5.
-    assert!(purged < Duration::from_secs(5), "purged in {purged:?}");
+    // A guard against a missing index or a table without a limit: only a sign-in of the person
+    // being deleted waits for the purge (BAR-118 plan R2).
+    assert!(purged < Duration::from_secs(10), "purged in {purged:?}");
     let address = EmailAddress::parse("largest@example.com").unwrap();
     assert_eq!(
         purge,

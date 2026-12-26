@@ -6,7 +6,7 @@
 [profile.default]
 slow-timeout = { period = "30s", terminate-after = 4 }
 
-# It times the deletion of the largest person against a limit of 5 seconds: beside other tests it
+# It times the deletion of the largest person against a limit of 10 seconds: beside other tests it
 # would time them too, so it runs alone.
 [[profile.default.overrides]]
 filter = "binary(int_purge_size)"
