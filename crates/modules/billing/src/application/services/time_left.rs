@@ -8,7 +8,8 @@ use time::OffsetDateTime;
 use crate::domain::errors::BillingError;
 
 /// For all that one request reads: with the queries around it, under the 5 seconds after which the
-/// server answers `REQUEST_TIMEOUT`, which would say nothing of billing.
+/// server answers `REQUEST_TIMEOUT`, which says nothing of billing. A long wait for the person's row
+/// or for a connection can still pass them.
 const REQUEST_READINGS: Duration = Duration::from_millis(3_500);
 
 /// Shared by the readings of one request, so that the last has what the others left.

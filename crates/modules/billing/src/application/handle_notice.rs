@@ -10,6 +10,7 @@ use crate::domain::billing_switch::BillingSwitch;
 use crate::domain::customer::Customer;
 use crate::domain::errors::BillingError;
 use crate::domain::notice::Notice;
+use crate::domain::reading::Prompt;
 use crate::ports::{NoticeSignatures, NoticeStore, PlanEvents, SubscriptionStore};
 
 /// The most people of ours one notice makes us read. A transfer names two; more than these is no
@@ -90,7 +91,10 @@ impl HandleNotice {
     }
 
     async fn read_one(&self, customer: Customer, time: &TimeLeft<'_>) -> Result<(), BillingError> {
-        let read = self.reader.read(customer, time.next()?).await?;
+        let read = self
+            .reader
+            .read(customer, Prompt::Notice, time.next()?)
+            .await?;
         if read.plan_changed {
             self.events.plan_changed(customer.user).await;
         }

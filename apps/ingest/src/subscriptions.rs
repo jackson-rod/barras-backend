@@ -1,6 +1,6 @@
-//! Billing's jobs (BAR-53 spec §3.4, §3.8, §3.18; BAR-54 plan R8b, R11), on its use cases:
+//! Billing's jobs (BAR-53 spec §3.4, §3.8; BAR-54 plan R8b, R11), on its use cases:
 //! `renew_subscriptions`, each hour, which finds the changes whose notice was lost;
-//! `remove_billing_customers`, each day, which deletes at RevenueCat whoever deleted their account;
+//! `remove_billing_customers`, each day, which has RevenueCat delete whoever deleted their account;
 //! and `prune_billing_notices`, each day, which forgets the notices of 90 days ago. The first two
 //! run only while RevenueCat is configured, and log counts alone: the id by which RevenueCat knows
 //! a person is a credential.
@@ -34,8 +34,9 @@ const RENEWAL_FAILED: &str = "SUBSCRIPTION_RENEWAL_FAILED";
 /// The code of a removal that could not delete some of those gone.
 const REMOVAL_FAILED: &str = "BILLING_REMOVAL_FAILED";
 
-/// Reads again everybody whose time has come. Whoever could not be read stays due, and the run
-/// fails, so that its retry reads them alone.
+/// Reads again everybody whose time has come. Whoever could not be read waits an hour, and the run
+/// fails, which is what says so in the runs' record and metrics: its retry finds them put off and
+/// reads only those left.
 pub struct RenewSubscriptionsJob {
     renew: RenewSubscriptions,
 }
@@ -82,12 +83,16 @@ impl Job for RenewSubscriptionsJob {
             changed = report.changed,
             "the subscriptions due were read again"
         );
+        if report.out_of_time {
+            tracing::warn!("the time of the run ended with people still due to be read again");
+        }
         warn_each(&report.failures, "a subscription could not be read again");
         failed_if(report.failed > 0, RENEWAL_FAILED)
     }
 }
 
-/// Deletes at RevenueCat each customer whose account the purge deleted, then forgets their id.
+/// Asks RevenueCat to delete each customer whose account the purge deleted, and forgets the id of
+/// each one it no longer knows.
 pub struct RemoveBillingCustomers {
     remove: RemoveCustomers,
 }
@@ -120,8 +125,9 @@ impl Job for RemoveBillingCustomers {
         let input = RemoveCustomersInput { stopped: &stopped };
         let report = self.remove.execute(input).await.map_err(job_error)?;
         tracing::info!(
-            removed = report.removed,
-            "the customers of accounts deleted were removed from RevenueCat"
+            asked = report.asked,
+            gone = report.gone,
+            "RevenueCat was asked to delete the customers of accounts deleted"
         );
         warn_each(&report.failures, "a customer could not be removed");
         failed_if(report.failed > 0, REMOVAL_FAILED)

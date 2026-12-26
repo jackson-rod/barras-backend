@@ -1,7 +1,7 @@
 //! `Reading`: all that RevenueCat said of a person at once, and what becomes of a new one.
 
 use barras_kernel::Plan;
-use time::OffsetDateTime;
+use time::{Duration, OffsetDateTime};
 
 use super::next_read::next_read;
 use super::plan::plan_of;
@@ -48,10 +48,28 @@ impl CustomerAnswer {
     }
 }
 
+/// The longest wait for the second reading of what a notice made us read.
+const AFTER_A_NOTICE: Duration = Duration::hours(1);
+
+/// How long the access without an end that a reading found outlives RevenueCat not knowing its
+/// customer. One with an end lasts until that end.
+const WITHOUT_END: Duration = Duration::days(14);
+
+/// What made us read somebody. A notice may come before RevenueCat's own API tells the change it is
+/// about, so what it made us read is read once more, by the job, whose reading asks for no other
+/// (BAR-54 plan R3c).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Prompt {
+    Notice,
+    App,
+    Job,
+}
+
 /// An answer on its way to the store.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NewReading {
     pub started_at: OffsetDateTime,
+    pub prompt: Prompt,
     pub answer: CustomerAnswer,
 }
 
@@ -74,29 +92,40 @@ pub enum Decision {
 ///
 /// RevenueCat not knowing somebody is somebody without subscriptions, unless they are on Pro by
 /// what we hold: a wrong project in the configuration must not take it from everybody. Once that Pro
-/// has run out the answer is taken, so that nobody is read again for ever (BAR-54 plan R7b).
+/// has run out, or 14 days after the reading that found it when it has no end, the answer is taken,
+/// so that nobody is read again for ever (BAR-54 plan R7b).
 pub fn decide(held: Option<&Reading>, new: NewReading) -> Decision {
     if held.is_some_and(|held| held.started_at > new.started_at) {
         return Decision::KeepLater;
     }
     let subscriptions = match new.answer {
         CustomerAnswer::Known(subscriptions) => subscriptions,
-        CustomerAnswer::Unknown if on_pro(held, new.started_at) => return Decision::Refuse,
+        CustomerAnswer::Unknown if keeps_pro(held, new.started_at) => return Decision::Refuse,
         CustomerAnswer::Unknown => Vec::new(),
     };
     let reading = Reading {
         started_at: new.started_at,
         subscriptions,
     };
-    let next_read_at = next_read(&reading);
+    let next_read_at = match new.prompt {
+        Prompt::Notice => {
+            let again = reading.started_at.saturating_add(AFTER_A_NOTICE);
+            Some(next_read(&reading).map_or(again, |next| next.min(again)))
+        }
+        Prompt::App | Prompt::Job => next_read(&reading),
+    };
     Decision::Replace {
         reading,
         next_read_at,
     }
 }
 
-fn on_pro(held: Option<&Reading>, now: OffsetDateTime) -> bool {
-    plan_of(held, now).plan() == Plan::Pro
+/// Whether what we hold puts them on Pro still, against RevenueCat's word that it knows nobody.
+fn keeps_pro(held: Option<&Reading>, now: OffsetDateTime) -> bool {
+    let plan = plan_of(held, now);
+    let too_old = plan.expires_at().is_none()
+        && held.is_some_and(|held| now >= held.started_at.saturating_add(WITHOUT_END));
+    plan.plan() == Plan::Pro && !too_old
 }
 
 #[cfg(test)]
@@ -116,6 +145,7 @@ mod tests {
     fn known(started_at: OffsetDateTime, subscriptions: Vec<Subscription>) -> NewReading {
         NewReading {
             started_at,
+            prompt: Prompt::Job,
             answer: CustomerAnswer::Known(subscriptions),
         }
     }
@@ -123,6 +153,7 @@ mod tests {
     fn unknown(started_at: OffsetDateTime) -> NewReading {
         NewReading {
             started_at,
+            prompt: Prompt::Job,
             answer: CustomerAnswer::Unknown,
         }
     }
@@ -147,7 +178,7 @@ mod tests {
                         started_at: at_hour(2),
                         subscriptions: subscriptions.clone(),
                     },
-                    next_read_at: subscriptions[0].ends_at,
+                    next_read_at: Some(at_hour(2 + 7 * 24)),
                 }
             );
         }
@@ -206,6 +237,61 @@ mod tests {
                 next_read_at: None,
             }
         );
+    }
+
+    fn endless() -> Subscription {
+        Subscription {
+            ends_at: None,
+            ..subscription("a")
+        }
+    }
+
+    #[test]
+    fn access_without_an_end_is_kept_14_days_for_somebody_it_does_not_know_and_no_longer() {
+        let granted = held(at_hour(1), vec![endless()]);
+        let over = at_hour(1) + Duration::days(14);
+
+        let within = decide(Some(&granted), unknown(over - Duration::nanoseconds(1)));
+
+        assert_eq!(within, Decision::Refuse);
+        assert_eq!(
+            decide(Some(&granted), unknown(over)),
+            Decision::Replace {
+                reading: held(over, Vec::new()),
+                next_read_at: None,
+            }
+        );
+    }
+
+    fn next_read_after(prompt: Prompt, subscriptions: Vec<Subscription>) -> Option<OffsetDateTime> {
+        let new = NewReading {
+            prompt,
+            ..known(at_hour(2), subscriptions)
+        };
+        match decide(None, new) {
+            Decision::Replace { next_read_at, .. } => next_read_at,
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn what_a_notice_made_us_read_is_read_again_an_hour_later_at_most() {
+        let soon = at_hour(2) + Duration::minutes(5);
+        let ending_soon = Subscription {
+            ends_at: Some(soon),
+            ..subscription("a")
+        };
+
+        for (subscriptions, again) in [
+            (vec![], at_hour(3)),
+            (vec![subscription("a")], at_hour(3)),
+            (vec![ending_soon], soon),
+        ] {
+            assert_eq!(next_read_after(Prompt::Notice, subscriptions), Some(again));
+        }
+        for prompt in [Prompt::App, Prompt::Job] {
+            assert_eq!(next_read_after(prompt, vec![]), None);
+        }
     }
 
     #[test]

@@ -1,4 +1,4 @@
-//! RevenueCat, which sells Pro through the stores (BAR-53 spec §3.18; BAR-54 plan R7, R7b, R7c,
+//! RevenueCat, which sells Pro through the stores (BAR-53 spec §3.2; BAR-54 plan R6, R7, R7b, R7c,
 //! R11; ADR-0060): billing's `SubscriptionSource` and `CustomerRemover`, as one provider of the
 //! template, `revenuecat`, over version 2 of its API.
 //!
@@ -18,7 +18,7 @@ use barras_billing::domain::reading::CustomerAnswer;
 use barras_billing::domain::subscription::{
     PurchaseEnvironment, Store, Subscription, SubscriptionState,
 };
-use barras_billing::ports::{CustomerRemover, SubscriptionSource};
+use barras_billing::ports::{CustomerRemover, Removal, SubscriptionSource};
 use serde::{Deserialize, Deserializer};
 use time::OffsetDateTime;
 use url::Url;
@@ -42,7 +42,7 @@ pub const ATTRIBUTION: Attribution = Attribution {
 };
 
 /// The most subscriptions RevenueCat gives in one page.
-const PAGE: &str = "100";
+const PAGE: usize = 100;
 /// The most pages read of one customer. Nobody has a thousand subscriptions.
 const PAGES: usize = 10;
 /// Far more than a page of 100 takes, at some 2 KB each.
@@ -140,9 +140,9 @@ impl RevenueCat {
     ) -> Result<CustomerAnswer, ProviderError> {
         let call = self.call(within);
         let address = self.address(customer, &["subscriptions"])?;
-        let mut read: Vec<Subscription> = Vec::new();
+        let mut read: Vec<Found> = Vec::new();
         for _ in 0..PAGES {
-            let last = read.last().map(|last| last.id.as_str());
+            let last = read.last().map(|last| last.subscription.id.as_str());
             let page = self
                 .client
                 .ask(Idempotent::Get, &page_after(&address, last), &call, page_of)
@@ -155,13 +155,13 @@ impl RevenueCat {
                     Err(not_whole())
                 };
             };
-            let leads_nowhere = page.more && page.subscriptions.is_empty();
-            read.extend(page.subscriptions);
+            let leads_nowhere = page.more && page.found.is_empty();
+            read.extend(page.found);
             if leads_nowhere || has_one_twice(&read) {
                 return Err(not_whole());
             }
             if !page.more {
-                return Ok(CustomerAnswer::Known(read));
+                return Ok(CustomerAnswer::Known(bought(read)));
             }
         }
         Err(not_whole())
@@ -183,14 +183,20 @@ impl SubscriptionSource for RevenueCat {
 
 #[async_trait]
 impl CustomerRemover for RevenueCat {
-    /// RevenueCat answers before it deletes: its 200 says that it will.
-    async fn remove(&self, customer: CustomerId, within: Duration) -> Result<(), BillingError> {
+    /// RevenueCat answers before it deletes: its 200 says that it will, and only its 404 that it
+    /// has.
+    async fn remove(
+        &self,
+        customer: CustomerId,
+        within: Duration,
+    ) -> Result<Removal, BillingError> {
         let address = self.address(customer, &[]).map_err(unavailable)?;
-        self.client
+        let taken = self
+            .client
             .ask(Idempotent::Delete, &address, &self.call(within), |_| Ok(()))
             .await
-            .map(|_| ())
-            .map_err(unavailable)
+            .map_err(unavailable)?;
+        Ok(taken.map_or(Removal::Gone, |()| Removal::Asked))
     }
 }
 
@@ -224,7 +230,7 @@ fn below(base: &Url, segments: &[&str]) -> Option<Url> {
 fn page_after(address: &Url, last: Option<&str>) -> Url {
     let mut url = address.clone();
     let mut query = url.query_pairs_mut();
-    query.append_pair("limit", PAGE);
+    query.append_pair("limit", &PAGE.to_string());
     if let Some(last) = last {
         query.append_pair("starting_after", last);
     }
@@ -233,9 +239,21 @@ fn page_after(address: &Url, last: Option<&str>) -> Url {
 }
 
 /// Whether one came twice: pages that overlap do not say what is missing between them.
-fn has_one_twice(read: &[Subscription]) -> bool {
-    let ids: HashSet<&str> = read.iter().map(|one| one.id.as_str()).collect();
+fn has_one_twice(read: &[Found]) -> bool {
+    let ids: HashSet<&str> = read
+        .iter()
+        .map(|found| found.subscription.id.as_str())
+        .collect();
     ids.len() < read.len()
+}
+
+/// Those the customer bought. One that somebody shares with them, or was assigned, is Pro for whoever
+/// paid alone; and so is one in a word we do not know (BAR-54 plan R6).
+fn bought(read: Vec<Found>) -> Vec<Subscription> {
+    read.into_iter()
+        .filter(|found| found.purchased)
+        .map(|found| found.subscription)
+        .collect()
 }
 
 /// The body of an answer other than a success, as RevenueCat writes it.
@@ -250,25 +268,45 @@ fn is_resource_missing(body: &[u8]) -> bool {
 }
 
 struct Page {
-    subscriptions: Vec<Subscription>,
+    found: Vec<Found>,
     more: bool,
 }
 
-/// A page as RevenueCat writes it. A field left out is refused, never read as a null, which would
-/// say that there is no more or that a subscription never ends.
+/// One of a page, and whether the customer is who bought it.
+struct Found {
+    subscription: Subscription,
+    purchased: bool,
+}
+
+/// A page as RevenueCat writes it.
 #[derive(Deserialize)]
 struct PageRecord {
     items: Vec<SubscriptionRecord>,
-    /// An address, of which only its presence counts: no address of an answer is followed.
-    #[serde(deserialize_with = "written")]
-    next_page: Option<String>,
+    #[serde(default, deserialize_with = "next_page")]
+    next_page: NextPage,
+}
+
+/// Whether another page follows. Its address is not kept: no address of an answer is followed.
+#[derive(Default, PartialEq)]
+enum NextPage {
+    /// The field is left out, which RevenueCat's document gives as the sign of the last page.
+    #[default]
+    Unsaid,
+    Last,
+    There,
+}
+
+fn next_page<'de, D: Deserializer<'de>>(deserializer: D) -> Result<NextPage, D::Error> {
+    let address: Option<String> = Option::deserialize(deserializer)?;
+    Ok(address.map_or(NextPage::Last, |_| NextPage::There))
 }
 
 #[derive(Deserialize)]
 struct SubscriptionRecord {
     id: String,
     gives_access: bool,
-    /// Milliseconds since 1970; null for one that never ends.
+    /// Milliseconds since 1970; null for one paused with no date, or without an end. Left out, it is
+    /// refused and never read as a null, which would give Pro without an end.
     #[serde(deserialize_with = "written")]
     ends_at: Option<i64>,
     auto_renewal_status: String,
@@ -276,6 +314,7 @@ struct SubscriptionRecord {
     environment: String,
     store: String,
     management_url: Option<String>,
+    ownership: String,
 }
 
 /// A value that may be null but not left out, which serde lets an `Option` be.
@@ -289,15 +328,27 @@ where
 
 fn page_of(body: &[u8]) -> Result<Page, Cause> {
     let record: PageRecord = json(body)?;
-    let subscriptions = record
+    let refused = || Cause::new(Kind::NotTheSubscriptions);
+    // A full page is where another may follow, so there silence is not taken as the end.
+    if record.next_page == NextPage::Unsaid && record.items.len() >= PAGE {
+        return Err(refused());
+    }
+    let found = record
         .items
         .into_iter()
-        .map(subscription_of)
+        .map(found_of)
         .collect::<Option<_>>()
-        .ok_or_else(|| Cause::new(Kind::NotTheSubscriptions))?;
+        .ok_or_else(refused)?;
     Ok(Page {
-        subscriptions,
-        more: record.next_page.is_some(),
+        found,
+        more: record.next_page == NextPage::There,
+    })
+}
+
+fn found_of(record: SubscriptionRecord) -> Option<Found> {
+    Some(Found {
+        purchased: record.ownership == "purchased",
+        subscription: subscription_of(record)?,
     })
 }
 

@@ -11,7 +11,7 @@ mod subscription_store;
 mod sync_limit;
 
 pub use customer_ids::CustomerIds;
-pub use customer_remover::CustomerRemover;
+pub use customer_remover::{CustomerRemover, Removal};
 pub use notice_signatures::NoticeSignatures;
 pub use notice_store::NoticeStore;
 pub use plan_events::PlanEvents;

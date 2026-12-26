@@ -638,8 +638,8 @@ fn outside_local_every_line_of_the_log_is_json_from_listening_to_stopped() {
 fn revenuecat_s_settings_switch_billing_on_and_no_log_shows_them() {
     let secrets = [
         ("API_REVENUECAT_PROJECT", "proj_hunter2"),
-        ("API_REVENUECAT_SECRET_KEY", "sk_hunter2"),
-        ("API_REVENUECAT_WEBHOOK_SECRET", "whsec_hunter2"),
+        ("API_REVENUECAT_SECRET_KEY", "sk_hunter2_of_a_test"),
+        ("API_REVENUECAT_WEBHOOK_SECRET", "whsec_hunter2_of_a_test"),
     ];
     let serving = serve(&unreachable_database(), &secrets);
 

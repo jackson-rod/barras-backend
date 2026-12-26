@@ -108,6 +108,7 @@ fn holding(subscriptions: &[Value]) -> Value {
 fn until(ends_at: OffsetDateTime, environment: &str) -> Value {
     json!({
         "id": "sub_month",
+        "ownership": "purchased",
         "gives_access": true,
         "ends_at": ends_at.unix_timestamp() * 1_000,
         "auto_renewal_status": "will_not_renew",
@@ -499,6 +500,24 @@ async fn with_billing_off_the_subscription_answers_lite_and_the_rest_503() {
     for refused in [customer, synced, noticed] {
         assert_error(&refused, 503, "BILLING_UNAVAILABLE");
     }
+}
+
+// Switching billing off stops the sales: whoever has paid keeps what they paid for.
+#[tokio::test]
+async fn with_billing_off_whoever_holds_a_live_subscription_stays_on_pro() {
+    let app = App::start().await;
+    let token = app.sign_in(ANA).await;
+    known_there(&app, ANA, ANA_THERE);
+    app.postgres.psql(
+        "UPDATE barras.billing_customers SET read_at = now(); \
+         INSERT INTO barras.subscriptions (user_id, subscription_id, gives_access, ends_at, renews, \
+             state, store, environment) \
+         SELECT user_id, 'sub_month', true, now() + interval '30 days', false, 'active', \
+             'app_store', 'production' FROM barras.billing_customers",
+    );
+
+    assert_eq!(app.get(&token, "/subscription").await["plan"], "PRO");
+    assert_eq!(plan_of(&app, &token).await, "PRO");
 }
 
 #[derive(Clone, Default)]

@@ -2,7 +2,7 @@
 //! R11): the id made once, by two requests at once too; a reading kept whole, and read back as the
 //! fake answers it; two readings at once, of which the later stays whichever ends first; one that
 //! waits for a purge, one that a job passes over, and a purge that passes over a reading; the pages
-//! of the hourly job; the notices, their repeats and their end; the id a purge leaves behind with
+//! of the hourly job, and one it could not read put off; the notices, their repeats and their end; the id a purge leaves behind with
 //! nothing that says whose; and every failure the one code of an outage.
 #![allow(clippy::unwrap_used, clippy::expect_used)] // an integration test: a step that fails must fail the test
 
@@ -17,7 +17,7 @@ use barras_adapter_postgres::{
 use barras_billing::application::{GetPlan, RenewSubscriptions, RenewSubscriptionsInput};
 use barras_billing::domain::customer::Customer;
 use barras_billing::domain::external_text::{NoticeId, NoticeKind};
-use barras_billing::domain::reading::{CustomerAnswer, NewReading, Reading};
+use barras_billing::domain::reading::{CustomerAnswer, NewReading, Prompt, Reading};
 use barras_billing::domain::subscription::{
     PurchaseEnvironment, Store, Subscription, SubscriptionState,
 };
@@ -132,6 +132,7 @@ impl Stored {
 fn known(started_at: OffsetDateTime, subscriptions: Vec<Subscription>) -> NewReading {
     NewReading {
         started_at,
+        prompt: Prompt::Job,
         answer: CustomerAnswer::Known(subscriptions),
     }
 }
@@ -251,6 +252,7 @@ async fn a_reading_that_started_earlier_or_that_is_refused_writes_nothing() {
     let late = stored.store.keep(ana, known(at_hour(4), vec![])).await;
     let stranger = NewReading {
         started_at: at_hour(6),
+        prompt: Prompt::Notice,
         answer: CustomerAnswer::Unknown,
     };
     let refused = stored.store.keep(ana, stranger).await;
@@ -362,11 +364,12 @@ async fn a_purge_leaves_the_id_alone_and_a_person_without_one_leaves_none() {
     assert_eq!(stored.count("subscriptions").await, "0");
     let removals = RemovalRepository::new(&stored.pools);
     assert_eq!(removals.pending(None, 10).await.unwrap(), [ana.id]);
-    let columns = stored.container.psql(
-        "SELECT string_agg(column_name, ',' ORDER BY column_name) \
-         FROM information_schema.columns WHERE table_name = 'billing_removals'",
-    );
-    assert_eq!(columns, "created_at,customer_id", "nothing says whose");
+    // The whole row: a time in it would meet `completed_at` of the deletion, which names the person.
+    let left = stored
+        .container
+        .psql("SELECT to_jsonb(removal) FROM barras.billing_removals removal");
+    let id_alone = format!(r#"{{"customer_id": "{}"}}"#, ana.id.expose());
+    assert_eq!(left, id_alone, "nothing says whose");
 }
 
 #[tokio::test]
@@ -525,6 +528,45 @@ async fn the_pages_of_the_job_go_by_time_then_person_and_hold_nobody_else() {
     assert_eq!(rest, [due[2]]);
 }
 
+#[tokio::test]
+async fn one_who_could_not_be_read_is_put_off_unless_a_reading_or_a_purge_came_first() {
+    let stored = Stored::start().await;
+    let job = SubscriptionRepository::for_a_job(&stored.pools);
+    let endless = || Subscription {
+        ends_at: None,
+        ..subscription("a")
+    };
+    let (ana, bob) = (stored.customer(1).await, stored.customer(2).await);
+    for customer in [ana, bob] {
+        let kept = known(at_hour(1), vec![endless()]);
+        stored.store.keep(customer, kept).await.unwrap();
+    }
+    let week = 7 * 24;
+    let found = job.due(at_hour(1 + week), None, 9).await.unwrap();
+    // A notice settles Bob while the job fails to read them.
+    let settled = known(at_hour(2), vec![endless()]);
+    stored.store.keep(bob, settled).await.unwrap();
+    let pool = PgPool::connect(stored.container.url()).await.unwrap();
+    let purge = purging(&pool, ana.user).await;
+
+    let passing = job.postpone(found[0], at_hour(999));
+    let passed = tokio::time::timeout(StdDuration::from_secs(2), passing).await;
+    passed.expect("it did not wait").unwrap();
+    purge.rollback().await.unwrap();
+    for due in found {
+        job.postpone(due, at_hour(3 + week)).await.unwrap();
+    }
+
+    let due = |customer, hour| DueCustomer {
+        customer,
+        next_read_at: at_hour(hour),
+    };
+    assert_eq!(
+        job.due(at_hour(999), None, 9).await.unwrap(),
+        [due(bob, 2 + week), due(ana, 3 + week)]
+    );
+}
+
 // The use cases over the real store, with the fake's RevenueCat.
 #[tokio::test]
 async fn the_job_finds_a_lost_renewal_and_the_plan_follows() {
@@ -587,13 +629,11 @@ async fn the_removals_come_in_pages_and_one_forgotten_twice_is_no_error() {
     let stored = Stored::start().await;
     let removals = RemovalRepository::new(&stored.pools);
     for n in [3, 1, 2] {
-        sqlx::query(
-            "INSERT INTO barras.billing_removals (customer_id, created_at) VALUES ($1, now())",
-        )
-        .bind(customer_id(n).expose())
-        .execute(&mut stored.connect().await)
-        .await
-        .unwrap();
+        sqlx::query("INSERT INTO barras.billing_removals (customer_id) VALUES ($1)")
+            .bind(customer_id(n).expose())
+            .execute(&mut stored.connect().await)
+            .await
+            .unwrap();
     }
 
     let first = removals.pending(None, 2).await.unwrap();
@@ -636,12 +676,17 @@ async fn an_outage_is_unavailable_everywhere() {
         store.keep(ana, known(at_hour(0), vec![])),
         store.due(at_hour(0), None, 1),
     );
-    let (g, h, i, j, k) = tokio::join!(
+    let due = DueCustomer {
+        customer: ana,
+        next_read_at: at_hour(0),
+    };
+    let (g, h, i, j, k, l) = tokio::join!(
         notices.is_handled(&id),
         notices.keep(&id, &kind, at_hour(0)),
         notices.prune(at_hour(0)),
         removals.pending(None, 1),
         removals.forget(ana.id),
+        store.postpone(due, at_hour(1)),
     );
 
     let failures = [
@@ -656,6 +701,7 @@ async fn an_outage_is_unavailable_everywhere() {
         i.err(),
         j.err(),
         k.err(),
+        l.err(),
     ];
     for failure in failures {
         assert_eq!(failure.unwrap().code(), "BILLING_UNAVAILABLE");

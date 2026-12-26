@@ -410,7 +410,7 @@ fn revenuecat(
     let revenuecat = RevenueCat::new(
         &SourceUrl::parse(RevenueCat::API)?,
         config.project.get(),
-        config.secret_key.expose().clone(),
+        config.secret_key.expose().as_str().to_owned(),
         user_agent,
         ClientSettings::default(),
         metrics,

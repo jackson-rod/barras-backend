@@ -9,8 +9,9 @@ use super::subscription::Subscription;
 /// access: under the 24 hours for which either keeps Pro, so that a reading lost costs nobody.
 const UNSETTLED: Duration = Duration::hours(12);
 
-/// The wait for one that gives access without an end, so that no lost notice is Pro for ever.
-const WITHOUT_END: Duration = Duration::weeks(1);
+/// The longest wait for one that gives access: a refund or a transfer whose notice was lost costs a
+/// week of Pro, and not the year that was paid, nor for ever where there is no end.
+const AT_MOST: Duration = Duration::weeks(1);
 
 /// When to read the person again, by the subscription that asks for it first; `None` when none
 /// does, since only a notice or the app can bring news then.
@@ -32,8 +33,8 @@ fn next_read_of(subscription: &Subscription, read_at: OffsetDateTime) -> Option<
         return None;
     }
     match subscription.ends_at {
-        None => Some(read_at.saturating_add(WITHOUT_END)),
-        Some(ends_at) if ends_at > read_at => Some(ends_at),
+        None => Some(read_at.saturating_add(AT_MOST)),
+        Some(ends_at) if ends_at > read_at => Some(ends_at.min(read_at.saturating_add(AT_MOST))),
         Some(_) => Some(read_at.saturating_add(UNSETTLED)),
     }
 }
@@ -63,6 +64,15 @@ mod tests {
     #[test]
     fn one_that_gives_access_is_read_at_its_end() {
         assert_eq!(hour_of(&[ending(20)]), Some(at_hour(20)));
+    }
+
+    #[test]
+    fn one_whose_end_is_far_is_read_a_week_later() {
+        let week = READ + 7 * 24;
+
+        assert_eq!(hour_of(&[ending(week)]), Some(at_hour(week)));
+        assert_eq!(hour_of(&[ending(week + 1)]), Some(at_hour(week)));
+        assert_eq!(hour_of(&[ending(365 * 24)]), Some(at_hour(week)));
     }
 
     #[test]

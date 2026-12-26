@@ -223,6 +223,14 @@ impl SubscriptionStore for Unwired {
     ) -> Result<Vec<DueCustomer>, BillingError> {
         unwired()
     }
+
+    async fn postpone(
+        &self,
+        _due: DueCustomer,
+        _until: OffsetDateTime,
+    ) -> Result<(), BillingError> {
+        unwired()
+    }
 }
 
 #[async_trait]

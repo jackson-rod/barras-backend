@@ -33,6 +33,22 @@
         },
         "body": "removed_body.json"
       }
+    },
+    {
+      "request": {
+        "method": "DELETE",
+        "path": "/v2/projects/proj_test/customers/c3c3c3c3-c3c3-43c3-a3c3-c3c3c3c3c3c3",
+        "headers": {
+          "authorization": "Bearer sk_test_key"
+        }
+      },
+      "response": {
+        "status": 404,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": "removed_already_body.json"
+      }
     }
   ]
 }

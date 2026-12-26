@@ -101,6 +101,14 @@ mod tests {
         ) -> Result<Vec<DueCustomer>, BillingError> {
             unimplemented_here()
         }
+
+        async fn postpone(
+            &self,
+            _due: DueCustomer,
+            _until: OffsetDateTime,
+        ) -> Result<(), BillingError> {
+            unimplemented_here()
+        }
     }
 
     fn unimplemented_here<T>() -> Result<T, BillingError> {

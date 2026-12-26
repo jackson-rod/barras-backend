@@ -4,10 +4,12 @@
 use std::sync::Arc;
 
 use barras_kernel::Clock;
+use time::Duration;
 
 use super::services::customer_reader::CustomerReader;
 use super::services::job_run::{JOB_ANSWER, JobRun, PAGE, keep_failure};
 use crate::domain::errors::BillingError;
+use crate::domain::reading::Prompt;
 use crate::ports::{DueCustomer, SubscriptionStore};
 
 pub struct RenewSubscriptionsInput<'a> {
@@ -15,19 +17,24 @@ pub struct RenewSubscriptionsInput<'a> {
     pub stopped: &'a (dyn Fn() -> bool + Sync),
 }
 
+/// How long one who could not be read waits for the next try.
+const AFTER_A_FAILURE: Duration = Duration::hours(1);
+
 /// How the run went. `changed` counts those of `read` whose plan or its end changed.
 #[derive(Debug, Default)]
 pub struct RenewalReport {
     pub read: usize,
     pub changed: usize,
     pub failed: usize,
-    /// The errors of the first 10 counted in `failed`, for the job to log with their sources.
+    /// Whether the run's time was over with people still due, whom the next run reads.
+    pub out_of_time: bool,
+    /// The first 10 errors, for the job to log with their sources.
     pub failures: Vec<BillingError>,
 }
 
 /// Reads again everybody whose time to be read has come, as `next_read` set it. One that fails is
-/// counted, stays due for the next run, and the next one goes on; the run fails only when a page
-/// cannot be read. It sends no event: `barras-ingest` may not write to a person's channel, and the
+/// counted and put off for an hour, so that those who always fail do not fill every run, and the
+/// next one goes on; the run fails only when a page cannot be read. It sends no event: `barras-ingest` may not write to a person's channel, and the
 /// next refresh brings the plan (BAR-53 spec §3.6).
 pub struct RenewSubscriptions {
     pub store: Arc<dyn SubscriptionStore>,
@@ -44,10 +51,12 @@ impl RenewSubscriptions {
         let due_by = self.clock.now();
         let mut report = RenewalReport::default();
         let mut after = None;
-        while run.goes_on() {
+        // The page is asked for though the time may be over: only it says whether somebody is left.
+        loop {
             let page = self.store.due(due_by, after, PAGE).await?;
             for due in &page {
                 if !run.goes_on() {
+                    report.out_of_time = run.is_out_of_time();
                     return Ok(report);
                 }
                 self.read_one(due, &mut report).await;
@@ -61,7 +70,11 @@ impl RenewSubscriptions {
     }
 
     async fn read_one(&self, due: &DueCustomer, report: &mut RenewalReport) {
-        match self.reader.read(due.customer, JOB_ANSWER).await {
+        match self
+            .reader
+            .read(due.customer, Prompt::Job, JOB_ANSWER)
+            .await
+        {
             Ok(read) => {
                 report.read += 1;
                 report.changed += usize::from(read.plan_changed);
@@ -69,6 +82,10 @@ impl RenewSubscriptions {
             Err(failure) => {
                 report.failed += 1;
                 keep_failure(&mut report.failures, failure);
+                let again_at = self.clock.now() + AFTER_A_FAILURE;
+                if let Err(failure) = self.store.postpone(*due, again_at).await {
+                    keep_failure(&mut report.failures, failure);
+                }
             }
         }
     }
@@ -77,11 +94,10 @@ impl RenewSubscriptions {
 #[cfg(test)]
 mod tests {
     use barras_kernel::AppError;
-    use time::Duration;
 
     use super::*;
     use crate::domain::customer::Customer;
-    use crate::testing::{Fakes, subscription};
+    use crate::testing::{Fakes, at_hour, subscription};
 
     async fn run(fakes: &Fakes) -> RenewalReport {
         let input = RenewSubscriptionsInput { stopped: &|| false };
@@ -127,15 +143,16 @@ mod tests {
     async fn nobody_is_read_before_their_time() {
         let fakes = Fakes::default();
         all_due(&fakes, 1);
-        fakes.clock.advance(Duration::nanoseconds(-1));
+        let a_week_in = at_hour(7 * 24);
+        fakes.clock.set(a_week_in - Duration::nanoseconds(1));
 
         assert_eq!(run(&fakes).await.read, 0);
     }
 
-    // Two pages and a part of a third, each read once though those that fail stay due, the last of
+    // Two pages and a part of a third, each read once though some fail, the last of
     // the first page among them.
     #[tokio::test]
-    async fn every_page_is_read_once_and_one_that_fails_stays_due() {
+    async fn every_page_is_read_once_and_one_that_fails_waits_an_hour() {
         let fakes = Fakes::default();
         let people = all_due(&fakes, 120);
         for customer in &people[44..56] {
@@ -147,25 +164,57 @@ mod tests {
         assert_eq!((report.read, report.changed, report.failed), (108, 0, 12));
         assert_eq!(report.failures.len(), 10);
         assert_eq!(fakes.revenuecat.asked().len(), 120);
-        assert_eq!(run(&fakes).await.failed, 12, "the next run tries again");
+        assert_eq!(run(&fakes).await.failed, 0, "not before an hour");
+        fakes.clock.advance(Duration::hours(1));
+        assert_eq!(run(&fakes).await.failed, 12, "then they are tried again");
     }
 
     #[tokio::test]
-    async fn a_run_told_to_stop_or_out_of_time_starts_nobody_else() {
+    async fn a_run_told_to_stop_or_out_of_time_starts_nobody_else_and_only_the_second_says_so() {
         let fakes = Fakes::default();
-        all_due(&fakes, 3);
+        all_due(&fakes, 5);
         let stopped = RenewSubscriptionsInput { stopped: &|| true };
         let report = fakes.renew_subscriptions().execute(stopped).await.unwrap();
-        assert_eq!(report.read, 0);
+        assert_eq!((report.read, report.out_of_time), (0, false));
 
-        // Asked once for the page and once for each customer: at the third, 8 minutes have passed.
+        // Asked once for each customer: at the fourth, 8 minutes have passed.
         let slow = || {
             fakes.clock.advance(Duration::minutes(2));
             false
         };
         let input = RenewSubscriptionsInput { stopped: &slow };
         let report = fakes.renew_subscriptions().execute(input).await.unwrap();
-        assert_eq!(report.read, 2);
+        assert_eq!((report.read, report.out_of_time), (3, true));
+    }
+
+    #[tokio::test]
+    async fn a_run_whose_last_reading_ends_its_time_leaves_nobody_due() {
+        for (people, out_of_time) in [(50, false), (51, true)] {
+            let fakes = Fakes::default();
+            all_due(&fakes, people);
+            fakes.revenuecat.take(Duration::milliseconds(9_600));
+
+            let report = run(&fakes).await;
+
+            assert_eq!((report.read, report.out_of_time), (50, out_of_time));
+        }
+    }
+
+    // A notice settled one while the job was failing to read them.
+    #[tokio::test]
+    async fn one_settled_meanwhile_is_not_put_off() {
+        let fakes = Fakes::default();
+        let ana = all_due(&fakes, 1)[0];
+        let now = fakes.clock.now();
+        let due = fakes.database.due(now, None, 1).await.unwrap()[0];
+        fakes.clock.advance(Duration::days(-20));
+        fakes.hold(ana, vec![subscription("a")]);
+        fakes.clock.set(now);
+
+        let in_an_hour = now + Duration::hours(1);
+        fakes.database.postpone(due, in_an_hour).await.unwrap();
+
+        assert_eq!(run(&fakes).await.read, 1);
     }
 
     #[tokio::test]

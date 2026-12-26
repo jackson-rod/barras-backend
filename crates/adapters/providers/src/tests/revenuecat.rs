@@ -14,7 +14,7 @@ use barras_billing::domain::reading::CustomerAnswer;
 use barras_billing::domain::subscription::{
     PurchaseEnvironment, Store, Subscription, SubscriptionState,
 };
-use barras_billing::ports::{CustomerRemover, SubscriptionSource};
+use barras_billing::ports::{CustomerRemover, Removal, SubscriptionSource};
 use barras_testkit::{RecordedSource, closed_port};
 use prometheus::Registry;
 use time::macros::datetime;
@@ -160,6 +160,28 @@ async fn a_customer_with_nothing_is_not_one_it_does_not_know() {
     assert_eq!(unknown, CustomerAnswer::Unknown);
 }
 
+// RevenueCat's document leaves `next_page` out of the last page.
+#[tokio::test]
+async fn a_page_that_says_nothing_of_another_or_says_there_is_none_is_the_last() {
+    for (name, whole) in [("no_word_of_more", 1), ("a_hundred_and_no_more", 100)] {
+        let CustomerAnswer::Known(read) = answer_to(name).await.unwrap() else {
+            panic!("the customer is known");
+        };
+
+        assert_eq!(read.len(), whole, "{name}");
+    }
+}
+
+#[tokio::test]
+async fn only_what_the_customer_bought_is_theirs() {
+    let CustomerAnswer::Known(read) = answer_to("of_others").await.unwrap() else {
+        panic!("the customer is known");
+    };
+
+    let ids: Vec<_> = read.iter().map(|one| one.id.as_str()).collect();
+    assert_eq!(ids, ["sub_mine"]);
+}
+
 #[tokio::test]
 async fn an_answer_that_is_not_whole_is_an_error_and_never_a_shorter_list() {
     for (name, code) in [
@@ -171,7 +193,12 @@ async fn an_answer_that_is_not_whole_is_an_error_and_never_a_shorter_list() {
         ("second_page_fails", "PROVIDER_REJECTED"),
         ("no_end", "PROVIDER_UNEXPECTED_RESPONSE"),
         ("no_access_said", "PROVIDER_UNEXPECTED_RESPONSE"),
-        ("no_word_of_more", "PROVIDER_UNEXPECTED_RESPONSE"),
+        (
+            "a_hundred_and_no_word_of_more",
+            "PROVIDER_UNEXPECTED_RESPONSE",
+        ),
+        ("no_ownership", "PROVIDER_UNEXPECTED_RESPONSE"),
+        ("null_ownership", "PROVIDER_UNEXPECTED_RESPONSE"),
         ("end_out_of_range", "PROVIDER_UNEXPECTED_RESPONSE"),
         ("broken", "PROVIDER_UNEXPECTED_RESPONSE"),
         ("limited", "PROVIDER_RATE_LIMITED"),
@@ -240,15 +267,19 @@ async fn a_paced_one_spaces_its_requests_and_the_wait_counts_in_the_caller_s_tim
 }
 
 #[tokio::test]
-async fn a_customer_is_deleted_and_one_already_gone_is_no_error() {
-    for name in ["removed", "removed_already", "removal_down_then_done"] {
+async fn a_deletion_is_only_taken_and_done_once_it_does_not_know_the_customer() {
+    for (name, said) in [
+        ("removed", Removal::Asked),
+        ("removal_down_then_done", Removal::Asked),
+        ("removed_already", Removal::Gone),
+    ] {
         let source = recorded(name).await;
 
         let removed = revenuecat(&source, &Registry::new())
             .remove(ana(), WITHIN)
             .await;
 
-        assert!(removed.is_ok(), "{name}: {removed:?}");
+        assert_eq!(removed.unwrap(), said, "{name}");
     }
 }
 

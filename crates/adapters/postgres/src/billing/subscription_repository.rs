@@ -209,6 +209,27 @@ impl SubscriptionStore for SubscriptionRepository {
             })
             .collect()
     }
+
+    async fn postpone(&self, due: DueCustomer, until: OffsetDateTime) -> Result<(), BillingError> {
+        let user = due.customer.user;
+        let mut transaction = self.pool.begin().await.map_err(database)?;
+        if !self.hold(&mut transaction, user).await? {
+            return Ok(());
+        }
+        // The time `due` answered: a reading kept since has set another, which stays.
+        sqlx::query!(
+            "UPDATE barras.billing_customers SET next_read_at = $4
+             WHERE user_id = $1 AND customer_id = $2 AND next_read_at = $3",
+            user.as_uuid(),
+            due.customer.id.expose(),
+            due.next_read_at,
+            until,
+        )
+        .execute(&mut *transaction)
+        .await
+        .map_err(database)?;
+        transaction.commit().await.map_err(database)
+    }
 }
 
 fn to_customer(user: Uuid, id: Uuid) -> Result<Customer, BillingError> {

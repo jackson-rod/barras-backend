@@ -31,7 +31,7 @@ use barras_billing::application::{
     RenewSubscriptionsInput,
 };
 use barras_billing::domain::customer::Customer;
-use barras_billing::domain::reading::{CustomerAnswer, NewReading};
+use barras_billing::domain::reading::{CustomerAnswer, NewReading, Prompt};
 use barras_billing::ports::{Kept, NoticeStore, RemovalStore, SubscriptionStore};
 use barras_billing::testing::{Fakes, at_hour, customer_id, subscription};
 use barras_capital::application::{RecordRepetitions, RecordedRepetitions};
@@ -610,8 +610,8 @@ const BILLING_STEPS: [&str; 8] = [
     "DELETE FROM barras.subscriptions WHERE subscription_id = 'other'",
     "UPDATE barras.billing_customers SET read_at = now(), next_read_at = now()",
     "DELETE FROM barras.subscription_events WHERE handled_at < now()",
-    "INSERT INTO barras.billing_removals (customer_id, created_at) \
-         SELECT customer_id, now() FROM barras.billing_customers",
+    "INSERT INTO barras.billing_removals (customer_id) \
+         SELECT customer_id FROM barras.billing_customers",
     "SELECT customer_id FROM barras.billing_removals",
     "DELETE FROM barras.billing_removals WHERE customer_id = gen_random_uuid()",
 ];
@@ -641,7 +641,7 @@ async fn barras_ingest_reads_the_subscriptions_again_and_barras_api_no_id_of_who
         "SELECT notice_id FROM barras.subscription_events",
         "SELECT kind FROM barras.subscription_events",
         "INSERT INTO barras.subscription_events DEFAULT VALUES",
-        "UPDATE barras.billing_removals SET created_at = now()",
+        "UPDATE barras.billing_removals SET customer_id = gen_random_uuid()",
     ] {
         let refusal = running(&mut ingest, refused).await;
         assert_eq!(refusal.as_deref(), Some(REFUSED), "{refused}");
@@ -673,10 +673,13 @@ async fn as_barras_ingest_a_reading_is_kept_and_a_purge_leaves_the_id_to_remove(
     let removals = RemovalRepository::new(&pools);
     let reading = NewReading {
         started_at: at_hour(1),
+        prompt: Prompt::Job,
         answer: CustomerAnswer::Known(vec![subscription("a")]),
     };
 
     let kept = job.keep(ana, reading).await.unwrap();
+    let due = job.due(at_hour(999), None, 1).await.unwrap()[0];
+    job.postpone(due, at_hour(1_000)).await.unwrap();
     let purge = DeletionRepository::new(&pools)
         .purge(user, OffsetDateTime::now_utc())
         .await
@@ -707,6 +710,7 @@ async fn the_jobs_of_billing_run_as_barras_ingest() {
         .unwrap();
     let first = NewReading {
         started_at: at_hour(0),
+        prompt: Prompt::Job,
         answer: CustomerAnswer::Known(vec![subscription("a")]),
     };
     subscriptions
@@ -720,7 +724,7 @@ async fn the_jobs_of_billing_run_as_barras_ingest() {
     );
     let gone = customer_id(2);
     staged.container.psql(&format!(
-        "INSERT INTO barras.billing_removals (customer_id, created_at) VALUES ('{}', now())",
+        "INSERT INTO barras.billing_removals (customer_id) VALUES ('{}')",
         gone.expose()
     ));
     let fakes = Fakes::default();
@@ -739,13 +743,14 @@ async fn the_jobs_of_billing_run_as_barras_ingest() {
     .execute(RenewSubscriptionsInput { stopped: &|| false })
     .await
     .unwrap();
-    let removed = RemoveCustomers {
+    let remove = RemoveCustomers {
         removals: Arc::new(RemovalRepository::new(&pools)),
         ..fakes.remove_customers()
-    }
-    .execute(RemoveCustomersInput { stopped: &|| false })
-    .await
-    .unwrap();
+    };
+    let input = RemoveCustomersInput { stopped: &|| false };
+    let asked = remove.execute(input).await.unwrap();
+    let input = RemoveCustomersInput { stopped: &|| false };
+    let removed = remove.execute(input).await.unwrap();
     let pruned = PruneNotices {
         notices: Arc::new(NoticeRepository::new(&pools)),
         clock: fakes.clock.clone(),
@@ -755,7 +760,8 @@ async fn the_jobs_of_billing_run_as_barras_ingest() {
     .unwrap();
 
     assert_eq!((renewed.read, renewed.failed), (1, 0), "{renewed:?}");
-    assert_eq!((removed.removed, removed.failed), (1, 0), "{removed:?}");
+    assert_eq!((asked.asked, asked.failed), (1, 0), "{asked:?}");
+    assert_eq!((removed.gone, removed.failed), (1, 0), "{removed:?}");
     assert_eq!(pruned, 1);
     assert_eq!(fakes.revenuecat.removed(), [gone]);
     assert_eq!(staged.count("subscriptions"), "0");

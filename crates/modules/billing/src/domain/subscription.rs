@@ -13,7 +13,8 @@ pub struct Subscription {
     pub id: SubscriptionId,
     /// RevenueCat's own word on whether it unlocks Pro. The plan follows it, whatever the state.
     pub gives_access: bool,
-    /// The end of what is paid, or none for one that never ends, as a grant.
+    /// The end of what is paid. None is one paused with no date to go on, or one without an end, as
+    /// a grant; `gives_access` tells them apart.
     pub ends_at: Option<OffsetDateTime>,
     /// Whether the store will charge it again at its end. What RevenueCat adds and we do not know
     /// counts as no.

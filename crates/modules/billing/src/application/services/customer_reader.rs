@@ -8,7 +8,7 @@ use barras_kernel::Clock;
 use crate::domain::customer::Customer;
 use crate::domain::errors::BillingError;
 use crate::domain::plan::plan_of;
-use crate::domain::reading::{NewReading, Reading, TestPurchases};
+use crate::domain::reading::{NewReading, Prompt, Reading, TestPurchases};
 use crate::ports::{Kept, SubscriptionSource, SubscriptionStore};
 
 /// Reads a person's subscriptions again and keeps what RevenueCat says, for a notice, for the app
@@ -31,6 +31,7 @@ impl CustomerReader {
     pub(crate) async fn read(
         &self,
         customer: Customer,
+        prompt: Prompt,
         within: Duration,
     ) -> Result<Read, BillingError> {
         // Taken before RevenueCat is asked: its answer may be as old as the question.
@@ -38,6 +39,7 @@ impl CustomerReader {
         let answer = self.source.read(customer.id, within).await?;
         let new = NewReading {
             started_at,
+            prompt,
             answer: answer.counting(self.test_purchases),
         };
         match self.store.keep(customer, new).await? {
@@ -82,7 +84,7 @@ mod tests {
         fakes.revenuecat.take(time::Duration::seconds(1));
         let asked_at = fakes.clock.now();
 
-        let read = fakes.reader().read(ana, WITHIN).await.unwrap();
+        let read = fakes.reader().read(ana, Prompt::App, WITHIN).await.unwrap();
 
         let held = fakes.database.held(ana.user).unwrap();
         assert_eq!(held.started_at, asked_at);
@@ -97,10 +99,10 @@ mod tests {
         let fakes = Fakes::default();
         let ana = fakes.customer(1);
         fakes.revenuecat.know(ana.id, vec![subscription("a")]);
-        fakes.reader().read(ana, WITHIN).await.unwrap();
+        fakes.reader().read(ana, Prompt::App, WITHIN).await.unwrap();
         fakes.clock.advance(time::Duration::minutes(1));
 
-        let again = fakes.reader().read(ana, WITHIN).await.unwrap();
+        let again = fakes.reader().read(ana, Prompt::App, WITHIN).await.unwrap();
 
         assert!(!again.plan_changed);
         assert_eq!(again.reading.unwrap().started_at, fakes.clock.now());
@@ -112,7 +114,7 @@ mod tests {
         let ana = fakes.customer(1);
         let paid = subscription("a");
         fakes.revenuecat.know(ana.id, vec![paid.clone()]);
-        fakes.reader().read(ana, WITHIN).await.unwrap();
+        fakes.reader().read(ana, Prompt::App, WITHIN).await.unwrap();
 
         let cancelled = Subscription {
             renews: false,
@@ -124,7 +126,14 @@ mod tests {
         };
         for changed in [cancelled, refunded] {
             fakes.revenuecat.know(ana.id, vec![changed]);
-            assert!(fakes.reader().read(ana, WITHIN).await.unwrap().plan_changed);
+            assert!(
+                fakes
+                    .reader()
+                    .read(ana, Prompt::App, WITHIN)
+                    .await
+                    .unwrap()
+                    .plan_changed
+            );
         }
     }
 
@@ -137,7 +146,7 @@ mod tests {
         let later = fakes.hold(ana, vec![subscription("a")]);
         fakes.clock.advance(time::Duration::seconds(-1));
 
-        let read = fakes.reader().read(ana, WITHIN).await.unwrap();
+        let read = fakes.reader().read(ana, Prompt::App, WITHIN).await.unwrap();
 
         assert_eq!(read.reading, Some(later.clone()));
         assert!(!read.plan_changed);
@@ -151,7 +160,7 @@ mod tests {
         let held = fakes.hold(ana, vec![subscription("a")]);
         fakes.clock.advance(time::Duration::hours(1));
 
-        let refused = fakes.reader().read(ana, WITHIN).await;
+        let refused = fakes.reader().read(ana, Prompt::App, WITHIN).await;
 
         assert_eq!(refused.err().unwrap().code(), "BILLING_UNAVAILABLE");
         assert_eq!(fakes.database.held(ana.user), Some(held));
@@ -162,7 +171,7 @@ mod tests {
         let fakes = Fakes::default();
         let ana = fakes.customer(1);
 
-        let read = fakes.reader().read(ana, WITHIN).await.unwrap();
+        let read = fakes.reader().read(ana, Prompt::App, WITHIN).await.unwrap();
 
         assert_eq!(read.reading.unwrap().subscriptions, []);
         assert!(!read.plan_changed);
@@ -182,7 +191,7 @@ mod tests {
             let ana = fakes.customer(1);
             fakes.revenuecat.know(ana.id, vec![bought.clone()]);
 
-            let read = fakes.reader().read(ana, WITHIN).await.unwrap();
+            let read = fakes.reader().read(ana, Prompt::App, WITHIN).await.unwrap();
 
             assert_eq!(read.reading.unwrap().subscriptions.len(), stored);
             assert_eq!(read.plan_changed, stored == 1);
@@ -195,7 +204,7 @@ mod tests {
         let ana = fakes.customer(1);
         fakes.database.delete(ana.user);
 
-        let read = fakes.reader().read(ana, WITHIN).await.unwrap();
+        let read = fakes.reader().read(ana, Prompt::App, WITHIN).await.unwrap();
 
         assert_eq!(read.reading, None);
         assert!(!read.plan_changed);
@@ -210,7 +219,7 @@ mod tests {
             .answer(ana.id, CustomerAnswer::Known(vec![subscription("a")]));
         for outage in [&fakes.revenuecat.outage, &fakes.database.outage] {
             outage.set(true);
-            let failed = fakes.reader().read(ana, WITHIN).await;
+            let failed = fakes.reader().read(ana, Prompt::App, WITHIN).await;
             outage.set(false);
 
             assert_eq!(failed.err().unwrap().code(), "BILLING_UNAVAILABLE");

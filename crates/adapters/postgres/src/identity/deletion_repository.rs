@@ -229,13 +229,12 @@ impl PurgeStore for DeletionRepository {
         .await
         .map_err(database)?;
         // RevenueCat is asked to forget them later, by a job that this row alone tells whom: here,
-        // so that no account goes without it, and with nothing that says whose it was (BAR-54 plan
-        // R11).
+        // so that no account goes without it, and with nothing that says whose it was. Nor when: the
+        // time would meet `completed_at` of the deletion, which names the person (BAR-54 plan R11).
         sqlx::query!(
-            "INSERT INTO barras.billing_removals (customer_id, created_at)
-             SELECT customer_id, $2 FROM barras.billing_customers WHERE user_id = $1",
+            "INSERT INTO barras.billing_removals (customer_id)
+             SELECT customer_id FROM barras.billing_customers WHERE user_id = $1",
             user.as_uuid(),
-            now,
         )
         .execute(&mut *transaction)
         .await

@@ -1,4 +1,4 @@
-//! The ids by which RevenueCat knows a person (BAR-53 spec §3.18): each is a credential, so all of
+//! The ids by which RevenueCat knows a person (BAR-53 spec §3.3): each is a credential, so all of
 //! its bits come from ring's source of secrets, as a refresh token's do.
 
 use barras_billing::domain::customer::CustomerId;

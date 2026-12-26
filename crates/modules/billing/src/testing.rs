@@ -24,7 +24,7 @@ use crate::domain::reading::{self, CustomerAnswer, Decision, NewReading, Reading
 use crate::domain::subscription::{PurchaseEnvironment, Store, Subscription, SubscriptionState};
 use crate::ports::{
     CustomerIds, CustomerRemover, DueCursor, DueCustomer, Kept, NoticeSignatures, NoticeStore,
-    PlanEvents, RemovalStore, SubscriptionSource, SubscriptionStore, SyncLimit,
+    PlanEvents, Removal, RemovalStore, SubscriptionSource, SubscriptionStore, SyncLimit,
 };
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -211,6 +211,16 @@ impl SubscriptionStore for FakeDatabase {
         due.truncate(usize::from(limit));
         Ok(due)
     }
+
+    async fn postpone(&self, due: DueCustomer, until: OffsetDateTime) -> Result<(), BillingError> {
+        self.outage.check()?;
+        if let Some(row) = lock(&self.customers).get_mut(&due.customer.user)
+            && row.next_read_at == Some(due.next_read_at)
+        {
+            row.next_read_at = Some(until);
+        }
+        Ok(())
+    }
 }
 
 #[async_trait]
@@ -315,6 +325,7 @@ impl FakeRevenueCat {
         lock(&self.asked).clone()
     }
 
+    /// Who it was asked to delete, and so no longer knows the next time.
     pub fn removed(&self) -> Vec<CustomerId> {
         lock(&self.removed).clone()
     }
@@ -351,10 +362,18 @@ impl SubscriptionSource for FakeRevenueCat {
 
 #[async_trait]
 impl CustomerRemover for FakeRevenueCat {
-    async fn remove(&self, customer: CustomerId, within: StdDuration) -> Result<(), BillingError> {
+    async fn remove(
+        &self,
+        customer: CustomerId,
+        within: StdDuration,
+    ) -> Result<Removal, BillingError> {
         self.respond(customer, within)?;
-        lock(&self.removed).push(customer);
-        Ok(())
+        let mut removed = lock(&self.removed);
+        if removed.contains(&customer) {
+            return Ok(Removal::Gone);
+        }
+        removed.push(customer);
+        Ok(Removal::Asked)
     }
 }
 

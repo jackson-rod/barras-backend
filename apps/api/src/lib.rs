@@ -573,12 +573,12 @@ fn switch_billing_on(
     let revenuecat = RevenueCat::new(
         &SourceUrl::parse(RevenueCat::API)?,
         config.project.get(),
-        config.secret_key.into_exposed(),
+        config.secret_key.into_exposed().into_string(),
         user_agent,
         BillingPorts::request_settings(),
         metrics,
     )?;
-    let signatures = WebhookSignatures::new(config.webhook_secret.expose())?;
+    let signatures = WebhookSignatures::new(config.webhook_secret.expose().as_str())?;
     Ok(billing.switched_on(valkey, revenuecat, signatures, test_purchases)?)
 }
 

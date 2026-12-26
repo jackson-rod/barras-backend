@@ -8,6 +8,7 @@ use super::services::customer_reader::CustomerReader;
 use super::services::time_left::TimeLeft;
 use crate::domain::billing_switch::BillingSwitch;
 use crate::domain::errors::BillingError;
+use crate::domain::reading::Prompt;
 use crate::domain::summary::{SubscriptionSummary, summary_of};
 use crate::ports::{PlanEvents, SubscriptionStore, SyncLimit};
 
@@ -30,7 +31,10 @@ impl SyncSubscription {
         let Some(customer) = self.store.customer(user).await? else {
             return Ok(summary_of(None, self.clock.now()));
         };
-        let read = self.reader.read(customer, time.next()?).await?;
+        let read = self
+            .reader
+            .read(customer, Prompt::App, time.next()?)
+            .await?;
         if read.plan_changed {
             self.events.plan_changed(user).await;
         }

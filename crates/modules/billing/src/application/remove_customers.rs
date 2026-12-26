@@ -8,7 +8,7 @@ use barras_kernel::Clock;
 use super::services::job_run::{JOB_ANSWER, JobRun, PAGE, keep_failure};
 use crate::domain::customer::CustomerId;
 use crate::domain::errors::BillingError;
-use crate::ports::{CustomerRemover, RemovalStore};
+use crate::ports::{CustomerRemover, Removal, RemovalStore};
 
 pub struct RemoveCustomersInput<'a> {
     /// Whether the job was told to stop, asked before each customer.
@@ -18,15 +18,19 @@ pub struct RemoveCustomersInput<'a> {
 /// How the run went.
 #[derive(Debug, Default)]
 pub struct RemovalReport {
-    pub removed: usize,
+    /// Those RevenueCat has taken the deletion of, who stay until it no longer knows them.
+    pub asked: usize,
+    /// Those it does not know, now forgotten here.
+    pub gone: usize,
     pub failed: usize,
     /// The errors of the first 10 counted in `failed`, for the job to log with their sources.
     pub failures: Vec<BillingError>,
 }
 
-/// Deletes each customer at RevenueCat, then forgets their random id. A run cut between the two
-/// deletes that customer again, which RevenueCat no longer knows, and forgets it then. One that
-/// fails is counted and kept for the next run (BAR-54 plan R11).
+/// Asks RevenueCat to delete each customer, and forgets the random id of each one it no longer
+/// knows. It takes a deletion and does it later, so its word that it will is no proof: the id stays,
+/// and the next run asks again until there is nobody to delete. One that fails is counted and stays
+/// too (BAR-54 plan R11).
 pub struct RemoveCustomers {
     pub removals: Arc<dyn RemovalStore>,
     pub remover: Arc<dyn CustomerRemover>,
@@ -48,7 +52,8 @@ impl RemoveCustomers {
                     return Ok(report);
                 }
                 match self.remove_one(*customer).await {
-                    Ok(()) => report.removed += 1,
+                    Ok(Removal::Asked) => report.asked += 1,
+                    Ok(Removal::Gone) => report.gone += 1,
                     Err(failure) => {
                         report.failed += 1;
                         keep_failure(&mut report.failures, failure);
@@ -63,9 +68,12 @@ impl RemoveCustomers {
         Ok(report)
     }
 
-    async fn remove_one(&self, customer: CustomerId) -> Result<(), BillingError> {
-        self.remover.remove(customer, JOB_ANSWER).await?;
-        self.removals.forget(customer).await
+    async fn remove_one(&self, customer: CustomerId) -> Result<Removal, BillingError> {
+        let removal = self.remover.remove(customer, JOB_ANSWER).await?;
+        if removal == Removal::Gone {
+            self.removals.forget(customer).await?;
+        }
+        Ok(removal)
     }
 }
 
@@ -82,15 +90,20 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn whoever_deleted_their_account_is_deleted_there_and_then_forgotten() {
+    async fn whoever_deleted_their_account_is_forgotten_once_revenuecat_no_longer_knows_them() {
         let fakes = Fakes::default();
         let ana = fakes.customer(1);
         fakes.database.delete(ana.user);
 
         let report = run(&fakes).await;
 
-        assert_eq!((report.removed, report.failed), (1, 0));
+        assert_eq!((report.asked, report.gone, report.failed), (1, 0, 0));
         assert_eq!(fakes.revenuecat.removed(), [ana.id]);
+        assert_eq!(fakes.database.removals(), [ana.id], "only taken, so far");
+
+        let report = run(&fakes).await;
+
+        assert_eq!((report.asked, report.gone, report.failed), (0, 1, 0));
         assert_eq!(fakes.database.removals(), []);
     }
 
@@ -108,8 +121,10 @@ mod tests {
 
         let report = run(&fakes).await;
 
-        assert_eq!((report.removed, report.failed), (108, 12));
+        assert_eq!((report.asked, report.gone, report.failed), (108, 0, 12));
         assert_eq!(report.failures.len(), 10);
+        let report = run(&fakes).await;
+        assert_eq!((report.asked, report.gone, report.failed), (0, 108, 12));
         assert_eq!(fakes.database.removals().len(), 12);
     }
 
@@ -122,7 +137,7 @@ mod tests {
         }
         let stopped = RemoveCustomersInput { stopped: &|| true };
         let report = fakes.remove_customers().execute(stopped).await.unwrap();
-        assert_eq!(report.removed, 0);
+        assert_eq!(report.asked, 0);
 
         // Asked once for the page and once for each customer: at the third, 8 minutes have passed.
         let slow = || {
@@ -131,7 +146,7 @@ mod tests {
         };
         let input = RemoveCustomersInput { stopped: &slow };
         let report = fakes.remove_customers().execute(input).await.unwrap();
-        assert_eq!(report.removed, 2);
+        assert_eq!(report.asked, 2);
     }
 
     #[tokio::test]

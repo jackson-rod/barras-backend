@@ -46,6 +46,10 @@ pub trait SubscriptionStore: Send + Sync {
         after: Option<DueCursor>,
         limit: u16,
     ) -> Result<Vec<DueCustomer>, BillingError>;
+
+    /// Puts off the reading of one who could not be read until `until`, unless another reading has
+    /// settled it since `due` answered them.
+    async fn postpone(&self, due: DueCustomer, until: OffsetDateTime) -> Result<(), BillingError>;
 }
 
 /// What `keep` did. The reading held before comes from under the lock, so that of two readings at

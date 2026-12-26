@@ -34,7 +34,11 @@ impl<'a> JobRun<'a> {
 
     /// Whether another customer may start.
     pub(crate) fn goes_on(&self) -> bool {
-        !(self.stopped)() && self.clock.now() < self.ends_at
+        !(self.stopped)() && !self.is_out_of_time()
+    }
+
+    pub(crate) fn is_out_of_time(&self) -> bool {
+        self.clock.now() >= self.ends_at
     }
 }
 

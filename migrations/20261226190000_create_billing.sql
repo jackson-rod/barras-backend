@@ -1,4 +1,4 @@
--- Who is on Pro and how the server finds out (BAR-53 spec §3.18; BAR-54 plan R4, R5, R8, R11).
+-- Who is on Pro and how the server finds out (BAR-53 spec §3.4; BAR-54 plan R4, R5, R8, R11).
 -- The plans have no table: they live in code.
 
 -- The person's id at RevenueCat and when they were last read there.
@@ -30,7 +30,7 @@ CREATE TABLE barras.subscriptions (
         CONSTRAINT subscriptions_subscription_id_length_check
             CHECK (char_length(subscription_id) BETWEEN 1 AND 255),
     gives_access boolean NOT NULL,
-    -- Null for one that never ends.
+    -- Null for one paused with no date to go on, or without an end; `gives_access` tells them apart.
     ends_at timestamptz,
     renews boolean NOT NULL,
     -- The three hold the codes of the module's own lists.
@@ -58,10 +58,10 @@ CREATE TABLE barras.subscription_events (
 CREATE INDEX subscription_events_handled_at_idx ON barras.subscription_events (handled_at);
 
 -- The ids still to delete at RevenueCat, of people who deleted their account. It has no reference to
--- a person on purpose: nothing says whose an id was.
+-- a person on purpose, and no time either: the deletion of an account is kept with the time it ended,
+-- so a time here would say whose an id was.
 CREATE TABLE barras.billing_removals (
-    customer_id uuid PRIMARY KEY,
-    created_at timestamptz NOT NULL
+    customer_id uuid PRIMARY KEY
 );
 
 COMMENT ON TABLE barras.billing_customers IS

@@ -432,7 +432,7 @@ fn with_no_source_only_the_jobs_without_a_switch_are_registered() {
 fn the_jobs_that_ask_revenuecat_are_registered_once_it_is_configured_and_the_pruning_always() {
     let configured = [
         ("INGEST_REVENUECAT_PROJECT", "proj_test"),
-        ("INGEST_REVENUECAT_SECRET_KEY", "sk_test_key"),
+        ("INGEST_REVENUECAT_SECRET_KEY", "sk_test_key_of_16"),
     ];
     for (variables, asks) in [(&configured[..], true), (&[], false)] {
         let serving = serve(&unreachable_database(), variables);
