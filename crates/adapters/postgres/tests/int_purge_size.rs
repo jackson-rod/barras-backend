@@ -237,6 +237,12 @@ async fn the_largest_person_is_purged_whole_within_5_seconds() {
     // A connection of its own: the pool's statement timeout of 5 seconds would cut the fill.
     let mut connection = PgConnection::connect(container.url()).await.unwrap();
     let filling = Instant::now();
+    // The fill checks no key: a check on each of some 3 million rows is most of its time, and the
+    // counts below say what it left.
+    sqlx::raw_sql("SET session_replication_role = replica")
+        .execute(&mut connection)
+        .await
+        .unwrap();
     sqlx::query(OTHERS).execute(&mut connection).await.unwrap();
     for statement in LARGEST {
         sqlx::query(statement)

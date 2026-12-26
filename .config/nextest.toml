@@ -5,3 +5,9 @@
 # instrumentation and a busy CI runner both slow a test down.
 [profile.default]
 slow-timeout = { period = "30s", terminate-after = 4 }
+
+# It times the deletion of the largest person against a limit of 5 seconds: beside other tests it
+# would time them too, so it runs alone.
+[[profile.default.overrides]]
+filter = "binary(int_purge_size)"
+threads-required = "num-test-threads"

@@ -15,4 +15,4 @@ A person holds at most 50 active investments, but could archive one and open ano
 ## Tests
 
 - The limit in the domain, the use case and the store, each with every investment archived.
-- `int_purge_size` with 200 investments and their 1,000,000 movements: the deletion stays within its 5 seconds.
+- `int_purge_size` with 200 investments and their 1,000,000 movements: the deletion stays within its 5 seconds, which a sign-in and a snapshot batch wait for its lock. It runs alone, and its fill checks no key: with four times the movements, CI's two minutes for a test went in the fill.
