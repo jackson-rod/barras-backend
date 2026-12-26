@@ -318,6 +318,7 @@ struct PersonClock {
 /// but a later release of the zones may drop that one, and `AT TIME ZONE` would then fail the job's
 /// whole page for one person. `pg_input_is_valid` loads that one zone alone, where
 /// `pg_timezone_names` reads every file, some 20 ms for each month recorded.
+/// It also takes a few words of a date that are no zone, as `Monday`, which settings never saves.
 async fn clock_of(
     connection: &mut PgConnection,
     user: UserId,
