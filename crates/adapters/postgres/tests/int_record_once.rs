@@ -189,7 +189,10 @@ impl Stored {
                     written(answer, Record::Movement)
                 })
             }
-            RecordKind::Account | RecordKind::Investment => unreachable!("not deleted"),
+            RecordKind::Account
+            | RecordKind::Investment
+            | RecordKind::Goal
+            | RecordKind::Contribution => unreachable!("no write of these tests deletes one"),
         }
     }
 
@@ -235,7 +238,10 @@ impl Stored {
                     let id = MovementId::from_uuid(id);
                     code(&investments.delete(user, coins, id, at(2)).await)
                 }
-                RecordKind::Account | RecordKind::Investment => unreachable!("not deleted"),
+                RecordKind::Account
+                | RecordKind::Investment
+                | RecordKind::Goal
+                | RecordKind::Contribution => unreachable!("no write of these tests deletes one"),
             }
         })
     }
