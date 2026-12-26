@@ -11,7 +11,8 @@ pub(super) fn answer<T, D: From<T>>(
     made: Result<Made<T>, CapitalError>,
     message: &'static str,
 ) -> ApiResult<D> {
-    made::answer(made, message, |error| {
-        matches!(error, CapitalError::RecordIdNotValid)
+    made::answer(made, message, |error| match error {
+        CapitalError::RecordIdNotValid => &["id"],
+        _ => &[],
     })
 }

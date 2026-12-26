@@ -10,6 +10,7 @@ mod budgets;
 mod capital;
 mod code_guard;
 mod field_guard;
+mod goals;
 mod health;
 mod http_metrics;
 mod identity;

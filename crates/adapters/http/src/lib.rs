@@ -167,6 +167,7 @@ mod capital;
 mod envelope;
 mod error;
 mod extract;
+mod goals;
 mod health;
 mod identity;
 mod indicators;
@@ -198,6 +199,7 @@ pub use capital::{
 pub use envelope::{ApiResult, ApiSuccess, ErrorEnvelope, NoData, SuccessEnvelope};
 pub use error::{ApiError, FieldErrors};
 pub use extract::{PathIds, ValidatedJson, ValidatedQuery};
+pub use goals::{GoalsUseCases, goals_routes};
 pub use health::{Criticality, HealthProbe};
 pub use identity::{IdentityUseCases, identity_routes};
 pub use indicators::{IndicatorsUseCases, indicators_routes};

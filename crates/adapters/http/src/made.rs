@@ -10,24 +10,28 @@ use crate::extract::IS_NOT_VALID;
 use crate::refusals::Refusals;
 
 /// 201 for the try that made the record, 200 for a repeat, which answers the record as it is now.
-/// `is_of_the_id` tells the module's refusal of the age of an id, judged past the body, by the clock
-/// and only of an id nothing has claimed. It is a field that breaks its rule like any other, so the
-/// answer names it.
+/// `refused_ids` gives the fields that hold the ids the module refuses for their age, judged past the
+/// body, by the clock and only of an id nothing has claimed; none for any other error. Each is a field
+/// that breaks its rule like any other, so the answer names it.
 pub(crate) fn answer<T, D: From<T>, E: AppError>(
     made: Result<Made<T>, E>,
     message: &'static str,
-    is_of_the_id: fn(&E) -> bool,
+    refused_ids: fn(&E) -> &'static [&'static str],
 ) -> ApiResult<D> {
     match made {
         Ok(Made::First(record)) => Ok(ApiSuccess::created(message, record.into())),
         Ok(Made::Repeat(record)) => Ok(ApiSuccess::ok(message, record.into())),
-        Err(error) if is_of_the_id(&error) => Err(id_not_valid()),
-        Err(error) => Err(error.into()),
+        Err(error) => Err(match refused_ids(&error) {
+            [] => error.into(),
+            fields => ids_not_valid(fields),
+        }),
     }
 }
 
-fn id_not_valid() -> ApiError {
+fn ids_not_valid(fields: &[&str]) -> ApiError {
     let mut refusals = Refusals::default();
-    refusals.refuse("id", IS_NOT_VALID);
+    for field in fields {
+        refusals.refuse(*field, IS_NOT_VALID);
+    }
     refusals.into_error()
 }
