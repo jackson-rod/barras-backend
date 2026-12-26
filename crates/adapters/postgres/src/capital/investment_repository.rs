@@ -27,6 +27,7 @@ use barras_capital::domain::movement_account::{self, MovedAccount, NamedAccount}
 use barras_capital::domain::movement_key::{self, MovementKey};
 use barras_capital::domain::movement_kind::MovementKind;
 use barras_capital::domain::name::Name;
+use barras_capital::domain::place::Kept;
 use barras_capital::domain::quantity::{HeldQuantity, Quantity, UnitPrice};
 use barras_capital::ports::{InvestmentStore, Recorded, Unrecorded};
 use barras_kernel::fixed_code::{self, FixedCode};
@@ -76,6 +77,46 @@ impl InvestmentStore for CapitalInvestmentRepository {
         .await
         .map_err(database)?;
         rows.into_iter().map(Investment::try_from).collect()
+    }
+
+    async fn among(
+        &self,
+        user: UserId,
+        ids: &[InvestmentId],
+    ) -> Result<Vec<Kept<Investment>>, CapitalError> {
+        let ids: Vec<Uuid> = ids.iter().map(InvestmentId::as_uuid).collect();
+        let rows = sqlx::query!(
+            "SELECT id, name, class, institution, currency, instrument_id, quantity, last_price, \
+                    value, created_at, updated_at, \
+                    archived_at IS NOT NULL AS \"is_archived!\" \
+             FROM barras.investments \
+             WHERE user_id = $1 AND id = ANY($2)",
+            user.as_uuid(),
+            &ids,
+        )
+        .fetch_all(&self.pool)
+        .await
+        .map_err(database)?;
+        let kept = rows.into_iter().map(|row| {
+            let stored = InvestmentRow {
+                id: row.id,
+                name: row.name,
+                class: row.class,
+                institution: row.institution,
+                currency: row.currency,
+                instrument_id: row.instrument_id,
+                quantity: row.quantity,
+                last_price: row.last_price,
+                value: row.value,
+                created_at: row.created_at,
+                updated_at: row.updated_at,
+            };
+            Ok(Kept {
+                record: stored.try_into()?,
+                is_archived: row.is_archived,
+            })
+        });
+        kept.collect()
     }
 
     async fn create(

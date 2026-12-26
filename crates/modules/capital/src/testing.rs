@@ -2,7 +2,7 @@
 //! wire it. Each keeps to its port's contract as the Postgres adapter will: a write decides with
 //! the domain's functions inside its step, in the port's order, and changes nothing when one of
 //! them refuses it; an account or an investment of another person, or an archived one, is not
-//! found; a list holds the active ones alone, oldest first, then by id; a batch of snapshots
+//! found; a list holds the active ones alone, oldest first, then by id, and `among` the archived too; a batch of snapshots
 //! reads what the other two hold; and Home reads what all three do.
 
 mod category;
@@ -26,12 +26,13 @@ use thiserror::Error;
 use time::{Date, OffsetDateTime};
 
 use crate::application::{
-    ArchiveAccount, ArchiveCategory, ArchiveInvestment, ConfirmDraft, CreateAccount,
+    ArchiveAccount, ArchiveCategory, ArchiveInvestment, ConfirmDraft, ConvertSums, CreateAccount,
     CreateCategory, CreateInvestment, DeleteMovement, DeleteTransaction, DeleteTransfer,
-    DiscardDraft, EditTransaction, ExpireDrafts, GetDashboard, GetDraft, GetMonth, GetSpending,
-    KeepReading, ListAccounts, ListCategories, ListDrafts, ListInvestments, ListMovements,
-    ListTransactions, ListTransfers, ReadReceipt, RecordMovement, RecordSnapshots,
-    RecordTransaction, RecordTransfer, RenameCategory, UpdateAccount, UpdateInvestment,
+    DiscardDraft, EditTransaction, ExpireDrafts, GetDashboard, GetDraft, GetMonth,
+    GetPlaceCurrencies, GetPlaces, GetSpending, KeepReading, ListAccounts, ListCategories,
+    ListDrafts, ListInvestments, ListMovements, ListTransactions, ListTransfers, ReadReceipt,
+    RecordMovement, RecordSnapshots, RecordTransaction, RecordTransfer, RenameCategory,
+    UpdateAccount, UpdateInvestment,
 };
 use crate::domain::account::{Account, AccountChange, AccountId, NewAccount};
 use crate::domain::amount::Value;
@@ -44,6 +45,7 @@ use crate::domain::linking::ListedInstrument;
 use crate::domain::movement::{Movement, MovementId};
 use crate::domain::movement_account::{self, NamedAccount};
 use crate::domain::movement_key::{self, MovementKey};
+use crate::domain::place::Kept;
 use crate::domain::valuation::InstrumentClose;
 use crate::domain::{holding, limits};
 use crate::ports::{
@@ -187,6 +189,22 @@ impl AccountStore for FakeAccountStore {
             .collect();
         accounts.sort_by_key(|account| (account.created_at, account.id));
         Ok(accounts)
+    }
+
+    async fn among(
+        &self,
+        user: UserId,
+        ids: &[AccountId],
+    ) -> Result<Vec<Kept<Account>>, CapitalError> {
+        self.outage.check()?;
+        let rows = lock(&self.rows);
+        let own = rows.iter().filter(|row| row.user == user);
+        let named = own.filter(|row| ids.contains(&row.account.id));
+        let kept = named.map(|row| Kept {
+            record: row.account.clone(),
+            is_archived: row.archived_at.is_some(),
+        });
+        Ok(kept.collect())
     }
 
     async fn create(
@@ -352,6 +370,22 @@ impl InvestmentStore for FakeInvestmentStore {
             .collect();
         investments.sort_by_key(|investment| (investment.created_at, investment.id));
         Ok(investments)
+    }
+
+    async fn among(
+        &self,
+        user: UserId,
+        ids: &[InvestmentId],
+    ) -> Result<Vec<Kept<Investment>>, CapitalError> {
+        self.outage.check()?;
+        let rows = lock(&self.rows);
+        let own = rows.iter().filter(|row| row.user == user);
+        let named = own.filter(|row| ids.contains(&row.investment.id));
+        let kept = named.map(|row| Kept {
+            record: row.investment.clone(),
+            is_archived: row.archived_at.is_some(),
+        });
+        Ok(kept.collect())
     }
 
     async fn create(
@@ -957,6 +991,28 @@ impl Fakes {
         GetSpending {
             flows: self.transactions.clone(),
             zones: self.zones.clone(),
+            rates: self.rates.clone(),
+            clock: self.clock.clone(),
+        }
+    }
+
+    pub fn get_places(&self) -> GetPlaces {
+        GetPlaces {
+            accounts: self.accounts.clone(),
+            investments: self.investments.clone(),
+            prices: self.prices.clone(),
+        }
+    }
+
+    pub fn get_place_currencies(&self) -> GetPlaceCurrencies {
+        GetPlaceCurrencies {
+            accounts: self.accounts.clone(),
+            investments: self.investments.clone(),
+        }
+    }
+
+    pub fn convert_sums(&self) -> ConvertSums {
+        ConvertSums {
             rates: self.rates.clone(),
             clock: self.clock.clone(),
         }

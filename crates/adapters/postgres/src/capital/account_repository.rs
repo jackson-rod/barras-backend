@@ -12,6 +12,7 @@ use barras_capital::domain::claim::{Attempt, Made};
 use barras_capital::domain::errors::CapitalError;
 use barras_capital::domain::limits;
 use barras_capital::domain::name::Name;
+use barras_capital::domain::place::Kept;
 use barras_capital::ports::AccountStore;
 use barras_kernel::fixed_code::{self, FixedCode};
 use barras_kernel::{Currency, Institution, UserId};
@@ -58,6 +59,44 @@ impl AccountStore for CapitalAccountRepository {
         .await
         .map_err(database)?;
         rows.into_iter().map(Account::try_from).collect()
+    }
+
+    async fn among(
+        &self,
+        user: UserId,
+        ids: &[AccountId],
+    ) -> Result<Vec<Kept<Account>>, CapitalError> {
+        let ids: Vec<Uuid> = ids.iter().map(AccountId::as_uuid).collect();
+        let rows = sqlx::query!(
+            "SELECT id, name, kind, institution, currency, balance, opening_balance, created_at, \
+                    updated_at, \
+                    archived_at IS NOT NULL AS \"is_archived!\" \
+             FROM barras.accounts \
+             WHERE user_id = $1 AND id = ANY($2)",
+            user.as_uuid(),
+            &ids,
+        )
+        .fetch_all(&self.pool)
+        .await
+        .map_err(database)?;
+        let kept = rows.into_iter().map(|row| {
+            let stored = AccountRow {
+                id: row.id,
+                name: row.name,
+                kind: row.kind,
+                institution: row.institution,
+                currency: row.currency,
+                balance: row.balance,
+                opening_balance: row.opening_balance,
+                created_at: row.created_at,
+                updated_at: row.updated_at,
+            };
+            Ok(Kept {
+                record: stored.try_into()?,
+                is_archived: row.is_archived,
+            })
+        });
+        kept.collect()
     }
 
     async fn create(

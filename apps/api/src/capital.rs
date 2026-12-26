@@ -45,6 +45,7 @@ use barras_capital::domain::movement_account::NamedAccount;
 use barras_capital::domain::movement_key::MovementKey;
 use barras_capital::domain::name::Name;
 use barras_capital::domain::periods::Periods;
+use barras_capital::domain::place::Kept;
 use barras_capital::domain::transaction::{
     Transaction, TransactionDetails, TransactionFilter, TransactionId, TransactionKey,
 };
@@ -323,6 +324,14 @@ impl AccountStore for Unwired {
         Err(unavailable())
     }
 
+    async fn among(
+        &self,
+        _user: UserId,
+        _ids: &[AccountId],
+    ) -> Result<Vec<Kept<Account>>, CapitalError> {
+        Err(unavailable())
+    }
+
     async fn create(
         &self,
         _user: UserId,
@@ -550,6 +559,14 @@ impl PersonZone for Unwired {
 #[async_trait]
 impl InvestmentStore for Unwired {
     async fn list(&self, _user: UserId) -> Result<Vec<Investment>, CapitalError> {
+        Err(unavailable())
+    }
+
+    async fn among(
+        &self,
+        _user: UserId,
+        _ids: &[InvestmentId],
+    ) -> Result<Vec<Kept<Investment>>, CapitalError> {
         Err(unavailable())
     }
 

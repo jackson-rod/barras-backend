@@ -170,6 +170,13 @@ once and hands the time to the store.
   its limits against through a bridge. An income is left out before the rates are asked for, so that
   one on a day without a rate takes no currency from the expenses. It reads the zone and the clock once, and asks for the rates of both once (BAR-45
   plan R2, R3).
+- `GetPlaces`: some of the person's accounts and investments, active or archived, each a `Place` with
+  its kind, its currency and what it holds, an investment valued as `ListInvestments` values it. Goals
+  reads through a bridge what holds a person's money. One query for the accounts, one for the
+  investments and one for the prices, and none that has nothing to ask (BAR-51 plan R5).
+- `GetPlaceCurrencies`: the currency of each, with no price asked for.
+- `ConvertSums`: sums of several currencies in one, at the rates in force today in Bogotá, with whom
+  the rates used are owed to: the one conversion, for another module (ADR-0043; BAR-51 plan R6).
 - `ListInvestments`: the person's active investments, oldest first, then by id; at most 50, so with
   no cursor. Each is a `ValuedInvestment`: at its market price when the instrument it follows has a
   quote in force, and at its stored value otherwise (ADR-0049). It reads the investments, then the
@@ -234,7 +241,7 @@ are out of reach with it.
   person: the kernel's `claim::decide` says whether one claimed already is a repeat, which only reads, or is
   refused. A step refused leaves no claim. A deletion marks the claim at the same point, so that both
   lock in one order (BAR-116 plan R2, R7).
-- `AccountStore`: `list`, in one query; `create`, `update` and `archive`, each one step that the
+- `AccountStore`: `list`, in one query; `among`, those of some ids, the archived ones included; `create`, `update` and `archive`, each one step that the
   Postgres adapter runs in one transaction and that decides inside it with a function of the
   domain (ADR-0039): `create` counts the person's accounts under a lock of the person's and
   decides with `limits::may_add`; `update` reads the active account and applies the change with
@@ -263,7 +270,7 @@ are out of reach with it.
   knows.
 - `PersonZone`: `of`, the time zone a person's months are counted in. Settings keeps it, so the
   composition root bridges the two, `apps/api/src/person_zone.rs` on settings' `GetSettings`.
-- `InvestmentStore`: `list`, in one query; `create`, `update` and `archive`, as `AccountStore`'s;
+- `InvestmentStore`: `list` and `among`, each in one query; `create`, `update` and `archive`, as `AccountStore`'s;
   `record` and `delete`, each in one transaction that holds the person, then locks the investment's row before it reads its
   movements and holds it until it commits, so that two movements of one investment never judge the
   same past. `record` decides in this order: the active investment of the person, then

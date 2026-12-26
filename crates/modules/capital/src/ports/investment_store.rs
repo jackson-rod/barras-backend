@@ -11,6 +11,7 @@ use crate::domain::investment::{Investment, InvestmentChange, InvestmentId, NewI
 use crate::domain::movement::{Movement, MovementId};
 use crate::domain::movement_account::NamedAccount;
 use crate::domain::movement_key::MovementKey;
+use crate::domain::place::Kept;
 
 /// A person's investments and their movements. Each write is one step, as
 /// [`AccountStore`](crate::ports::AccountStore)'s are: the Postgres adapter runs it in one
@@ -29,6 +30,14 @@ use crate::domain::movement_key::MovementKey;
 pub trait InvestmentStore: Send + Sync {
     /// The person's active investments, oldest first, then by id.
     async fn list(&self, user: UserId) -> Result<Vec<Investment>, CapitalError>;
+
+    /// Those of `ids` that are the person's, archived or not, in any order. It is read right after
+    /// a write that may have changed them, so it sees every write that has ended.
+    async fn among(
+        &self,
+        user: UserId,
+        ids: &[InvestmentId],
+    ) -> Result<Vec<Kept<Investment>>, CapitalError>;
 
     /// Claims the id the app gave, which `claim::decide` judges when it is claimed already. A first
     /// try is as its use case judged it, and opens the investment for the person, unless their

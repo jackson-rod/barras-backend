@@ -7,6 +7,7 @@ use time::OffsetDateTime;
 use crate::domain::account::{Account, AccountChange, AccountId, NewAccount};
 use crate::domain::claim::{Attempt, Made};
 use crate::domain::errors::CapitalError;
+use crate::domain::place::Kept;
 
 /// A person's accounts. Each write is one step, which the Postgres adapter runs in one
 /// transaction, and decides inside it with the domain's function, so that two requests at once
@@ -17,6 +18,14 @@ use crate::domain::errors::CapitalError;
 pub trait AccountStore: Send + Sync {
     /// The person's active accounts, oldest first, then by id.
     async fn list(&self, user: UserId) -> Result<Vec<Account>, CapitalError>;
+
+    /// Those of `ids` that are the person's, archived or not, in any order. It is read right after
+    /// a write that may have changed them, so it sees every write that has ended.
+    async fn among(
+        &self,
+        user: UserId,
+        ids: &[AccountId],
+    ) -> Result<Vec<Kept<Account>>, CapitalError>;
 
     /// Claims the id the app gave, which `claim::decide` judges when it is claimed already. A first
     /// try is as its use case judged it: it counts the person's active accounts, decides with

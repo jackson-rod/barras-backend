@@ -17,6 +17,7 @@ use barras_capital::domain::balance::Balance;
 use barras_capital::domain::claim::Made;
 use barras_capital::domain::errors::CapitalError;
 use barras_capital::domain::name::Name;
+use barras_capital::domain::place::Kept;
 use barras_capital::ports::AccountStore;
 use barras_capital::testing::account_attempt;
 use barras_kernel::currencies::CURRENCIES;
@@ -487,6 +488,47 @@ async fn a_debt_is_stored_in_a_card_and_refused_in_a_bank_with_nothing_written()
 }
 
 #[tokio::test]
+async fn the_accounts_among_some_ids_are_the_person_s_the_archived_ones_too() {
+    let stored = Stored::start().await;
+    let (user, another) = (stored.user(1).await, stored.user(2).await);
+    let mut made = vec![];
+    for (owner, new) in [
+        (user, bank()),
+        (user, cash()),
+        (user, cash()),
+        (another, cash()),
+    ] {
+        let id = new.id;
+        create(&stored.accounts, owner, new, at(0)).await.unwrap();
+        made.push(id);
+    }
+    let [active, archived, not_asked, theirs] = made[..] else {
+        panic!("four were made")
+    };
+    let listed = stored.accounts.list(user).await.unwrap();
+    stored
+        .accounts
+        .archive(user, archived, at(1))
+        .await
+        .unwrap();
+
+    let asked = [active, archived, theirs, AccountId::generate()];
+    let mut found = stored.accounts.among(user, &asked).await.unwrap();
+
+    found.sort_by_key(|kept| kept.is_archived);
+    let ids: Vec<_> = found.iter().map(|kept| kept.record.id).collect();
+    assert_eq!(ids, [active, archived]);
+    assert!(!ids.contains(&not_asked));
+    let record = listed.into_iter().find(|account| account.id == active);
+    let expected = Kept {
+        record: record.unwrap(),
+        is_archived: false,
+    };
+    assert_eq!(found[0], expected);
+    assert!(found[1].is_archived);
+}
+
+#[tokio::test]
 async fn an_archived_account_leaves_the_list_at_the_time_given_and_is_found_no_more() {
     let stored = Stored::start().await;
     let user = stored.user(1).await;
@@ -942,11 +984,13 @@ async fn a_database_out_of_reach_is_an_outage_for_every_method() {
         accounts.archive(user, id, at(0)),
     );
 
+    let among = accounts.among(user, &[id]).await;
     let codes = [
         list.unwrap_err().code(),
+        among.unwrap_err().code(),
         create.unwrap_err().code(),
         update.unwrap_err().code(),
         archive.unwrap_err().code(),
     ];
-    assert_eq!(codes, ["CAPITAL_UNAVAILABLE"; 4]);
+    assert_eq!(codes, ["CAPITAL_UNAVAILABLE"; 5]);
 }
