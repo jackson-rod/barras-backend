@@ -182,13 +182,13 @@ fn every_route_lists_its_own_codes_and_documents_their_statuses() {
             PATH,
             HttpMethod::Get,
             vec!["VALIDATION_FAILED"],
-            json!(["200", "401", "403", "422", "503"]),
+            json!(["200", "401", "403", "422", "429", "503"]),
         ),
         (
             &one,
             HttpMethod::Get,
             vec![not_found],
-            json!(["200", "401", "403", "404", "503"]),
+            json!(["200", "401", "403", "404", "429", "503"]),
         ),
         (
             &confirm,
@@ -204,18 +204,21 @@ fn every_route_lists_its_own_codes_and_documents_their_statuses() {
                 "TRANSACTION_LIMIT_REACHED",
                 "VALIDATION_FAILED",
             ],
-            json!(["200", "201", "401", "403", "404", "409", "422", "503"]),
+            json!([
+                "200", "201", "401", "403", "404", "409", "422", "429", "503"
+            ]),
         ),
         (
             &one,
             HttpMethod::Delete,
             vec![not_found],
-            json!(["200", "401", "403", "404", "503"]),
+            json!(["200", "401", "403", "404", "429", "503"]),
         ),
     ] {
         own.extend([
             "CAPITAL_UNAVAILABLE",
             "PERMISSION_DENIED",
+            "RATE_LIMITED",
             "TOKEN_EXPIRED",
             "UNAUTHENTICATED",
         ]);

@@ -14,19 +14,25 @@ use axum::response::{IntoResponse, Response};
 use barras_kernel::{AccessTokenVerifier, AuthError, Clock, Principal};
 
 use crate::error::ApiError;
+use crate::person_limits::PersonLimits;
 use crate::router::Access;
 
-/// Verifies the access token of a request at the time its clock gives. The app puts it in every
-/// request's extensions, where the guard finds it.
+/// Verifies the access token of a request at the time its clock gives, and keeps what each person
+/// may ask of the node. The app puts it in every request's extensions, where the guard finds it.
 #[derive(Clone)]
 pub(crate) struct Authenticator {
     verifier: Arc<dyn AccessTokenVerifier>,
     clock: Arc<dyn Clock>,
+    limits: Arc<PersonLimits>,
 }
 
 impl Authenticator {
     pub(crate) fn new(verifier: Arc<dyn AccessTokenVerifier>, clock: Arc<dyn Clock>) -> Self {
-        Self { verifier, clock }
+        Self {
+            verifier,
+            clock,
+            limits: Arc::new(PersonLimits::new()),
+        }
     }
 
     /// The principal of the request's token, when the token is accepted and `access` lets it
@@ -59,34 +65,40 @@ fn bearer_token(headers: &HeaderMap) -> Option<&str> {
 }
 
 /// The principal of the request's token, verified by the app's authenticator and let in by
-/// `access`. A request served without one is a mistake of the app, never the caller's, so it
-/// answers 500 rather than let the request in.
+/// `access`, with the limits they are held to. A request served without one is a mistake of the
+/// app, never the caller's, so it answers 500 rather than let the request in.
 fn authenticate(
     extensions: &Extensions,
     headers: &HeaderMap,
     access: Access,
-) -> Result<Principal, ApiError> {
+) -> Result<(Principal, Arc<PersonLimits>), ApiError> {
     let authenticator = extensions.get::<Authenticator>().ok_or_else(|| {
         ApiError::internal("a request needs a token, but the app has no authentication".into())
     })?;
-    authenticator.authenticate(headers, access)
+    let principal = authenticator.authenticate(headers, access)?;
+    Ok((principal, Arc::clone(&authenticator.limits)))
 }
 
 /// Answers before the handler runs, its body unread: 401 unless the request carries an accepted
 /// token, then 403 unless the token's role grants the route's permission and its plan includes
-/// the route's feature.
+/// the route's feature, then 429 past what the person may ask of the node (ADR-0062). The
+/// request keeps its turn until the handler answered, or was dropped.
 pub(crate) async fn guard(
     State(access): State<Access>,
     mut request: Request,
     next: Next,
 ) -> Response {
-    match authenticate(request.extensions(), request.headers(), access) {
-        Ok(principal) => {
-            request.extensions_mut().insert(Verified(principal));
-            next.run(request).await
-        }
-        Err(refused) => refused.into_response(),
-    }
+    let admitted = authenticate(request.extensions(), request.headers(), access);
+    let (principal, limits) = match admitted {
+        Ok(admitted) => admitted,
+        Err(refused) => return refused.into_response(),
+    };
+    let _turn = match limits.enter(principal.user_id, request.method()).await {
+        Ok(turn) => turn,
+        Err(refused) => return ApiError::from(refused).into_response(),
+    };
+    request.extensions_mut().insert(Verified(principal));
+    next.run(request).await
 }
 
 /// The principal the guard of a signed-in route verified, for its handler. On any other route

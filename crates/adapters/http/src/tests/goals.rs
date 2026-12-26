@@ -611,13 +611,15 @@ fn every_route_lists_its_own_codes_and_documents_their_statuses() {
         "RECORD_DELETED",
     ];
     let (get, post) = (HttpMethod::Get, HttpMethod::Post);
-    let made = json!(["200", "201", "401", "403", "404", "409", "422", "503"]);
+    let made = json!([
+        "200", "201", "401", "403", "404", "409", "422", "429", "503"
+    ]);
     for (path, method, mut own, statuses) in [
         (
             "",
             get.clone(),
             vec![field],
-            json!(["200", "401", "403", "422", "503"]),
+            json!(["200", "401", "403", "422", "429", "503"]),
         ),
         (
             "",
@@ -629,13 +631,13 @@ fn every_route_lists_its_own_codes_and_documents_their_statuses() {
                 "RECORD_ID_TAKEN",
                 "RECORD_DELETED",
             ],
-            json!(["200", "201", "401", "403", "409", "422", "503"]),
+            json!(["200", "201", "401", "403", "409", "422", "429", "503"]),
         ),
         (
             "/{id}",
             get.clone(),
             vec![one],
-            json!(["200", "401", "403", "404", "503"]),
+            json!(["200", "401", "403", "404", "429", "503"]),
         ),
         (
             "/{id}",
@@ -647,25 +649,25 @@ fn every_route_lists_its_own_codes_and_documents_their_statuses() {
                 "GOAL_DATE_NOT_VALID",
                 "GOAL_LIMIT_REACHED",
             ],
-            json!(["200", "401", "403", "404", "409", "422", "503"]),
+            json!(["200", "401", "403", "404", "409", "422", "429", "503"]),
         ),
         (
             "/{id}/achieve",
             post.clone(),
             vec![one, "GOAL_CLOSED"],
-            json!(["200", "401", "403", "404", "409", "503"]),
+            json!(["200", "401", "403", "404", "409", "429", "503"]),
         ),
         (
             "/{id}/close",
             post.clone(),
             vec![one],
-            json!(["200", "401", "403", "404", "503"]),
+            json!(["200", "401", "403", "404", "429", "503"]),
         ),
         (
             "/{id}/contributions",
             get,
             vec![field, one],
-            json!(["200", "401", "403", "404", "422", "503"]),
+            json!(["200", "401", "403", "404", "422", "429", "503"]),
         ),
         (
             "/{id}/contributions",
@@ -686,12 +688,13 @@ fn every_route_lists_its_own_codes_and_documents_their_statuses() {
                 "GOAL_PLACE_LIMIT_REACHED",
                 "GOAL_LIMIT_REACHED",
             ],
-            json!(["200", "401", "403", "404", "409", "503"]),
+            json!(["200", "401", "403", "404", "409", "429", "503"]),
         ),
     ] {
         own.extend([
             "GOALS_UNAVAILABLE",
             "PERMISSION_DENIED",
+            "RATE_LIMITED",
             "TOKEN_EXPIRED",
             "UNAUTHENTICATED",
         ]);

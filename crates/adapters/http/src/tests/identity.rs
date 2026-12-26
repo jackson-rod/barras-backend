@@ -1694,11 +1694,12 @@ fn every_route_lists_its_codes_and_documents_their_statuses() {
             json!([
                 "IDENTITY_UNAVAILABLE",
                 "PERMISSION_DENIED",
+                "RATE_LIMITED",
                 "SESSION_ENDED",
                 "TOKEN_EXPIRED",
                 "UNAUTHENTICATED"
             ]),
-            json!(["200", "401", "403", "503"]),
+            json!(["200", "401", "403", "429", "503"]),
         ),
         (
             "/api/v1/me/consent",
@@ -1707,11 +1708,12 @@ fn every_route_lists_its_codes_and_documents_their_statuses() {
                 "CONSENT_OUTDATED",
                 "IDENTITY_UNAVAILABLE",
                 "PERMISSION_DENIED",
+                "RATE_LIMITED",
                 "TOKEN_EXPIRED",
                 "UNAUTHENTICATED",
                 "VALIDATION_FAILED"
             ]),
-            json!(["200", "401", "403", "409", "422", "503"]),
+            json!(["200", "401", "403", "409", "422", "429", "503"]),
         ),
         (
             "/api/v1/auth/nonce",
@@ -1759,6 +1761,7 @@ fn every_route_lists_its_codes_and_documents_their_statuses() {
                 "PASSKEY_INVALID",
                 "PASSKEY_LIMIT_REACHED",
                 "PERMISSION_DENIED",
+                "RATE_LIMITED",
                 "RECENT_SIGN_IN_REQUIRED",
                 "SESSION_ENDED",
                 "SIGN_IN_UNAVAILABLE",
@@ -1766,7 +1769,7 @@ fn every_route_lists_its_codes_and_documents_their_statuses() {
                 "UNAUTHENTICATED",
                 "VALIDATION_FAILED"
             ]),
-            json!(["200", "401", "403", "409", "422", "503"]),
+            json!(["200", "401", "403", "409", "422", "429", "503"]),
         ),
         (
             SIGN_IN_OPTIONS,
@@ -1795,10 +1798,11 @@ fn every_route_lists_its_codes_and_documents_their_statuses() {
             json!([
                 "IDENTITY_UNAVAILABLE",
                 "PERMISSION_DENIED",
+                "RATE_LIMITED",
                 "TOKEN_EXPIRED",
                 "UNAUTHENTICATED"
             ]),
-            json!(["200", "401", "403", "503"]),
+            json!(["200", "401", "403", "429", "503"]),
         ),
         (
             SESSIONS,
@@ -1806,10 +1810,11 @@ fn every_route_lists_its_codes_and_documents_their_statuses() {
             json!([
                 "IDENTITY_UNAVAILABLE",
                 "PERMISSION_DENIED",
+                "RATE_LIMITED",
                 "TOKEN_EXPIRED",
                 "UNAUTHENTICATED"
             ]),
-            json!(["200", "401", "403", "503"]),
+            json!(["200", "401", "403", "429", "503"]),
         ),
         (
             SESSION,
@@ -1817,12 +1822,13 @@ fn every_route_lists_its_codes_and_documents_their_statuses() {
             json!([
                 "IDENTITY_UNAVAILABLE",
                 "PERMISSION_DENIED",
+                "RATE_LIMITED",
                 "SESSION_ENDED",
                 "SESSION_NOT_FOUND",
                 "TOKEN_EXPIRED",
                 "UNAUTHENTICATED"
             ]),
-            json!(["200", "401", "403", "404", "503"]),
+            json!(["200", "401", "403", "404", "429", "503"]),
         ),
         (
             END_OTHERS,
@@ -1830,11 +1836,12 @@ fn every_route_lists_its_codes_and_documents_their_statuses() {
             json!([
                 "IDENTITY_UNAVAILABLE",
                 "PERMISSION_DENIED",
+                "RATE_LIMITED",
                 "SESSION_ENDED",
                 "TOKEN_EXPIRED",
                 "UNAUTHENTICATED"
             ]),
-            json!(["200", "401", "403", "503"]),
+            json!(["200", "401", "403", "429", "503"]),
         ),
         (
             PASSKEYS,
@@ -1842,10 +1849,11 @@ fn every_route_lists_its_codes_and_documents_their_statuses() {
             json!([
                 "IDENTITY_UNAVAILABLE",
                 "PERMISSION_DENIED",
+                "RATE_LIMITED",
                 "TOKEN_EXPIRED",
                 "UNAUTHENTICATED"
             ]),
-            json!(["200", "401", "403", "503"]),
+            json!(["200", "401", "403", "429", "503"]),
         ),
         (
             PASSKEY,
@@ -1854,12 +1862,13 @@ fn every_route_lists_its_codes_and_documents_their_statuses() {
                 "IDENTITY_UNAVAILABLE",
                 "PASSKEY_NOT_FOUND",
                 "PERMISSION_DENIED",
+                "RATE_LIMITED",
                 "RECENT_SIGN_IN_REQUIRED",
                 "SESSION_ENDED",
                 "TOKEN_EXPIRED",
                 "UNAUTHENTICATED"
             ]),
-            json!(["200", "401", "403", "404", "503"]),
+            json!(["200", "401", "403", "404", "429", "503"]),
         ),
         (
             DELETION,
@@ -1867,13 +1876,14 @@ fn every_route_lists_its_codes_and_documents_their_statuses() {
             json!([
                 "IDENTITY_UNAVAILABLE",
                 "PERMISSION_DENIED",
+                "RATE_LIMITED",
                 "RECENT_SIGN_IN_REQUIRED",
                 "SESSION_ENDED",
                 "TOKEN_EXPIRED",
                 "UNAUTHENTICATED",
                 "VALIDATION_FAILED"
             ]),
-            json!(["200", "401", "403", "422", "503"]),
+            json!(["200", "401", "403", "422", "429", "503"]),
         ),
         (
             DELETION,
@@ -1881,11 +1891,12 @@ fn every_route_lists_its_codes_and_documents_their_statuses() {
             json!([
                 "IDENTITY_UNAVAILABLE",
                 "PERMISSION_DENIED",
+                "RATE_LIMITED",
                 "SESSION_ENDED",
                 "TOKEN_EXPIRED",
                 "UNAUTHENTICATED"
             ]),
-            json!(["200", "401", "403", "503"]),
+            json!(["200", "401", "403", "429", "503"]),
         ),
     ];
 

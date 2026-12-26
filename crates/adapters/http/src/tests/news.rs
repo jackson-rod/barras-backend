@@ -219,11 +219,12 @@ async fn the_operation_lists_its_codes_its_statuses_and_its_permission() {
             "NEWS_UNAVAILABLE",
             "PERMISSION_DENIED",
             "PLAN_REQUIRED",
+            "RATE_LIMITED",
             "TOKEN_EXPIRED",
             "UNAUTHENTICATED",
-            "VALIDATION_FAILED",
+            "VALIDATION_FAILED"
         ])
     );
     let statuses: Vec<_> = operation["responses"].as_object().unwrap().keys().collect();
-    assert_eq!(statuses, ["200", "401", "403", "422", "503"]);
+    assert_eq!(statuses, ["200", "401", "403", "422", "429", "503"]);
 }

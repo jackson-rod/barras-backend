@@ -10,28 +10,28 @@ starred, their favourites (BAR-32 spec §3.12).
 
 ## Routes
 
-The HTTP adapter serves them, the catalog's as the BAR-33 plan R5, R6 and R11 have them, and those of
-Mercados, `/markets`, as the BAR-32 spec §3.8 and the BAR-36 plan R1 to R4 do, the favourites' as §3.12 does, and the trends' as
-§3.11 and the BAR-38 plan do; `openapi.json` holds
-their bodies and answers. Each handler calls one use case. Every route is
-signed in: each names `markets:read` of the kernel's catalog, or `markets:write`, and sits behind the bearer guard, which
-answers 401 `UNAUTHENTICATED` or `TOKEN_EXPIRED` unless the token is accepted, then 403
-`PERMISSION_DENIED` unless the token's role grants the permission. None needs a plan
-feature to be reached; the bars judge the plan by the range, and the trends, with
-the `trend` of a page, show more or less of the ranking by it.
+The HTTP adapter serves them, the catalog's as the BAR-33 plan R5, R6 and R11 have them, and those
+of Mercados, `/markets`, as the BAR-32 spec §3.8 and the BAR-36 plan R1 to R4 do, the favourites' as
+§3.12 does, and the trends' as §3.11 and the BAR-38 plan do; `openapi.json` holds their bodies and
+answers. Each handler calls one use case. Every route is signed in: each names `markets:read` of the
+kernel's catalog, or `markets:write`, and sits behind the bearer guard, which answers 401
+`UNAUTHENTICATED` or `TOKEN_EXPIRED` unless the token is accepted, then 403 `PERMISSION_DENIED`
+unless the token's role grants the permission, then 429 `RATE_LIMITED` past what a person may ask of
+the node (ADR-0062). None needs a plan feature to be reached; the bars judge the plan by the range,
+and the trends, with the `trend` of a page, show more or less of the ranking by it.
 
 | Route | Access | Use case | Error codes |
 | --- | --- | --- | --- |
-| `GET /api/v1/instruments` | `markets:read` | `ListInstruments` | `MARKETS_UNAVAILABLE`, `PERMISSION_DENIED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED`, `VALIDATION_FAILED` |
-| `GET /api/v1/instruments/{instrumentId}` | `markets:read` | `GetInstrument` | `INSTRUMENT_NOT_FOUND`, `MARKETS_UNAVAILABLE`, `PERMISSION_DENIED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED` |
-| `GET /api/v1/markets` | `markets:read` | `ListMarkets` | `MARKETS_UNAVAILABLE`, `PERMISSION_DENIED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED`, `VALIDATION_FAILED` |
-| `GET /api/v1/markets/popular` | `markets:read` | `ListPopular` | `MARKETS_UNAVAILABLE`, `PERMISSION_DENIED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED` |
-| `GET /api/v1/markets/{instrumentId}` | `markets:read` | `GetMarket` | `INSTRUMENT_NOT_FOUND`, `MARKETS_UNAVAILABLE`, `PERMISSION_DENIED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED` |
-| `GET /api/v1/markets/{instrumentId}/bars` | `markets:read` | `GetBars` | `INSTRUMENT_NOT_FOUND`, `MARKETS_UNAVAILABLE`, `PERMISSION_DENIED`, `PLAN_REQUIRED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED`, `VALIDATION_FAILED` |
-| `GET /api/v1/trends` | `markets:read` | `ListTrends` | `MARKETS_UNAVAILABLE`, `PERMISSION_DENIED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED` |
-| `GET /api/v1/me/favorites` | `markets:read` | `ListFavorites` | `MARKETS_UNAVAILABLE`, `PERMISSION_DENIED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED` |
-| `PUT /api/v1/me/favorites/{instrumentId}` | `markets:write` | `StarInstrument` | `FAVORITE_LIMIT_REACHED`, `INSTRUMENT_NOT_FOUND`, `MARKETS_UNAVAILABLE`, `PERMISSION_DENIED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED` |
-| `DELETE /api/v1/me/favorites/{instrumentId}` | `markets:write` | `UnstarInstrument` | `MARKETS_UNAVAILABLE`, `PERMISSION_DENIED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED` |
+| `GET /api/v1/instruments` | `markets:read` | `ListInstruments` | `MARKETS_UNAVAILABLE`, `PERMISSION_DENIED`, `RATE_LIMITED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED`, `VALIDATION_FAILED` |
+| `GET /api/v1/instruments/{instrumentId}` | `markets:read` | `GetInstrument` | `INSTRUMENT_NOT_FOUND`, `MARKETS_UNAVAILABLE`, `PERMISSION_DENIED`, `RATE_LIMITED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED` |
+| `GET /api/v1/markets` | `markets:read` | `ListMarkets` | `MARKETS_UNAVAILABLE`, `PERMISSION_DENIED`, `RATE_LIMITED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED`, `VALIDATION_FAILED` |
+| `GET /api/v1/markets/popular` | `markets:read` | `ListPopular` | `MARKETS_UNAVAILABLE`, `PERMISSION_DENIED`, `RATE_LIMITED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED` |
+| `GET /api/v1/markets/{instrumentId}` | `markets:read` | `GetMarket` | `INSTRUMENT_NOT_FOUND`, `MARKETS_UNAVAILABLE`, `PERMISSION_DENIED`, `RATE_LIMITED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED` |
+| `GET /api/v1/markets/{instrumentId}/bars` | `markets:read` | `GetBars` | `INSTRUMENT_NOT_FOUND`, `MARKETS_UNAVAILABLE`, `PERMISSION_DENIED`, `PLAN_REQUIRED`, `RATE_LIMITED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED`, `VALIDATION_FAILED` |
+| `GET /api/v1/trends` | `markets:read` | `ListTrends` | `MARKETS_UNAVAILABLE`, `PERMISSION_DENIED`, `RATE_LIMITED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED` |
+| `GET /api/v1/me/favorites` | `markets:read` | `ListFavorites` | `MARKETS_UNAVAILABLE`, `PERMISSION_DENIED`, `RATE_LIMITED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED` |
+| `PUT /api/v1/me/favorites/{instrumentId}` | `markets:write` | `StarInstrument` | `FAVORITE_LIMIT_REACHED`, `INSTRUMENT_NOT_FOUND`, `MARKETS_UNAVAILABLE`, `PERMISSION_DENIED`, `RATE_LIMITED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED` |
+| `DELETE /api/v1/me/favorites/{instrumentId}` | `markets:write` | `UnstarInstrument` | `MARKETS_UNAVAILABLE`, `PERMISSION_DENIED`, `RATE_LIMITED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED` |
 
 The list takes `class`, `crypto` or `stocks`; `q`, a `SearchText`; `limit`, 1 to 50, 20 by
 default; and `after`, the cursor of the page before. A `q` or a `class` that breaks its rule, or an

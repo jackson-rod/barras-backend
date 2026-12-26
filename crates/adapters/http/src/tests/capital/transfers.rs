@@ -132,7 +132,7 @@ fn every_route_lists_its_own_codes_and_documents_their_statuses() {
             PATH,
             HttpMethod::Get,
             vec![not_found, field],
-            json!(["200", "401", "403", "404", "422", "503"]),
+            json!(["200", "401", "403", "404", "422", "429", "503"]),
         ),
         (
             PATH,
@@ -147,18 +147,21 @@ fn every_route_lists_its_own_codes_and_documents_their_statuses() {
                 "RECORD_DELETED",
                 "RECORD_ID_TAKEN",
             ],
-            json!(["200", "201", "401", "403", "404", "409", "422", "503"]),
+            json!([
+                "200", "201", "401", "403", "404", "409", "422", "429", "503"
+            ]),
         ),
         (
             &one,
             HttpMethod::Delete,
             vec![not_found, range, "TRANSFER_NOT_FOUND"],
-            json!(["200", "401", "403", "404", "409", "503"]),
+            json!(["200", "401", "403", "404", "409", "429", "503"]),
         ),
     ] {
         own.extend([
             "CAPITAL_UNAVAILABLE",
             "PERMISSION_DENIED",
+            "RATE_LIMITED",
             "TOKEN_EXPIRED",
             "UNAUTHENTICATED",
         ]);

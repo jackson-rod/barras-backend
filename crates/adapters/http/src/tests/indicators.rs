@@ -314,16 +314,29 @@ async fn each_operation_lists_its_codes_its_statuses_and_its_permission() {
 
     assert_eq!(metadata_problems(document), Vec::<String>::new());
     let document = serde_json::to_value(document).unwrap();
-    let guard = ["PERMISSION_DENIED", "TOKEN_EXPIRED", "UNAUTHENTICATED"];
+    let guard = [
+        "PERMISSION_DENIED",
+        "RATE_LIMITED",
+        "TOKEN_EXPIRED",
+        "UNAUTHENTICATED",
+    ];
     let of_a_page = ["PLAN_REQUIRED", "VALIDATION_FAILED"];
     for (path, own, statuses) in [
-        ("/indicators", &[][..], &["200", "401", "403", "503"][..]),
+        (
+            "/indicators",
+            &[][..],
+            &["200", "401", "403", "429", "503"][..],
+        ),
         (
             "/indicators/observations",
             &of_a_page[..],
-            &["200", "401", "403", "422", "503"][..],
+            &["200", "401", "403", "422", "429", "503"][..],
         ),
-        ("/bank-rates", &[][..], &["200", "401", "403", "503"][..]),
+        (
+            "/bank-rates",
+            &[][..],
+            &["200", "401", "403", "429", "503"][..],
+        ),
     ] {
         let operation = &document["paths"][format!("/api/v1{path}")]["get"];
         assert_eq!(operation["tags"], json!(["indicators"]), "{path}");

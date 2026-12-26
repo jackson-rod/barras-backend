@@ -507,29 +507,17 @@ fn each_route_lists_its_codes_and_documents_their_statuses() {
     assert_eq!(
         codes_and_statuses(document, "/api/v1/instruments"),
         json!({
-            "codes": [
-                "MARKETS_UNAVAILABLE",
-                "PERMISSION_DENIED",
-                "TOKEN_EXPIRED",
-                "UNAUTHENTICATED",
-                "VALIDATION_FAILED",
-            ],
+            "codes": ["MARKETS_UNAVAILABLE", "PERMISSION_DENIED", "RATE_LIMITED", "TOKEN_EXPIRED", "UNAUTHENTICATED", "VALIDATION_FAILED"],
             "tag": ["markets"],
-            "statuses": ["200", "401", "403", "422", "503"],
+            "statuses": ["200", "401", "403", "422", "429", "503"],
         })
     );
     assert_eq!(
         codes_and_statuses(document, "/api/v1/instruments/{instrumentId}"),
         json!({
-            "codes": [
-                "INSTRUMENT_NOT_FOUND",
-                "MARKETS_UNAVAILABLE",
-                "PERMISSION_DENIED",
-                "TOKEN_EXPIRED",
-                "UNAUTHENTICATED",
-            ],
+            "codes": ["INSTRUMENT_NOT_FOUND", "MARKETS_UNAVAILABLE", "PERMISSION_DENIED", "RATE_LIMITED", "TOKEN_EXPIRED", "UNAUTHENTICATED"],
             "tag": ["markets"],
-            "statuses": ["200", "401", "403", "404", "503"],
+            "statuses": ["200", "401", "403", "404", "429", "503"],
         })
     );
     assert_eq!(
@@ -539,14 +527,9 @@ fn each_route_lists_its_codes_and_documents_their_statuses() {
     assert_eq!(
         codes_and_statuses(document, "/api/v1/markets/popular"),
         json!({
-            "codes": [
-                "MARKETS_UNAVAILABLE",
-                "PERMISSION_DENIED",
-                "TOKEN_EXPIRED",
-                "UNAUTHENTICATED",
-            ],
+            "codes": ["MARKETS_UNAVAILABLE", "PERMISSION_DENIED", "RATE_LIMITED", "TOKEN_EXPIRED", "UNAUTHENTICATED"],
             "tag": ["markets"],
-            "statuses": ["200", "401", "403", "503"],
+            "statuses": ["200", "401", "403", "429", "503"],
         })
     );
     assert_eq!(
@@ -556,17 +539,9 @@ fn each_route_lists_its_codes_and_documents_their_statuses() {
     assert_eq!(
         codes_and_statuses(document, "/api/v1/markets/{instrumentId}/bars"),
         json!({
-            "codes": [
-                "INSTRUMENT_NOT_FOUND",
-                "MARKETS_UNAVAILABLE",
-                "PERMISSION_DENIED",
-                "PLAN_REQUIRED",
-                "TOKEN_EXPIRED",
-                "UNAUTHENTICATED",
-                "VALIDATION_FAILED",
-            ],
+            "codes": ["INSTRUMENT_NOT_FOUND", "MARKETS_UNAVAILABLE", "PERMISSION_DENIED", "PLAN_REQUIRED", "RATE_LIMITED", "TOKEN_EXPIRED", "UNAUTHENTICATED", "VALIDATION_FAILED"],
             "tag": ["markets"],
-            "statuses": ["200", "401", "403", "404", "422", "503"],
+            "statuses": ["200", "401", "403", "404", "422", "429", "503"],
         })
     );
     let popular = codes_and_statuses(document, "/api/v1/markets/popular");
@@ -580,16 +555,9 @@ fn each_route_lists_its_codes_and_documents_their_statuses() {
     assert_eq!(
         codes_and_statuses_of(document, HttpMethod::Put, favorite),
         json!({
-            "codes": [
-                "FAVORITE_LIMIT_REACHED",
-                "INSTRUMENT_NOT_FOUND",
-                "MARKETS_UNAVAILABLE",
-                "PERMISSION_DENIED",
-                "TOKEN_EXPIRED",
-                "UNAUTHENTICATED",
-            ],
+            "codes": ["FAVORITE_LIMIT_REACHED", "INSTRUMENT_NOT_FOUND", "MARKETS_UNAVAILABLE", "PERMISSION_DENIED", "RATE_LIMITED", "TOKEN_EXPIRED", "UNAUTHENTICATED"],
             "tag": ["markets"],
-            "statuses": ["200", "401", "403", "404", "409", "503"],
+            "statuses": ["200", "401", "403", "404", "409", "429", "503"],
         })
     );
     assert_eq!(metadata_problems(document), Vec::<String>::new());

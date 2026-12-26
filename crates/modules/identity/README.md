@@ -13,15 +13,14 @@ a digest of its address (BAR-97 spec §3.10, §3.11, §3.12; ADR-0045).
 
 ## Routes
 
-The HTTP adapter serves them, in `crates/adapters/http/src/identity/`, as the BAR-14 spec §3.11,
-the BAR-16 plan (R4), the BAR-95 plan (R3, R5), the BAR-97 spec §3.19 and the BAR-112 plan (S12)
-list them; `openapi.json`
-holds their bodies and answers. Each handler calls one use case. A
-signed-in route names a permission of the kernel's catalog, its `x-permission`, and sits behind
-the bearer guard, which answers before the handler runs: 401 `UNAUTHENTICATED` or
-`TOKEN_EXPIRED` unless the token is accepted, then 403 `PERMISSION_DENIED` unless the token's role
-grants the permission. Its use case takes the user of the accepted token. No route here needs a
-plan feature.
+The HTTP adapter serves them, in `crates/adapters/http/src/identity/`, as the BAR-14 spec §3.11, the
+BAR-16 plan (R4), the BAR-95 plan (R3, R5), the BAR-97 spec §3.19 and the BAR-112 plan (S12) list
+them; `openapi.json` holds their bodies and answers. Each handler calls one use case. A signed-in
+route names a permission of the kernel's catalog, its `x-permission`, and sits behind the bearer
+guard, which answers before the handler runs: 401 `UNAUTHENTICATED` or `TOKEN_EXPIRED` unless the
+token is accepted, then 403 `PERMISSION_DENIED` unless the token's role grants the permission, then
+429 `RATE_LIMITED` past what a person may ask of the node (ADR-0062). Its use case takes the user of
+the accepted token. No route here needs a plan feature.
 
 | Route | Access | Use case | Error codes |
 | --- | --- | --- | --- |
@@ -33,18 +32,18 @@ plan feature.
 | `POST /api/v1/auth/google` | public | `SignInWithProvider` | `CONSENT_OUTDATED`, `EMAIL_NOT_VERIFIED`, `IDENTITY_UNAVAILABLE`, `ID_TOKEN_INVALID`, `RATE_LIMITED`, `SIGN_IN_UNAVAILABLE`, `VALIDATION_FAILED` |
 | `POST /api/v1/auth/refresh` | public | `RefreshSession` | `IDENTITY_UNAVAILABLE`, `SESSION_ENDED`, `VALIDATION_FAILED` |
 | `POST /api/v1/auth/sign-out` | public | `SignOut` | `IDENTITY_UNAVAILABLE`, `VALIDATION_FAILED` |
-| `GET /api/v1/me` | `account:read` | `GetMe` | `IDENTITY_UNAVAILABLE`, `PERMISSION_DENIED`, `SESSION_ENDED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED` |
-| `POST /api/v1/me/consent` | `account:write` | `AcceptConsent` | `CONSENT_OUTDATED`, `IDENTITY_UNAVAILABLE`, `PERMISSION_DENIED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED`, `VALIDATION_FAILED` |
-| `GET /api/v1/me/consents` | `account:read` | `ListConsents` | `IDENTITY_UNAVAILABLE`, `PERMISSION_DENIED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED` |
-| `GET /api/v1/me/sessions` | `account:read` | `ListSessions` | `IDENTITY_UNAVAILABLE`, `PERMISSION_DENIED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED` |
-| `DELETE /api/v1/me/sessions/{sessionId}` | `account:write` | `CloseSession` | `IDENTITY_UNAVAILABLE`, `PERMISSION_DENIED`, `SESSION_ENDED`, `SESSION_NOT_FOUND`, `TOKEN_EXPIRED`, `UNAUTHENTICATED` |
-| `POST /api/v1/me/sessions/end-others` | `account:write` | `CloseOtherSessions` | `IDENTITY_UNAVAILABLE`, `PERMISSION_DENIED`, `SESSION_ENDED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED` |
-| `GET /api/v1/me/passkeys` | `account:read` | `ListPasskeys` | `IDENTITY_UNAVAILABLE`, `PERMISSION_DENIED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED` |
-| `DELETE /api/v1/me/passkeys/{passkeyId}` | `account:write` | `RemovePasskey` | `IDENTITY_UNAVAILABLE`, `PASSKEY_NOT_FOUND`, `PERMISSION_DENIED`, `RECENT_SIGN_IN_REQUIRED`, `SESSION_ENDED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED` |
-| `POST /api/v1/me/deletion` | `account:write` | `RequestDeletion` | `IDENTITY_UNAVAILABLE`, `PERMISSION_DENIED`, `RECENT_SIGN_IN_REQUIRED`, `SESSION_ENDED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED`, `VALIDATION_FAILED` |
-| `DELETE /api/v1/me/deletion` | `account:write` | `CancelDeletion` | `IDENTITY_UNAVAILABLE`, `PERMISSION_DENIED`, `SESSION_ENDED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED` |
+| `GET /api/v1/me` | `account:read` | `GetMe` | `IDENTITY_UNAVAILABLE`, `PERMISSION_DENIED`, `RATE_LIMITED`, `SESSION_ENDED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED` |
+| `POST /api/v1/me/consent` | `account:write` | `AcceptConsent` | `CONSENT_OUTDATED`, `IDENTITY_UNAVAILABLE`, `PERMISSION_DENIED`, `RATE_LIMITED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED`, `VALIDATION_FAILED` |
+| `GET /api/v1/me/consents` | `account:read` | `ListConsents` | `IDENTITY_UNAVAILABLE`, `PERMISSION_DENIED`, `RATE_LIMITED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED` |
+| `GET /api/v1/me/sessions` | `account:read` | `ListSessions` | `IDENTITY_UNAVAILABLE`, `PERMISSION_DENIED`, `RATE_LIMITED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED` |
+| `DELETE /api/v1/me/sessions/{sessionId}` | `account:write` | `CloseSession` | `IDENTITY_UNAVAILABLE`, `PERMISSION_DENIED`, `RATE_LIMITED`, `SESSION_ENDED`, `SESSION_NOT_FOUND`, `TOKEN_EXPIRED`, `UNAUTHENTICATED` |
+| `POST /api/v1/me/sessions/end-others` | `account:write` | `CloseOtherSessions` | `IDENTITY_UNAVAILABLE`, `PERMISSION_DENIED`, `RATE_LIMITED`, `SESSION_ENDED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED` |
+| `GET /api/v1/me/passkeys` | `account:read` | `ListPasskeys` | `IDENTITY_UNAVAILABLE`, `PERMISSION_DENIED`, `RATE_LIMITED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED` |
+| `DELETE /api/v1/me/passkeys/{passkeyId}` | `account:write` | `RemovePasskey` | `IDENTITY_UNAVAILABLE`, `PASSKEY_NOT_FOUND`, `PERMISSION_DENIED`, `RATE_LIMITED`, `RECENT_SIGN_IN_REQUIRED`, `SESSION_ENDED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED` |
+| `POST /api/v1/me/deletion` | `account:write` | `RequestDeletion` | `IDENTITY_UNAVAILABLE`, `PERMISSION_DENIED`, `RATE_LIMITED`, `RECENT_SIGN_IN_REQUIRED`, `SESSION_ENDED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED`, `VALIDATION_FAILED` |
+| `DELETE /api/v1/me/deletion` | `account:write` | `CancelDeletion` | `IDENTITY_UNAVAILABLE`, `PERMISSION_DENIED`, `RATE_LIMITED`, `SESSION_ENDED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED` |
 | `POST /api/v1/auth/passkeys/registration/options` | `account:write` | `StartPasskeyRegistration` | `IDENTITY_UNAVAILABLE`, `PASSKEY_LIMIT_REACHED`, `PERMISSION_DENIED`, `RATE_LIMITED`, `RECENT_SIGN_IN_REQUIRED`, `SIGN_IN_UNAVAILABLE`, `TOKEN_EXPIRED`, `UNAUTHENTICATED` |
-| `POST /api/v1/auth/passkeys/registration` | `account:write` | `RegisterPasskey` | `IDENTITY_UNAVAILABLE`, `PASSKEY_ALREADY_REGISTERED`, `PASSKEY_INVALID`, `PASSKEY_LIMIT_REACHED`, `PERMISSION_DENIED`, `RECENT_SIGN_IN_REQUIRED`, `SESSION_ENDED`, `SIGN_IN_UNAVAILABLE`, `TOKEN_EXPIRED`, `UNAUTHENTICATED`, `VALIDATION_FAILED` |
+| `POST /api/v1/auth/passkeys/registration` | `account:write` | `RegisterPasskey` | `IDENTITY_UNAVAILABLE`, `PASSKEY_ALREADY_REGISTERED`, `PASSKEY_INVALID`, `PASSKEY_LIMIT_REACHED`, `PERMISSION_DENIED`, `RATE_LIMITED`, `RECENT_SIGN_IN_REQUIRED`, `SESSION_ENDED`, `SIGN_IN_UNAVAILABLE`, `TOKEN_EXPIRED`, `UNAUTHENTICATED`, `VALIDATION_FAILED` |
 | `POST /api/v1/auth/passkeys/sign-in/options` | public | `StartPasskeySignIn` | `IDENTITY_UNAVAILABLE`, `RATE_LIMITED`, `SIGN_IN_UNAVAILABLE` |
 | `POST /api/v1/auth/passkeys/sign-in` | public | `SignInWithPasskey` | `IDENTITY_UNAVAILABLE`, `PASSKEY_INVALID`, `SIGN_IN_UNAVAILABLE`, `VALIDATION_FAILED` |
 
