@@ -35,6 +35,7 @@ Repository tags: BE backend, FE frontend, DOC docs, DS design, OWN the owner.
 | 110 | F-25 | Foundations | DOC | Make CLAUDE.md a short index, with rules by path |
 | 111 | F-26 | Foundations | BE | Make the dropped-at-each-wait tests deterministic |
 | 113 | F-27 | Foundations | BE | Restartable test containers never lose their port |
+| 120 | F-28 | Foundations | BE | A limit on the sign-ins and refreshes that run at once, with its own spec, before launch |
 | 14 | A-01 | Sign up and sign in | DOC | Identity spec |
 | 15 | A-02 | Sign up and sign in | BE | Users, roles and permissions; sign-up and sign-in with an email code; data consent; token refresh; sign-out |
 | 16 | A-03 | Sign up and sign in | BE | Sign in with Apple and Google; account linking |
