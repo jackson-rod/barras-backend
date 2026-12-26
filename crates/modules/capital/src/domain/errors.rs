@@ -92,6 +92,12 @@ pub enum CapitalError {
     /// A date after the server's clock, past what is forgiven, or before 1900.
     #[error("a transaction's date is neither in the future nor before 1900")]
     TransactionDateNotValid,
+    /// The person has no repetition with that id.
+    #[error("the repetition was not found")]
+    RepetitionNotFound,
+    /// The person has `REPETITION_LIMIT` repetitions already.
+    #[error("the person has the most repetitions allowed")]
+    RepetitionLimitReached,
     /// The person has no transfer with that id.
     #[error("the transfer was not found")]
     TransferNotFound,
@@ -157,6 +163,8 @@ impl CapitalError {
     pub const CATEGORY_NAME_TAKEN: &'static str = "CATEGORY_NAME_TAKEN";
     pub const TRANSACTION_NOT_FOUND: &'static str = "TRANSACTION_NOT_FOUND";
     pub const TRANSACTION_LIMIT_REACHED: &'static str = "TRANSACTION_LIMIT_REACHED";
+    pub const REPETITION_NOT_FOUND: &'static str = "REPETITION_NOT_FOUND";
+    pub const REPETITION_LIMIT_REACHED: &'static str = "REPETITION_LIMIT_REACHED";
     pub const TRANSFER_NOT_FOUND: &'static str = "TRANSFER_NOT_FOUND";
     pub const TRANSFER_LIMIT_REACHED: &'static str = "TRANSFER_LIMIT_REACHED";
     pub const CONVERTED_AMOUNT_NOT_VALID: &'static str = "CONVERTED_AMOUNT_NOT_VALID";
@@ -206,6 +214,8 @@ impl AppError for CapitalError {
             Self::TransactionNotFound => Self::TRANSACTION_NOT_FOUND,
             Self::TransactionLimitReached => Self::TRANSACTION_LIMIT_REACHED,
             Self::TransactionDateNotValid => Self::TRANSACTION_DATE_NOT_VALID,
+            Self::RepetitionNotFound => Self::REPETITION_NOT_FOUND,
+            Self::RepetitionLimitReached => Self::REPETITION_LIMIT_REACHED,
             Self::TransferNotFound => Self::TRANSFER_NOT_FOUND,
             Self::TransferLimitReached => Self::TRANSFER_LIMIT_REACHED,
             Self::ConvertedAmountNotValid => Self::CONVERTED_AMOUNT_NOT_VALID,
@@ -228,6 +238,7 @@ impl AppError for CapitalError {
             | Self::MovementNotFound
             | Self::CategoryNotFound
             | Self::TransactionNotFound
+            | Self::RepetitionNotFound
             | Self::TransferNotFound
             | Self::DraftNotFound => ErrorKind::NotFound,
             Self::AccountLimitReached
@@ -243,6 +254,7 @@ impl AppError for CapitalError {
             | Self::CategoryLimitReached
             | Self::CategoryNameTaken
             | Self::TransactionLimitReached
+            | Self::RepetitionLimitReached
             | Self::TransferLimitReached
             | Self::RecordIdTaken
             | Self::RecordDeleted => ErrorKind::Conflict,
@@ -272,7 +284,7 @@ impl AppError for CapitalError {
 mod tests {
     use super::*;
 
-    fn every_error() -> [(CapitalError, &'static str, ErrorKind); 34] {
+    fn every_error() -> [(CapitalError, &'static str, ErrorKind); 36] {
         [
             (
                 CapitalError::RecordIdTaken,
@@ -403,6 +415,16 @@ mod tests {
                 CapitalError::TransactionDateNotValid,
                 "TRANSACTION_DATE_NOT_VALID",
                 ErrorKind::Validation,
+            ),
+            (
+                CapitalError::RepetitionNotFound,
+                "REPETITION_NOT_FOUND",
+                ErrorKind::NotFound,
+            ),
+            (
+                CapitalError::RepetitionLimitReached,
+                "REPETITION_LIMIT_REACHED",
+                ErrorKind::Conflict,
             ),
             (
                 CapitalError::TransferNotFound,

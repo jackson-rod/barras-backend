@@ -1,6 +1,7 @@
 //! The limits on a person's accounts and investments (BAR-22 spec §3.4, §3.5), on the
 //! movements of one (BAR-24 plan R3), and on their own categories, their transactions (BAR-43
-//! spec §3.2, §3.4), their transfers (BAR-114 plan R11) and their drafts (BAR-49 plan R5), each decided by a pure function that the store calls inside its step
+//! spec §3.2, §3.4), their transfers (BAR-114 plan R11), their drafts (BAR-49 plan R5) and
+//! what repeats every month (BAR-43 spec §3.17), each decided by a pure function that the store calls inside its step
 //! (ADR-0039). Two requests at once cannot both pass one, but for those of the transactions and the
 //! transfers.
 
@@ -52,6 +53,10 @@ pub const DRAFT_LIMIT: usize = 100;
 /// The most drafts a person ever has, closed ones included. What is left of a closed one stays for
 /// good, to tell its source, so their number bounds the time the deletion of the person takes.
 pub const DRAFT_TOTAL_LIMIT: usize = 100_000;
+
+/// The most repetitions a person has, those that an archived account stopped included, for the
+/// reason of `ACCOUNT_LIMIT`. A stopped one leaves no row, so nothing bounds how many they ever make.
+pub const REPETITION_LIMIT: usize = 50;
 
 /// Whether a person who holds `active` active accounts, of the `all` they ever made, may add one.
 pub fn may_add(active: usize, all: usize) -> Result<(), CapitalError> {
@@ -131,6 +136,15 @@ pub fn may_draft(ready: usize, all: usize) -> Result<(), CapitalError> {
     }
 }
 
+/// Whether a person who has `kept` repetitions may start another.
+pub fn may_add_repetition(kept: usize) -> Result<(), CapitalError> {
+    if kept < REPETITION_LIMIT {
+        Ok(())
+    } else {
+        Err(CapitalError::RepetitionLimitReached)
+    }
+}
+
 /// Whether an investment that holds `quantity` may be archived: only one that holds nothing, for
 /// the reason of `may_archive`.
 pub fn may_archive_investment(quantity: HeldQuantity) -> Result<(), CapitalError> {
@@ -188,6 +202,15 @@ mod tests {
         for (ready, all) in [(100, 100), (101, 101), (0, 100_000), (0, 100_001)] {
             let refused = may_draft(ready, all).unwrap_err();
             assert_eq!(refused.code(), CapitalError::DRAFT_LIMIT_REACHED);
+        }
+    }
+
+    #[test]
+    fn a_person_with_49_repetitions_may_start_one_and_with_50_or_51_may_not() {
+        assert!(may_add_repetition(49).is_ok());
+        for kept in [50, 51] {
+            let refused = may_add_repetition(kept).unwrap_err();
+            assert_eq!(refused.code(), CapitalError::REPETITION_LIMIT_REACHED);
         }
     }
 
