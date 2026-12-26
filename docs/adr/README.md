@@ -69,3 +69,4 @@ When something is not covered: if the decision for an area does not exist, stop 
 | [0059](0059-what-a-person-asked-to-repeat-records-itself.md) | What a person asked to repeat records itself | Accepted |
 | [0060](0060-pro-follows-the-account-whatever-sold-it.md) | Pro follows the account, whatever sold it | Accepted |
 | [0061](0061-the-chatbot-reads-a-persons-numbers-only-with-their-permission.md) | The chatbot reads a person's numbers only with their permission | Accepted |
+| [0062](0062-one-person-has-a-few-requests-at-once.md) | One person has a few requests at once, counted in the node | Proposed |
