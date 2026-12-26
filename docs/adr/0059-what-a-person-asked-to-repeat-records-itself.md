@@ -1,6 +1,6 @@
 # ADR-0059: What a person asked to repeat records itself
 
-Status: Proposed
+Status: Accepted
 Date: 2026-12-26
 
 ## Context
