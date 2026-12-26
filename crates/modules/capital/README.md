@@ -13,6 +13,9 @@ them is added up in every currency with a rate.
 The app gives each account, investment, transaction, transfer and movement its id, and each is made
 once under it, however many times its request arrives (BAR-43 spec §3.16; ADR-0056; BAR-116 plan).
 
+A transaction may start a repetition: the same income or expense, recorded again on its day of every
+month by a job of `barras-ingest`, without asking (BAR-43 spec §3.17; ADR-0059; BAR-115 plan).
+
 It also holds their investments and the movements of each, from which an investment's figures come
 (BAR-22 spec §3.5, §3.7; BAR-24 plan), and records everyone's capital at the end of each day
 (BAR-22 spec §3.9; BAR-25 plan). From all of it, and the rates in force, it puts together what
@@ -45,9 +48,12 @@ some months need one.
 | `PUT /api/v1/categories/{id}` | `capital:write` | `RenameCategory` | `CAPITAL_UNAVAILABLE`, `CATEGORY_NAME_TAKEN`, `CATEGORY_NOT_FOUND`, `PERMISSION_DENIED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED`, `VALIDATION_FAILED` |
 | `POST /api/v1/categories/{id}/archive` | `capital:write` | `ArchiveCategory` | `CAPITAL_UNAVAILABLE`, `CATEGORY_NOT_FOUND`, `PERMISSION_DENIED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED` |
 | `GET /api/v1/transactions` | `capital:read` | `ListTransactions` | `ACCOUNT_NOT_FOUND`, `CAPITAL_UNAVAILABLE`, `CATEGORY_NOT_FOUND`, `PERMISSION_DENIED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED`, `VALIDATION_FAILED` |
-| `POST /api/v1/transactions` | `capital:write` | `RecordTransaction` | `ACCOUNT_NOT_FOUND`, `BALANCE_OUT_OF_RANGE`, `CAPITAL_UNAVAILABLE`, `CATEGORY_NOT_FOUND`, `PERMISSION_DENIED`, `RECORD_DELETED`, `RECORD_ID_TAKEN`, `TOKEN_EXPIRED`, `TRANSACTION_DATE_NOT_VALID`, `TRANSACTION_LIMIT_REACHED`, `UNAUTHENTICATED`, `VALIDATION_FAILED` |
+| `POST /api/v1/transactions` | `capital:write` | `RecordTransaction` | `ACCOUNT_NOT_FOUND`, `BALANCE_OUT_OF_RANGE`, `CAPITAL_UNAVAILABLE`, `CATEGORY_NOT_FOUND`, `PERMISSION_DENIED`, `RECORD_DELETED`, `RECORD_ID_TAKEN`, `REPETITION_LIMIT_REACHED`, `TOKEN_EXPIRED`, `TRANSACTION_DATE_NOT_VALID`, `TRANSACTION_LIMIT_REACHED`, `UNAUTHENTICATED`, `VALIDATION_FAILED` |
 | `PUT /api/v1/transactions/{id}` | `capital:write` | `EditTransaction` | `ACCOUNT_NOT_FOUND`, `BALANCE_OUT_OF_RANGE`, `CAPITAL_UNAVAILABLE`, `CATEGORY_NOT_FOUND`, `PERMISSION_DENIED`, `TOKEN_EXPIRED`, `TRANSACTION_DATE_NOT_VALID`, `TRANSACTION_NOT_FOUND`, `UNAUTHENTICATED`, `VALIDATION_FAILED` |
 | `DELETE /api/v1/transactions/{id}` | `capital:write` | `DeleteTransaction` | `ACCOUNT_NOT_FOUND`, `BALANCE_OUT_OF_RANGE`, `CAPITAL_UNAVAILABLE`, `PERMISSION_DENIED`, `TOKEN_EXPIRED`, `TRANSACTION_NOT_FOUND`, `UNAUTHENTICATED` |
+| `GET /api/v1/repetitions` | `capital:read` | `ListRepetitions` | `CAPITAL_UNAVAILABLE`, `PERMISSION_DENIED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED` |
+| `PUT /api/v1/repetitions/{id}` | `capital:write` | `ChangeRepetition` | `ACCOUNT_NOT_FOUND`, `CAPITAL_UNAVAILABLE`, `CATEGORY_NOT_FOUND`, `PERMISSION_DENIED`, `REPETITION_NOT_FOUND`, `TOKEN_EXPIRED`, `UNAUTHENTICATED`, `VALIDATION_FAILED` |
+| `DELETE /api/v1/repetitions/{id}` | `capital:write` | `StopRepetition` | `CAPITAL_UNAVAILABLE`, `PERMISSION_DENIED`, `REPETITION_NOT_FOUND`, `TOKEN_EXPIRED`, `UNAUTHENTICATED` |
 | `GET /api/v1/transfers` | `capital:read` | `ListTransfers` | `ACCOUNT_NOT_FOUND`, `CAPITAL_UNAVAILABLE`, `PERMISSION_DENIED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED`, `VALIDATION_FAILED` |
 | `POST /api/v1/transfers` | `capital:write` | `RecordTransfer` | `ACCOUNT_NOT_FOUND`, `BALANCE_OUT_OF_RANGE`, `CAPITAL_UNAVAILABLE`, `CONVERTED_AMOUNT_NOT_VALID`, `PERMISSION_DENIED`, `RECORD_DELETED`, `RECORD_ID_TAKEN`, `TOKEN_EXPIRED`, `TRANSACTION_DATE_NOT_VALID`, `TRANSFER_LIMIT_REACHED`, `UNAUTHENTICATED`, `VALIDATION_FAILED` |
 | `DELETE /api/v1/transfers/{id}` | `capital:write` | `DeleteTransfer` | `ACCOUNT_NOT_FOUND`, `BALANCE_OUT_OF_RANGE`, `CAPITAL_UNAVAILABLE`, `PERMISSION_DENIED`, `TOKEN_EXPIRED`, `TRANSFER_NOT_FOUND`, `UNAUTHENTICATED` |
@@ -72,6 +78,11 @@ A transaction names its category by `code`, one everyone has, or by `id`, one th
 or neither is the field `category` of `VALIDATION_FAILED`. A write of one answers the accounts it
 changed, with their balances after it. Home's `activity` tells a `movement` from a `transaction` by
 `item`, and never carries a transaction's note.
+
+`repeatsMonthly`, in the body of `POST /api/v1/transactions` alone, starts a repetition with the
+transaction. A transaction says `repeated` when a repetition recorded it, which an edit leaves so; the
+one that started it says `false`. A repetition's `nextOn` is `null` while its `state` is
+`account_archived`. The body of its change is the whole of it but the kind, which never changes.
 
 An investment's create and update take `instrumentId`, the canonical UUID of the instrument it
 follows, or `null`; any other text is the field `instrumentId` of `VALIDATION_FAILED`. An update's
@@ -102,7 +113,7 @@ confirmed (BAR-43 spec §3.9; BAR-49 plan). It counts nowhere. The routes:
 | `POST /api/v1/receipts` | The draft of a receipt's text: 201, or 200 while it is `ready` already |
 | `GET /api/v1/drafts` | A page of the `ready` ones, newest first |
 | `GET /api/v1/drafts/{id}` | An open one, `unreadable` included, with its `possibleDuplicate` |
-| `POST /api/v1/drafts/{id}/confirm` | The transaction, whose body is that of `POST /transactions`: 201, or 200 to a repeat |
+| `POST /api/v1/drafts/{id}/confirm` | The transaction, from the body of `POST /transactions` without `repeatsMonthly`: 201, or 200 to a repeat |
 | `DELETE /api/v1/drafts/{id}` | Nothing: it is discarded |
 
 A receipt comes as the lines the phone read on its photo, each with its corners, and is read by the rules
@@ -112,8 +123,8 @@ them. The lines are never stored or logged.
 ## Use cases
 
 Each holds its ports as public fields and has one `execute`. Every failure of the store is
-`CAPITAL_UNAVAILABLE`. Each one that writes for a person also holds the kernel's `Clock`, reads it
-once and hands the time to the store.
+`CAPITAL_UNAVAILABLE`. Each one that writes for a person, but `StopRepetition`, also holds the kernel's `Clock`,
+reads it once and hands the time to the store.
 
 - `ListAccounts`: the person's active accounts, oldest first, then by id; at most 50, so with no
   cursor.
@@ -146,6 +157,8 @@ once and hands the time to the store.
   the kernel's `record_date::recorded_at` gives, as a movement's; a date it refuses answers
   `TRANSACTION_DATE_NOT_VALID`, and the 100,001st transaction of the person
   `TRANSACTION_LIMIT_REACHED`. It answers the transaction and its account after it.
+  Asked to, it starts a repetition in the same step; a person with 50 already gets
+  `REPETITION_LIMIT_REACHED` and no transaction.
 - `EditTransaction`: every part of a transaction, its kind and its account included, and answers the
   accounts it changed, one or two. A category it had already stays, archived since or not.
 - `DeleteTransaction`: deletes a transaction for good, and answers its account without it.
@@ -154,6 +167,16 @@ once and hands the time to the store.
 - `ListTransactions`: a page of the person's transactions, newest first, then by id, those of
   archived accounts included, by month, kind, category and account. The month is one of the
   person's time zone, asked for only then. Everyone may list them all.
+- `ListRepetitions`: every repetition of the person's, in the order they were started, those of
+  archived accounts included; at most 50, so with no cursor.
+- `ChangeRepetition`: the account, the amount, the category, the note and the day of a repetition. It
+  reads the kind from the list first. A category it had already stays, archived since or not; an
+  archived account answers `ACCOUNT_NOT_FOUND`, the one it has included. Nothing recorded changes.
+- `StopRepetition`: deletes a repetition; what it recorded stays.
+- `RecordRepetitions`: every month that is due of everyone's, each in a step of its own, the oldest of
+  a repetition first. No route calls it: `barras-ingest` does, as its job `record_repetitions`, every
+  hour. One that `TRANSACTION_LIMIT_REACHED` or `BALANCE_OUT_OF_RANGE` refuses is passed over and stays
+  due; any other failure ends the run and keeps what it recorded. It answers both counts.
 - `RecordTransfer`: money moved between two of the person's active accounts under the app's id, neither
   income nor expense, by the rules of a transaction's date, and answers it with both accounts after
   it. Between two currencies the person writes what arrives too, and within one they do not:
@@ -256,6 +279,12 @@ are out of reach with it.
 - `TransactionStore`: `record`, `edit` and `delete`, each in one transaction that holds the
   person, whom the purge holds first too, then locks the transaction's row, then the accounts by id, then the category, decides with `ledger::decide`, and
   stores the transaction and the balances; `list`, a page by keyset, after a `TransactionKey`.
+  A `record` that starts a repetition does so last, under a lock of the person's that counts them.
+- `RepetitionStore`: `list`, in one query; `change`, `stop` and `record_next`, each in one transaction
+  that holds the person, then the repetition's row, then the accounts, then the category, and
+  decides with `Repetition::changed` and `Repetition::is_due`; `due`, a page of everyone's by id. It
+  reads each person's time zone itself. `record_next` judges the locked row again, records one month
+  and moves `next_on` on, or answers `NotDue`.
 - `DraftStore`: `keep`, `list`, `find`, `confirm`, `discard` and `expire`, over the person's drafts.
   `confirm` takes the claim of the transaction's id, then the draft, and goes on as
   `TransactionStore::record`; `expire` is of everyone's, a batch at a time.
@@ -310,7 +339,7 @@ The fakes, in memory and able to fail, are in `src/testing.rs` and `src/testing/
 behind the `testing` feature: `FakeAccountStore`, `FakeCategoryStore` and `FakeInvestmentStore`,
 which keep every person's rows, archived ones included, share the claims of every id, and decide with the domain's functions as
 the adapter does; `FakeTransactionStore`, over the accounts and the categories, a `CashFlowStore`
-too; `FakeTransferStore`, over the accounts; `FakeDraftStore`, over the accounts, the categories and the
+too; `FakeRepetitionStore`, over the transactions, two due ones a page; `FakeTransferStore`, over the accounts; `FakeDraftStore`, over the accounts, the categories and the
 transactions, two drafts expired a batch; `FakeFingerprints`, which numbers the sources; `FakeReadingLimits`, which refuses whom a test says; `FakePersonZone`, the zones a test sets; `FakeSnapshotStore`, over the accounts and the
 investments, two people a batch; `FakeDashboardStore`, over what all of them hold; `FakeExchangeRates`, `FakeMarketPrices` and `FakeDayCloses`, the rates, the
 prices and the closes a test puts in; `FakeInstrumentCatalog`, the
@@ -343,7 +372,14 @@ instruments a test lists and delists; the `Outage` of each; and
   what an earlier release recorded. Its `Debug` is hidden (BAR-116 plan R4).
 - `Transaction`: its id, `TransactionId`, its currency, its account's, and its `TransactionDetails`:
   the account, an `Amount`, the category, when it happened and a `Note`, if any, of 1 to 200
-  characters by the rule of `Name`, its `Debug` hidden. Its kind is its category's.
+  characters by the rule of `Name`, its `Debug` hidden. Its kind is its category's. `is_repeated` says
+  whether a repetition recorded it. `NewTransaction` is one to record by hand, with the id of the
+  repetition it starts, if any.
+- `Repetition`: its id, `RepetitionId`, its `RepetitionDetails`, its account's currency, `next_on`, the
+  day it records next, and its `RepetitionState`, `active` or `account_archived`, read from the
+  account. Its calendar is pure, on days of the person's zone: `started`, the first `next_on` after a
+  transaction; `is_due`, from an hour after its day begins; `following`, the one after a record; and
+  `changed`. `RepetitionDay` is 1 to 31, and a month that lacks it takes its last one (BAR-115 plan R1).
 - `TransactionKind`, a catalog: `income` and `expense`. `IncomeCategory`, a catalog of 5, is
   capital's; `ExpenseCategory`, of 13, the kernel's.
 - `CategoryChoice`: a `DefaultCategory`, a code of one of the two catalogs, or an own category's id
@@ -422,7 +458,8 @@ instruments a test lists and delists; the `Outage` of each; and
   own categories, `CATEGORY_LIMIT`, 30 active, `CATEGORY_TOTAL_LIMIT`, 200 with the archived ones,
   and `may_add_category`, with `CATEGORY_LIMIT_REACHED`. For the transactions, `TRANSACTION_LIMIT`,
   100,000 a person, and `may_record_transaction`, with `TRANSACTION_LIMIT_REACHED`; for the transfers,
-  the same with `TRANSFER_LIMIT`, `may_record_transfer` and `TRANSFER_LIMIT_REACHED`. The three that
+  the same with `TRANSFER_LIMIT`, `may_record_transfer` and `TRANSFER_LIMIT_REACHED`. For the
+  repetitions, `REPETITION_LIMIT`, 50, and `may_add_repetition`, with `REPETITION_LIMIT_REACHED`. The three that
   record also refuse, each with its code, a person with the kernel's `DELETED_LIMIT`, 100,000, records of any kind
   deleted in the last 91 days, counted apart from the live ones (BAR-116 plan).
 - `Figure`, the kernel's, shared with budgets: money that was computed, a sum, a conversion or a difference: at two places, at most 26
@@ -482,6 +519,7 @@ instruments a test lists and delists; the `Outage` of each; and
 - the transactions': `TRANSACTION_NOT_FOUND`, `TRANSACTION_LIMIT_REACHED`,
   `TRANSACTION_DATE_NOT_VALID` and
   `BALANCE_OUT_OF_RANGE`, which a correction by hand answers too;
+- the repetitions': `REPETITION_NOT_FOUND` and `REPETITION_LIMIT_REACHED`;
 - the drafts': `DRAFT_NOT_FOUND`, for a closed one and for another person's alike,
   `DRAFT_LIMIT_REACHED`, `RECEIPT_ALREADY_RECORDED` and `RATE_LIMITED`, which says when to try again;
 - the ids': `RECORD_ID_TAKEN`, for other content and for another person's id alike, `RECORD_DELETED`,
@@ -501,9 +539,9 @@ the input: `Name`'s is the kernel's `WrittenNameError`, `Balance`'s `BalanceErro
 
 ## Tables
 
-It owns nine, which the Postgres adapter reaches on the primary pool, and on the read pool for
-Home and the months. Of another module's tables it reads the ids of `barras.users` alone, to walk everyone when it
-writes the snapshots:
+It owns ten, which the Postgres adapter reaches on the primary pool, and on the read pool for
+Home and the months. Of other modules' tables it reads the ids of `barras.users`, to walk everyone when it
+writes the snapshots, and the time zone in `barras.user_settings`, for the repetitions:
 
 - `barras.accounts`: one row per account, archived ones included, each with its person, going with
   their account. The balance is the opening one and all that moved it: its transactions, its
@@ -512,6 +550,9 @@ writes the snapshots:
   account. Those everyone has are codes, with no row.
 - `barras.transactions`: one row per income or expense, going with its account, and so with its
   person: it has no foreign key to `barras.users`, since the account's holds the person. The keys to the account and to the own category carry the person.
+- `barras.repetitions`: one row per repetition, going with its account, and so with its person, as a
+  transaction does. A stopped one is deleted. The job `record_repetitions` of `barras-ingest` moves
+  `next_on` on in the transaction that records a month.
 - `barras.transfers`: one row per transfer, going with either of its accounts, and so with its person,
   as a transaction does.
 - `barras.transaction_drafts`: one row per source read, going with its person. Only a `ready` one holds
@@ -528,7 +569,7 @@ writes the snapshots:
 - `barras.record_claims`: one row per id the app gave a record, with the SHA-256 of what it sent, or
   with none and the time once the record is deleted, going with its account. A deletion, and a
   first try of a transaction, a transfer or a movement, clears the 1,000 oldest of the person's of over
-  91 days before. A record made before BAR-116, or by a seed, has none.
+  91 days before. A record made before BAR-116, by a seed or by a repetition, has none until it is deleted.
 - `barras.capital_snapshots`: one row per person, day, class and currency, what they held when the
   day ended, a linked investment at the market's close, going with their account. The job `capital_snapshots` writes a person's day once, and
   no read writes one (ADR-0043).
@@ -545,6 +586,7 @@ one the seeds run on, in the classes and currencies it holds, with invented figu
 ECOPETROL, unless the person has linked them since.
 `seeds/20261224100000_demo_transactions.sql` gives it a category of its own and eight transactions, of
 the month the seeds run in and of the one before, in the two accounts in COP.
+`seeds/20261226100000_demo_repetitions.sql` repeats its salary and its rent from the month after.
 `seeds/20261224220000_demo_transfers.sql` gives it a credit card with a debt, a purchase on it, a
 payment of it from the savings, and a stock bought with money of the savings. The balances stay as
 they are and the opening ones are written by hand; `int_seed` adds up all that moved each and

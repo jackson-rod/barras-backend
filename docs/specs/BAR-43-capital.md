@@ -202,6 +202,7 @@ Every route is signed in. Those of capital also answer `CAPITAL_UNAVAILABLE`, an
 
 - `PUT /api/v1/accounts/{id}` also answers `BALANCE_OUT_OF_RANGE` (§3.3), and `BALANCE_NOT_ALLOWED` for a balance below 0 of an account that is no credit card.
 - `POST /api/v1/investments/{id}/movements` takes and answers the account the money came out of or went into, and adds `ACCOUNT_NOT_FOUND`, `CONVERTED_AMOUNT_NOT_VALID` and `BALANCE_OUT_OF_RANGE`; the deletion of a movement answers the investment and that account (BAR-114 plan, Contract).
+- The body of `POST /drafts/{id}/confirm` is `DraftConfirmation`: that of `POST /transactions` without `repeatsMonthly`, which it refuses with `MALFORMED_REQUEST`, as any field it does not know. `PUT /transactions/{id}` refuses it the same way, and `PUT /repetitions/{id}` a `kind`.
 - The five routes of §3.16 take `id`, answer 200 to a repeat, and add `RECORD_ID_TAKEN` and `RECORD_DELETED`.
 - `TransactionRecorded` holds the transaction and each account it changed, so the app needs no second request.
 - An id of another person's answers the same 404 as one that does not exist, in the path, a filter or the body: an account or a category of a transaction, a budget, a receipt or a confirmation.
@@ -209,10 +210,10 @@ Every route is signed in. Those of capital also answer `CAPITAL_UNAVAILABLE`, an
 
 ### 3.15 The tables
 
-Each `user_id` references `barras.users (id)` with `ON DELETE CASCADE`, so all of it goes with the account. Amounts are `numeric(20,2)`. A reference to an account or an own category carries the `user_id` too, a composite foreign key, so the database itself refuses another person's row.
+Each `user_id` references `barras.users (id)` with `ON DELETE CASCADE`, but those of `transactions`, `repetitions` and `transfers`, which have no key to it and cascade through the person's accounts. So all of it goes with the person. Amounts are `numeric(20,2)`. A reference to an account or an own category carries the `user_id` too, a composite foreign key, so the database itself refuses another person's row.
 
 - **`barras.transactions`**: `id`, `user_id`, `account_id`, `kind`, `amount` over 0, `category_code` or `category_id`, exactly one by a CHECK, `occurred_at`, `note`, `created_at`, `updated_at`. An index on `(user_id, occurred_at DESC, id DESC)` serves the list, the month and Home; one on each key's pair serves the cascade (BAR-44 plan). The currency is the account's, which never changes.
-- **`barras.repetitions`** (BAR-115): `id`, `user_id`, `account_id`, `kind`, `amount` over 0, `category_code` or `category_id`, exactly one, `note`, `day` from 1 to 31, `next_on`, `created_at`, `updated_at`. An index on `next_on` serves the job. `barras.transactions` gains `repeated`, false for every one made by hand.
+- **`barras.repetitions`** (BAR-115): `id`, `user_id`, `account_id`, `kind`, `amount` over 0, `category_code` or `category_id`, exactly one, `note`, `day` from 1 to 31, `next_on`, `created_at`, `updated_at`. An index on `next_on` serves the job, one on `(user_id, created_at, id)` the list, and one on each key's pair the cascades. `barras.transactions` gains `repeated`, false for every one made by hand.
 - **`barras.transfers`** (BAR-114): `id`, `user_id`, `from_account_id`, `to_account_id`, never the same, `sent` and `received`, each over 0 in its account's currency, `occurred_at`, `note`, `created_at`. Indexed as the transactions are, with one for each account's key.
 - **`barras.investment_movements`** gains `account_id` and `account_amount` (BAR-114), both or neither, on a buy, a sale, a deposit or a withdrawal alone.
 - **`barras.categories`**: `id`, `user_id`, `kind`, `name`, `archived_at`, `created_at`, `updated_at`; unique by person, kind and lower-case name while active.
@@ -220,7 +221,7 @@ Each `user_id` references `barras.users (id)` with `ON DELETE CASCADE`, so all o
 - **`barras.transaction_drafts`**: `id`, `user_id`, `account_id` or null, `source`, `state`, what was read, `fingerprint`, the transaction it became, `closed_at`, `created_at`; unique by person and fingerprint.
 - **`barras.accounts`** gains `opening_balance`, and the kind `credit_card` (BAR-114); **`barras.user_settings`** gains `time_zone`.
 - **`barras.record_claims`** (BAR-116): `id`, the record's, `user_id`, `kind`, and `digest` or `deleted_at`, exactly one by a CHECK. An index on `user_id` serves the cascade, and a partial one on `(user_id, deleted_at)` the clearing and the count of the deleted ones (§3.16).
-- `infra/staging/sql/roles.sql`: `barras-ingest` neither reads nor writes `transactions`, `transfers`, `categories`, `budgets`, `record_claims` and, since BAR-114, `investment_movements`. On the drafts it has only the columns that erasing the old ones needs. Since BAR-115 it may add a transaction, and read of the others only what the count of a person's needs; it still changes and deletes none, and reads no amount or note of them. What each right is comes with its plan, and `int_roles` checks it.
+- `infra/staging/sql/roles.sql`: `barras-ingest` neither reads nor writes `transfers`, `categories`, `budgets` and, since BAR-114, `investment_movements`; nor, until BAR-115, `transactions` and `record_claims`. On the drafts it has only the columns that erasing the old ones needs. Since BAR-115 it may add a transaction, and read only what counts a person's: `id` and `user_id` of `transactions`, `user_id` and `deleted_at` of `record_claims`. It still changes and deletes none, and reads no amount or note of them. On `repetitions`, `accounts` and `user_settings` it has the default rights. What each right is comes with its plan, and `int_roles` checks it.
 - The migrations expand first: the running code keeps working until the new one replaces it (ADR-0030). The code before BAR-44 sets `balance` alone, so BAR-44's plan says how `opening_balance` stays true across that deploy.
 
 ### 3.16 A record is made once (BAR-116)
@@ -249,7 +250,7 @@ The person writes the rent or the salary once, turns on «Repetir cada mes», an
 
 **Recording**
 
-- A job of `barras-ingest` runs every hour and records each repetition whose day has come in its person's time zone, from 01:00 there, once the snapshot of the day before is written. It is dated at the first instant of its day, however late the job runs, and every month missed while the job was down is recorded on its own day.
+- A job of `barras-ingest` runs every hour and records each repetition whose day has come in its person's time zone, from 01:00 there, once the snapshot of the day before is written. It is dated at the first instant of its day, however late the job runs; where the clocks pass midnight twice, at the later of the two, as Postgres takes it. Every month missed while the job was down is recorded on its own day.
 - The repetition's row says which day comes next. The step that records moves it on, under that row's lock, so a run done twice, late or beside another records each month once. Deleting what was recorded does not bring it back.
 - It goes through the one step that records a transaction by hand: the balance follows, and the month, the budgets and Home count it. It says `repeated: true`, and the person may edit or delete it as any other.
 - A person at the limit of transactions, or whose account cannot hold the result, is passed over and tried again at each run; the others are recorded. The log carries counts, never who.
@@ -260,7 +261,7 @@ The person writes the rent or the salary once, turns on «Repetir cada mes», an
 - `GET /repetitions` lists them with the day each records next. The account, the amount, the category, the note and the day may change; the kind may not. A change touches nothing recorded.
 - A month recorded stays the only one of its month. With a new day, the next one falls on that day of the month that was next, or of the month after when that day has passed. When months are owed because the job was down, a change that keeps the day keeps them, with the new details; a new day, or another account in place of an archived one, starts from today and fills none.
 - Stopping deletes the repetition, and what it recorded stays. Starting again is recording another.
-- **An archived account stops its repetitions.** They stay in the list with `state: "account_archived"` and record nothing, until the person gives them another account or stops them. That is read from the account and never stored, so an archive takes no other lock.
+- **An archived account stops its repetitions.** They stay in the list with `state: "account_archived"` and `nextOn: null`, and record nothing, until the person gives them another account or stops them. That is read from the account and never stored, so an archive takes no other lock.
 - A person has at most 50 in that list, on Lite and Pro alike; the next answers 409 `REPETITION_LIMIT_REACHED`, and nothing is recorded. A stopped one leaves no row, so nothing else needs a limit.
 
 ## 4. Changes by crate
