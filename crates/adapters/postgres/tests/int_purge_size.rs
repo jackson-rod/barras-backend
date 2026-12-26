@@ -14,7 +14,7 @@ use sqlx::{Connection, PgConnection};
 use time::OffsetDateTime;
 
 /// The largest person, `$1`, in every table of the deletion's path: the largest person of the
-/// load test of Home (50 investments, here with the 5,000 movements each may hold, every one naming
+/// load test of Home (here with the 200 investments a person ever makes, not 50, and the 5,000 movements each may hold, every one naming
 /// an account, 400 days of snapshots in
 /// three classes and four currencies), three identities, the consent, settings and a financial
 /// profile, the four switches of its notifications, 50 favourites, the 200 accounts
@@ -25,7 +25,7 @@ use time::OffsetDateTime;
 /// make and the 10,000 contributions they may keep, one in ten in an investment, 5 passkeys, and 50 sessions, each
 /// with a push token and a month of rotations every 15 minutes: 3,000 refresh tokens, each replaced
 /// by the next; and the claim of the id of every record they made: 450,000 movements, transactions
-/// and transfers, 200 accounts, 50 investments, 1,000 goals and 10,000 contributions; and those of the 100,000 records they may have
+/// and transfers, 200 accounts, 200 investments, 1,000 goals and 10,000 contributions; and those of the 100,000 records they may have
 /// deleted in 91 days; and the 100,000 drafts they may keep, 100 of them open, in their accounts and
 /// categories, and each other the one of a transaction, whose deletion looks for it.
 /// Last, their deletion, warned and due a day ago.
@@ -87,7 +87,7 @@ const LARGEST: [&str; 25] = [
           updated_at) \
      SELECT uuidv7(), $1, 'Inversión ' || n, (ARRAY['crypto', 'stocks', 'bank'])[1 + n % 3], \
             'other', (ARRAY['COP', 'USD', 'EUR', 'VES'])[1 + n % 4], 50, 500, now(), now() \
-     FROM generate_series(1, 50) AS n",
+     FROM generate_series(1, 200) AS n",
     "INSERT INTO barras.investment_movements \
          (id, investment_id, user_id, kind, occurred_at, quantity, unit_price, created_at, \
           account_id, account_amount) \
@@ -255,8 +255,8 @@ async fn the_largest_person_is_purged_whole_within_5_seconds() {
     assert_eq!(
         before,
         [
-            10_001, 3, 10_050, 150_000, 1, 5, 1, 1, 10_200, 10_050, 250_000, 4_800, 4, 50, 50, 200,
-            428, 100_000, 100_000, 561_250, 100_000, 1_000, 10_000
+            10_001, 3, 10_050, 150_000, 1, 5, 1, 1, 10_200, 10_200, 1_000_000, 4_800, 4, 50, 50,
+            200, 428, 100_000, 100_000, 1_311_400, 100_000, 1_000, 10_000
         ]
     );
     let pools = Pools::new("barras-ingest", &url, &url, NonZeroU32::new(2).unwrap());

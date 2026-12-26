@@ -22,6 +22,10 @@ pub const ACCOUNT_TOTAL_LIMIT: usize = 200;
 /// The most active investments a person holds, for the reason of `ACCOUNT_LIMIT`.
 pub const INVESTMENT_LIMIT: usize = 50;
 
+/// The most investments a person ever makes, archived ones included, for the reason of
+/// `ACCOUNT_TOTAL_LIMIT`: each keeps up to `MOVEMENT_LIMIT` movements.
+pub const INVESTMENT_TOTAL_LIMIT: usize = 200;
+
 /// The most active categories of their own a person holds, of both kinds together (BAR-43 spec
 /// §3.4).
 pub const CATEGORY_LIMIT: usize = 30;
@@ -68,9 +72,9 @@ pub fn may_archive(balance: Balance) -> Result<(), CapitalError> {
     }
 }
 
-/// Whether a person who holds `active` active investments may add one.
-pub fn may_add_investment(active: usize) -> Result<(), CapitalError> {
-    if active < INVESTMENT_LIMIT {
+/// Whether a person who holds `active` active investments, of the `all` they ever made, may add one.
+pub fn may_add_investment(active: usize, all: usize) -> Result<(), CapitalError> {
+    if active < INVESTMENT_LIMIT && all < INVESTMENT_TOTAL_LIMIT {
         Ok(())
     } else {
         Err(CapitalError::InvestmentLimitReached)
@@ -201,9 +205,18 @@ mod tests {
 
     #[test]
     fn a_person_with_49_investments_may_add_one_and_with_50_or_51_may_not() {
-        assert!(may_add_investment(49).is_ok());
+        assert!(may_add_investment(49, 49).is_ok());
         for active in [50, 51] {
-            let refused = may_add_investment(active).unwrap_err();
+            let refused = may_add_investment(active, active).unwrap_err();
+            assert_eq!(refused.code(), CapitalError::INVESTMENT_LIMIT_REACHED);
+        }
+    }
+
+    #[test]
+    fn a_person_who_made_199_investments_may_make_one_more_and_with_200_or_201_may_not() {
+        assert!(may_add_investment(0, 199).is_ok());
+        for all in [200, 201] {
+            let refused = may_add_investment(0, all).unwrap_err();
             assert_eq!(refused.code(), CapitalError::INVESTMENT_LIMIT_REACHED);
         }
     }

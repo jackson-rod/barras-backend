@@ -403,7 +403,9 @@ impl InvestmentStore for FakeInvestmentStore {
             return Ok(Made::Repeat(row.investment.clone()));
         }
         let new = attempt.judged?;
-        limits::may_add_investment(rows.iter().filter(|row| row.is_active_of(user)).count())?;
+        let active = rows.iter().filter(|row| row.is_active_of(user)).count();
+        let all = rows.iter().filter(|row| row.user == user).count();
+        limits::may_add_investment(active, all)?;
         let investment = new.open(at);
         rows.push(InvestmentRow {
             user,

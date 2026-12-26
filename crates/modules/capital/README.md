@@ -415,6 +415,7 @@ instruments a test lists and delists; the `Outage` of each; and
   archived ones; `may_add`, which refuses the next past either with
   `ACCOUNT_LIMIT_REACHED`; `may_archive`, which refuses a balance other than 0 with
   `ACCOUNT_NOT_EMPTY`. For the investments, `INVESTMENT_LIMIT`, 50 active ones a person,
+  and `INVESTMENT_TOTAL_LIMIT`, 200 with the archived ones;
   `may_add_investment` and `may_archive_investment` do the same, with `INVESTMENT_LIMIT_REACHED`
   and `INVESTMENT_NOT_EMPTY`; `MOVEMENT_LIMIT`, 5,000 movements an investment, of every kind, and
   `may_add_movement`, which refuses the next with `MOVEMENT_LIMIT_REACHED` (BAR-24 plan R3). For the

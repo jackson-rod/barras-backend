@@ -105,7 +105,7 @@ The cards of BAR-23 to BAR-27 date from the board's first day, 2026-11-15; BAR-2
   - a **currency**, on the offered list, the one its prices and amounts are in, fixed once created;
   - its **quantity**, its **last price** and its **value**, which only its movements change (§3.7);
   - whether it is **archived**.
-- At most **50 active investments** per person (**Call**), 409 `INVESTMENT_LIMIT_REACHED` past it. Archiving needs a quantity of 0, else 409 `INVESTMENT_NOT_EMPTY`; an archived investment behaves as an archived account. Its movements stay, and the latest activity still shows them.
+- At most **50 active investments** per person (**Call**), 409 `INVESTMENT_LIMIT_REACHED` past it. Since BAR-117 they make at most 200, the archived ones included, and the 201st answers the same. Archiving needs a quantity of 0, else 409 `INVESTMENT_NOT_EMPTY`; an archived investment behaves as an archived account. Its movements stay, and the latest activity still shows them.
 - A person's 50 accounts and 50 investments are the most the dashboard ever reads: the budget of §3.11 holds for them.
 
 ### 3.6 The rates (BAR-21)
@@ -302,7 +302,7 @@ Every route is signed in. The access codes are those `ApiRouter::route` adds: `U
 | `INVESTMENT_NOT_FOUND` | 404 | The id names no active investment of the person |
 | `MOVEMENT_NOT_FOUND` | 404 | The id names no movement of that investment |
 | `ACCOUNT_LIMIT_REACHED` | 409 | The person holds 50 active accounts already, or 200 with the archived ones |
-| `INVESTMENT_LIMIT_REACHED` | 409 | The person holds 50 active investments already |
+| `INVESTMENT_LIMIT_REACHED` | 409 | The person holds 50 active investments already, or made 200 with the archived ones |
 | `ACCOUNT_NOT_EMPTY` | 409 | Archiving an account whose balance is not 0 |
 | `INVESTMENT_NOT_EMPTY` | 409 | Archiving an investment whose quantity is not 0 |
 | `HOLDING_WOULD_BE_NEGATIVE` | 409 | Recording or deleting a movement would leave the quantity below 0 at some date (§3.7) |

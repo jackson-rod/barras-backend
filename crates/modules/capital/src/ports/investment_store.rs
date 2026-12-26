@@ -41,7 +41,7 @@ pub trait InvestmentStore: Send + Sync {
 
     /// Claims the id the app gave, which `claim::decide` judges when it is claimed already. A first
     /// try is as its use case judged it, and opens the investment for the person, unless their
-    /// active ones have reached the limit (`limits::may_add_investment`): two creates of one person
+    /// investments have reached a limit (`limits::may_add_investment`): two creates of one person
     /// at once never pass it together. A repeat answers it as it is now, archived or not, and opens
     /// nothing.
     async fn create(

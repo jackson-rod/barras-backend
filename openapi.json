@@ -12701,7 +12701,7 @@
         "x-plan-feature": "none"
       },
       "post": {
-        "description": "Its movements say what it holds. A person holds at most 50 investments that are not archived.\nOne sent again under its `id` is opened once: when no answer came, or a 503 did, send the same\nbody again.\nIt may follow an instrument of the catalog of its class and its currency.\n\nWhatever it follows, it is answered at what its\nmovements give it, `valuedBy` `entered`; `GET /investments` gives the market's value.",
+        "description": "Its movements say what it holds. A person holds at most 50 investments that are not archived,\nand makes at most 200 in all.\nOne sent again under its `id` is opened once: when no answer came, or a 503 did, send the same\nbody again.\nIt may follow an instrument of the catalog of its class and its currency.\n\nWhatever it follows, it is answered at what its\nmovements give it, `valuedBy` `entered`; `GET /investments` gives the market's value.",
         "operationId": "create_investment",
         "requestBody": {
           "content": {
@@ -12762,7 +12762,7 @@
                 }
               }
             },
-            "description": "`INVESTMENT_LIMIT_REACHED`: the person holds 50 investments already; `RECORD_ID_TAKEN`: the `id` is of another record; `RECORD_DELETED`: it is of one the person deleted"
+            "description": "`INVESTMENT_LIMIT_REACHED`: the person holds 50 investments that are not archived already, or 200 in all; `RECORD_ID_TAKEN`: the `id` is of another record; `RECORD_DELETED`: it is of one the person deleted"
           },
           "422": {
             "content": {
