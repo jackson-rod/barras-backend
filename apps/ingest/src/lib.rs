@@ -8,7 +8,8 @@
 //! capital snapshots, `capital_snapshots` (BAR-25 plan S6), the one that warns and deletes
 //! accounts, `purge_accounts` (BAR-112 plan S6), the one that deletes the push tokens of the
 //! sessions ended, `prune_device_tokens` (BAR-31 plan S10), the one that erases the drafts no one
-//! confirmed, `expire_drafts` (BAR-49 plan R7), and those of the bars, `market_bars` and
+//! confirmed, `expire_drafts` (BAR-49 plan R7), the one that records what repeats every month,
+//! `record_repetitions` (BAR-115 plan R5), and those of the bars, `market_bars` and
 //! `prune_market_bars`, the one of the trends, `trend_scores` (BAR-38 plan, task 4), the one of the
 //! headlines, `news_el_espectador` (BAR-37 plan, task 5), those of the official figures,
 //! `indicators_oecd`, and of the banks' rates, `bank_rates` (BAR-39 plan, task 4), and the feed of
@@ -38,6 +39,7 @@ mod pruning;
 pub mod purge;
 pub mod quote_publisher;
 pub mod rates;
+pub mod repetitions;
 mod runner;
 pub mod snapshots;
 pub mod trend_publisher;
@@ -57,9 +59,10 @@ use barras_adapter_http::{
 };
 use barras_adapter_jobs::{Feed, Job, Runner, RunnerError};
 use barras_adapter_postgres::{
-    BankRateRepository, CapitalDraftRepository, CapitalSnapshotRepository, DeviceTokenRepository,
-    HeadlineRepository, IngestRuns, MarketsBarRepository, MarketsInstrumentRepository,
-    MarketsQuoteRepository, MarketsTrendRepository, ObservationRepository, Pools, RateRepository,
+    BankRateRepository, CapitalDraftRepository, CapitalRepetitionRepository,
+    CapitalSnapshotRepository, DeviceTokenRepository, HeadlineRepository, IngestRuns,
+    MarketsBarRepository, MarketsInstrumentRepository, MarketsQuoteRepository,
+    MarketsTrendRepository, ObservationRepository, Pools, RateRepository,
 };
 use barras_adapter_providers::{
     BankRatesProvider, BitstampRest, BitstampStream, BuildError, ClientSettings,
@@ -82,6 +85,7 @@ use crate::news::ElEspectadorNews;
 use crate::pruning::PruneIngestRuns;
 use crate::purge::PurgeAccounts;
 use crate::quote_publisher::ValkeyQuotePublisher;
+use crate::repetitions::RecordRepetitions;
 use crate::snapshots::CapitalSnapshots;
 use crate::trend_publisher::ValkeyTrendPublisher;
 use crate::trends::TrendScores;
@@ -236,7 +240,8 @@ struct Work {
 /// rates' (BAR-21 plan S9), the capital snapshots' (BAR-25 plan S6), the one that warns and
 /// deletes accounts, through the mail server of `INGEST_SMTP_URL` (BAR-112 plan S6), the one that
 /// deletes the push tokens of the sessions ended, a session judged live by identity's lifetimes
-/// (BAR-31 plan S4, S10), those of the bars, the one of the trends (BAR-38 plan, task 4), the one
+/// (BAR-31 plan S4, S10), the one that erases the drafts no one confirmed (BAR-49 plan R7), the one
+/// that records what repeats every month (BAR-115 plan R5), those of the bars, the one of the trends (BAR-38 plan, task 4), the one
 /// of the headlines (BAR-37 plan, task 5), and those of the official figures and of the banks' rates
 /// (BAR-39 plan, task 4); and its feed (BAR-34 plan R14). The providers' metrics, the sources' and the mail server's, `smtp`,
 /// are registered here, once, in the app's registry, which refuses a second registration.
@@ -282,6 +287,10 @@ fn binary_work(
     )));
     jobs.push(Arc::new(ExpireDrafts::new(
         Arc::new(CapitalDraftRepository::new(pools)),
+        Arc::new(SystemClock),
+    )));
+    jobs.push(Arc::new(RecordRepetitions::new(
+        Arc::new(CapitalRepetitionRepository::new(pools)),
         Arc::new(SystemClock),
     )));
     let trends = Arc::new(MarketsTrendRepository::new(pools));
