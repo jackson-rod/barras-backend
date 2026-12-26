@@ -51,6 +51,7 @@ pub(super) fn transaction_routes() -> ApiRouter<Shared> {
                 E::RECORD_ID_TAKEN,
                 E::RECORD_DELETED,
                 E::TRANSACTION_LIMIT_REACHED,
+                E::REPETITION_LIMIT_REACHED,
                 E::ACCOUNT_NOT_FOUND,
                 E::CATEGORY_NOT_FOUND,
                 E::BALANCE_OUT_OF_RANGE,
@@ -160,6 +161,9 @@ async fn list_transactions(
 /// The balance changes whatever the date, and an expense may take it below zero. A transaction
 /// sent again under its `id` is recorded once: when no answer came, or a 503 did, send the same
 /// body again. A person keeps at most 100,000 transactions.
+///
+/// With `repeatsMonthly` it also starts a repetition, of `GET /api/v1/repetitions`: both are made or
+/// neither is, and a body sent again starts no second one.
 #[utoipa::path(
     post,
     path = "/transactions",
@@ -189,8 +193,9 @@ async fn list_transactions(
             description = "`BALANCE_OUT_OF_RANGE`: the account's balance would be larger than its \
                            figure can say; `TRANSACTION_LIMIT_REACHED`: the person keeps 100,000 \
                            transactions already, or deleted 100,000 records, of any kind, in the \
-                           last 91 days; `RECORD_ID_TAKEN`: the `id` is of another \
-                           record; `RECORD_DELETED`: the person deleted the transaction of that \
+                           last 91 days; `REPETITION_LIMIT_REACHED`: the person has 50 \
+                           repetitions already, so nothing was recorded; `RECORD_ID_TAKEN`: the \
+                           `id` is of another record; `RECORD_DELETED`: the person deleted the transaction of that \
                            `id`",
             body = ErrorEnvelope,
         ),
@@ -220,6 +225,7 @@ async fn record_transaction(
 
 /// Changes an income or an expense: every part of it, its kind and its account included.
 ///
+/// It starts no repetition, nor changes the one that recorded it or that it started.
 /// The balance of each account it touches changes with it. A transaction keeps a category that was
 /// archived since, as long as neither the category nor the kind changes.
 #[utoipa::path(

@@ -1,20 +1,21 @@
 use barras_capital::application::{
-    ArchiveAccountInput, ArchiveCategoryInput, ArchiveInvestmentInput, ConfirmDraftInput,
-    CreateAccountInput, CreateCategoryInput, CreateInvestmentInput, DeleteMovementInput,
-    DeleteTransactionInput, DeleteTransferInput, DiscardDraftInput, EditTransactionInput,
-    ExpireDrafts, GetDraftInput, GetMonthInput, KeepReadingInput, ListDraftsInput,
-    ListMovementsInput, ListTransactionsInput, ListTransfersInput, ReadReceiptInput,
-    RecordMovementInput, RecordTransactionInput, RecordTransferInput, RenameCategoryInput,
-    UpdateAccountInput, UpdateInvestmentInput,
+    ArchiveAccountInput, ArchiveCategoryInput, ArchiveInvestmentInput, ChangeRepetitionInput,
+    ConfirmDraftInput, CreateAccountInput, CreateCategoryInput, CreateInvestmentInput,
+    DeleteMovementInput, DeleteTransactionInput, DeleteTransferInput, DiscardDraftInput,
+    EditTransactionInput, ExpireDrafts, GetDraftInput, GetMonthInput, KeepReadingInput,
+    ListDraftsInput, ListMovementsInput, ListTransactionsInput, ListTransfersInput,
+    ReadReceiptInput, RecordMovementInput, RecordTransactionInput, RecordTransferInput,
+    RenameCategoryInput, StopRepetitionInput, UpdateAccountInput, UpdateInvestmentInput,
 };
 use barras_capital::domain::account_kind::AccountKind;
 use barras_capital::domain::amount::Amount;
 use barras_capital::domain::asset_class::AssetClass;
 use barras_capital::domain::balance::Balance;
-use barras_capital::domain::category_choice::{CategoryChoice, DefaultCategory};
+use barras_capital::domain::category_choice::{CategoryChoice, CategoryFilter, DefaultCategory};
 use barras_capital::domain::movement::{MovementFigures, NewMovement};
 use barras_capital::domain::movement_kind::MovementKind;
 use barras_capital::domain::quantity::UnitPrice;
+use barras_capital::domain::repetition::RepetitionDay;
 use barras_capital::domain::transaction_kind::TransactionKind;
 use barras_capital::domain::transfer::TransferAccounts;
 use barras_kernel::fixed_code::{self, FixedCode};
@@ -195,6 +196,43 @@ async fn every_offline_use_case_of_transfers_answers_unavailable() {
     assert_unavailable(use_cases.record.execute(record).await);
     let delete = DeleteTransferInput { user, id };
     assert_unavailable(use_cases.delete.execute(delete).await);
+}
+
+// A change reads the list before its own step, and the job's two have no use case here, so the store
+// is asked for those by itself.
+#[tokio::test]
+async fn every_offline_use_case_of_repetitions_answers_unavailable() {
+    let ports = CapitalPorts::offline();
+    let store = Arc::clone(&ports.repetitions);
+    let use_cases = ports.use_cases().repetitions;
+    let (user, id) = (UserId::generate(), RepetitionId::generate());
+    let now = OffsetDateTime::now_utc();
+    let details = RepetitionDetails {
+        account: AccountId::generate(),
+        amount: Amount::new(Money::parse_amount("1").unwrap()).unwrap(),
+        category: CategoryChoice::Default(DefaultCategory::Expense(ExpenseCategory::Other)),
+        note: None,
+        day: RepetitionDay::new(1).unwrap(),
+    };
+
+    assert_unavailable(use_cases.list.execute(user).await);
+    let change = ChangeRepetitionInput {
+        user,
+        id,
+        account: details.account,
+        amount: details.amount,
+        category: CategoryFilter::code(None, "other").unwrap(),
+        note: None,
+        day: details.day,
+    };
+    assert_unavailable(use_cases.change.execute(change).await);
+    let stop = StopRepetitionInput { user, id };
+    assert_unavailable(use_cases.stop.execute(stop).await);
+    assert_unavailable(store.change(user, id, details, now).await);
+    assert_unavailable(store.due(now, None).await);
+    let due = DueRepetition { user, id };
+    let recorded = store.record_next(due, TransactionId::generate(), now);
+    assert_unavailable(recorded.await);
 }
 
 #[tokio::test]

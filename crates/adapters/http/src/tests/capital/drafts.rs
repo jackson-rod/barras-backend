@@ -13,7 +13,7 @@ use time::macros::datetime;
 use utoipa::openapi::path::HttpMethod;
 
 use super::{
-    Fixture, IS_NOT_VALID, UNKNOWN_ID, assert_fields, cash, codes_and_statuses, identified,
+    Fixture, IS_NOT_VALID, UNKNOWN_ID, assert_fields, cash, codes_and_statuses, identified, with,
 };
 use crate::tests::support::assert_error;
 
@@ -111,6 +111,10 @@ async fn an_unreadable_draft_says_nothing_more_and_is_confirmed_as_any() {
 
     let body = identified(expense(&account));
     let confirm = format!("{path}/confirm");
+    // Only `POST /transactions` starts a repetition: nobody may believe they turned one on here.
+    let repeats = with(body.clone(), "repeatsMonthly", json!(true));
+    let refused = fixture.send("POST", &confirm, Some(repeats)).await;
+    assert_error(&refused, 400, "MALFORMED_REQUEST");
     let first = fixture.send("POST", &confirm, Some(body.clone())).await;
     assert_eq!(first.status, 201, "{}", first.json());
     assert_eq!(first.json()["data"]["transaction"]["id"], body["id"]);

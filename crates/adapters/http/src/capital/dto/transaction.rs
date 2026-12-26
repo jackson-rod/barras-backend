@@ -39,6 +39,9 @@ pub(crate) struct Transaction {
     occurred_at: Timestamp,
     /// What the person wrote about it; `null` when nothing.
     note: Option<String>,
+    /// Whether a repetition recorded it, on its day, and not the person: `false` for the one that
+    /// started the repetition too. It is changed and deleted as any other.
+    repeated: bool,
 }
 
 /// A page of the person's income and expenses, newest first.
@@ -73,6 +76,7 @@ impl From<transaction::Transaction> for Transaction {
             category: TransactionCategory::of(details.category),
             occurred_at: details.occurred_at.into(),
             note: details.note.map(|note| note.as_str().to_owned()),
+            repeated: transaction.is_repeated,
         }
     }
 }

@@ -5,8 +5,12 @@ use std::sync::Arc;
 
 use barras_kernel::{Clock, UserId};
 
+use crate::domain::account::AccountId;
+use crate::domain::amount::Amount;
+use crate::domain::category_choice::CategoryFilter;
 use crate::domain::errors::CapitalError;
-use crate::domain::repetition::{Repetition, RepetitionDetails, RepetitionId};
+use crate::domain::note::Note;
+use crate::domain::repetition::{Repetition, RepetitionDay, RepetitionDetails, RepetitionId};
 use crate::ports::RepetitionStore;
 
 /// The repetition and what it is to be, whole.
@@ -14,12 +18,17 @@ use crate::ports::RepetitionStore;
 pub struct ChangeRepetitionInput {
     pub user: UserId,
     pub id: RepetitionId,
-    pub details: RepetitionDetails,
+    pub account: AccountId,
+    pub amount: Amount,
+    /// Without its kind, which is the repetition's and never changes.
+    pub category: CategoryFilter,
+    pub note: Option<Note>,
+    pub day: RepetitionDay,
 }
 
 /// Sets a repetition of the person's to what the input holds, and answers it with the day it
 /// records next. Nothing it recorded changes. One that an archived account stopped records again
-/// once it has another.
+/// once it has another. A code that the catalog of its kind lacks is `CategoryNotFound`.
 pub struct ChangeRepetition {
     pub repetitions: Arc<dyn RepetitionStore>,
     pub clock: Arc<dyn Clock>,
@@ -28,8 +37,24 @@ pub struct ChangeRepetition {
 impl ChangeRepetition {
     pub async fn execute(&self, input: ChangeRepetitionInput) -> Result<Repetition, CapitalError> {
         let now = self.clock.now();
+        // The kind is read apart from the step that changes the rest, since nothing changes it.
+        let kept = self.repetitions.list(input.user).await?;
+        let kept = kept.iter().find(|one| one.id == input.id);
+        let kind = kept
+            .ok_or(CapitalError::RepetitionNotFound)?
+            .details
+            .category
+            .kind();
+        let category = input.category.of_kind(kind);
+        let details = RepetitionDetails {
+            account: input.account,
+            amount: input.amount,
+            category: category.ok_or(CapitalError::CategoryNotFound)?,
+            note: input.note,
+            day: input.day,
+        };
         self.repetitions
-            .change(input.user, input.id, input.details, now)
+            .change(input.user, input.id, details, now)
             .await
     }
 }
@@ -47,9 +72,8 @@ mod tests {
         categories_out_of_reach, category, close, expense, income, open, own, repeated, repeating,
         repetitions_of, repetitions_out_of_reach, retire, transactions_of,
     };
-    use crate::domain::amount::Amount;
-    use crate::domain::note::Note;
-    use crate::domain::repetition::{RepetitionDay, RepetitionState};
+    use crate::domain::category_choice::{CategoryChoice, DefaultCategory};
+    use crate::domain::repetition::RepetitionState;
     use crate::domain::transaction_kind::TransactionKind::{Expense, Income};
     use crate::testing::Fakes;
 
@@ -59,7 +83,18 @@ mod tests {
         id: RepetitionId,
         details: RepetitionDetails,
     ) -> Result<Repetition, CapitalError> {
-        let input = ChangeRepetitionInput { user, id, details };
+        let input = ChangeRepetitionInput {
+            user,
+            id,
+            account: details.account,
+            amount: details.amount,
+            category: match details.category {
+                CategoryChoice::Default(category) => CategoryFilter::Code(category.code()),
+                CategoryChoice::Own { id, .. } => CategoryFilter::Own(id),
+            },
+            note: details.note,
+            day: details.day,
+        };
         fakes.change_repetition().execute(input).await
     }
 
@@ -184,7 +219,7 @@ mod tests {
         let earned = add(&fakes, category(user, Income, "Rifas")).await.id;
         let day = OffsetDateTime::UNIX_EPOCH;
         let mut refused = vec![
-            income(account, 1, day).category,
+            CategoryChoice::Default(DefaultCategory::read(Income, "salary").unwrap()),
             own(income(account, 1, day), earned, Income).category,
             own(expense(account, 1, day), earned, Expense).category,
         ];
@@ -200,6 +235,31 @@ mod tests {
             assert_code(changed, CapitalError::CATEGORY_NOT_FOUND);
         }
         assert_eq!(repetitions_of(&fakes, user).await, [after]);
+    }
+
+    #[tokio::test]
+    async fn a_code_of_both_catalogs_is_the_one_of_the_repetition_s_kind() {
+        let fakes = Fakes::default();
+        let user = UserId::generate();
+        let account = open(&fakes, bank(user, 100)).await.id;
+        for (details, kind) in [
+            (expense(account, 1, ago(1)), Expense),
+            (income(account, 1, ago(1)), Income),
+        ] {
+            let before = repeating(&fakes, user, details).await;
+            let input = ChangeRepetitionInput {
+                user,
+                id: before.id,
+                account,
+                amount: before.details.amount,
+                category: CategoryFilter::code(None, "other").unwrap(),
+                note: None,
+                day: before.details.day,
+            };
+            let after = fakes.change_repetition().execute(input).await.unwrap();
+            let other = DefaultCategory::read(kind, "other").unwrap();
+            assert_eq!(after.details.category, CategoryChoice::Default(other));
+        }
     }
 
     #[tokio::test]

@@ -1,7 +1,7 @@
 //! Capital's ports as `barras-api` wires them (BAR-23 plan S9, BAR-24 plan S11, BAR-26 plan S6,
 //! BAR-33 plan S5; BAR-43 spec §3.5): Postgres keeps a person's accounts, their investments with
-//! their movements, the categories they made, their income and expenses and the drafts of those, on
-//! the pools, and Valkey counts the receipts they send; Home reads them all at once there, and the
+//! their movements, the categories they made, their income and expenses, the drafts of those and
+//! what repeats every month, on the pools, and Valkey counts the receipts they send; Home reads them all at once there, and the
 //! rates through indicators; the instruments an investment may follow, and their prices, come from
 //! markets; and a person's time zone, from settings.
 
@@ -11,21 +11,24 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use barras_adapter_crypto::{DraftFingerprints, HmacKey};
-use barras_adapter_http::{CapitalUseCases, DraftUseCases, TransactionUseCases, TransferUseCases};
+use barras_adapter_http::{
+    CapitalUseCases, DraftUseCases, RepetitionUseCases, TransactionUseCases, TransferUseCases,
+};
 use barras_adapter_postgres::{
     CapitalAccountRepository, CapitalCashFlowRepository, CapitalCategoryRepository,
     CapitalDashboardRepository, CapitalDraftRepository, CapitalInvestmentRepository,
-    CapitalTransactionRepository, CapitalTransferRepository, Pools, RateRepository,
-    SettingsRepository,
+    CapitalRepetitionRepository, CapitalTransactionRepository, CapitalTransferRepository, Pools,
+    RateRepository, SettingsRepository,
 };
 use barras_adapter_redis::{InvalidScope, Valkey, ValkeyReadingLimits};
 use barras_capital::application::{
-    ArchiveAccount, ArchiveCategory, ArchiveInvestment, ConfirmDraft, ConvertSums, CreateAccount,
-    CreateCategory, CreateInvestment, DeleteMovement, DeleteTransaction, DeleteTransfer,
-    DiscardDraft, EditTransaction, GetDashboard, GetDraft, GetMonth, GetPlaceCurrencies, GetPlaces,
-    GetSpending, KeepReading, ListAccounts, ListCategories, ListDrafts, ListInvestments,
-    ListMovements, ListTransactions, ListTransfers, ReadReceipt, RecordMovement, RecordTransaction,
-    RecordTransfer, RenameCategory, UpdateAccount, UpdateInvestment,
+    ArchiveAccount, ArchiveCategory, ArchiveInvestment, ChangeRepetition, ConfirmDraft,
+    ConvertSums, CreateAccount, CreateCategory, CreateInvestment, DeleteMovement,
+    DeleteTransaction, DeleteTransfer, DiscardDraft, EditTransaction, GetDashboard, GetDraft,
+    GetMonth, GetPlaceCurrencies, GetPlaces, GetSpending, KeepReading, ListAccounts,
+    ListCategories, ListDrafts, ListInvestments, ListMovements, ListRepetitions, ListTransactions,
+    ListTransfers, ReadReceipt, RecordMovement, RecordTransaction, RecordTransfer, RenameCategory,
+    StopRepetition, UpdateAccount, UpdateInvestment,
 };
 use barras_capital::domain::account::{Account, AccountChange, AccountId, NewAccount};
 use barras_capital::domain::cash_flow::{CategorySum, DaysInZone};
@@ -46,6 +49,9 @@ use barras_capital::domain::movement_key::MovementKey;
 use barras_capital::domain::name::Name;
 use barras_capital::domain::periods::Periods;
 use barras_capital::domain::place::Kept;
+use barras_capital::domain::repetition::{
+    DueRepetition, Repetition, RepetitionDetails, RepetitionId,
+};
 use barras_capital::domain::transaction::{
     NewTransaction, Transaction, TransactionDetails, TransactionFilter, TransactionId,
     TransactionKey,
@@ -57,7 +63,8 @@ use barras_capital::domain::valuation::InstrumentPrice;
 use barras_capital::ports::{
     AccountStore, CashFlowStore, CategoryStore, DashboardStore, DraftStore, ExchangeRates,
     Fingerprints, InstrumentCatalog, InvestmentStore, MarketPrices, PersonZone, ReadingLimits,
-    Recorded, TransactionRecorded, TransactionStore, TransferStore, Unrecorded,
+    Recorded, RepetitionStep, RepetitionStore, TransactionRecorded, TransactionStore,
+    TransferStore, Unrecorded,
 };
 use barras_indicators::application::GetRatesInForce;
 use barras_kernel::{Clock, InstrumentId, Page, PageLimit, SystemClock, TimeZone, UserId};
@@ -75,6 +82,7 @@ pub struct CapitalPorts {
     accounts: Arc<dyn AccountStore>,
     categories: Arc<dyn CategoryStore>,
     transactions: Arc<dyn TransactionStore>,
+    repetitions: Arc<dyn RepetitionStore>,
     transfers: Arc<dyn TransferStore>,
     drafts: Arc<dyn DraftStore>,
     fingerprints: Arc<dyn Fingerprints>,
@@ -112,6 +120,7 @@ impl CapitalPorts {
             accounts: Arc::new(CapitalAccountRepository::new(pools)),
             categories: Arc::new(CapitalCategoryRepository::new(pools)),
             transactions: Arc::new(CapitalTransactionRepository::new(pools)),
+            repetitions: Arc::new(CapitalRepetitionRepository::new(pools)),
             transfers: Arc::new(CapitalTransferRepository::new(pools)),
             drafts: Arc::new(CapitalDraftRepository::new(pools)),
             fingerprints: Arc::new(DraftFingerprints::new(draft_key)),
@@ -139,6 +148,7 @@ impl CapitalPorts {
             accounts: Arc::new(Unwired),
             categories: Arc::new(Unwired),
             transactions: Arc::new(Unwired),
+            repetitions: Arc::new(Unwired),
             transfers: Arc::new(Unwired),
             drafts: Arc::new(Unwired),
             fingerprints: Arc::new(Unwired),
@@ -269,6 +279,18 @@ impl CapitalPorts {
                 discard: DiscardDraft {
                     drafts: self.drafts,
                     clock: Arc::clone(&self.clock),
+                },
+            },
+            repetitions: RepetitionUseCases {
+                list: ListRepetitions {
+                    repetitions: Arc::clone(&self.repetitions),
+                },
+                change: ChangeRepetition {
+                    repetitions: Arc::clone(&self.repetitions),
+                    clock: Arc::clone(&self.clock),
+                },
+                stop: StopRepetition {
+                    repetitions: self.repetitions,
                 },
             },
             transfers: TransferUseCases {
@@ -460,6 +482,44 @@ impl TransactionStore for Unwired {
         _limit: PageLimit,
         _after: Option<TransactionKey>,
     ) -> Result<Page<Transaction>, CapitalError> {
+        Err(unavailable())
+    }
+}
+
+#[async_trait]
+impl RepetitionStore for Unwired {
+    async fn list(&self, _user: UserId) -> Result<Vec<Repetition>, CapitalError> {
+        Err(unavailable())
+    }
+
+    async fn change(
+        &self,
+        _user: UserId,
+        _id: RepetitionId,
+        _details: RepetitionDetails,
+        _at: OffsetDateTime,
+    ) -> Result<Repetition, CapitalError> {
+        Err(unavailable())
+    }
+
+    async fn stop(&self, _user: UserId, _id: RepetitionId) -> Result<(), CapitalError> {
+        Err(unavailable())
+    }
+
+    async fn due(
+        &self,
+        _at: OffsetDateTime,
+        _after: Option<RepetitionId>,
+    ) -> Result<Vec<DueRepetition>, CapitalError> {
+        Err(unavailable())
+    }
+
+    async fn record_next(
+        &self,
+        _due: DueRepetition,
+        _transaction: TransactionId,
+        _at: OffsetDateTime,
+    ) -> Result<RepetitionStep, CapitalError> {
         Err(unavailable())
     }
 }
