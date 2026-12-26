@@ -1,0 +1,23 @@
+{
+  "origin": "Written by hand on 2026-12-26 from RevenueCat's document of its API v2, https://www.revenuecat.com/docs/api-v2: nothing was tried on a real account, and the ids are made up.",
+  "exchanges": [
+    {
+      "request": {
+        "method": "GET",
+        "path": "/v2/projects/proj_test/customers/f2f2f2f2-f2f2-42f2-b2f2-f2f2f2f2f2f2/subscriptions",
+        "query": "limit=100",
+        "headers": {
+          "authorization": "Bearer sk_test_key",
+          "accept": "application/json"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": "end_out_of_range_body.json"
+      }
+    }
+  ]
+}

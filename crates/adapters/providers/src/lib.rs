@@ -95,6 +95,7 @@ mod metrics;
 mod oecd;
 mod pace;
 mod retry;
+mod revenuecat;
 #[cfg(any(test, feature = "testing"))]
 pub mod sample;
 mod smtp;
@@ -117,6 +118,7 @@ pub use expo_push::ExpoPushSender;
 pub use key_sets::{JsonWebKey, KeySetSource, PublishedKeys};
 pub use metrics::ProviderMetrics;
 pub use oecd::{ATTRIBUTION as OECD_ATTRIBUTION, OecdProvider};
+pub use revenuecat::RevenueCat;
 pub use smtp::{
     NotAnAddress, OutgoingEmail, SmtpBuildError, SmtpMailer, SmtpSettings, SmtpUrl, SmtpUrlError,
 };

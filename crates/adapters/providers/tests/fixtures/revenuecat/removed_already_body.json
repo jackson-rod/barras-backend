@@ -1,0 +1,7 @@
+{
+  "object": "error",
+  "type": "resource_missing",
+  "message": "Made up.",
+  "retryable": false,
+  "doc_url": "https://errors.rev.cat/resource-missing"
+}

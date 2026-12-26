@@ -13,6 +13,8 @@ testing = []
 [dependencies]
 # The ports the providers implement, such as settings' `PushSender`, are async traits.
 async-trait.workspace = true
+# RevenueCat's adapter: billing's `SubscriptionSource` and `CustomerRemover`.
+barras-billing.workspace = true
 # What the providers of the TRM, the dollar's pairs, the official figures and the banks' rates answer,
 # in the module's own types, and the ports of the last two.
 barras-indicators.workspace = true
