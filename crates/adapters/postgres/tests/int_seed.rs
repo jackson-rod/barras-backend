@@ -7,8 +7,8 @@
 //! stored figures are those their movements give, and the listed instruments two of them follow,
 //! a link the person changed kept; its snapshots and their rates, of the days before the one
 //! the seeds run on; its income and expenses of two months and its transfer, which add up to the
-//! balances with the movement that names an account; its budgets; its goals, whose money is
-//! where it says; the headlines, dated back from the run and tagged by the job's rule; the
+//! balances with the movement that names an account; what repeats of them, once more in the month after; its budgets; its goals,
+//! whose money is where it says; the headlines, dated back from the run and tagged by the job's rule; the
 //! quotes, their bars and the trends, ranked as the domain ranks them; and the official figures and
 //! the banks' rates, a figure a job stored kept.
 #![allow(clippy::unwrap_used, clippy::expect_used)] // an integration test: a step that fails must fail the test
@@ -24,10 +24,11 @@ use std::time::{Duration, Instant};
 use barras_adapter_postgres::{
     AccountRepository, AppliedSeed, BankRateRepository, BudgetRepository, CapitalAccountRepository,
     CapitalCategoryRepository, CapitalDraftRepository, CapitalInvestmentRepository,
-    CapitalSnapshotRepository, CapitalTransactionRepository, CapitalTransferRepository,
-    DatabaseUnavailable, DatabaseUrl, ErrorPosition, GoalRepository, HeadlineRepository,
-    MarketsInstrumentRepository, MarketsTrendRepository, NotLocal, ObservationRepository,
-    OnboardingRepository, Pools, SeedError, SeedFailure, SettingsRepository, migrate, seed,
+    CapitalRepetitionRepository, CapitalSnapshotRepository, CapitalTransactionRepository,
+    CapitalTransferRepository, DatabaseUnavailable, DatabaseUrl, ErrorPosition, GoalRepository,
+    HeadlineRepository, MarketsInstrumentRepository, MarketsTrendRepository, NotLocal,
+    ObservationRepository, OnboardingRepository, Pools, SeedError, SeedFailure, SettingsRepository,
+    migrate, seed,
 };
 use barras_budgets::domain::budget::BudgetCategory;
 use barras_budgets::domain::period::Period as BudgetPeriod;
@@ -42,12 +43,13 @@ use barras_capital::domain::investment::Investment;
 use barras_capital::domain::movement::Movement;
 use barras_capital::domain::movement_kind::MovementKind;
 use barras_capital::domain::name::Name;
+use barras_capital::domain::repetition::RepetitionState;
 use barras_capital::domain::transaction::{Transaction, TransactionFilter};
 use barras_capital::domain::transaction_kind::TransactionKind;
 use barras_capital::domain::transfer::Transfer;
 use barras_capital::ports::{
     AccountStore as _, CategoryStore as _, DraftStore as _, InvestmentStore as _,
-    SnapshotStore as _, TransactionStore as _, TransferStore as _,
+    RepetitionStore as _, SnapshotStore as _, TransactionStore as _, TransferStore as _,
 };
 use barras_goals::domain::goal::GoalState;
 use barras_goals::domain::place::PlaceId;
@@ -758,6 +760,7 @@ struct Demo {
     capital: CapitalAccountRepository,
     categories: CapitalCategoryRepository,
     transactions: CapitalTransactionRepository,
+    repetitions: CapitalRepetitionRepository,
     transfers: CapitalTransferRepository,
     drafts: CapitalDraftRepository,
     investments: CapitalInvestmentRepository,
@@ -777,6 +780,7 @@ impl Demo {
             capital: CapitalAccountRepository::new(&pools),
             categories: CapitalCategoryRepository::new(&pools),
             transactions: CapitalTransactionRepository::new(&pools),
+            repetitions: CapitalRepetitionRepository::new(&pools),
             transfers: CapitalTransferRepository::new(&pools),
             drafts: CapitalDraftRepository::new(&pools),
             investments: CapitalInvestmentRepository::new(&pools),
@@ -1000,6 +1004,7 @@ async fn demo_rows(container: &PostgresContainer) -> String {
              (SELECT json_agg(m)::text FROM barras.investment_movements m),
              (SELECT json_agg(c)::text FROM barras.categories c),
              (SELECT json_agg(t)::text FROM barras.transactions t),
+             (SELECT json_agg(r)::text FROM barras.repetitions r),
              (SELECT json_agg(t)::text FROM barras.transfers t),
              (SELECT json_agg(b)::text FROM barras.budgets b),
              (SELECT json_agg(g)::text FROM barras.goals g),
@@ -1132,6 +1137,45 @@ async fn each_seeded_investment_stores_the_figures_its_movements_give() {
     );
     let now = OffsetDateTime::now_utc();
     assert!(dated.iter().all(|(at, _)| *at <= now), "{dated:?}");
+}
+
+// Each is one that the transaction of this month would have started, so the month after is its next.
+#[tokio::test]
+async fn each_seeded_repetition_is_one_of_the_month_s_transactions_and_records_next_in_the_month_after()
+ {
+    let container = PostgresContainer::start().await;
+    let demo = Demo::migrated(&container).await;
+
+    seed(&url_of(&container), &repository_seeds())
+        .await
+        .unwrap();
+
+    let repetitions = demo.repetitions.list(Demo::user()).await.unwrap();
+    let days: Vec<_> = repetitions
+        .iter()
+        .map(|one| one.details.day.get())
+        .collect();
+    assert_eq!(days, [1, 5]);
+    let transactions = demo.transactions().await;
+    let this_month = Month::of(bogota_date(OffsetDateTime::now_utc()));
+    let next_month = Month::of(this_month.last_day().next_day().unwrap());
+    for repetition in repetitions {
+        let details = &repetition.details;
+        assert_eq!(repetition.state, RepetitionState::Active);
+        assert_eq!(Month::of(repetition.next_on), next_month);
+        assert_eq!(repetition.next_on.day(), details.day.get());
+        assert!(transactions.iter().any(|one| {
+            let first = &one.details;
+            Month::of(bogota_date(first.occurred_at)) == this_month
+                && (first.account, first.amount, first.category, &first.note)
+                    == (
+                        details.account,
+                        details.amount,
+                        details.category,
+                        &details.note,
+                    )
+        }));
+    }
 }
 
 /// The listed instruments the demo's Bitcoin and Ecopetrol follow, of the migrations that list
