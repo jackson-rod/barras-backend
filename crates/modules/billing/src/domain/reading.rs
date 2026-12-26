@@ -1,8 +1,10 @@
 //! `Reading`: all that RevenueCat said of a person at once, and what becomes of a new one.
 
+use barras_kernel::Plan;
 use time::OffsetDateTime;
 
 use super::next_read::next_read;
+use super::plan::plan_of;
 use super::subscription::{PurchaseEnvironment, Subscription};
 
 /// A person's subscriptions as one reading found them.
@@ -70,16 +72,16 @@ pub enum Decision {
 /// What becomes of `new` for a person whose last reading is `held`. The store asks it under the
 /// person's lock, so that two readings at once are decided one after the other (BAR-54 plan R4).
 ///
-/// RevenueCat not knowing somebody is somebody without subscriptions, unless we hold one of theirs
-/// that gives access: a wrong project in the configuration must not take Pro from everybody
-/// (BAR-54 plan R7b).
+/// RevenueCat not knowing somebody is somebody without subscriptions, unless they are on Pro by
+/// what we hold: a wrong project in the configuration must not take it from everybody. Once that Pro
+/// has run out the answer is taken, so that nobody is read again for ever (BAR-54 plan R7b).
 pub fn decide(held: Option<&Reading>, new: NewReading) -> Decision {
     if held.is_some_and(|held| held.started_at > new.started_at) {
         return Decision::KeepLater;
     }
     let subscriptions = match new.answer {
         CustomerAnswer::Known(subscriptions) => subscriptions,
-        CustomerAnswer::Unknown if held.is_some_and(gives_access) => return Decision::Refuse,
+        CustomerAnswer::Unknown if on_pro(held, new.started_at) => return Decision::Refuse,
         CustomerAnswer::Unknown => Vec::new(),
     };
     let reading = Reading {
@@ -93,11 +95,8 @@ pub fn decide(held: Option<&Reading>, new: NewReading) -> Decision {
     }
 }
 
-fn gives_access(reading: &Reading) -> bool {
-    reading
-        .subscriptions
-        .iter()
-        .any(|subscription| subscription.gives_access)
+fn on_pro(held: Option<&Reading>, now: OffsetDateTime) -> bool {
+    plan_of(held, now).plan() == Plan::Pro
 }
 
 #[cfg(test)]
@@ -191,6 +190,22 @@ mod tests {
         let paid = held(at_hour(1), vec![ended(), subscription("a")]);
 
         assert_eq!(decide(Some(&paid), unknown(at_hour(2))), Decision::Refuse);
+    }
+
+    #[test]
+    fn once_the_access_we_hold_has_run_out_somebody_it_does_not_know_has_nothing() {
+        let paid = held(at_hour(1), vec![subscription("a")]);
+        let end = plan_of(Some(&paid), at_hour(2)).expires_at().unwrap();
+
+        let in_force = decide(Some(&paid), unknown(end - Duration::nanoseconds(1)));
+        assert_eq!(in_force, Decision::Refuse);
+        assert_eq!(
+            decide(Some(&paid), unknown(end)),
+            Decision::Replace {
+                reading: held(end, Vec::new()),
+                next_read_at: None,
+            }
+        );
     }
 
     #[test]

@@ -15,7 +15,7 @@ Each is one pure function of the domain:
 - `next_read::next_read`: when the hourly job reads the person again.
 - `reading::decide`: what the store does with a new reading. One that started earlier than the one
   held changes nothing. A customer whom RevenueCat does not know has no subscriptions, unless the
-  one held gives access: then the reading fails.
+  one held still puts them on Pro: then the reading fails.
 - `summary::summary_of`: what a person is told, of the subscription that gives them Pro, or else of
   one whose payment failed.
 
