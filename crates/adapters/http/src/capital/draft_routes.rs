@@ -286,9 +286,12 @@ async fn confirm_draft(
     PathIds([id]): PathIds<1>,
     ValidatedJson(body): ValidatedJson<NewTransaction>,
 ) -> ApiResult<TransactionRecorded> {
+    let transaction = body.into_input(principal.user_id)?;
     let input = ConfirmDraftInput {
+        user: transaction.user,
         draft: DraftId::from_uuid(id),
-        transaction: body.into_input(principal.user_id)?,
+        id: transaction.id,
+        details: transaction.details,
     };
     let recorded = use_cases.drafts.confirm.execute(input).await;
     made::answer(recorded, "Transaction recorded")

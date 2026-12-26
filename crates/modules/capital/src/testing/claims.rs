@@ -6,18 +6,19 @@ use crate::domain::content;
 use crate::domain::investment::{InvestmentId, NewInvestment};
 use crate::domain::movement::{Movement, MovementId, NewMovement};
 use crate::domain::movement_account::NamedAccount;
-use crate::domain::transaction::{TransactionDetails, TransactionId};
+use crate::domain::transaction::{NewTransaction, TransactionDetails, TransactionId};
 use crate::domain::transfer::{NewTransfer, TransferId};
 
-/// A try at a transaction that its use case has nothing against, for a test of a store.
+/// A try at a transaction that starts no repetition and that its use case has nothing against, for
+/// a test of a store.
 pub fn transaction_attempt(
     id: TransactionId,
     details: TransactionDetails,
-) -> Attempt<TransactionId, TransactionDetails> {
+) -> Attempt<TransactionId, NewTransaction> {
     Attempt {
         id,
         sent: content::of_transaction(&details),
-        judged: Ok(details),
+        judged: Ok(details.into()),
     }
 }
 

@@ -9,6 +9,7 @@ use crate::domain::category_choice::{CategoryChoice, CategoryFilter};
 use crate::domain::errors::CapitalError;
 use crate::domain::note::Note;
 use crate::domain::record_key::{self, Keyed, RecordId, RecordKey};
+use crate::domain::repetition::RepetitionId;
 use crate::domain::transaction_kind::TransactionKind;
 
 define_id!(
@@ -40,6 +41,25 @@ impl TransactionDetails {
     }
 }
 
+/// A transaction to record by hand, and the repetition it starts, if its person asked for one
+/// (BAR-43 spec §3.17).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NewTransaction {
+    pub details: TransactionDetails,
+    /// The id the server gives the repetition.
+    pub repetition: Option<RepetitionId>,
+}
+
+/// One that starts no repetition.
+impl From<TransactionDetails> for NewTransaction {
+    fn from(details: TransactionDetails) -> Self {
+        Self {
+            details,
+            repetition: None,
+        }
+    }
+}
+
 /// A transaction, as recorded.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Transaction {
@@ -48,6 +68,8 @@ pub struct Transaction {
     /// Its account's, which never changes: the list of accounts lacks an archived one, whose
     /// transactions are still shown.
     pub currency: Currency,
+    /// Whether a repetition recorded it. An edit leaves it so.
+    pub is_repeated: bool,
 }
 
 /// Where a transaction stands among those of its person.
@@ -105,6 +127,7 @@ mod tests {
                 note: Some(Note::parse("Regalo de Ana").unwrap()),
             },
             currency: Currency::COP,
+            is_repeated: false,
         }
     }
 

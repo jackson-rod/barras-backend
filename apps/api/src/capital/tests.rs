@@ -142,6 +142,7 @@ async fn every_offline_use_case_of_transactions_answers_unavailable_and_so_do_th
         user,
         id: TransactionId::generate(),
         details: details.clone(),
+        repeats_monthly: true,
     };
     assert_unavailable(use_cases.record.execute(record).await);
     let edit = EditTransactionInput { user, id, details };
@@ -232,8 +233,9 @@ async fn every_offline_use_case_of_drafts_answers_unavailable() {
     assert_unavailable(use_cases.list.execute(list).await);
     assert_unavailable(use_cases.get.execute(GetDraftInput { user, id }).await);
     let category = DefaultCategory::read(TransactionKind::Expense, "groceries").unwrap();
-    let transaction = RecordTransactionInput {
+    let confirm = ConfirmDraftInput {
         user,
+        draft: id,
         id: TransactionId::generate(),
         details: TransactionDetails {
             account: AccountId::generate(),
@@ -242,10 +244,6 @@ async fn every_offline_use_case_of_drafts_answers_unavailable() {
             occurred_at: OffsetDateTime::now_utc() - time::Duration::HOUR,
             note: None,
         },
-    };
-    let confirm = ConfirmDraftInput {
-        draft: id,
-        transaction,
     };
     assert_unavailable(use_cases.confirm.execute(confirm).await);
     let discard = DiscardDraftInput { user, id };

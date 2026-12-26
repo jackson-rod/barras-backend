@@ -10,6 +10,7 @@ mod claims;
 mod dashboard;
 mod draft;
 mod reading_limits;
+mod repetition;
 mod transaction;
 mod transfer;
 
@@ -26,13 +27,14 @@ use thiserror::Error;
 use time::{Date, OffsetDateTime};
 
 use crate::application::{
-    ArchiveAccount, ArchiveCategory, ArchiveInvestment, ConfirmDraft, ConvertSums, CreateAccount,
-    CreateCategory, CreateInvestment, DeleteMovement, DeleteTransaction, DeleteTransfer,
-    DiscardDraft, EditTransaction, ExpireDrafts, GetDashboard, GetDraft, GetMonth,
-    GetPlaceCurrencies, GetPlaces, GetSpending, KeepReading, ListAccounts, ListCategories,
-    ListDrafts, ListInvestments, ListMovements, ListTransactions, ListTransfers, ReadReceipt,
-    RecordMovement, RecordSnapshots, RecordTransaction, RecordTransfer, RenameCategory,
-    UpdateAccount, UpdateInvestment,
+    ArchiveAccount, ArchiveCategory, ArchiveInvestment, ChangeRepetition, ConfirmDraft,
+    ConvertSums, CreateAccount, CreateCategory, CreateInvestment, DeleteMovement,
+    DeleteTransaction, DeleteTransfer, DiscardDraft, EditTransaction, ExpireDrafts, GetDashboard,
+    GetDraft, GetMonth, GetPlaceCurrencies, GetPlaces, GetSpending, KeepReading, ListAccounts,
+    ListCategories, ListDrafts, ListInvestments, ListMovements, ListRepetitions, ListTransactions,
+    ListTransfers, ReadReceipt, RecordMovement, RecordRepetitions, RecordSnapshots,
+    RecordTransaction, RecordTransfer, RenameCategory, StopRepetition, UpdateAccount,
+    UpdateInvestment,
 };
 use crate::domain::account::{Account, AccountChange, AccountId, NewAccount};
 use crate::domain::amount::Value;
@@ -62,6 +64,7 @@ pub use dashboard::{
 };
 pub use draft::{FakeDraftStore, FakeFingerprints};
 pub use reading_limits::FakeReadingLimits;
+pub use repetition::FakeRepetitionStore;
 pub use transaction::{FakePersonZone, FakeTransactionStore};
 pub use transfer::FakeTransferStore;
 
@@ -721,6 +724,7 @@ pub struct Fakes {
     pub categories: Arc<FakeCategoryStore>,
     pub transactions: Arc<FakeTransactionStore>,
     pub transfers: Arc<FakeTransferStore>,
+    pub repetitions: Arc<FakeRepetitionStore>,
     pub drafts: Arc<FakeDraftStore>,
     pub fingerprints: Arc<FakeFingerprints>,
     pub reading_limits: Arc<FakeReadingLimits>,
@@ -738,8 +742,11 @@ impl Default for Fakes {
     fn default() -> Self {
         let accounts = Arc::<FakeAccountStore>::default();
         let categories = Arc::<FakeCategoryStore>::default();
-        let transactions = FakeTransactionStore::over(accounts.clone(), categories.clone());
+        let zones = Arc::<FakePersonZone>::default();
+        let transactions =
+            FakeTransactionStore::over(accounts.clone(), categories.clone(), zones.clone());
         let transactions = Arc::new(transactions);
+        let repetitions = Arc::new(FakeRepetitionStore::over(transactions.clone()));
         let transfers = Arc::new(FakeTransferStore::over(accounts.clone()));
         let drafts =
             FakeDraftStore::over(accounts.clone(), categories.clone(), transactions.clone());
@@ -759,10 +766,11 @@ impl Default for Fakes {
             categories,
             transactions,
             transfers,
+            repetitions,
             drafts: Arc::new(drafts),
             fingerprints: Arc::default(),
             reading_limits: Arc::default(),
-            zones: Arc::default(),
+            zones,
             investments,
             catalog: Arc::default(),
             snapshots,
@@ -901,6 +909,32 @@ impl Fakes {
     pub fn delete_transaction(&self) -> DeleteTransaction {
         DeleteTransaction {
             transactions: self.transactions.clone(),
+            clock: self.clock.clone(),
+        }
+    }
+
+    pub fn list_repetitions(&self) -> ListRepetitions {
+        ListRepetitions {
+            repetitions: self.repetitions.clone(),
+        }
+    }
+
+    pub fn change_repetition(&self) -> ChangeRepetition {
+        ChangeRepetition {
+            repetitions: self.repetitions.clone(),
+            clock: self.clock.clone(),
+        }
+    }
+
+    pub fn stop_repetition(&self) -> StopRepetition {
+        StopRepetition {
+            repetitions: self.repetitions.clone(),
+        }
+    }
+
+    pub fn record_repetitions(&self) -> RecordRepetitions {
+        RecordRepetitions {
+            repetitions: self.repetitions.clone(),
             clock: self.clock.clone(),
         }
     }

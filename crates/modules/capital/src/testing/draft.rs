@@ -17,7 +17,7 @@ use crate::domain::draft::{
 use crate::domain::errors::CapitalError;
 use crate::domain::fingerprint::Fingerprint;
 use crate::domain::limits;
-use crate::domain::transaction::{Transaction, TransactionDetails, TransactionId};
+use crate::domain::transaction::{NewTransaction, Transaction, TransactionDetails, TransactionId};
 use crate::ports::{DraftStore, Fingerprints, TransactionRecorded};
 
 /// How many drafts the fake expires at once: few, so that a test sees more than one batch.
@@ -246,6 +246,11 @@ impl DraftStore for FakeDraftStore {
     ) -> Result<Made<TransactionRecorded>, CapitalError> {
         self.outage.check()?;
         let mut rows = lock(&self.rows);
+        let attempt = Attempt {
+            id: attempt.id,
+            sent: attempt.sent,
+            judged: attempt.judged.map(NewTransaction::from),
+        };
         let made = self.transactions.record_if(user, attempt, at, || {
             open_draft(&mut rows, user, id).map(drop)
         })?;

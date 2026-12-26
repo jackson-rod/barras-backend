@@ -20,7 +20,8 @@ use barras_capital::domain::ledger::{self, LedgerWrite, Posted};
 use barras_capital::domain::limits;
 use barras_capital::domain::note::Note;
 use barras_capital::domain::transaction::{
-    self, Transaction, TransactionDetails, TransactionFilter, TransactionId, TransactionKey,
+    self, NewTransaction, Transaction, TransactionDetails, TransactionFilter, TransactionId,
+    TransactionKey,
 };
 use barras_capital::domain::transaction_kind::TransactionKind;
 use barras_capital::ports::{TransactionRecorded, TransactionStore};
@@ -89,7 +90,7 @@ impl TransactionStore for CapitalTransactionRepository {
     async fn record(
         &self,
         user: UserId,
-        attempt: Attempt<TransactionId, TransactionDetails>,
+        attempt: Attempt<TransactionId, NewTransaction>,
         at: OffsetDateTime,
     ) -> Result<Made<TransactionRecorded>, CapitalError> {
         let id = attempt.id;
@@ -99,7 +100,8 @@ impl TransactionStore for CapitalTransactionRepository {
                 return as_it_is(&mut step, user, id).await.map(Made::Repeat);
             }
         };
-        let details = attempt.judged?;
+        // BAR-115, task 2: the repetition the attempt starts. No route asks for one yet.
+        let details = attempt.judged?.details;
         let recorded = record_first(&mut step, user, id, &details, at).await?;
         step.commit().await.map_err(database)?;
         Ok(Made::First(recorded))
@@ -301,6 +303,8 @@ pub(super) async fn as_it_is(
             id,
             details,
             currency: account.currency,
+            // BAR-115, task 2: what the row says.
+            is_repeated: false,
         },
         accounts: Posted {
             account,
@@ -454,6 +458,8 @@ impl TransactionRow {
             id: TransactionId::from_uuid(self.id),
             details: self.details()?,
             currency,
+            // BAR-115, task 2: what the row says.
+            is_repeated: false,
         })
     }
 }
@@ -496,6 +502,7 @@ mod tests {
                 note: note.map(|note| Note::parse(note).unwrap()),
             },
             currency: Currency::USD,
+            is_repeated: false,
         }
     }
 

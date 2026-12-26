@@ -207,6 +207,8 @@ impl NewTransaction {
             user,
             id: TransactionId::from_uuid(id.as_uuid()),
             details,
+            // BAR-115, task 3: the body's `repeatsMonthly`.
+            repeats_monthly: false,
         })
     }
 }

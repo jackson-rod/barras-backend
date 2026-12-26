@@ -30,6 +30,12 @@ pub fn of_transaction(details: &TransactionDetails) -> Content {
         .optional("note", details.note.as_ref().map(|note| note.as_str()))
 }
 
+/// An income or an expense recorded by hand as sent, with whether it repeats every month. That line
+/// is there only when it does, so that what an older app sent keeps its text.
+pub fn of_recording(details: &TransactionDetails, repeats_monthly: bool) -> Content {
+    of_transaction(details).optional("repeats_monthly", repeats_monthly.then_some(true))
+}
+
 /// The confirmation of a draft as sent: its transaction, and the draft its path named, so that
 /// one id confirms one draft, and no draft's is that of a transaction recorded by hand.
 pub fn of_confirmation(draft: DraftId, details: &TransactionDetails) -> Content {
@@ -158,6 +164,16 @@ mod tests {
              amount:8=25000.50\n\
              own_category:36=0193a5b8-7c2e-7d4f-8a1b-3c5d7e9f0a1c\n\
              occurred_at:16=1768066200123456\n"
+        );
+    }
+
+    #[test]
+    fn the_text_of_a_recording_says_that_it_repeats_only_when_it_does() {
+        let alone = of_transaction(&lunch());
+        assert_eq!(of_recording(&lunch(), false).as_str(), alone.as_str());
+        assert_eq!(
+            of_recording(&lunch(), true).as_str(),
+            format!("{}repeats_monthly:4=true\n", alone.as_str())
         );
     }
 

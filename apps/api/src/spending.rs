@@ -156,7 +156,12 @@ mod tests {
                 note: None,
             };
             let id = TransactionId::from_uuid(uuid_at(now));
-            let input = RecordTransactionInput { user, id, details };
+            let input = RecordTransactionInput {
+                user,
+                id,
+                details,
+                repeats_monthly: false,
+            };
             fakes.record_transaction().execute(input).await.unwrap();
         }
 

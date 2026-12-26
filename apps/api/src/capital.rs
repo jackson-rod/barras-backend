@@ -47,7 +47,8 @@ use barras_capital::domain::name::Name;
 use barras_capital::domain::periods::Periods;
 use barras_capital::domain::place::Kept;
 use barras_capital::domain::transaction::{
-    Transaction, TransactionDetails, TransactionFilter, TransactionId, TransactionKey,
+    NewTransaction, Transaction, TransactionDetails, TransactionFilter, TransactionId,
+    TransactionKey,
 };
 use barras_capital::domain::transfer::{
     NewTransfer, Transfer, TransferId, TransferKey, TransferSides, Transferred,
@@ -427,7 +428,7 @@ impl TransactionStore for Unwired {
     async fn record(
         &self,
         _user: UserId,
-        _attempt: Attempt<TransactionId, TransactionDetails>,
+        _attempt: Attempt<TransactionId, NewTransaction>,
         _at: OffsetDateTime,
     ) -> Result<Made<TransactionRecorded>, CapitalError> {
         Err(unavailable())
