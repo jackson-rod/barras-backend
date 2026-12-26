@@ -7,7 +7,8 @@
 //! stored figures are those their movements give, and the listed instruments two of them follow,
 //! a link the person changed kept; its snapshots and their rates, of the days before the one
 //! the seeds run on; its income and expenses of two months and its transfer, which add up to the
-//! balances with the movement that names an account; its budgets; the headlines, dated back from the run and tagged by the job's rule; the
+//! balances with the movement that names an account; its budgets; its goals, whose money is
+//! where it says; the headlines, dated back from the run and tagged by the job's rule; the
 //! quotes, their bars and the trends, ranked as the domain ranks them; and the official figures and
 //! the banks' rates, a figure a job stored kept.
 #![allow(clippy::unwrap_used, clippy::expect_used)] // an integration test: a step that fails must fail the test
@@ -24,7 +25,7 @@ use barras_adapter_postgres::{
     AccountRepository, AppliedSeed, BankRateRepository, BudgetRepository, CapitalAccountRepository,
     CapitalCategoryRepository, CapitalDraftRepository, CapitalInvestmentRepository,
     CapitalSnapshotRepository, CapitalTransactionRepository, CapitalTransferRepository,
-    DatabaseUnavailable, DatabaseUrl, ErrorPosition, HeadlineRepository,
+    DatabaseUnavailable, DatabaseUrl, ErrorPosition, GoalRepository, HeadlineRepository,
     MarketsInstrumentRepository, MarketsTrendRepository, NotLocal, ObservationRepository,
     OnboardingRepository, Pools, SeedError, SeedFailure, SettingsRepository, migrate, seed,
 };
@@ -48,6 +49,9 @@ use barras_capital::ports::{
     AccountStore as _, CategoryStore as _, DraftStore as _, InvestmentStore as _,
     SnapshotStore as _, TransactionStore as _, TransferStore as _,
 };
+use barras_goals::domain::goal::GoalState;
+use barras_goals::domain::place::PlaceId;
+use barras_goals::ports::GoalStore as _;
 use barras_identity::domain::account::Account;
 use barras_identity::ports::AccountStore;
 use barras_indicators::domain::bank_rate::{BankProduct, CDT_TERMS, by_institution, oldest_shown};
@@ -758,6 +762,7 @@ struct Demo {
     drafts: CapitalDraftRepository,
     investments: CapitalInvestmentRepository,
     budgets: BudgetRepository,
+    goals: GoalRepository,
 }
 
 impl Demo {
@@ -776,6 +781,7 @@ impl Demo {
             drafts: CapitalDraftRepository::new(&pools),
             investments: CapitalInvestmentRepository::new(&pools),
             budgets: BudgetRepository::new(&pools),
+            goals: GoalRepository::new(&pools),
         }
     }
 
@@ -996,6 +1002,8 @@ async fn demo_rows(container: &PostgresContainer) -> String {
              (SELECT json_agg(t)::text FROM barras.transactions t),
              (SELECT json_agg(t)::text FROM barras.transfers t),
              (SELECT json_agg(b)::text FROM barras.budgets b),
+             (SELECT json_agg(g)::text FROM barras.goals g),
+             (SELECT json_agg(c)::text FROM barras.goal_contributions c),
              (SELECT json_agg(d)::text FROM barras.transaction_drafts d))",
     )
     .fetch_one(&mut connect(container).await)
@@ -1437,6 +1445,7 @@ async fn the_seeds_give_two_months_and_a_card_payment_that_add_up_to_the_balance
             "SELECT bool_or(occurred_at > $1::timestamptz) FROM (
                  SELECT occurred_at FROM barras.transactions
                  UNION ALL SELECT occurred_at FROM barras.transfers
+                 UNION ALL SELECT occurred_at FROM barras.goal_contributions
                  UNION ALL SELECT occurred_at FROM barras.investment_movements) AS done",
         )
         .bind(now)
@@ -1483,6 +1492,105 @@ async fn the_seeds_give_a_budget_of_each_kind_and_one_deleted_since_stays_delete
         .unwrap();
     let left = demo.budgets.list(Demo::user()).await.unwrap();
     assert_eq!(left, budgets[1..]);
+}
+
+#[tokio::test]
+async fn the_seeds_give_a_goal_of_each_kind_with_money_there_and_one_closed_since_stays_closed() {
+    let container = PostgresContainer::start().await;
+    let demo = Demo::migrated(&container).await;
+    seed(&url_of(&container), &repository_seeds())
+        .await
+        .unwrap();
+    let user = Demo::user();
+    let place = |id: &str| {
+        let id = Uuid::parse_str(&format!("01a26cb3-0000-7000-8000-0000000{id}")).unwrap();
+        if id.to_string().ends_with("b0001") {
+            PlaceId::Investment(barras_goals::domain::place::InvestmentId::from_uuid(id))
+        } else {
+            PlaceId::Account(barras_goals::domain::place::AccountId::from_uuid(id))
+        }
+    };
+    let (savings, wallet, coins) = (place("ac001"), place("ac003"), place("b0001"));
+
+    let list = |state| demo.goals.list(user, state, PageLimit::DEFAULT, None);
+    let active = list(GoalState::Active).await.unwrap().items;
+    let achieved = list(GoalState::Achieved).await.unwrap().items;
+    let told: Vec<_> = active
+        .iter()
+        .chain(&achieved)
+        .map(|saved| {
+            let mut held: Vec<_> = saved
+                .held
+                .iter()
+                .map(|held| (held.place, held.in_place.amount().to_string()))
+                .collect();
+            held.sort_unstable();
+            (
+                saved.goal.name.as_str(),
+                saved.goal.due_on.is_some(),
+                saved.saved().amount().to_string(),
+                held,
+            )
+        })
+        .collect();
+    let money = |held: &[(PlaceId, &str)]| {
+        held.iter()
+            .map(|(place, amount)| (*place, (*amount).to_owned()))
+            .collect::<Vec<_>>()
+    };
+    let expected = [
+        (
+            "Emergency fund",
+            false,
+            "700000.00".to_owned(),
+            money(&[(savings, "500000.00"), (coins, "50.00")]),
+        ),
+        (
+            "Trip to Cartagena",
+            true,
+            "1000000.00".to_owned(),
+            money(&[(savings, "950000.00"), (wallet, "50000.00")]),
+        ),
+        (
+            "Headphones",
+            false,
+            "250000.00".to_owned(),
+            money(&[(savings, "250000.00")]),
+        ),
+    ];
+    assert_eq!(told, expected);
+    assert_eq!(
+        achieved[0].saved().amount(),
+        achieved[0].goal.target.amount()
+    );
+
+    // No place has less than the goals say it keeps for them.
+    let places = [savings, wallet, coins];
+    let set_aside = demo.goals.set_aside(user, &places).await.unwrap();
+    let accounts = demo.capital.list(user).await.unwrap();
+    let investments = demo.investments.list(user).await.unwrap();
+    for row in set_aside {
+        let there = match row.place {
+            PlaceId::Account(id) => accounts
+                .iter()
+                .find(|account| account.id.as_uuid() == id.as_uuid())
+                .map(|account| account.balance.amount()),
+            PlaceId::Investment(id) => investments
+                .iter()
+                .find(|investment| investment.id.as_uuid() == id.as_uuid())
+                .map(|investment| investment.value.amount()),
+        };
+        assert!(there.unwrap() >= row.amount.amount(), "{row:?}");
+    }
+
+    let closed = active[0].goal.id;
+    let now = OffsetDateTime::now_utc();
+    demo.goals.close(user, closed, now).await.unwrap();
+    seed(&url_of(&container), &repository_seeds())
+        .await
+        .unwrap();
+    assert_eq!(list(GoalState::Active).await.unwrap().items, active[1..]);
+    assert_eq!(list(GoalState::Closed).await.unwrap().items.len(), 1);
 }
 
 #[tokio::test]

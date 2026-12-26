@@ -82,3 +82,7 @@ A name, an amount and a figure are personal data: their `Debug` shows `******`, 
 by id, the person's goals when the write may leave one more active, the goal, then the places by id, the
 investments first. The module reads no table of capital's; the store holds the rows of the places it
 names, and refuses one that is not the person's.
+
+`seeds/20261225150000_demo_goals.sql` gives the demo user three: a trip with a date, set aside in two
+accounts, with a take-back and a move; an emergency fund, part of it in an investment in dollars; and
+headphones, achieved by their money.
