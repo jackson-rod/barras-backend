@@ -10,8 +10,19 @@ are added up on every read.
 
 ## Routes
 
-None yet: task 4 of the BAR-51 plan adds those of the BAR-50 spec, §3.9, under `goals:read` and
-`goals:write`.
+In the HTTP adapter's `src/goals/`, under `goals:read` for a `GET` and `goals:write` for the rest
+(BAR-50 spec §3.9):
+
+- `GET /api/v1/goals?state=&cursor=`: the summary, and a page of the goals of a state, `active` when
+  none is asked for.
+- `POST /api/v1/goals`, `GET` and `PUT /api/v1/goals/{id}`, `POST /api/v1/goals/{id}/achieve` and
+  `POST /api/v1/goals/{id}/close`.
+- `GET` and `POST /api/v1/goals/{id}/contributions`, and
+  `DELETE /api/v1/goals/{id}/contributions/{contributionId}`.
+- `POST /api/v1/goals/{id}/moves`, whose two ids are `takeBackId` and `addId`.
+
+A write answers the goal as it now is, but a close, which answers no data. One that makes a record
+answers 201, and 200 when it is sent again.
 
 ## Use cases
 
@@ -50,7 +61,8 @@ still answer `GOALS_UNAVAILABLE`, when the places cannot be read after it: sent 
   (ADR-0043).
 - `Person`: the person's time zone and display currency, in one read. Settings keeps them.
 
-The composition root bridges the last three. The fakes, in memory and able to fail, are in
+The composition root bridges the last three, in `goal_places.rs`, `goal_conversion.rs` and
+`person_settings.rs` of `apps/api`, where a credit card is said to take no goal. The fakes, in memory and able to fail, are in
 `src/testing.rs`, behind the `testing` feature.
 
 ## Domain

@@ -40,3 +40,11 @@ A person saves toward a goal, sees how far they are and where that money is, and
 - The spec names a port for the rates and one each for the zone and the display currency. R6 and R7 give them other shapes, so that one conversion serves both modules and settings is read once.
 - The 10,000 contributions may be passed by a few sent at once (R9).
 - Of a move's two ids, one that belongs to a deleted record answers `RECORD_DELETED`, as it does alone. Any other mix is `RECORD_ID_TAKEN`.
+- `goal_contributions` has a partial unique index on `(move_id, kind)`, which the spec does not list: it holds a move to one half of each kind, and finds the other half of the one deleted.
+- A credit card is refused for a take-back too, with `GOAL_PLACE_NOT_ALLOWED`. No goal can have money in one, so the code says why.
+- The kernel also got the cursor of the lists that go newest first by a time and an id, and the rule of a record's date, which capital had and goals needs the same.
+- The list of contributions asks for no price: the port `Places` has a second method, `currencies`, bridged to capital's `GetPlaceCurrencies`, so an outage of the prices does not fail it.
+- A move's two ids are named `takeBackId` and `addId`. The spec names none. One out of its age is refused on the field that holds it, and two equal ids or places on the second.
+- `GetPlaces` and `GetPlaceCurrencies` read through `among`, a new query of `AccountStore` and of `InvestmentStore`, on the primary. The conversion is a use case of its own, `ConvertSums`.
+- The summary is of the active goals whatever state the list is asked for. Its two sums and their percent are one field, `sums`, `null` whole.
+- No role lacks `goals:read` or `goals:write`, so no e2e test sees a 403: the HTTP adapter's tests pin the permission of each route.

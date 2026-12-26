@@ -175,11 +175,11 @@ A person's limits on what they spend: the person, a category of expenses, `categ
 
 ### goals
 
-The user's savings goals. Columns are defined in this module's spec.
+A person's savings goals: the name, 1 to 60 characters by the rule of an account's, the target, over 0, the currency, fixed, the date, `due_on`, if any, when it was achieved and whether by hand, when it was closed, and the times it was made and changed. It is closed when `closed_at` is set, achieved when only `achieved_at` is, and active otherwise; nothing says what is saved, which is added up from the contributions. A CHECK keeps one marked by hand achieved. An index on `(user_id, created_at DESC, id DESC)` serves the lists and the cascade that deletes a person, and `(id, user_id)` is unique for the key of the contributions ([BAR-50 spec](../specs/BAR-50-goals.md) §3.10; [ADR-0058](../adr/0058-money-for-a-goal-is-set-aside-never-moved.md)).
 
 ### goal_contributions
 
-Contributions to goals, each linked to the account that holds the money. Columns are defined in this module's spec.
+What a person set aside for a goal or took back from it, `add` or `take_back`: the person, the goal, an amount over 0 in the goal's currency, the account or the investment that holds the money, exactly one by a CHECK, what it is in that place's currency when it is another, the `move_id` that the two halves of a move share, when it happened and when it was recorded. Never edited; one recorded by mistake is deleted. The keys to the goal, the account and the investment carry the person, so no row is in another person's, and all three cascade; there is no key to `users`, as for `transactions`. An index on `(goal_id, occurred_at DESC, id DESC)` serves the list, the sums and the cascade of a goal; a partial one on `account_id` and one on `investment_id` serve what is set aside in a place and their cascades; and a partial unique one on `(move_id, kind)` keeps a move at one half of each kind and finds the other one ([BAR-50 spec](../specs/BAR-50-goals.md) §3.3, §3.10; [BAR-51 plan](../plans/BAR-51-goals.md) R3).
 
 ## markets
 

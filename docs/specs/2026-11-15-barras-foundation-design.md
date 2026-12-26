@@ -414,7 +414,7 @@ A starting point, built from the owner's table list. Each module's spec refines 
 | billing | `plans`, `subscriptions`, `subscription_events` (store events, idempotent) |
 | capital | `banks`, `exchanges`, `accounts` (where money is held), `categories`, `transactions` (income and expense), `investments`, `investment_movements`, `capital_snapshots` (one row per user per day, total and per class, written by a daily job), `receipts`. The BAR-22 spec changes this row: no `banks` or `exchanges`, and a snapshot is a row per class and currency (§3.9, §3.20). The BAR-43 spec changes it again: `categories` holds only those a person made, the ones everyone has being codes; `accounts` gains `opening_balance`; and `transaction_drafts` takes the place of `receipts` (§3.4, §3.15) |
 | budgets | `budgets` (per category and period; spending is computed from `transactions`) |
-| goals | `goals`, `goal_contributions` (each linked to the account that holds the money) |
+| goals | `goals`, `goal_contributions` (each linked to the account that holds the money). The BAR-50 spec changes this row: a contribution names an account or an investment (§3.3, §3.10) |
 | markets | `instruments`, `instrument_aliases`, `market_bars` (partitioned by month), `quotes_latest`, `trends`, `trend_history`, `favorites`, `watchlists`, `watchlist_items`. The BAR-32 spec changes this row: `market_bars` is not partitioned, and a daily job prunes it (§3.6, §3.21) |
 | news | `news_sources`, `news_articles` (no body), `news_article_instruments`. The BAR-32 spec changes this row: `headlines` and `headline_instruments`, with no table of sources (§3.10, §3.21) |
 | indicators | `indicator_series`, `indicator_observations`, `fx_rates`, `bank_rates` |
