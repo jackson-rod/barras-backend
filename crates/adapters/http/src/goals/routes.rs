@@ -646,7 +646,8 @@ async fn move_money(
 /// Deletes a contribution, and the other half of a move with one of its halves.
 ///
 /// An achieved goal is active again when money added to it, and not by a move, is deleted and that
-/// leaves it under its target, unless the person marked it by hand.
+/// leaves it under its target, unless the person marked it by hand. A `CONTRIBUTION_NOT_FOUND` after a
+/// 503 means that the first try deleted it.
 #[utoipa::path(
     delete,
     path = "/goals/{id}/contributions/{contributionId}",

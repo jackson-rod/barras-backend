@@ -39,11 +39,12 @@ Out of scope:
 ### 3.3 Contributions
 
 - A contribution **adds** money to a goal or **takes it back**: a kind, `add` or `take_back`; an amount over 0; where the money is; and when. Its date follows the rule of a transaction's: not in the future, nor before 1900.
-- **Where the money is held** is one of the person's accounts or investments: the wireframe shows savings in a CDT and in Bitcoin (§9 Q1). The place that receives money, by an `add` or the second half of a move, must be active: an archived one answers `GOAL_PLACE_NOT_FOUND`. Money may be taken back or moved out of an archived one. A credit card is refused, since what it holds is a debt: `GOAL_PLACE_NOT_ALLOWED`.
+- **Where the money is held** is one of the person's accounts or investments: the wireframe shows savings in a CDT and in Bitcoin (§9 Q1). The place that receives money, by an `add` or the second half of a move, must be active: an archived one answers `GOAL_PLACE_NOT_FOUND`. Money may be taken back or moved out of an archived one. A credit card is refused, for money taken back too, since what it holds is a debt: `GOAL_PLACE_NOT_ALLOWED`.
 - **Its amount is in the goal's currency.** When the place has another, the person also writes what it is there, as in a transfer between two currencies, and only then: `CONVERTED_AMOUNT_NOT_VALID`. Barras does not guess a rate.
 - What a goal has in a place never goes below 0, in the goal's currency or in the place's. A `take_back`, a move or the deletion of an `add` that would do so is refused: `GOAL_MONEY_NOT_THERE`. It is the total that counts, whatever the dates. It is over 0 in both currencies or 0 in both: a write that would leave only one at 0 is refused with the same code. But taking back all that is left in the goal's currency takes, and stores, all that is left in the place's, whatever was written, so a rate that changed leaves nothing behind.
 - What a goal has saved, and what it has in a place in either currency, stays under 10^18, as every amount does. An `add`, a move or a deletion that would pass it is refused: `GOAL_MONEY_OUT_OF_RANGE`.
-- Moving a goal's money to another place, the wireframe's «Mover dinero», is a `take_back` and an `add` in one step, `POST /goals/{id}/moves`. It never changes what is saved. Deleting either of the two deletes both. It takes two ids, `from`, `to`, `amount`, and `fromAmount` and `toAmount`, each only when that place's currency is not the goal's. Two equal places or two equal ids answer `VALIDATION_FAILED`.
+- Moving a goal's money to another place, the wireframe's «Mover dinero», is a `take_back` and an `add` in one step, `POST /goals/{id}/moves`. It never changes what is saved. Deleting either of the two deletes both. It takes two ids, `takeBackId` and `addId`, `from`, `to`, `amount`, and `fromAmount` and `toAmount`, each only when that place's currency is not the goal's. Two equal places or two equal ids answer `VALIDATION_FAILED`.
+- **The money of a goal is in at most 20 places,** accounts and investments together, since every answer lists them all: `GOAL_PLACE_LIMIT_REACHED` (added in BAR-51).
 - A contribution is not edited: it is deleted, and made again.
 - «Ya tengo ahorrado», on the form of a new goal, is a first contribution, which the app sends right after the goal.
 - A person keeps at most 10,000 contributions: `CONTRIBUTION_LIMIT_REACHED` (**Call**).
@@ -76,7 +77,7 @@ active ---- saved reaches the target, or the person says so ----> achieved
 
 ### 3.6 The summary
 
-`GET /goals` also answers the summary of the active goals: how many, and the sum of what is saved and of the targets, with its percent, in the person's display currency, at the rates Home uses. A goal whose currency has no rate stays out of both sums, and `unconverted` lists its currency with what is saved and the targets in it, so no sum passes for whole (ADR-0043). Both sums are `null` when the display currency itself has no rate.
+`GET /goals` also answers the summary of the active goals: how many, and the sum of what is saved and of the targets, with its percent, in the person's display currency, at the rates Home uses. A goal whose currency has no rate stays out of both sums, and `unconverted` lists its currency with what is saved and the targets in it, so no sum passes for whole (ADR-0043). The percent says at most 99, since each active goal is short of its target though the rounded sums may be equal. Both sums are `null` when the display currency itself has no rate.
 
 ### 3.7 A record is made once
 
@@ -108,12 +109,13 @@ Every route is signed in, under two new permissions, `goals:read` and `goals:wri
 | `POST /api/v1/goals/{id}/achieve` | `goals:write` | `Goal` | `GOAL_NOT_FOUND`, `GOAL_CLOSED` |
 | `POST /api/v1/goals/{id}/close` | `goals:write` | `NoData` | `GOAL_NOT_FOUND` |
 | `GET /api/v1/goals/{id}/contributions` | `goals:read` | `Page<Contribution>`, newest first | `GOAL_NOT_FOUND` |
-| `POST /api/v1/goals/{id}/contributions` | `goals:write` | `Goal`, 201 or 200 | `GOAL_NOT_FOUND`, `GOAL_CLOSED`, `GOAL_ACHIEVED`, `GOAL_PLACE_NOT_FOUND`, `GOAL_PLACE_NOT_ALLOWED`, `GOAL_MONEY_NOT_THERE`, `GOAL_MONEY_OUT_OF_RANGE`, `CONVERTED_AMOUNT_NOT_VALID`, `CONTRIBUTION_DATE_NOT_VALID`, `CONTRIBUTION_LIMIT_REACHED`, `RECORD_ID_TAKEN`, `RECORD_DELETED` |
+| `POST /api/v1/goals/{id}/contributions` | `goals:write` | `Goal`, 201 or 200 | `GOAL_NOT_FOUND`, `GOAL_CLOSED`, `GOAL_ACHIEVED`, `GOAL_PLACE_NOT_FOUND`, `GOAL_PLACE_NOT_ALLOWED`, `GOAL_MONEY_NOT_THERE`, `GOAL_MONEY_OUT_OF_RANGE`, `GOAL_PLACE_LIMIT_REACHED`, `CONVERTED_AMOUNT_NOT_VALID`, `CONTRIBUTION_DATE_NOT_VALID`, `CONTRIBUTION_LIMIT_REACHED`, `RECORD_ID_TAKEN`, `RECORD_DELETED` |
 | `POST /api/v1/goals/{id}/moves` | `goals:write` | `Goal`, 201 or 200 | those of a contribution, but `GOAL_ACHIEVED` |
-| `DELETE /api/v1/goals/{id}/contributions/{contributionId}` | `goals:write` | `Goal` | `GOAL_NOT_FOUND`, `GOAL_CLOSED`, `CONTRIBUTION_NOT_FOUND`, `GOAL_MONEY_NOT_THERE`, `GOAL_MONEY_OUT_OF_RANGE`, `GOAL_LIMIT_REACHED` |
+| `DELETE /api/v1/goals/{id}/contributions/{contributionId}` | `goals:write` | `Goal` | `GOAL_NOT_FOUND`, `GOAL_CLOSED`, `CONTRIBUTION_NOT_FOUND`, `GOAL_MONEY_NOT_THERE`, `GOAL_MONEY_OUT_OF_RANGE`, `GOAL_PLACE_LIMIT_REACHED`, `GOAL_LIMIT_REACHED` |
 
 - 404: the codes that end in `_NOT_FOUND`. 422: `GOAL_DATE_NOT_VALID`, `CONTRIBUTION_DATE_NOT_VALID`, `CONVERTED_AMOUNT_NOT_VALID` and `GOAL_PLACE_NOT_ALLOWED`. 409: the rest.
 - Achieving an achieved goal and closing a closed one answer as the first time did.
+- A deletion reads the places before it writes, so one that cannot be answered is not made. If they fail right after it, it answers 503 though it was made, and the next try answers `CONTRIBUTION_NOT_FOUND`.
 - An id of another person's answers the same 404 as one that does not exist, in the path and in the body.
 
 ### 3.10 The tables

@@ -11990,7 +11990,7 @@
     },
     "/api/v1/goals/{id}/contributions/{contributionId}": {
       "delete": {
-        "description": "An achieved goal is active again when money added to it, and not by a move, is deleted and that\nleaves it under its target, unless the person marked it by hand.",
+        "description": "An achieved goal is active again when money added to it, and not by a move, is deleted and that\nleaves it under its target, unless the person marked it by hand. A `CONTRIBUTION_NOT_FOUND` after a\n503 means that the first try deleted it.",
         "operationId": "delete_contribution",
         "parameters": [
           {
