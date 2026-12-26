@@ -705,7 +705,10 @@ async fn no_name_nor_amount_is_in_any_log_whatever_becomes_of_the_request() {
 
     let logged = String::from_utf8(capture.0.lock().unwrap().clone()).unwrap();
     assert!(logged.contains("request failed"), "{logged}");
-    for secret in ["secreto", "Regalo", "765432", "876543"] {
+    // Up to their point: a duration in milliseconds may hold a few of their digits.
+    for secret in [
+        "secreto", "Regalo", "7654320.", "7654321.", "7654322.", "8765432.",
+    ] {
         assert!(!logged.contains(secret), "{secret}: {logged}");
     }
 }

@@ -353,7 +353,8 @@ async fn nothing_of_what_was_read_is_in_any_log_whatever_becomes_of_the_request(
 
     let logged = String::from_utf8(capture.0.lock().unwrap().clone()).unwrap();
     assert!(logged.contains("request failed"), "{logged}");
-    for secret in [LINE, MERCHANT, "Saturno", "12500"] {
+    // With its cents: a duration in milliseconds may hold the digits of the whole part.
+    for secret in [LINE, MERCHANT, "Saturno", "12500.5", "12.500,5"] {
         assert!(!logged.contains(secret), "{secret}: {logged}");
     }
 }
