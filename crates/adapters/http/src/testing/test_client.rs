@@ -17,6 +17,7 @@ use utoipa::openapi::extensions::Extensions;
 
 use crate::app::HttpApp;
 use crate::association::AssociationFiles;
+use crate::billing::SubscriptionNotices;
 use crate::error::ApiError;
 use crate::extract::{camel_case, is_json};
 use crate::internal::InternalApp;
@@ -47,8 +48,8 @@ const COMMON_ANSWERS: [(&str, u16); 9] = [
 const IN_PROCESS_PEER: SocketAddr = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 0);
 
 /// Sends requests to an app in-process, through the whole stack of middleware, and fails the
-/// test when a route the OpenAPI document does not have served one, the two doors aside, the
-/// realtime gateway's route and the association files': so any test that reaches a route
+/// test when a route the OpenAPI document does not have served one, the three doors aside, the
+/// realtime gateway's route, the association files' and the webhook's: so any test that reaches a route
 /// registered around `ApiRouter::route` fails, naming it. Each request is handed the loopback
 /// address as its peer's, as the server hands each its peer's, so that a handler that reads it
 /// answers as it would on a socket.
@@ -63,7 +64,8 @@ const IN_PROCESS_PEER: SocketAddr = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHO
 /// envelope only with a code that the `errorCodes` of `x-realtime` lists, or with a common code
 /// at its own status: `x-realtime` documents no status. The association files pass it by GET
 /// and HEAD alone too, and may answer an error envelope only with a common code at its own
-/// status: they have no code of their own.
+/// status: they have no code of their own. The webhook of RevenueCat passes it by POST alone, and
+/// may answer an error envelope only with a code of its own or a common one, each at its status.
 ///
 /// And it fails the test when a validation failure has a key in `error.fields` with a name
 /// that holds `_`, a Rust name where every JSON name is camelCase (spec §4.2), or, answered to
@@ -123,12 +125,26 @@ struct Documented {
     realtime: Option<RealtimeRoute>,
 }
 
-/// A route that no operation describes, which GET and HEAD alone reach.
+/// A route that no operation describes, which GET and HEAD alone reach, or POST alone the webhook.
 enum Door<'a> {
     /// The realtime gateway's, described by `x-realtime`.
     Realtime(&'a RealtimeRoute),
     /// One of the two association files of the passkeys, served at a path of the adapter's.
     AssociationFile,
+    /// The webhook of RevenueCat, served at a path of the adapter's.
+    Webhook,
+}
+
+impl Door<'_> {
+    /// Whether a request of `method` reaches it.
+    fn is_reached_by(&self, method: &Method) -> bool {
+        match self {
+            Self::Realtime(_) | Self::AssociationFile => {
+                method == Method::GET || method == Method::HEAD
+            }
+            Self::Webhook => method == Method::POST,
+        }
+    }
 }
 
 /// What `x-realtime` says of the realtime gateway's route.
@@ -172,11 +188,12 @@ impl Documented {
     }
 
     /// Holds `response` to what the document says of the route that `served` the request: a
-    /// door, by GET or HEAD, or the operation of that method and path.
+    /// door, by a method that reaches it, or the operation of that method and path.
     fn hold(&self, served: &MatchedRoute, response: &TestResponse) {
-        let reaches_a_door = served.method == Method::GET || served.method == Method::HEAD;
         match self.door_at(&served.template) {
-            Some(door) if reaches_a_door => self.hold_the_door_error(served, &door, response),
+            Some(door) if door.is_reached_by(&served.method) => {
+                self.hold_the_door_error(served, &door, response)
+            }
             _ => {
                 let operation = self.operation(served);
                 self.hold_the_error(served, operation, response);
@@ -189,13 +206,17 @@ impl Documented {
         if [AssociationFiles::APPLE_PATH, AssociationFiles::ANDROID_PATH].contains(&template) {
             return Some(Door::AssociationFile);
         }
+        if template == SubscriptionNotices::PATH {
+            return Some(Door::Webhook);
+        }
         let realtime = self.realtime.as_ref()?;
         (realtime.path == template).then_some(Door::Realtime(realtime))
     }
 
     /// When `response` is an error envelope, its code is a common one at the status the
     /// adapter gives it, or one that `x-realtime` lists for the realtime route, at any status:
-    /// no door documents a status, and an association file has no code of its own.
+    /// no door documents a status, and an association file has no code of its own. The webhook's are
+    /// in the adapter's code.
     fn hold_the_door_error(&self, served: &MatchedRoute, door: &Door<'_>, response: &TestResponse) {
         let Some(code) = response.error_code() else {
             return;
@@ -206,7 +227,9 @@ impl Documented {
             if !COMMON_ANSWERS.contains(&(code.as_str(), status)) {
                 let why = match door {
                     Door::Realtime(_) => format!("which {X_REALTIME} cannot document"),
-                    Door::AssociationFile => "which no document describes".to_owned(),
+                    Door::AssociationFile | Door::Webhook => {
+                        "which no document describes".to_owned()
+                    }
                 };
                 panic!(
                     "{route} answered {status} {code}, a common code at another status than its \
@@ -222,6 +245,11 @@ impl Documented {
                  description among the codes of the upgrade"
             ),
             Door::Realtime(_) => {}
+            Door::Webhook => assert!(
+                SubscriptionNotices::CODES.contains(&(code.as_str(), status)),
+                "{route} answered {status} {code}, which is no answer of the webhook's: give it to \
+                 SubscriptionNotices::CODES"
+            ),
             Door::AssociationFile => panic!(
                 "{route} answered {status} {code}, a code that {X_COMMON_ERROR_CODES} does not \
                  list: an association file answers no code of its own"
@@ -574,8 +602,8 @@ mod tests {
         }
     }
 
-    /// The association file at `path`, serving a request of `method`.
-    fn file_served_by(method: Method, path: &str) -> MatchedRoute {
+    /// The door at `path`, an association file's or the webhook's, serving a request of `method`.
+    fn door_served_by(method: Method, path: &str) -> MatchedRoute {
         MatchedRoute {
             method,
             template: path.to_owned(),
@@ -597,9 +625,9 @@ mod tests {
 
         for path in [AssociationFiles::APPLE_PATH, AssociationFiles::ANDROID_PATH] {
             for method in [Method::GET, Method::HEAD] {
-                documented.hold(&file_served_by(method.clone(), path), &file);
+                documented.hold(&door_served_by(method.clone(), path), &file);
                 documented.hold(
-                    &file_served_by(method, path),
+                    &door_served_by(method, path),
                     &refusal(503, ApiError::REQUEST_TIMEOUT),
                 );
             }
@@ -615,7 +643,7 @@ mod tests {
     )]
     fn an_association_file_serving_another_method_fails_the_route_guard() {
         nothing_documented().hold(
-            &file_served_by(Method::POST, AssociationFiles::ANDROID_PATH),
+            &door_served_by(Method::POST, AssociationFiles::ANDROID_PATH),
             &refusal(503, ApiError::REQUEST_TIMEOUT),
         );
     }
@@ -628,7 +656,7 @@ mod tests {
     )]
     fn an_association_file_answering_a_code_of_its_own_fails_the_test() {
         nothing_documented().hold(
-            &file_served_by(Method::GET, AssociationFiles::ANDROID_PATH),
+            &door_served_by(Method::GET, AssociationFiles::ANDROID_PATH),
             &refusal(429, ApiError::RATE_LIMITED),
         );
     }
@@ -640,9 +668,33 @@ mod tests {
     )]
     fn an_association_file_answering_a_common_code_at_another_status_fails_the_test() {
         nothing_documented().hold(
-            &file_served_by(Method::GET, AssociationFiles::APPLE_PATH),
+            &door_served_by(Method::GET, AssociationFiles::APPLE_PATH),
             &refusal(500, ApiError::REQUEST_TIMEOUT),
         );
+    }
+
+    #[test]
+    #[should_panic(
+        expected = "GET /api/v1/webhooks/revenuecat served the request, and the OpenAPI document \
+                    has no such operation"
+    )]
+    fn the_webhook_serving_another_method_fails_the_route_guard() {
+        nothing_documented().hold(
+            &door_served_by(Method::GET, SubscriptionNotices::PATH),
+            &refusal(503, "BILLING_UNAVAILABLE"),
+        );
+    }
+
+    #[test]
+    #[should_panic(
+        expected = "POST /api/v1/webhooks/revenuecat answered 429 RATE_LIMITED, which is no answer \
+                    of the webhook's"
+    )]
+    fn the_webhook_answering_another_code_fails_the_test() {
+        let webhook = door_served_by(Method::POST, SubscriptionNotices::PATH);
+        let documented = nothing_documented();
+        documented.hold(&webhook, &refusal(401, "NOTICE_SIGNATURE_INVALID"));
+        documented.hold(&webhook, &refusal(429, ApiError::RATE_LIMITED));
     }
 
     #[test]

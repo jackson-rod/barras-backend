@@ -5020,6 +5020,91 @@
         ],
         "type": "object"
       },
+      "Subscription": {
+        "description": "The plan of the signed-in user, and the subscription it comes from.",
+        "properties": {
+          "endsAt": {
+            "description": "When the store renews or ends it, by `state`; `null` without a subscription, or for one that\nnever ends.",
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "managementUrl": {
+            "description": "Where the store lets the user change, pay or cancel it; `null` when it gives no link.",
+            "format": "uri",
+            "maxLength": 2048,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "plan": {
+            "description": "The user's plan.",
+            "enum": [
+              "LITE",
+              "PRO"
+            ],
+            "type": "string"
+          },
+          "planExpiresAt": {
+            "description": "When the plan ends, as `GET /me` says it: up to 24 hours after `endsAt` for a subscription\nthat renews; `null` while it does not end.",
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "state": {
+            "description": "How the subscription stands: `ending` gives Pro until `endsAt` and does not renew;\n`payment_problem` is one the store could not charge.",
+            "enum": [
+              "none",
+              "trial",
+              "active",
+              "ending",
+              "payment_problem"
+            ],
+            "type": "string"
+          },
+          "store": {
+            "oneOf": [
+              {
+                "description": "Where it was bought: `promotional` is a gift of Barras, and `unknown` a store the app does not\nsell in.",
+                "enum": [
+                  "app_store",
+                  "play_store",
+                  "promotional",
+                  "unknown"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "plan",
+          "state"
+        ],
+        "type": "object"
+      },
+      "SubscriptionCustomer": {
+        "description": "The id with which the app sets up RevenueCat.",
+        "properties": {
+          "customerId": {
+            "description": "A random UUID version 4, the same on every call. Keep it as a secret: never log it.",
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "customerId"
+        ],
+        "type": "object"
+      },
       "SuccessEnvelope_AcceptedConsents": {
         "description": "The body of every successful response. `success` is always true and `code` is always the\nHTTP status of the response.",
         "properties": {
@@ -7857,6 +7942,137 @@
               "refreshToken",
               "newUser",
               "user"
+            ],
+            "type": "object"
+          },
+          "message": {
+            "type": "string"
+          },
+          "success": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "success",
+          "message",
+          "data",
+          "code"
+        ],
+        "type": "object"
+      },
+      "SuccessEnvelope_Subscription": {
+        "description": "The body of every successful response. `success` is always true and `code` is always the\nHTTP status of the response.",
+        "properties": {
+          "code": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "data": {
+            "description": "The plan of the signed-in user, and the subscription it comes from.",
+            "properties": {
+              "endsAt": {
+                "description": "When the store renews or ends it, by `state`; `null` without a subscription, or for one that\nnever ends.",
+                "format": "date-time",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "managementUrl": {
+                "description": "Where the store lets the user change, pay or cancel it; `null` when it gives no link.",
+                "format": "uri",
+                "maxLength": 2048,
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "plan": {
+                "description": "The user's plan.",
+                "enum": [
+                  "LITE",
+                  "PRO"
+                ],
+                "type": "string"
+              },
+              "planExpiresAt": {
+                "description": "When the plan ends, as `GET /me` says it: up to 24 hours after `endsAt` for a subscription\nthat renews; `null` while it does not end.",
+                "format": "date-time",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "state": {
+                "description": "How the subscription stands: `ending` gives Pro until `endsAt` and does not renew;\n`payment_problem` is one the store could not charge.",
+                "enum": [
+                  "none",
+                  "trial",
+                  "active",
+                  "ending",
+                  "payment_problem"
+                ],
+                "type": "string"
+              },
+              "store": {
+                "oneOf": [
+                  {
+                    "description": "Where it was bought: `promotional` is a gift of Barras, and `unknown` a store the app does not\nsell in.",
+                    "enum": [
+                      "app_store",
+                      "play_store",
+                      "promotional",
+                      "unknown"
+                    ],
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "plan",
+              "state"
+            ],
+            "type": "object"
+          },
+          "message": {
+            "type": "string"
+          },
+          "success": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "success",
+          "message",
+          "data",
+          "code"
+        ],
+        "type": "object"
+      },
+      "SuccessEnvelope_SubscriptionCustomer": {
+        "description": "The body of every successful response. `success` is always true and `code` is always the\nHTTP status of the response.",
+        "properties": {
+          "code": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "data": {
+            "description": "The id with which the app sets up RevenueCat.",
+            "properties": {
+              "customerId": {
+                "description": "A random UUID version 4, the same on every call. Keep it as a secret: never log it.",
+                "format": "uuid",
+                "type": "string"
+              }
+            },
+            "required": [
+              "customerId"
             ],
             "type": "object"
           },
@@ -17901,6 +18117,218 @@
           "VALIDATION_FAILED"
         ],
         "x-permission": "settings:write",
+        "x-plan-feature": "none"
+      }
+    },
+    "/api/v1/subscription": {
+      "get": {
+        "operationId": "get_subscription",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuccessEnvelope_Subscription"
+                }
+              }
+            },
+            "description": "The plan and the subscription"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The access token is missing, not valid or expired"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The user's role or plan does not allow this"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The user sent too many requests; `Retry-After` says when to try again"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`BILLING_UNAVAILABLE`: try again later"
+          }
+        },
+        "summary": "Reads the plan and the subscription it comes from.",
+        "tags": [
+          "billing"
+        ],
+        "x-error-codes": [
+          "BILLING_UNAVAILABLE",
+          "PERMISSION_DENIED",
+          "RATE_LIMITED",
+          "TOKEN_EXPIRED",
+          "UNAUTHENTICATED"
+        ],
+        "x-permission": "account:read",
+        "x-plan-feature": "none"
+      }
+    },
+    "/api/v1/subscription/customer": {
+      "post": {
+        "description": "The app asks for it after signing in, before it shows a price. It is always the same.",
+        "operationId": "get_customer",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuccessEnvelope_SubscriptionCustomer"
+                }
+              }
+            },
+            "description": "The id for RevenueCat"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The access token is missing, not valid or expired"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The user's role or plan does not allow this"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The user sent too many requests; `Retry-After` says when to try again"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`BILLING_UNAVAILABLE`: try again later"
+          }
+        },
+        "summary": "Answers the id with which the app sets up RevenueCat, made the first time.",
+        "tags": [
+          "billing"
+        ],
+        "x-error-codes": [
+          "BILLING_UNAVAILABLE",
+          "PERMISSION_DENIED",
+          "RATE_LIMITED",
+          "TOKEN_EXPIRED",
+          "UNAUTHENTICATED"
+        ],
+        "x-permission": "account:write",
+        "x-plan-feature": "none"
+      }
+    },
+    "/api/v1/subscription/sync": {
+      "post": {
+        "description": "The app then refreshes its session, whose access token carries the plan.",
+        "operationId": "sync_subscription",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuccessEnvelope_Subscription"
+                }
+              }
+            },
+            "description": "The plan and the subscription, just read"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The access token is missing, not valid or expired"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The user's role or plan does not allow this"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`RATE_LIMITED`: past 20 in an hour, or past what a person may ask at once; `Retry-After` says when to try again"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`BILLING_UNAVAILABLE`: try again later"
+          }
+        },
+        "summary": "Reads the subscription again from the store, after a purchase or a restore, and answers it.",
+        "tags": [
+          "billing"
+        ],
+        "x-error-codes": [
+          "BILLING_UNAVAILABLE",
+          "PERMISSION_DENIED",
+          "RATE_LIMITED",
+          "TOKEN_EXPIRED",
+          "UNAUTHENTICATED"
+        ],
+        "x-permission": "account:write",
         "x-plan-feature": "none"
       }
     },

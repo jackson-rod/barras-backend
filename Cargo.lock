@@ -356,6 +356,7 @@ dependencies = [
 name = "barras-adapter-crypto"
 version = "0.1.0"
 dependencies = [
+ "barras-billing",
  "barras-capital",
  "barras-identity",
  "barras-kernel",
@@ -376,6 +377,7 @@ name = "barras-adapter-http"
 version = "0.1.0"
 dependencies = [
  "axum",
+ "barras-billing",
  "barras-budgets",
  "barras-capital",
  "barras-goals",
@@ -542,6 +544,7 @@ dependencies = [
  "barras-adapter-providers",
  "barras-adapter-realtime",
  "barras-adapter-redis",
+ "barras-billing",
  "barras-bootstrap",
  "barras-budgets",
  "barras-capital",

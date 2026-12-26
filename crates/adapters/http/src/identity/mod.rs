@@ -5,4 +5,5 @@
 mod dto;
 mod routes;
 
+pub(crate) use dto::Plan;
 pub use routes::{IdentityUseCases, identity_routes};

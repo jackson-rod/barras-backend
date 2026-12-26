@@ -54,7 +54,7 @@ enum Role {
 /// The user's plan.
 #[derive(Debug, Clone, Copy, Serialize, ToSchema)]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
-enum Plan {
+pub(crate) enum Plan {
     Lite,
     Pro,
 }

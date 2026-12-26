@@ -1,5 +1,5 @@
 //! The public application: the documented routes under `/api/v1`, and beside them the realtime
-//! gateway's route and the association files of the passkeys, wrapped in the middleware every
+//! gateway's route, the association files of the passkeys and the webhook of RevenueCat, wrapped in the middleware every
 //! answer goes through, and the OpenAPI document built from the same routes; with it, the
 //! internal app of the same binary.
 
@@ -16,6 +16,7 @@ use utoipa_axum::router::OpenApiRouter;
 
 use crate::association::AssociationFiles;
 use crate::auth::Authenticator;
+use crate::billing::SubscriptionNotices;
 use crate::health::{HealthChecks, HealthProbe, health_routes};
 use crate::internal::InternalApp;
 use crate::metrics::Metrics;
@@ -52,6 +53,7 @@ impl HttpApp {
             probes: Vec::new(),
             gateways: Vec::new(),
             association_files: Vec::new(),
+            notices: Vec::new(),
             authenticator: None,
             #[cfg(any(test, feature = "testing"))]
             undocumented: Router::new(),
@@ -79,9 +81,9 @@ impl HttpApp {
 }
 
 /// Gathers the routes of the app. Only [`ApiRouter`] adds an operation to the document, so
-/// every route is an operation but two doors': the realtime gateway's, whose 101 no operation can
-/// describe, which `x-realtime` describes; and the association files', which the app never asks
-/// for. The two health routes are always there.
+/// every route is an operation but three doors': the realtime gateway's, whose 101 no operation can
+/// describe, which `x-realtime` describes; the association files' and the webhook's, which the app
+/// never asks for. The two health routes are always there.
 pub struct HttpAppBuilder {
     metrics: Metrics,
     proxy_hops: ProxyHops,
@@ -91,6 +93,8 @@ pub struct HttpAppBuilder {
     gateways: Vec<Gateway>,
     /// Each time the association files were given: `build` refuses more than one.
     association_files: Vec<AssociationFiles>,
+    /// Each time the webhook was given: `build` refuses more than one.
+    notices: Vec<SubscriptionNotices>,
     authenticator: Option<Authenticator>,
     #[cfg(any(test, feature = "testing"))]
     undocumented: Router,
@@ -175,6 +179,17 @@ impl HttpAppBuilder {
         self
     }
 
+    /// Serves the webhook of RevenueCat at [`SubscriptionNotices::PATH`], with the middleware of
+    /// every route: POST alone reaches it, with a body of at most 256 KiB, handed over as it came,
+    /// and any other method gets the router's 405. It is no operation of the document: RevenueCat
+    /// calls it, never the app (BAR-53 spec §3.4). Its 401 carries no challenge.
+    ///
+    /// `build` refuses a second call.
+    pub fn subscription_notices(mut self, notices: SubscriptionNotices) -> Self {
+        self.notices.push(notices);
+        self
+    }
+
     /// Serves `route` at `path` under `/api/v1`, with the middleware of every route, and
     /// leaves it out of the document: the bad case the test client's route guard exists for.
     #[cfg(any(test, feature = "testing"))]
@@ -188,7 +203,7 @@ impl HttpAppBuilder {
     /// The app, or every problem `ApiRouter` recorded about a route the document cannot
     /// describe: an app that would serve such a route is not built. Once the routes have none,
     /// a signed-in route in an app without authentication, the problems of the realtime
-    /// gateway, and association files given twice.
+    /// gateway, and association files or a webhook given twice.
     pub fn build(self) -> Result<HttpApp, BuildError> {
         // One value for both ports, so that the public readiness route and the internal health
         // route share each run of the probes.
@@ -230,11 +245,16 @@ impl HttpAppBuilder {
                 "a second realtime gateway, at {path}: the app serves one"
             ));
         }
-        let files = one_set_of_files(self.association_files, &mut problems);
+        let files = the_only_one(
+            self.association_files,
+            "set of association files",
+            &mut problems,
+        );
+        let notices = the_only_one(self.notices, "webhook of RevenueCat", &mut problems);
         if !problems.is_empty() {
             return Err(BuildError { problems });
         }
-        let router = with_doors(router, door, files);
+        let router = with_doors(router, door, files, notices);
         #[cfg(any(test, feature = "testing"))]
         let router = router.merge(self.undocumented);
         // On every route: the guard of each signed-in route reads it.
@@ -251,34 +271,34 @@ impl HttpAppBuilder {
     }
 }
 
-/// The association files the app serves, the first given, and a problem for each set given after
-/// it.
-fn one_set_of_files(
-    files: Vec<AssociationFiles>,
-    problems: &mut Vec<String>,
-) -> Option<AssociationFiles> {
-    let mut files = files.into_iter();
-    let first = files.next();
-    problems
-        .extend(files.map(|_| "a second set of association files: the app serves one".to_owned()));
+/// The door the app serves, the first given, and a problem for each `what` given after it.
+fn the_only_one<T>(given: Vec<T>, what: &str, problems: &mut Vec<String>) -> Option<T> {
+    let mut given = given.into_iter();
+    let first = given.next();
+    problems.extend(given.map(|_| format!("a second {what}: the app serves one")));
     first
 }
 
-/// `router` with the realtime gateway's route and the association files beside its documented
-/// routes. Before the middleware wraps the router, so that every layer applies to them as it does
+/// `router` with the realtime gateway's route, the association files and the webhook beside its
+/// documented routes. Before the middleware wraps the router, so that every layer applies to them as it does
 /// to the documented routes. The gateway as the GET service of its path, so that GET and HEAD
 /// alone reach it.
 fn with_doors(
     router: Router,
     door: Option<(String, MethodRouter)>,
     files: Option<AssociationFiles>,
+    notices: Option<SubscriptionNotices>,
 ) -> Router {
     let router = match door {
         Some((path, route)) => router.route(&path, get_service(route)),
         None => router,
     };
-    match files {
+    let router = match files {
         Some(files) => router.merge(files.router()),
+        None => router,
+    };
+    match notices {
+        Some(notices) => router.merge(notices.router()),
         None => router,
     }
 }

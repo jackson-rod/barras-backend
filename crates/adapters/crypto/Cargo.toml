@@ -7,6 +7,8 @@ publish.workspace = true
 
 [dependencies]
 # The user id a token names, the role, the plan and the verifier the kernel declares.
+# Billing's `NoticeSignatures`, which the webhook of RevenueCat is checked through.
+barras-billing.workspace = true
 barras-kernel.workspace = true
 # The ports this adapter implements: the issuer of access tokens, the secrets and the digests.
 barras-identity.workspace = true

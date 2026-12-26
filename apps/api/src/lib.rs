@@ -6,6 +6,7 @@
 // Taken for its features, not code; named so that cargo never reports it as an unused dependency.
 use workspace_hack as _;
 
+mod billing;
 mod budgets;
 mod capital;
 pub mod cli;
@@ -46,9 +47,9 @@ use std::time::Duration;
 use barras_adapter_crypto::{AccessTokens, IdTokens};
 use barras_adapter_http::{
     AssociationFiles, BuildError, Criticality, HealthProbe, HttpApp, HttpAppBuilder, Listener,
-    Metrics, MetricsError, ProxyHops, ServeError, ServiceInfo, bind, budgets_routes,
-    capital_routes, goals_routes, identity_routes, indicators_routes, markets_routes, news_routes,
-    serve_api, settings_routes,
+    Metrics, MetricsError, ProxyHops, ServeError, ServiceInfo, billing_routes, bind,
+    budgets_routes, capital_routes, goals_routes, identity_routes, indicators_routes,
+    markets_routes, news_routes, serve_api, settings_routes,
 };
 use barras_adapter_postgres::Pools;
 use barras_adapter_providers::{
@@ -64,6 +65,7 @@ use crate::key_sets::{KeySetRefresher, KeySets, Nudges};
 use crate::mail_queue::MailWorker;
 use crate::realtime::Realtime;
 
+pub use billing::BillingPorts;
 pub use budgets::BudgetsPorts;
 pub use capital::CapitalPorts;
 pub use config::{
@@ -91,7 +93,7 @@ const CLOSE_LIMIT: Duration = Duration::from_secs(10);
 
 /// What the wiring takes from outside the app: the registry its metrics go to, a probe for each
 /// dependency it reports on, who access tokens belong to, identity's, settings', capital's,
-/// budgets', goals', markets', news' and indicators' ports, the Valkey the realtime gateway runs on,
+/// budgets', goals', billing's, markets', news' and indicators' ports, the Valkey the realtime gateway runs on,
 /// the proxies in front of it, the passkeys' association files, and, for the load smoke alone, a
 /// limit on connections of its own.
 pub struct Dependencies {
@@ -114,6 +116,9 @@ pub struct Dependencies {
     /// The ports of the goals' use cases: their store on the pools, bridged to capital's use cases
     /// and to settings' (BAR-50 spec §3.8).
     pub goals: GoalsPorts,
+    /// The ports of billing's use cases: the stores of the subscriptions and of the notices, on the
+    /// primary pool; off until RevenueCat's configuration is read (BAR-54 plan R12).
+    pub billing: BillingPorts,
     /// The ports of the catalog's use cases: its store, on the read pool (BAR-33 plan S5).
     pub markets: MarketsPorts,
     /// The ports of the headlines' use case: their store, on the read pool (BAR-37 plan, task 6).
@@ -140,7 +145,7 @@ pub struct Dependencies {
 impl Dependencies {
     /// What the wiring needs when nothing is served, as for the OpenAPI document: metrics of its
     /// own, no probe, a verifier that refuses every token, identity's, settings', capital's,
-    /// budgets', goals', markets', news' and indicators' ports answering unavailable, no Valkey, so
+    /// budgets', goals', billing's, markets', news' and indicators' ports answering unavailable, no Valkey, so
     /// no runtime either, the limit on connections the wiring builds, no proxy, and association files
     /// that name no app.
     pub fn offline() -> Result<Self, RunError> {
@@ -155,6 +160,7 @@ impl Dependencies {
             capital: CapitalPorts::offline(),
             budgets: BudgetsPorts::offline(),
             goals: GoalsPorts::offline(),
+            billing: BillingPorts::offline(),
             markets: MarketsPorts::offline(),
             news: NewsPorts::offline(),
             indicators: IndicatorsPorts::offline(),
@@ -184,7 +190,7 @@ impl App {
 }
 
 /// The one function that wires the application: the routes of the public API, identity's,
-/// settings', capital's, budgets', goals', markets', news' and indicators' among them, the realtime
+/// settings', capital's, budgets', goals', billing's, markets', news' and indicators' among them, the realtime
 /// gateway and the association files beside them on its ports, the probes of its dependencies, and
 /// the internal app, which shares the probes and the metrics, the gateway's among them.
 pub fn build_app(dependencies: Dependencies) -> Result<App, RunError> {
@@ -197,6 +203,7 @@ pub fn build_app(dependencies: Dependencies) -> Result<App, RunError> {
         capital,
         budgets,
         goals,
+        billing,
         markets,
         news,
         indicators,
@@ -228,6 +235,8 @@ pub fn build_app(dependencies: Dependencies) -> Result<App, RunError> {
         .routes(capital_routes(capital.use_cases()))
         .routes(budgets_routes(budgets.use_cases()))
         .routes(goals_routes(goals.use_cases()))
+        .routes(billing_routes(billing.use_cases()))
+        .subscription_notices(billing.notices())
         .routes(markets_routes(markets.use_cases()))
         .routes(news_routes(news.use_cases()))
         .routes(indicators_routes(indicators.use_cases()))
@@ -321,6 +330,7 @@ pub async fn run(config: ApiConfig) -> Result<(), RunError> {
     let capital = CapitalPorts::wire(&pools, &valkey, identity.clock(), &markets, draft_key)
         .map_err(|error| RunError::Capital(Box::new(error)))?;
     let budgets = BudgetsPorts::wire(&pools, identity.clock(), &capital, &settings);
+    let billing = BillingPorts::wire(&pools, identity.clock());
     let goals = GoalsPorts::wire(&pools, identity.clock(), &capital, &settings);
     let provider_metrics = ProviderMetrics::register(metrics.registry())
         .map_err(|error| RunError::Mail(Box::new(error)))?;
@@ -364,6 +374,7 @@ pub async fn run(config: ApiConfig) -> Result<(), RunError> {
         capital,
         budgets,
         goals,
+        billing,
         markets,
         news,
         indicators,

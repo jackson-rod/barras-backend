@@ -28,6 +28,7 @@ pub(super) use consent::Consent;
 pub(super) use consents::AcceptedConsents;
 pub(super) use deletion::{AccountDeletion, DeletionRequest};
 pub(super) use me::Me;
+pub(crate) use me::Plan;
 pub(super) use nonce::IssuedNonce;
 pub(super) use passkey_registered::PasskeyRegistered;
 pub(super) use passkey_sign_in::PasskeySignInBody;

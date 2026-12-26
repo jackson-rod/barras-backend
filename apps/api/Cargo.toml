@@ -23,6 +23,8 @@ barras-adapter-redis.workspace = true
 barras-bootstrap.workspace = true
 # The budgets' use cases and ports, which the composition root wires, what was spent and the own
 # categories bridged to capital's (BAR-45 plan R2, R6).
+# Billing's use cases, on their ports.
+barras-billing.workspace = true
 barras-budgets.workspace = true
 # The accounts' use cases and ports, which the composition root wires (BAR-23 plan S9).
 barras-capital.workspace = true
