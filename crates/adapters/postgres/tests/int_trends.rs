@@ -546,23 +546,14 @@ async fn at_a_full_catalog_no_statement_reads_the_bars_or_the_history_whole() {
     // A year of days is an instrument's part of the history, some 9,000 of its 384,000 rows.
     for (range, points) in [(TrendRange::Month, 720), (TrendRange::Year, 366)] {
         let (interval, starts) = range.points(NOW);
-        let asked = std::time::Instant::now();
         let history = trends.history(all[1].0, interval, starts).await;
-        println!("{range:?} of the trends in {:?}", asked.elapsed());
         assert_eq!(history.unwrap().unwrap().len(), points);
     }
-    // The largest chart: every day of Bitcoin's 15 years, by weeks. Its time is printed
-    // and never judged, since other tests run beside this one.
+    // The largest chart: every day of Bitcoin's 15 years, by weeks.
     let charts = MarketsBarRepository::new(&pools);
     let daily_from = datetime!(2024-03-29 05:00 UTC);
-    let mut fastest = std::time::Duration::MAX;
-    for _ in 0..5 {
-        let asked = std::time::Instant::now();
-        let chart = charts.whole_series(all[0].0, daily_from).await;
-        fastest = fastest.min(asked.elapsed());
-        assert_eq!(chart.unwrap().unwrap().bars.len(), 787);
-    }
-    println!("5,500 days by weeks in {fastest:?}");
+    let chart = charts.whole_series(all[0].0, daily_from).await;
+    assert_eq!(chart.unwrap().unwrap().bars.len(), 787);
     // The day's prune, a day after the last.
     let oldest = oldest_hour_kept(NOW) + Duration::DAY;
     assert_eq!(trends.prune_history(oldest).await.unwrap(), 24 * 40);

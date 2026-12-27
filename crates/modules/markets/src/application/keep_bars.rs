@@ -5,7 +5,7 @@ use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
 
 use barras_kernel::{Clock, InstrumentId};
-use time::OffsetDateTime;
+use time::{Duration, OffsetDateTime};
 
 use super::bars_report::{self, BarsReport};
 use crate::domain::bar::Bar;
@@ -20,7 +20,7 @@ const NEWEST_HOURS: u32 = 50;
 
 /// The minute of the hour from which no old page is read: a run still going on at the next hour would
 /// have the job pass over it, and that hour's own bars with it. A retry may start this late.
-const LAST_MINUTES: u8 = 50;
+const LAST_MINUTES: Duration = Duration::minutes(50);
 
 /// Writes the last 3 hours and the last 2 Bogotá days of each pair whose stored bars reach them, or
 /// that has none; then brings what is missing after the bars of each pair; then goes on with the
@@ -35,7 +35,8 @@ pub struct KeepBars {
     pub bars: Arc<dyn BarStore>,
     pub clock: Arc<dyn Clock>,
     /// How many pages of the first fill a run writes at most: `OLD_PAGES`, but in a test. One that
-    /// brings nothing does not count, so the pairs already whole take nothing from the others.
+    /// brings nothing does not count, so the pairs already whole take nothing from the others. It
+    /// passes over as many at most whose bars are none it can keep.
     pub old_pages: u32,
 }
 
@@ -63,6 +64,8 @@ impl KeepBars {
                 .map(|covered| ((covered.instrument, covered.interval), covered.stored))
                 .collect(),
             old_pages: self.old_pages,
+            old_pages_skipped: self.old_pages,
+            old_pages_until: now.truncate_to_hour() + LAST_MINUTES,
             report: BarsReport::default(),
         };
         for instrument in instruments {
@@ -88,6 +91,11 @@ struct Run<'a> {
     stored: HashMap<(InstrumentId, BarInterval), StoredBars>,
     /// How many pages of the first fill the run may still write.
     old_pages: u32,
+    /// How many it may still pass over, so that a source whose every answer is of no use does not
+    /// keep it going to its deadline.
+    old_pages_skipped: u32,
+    /// An instant and no minute of the clock, which starts again at the next hour.
+    old_pages_until: OffsetDateTime,
     report: BarsReport,
 }
 
@@ -161,12 +169,13 @@ impl Run<'_> {
             let Some(page) = pages.next() else {
                 continue;
             };
-            if self.old_pages == 0 || self.clock.now().minute() >= LAST_MINUTES {
+            if self.old_pages == 0 || self.clock.now() >= self.old_pages_until {
                 return;
             }
             match self.fill(instrument, interval, page).await {
                 Filled::Written => self.old_pages -= 1,
-                Filled::Skipped => {}
+                Filled::Skipped if self.old_pages_skipped == 0 => continue,
+                Filled::Skipped => self.old_pages_skipped -= 1,
                 Filled::Nothing | Filled::Stopped => continue,
             }
             pairs.push_back((instrument, pages));
@@ -215,7 +224,6 @@ mod tests {
     use std::task::{Context, Waker};
 
     use barras_kernel::{AppError, FixedClock, bogota_date};
-    use time::Duration;
     use time::macros::datetime;
 
     use super::*;
@@ -684,7 +692,7 @@ mod tests {
             ..since(TODAY - Duration::days(200))
         };
         let mut kept = Kept::with([("btcusd", holed.clone())]);
-        kept.old_pages = 1;
+        kept.old_pages = 2;
         for _ in 0..12 {
             kept = kept.then([("btcusd", holed.clone())]);
             kept.run(instruments).await;
@@ -709,6 +717,54 @@ mod tests {
                 Some(&HOUR)
             );
         }
+    }
+
+    #[tokio::test]
+    async fn no_old_page_is_read_once_a_run_reaches_the_last_10_minutes_or_the_next_hour() {
+        let bitcoin = coin("BTC-USD");
+        let instruments = std::slice::from_ref(&bitcoin);
+        // The first is moved on among its old pages, the second at its newest bars.
+        for (start, asked_before) in [
+            (datetime!(2026-12-21 15:49 UTC), 3),
+            (datetime!(2026-12-21 15:59:30 UTC), 1),
+        ] {
+            let kept = Kept::with([("btcusd", since(TODAY - Duration::days(400)))]);
+            let clock = Arc::new(FixedClock::new(start));
+            let keep = KeepBars {
+                clock: clock.clone(),
+                ..kept.keep_at(start)
+            };
+            let mut run = pin!(keep.execute(instruments));
+            let mut context = Context::from_waker(Waker::noop());
+            while kept.pages().len() < asked_before {
+                assert!(run.as_mut().poll(&mut context).is_pending());
+            }
+            clock.advance(Duration::minutes(1));
+            run.await.unwrap();
+            assert_eq!(kept.pages().len(), asked_before, "{start}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_pair_whose_every_old_hour_is_refused_is_left_at_the_limit_and_holds_up_no_other() {
+        let [broken, good] = [coin("XRP-USD"), coin("BTC-USD")];
+        let listed = TODAY - Duration::days(700);
+        let refused = FakePair {
+            refuses: starts(BarInterval::Hour, listed, HOUR),
+            ..since(listed)
+        };
+        let whole = since(TODAY - Duration::days(50));
+        let mut kept = Kept::with([("xrpusd", refused), ("btcusd", whole)]);
+        // The minutes of both, and 2 pages of hours and 2 of days of the good one.
+        kept.old_pages = 6;
+        kept.run(&[broken, good.clone()]).await;
+        let days = kept.starts_of(&good, BarInterval::Day);
+        assert_eq!(days[0], TODAY - Duration::days(50));
+        let asked = kept.source.requests();
+        let of_the_broken = asked.iter().filter(|(pair, _)| pair == "xrpusd").count();
+        // Its newest bars, its minutes, 6 of its 18 pages of hours and the one past the limit, and
+        // 1 of days.
+        assert_eq!(of_the_broken, 1 + 1 + 7 + 1);
     }
 
     #[tokio::test]
