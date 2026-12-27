@@ -205,7 +205,7 @@ The words that tag a headline with an instrument, such as `bitcoin` for `BTC-USD
 
 ### market_bars
 
-Price bars: an instrument's open, high, low, close and volume over an interval, `1m`, `1h` or `1d`, which a CHECK holds, from its start; a `1d` bar starts at Bogotá's midnight. Keyed by instrument, interval and start, which the upserts of the feed and of the job `market_bars` are keyed by. Not partitioned: `prune_market_bars` deletes the 1-minute bars after 30 days and the hourly ones after two years; the daily ones are kept. CHECKs hold the open and the close between the low and the high, and the volume at 0 or more. Only `barras-ingest` writes it.
+Price bars: an instrument's open, high, low, close and volume over an interval, `1m`, `1h` or `1d`, which a CHECK holds, from its start; a `1d` bar starts at Bogotá's midnight. Keyed by instrument, interval and start, which the upserts of the feed and of the job `market_bars` are keyed by. Not partitioned: `prune_market_bars` deletes the 1-minute bars after 30 days and the hourly ones after two years; the daily ones are kept, from the source's first day, and the chart makes its weeks of them on reading ([BAR-56 plan](../plans/BAR-56-full-history.md) R2, R4). CHECKs hold the open and the close between the low and the high, and the volume at 0 or more. Only `barras-ingest` writes it.
 
 ### quotes_latest
 
@@ -217,7 +217,7 @@ The last ranking of the instruments by what is happening to them, the same for e
 
 ### trend_history
 
-The score and the rank of each instrument in the ranking of each hour, for Pro's trend history (BAR-56). The first run of an hour that ends well writes it ([BAR-38 plan](../plans/BAR-38-trends.md) R6). Keyed by instrument and hour, the start of the hour, which a CHECK holds. `prune_market_bars` deletes the hours after 400 days. Only `barras-ingest` writes it.
+The score and the rank of each instrument in the ranking of each hour, for Pro's trend history, read by its key ([BAR-56 plan](../plans/BAR-56-full-history.md) R7). The first run of an hour that ends well writes it ([BAR-38 plan](../plans/BAR-38-trends.md) R6). Keyed by instrument and hour, the start of the hour, which a CHECK holds. `prune_market_bars` deletes the hours after 400 days. Only `barras-ingest` writes it.
 
 ### favorites
 

@@ -40,9 +40,10 @@ pub struct KeepBars {
 }
 
 impl KeepBars {
-    /// About 5 minutes of the job's 10, at the second or so that the source takes for a page. It
-    /// allows far more: 10,000 requests in 10 minutes (BAR-56 plan R5).
-    pub const OLD_PAGES: u32 = 250;
+    /// Some 4 minutes of the job's 10 with the rest of a run, at the second or so that the source
+    /// takes for a page, and still inside them when it takes two. The source itself allows far more:
+    /// 10,000 requests in 10 minutes (BAR-56 plan R5).
+    pub const OLD_PAGES: u32 = 150;
 
     pub async fn execute(
         &self,
@@ -715,7 +716,9 @@ mod tests {
         let bitcoin = coin("BTC-USD");
         // As Bitstamp's first pair: 07:00 of a day in Bogotá, which leaves it 17 hours.
         let listed = datetime!(2011-08-18 12:00 UTC);
-        let kept = Kept::with([("btcusd", since(listed))]);
+        let mut kept = Kept::with([("btcusd", since(listed))]);
+        // Its whole history in one run: the minutes, and 18 and 141 pages of hours and of days.
+        kept.old_pages = 160;
         kept.run(std::slice::from_ref(&bitcoin)).await;
         let days = kept.bars.of(bitcoin.id, BarInterval::Day);
         assert_eq!(days[0].starts_at(), datetime!(2011-08-18 05:00 UTC));
