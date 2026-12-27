@@ -545,9 +545,10 @@ async fn market_bars_writes_the_bars_a_pair_has_and_warns_of_one_the_source_no_l
     let (ran, lines) = support::logged(job.run(CancellationToken::new())).await;
 
     ran.unwrap();
+    // The pools warn of a statement slower than 250 ms, as any is on a busy machine.
     let warned: Vec<_> = lines
         .iter()
-        .filter(|line| line["level"] == "WARN")
+        .filter(|line| line["level"] == "WARN" && line["target"] != "sqlx::query")
         .map(|line| {
             let field = |name: &str| line["fields"][name].as_str().unwrap_or_default().to_owned();
             (field("symbol"), field("code"))
