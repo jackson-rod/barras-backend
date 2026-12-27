@@ -348,7 +348,8 @@ async fn a_key_given_twice_refuses_the_write_whole() {
 }
 
 #[tokio::test]
-async fn the_coverage_is_of_each_instrument_and_interval_that_has_bars_counted_up_to_1000() {
+async fn the_coverage_is_the_oldest_and_the_newest_bar_of_each_instrument_and_interval_that_has_one()
+ {
     let stored = Stored::start().await;
     let instruments = stored.catalog().await;
     let (many, few, none) = (instruments[0], instruments[1], instruments[2]);
@@ -367,13 +368,11 @@ async fn the_coverage_is_of_each_instrument_and_interval_that_has_bars_counted_u
 
     assert_eq!(stored.coverage(none).await, []);
     let seven = StoredBars {
-        count: 7,
         oldest: newest(hour) - Duration::hours(6),
         newest: newest(hour),
     };
     assert_eq!(stored.coverage(few).await, [(hour, seven)]);
     let full = |interval: BarInterval| StoredBars {
-        count: 1_000,
         oldest: newest(interval) - interval.duration() * 1_000,
         newest: newest(interval),
     };

@@ -4,6 +4,9 @@ use barras_kernel::{bogota_date, bogota_midnight};
 use thiserror::Error;
 use time::{Duration, OffsetDateTime};
 
+/// The first day that is filled, 2011-08-01 at 05:00 UTC, from the epoch.
+const FIRST_DAY: Duration = Duration::seconds(1_312_174_800);
+
 /// A text that is no interval's code.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
 #[error("a bar's interval is 1m, 1h or 1d")]
@@ -83,6 +86,18 @@ impl BarInterval {
             .map(|window| self.newest_start(now) - window)
     }
 
+    /// When the oldest bar the first fill brings starts, however old the pair is: the 1,000th
+    /// minute back, the oldest hour that is kept, and the first of August of 2011 in Bogotá, some
+    /// days before the source's first bar (BAR-56 plan R4).
+    pub fn filled_from(self, now: OffsetDateTime) -> OffsetDateTime {
+        let newest = self.newest_start(now);
+        match self {
+            Self::Minute => newest - Duration::MINUTE * 999,
+            Self::Hour => self.oldest_kept(now).unwrap_or(newest),
+            Self::Day => OffsetDateTime::UNIX_EPOCH + FIRST_DAY,
+        }
+    }
+
     /// When the newest bar that is stored at an instant starts. A minute is stored once closed;
     /// the hour and the day under way hold what they have so far.
     pub fn newest_start(self, now: OffsetDateTime) -> OffsetDateTime {
@@ -148,6 +163,19 @@ mod tests {
                 Some(datetime!(2026-11-21 15:06 UTC)),
                 Some(datetime!(2024-12-21 15:00 UTC)),
                 None,
+            ]
+        );
+    }
+
+    #[test]
+    fn the_first_fill_goes_back_1000_minutes_the_hours_that_are_kept_and_the_days_since_2011() {
+        let now = datetime!(2026-12-21 15:07:42.5 UTC);
+        assert_eq!(
+            BarInterval::ALL.map(|interval| interval.filled_from(now)),
+            [
+                datetime!(2026-12-20 22:27 UTC),
+                datetime!(2024-12-21 15:00 UTC),
+                datetime!(2011-08-01 05:00 UTC),
             ]
         );
     }

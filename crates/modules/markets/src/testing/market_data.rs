@@ -12,7 +12,7 @@ use time::{Date, OffsetDateTime};
 
 use super::{Down, FAKE_SOURCE, Outage};
 use crate::domain::bar::{Bar, BarFigures, BarSeries, DayClose, InstrumentBar, InstrumentClose};
-use crate::domain::bar_coverage::{BarPage, FILLED, StoredBars};
+use crate::domain::bar_coverage::{BarPage, StoredBars};
 use crate::domain::bar_interval::BarInterval;
 use crate::domain::bogota_days::closing_span_of;
 use crate::domain::errors::MarketsError;
@@ -208,7 +208,6 @@ impl FakeBars {
             pair[1] - pair[0] > interval.duration() && pair[1] >= now - interval.mended_for()
         });
         Some(StoredBars {
-            count: FILLED.min(u32::try_from(starts.len()).unwrap_or(FILLED)),
             oldest: *starts.first()?,
             newest: before_a_recent_hole.map_or(*starts.last()?, |pair| pair[0]),
         })

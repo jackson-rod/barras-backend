@@ -105,6 +105,33 @@ mod tests {
         assert_eq!(days, expected.map(Ok));
     }
 
+    // As the early years are: an hour without a trade has the last price and a volume of zero.
+    #[test]
+    fn a_day_with_hours_without_a_trade_keeps_their_price_and_a_day_of_them_has_no_volume() {
+        let quiet = |start| hour(start, ["10.9", "10.9", "10.9", "10.9", "0"]);
+        let days = bogota_days(&[
+            quiet(datetime!(2011-08-19 05:00 UTC)),
+            quiet(datetime!(2011-08-19 06:00 UTC)),
+            quiet(datetime!(2011-08-20 05:00 UTC)),
+            hour(
+                datetime!(2011-08-20 06:00 UTC),
+                ["11", "12", "11", "11.5", "0.5"],
+            ),
+        ]);
+        let day = |start, figures| Ok(bar(BarInterval::Day, start, figures));
+        let expected = [
+            day(
+                datetime!(2011-08-19 05:00 UTC),
+                ["10.9", "10.9", "10.9", "10.9", "0"],
+            ),
+            day(
+                datetime!(2011-08-20 05:00 UTC),
+                ["10.9", "12", "10.9", "11.5", "0.5"],
+            ),
+        ];
+        assert_eq!(days, expected);
+    }
+
     #[test]
     fn an_hour_given_twice_counts_once_as_given_last() {
         let start = datetime!(2026-12-21 05:00 UTC);

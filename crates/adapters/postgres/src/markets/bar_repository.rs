@@ -9,7 +9,7 @@ use barras_kernel::{Currency, InstrumentId};
 use barras_markets::domain::bar::{
     Bar, BarError, BarFigures, BarSeries, InstrumentBar, InstrumentClose,
 };
-use barras_markets::domain::bar_coverage::{FILLED, StoredBars};
+use barras_markets::domain::bar_coverage::StoredBars;
 use barras_markets::domain::bar_interval::BarInterval;
 use barras_markets::domain::bogota_days::closing_span_of;
 use barras_markets::domain::errors::MarketsError;
@@ -88,9 +88,8 @@ impl BarStore for MarketsBarRepository {
         let lengths = BarInterval::ALL.map(|interval| interval.duration().whole_seconds());
         let recent = BarInterval::ALL.map(|interval| now - interval.mended_for());
         // Each part steps through the key of one instrument and interval, and stops: at its first
-        // or last row, at the count no decision looks past, or at the start of the recent bars. So
-        // the 43,200 minutes of an instrument are never read whole. The count asks for an order too,
-        // though it needs none: without it the planner reads every row's place before the limit.
+        // or last row, or at the start of the recent bars. So the 43,200 minutes of an instrument are
+        // never read whole.
         //
         // The recent bars are read from the last one before them, since a hole that ends among
         // them may have begun long before; that one bar is where `lag` has no bar to give.
@@ -98,7 +97,6 @@ impl BarStore for MarketsBarRepository {
             CoverageRow,
             r#"SELECT asked.id AS "instrument_id!",
                       span.interval AS "interval!",
-                      counted.bars AS "bars!",
                       oldest.starts_at AS "oldest!",
                       COALESCE(hole.starts_after, newest.starts_at) AS "newest!"
                FROM UNNEST($1::uuid[]) AS asked (id)
@@ -118,16 +116,6 @@ impl BarStore for MarketsBarRepository {
                    ORDER BY bar.starts_at DESC
                    LIMIT 1
                ) AS newest
-               CROSS JOIN LATERAL (
-                   SELECT count(*) AS bars
-                   FROM (
-                       SELECT
-                       FROM barras.market_bars AS bar
-                       WHERE bar.instrument_id = asked.id AND bar.interval = span.interval
-                       ORDER BY bar.starts_at
-                       LIMIT $5
-                   ) AS some_bars
-               ) AS counted
                LEFT JOIN LATERAL (
                    SELECT recent.starts_after
                    FROM (
@@ -154,7 +142,6 @@ impl BarStore for MarketsBarRepository {
             &codes,
             &lengths,
             &recent,
-            i64::from(FILLED),
         )
         .fetch_all(&self.primary)
         .await
@@ -278,7 +265,6 @@ fn unreadable() -> StoreError {
 struct CoverageRow {
     instrument_id: Uuid,
     interval: String,
-    bars: i64,
     oldest: OffsetDateTime,
     newest: OffsetDateTime,
 }
@@ -291,7 +277,6 @@ impl TryFrom<CoverageRow> for StoredCoverage {
             instrument: InstrumentId::from_uuid(row.instrument_id),
             interval: BarInterval::parse(&row.interval).map_err(|_| unreadable())?,
             stored: StoredBars {
-                count: u32::try_from(row.bars).map_err(|_| unreadable())?,
                 oldest: row.oldest,
                 newest: row.newest,
             },
@@ -510,28 +495,21 @@ mod tests {
     }
 
     #[test]
-    fn a_coverage_of_an_unknown_interval_or_a_negative_count_is_unreadable() {
+    fn a_coverage_keeps_its_two_ends_and_one_of_an_unknown_interval_is_unreadable() {
         let row = CoverageRow {
             instrument_id: Uuid::nil(),
             interval: "1m".to_owned(),
-            bars: 7,
             oldest: OffsetDateTime::UNIX_EPOCH,
-            newest: OffsetDateTime::UNIX_EPOCH,
+            newest: OffsetDateTime::UNIX_EPOCH + time::Duration::HOUR,
         };
-        assert_eq!(
-            StoredCoverage::try_from(row.clone()).unwrap().stored.count,
-            7
-        );
+        let ends = StoredBars {
+            oldest: row.oldest,
+            newest: row.newest,
+        };
+        let read = StoredCoverage::try_from(row.clone()).unwrap();
+        assert_eq!((read.interval, read.stored), (BarInterval::Minute, ends));
         let interval = "5m".to_owned();
-        for row in [
-            CoverageRow {
-                interval,
-                ..row.clone()
-            },
-            CoverageRow { bars: -1, ..row },
-        ] {
-            let error = StoredCoverage::try_from(row).unwrap_err();
-            assert_eq!(error.code(), "MARKETS_UNAVAILABLE");
-        }
+        let error = StoredCoverage::try_from(CoverageRow { interval, ..row }).unwrap_err();
+        assert_eq!(error.code(), "MARKETS_UNAVAILABLE");
     }
 }
